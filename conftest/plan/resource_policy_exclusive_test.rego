@@ -42,7 +42,7 @@ declared := [
 	rc("aws_s3_bucket_policy", state_bucket_policy, {"bucket": "state-id"}),
 	rc("aws_s3_bucket_policy", output_bucket_policy, {"bucket": "plan-id", "policy": json.marshal({"Statement": statements(8)})}),
 	rc("aws_kms_key_policy", key_policy, {"key_id": "key-id"}),
-	rc("aws_s3_bucket_policy", apply_bucket_policy, {"bucket": "apply-id", "policy": json.marshal({"Statement": statements(6)})}),
+	rc("aws_s3_bucket_policy", apply_bucket_policy, {"bucket": "apply-id", "policy": json.marshal({"Statement": statements(7)})}),
 	rc("aws_kms_key_policy", output_key_policy, {"key_id": "output-key-id"}),
 ]
 
@@ -223,12 +223,12 @@ with_documents(plan_n, apply_n) := array.concat(targets, [
 statement_messages(plan_n, apply_n) := {m | some m in gate.deny with input as fixture.plan(with_documents(plan_n, apply_n)); startswith(m, "[PLAN-RPE-03]")}
 
 test_pass_output_bucket_policy_statement_counts if {
-	count(statement_messages(8, 6)) == 0
+	count(statement_messages(8, 7)) == 0
 }
 
 test_violation_output_bucket_policy_statement_counts if {
-	fixture.has(sprintf("[PLAN-RPE-03] p.json: %s の文が 7 件で、宣言（policy_plan.deployment_identity.apply_identity_role.output_bucket_policy_statements）の 8 件と一致しません", [output_bucket_policy]), statement_messages(7, 6))
-	fixture.has(sprintf("[PLAN-RPE-03] p.json: %s の文が 7 件で、宣言（policy_plan.state_backend.apply_output_bucket_policy_statements）の 6 件と一致しません", [apply_bucket_policy]), statement_messages(8, 7))
+	fixture.has(sprintf("[PLAN-RPE-03] p.json: %s の文が 7 件で、宣言（policy_plan.deployment_identity.apply_identity_role.output_bucket_policy_statements）の 8 件と一致しません", [output_bucket_policy]), statement_messages(7, 7))
+	fixture.has(sprintf("[PLAN-RPE-03] p.json: %s の文が 6 件で、宣言（policy_plan.state_backend.apply_output_bucket_policy_statements）の 7 件と一致しません", [apply_bucket_policy]), statement_messages(8, 6))
 }
 
 # CI の plan で Bucket と同時に作るときは、文書が plan で決まらなくても落とさない。
@@ -404,12 +404,12 @@ member_statement_messages(plan_n, apply_n) := {m |
 }
 
 test_pass_member_statement_counts if {
-	count(member_statement_messages(8, 6)) == 0
+	count(member_statement_messages(8, 7)) == 0
 }
 
 test_violation_member_statement_counts if {
-	fixture.has(sprintf("[PLAN-RPE-03] input/admin-identity.json: %s の文が 7 件で、宣言（policy_plan.deployment_identity.apply_identity_role.output_bucket_policy_statements）の 8 件と一致しません", [security(output_bucket_policy)]), member_statement_messages(7, 6))
-	fixture.has(sprintf("[PLAN-RPE-03] input/admin-identity.json: %s の文が 7 件で、宣言（policy_plan.state_backend.apply_output_bucket_policy_statements）の 6 件と一致しません", [security(apply_bucket_policy)]), member_statement_messages(8, 7))
+	fixture.has(sprintf("[PLAN-RPE-03] input/admin-identity.json: %s の文が 7 件で、宣言（policy_plan.deployment_identity.apply_identity_role.output_bucket_policy_statements）の 8 件と一致しません", [security(output_bucket_policy)]), member_statement_messages(7, 7))
+	fixture.has(sprintf("[PLAN-RPE-03] input/admin-identity.json: %s の文が 6 件で、宣言（policy_plan.state_backend.apply_output_bucket_policy_statements）の 7 件と一致しません", [security(apply_bucket_policy)]), member_statement_messages(8, 6))
 }
 
 test_violation_member_counted_policy_not_read_as_document if {

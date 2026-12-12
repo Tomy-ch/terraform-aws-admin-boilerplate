@@ -221,7 +221,7 @@ func outputKeyPolicyDoc() string {
 
 	return `{"Version":"2012-10-17","Statement":[` +
 		`{"Sid":"AccountKeyAdministration","Effect":"Allow","Principal":{"AWS":"arn:aws:iam::123456789012:root"},"Action":` + administrationActions + `,"Resource":"*"},` +
-		write("RolesViaS3ReadWrite0", role("apply"), `["`+ab+`/*"]`) + `,` +
+		write("RolesViaS3ReadWrite0", role("apply"), `["`+ab+`/apply/*"]`) + `,` +
 		write("RolesViaS3ReadWrite1", role("apply-identity"), `["`+pb+`/apply/*"]`) + `,` +
 		write("RolesViaS3ReadWrite2", role("plan"), `["`+pb+`/branch/*","`+pb+`/pr/*"]`) + `,` +
 		`{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow","Principal":{"AWS":"*"},"Action":"kms:Decrypt","Resource":"*","Condition":{` +
@@ -1120,8 +1120,9 @@ func Test_outputKeyPolicy(t *testing.T) {
 		"委任が NotAction":                         swap(`"Action":`+administrationActions, `"NotAction":["kms:Decrypt"]`),
 		"plan の書く object が Bucket 全体":           swap(`["`+pb+`/branch/*","`+pb+`/pr/*"]`, `["`+pb+`/*"]`),
 		"apply-identity の書く object が Bucket 全体": swap(`["`+pb+`/apply/*"]`, `["`+pb+`/*"]`),
-		"apply の書く object に plan の出力が入る":        swap(`["`+ab+`/*"]`, `["`+ab+`/*","`+pb+`/*"]`),
-		"書き手の kms:ViaService が別の region":        swap(`{"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"},"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*"]}}`, `{"StringEquals":{"kms:ViaService":"s3.us-east-1.amazonaws.com"},"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*"]}}`),
+		"apply の書く object に plan の出力が入る":        swap(`["`+ab+`/apply/*"]`, `["`+ab+`/apply/*","`+pb+`/*"]`),
+		"apply の書く object が Bucket 全体":          swap(`["`+ab+`/apply/*"]`, `["`+ab+`/*"]`),
+		"書き手の kms:ViaService が別の region":        swap(`{"StringEquals":{"kms:ViaService":"s3.ap-northeast-1.amazonaws.com"},"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+ab+`/apply/*"]}}`, `{"StringEquals":{"kms:ViaService":"s3.us-east-1.amazonaws.com"},"StringLike":{"kms:EncryptionContext:aws:s3:arn":["`+ab+`/apply/*"]}}`),
 		"書き手に余分な action":                        swap(`"RolesViaS3ReadWrite0","Effect":"Allow","Principal":{"AWS":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply"]},"Action":["kms:Decrypt","kms:GenerateDataKey"]`, `"RolesViaS3ReadWrite0","Effect":"Allow","Principal":{"AWS":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply"]},"Action":["kms:Decrypt","kms:GenerateDataKey","kms:Encrypt"]`),
 		"読み手の principal を1つの role に限る":          swap(`"Principal":{"AWS":"*"}`, `"Principal":{"AWS":"arn:aws:iam::123456789012:role/x"}`),
 		"読み手が Deny":                             swap(`{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow"`, `{"Sid":"PermissionSetsViaS3Read0","Effect":"Deny"`),

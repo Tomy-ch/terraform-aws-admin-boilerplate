@@ -701,7 +701,7 @@
           "apply_role"
         ]
       },
-      "apply_output_bucket_policy_statements": 6,
+      "apply_output_bucket_policy_statements": 7,
       "instances": {
         "state-backend": [
           {
