@@ -1,6 +1,6 @@
 # アカウントの ID の一覧を組織へ共有する RAM の共有への Allow の形（deployment-identity/ADR-0201 決定4、repository-wide/ADR-0301 決定11）。
-# 共有の Action に当たる Allow の文は、作成・既存の共有の管理・permission の一覧の3つの形のどれかでなければならない。同じ Action を
-# 条件なしで許す別の文を足すと、その文がどの形にも当たらないので落ちる。
+# 共有の Action に当たる Allow の文は、統制の policy の作成と既存の共有の管理、統制の読み取りの policy の permission の一覧の、
+# 3つの形のどれかでなければならない。同じ Action を条件なしで許す別の文や、文を別の policy へ移した形は落ちる。
 package plan.deployment_identity_account_ids_share
 
 import data.plan.lib
@@ -16,6 +16,9 @@ read_actions := {"ram:listresourcesharepermissions"}
 
 share_actions := (create_actions | manage_actions) | read_actions
 
+# 形ごとの置き場（policy の address の index を除いた末尾）。
+placement := {"create": "governance", "manage": "governance", "read": "governance_read"}
+
 # Action の pattern（wildcard を含む）が、共有の Action のどれかに当たる Allow の文。
 touches(s) if {
 	s.Effect == "Allow"
@@ -24,9 +27,13 @@ touches(s) if {
 	regex.match(sprintf("^%s$", [lib.iam_regex(lower(a))]), t)
 }
 
-found contains {"document": r.document, "statement": s} if {
+policies contains r if {
 	some r in lib.readable
 	r.document.type in {"aws_iam_policy", "aws_iam_role_policy"}
+}
+
+found contains {"policy": r, "statement": s} if {
+	some r in policies
 	some s in lib.statements(r.body)
 	touches(s)
 }
@@ -37,54 +44,89 @@ project(d) := split(d.change.after.name, "-")[0] if {
 	regex.match(`^[a-z0-9]+-`, d.change.after.name)
 }
 
+# deployment-identity の github_oidc の customer managed policy の名前（governance・governance_read など）。
+kind(d) := regex.replace(lib.strip_index(d.address), `^.*\.module\.github_oidc\.aws_iam_policy\.`, "") if {
+	d.type == "aws_iam_policy"
+	regex.match(`\.module\.github_oidc\.aws_iam_policy\.[a-z0-9_]+$`, lib.strip_index(d.address))
+}
+
+# 期待する共有の ARN は、同じ policy の、アカウントの ID の一覧の parameter の ARN（統制の policy と読み取りの policy の両方が
+# 持つ）の partition・region・アカウントから組む。共有の文の ARN だけを別の region やアカウントへ変えれば、ここと一致しない。
+parameter_arns(r) := {a |
+	p := project(r.document)
+	some s in lib.statements(r.body)
+	some a in lib.as_array(object.get(s, "Resource", []))
+	regex.match(sprintf(`^arn:aws[a-z-]*:ssm:[a-z0-9-]+:[0-9]{12}:parameter/%s/organization-baseline/account-ids$`, [p]), a)
+}
+
+expected_share(r) := sprintf("arn:%s:ram:%s:%s:resource-share/*", [parts[1], parts[3], parts[4]]) if {
+	arns := parameter_arns(r)
+	count(arns) == 1
+	some a in arns
+	parts := split(a, ":")
+}
+
 actions(s) := {lower(a) | some a in lib.as_array(s.Action)}
 
-# 1つの Resource で、partition・region・アカウントに wildcard を持たない、その region の共有の pattern。
-share_resource(s) if {
+share_resource(s, r) if {
 	not s.NotResource
-	rs := lib.as_array(s.Resource)
-	count(rs) == 1
-	regex.match(`^arn:aws[a-z-]*:ram:[a-z]{2}(-[a-z]+)+-[0-9]+:[0-9]{12}:resource-share/\*$`, rs[0])
+	lib.as_array(s.Resource) == [expected_share(r)]
 }
 
 name_condition(p) := {"StringEquals": {"ram:ResourceShareName": sprintf("%s-account-ids", [p])}}
 
-shape(s, _) := "create" if {
+shape(s, r) := "create" if {
 	actions(s) == create_actions
-	share_resource(s)
+	share_resource(s, r)
 	object.get(s, "Condition", null) == {"Bool": {"ram:RequestedAllowsExternalPrincipals": "false"}}
 }
 
-shape(s, p) := "manage" if {
+shape(s, r) := "manage" if {
 	actions(s) == manage_actions
-	share_resource(s)
-	object.get(s, "Condition", null) == name_condition(p)
+	share_resource(s, r)
+	object.get(s, "Condition", null) == name_condition(project(r.document))
 }
 
-shape(s, p) := "read" if {
+shape(s, r) := "read" if {
 	actions(s) == read_actions
-	share_resource(s)
-	object.get(s, "Condition", null) == name_condition(p)
+	share_resource(s, r)
+	object.get(s, "Condition", null) == name_condition(project(r.document))
+}
+
+placed(s, r) if placement[shape(s, r)] == kind(r.document)
+
+deny contains msg if {
+	some f in found
+	not project(f.policy.document)
+	msg := sprintf("[PLAN-RAMSHARE-00] %s: %s の名前から project を読めないので、共有の名前の条件を確かめられません", [f.policy.document.path, f.policy.document.address])
 }
 
 deny contains msg if {
 	some f in found
-	not project(f.document)
-	msg := sprintf("[PLAN-RAMSHARE-00] %s: %s の名前から project を読めないので、共有の名前の条件を確かめられません", [f.document.path, f.document.address])
+	project(f.policy.document)
+	not expected_share(f.policy)
+	msg := sprintf("[PLAN-RAMSHARE-00] %s: %s に、共有の ARN を組む基準のアカウントの ID の一覧の parameter の ARN がちょうど1つありません", [f.policy.document.path, f.policy.document.address])
 }
 
 deny contains msg if {
 	some f in found
-	p := project(f.document)
-	not shape(f.statement, p)
-	msg := sprintf("[PLAN-RAMSHARE-01] %s: %s の Allow の文（Sid %v）が、共有の作成（ram:CreateResourceShare、Bool の ram:RequestedAllowsExternalPrincipals が \"false\"）・既存の共有の管理（%v、StringEquals の ram:ResourceShareName が %s-account-ids）・permission の一覧（ram:ListResourceSharePermissions、同じ名前の条件）のどれの形でもありません。Resource はその region の resource-share/* の1つです", [f.document.path, f.document.address, object.get(f.statement, "Sid", ""), sort([a | some a in manage_actions]), p])
+	expected_share(f.policy)
+	not placed(f.statement, f.policy)
+	msg := sprintf("[PLAN-RAMSHARE-01] %s: %s の Allow の文（Sid %v）が、統制の policy の共有の作成（ram:CreateResourceShare、Bool の ram:RequestedAllowsExternalPrincipals が \"false\"）・既存の共有の管理（%v、StringEquals の ram:ResourceShareName が <project>-account-ids）、統制の読み取りの policy の permission の一覧（ram:ListResourceSharePermissions、同じ名前の条件）のどれの形でもありません。Resource は %v の1つです", [f.policy.document.path, f.policy.document.address, object.get(f.statement, "Sid", ""), sort([a | some a in manage_actions]), expected_share(f.policy)])
 }
 
-# 共有の文を持つ入力は、3つの形をすべて持つ。
+# 統制の policy は作成と管理の形を、統制の読み取りの policy は一覧の形を、それぞれ持つ（共有の文が0件でも落ちる）。
 deny contains msg if {
-	some path in {f.document.path | some f in found}
-	present := {shape(f.statement, project(f.document)) | some f in found; f.document.path == path}
-	some want in {"create", "manage", "read"}
-	not want in present
-	msg := sprintf("[PLAN-RAMSHARE-02] %s: 共有の文に、%s の形の文がありません", [path, want])
+	some r in policies
+	k := kind(r.document)
+	some want, where in placement
+	where == k
+	not has_shape(r, want)
+	msg := sprintf("[PLAN-RAMSHARE-02] %s: %s に、共有の %s の形の文がありません", [r.document.path, r.document.address, want])
+}
+
+has_shape(r, want) if {
+	some s in lib.statements(r.body)
+	touches(s)
+	shape(s, r) == want
 }

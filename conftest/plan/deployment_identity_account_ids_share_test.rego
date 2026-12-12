@@ -5,74 +5,130 @@ import data.plan.fixture
 
 share := "arn:aws:ram:ap-northeast-1:111111111111:resource-share/*"
 
+parameter(project) := sprintf("arn:aws:ssm:ap-northeast-1:111111111111:parameter/%s/organization-baseline/account-ids", [project])
+
+manage_parameter(project) := {"Sid": "ManageAccountIdsParameter", "Effect": "Allow", "Action": ["ssm:PutParameter"], "Resource": parameter(project)}
+
+read_parameter(project) := {"Sid": "ReadAccountIdsParameter", "Effect": "Allow", "Action": ["ssm:GetParameter"], "Resource": parameter(project)}
+
 create := {"Sid": "CreateAccountIdsShare", "Effect": "Allow", "Action": "ram:CreateResourceShare", "Resource": [share], "Condition": {"Bool": {"ram:RequestedAllowsExternalPrincipals": "false"}}}
 
-manage := {
+manage_with(name) := {
 	"Sid": "ManageAccountIdsShare",
 	"Effect": "Allow",
 	"Action": ["ram:AssociateResourceShare", "ram:DeleteResourceShare", "ram:DisassociateResourceShare", "ram:TagResource", "ram:UntagResource", "ram:UpdateResourceShare"],
 	"Resource": [share],
-	"Condition": {"StringEquals": {"ram:ResourceShareName": "tabp-account-ids"}},
+	"Condition": {"StringEquals": {"ram:ResourceShareName": name}},
 }
 
-read := {"Sid": "ReadAccountIdsShare", "Effect": "Allow", "Action": "ram:ListResourceSharePermissions", "Resource": [share], "Condition": {"StringEquals": {"ram:ResourceShareName": "tabp-account-ids"}}}
+read_with(name) := {"Sid": "ReadAccountIdsShare", "Effect": "Allow", "Action": "ram:ListResourceSharePermissions", "Resource": [share], "Condition": {"StringEquals": {"ram:ResourceShareName": name}}}
 
-policy(name, statements) := {
-	"address": sprintf("module.deployment_identity.module.github_oidc.aws_iam_policy.%s[0]", [name]),
+manage := manage_with("tabp-account-ids")
+
+read := read_with("tabp-account-ids")
+
+address(kind) := sprintf("module.deployment_identity.module.github_oidc.aws_iam_policy.%s[0]", [kind])
+
+policy_of(project, kind, statements) := {
+	"address": address(kind),
 	"type": "aws_iam_policy",
-	"change": {"actions": ["create"], "after": {"name": sprintf("tabp-admin-ci-%s", [name]), "policy": json.marshal({"Statement": statements})}, "after_unknown": {}},
+	"change": {"actions": ["create"], "after": {"name": sprintf("%s-admin-ci-%s", [project, replace(kind, "_", "-")]), "policy": json.marshal({"Statement": statements})}, "after_unknown": {}},
 }
 
-messages_for(manage_statements, read_statements) := msgs if {
-	msgs := p.deny with input as fixture.plan([policy("governance", manage_statements), policy("governance-read", read_statements)])
+# 統制の policy と読み取りの policy。基準の parameter の文は両方に置く（policies.tf と同じ）。
+messages_of(project, governance, governance_read) := msgs if {
+	msgs := p.deny with input as fixture.plan([
+		policy_of(project, "governance", array.concat([manage_parameter(project)], governance)),
+		policy_of(project, "governance_read", array.concat([read_parameter(project)], governance_read)),
+	])
 }
+
+messages_for(governance, governance_read) := messages_of("tabp", governance, governance_read)
+
+governance_message(sid) := sprintf("[PLAN-RAMSHARE-01] p.json: %s の Allow の文（Sid %s）", [address("governance"), sid])
+
+read_message(sid) := sprintf("[PLAN-RAMSHARE-01] p.json: %s の Allow の文（Sid %s）", [address("governance_read"), sid])
+
+without(s, key) := object.remove(s, [key])
+
+with_field(s, key, value) := object.union(without(s, key), {key: value})
 
 test_pass_three_shapes if {
 	count(messages_for([create, manage], [read])) == 0
 }
 
-test_pass_no_share_statements if {
-	count(messages_for([fixture.allow("s3:GetObject")], [])) == 0
+# 名前の project は policy の名前から読む。別の project でも同じ形で通る。
+test_pass_other_project if {
+	count(messages_of("t4bp", [create, manage_with("t4bp-account-ids")], [read_with("t4bp-account-ids")])) == 0
+}
+
+# 統制の policy が無い入力（メンバーの env）は、共有の文を求めない。
+test_pass_member_without_governance if {
+	msgs := p.deny with input as fixture.plan([policy_of("tabp", "workload", [fixture.allow("s3:GetObject")])])
+	count(msgs) == 0
 }
 
 test_violation_create_condition if {
 	every c in [
-		object.remove(create, ["Condition"]),
-		object.union(object.remove(create, ["Condition"]), {"Condition": {"BoolIfExists": {"ram:RequestedAllowsExternalPrincipals": "false"}}}),
-		object.union(object.remove(create, ["Condition"]), {"Condition": {"Bool": {"ram:RequestedAllowsExternalPrincipals": "true"}}}),
-		object.union(object.remove(create, ["Resource"]), {"Resource": "*"}),
+		without(create, "Condition"),
+		with_field(create, "Condition", {"BoolIfExists": {"ram:RequestedAllowsExternalPrincipals": "false"}}),
+		with_field(create, "Condition", {"Bool": {"ram:RequestedAllowsExternalPrincipals": "true"}}),
+		with_field(create, "Resource", "*"),
 	] {
-		fixture.has("[PLAN-RAMSHARE-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0] の Allow の文（Sid CreateAccountIdsShare）", messages_for([c, manage], [read]))
+		fixture.has(governance_message("CreateAccountIdsShare"), messages_for([c, manage], [read]))
 	}
 }
 
 test_violation_name_condition if {
 	every c in [
-		object.remove(manage, ["Condition"]),
-		object.union(object.remove(manage, ["Condition"]), {"Condition": {"StringEquals": {"ram:ResourceShareName": "other-account-ids"}}}),
-		object.union(object.remove(manage, ["Condition"]), {"Condition": {"StringLike": {"ram:ResourceShareName": "tabp-*"}}}),
-		object.union(object.remove(manage, ["Resource"]), {"Resource": "arn:aws:ram:*:111111111111:resource-share/*"}),
-		object.union(object.remove(manage, ["Action"]), {"Action": array.concat(manage.Action, ["ram:CreateResourceShare"])}),
+		without(manage, "Condition"),
+		manage_with("other-account-ids"),
+		with_field(manage, "Condition", {"StringLike": {"ram:ResourceShareName": "tabp-account-ids"}}),
+		with_field(manage, "Action", array.concat(manage.Action, ["ram:CreateResourceShare"])),
 	] {
-		fixture.has("[PLAN-RAMSHARE-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0] の Allow の文（Sid ManageAccountIdsShare）", messages_for([create, c], [read]))
+		fixture.has(governance_message("ManageAccountIdsShare"), messages_for([create, c], [read]))
 	}
-	fixture.has("[PLAN-RAMSHARE-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_policy.governance-read[0] の Allow の文（Sid ReadAccountIdsShare）", messages_for([create, manage], [object.remove(read, ["Condition"])]))
+	every c in [without(read, "Condition"), read_with("other-account-ids")] {
+		fixture.has(read_message("ReadAccountIdsShare"), messages_for([create, manage], [c]))
+	}
 }
 
-# 正しい3文を残したまま、同じ Action を条件なしで許す別の文を足す。wildcard の Action も同じ。
+# Resource の region だけ、アカウントだけを変えると、基準の parameter の ARN から組んだ共有の ARN と一致しない。
+test_violation_resource_region_or_account if {
+	every r in [
+		"arn:aws:ram:us-east-1:111111111111:resource-share/*",
+		"arn:aws:ram:ap-northeast-1:222222222222:resource-share/*",
+		"arn:aws:ram:*:111111111111:resource-share/*",
+	] {
+		fixture.has(read_message("ReadAccountIdsShare"), messages_for([create, manage], [with_field(read, "Resource", [r])]))
+	}
+}
+
+# 文を別の policy へ移す。読み取りの policy は plan の role にも付く。
+test_violation_statement_moved if {
+	moved := messages_for([manage], [read, create])
+	fixture.has(read_message("CreateAccountIdsShare"), moved)
+	fixture.has(sprintf("[PLAN-RAMSHARE-02] p.json: %s に、共有の create の形の文がありません", [address("governance")]), moved)
+	fixture.has(governance_message("ReadAccountIdsShare"), messages_for([create, manage, read], []))
+}
+
+# 正しい3文を残したまま、同じ Action を条件なしで許す別の文を足す。Sid と Condition のほかは正しい文と同じ。
 test_violation_unconditioned_extra_statement if {
 	every x in [
-		{"Sid": "Extra", "Effect": "Allow", "Action": "ram:UpdateResourceShare", "Resource": share},
-		{"Sid": "Extra", "Effect": "Allow", "Action": "ram:*ResourceShare", "Resource": share},
-		{"Sid": "Extra", "Effect": "Allow", "Action": "ram:CreateResourceShare", "Resource": "*"},
+		without(object.union(create, {"Sid": "Extra"}), "Condition"),
+		without(object.union(manage, {"Sid": "Extra"}), "Condition"),
+		{"Sid": "Extra", "Effect": "Allow", "Action": "ram:*ResourceShare", "Resource": [share]},
 	] {
-		fixture.has("[PLAN-RAMSHARE-01] p.json: module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0] の Allow の文（Sid Extra）", messages_for([create, manage, x], [read]))
+		fixture.has(governance_message("Extra"), messages_for([create, manage, x], [read]))
 	}
 }
 
-test_violation_shape_missing if {
-	fixture.has("[PLAN-RAMSHARE-02] p.json: 共有の文に、create の形の文がありません", messages_for([manage], [read]))
-	fixture.has("[PLAN-RAMSHARE-02] p.json: 共有の文に、read の形の文がありません", messages_for([create, manage], []))
+# 共有の文が0件の統制の policy は、3つの形を求めて落ちる。
+test_violation_all_shapes_missing if {
+	msgs := messages_for([], [])
+	every want in [["governance", "create"], ["governance", "manage"], ["governance_read", "read"]] {
+		fixture.has(sprintf("[PLAN-RAMSHARE-02] p.json: %s に、共有の %s の形の文がありません", [address(want[0]), want[1]]), msgs)
+	}
 }
 
 test_violation_project_unreadable if {
@@ -83,6 +139,11 @@ test_violation_project_unreadable if {
 	}
 	msgs := p.deny with input as fixture.plan([unnamed])
 	fixture.has("[PLAN-RAMSHARE-00] p.json: module.x.aws_iam_policy.this の名前から project を読めない", msgs)
+}
+
+test_violation_anchor_missing if {
+	msgs := p.deny with input as fixture.plan([policy_of("tabp", "governance", [create, manage])])
+	fixture.has(sprintf("[PLAN-RAMSHARE-00] p.json: %s に、共有の ARN を組む基準", [address("governance")]), msgs)
 }
 
 # Deny の文は見ない。
