@@ -41,7 +41,8 @@ var (
 		"apply $key: 2 件が explicitDeny",
 		"apply $pb: 3 件が explicitDeny",
 		"apply $pb/pr/1/x: 2 件が explicitDeny",
-		"apply $ab/x: 1 件が allowed",
+		"apply $ab/apply/x: 1 件が allowed",
+		"apply $ab/x: 1 件が implicitDeny",
 		"apply $ab/x: 4 件が explicitDeny",
 		"apply $ab: 5 件が explicitDeny",
 	}
@@ -360,7 +361,8 @@ var (
 		"apply-identity $pb/apply/1/x（Bucket Policy を含む）: 2 件が explicitDeny",
 	}
 	outputPolicyApplyDescs = []string{
-		"apply $ab/x（Bucket Policy を含む）: 1 件が allowed",
+		"apply $ab/apply/x（Bucket Policy を含む）: 1 件が allowed",
+		"apply $ab/x（Bucket Policy を含む）: 1 件が explicitDeny",
 		"apply-identity $ab/x（Bucket Policy を含む）: 1 件が explicitDeny",
 		"apply $ab/x（Bucket Policy を含む）: 2 件が explicitDeny",
 	}
@@ -368,7 +370,7 @@ var (
 
 const (
 	// permissions の件数。条件つきの確認の有無で変わる。
-	permissionsBase     = 178
+	permissionsBase     = 179
 	identityCenterGated = 21
 	// governance-4 が付いていないときだけ評価する行の数と、付き方を決められないときの注記。
 	keyPropertyRows      = 2
@@ -382,7 +384,7 @@ const (
 	delegatedUnknown     = "  apply-identity の role の managed policy を確かめられないので（上の NG）、委任管理者の指定と解除の権限は確かめない"
 	workloadGatedCount   = 30
 	budgetsGatedCount    = 4
-	outputPolicyCount    = 13
+	outputPolicyCount    = 14
 	governanceAbsent     = "  統制の policy とメンバーの role の policy がまだ付いていないので、作成と設定の権限は確かめない（2つの policy を作って付ける apply の後にもう一度走らせる）"
 	workloadAbsent       = "  workload の5つの policy がまだ付いていないので、apply の role の workload の権限は確かめない（5つの policy を作って付ける apply の後にもう一度走らせる）"
 	budgetsAbsent        = "  workload の5つの policy がまだ付いていないので、apply の role の budgets と Cost Anomaly Detection の作成と変更の権限は確かめない（5つの policy を作って付ける apply の後にもう一度走らせる）"
@@ -474,6 +476,7 @@ var permRowActions = []string{
 	"s3:PutObject s3:DeleteObject",
 	"s3:PutBucketPolicy s3:PutLifecycleConfiguration s3:GetBucketPolicy",
 	"s3:PutObject s3:DeleteObjectVersion",
+	"s3:PutObject",
 	"s3:PutObject",
 	"s3:GetObject s3:DeleteObject s3:DeleteObjectVersion s3:PutObjectAcl",
 	"s3:ListBucket s3:GetBucketPolicy s3:PutBucketPolicy s3:PutLifecycleConfiguration s3:DeleteBucket",
@@ -2637,7 +2640,7 @@ func Test_outputPolicySteps(t *testing.T) {
 		out = append(append(out, "# plan の出力の Bucket"), expand(outputPolicyPlanDescs, "ok  ")...)
 		out = append(append(out, "# apply の出力の Bucket"), expand(outputPolicyApplyDescs, "ok  ")...)
 
-		return append(out, "# 結果: 13 件のうち NG 0 件")
+		return append(out, "# 結果: 14 件のうち NG 0 件")
 	}
 	readableOK := []string{"ok  plan の出力の Bucket の Bucket Policy の文書を読めた", "ok  apply の出力の Bucket の Bucket Policy の文書を読めた"}
 
@@ -2697,7 +2700,7 @@ func Test_outputPolicySteps(t *testing.T) {
 			assert.Contains(t, lines, d+"（Bucket Policy の文書を読めない）")
 		}
 
-		assert.Equal(t, "# 結果: 13 件のうち NG 9 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: 14 件のうち NG 9 件", lines[len(lines)-1])
 	})
 
 	t.Run("reference の文書は、実際のアカウント ID に置き換えて評価する", func(t *testing.T) {
@@ -2714,8 +2717,8 @@ func Test_outputPolicySteps(t *testing.T) {
 		lines, err := run(t, e, f)
 
 		require.NoError(t, err)
-		assert.Equal(t, "# 結果: 13 件のうち NG 0 件", lines[len(lines)-1])
-		assert.Len(t, f.calls, 11)
+		assert.Equal(t, "# 結果: 14 件のうち NG 0 件", lines[len(lines)-1])
+		assert.Len(t, f.calls, 12)
 
 		for _, c := range f.calls {
 			assert.NotContains(t, c, testAccount)
@@ -2735,7 +2738,7 @@ func Test_outputPolicySteps(t *testing.T) {
 		require.ErrorIs(t, err, errMismatch)
 		assert.Equal(t, "ok  plan の出力の Bucket の Bucket Policy の文書を読めた", lines[1])
 		assert.Equal(t, "NG  apply の出力の Bucket の Bucket Policy の文書を読めた（呼び出しが失敗: denied）", lines[2])
-		assert.Equal(t, "# 結果: 13 件のうち NG 4 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: 14 件のうち NG 5 件", lines[len(lines)-1])
 	})
 
 	t.Run("Policy が JSON でなければ、読めた確認とその Bucket の行が NG", func(t *testing.T) {
@@ -2750,7 +2753,7 @@ func Test_outputPolicySteps(t *testing.T) {
 
 		require.ErrorIs(t, err, errMismatch)
 		assert.Equal(t, "NG  plan の出力の Bucket の Bucket Policy の文書を読めた（文書を JSON の object として読めない）", lines[1])
-		assert.Equal(t, "# 結果: 13 件のうち NG 9 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: 14 件のうち NG 9 件", lines[len(lines)-1])
 	})
 
 	for name, tc := range map[string]struct {
@@ -2759,7 +2762,7 @@ func Test_outputPolicySteps(t *testing.T) {
 	}{
 		"tf-policy の出力が無い": {func(*testing.T) func(string) ([]byte, error) {
 			return func(string) ([]byte, error) { return nil, os.ErrNotExist }
-		}, "# 結果: 13 件のうち NG 13 件"},
+		}, "# 結果: 14 件のうち NG 14 件"},
 		"plans.txt はあるが inputs の plan が無い": {func(t *testing.T) func(string) ([]byte, error) {
 			files := referenceFiles(referencePlanJSON(t))
 
@@ -2770,10 +2773,10 @@ func Test_outputPolicySteps(t *testing.T) {
 
 				return files(p)
 			}
-		}, "# 結果: 13 件のうち NG 13 件"},
+		}, "# 結果: 14 件のうち NG 14 件"},
 		"reference の plan に apply_output だけ無い": {func(t *testing.T) func(string) ([]byte, error) {
 			return referenceFiles(strings.Replace(referencePlanJSON(t), "module.state_backend.module.apply_output", "module.x", 1))
-		}, "# 結果: 13 件のうち NG 4 件"},
+		}, "# 結果: 14 件のうち NG 5 件"},
 	} {
 		t.Run(name+"なら、読めない側が NG", func(t *testing.T) {
 			t.Parallel()
@@ -2856,7 +2859,7 @@ func Test_outputPolicyRows(t *testing.T) {
 
 	require.Len(t, planRows, len(outputPolicyPlanDescs))
 	require.Len(t, applyRows, len(outputPolicyApplyDescs))
-	assert.Equal(t, outputPolicyCount, len(planRows)+len(applyRows)+2, "文書を読めた確認の2件を足して13件")
+	assert.Equal(t, outputPolicyCount, len(planRows)+len(applyRows)+2, "文書を読めた確認の2件を足して14件")
 
 	for _, r := range append(planRows, applyRows...) {
 		assert.NotEmpty(t, r.actions, r.desc())

@@ -556,8 +556,10 @@ func Test_applyKey(t *testing.T) {
 		// apply の出力の Bucket の Bucket Policy と出力の鍵は、state-backend の書き手の接頭辞から組む。
 		raw, err := os.ReadFile(filepath.Join("..", "..", "usecases", "state-backend", "main.tf"))
 		require.NoError(t, err)
-		writers := regexp.MustCompile(`(?m)^\s*writers\s*=\s*\[\{ role_arn = var\.ci_role_arns\.apply, key_prefix = "([^"]*)" \}\]`).FindAllStringSubmatch(string(raw), -1)
-		require.Len(t, writers, 1, "state-backend の main.tf の apply の出力の Bucket の書き手")
+		block := regexp.MustCompile(`(?s)module "apply_output" \{(.*?)\n\}`).FindStringSubmatch(string(raw))
+		require.Len(t, block, 2, "state-backend の main.tf の module \"apply_output\"")
+		writers := regexp.MustCompile(`key_prefix\s*=\s*"([^"]*)"`).FindAllStringSubmatch(block[1], -1)
+		require.Len(t, writers, 1, "state-backend の main.tf の apply の出力の Bucket の書き手の接頭辞")
 		assert.NotEmpty(t, writers[0][1], "apply の出力の Bucket の書き手の接頭辞が空でない")
 		assert.True(t, strings.HasPrefix(got, writers[0][1]), "apply の全文の key %s が、apply の出力の Bucket の書き手の接頭辞 %q の下にある", got, writers[0][1])
 		assert.True(t, iamMatches([]string{writers[0][1] + "*"}, got) && slices.Equal(workload, []string{writers[0][1] + "*"}), "apply の role の Resource %v が、書き手の接頭辞 %q の下とちょうど同じ", workload, writers[0][1])

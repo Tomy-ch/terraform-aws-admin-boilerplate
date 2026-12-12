@@ -282,7 +282,7 @@ func Test_run(t *testing.T) {
 
 		require.ErrorIs(t, err, errMismatch)
 		assert.NotContains(t, out.String(), "plans.txt")
-		assert.True(t, strings.HasSuffix(out.String(), "# 結果: 13 件のうち NG 7 件\n"), out.String())
+		assert.True(t, strings.HasSuffix(out.String(), "# 結果: 14 件のうち NG 8 件\n"), out.String())
 	})
 
 	t.Run("異常系", func(t *testing.T) {
