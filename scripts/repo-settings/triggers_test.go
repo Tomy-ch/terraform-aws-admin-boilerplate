@@ -278,12 +278,15 @@ func Test_triggerPatterns(t *testing.T) {
 		want    []string
 		wantErr bool
 	}{
-		"ruleset はデプロイブランチと線":            {setRuleset, []string{"admin", "prod", "rel/**", "hot/**"}, false},
-		"deploy はデプロイブランチだけ":             {setDeploy, []string{"admin", "prod"}, false},
-		"lines は線だけ":                     {setLines, []string{"rel/**", "hot/**"}, false},
-		"gate は env を持たないデプロイブランチと線":     {setGate, []string{"prod", "rel/**", "hot/**"}, false},
-		"deploy-env は env を持つデプロイブランチだけ": {setDeployEnv, []string{"admin"}, false},
-		"未知の集合は拒む":                       {"protected", nil, true},
+		"ruleset はデプロイブランチと線":                  {setRuleset, []string{"admin", "prod", "rel/**", "hot/**"}, false},
+		"deploy はデプロイブランチだけ":                   {setDeploy, []string{"admin", "prod"}, false},
+		"lines は線だけ":                           {setLines, []string{"rel/**", "hot/**"}, false},
+		"gate は env を持たないデプロイブランチと線":           {setGate, []string{"prod", "rel/**", "hot/**"}, false},
+		"deploy-env は env を持つデプロイブランチだけ":       {setDeployEnv, []string{"admin"}, false},
+		"deploy-env:<env> はその env のデプロイブランチだけ": {"deploy-env:admin", []string{"admin"}, false},
+		"deploy-env:<env> の env が無ければ拒む":       {"deploy-env:dev", nil, true},
+		"deploy-env: の env が空なら拒む":             {"deploy-env:", nil, true},
+		"未知の集合は拒む":                             {"protected", nil, true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {

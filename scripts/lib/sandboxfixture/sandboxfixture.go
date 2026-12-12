@@ -283,6 +283,10 @@ updates:
             "integration_id": 15368
           },
           {
+            "context": "deploy-source-check-admin",
+            "integration_id": 15368
+          },
+          {
             "context": "sandbox-apply",
             "integration_id": 15368
           },
@@ -595,6 +599,26 @@ permissions:
 
 jobs:
   deploy-source-check:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - name: Check the source of the deploy branch
+        run: make deploy-source-check RUNNER_MODE=host
+`,
+	".github/workflows/deploy-gate-admin.yaml": `name: Deploy Gate (admin)
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    branches: # branch-set: deploy-env:admin
+      - 'admin'
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-source-check-admin:
     runs-on: ubuntu-24.04
     permissions:
       contents: read

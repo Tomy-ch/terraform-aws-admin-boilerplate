@@ -16,6 +16,16 @@ const (
 // SetDeployEnv は、env を持つデプロイブランチの集合。印は if: の行ではなく on.pull_request の branches の行に置く。
 const SetDeployEnv = "deploy-env"
 
+// SetDeployEnvOf は、env を持つデプロイブランチのうち、`deploy-env:<env>` の env を apply する1つだけの集合の接頭辞。
+// 印は [SetDeployEnv] と同じく on.pull_request の branches の行に置く。
+const SetDeployEnvOf = SetDeployEnv + ":"
+
+// DeployEnvOf は、集合の名前 set が `deploy-env:<env>` なら env を返します。
+func DeployEnvOf(set string) (string, bool) {
+	env, ok := strings.CutPrefix(set, SetDeployEnvOf)
+	return env, ok && env != ""
+}
+
 // GeneratedRefPaths は、[RefContext] の github の下のパス。
 var GeneratedRefPaths = []string{
 	"ref_name", "ref", "base_ref", "head_ref", "event.ref", "event.pull_request.base.ref", "event.pull_request.head.ref",

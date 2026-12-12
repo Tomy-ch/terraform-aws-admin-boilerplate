@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -9,6 +10,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/harden"
@@ -40,9 +42,9 @@ const (
 	deployRulesetStem = "deploy-"
 	// 直接 required の context を報告する workflow の pull_request の branches に置く印の集合（repo-settings が
 	// branches.json から展開する）。線の ruleset の対象は gate、env を持つデプロイブランチの ruleset の対象を合わせた
-	// ものは deploy-env である（決定16・35）。
+	// ものは deploy-env、そのうち1つの env のデプロイブランチだけは deploy-env:<env> である（決定16・35）。
 	setGate      = "gate"
-	setDeployEnv = "deploy-env"
+	setDeployEnv = workflow.SetDeployEnv
 )
 
 var (
@@ -73,6 +75,7 @@ var (
 type gateInput struct {
 	contexts     []requiredchecks.Context
 	decl         checksdecl.Decl
+	branches     branchdecl.Branches
 	checksPath   string
 	workflowsDir string
 	rulesetsDir  string
@@ -147,7 +150,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 		byName[filepath.Base(d.file)] = d
 	}
 
-	findings = append(findings, directFindings(in.contexts, docs)...)
+	findings = append(findings, directFindings(in.contexts, docs, in.branches)...)
 	findings = append(findings, linesRulesetFindings(in)...)
 
 	for _, g := range []gateSpec{
@@ -172,6 +175,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 
 	findings = append(findings, calledFindings(in, byName, failed)...)
 	findings = append(findings, sandboxJudgeFindings(docs, in.download)...)
+	findings = append(findings, planJudgeFindings(in.decl, docs, in.download)...)
 
 	contexts := map[string]bool{}
 	for _, c := range in.contexts {
@@ -328,36 +332,29 @@ func treeChecks(d checksdecl.Decl) []checksdecl.Check {
 
 // directFindings は、ruleset が直接 required とする各 context について、報告する job がちょうど1つ在り、その job と
 // workflow が context を取りこぼさない形であることを検査します（決定16・19）。同じ context を複数の ruleset が
-// 名指すときは、最初に名指したファイルへ報告する。印の集合が deploy-env の context の workflow には、pull_request の
-// types に [baseTypes] を課す（workflow ごとに1度。線の検証の workflow は pull_request で起動しないので除く）。
-func directFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintreport.Finding {
+// 名指すときは、最初に名指したファイルへ報告する。印の集合が deploy-env か deploy-env:<env> の context の workflow には、
+// pull_request の types に [baseTypes] を課す（workflow ごとに1度。線の検証の workflow は pull_request で起動しないので
+// 除く）。b は、デプロイブランチの ruleset が名指すブランチを印の集合へ直すのに使う。
+func directFindings(contexts []requiredchecks.Context, docs []wfDoc, b branchdecl.Branches) []lintreport.Finding {
 	var findings []lintreport.Finding
 	typed := map[string]bool{}
 	first := map[string]requiredchecks.Context{}
-	sets := map[string]map[string]bool{}
+	files := map[string][]string{}
 	var order []string
 	for _, c := range contexts {
 		if _, ok := first[c.Name]; !ok {
 			first[c.Name] = c
-			sets[c.Name] = map[string]bool{}
 			order = append(order, c.Name)
 		}
-		sets[c.Name][rulesetSet(c.File)] = true
+		files[c.Name] = append(files[c.Name], c.File)
 	}
 	for _, name := range order {
 		c := first[name]
-		want, conflict := "", false
-		if len(sets[name]) > 1 {
-			conflict = true
-		} else {
-			for set := range sets[name] {
-				want = set
-			}
-		}
-		if conflict {
+		want, msg := wantSet(files[name], b)
+		if msg != "" {
 			findings = append(findings, lintreport.Finding{
 				File: c.File, Line: 1,
-				Message: fmt.Sprintf("required context `%s` を、対象の集合が違う ruleset が required としています。報告する workflow の branches を1つの集合に揃えられません", name),
+				Message: fmt.Sprintf("required context `%s` %s", name, msg),
 			})
 			want = setAny
 		}
@@ -369,8 +366,8 @@ func directFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintrepor
 					continue
 				}
 				n++
-				findings = append(findings, directJobFindings(name, want, d, j)...)
-				if _, pr := d.event("pull_request"); pr && want == setDeployEnv && filepath.Base(d.file) != lineVerifyFile && !typed[d.file] {
+				findings = append(findings, directJobFindings(name, want, d, j, canonicalSet(b))...)
+				if _, pr := d.event("pull_request"); pr && deploySet(want) && filepath.Base(d.file) != lineVerifyFile && !typed[d.file] {
 					typed[d.file] = true
 					findings = append(findings, typesFindings(d, baseTypes)...)
 				}
@@ -394,8 +391,8 @@ const (
 )
 
 // rulesetSet は、ruleset の宣言 file が required とする context の workflow が、pull_request の branches に置ける印の
-// 集合を返します。線の ruleset は gate、env を持つデプロイブランチの ruleset は deploy-env で、ほかは branches を
-// 置けない。
+// 集合の種類を返します。線の ruleset は gate、env を持つデプロイブランチの ruleset は deploy-env（どの env かは
+// [wantSet] が決める）で、ほかは branches を置けない。
 func rulesetSet(file string) string {
 	base := filepath.Base(file)
 	switch {
@@ -405,6 +402,81 @@ func rulesetSet(file string) string {
 		return setDeployEnv
 	}
 	return setNone
+}
+
+// deployBranchOf は、デプロイブランチの ruleset の宣言 file（repo-settings が生成する deploy-<branch>.json）の
+// ブランチを返します。
+func deployBranchOf(file string) string {
+	return strings.TrimSuffix(strings.TrimPrefix(filepath.Base(file), deployRulesetStem), ".json")
+}
+
+// wantSet は、context を required とする ruleset の宣言 files から、報告する workflow の pull_request の branches に
+// 置く印の集合を返します。デプロイブランチの ruleset だけが required とするなら、その起動先は required とする
+// ブランチとちょうど一致しなければならない —— 起動しない宛先では報告されずに merge を止め、余分な宛先で skip された
+// 同じ名前の check は、同じ commit の別の Pull Request の required を成功として満たす（決定16・38）。env を持つ
+// デプロイブランチのすべてなら deploy-env、1つなら deploy-env:<env> である。印の集合で表せないときは、空の集合と
+// 違反の文を返す。
+func wantSet(files []string, b branchdecl.Branches) (string, string) {
+	kinds := map[string]bool{}
+	for _, f := range files {
+		kinds[rulesetSet(f)] = true
+	}
+	if len(kinds) > 1 {
+		return "", "を、対象の集合が違う ruleset が required としています。報告する workflow の branches を1つの集合に揃えられません"
+	}
+	if !kinds[setDeployEnv] {
+		return rulesetSet(files[0]), ""
+	}
+	want := map[string]bool{}
+	for _, f := range files {
+		want[deployBranchOf(f)] = true
+	}
+	var all []string
+	for _, d := range b.Deploy {
+		if d.Env != "" {
+			all = append(all, d.Branch)
+		}
+	}
+	if len(all) == len(want) && !slices.ContainsFunc(all, func(br string) bool { return !want[br] }) {
+		return setDeployEnv, ""
+	}
+	if len(want) == 1 {
+		for br := range want {
+			if d, ok := b.DeployForBranch(br); ok {
+				return workflow.SetDeployEnvOf + d.Env, ""
+			}
+			return "", fmt.Sprintf("を required とする ruleset のブランチ %s が、branches.json の env を持つデプロイブランチにありません", br)
+		}
+	}
+	names := slices.Sorted(maps.Keys(want))
+	return "", fmt.Sprintf("を required とするデプロイブランチ [%s] は、env を持つデプロイブランチのすべてでも1つでもなく、印の集合で表せません", strings.Join(names, ", "))
+}
+
+// canonicalSet は、印の集合を [wantSet] の返す名前へ直す関数を返します。env を持つデプロイブランチが1つだけなら、
+// その env の deploy-env:<env> は deploy-env と同じ集合に展開されるので、deploy-env と読む。
+func canonicalSet(b branchdecl.Branches) func(string) string {
+	return func(set string) string {
+		env, ok := workflow.DeployEnvOf(set)
+		if !ok {
+			return set
+		}
+		var envs []string
+		for _, d := range b.Deploy {
+			if d.Env != "" {
+				envs = append(envs, d.Env)
+			}
+		}
+		if len(envs) == 1 && envs[0] == env {
+			return setDeployEnv
+		}
+		return set
+	}
+}
+
+// deploySet は、印の集合 set が env を持つデプロイブランチの集合（deploy-env か deploy-env:<env>）かを返します。
+func deploySet(set string) bool {
+	_, of := workflow.DeployEnvOf(set)
+	return set == setDeployEnv || of
 }
 
 // linesRulesetFindings は、線の ruleset の required の context がちょうど gate の1つであることを検査します
@@ -428,7 +500,7 @@ func linesRulesetFindings(in gateInput) []lintreport.Finding {
 // directJobFindings は、直接 required の context を報告する job 1つを検査します。set は、その workflow の
 // pull_request の branches に置ける印の集合（[rulesetSet]）。線の検証の workflow の起動条件は
 // [lineVerifyTriggerFindings] が見る。
-func directJobFindings(context, set string, d wfDoc, j wfJob) []lintreport.Finding {
+func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string) string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
 		findings = append(findings, lintreport.Finding{
@@ -477,7 +549,7 @@ func directJobFindings(context, set string, d wfDoc, j wfJob) []lintreport.Findi
 				add(k.Line, "の pull_request の branches が、印 `# branch-set: <集合>` で branches.json から生成した一覧ではありません")
 			case set == setNone:
 				add(k.Line, "の pull_request に branches があります。この context を required とする ruleset の対象は、印の集合で表せません")
-			case set != setAny && m[1] != set:
+			case set != setAny && canon(m[1]) != set:
 				add(k.Line, "の pull_request の branches の印は `# branch-set: %s` にします（実際: %s）。context を required とする ruleset の対象と同じ集合です", set, m[1])
 			}
 		}
@@ -990,9 +1062,56 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 	return findings
 }
 
-// runsApply は、job の steps に apply の CI の入口を起動する run: があるかを返します。シェルのコメントの行
+// planJudgeFindings は、plan の context（checks.json の plan_env を持つ検査の contexts）を報告する job が、判定の job で
+// あることを検査します（ADR-0603 決定18・35）。context `plan-<env>-<root>` の判定の job は、同じ workflow の
+// `make ci-plan-<env>-<root>` を走らせる job（本体）だけを needs に持ち、if: を always() にし、make ci-needs-judge
+// だけで判定する。本体を required の context にすると、検出の job の失敗で skip された本体が成功として数えられる。
+// 同じ workflow に本体がちょうど1つ無ければ違反にする。報告する job が無いことは [directFindings] が見る。
+func planJudgeFindings(decl checksdecl.Decl, docs []wfDoc, download gomodules.Download) []lintreport.Finding {
+	contexts := map[string]bool{}
+	for _, c := range decl.Checks {
+		if c.PlanEnv == "" {
+			continue
+		}
+		for _, ctx := range c.Contexts {
+			contexts[ctx] = true
+		}
+	}
+	var findings []lintreport.Finding
+	for _, d := range docs {
+		for _, j := range d.jobs {
+			if !contexts[j.id] {
+				continue
+			}
+			entry := regexp.MustCompile(`\bmake\b.*\bci-` + regexp.QuoteMeta(j.id) + `(?:\s|$)`)
+			var bodies []string
+			for _, other := range d.jobs {
+				if other.id != j.id && runsEntry(other, entry) {
+					bodies = append(bodies, other.id)
+				}
+			}
+			if len(bodies) != 1 {
+				findings = append(findings, lintreport.Finding{
+					File: d.file, Line: j.line,
+					Message: fmt.Sprintf("job `%s` の workflow に、make ci-%s を走らせる plan の job（本体）が 1 件必要です（実際: %d）", j.id, j.id, len(bodies)),
+				})
+				continue
+			}
+			findings = append(findings, judgeFindings(j.id, d.file, j, bodies)...)
+			spec := judgeStep
+			spec.inline = download
+			findings = append(findings, stepFindings(j.id, d, j, spec)...)
+		}
+	}
+	return findings
+}
+
+// runsApply は、job の steps に apply の CI の入口を起動する run: があるかを返します。
+func runsApply(j wfJob) bool { return runsEntry(j, applyRun) }
+
+// runsEntry は、job の steps に entry に当たる run: の行があるかを返します。シェルのコメントの行
 // （空白を除いて # で始まる行）は読まない。
-func runsApply(j wfJob) bool {
+func runsEntry(j wfJob, entry *regexp.Regexp) bool {
 	_, steps := j.get("steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {
 		return false
@@ -1003,7 +1122,7 @@ func runsApply(j wfJob) bool {
 			return false
 		}
 		for line := range strings.SplitSeq(r.Value, "\n") {
-			if !strings.HasPrefix(strings.TrimSpace(line), "#") && applyRun.MatchString(line) {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") && entry.MatchString(line) {
 				return true
 			}
 		}

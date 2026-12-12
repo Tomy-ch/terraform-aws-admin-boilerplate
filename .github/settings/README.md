@@ -88,7 +88,7 @@
 | --- | --- | --- | --- |
 | `common.json` | 人。include の区間だけを `make repo-settings-apply` が生成する | 保護対象の全集合 | `deletion`・`non_fast_forward`・`pull_request`・`code_quality` |
 | `lines.json` | 人。include の区間だけを生成する | `env` を持たないデプロイブランチと各線（ADR-0603 決定36） | `required_status_checks`（`gate`） |
-| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`branches.json` の `validation.env` の env の root が在るときの `sandbox-apply`、`line-gate` の順） |
+| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check`、`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`branches.json` の `validation.env` の env の root が在るときの `sandbox-apply`、`line-gate` の順） |
 
 生成する区間と `deploy-<branch>.json` を手で書き換えると `repo-settings-check` が落ちます。それ以外の値は手で書きます。`repo-settings-check` はあわせて次を落とします。
 
@@ -136,8 +136,8 @@ required とする context は、その赤が変更そのものについての�
 | ruleset | required の context | 例外 |
 | --- | --- | --- |
 | `lines` | `gate`。gate が `checks.json` の検査を呼んで判定する（[`.github/workflows/README.md`](../workflows/README.md) の「Pull Request の gate」） | 無し |
-| `deploy-<branch>` | `deploy-source-check` | ADR-0603 決定32。デフォルトブランチの名前と到達性、デプロイブランチの今の木に依り、変更に誤りが無くても赤になりうる。デプロイブランチ宛でない Pull Request では対象外として成功する。検査のコードと宣言は Pull Request の base の commit のものを使う |
-| `deploy-<branch>` | その env の root ごとの plan（`plan-<env>-identity`・`plan-<env>-workload`） | ADR-0603 決定12-14。AWS の状態と資格情報の取得に依存し、変更に誤りが無くても赤になりうる。fork と Dependabot の Pull Request では拒否の step で失敗するので、それらは merge できない |
+| `deploy-<branch>` | `deploy-source-check-<env>`（`<env>` はそのデプロイブランチの `env`）と、すべての宛先に共通の `deploy-source-check` | ADR-0603 決定32。デフォルトブランチの名前と到達性、デプロイブランチの今の木に依り、変更に誤りが無くても赤になりうる。検査のコードと宣言は Pull Request の base の commit のものを使う。`deploy-source-check-<env>` はその宛先宛の Pull Request でだけ報告されるので、同じ head の commit のほかの宛先の結果がその宛先の required を満たさない。共通の `deploy-source-check` は宛先を区別しないので、`deploy-source-check-<env>` の required の適用を突き合わせた後に退役させる（[`.github/workflows/README.md`](../workflows/README.md) の「デプロイブランチへの経路」） |
+| `deploy-<branch>` | その env の root ごとの plan の判定（`plan-<env>-identity`・`plan-<env>-workload`） | ADR-0603 決定12-14。AWS の状態と資格情報の取得に依存し、変更に誤りが無くても赤になりうる。fork と Dependabot の Pull Request では拒否の step で失敗するので、それらは merge できない |
 | `deploy-<branch>` | `line-gate` | ADR-0603 決定39。線への push ごとに、その commit の木で木だけで決まる検査をすべて走らせた結果で、変更の外の理由で赤になると昇格が止まる |
 
 gate が呼ぶ検査の一覧は `checks.json` が持ちます。群に分けると次のとおりです。
@@ -174,7 +174,7 @@ Pull Request の gate と線の検証が呼ぶ検査と、その path の対応�
 | `scope` | `tree`（木だけで決まる検査）か `change`（変更の範囲で決まる検査）。線の検証は `tree` で `required` が `true` の検査だけを呼びます |
 | `required` | `true` なら gate の合否に数えます。`false` の検査も走らせて判定の表に載せますが、合否に数えません。省略できません |
 | `plan_env` | plan の検査が plan する env。持つ検査は、base がその env のデプロイブランチの `from` の線である Pull Request でだけ走り、線の検証では走りません |
-| `contexts` | `plan_env` を持つ検査だけが1つ以上持ちます。その env のデプロイブランチの ruleset（`deploy-<branch>.json`）が直接 required とする context で、`deploy-gate.yaml` の同名の job が報告します |
+| `contexts` | `plan_env` を持つ検査だけが1つ以上持ちます。その env のデプロイブランチの ruleset（`deploy-<branch>.json`）が直接 required とする context で、`deploy-gate-<env>.yaml` の同名の判定の job が報告します |
 | `bases` | その検査が走る Pull Request の base の役割（`line`・`deploy`）。省略すると両方で走ります |
 
 - 未知のキー、欠けたキー、名前の重複、形の誤った値、解釈できない path は、どの読み手でも誤りです。読み飛ばすと、その検査が「走るべきでない」と判定されて gate が黙って範囲を縮めます。検査が0件の宣言は、`ci-gate` と `required-check-lint` では合格と区別して終了コード 2 で落ちます。

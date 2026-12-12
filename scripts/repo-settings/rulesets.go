@@ -32,10 +32,16 @@ const (
 )
 
 // env を持つデプロイブランチの ruleset が、plan の前と後に required とする context（ADR-0603 決定31・37）。
+// contextDeploySource は、すべての宛先が同じ名前で required とする出所の検査で、宛先ごとの出所の検査
+// （[deploySourceContext]）へ required を移す間だけ残す。同じ head の commit の昇格の Pull Request の間で、宛先に依る
+// 判定を同じ名前で報告すると、ほかの宛先の成功が、その宛先の失敗と区別できない。
 const (
 	contextDeploySource = "deploy-source-check"
 	contextLineGate     = "line-gate"
 )
+
+// deploySourceContext は、env のデプロイブランチの ruleset が required とする、その宛先だけの出所の検査の context。
+func deploySourceContext(env string) string { return contextDeploySource + "-" + env }
 
 var (
 	errStaleRuleset  = xerrors.New("宣言に無い ruleset のファイルがあります。消える ruleset の宣言なので、ファイルを消してください")
@@ -178,7 +184,8 @@ func deployRulesets(root string, b branches, checks checksdecl.Decl, sandbox boo
 	return out, nil
 }
 
-// deployContexts は、env のデプロイブランチの ruleset が required とする context を、決定31 の検査、checks.json の
+// deployContexts は、env のデプロイブランチの ruleset が required とする context を、決定31 の検査（共通の名前と、その
+// 宛先の名前の2つ）、checks.json の
 // 宣言の順のその env の plan、sandbox への apply（sandbox が真のとき。ADR-0603 決定33）、線の検証の順に返します
 // （ADR-0603 決定12・35）。sandbox は、branches.json の validation が名指す env の root が在ること。plan の
 // context が決定31 の検査か sandbox への apply か線の検証と同じ名前か、2つの plan の検査が同じ context を名指す
@@ -188,7 +195,7 @@ func deployContexts(env string, checks checksdecl.Decl, sandbox bool) ([]string,
 	for _, c := range checks.Checks {
 		for _, ctx := range c.Contexts {
 			switch prev, ok := owner[ctx]; {
-			case ctx == contextDeploySource || ctx == contextLineGate || ctx == requiredchecks.SandboxContext:
+			case ctx == contextDeploySource || strings.HasPrefix(ctx, contextDeploySource+"-") || ctx == contextLineGate || ctx == requiredchecks.SandboxContext:
 				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s の context %q は、デプロイブランチの ruleset が別に required とする名前です", checksdecl.File, c.Name, ctx)
 			case ok && prev != c.Name:
 				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s と %s が同じ context %q を名指しています", checksdecl.File, prev, c.Name, ctx)
@@ -196,7 +203,7 @@ func deployContexts(env string, checks checksdecl.Decl, sandbox bool) ([]string,
 			owner[ctx] = c.Name
 		}
 	}
-	out := []string{contextDeploySource}
+	out := []string{contextDeploySource, deploySourceContext(env)}
 	for _, c := range checks.Checks {
 		if c.PlanEnv == env {
 			out = append(out, c.Contexts...)

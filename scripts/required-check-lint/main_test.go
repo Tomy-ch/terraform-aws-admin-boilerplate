@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
@@ -41,7 +43,9 @@ var errListFixture = xerrors.New("一覧を得られません")
 // validTree は、すべての不変条件を満たす最小の木。ケースは、ここから1か所だけを差し替える。
 func validTree() map[string]string {
 	return map[string]string{
-		"rulesets/common.json":       `{"rules": [{"type": "deletion"}]}`,
+		"rulesets/common.json": `{"rules": [{"type": "deletion"}]}`,
+		"branches.json": `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "main", "release_base": true}],
+  "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`,
 		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate"}]}}]}`,
 		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check"}, {"context": "line-gate"}]}}]}`,
 		"checks.json": `{"checks": [
@@ -126,6 +130,7 @@ func runArgs(root string) []string {
 	return []string{
 		"-rulesets", filepath.Join(root, "rulesets"),
 		"-checks", filepath.Join(root, "checks.json"),
+		"-branches", filepath.Join(root, "branches.json"),
 		"-workflows", filepath.Join(root, "wf"),
 	}
 }
@@ -136,6 +141,7 @@ func sandboxArgs(t *testing.T, tree sandboxfixture.Tree) []string {
 	return []string{
 		"-rulesets", filepath.Join(root, sandboxfixture.RulesetsDir),
 		"-checks", filepath.Join(root, sandboxfixture.ChecksFile),
+		"-branches", filepath.Join(root, sandboxfixture.BranchesFile),
 		"-workflows", filepath.Join(root, sandboxfixture.WorkflowsDir),
 	}
 }
@@ -150,8 +156,8 @@ func Test_run(t *testing.T) {
 		t.Run("ruleset の sandbox への apply を報告する判定の job が形を満たす", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out))
-			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 7 件")
+			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out), out.String())
+			assert.Contains(t, out.String(), "ruleset の required context 5 件、検査 1 件と workflow 8 件")
 		})
 
 		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
@@ -327,6 +333,8 @@ func Test_run(t *testing.T) {
 			"checks.json を解釈できなければ読めない": {map[string]string{"checks.json": "nope"}, checksdecl.ErrDecl},
 			"検査が0件なら0件":                 {map[string]string{"checks.json": `{"checks": []}`}, checksdecl.ErrNoChecks},
 			"線の検証の検査が0件なら0件":            {map[string]string{"checks.json": `{"checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "change", "required": true}]}`}, checksdecl.ErrNoChecks},
+			// 宛先ごとの印の集合は branches.json で展開する。読めないまま通すと、起動先と required の宛先を照らさない。
+			"branches.json を解釈できなければ読めない": {map[string]string{"branches.json": "nope"}, branchdecl.ErrDeclaration},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -334,6 +342,12 @@ func Test_run(t *testing.T) {
 				require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), c.want)
 			})
 		}
+
+		t.Run("branches.json が無ければ成功で返らない", func(t *testing.T) {
+			t.Parallel()
+			root := writeFixture(t, treeWith(map[string]string{"branches.json": ""}))
+			require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), fs.ErrNotExist)
+		})
 
 		t.Run("木のファイルが0件なら0件", func(t *testing.T) {
 			t.Parallel()
