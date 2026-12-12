@@ -705,7 +705,7 @@ jobs:
       - name: Show the runner's CPU
         run: echo "nproc=$(nproc) $(grep -m1 'model name' /proc/cpuinfo)"
 
-      - name: Apply the Policy to the reference plans
+      - name: Apply the Policy to the reference plans and the env mock plans
         run: make tf-policy-eval RUNNER_MODE=host
 
   # 必須の検査の名前を tf-policy のまま保つ。shard と plan の両方の成功を求め、shard の報告を集めて、宣言と名前で

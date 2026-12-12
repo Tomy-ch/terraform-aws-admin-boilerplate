@@ -48,17 +48,20 @@ us-east-1 の委任管理者の finding とメンバーの finding が、90 日�
 
 ## 保証範囲
 
-- 保証すること（Unit Test と、層の検査と、deployment-identity の Unit Test）
+- 保証すること（Unit Test、層の検査、deployment-identity の Unit Test、Policy Test）
   - 使うリージョンのそれぞれに書き出し先が1つで、そのリージョンの detector を指し、宛先が入力 `finding_export_bucket_name` の Bucket の ARN（prefix なし）と証跡の鍵で、tag を持たないこと
   - security の CI の apply の role が、宛先の受けの Bucket の `s3:GetBucketLocation` と、`AWSLogs/<security のアカウント>/GuardDuty/*` の `s3:PutObject` を持つこと（deployment-identity の Unit Test）
   - 集合が provider の region に追随すること（provider の region が us-east-1 なら1つ）。`used_by_partition` が持たない partition で plan が止まること
   - security の CI の role の書き出し先の権限が、決定4 の Action と、このアカウントの detector と書き出し先の ARN（resource 型を持たない `CreatePublishingDestination` と `ListDetectors` は `*`）に限り、plan と apply の role の Deny が使うリージョンの外の要求を拒むこと（repository-wide/ADR-0209 決定4）
+  - `env/security` と `env/log-archive` の workload root の mock の plan について、次の値が `conftest/plan/decl.json` の期待値と一致すること（Policy Test）
+    - `env/security` では、宣言した各リージョンに GuardDuty の書き出し先が1つずつあり、その `destination_arn` が、宣言した log-archive の GuardDuty の受けの Bucket の ARN と一致すること
+    - `env/log-archive` では、GuardDuty の受けの Bucket Policy の `AWSGuardDutyWrite` の文で、`StringEquals` の `aws:SourceAccount` が宣言したアカウント ID と一致し、`aws:SourceArn` の集合が宣言した detector の ARN の集合と一致すること
 - 保証しないこと
   - GuardDuty が、folder の在る受けの Bucket へ書けること。最初の finding の後に人が確かめる
   - 書き出し先の作成時に、GuardDuty が呼び手の資格情報で受けの Bucket を確認するか。失敗した試みと同じ時間帯のアクセスログには GuardDuty の service principal による要求が記録されたが、それだけでは、作成時のすべての要求の主体や順序は特定できない。呼び手の資格情報によるアクセスが必要かは未確認である。
   - 受けの Bucket に書かれてから保管庫へ複製されるまでの間、finding の object が WORM であること（audit-evidence/ADR-0106「意図的に捨てるもの」）
-  - 入力 `finding_export_bucket_name` が、log-archive の GuardDuty の受けの Bucket を指すこと。env/security が名前の規則から組み、それを log-archive の root の値と突き合わせる検査は無い
-  - GuardDuty の受けの Bucket の Bucket Policy と鍵の Key Policy が許す detector の集合（log-archive の `writers.guardduty`）と、この usecase の集合が一致すること。別の root の値で、それを突き合わせる検査は無い。ずれたリージョンは書き出せず、状態の読みで分かる
+  - 実環境で `finding_export_bucket_name` が log-archive に置かれた GuardDuty の受けの Bucket を指すこと。Policy Test は security の mock の plan の宛先 ARN を宣言の期待値と照らす。実環境の書き出し先の宛先は決定5の手順で人が確かめる
+  - log-archive が `writers.guardduty` に指定した detector の ID が、security の各リージョンの実際の detector の ID と一致すること。この2つの root の Policy Test で要求元を照らす対象は、受けの Bucket Policy の `AWSGuardDutyWrite` の文である。実環境で Bucket Policy と Key Policy が許す detector の集合と、書き出しに使う detector の集合との一致は保証しない
   - security の CI の apply の role の外の主体が、書き出し先を作り変え・消すことを拒むこと（security-tooling/ADR-0201 の SCP は書き出し先の Action を持たない）
   - 書き出された finding を人が読むこと、書き出しが止まったことを知らせること（alarm は置かない）
 
@@ -67,7 +70,7 @@ us-east-1 の委任管理者の finding とメンバーの finding が、90 日�
 | 決定 | Unit Test（`terraform test`、mock の plan） | plan の外 |
 | --- | --- | --- |
 | 1 | `internal/finding-export/tests/`: regions の各リージョンに書き出し先と detector の読みが1つずつ。空の集合とリージョンの名前でない値を拒む。`tests/export.tftest.hcl`: 集合が使うリージョン、`used_by_partition` の外の partition で止まる。`tests/notification_us_east_1.tftest.hcl`: provider の region が us-east-1 なら1つ | 書き出し先を、親の detector と同じ module に置かない分類は、層の宣言（`conftest/hcl/layer/decl.json` の `not_attachments`）が持つ。detector を Terraform で作る変更を止める検査は無い |
-| 2 | 書き出し先の region・detector・宛先・鍵・種類・tag の完全一致。alias の鍵・別の partition の鍵を拒む。`tests/export.tftest.hcl`: 宛先が入力 `finding_export_bucket_name` の Bucket と `archive` の鍵 | log-archive の root が GuardDuty の書き手を渡すことは `env/log-archive/tests/wiring.tftest.hcl` が、渡した書き手の受けの Bucket の Bucket Policy・folder と Key Policy の文は audit-evidence の Unit Test が見る。`PLAN-AUDIT-03`・`05`・`07` が、受けの Bucket の文と鍵の文の detector の集合、Deny 2文、folder の例外、失効の filter を見る |
+| 2 | 書き出し先の region・detector・宛先・鍵・種類・tag の完全一致。alias の鍵・別の partition の鍵を拒む。`tests/export.tftest.hcl`: 宛先が入力 `finding_export_bucket_name` の Bucket と `archive` の鍵 | `env/log-archive/tests/wiring.tftest.hcl` は、root が組む GuardDuty の書き手のアカウント ID と detector のリージョンの集合を見る。audit-evidence の Unit Test は、渡された書き手について、受けの Bucket Policy と Key Policy の文と folder を見る。`PLAN-AUDIT-03`・`05`・`07` は、reference の plan で、受けの Bucket の文と鍵の文の detector の集合、Deny 2文、folder の例外、失効の filter を見る。`tf-policy` は `env/security` と `env/log-archive` の workload root のどちらかの mock の plan を取得できなければ失敗する。`PLAN-GDW-00` は、結合した入力に各 root の plan がちょうど1件あることを求める。`PLAN-GDW-01` は security の各リージョンの書き出し先の `destination_arn` を、`PLAN-GDW-02` は log-archive の受けの Bucket Policy の `AWSGuardDutyWrite` の `StringEquals` にある `aws:SourceAccount` と `aws:SourceArn` の集合を、それぞれ `conftest/plan/decl.json` の期待値と照らす。 |
 | 3 | — | 保管庫の保持は audit-evidence が持つ |
 | 4 | deployment-identity の `tests/permissions.tftest.hcl` が、security-tooling の2つの policy の全文（受けの Bucket の S3 の2文を含む）と、plan と apply の role の使うリージョンの外の Deny（provider の region が us-east-1 のときも）を見る | `PLAN-REGION-01`・`02` が、region を `*` にした Allow が使うリージョンの Deny で限られることを reference の plan で見る |
 | 5 | — | 入口の Go のテスト（`scripts/setup`）が、状態・宛先（GuardDuty の受けの Bucket の ARN との一致）・数の判定と、書き込まないことを見る。人が security の workload の apply の後に入口を打ち、最初の finding の後に受けの Bucket のアクセスログと保管庫の replica を読む |

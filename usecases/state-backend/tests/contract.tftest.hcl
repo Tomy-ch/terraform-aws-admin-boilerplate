@@ -177,7 +177,7 @@ run "output_key_policy" {
         Resource  = "*"
         Condition = {
           StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*"] }
+          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/apply/*"] }
         }
       },
       {
@@ -669,8 +669,8 @@ run "output_bucket_writers" {
   }
 
   assert {
-    condition     = module.apply_output.writers == toset([{ role_arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-apply", key_prefix = "" }])
-    error_message = "apply の出力の Bucket の書き手が、apply の role だけになっていません。"
+    condition     = module.apply_output.writers == toset([{ role_arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-apply", key_prefix = "apply/" }])
+    error_message = "apply の出力の Bucket の書き手が、apply の role の apply/ だけになっていません。"
   }
 }
 
