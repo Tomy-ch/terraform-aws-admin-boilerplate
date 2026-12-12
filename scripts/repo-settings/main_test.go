@@ -568,7 +568,7 @@ func Test_applyOrCheck(t *testing.T) {
 			require.NoError(t, applyOrCheck(sandboxfixture.Write(t, sandboxfixture.New()), true, &out))
 			assert.Contains(t, out.String(), "environment 13 件")
 			assert.Contains(t, out.String(), "apply の workflow 1 件")
-			assert.Contains(t, out.String(), "分岐の集合の印 6 件（workflow 4 件）")
+			assert.Contains(t, out.String(), "分岐の集合の印 7 件（workflow 5 件）")
 		})
 
 		t.Run("check は sandbox の apply の job の if: の線の群のずれを報せる", func(t *testing.T) {

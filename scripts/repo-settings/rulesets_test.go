@@ -93,6 +93,10 @@ const deployMainFixture = `{
             "integration_id": 15368
           },
           {
+            "context": "deploy-source-check-x",
+            "integration_id": 15368
+          },
+          {
             "context": "plan-x-identity",
             "integration_id": 15368
           },
@@ -431,25 +435,39 @@ func Test_deployContexts(t *testing.T) {
 ]}`))
 	require.NoError(t, err)
 
-	t.Run("決定31 の検査、その env の plan を宣言の順、線の検証の順に並べる", func(t *testing.T) {
+	t.Run("決定31 の検査（共通の名前、その宛先の名前）、その env の plan を宣言の順、線の検証の順に並べる", func(t *testing.T) {
 		t.Parallel()
 		got, err := deployContexts("x", checks, false)
 		require.NoError(t, err)
-		assert.Equal(t, []string{contextDeploySource, "a1", "a2", "b1", contextLineGate}, got)
+		assert.Equal(t, []string{contextDeploySource, "deploy-source-check-x", "a1", "a2", "b1", contextLineGate}, got)
+	})
+
+	// 昇格は同じ head の commit をすべての宛先へ並べて運ぶ。宛先 x の出所の検査が木の不一致で落ちても、宛先 y の成功は
+	// 別の名前で報告されるので、x の required を満たさない。
+	t.Run("宛先の出所の検査の context は、ほかの宛先の required に現れない", func(t *testing.T) {
+		t.Parallel()
+		x, err := deployContexts("x", checks, true)
+		require.NoError(t, err)
+		y, err := deployContexts("y", checks, true)
+		require.NoError(t, err)
+		assert.Contains(t, x, "deploy-source-check-x")
+		assert.NotContains(t, x, "deploy-source-check-y")
+		assert.Contains(t, y, "deploy-source-check-y")
+		assert.NotContains(t, y, "deploy-source-check-x")
 	})
 
 	t.Run("plan の無い env は決定31 の検査と線の検証だけ", func(t *testing.T) {
 		t.Parallel()
 		got, err := deployContexts("z", checks, false)
 		require.NoError(t, err)
-		assert.Equal(t, []string{contextDeploySource, contextLineGate}, got)
+		assert.Equal(t, []string{contextDeploySource, "deploy-source-check-z", contextLineGate}, got)
 	})
 
 	t.Run("検証の器の root が在れば、plan の後・線の検証の前に sandbox への apply を置く", func(t *testing.T) {
 		t.Parallel()
 		got, err := deployContexts("x", checks, true)
 		require.NoError(t, err)
-		assert.Equal(t, []string{contextDeploySource, "a1", "a2", "b1", requiredchecks.SandboxContext, contextLineGate}, got)
+		assert.Equal(t, []string{contextDeploySource, "deploy-source-check-x", "a1", "a2", "b1", requiredchecks.SandboxContext, contextLineGate}, got)
 	})
 
 	plan := func(name, env string, contexts ...string) string {
@@ -461,6 +479,8 @@ func Test_deployContexts(t *testing.T) {
 	}{
 		"plan の context が決定31 の検査と同じ名前":           {[]string{plan("plan-x", "x", contextDeploySource)}, "別に required とする名前です"},
 		"plan の context が線の検証と同じ名前":               {[]string{plan("plan-x", "x", "a1", contextLineGate)}, "別に required とする名前です"},
+		"plan の context が宛先の出所の検査と同じ名前":           {[]string{plan("plan-x", "x", "deploy-source-check-x")}, "別に required とする名前です"},
+		"別の env の plan の context が宛先の出所の検査と同じ名前":  {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", "deploy-source-check-x")}, "plan-y の context"},
 		"同じ env の2つの plan が同じ context":            {[]string{plan("plan-x-a", "x", "a1"), plan("plan-x-b", "x", "b1", "a1")}, "plan-x-a と plan-x-b が同じ context \"a1\""},
 		"別の env の2つの plan が同じ context":            {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", "a1")}, "plan-x と plan-y が同じ context \"a1\""},
 		"別の env の plan の context が決定31 の検査と同じ名前":  {[]string{plan("plan-x", "x", "a1"), plan("plan-y", "y", contextDeploySource)}, "plan-y の context"},
@@ -483,7 +503,7 @@ func Test_renderDeployRuleset(t *testing.T) {
 
 	t.Run("2つの空白で字下げし、末尾に改行を置いた形で生成する", func(t *testing.T) {
 		t.Parallel()
-		got, err := renderDeployRuleset("deploy-main", "main", []string{contextDeploySource, "plan-x-identity", "plan-x-workload", contextLineGate})
+		got, err := renderDeployRuleset("deploy-main", "main", []string{contextDeploySource, "deploy-source-check-x", "plan-x-identity", "plan-x-workload", contextLineGate})
 		require.NoError(t, err)
 		assert.Equal(t, deployMainFixture, string(got))
 	})
@@ -627,4 +647,11 @@ func Test_sortedCopy(t *testing.T) {
 		assert.Equal(t, []string{"a", "b"}, sortedCopy(in))
 		assert.Equal(t, []string{"b", "a"}, in)
 	})
+}
+
+func Test_deploySourceContext(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "deploy-source-check-prd", deploySourceContext("prd"))
+	assert.Equal(t, "deploy-source-check-log-archive", deploySourceContext("log-archive"))
 }
