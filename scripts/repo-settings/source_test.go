@@ -94,6 +94,16 @@ func Test_checkSource(t *testing.T) {
 		assert.False(t, *called)
 	})
 
+	// 昇格は同じ head の commit を複数の宛先へ並べて運ぶ。判定は base に依るので、同じ head でも宛先 A（線に無い変更を
+	// 持つ base）は落ち、宛先 B は通る。宛先ごとの名前で報告するので、B の成功は A の判定を覆わない。
+	t.Run("同じ head でも、base が線に無い変更を持つ宛先は落ち、そうでない宛先は通る", func(t *testing.T) {
+		t.Parallel()
+		err := checkSource(r.dir, req("admin", r.ahead, r.head, "release/v1"), realGit, &bytes.Buffer{})
+		require.ErrorIs(t, err, errSource)
+		assert.Contains(t, err.Error(), "一致しません")
+		require.NoError(t, checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, &bytes.Buffer{}))
+	})
+
 	rejected := map[string]struct {
 		req  sourceRequest
 		want string

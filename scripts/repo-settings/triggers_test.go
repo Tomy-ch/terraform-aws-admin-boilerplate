@@ -301,6 +301,18 @@ func Test_triggerPatterns(t *testing.T) {
 		})
 	}
 
+	// production 宛は env prd のように、env とブランチの名前は違いうる。展開するのはブランチの名前である。
+	t.Run("deploy-env:<env> は env ではなくブランチの名前へ展開する", func(t *testing.T) {
+		t.Parallel()
+		b := branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "develop", Env: "dev"}, {Branch: "production", Env: "prd"}}, Lines: setDecl.Lines}
+		got, err := triggerPatterns(b, "deploy-env:dev")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"develop"}, got)
+		got, err = triggerPatterns(b, "deploy-env:prd")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"production"}, got)
+	})
+
 	t.Run("展開が0件なら拒む", func(t *testing.T) {
 		t.Parallel()
 		_, err := triggerPatterns(branches{Lines: setDecl.Lines}, setDeploy)

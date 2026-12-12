@@ -58,7 +58,7 @@ var (
 	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
 	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge)\b`)
 	// planRun は、plan の入口をそのまま起動する run: の行。1つ目の部分一致が `plan-<env>-<root>` である。
-	planRun = regexp.MustCompile(`^make ci-(plan-[a-z0-9-]+) RUNNER_MODE=host$`)
+	planRun = regexp.MustCompile(`^make (?:ci-(plan-[a-z0-9-]+) RUNNER_MODE=host|RUNNER_MODE=host ci-(plan-[a-z0-9-]+))$`)
 	// applyRun は、run: のうち apply の CI の入口（make ci-apply-<env>-<root>）を起動する部分。
 	applyRun = regexp.MustCompile(`\bmake\b.*\bci-apply-[a-z0-9-]+`)
 	// secretRef は、call-* の job の secrets: に置ける値。呼ぶ側の secret を1つ名指す。
@@ -359,6 +359,7 @@ func directFindings(contexts []requiredchecks.Context, docs []wfDoc, b branchdec
 	for _, name := range order {
 		c := first[name]
 		want, msg := wantSet(files[name], b)
+		one := oneDeployBranch(files[name])
 		if msg != "" {
 			findings = append(findings, lintreport.Finding{
 				File: c.File, Line: 1,
@@ -374,7 +375,7 @@ func directFindings(contexts []requiredchecks.Context, docs []wfDoc, b branchdec
 					continue
 				}
 				n++
-				findings = append(findings, directJobFindings(name, want, d, j, canonicalSet(b))...)
+				findings = append(findings, directJobFindings(name, want, one, d, j, canonicalSet(b))...)
 				if _, pr := d.event("pull_request"); pr && deploySet(want) && filepath.Base(d.file) != lineVerifyFile && !typed[d.file] {
 					typed[d.file] = true
 					findings = append(findings, typesFindings(d, baseTypes)...)
@@ -481,6 +482,19 @@ func canonicalSet(b branchdecl.Branches) func(string) string {
 	}
 }
 
+// oneDeployBranch は、context を required とする ruleset の宣言 files が、デプロイブランチの ruleset ちょうど1つ（同じ
+// ファイルの重複を除く）であるかを返します。
+func oneDeployBranch(files []string) bool {
+	seen := map[string]bool{}
+	for _, f := range files {
+		if rulesetSet(f) != setDeployEnv {
+			return false
+		}
+		seen[deployBranchOf(f)] = true
+	}
+	return len(seen) == 1
+}
+
 // deploySet は、印の集合 set が env を持つデプロイブランチの集合（deploy-env か deploy-env:<env>）かを返します。
 func deploySet(set string) bool {
 	_, of := workflow.DeployEnvOf(set)
@@ -507,10 +521,11 @@ func linesRulesetFindings(in gateInput) []lintreport.Finding {
 
 // directJobFindings は、直接 required の context を報告する job 1つを検査します。set は、その workflow の
 // pull_request の branches に置ける印の集合（[rulesetSet]）。線の検証の workflow の起動条件は
-// [lineVerifyTriggerFindings] が見る。set が宛先1つ（deploy-env:<env>）なら、workflow の起動を pull_request だけにし、
-// その branches の印を必須にする —— branches が無いか、ほかのイベントでも起動すると、同じ head の commit のほかの
-// 宛先の run が、その宛先の名前の check を付ける。
-func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string) string) []lintreport.Finding {
+// [lineVerifyTriggerFindings] が見る。one が真（context を required とするデプロイブランチが1つ）なら、workflow の起動を
+// pull_request だけにし、その branches の印を必須にする —— branches が無いか、ほかのイベントでも起動すると、同じ head
+// の commit のほかの宛先の run が、その宛先の名前の check を付ける。env を持つデプロイブランチが1つだけの宣言でも同じ
+// である（デプロイブランチでない base の Pull Request でも起動する）。
+func directJobFindings(context, set string, one bool, d wfDoc, j wfJob, canon func(string) string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
 		findings = append(findings, lintreport.Finding{
@@ -529,9 +544,10 @@ func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string)
 		add(k.Line, "を報告する job に name: を置かないでください。報告される context が job の ID と違う名前になります")
 	}
 
-	_, single := workflow.DeployEnvOf(set)
+	single := one
 	if filepath.Base(d.file) == lineVerifyFile {
-		if single {
+		// 線の検証の context は、線への push で報告する（決定37・38）。
+		if single && context != lineGateJob {
 			add(j.line, "を %s が報告しています。宛先1つの context は、その宛先宛の Pull Request で起動する workflow が報告します", lineVerifyFile)
 		}
 		return findings
@@ -1047,6 +1063,8 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", lineGateJob, lineVerifyFile)
 			case strings.HasPrefix(j.id, checksdecl.CallerPrefix) && contexts[j.id]:
 				msg = fmt.Sprintf("job の id `%s` が ruleset の required context と同じ名前です", j.id)
+			case jobName(j) != "" && contexts[jobName(j)]:
+				msg = fmt.Sprintf("job `%s` の name: `%s` が ruleset の required context と同じ名前です。その job も同じ名前の check を報告します", j.id, jobName(j))
 			default:
 				continue
 			}
@@ -1054,6 +1072,15 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 		}
 	}
 	return findings
+}
+
+// jobName は、job の name: の値を返します。無ければ空を返す。
+func jobName(j wfJob) string {
+	_, v := j.get("name")
+	if v == nil || v.Kind != yaml.ScalarNode {
+		return ""
+	}
+	return strings.TrimSpace(v.Value)
 }
 
 // sandboxJudgeFindings は、sandbox への apply の context（requiredchecks.SandboxContext）を報告する判定の job を検査します
@@ -1178,7 +1205,7 @@ func sourceEnvFindings(file, id string, st *yaml.Node) []lintreport.Finding {
 	if k, env := lookup(st, "env"); env != nil && env.Kind == yaml.MappingNode {
 		line = k.Line
 		for i := 0; i+1 < len(env.Content); i += 2 {
-			got[env.Content[i].Value] = strings.TrimSpace(env.Content[i+1].Value)
+			got[env.Content[i].Value] = env.Content[i+1].Value
 		}
 	}
 	if maps.Equal(got, sourceEnv) {
@@ -1213,7 +1240,7 @@ func planEntries(j wfJob) []string {
 			continue
 		}
 		if m := planRun.FindStringSubmatch(strings.TrimSpace(r.Value)); m != nil {
-			out = append(out, m[1])
+			out = append(out, m[1]+m[2])
 		}
 	}
 	return out
@@ -1242,6 +1269,15 @@ func sourceJobFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintre
 			for _, key := range []string{"needs", "if", "continue-on-error"} {
 				if k, _ := j.get(key); k != nil {
 					add(k.Line, "に %s: を置けません。skip されたか失敗を無視した job が、出所を調べないまま required を満たします", key)
+				}
+			}
+			// 継承した env（MAKEFLAGS など）・shell・場所・コンテナは、判定の step の make の振る舞いを替える。
+			for _, key := range []string{"env", "defaults", "container"} {
+				if k, _ := j.get(key); k != nil {
+					add(k.Line, "に %s: を置けません。判定の step の make の振る舞いを替えます", key)
+				}
+				if k, _ := lookup(d.root, key); k != nil && key != "container" {
+					add(k.Line, "の workflow の最上位に %s: を置けません。判定の step の make の振る舞いを替えます", key)
 				}
 			}
 			_, steps := j.get("steps")

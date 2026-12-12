@@ -6586,6 +6586,7 @@ func Test_planTriggerAllowed(t *testing.T) {
 		{"印がほかの env なら拒む", at("deploy-gate-admin.yaml", pr("deploy-env:dev")), []string{"pull_request"}, "admin", false},
 		{"branches の印が無ければ拒む", at("deploy-gate-admin.yaml", "on:\n  pull_request:\n    branches:\n      - 'admin'\njobs:\n"), []string{"pull_request"}, "admin", false},
 		{"branches が無ければ拒む", at("deploy-gate-admin.yaml", "on:\n  pull_request:\njobs:\n"), []string{"pull_request"}, "admin", false},
+		{"正しい印の branches が2つあれば拒む", at("deploy-gate-admin.yaml", strings.Replace(pr("deploy-env:admin"), "jobs:\n", "    branches: # branch-set: deploy-env:admin\n      - 'admin'\njobs:\n", 1)), []string{"pull_request"}, "admin", false},
 		{"paths を置けば拒む", at("deploy-gate-admin.yaml", strings.Replace(pr("deploy-env:admin"), "jobs:\n", "    paths: ['env/**']\njobs:\n", 1)), []string{"pull_request"}, "admin", false},
 		{"branches-ignore を置けば拒む", at("deploy-gate-admin.yaml", strings.Replace(pr("deploy-env:admin"), "jobs:\n", "    branches-ignore: ['x']\njobs:\n", 1)), []string{"pull_request"}, "admin", false},
 		{"deploy-gate-<env>.yaml の外の pull_request は拒む", at("deploy-gate.yaml", pr("deploy-env:admin")), []string{"pull_request"}, "admin", false},

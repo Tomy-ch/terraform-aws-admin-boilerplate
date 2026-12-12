@@ -293,6 +293,16 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "pr-gate.yaml がありません")
 		})
 
+		// 入口が新しい検査を呼ばなくなっても、関数を直接呼ぶテストは緑のままである。
+		t.Run("出所の検査の step の BASE_REF が Pull Request の base でなければ、入口で落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := validTree()
+			tree["wf/deploy-gate.yaml"] = strings.Replace(tree["wf/deploy-gate.yaml"], "BASE_REF: ${{ github.base_ref }}", "BASE_REF: develop", 1)
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "出所の検査の job `deploy-source-check` の `make deploy-source-check RUNNER_MODE=host` の step の env は")
+		})
+
 		t.Run("線の ruleset の違反は、-rulesets のディレクトリの lines.json へ報告する", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, treeWith(map[string]string{
