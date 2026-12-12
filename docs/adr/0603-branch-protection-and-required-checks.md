@@ -222,10 +222,21 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     required から外さず、状態を直す（決定15 と同じ）。
 33. sandbox への apply（ADR-0601 決定4 の例外）の成功を required に含める。**決定9 の基準からは導かれない。**
     apply の成否は sandbox の AWS の状態と、ほかの Pull Request の apply に依り、変更の外の状態である。
-    基準を満たさないことを認めたうえで、リリースされていない変更を実環境の前に確かめる場所が sandbox の
-    ほかに無いことを理由に、例外として置く。required とするのはデプロイブランチの ruleset だけなので、
-    決定11 の人質はデプロイブランチ宛の Pull Request に限られる。赤の原因が
-    変更の外にあるときは required から外さず、原因を直す（決定15・32 と同じ）。
+    リリースされていない変更を実環境の前に確かめる場所が sandbox のほかに無いため、例外として置く。
+    required とするのはデプロイブランチの ruleset に限る。赤の原因が変更の外にあるときは required から外さず、
+    原因を直す（決定11・15・32）。
+
+    `sandbox-apply` は1つの判定 job が報告する。同じ head の commit を運ぶ昇格の Pull Request の間で、この context が
+    共有するのは、その完全な SHA の木を sandbox へ実際に apply できたという実績に限る。決定31 の出所の検査と plan は
+    決定35 に従い各宛先で要求する。
+
+    判定 job は照合と両 root の job の終了結果を受け、次のどちらかのときだけ成功する。
+
+    - 照合が成功して実 apply を指示し、この run で identity root と workload root の実 apply が順に成功した。
+    - 照合が ADR-0601 決定4 の条件を満たす成功元を特定して省略を指示し、その run ID・attempt・完全な head SHA を
+      記録し、この run の両 root の apply job がともに skipped になった。
+
+    照合の失敗・取消し・skip、必要な出力の欠落、照合の指示と両 root の結果の不一致は、いずれも判定を失敗させる。
 
 ### required check の報告元
 
@@ -373,9 +384,10 @@ path の skip で報告を埋める形が残る。
 - 整合の検査（required の deploy-source-check）: デプロイブランチへの Pull Request について、デフォルト
   ブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と
   一致すること（決定31）
-- 整合の検査（make required-check-lint）: sandbox の apply の context を報告する job が実在し、その
-  workflow の pull_request が paths を持たず、branches を置くなら決定1 の宣言から生成した一覧であること
-  （決定16・33）
+- `make required-check-lint` で、`sandbox-apply` を報告する job がちょうど1つあり、その workflow の `pull_request` が
+  `paths` を持たず、`branches` を置く場合は決定1 の宣言から生成した一覧であることを確かめる。判定 job が照合と両 root の
+  結果を直接受け、先行 job の失敗・取消し・skip の場合にも判定を実行する配線を検査する。判定器の単体テストで、
+  決定33 の2通りだけが成功することを確かめる（決定16・33）。
 - 整合の検査（make repo-settings-check）: 宣言の required の context が、すべて GitHub Actions の
   integration_id を持つこと（決定34）
 
