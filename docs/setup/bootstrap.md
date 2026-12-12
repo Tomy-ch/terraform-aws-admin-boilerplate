@@ -473,7 +473,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 #### 昇格の Pull Request の plan を読む
 
-昇格の Pull Request の plan の件数と変わる resource は、次の入口で読む。`<PR>` は Pull Request の番号、`<check>` は plan の検査の名前（`plan-admin-identity`・`plan-<env>-identity` など）である。検査の job のログから、`変わる resource（<件数> 件）:` の行と、address と操作（`create`・`update`・`replace` など）の行と、`Plan: <n> to import, <n> to add, <n> to change, <n> to destroy.` の行を出す。変更が無ければ `変わる resource はありません` と `No changes.` の2行である。行が見つからなければ失敗で終わる。
+昇格の Pull Request の plan の件数と変わる resource は、次の入口で読む。`<PR>` は Pull Request の番号、`<check>` は plan の本体の job の名前（`run-plan-admin-identity`・`run-plan-<env>-workload` など）である。required の `plan-<env>-<root>` は本体の成否を判定するだけで、plan の行を持たない（`.github/workflows/README.md` の「plan の job」）。本体の job のログから、`変わる resource（<件数> 件）:` の行と、address と操作（`create`・`update`・`replace` など）の行と、`Plan: <n> to import, <n> to add, <n> to change, <n> to destroy.` の行を出す。変更が無ければ `変わる resource はありません` と `No changes.` の2行である。行が見つからなければ失敗で終わる。
 
 ```bash
 make pr-plan PR=<PR> CHECK=<check>
