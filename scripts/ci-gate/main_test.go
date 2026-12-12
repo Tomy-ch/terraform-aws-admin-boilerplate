@@ -184,6 +184,17 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "| go | はい | はい | success | ✅ |")
 		})
 
+		t.Run("sandbox は宣言を読まず、実際に apply した形を合格にし、表を summary へ書く", func(t *testing.T) {
+			t.Parallel()
+			summary := filepath.Join(t.TempDir(), "summary")
+			needs := `{"sandbox-apply-reuse": {"result": "success", "outputs": {"decision": "apply"}}, "apply-sandbox-identity": {"result": "success"}, "apply-sandbox-workload": {"result": "success"}}`
+			var out bytes.Buffer
+			require.NoError(t, run([]string{"sandbox", "--head", sandboxHead, "--summary", summary}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": needs}), &out))
+			got, err := os.ReadFile(summary) //nolint:gosec // t.TempDir の下
+			require.NoError(t, err)
+			assert.Contains(t, string(got), "| sandbox-apply-reuse | はい | はい | success decision=apply | ✅ |")
+		})
+
 		t.Run("needs は宣言を読まず、needs がすべて success なら合格し、表を summary へ書く", func(t *testing.T) {
 			t.Parallel()
 			summary := filepath.Join(t.TempDir(), "summary")
@@ -219,6 +230,32 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.ErrorIs(t, run([]string{"needs"}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": `{"a": null}`}), &out), errFailed)
+		})
+
+		t.Run("sandbox は省く指示に apply が走れば不合格", func(t *testing.T) {
+			t.Parallel()
+			needs := `{"sandbox-apply-reuse": {"result": "success", "outputs": {"decision": "reuse", "source-run": "1", "source-attempt": "1", "source-pr": "2", "source-sha": "` + sandboxHead + `"}}, "apply-sandbox-identity": {"result": "success"}, "apply-sandbox-workload": {"result": "success"}}`
+			var out bytes.Buffer
+			require.ErrorIs(t, run([]string{"sandbox", "--head", sandboxHead}, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": needs}), &out), errSandbox)
+		})
+
+		for name, args := range map[string][]string{
+			"--head が無い":       {"sandbox"},
+			"--head が短い":       {"sandbox", "--head", "abc"},
+			"宣言の引数を受け取る":       {"sandbox", "--head", sandboxHead, "--decl-rev", "base"},
+			"--base-ref を受け取る": {"sandbox", "--head", sandboxHead, "--base-ref", "admin"},
+		} {
+			t.Run("sandbox は"+name+"なら誤りにする", func(t *testing.T) {
+				t.Parallel()
+				var out bytes.Buffer
+				require.ErrorIs(t, run(args, fakeGit{}.reader(), envOf(map[string]string{"NEEDS": `{"a": {"result": "success"}}`}), &out), errUsage)
+			})
+		}
+
+		t.Run("sandbox は NEEDS が無ければ誤りにする", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.ErrorIs(t, run([]string{"sandbox", "--head", sandboxHead}, fakeGit{}.reader(), envOf(map[string]string{}), &out), errNeeds)
 		})
 
 		t.Run("needs は宣言の引数を受け取らない", func(t *testing.T) {

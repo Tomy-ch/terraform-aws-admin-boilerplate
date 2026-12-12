@@ -34,9 +34,15 @@ const (
 	gateRun    = "make ci-gate RUNNER_MODE=host"
 	lineRun    = "make ci-line-gate RUNNER_MODE=host"
 	changesRun = "make ci-changes RUNNER_MODE=host"
-	// needsJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0603 決定33）。
+	// needsJudgeRun は、needs のすべての成功を判定する step の run:（宛先ごとの plan の判定の job）。
 	needsJudgeRun = "make ci-needs-judge RUNNER_MODE=host"
-	needsEnv      = "${{ toJSON(needs) }}"
+	// sandboxJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0603 決定33）。base の木に照合器・判定器・
+	// 入口・照合の job のどれも無い（それらを足した workflow が入った後の最初の昇格）ときだけ、needs のすべての成功で判定し、
+	// 一部だけ在るときは失敗にする。
+	sandboxJudgeRun = "present=0\nfor f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do\n  if [ -e \"$f\" ]; then present=$((present + 1)); fi\ndone\nif grep -q '^ci-sandbox-judge:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi\nif grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi\ncase \"$present\" in\n  4) make ci-sandbox-judge RUNNER_MODE=host ;;\n  0) make ci-needs-judge RUNNER_MODE=host ;;\n  *) echo \"::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）\"; exit 1 ;;\nesac"
+	// sandboxHeadEnv は、sandbox への apply の判定の step の env の HEAD_SHA。省いた形の成功元の SHA と比べる。
+	sandboxHeadEnv = "${{ github.event.pull_request.head.sha }}"
+	needsEnv       = "${{ toJSON(needs) }}"
 	// sourceContext・sourceRun・sourceBaseRef は、出所の検査の context の名前（と、その接頭辞）、その job の判定の
 	// step の run:、checkout する commit（ADR-0603 決定31）。
 	sourceContext = "deploy-source-check"
@@ -56,7 +62,9 @@ var (
 	// branchSetMarker は、repo-settings が branches.json から生成する行の印（行末のコメント）。
 	branchSetMarker = regexp.MustCompile(`#\s*branch-set:\s*(\S+)\s*$`)
 	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
-	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge)\b`)
+	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge|ci-sandbox-judge)\b`)
+	// reuseRun は、run: のうち sandbox の apply の照合の入口を起動する部分（ADR-0601 決定4）。
+	reuseRun = regexp.MustCompile(`\bmake\s+ci-sandbox-reuse\b`)
 	// planRun は、plan の入口をそのまま起動する run: の行。1つ目の部分一致が `plan-<env>-<root>` である。
 	planRun = regexp.MustCompile(`^make (RUNNER_MODE=host )?ci-(plan-[a-z0-9-]+)( RUNNER_MODE=host)?$`)
 	// applyRun は、run: のうち apply の CI の入口（make ci-apply-<env>-<root>）を起動する部分。
@@ -73,6 +81,8 @@ var (
 	gateStep    = stepSpec{run: gateRun, keys: []string{"name", "env", "run"}, env: append([]string{"NEEDS"}, baseEnv...), needs: true}
 	lineStep    = stepSpec{run: lineRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
 	judgeStep   = stepSpec{run: needsJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
+	// sandboxJudgeStep は、sandbox への apply の判定の step の形（ADR-0603 決定33）。
+	sandboxJudgeStep = stepSpec{run: sandboxJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS", "HEAD_SHA"}, needs: true}
 	// baseTypes は、判定が base に依る workflow（gate の workflow と、env を持つデプロイブランチの ruleset の context
 	// の workflow）の pull_request の types に要るもの。base の付け替え（edited）でも走り直す。
 	baseTypes = []string{"opened", "synchronize", "reopened", "edited"}
@@ -1088,8 +1098,9 @@ func jobName(j wfJob) string {
 }
 
 // sandboxJudgeFindings は、sandbox への apply の context（requiredchecks.SandboxContext）を報告する判定の job を検査します
-// （ADR-0603 決定18・33）。判定の job は、同じ workflow の apply の job（make ci-apply-* を走らせる job）を needs に
-// 過不足なく持ち、if: を always() にし、make ci-needs-judge だけで needs のすべての成功を判定する。apply の job を
+// （ADR-0603 決定18・33）。判定の job は、同じ workflow の apply の job（make ci-apply-* を走らせる job）と照合の job
+// （make ci-sandbox-reuse を走らせる job。ちょうど1つ）を needs に過不足なく持ち、if: を always() にし、決まった判定の
+// step（[sandboxJudgeRun]）と、Pull Request の head の commit の HEAD_SHA で判定する。apply の job を
 // required の context にすると、if: が偽の skip と needs 先の失敗の skip が成功として数えられる。同じ workflow に
 // apply の job が無ければ、判定する対象が無いので違反にする。ruleset がこの context を required としているのに報告する
 // job が無いことは [directFindings] が見る。
@@ -1100,10 +1111,14 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 			if j.id != requiredchecks.SandboxContext {
 				continue
 			}
-			var applies []string
+			var applies, reuses []string
 			for _, other := range d.jobs {
-				if other.id != j.id && runsApply(other) {
+				switch {
+				case other.id == j.id:
+				case runsApply(other):
 					applies = append(applies, other.id)
+				case runsEntry(other, reuseRun):
+					reuses = append(reuses, other.id)
 				}
 			}
 			if len(applies) == 0 {
@@ -1113,10 +1128,17 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 				})
 				continue
 			}
-			findings = append(findings, judgeFindings(j.id, d.file, j, applies)...)
-			spec := judgeStep
+			if len(reuses) != 1 {
+				findings = append(findings, lintreport.Finding{
+					File: d.file, Line: j.line,
+					Message: fmt.Sprintf("job `%s` の workflow に、照合の job（make ci-sandbox-reuse）がちょうど1つ要ります（%d 件）。判定は照合の指示と apply の結果を照らします", j.id, len(reuses)),
+				})
+			}
+			findings = append(findings, judgeFindings(j.id, d.file, j, append(applies, reuses...))...)
+			spec := sandboxJudgeStep
 			spec.inline = download
 			findings = append(findings, stepFindings(j.id, d, j, spec)...)
+			findings = append(findings, headEnvFindings(j.id, d.file, j)...)
 		}
 	}
 	return findings
@@ -1322,6 +1344,25 @@ func sourceJobFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintre
 		}
 	}
 	return findings
+}
+
+// headEnvFindings は、sandbox への apply の判定の step の env の HEAD_SHA が、Pull Request の head の commit であることを
+// 検査します。判定は、省いた形の成功元の SHA をこの値と比べる。
+func headEnvFindings(id, file string, j wfJob) []lintreport.Finding {
+	_, steps := j.get("steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for _, st := range steps.Content {
+		if _, r := lookup(st, "run"); r == nil || r.Kind != yaml.ScalarNode || !makeTarget.MatchString(r.Value) {
+			continue
+		}
+		_, env := lookup(st, "env")
+		if _, v := lookup(env, "HEAD_SHA"); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != sandboxHeadEnv {
+			return []lintreport.Finding{{File: file, Line: st.Line, Message: fmt.Sprintf("job `%s` の判定の step の env の HEAD_SHA は `%s` にします", id, sandboxHeadEnv)}}
+		}
+	}
+	return nil
 }
 
 // runsApply は、job の steps に apply の CI の入口を起動する run: があるかを返します。

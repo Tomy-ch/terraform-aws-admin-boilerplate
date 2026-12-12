@@ -47,11 +47,19 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
    terraform apply
    ```
 
-3. Pull Request で実行するのは `terraform plan` までとする。Pull Request の時点で apply しない。例外は決定4 の sandbox への apply だけとする。その apply が当てる木は、リリース線か hotfix の線へ merge され、レビューを経た commit の木であり、そのことを ADR-0603 決定31 の検査（デフォルトブランチからの到達性と木の一致）が保証する。レビューを経ていない構成を Pull Request の時点で当てないという本決定の理由は、この例外でも保たれる。
+3. Pull Request で実行するのは `terraform plan` までとする。例外は決定4 の sandbox への apply だけとする。その apply が当てる木は、リリース線か hotfix の線へ merge され、レビューを経た commit の木とする。ADR-0603 決定31 の検査で、デフォルトブランチからの到達性と、merge の結果の木と head の木の一致を確かめる。同じ head の commit を運ぶ昇格の Pull Request は、決定4 に従って、その commit の sandbox への実 apply の成功を共有できる。各宛先は、その宛先について決定31 の検査と plan を通す。
 
 ### 実行の主体
 
-4. env ごとに、固定名の保護ブランチを1つ、その env のデプロイブランチとして置く。デプロイブランチへの merge の後、CI/CD がその env へ apply する。リリース線と hotfix の線は変更を集める線であり、デプロイブランチを持つ env へ apply しない。デプロイブランチは、宣言がそのブランチに名指す線のどれかがデフォルトブランチである間に、デフォルトブランチから到達できる commit を運ぶ Pull Request の merge だけで変更を受け取る（ADR-0603 決定31）。どの env にどのデプロイブランチを置くかは、分岐のパターンの単一宣言（ADR-0603 決定1）が持つ。例外として、検証の器（sandbox）はデプロイブランチを置かない。リリース線か hotfix の線からデプロイブランチへの Pull Request で、CI がその head の木を sandbox へ apply し、その成功をその Pull Request の merge の条件とする（ADR-0603 決定33）。sandbox は、リリースされていない変更を、デプロイブランチへ入る前に実際に apply して確かめる場所だからである。sandbox への apply は次に従う。sandbox の apply を1つの concurrency の group で直列にする。検証のための複製の作成と破棄（ADR-0401 決定14）は env への apply ではなく、sandbox の apply と別の group で行う。apply する head が、その Pull Request の head の線の先頭でなくなった run は、資格情報を取る前に失敗させる。ADR-0603 決定31 の検査の成功に依存させる。fork と Dependabot の Pull Request では、資格情報を取る前に失敗させる。
+4. env ごとに、固定名の保護ブランチを1つ、その env のデプロイブランチとして置く。デプロイブランチへの merge の後、CI/CD がその env へ apply する。リリース線と hotfix の線は変更を集める線であり、デプロイブランチを持つ env へ apply しない。デプロイブランチは、宣言がそのブランチに名指す線のどれかがデフォルトブランチである間に、デフォルトブランチから到達できる commit を運ぶ Pull Request の merge だけで変更を受け取る（ADR-0603 決定31）。どの env にどのデプロイブランチを置くかは、分岐のパターンの単一宣言（ADR-0603 決定1）が持つ。
+
+    検証の器（sandbox）はデプロイブランチを置かない。リリース線か hotfix の線からデプロイブランチへの Pull Request で、CI がその head の commit の木を sandbox へ実際に apply できたことを確かめ、その成功を merge の条件とする（ADR-0603 決定33）。sandbox は、リリースされていない変更をデプロイブランチへ入れる前に実際に apply して確かめる場所である。成功の確認は次に従う。
+
+    - sandbox への apply を行う workflow 全体を1つの concurrency の group で直列にする。照合はその排他を取った後に行い、同じ排他の下で省略または実 apply を判定する。検証のための複製の作成と破棄（ADR-0401 決定14）は別の group で行う。
+    - 照合と実 apply は、その run の Pull Request について ADR-0603 決定31 の検査が成功したことを要する。fork、Dependabot の起動、Dependabot が作成した Pull Request、および head がその線の先頭でなくなった run は、照合の前に拒む。実 apply を行う各 job でも、資格情報の取得前にこれらを拒む。照合には AWS の資格情報を与えず、base の commit の照合コードを使う。
+    - 共有できる成功元は、所定の sandbox apply workflow を、同じリポジトリの線から宣言上のデプロイブランチへの昇格の Pull Request が起動した run の、特定の attempt とする。その Pull Request が出所の検査と拒否条件を通り、identity root と workload root が同じ完全な head SHA を checkout し、その木をこの順に実際に apply して、ともに成功したことを確認する。成功元の Pull Request、run、attempt、head SHA を実行記録から追えることを要する。同名の check の成功と、照合による省略を、実 apply の実績に数えない。
+    - 照合時点で、その成功元より後に CI が sandbox への実 apply を開始していないことを確かめる。対象には、別の SHA、再実行、開始後に失敗または取り消された apply、片方の root だけに達した apply を含む。
+    - 以上を確認できたときは実 apply を省く。履歴を確かめた結果、有効な成功がなければ identity root、workload root の順に実 apply する。必要な記録の欠落、読み取りの失敗、開始順の不明により判定できないときは、照合を失敗させる。
 5. 人がローカル環境から本番環境へ直接 apply しない。
 6. apply 対象の Terraform コードは、merge された commit と一致しなければならない。決定4 の sandbox への apply では、線へ merge された Pull Request の head の commit がそれに当たる。plan を取得した commit と apply する commit が異なる経路を作らない。
 7. 本番相当の環境への適用に、承認を要する機構（environment protection 等）を用いてよい。
@@ -170,7 +178,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - 保証すること: 決定20 の一覧の属性を除き、実環境へ適用された構成が、デプロイブランチ上の commit に対応し、その木がリリース線でレビューされた commit の木と一致すること（ADR-0603 決定31 の検査が通った merge に限る）。適用が検証を通過した構成であること
 - 保証しないこと: Git 外で行われた変更が発生しないこと（検出のみを保証する）。検出から解消までの間、実態が Git と一致していること
 - 保証しないこと: apply の失敗から revert の merge まで、または後続の apply の成功までの間、実態が Git と一致していること。revert の apply が成功すること
-- 保証しないこと: sandbox への apply の成功が、merge の時点でその Pull Request の構成が sandbox に当たっていること。sandbox の state は1つで、別の線の Pull Request の apply が後から上書きしうる。成功が示すのは、その head の木が、その時点の sandbox の状態に対して apply できたことである（決定4）
+- 保証しないこと: sandbox への apply の成功が示すのは、その head の木を、実 apply 時点の sandbox の状態に対して適用できたことである。照合で成功を受け取った場合は、照合時点まで、その実 apply より後に CI が sandbox への実 apply を開始していないことも示す。照合後には別の線の apply が共通の sandbox を上書きし得る。CI の外からの変更、merge 時点の sandbox の状態、同じ SHA について実 apply の回数が常に1回になることは保証しない（決定4）
 - 保証しないこと: Terraform の外で作られ、宣言にも state にも無い resource（import 漏れを含む）を、drift として検出すること。plan はそれを扱わない
 - 保証しないこと: drift の定期実行が走ること。GitHub の schedule は遅延し、落とされ、public のリポジトリでは 60 日の無活動で無効になる。失敗と取り消しは通知する
 - 保証しないこと: 実行中の Task 定義の revision が、Terraform が登録した revision であること。発火側が登録した revision の中身が Terraform の宣言と一致すること（事後の検出のみ。決定23）
@@ -181,9 +189,10 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - Static Analysis: apply を行う workflow の契機が、デプロイブランチへの push と、ref や commit を入力に取らない手動の起動に限定されていること（ADR-0602 決定14）。push のブランチが宣言から生成されたものと一致すること（make repo-settings-check）
 - 整合の検査（required の deploy-source-check）: デプロイブランチへ入る Pull Request について、デフォルトブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と一致すること（決定4、ADR-0603 決定31）
 - 運用機構（make repo-settings-check）: 宣言で、デプロイブランチを持つ env がそれぞれちょうど1つのデプロイブランチを持ち、デプロイブランチが受け取る線が宣言の線であること（決定4）
-- Static Analysis: sandbox の apply の job が、Pull Request だけで起動し、1つの concurrency の group に属し、ADR-0603 決定31 の検査の成功に依存し、古い head と fork・Dependabot の Pull Request を資格情報の取得の前に拒むこと（決定4）
-- Static Analysis（make oidc-job-lint）: 検証のための複製を作り消す job が、sandbox の apply の group と別の concurrency の group に属すること（決定4）
-- Static Analysis: Pull Request 契機の workflow に apply が含まれないこと。決定3 の sandbox の例外を除く
+- Static Analysis で、Pull Request 契機の workflow に含まれる apply が決定3 の sandbox の例外に限られることを確かめる。
+- Static Analysis で、所定の昇格 Pull Request を受ける sandbox workflow 全体が1つの排他を持ち、照合と実 apply が出所の検査を含む前提 job の成功に依存することを確かめる。照合は base SHA のコードを読み取り権限だけで実行し、照合前と各 root の資格情報取得前に決定4 の拒否を行うことを確かめる。実 apply は照合が成功して実行を指示した場合に限り、両 root が PR の同じ完全な head SHA を checkout し、identity の成功に続いて workload を実行することを確かめる。
+- `make oidc-job-lint` で、検証のための複製を作成・破棄する job の concurrency の group が sandbox apply の group と異なることを確かめる。
+- 照合器の単体テストで、成功元の PR・workflow・run・attempt・実 apply の SHA と順序、全 SHA を通じた後続の実 apply の有無を照合することを確かめる。後続の失敗・取消し・片側実行、古い run の再実行、省略した run、読み取りの失敗・記録の欠落を含め、実 apply・省略・照合失敗の各結果を検査する（決定4）。
 - Static Analysis: 検証ジョブの実行順序が決定9 を満たすこと
 - Static Analysis（make oidc-job-lint）: plan の job を持つ root ごとに drift の job がちょうど1つあり、schedule と入力の無い手動の起動だけで起動し、資格情報を取る前に env のデプロイブランチの先頭の commit を checkout し、結果を GitHub の issue と通知に残すこと（報告の job と失敗・drift の通知の job の存在と `if:` の形）
 - Static Analysis: リポジトリへの書き込みの資格情報（`contents: write`）を持つ job が、決定18 の形に限られること（`make contents-write-lint`）
