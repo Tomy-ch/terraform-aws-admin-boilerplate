@@ -103,6 +103,11 @@ jobs:
 jobs:
   deploy-source-check:
     runs-on: x
+    steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - run: make deploy-source-check RUNNER_MODE=host
 `,
 		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n",
 		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n",

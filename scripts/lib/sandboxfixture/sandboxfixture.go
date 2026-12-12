@@ -603,6 +603,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: Check the source of the deploy branch
         run: make deploy-source-check RUNNER_MODE=host
 `,
@@ -623,6 +626,9 @@ jobs:
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
       - name: Check the source of the deploy branch
         run: make deploy-source-check RUNNER_MODE=host
 `,

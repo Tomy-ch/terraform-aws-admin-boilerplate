@@ -161,7 +161,11 @@ ruleset が直接 required とする context は、merge の前に**報告され
 - plan の context（`checks.json` の `plan_env` を持つ検査の `contexts`）`plan-<env>-<root>` を報告する判定の job が、同じ
   workflow の `make ci-plan-<env>-<root>` を走らせる plan の本体の job だけを `needs` に持ち、`if:` が `always()` で、
   `make ci-needs-judge` だけで判定すること（sandbox への apply の判定の job と同じ形）。同じ workflow に本体がちょうど
-  1つ無いことも落とす（「plan の job」）
+  1つ無いことも落とす（「plan の job」）。逆向きに、`pull_request` で起動する workflow の plan の本体が宣言の context を
+  持たないことも落とす
+- 宛先1つの ruleset だけが required とする context の workflow が、`pull_request` だけで起動し、`branches:` の印を持つこと
+- 出所の検査の context を報告する job が、`needs`・`if:`・`continue-on-error` を持たず、base の commit を checkout して
+  `make deploy-source-check RUNNER_MODE=host` だけの step を無条件に1つ持つこと
 
 ### gate が呼ぶ workflow
 

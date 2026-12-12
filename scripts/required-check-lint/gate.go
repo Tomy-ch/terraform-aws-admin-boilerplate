@@ -37,6 +37,11 @@ const (
 	// needsJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0603 決定33）。
 	needsJudgeRun = "make ci-needs-judge RUNNER_MODE=host"
 	needsEnv      = "${{ toJSON(needs) }}"
+	// sourceContext・sourceRun・sourceBaseRef は、出所の検査の context の名前（と、その接頭辞）、その job の判定の
+	// step の run:、checkout する commit（ADR-0603 決定31）。
+	sourceContext = "deploy-source-check"
+	sourceRun     = "make deploy-source-check RUNNER_MODE=host"
+	sourceBaseRef = "${{ github.event.pull_request.base.sha }}"
 
 	linesRulesetFile  = "lines.json"
 	deployRulesetStem = "deploy-"
@@ -52,6 +57,8 @@ var (
 	branchSetMarker = regexp.MustCompile(`#\s*branch-set:\s*(\S+)\s*$`)
 	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
 	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge)\b`)
+	// planRun は、plan の入口をそのまま起動する run: の行。1つ目の部分一致が `plan-<env>-<root>` である。
+	planRun = regexp.MustCompile(`^make ci-(plan-[a-z0-9-]+) RUNNER_MODE=host$`)
 	// applyRun は、run: のうち apply の CI の入口（make ci-apply-<env>-<root>）を起動する部分。
 	applyRun = regexp.MustCompile(`\bmake\b.*\bci-apply-[a-z0-9-]+`)
 	// secretRef は、call-* の job の secrets: に置ける値。呼ぶ側の secret を1つ名指す。
@@ -175,7 +182,8 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 
 	findings = append(findings, calledFindings(in, byName, failed)...)
 	findings = append(findings, sandboxJudgeFindings(docs, in.download)...)
-	findings = append(findings, planJudgeFindings(in.decl, docs, in.download)...)
+	findings = append(findings, planJudgeFindings(in.decl, in.checksPath, docs, in.download)...)
+	findings = append(findings, sourceJobFindings(in.contexts, docs)...)
 
 	contexts := map[string]bool{}
 	for _, c := range in.contexts {
@@ -499,7 +507,9 @@ func linesRulesetFindings(in gateInput) []lintreport.Finding {
 
 // directJobFindings は、直接 required の context を報告する job 1つを検査します。set は、その workflow の
 // pull_request の branches に置ける印の集合（[rulesetSet]）。線の検証の workflow の起動条件は
-// [lineVerifyTriggerFindings] が見る。
+// [lineVerifyTriggerFindings] が見る。set が宛先1つ（deploy-env:<env>）なら、workflow の起動を pull_request だけにし、
+// その branches の印を必須にする —— branches が無いか、ほかのイベントでも起動すると、同じ head の commit のほかの
+// 宛先の run が、その宛先の名前の check を付ける。
 func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string) string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -527,19 +537,32 @@ func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string)
 		add(1, "の workflow に pull_request トリガーがありません")
 		return findings
 	}
+	_, single := workflow.DeployEnvOf(set)
+	if single {
+		for _, e := range d.events {
+			if e.name != "pull_request" {
+				add(e.line, "の workflow が %s でも起動します。宛先1つの context の workflow は pull_request だけで起動します", e.name)
+			}
+		}
+	}
 	if emptyEvent(pr.value) {
+		if single {
+			add(pr.line, "の workflow の pull_request に branches がありません。印 `# branch-set: %s` で宛先1つに限ります", set)
+		}
 		return findings
 	}
 	if pr.value.Kind != yaml.MappingNode {
 		add(pr.line, "の workflow の pull_request の値を読めません。フィルタを置くならマッピングで書きます")
 		return findings
 	}
+	branched := false
 	for i := 0; i+1 < len(pr.value.Content); i += 2 {
 		k := pr.value.Content[i]
 		switch k.Value {
 		case "paths", "paths-ignore", "branches-ignore":
 			add(k.Line, "の pull_request に `%s` が残っています（起動しなかった check は未報告のままマージを止めます）", k.Value)
 		case "branches":
+			branched = true
 			var m []string
 			if k.Line >= 1 && k.Line <= len(d.lines) {
 				m = branchSetMarker.FindStringSubmatch(d.lines[k.Line-1])
@@ -553,6 +576,9 @@ func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string)
 				add(k.Line, "の pull_request の branches の印は `# branch-set: %s` にします（実際: %s）。context を required とする ruleset の対象と同じ集合です", set, m[1])
 			}
 		}
+	}
+	if single && !branched {
+		add(pr.line, "の workflow の pull_request に branches がありません。印 `# branch-set: %s` で宛先1つに限ります", set)
 	}
 	return findings
 }
@@ -1063,30 +1089,50 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 }
 
 // planJudgeFindings は、plan の context（checks.json の plan_env を持つ検査の contexts）を報告する job が、判定の job で
-// あることを検査します（ADR-0603 決定18・35）。context `plan-<env>-<root>` の判定の job は、同じ workflow の
-// `make ci-plan-<env>-<root>` を走らせる job（本体）だけを needs に持ち、if: を always() にし、make ci-needs-judge
-// だけで判定する。本体を required の context にすると、検出の job の失敗で skip された本体が成功として数えられる。
-// 同じ workflow に本体がちょうど1つ無ければ違反にする。報告する job が無いことは [directFindings] が見る。
-func planJudgeFindings(decl checksdecl.Decl, docs []wfDoc, download gomodules.Download) []lintreport.Finding {
+// あることを検査します（ADR-0603 決定18・35）。context は `plan-<plan_env>-<root>` の形に限る。その判定の job は、
+// 同じ workflow の `make ci-plan-<env>-<root> RUNNER_MODE=host` を走らせる job（本体）だけを needs に持ち、if: を
+// always() にし、make ci-needs-judge だけで判定する。本体を required の context にすると、検出の job の失敗で skip
+// された本体が成功として数えられる。同じ workflow に本体がちょうど1つ無ければ違反にする。逆向きに、pull_request で
+// 起動する workflow の本体が、宣言の context を持たないことも落とす —— 宣言から落ちた root の plan は、赤でも
+// merge を止めない。報告する job が無いことは [directFindings] が見る。
+func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, download gomodules.Download) []lintreport.Finding {
+	var findings []lintreport.Finding
 	contexts := map[string]bool{}
 	for _, c := range decl.Checks {
 		if c.PlanEnv == "" {
 			continue
 		}
 		for _, ctx := range c.Contexts {
+			root, ok := strings.CutPrefix(ctx, "plan-"+c.PlanEnv+"-")
+			if !ok || root == "" {
+				findings = append(findings, lintreport.Finding{
+					File: checksPath, Line: 1,
+					Message: fmt.Sprintf("検査 `%s` の context `%s` は `plan-%s-<root>` の形にします。判定の job が待つ本体を、plan の入口から決めます", c.Name, ctx, c.PlanEnv),
+				})
+				continue
+			}
 			contexts[ctx] = true
 		}
 	}
-	var findings []lintreport.Finding
 	for _, d := range docs {
+		_, pr := d.event("pull_request")
 		for _, j := range d.jobs {
+			if pr && !contexts[j.id] {
+				for _, ctx := range planEntries(j) {
+					if !contexts[ctx] {
+						findings = append(findings, lintreport.Finding{
+							File: d.file, Line: j.line,
+							Message: fmt.Sprintf("job `%s` は Pull Request で make ci-%s を走らせますが、%s の plan_env を持つ検査の contexts に `%s` がありません。その plan は merge を止めません", j.id, ctx, checksPath, ctx),
+						})
+					}
+				}
+			}
 			if !contexts[j.id] {
 				continue
 			}
-			entry := regexp.MustCompile(`\bmake\b.*\bci-` + regexp.QuoteMeta(j.id) + `(?:\s|$)`)
 			var bodies []string
 			for _, other := range d.jobs {
-				if other.id != j.id && runsEntry(other, entry) {
+				if other.id != j.id && slices.Contains(planEntries(other), j.id) {
 					bodies = append(bodies, other.id)
 				}
 			}
@@ -1101,6 +1147,88 @@ func planJudgeFindings(decl checksdecl.Decl, docs []wfDoc, download gomodules.Do
 			spec := judgeStep
 			spec.inline = download
 			findings = append(findings, stepFindings(j.id, d, j, spec)...)
+		}
+	}
+	return findings
+}
+
+// planEntries は、job の steps の run: のうち、plan の入口をそのまま起動する行（`make ci-plan-<x> RUNNER_MODE=host`）の
+// `plan-<x>` を返します。ほかのコマンドの引数や表示の中の入口の名前は数えない。
+func planEntries(j wfJob) []string {
+	_, steps := j.get("steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		return nil
+	}
+	var out []string
+	for _, st := range steps.Content {
+		_, r := lookup(st, "run")
+		if r == nil || r.Kind != yaml.ScalarNode {
+			continue
+		}
+		for line := range strings.SplitSeq(r.Value, "\n") {
+			if m := planRun.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
+				out = append(out, m[1])
+			}
+		}
+	}
+	return out
+}
+
+// sourceJobFindings は、出所の検査の context（deploy-source-check と deploy-source-check-<env>）を報告する job が、
+// skip も失敗の無視もせずに、Pull Request の base の commit で make deploy-source-check を走らせる形であることを
+// 検査します（ADR-0603 決定31）。needs や if: を持つと、先行の job の失敗や条件で skip された job が、出所を調べない
+// まま required を成功として満たす。
+func sourceJobFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintreport.Finding {
+	names := map[string]bool{}
+	for _, c := range contexts {
+		if c.Name == sourceContext || strings.HasPrefix(c.Name, sourceContext+"-") {
+			names[c.Name] = true
+		}
+	}
+	var findings []lintreport.Finding
+	for _, d := range docs {
+		for _, j := range d.jobs {
+			if !names[j.id] {
+				continue
+			}
+			add := func(line int, format string, args ...any) {
+				findings = append(findings, lintreport.Finding{File: d.file, Line: line, Message: fmt.Sprintf("出所の検査の job `%s` ", j.id) + fmt.Sprintf(format, args...)})
+			}
+			for _, key := range []string{"needs", "if", "continue-on-error"} {
+				if k, _ := j.get(key); k != nil {
+					add(k.Line, "に %s: を置けません。skip されたか失敗を無視した job が、出所を調べないまま required を満たします", key)
+				}
+			}
+			_, steps := j.get("steps")
+			if steps == nil || steps.Kind != yaml.SequenceNode {
+				add(j.line, "に steps がありません")
+				continue
+			}
+			checks, base := 0, false
+			for _, st := range steps.Content {
+				if _, u := lookup(st, "uses"); u != nil && strings.HasPrefix(u.Value, "actions/checkout@") {
+					_, with := lookup(st, "with")
+					if _, ref := lookup(with, "ref"); ref != nil && strings.TrimSpace(ref.Value) == sourceBaseRef {
+						base = true
+					}
+				}
+				_, r := lookup(st, "run")
+				if r == nil || strings.TrimSpace(r.Value) != sourceRun {
+					continue
+				}
+				checks++
+				for _, key := range []string{"if", "continue-on-error"} {
+					if k, _ := lookup(st, key); k != nil {
+						add(k.Line, "の `%s` の step に %s: を置けません", sourceRun, key)
+					}
+				}
+			}
+			if checks != 1 {
+				add(j.line, "に `%s` だけを走らせる step が 1 件必要です（実際: %d）", sourceRun, checks)
+			}
+			if !base {
+				add(j.line, "は actions/checkout の with.ref を `%s` にします。検査のコードと宣言は base の commit のものを使います", sourceBaseRef)
+			}
 		}
 	}
 	return findings

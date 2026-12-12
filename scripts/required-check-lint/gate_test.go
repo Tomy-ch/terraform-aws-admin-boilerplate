@@ -651,6 +651,35 @@ func Test_directFindings(t *testing.T) {
 		})
 	}
 
+	// branches が無いか、ほかのイベントでも起動すると、同じ head の commit のほかの宛先の run がこの宛先の名前の check を付ける。
+	t.Run("宛先1つの ruleset の context の workflow に branches が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{
+			"on:\n  pull_request:\n" + devTypes + "jobs:\n  plan-dev-identity:\n    runs-on: x\n",
+			"on:\n  pull_request:\njobs:\n  plan-dev-identity:\n    runs-on: x\n",
+		} {
+			got := messages(directFindings(onlyDev, []wfDoc{parsed(t, "wf/x.yaml", src)}, devDecl))
+			assert.Contains(t, got, "の workflow の pull_request に branches がありません。印 `# branch-set: deploy-env:dev` で宛先1つに限ります", src)
+		}
+	})
+
+	t.Run("宛先1つの ruleset の context の workflow が pull_request のほかでも起動すれば違反", func(t *testing.T) {
+		t.Parallel()
+		d := devOf("deploy-env:dev", devTypes)
+		src := strings.Join(d.lines, "\n")
+		src = strings.Replace(src, "on:\n", "on:\n  push:\n  workflow_dispatch:\n", 1)
+		got := messages(directFindings(onlyDev, []wfDoc{parsed(t, "wf/x.yaml", src)}, devDecl))
+		assert.Contains(t, got, "の workflow が push でも起動します")
+		assert.Contains(t, got, "の workflow が workflow_dispatch でも起動します")
+	})
+
+	t.Run("全宛先の context の workflow は branches を省いてもよい", func(t *testing.T) {
+		t.Parallel()
+		all := []requiredchecks.Context{{Name: "plan-dev-identity", File: "r/deploy-develop.json"}, {Name: "plan-dev-identity", File: "r/deploy-admin.json"}}
+		d := parsed(t, "wf/x.yaml", "on:\n  pull_request:\n"+devTypes+"jobs:\n  plan-dev-identity:\n    runs-on: x\n")
+		assert.Empty(t, messages(directFindings(all, []wfDoc{d}, devDecl)))
+	})
+
 	t.Run("宛先1つの ruleset の context の workflow にも types の edited を課す", func(t *testing.T) {
 		t.Parallel()
 		got := messages(directFindings(onlyDev, []wfDoc{devOf("deploy-env:dev", "    types: [opened, synchronize, reopened]\n")}, devDecl))
@@ -1705,13 +1734,49 @@ func Test_planJudgeFindings(t *testing.T) {
 
 	t.Run("判定の job が本体だけを待ち、make ci-needs-judge だけで判定すれば違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, messages(planJudgeFindings(planDecl, []wfDoc{doc(t, "", "")}, gomodules.Download{})))
+		assert.Empty(t, messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "", "")}, gomodules.Download{})))
 	})
 
-	t.Run("plan_env を持たない検査の contexts は対象にしない", func(t *testing.T) {
+	t.Run("plan_env を持たない検査の contexts は判定の対象にせず、Pull Request の本体を宣言の外として落とす", func(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "x", Workflow: "x.yaml", Contexts: []string{"plan-dev-identity"}}}}
-		assert.Empty(t, planJudgeFindings(decl, []wfDoc{doc(t, "run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "run: echo\n  run-plan-dev-workload")}, gomodules.Download{}))
+		got := messages(planJudgeFindings(decl, "checks.json", []wfDoc{doc(t, "run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "run: echo\n  run-plan-dev-workload")}, gomodules.Download{}))
+		assert.Contains(t, got, "job `run-plan-dev-identity` は Pull Request で make ci-plan-dev-identity を走らせますが、checks.json の plan_env を持つ検査の contexts に `plan-dev-identity` がありません")
+		assert.NotContains(t, got, "判定の step")
+	})
+
+	// 宣言から1つの root の context が落ちると、その root の plan は赤でも merge を止めない。
+	t.Run("宣言から root の context が落ちれば、その本体を違反にする", func(t *testing.T) {
+		t.Parallel()
+		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{"plan-dev-identity"}}}}
+		got := planJudgeFindings(decl, "checks.json", []wfDoc{doc(t, "", "")}, gomodules.Download{})
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `run-plan-dev-workload` は Pull Request で make ci-plan-dev-workload を走らせますが")
+	})
+
+	t.Run("gate が呼ぶ workflow（pull_request で起動しない）の plan は、宣言の context を求めない", func(t *testing.T) {
+		t.Parallel()
+		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev"}}}
+		called := parsed(t, "wf/terraform-plan-dev.yaml", "on:\n  workflow_call:\njobs:\n  dev-identity:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-identity RUNNER_MODE=host\n")
+		assert.Empty(t, planJudgeFindings(decl, "checks.json", []wfDoc{called}, gomodules.Download{}))
+	})
+
+	t.Run("context が plan-<plan_env>-<root> の形でなければ違反", func(t *testing.T) {
+		t.Parallel()
+		for _, ctx := range []string{"plan-stg-identity", "dev-identity", "plan-dev-"} {
+			decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{ctx}}}}
+			got := messages(planJudgeFindings(decl, "checks.json", nil, gomodules.Download{}))
+			assert.Contains(t, got, "検査 `terraform-plan-dev` の context `"+ctx+"` は `plan-dev-<root>` の形にします", ctx)
+		}
+	})
+
+	// 入口の名前を表示するだけの job を本体と数えると、判定は表示の成功を待つ。
+	t.Run("入口の名前を引数や表示に持つだけの job は本体に数えない", func(t *testing.T) {
+		t.Parallel()
+		for _, run := range []string{"echo make ci-plan-dev-identity RUNNER_MODE=host", "make ci-plan-dev-identity RUNNER_MODE=host || true", "make -n ci-plan-dev-identity RUNNER_MODE=host"} {
+			got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: "+run+"\n")}, gomodules.Download{}))
+			assert.Contains(t, got, "make ci-plan-dev-identity を走らせる plan の job（本体）が 1 件必要です（実際: 0）", run)
+		}
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
@@ -1730,20 +1795,20 @@ func Test_planJudgeFindings(t *testing.T) {
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
-			assert.Contains(t, messages(planJudgeFindings(planDecl, []wfDoc{doc(t, c.from, c.to)}, gomodules.Download{})), c.want)
+			assert.Contains(t, messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, c.from, c.to)}, gomodules.Download{})), c.want)
 		})
 	}
 
 	// 本体が無い判定の job は、何も見ずに合格を報告する。
 	t.Run("同じ workflow に本体が無ければ違反", func(t *testing.T) {
 		t.Parallel()
-		got := messages(planJudgeFindings(planDecl, []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: echo\n")}, gomodules.Download{}))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: echo\n")}, gomodules.Download{}))
 		assert.Contains(t, got, "job `plan-dev-identity` の workflow に、make ci-plan-dev-identity を走らせる plan の job（本体）が 1 件必要です（実際: 0）")
 	})
 
 	t.Run("本体が2つ在れば違反", func(t *testing.T) {
 		t.Parallel()
-		got := messages(planJudgeFindings(planDecl, []wfDoc{doc(t, "      - run: make ci-plan-dev-workload RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n")}, gomodules.Download{}))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-workload RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n")}, gomodules.Download{}))
 		assert.Contains(t, got, "make ci-plan-dev-identity を走らせる plan の job（本体）が 1 件必要です（実際: 2）")
 	})
 
@@ -1751,14 +1816,14 @@ func Test_planJudgeFindings(t *testing.T) {
 	t.Run("判定の job が自分で plan を走らせれば、本体に数えずに違反", func(t *testing.T) {
 		t.Parallel()
 		self := doc(t, "        run: make ci-needs-judge RUNNER_MODE=host\n  run-plan-dev-workload", "        run: make ci-plan-dev-identity RUNNER_MODE=host\n  run-plan-dev-workload")
-		got := messages(planJudgeFindings(planDecl, []wfDoc{self}, gomodules.Download{}))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{self}, gomodules.Download{}))
 		assert.Contains(t, got, "job `plan-dev-identity` の steps に make の入口を起動する step は 1 件必要です（実際: 0）")
 		assert.NotContains(t, got, "（本体）が 1 件必要です")
 	})
 
 	t.Run("入口の名前の前方だけ一致する job は本体に数えない", func(t *testing.T) {
 		t.Parallel()
-		got := messages(planJudgeFindings(planDecl, []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity-x RUNNER_MODE=host\n")}, gomodules.Download{}))
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", "      - run: make ci-plan-dev-identity-x RUNNER_MODE=host\n")}, gomodules.Download{}))
 		assert.Contains(t, got, "（実際: 0）")
 	})
 }
@@ -1866,4 +1931,108 @@ func Test_canonicalSet(t *testing.T) {
 			assert.Equal(t, c.want, canonicalSet(c.b)(c.set))
 		})
 	}
+}
+
+// editorconfig-checker-disable -- raw string の fixture は埋め込んだ YAML の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+
+// sourceWorkflow は、出所の検査の job を1つ持つ workflow。
+const sourceWorkflow = `on:
+  pull_request:
+jobs:
+  deploy-source-check-dev:
+    runs-on: x
+    steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - name: Check the source of the deploy branch
+        run: make deploy-source-check RUNNER_MODE=host
+`
+
+// editorconfig-checker-enable
+
+func Test_sourceJobFindings(t *testing.T) {
+	t.Parallel()
+
+	ctx := []requiredchecks.Context{{Name: "deploy-source-check-dev", File: "r/deploy-develop.json"}}
+	doc := func(t *testing.T, from, to string) wfDoc {
+		t.Helper()
+		src := sourceWorkflow
+		if from != "" {
+			require.Contains(t, src, from)
+			src = strings.Replace(src, from, to, 1)
+		}
+		return parsed(t, "wf/deploy-gate-dev.yaml", src)
+	}
+
+	t.Run("base の commit で make deploy-source-check を無条件に走らせれば違反0件", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, messages(sourceJobFindings(ctx, []wfDoc{doc(t, "", "")})))
+	})
+
+	// skip された出所の検査は、出所を調べないまま required を満たす。
+	for name, c := range map[string]struct{ from, to, want string }{
+		"job に needs を置く":                  {"    runs-on: x\n", "    needs: other\n    runs-on: x\n", "に needs: を置けません"},
+		"job に if を置く":                     {"    runs-on: x\n", "    if: ${{ github.base_ref == 'develop' }}\n    runs-on: x\n", "に if: を置けません"},
+		"job に continue-on-error を置く":      {"    runs-on: x\n", "    continue-on-error: true\n    runs-on: x\n", "に continue-on-error: を置けません"},
+		"判定の step に if を置く":                {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        if: false\n", "の step に if: を置けません"},
+		"判定の step に continue-on-error を置く": {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        continue-on-error: true\n", "の step に continue-on-error: を置けません"},
+		"判定の step に後続のコマンドを置く":             {"run: make deploy-source-check RUNNER_MODE=host", "run: make deploy-source-check RUNNER_MODE=host || true", "だけを走らせる step が 1 件必要です（実際: 0）"},
+		"判定の step を2つ置く":                   {"      - name: Check the source of the deploy branch\n", "      - run: make deploy-source-check RUNNER_MODE=host\n      - name: Check the source of the deploy branch\n", "（実際: 2）"},
+		"head の commit を checkout する":      {"ref: ${{ github.event.pull_request.base.sha }}", "ref: ${{ github.event.pull_request.head.sha }}", "は actions/checkout の with.ref を"},
+		"checkout に ref が無い":               {"        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n", "", "は actions/checkout の with.ref を"},
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, messages(sourceJobFindings(ctx, []wfDoc{doc(t, c.from, c.to)})), c.want)
+		})
+	}
+
+	t.Run("steps が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/x.yaml", "on:\n  pull_request:\njobs:\n  deploy-source-check-dev:\n    runs-on: x\n")
+		assert.Contains(t, messages(sourceJobFindings(ctx, []wfDoc{d})), "に steps がありません")
+	})
+
+	t.Run("共通の deploy-source-check も同じ形を求める", func(t *testing.T) {
+		t.Parallel()
+		d := doc(t, "  deploy-source-check-dev:\n    runs-on: x\n", "  deploy-source-check:\n    needs: other\n    runs-on: x\n")
+		got := messages(sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check", File: "r/deploy-develop.json"}}, []wfDoc{d}))
+		assert.Contains(t, got, "出所の検査の job `deploy-source-check` に needs: を置けません")
+	})
+
+	t.Run("required でない名前の job と、出所の検査でない required は対象にしない", func(t *testing.T) {
+		t.Parallel()
+		d := doc(t, "    steps:\n", "    needs: other\n    steps:\n")
+		assert.Empty(t, sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check-prd", File: "r/deploy-production.json"}, {Name: "line-gate", File: "r/deploy-develop.json"}}, []wfDoc{d}))
+	})
+}
+
+func Test_planEntries(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		steps string
+		want  []string
+	}{
+		"入口をそのまま起動する行を返す":      {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", []string{"plan-dev-identity"}},
+		"複数行の run: の中の行も返す":    {"      - run: |\n          set -e\n          make ci-plan-dev-workload RUNNER_MODE=host\n", []string{"plan-dev-workload"}},
+		"表示の引数の入口は返さない":        {"      - run: echo make ci-plan-dev-identity RUNNER_MODE=host\n", nil},
+		"後続のコマンドを持つ行は返さない":     {"      - run: make ci-plan-dev-identity RUNNER_MODE=host || true\n", nil},
+		"RUNNER_MODE が違えば返さない": {"      - run: make ci-plan-dev-identity RUNNER_MODE=container\n", nil},
+		"apply の入口は返さない":       {"      - run: make ci-apply-dev-identity RUNNER_MODE=host\n", nil},
+		"name: の入口は返さない":       {"      - name: make ci-plan-dev-identity RUNNER_MODE=host\n        run: echo\n", nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    runs-on: x\n    steps:\n"+c.steps).jobs[0]
+			assert.Equal(t, c.want, planEntries(j))
+		})
+	}
+
+	t.Run("steps の無い job は何も返さない", func(t *testing.T) {
+		t.Parallel()
+		j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n").jobs[0]
+		assert.Empty(t, planEntries(j))
+	})
 }
