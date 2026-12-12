@@ -34,7 +34,10 @@ var (
 	reuseBody = []string{"make ci-sandbox-reuse RUNNER_MODE=host"}
 	// reuseOutput は、照合の job の outputs の1行。値は照合の step の同じ名前の出力である。
 	reuseOutput = regexp.MustCompile(`^ {6}([a-z][a-z0-9-]*):[ \t]*\$\{\{ steps\.reuse\.outputs\.([a-z][a-z0-9-]*) \}\}[ \t]*$`)
-	setupGoUses = regexp.MustCompile(`(?i)^ {6}(?:- | {2})uses:[ \t]*["']?actions/setup-go@`)
+	// reuseOutputs は、照合の job の outputs に要る出力。apply の job が decision を、判定（scripts/ci-gate の sandbox）が
+	// decision と成功元の値を読む。
+	reuseOutputs = []string{"decision", "source-run", "source-attempt", "source-sha", "source-pr"}
+	setupGoUses  = regexp.MustCompile(`(?i)^ {6}(?:- | {2})uses:[ \t]*["']?actions/setup-go@`)
 	// checkoutWith と setupGoWith は、照合の job の checkout と setup-go の with: に置ける key。token などの資格情報を
 	// action に渡させない。checkout の persist-credentials は false に限る。
 	checkoutWith = []string{"ref", "fetch-depth", "persist-credentials"}
@@ -278,9 +281,11 @@ func checkReuseStep(step workflow.Step, jobID string, finding func(int, string, 
 	return findings
 }
 
-// checkReuseOutputs は、照合の job の outputs が照合の step の同じ名前の出力だけを持ち、decision を持つことを検査します。
+// checkReuseOutputs は、照合の job の outputs が照合の step の同じ名前の出力だけを持ち、[reuseOutputs] をすべて持つことを
+// 検査します。
 func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	in, decision := false, false
+	in := false
+	seen := map[string]bool{}
 	var findings []lintreport.Finding
 	for _, l := range reuse.Lines {
 		switch {
@@ -298,10 +303,12 @@ func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lin
 			findings = append(findings, finding(l.Number, "照合の job %s の outputs は、照合の step（id: %s）の同じ名前の出力だけにしてください", reuse.ID, reuseStepID))
 			continue
 		}
-		decision = decision || m[1] == "decision"
+		seen[m[1]] = true
 	}
-	if !decision {
-		findings = append(findings, finding(reuse.Number, "照合の job %s の outputs に decision: ${{ steps.reuse.outputs.decision }} を置いてください。apply の job がそれを読みます", reuse.ID))
+	for _, name := range reuseOutputs {
+		if !seen[name] {
+			findings = append(findings, finding(reuse.Number, "照合の job %s の outputs に %s: ${{ steps.reuse.outputs.%s }} を置いてください。apply の job と判定がそれを読みます", reuse.ID, name, name))
+		}
 	}
 	return findings
 }

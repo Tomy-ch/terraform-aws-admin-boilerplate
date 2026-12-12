@@ -2110,6 +2110,7 @@ func Test_sourceJobFindings(t *testing.T) {
 		"job に continue-on-error を置く":        {"    runs-on: x\n", "    continue-on-error: true\n    runs-on: x\n", "に continue-on-error: を置けません"},
 		"判定の step に if を置く":                  {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        if: false\n", "の step に if: を置けません"},
 		"判定の step に continue-on-error を置く":   {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        continue-on-error: true\n", "の step に continue-on-error: を置けません"},
+		"判定の step に後続のコマンドを置く":               {"run: make deploy-source-check RUNNER_MODE=host", "run: make deploy-source-check RUNNER_MODE=host || true", "だけを走らせる step が 1 件必要です（実際: 0）"},
 		"判定の step を2つ置く":                     {"      - name: Check the source of the deploy branch\n", "      - run: make deploy-source-check RUNNER_MODE=host\n      - name: Check the source of the deploy branch\n", "（実際: 2）"},
 		"head の commit を checkout する":        {"ref: ${{ github.event.pull_request.base.sha }}", "ref: ${{ github.event.pull_request.head.sha }}", "の actions/checkout を、if: も continue-on-error: も持たずにちょうど1つ置きます"},
 		"checkout に ref が無い":                 {"        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n", "", "の actions/checkout を、if: も continue-on-error: も持たずにちょうど1つ置きます"},

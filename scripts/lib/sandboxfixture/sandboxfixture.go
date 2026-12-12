@@ -392,7 +392,10 @@ jobs:
       pull-requests: read
     outputs:
       decision: ${{ steps.reuse.outputs.decision }}
+      source-run: ${{ steps.reuse.outputs.source-run }}
+      source-attempt: ${{ steps.reuse.outputs.source-attempt }}
       source-sha: ${{ steps.reuse.outputs.source-sha }}
+      source-pr: ${{ steps.reuse.outputs.source-pr }}
     steps:
       - name: Refuse untrusted Pull Requests
         id: refuse-untrusted

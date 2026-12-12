@@ -290,10 +290,14 @@ func Test_checkReuseOutputs(t *testing.T) {
 		assert.Empty(t, check(t, sandboxTree()))
 	})
 	for name, c := range map[string]struct{ from, to, want string }{
-		"decision を外す":      {"      decision: ${{ steps.reuse.outputs.decision }}\n", "", "outputs に decision:"},
-		"decision に固定の値を置く": {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: reuse\n", "同じ名前の出力だけ"},
-		"別の名前の出力を写す":        {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.reuse.outputs.observed }}\n", "同じ名前の出力だけ"},
-		"別の step の出力を写す":    {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.other.outputs.decision }}\n", "同じ名前の出力だけ"},
+		"decision を外す":       {"      decision: ${{ steps.reuse.outputs.decision }}\n", "", "outputs に decision:"},
+		"source-run を外す":     {"      source-run: ${{ steps.reuse.outputs.source-run }}\n", "", "outputs に source-run:"},
+		"source-attempt を外す": {"      source-attempt: ${{ steps.reuse.outputs.source-attempt }}\n", "", "outputs に source-attempt:"},
+		"source-sha を外す":     {"      source-sha: ${{ steps.reuse.outputs.source-sha }}\n", "", "outputs に source-sha:"},
+		"source-pr を外す":      {"      source-pr: ${{ steps.reuse.outputs.source-pr }}\n", "", "outputs に source-pr:"},
+		"decision に固定の値を置く":  {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: reuse\n", "同じ名前の出力だけ"},
+		"別の名前の出力を写す":         {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.reuse.outputs.observed }}\n", "同じ名前の出力だけ"},
+		"別の step の出力を写す":     {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.other.outputs.decision }}\n", "同じ名前の出力だけ"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
