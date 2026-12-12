@@ -1474,7 +1474,7 @@ func sandboxDoc(t *testing.T, from, to string) wfDoc {
 func Test_sandboxJudgeFindings(t *testing.T) {
 	t.Parallel()
 
-	t.Run("判定の job が apply の job のすべてを待ち、make ci-needs-judge だけで判定すれば違反0件", func(t *testing.T) {
+	t.Run("判定の job が照合と apply の job のすべてを待ち、決まった判定の step で判定すれば違反0件", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, messages(sandboxJudgeFindings([]wfDoc{sandboxDoc(t, "", "")}, sandboxfixture.Download(t))))
 	})
@@ -1507,15 +1507,20 @@ func Test_sandboxJudgeFindings(t *testing.T) {
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
-		"needs から apply の job を1つ外す":      {"    needs: [apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [apply-sandbox-workload]\n    if: ${{ always() }}", "の needs: に `apply-sandbox-identity` がありません"},
-		"needs に apply でない job を置く":       {"    needs: [apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [apply-sandbox-identity, apply-sandbox-workload, sandbox-source-check]\n    if: ${{ always() }}", "の needs: の `sandbox-source-check` は宣言から導かれない job です"},
-		"if: が always() でない":              {"    if: ${{ always() }}\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}", "    if: ${{ !cancelled() }}\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}", "の if: は always() にします"},
-		"判定の step が gate の入口を起動する":        {"run: make ci-needs-judge RUNNER_MODE=host", "run: make ci-gate RUNNER_MODE=host", "の判定の step の run: は `make ci-needs-judge RUNNER_MODE=host` にします"},
-		"判定の step に後続のコマンドを置く":            {"run: make ci-needs-judge RUNNER_MODE=host", "run: make ci-needs-judge RUNNER_MODE=host || true", "の判定の step の run: は"},
-		"判定の step が NEEDS を渡さない":          {"          NEEDS: ${{ toJSON(needs) }}\n        run: make ci-needs-judge", "          NEEDS: x\n        run: make ci-needs-judge", "の env の NEEDS は"},
-		"判定の job に continue-on-error を置く": {"  sandbox-apply:\n", "  sandbox-apply:\n    continue-on-error: true\n", "continue-on-error を置けません"},
-		"判定の job に if: が無い":               {"    needs: [apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}\n", "    needs: [apply-sandbox-identity, apply-sandbox-workload]\n", "に if: がありません"},
-		"判定の job に needs: が無い":            {"    needs: [apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}\n", "    if: ${{ always() }}\n", "に needs: がありません"},
+		"needs から apply の job を1つ外す":          {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [sandbox-apply-reuse, apply-sandbox-workload]\n    if: ${{ always() }}", "の needs: に `apply-sandbox-identity` がありません"},
+		"needs に apply でない job を置く":           {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload, sandbox-source-check]\n    if: ${{ always() }}", "の needs: の `sandbox-source-check` は宣言から導かれない job です"},
+		"if: が always() でない":                  {"    if: ${{ always() }}\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}", "    if: ${{ !cancelled() }}\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}", "の if: は always() にします"},
+		"判定の step が gate の入口を起動する":            {"            make ci-sandbox-judge RUNNER_MODE=host\n", "            make ci-gate RUNNER_MODE=host\n", "の判定の step の run: は"},
+		"判定の step に後続のコマンドを置く":                {"            make ci-sandbox-judge RUNNER_MODE=host\n", "            make ci-sandbox-judge RUNNER_MODE=host || true\n", "の判定の step の run: は"},
+		"古い base の分岐を外す":                      {"          if [ -e scripts/ci-gate/sandbox.go ]; then\n            make ci-sandbox-judge RUNNER_MODE=host\n          else\n            make ci-needs-judge RUNNER_MODE=host\n          fi\n", "          make ci-needs-judge RUNNER_MODE=host\n", "の判定の step の run: は"},
+		"判定の step が NEEDS を渡さない":              {"          NEEDS: ${{ toJSON(needs) }}\n          HEAD_SHA", "          NEEDS: x\n          HEAD_SHA", "の env の NEEDS は"},
+		"判定の step が HEAD_SHA を渡さない":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          if [ -e scripts/ci-gate", "        run: |\n          if [ -e scripts/ci-gate", "の env の HEAD_SHA は"},
+		"判定の step の HEAD_SHA が base の commit": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          if [ -e scripts/ci-gate", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: |\n          if [ -e scripts/ci-gate", "の env の HEAD_SHA は"},
+		"needs から照合の job を外す":                 {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "    needs: [apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}", "の needs: に `sandbox-apply-reuse` がありません"},
+		"照合の job が workflow に無い":              {"            make ci-sandbox-reuse RUNNER_MODE=host\n", "            make other RUNNER_MODE=host\n", "照合の job（make ci-sandbox-reuse）がちょうど1つ要ります（0 件）"},
+		"判定の job に continue-on-error を置く":     {"  sandbox-apply:\n", "  sandbox-apply:\n    continue-on-error: true\n", "continue-on-error を置けません"},
+		"判定の job に if: が無い":                   {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}\n", "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n", "に if: がありません"},
+		"判定の job に needs: が無い":                {"    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n    if: ${{ always() }}\n", "    if: ${{ always() }}\n", "に needs: がありません"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -1531,6 +1536,55 @@ func Test_sandboxJudgeFindings(t *testing.T) {
 	})
 }
 
+func Test_headEnvFindings(t *testing.T) {
+	t.Parallel()
+
+	judge := func(t *testing.T, from, to string) wfJob {
+		t.Helper()
+		for _, j := range sandboxDoc(t, from, to).jobs {
+			if j.id == "sandbox-apply" {
+				return j
+			}
+		}
+		t.Fatal("判定の job がありません")
+		return wfJob{}
+	}
+	t.Run("HEAD_SHA が Pull Request の head の commit なら違反0件", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, headEnvFindings("sandbox-apply", "x.yaml", judge(t, "", "")))
+	})
+	t.Run("HEAD_SHA が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		j := judge(t, "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          if [ -e scripts/ci-gate", "        run: |\n          if [ -e scripts/ci-gate")
+		assert.Contains(t, messages(headEnvFindings("sandbox-apply", "x.yaml", j)), "の env の HEAD_SHA は")
+	})
+	t.Run("steps が無ければ何も見ない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "x.yaml", "on:\n  pull_request:\njobs:\n  sandbox-apply:\n    runs-on: x\n")
+		assert.Empty(t, headEnvFindings("sandbox-apply", "x.yaml", d.jobs[0]))
+	})
+}
+
+func Test_runsMatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("run: の行が当たる job を返す", func(t *testing.T) {
+		t.Parallel()
+		got := map[string]bool{}
+		for _, j := range sandboxDoc(t, "", "").jobs {
+			got[j.id] = runsMatch(j, reuseRun)
+		}
+		assert.True(t, got["sandbox-apply-reuse"])
+		assert.False(t, got["sandbox-apply"])
+		assert.False(t, got["apply-sandbox-identity"])
+	})
+	t.Run("シェルのコメントの行は読まない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "x.yaml", "on:\n  pull_request:\njobs:\n  a:\n    runs-on: x\n    steps:\n      - run: |\n          # make ci-sandbox-reuse\n          echo x\n")
+		assert.False(t, runsMatch(d.jobs[0], reuseRun))
+	})
+}
+
 func Test_runsApply(t *testing.T) {
 	t.Parallel()
 
@@ -1542,7 +1596,7 @@ func Test_runsApply(t *testing.T) {
 			got[j.id] = runsApply(j)
 		}
 		assert.Equal(t, map[string]bool{
-			"sandbox-source-check": false, "sandbox-infra-code-gate": false, "sandbox-resource-order-check": false, "sandbox-layer-check": false,
+			"sandbox-source-check": false, "sandbox-infra-code-gate": false, "sandbox-resource-order-check": false, "sandbox-layer-check": false, "sandbox-apply-reuse": false,
 			"sandbox-root-check": false, "apply-sandbox-identity": true, "apply-sandbox-workload": true, "sandbox-apply": false,
 		}, got)
 	})

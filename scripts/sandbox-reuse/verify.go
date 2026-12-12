@@ -1,0 +1,435 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"strconv"
+	"time"
+
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// sandbox の apply の workflow の形（.github/workflows/README.md の「sandbox の apply の job」）。形は oidc-job-lint と
+// required-check-lint が workflow の側で見る。
+const (
+	workflowPath = ".github/workflows/terraform-apply-sandbox.yaml"
+	// actionsApp は、Actions が作る deployment と job の記録の主体。
+	actionsApp = "github-actions"
+	dependabot = "dependabot[bot]"
+)
+
+// root は、sandbox の1つの root の apply。job は workflow の job の id、step は apply の step の名前の頭、role は
+// environment の名前の接尾辞（<env>-<role>）。
+type root struct {
+	job  string
+	step string
+	role string
+}
+
+var (
+	identity = root{job: "apply-sandbox-identity", step: "Apply the identity root", role: "apply-identity"}
+	workload = root{job: "apply-sandbox-workload", step: "Apply the workload root", role: "apply"}
+	// gateJobs は、apply の job が待つ、同じ attempt の前提の job（出所の検査を含む）。
+	gateJobs = []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
+)
+
+var (
+	errRecord = xerrors.New("apply の記録を一意に読めません")
+	// stepRecord は、apply の step の名前が持つ Pull Request の記録。値は GitHub が event から入れる。
+	stepRecord = regexp.MustCompile(`^(Apply the (?:identity|workload) root) for pull request ([1-9][0-9]*) from (\S+) to (\S+) at ([0-9a-f]{40})$`)
+	jobURL     = regexp.MustCompile(`^https://github\.com/([^/]+/[^/]+)/actions/runs/([0-9]+)/job/([0-9]+)$`)
+	fullSHA    = regexp.MustCompile(`^[0-9a-f]{40}$`)
+)
+
+// input は、照合の入力。
+type input struct {
+	repo     string // owner/repo
+	repoID   int64
+	headSHA  string
+	branches branchdecl.Branches
+}
+
+// source は、照合で特定した成功元。
+type source struct {
+	pr       int
+	base     string
+	head     string
+	sha      string
+	runID    int64
+	attempt  int
+	identity int64
+	workload int64
+}
+
+// outcome は照合の結果。found が偽なら、有効な成功は無い（reason がその理由）。
+type outcome struct {
+	found  bool
+	reason string
+	src    source
+}
+
+type deployment struct {
+	ID          int64     `json:"id"`
+	SHA         string    `json:"sha"`
+	Ref         string    `json:"ref"`
+	Environment string    `json:"environment"`
+	CreatedAt   time.Time `json:"created_at"`
+	App         *struct {
+		Slug string `json:"slug"`
+	} `json:"performed_via_github_app"`
+}
+
+type deploymentStatus struct {
+	LogURL string `json:"log_url"`
+}
+
+type step struct {
+	Name       string     `json:"name"`
+	Conclusion *string    `json:"conclusion"`
+	StartedAt  *time.Time `json:"started_at"`
+}
+
+type job struct {
+	ID         int64      `json:"id"`
+	RunID      int64      `json:"run_id"`
+	RunAttempt int        `json:"run_attempt"`
+	HeadSHA    string     `json:"head_sha"`
+	Name       string     `json:"name"`
+	Status     string     `json:"status"`
+	Conclusion *string    `json:"conclusion"`
+	StartedAt  *time.Time `json:"started_at"`
+	Steps      []step     `json:"steps"`
+}
+
+type repoRef struct {
+	ID int64 `json:"id"`
+}
+
+type attemptRun struct {
+	ID             int64    `json:"id"`
+	RunAttempt     int      `json:"run_attempt"`
+	Path           string   `json:"path"`
+	Event          string   `json:"event"`
+	HeadSHA        string   `json:"head_sha"`
+	HeadBranch     string   `json:"head_branch"`
+	Repository     *repoRef `json:"repository"`
+	HeadRepository *repoRef `json:"head_repository"`
+	Actor          *struct {
+		Login string `json:"login"`
+	} `json:"actor"`
+	TriggeringActor *struct {
+		Login string `json:"login"`
+	} `json:"triggering_actor"`
+}
+
+type pull struct {
+	Number int `json:"number"`
+	Base   struct {
+		Ref string `json:"ref"`
+	} `json:"base"`
+	Head struct {
+		Ref  string   `json:"ref"`
+		Repo *repoRef `json:"repo"`
+	} `json:"head"`
+	User *struct {
+		Login string `json:"login"`
+	} `json:"user"`
+}
+
+// started は、job の記録で、apply の step が開始されたか（開始時刻があり skipped でない）と、その step を返します。
+// apply の step は、名前が r.step か、Pull Request の記録を持つ r.step の形のものだけである。
+func started(j job, r root) (step, bool, error) {
+	var found []step
+	for _, s := range j.Steps {
+		if s.Name == r.step {
+			found = append(found, s)
+			continue
+		}
+		if m := stepRecord.FindStringSubmatch(s.Name); m != nil && m[1] == r.step {
+			found = append(found, s)
+		}
+	}
+	switch {
+	case len(found) == 0:
+		return step{}, false, nil
+	case len(found) > 1:
+		return step{}, false, xerrors.Wrapf(errRecord, "job %d に apply の step が %d 個あります", j.ID, len(found))
+	}
+	s := found[0]
+	if s.Conclusion != nil && *s.Conclusion == "skipped" {
+		return s, false, nil
+	}
+	if s.StartedAt == nil {
+		if s.Conclusion == nil {
+			return s, false, nil // まだ始まっていない
+		}
+		return step{}, false, xerrors.Wrapf(errRecord, "job %d の apply の step に開始時刻がありません（%s）", j.ID, *s.Conclusion)
+	}
+	return s, true, nil
+}
+
+// latestStarted は、environment の deployment を新しい順にたどり、apply の step を開始した最新の job を返します。
+// 開始した job が1つも無ければ ok が偽。deployment は job の開始の前に Actions が作るので、作成の時刻が job の開始より
+// 後の deployment（API で後から作ったもの）は記録として読まない。
+func latestStarted(a api, in input, environment string, r root) (job, bool, error) {
+	seen := map[int64]bool{}
+	url := a.deploymentsURL(environment)
+	var latest *job
+	var latestCreated time.Time
+	for url != "" {
+		var page []deployment
+		next, err := a.getJSON(url, &page)
+		if err != nil {
+			return job{}, false, err
+		}
+		for _, d := range page {
+			if latest != nil && d.CreatedAt.Before(latestCreated) {
+				return *latest, true, nil
+			}
+			j, err := deploymentJob(a, in, d, environment, r)
+			if err != nil {
+				return job{}, false, err
+			}
+			if seen[j.ID] {
+				return job{}, false, xerrors.Wrapf(errRecord, "job %d を指す deployment が2つあります", j.ID)
+			}
+			seen[j.ID] = true
+			_, ok, err := started(j, r)
+			if err != nil {
+				return job{}, false, err
+			}
+			if !ok {
+				continue
+			}
+			if latest != nil {
+				// 同じ作成の時刻で、開始した job が2つある。順を決められない。
+				return job{}, false, xerrors.Wrapf(errRecord, "%s の deployment %d と同じ時刻に、開始した apply があります", environment, d.ID)
+			}
+			jj := j
+			latest, latestCreated = &jj, d.CreatedAt
+		}
+		url = next
+	}
+	if latest != nil {
+		return *latest, true, nil
+	}
+	return job{}, false, nil
+}
+
+// deploymentJob は、deployment の status が指す job の記録を読み、deployment と job の記録が同じ apply を指すことを
+// 確かめます。
+func deploymentJob(a api, in input, d deployment, environment string, r root) (job, error) {
+	if d.App == nil || d.App.Slug != actionsApp {
+		return job{}, xerrors.Wrapf(errRecord, "deployment %d は Actions が作ったものではありません", d.ID)
+	}
+	if d.Environment != environment {
+		return job{}, xerrors.Wrapf(errRecord, "deployment %d の environment が %q です", d.ID, d.Environment)
+	}
+	var statuses []deploymentStatus
+	if err := a.one(fmt.Sprintf("/deployments/%d/statuses?per_page=100", d.ID), &statuses); err != nil {
+		return job{}, err
+	}
+	logURL := ""
+	for _, s := range statuses {
+		switch {
+		case s.LogURL == "":
+		case logURL == "":
+			logURL = s.LogURL
+		case logURL != s.LogURL:
+			return job{}, xerrors.Wrapf(errRecord, "deployment %d の status が別々の job を指します", d.ID)
+		}
+	}
+	m := jobURL.FindStringSubmatch(logURL)
+	if m == nil || m[1] != in.repo {
+		return job{}, xerrors.Wrapf(errRecord, "deployment %d の status の log_url を job として読めません（%q）", d.ID, logURL)
+	}
+	jobID, err1 := strconv.ParseInt(m[3], 10, 64)
+	runID, err2 := strconv.ParseInt(m[2], 10, 64)
+	if err1 != nil || err2 != nil {
+		return job{}, xerrors.Wrapf(errRecord, "deployment %d の log_url の id を読めません", d.ID)
+	}
+	var j job
+	if err := a.one(fmt.Sprintf("/actions/jobs/%d", jobID), &j); err != nil {
+		return job{}, err
+	}
+	switch {
+	case j.ID != jobID || j.RunID != runID:
+		return job{}, xerrors.Wrapf(errRecord, "job %d の記録が log_url と合いません", jobID)
+	case j.Name != r.job:
+		return job{}, xerrors.Wrapf(errRecord, "%s の deployment %d が job %q を指します", environment, d.ID, j.Name)
+	case j.HeadSHA != d.SHA:
+		return job{}, xerrors.Wrapf(errRecord, "deployment %d と job %d の commit が違います", d.ID, jobID)
+	case j.StartedAt == nil:
+		return job{}, xerrors.Wrapf(errRecord, "job %d に開始時刻がありません", jobID)
+	case d.CreatedAt.After(*j.StartedAt):
+		return job{}, xerrors.Wrapf(errRecord, "deployment %d が job %d の開始より後に作られています", d.ID, jobID)
+	}
+	return j, nil
+}
+
+// verify は、照合する run の head の commit について、ADR-0601 決定4 の信頼できる成功を探します。記録を読み切れない
+// ときは error を返し、読み切って成功が無いときは found が偽の outcome を返す。
+func verify(a api, in input) (outcome, error) {
+	env := in.branches.ValidationEnv()
+	if env == "" {
+		return outcome{}, xerrors.Wrap(errRecord, "branches.json に検証の器の env がありません")
+	}
+	id, idOK, err := latestStarted(a, in, env+"-"+identity.role, identity)
+	if err != nil {
+		return outcome{}, err
+	}
+	wl, wlOK, err := latestStarted(a, in, env+"-"+workload.role, workload)
+	if err != nil {
+		return outcome{}, err
+	}
+	if !idOK || !wlOK {
+		return outcome{reason: "apply を開始した記録がありません"}, nil
+	}
+	if id.RunID != wl.RunID || id.RunAttempt != wl.RunAttempt {
+		return outcome{reason: fmt.Sprintf("最後の identity root の apply（run %d・attempt %d）と workload root の apply（run %d・attempt %d）が別の run です", id.RunID, id.RunAttempt, wl.RunID, wl.RunAttempt)}, nil
+	}
+	if reason := sourceJobs(id, wl, in.headSHA); reason != "" {
+		return outcome{reason: reason}, nil
+	}
+	rec, reason := records(id, wl)
+	if reason != "" {
+		return outcome{reason: reason}, nil
+	}
+	if reason, err := attemptChecks(a, in, id.RunID, id.RunAttempt); err != nil || reason != "" {
+		return outcome{reason: reason}, err
+	}
+	if reason, err := pullChecks(a, in, rec); err != nil || reason != "" {
+		return outcome{reason: reason}, err
+	}
+	rec.runID, rec.attempt, rec.identity, rec.workload = id.RunID, id.RunAttempt, id.ID, wl.ID
+	return outcome{found: true, src: rec}, nil
+}
+
+// sourceJobs は、最後の2つの apply が、どちらも成功し、照合する commit を当て、identity → workload の順に走ったかを
+// 見ます。満たさなければ理由を返す。
+func sourceJobs(id, wl job, headSHA string) string {
+	for _, j := range []job{id, wl} {
+		if j.Status != "completed" || j.Conclusion == nil || *j.Conclusion != "success" {
+			return fmt.Sprintf("最後の apply の job %d（%s）が成功していません", j.ID, j.Name)
+		}
+		if j.HeadSHA != headSHA {
+			return fmt.Sprintf("最後の apply の job %d の commit %s は、照合する commit ではありません", j.ID, j.HeadSHA)
+		}
+	}
+	idStep, _, _ := started(id, identity)
+	wlStep, _, _ := started(wl, workload)
+	if idStep.Conclusion == nil || *idStep.Conclusion != "success" || wlStep.Conclusion == nil || *wlStep.Conclusion != "success" {
+		return "最後の apply の step が成功していません"
+	}
+	if !wlStep.StartedAt.After(*idStep.StartedAt) {
+		return "workload root の apply が identity root の apply の後に始まっていません"
+	}
+	return ""
+}
+
+// records は、2つの apply の step の名前が持つ Pull Request の記録を読み、同じであることを確かめます。
+func records(id, wl job) (source, string) {
+	var got []source
+	for _, x := range []struct {
+		j job
+		r root
+	}{{id, identity}, {wl, workload}} {
+		s, _, _ := started(x.j, x.r)
+		m := stepRecord.FindStringSubmatch(s.Name)
+		if m == nil {
+			return source{}, fmt.Sprintf("job %d の apply の step が Pull Request の記録を持ちません", x.j.ID)
+		}
+		n, err := strconv.Atoi(m[2])
+		if err != nil {
+			return source{}, fmt.Sprintf("job %d の Pull Request の番号を読めません", x.j.ID)
+		}
+		if m[5] != x.j.HeadSHA {
+			return source{}, fmt.Sprintf("job %d の記録の commit が job の commit と違います", x.j.ID)
+		}
+		got = append(got, source{pr: n, head: m[3], base: m[4], sha: m[5]})
+	}
+	if got[0] != got[1] {
+		return source{}, "2つの apply の step の Pull Request の記録が違います"
+	}
+	return got[0], ""
+}
+
+// attemptChecks は、成功元の attempt が、この workflow を同じリポジトリの Pull Request が起動したもので、前提の job が
+// すべて成功したことを確かめます。
+func attemptChecks(a api, in input, runID int64, attempt int) (string, error) {
+	var r attemptRun
+	if err := a.one(fmt.Sprintf("/actions/runs/%d/attempts/%d", runID, attempt), &r); err != nil {
+		return "", err
+	}
+	switch {
+	case r.ID != runID || r.RunAttempt != attempt:
+		return "", xerrors.Wrapf(errRecord, "run %d・attempt %d の記録が合いません", runID, attempt)
+	case r.Path != workflowPath:
+		return fmt.Sprintf("成功元の run の workflow が %q です", r.Path), nil
+	case r.Event != "pull_request":
+		return fmt.Sprintf("成功元の run の起動が %q です", r.Event), nil
+	case r.HeadSHA != in.headSHA:
+		return "成功元の run の commit が照合する commit ではありません", nil
+	case r.Repository == nil || r.Repository.ID != in.repoID || r.HeadRepository == nil || r.HeadRepository.ID != in.repoID:
+		return "成功元の run は同じリポジトリの Pull Request のものではありません", nil
+	case r.Actor == nil || r.Actor.Login == dependabot || r.TriggeringActor == nil || r.TriggeringActor.Login == dependabot:
+		return "成功元の run の起動者を確かめられないか、Dependabot です", nil
+	case !in.branches.IsLine(r.HeadBranch):
+		return fmt.Sprintf("成功元の run の head の branch %q は線ではありません", r.HeadBranch), nil
+	}
+	var page struct {
+		TotalCount int   `json:"total_count"`
+		Jobs       []job `json:"jobs"`
+	}
+	if err := a.one(fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs?per_page=100", runID, attempt), &page); err != nil {
+		return "", err
+	}
+	if page.TotalCount != len(page.Jobs) {
+		return "", xerrors.Wrapf(errRecord, "run %d・attempt %d の job を読み切れません（%d 件のうち %d 件）", runID, attempt, page.TotalCount, len(page.Jobs))
+	}
+	for _, name := range gateJobs {
+		n := 0
+		for _, j := range page.Jobs {
+			if j.Name != name {
+				continue
+			}
+			n++
+			if j.Conclusion == nil || *j.Conclusion != "success" {
+				return fmt.Sprintf("成功元の attempt の %s が成功していません", name), nil
+			}
+		}
+		if n != 1 {
+			return fmt.Sprintf("成功元の attempt の %s が %d 件です", name, n), nil
+		}
+	}
+	return "", nil
+}
+
+// pullChecks は、記録の Pull Request が、宣言の線から env を持つデプロイブランチへの、同じリポジトリの、Dependabot が
+// 作成したものでない Pull Request であることを確かめます。
+func pullChecks(a api, in input, rec source) (string, error) {
+	var p pull
+	if err := a.one(fmt.Sprintf("/pulls/%d", rec.pr), &p); err != nil {
+		return "", err
+	}
+	if p.Number != rec.pr {
+		return "", xerrors.Wrapf(errRecord, "Pull Request #%d の記録が合いません", rec.pr)
+	}
+	if _, ok := in.branches.DeployForBranch(p.Base.Ref); !ok || p.Base.Ref != rec.base {
+		return fmt.Sprintf("Pull Request #%d の base %q は、記録の base か env を持つデプロイブランチではありません", rec.pr, p.Base.Ref), nil
+	}
+	if p.Head.Ref != rec.head || !in.branches.IsLine(p.Head.Ref) {
+		return fmt.Sprintf("Pull Request #%d の head %q は、記録の head か線ではありません", rec.pr, p.Head.Ref), nil
+	}
+	if p.Head.Repo == nil || p.Head.Repo.ID != in.repoID {
+		return fmt.Sprintf("Pull Request #%d は fork のものです", rec.pr), nil
+	}
+	if p.User == nil || p.User.Login == dependabot {
+		return fmt.Sprintf("Pull Request #%d の作成者を確かめられないか、Dependabot です", rec.pr), nil
+	}
+	if !fullSHA.MatchString(rec.sha) {
+		return "", xerrors.Wrapf(errRecord, "記録の commit %q は完全な SHA ではありません", rec.sha)
+	}
+	return "", nil
+}

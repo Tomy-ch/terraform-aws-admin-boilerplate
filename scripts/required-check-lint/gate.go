@@ -32,9 +32,12 @@ const (
 	gateRun    = "make ci-gate RUNNER_MODE=host"
 	lineRun    = "make ci-line-gate RUNNER_MODE=host"
 	changesRun = "make ci-changes RUNNER_MODE=host"
-	// needsJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0603 決定33）。
-	needsJudgeRun = "make ci-needs-judge RUNNER_MODE=host"
-	needsEnv      = "${{ toJSON(needs) }}"
+	// sandboxJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0603 決定33）。base の木に sandbox の判定器が
+	// 無い（判定器を足した workflow が入った後の最初の昇格）ときだけ、needs のすべての成功で判定する。
+	sandboxJudgeRun = "if [ -e scripts/ci-gate/sandbox.go ]; then\n  make ci-sandbox-judge RUNNER_MODE=host\nelse\n  make ci-needs-judge RUNNER_MODE=host\nfi"
+	// sandboxHeadEnv は、sandbox への apply の判定の step の env の HEAD_SHA。省いた形の成功元の SHA と比べる。
+	sandboxHeadEnv = "${{ github.event.pull_request.head.sha }}"
+	needsEnv       = "${{ toJSON(needs) }}"
 
 	linesRulesetFile  = "lines.json"
 	deployRulesetStem = "deploy-"
@@ -49,7 +52,9 @@ var (
 	// branchSetMarker は、repo-settings が branches.json から生成する行の印（行末のコメント）。
 	branchSetMarker = regexp.MustCompile(`#\s*branch-set:\s*(\S+)\s*$`)
 	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
-	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge)\b`)
+	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge|ci-sandbox-judge)\b`)
+	// reuseRun は、run: のうち sandbox の apply の照合の入口を起動する部分（ADR-0601 決定4）。
+	reuseRun = regexp.MustCompile(`\bmake\s+ci-sandbox-reuse\b`)
 	// applyRun は、run: のうち apply の CI の入口（make ci-apply-<env>-<root>）を起動する部分。
 	applyRun = regexp.MustCompile(`\bmake\b.*\bci-apply-[a-z0-9-]+`)
 	// secretRef は、call-* の job の secrets: に置ける値。呼ぶ側の secret を1つ名指す。
@@ -63,7 +68,7 @@ var (
 	changesStep = stepSpec{run: changesRun, keys: []string{"name", "id", "env", "run"}, env: baseEnv}
 	gateStep    = stepSpec{run: gateRun, keys: []string{"name", "env", "run"}, env: append([]string{"NEEDS"}, baseEnv...), needs: true}
 	lineStep    = stepSpec{run: lineRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
-	judgeStep   = stepSpec{run: needsJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
+	judgeStep   = stepSpec{run: sandboxJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS", "HEAD_SHA"}, needs: true}
 	// baseTypes は、判定が base に依る workflow（gate の workflow と、env を持つデプロイブランチの ruleset の context
 	// の workflow）の pull_request の types に要るもの。base の付け替え（edited）でも走り直す。
 	baseTypes = []string{"opened", "synchronize", "reopened", "edited"}
@@ -956,8 +961,9 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 }
 
 // sandboxJudgeFindings は、sandbox への apply の context（requiredchecks.SandboxContext）を報告する判定の job を検査します
-// （ADR-0603 決定18・33）。判定の job は、同じ workflow の apply の job（make ci-apply-* を走らせる job）を needs に
-// 過不足なく持ち、if: を always() にし、make ci-needs-judge だけで needs のすべての成功を判定する。apply の job を
+// （ADR-0603 決定18・33）。判定の job は、同じ workflow の apply の job（make ci-apply-* を走らせる job）と照合の job
+// （make ci-sandbox-reuse を走らせる job。ちょうど1つ）を needs に過不足なく持ち、if: を always() にし、決まった判定の
+// step（[sandboxJudgeRun]）と、Pull Request の head の commit の HEAD_SHA で判定する。apply の job を
 // required の context にすると、if: が偽の skip と needs 先の失敗の skip が成功として数えられる。同じ workflow に
 // apply の job が無ければ、判定する対象が無いので違反にする。ruleset がこの context を required としているのに報告する
 // job が無いことは [directFindings] が見る。
@@ -968,10 +974,14 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 			if j.id != requiredchecks.SandboxContext {
 				continue
 			}
-			var applies []string
+			var applies, reuses []string
 			for _, other := range d.jobs {
-				if other.id != j.id && runsApply(other) {
+				switch {
+				case other.id == j.id:
+				case runsApply(other):
 					applies = append(applies, other.id)
+				case runsMatch(other, reuseRun):
+					reuses = append(reuses, other.id)
 				}
 			}
 			if len(applies) == 0 {
@@ -981,10 +991,17 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 				})
 				continue
 			}
-			findings = append(findings, judgeFindings(j.id, d.file, j, applies)...)
+			if len(reuses) != 1 {
+				findings = append(findings, lintreport.Finding{
+					File: d.file, Line: j.line,
+					Message: fmt.Sprintf("job `%s` の workflow に、照合の job（make ci-sandbox-reuse）がちょうど1つ要ります（%d 件）。判定は照合の指示と apply の結果を照らします", j.id, len(reuses)),
+				})
+			}
+			findings = append(findings, judgeFindings(j.id, d.file, j, append(applies, reuses...))...)
 			spec := judgeStep
 			spec.inline = download
 			findings = append(findings, stepFindings(j.id, d, j, spec)...)
+			findings = append(findings, headEnvFindings(j.id, d.file, j)...)
 		}
 	}
 	return findings
@@ -992,7 +1009,29 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 
 // runsApply は、job の steps に apply の CI の入口を起動する run: があるかを返します。シェルのコメントの行
 // （空白を除いて # で始まる行）は読まない。
-func runsApply(j wfJob) bool {
+func runsApply(j wfJob) bool { return runsMatch(j, applyRun) }
+
+// headEnvFindings は、sandbox への apply の判定の step の env の HEAD_SHA が、Pull Request の head の commit であることを
+// 検査します。判定は、省いた形の成功元の SHA をこの値と比べる。
+func headEnvFindings(id, file string, j wfJob) []lintreport.Finding {
+	_, steps := j.get("steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		return nil
+	}
+	for _, st := range steps.Content {
+		if _, r := lookup(st, "run"); r == nil || r.Kind != yaml.ScalarNode || !makeTarget.MatchString(r.Value) {
+			continue
+		}
+		_, env := lookup(st, "env")
+		if _, v := lookup(env, "HEAD_SHA"); v == nil || v.Kind != yaml.ScalarNode || strings.TrimSpace(v.Value) != sandboxHeadEnv {
+			return []lintreport.Finding{{File: file, Line: st.Line, Message: fmt.Sprintf("job `%s` の判定の step の env の HEAD_SHA は `%s` にします", id, sandboxHeadEnv)}}
+		}
+	}
+	return nil
+}
+
+// runsMatch は、job の steps に re に当たる run: の行があるかを返します。シェルのコメントの行は読まない。
+func runsMatch(j wfJob, re *regexp.Regexp) bool {
 	_, steps := j.get("steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {
 		return false
@@ -1003,7 +1042,7 @@ func runsApply(j wfJob) bool {
 			return false
 		}
 		for line := range strings.SplitSeq(r.Value, "\n") {
-			if !strings.HasPrefix(strings.TrimSpace(line), "#") && applyRun.MatchString(line) {
+			if !strings.HasPrefix(strings.TrimSpace(line), "#") && re.MatchString(line) {
 				return true
 			}
 		}

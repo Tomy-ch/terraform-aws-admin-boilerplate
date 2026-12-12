@@ -1009,6 +1009,9 @@ classes = ["terraform"]
 [job."terraform-apply-sandbox.yaml:sandbox-root-check"]
 classes = ["mise"]
 
+[job."terraform-apply-sandbox.yaml:sandbox-apply-reuse"]
+classes = ["mise"]
+
 [job."terraform-apply-sandbox.yaml:apply-sandbox-identity"]
 classes = ["terraform", "aws"]
 

@@ -380,12 +380,33 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
   先頭と比べる
 - **identity root と workload root を同じ run で identity → workload の順に当てる。** concurrency は
   workflow 全体に字面の group で1つ置き、`cancel-in-progress: false` とする。job には置かない
-- **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は同じ workflow の
-  apply の job のすべてで、`make ci-needs-judge` がすべての成功を判定する。apply の job を直接 required にすると、
-  `if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。判定の job は Pull Request の base の commit を
-  checkout して `make ci-needs-judge` を走らせるので、base のデプロイブランチの木に `ci-needs-judge` の入口が無ければ
-  `No rule to make target` で落ちる。`sandbox-apply` を required にするのは、env を持つデプロイブランチのすべてに
-  その入口を持つ木が昇格で届いた後である
+- **apply の前に、照合の job `sandbox-apply-reuse` が同じ head の commit の信頼できる成功を探す**（ADR-0601 決定4）。
+  照合の job は資格情報を持たず（permissions は `contents`・`actions`・`deployments`・`pull-requests` の read だけ）、
+  apply の job と同じ前提の検査の job を待ち、`refuse-untrusted`・`refuse-stale` の後に base の commit で
+  `make ci-sandbox-reuse`（`scripts/sandbox-reuse`）を走らせる。workflow 全体の concurrency の中で走るので、照合は
+  排他を取った後である。照合が読むのは Actions の記録だけで、check の名前は読まない。
+  - sandbox の environment の deployment を新しい順にたどり、status が指す job の記録から、apply の step を開始した
+    最新の job を root ごとに決める。deployment は索引で、事実は job の記録から読む（deployment は `deployments: write`
+    を持つ主体が API で作れるので、作成が job の開始より後のものは読まない）
+  - 2つの最新の apply が、同じ run の同じ attempt で、照合する commit を identity → workload の順に当てて成功し、
+    その attempt の前提の検査が成功し、apply の step の名前が持つ Pull Request の記録の Pull Request が、同じ
+    リポジトリの線から env を持つデプロイブランチへの、Dependabot が作成したものでない Pull Request であるときだけ、
+    成功元とする。記録を読み切れない（頁・欠落・同時刻）ときは照合を失敗にする
+  - apply の step の名前は `Apply the <root> root for pull request <番号> from <head> to <base> at <commit>` で、値は
+    GitHub が event から入れる。番号の前に `#` を置かない（YAML のコメントになる）
+  - 照合の結果は `decision`（apply の job が読む指示）と `observed`（`reuse`・`none`・`unreadable`・`old-base`）と、
+    成功元の run・attempt・SHA・Pull Request である。apply の job は `decision == 'apply'` のときだけ走る
+  - **いまは観察だけである。** `scripts/sandbox-reuse` の `reuseEnabled` が偽の間、`decision` は常に `apply` で、
+    読み切れなくても照合の job は失敗しない（`observed=unreadable`）。省くことを許すのは、env を持つデプロイブランチの
+    すべてにこの照合器が届き、観察の記録から成功元を一意に復元でき、宛先ごとの出所の検査が required になった後である
+  - base の木に照合器（`scripts/sandbox-reuse/main.go`）が無いときだけ、照合せずに `decision=apply` を書く
+- **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は照合の job と
+  同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
+  合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
+  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。apply の job を直接 required に
+  すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。判定の job は Pull Request の base の
+  commit を checkout して走るので、base の木に sandbox の判定器（`scripts/ci-gate/sandbox.go`）が無いときだけ、
+  `make ci-needs-judge` で needs のすべての成功を判定する
 - **revert・Pull Request の plan・drift・lock を残す job を置かない。** sandbox には戻す先のデプロイブランチも、
   比べるデプロイブランチの木も無い。apply の role は Pull Request の起動でだけ引き受けるので、手動の起動で lock を
   取る job も作れない（ADR-0604 決定8）。sandbox の state は最後に当てた Pull Request の木である。plan の
@@ -398,7 +419,7 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
   Pull Request の merge でだけ進むので、起動する workflow はレビューを経た定義である。concurrency の group は
   sandbox の apply と分ける
 
-`make oidc-job-lint` が apply の job の形と、sandbox の root の網羅（apply 1、lock の解除 1、Pull Request の plan 0、
+`make oidc-job-lint` が apply の job と照合の job の形と、sandbox の root の網羅（apply 1、lock の解除 1、Pull Request の plan 0、
 drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-env-branches` の environment を使うことを見る。`make required-check-lint` が判定の job の形を
 見る（「直接 required とする context は必ず報告される」）。
 
@@ -408,12 +429,17 @@ drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-e
   `refs/pull/*/merge` だけを見るので、base と head の名前を問わず、同じリポジトリのどの Pull Request の run も
   通る。workflow は Pull Request の側のものなので、拒否の step と `needs` を外した job を書ける。
   `make oidc-job-lint` の規則は merge された木のずれにしか効かない（ADR-0602 の保証しないこと。決定14）
-- **後の run に押し出された run の扱い。** 待機中に同じ group の後の run に置き換わった run は、job が作られず
-  context が報告されないと見込むが、確かめていない。実行中の run を手で取り消したとき、判定の job が `always()` で
-  走って失敗を報告することも確かめていない
+- **後の run に押し出された run の扱い。** 待機中に同じ group の後の run に置き換わった run は、check を作らない
+  （2026-12-12 の昇格の run の記録）。実行中の run を手で取り消したとき、判定の job が `always()` で走って失敗を
+  報告することは確かめていない
 - **同じ head の複数の Pull Request。** 1つの線から複数のデプロイブランチへ昇格すると、同じ head の commit で
-  複数の run が起動する。check は commit に付くので、1つの run の `sandbox-apply` の結果が複数の Pull Request の
-  required の判定に使われうる。どの run の結果が使われるかは確かめていない
+  複数の run が起動する。required の判定は commit ごとに workflow の最新の check suite を見るので、1つの run の
+  `sandbox-apply` の結果が、同じ commit のほかの Pull Request の required を満たす。共有してよいのはその commit の木の
+  sandbox への実 apply の実績だけで、出所の検査は各宛先の required が持つ（ADR-0603 決定33）。照合は、別の Pull
+  Request の run の成功を受け取る前に、その run の出所の検査と拒否と実 apply の順を記録で確かめる
+- **記録を消せる主体。** 書き込みの権限を持つ主体は、終わった deployment を API で消せる。後からの apply の記録を
+  消すと、照合は古い成功を最新と読む。照合が見るのは CI の記録の範囲である
+- **CI の外からの sandbox の変更。** 所有者の手元からの apply は deployment を残さないので、照合に見えない
 - **人の再実行での `github.actor` の値。** `refuse-untrusted` は `github.actor` と `pull_request.user.login` の
   両方を見るので、どちらの値でも Dependabot を拒む
 - **lock を残す job による事前の評価。** sandbox の lock の解除の role は、lock が残る障害が起きるまで実物で
