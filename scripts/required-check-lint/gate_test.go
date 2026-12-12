@@ -1571,6 +1571,21 @@ func Test_collisionFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "job `extra` の name: `deploy-source-check-dev` が ruleset の required context と同じ名前です")
 	})
 
+	t.Run("直接起動する workflow の job の name: が式を含めば違反", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/x.yaml", "on:\n  pull_request:\njobs:\n  extra:\n    name: deploy-source-check-${{ github.base_ref }}\n    runs-on: x\n")
+		got := collisionFindings([]wfDoc{d}, map[string]bool{"deploy-source-check-dev": true})
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `extra` の name: が式を含みます")
+	})
+
+	// 呼ばれた job は `<caller> / <name>` で報告されるので、required context と衝突しない。
+	t.Run("workflow_call だけで起動する workflow の job の name: は、required と同じ名前でも式を含んでも違反にしない", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/called.yaml", "on:\n  workflow_call:\njobs:\n  verify:\n    name: gate\n    runs-on: x\n  shard:\n    name: s-${{ matrix.n }}\n    runs-on: x\n")
+		assert.Empty(t, collisionFindings([]wfDoc{d}, map[string]bool{"gate": true}))
+	})
+
 	t.Run("required context と違う name: は違反にしない", func(t *testing.T) {
 		t.Parallel()
 		d := parsed(t, "wf/x.yaml", "on:\n  pull_request:\njobs:\n  extra:\n    name: Extra\n    runs-on: x\n")
@@ -1813,8 +1828,9 @@ func Test_planJudgeFindings(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev", Contexts: []string{"plan-dev-identity"}}}}
 		d := doc(t, "      - run: make ci-plan-dev-workload RUNNER_MODE=host\n", "      - run: make RUNNER_MODE=host ci-plan-dev-workload\n")
-		got := messages(planJudgeFindings(decl, "checks.json", []wfDoc{d}, gomodules.Download{}))
-		assert.Contains(t, got, "job `run-plan-dev-workload` は Pull Request で make ci-plan-dev-workload を走らせますが")
+		got := planJudgeFindings(decl, "checks.json", []wfDoc{d}, gomodules.Download{})
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `run-plan-dev-workload` は Pull Request で make ci-plan-dev-workload を走らせますが、checks.json の plan_env を持つ検査の contexts に `plan-dev-workload` がありません")
 	})
 
 	t.Run("gate が呼ぶ workflow（pull_request で起動しない）の plan は、宣言の context を求めない", func(t *testing.T) {
@@ -2070,10 +2086,11 @@ func Test_sourceJobFindings(t *testing.T) {
 
 	// job や workflow から継承した env（MAKEFLAGS=-n など）は、step の env が正しくても make を走らせずに成功させうる。
 	for name, c := range map[string]struct{ from, to, want string }{
-		"job に env を置く":          {"    runs-on: x\n", "    env:\n      MAKEFLAGS: -n\n    runs-on: x\n", "に env: を置けません"},
-		"job に defaults を置く":     {"    runs-on: x\n", "    defaults:\n      run:\n        working-directory: x\n    runs-on: x\n", "に defaults: を置けません"},
-		"job に container を置く":    {"    runs-on: x\n", "    container: alpine\n    runs-on: x\n", "に container: を置けません"},
-		"workflow の最上位に env を置く": {"jobs:\n", "env:\n  MAKEFLAGS: -n\njobs:\n", "の workflow の最上位に env: を置けません"},
+		"job に env を置く":               {"    runs-on: x\n", "    env:\n      MAKEFLAGS: -n\n    runs-on: x\n", "に env: を置けません"},
+		"job に defaults を置く":          {"    runs-on: x\n", "    defaults:\n      run:\n        working-directory: x\n    runs-on: x\n", "に defaults: を置けません"},
+		"job に container を置く":         {"    runs-on: x\n", "    container: alpine\n    runs-on: x\n", "に container: を置けません"},
+		"workflow の最上位に env を置く":      {"jobs:\n", "env:\n  MAKEFLAGS: -n\njobs:\n", "の workflow の最上位に env: を置けません"},
+		"workflow の最上位に defaults を置く": {"jobs:\n", "defaults:\n  run:\n    working-directory: x\njobs:\n", "の workflow の最上位に defaults: を置けません"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -2110,7 +2127,8 @@ func Test_planEntries(t *testing.T) {
 	}{
 		"入口をそのまま起動する行を返す":                   {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", []string{"plan-dev-identity"}},
 		"RUNNER_MODE=host を前に置く入口も返す":       {"      - run: make RUNNER_MODE=host ci-plan-dev-workload\n", []string{"plan-dev-workload"}},
-		"RUNNER_MODE=host を2つ置く行は返さない":      {"      - run: make RUNNER_MODE=host ci-plan-dev-workload RUNNER_MODE=host\n", nil},
+		"RUNNER_MODE=host を前後に置く入口も返す":      {"      - run: make RUNNER_MODE=host ci-plan-dev-workload RUNNER_MODE=host\n", []string{"plan-dev-workload"}},
+		"RUNNER_MODE=host の無い入口は返さない":       {"      - run: make ci-plan-dev-workload\n", nil},
 		"複数行の run: の中の行は返さない":               {"      - run: |\n          set -e\n          make ci-plan-dev-workload RUNNER_MODE=host\n", nil},
 		"if: を持つ step は返さない":                {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n        if: false\n", nil},
 		"continue-on-error: を持つ step は返さない": {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n        continue-on-error: true\n", nil},

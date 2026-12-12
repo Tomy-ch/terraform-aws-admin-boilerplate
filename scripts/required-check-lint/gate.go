@@ -58,7 +58,7 @@ var (
 	// makeTarget は、run: のうち make の入口を起動する部分。判定の step を数えるのに使う。
 	makeTarget = regexp.MustCompile(`\bmake\s+(ci-gate|ci-line-gate|ci-changes|ci-needs-judge)\b`)
 	// planRun は、plan の入口をそのまま起動する run: の行。1つ目の部分一致が `plan-<env>-<root>` である。
-	planRun = regexp.MustCompile(`^make (?:ci-(plan-[a-z0-9-]+) RUNNER_MODE=host|RUNNER_MODE=host ci-(plan-[a-z0-9-]+))$`)
+	planRun = regexp.MustCompile(`^make (RUNNER_MODE=host )?ci-(plan-[a-z0-9-]+)( RUNNER_MODE=host)?$`)
 	// applyRun は、run: のうち apply の CI の入口（make ci-apply-<env>-<root>）を起動する部分。
 	applyRun = regexp.MustCompile(`\bmake\b.*\bci-apply-[a-z0-9-]+`)
 	// secretRef は、call-* の job の secrets: に置ける値。呼ぶ側の secret を1つ名指す。
@@ -1054,6 +1054,8 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 	var findings []lintreport.Finding
 	for _, d := range docs {
 		base := filepath.Base(d.file)
+		// workflow_call だけで起動する workflow の job は、caller の名前を前に付けて報告される。
+		direct := slices.ContainsFunc(d.events, func(e wfEvent) bool { return e.name != "workflow_call" })
 		for _, j := range d.jobs {
 			var msg string
 			switch {
@@ -1063,8 +1065,10 @@ func collisionFindings(docs []wfDoc, contexts map[string]bool) []lintreport.Find
 				msg = fmt.Sprintf("job の id `%s` は %s の外に置けません", lineGateJob, lineVerifyFile)
 			case strings.HasPrefix(j.id, checksdecl.CallerPrefix) && contexts[j.id]:
 				msg = fmt.Sprintf("job の id `%s` が ruleset の required context と同じ名前です", j.id)
-			case jobName(j) != "" && contexts[jobName(j)]:
+			case direct && jobName(j) != "" && contexts[jobName(j)]:
 				msg = fmt.Sprintf("job `%s` の name: `%s` が ruleset の required context と同じ名前です。その job も同じ名前の check を報告します", j.id, jobName(j))
+			case direct && strings.Contains(jobName(j), "${{"):
+				msg = fmt.Sprintf("job `%s` の name: が式を含みます。評価した後の名前が required context と同じでないことを確かめられません", j.id)
 			default:
 				continue
 			}
@@ -1239,8 +1243,8 @@ func planEntries(j wfJob) []string {
 		if k, _ := lookup(st, "continue-on-error"); k != nil {
 			continue
 		}
-		if m := planRun.FindStringSubmatch(strings.TrimSpace(r.Value)); m != nil {
-			out = append(out, m[1]+m[2])
+		if m := planRun.FindStringSubmatch(strings.TrimSpace(r.Value)); m != nil && (m[1] != "" || m[3] != "") {
+			out = append(out, m[2])
 		}
 	}
 	return out

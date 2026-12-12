@@ -101,7 +101,9 @@ func Test_checkSource(t *testing.T) {
 		err := checkSource(r.dir, req("admin", r.ahead, r.head, "release/v1"), realGit, &bytes.Buffer{})
 		require.ErrorIs(t, err, errSource)
 		assert.Contains(t, err.Error(), "一致しません")
-		require.NoError(t, checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, &bytes.Buffer{}))
+		var out bytes.Buffer
+		require.NoError(t, checkSource(r.dir, req("admin", r.base, r.head, "release/v1"), realGit, &out))
+		assert.Contains(t, out.String(), "admin へ merge した木が一致します")
 	})
 
 	rejected := map[string]struct {

@@ -303,6 +303,14 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "出所の検査の job `deploy-source-check` の `make deploy-source-check RUNNER_MODE=host` の step の env は")
 		})
 
+		t.Run("Pull Request の workflow の plan の本体に宣言の context が無ければ、入口で落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := treeWith(map[string]string{"wf/extra.yaml": "on:\n  pull_request:\njobs:\n  extra-plan:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-workload RUNNER_MODE=host\n"})
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "job `extra-plan` は Pull Request で make ci-plan-dev-workload を走らせますが")
+		})
+
 		t.Run("線の ruleset の違反は、-rulesets のディレクトリの lines.json へ報告する", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, treeWith(map[string]string{
