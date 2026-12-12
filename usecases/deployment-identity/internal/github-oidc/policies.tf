@@ -165,6 +165,8 @@ locals {
   shared_account_ids_parameter_arns = [for id in compact([var.management_account_id]) : "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${id}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/account-ids" if !local.management]
   # 共有の ARN の末尾の ID は作るまで決まらない。
   account_ids_share_arns = ["arn:${data.aws_partition.current.partition}:ram:${local.regional_arn_suffix}:resource-share/*"]
+  # 共有の名前は organization-baseline の README の公開名 <project>-account-ids（deployment-identity/ADR-0201 決定4）。
+  account_ids_share_name_condition = { StringEquals = { "ram:ResourceShareName" = "${trimsuffix(var.name_prefix, "-${var.env}")}-account-ids" } }
 
   # IAM Identity Center（deployment-identity/ADR-0201 決定3・4）。permission set の ID は作るまで決まらない。
   identity_center              = local.management && var.identity_center_instance_arn != null
@@ -1003,7 +1005,7 @@ locals {
     [for a in ["ram:GetResourceShareAssociations", "ram:GetResourceShares", "ssm:DescribeParameters"] : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" }],
     [
       { Sid = "ReadAccountIdsParameter", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = local.account_ids_parameter_arn },
-      { Sid = "ReadAccountIdsShare", Effect = "Allow", Action = "ram:ListResourceSharePermissions", Resource = local.account_ids_share_arns },
+      { Sid = "ReadAccountIdsShare", Effect = "Allow", Action = "ram:ListResourceSharePermissions", Resource = local.account_ids_share_arns, Condition = local.account_ids_share_name_condition },
     ],
   ) : s if local.management]
 
@@ -1165,11 +1167,20 @@ locals {
         Action   = ["ssm:AddTagsToResource", "ssm:DeleteParameter", "ssm:DeleteResourcePolicy", "ssm:GetResourcePolicies", "ssm:PutParameter", "ssm:PutResourcePolicy", "ssm:RemoveTagsFromResource"]
         Resource = local.account_ids_parameter_arn
       },
+      # 作成の認可で ram:ResourceShareName が要求の名前を持つかは確かめていないので、作成は外部の主体を許さない要求だけで限る。
       {
-        Sid      = "ManageAccountIdsShare"
-        Effect   = "Allow"
-        Action   = ["ram:AssociateResourceShare", "ram:CreateResourceShare", "ram:DeleteResourceShare", "ram:DisassociateResourceShare", "ram:TagResource", "ram:UntagResource", "ram:UpdateResourceShare"]
-        Resource = local.account_ids_share_arns
+        Sid       = "CreateAccountIdsShare"
+        Effect    = "Allow"
+        Action    = "ram:CreateResourceShare"
+        Resource  = local.account_ids_share_arns
+        Condition = { Bool = { "ram:RequestedAllowsExternalPrincipals" = "false" } }
+      },
+      {
+        Sid       = "ManageAccountIdsShare"
+        Effect    = "Allow"
+        Action    = ["ram:AssociateResourceShare", "ram:DeleteResourceShare", "ram:DisassociateResourceShare", "ram:TagResource", "ram:UntagResource", "ram:UpdateResourceShare"]
+        Resource  = local.account_ids_share_arns
+        Condition = local.account_ids_share_name_condition
       },
     ],
   )
