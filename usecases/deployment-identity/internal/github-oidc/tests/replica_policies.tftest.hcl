@@ -145,10 +145,25 @@ run "replica_policies_in_sandbox" {
           ]
         },
         {
-          Sid      = "ManageOpsReplicaScheduleGroups"
-          Effect   = "Allow"
-          Action   = ["scheduler:CreateScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "scheduler:TagResource"]
-          Resource = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
+          Sid       = "CreateOpsReplicaScheduleGroups"
+          Effect    = "Allow"
+          Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
+          Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+        },
+        {
+          Sid       = "ManageOpsReplicaScheduleGroups"
+          Effect    = "Allow"
+          Action    = "scheduler:DeleteScheduleGroup"
+          Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
+        },
+        {
+          Sid       = "ReadOpsReplicaScheduleGroups"
+          Effect    = "Allow"
+          Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
+          Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         {
           Sid    = "ManageOpsReplicaSchedules"
@@ -185,10 +200,18 @@ run "replica_policies_in_sandbox" {
           Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-boundary" } }
         },
         {
-          Sid      = "ReadOpsReplicaRoles"
-          Effect   = "Allow"
-          Action   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:TagRole"]
-          Resource = ["arn:aws:iam::111111111111:role/iton*-sandbox-ops-heartbeat", "arn:aws:iam::111111111111:role/iton*-sandbox-ops-chat"]
+          Sid       = "ReadOpsReplicaRoles"
+          Effect    = "Allow"
+          Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
+          Resource  = ["arn:aws:iam::111111111111:role/iton*-sandbox-ops-heartbeat", "arn:aws:iam::111111111111:role/iton*-sandbox-ops-chat"]
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
+        },
+        {
+          Sid       = "TagOpsReplicaRoles"
+          Effect    = "Allow"
+          Action    = "iam:TagRole"
+          Resource  = ["arn:aws:iam::111111111111:role/iton*-sandbox-ops-heartbeat", "arn:aws:iam::111111111111:role/iton*-sandbox-ops-chat"]
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         {
           Sid      = "AttachOpsReplicaChatPolicy"
@@ -201,10 +224,25 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageOpsReplicaChatPolicy"
-          Effect   = "Allow"
-          Action   = ["iam:CreatePolicy", "iam:DeletePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:TagPolicy"]
-          Resource = "arn:aws:iam::111111111111:policy/iton*-sandbox-ops-chat-read"
+          Sid       = "CreateOpsReplicaChatPolicy"
+          Effect    = "Allow"
+          Action    = ["iam:CreatePolicy", "iam:TagPolicy"]
+          Resource  = "arn:aws:iam::111111111111:policy/iton*-sandbox-ops-chat-read"
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+        },
+        {
+          Sid       = "ManageOpsReplicaChatPolicy"
+          Effect    = "Allow"
+          Action    = "iam:DeletePolicy"
+          Resource  = "arn:aws:iam::111111111111:policy/iton*-sandbox-ops-chat-read"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
+        },
+        {
+          Sid       = "ReadOpsReplicaChatPolicy"
+          Effect    = "Allow"
+          Action    = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]
+          Resource  = "arn:aws:iam::111111111111:policy/iton*-sandbox-ops-chat-read"
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
         { Sid = "PassOpsReplicaHeartbeatRole", Effect = "Allow", Action = "iam:PassRole", Resource = "arn:aws:iam::111111111111:role/iton*-sandbox-ops-heartbeat", Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } } },
@@ -221,10 +259,18 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageOpsReplicaChatConfiguration"
-          Effect   = "Allow"
-          Action   = ["chatbot:DeleteSlackChannelConfiguration", "chatbot:TagResource", "chatbot:UpdateSlackChannelConfiguration"]
-          Resource = "arn:aws:chatbot::111111111111:chat-configuration/slack-channel/iton*-sandbox-ops-chat"
+          Sid       = "TagOpsReplicaChatConfiguration"
+          Effect    = "Allow"
+          Action    = "chatbot:TagResource"
+          Resource  = "arn:aws:chatbot::111111111111:chat-configuration/slack-channel/iton*-sandbox-ops-chat"
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+        },
+        {
+          Sid       = "ManageOpsReplicaChatConfiguration"
+          Effect    = "Allow"
+          Action    = ["chatbot:DeleteSlackChannelConfiguration", "chatbot:UpdateSlackChannelConfiguration"]
+          Resource  = "arn:aws:chatbot::111111111111:chat-configuration/slack-channel/iton*-sandbox-ops-chat"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         { Sid = "ChatbotDescribeSlackChannelConfigurations", Effect = "Allow", Action = "chatbot:DescribeSlackChannelConfigurations", Resource = "*" },
       ]
@@ -248,12 +294,6 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageFindingReplicaRule"
-          Effect   = "Allow"
-          Action   = ["events:DeleteRule", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "events:RemoveTargets"]
-          Resource = "arn:aws:events:ap-northeast-1:111111111111:rule/itst*-security-sec-guardduty"
-        },
-        {
           Sid      = "PutFindingReplicaTarget"
           Effect   = "Allow"
           Action   = "events:PutTargets"
@@ -273,12 +313,6 @@ run "replica_policies_in_sandbox" {
             StringEquals                = { "aws:RequestTag/tabp:usecase" = "security-tooling" }
             "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
-        },
-        {
-          Sid      = "ManageFindingReplicaQueue"
-          Effect   = "Allow"
-          Action   = ["sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sqs:SetQueueAttributes"]
-          Resource = "arn:aws:sqs:ap-northeast-1:111111111111:itst*-security-sec-guardduty-dlq"
         },
         { Sid = "EventsListRules", Effect = "Allow", Action = "events:ListRules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
         { Sid = "SqsListQueues", Effect = "Allow", Action = "sqs:ListQueues", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
@@ -312,20 +346,20 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageFindingReplicaTopicAndAlarms"
+          Sid      = "ManageFindingReplicaResources"
           Effect   = "Allow"
-          Action   = ["cloudwatch:DeleteAlarms", "sns:DeleteTopic", "sns:SetTopicAttributes"]
-          Resource = concat(["arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-${n}"])
+          Action   = ["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"]
+          Resource = concat(["arn:aws:events:ap-northeast-1:111111111111:rule/itst*-security-sec-guardduty", "arn:aws:sqs:ap-northeast-1:111111111111:itst*-security-sec-guardduty-dlq", "arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-${n}"])
           Condition = {
             StringLike   = { "aws:ResourceTag/tabp:run" = "itst*" }
             StringEquals = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
           }
         },
         {
-          Sid       = "ReadFindingReplicaTopicAndAlarms"
+          Sid       = "ReadFindingReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudwatch:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListTagsForResource"]
-          Resource  = concat(["arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-${n}"])
+          Action    = ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
+          Resource  = concat(["arn:aws:events:ap-northeast-1:111111111111:rule/itst*-security-sec-guardduty", "arn:aws:sqs:ap-northeast-1:111111111111:itst*-security-sec-guardduty-dlq", "arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-${n}"])
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itst*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" } }
         },
       ]
@@ -362,13 +396,25 @@ run "replica_policies_in_sandbox" {
       Version = "2012-10-17"
       Statement = [
         {
-          Sid    = "ManageImageReplicaRepositories"
-          Effect = "Allow"
-          Action = [
-            "ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepository", "ecr:DeleteRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy",
-            "ecr:ListTagsForResource", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:TagResource",
-          ]
-          Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
+          Sid       = "CreateImageReplicaRepositories"
+          Effect    = "Allow"
+          Action    = ["ecr:CreateRepository", "ecr:TagResource"]
+          Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itir*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "image-registry" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+        },
+        {
+          Sid       = "ManageImageReplicaRepositories"
+          Effect    = "Allow"
+          Action    = ["ecr:DeleteLifecyclePolicy", "ecr:DeleteRepository", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"]
+          Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
+        },
+        {
+          Sid       = "ReadImageReplicaRepositories"
+          Effect    = "Allow"
+          Action    = ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
+          Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
         },
         { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" },
         { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*" },
@@ -380,10 +426,18 @@ run "replica_policies_in_sandbox" {
           Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-boundary" } }
         },
         {
-          Sid      = "ReadImageReplicaRoles"
-          Effect   = "Allow"
-          Action   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:TagRole"]
-          Resource = "arn:aws:iam::111111111111:role/itir*-sandbox-ecr-publish-*"
+          Sid       = "ReadImageReplicaRoles"
+          Effect    = "Allow"
+          Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
+          Resource  = "arn:aws:iam::111111111111:role/itir*-sandbox-ecr-publish-*"
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
+        },
+        {
+          Sid       = "TagImageReplicaRoles"
+          Effect    = "Allow"
+          Action    = "iam:TagRole"
+          Resource  = "arn:aws:iam::111111111111:role/itir*-sandbox-ecr-publish-*"
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itir*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "image-registry" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
         },
         { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itir*-sandbox-ecr", "arn:aws:kms:ap-northeast-1:111111111111:key/*"] },
         { Sid = "ListKeyGrants", Effect = "Allow", Action = "kms:ListGrants", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" },
@@ -480,10 +534,18 @@ run "replica_policies_in_sandbox" {
           Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-boundary" } }
         },
         {
-          Sid      = "ReadAuditReplicaRoles"
-          Effect   = "Allow"
-          Action   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:TagRole"]
-          Resource = ["arn:aws:iam::111111111111:role/itae*-sandbox-audit-cfg-replication", "arn:aws:iam::111111111111:role/itae*-sandbox-audit-cfg-batch-replication"]
+          Sid       = "ReadAuditReplicaRoles"
+          Effect    = "Allow"
+          Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
+          Resource  = ["arn:aws:iam::111111111111:role/itae*-sandbox-audit-cfg-replication", "arn:aws:iam::111111111111:role/itae*-sandbox-audit-cfg-batch-replication"]
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
+        },
+        {
+          Sid       = "TagAuditReplicaRoles"
+          Effect    = "Allow"
+          Action    = "iam:TagRole"
+          Resource  = ["arn:aws:iam::111111111111:role/itae*-sandbox-audit-cfg-replication", "arn:aws:iam::111111111111:role/itae*-sandbox-audit-cfg-batch-replication"]
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         {
           Sid       = "PassAuditReplicaReplicationRole"
@@ -492,28 +554,15 @@ run "replica_policies_in_sandbox" {
           Resource  = "arn:aws:iam::111111111111:role/itae*-sandbox-audit-cfg-replication"
           Condition = { StringEquals = { "iam:PassedToService" = "s3.amazonaws.com" } }
         },
-        {
-          Sid      = "ManageAuditReplicaTrail"
-          Effect   = "Allow"
-          Action   = ["cloudtrail:AddTags", "cloudtrail:CreateTrail", "cloudtrail:DeleteTrail", "cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudtrail:StartLogging"]
-          Resource = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
-        },
-        { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
       ]
     }
-    error_message = "検証の role の audit-evidence の1枚目（S3・KMS の alias・IAM・CloudTrail）が、決定23 の項の文とちょうど同じではありません。"
+    error_message = "検証の role の audit-evidence の1枚目（S3・KMS の alias・IAM）が、決定23 の項の文とちょうど同じではありません。"
   }
 
   assert {
     condition = jsondecode(aws_iam_policy.replica["integration-audit-evidence-2"].policy) == {
       Version = "2012-10-17"
       Statement = [
-        {
-          Sid      = "ManageAuditReplicaLogGroups"
-          Effect   = "Allow"
-          Action   = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:ListTagsForResource", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy", "logs:TagResource"]
-          Resource = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
-        },
         {
           Sid      = "PutAuditReplicaDeliverySources"
           Effect   = "Allow"
@@ -532,10 +581,25 @@ run "replica_policies_in_sandbox" {
           Condition = { ArnLike = { "logs:DeliveryDestinationResourceArn" = "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log" } }
         },
         {
-          Sid      = "ManageAuditReplicaDeliveryEnds"
-          Effect   = "Allow"
-          Action   = ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource", "logs:TagResource"]
-          Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itae*-sandbox-audit-access-log"]
+          Sid       = "TagAuditReplicaDeliveryEnds"
+          Effect    = "Allow"
+          Action    = "logs:TagResource"
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itae*-sandbox-audit-access-log"]
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+        },
+        {
+          Sid       = "ManageAuditReplicaDeliveryEnds"
+          Effect    = "Allow"
+          Action    = ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itae*-sandbox-audit-access-log"]
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
+        },
+        {
+          Sid       = "ReadAuditReplicaDeliveryEnds"
+          Effect    = "Allow"
+          Action    = ["logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itae*-sandbox-audit-access-log"]
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         {
           Sid      = "CreateAuditReplicaDeliveries"
@@ -568,7 +632,6 @@ run "replica_policies_in_sandbox" {
             StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
           }
         },
-        { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
         { Sid = "LogsDescribeResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
         { Sid = "LogsPutResourcePolicy", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
         { Sid = "LogsDeleteResourcePolicy", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
@@ -605,9 +668,53 @@ run "replica_policies_in_sandbox" {
           Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
+        {
+          Sid       = "CreateAuditReplicaLogGroups"
+          Effect    = "Allow"
+          Action    = ["logs:CreateLogGroup", "logs:TagResource"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+        },
+        {
+          Sid       = "ManageAuditReplicaLogGroups"
+          Effect    = "Allow"
+          Action    = ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
+        },
+        {
+          Sid       = "ReadAuditReplicaLogGroups"
+          Effect    = "Allow"
+          Action    = "logs:ListTagsForResource"
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
+        },
+        { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
+        {
+          Sid       = "CreateAuditReplicaTrail"
+          Effect    = "Allow"
+          Action    = ["cloudtrail:AddTags", "cloudtrail:CreateTrail"]
+          Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+        },
+        {
+          Sid       = "ManageAuditReplicaTrail"
+          Effect    = "Allow"
+          Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"]
+          Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
+        },
+        {
+          Sid       = "ReadAuditReplicaTrail"
+          Effect    = "Allow"
+          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"]
+          Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
+        },
+        { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
       ]
     }
-    error_message = "検証の role の audit-evidence の3枚目（CloudWatch）が、決定23 の項の文とちょうど同じではありません。"
+    error_message = "検証の role の audit-evidence の3枚目（CloudWatch・Log Group・CloudTrail）が、決定23 の項の文とちょうど同じではありません。"
   }
 
   assert {
@@ -1072,16 +1179,19 @@ run "image_registry_prefix_follows_input" {
 
   assert {
     condition = { for s in jsondecode(aws_iam_policy.replica["integration-image-registry"].policy).Statement : s.Sid => s.Resource } == {
+      CreateImageReplicaRepositories  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
       ManageImageReplicaRepositories  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
+      ReadImageReplicaRepositories    = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
       ListRepositories                = "arn:aws:ecr:ap-northeast-1:111111111111:repository/*"
       ProbeImageReplicaRepositoryDeny = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
       WriteImageReplicaRoles          = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
       ReadImageReplicaRoles           = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
+      TagImageReplicaRoles            = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
       ManageImageReplicaKeyAlias      = ["arn:aws:kms:ap-northeast-1:111111111111:alias/zzimagez*-sandbox-ecr", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]
       ListKeyGrants                   = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
       RetireImageReplicaKeyGrants     = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
     }
-    error_message = "接頭辞の入力を変えたとき、image-registry の頁の8文の Resource が、入力の接頭辞の複製の名前（と、region の repository の一覧・region の鍵）とちょうど同じではありません。"
+    error_message = "接頭辞の入力を変えたとき、image-registry の頁の11文の Resource が、入力の接頭辞の複製の名前（と、region の repository の一覧・region の鍵）とちょうど同じではありません。"
   }
 
   assert {
@@ -1193,10 +1303,25 @@ run "ops_notification_follows_inputs" {
         Resource = ["arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification-us-east-1", "arn:aws:kms:us-east-1:111111111111:key/*"]
       },
       {
-        Sid      = "ManageOpsReplicaScheduleGroups"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "scheduler:TagResource"]
-        Resource = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
+        Sid       = "CreateOpsReplicaScheduleGroups"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
+        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
+        Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+      },
+      {
+        Sid       = "ManageOpsReplicaScheduleGroups"
+        Effect    = "Allow"
+        Action    = "scheduler:DeleteScheduleGroup"
+        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
+      },
+      {
+        Sid       = "ReadOpsReplicaScheduleGroups"
+        Effect    = "Allow"
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
+        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
+        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       {
         Sid      = "ManageOpsReplicaSchedules"
@@ -1227,10 +1352,18 @@ run "ops_notification_follows_inputs" {
         Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/other-sandbox-ci-integration-boundary" } }
       },
       {
-        Sid      = "ReadOpsReplicaRoles"
-        Effect   = "Allow"
-        Action   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:TagRole"]
-        Resource = ["arn:aws:iam::111111111111:role/zzopszz*-sandbox-ops-heartbeat", "arn:aws:iam::111111111111:role/zzopszz*-sandbox-ops-chat"]
+        Sid       = "ReadOpsReplicaRoles"
+        Effect    = "Allow"
+        Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
+        Resource  = ["arn:aws:iam::111111111111:role/zzopszz*-sandbox-ops-heartbeat", "arn:aws:iam::111111111111:role/zzopszz*-sandbox-ops-chat"]
+        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
+      },
+      {
+        Sid       = "TagOpsReplicaRoles"
+        Effect    = "Allow"
+        Action    = "iam:TagRole"
+        Resource  = ["arn:aws:iam::111111111111:role/zzopszz*-sandbox-ops-heartbeat", "arn:aws:iam::111111111111:role/zzopszz*-sandbox-ops-chat"]
+        Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       {
         Sid      = "AttachOpsReplicaChatPolicy"
@@ -1243,10 +1376,25 @@ run "ops_notification_follows_inputs" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaChatPolicy"
-        Effect   = "Allow"
-        Action   = ["iam:CreatePolicy", "iam:DeletePolicy", "iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions", "iam:TagPolicy"]
-        Resource = "arn:aws:iam::111111111111:policy/zzopszz*-sandbox-ops-chat-read"
+        Sid       = "CreateOpsReplicaChatPolicy"
+        Effect    = "Allow"
+        Action    = ["iam:CreatePolicy", "iam:TagPolicy"]
+        Resource  = "arn:aws:iam::111111111111:policy/zzopszz*-sandbox-ops-chat-read"
+        Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+      },
+      {
+        Sid       = "ManageOpsReplicaChatPolicy"
+        Effect    = "Allow"
+        Action    = "iam:DeletePolicy"
+        Resource  = "arn:aws:iam::111111111111:policy/zzopszz*-sandbox-ops-chat-read"
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
+      },
+      {
+        Sid       = "ReadOpsReplicaChatPolicy"
+        Effect    = "Allow"
+        Action    = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"]
+        Resource  = "arn:aws:iam::111111111111:policy/zzopszz*-sandbox-ops-chat-read"
+        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
       { Sid = "PassOpsReplicaHeartbeatRole", Effect = "Allow", Action = "iam:PassRole", Resource = "arn:aws:iam::111111111111:role/zzopszz*-sandbox-ops-heartbeat", Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } } },
@@ -1263,10 +1411,18 @@ run "ops_notification_follows_inputs" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaChatConfiguration"
-        Effect   = "Allow"
-        Action   = ["chatbot:DeleteSlackChannelConfiguration", "chatbot:TagResource", "chatbot:UpdateSlackChannelConfiguration"]
-        Resource = "arn:aws:chatbot::111111111111:chat-configuration/slack-channel/zzopszz*-sandbox-ops-chat"
+        Sid       = "TagOpsReplicaChatConfiguration"
+        Effect    = "Allow"
+        Action    = "chatbot:TagResource"
+        Resource  = "arn:aws:chatbot::111111111111:chat-configuration/slack-channel/zzopszz*-sandbox-ops-chat"
+        Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+      },
+      {
+        Sid       = "ManageOpsReplicaChatConfiguration"
+        Effect    = "Allow"
+        Action    = ["chatbot:DeleteSlackChannelConfiguration", "chatbot:UpdateSlackChannelConfiguration"]
+        Resource  = "arn:aws:chatbot::111111111111:chat-configuration/slack-channel/zzopszz*-sandbox-ops-chat"
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "ChatbotDescribeSlackChannelConfigurations", Effect = "Allow", Action = "chatbot:DescribeSlackChannelConfigurations", Resource = "*" },
     ]
@@ -1407,7 +1563,6 @@ run "replica_policy_length" {
         StringEquals                = { "aws:RequestTag/tabp:usecase" = "security-tooling" }
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
       }],
-      ["ManageFindingReplicaRule", "arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", null],
       ["PutFindingReplicaTarget", "arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", {
         "ForAllValues:ArnLike" = { "events:TargetArn" = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"] }
         Null                   = { "events:TargetArn" = "false" }
@@ -1417,7 +1572,6 @@ run "replica_policy_length" {
         StringEquals                = { "aws:RequestTag/tabp:usecase" = "security-tooling" }
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
       }],
-      ["ManageFindingReplicaQueue", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", null],
       ["EventsListRules", "*", { StringEquals = { "aws:RequestedRegion" = "us-isof-south-1" } }],
       ["SqsListQueues", "*", { StringEquals = { "aws:RequestedRegion" = "us-isof-south-1" } }],
       ["CreateFindingReplicaTopic", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification", {
@@ -1436,11 +1590,11 @@ run "replica_policy_length" {
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
         "ForAllValues:StringLike"   = { "cloudwatch:AlarmActions" = "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification" }
       }],
-      ["ManageFindingReplicaTopicAndAlarms", concat(["arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"]), {
+      ["ManageFindingReplicaResources", concat(["arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"]), {
         StringLike   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
         StringEquals = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
       }],
-      ["ReadFindingReplicaTopicAndAlarms", concat(["arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"]), {
+      ["ReadFindingReplicaResources", concat(["arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"]), {
         StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
         StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
       }],
@@ -1524,10 +1678,25 @@ run "replica_policy_length" {
         Resource = ["arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/iton*-sandbox-ops-notification", "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*"]
       },
       {
-        Sid      = "ManageOpsReplicaScheduleGroups"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateScheduleGroup", "scheduler:DeleteScheduleGroup", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "scheduler:TagResource"]
-        Resource = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
+        Sid       = "CreateOpsReplicaScheduleGroups"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
+        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
+        Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
+      },
+      {
+        Sid       = "ManageOpsReplicaScheduleGroups"
+        Effect    = "Allow"
+        Action    = "scheduler:DeleteScheduleGroup"
+        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
+      },
+      {
+        Sid       = "ReadOpsReplicaScheduleGroups"
+        Effect    = "Allow"
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
+        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
+        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       {
         Sid      = "ManageOpsReplicaSchedules"
@@ -1552,18 +1721,22 @@ run "replica_policy_length" {
     condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification-2"].policy).Statement : [s.Sid, try(s.Condition, null)]] == [
       ["WriteOpsReplicaRoles", { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-boundary" } }],
       ["WriteOpsReplicaHeartbeatPolicy", { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-boundary" } }],
-      ["ReadOpsReplicaRoles", null],
+      ["ReadOpsReplicaRoles", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
+      ["TagOpsReplicaRoles", { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
       ["AttachOpsReplicaChatPolicy", {
         ArnLike      = { "iam:PolicyARN" = "arn:aws-us-gov:iam::123456789012:policy/iton*-sandbox-ops-chat-read" }
         StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-boundary" }
       }],
-      ["ManageOpsReplicaChatPolicy", null],
+      ["CreateOpsReplicaChatPolicy", { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }],
+      ["ManageOpsReplicaChatPolicy", { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
+      ["ReadOpsReplicaChatPolicy", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
       ["IamListPolicies", null],
       ["PassOpsReplicaHeartbeatRole", { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } }],
       ["PassOpsReplicaChatRole", { StringEquals = { "iam:PassedToService" = "chatbot.amazonaws.com" } }],
       ["ReadChatbotServiceLinkedRole", null],
       ["ChatbotCreateSlackChannelConfiguration", { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" } }],
-      ["ManageOpsReplicaChatConfiguration", null],
+      ["TagOpsReplicaChatConfiguration", { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }],
+      ["ManageOpsReplicaChatConfiguration", { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
       ["ChatbotDescribeSlackChannelConfigurations", null],
     ]
     error_message = "aws の partition の外の instance の ops-notification の2枚目の、文の並びと条件が、aws の partition のものと同じではありません。"
@@ -1613,7 +1786,7 @@ run "ops_notification_in_aws_cn" {
       length(aws_iam_policy.replica) == 9 &&
       alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "us-east-1")]) &&
       [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s.Sid] == [
-        "CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeyAliases", "ManageOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
+        "CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeyAliases", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaScheduleGroups", "ReadOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
       ]
     )
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
