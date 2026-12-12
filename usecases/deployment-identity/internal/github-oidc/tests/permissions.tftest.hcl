@@ -5737,7 +5737,7 @@ run "storage_permissions_in_sandbox" {
 
   assert {
     condition = (
-      [for st in jsondecode(aws_iam_policy.replica["integration-security-tooling"].policy).Statement : st.Sid if length([for a in flatten([st.Action]) : a if startswith(a, "events:") || startswith(a, "sqs:")]) > 0] == ["CreateFindingReplicaRule", "ManageFindingReplicaRule", "PutFindingReplicaTarget", "CreateFindingReplicaQueue", "ManageFindingReplicaQueue", "EventsListRules", "SqsListQueues"] &&
+      [for st in jsondecode(aws_iam_policy.replica["integration-security-tooling"].policy).Statement : st.Sid if length([for a in flatten([st.Action]) : a if startswith(a, "events:") || startswith(a, "sqs:")]) > 0] == ["CreateFindingReplicaRule", "PutFindingReplicaTarget", "CreateFindingReplicaQueue", "EventsListRules", "SqsListQueues", "ManageFindingReplicaResources", "ReadFindingReplicaResources"] &&
       alltrue([for role in ["integration", "cleanup"] : [for st in jsondecode(aws_iam_role_policy.this[role].policy).Statement : [st.Sid, st.Effect, st.Action, st.Resource, try(st.Condition, null)] if contains(["DenyResidentEventRules", "DenyResidentQueues"], st.Sid)] == [
         ["DenyResidentEventRules", "Deny", "*", "arn:aws:events:*:111111111111:rule/tabp-*", null],
         ["DenyResidentQueues", "Deny", "*", "arn:aws:sqs:*:111111111111:tabp-*", null],
