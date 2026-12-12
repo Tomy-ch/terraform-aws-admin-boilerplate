@@ -3,10 +3,11 @@ variable "project" {
   type        = string
   nullable    = false
 
-  # IAM の role の名前は64文字まで。<project>-security-sec-cloudtrail-logs の固定部は 29 文字。
+  # IAM の role の名前は64文字まで。<project>-security-sec-cloudtrail-logs の固定部は 29 文字。IAM Access Analyzer の analyzer の
+  # 名前（<project>-organization-external）は英字で始まる（account-baseline の project と同じ先頭の規則）。
   validation {
-    condition     = can(regex("^[a-z0-9]{1,35}$", var.project))
-    error_message = "project は英小文字と数字だけの 1-35 文字にしてください。"
+    condition     = can(regex("^[a-z][a-z0-9]{0,34}$", var.project))
+    error_message = "project は英小文字で始まる、英小文字と数字だけの 1-35 文字にしてください。"
   }
 }
 
@@ -26,6 +27,17 @@ variable "archive" {
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.archive.kms_key_arn))
     error_message = "archive.kms_key_arn は KMS の鍵の ARN（arn:<partition>:kms:<region>:<account>:key/<key-id>）にしてください。alias の ARN と多リージョンの鍵は受けません。"
+  }
+}
+
+variable "finding_export_bucket_name" {
+  description = "GuardDuty の finding の書き出し先の Bucket の名前。log-archive のアカウントの audit-evidence の出力 guardduty_bucket_name の値（GuardDuty の受けの Bucket）。鍵は archive.kms_key_arn を使う。"
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", var.finding_export_bucket_name))
+    error_message = "finding_export_bucket_name は S3 の Bucket の名前にしてください。"
   }
 }
 

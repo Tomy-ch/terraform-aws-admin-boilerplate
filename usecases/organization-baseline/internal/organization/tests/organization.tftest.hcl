@@ -120,7 +120,6 @@ run "policies" {
       protect-governance-roles       = "SERVICE_CONTROL_POLICY"
       deny-guardduty-stop            = "SERVICE_CONTROL_POLICY"
       deny-detection-stop            = "SERVICE_CONTROL_POLICY"
-      protect-identity-center-roles  = "SERVICE_CONTROL_POLICY"
       deny-root-user                 = "SERVICE_CONTROL_POLICY"
       deny-iam-user                  = "SERVICE_CONTROL_POLICY"
       deny-baseline-stop             = "SERVICE_CONTROL_POLICY"
@@ -320,7 +319,18 @@ run "policies" {
 }
 
 run "attachments" {
-  command = apply
+  command   = apply
+  state_key = "attachments"
+
+  # 管理アカウントの ID を、メンバーのアカウントの mock の ID と違う値にする。
+  override_resource {
+    target = aws_organizations_organization.this
+    values = {
+      id                = "o-exampleorg1"
+      master_account_id = "123456789012"
+      roots             = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+    }
+  }
 
   assert {
     condition     = aws_organizations_policy_attachment.this["deny-leave-and-close/root"].target_id == "r-exam"
@@ -338,7 +348,6 @@ run "attachments" {
       "data-perimeter-prod-resources",
       "ec2-defaults",
       "deny-detection-stop",
-      "protect-identity-center-roles",
       "protect-governance-roles",
       "deny-root-user",
       "deny-guardduty-stop",
@@ -348,7 +357,7 @@ run "attachments" {
       "inspector-scans",
       "guardduty-enablement",
     ])
-    error_message = "PolicyStaging に付けるのは、試している deny-detection-stop・protect-identity-center-roles と、最終の付け先に Sandbox を含む policy の写しです。ほかの広げた policy は外します。"
+    error_message = "PolicyStaging に付けるのは、試している deny-detection-stop と、最終の付け先に Sandbox を含む policy の写しです。ほかの広げた policy は外します。"
   }
 
   # 試している policy は、PolicyStaging の外に付かない。
@@ -357,15 +366,10 @@ run "attachments" {
     error_message = "deny-detection-stop は、試している間は PolicyStaging にだけ付けます（organization-baseline/ADR-0101 決定4）。"
   }
 
-  assert {
-    condition     = { for k, a in aws_organizations_policy_attachment.this : k => a.target_id if split("/", k)[0] == "protect-identity-center-roles" || a.policy_id == aws_organizations_policy.this["protect-identity-center-roles"].id } == { "protect-identity-center-roles/policy-staging" = "ou-exam-stagingx" } && aws_organizations_policy_attachment.this["protect-identity-center-roles/policy-staging"].policy_id == aws_organizations_policy.this["protect-identity-center-roles"].id
-    error_message = "protect-identity-center-roles は、試している間は PolicyStaging にだけ付けます（organization-baseline/ADR-0101 決定4・決定5）。"
-  }
-
   # Identity Center は、メンバーで role と SAML provider を service-linked role で置く（SCP を受けない）ので、例外を置かない。
   # Action を * にすると、role の ARN を Resource に持つ引き受けまで文に入る（organization-baseline/ADR-0101 決定5）。
   assert {
-    condition = jsondecode(aws_organizations_policy.this["protect-identity-center-roles"].content).Statement == [{
+    condition = slice(jsondecode(aws_organizations_policy.this["protect-governance-roles"].content).Statement, 3, 5) == [{
       Sid      = "DenyIdentityCenterRoleChange"
       Effect   = "Deny"
       Action   = ["iam:Attach*", "iam:Create*", "iam:Delete*", "iam:Detach*", "iam:PassRole", "iam:Put*", "iam:Tag*", "iam:Untag*", "iam:Update*"]
@@ -376,7 +380,12 @@ run "attachments" {
       Action   = ["iam:Attach*", "iam:Create*", "iam:Delete*", "iam:Detach*", "iam:PassRole", "iam:Put*", "iam:Tag*", "iam:Untag*", "iam:Update*"]
       Resource = "arn:aws:iam::*:saml-provider/AWSSSO_*"
     }]
-    error_message = "protect-identity-center-roles は、メンバーの IAM Identity Center の role と SAML provider への書き込みの動詞を、例外なしに拒む2つの文です（organization-baseline/ADR-0101 決定5）。"
+    error_message = "protect-governance-roles の4つ目と5つ目の文は、メンバーの IAM Identity Center の role と SAML provider への書き込みの動詞を、例外なしに拒みます（organization-baseline/ADR-0101 決定5）。"
+  }
+
+  assert {
+    condition     = length(jsondecode(aws_organizations_policy.this["protect-governance-roles"].content).Statement) == 5
+    error_message = "protect-governance-roles の文は、break-glass の role・StackSet の実行の role・立ち上げの読み取りの role・IAM Identity Center の role・SAML provider の5つです。"
   }
 
   # 試しの間の sandbox に Sandbox の policy を効かせるため、最終の付け先に Sandbox を含む policy は PolicyStaging にも付く
@@ -469,20 +478,38 @@ run "attachments" {
     error_message = "Inspector の policy とその付け先が、organization-baseline/ADR-0101 決定13（Security・Workloads・Sandbox）と、決定4 の PolicyStaging の写しと違います。"
   }
 
+  # key と policy_id の両方で選び、どの付けも guardduty-enablement の policy を付けることも見る。
   assert {
-    condition = {
-      for k, a in aws_organizations_policy_attachment.this : k => a.target_id
+    condition = jsonencode({
+      for k, a in aws_organizations_policy_attachment.this : k => [a.target_id, a.policy_id == aws_organizations_policy.this["guardduty-enablement"].id]
       if aws_organizations_policy.this[split("/", k)[0]].type == "GUARDDUTY_POLICY" || a.policy_id == aws_organizations_policy.this["guardduty-enablement"].id
-      } == {
-      "guardduty-enablement/sandbox"                = "ou-exam-sandboxx"
-      "guardduty-enablement/policy-staging-sandbox" = "ou-exam-stagingx"
-    }
-    error_message = "GuardDuty の policy とその付け先が、organization-baseline/ADR-0101 決定14（いまは Sandbox）と、決定4 の PolicyStaging の写しと違います。"
+      }) == jsonencode({
+      "guardduty-enablement/security"               = ["ou-exam-security", true]
+      "guardduty-enablement/workloads"              = ["ou-exam-workload", true]
+      "guardduty-enablement/sandbox"                = ["ou-exam-sandboxx", true]
+      "guardduty-enablement/policy-staging-sandbox" = ["ou-exam-stagingx", true]
+    })
+    error_message = "GuardDuty の policy の OU への付け先が、organization-baseline/ADR-0101 決定14（Security・Workloads・Sandbox）と、決定4 の PolicyStaging の写しと違います。"
   }
 
   assert {
-    condition     = [for k, a in aws_organizations_policy_attachment.this : k if endswith(k, "/policy-staging")] == ["deny-detection-stop/policy-staging", "protect-identity-center-roles/policy-staging"]
-    error_message = "PolicyStaging で試している policy は deny-detection-stop と protect-identity-center-roles です。ほかの policy はすべて最終の付け先へ広げ、PolicyStaging には最終の付け先に Sandbox を含む policy の写しだけを付けます。試す policy を足すなら、この assert にも足します。"
+    condition     = jsonencode([aws_organizations_policy_attachment.management.target_id, aws_organizations_policy_attachment.management.policy_id == aws_organizations_policy.this["guardduty-enablement"].id]) == jsonencode(["123456789012", true])
+    error_message = "管理アカウントへの直の付けが、guardduty-enablement を管理アカウント（組織の master_account_id）に付けていません（organization-baseline/ADR-0101 決定14）。"
+  }
+
+  assert {
+    condition     = length([for k, a in aws_organizations_policy_attachment.this : k if a.target_id == "123456789012"]) == 0
+    error_message = "OU の付け先の一覧から、管理アカウントへ付く付けがあります。管理アカウントに付けてよいのは aws_organizations_policy_attachment.management の GuardDuty の policy だけです。"
+  }
+
+  assert {
+    condition     = aws_iam_service_linked_role.guardduty.aws_service_name == "guardduty.amazonaws.com" && length(coalesce(aws_iam_service_linked_role.guardduty.tags, {})) == 0 && aws_iam_service_linked_role.guardduty.custom_suffix == null
+    error_message = "管理アカウントの GuardDuty の service-linked role が、guardduty.amazonaws.com の、tag と接尾辞の無い role ではありません。"
+  }
+
+  assert {
+    condition     = [for k, a in aws_organizations_policy_attachment.this : k if endswith(k, "/policy-staging")] == ["deny-detection-stop/policy-staging"]
+    error_message = "PolicyStaging で試している policy は deny-detection-stop です。ほかの policy はすべて最終の付け先へ広げ、PolicyStaging には最終の付け先に Sandbox を含む policy の写しだけを付けます。試す policy を足すなら、この assert にも足します。"
   }
 
   # 付け先ごとに直接付く SCP は外さない FullAWSAccess を含めて10まで、RCP は RCPFullAWSAccess を含めて5まで
@@ -1292,7 +1319,7 @@ run "member_accounts" {
       dev           = ["tabp-dev", "dev@example.com", "ou-exam-nonprodx"]
       stg           = ["tabp-stg", "stg@example.com", "ou-exam-nonprodx"]
       prd           = ["tabp-prd", "prd@example.com", "ou-exam-prodprod"]
-      sandbox       = ["tabp-sandbox", "sandbox@example.com", "ou-exam-stagingx"]
+      sandbox       = ["tabp-sandbox", "sandbox@example.com", "ou-exam-sandboxx"]
     }
     error_message = "メンバーアカウントの名前・メール・所属の OU が、対応表と parameter から組まれていません。"
   }

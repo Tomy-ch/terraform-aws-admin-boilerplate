@@ -65,7 +65,7 @@ unsupported:
 - リージョン間・アカウント間の複製（replication）。env ごとにイメージが違い、各アカウントへ push する。リージョン障害への備えは発火側の再 push
 - pull through cache と repository creation template。どちらもこのユースケースの外で repository を作り、既定は `MUTABLE`・AES256 である
 - registry のスキャンの設定を、このユースケースが持つこと。設定はアカウント×リージョンに1つで、このユースケースの持ち物にしない（[image-registry/ADR-0301](docs/adr/0301-registry-scanning-owned-by-account-baseline.md)）
-- スキャン結果の通知。所見は Inspector と Security Hub に集まり、その経路は組織の検知（`security-tooling`、#473）が持つ
+- スキャン結果の通知
 - Inspector の有効化。scan type とリージョンは [security-tooling/ADR-0401](../security-tooling/docs/adr/0401-inspector-scan-types-by-organizations-policy.md) が決め、有効・無効を配る Organizations の policy は `organization-baseline` が持つ
 - GitHub Actions 以外の発火側
 
@@ -74,7 +74,7 @@ unsupported:
 - タグの形が `<version>-<sha>` であること（供給契約）
 - 稼働中の Task が参照するイメージが消えないこと。`retained_images` 件を超えて新しい版を push すると、Service がまだ参照している版でも消える。push の role を持つ者は、新しいタグを続けて push することで、`ecr:BatchDeleteImage` の拒否を経ずに稼働中の版と戻し先の版を消せる
 - 発火側の role の信頼条件の形を、宣言した role の外で確かめること。`plan.publisher_trust` は `conftest/plan/decl.json` の `publisher_trust.roles` の role だけを見る。env の root で足された role も見ない
-- 発火側の environment が保護されていること。GitHub の environment の deployment branch policy と承認は、発火側のリポジトリが持つ（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定19）
+- 発火側の environment が保護されていること。GitHub の environment の deployment branch policy と承認は、発火側のリポジトリが持つ（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定19）。置く手順は [`docs/setup/image-registry.md`](../../docs/setup/image-registry.md)
 - このユースケースの repository が継続スキャンされること。registry のスキャンの設定と Inspector の有効化による（[image-registry/ADR-0301](docs/adr/0301-registry-scanning-owned-by-account-baseline.md)）
 - Inspector が有効であること（`organization-baseline` の有効化の policy による）
 
@@ -102,10 +102,10 @@ unsupported:
 - push の Action の過不足。docker・buildx・cosign（referrer 方式）の実 push が、語彙の外の Action を要るかどうか
 - ENHANCED の registry の下で、repository 単位の `scan_on_push` がどう扱われるか。plan に差分が出続けないか
 - repository policy の Deny（Principal にアカウント）が、検証の role のほかの IAM 主体にも効くこと（Integration の `policy-deny` が見るのは検証の role だけ）。`ecr:BatchDeleteImage` の Deny が lifecycle による削除を止めないこと
-- workload root の apply の role で、ECR が grant を作れること。Integration が見るのは、複製の作り手の検証の role（Key Policy の `RolesViaEcrGrant` に名指され、IAM の側に `kms:CreateGrant` を持たない）での作成と、その role の IAM の ECR 経由の `kms:RetireGrant` での廃止である
+- workload root の apply の role で、ECR が grant を作れること。CI の経路で確かめる検査は無く、repository を足す apply が落ちることで気づく。Integration が見るのは、複製の作り手の検証の role（Key Policy の `RolesViaEcrGrant` に名指され、IAM の側に `kms:CreateGrant` を持たない）での作成と、その role の IAM の ECR 経由の `kms:RetireGrant` での廃止である
 - 常駐の repository を消す主体の IAM の側に、ECR 経由の `kms:RetireGrant` が在ること。無いと ECR の grant の廃止が拒まれて grant が残り、鍵の grant の上限に数えられる（Amazon ECR User Guide「Encryption at rest」）
 - OCI 1.1 の referrer が、lifecycle の `tagged` の件数に数えられないこと
-- 常駐の drift を見る手段はまだ無い。定期 plan（`terraform-drift.yaml`）が plan するのは env の root だけで、このユースケースを呼ぶ env は無い。sandbox の掃除 CI が照合して消すのは state-backend の複製の余剰だけである。候補は名前の形と tag と型で絞られ、資源がどのユースケースのものかを別に確かめる検査は無い
+- sandbox の常駐の drift。定期 plan（`terraform-drift.yaml`）は dev・stg・prd の workload root を plan するが、sandbox の workload root は plan しない。sandbox の掃除 CI が照合して消すのは state-backend の複製の余剰だけである。候補は名前の形と tag と型で絞られ、資源がどのユースケースのものかを別に確かめる検査は無い
 
 ## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
 

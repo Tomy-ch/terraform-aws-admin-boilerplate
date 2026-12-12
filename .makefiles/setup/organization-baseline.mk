@@ -90,11 +90,11 @@ setup-organization-baseline-inspector-member-status:
 setup-organization-baseline-inspector-check:
 	$(call SETUP_RUN,inspector-check,-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE")
 
-.PHONY: setup-organization-baseline-guardduty-check ## GuardDuty の有効化の policy を付けた後: Root の型、付け先と覆うアカウント、範囲のアカウントの実効の policy のリージョンと保護プランが宣言どおりで、範囲の外と管理アカウントに実効の policy が無い（PROFILE=<管理アカウントの profile>）
+.PHONY: setup-organization-baseline-guardduty-check ## GuardDuty の有効化の policy を付けた後: Root の型、付け先（宣言の OU と、直に付く管理アカウント）と覆うアカウント、範囲のアカウントと管理アカウントの実効の policy のリージョンと保護プランが宣言どおりで、範囲の外に実効の policy が無い（PROFILE=<管理アカウントの profile>）
 setup-organization-baseline-guardduty-check:
 	$(call SETUP_RUN,guardduty-check,-usecase "$(SETUP_USECASE)")
 
-.PHONY: setup-organization-baseline-guardduty-member-check ## GuardDuty のメンバーの側: 宣言のリージョンのそれぞれに detector がちょうど1つ ENABLED で在り、宣言の保護プランと Runtime Monitoring の agent の管理が ENABLED で、service-linked role が在る（PROFILE=<そのアカウントの read-only の profile>、MEMBER_ENV=<env>）
+.PHONY: setup-organization-baseline-guardduty-member-check ## GuardDuty のアカウントの側（メンバーと管理アカウント）: 宣言のリージョンのそれぞれに detector がちょうど1つ ENABLED で在り、宣言の保護プランと Runtime Monitoring の agent の管理が ENABLED で、service-linked role が在る（PROFILE=<そのアカウントの read-only の profile>、MEMBER_ENV=<env。管理アカウントは admin>）
 setup-organization-baseline-guardduty-member-check:
 	$(call SETUP_RUN,guardduty-member-check,-usecase "$(SETUP_USECASE)" -env "$$SETUP_MEMBER_ENV")
 
@@ -134,9 +134,13 @@ setup-organization-baseline-member-env-secrets:
 setup-organization-baseline-staging-placement-check:
 	$(call SETUP_RUN,staging-placement-check,-usecase "$(SETUP_USECASE)")
 
-.PHONY: setup-organization-baseline-staging-probe ## 3.7 手順2: PolicyStaging の SCP の文が拒むべき要求を1つずつ打ち、拒まれたかを出す。試す文が無ければ要求を打たず、前提と試さない一覧を出して 2 で終わる（PROFILE=<sandbox の break-glass の role の profile>）
+.PHONY: setup-organization-baseline-staging-probe ## 3.7 手順2: PolicyStaging の SCP の拒否を確かめる（PROFILE=<sandbox の break-glass の role の profile>、ORG_PROFILE=<管理アカウントの profile>）
 setup-organization-baseline-staging-probe:
-	$(call SETUP_RUN,staging-probe,-usecase "$(SETUP_USECASE)")
+	$(call SETUP_RUN,staging-probe,-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE")
+
+.PHONY: setup-organization-baseline-deny-probe ## 3.18: 通常の配置の sandbox で、SCP の明示の拒否を確かめる（PROFILE=<sandbox の break-glass の role の profile>、ORG_PROFILE=<管理アカウントの profile>）
+setup-organization-baseline-deny-probe:
+	$(call SETUP_RUN,organization-baseline-deny-probe,-usecase "$(SETUP_USECASE)" -org-profile "$$SETUP_ORG_PROFILE")
 
 .PHONY: setup-organization-baseline-ec2-report ## 3.15 手順1: EC2 の account status report を始め、ReportId を出す（PROFILE=<report の role の profile>、MEMBER_ENV=<env> か OU=<Root の直下の OU 名> のちょうど1つ、ReportId を伏せずに出すなら IDS=1）
 setup-organization-baseline-ec2-report:

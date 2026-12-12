@@ -75,7 +75,7 @@ locals {
       }]
     }
     protect-governance-roles = {
-      description = "メンバーの break-glass の role と立ち上げの読み取りの role の変更を拒む。"
+      description = "メンバーの break-glass の role、立ち上げの読み取りの role、IAM Identity Center の role と SAML provider の変更を拒む。"
       statements = [{
         Sid      = "DenyBreakGlassRoleChange"
         Effect   = "Deny"
@@ -96,13 +96,8 @@ locals {
         Action    = ["iam:Attach*", "iam:Create*", "iam:Delete*", "iam:Detach*", "iam:PassRole", "iam:Put*", "iam:Tag*", "iam:Untag*", "iam:Update*"]
         Resource  = local.bootstrap_read_role_arn_pattern
         Condition = { ArnNotLike = { "aws:PrincipalArn" = local.stacksets_exec_role_arn_pattern } }
-      }]
-    }
-    # 広げる変更で、文を protect-governance-roles へ移してこの policy を消す（organization-baseline/ADR-0101 決定5）。
-    protect-identity-center-roles = {
-      description = "メンバーの IAM Identity Center の role と SAML provider への書き込みを拒む。"
-      # Identity Center がメンバーでこれらを置くのは、SCP を受けない service-linked role である。
-      statements = [{
+        }, {
+        # Identity Center がメンバーで role と SAML provider を置くのは、SCP を受けない service-linked role である。
         Sid      = "DenyIdentityCenterRoleChange"
         Effect   = "Deny"
         Action   = ["iam:Attach*", "iam:Create*", "iam:Delete*", "iam:Detach*", "iam:PassRole", "iam:Put*", "iam:Tag*", "iam:Untag*", "iam:Update*"]
@@ -763,7 +758,7 @@ locals {
     data-perimeter-prod-resources  = ["NonProd", "Sandbox"]
     ec2-defaults                   = ["Security", "Workloads", "Sandbox"]
     inspector-scans                = ["Security", "Workloads", "Sandbox"]
-    guardduty-enablement           = ["Sandbox"]
+    guardduty-enablement           = ["Security", "Workloads", "Sandbox"]
   }
 
   ou_ids = merge(
@@ -776,7 +771,6 @@ locals {
     { "deny-leave-and-close/root" = { policy = "deny-leave-and-close", target_id = local.root_id } },
     { for k in [
       "deny-detection-stop",
-      "protect-identity-center-roles",
     ] : "${k}/policy-staging" => { policy = k, target_id = aws_organizations_organizational_unit.top["PolicyStaging"].id } },
     { for a in flatten([for p, ous in local.final_targets : [for ou in ous : { policy = p, ou = ou }]]) :
     "${a.policy}/${lower(a.ou)}" => { policy = a.policy, target_id = local.ou_ids[a.ou] } },
@@ -806,6 +800,24 @@ resource "aws_organizations_policy_attachment" "this" {
   target_id = each.value.target_id
 
   depends_on = [aws_guardduty_organization_admin_account.this, aws_inspector2_delegated_admin_account.this]
+}
+
+# GuardDuty の policy が管理アカウントで GuardDuty を有効にする前提の role（organization-baseline/ADR-0101 決定14）。
+# description と tag を書かない。CI の role は、この role の更新・tag・削除を持たない（deployment-identity/ADR-0201 決定3）。
+resource "aws_iam_service_linked_role" "guardduty" {
+  aws_service_name = "guardduty.amazonaws.com"
+
+  lifecycle {
+    prevent_destroy = true
+  }
+}
+
+# 管理アカウントは OU に入らないので、GuardDuty の policy を直に付ける。付けは role と委任管理者の指定の後に行う（同 決定14）。
+resource "aws_organizations_policy_attachment" "management" {
+  policy_id = aws_organizations_policy.this["guardduty-enablement"].id
+  target_id = aws_organizations_organization.this.master_account_id
+
+  depends_on = [aws_iam_service_linked_role.guardduty, aws_guardduty_organization_admin_account.this]
 }
 
 # 広げても PolicyStaging に残る付けの、広げる前の address。

@@ -6,6 +6,7 @@ SETUP_SECTOOL_USECASE = usecases/security-tooling
 # region は security の workload root（env/security）の provider の region。
 setup-security-tooling-%: export SETUP_PROFILE = $(call literal_value,PROFILE)
 setup-security-tooling-%: export SETUP_ORG_PROFILE = $(call literal_value,ORG_PROFILE)
+setup-security-tooling-%: export SETUP_KIND = $(call literal_value,KIND)
 
 define SETUP_SECTOOL_RUN
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/security")); env $$unset_env AWS_PROFILE="$$SETUP_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) $(1) -project $(TF_LOCAL_PROJECT) -region "$$region" -usecase "$(SETUP_SECTOOL_USECASE)"$(2)
@@ -23,17 +24,25 @@ setup-security-tooling-aggregator-check:
 setup-security-tooling-sample-findings:
 	$(call SETUP_SECTOOL_RUN,sectool-sample-findings)
 
+.PHONY: setup-security-tooling-alarm-notify ## 3.9: 使用の alarm を1つ ALARM にし、Slack に届くことを人が見て、OK に戻ったことを確かめる（PROFILE=<security の break-glass の role の profile>、種類を選ぶなら KIND=<種類>）
+setup-security-tooling-alarm-notify:
+	$(call SETUP_SECTOOL_RUN,sectool-alarm-notify, -kind "$$SETUP_KIND")
+
 .PHONY: setup-security-tooling-dlq-read ## 3.3: dead-letter queue の message を受け取り、失敗の理由と finding の ID を出す。消さない（PROFILE=<読み手の permission set の profile>）
 setup-security-tooling-dlq-read:
 	$(call SETUP_SECTOOL_RUN,sectool-dlq-read)
 
-.PHONY: setup-security-tooling-export-check ## 3.6: 使うリージョンの GuardDuty の finding の書き出し先が保管庫へ書き出せていることを、読み取りで確かめる（PROFILE=<security の profile>）
+.PHONY: setup-security-tooling-export-check ## 3.6: 使うリージョンの GuardDuty の finding の書き出し先が、宛先の GuardDuty の受けの Bucket へ PUBLISHING であることを、読み取りで確かめる（PROFILE=<security の profile>）
 setup-security-tooling-export-check:
 	$(call SETUP_SECTOOL_RUN,sectool-export-check)
 
-.PHONY: setup-security-tooling-macie-check ## 3.8: 使うリージョンの Macie の session・組織の設定・メンバーの状態を、読み取りで確かめ、自動の機微データ検出の状態を出す（PROFILE=<security の profile>）
+.PHONY: setup-security-tooling-macie-check ## 3.8: 使うリージョンのそれぞれで、Macie の session・組織の設定・メンバーの状態と、自動の機微データ検出が ENABLED かつ ALL であることを、読み取りで確かめる（PROFILE=<security の profile>）
 setup-security-tooling-macie-check:
 	$(call SETUP_SECTOOL_RUN,sectool-macie-check)
+
+.PHONY: setup-security-tooling-access-analyzer-check ## 3.10: 使うリージョンのそれぞれで、組織の外部アクセスの analyzer が宣言の名前の1つだけで ACTIVE であることを、読み取りで確かめる（PROFILE=<security の profile>）
+setup-security-tooling-access-analyzer-check:
+	$(call SETUP_SECTOOL_RUN,sectool-access-analyzer-check)
 
 .PHONY: setup-security-tooling-macie-members ## 3.7: 使うリージョンで Macie のメンバーでない、共有の ID の一覧の security のほかのアカウントを、メンバーに足す（PROFILE=<security の break-glass の role の profile>、ORG_PROFILE=<管理アカウントの profile>）
 setup-security-tooling-macie-members:

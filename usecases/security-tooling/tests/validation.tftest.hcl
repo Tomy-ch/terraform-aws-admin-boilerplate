@@ -11,11 +11,12 @@ mock_provider "aws" {
 }
 
 variables {
-  project                  = "tabp"
-  archive                  = { bucket_name = "tabp-log-archive-audit-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-security-ci-boundary-security-tooling"
-  log_retention_days       = 365
-  notify_topic_arn         = "arn:aws:sns:ap-northeast-1:123456789012:tabp-security-ops-notification"
+  project                    = "tabp"
+  archive                    = { bucket_name = "tabp-log-archive-audit-222222222222-ap-northeast-1-an", kms_key_arn = "arn:aws:kms:ap-northeast-1:222222222222:key/abcdef01-2345-6789-abcd-ef0123456789" }
+  finding_export_bucket_name = "tabp-log-archive-audit-gd-222222222222-ap-northeast-1-an"
+  permissions_boundary_arn   = "arn:aws:iam::123456789012:policy/tabp-security-ci-boundary-security-tooling"
+  log_retention_days         = 365
+  notify_topic_arn           = "arn:aws:sns:ap-northeast-1:123456789012:tabp-security-ops-notification"
 }
 
 run "accepts_boundary_inputs" {
@@ -42,6 +43,18 @@ run "rejects_uppercase_project" {
 
   variables {
     project = "Tabp"
+  }
+
+  expect_failures = [var.project]
+}
+
+# analyzer の名前（<project>-organization-external）は英字で始まるので、project の先頭を英小文字に限る。拒むのは var.project で、
+# 内部 module の名前の validation まで進まない。
+run "rejects_digit_first_project" {
+  command = plan
+
+  variables {
+    project = "1abc"
   }
 
   expect_failures = [var.project]
@@ -192,4 +205,14 @@ run "rejects_empty_dlq_reader_permission_set_name" {
   }
 
   expect_failures = [var.dlq_reader_permission_set_name]
+}
+
+run "rejects_finding_export_bucket_as_arn" {
+  command = plan
+
+  variables {
+    finding_export_bucket_name = "arn:aws:s3:::tabp-log-archive-audit-gd-222222222222-ap-northeast-1-an"
+  }
+
+  expect_failures = [var.finding_export_bucket_name]
 }

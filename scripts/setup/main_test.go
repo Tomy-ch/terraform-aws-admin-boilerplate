@@ -49,80 +49,75 @@ func Test_entries(t *testing.T) {
 		t.Parallel()
 
 		want := map[string][]string{
-			"member-emails":                        {"ssm put-parameter"},
-			"member-emails-check":                  nil,
-			"member-email-update":                  {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
-			"account-quota-check":                  nil,
-			"member-accounts-check":                nil,
-			"stacksets-access":                     {"cloudformation activate-organizations-access"},
-			"stacksets-access-check":               nil,
-			"stack-instances-check":                nil,
-			"service-access":                       {"organizations enable-aws-service-access"},
-			"service-access-check":                 nil,
-			"ram-sharing":                          {"ram enable-sharing-with-aws-organization"},
-			"ram-sharing-check":                    nil,
-			"delegated-admin-check":                nil,
-			"inspector-preflight-check":            nil,
-			"inspector-status":                     nil,
-			"inspector-member-status":              nil,
-			"inspector-check":                      nil,
-			"guardduty-check":                      nil,
-			"guardduty-member-check":               nil,
-			"organization-check":                   nil,
-			"identity-center-check":                nil,
-			"identity-center-user-check":           nil,
-			"identity-center-principals":           {"ssm put-parameter"},
-			"break-glass-login":                    {"iam create-login-profile"},
-			"break-glass-check":                    nil,
-			"break-glass-usage-check":              nil,
-			"bootstrap-contacts":                   {"account put-contact-information", "account put-alternate-contact"},
-			"bootstrap-anomaly-tag":                {"ce tag-resource"},
-			"bootstrap-env-secrets":                {"gh secret set"},
-			"member-env-secrets":                   {"gh secret set"},
-			"ops-chatbot-role-check":               nil,
-			"ops-workspace-check":                  nil,
-			"ops-subscriptions-check":              nil,
-			"ops-resubscribe":                      {"chatbot update-slack-channel-configuration"},
-			"audit-vault-check":                    nil,
-			"audit-describe-key-check":             nil,
-			"audit-writer-check":                   nil,
-			"audit-config-replication-retry":       {"s3control create-job"},
-			"audit-config-replication-retry-check": nil,
-			"staging-placement-check":              nil,
-			"staging-probe": {
-				"guardduty update-filter", "inspector2 update-filter", "macie2 update-findings-filter", "securityhub delete-finding-aggregator",
-				"configservice delete-configuration-aggregator", "cloudtrail stop-logging", "cloudtrail update-trail",
-				"logs delete-retention-policy", "cloudwatch delete-alarms", "iam delete-role-policy",
-				"iam delete-saml-provider",
-			},
-			"account-baseline-preflight-check": nil,
-			"account-baseline-deny-probe": {
-				"configservice stop-configuration-recorder", "configservice delete-configuration-recorder", "configservice delete-delivery-channel",
-				"configservice delete-retention-configuration", "s3control put-public-access-block", "emr put-block-public-access-configuration",
-				"ecr put-registry-scanning-configuration", "ssm update-service-setting", "iam delete-account-alias",
-			},
-			"finops-preflight-check":            nil,
-			"account-baseline-security-contact": {"ssm put-parameter"},
-			"dns-delegation-values":             nil,
-			"dns-signing-check":                 nil,
-			"dns-ksk-activate":                  {"route53 activate-key-signing-key"},
-			"dns-registrar-ns":                  {"route53domains update-domain-nameservers"},
-			"dns-registrar-ds":                  {"route53domains associate-delegation-signer-to-domain"},
-			"ec2-report":                        {"ec2 start-declarative-policies-report"},
-			"ec2-report-check":                  nil,
-			"ec2-report-cancel":                 {"ec2 cancel-declarative-policies-report"},
-			"ec2-impact":                        nil,
-			"ec2-defaults-check":                nil,
-			"output-read-check":                 nil,
-			"sectool-notification-check":        nil,
-			"sectool-aggregator-check":          nil,
-			"sectool-sample-findings":           {"guardduty create-sample-findings"},
-			"sectool-dlq-read":                  {"sqs receive-message"},
-			"sectool-export-check":              nil,
-			"sectool-macie-check":               nil,
-			"sectool-macie-members":             {"macie2 create-member"},
-			"sectool-retired-regions-check":     nil,
-			"sectool-retired-regions-disable":   {"guardduty delete-detector", "securityhub disable-security-hub"},
+			"member-emails":                           {"ssm put-parameter"},
+			"member-emails-check":                     nil,
+			"member-email-update":                     {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
+			"account-quota-check":                     nil,
+			"member-accounts-check":                   nil,
+			"stacksets-access":                        {"cloudformation activate-organizations-access"},
+			"stacksets-access-check":                  nil,
+			"stack-instances-check":                   nil,
+			"service-access":                          {"organizations enable-aws-service-access"},
+			"service-access-check":                    nil,
+			"ram-sharing":                             {"ram enable-sharing-with-aws-organization"},
+			"ram-sharing-check":                       nil,
+			"delegated-admin-check":                   nil,
+			"inspector-preflight-check":               nil,
+			"inspector-status":                        nil,
+			"inspector-member-status":                 nil,
+			"inspector-check":                         nil,
+			"guardduty-check":                         nil,
+			"guardduty-member-check":                  nil,
+			"organization-check":                      nil,
+			"identity-center-check":                   nil,
+			"identity-center-user-check":              nil,
+			"identity-center-principals":              {"ssm put-parameter"},
+			"break-glass-login":                       {"iam create-login-profile"},
+			"break-glass-check":                       nil,
+			"break-glass-usage-check":                 nil,
+			"bootstrap-contacts":                      {"account put-contact-information", "account put-alternate-contact"},
+			"bootstrap-anomaly-tag":                   {"ce tag-resource"},
+			"bootstrap-env-secrets":                   {"gh secret set"},
+			"member-env-secrets":                      {"gh secret set"},
+			"ops-chatbot-role-check":                  nil,
+			"ops-workspace-check":                     nil,
+			"ops-subscriptions-check":                 nil,
+			"ops-resubscribe":                         {"chatbot update-slack-channel-configuration"},
+			"audit-vault-check":                       nil,
+			"audit-describe-key-check":                nil,
+			"audit-writer-check":                      nil,
+			"audit-config-replication-retry":          {"s3control create-job"},
+			"audit-config-replication-retry-check":    nil,
+			"audit-guardduty-replication-retry":       {"s3control create-job"},
+			"audit-guardduty-replication-retry-check": nil,
+			"staging-placement-check":                 nil,
+			"staging-probe":                           scpWritesWant,
+			"organization-baseline-deny-probe":        scpWritesWant,
+			"account-baseline-preflight-check":        nil,
+			"finops-preflight-check":                  nil,
+			"account-baseline-security-contact":       {"ssm put-parameter"},
+			"dns-delegation-values":                   nil,
+			"dns-signing-check":                       nil,
+			"dns-ksk-activate":                        {"route53 activate-key-signing-key"},
+			"dns-registrar-ns":                        {"route53domains update-domain-nameservers"},
+			"dns-registrar-ds":                        {"route53domains associate-delegation-signer-to-domain"},
+			"ec2-report":                              {"ec2 start-declarative-policies-report"},
+			"ec2-report-check":                        nil,
+			"ec2-report-cancel":                       {"ec2 cancel-declarative-policies-report"},
+			"ec2-impact":                              nil,
+			"ec2-defaults-check":                      nil,
+			"output-read-check":                       nil,
+			"sectool-notification-check":              nil,
+			"sectool-aggregator-check":                nil,
+			"sectool-sample-findings":                 {"guardduty create-sample-findings"},
+			"sectool-dlq-read":                        {"sqs receive-message"},
+			"sectool-alarm-notify":                    {"cloudwatch set-alarm-state"},
+			"sectool-export-check":                    nil,
+			"sectool-macie-check":                     nil,
+			"sectool-access-analyzer-check":           nil,
+			"sectool-macie-members":                   {"macie2 create-member"},
+			"sectool-retired-regions-check":           nil,
+			"sectool-retired-regions-disable":         {"guardduty delete-detector", "securityhub disable-security-hub"},
 		}
 		require.Equal(t, slices.Sorted(maps.Keys(want)), slices.Sorted(maps.Keys(entries)))
 
@@ -144,7 +139,7 @@ func Test_entries(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, 36, checks)
+		assert.Equal(t, 38, checks)
 	})
 
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {
@@ -294,12 +289,22 @@ func Test_entries(t *testing.T) {
 				listJobs:       jobsOf(t, retryJob("j", auditRetryDescription, "Complete", "2026-11-20T00:00:00+00:00", 1, 0)),
 			})
 		}, "", listJobs},
+		"audit-guardduty-replication-retry": {nil, gdRetryWorld, "tabp\n", gdRetry(createJob)},
+		"audit-guardduty-replication-retry-check": {nil, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, map[string]awsResult{
+				callerIdentity: callerOf(auditLA),
+				listJobs:       jobsOf(t, retryJob("j", guarddutyLanding.retryDescription(gdRetry(auditLanding)), "Complete", "2026-11-20T00:00:00+00:00", 1, 0)),
+			})
+		}, "", listJobs},
 		"staging-placement-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return stagingPlacementWorld(t, "ou-staging", stagedSCPs, stagedRCPs)
 		}, "", "organizations list-parents --child-id " + stagingAccount},
-		"staging-probe": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
-			return stagingWorld(t, scpDenied(t))
+		"staging-probe": {[]string{"-usecase", testUsecase, "-org-profile", "org"}, func(t *testing.T) *fakeAWS {
+			return stagingRunWorld(t, scpDenied(t))
 		}, "tabp\n", "guardduty update-filter --detector-id " + stagingDetectorID + " --filter-name tabp-staging-probe"},
+		"organization-baseline-deny-probe": {[]string{"-usecase", denyOrgDir, "-org-profile", "org"}, func(t *testing.T) *fakeAWS {
+			return denyRunWorld(t, scpDenied(t))
+		}, "tabp\n", "iam delete-account-alias --account-alias " + denyProbeName},
 		"ops-chatbot-role-check": {[]string{"-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, map[string]awsResult{getChatRole: ok(`{"Role":{"RoleName":"AWSServiceRoleForAWSChatbot"}}`)})
 		}, "", getChatRole},
@@ -318,9 +323,6 @@ func Test_entries(t *testing.T) {
 		"account-baseline-preflight-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return preflightWorld(t, nil)
 		}, "", describeChannel},
-		"account-baseline-deny-probe": {[]string{"-usecase", denyUsecase, "-env", stagingEnv}, func(t *testing.T) *fakeAWS {
-			return denyWorld(t, denyAllSCP(t))
-		}, "tabp\n", denyWrites[0]},
 		"finops-preflight-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return finopsWorld(t, nil)
 		}, "", getBudgets},
@@ -390,6 +392,13 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", createSample},
+		"sectool-alarm-notify": {[]string{"-usecase", testUsecase, "-kind", ""}, func(t *testing.T) *fakeAWS {
+			f := newFakeAWS(t, map[string]awsResult{getAccountInfo: ok(okSecurityInfo), setUsageAlarm: ok("")})
+			f.seq = map[string][]awsResult{describeUsage: {usageState("OK", usageBefore), usageState("OK", usageBefore), usageState("OK", usageAfter)}}
+			maps.Copy(f.responses, callerResult("111111111111", roleCaller))
+
+			return f
+		}, "tabp\n", setUsageAlarm},
 		"sectool-dlq-read": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			f := newFakeAWS(t, map[string]awsResult{
 				getAccountInfo: ok(okSecurityInfo), getFindingQueueURL: ok(`{"QueueUrl":"` + findingURL + `"}`),
@@ -399,9 +408,10 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", receiveDLQ},
-		"sectool-export-check":  {[]string{"-usecase", testUsecase}, exportWorld, "", describeDestination},
-		"sectool-macie-check":   {[]string{"-usecase", testUsecase}, macieWorld, "", getAutomatedDiscovery},
-		"sectool-macie-members": {[]string{"-usecase", testUsecase, "-org-profile", icOrgProfile}, macieMembersRunWorld, "tabp\n", macieCreateMember},
+		"sectool-export-check":          {[]string{"-usecase", testUsecase}, exportWorld, "", describeDestination},
+		"sectool-macie-check":           {[]string{"-usecase", testUsecase}, macieWorld, "", getAutomatedDiscovery},
+		"sectool-access-analyzer-check": {[]string{"-usecase", testUsecase}, analyzerWorld, "", listOrgAnalyzers},
+		"sectool-macie-members":         {[]string{"-usecase", testUsecase, "-org-profile", icOrgProfile}, macieMembersRunWorld, "tabp\n", macieCreateMember},
 		"sectool-retired-regions-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			f := retiredWorld(t, `{}`, nil)
 			f.responses[listRetiredDetectors] = ok(`{"DetectorIds":[]}`)
@@ -420,21 +430,25 @@ func Test_entries(t *testing.T) {
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
 		"audit-writer-check":               auditFiles(auditRootTF, auditPolicyTF),
 		"account-baseline-preflight-check": abFiles(), "account-baseline-security-contact": abFiles(),
-		"account-baseline-deny-probe": denyFiles(t, denyPoliciesTF(t)),
-		"finops-preflight-check":      opsFiles(),
-		"staging-placement-check":     stagingFiles(stagingPoliciesTF), "staging-probe": stagingFiles(detectionStagedTF(t)),
+		"organization-baseline-deny-probe": denyFiles(t, denyPoliciesTF(t)),
+		"finops-preflight-check":           opsFiles(),
+		"staging-placement-check":          stagingFiles(stagingPoliciesTF), "staging-probe": stagingFiles(detectionStagedTF(t)),
 		"ec2-report": ec2Files(), "ec2-report-check": ec2Files(), "ec2-impact": ec2Files(), "ec2-defaults-check": ec2Files(),
 		"output-read-check":         orFiles(),
 		"inspector-preflight-check": inspectorFiles(),
 		"inspector-status":          icFiles(), "inspector-check": icFiles(), "inspector-member-status": icFiles(),
 		"guardduty-check": gdFiles(), "guardduty-member-check": gdFiles(),
 		"sectool-notification-check": sectoolFiles(), "sectool-sample-findings": sectoolFiles(), "sectool-dlq-read": sectoolFiles(),
+		"sectool-alarm-notify":          usageFiles(usageAlarmTF),
 		"sectool-aggregator-check":      aggFiles(),
 		"sectool-export-check":          exportFiles(),
 		"sectool-macie-check":           macieFiles(),
+		"sectool-access-analyzer-check": analyzerFiles(),
 		"sectool-macie-members":         macieFiles(),
 		"sectool-retired-regions-check": retiredFiles(), "sectool-retired-regions-disable": retiredFiles(),
 	}
+
+	runPlans := map[string]scpPlan{"staging-probe": testStagingPlan(), "organization-baseline-deny-probe": testDenyPlan()}
 
 	runHidden := map[string]func() ([]byte, error){
 		"account-baseline-security-contact": contactHidden(contactValues()...),
@@ -445,7 +459,7 @@ func Test_entries(t *testing.T) {
 	// リージョンの集合を引く partition を資格情報から読む。
 	readsCaller := map[string]bool{
 		"inspector-preflight-check": true, "inspector-member-status": true, "guardduty-check": true, "guardduty-member-check": true,
-		"account-baseline-preflight-check": true, "finops-preflight-check": true, "output-read-check": true, "ec2-report-check": true, "staging-probe": true, "account-baseline-deny-probe": true,
+		"account-baseline-preflight-check": true, "finops-preflight-check": true, "output-read-check": true, "ec2-report-check": true, "staging-probe": true, "organization-baseline-deny-probe": true,
 		"sectool-aggregator-check": true, "member-accounts-check": true, "sectool-macie-check": true,
 	}
 
@@ -463,6 +477,10 @@ func Test_entries(t *testing.T) {
 			d := testDeps(f, tc.input, nil)
 			if files, found := runFiles[name]; found {
 				d.readFile = readFiles(files)
+			}
+
+			if plan, found := runPlans[name]; found {
+				d.plan = &plan
 			}
 
 			if hidden, found := runHidden[name]; found {
@@ -811,6 +829,7 @@ func Test_parseArgs(t *testing.T) {
 		"output-read-check に -ids":                  {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-deny-profiles", "x", "-ids"}, "-ids は"},
 		"ほかの入口に -deny-profiles":                     {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "-deny-profiles は"},
 		"audit-vault-check に -since":                {[]string{"audit-vault-check", "-project", "p", "-region", "r", "-usecase", "a", "-since", "2026-12-07T15:00:00Z"}, "-since は"},
+		"sectool-sample-findings に -kind":           {[]string{"sectool-sample-findings", "-project", "p", "-region", "r", "-usecase", "a", "-kind", ""}, "-kind"},
 		"ec2-defaults-check に -ids":                 {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-org-profile", "o", "-ids"}, "-ids は"},
 		"ほかの入口に -org-profile":                       {[]string{"ec2-report-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-report-id", "x", "-org-profile", "o"}, "-org-profile は"},
 	}
@@ -862,6 +881,19 @@ func Test_parseArgs(t *testing.T) {
 		o, _, err = parseArgs([]string{"audit-writer-check", "-project", "p", "-region", "r", "-usecase", "u", "-since", ""})
 		require.NoError(t, err)
 		assert.Empty(t, o.since)
+	})
+
+	t.Run("sectool-alarm-notify は -kind を受け、空でも受ける", func(t *testing.T) {
+		t.Parallel()
+
+		o, e, err := parseArgs([]string{"sectool-alarm-notify", "-project", "p", "-region", "r", "-usecase", "u", "-kind", "assume-root"})
+		require.NoError(t, err)
+		assert.Equal(t, options{entry: "sectool-alarm-notify", project: "p", region: "r", usecase: "u", kind: "assume-root"}, o)
+		assert.Equal(t, []string{"cloudwatch set-alarm-state"}, e.writes)
+
+		o, _, err = parseArgs([]string{"sectool-alarm-notify", "-project", "p", "-region", "r", "-usecase", "u", "-kind", ""})
+		require.NoError(t, err)
+		assert.Empty(t, o.kind)
 	})
 
 	t.Run("ec2-defaults-check は -usecase・-env・-org-profile を受け、書き込みの前提を持たない", func(t *testing.T) {
@@ -1104,7 +1136,7 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, []string{"sts get-caller-identity"}, f.joined())
 	})
 
-	for _, entry := range []string{"sectool-sample-findings", "sectool-dlq-read"} {
+	for _, entry := range []string{"sectool-sample-findings", "sectool-dlq-read", "sectool-alarm-notify"} {
 		t.Run(entry+" は、root の資格情報なら、アカウントも読まずに errPrecondition", func(t *testing.T) {
 			t.Parallel()
 
@@ -1196,12 +1228,11 @@ func Test_run(t *testing.T) {
 	t.Run("staging-probe は、sandbox の break-glass の role のセッションでなければ、試しの要求を打たずに errPrecondition", func(t *testing.T) {
 		t.Parallel()
 
-		f := stagingWorld(t, scpDenied(t))
+		f := stagingRunWorld(t, scpDenied(t))
 		f.responses["sts get-caller-identity"] = ok(`{"Account":"` + stagingAccount + `","Arn":"arn:aws:sts::` + stagingAccount + `:assumed-role/other/alice"}`)
-		d := testDeps(f, "tabp\n", nil)
-		d.readFile = readFiles(stagingFiles(detectionStagedTF(t)))
+		d := planDeps(f, "tabp\n", stagingFiles(detectionStagedTF(t)), testStagingPlan())
 
-		args := []string{"staging-probe", "-project", testProject, "-region", testRegion, "-usecase", testUsecase}
+		args := []string{"staging-probe", "-project", testProject, "-region", testRegion, "-usecase", testUsecase, "-org-profile", "org"}
 		require.ErrorIs(t, run(args, &bytes.Buffer{}, d), errPrecondition)
 		assert.Equal(t, []string{"sts get-caller-identity"}, f.joined())
 	})
@@ -1217,12 +1248,11 @@ func Test_run(t *testing.T) {
 		t.Run("staging-probe は、"+name+"で、試しの要求を打たない", func(t *testing.T) {
 			t.Parallel()
 
-			f := stagingWorld(t, scpDenied(t))
+			f := stagingRunWorld(t, scpDenied(t))
 			f.responses[accountIDsParam] = value(t)
-			d := testDeps(f, "tabp\n", nil)
-			d.readFile = readFiles(stagingFiles(detectionStagedTF(t)))
+			d := planDeps(f, "tabp\n", stagingFiles(detectionStagedTF(t)), testStagingPlan())
 
-			args := []string{"staging-probe", "-project", testProject, "-region", testRegion, "-usecase", testUsecase}
+			args := []string{"staging-probe", "-project", testProject, "-region", testRegion, "-usecase", testUsecase, "-org-profile", "org"}
 			err := run(args, &bytes.Buffer{}, d)
 			require.Error(t, err)
 

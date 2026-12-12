@@ -422,13 +422,13 @@ drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-e
 ### sandbox の検証の job
 
 `terraform-test-sandbox.yaml` の `test-sandbox-<use-case>`（`test-sandbox-state-backend`・`test-sandbox-audit-evidence`・
-`test-sandbox-private-aws-access`・`test-sandbox-image-registry`・`test-sandbox-account-baseline`）は、検証の器の env（sandbox）で use case の実環境テストの複製（ADR-0401 決定14）を作り、
+`test-sandbox-private-aws-access`・`test-sandbox-image-registry`・`test-sandbox-account-baseline`・`test-sandbox-security-tooling`）は、検証の器の env（sandbox）で use case の実環境テストの複製（ADR-0401 決定14）を作り、
 照らし、消す。手順は `make ci-test-sandbox-<use-case>`（`ci-test-<env>-<use-case>`）が持ち、検証の fixture
 （`usecases/<use-case>/tests/integration/replica`）を検証の driver（`scripts/replica-test`）が apply し、destroy し、残りを
 期待残存の宣言と照らす。apply と destroy の間に、use case の検証の中身（`scripts/replica-probe-<use-case>`）が、宣言の
 `probes` の段を実行し、宣言が `post_probes` を持てば、最後の destroy と残存の照合の間に、その段を実行する。宣言が `pre_probes` を持てば、apply の前にその段を実行し、通らなければ何も作らずに止まる。段の順と引数は、検証の入口（`scripts/replica-run`）が宣言と検証の中身の段の登録から組み、
 make の入口はそれを1回呼ぶ。use case ごとの job は並んで走る。複製の接頭辞が use case ごとに違うので、複製は重ならない。
-audit-evidence と private-aws-access と image-registry と account-baseline は、掃除の job を持たない。期待残存の宣言が、複製を消す種類を持たないからである。
+audit-evidence と private-aws-access と image-registry と account-baseline と security-tooling は、掃除の job を持たない。期待残存の宣言が、複製を消す種類を持たないからである。
 打ち切りや失敗で残った複製は、次の run の残存の照合が余剰として数えて赤にし、人が消す（audit-evidence は、記録中の trail が残ると、消すまで保管庫への配信が続くことがある）。
 
 sandbox の apply の job と分けるのは、複製の作成と破棄が env への apply ではないからである。sandbox の apply は
@@ -475,13 +475,13 @@ Pull Request の木を env の state へ当て、検証は複製を local の st
 - **merge の条件。** 検証の job は required の検査ではない。失敗しても Pull Request の merge と昇格は止まらない
 - **打ち切られた run の後始末。** job が timeout か runner の障害で打ち切られると、destroy まで届かず複製が残る。
   残った複製は、次の run の掃除の job が余剰として数える（下の「掃除」）。掃除の job を持たない use case
-  （`private-aws-access`・`image-registry`・`account-baseline`）の複製は、次の run の検証の job の残存の段が、過去の run の余剰として NG にし、人が消す
+  （`private-aws-access`・`image-registry`・`account-baseline`・`security-tooling`）の複製は、次の run の検証の job の残存の段が、過去の run の余剰として NG にし、人が消す
 
 #### 掃除
 
 同じ workflow の最後の job `cleanup-sandbox-state-backend` は、期待残存の照合（ADR-0401 決定16）が余剰とした複製を消す。
 掃除の job を持つのは、期待残存の宣言に消す種類（消し方が `none` でない種類）を持つ use case だけである。
-`private-aws-access` と `image-registry` と `account-baseline` は、どの種類の消し方も `none` で、掃除の role がその複製を消す権限を持たないので、掃除の job と
+`private-aws-access` と `image-registry` と `account-baseline` と `security-tooling` は、どの種類の消し方も `none` で、掃除の role がその複製を消す権限を持たないので、掃除の job と
 入口（`ci-cleanup-*`）を持たない（`make replica-decl-check` が、消す種類を宣言する use case の集合と掃除の入口の集合の
 一致を見る）。掃除の job は、同じ workflow のすべての検証の job を待つ（`make oidc-job-lint`）。
 手順は `make ci-cleanup-sandbox-state-backend`（`ci-cleanup-<env>-<use-case>`）が持ち、次の段を順に起動する。
@@ -947,7 +947,8 @@ truthy 側へ置く。
 | --- | --- | --- |
 | `go-test.yaml:go-test` | 20 | 実測 約5分 |
 | `terraform-gates.yaml:tf-validate-test` | 45 | 実測 約15分。15 分で打ち切られた run があり、その所要は実測に含まない |
-| `terraform-gates.yaml:tf-policy` | 45 | 実測 約14分 |
+| `terraform-gates.yaml:tf-policy-rego`、`terraform-gates.yaml:tf-policy-plan` | 45 | Rego のテストと plan を1つの job で走らせていたときの実測 約14分 |
+| `terraform-gates.yaml:tf-policy` | 15 | 完了した run がまだ無い（shard の報告を集めるだけの job） |
 | `terraform-gates.yaml:tf-lint` | 15 | 実測 約4分 |
 | `terraform-gates.yaml:tf-fmt-check`、`terraform-gates.yaml:infra-code-gate` | 10 | 実測 3分未満 |
 | `notify.yaml:notify`、`tool-outdated-report.yaml:report`、`partitions-drift-report.yaml:report` | 15 | 実測できる完了 run が無い |
@@ -962,6 +963,7 @@ truthy 側へ置く。
 | `terraform-test-sandbox.yaml:test-sandbox-audit-evidence` | 55 | 実測できる完了 run が無い（新設）。書き手の trail の配信を30秒おきに40回まで読む（待ちは合わせて19分30秒と、読み取りの時間）。打ち切られると destroy まで届かず複製が残るので、待ちに apply と destroy の分を足し、検証の role の session（3600 秒）より短く置く |
 | `terraform-test-sandbox.yaml:test-sandbox-private-aws-access` | 45 | 完了 run の実測が無い。帯域外の関連付けの段の読み直し（最長5分）と、subnet の追加と取り外し、その戻しに伴う ENI の作成と削除の待ちを含む。打ち切られると destroy まで届かず複製が残るので、検証の role の session（3600 秒）より短く置く |
 | `terraform-test-sandbox.yaml:test-sandbox-image-registry` | 45 | 完了 run の実測が無い（新設）。destroy の後に、鍵の grant の廃止を15秒おきに10回まで読む（待ちは合わせて2分15秒）。打ち切られると destroy まで届かず複製が残るので、ほかの検証の job と同じに置き、検証の role の session（3600 秒）より短くする |
+| `terraform-test-sandbox.yaml:test-sandbox-security-tooling` | 45 | 完了 run の実測が無い（新設）。検証の中身は待たずに読み取りを6回打つだけで、時間の多くは2つの鍵と、rule・queue・Topic・alarm の作成と破棄である。打ち切られると destroy まで届かず複製が残るので、ほかの検証の job と同じに置き、検証の role の session（3600 秒）より短くする |
 | `terraform-test-sandbox.yaml:cleanup-sandbox-state-backend` | 30 | 削除を含む完了 run の実測が無い。aws-nuke の削除の待ち（周ごとに5秒、待つ周は 36 周で打ち切り、失敗の打ち切りまで約3周）と削除の後の照合の読み直し（最長 50 秒）を含む。掃除の role の session（3600 秒）より短く置く |
 | `terraform-drift.yaml:drift-target-admin`、`terraform-drift.yaml:drift-infra-code-gate-admin`、`terraform-drift.yaml:report`、`terraform-drift.yaml:mark-report` | 15 | 実測できる完了 run が無い（新設） |
 | `sonarcloud.yaml` の2 job、`sample-remove-check.yaml:sample-remove-check` | 15 | 同上（新設） <!-- sample:line --> |
@@ -1142,7 +1144,7 @@ job の先頭に並んでいないこと、本体と再試行の間が生成し�
 | `aws-governance` | `aws` に加えて GuardDuty・Inspector・Security Hub・Macie（`default-regions` の集合の各 region）と CloudTrail の endpoint | 委任管理者の指定を持つ identity root を Terraform で扱う job（identity root の plan・apply・lock を残す job） |
 | `aws-cost` | `aws` に加えて Budgets・Cost Explorer の endpoint | 費用の監視の構成物を持つ workload root を Terraform で扱う job |
 | `aws-audit` | `aws` に加えて CloudWatch Logs・monitoring の endpoint | 証跡の保管庫を持つ workload root を Terraform で扱う job |
-| `aws-trail` | `aws` に加えて CloudWatch Logs・monitoring・CloudTrail・EventBridge・SQS の endpoint と、Macie（`used-regions` の各 region）の endpoint | 組織の trail と、それを受ける Log Group と、GuardDuty の finding の通知の rule と dead-letter queue と、Macie の組織の設定と security の session を持つ workload root（security）を Terraform で扱う job |
+| `aws-trail` | `aws` に加えて CloudWatch Logs・monitoring・CloudTrail・EventBridge・SQS の endpoint と、GuardDuty と Macie（`used-regions` の各 region）の endpoint | 組織の trail と、それを受ける Log Group と、GuardDuty の finding の通知の rule と dead-letter queue と、GuardDuty の finding の書き出し先と、Macie の組織の設定と security の session を持つ workload root（security）を Terraform で扱う job |
 | `aws-baseline` | `aws` に加えて IAM Access Analyzer・EC2・EMR・SSM（`default-regions` の集合の各 region）と Config・ECR の API（`used-regions` の各 region）と Account の endpoint | アカウントとリージョンの安全側の設定（account-baseline）を持つ workload root を Terraform で扱う job |
 
 1つの job に固有のものは、その job の `extra` へ置く —— 走査のデータ源、通知先の `hooks.slack.com`。

@@ -11,7 +11,9 @@ security のアカウントの GuardDuty の finding を、`ops-notification` �
 | `terraform_plan` の permission set を持つ人 | dead-letter queue の message の読み取り（3.3） |
 | security のアカウントを読める人と、log-archive のアカウントを読める人 | finding の書き出し先の状態と、保管庫の object の確かめ（3.6） |
 | security の break-glass を使える人と、管理アカウントを読める人 | 既に在るメンバーアカウントを Macie のメンバーに足す（3.7） |
-| security のアカウントを読める人 | Macie の session・組織の設定・メンバーの状態と、自動の機微データ検出の状態の確かめ（3.8） |
+| security のアカウントを読める人 | Macie の session・組織の設定・メンバーの状態・自動の機微データ検出の確かめ（3.8） |
+| break-glass を使える人 | 使用の alarm が Slack まで届くことの確かめ（3.9） |
+| security のアカウントを読める人 | IAM Access Analyzer の組織の外部アクセスの analyzer の確かめ（3.10） |
 
 この手順書の make の入口は、region を security の workload root（`env/security`）の provider の region から読む。通知の経路は、その1リージョンにだけ在る。ほかのリージョンの finding は通知されない。
 
@@ -20,8 +22,9 @@ security のアカウントの GuardDuty の finding を、`ops-notification` �
 - security の provider の region に、rule `<project>-security-sec-guardduty` と、その dead-letter queue・鍵・配送の alarm 4つが在る
 - sample finding を作ると、security の Slack の channel に1通届く
 - 配送の alarm は、どれも ALARM でない
-- 使うリージョンの finding の書き出し先が、保管庫へ書き出せている（`PUBLISHING`）。書き出しを外している間は、この項を除く（3.6）
-- 使うリージョンのそれぞれで、security の Macie の session が `ENABLED` で、委任管理者の組織の設定の `autoEnable` が `true` で、共有のアカウントの ID の一覧の security のほかのアカウントが Macie のメンバーとして `Enabled` である（3.7・3.8）
+- 使うリージョンの finding の書き出し先が、GuardDuty の受けの Bucket へ書き出せている（`PUBLISHING`）
+- 使うリージョンのそれぞれで、security の Macie の session が `ENABLED` で、委任管理者の組織の設定の `autoEnable` が `true` で、共有のアカウントの ID の一覧の security のほかのアカウントが Macie のメンバーとして `Enabled` で、自動の機微データ検出の `status` が `ENABLED`、メンバーへの自動の有効化（`autoEnableOrganizationMembers`）が `ALL` である（3.7・3.8）
+- 使うリージョンのそれぞれに、IAM Access Analyzer の type が `ORGANIZATION` の analyzer が、宣言の名前 `<project>-organization-external` の1つだけ在り、状態が `ACTIVE` である（3.10）
 
 ## 3. 手順
 
@@ -131,19 +134,23 @@ make setup-security-tooling-retired-regions-check PROFILE=<security の profile>
 
 ### 3.6 GuardDuty の finding の書き出し先を確かめる
 
-security の workload root へ finding の書き出し先を当てる昇格の apply の後と、alarm や監査の前に、security のアカウントの資格情報で行う（security-tooling/ADR-0104）。
+security の workload root へ finding の書き出し先を当てる昇格の apply の後と、alarm や監査の前に、security のアカウントの資格情報で行う（security-tooling/ADR-0104）。書き出し先を当てる前に、log-archive の workload root に GuardDuty の受けの Bucket と folder が在ることを、log-archive の read-only の profile で確かめておく（どちらも 404 でなく読めること）。受けの Bucket の Bucket Policy（`aws s3api get-bucket-policy`）に、GuardDuty の Allow の `AWSGuardDutyGetBucketLocation`・`AWSGuardDutyWrite` の2文が在り、`AWSGuardDutyGetBucketLocation` の Resource が受けの Bucket の ARN、`AWSGuardDutyWrite` の Resource がその ARN に `/*` を付けた値であることと、複製のルール（`aws s3api get-bucket-replication`）の filter の prefix が `AWSLogs/<security のアカウント>/GuardDuty/` であることも読む（audit-evidence/ADR-0102 決定2、ADR-0106 決定3）。書き出し先の作成を再試行した後は、成否にかかわらず、log-archive の read-only の profile で、受けの Bucket の key がちょうど `AWSLogs/` の object の版（`aws s3api list-object-versions`）の数と各版の大きさを記録する。版が無ければ0件と記録する（audit-evidence/ADR-0106 の検証方法）。
 
-finding の書き出しはいま外している（[security-tooling の README](../../usecases/security-tooling/README.md#finding-の書き出しを外している理由と戻す条件)）。戻すまで、この手順は行わない。打っても、入口はアカウントと組織と共有の ID の一覧を読んだ後、書き出し先の module の呼び出しが無いので宣言の読みで誤りとして止まり、GuardDuty は呼ばない。
+```sh
+aws s3api head-object --profile <log-archive の read-only の profile> --bucket <project>-log-archive-audit-gd-<log-archive のアカウント>-<region>-an --key AWSLogs/<security のアカウント>/GuardDuty/<region>/
+aws s3api head-object --profile <log-archive の read-only の profile> --bucket <project>-log-archive-audit-gd-<log-archive のアカウント>-<region>-an --key AWSLogs/<security のアカウント>/GuardDuty/us-east-1/
+```
 
 ```sh
 make setup-security-tooling-export-check PROFILE=<security の profile>
 ```
 
 - 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、何も読まずに止まる
-- 組織の読み取りと、管理アカウントが共有するアカウントの ID の一覧から log-archive のアカウントの ID を読み、保管庫の ARN（`<project>-log-archive-audit-<log-archive のアカウント>-<provider の region>-an`）を組む。一覧に log-archive が無ければ、書き出し先を読まずに止まる
-- 使うリージョン（provider の region と us-east-1）ごとに、detector と書き出し先がちょうど1つずつ在り、書き出し先の状態が `PUBLISHING` で、宛先がその保管庫の ARN と一致することを読む。外れたリージョンは `❌` で、宛先と状態と、書き出せなくなった時刻を出す
-- 状態が `PUBLISHING` でも、保管庫に object が書かれたことにはならない。log-archive のアカウントの資格情報で、保管庫の `AWSLogs/<security のアカウント>/GuardDuty/<リージョン>/` の下に、書き出し先を置いた（作り直した）時刻より後の object が在ることを人が読む。それより前の object は、いまの書き出し先からの配送の証拠にならない。その時刻より後に生まれたか更新された finding が無い間は object も無いので、配送は未確認と記録する（sample finding は作らない。保管庫の既定の保持の間、消せないため）
-- 状態が `UNABLE_TO_PUBLISH_FIX_DESTINATION_PROPERTY` のときは、保管庫の Bucket Policy と証跡の鍵の Key Policy に、そのリージョンの detector の ARN が在るか（log-archive の `writers.guardduty`）を確かめる。在っても書けないときは、Object Lock の保管庫へ書けない見込みとして、Config と同じ受けの Bucket と複製の形（audit-evidence/ADR-0106）へ移す変更を所有者へ上げる。保管庫の Bucket Policy は弱めない（security-tooling/ADR-0104 の見直し条件）
+- 組織の読み取りと、管理アカウントが共有するアカウントの ID の一覧から log-archive のアカウントの ID を読み、GuardDuty の受けの Bucket の ARN（`<project>-log-archive-audit-gd-<log-archive のアカウント>-<provider の region>-an`）を組む。一覧に log-archive が無ければ、書き出し先を読まずに止まる
+- 使うリージョン（provider の region と us-east-1）ごとに、detector と書き出し先がちょうど1つずつ在り、書き出し先の状態が `PUBLISHING` で、宛先がその受けの Bucket の ARN と一致することを読む。外れたリージョンは `❌` で、宛先と状態と、書き出せなくなった時刻を出す
+- 状態が `PUBLISHING` でも、保管庫に object が届いたことにはならない。書き出し先を置いた（作り直した）時刻より後に生まれたか更新された finding が出た後に、log-archive のアカウントの資格情報で、GuardDuty の受けの Bucket のアクセスログ（Log Group `<project>-log-archive-audit-access-log`）で GuardDuty の主体の `REST.PUT.OBJECT` が 200 であることと、その要求の key と同じ key の、その要求の時刻より後に作られた replica が保管庫に在ること（`aws s3api head-object` の `ReplicationStatus` が `REPLICA` で、`LastModified` が要求の時刻より後）を人が読む。同じ key の版が複数在って今回の要求と版を対応づけられなければ、配送は未確認とする。それより前の object は、いまの書き出し先からの配送の証拠にならない。finding が無い間は object も無いので、配送は未確認と記録する（sample finding は作らない。保管庫の既定の保持の間、消せないため）
+- 状態が `UNABLE_TO_PUBLISH_FIX_DESTINATION_PROPERTY` のときは、GuardDuty の受けの Bucket のアクセスログで GuardDuty の主体の要求の status を読み、受けの Bucket の Bucket Policy と証跡の鍵の Key Policy に、そのリージョンの detector の ARN が在るか（log-archive の `writers.guardduty`）を確かめる。保管庫の Bucket Policy は変えない
+- 受けの Bucket に object が在って保管庫に replica が無ければ、受けの Bucket の object の複製の状態（`aws s3api head-object` の `ReplicationStatus`）を読む。`PENDING` なら複製を待つ（多くは15分以内）。`FAILED` なら複製の失敗で、`make setup-audit-evidence-guardduty-replication-retry` で運ぶ（[audit-evidence の手順書](audit-evidence.md) の 4）
 
 ### 3.7 既に在るメンバーアカウントを Macie のメンバーに足す
 
@@ -181,20 +188,53 @@ make setup-security-tooling-macie-check PROFILE=<security の profile>
 - 組織の読み取りと、管理アカウントが共有するアカウントの ID の一覧から、security のほかのアカウントを Macie のメンバーとして期待する。資格情報のアカウントの ID が一覧の security の ID と違えば、Macie を読まずに止まる。一覧に security のほかのアカウントが無ければ、Macie を読まずに止まる
 - 使うリージョン（provider の region と us-east-1）は、`usecases/security-tooling` の Macie の module の宣言から読む。宣言が読めなければ、Macie を読まずに止まる
 - 使うリージョンごとに、security の Macie の session が `ENABLED` で、組織の設定の `autoEnable` が `true` で、期待するメンバーのそれぞれの関係の状態が `Enabled` であることを読む。外れた項目と、読めなかった項目は `❌` で、ほかの項目とリージョンへ進む。メンバーの行の `❌` には、3.7 の入口を添える
-- 自動の機微データ検出の状態（`ENABLED`・`DISABLED`）と、新しいメンバーへの自動の有効化の値は、合否に数えずに `判定しない:` の行で出す。自動の機微データ検出は、公式推奨からの逸脱として記録した状態である（security-tooling/ADR-0403）。状態が読めなければ `❌` になる
+- 使うリージョンごとに、自動の機微データ検出の `status` が `ENABLED` で、メンバーへの自動の有効化（`autoEnableOrganizationMembers`）が `ALL` であることも読む（security-tooling/ADR-0403 決定8）。`ALL` の間はメンバーごとの状態を変えられないので、メンバーまで有効であることをこの行で見る。外れた値と、読めなかった設定は `❌` になる
+
+### 3.9 使用の alarm が Slack まで届くことを確かめる
+
+security の workload root を置いた後に1回、security のアカウントの break-glass の role の資格情報で行う（security-tooling/ADR-0102、ADR-0001 決定6 の昇格の条件）。使った日と目的を記録する。
+
+```sh
+make setup-security-tooling-alarm-notify PROFILE=<security の break-glass の role の profile>
+```
+
+- profile は 3.2 と同じ形である。入口は、資格情報の role が break-glass の role であることは確かめない。出した主体の名前を、打ち込みの前に人が見る
+- alarm の名前は、`usecases/security-tooling` の Log Group の名前と、`internal/trail-log-group` の metric filter の種類（`locals` の `patterns` の key）から組む。名前の配線（module に渡す名前、metric filter と alarm の `for_each` と名前）が決めた形でなければ、CloudWatch の alarm を読まずに、状態も書き換えずに止まる。既定は宣言の先頭の種類（`root-usage`）で、`KIND=<種類>` で別の種類を選べる。5つの alarm は同じ Topic を宛先に持つので、1つで経路を確かめられる
+- break-glass の role を引き受けると、その事象で `break-glass-assume-role` などの alarm が鳴りうる。鳴っている alarm は選ばない
+- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、書かずに止まる。その alarm が無いか、provider の region に無いか、`OK` でないか、action が無効か、ALARM・OK・INSUFFICIENT_DATA の宛先のどれかが同じアカウントの security の `ops-notification` の Topic の1件でなければ、書かずに止まる。`ALARM` なら、実際の事象かもしれないので、先に CloudTrail で読む
+- 主体の名前とアカウント ID の末尾を出し、project の名前の入力を求める。打ち込みの後にもう一度同じ形を確かめ、alarm の ARN が打ち込みの前と同じであることを確かめてから、その alarm の状態を `ALARM` にする（`set-alarm-state`）。security の Slack の channel に、選んだ alarm の名前の ALARM の通知が1通届くことを見る。同じ channel には、ほかの使用の alarm の通知も届きうるので、名前で見分ける
+- 手で変えた状態は、次の評価で metric の値から決め直される。事象が無ければ `OK` に戻るが、事象が続けば `ALARM` のままになる。入口は、書いてから alarm の1回の評価の長さ（宣言の `period` × `evaluation_periods`）の5倍の期限まで、15秒ごとに状態を読み直す。書く直前より状態の時刻が新しい `OK` が期限までに読めれば `✅` を出す。そのとき、選んだ alarm の名前の OK の通知も1通届くことを見る。期限までに読めなければ、状態を出して NG で終わる
+- 入口が確かめるのは、書き換えの要求が成功したことと、`OK` に戻ったことまでである。届いたことは、人が Slack で見る。事象に filter が当たることは、毎月の break-glass の試験（[`organization-baseline.md`](organization-baseline.md) の 3.6）で確かめる
+
+### 3.10 IAM Access Analyzer の組織の analyzer を確かめる
+
+security の workload root の apply の後と、監査の前に、security のアカウントの資格情報で行う（[security-tooling/ADR-0303](../../usecases/security-tooling/docs/adr/0303-organization-access-analyzer.md)）。読み取りだけである。
+
+```sh
+make setup-security-tooling-access-analyzer-check PROFILE=<security の profile>
+```
+
+- 入口は、資格情報のアカウントが ACTIVE の `<project>-security` でなければ、何も読まずに止まる
+- analyzer の名前と使うリージョン（provider の region と us-east-1）は、`usecases/security-tooling` の analyzer の module の宣言から読む。宣言が読めないか、type が `ORGANIZATION` の literal でないか、リージョンの集合が使うリージョン（`used_by_partition`）でなければ、analyzer の一覧を読まずに止まる。使うリージョンの外は読まない
+- 使うリージョンごとに、type が `ORGANIZATION` の analyzer の一覧を読み、ちょうど1つで、名前が宣言の名前で、type が `ORGANIZATION` で、状態が `ACTIVE` であることを見る。0件・2件以上・名前の違い・type の違い・`ACTIVE` でない状態と、読めなかった一覧は `❌` で、ほかのリージョンへ進む。宣言の外の analyzer の名前は出さない。状態が `ACTIVE` でなければ、`statusReason` の code を添える
+- `DISABLED` は、委任管理者の指定か信頼アクセスが外れたときに現れる（IAM User Guide）。`make setup-organization-baseline-delegated-admin-check`・`-service-access-check` で、管理アカウントの側を確かめる。`FAILED` は、メンバーアカウントの service-linked role を作れなかったときに現れる（IAM Access Analyzer API Reference）
 
 ## 4. 確かめていないこと
+
+- 組織の analyzer が、メンバーアカウントの資源の外部アクセスを実際に finding にすること。3.10 は analyzer の状態だけを見る
 
 - aggregator の source の状態の行の粒度（組織に1つか、リージョンごとか）と、`SourceId` の中身。3.4 は、行の数を決め打ちにしない
 - recorder の無いアカウント（sandbox）が、aggregator の状態や結果にどう現れるか
 - aggregator を置いてから、データが集まるまでの時間
 
 - break-glass の role でない主体が sample finding を作ろうとしたときに、AWS が拒むこと（security に割り当てる permission set は、GuardDuty の書き込みを持たない見込みである）
+- break-glass の role でない主体が alarm の状態を書き換えようとしたときに、AWS が拒むこと（security に割り当てる permission set は、`cloudwatch:SetAlarmState` を持たない見込みである）
+- 3.9 の期限（1回の評価の長さの5倍）の中で、書き換えた状態が `OK` に戻ること。3.9 を実際に1回行うまで分からない
 
 - EventBridge が、顧客管理の鍵の dead-letter queue へ実際に書けること。書けなければ、配送に失敗した event は queue に残らず、alarm `-dlq-failed` に依る
 - 読み手の permission set の role が、実際に message を読めること（3.3 を、message が在るときに1回行うまで）
 
 - 委任管理者の指定を外したリージョンで、security の detector と hub が残ること、Security Hub を指定の解除の後に無効にできること。Security Hub が有効でないリージョンの `describe-hub` が error code `InvalidAccessException` を返すこと（3.5 の入口はこの code とちょうど一致する失敗だけを「有効でない」と読む。違う code なら読み取りの失敗として止まる）
-- GuardDuty が、Object Lock の既定の保持を持つ保管庫へ finding を書けること。書き出しの前に作ると公式が書く folder（`AWSLogs/<アカウント>/GuardDuty/<リージョン>`）を作らずに書けること。3.6 が状態と object を読むまで分からない
-- 書き出し先の作成が、呼び手の資格情報で保管庫を確かめるか。確かめるなら、security の CI の role は保管庫への `s3:GetBucketLocation`・`s3:PutObject` を持たないので、作成が落ちる
+- GuardDuty が、folder の在る GuardDuty の受けの Bucket へ finding を書けること。3.6 が状態と、最初の finding の後のアクセスログと replica を読むまで分からない
+- 書き出し先の作成のときに、GuardDuty が呼び手の資格情報で受けの Bucket を確かめるか。security の CI の role は受けの Bucket への `s3:GetBucketLocation`・`s3:PutObject` を持つが、受けの Bucket の Bucket Policy はその role を許さないので、確かめるならその要求は拒まれる（作成の結果への影響は未確認）
 - `get-findings-statistics` の `COUNT_BY_SEVERITY` が、archived の finding を数えるか（数えなければ、archived の finding だけを持つ detector を 0 件と読んで消す）

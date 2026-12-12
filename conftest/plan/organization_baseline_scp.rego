@@ -72,6 +72,20 @@ target_names[id] := env if {
 	is_string(id)
 }
 
+# 管理アカウントへの直の付けは Management と読む（organization-baseline/ADR-0101 決定14）。メンバーのアカウントの ID と重なる
+# 宣言の組み立ての誤りは PLAN-ORG-00 が拒み、名前を2つ持たせない。
+management_id := organization.master_account_id
+
+management_is_member if {
+	some a in accounts
+	after(a.address).id == management_id
+}
+
+target_names[management_id] := "Management" if {
+	is_string(management_id)
+	not management_is_member
+}
+
 policy_ids[id] := key if {
 	some key, address in policy_addresses
 	id := after(address).id
@@ -100,10 +114,21 @@ attachment_changes contains c if {
 	c.rc.type == "aws_organizations_policy_attachment"
 }
 
-attachments contains {"address": c.rc.address, "policy": policy_ids[pid], "target": object.get(target_names, tid, tid)} if {
+attachments contains {"address": c.rc.address, "policy": policy_ids[pid], "target": object.get(target_names, tid, unresolved_target(tid))} if {
 	some c in attachment_changes
 	pid := c.rc.change.after.policy_id
 	tid := c.rc.change.after.target_id
+}
+
+# 名前へ戻せない付け先の ID は、その文字列のまま読む。宣言の付け先の名前と同じ文字列（Root・Management・OU・env の名前）は、
+# plan の値から解けた名前と取り違えないよう印を付ける。Management は master_account_id との一致からだけ生まれる。
+unresolved_target(tid) := sprintf("%s（付け先の ID として解けない）", [tid]) if declared_target_name(tid)
+
+unresolved_target(tid) := tid if not declared_target_name(tid)
+
+declared_target_name(n) if {
+	some _, names in declared_targets
+	n in names
 }
 
 attached_targets(key) := {a.target | some a in attachments; a.policy == key}
@@ -157,6 +182,11 @@ deny contains msg if {
 	is_object(object.get(data.policy_plan, "organization_baseline", null))
 	not strings_nonempty(default_region_list)
 	msg := "[PLAN-ORG-00] 宣言 default_regions.aws が無いか、空か、文字列の並びではありません"
+}
+
+deny contains msg if {
+	management_is_member
+	msg := "[PLAN-ORG-00] 組織の管理アカウントの ID が、宣言のメンバーアカウントの ID と同じです"
 }
 
 deny contains msg if {
@@ -451,8 +481,7 @@ stacksets_exec_protected if {
 	}
 }
 
-# メンバーの IAM Identity Center の role と SAML provider への書き込みの拒否（organization-baseline/ADR-0101 決定5）。PolicyStaging で
-# 試す間は protect-identity-center-roles に、広げた後は protect-governance-roles に在る。
+# メンバーの IAM Identity Center の role と SAML provider への書き込みの拒否（organization-baseline/ADR-0101 決定5）。
 identity_center_resources := {"arn:aws:iam::*:role/aws-reserved/sso.amazonaws.com/*", "arn:aws:iam::*:saml-provider/AWSSSO_*"}
 
 identity_center_actions := {"iam:Attach*", "iam:Create*", "iam:Delete*", "iam:Detach*", "iam:PassRole", "iam:Put*", "iam:Tag*", "iam:Untag*", "iam:Update*"}
@@ -461,12 +490,11 @@ deny contains msg if {
 	content("protect-governance-roles")
 	some resource in identity_center_resources
 	not identity_center_protected(resource)
-	msg := sprintf("[PLAN-ORG-16] protect-identity-center-roles か protect-governance-roles に、%s への書き込みの動詞（%v）を条件なしに拒む文がありません", [resource, sort(identity_center_actions)])
+	msg := sprintf("[PLAN-ORG-16] protect-governance-roles に、%s への書き込みの動詞（%v）を条件なしに拒む文がありません", [resource, sort(identity_center_actions)])
 }
 
 identity_center_protected(resource) if {
-	some key in {"protect-identity-center-roles", "protect-governance-roles"}
-	some s in statements(key)
+	some s in statements("protect-governance-roles")
 	s.Effect == "Deny"
 	s.Resource == resource
 	not s.Condition

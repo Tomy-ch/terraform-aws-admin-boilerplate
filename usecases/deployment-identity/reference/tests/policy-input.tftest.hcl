@@ -566,6 +566,12 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-audit-evidence-3"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-audit-evidence-3" }
+}
+
+override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-private-aws-access"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-private-aws-access" }
@@ -593,6 +599,12 @@ override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-ops-notification-2"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-ops-notification-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-security-tooling"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-security-tooling" }
 }
 
 override_resource {

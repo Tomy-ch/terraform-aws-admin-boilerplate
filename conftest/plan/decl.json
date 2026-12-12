@@ -55,6 +55,7 @@
       "ecr:PutRegistryScanningConfiguration",
       "elasticmapreduce:GetBlockPublicAccessConfiguration",
       "elasticmapreduce:PutBlockPublicAccessConfiguration",
+      "events:ListRules",
       "guardduty:CreatePublishingDestination",
       "guardduty:DisableOrganizationAdminAccount",
       "guardduty:EnableOrganizationAdminAccount",
@@ -111,6 +112,7 @@
       "scheduler:ListSchedules",
       "sns:ListSubscriptions",
       "sns:ListTopics",
+      "sqs:ListQueues",
       "ssm:DescribeParameters",
       "sso:ListInstances",
       "sso:PutPermissionsPolicy"
@@ -169,6 +171,14 @@
     ],
     "deployment_identity": {
       "module": "module.deployment_identity.",
+      "organization_analyzer": {
+        "name_suffix": "-organization-external",
+        "policy_suffix": "-security-ci-apply-security-tooling",
+        "statements": {
+          "security_tooling": {"sid": "CreateOrganizationAnalyzers", "action": "access-analyzer:CreateAnalyzer"},
+          "security_tooling_read": {"sid": "ReadOrganizationAnalyzers", "action": "access-analyzer:GetAnalyzer"}
+        }
+      },
       "used_region_services": [
         "config",
         "ecr",
@@ -443,11 +453,13 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]"
         ]
       },
       "integration_role": {
@@ -475,7 +487,8 @@
           "prefix": "itae",
           "integration_policies": [
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence\"]",
-            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]"
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]",
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]"
           ]
         },
         "account-baseline": { "prefix": "itab" },
@@ -497,6 +510,12 @@
           "integration_policies": [
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]"
+          ]
+        },
+        "security-tooling": {
+          "prefix": "itst",
+          "integration_policies": [
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]"
           ]
         }
       },
@@ -734,6 +753,7 @@
       "repository": "module.image_registry.module.repository.aws_ecr_repository.this",
       "lifecycle_policy": "module.image_registry.module.repository.aws_ecr_lifecycle_policy.this",
       "repository_policy": "module.image_registry.module.repository.aws_ecr_repository_policy.this",
+      "key_policy": "module.image_registry.module.kms.aws_kms_key_policy.this",
       "publisher": {
         "role": "module.image_registry.module.repository.aws_iam_role.publisher",
         "policy": "module.image_registry.module.repository.aws_iam_role_policy.publisher",
@@ -999,7 +1019,7 @@
         },
         "sandbox": {
           "address": "module.organization_baseline.module.organization.aws_organizations_account.this[\"sandbox\"]",
-          "ou": "PolicyStaging"
+          "ou": "Sandbox"
         }
       },
       "policies": {
@@ -1009,7 +1029,6 @@
         "protect-governance-roles": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"protect-governance-roles\"]",
         "deny-guardduty-stop": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-guardduty-stop\"]",
         "deny-detection-stop": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-detection-stop\"]",
-        "protect-identity-center-roles": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"protect-identity-center-roles\"]",
         "deny-root-user": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-root-user\"]",
         "deny-iam-user": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-iam-user\"]",
         "deny-baseline-stop": "module.organization_baseline.module.organization.aws_organizations_policy.this[\"deny-baseline-stop\"]",
@@ -1044,9 +1063,6 @@
           "PolicyStaging"
         ],
         "deny-detection-stop": [
-          "PolicyStaging"
-        ],
-        "protect-identity-center-roles": [
           "PolicyStaging"
         ],
         "deny-root-user": [
@@ -1101,8 +1117,11 @@
           "PolicyStaging"
         ],
         "guardduty-enablement": [
+          "Security",
+          "Workloads",
           "Sandbox",
-          "PolicyStaging"
+          "PolicyStaging",
+          "Management"
         ]
       },
       "guardduty": {
@@ -1431,19 +1450,29 @@
       "dev-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"}
+          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
+          {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
         ]
       },
       "stg-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"}
+          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
+          {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
         ]
       },
       "prd-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"}
+          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
+          {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
+        ]
+      },
+      "sandbox-workload": {
+        "resource_policies": [
+          {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
+          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
+          {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
         ]
       }
     },

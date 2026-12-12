@@ -638,6 +638,36 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AUDIT-05] %s が Bucket の位置の読み取りを許す GuardDuty の detector %v と、書き込みを許す detector %v が一致しません", [address("guardduty_landing_bucket_policy"), location, write])
 }
 
+# 位置の読み取りは受けの Bucket の ARN を、書き込みは受けの Bucket のすべての object を対象にする（audit-evidence/ADR-0102 決定2）。
+guardduty_resources := {"s3:getbucketlocation": guardduty_arn, "s3:putobject": guardduty_objects}
+
+deny contains msg if {
+	guardduty_arn
+	some s in guardduty_allows(guardduty_body)
+	some a in lib.lower_all(lib.as_array(object.get(s, "Action", [])))
+	want := guardduty_resources[a]
+	as_set(object.get(s, "Resource", [])) != {want}
+	msg := sprintf("[PLAN-AUDIT-07] %s の GuardDuty の Allow %v の Resource が、%s だけではありません", [address("guardduty_landing_bucket_policy"), object.get(s, "Sid", ""), want])
+}
+
+# GuardDuty の Allow の Principal は GuardDuty の service principal だけで、Action ごとにちょうど1文（audit-evidence/ADR-0102 決定2）。
+# GuardDuty の受けの Bucket の Allow は GuardDuty の文だけ（audit-evidence/ADR-0106 決定6）。
+deny contains msg if {
+	some s in lib.statements(guardduty_body)
+	s.Effect == "Allow"
+	service_only(s)
+	as_set(object.get(s.Principal, "Service", [])) != {"guardduty.amazonaws.com"}
+	msg := sprintf("[PLAN-AUDIT-07] %s の Allow %v の Principal が、guardduty.amazonaws.com だけではありません", [address("guardduty_landing_bucket_policy"), object.get(s, "Sid", "")])
+}
+
+deny contains msg if {
+	guardduty_policy
+	some action in {"s3:getbucketlocation", "s3:putobject"}
+	n := count([s | some s in guardduty_allows(guardduty_policy); action in lib.lower_all(lib.as_array(object.get(s, "Action", [])))])
+	n > 1
+	msg := sprintf("[PLAN-AUDIT-07] %s の GuardDuty の Allow のうち %s を持つ文が %d 件です（1文にしてください）", [address("guardduty_landing_bucket_policy"), action, n])
+}
+
 # wildcard や余分な Action の Allow は、Action ごとの比較から漏れる。
 guardduty_actions := {"guardduty_landing_bucket_policy": [{"s3:getbucketlocation"}, {"s3:putobject"}], "key_policy": [{"kms:generatedatakey"}]}
 
@@ -913,11 +943,29 @@ has_size_filter(rule) if {
 	object.get(term, k, 0) > 0
 }
 
+# GuardDuty の受けの Bucket は、委任管理者の GuardDuty の prefix だけを運ぶ（audit-evidence/ADR-0106 決定3）。委任管理者は、書き込みを
+# 許す detector の ARN のアカウントで、1つに決まらなければ複製のルールを確かめずに落とす。
+guardduty_writer_accounts := {split(d, ":")[4] | some d in guardduty_sources(guardduty_body, "s3:putobject")}
+
+guardduty_replication_prefix := sprintf("AWSLogs/%s/GuardDuty/", [account]) if {
+	count(guardduty_writer_accounts) == 1
+	some account in guardduty_writer_accounts
+}
+
+deny contains msg if {
+	after("guardduty_replication_configuration")
+	after("guardduty_landing_bucket")
+	guardduty_policy
+	count(guardduty_writer_accounts) != 1
+	msg := sprintf("[PLAN-AUDIT-07] %s の prefix を決める委任管理者のアカウントが、GuardDuty の書き込みを許す detector から1つに決まりません（%v）", [address("guardduty_replication_configuration"), guardduty_writer_accounts])
+}
+
 deny contains msg if {
 	after("guardduty_replication_configuration")
 	bucket_arn
-	not one_rule(object.get(after("guardduty_replication_configuration"), "rule", []))
-	msg := sprintf("[PLAN-AUDIT-07] %s が、AWSLogs/ の SSE-KMS の object を保管庫 %s へ運び、delete marker を運ばず、metrics を有効にして RTC を使わない1つのルールではありません", [address("guardduty_replication_configuration"), bucket_arn])
+	prefix := guardduty_replication_prefix
+	not one_rule(object.get(after("guardduty_replication_configuration"), "rule", []), prefix)
+	msg := sprintf("[PLAN-AUDIT-07] %s が、%v の SSE-KMS の object を保管庫 %s へ運び、delete marker を運ばず、metrics を有効にして RTC を使わない1つのルールではありません", [address("guardduty_replication_configuration"), prefix, bucket_arn])
 }
 
 # 外のアカウントが alias から鍵を知る DescribeKey の文（modules/kms の CrossAccountDescribeKey）は、Config が配信する
@@ -1033,9 +1081,9 @@ deny contains msg if {
 
 replication_rules := object.get(after("replication_configuration"), "rule", [])
 
-replication_rule_matches(r) if {
+replication_rule_matches(r, prefix) if {
 	r.status == "Enabled"
-	[f.prefix | some f in r.filter] == ["AWSLogs/"]
+	[f.prefix | some f in r.filter] == [prefix]
 	[m.status | some m in r.delete_marker_replication] == ["Disabled"]
 	[k.status | some c in r.source_selection_criteria; some k in c.sse_kms_encrypted_objects] == ["Enabled"]
 	count(r.destination) == 1
@@ -1049,14 +1097,14 @@ replication_rule_matches(r) if {
 deny contains msg if {
 	after("replication_configuration")
 	bucket_arn
-	not one_rule(replication_rules)
+	not one_rule(replication_rules, "AWSLogs/")
 	msg := sprintf("[PLAN-AUDIT-06] %s が、AWSLogs/ の SSE-KMS の object を保管庫 %s へ運び、delete marker を運ばず、metrics を有効にして RTC を使わない1つのルールではありません", [address("replication_configuration"), bucket_arn])
 }
 
-one_rule(rules) if {
+one_rule(rules, prefix) if {
 	count(rules) == 1
 	some r in rules
-	replication_rule_matches(r)
+	replication_rule_matches(r, prefix)
 }
 
 replication_deny_all if {

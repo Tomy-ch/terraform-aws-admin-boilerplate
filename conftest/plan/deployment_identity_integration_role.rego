@@ -15,7 +15,7 @@ usecases := object.get(di, "replica_usecases", null)
 tags := object.get(di, "replica_tags", null)
 
 # 検証の role の文を customer managed policy に置く usecase と、その頁の数（決定7・21）。ほかの usecase の文は inline policy に置く。
-managed_pages := {"audit-evidence": 2, "private-aws-access": 2, "image-registry": 1, "ops-notification": 2}
+managed_pages := {"audit-evidence": 3, "private-aws-access": 2, "image-registry": 1, "ops-notification": 2, "security-tooling": 1}
 
 # 検証の role に文を置かない usecase。文は専用の role に在る（決定25。plan.deployment_identity_integration_config_role が見る）。
 dedicated := {"account-baseline"}
@@ -198,10 +198,18 @@ schedule_resident := [sprintf("arn:%s:scheduler:*:%s:%s%s-*", [partition, accoun
 
 chat_resident := [sprintf("arn:%s:chatbot:*:%s:chat-configuration/slack-channel/%s-*", [partition, account, project])]
 
+# rule の target の付け外し（events:PutTargets・events:RemoveTargets）も、rule の ARN で評価される。
+events_resident := [sprintf("arn:%s:events:*:%s:rule/%s-*", [partition, account, project])]
+
+sqs_resident := [sprintf("arn:%s:sqs:*:%s:%s-*", [partition, account, project])]
+
+# Action の pattern の照合（covers）は "?" も "*" に当てるので、すべての Action は字面の "*" だけで読む。
+all_actions(s) if actions(s) == ["*"]
+
 everything_denied_on(required) if {
 	some s in denials
 	unconditioned(s)
-	covers(s, "*")
+	all_actions(s)
 	has_resources(s, required)
 }
 
@@ -210,9 +218,95 @@ deny contains msg if {
 	some kind, required in {
 		"S3": s3_resident, "IAM": iam_resident, "Logs": logs_resident, "alarm": alarm_resident, "trail": trail_resident,
 		"topic": sns_resident, "schedule": schedule_resident, "Slack の channel の構成": chat_resident,
+		"EventBridge の rule": events_resident, "SQS の queue": sqs_resident,
 	}
 	not everything_denied_on(required)
 	msg := sprintf("[PLAN-INTEG-01] %s: 検証の role が、常駐の %s の名前（%v）へのすべての Action を、条件の無い Deny で拒んでいません", [cfg.policy, kind, required])
+}
+
+# custom event bus の Deny が必要な理由は deployment-identity/ADR-0201 決定23の Events の項を参照。
+custom_bus_rules := sprintf("arn:%s:events:*:%s:rule/*/*", [partition, account])
+
+custom_bus_denied if {
+	some s in denials
+	unconditioned(s)
+	all_actions(s)
+	resources(s) == [custom_bus_rules]
+}
+
+# inline policy の Deny は、決定23 の Deny の一覧（掃除の role と共有する常駐の Deny と、検証の role にだけ置く2つ）の
+# どれかと、文の中身で同じでなければならない。一覧の外の Deny は、Sid や Resource の形に依らず、複製の作成や破棄を拒みうる。
+# 掃除の role の 01 も resident_denials_in を読む。
+resident_denials_in(p, a, proj) := [
+	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:s3:::%s-*", [p, proj]), sprintf("arn:%s:s3:::%s-*/*", [p, proj])]},
+	{"Effect": "Deny", "Action": key_actions, "Resource": sprintf("arn:%s:kms:*:%s:key/*", [p, a]), "Condition": {"ForAnyValue:StringLike": {"kms:ResourceAliases": sprintf("alias/%s-*", [proj])}}},
+	{"Effect": "Deny", "Action": alias_actions, "Resource": sprintf("arn:%s:kms:*:%s:alias/%s-*", [p, a, proj])},
+	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:iam::%s:role/%s-*", [p, a, proj]), sprintf("arn:%s:iam::%s:policy/%s-*", [p, a, proj])]},
+	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:logs:*:%s:%s:%s-*", [p, a, t, proj]) | some t in ["log-group", "delivery-source", "delivery-destination"]]},
+	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:cloudwatch:*:%s:alarm:%s-*", [p, a, proj])},
+	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:cloudtrail:*:%s:trail/%s-*", [p, a, proj])},
+	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:sns:*:%s:%s-*", [p, a, proj])},
+	{
+		"Effect": "Deny",
+		"Action": ec2_change_actions,
+		"Resource": ec2_everywhere_in(p, a),
+		"Condition": {"StringNotEquals": {sprintf("aws:ResourceTag/%s", [tags.usecase]): [u | some u in tag_scoped_usecases]}},
+	},
+	{"Effect": "Deny", "NotAction": "ecr:DescribeRepositories", "Resource": sprintf("arn:%s:ecr:*:%s:repository/%s-*", [p, a, proj])},
+	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:scheduler:*:%s:%s%s-*", [p, a, t, proj]) | some t in ["schedule-group/", "schedule/", "schedule/*/"]]},
+	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:chatbot:*:%s:chat-configuration/slack-channel/%s-*", [p, a, proj])},
+	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:events:*:%s:rule/%s-*", [p, a, proj])},
+	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:sqs:*:%s:%s-*", [p, a, proj])},
+]
+
+integration_only_denials := [
+	{"Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}},
+	{"Effect": "Deny", "Action": "*", "Resource": custom_bus_rules},
+]
+
+# 文を、Effect・Action と NotAction の集合（小文字）・Resource と NotResource の集合・Condition（値は集合）に正規化する。Sid と並びは見ない。
+denial_shape(s) := {
+	"effect": object.get(s, "Effect", null),
+	"action": {lower(x) | some x in lib.as_array(object.get(s, "Action", []))},
+	"notaction": {lower(x) | some x in lib.as_array(object.get(s, "NotAction", []))},
+	"resource": {x | some x in lib.as_array(object.get(s, "Resource", []))},
+	"notresource": {x | some x in lib.as_array(object.get(s, "NotResource", []))},
+	"condition": {op: {k: {x | some x in lib.as_array(v)} | some k, v in keys} | some op, keys in object.get(s, "Condition", {})},
+}
+
+expected_denial_shapes := {denial_shape(x) | some x in array.concat(resident_denials_in(partition, account, project), integration_only_denials)} if {
+	is_string(project)
+	role_arn_shaped
+	is_object(tags)
+	is_string(object.get(tags, "usecase", null))
+}
+
+# 逆向き: 一覧の Deny が inline policy に無ければ落とす（鍵の lockout の迂回の Deny は、ほかの存在の検査を持たない）。
+present_denial_shapes := {denial_shape(s) | some s in statements; object.get(s, "Effect", null) != "Allow"}
+
+deny contains msg if {
+	is_set(expected_denial_shapes)
+	some e in expected_denial_shapes
+	not e in present_denial_shapes
+	msg := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy に、決定23 の Deny（Action %v、NotAction %v、Resource %v、Condition %v）がありません", [cfg.policy, sort([a | some a in e.action]), sort([a | some a in e.notaction]), sort([r | some r in e.resource]), e.condition])
+}
+
+denial_label(i, s) := sprintf("Sid %v", [s.Sid]) if "Sid" in object.keys(s)
+
+else := sprintf("Sid の無い %d 番目の文", [i + 1])
+
+deny contains msg if {
+	is_set(expected_denial_shapes)
+	some i, s in statements
+	object.get(s, "Effect", null) != "Allow"
+	not denial_shape(s) in expected_denial_shapes
+	msg := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy の Deny（%s）が、決定23 の Deny の一覧のどの文とも、Effect・Action・NotAction・Resource・NotResource・Condition で同じではありません。一覧の外の Deny は、複製の作成と破棄を拒みえます", [cfg.policy, denial_label(i, s)])
+}
+
+deny contains msg if {
+	is_string(project)
+	not custom_bus_denied
+	msg := sprintf("[PLAN-INTEG-01] %s: 検証の role が、custom event bus の rule（%s）へのすべての Action を、すべての region で条件の無い1つの Deny で拒んでいません", [cfg.policy, custom_bus_rules])
 }
 
 # EC2 の資源は ARN が ID で、常駐を名前の Deny で守れない。tag で限る usecase（tag_scoped_usecases）の値を usecase の tag に
@@ -387,6 +481,8 @@ resident_kinds := {
 	"sns": ["%s-"],
 	"scheduler": ["schedule-group/%s-", "schedule/%s-"],
 	"chatbot": ["chat-configuration/slack-channel/%s-"],
+	"events": ["rule/%s-"],
+	"sqs": ["%s-"],
 }
 
 # 資源の ARN が ID で、常駐を名前で読めない service。Resource は型の全体だけを受け、文は tag の対で限る。
@@ -551,6 +647,16 @@ resource_tag_condition(u, prefix) := {
 	is_string(prefix)
 }
 
+# 読み取りの資源の tag の対。欠けた key は要求しない（無い対象への読み取りを、拒否でなく各 API の不在の応答にする）。
+read_tag_condition(u, prefix) := {
+	"StringLikeIfExists": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
+	"StringEqualsIfExists": {sprintf("aws:ResourceTag/%s", [tags.usecase]): u},
+} if {
+	is_string(tags.run)
+	is_string(tags.usecase)
+	is_string(prefix)
+}
+
 # endpoint の接続先に許す service（usecase が置く interface 型の4つと、S3 の gateway 型）。region は instance の region。
 ec2_endpoint_services := [sprintf("com.amazonaws.%s.%s", [region, n]) | some n in ["ecr.api", "ecr.dkr", "logs", "s3", "secretsmanager"]]
 
@@ -683,7 +789,7 @@ region := r if {
 	some r in state_regions
 }
 
-listed_usecases := {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification"}
+listed_usecases := {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "security-tooling"}
 
 expected_known if {
 	is_string(project)
@@ -818,8 +924,6 @@ page_expected("audit-evidence", 1, prefix) := ({
 		"StringLike": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
 		"StringEquals": {sprintf("aws:ResourceTag/%s", [tags.usecase]): "audit-evidence"},
 	}),
-	statement(["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, {}),
-	statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {}),
 } | {statement([a], ["*"], {}) | some a in ["logs:DescribeLogGroups", "logs:DescribeResourcePolicies"]}) | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeDeliverySources", "logs:DescribeDeliveryDestinations"]} if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	buckets := [sprintf("arn:%s:s3:::%s%s-%s-%s-an", [partition, name, n, account, region]) | some n in ["", "-cfg"]]
@@ -829,6 +933,15 @@ page_expected("audit-evidence", 1, prefix) := ({
 	sources := [sprintf("%s:delivery-source:%s-%s", [logs, name, n]) | some n in ["access-log", "cfg-access-log"]]
 	ends := array.concat(sources, [destination])
 	deliveries := array.concat(ends, [sprintf("%s:delivery:*", [logs])])
+}
+
+page_expected("audit-evidence", 2, prefix) := {
+	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(request_tag_condition("audit-evidence", prefix), {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])}})),
+	statement(["cloudwatch:DeleteAlarms"], alarms, resource_tag_condition("audit-evidence", prefix)),
+	statement(["cloudwatch:ListTagsForResource"], alarms, read_tag_condition("audit-evidence", prefix)),
+	statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {}),
+} if {
+	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s", [partition, region, account, n]) | some n in [
 		sprintf("%s-%s-%s-an-delivery-stalled", [name, account, region]),
 		sprintf("%s-cfg-replication-failed", [name]),
@@ -850,9 +963,11 @@ create_condition("ec2:CreateVpcEndpoint", req) := object.union(req, {"StringEqua
 
 page_expected("private-aws-access", 1, prefix) := {
 	statement(["sns:CreateTopic", "sns:TagResource"], [topic], req),
-	statement(["sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:SetTopicAttributes"], [topic], {}),
+	statement(["sns:DeleteTopic", "sns:SetTopicAttributes"], [topic], resource_tag_condition("private-aws-access", prefix)),
+	statement(["sns:GetTopicAttributes", "sns:ListTagsForResource"], [topic], read_tag_condition("private-aws-access", prefix)),
 	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(req, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": topic}})),
-	statement(["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], alarms, {}),
+	statement(["cloudwatch:DeleteAlarms"], alarms, resource_tag_condition("private-aws-access", prefix)),
+	statement(["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], alarms, read_tag_condition("private-aws-access", prefix)),
 } | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in [
 	"ec2:DescribeNetworkAcls", "ec2:DescribeNetworkInterfaces", "ec2:DescribePrefixLists", "ec2:DescribeRouteTables", "ec2:DescribeSecurityGroupRules",
 	"ec2:DescribeSecurityGroups", "ec2:DescribeSubnets", "ec2:DescribeVpcEndpointServices", "ec2:DescribeVpcEndpoints", "ec2:DescribeVpcs", "sns:ListTopics",
@@ -900,11 +1015,9 @@ ops_list_regions := {"StringEquals": {"aws:RequestedRegion": ops_regions}}
 ops_arns(regional, east) := array.concat([regional], [east | some _ in ops_east_regions])
 
 page_expected("ops-notification", 0, prefix) := ({
-	statement(
-		["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource", "sns:SetTopicAttributes", "sns:TagResource"],
-		ops_arns(sprintf("arn:%s:sns:%s:%s:%s-notification", [partition, region, account, name]), sprintf("arn:%s:sns:%s:%s:%s-notification-us-east-1", [partition, ops_east, account, name])),
-		{},
-	),
+	statement(["sns:CreateTopic", "sns:TagResource"], topics, request_tag_condition("ops-notification", prefix)),
+	statement(["sns:DeleteTopic", "sns:SetTopicAttributes"], topics, resource_tag_condition("ops-notification", prefix)),
+	statement(["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], topics, read_tag_condition("ops-notification", prefix)),
 	statement(
 		["kms:CreateAlias", "kms:DeleteAlias"],
 		array.concat(
@@ -935,6 +1048,7 @@ page_expected("ops-notification", 0, prefix) := ({
 } if {
 	name := sprintf("%s*-%s-ops", [prefix, cfg.env])
 	east_key := sprintf("arn:%s:kms:%s:%s:key/*", [partition, ops_east, account])
+	topics := ops_arns(sprintf("arn:%s:sns:%s:%s:%s-notification", [partition, region, account, name]), sprintf("arn:%s:sns:%s:%s:%s-notification-us-east-1", [partition, ops_east, account, name]))
 }
 
 # 検証の role が managed policy の付与を持つのは、3つ目の文の1組だけ: 付ける先は複製の channel role、付ける policy は複製の読み取りの
@@ -964,6 +1078,28 @@ page_expected("ops-notification", 1, prefix) := {
 	roles := [sprintf("arn:%s:iam::%s:role/%s-%s", [partition, account, name, n]) | some n in ["heartbeat", "chat"]]
 	read_policy := sprintf("arn:%s:iam::%s:policy/%s-chat-read", [partition, account, name])
 	bounded := {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}
+}
+
+# security-tooling の頁は deployment-identity/ADR-0201 決定23を参照。
+page_expected("security-tooling", 0, prefix) := {
+	statement(["events:PutRule", "events:TagResource"], [rule], req),
+	statement(["events:DeleteRule", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "events:RemoveTargets"], [rule], {}),
+	statement(["events:PutTargets"], [rule], {"ForAllValues:ArnLike": {"events:TargetArn": [topic]}, "Null": {"events:TargetArn": "false"}}),
+	statement(["sqs:CreateQueue", "sqs:TagQueue"], [queue], req),
+	statement(["sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sqs:SetQueueAttributes"], [queue], {}),
+	statement(["sns:CreateTopic", "sns:TagResource"], [topic], req),
+	statement(["kms:CreateAlias", "kms:DeleteAlias"], array.concat([sprintf("arn:%s:kms:%s:%s:alias/%s", [partition, region, account, n]) | some n in [notification, sprintf("%s-dlq", [name])]], [key_arn]), {}),
+	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(req, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": topic}})),
+	statement(["cloudwatch:DeleteAlarms", "sns:DeleteTopic", "sns:SetTopicAttributes"], array.concat([topic], alarms), resource_tag_condition("security-tooling", prefix)),
+	statement(["cloudwatch:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListTagsForResource"], array.concat([topic], alarms), read_tag_condition("security-tooling", prefix)),
+} | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["events:ListRules", "sqs:ListQueues"]} if {
+	req := request_tag_condition("security-tooling", prefix)
+	name := sprintf("%s*-security-sec-guardduty", [prefix])
+	notification := sprintf("%s*-security-ops-notification", [prefix])
+	rule := sprintf("arn:%s:events:%s:%s:rule/%s", [partition, region, account, name])
+	queue := sprintf("arn:%s:sqs:%s:%s:%s-dlq", [partition, region, account, name])
+	topic := sprintf("arn:%s:sns:%s:%s:%s", [partition, region, account, notification])
+	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s-%s", [partition, region, account, name, n]) | some n in ["failed", "dlq-sent", "dlq-failed", "success-rate"]]
 }
 
 # inline policy の Allow は、usecase に依らない文と、inline に置く usecase の文とちょうど同じ。頁の文は頁ごとに比べる。全体の和で

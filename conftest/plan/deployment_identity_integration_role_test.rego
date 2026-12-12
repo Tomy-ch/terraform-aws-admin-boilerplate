@@ -24,21 +24,23 @@ decl := {
 		"account-baseline": {"prefix": "itab"},
 		"image-registry": {"prefix": "itir", "integration_policies": [page_addresses[4]]},
 		"ops-notification": {"prefix": "iton", "integration_policies": ops_addresses},
+		"security-tooling": {"prefix": "itst", "integration_policies": st_addresses},
 	},
 }
 
 prefix := "module.deployment_identity.module.github_oidc."
 
-# 頁の address（audit-evidence の2枚、private-aws-access の2枚の順）。
+# 頁の address（audit-evidence の1・2枚目、private-aws-access の2枚、image-registry、audit-evidence の3枚目の順）。
 page_addresses := [
 	"module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence\"]",
 	"module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]",
 	"module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access\"]",
 	"module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access-2\"]",
 	"module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-image-registry\"]",
+	"module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]",
 ]
 
-audit_page_addresses := array.slice(page_addresses, 0, 2)
+audit_page_addresses := [page_addresses[0], page_addresses[1], page_addresses[5]]
 
 access_page_addresses := array.slice(page_addresses, 2, 4)
 
@@ -122,7 +124,15 @@ schedule_denial := {"Sid": "DenyResidentSchedules", "Effect": "Deny", "Action": 
 
 chat_denial := {"Sid": "DenyResidentChatConfigurations", "Effect": "Deny", "Action": "*", "Resource": "arn:aws:chatbot:*:111111111111:chat-configuration/slack-channel/tabp-*"}
 
-valid := [create_buckets, s3_allow, objects_allow, list_buckets, s3_denial, create_keys, key_allow, alias_allow, read_keys, list_keys, list_aliases, d1, d2, create_role, manage_roles, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial]
+events_denial := {"Sid": "DenyResidentEventRules", "Effect": "Deny", "Action": "*", "Resource": "arn:aws:events:*:111111111111:rule/tabp-*"}
+
+sqs_denial := {"Sid": "DenyResidentQueues", "Effect": "Deny", "Action": "*", "Resource": "arn:aws:sqs:*:111111111111:tabp-*"}
+
+custom_bus_denial := {"Sid": "DenyCustomBusRules", "Effect": "Deny", "Action": "*", "Resource": "arn:aws:events:*:111111111111:rule/*/*"}
+
+lockout_denial := {"Sid": "DenyLockoutSafetyBypass", "Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}}
+
+valid := [create_buckets, s3_allow, objects_allow, list_buckets, s3_denial, create_keys, key_allow, alias_allow, read_keys, list_keys, list_aliases, d1, d2, create_role, manage_roles, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial]
 
 # audit-evidence の複製の頁（usecases/deployment-identity/internal/github-oidc/tests/replica_policies.tftest.hcl と同じ文）。
 vault := "arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an"
@@ -163,7 +173,15 @@ request_tags := {"StringLike": {"aws:RequestTag/tabp:run": "itae*"}, "StringEqua
 
 delivery_tag_condition := object.union(request_tags, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})
 
+audit_alarms := ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
+
+audit_topic := "arn:aws:sns:ap-northeast-1:111111111111:itae*-sandbox-audit-notify"
+
+audit_alarm_request := object.union(delivery_tag_condition, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": audit_topic}})
+
 resource_tags := {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}
+
+read_tags := {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}
 
 page_2 := array.concat(
 	[
@@ -174,17 +192,22 @@ page_2 := array.concat(
 		{"Sid": "CreateAuditReplicaDeliveries", "Effect": "Allow", "Action": "logs:CreateDelivery", "Resource": deliveries, "Condition": request_tags},
 		{"Sid": "TagAuditReplicaDeliveries", "Effect": "Allow", "Action": "logs:TagResource", "Resource": "arn:aws:logs:ap-northeast-1:111111111111:delivery:*", "Condition": delivery_tag_condition},
 		{"Sid": "ManageAuditReplicaDeliveries", "Effect": "Allow", "Action": ["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"], "Resource": deliveries, "Condition": resource_tags},
-		{"Sid": "ManageAuditReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], "Resource": ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]},
 		{"Sid": "LogsPutResourcePolicy", "Effect": "Allow", "Action": "logs:PutResourcePolicy", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
 		{"Sid": "LogsDeleteResourcePolicy", "Effect": "Allow", "Action": "logs:DeleteResourcePolicy", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
 		{"Sid": "LogsDescribeDeliverySources", "Effect": "Allow", "Action": "logs:DescribeDeliverySources", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
 		{"Sid": "LogsDescribeDeliveryDestinations", "Effect": "Allow", "Action": "logs:DescribeDeliveryDestinations", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
-		{"Sid": "CloudwatchDescribeAlarms", "Effect": "Allow", "Action": "cloudwatch:DescribeAlarms", "Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"},
 	],
 	[{"Sid": sprintf("Unscoped%d", [i]), "Effect": "Allow", "Action": a, "Resource": "*"} |
 		some i, a in ["logs:DescribeLogGroups", "logs:DescribeResourcePolicies"]
 	],
 )
+
+audit_page_3 := [
+	{"Sid": "CloudwatchDescribeAlarms", "Effect": "Allow", "Action": "cloudwatch:DescribeAlarms", "Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"},
+	{"Sid": "CreateAuditReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], "Resource": audit_alarms, "Condition": audit_alarm_request},
+	{"Sid": "ManageAuditReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:DeleteAlarms", "Resource": audit_alarms, "Condition": resource_tags},
+	{"Sid": "ReadAuditReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:ListTagsForResource", "Resource": audit_alarms, "Condition": read_tags},
+]
 
 # private-aws-access の複製の頁（同じ tftest の文）。
 ec2_arn(t) := sprintf("arn:aws:ec2:ap-northeast-1:111111111111:%s/*", [t])
@@ -200,6 +223,8 @@ access_request_tags := {
 }
 
 access_resource_tags := {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}
+
+access_read_tags := {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}
 
 create_names := ["AuthorizeSecurityGroupIngress", "CreateRouteTable", "CreateSecurityGroup", "CreateSubnet", "CreateVpc", "CreateVpcEndpoint"]
 
@@ -260,12 +285,13 @@ access_page_2 := array.concat(
 	[
 		{"Sid": "SnsListTopics", "Effect": "Allow", "Action": "sns:ListTopics", "Resource": "*", "Condition": in_region},
 		{"Sid": "CreatePrivateAccessReplicaTopic", "Effect": "Allow", "Action": ["sns:CreateTopic", "sns:TagResource"], "Resource": access_topic, "Condition": access_request_tags},
-		{"Sid": "ManagePrivateAccessReplicaTopic", "Effect": "Allow", "Action": ["sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:SetTopicAttributes"], "Resource": access_topic},
+		{"Sid": "ManagePrivateAccessReplicaTopic", "Effect": "Allow", "Action": ["sns:DeleteTopic", "sns:SetTopicAttributes"], "Resource": access_topic, "Condition": access_resource_tags},
+		{"Sid": "ReadPrivateAccessReplicaTopic", "Effect": "Allow", "Action": ["sns:GetTopicAttributes", "sns:ListTagsForResource"], "Resource": access_topic, "Condition": access_read_tags},
 		{"Sid": "CreatePrivateAccessReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], "Resource": access_alarms, "Condition": access_alarm_request},
-		{"Sid": "ManagePrivateAccessReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": access_alarms},
+		{"Sid": "ManagePrivateAccessReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:DeleteAlarms", "Resource": access_alarms, "Condition": access_resource_tags},
+		{"Sid": "ReadPrivateAccessReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": access_alarms, "Condition": access_read_tags},
 	],
 )
-
 
 registry_repositories := "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
 
@@ -316,7 +342,7 @@ retire_grants := {
 
 page_3 := [manage_repositories, list_repositories, probe_repositories, write_registry_roles, read_registry_roles, registry_alias, list_grants, retire_grants]
 
-page_names := ["tabp-sandbox-ci-integration-audit-evidence", "tabp-sandbox-ci-integration-audit-evidence-2", "tabp-sandbox-ci-integration-private-aws-access", "tabp-sandbox-ci-integration-private-aws-access-2", "tabp-sandbox-ci-integration-image-registry"]
+page_names := ["tabp-sandbox-ci-integration-audit-evidence", "tabp-sandbox-ci-integration-audit-evidence-2", "tabp-sandbox-ci-integration-private-aws-access", "tabp-sandbox-ci-integration-private-aws-access-2", "tabp-sandbox-ci-integration-image-registry", "tabp-sandbox-ci-integration-audit-evidence-3"]
 
 page_arns := [sprintf("arn:aws:iam::111111111111:policy/%s", [n]) | some n in page_names]
 
@@ -328,8 +354,8 @@ exclusive(role_name, arns) := change(sprintf("%saws_iam_role_policy_attachments_
 
 integration_name := "tabp-sandbox-ci-integration"
 
-# private-aws-access の2枚と、その付与。audit-evidence の頁を差し替えるテストにも、参照の形のまま添える。
-access_part := [page(2, access_page_1), page(3, access_page_2), attachment(2, integration_name), attachment(3, integration_name)]
+# private-aws-access の2枚と audit-evidence の3枚目と、その付与。audit-evidence の1・2枚目を差し替えるテストにも、参照の形のまま添える。
+access_part := [page(2, access_page_1), page(3, access_page_2), attachment(2, integration_name), attachment(3, integration_name), page(5, audit_page_3), attachment(5, integration_name)]
 
 # image-registry の1枚と、その付与。
 registry_part(statements) := [page(4, statements), attachment(4, integration_name)]
@@ -358,8 +384,22 @@ ops_read_policy := "arn:aws:iam::111111111111:policy/iton*-sandbox-ops-chat-read
 
 ops_bounded := {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}
 
+ops_topics := ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1"]
+
+ops_resource_tags := {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}
+
+ops_read_tags := {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}
+
+ops_request_tags := {
+	"StringLike": {"aws:RequestTag/tabp:run": "iton*"},
+	"StringEquals": {"aws:RequestTag/tabp:usecase": "ops-notification"},
+	"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
+}
+
 ops_page_1 := [
-	{"Sid": "ManageOpsReplicaTopics", "Effect": "Allow", "Action": ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource", "sns:SetTopicAttributes", "sns:TagResource"], "Resource": ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1"]},
+	{"Sid": "CreateOpsReplicaTopics", "Effect": "Allow", "Action": ["sns:CreateTopic", "sns:TagResource"], "Resource": ops_topics, "Condition": ops_request_tags},
+	{"Sid": "ManageOpsReplicaTopics", "Effect": "Allow", "Action": ["sns:DeleteTopic", "sns:SetTopicAttributes"], "Resource": ops_topics, "Condition": ops_resource_tags},
+	{"Sid": "ReadOpsReplicaTopics", "Effect": "Allow", "Action": ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], "Resource": ops_topics, "Condition": ops_read_tags},
 	{"Sid": "SnsListTopics", "Effect": "Allow", "Action": "sns:ListTopics", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "SnsListSubscriptions", "Effect": "Allow", "Action": "sns:ListSubscriptions", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "ManageOpsReplicaEastKeys", "Effect": "Allow", "Action": ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"], "Resource": ops_east_key},
@@ -396,14 +436,72 @@ ops_page(i, statements) := change(ops_addresses[i], "aws_iam_policy", {"name": o
 
 ops_attachment(i) := change(sprintf("%saws_iam_role_policy_attachment.replica[\"ops-%d\"]", [prefix, i]), "aws_iam_role_policy_attachment", {"role": integration_name, "policy_arn": ops_arns[i]})
 
-# ops-notification の頁と、その付与。audit-evidence の頁を差し替えるケースが、ops-notification の頁を名指さずに済むよう、既定で足す。
-ops_changes := [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1)]
+# ops-notification と security-tooling の頁と、その付与。audit-evidence の頁を差し替えるケースが、この2つの usecase の頁を名指さずに
+# 済むよう、既定で足す。
+ops_changes := array.concat([ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1)], st_changes)
 
-# 検証の role の排他の付与の集合は、すべての頁を持つ。ケースが渡すのは audit-evidence の頁の分で、ops-notification の頁は足す。
-exclusive_arns(role_name, arns) := array.concat(arns, ops_arns) if role_name == integration_name
+st_addresses := ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]"]
+
+st_rule := "arn:aws:events:ap-northeast-1:111111111111:rule/itst*-security-sec-guardduty"
+
+st_queue := "arn:aws:sqs:ap-northeast-1:111111111111:itst*-security-sec-guardduty-dlq"
+
+st_topic := "arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"
+
+st_alarms := [sprintf("arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-%s", [n]) | some n in ["failed", "dlq-sent", "dlq-failed", "success-rate"]]
+
+st_request_tags := {
+	"StringLike": {"aws:RequestTag/tabp:run": "itst*"},
+	"StringEquals": {"aws:RequestTag/tabp:usecase": "security-tooling"},
+	"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
+}
+
+st_resource_tags := {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}
+
+st_read_tags := {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}
+
+st_target := {
+	"Sid": "PutFindingReplicaTarget",
+	"Effect": "Allow",
+	"Action": "events:PutTargets",
+	"Resource": st_rule,
+	"Condition": {"ForAllValues:ArnLike": {"events:TargetArn": [st_topic]}, "Null": {"events:TargetArn": "false"}},
+}
+
+st_create_alarms := {"Sid": "CreateFindingReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], "Resource": st_alarms, "Condition": object.union(st_request_tags, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": st_topic}})}
+
+st_create_rule := {"Sid": "CreateFindingReplicaRule", "Effect": "Allow", "Action": ["events:PutRule", "events:TagResource"], "Resource": st_rule, "Condition": st_request_tags}
+
+st_create_queue := {"Sid": "CreateFindingReplicaQueue", "Effect": "Allow", "Action": ["sqs:CreateQueue", "sqs:TagQueue"], "Resource": st_queue, "Condition": st_request_tags}
+
+st_page_1 := [
+	st_create_rule,
+	{"Sid": "ManageFindingReplicaRule", "Effect": "Allow", "Action": ["events:DeleteRule", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "events:RemoveTargets"], "Resource": st_rule},
+	st_target,
+	st_create_queue,
+	{"Sid": "ManageFindingReplicaQueue", "Effect": "Allow", "Action": ["sqs:DeleteQueue", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sqs:SetQueueAttributes"], "Resource": st_queue},
+	{"Sid": "EventsListRules", "Effect": "Allow", "Action": "events:ListRules", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
+	{"Sid": "SqsListQueues", "Effect": "Allow", "Action": "sqs:ListQueues", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
+	{"Sid": "CreateFindingReplicaTopic", "Effect": "Allow", "Action": ["sns:CreateTopic", "sns:TagResource"], "Resource": st_topic, "Condition": st_request_tags},
+	{"Sid": "ManageFindingReplicaKeyAliases", "Effect": "Allow", "Action": ["kms:CreateAlias", "kms:DeleteAlias"], "Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-ops-notification", "arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-sec-guardduty-dlq", replica_key]},
+	st_create_alarms,
+	{"Sid": "ManageFindingReplicaTopicAndAlarms", "Effect": "Allow", "Action": ["cloudwatch:DeleteAlarms", "sns:DeleteTopic", "sns:SetTopicAttributes"], "Resource": array.concat([st_topic], st_alarms), "Condition": st_resource_tags},
+	{"Sid": "ReadFindingReplicaTopicAndAlarms", "Effect": "Allow", "Action": ["cloudwatch:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListTagsForResource"], "Resource": array.concat([st_topic], st_alarms), "Condition": st_read_tags},
+]
+
+st_names := ["tabp-sandbox-ci-integration-security-tooling"]
+
+st_arns := [sprintf("arn:aws:iam::111111111111:policy/%s", [n]) | some n in st_names]
+
+st_page(statements) := change(st_addresses[0], "aws_iam_policy", {"name": st_names[0], "arn": st_arns[0], "policy": json.marshal({"Statement": statements})})
+
+st_attachment := change(sprintf("%saws_iam_role_policy_attachment.replica[\"st-0\"]", [prefix]), "aws_iam_role_policy_attachment", {"role": integration_name, "policy_arn": st_arns[0]})
+
+st_changes := [st_page(st_page_1), st_attachment]
+
+exclusive_arns(role_name, arns) := array.concat(array.concat(arns, ops_arns), st_arns) if role_name == integration_name
 
 exclusive_arns(role_name, arns) := arns if role_name != integration_name
-
 
 blanket_denial := {"Sid": "DenyAll", "Effect": "Deny", "Action": "*", "Resource": "*"}
 
@@ -423,7 +521,15 @@ base(statements) := [role, policy(statements), boundary([blanket_denial]), plan_
 
 input_with(statements) := fixture.plan(array.concat(base(statements), pages_and_attachments))
 
-input_with_pages(extra) := fixture.plan(array.concat(base(valid), array.concat(array.concat(access_part, with_registry_page(extra)), ops_changes)))
+input_with_pages(extra) := fixture.plan(array.concat(base(valid), array.concat(array.concat(access_part_for(extra), with_registry_page(extra)), ops_changes)))
+
+# extra が同じ address の頁を持てば、access_part の側（audit-evidence の3枚目）を外す。
+access_part_for(extra) := [c | some c in access_part; not address_in(c.address, extra)]
+
+address_in(address, changes) if {
+	some c in changes
+	c.address == address
+}
 
 with_registry_page(extra) := extra if {
 	some c in extra
@@ -871,7 +977,7 @@ test_violation_region_unknown_without_plan_role_decl if {
 }
 
 test_pass_instance_in_other_region if {
-	count(messages_for(fixture.plan(array.concat([role, policy(to_region(valid, "us-east-1")), boundary([blanket_denial]), to_region(plan_policy, "us-east-1")], array.concat([page(0, to_region(page_1, "us-east-1")), page(1, to_region(page_2, "us-east-1")), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, ops_in_east(ops_page_1)), ops_page(1, ops_in_east(ops_page_2)), ops_attachment(0), ops_attachment(1)], array.concat(to_region(access_part, "us-east-1"), to_region(registry_part(page_3), "us-east-1"))))))) == 0
+	count(messages_for(fixture.plan(array.concat([role, policy(to_region(valid, "us-east-1")), boundary([blanket_denial]), to_region(plan_policy, "us-east-1")], array.concat([page(0, to_region(page_1, "us-east-1")), page(1, to_region(page_2, "us-east-1")), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, ops_in_east(ops_page_1)), ops_page(1, ops_in_east(ops_page_2)), ops_attachment(0), ops_attachment(1)], array.concat(array.concat(to_region(access_part, "us-east-1"), to_region(registry_part(page_3), "us-east-1")), to_region(st_changes, "us-east-1"))))))) == 0
 }
 
 # provider のリージョンが us-east-1 の instance の ops-notification の頁。2つの region の文の region が同じになり、一覧の条件は1つの値を持つ。
@@ -903,7 +1009,7 @@ ops_regional(st) := st if not is_array(st.Resource)
 
 audit_pages_and_attachments := array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(access_part, registry_part(page_3)))
 
-outside_aws(first, partition) := in_partition(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, first), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1)]))), partition)
+outside_aws(first, partition) := in_partition(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, first), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1)], st_changes)))), partition)
 
 test_pass_other_partition if {
 	every partition in ["aws-cn", "aws-us-gov"] {
@@ -918,6 +1024,7 @@ test_violation_ops_east_statements_outside_aws_partition if {
 		fixture.has(ops_page_message("07", 0), msgs)
 		fixture.has(ops_page_message("08", 0), msgs)
 	}
+
 	# us-east-1 の鍵の文を1つ残しただけでも落ちる。
 	east_key := in_partition([st | some st in ops_page_1; st.Sid == "ReadOpsReplicaEastKeys"], "aws-us-gov")
 	msgs := messages_for(in_partition(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, array.concat(ops_without_east(ops_page_1), east_key)), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1)]))), "aws-us-gov"))
@@ -954,7 +1061,9 @@ test_pass_usecase_tables_agree if {
 
 # --- 頁（07・08・09・10） ---
 
-page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase audit-evidence の %d 枚目", [n, page_addresses[i], i + 1])
+page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase audit-evidence の %d 枚目", [n, page_addresses[i], audit_page_number[i]])
+
+audit_page_number := {0: 1, 1: 2, 5: 3}
 
 page_decl_message := "[PLAN-INTEG-09] data.policy_plan.deployment_identity.replica_usecases の audit-evidence の integration_policies が"
 
@@ -975,52 +1084,165 @@ test_violation_page_1_statement_missing if {
 }
 
 test_violation_page_2_statement_missing if {
-	count(page_2) == 15
+	count(page_2) == 13
 	every sid in [s.Sid | some s in page_2] {
 		fixture.has(page_message("08", 1), messages_for(with_pages(array.concat([page(0, page_1), page(1, without(page_2, sid))], attachments_ok))))
 	}
 }
 
-test_violation_page_statement_differs if {
+audit_pages := {0: page_1, 1: page_2, 5: audit_page_3}
+
+test_violation_page_3_statement_missing if {
+	count(audit_page_3) == 4
+	every s in audit_page_3 {
+		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, without(audit_page_3, s.Sid))], attachments_ok)))
+		only_missing(msgs, 5, s)
+	}
+}
+
+# alarm の削除を資源の tag の対から外す、別の usecase の対にする、読み取りの文へ移す。読み取りの文の IfExists の対を外す、厳しくする、広げる。
+test_violation_audit_alarm_change_without_resource_tags if {
 	every c in [
-		[0, "PassAuditReplicaReplicationRole", {"Resource": audit_roles}],
-		[0, "PassAuditReplicaReplicationRole", {"Condition": {"StringEquals": {"iam:PassedToService": "batchoperations.s3.amazonaws.com"}}}],
-		[0, "WriteAuditReplicaRoles", {"Action": ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary"]}],
-		[0, "GovernAuditReplicaVaultObjects", {"Resource": [concat("", [vault, "/*"]), concat("", [landing, "/*"])]}],
-		[0, "ManageAuditReplicaObjects", {"Condition": {}}],
-		[0, "ConfigureAuditReplicaVault", {"Resource": [vault, landing]}],
-		[0, "ManageAuditReplicaBuckets", {"Condition": {}}],
-		[0, "AllowAuditReplicaLogDelivery", {"Condition": owned}],
-		[1, "LogsPutResourcePolicy", {"Condition": {}}],
-		[1, "LogsPutResourcePolicy", {"Condition": {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}}],
-		[1, "LogsDescribeDeliverySources", {"Condition": {}}],
-		[1, "LogsDescribeDeliveryDestinations", {"Condition": {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}}],
-		[1, "CloudwatchDescribeAlarms", {"Resource": "*"}],
-		[1, "CloudwatchDescribeAlarms", {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}],
-		[1, "ManageAuditReplicaDeliveryEnds", {"Action": ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]}],
-		[1, "ManageAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]}],
-		[1, "ManageAuditReplicaDeliveries", {"Condition": {}}],
-		[1, "ManageAuditReplicaDeliveries", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "it*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
-		[1, "CreateAuditReplicaDeliveries", {"Condition": {"StringLike": {"aws:RequestTag/tabp:run": "itae*"}}}],
-		[1, "TagAuditReplicaDeliveries", {"Condition": {}}],
-		[1, "TagAuditReplicaDeliveries", {"Condition": request_tags}],
-		[1, "TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"StringLike": {"aws:RequestTag/tabp:run": "it*"}})}],
-		[1, "TagAuditReplicaDeliveries", {"Condition": object.remove(delivery_tag_condition, ["StringEquals"])}],
-		[1, "TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
-		[1, "TagAuditReplicaDeliveries", {"Resource": deliveries}],
-		[1, "TagAuditReplicaDeliveries", {"Resource": "*"}],
-		[1, "TagAuditReplicaDeliveries", {"Resource": "arn:aws:logs:*:111111111111:delivery:*"}],
-		[1, "TagAuditReplicaDeliveries", {"Condition": object.union(request_tags, {"ForAnyValue:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})}],
-		[0, "ManageAuditReplicaTrail", {"Resource": "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/*"}],
-		[1, "PutAuditReplicaDeliverySources", {"Condition": {"ForAllValues:ArnLike": {"logs:LogGeneratingResourceArns": [vault, landing]}}}],
-		[1, "ManageAuditReplicaAlarms", {"Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-*"}],
+		["ManageAuditReplicaAlarms", {"Condition": {}}],
+		["ManageAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ManageAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageAuditReplicaAlarms", {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ManageAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource"]}],
+		["ReadAuditReplicaAlarms", {"Condition": {}}],
+		["ReadAuditReplicaAlarms", {"Condition": resource_tags}],
+		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}}}],
+		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadAuditReplicaAlarms", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
 	] {
-		src := [page_1, page_2][c[0]]
-		changed := [x | some s in src; x := set(s, [{}, c[2]][to_number(s.Sid == c[1])])]
-		ps := [[page(0, changed), page(1, page_2)], [page(0, page_1), page(1, changed)]][c[0]]
-		msgs := messages_for(with_pages(array.concat(ps, attachments_ok)))
-		fixture.has(page_message("07", c[0]), msgs)
-		fixture.has(page_message("08", c[0]), msgs)
+		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, replaced(audit_page_3, c[0], set(by_sid(audit_page_3, c[0]), c[1])))], attachments_ok)))
+		fixture.has(page_message("07", 5), msgs)
+		fixture.has(page_message("08", 5), msgs)
+	}
+}
+
+# audit-evidence の頁の文は、宣言の接頭辞から組む。
+audit_with_prefix(x, to) := json.unmarshal(replace(json.marshal(x), "itae", to))
+
+audit_decl(to) := with_usecases(object.union(object.remove(decl.replica_usecases, ["audit-evidence"]), {"audit-evidence": {"prefix": to, "integration_policies": audit_page_addresses}}))
+
+test_pass_audit_prefix_follows_declaration if {
+	pages := [page(0, audit_with_prefix(page_1, "zzae")), page(1, audit_with_prefix(page_2, "zzae")), page(5, audit_with_prefix(audit_page_3, "zzae"))]
+	count(messages_with_decl(with_pages(array.concat(pages, attachments_ok)), audit_decl("zzae"))) == 0
+}
+
+test_violation_audit_prefix_differs_from_declaration if {
+	msgs := messages_with_decl(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, audit_page_3)], attachments_ok)), audit_decl("zzae"))
+	fixture.has(page_message("07", 5), msgs)
+	fixture.has(page_message("08", 5), msgs)
+}
+
+# 頁 i の 08 がちょうど1件で、欠けた文 s の Action を名指す。残った文まで欠けと報告する退行を落とす。
+only_missing(msgs, i, s) if {
+	missing := [m | some m in msgs; startswith(m, page_message("08", i))]
+	count(missing) == 1
+	every a in action_list(s.Action) {
+		contains(missing[0], sprintf("%q", [lower(a)]))
+	}
+}
+
+action_list(a) := [a] if is_string(a)
+
+action_list(a) := a if is_array(a)
+
+test_violation_alarm_statement_moved_to_page_2 if {
+	create := [s | some s in audit_page_3; s.Sid == "CreateAuditReplicaAlarms"][0]
+	msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, array.concat(page_2, [create])), page(5, without(audit_page_3, create.Sid))], attachments_ok)))
+	fixture.has(page_message("07", 1), msgs)
+	only_missing(msgs, 5, create)
+}
+
+# 2枚目の文書の欠け・空・壊れた JSON も、09 で落ちる（文書の負例の本体は最後の頁を試す）。
+test_violation_audit_page_2_document_degenerate if {
+	missing := messages_for(fixture.plan(array.concat(base(valid), array.concat([d | some k, d in reference_pages; k != 1], all_attachments))))
+	fixture.has(sprintf("[PLAN-INTEG-09] env sandbox の instance に、宣言の頁 %s がありません", [page_addresses[1]]), missing)
+	every x in [page(1, []), change(page_addresses[1], "aws_iam_policy", {"name": page_names[1], "arn": page_arns[1], "policy": "{"})] {
+		fixture.has(sprintf("[PLAN-INTEG-09] %s の文書が読めないか、文を持ちません", [page_addresses[1]]), messages_for(plan_with_page(1, x)))
+	}
+}
+
+# 頁 i の文 sid の欄を patch で置き換えると、頁 i に 07 と 08 の違反が出る。
+page_statement_differs(i, sid, patch) if {
+	changed := [x | some s in audit_pages[i]; x := set(s, [{}, patch][to_number(s.Sid == sid)])]
+	ps := [page(k, [d, changed][to_number(k == i)]) | some k, d in audit_pages]
+	msgs := messages_for(with_pages(array.concat(ps, attachments_ok)))
+	fixture.has(page_message("07", i), msgs)
+	fixture.has(page_message("08", i), msgs)
+}
+
+test_violation_page_1_statement_differs if {
+	every c in [
+		["PassAuditReplicaReplicationRole", {"Resource": audit_roles}],
+		["PassAuditReplicaReplicationRole", {"Condition": {"StringEquals": {"iam:PassedToService": "batchoperations.s3.amazonaws.com"}}}],
+		["WriteAuditReplicaRoles", {"Action": ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy", "iam:PutRolePermissionsBoundary"]}],
+		["GovernAuditReplicaVaultObjects", {"Resource": [concat("", [vault, "/*"]), concat("", [landing, "/*"])]}],
+		["ManageAuditReplicaObjects", {"Condition": {}}],
+		["ConfigureAuditReplicaVault", {"Resource": [vault, landing]}],
+		["ManageAuditReplicaBuckets", {"Condition": {}}],
+		["AllowAuditReplicaLogDelivery", {"Condition": owned}],
+		["ManageAuditReplicaTrail", {"Resource": "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/*"}],
+	] {
+		page_statement_differs(0, c[0], c[1])
+	}
+}
+
+test_violation_page_2_statement_differs if {
+	every c in [
+		["LogsPutResourcePolicy", {"Condition": {}}],
+		["LogsPutResourcePolicy", {"Condition": {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}}],
+		["LogsDescribeDeliverySources", {"Condition": {}}],
+		["LogsDescribeDeliveryDestinations", {"Condition": {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}}],
+		["ManageAuditReplicaDeliveryEnds", {"Action": ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]}],
+		["ManageAuditReplicaDeliveries", {"Condition": {}}],
+		["ManageAuditReplicaDeliveries", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "it*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["CreateAuditReplicaDeliveries", {"Condition": {"StringLike": {"aws:RequestTag/tabp:run": "itae*"}}}],
+		["TagAuditReplicaDeliveries", {"Condition": {}}],
+		["TagAuditReplicaDeliveries", {"Condition": request_tags}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"StringLike": {"aws:RequestTag/tabp:run": "it*"}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.remove(delivery_tag_condition, ["StringEquals"])}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
+		["TagAuditReplicaDeliveries", {"Resource": deliveries}],
+		["TagAuditReplicaDeliveries", {"Resource": "*"}],
+		["TagAuditReplicaDeliveries", {"Resource": "arn:aws:logs:*:111111111111:delivery:*"}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(request_tags, {"ForAnyValue:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})}],
+		["PutAuditReplicaDeliverySources", {"Condition": {"ForAllValues:ArnLike": {"logs:LogGeneratingResourceArns": [vault, landing]}}}],
+	] {
+		page_statement_differs(1, c[0], c[1])
+	}
+}
+
+test_violation_page_3_statement_differs if {
+	every c in [
+		["CloudwatchDescribeAlarms", {"Resource": "*"}],
+		["CloudwatchDescribeAlarms", {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}],
+		["ManageAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]}],
+		["ManageAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]}],
+		["CreateAuditReplicaAlarms", {"Condition": {}}],
+		["CreateAuditReplicaAlarms", {"Condition": delivery_tag_condition}],
+		["CreateAuditReplicaAlarms", {"Condition": object.union(request_tags, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": audit_topic}})}],
+		["CreateAuditReplicaAlarms", {"Condition": object.union(delivery_tag_condition, {"StringLike": {"aws:RequestTag/tabp:run": "it*"}, "ForAllValues:StringLike": {"cloudwatch:AlarmActions": audit_topic}})}],
+		["CreateAuditReplicaAlarms", {"Condition": object.union(delivery_tag_condition, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": "arn:aws:sns:ap-northeast-1:111111111111:tabp-sandbox-ops-notification"}})}],
+		["CreateAuditReplicaAlarms", {"Condition": object.union(delivery_tag_condition, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": "arn:aws:sns:*:111111111111:*"}})}],
+		["CreateAuditReplicaAlarms", {"Condition": object.union(delivery_tag_condition, {"ForAnyValue:StringLike": {"cloudwatch:AlarmActions": audit_topic}})}],
+		["CreateAuditReplicaAlarms", {"Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-*"}],
+		["CreateAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]}],
+		["ManageAuditReplicaAlarms", {"Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-*"}],
+		["CreateAuditReplicaAlarms", {"Condition": object.remove(audit_alarm_request, ["StringLike"])}],
+		["CreateAuditReplicaAlarms", {"Condition": object.remove(audit_alarm_request, ["StringEquals"])}],
+		["CreateAuditReplicaAlarms", {"Condition": object.union(audit_alarm_request, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
+		["CreateAuditReplicaAlarms", {"Condition": object.union(object.remove(audit_alarm_request, ["ForAllValues:StringEquals"]), {"ForAnyValue:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})}],
+	] {
+		page_statement_differs(5, c[0], c[1])
 	}
 }
 
@@ -1040,22 +1262,22 @@ test_violation_statement_moved_between_documents if {
 }
 
 # 頁を持つ usecase と、その頁の位置（page_addresses の何番目から2枚か）。
-managed_usecases := [{"usecase": "audit-evidence", "prefix": "itae", "first": 0}, {"usecase": "private-aws-access", "prefix": "itpa", "first": 2}]
+managed_usecases := [{"usecase": "audit-evidence", "prefix": "itae", "first": 0, "last": 5, "addresses": audit_page_addresses}, {"usecase": "private-aws-access", "prefix": "itpa", "first": 2, "last": 3, "addresses": access_page_addresses}]
 
 with_usecase_decl(u, c) := with_usecases(object.union(object.remove(decl.replica_usecases, [u]), {u: c}))
 
-reference_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3)]
+reference_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3), page(5, audit_page_3)]
 
-reference_statements := [page_1, page_2, access_page_1, access_page_2, page_3]
+reference_statements := [page_1, page_2, access_page_1, access_page_2, page_3, audit_page_3]
 
-# i 番目の頁を x に差し替えた、4枚の頁と付与の入力。
+# i 番目の頁を x に差し替えた、頁と付与の入力。
 plan_with_page(i, x) := fixture.plan(array.concat(base(valid), array.concat([y | some j, d in reference_pages; y := [d, x][to_number(j == i)]], all_attachments)))
 
 # 頁の宣言が壊れても、頁の文を何も見ずに通らず、usecase を名指して 09 で落ちる。
 test_violation_pages_declaration_degenerate if {
 	every m in managed_usecases {
-		a := array.slice(page_addresses, m.first, m.first + 2)
-		third := sprintf("%saws_iam_policy.replica[\"integration-%s-3\"]", [prefix, m.usecase])
+		a := m.addresses
+		extra := sprintf("%saws_iam_policy.replica[\"integration-%s-%d\"]", [prefix, m.usecase, count(a) + 1])
 		every c in [
 			{"prefix": m.prefix},
 			{"prefix": m.prefix, "integration_policies": []},
@@ -1063,7 +1285,8 @@ test_violation_pages_declaration_degenerate if {
 			{"prefix": m.prefix, "integration_policies": [a[0], a[0]]},
 			{"prefix": m.prefix, "integration_policies": [a[0], "module.other.aws_iam_policy.replica[\"x\"]"]},
 			{"prefix": m.prefix, "integration_policies": a[0]},
-			{"prefix": m.prefix, "integration_policies": array.concat(a, [third])},
+			{"prefix": m.prefix, "integration_policies": array.concat(a, [extra])},
+			{"prefix": m.prefix, "integration_policies": array.slice(a, 0, count(a) - 1)},
 		] {
 			msgs := messages_with_decl(input_with(valid), with_usecase_decl(m.usecase, c))
 			fixture.has(sprintf("[PLAN-INTEG-09] data.policy_plan.deployment_identity.replica_usecases の %s の integration_policies が", [m.usecase]), msgs)
@@ -1094,7 +1317,7 @@ test_violation_dedicated_usecase_in_integration_role if {
 test_violation_page_document_degenerate if {
 	every m in managed_usecases {
 		i := m.first
-		j := m.first + 1
+		j := m.last
 		missing := messages_for(fixture.plan(array.concat(base(valid), array.concat([d | some k, d in reference_pages; k != j], all_attachments))))
 		fixture.has(sprintf("[PLAN-INTEG-09] env sandbox の instance に、宣言の頁 %s がありません", [page_addresses[j]]), missing)
 
@@ -1271,9 +1494,9 @@ test_violation_page_statement_without_effect if {
 
 # 頁の数の表（managed_pages）に在って文の一覧（page_expected）を持たない頁は、08 が欠けを見ない。00 で落ちる。
 test_violation_declared_page_without_expected_statements if {
-	third := concat("", [prefix, "aws_iam_policy.replica[\"integration-audit-evidence-3\"]"])
-	d := with_audit({"prefix": "itae", "integration_policies": array.concat(audit_page_addresses, [third])})
-	msgs := p.deny with input as input_with(valid) with data.policy_plan as with_decl(d) with data.plan.lib.instance_env as "sandbox" with p.managed_pages as {"audit-evidence": 3, "image-registry": 1, "private-aws-access": 2}
+	fourth := concat("", [prefix, "aws_iam_policy.replica[\"integration-audit-evidence-4\"]"])
+	d := with_audit({"prefix": "itae", "integration_policies": array.concat(audit_page_addresses, [fourth])})
+	msgs := p.deny with input as input_with(valid) with data.policy_plan as with_decl(d) with data.plan.lib.instance_env as "sandbox" with p.managed_pages as {"audit-evidence": 4, "image-registry": 1, "private-aws-access": 2}
 	fixture.has(usecase_message("audit-evidence"), msgs)
 	not fixture.has(usecase_message("state-backend"), msgs)
 	not fixture.has(usecase_message("audit-evidence"), messages_for(input_with(valid)))
@@ -1313,8 +1536,8 @@ test_violation_alarm_listing_widened if {
 		[{"Resource": "arn:aws-cn:cloudwatch:ap-northeast-1:111111111111:alarm:*"}, "arn:aws-cn:cloudwatch:ap-northeast-1:111111111111:alarm:*"],
 		[{"Resource": [listing, listing]}, listing],
 	] {
-		changed := [x | some s in page_2; x := set(s, [{}, c[0]][to_number(s.Sid == "CloudwatchDescribeAlarms")])]
-		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, changed)], attachments_ok)))
+		changed := [x | some s in audit_page_3; x := set(s, [{}, c[0]][to_number(s.Sid == "CloudwatchDescribeAlarms")])]
+		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, changed)], attachments_ok)))
 		fixture.has(sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が", [policy_address, c[1]]), msgs)
 	}
 }
@@ -1408,7 +1631,7 @@ test_violation_ecr_deny_shape if {
 	] {
 		msgs := messages_for(input_with(replaced(valid, "DenyResidentRepositories", x)))
 		only_resident_missing(msgs, "ECR")
-		count(msgs) == 1
+		count(outside_closed_set(msgs)) == 1
 	}
 }
 
@@ -1426,7 +1649,7 @@ test_violation_ecr_deny_covers_listing if {
 		msgs := messages_for(input_with(replaced(valid, "DenyResidentRepositories", x)))
 		only_resident_missing(msgs, "ECR")
 		fixture.has(listing_denied_message("DenyResidentRepositories"), msgs)
-		count(msgs) == 2
+		count(outside_closed_set(msgs)) == 2
 	}
 }
 
@@ -1464,15 +1687,20 @@ test_violation_other_deny_covers_listing if {
 	}
 }
 
-test_pass_other_deny_spares_listing if {
+# 一覧を拒まないほかの Deny は、一覧の診断を出さず、Deny の一覧の外としてだけ落ちる。
+test_violation_other_deny_spares_listing_but_outside_list if {
 	every x in [
 		{"Sid": "Extra", "Effect": "Deny", "Action": "ecr:DeleteRepository", "Resource": registry_listing},
 		{"Sid": "Extra", "Effect": "Deny", "NotAction": ["ecr:Describe*", "ecr:ListTagsForResource"], "Resource": registry_listing},
 		{"Sid": "Extra", "Effect": "Deny", "NotAction": ["ecr:ListTagsForResource", "ECR:DescribeRepositories"], "Resource": registry_listing},
-		{"Sid": "Extra", "Effect": "Deny", "Action": "*", "Resource": "arn:aws:sqs:*:111111111111:tabp-*"},
 	] {
-		count(messages_for(input_with(array.concat(valid, [x])))) == 0
+		msgs := messages_for(input_with(array.concat(valid, [x])))
+		count(msgs) == 1
+		fixture.has(closed_set_message("Sid Extra"), msgs)
 	}
+
+	# 一覧の文と中身が同じ Deny は、Sid が違っても一覧の内。
+	count(messages_for(input_with(array.concat(valid, [object.union(sqs_denial, {"Sid": "Extra"})])))) == 0
 }
 
 registry_resource_message(r) := sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が", [policy_address, r])
@@ -1598,19 +1826,21 @@ test_violation_ecr_deny_moved_to_page if {
 
 test_real_declaration_replica_usecases if {
 	u := data.policy_plan.deployment_identity.replica_usecases
-	object.keys(u) == {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification"}
+	object.keys(u) == {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "security-tooling"}
 	u["image-registry"].prefix == "itir"
 	u["image-registry"].integration_policies == ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-image-registry\"]"]
 	not "cleanup_policies" in object.keys(u["image-registry"])
+	u["security-tooling"] == {"prefix": "itst", "integration_policies": st_addresses}
+	st_addresses[0] in data.policy_plan.deployment_identity.env_only_policies.sandbox
 }
 
 # --- private-aws-access（01 の Topic と EC2 の Deny、04 の tag で限る service、頁の 07・08） ---
 
 access_page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase private-aws-access の %d 枚目", [n, access_page_addresses[i], i + 1])
 
-all_attachments := array.concat([attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), exclusive(integration_name, page_arns)], ops_changes)
+all_attachments := array.concat([attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), attachment(5, integration_name), exclusive(integration_name, page_arns)], ops_changes)
 
-access_input(first, second) := fixture.plan(array.concat(base(valid), array.concat([page(0, page_1), page(1, page_2), page(2, first), page(3, second), page(4, page_3)], all_attachments)))
+access_input(first, second) := fixture.plan(array.concat(base(valid), array.concat([page(0, page_1), page(1, page_2), page(2, first), page(3, second), page(4, page_3), page(5, audit_page_3)], all_attachments)))
 
 by_sid(statements, sid) := s if {
 	some s in statements
@@ -1628,7 +1858,7 @@ tag_on_create := by_sid(access_page_1, "TagPrivateAccessReplicaOnCreate")
 
 test_pass_access_pages_have_reference_statements if {
 	count(access_page_1) == 8
-	count(access_page_2) == 15
+	count(access_page_2) == 17
 	count(messages_for(access_input(access_page_1, access_page_2))) == 0
 }
 
@@ -1921,7 +2151,7 @@ not_literal := [
 test_violation_resource_of_unlisted_service if {
 	every r in [
 		"arn:aws:lambda:ap-northeast-1:111111111111:function:itpa*",
-		"arn:aws:sqs:ap-northeast-1:111111111111:itpa*",
+		"arn:aws:ssm:ap-northeast-1:111111111111:parameter/itpa*",
 		"arn:aws:e*:ap-northeast-1:111111111111:vpc/*",
 		"arn:aws:*:ap-northeast-1:111111111111:vpc/*",
 		"arn:aws:ec?:ap-northeast-1:111111111111:vpc/*",
@@ -2027,14 +2257,33 @@ test_violation_access_page_region_condition if {
 	}
 }
 
-test_violation_access_page_statement_differs if {
+# 2枚目の文 sid の欄を patch で置き換えると、2枚目に 07 と 08 の違反が出る。
+access_page_2_statement_differs(sid, patch) if {
+	msgs := messages_for(access_input(access_page_1, swapped(access_page_2, set(by_sid(access_page_2, sid), patch))))
+	fixture.has(access_page_message("07", 1), msgs)
+	fixture.has(access_page_message("08", 1), msgs)
+}
+
+test_violation_access_topic_statement_differs if {
 	every c in [
 		["CreatePrivateAccessReplicaTopic", {"Condition": {}}],
 		["CreatePrivateAccessReplicaTopic", {"Condition": object.remove(access_request_tags, ["ForAllValues:StringEquals"])}],
 		["CreatePrivateAccessReplicaTopic", {"Action": ["sns:CreateTopic", "sns:TagResource", "sns:Subscribe"]}],
-		["ManagePrivateAccessReplicaTopic", {"Action": ["sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:SetTopicAttributes", "sns:Publish"]}],
+		["ManagePrivateAccessReplicaTopic", {"Action": ["sns:DeleteTopic", "sns:SetTopicAttributes", "sns:Publish"]}],
+		["ManagePrivateAccessReplicaTopic", {"Condition": {}}],
+		["ManagePrivateAccessReplicaTopic", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManagePrivateAccessReplicaTopic", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ManagePrivateAccessReplicaTopic", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}}}],
+		["ManagePrivateAccessReplicaTopic", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManagePrivateAccessReplicaTopic", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
 		["ManagePrivateAccessReplicaTopic", {"Resource": "arn:aws:sns:ap-northeast-1:111111111111:itpa*"}],
 		["ManagePrivateAccessReplicaTopic", {"Resource": "arn:aws:sns:us-east-1:111111111111:itpa*-sandbox-vpce-notify"}],
+	] { access_page_2_statement_differs(c[0], c[1]) }
+}
+
+test_violation_access_alarm_statement_differs if {
+	every c in [
+		["ManagePrivateAccessReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
 		["CreatePrivateAccessReplicaAlarms", {"Condition": {}}],
 		["CreatePrivateAccessReplicaAlarms", {"Condition": access_request_tags}],
 		["CreatePrivateAccessReplicaAlarms", {"Condition": object.union(access_request_tags, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": "arn:aws:sns:ap-northeast-1:111111111111:itpa*-sandbox-vpce-other"}})}],
@@ -2043,12 +2292,41 @@ test_violation_access_page_statement_differs if {
 		["CreatePrivateAccessReplicaAlarms", {"Condition": object.union(access_request_tags, {"ForAnyValue:StringLike": {"cloudwatch:AlarmActions": access_topic}})}],
 		["CreatePrivateAccessReplicaAlarms", {"Condition": {"StringLike": {run_key: "itae*"}, "StringEquals": {usecase_key: "audit-evidence"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}}}],
 		["ManagePrivateAccessReplicaAlarms", {"Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itpa*-sandbox-vpce-*"}],
-		["ManagePrivateAccessReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm"]}],
-	] {
-		msgs := messages_for(access_input(access_page_1, swapped(access_page_2, set(by_sid(access_page_2, c[0]), c[1]))))
-		fixture.has(access_page_message("07", 1), msgs)
-		fixture.has(access_page_message("08", 1), msgs)
-	}
+		["ManagePrivateAccessReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"]}],
+		["ManagePrivateAccessReplicaAlarms", {"Condition": {}}],
+		["ManagePrivateAccessReplicaAlarms", {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+	] { access_page_2_statement_differs(c[0], c[1]) }
+}
+
+test_violation_access_topic_read_statement_differs if {
+	every c in [
+		["ReadPrivateAccessReplicaTopic", {"Action": ["sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:SetTopicAttributes"]}],
+		["ReadPrivateAccessReplicaTopic", {"Action": ["sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource"]}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {}}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": access_resource_tags}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}}}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadPrivateAccessReplicaTopic", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+	] { access_page_2_statement_differs(c[0], c[1]) }
+}
+
+test_violation_access_alarm_read_statement_differs if {
+	every c in [
+		["ReadPrivateAccessReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {}}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": access_resource_tags}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}}}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadPrivateAccessReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+	] { access_page_2_statement_differs(c[0], c[1]) }
 }
 
 # 文を、頁と頁の間、usecase と usecase の間、頁と inline policy の間で移す。
@@ -2116,15 +2394,6 @@ test_violation_ec2_endpoint_service_condition if {
 		object.union({"StringLike": {run_key: "itpa*", "ec2:VpceServiceName": endpoint_services}, "StringEquals": {usecase_key: "private-aws-access"}}, tag_keys),
 		object.union(access_request_tags, {"ForAnyValue:StringEquals": {"ec2:VpceServiceName": endpoint_services}}),
 		object.union(access_request_tags, {"StringEqualsIfExists": {"ec2:VpceServiceName": endpoint_services}}),
-		# 5つの service は正しいまま、要求の tag の対と aws:TagKeys を欠く・違える。
-		object.union({"StringLike": {run_key: "itpa*"}, "StringEquals": {"ec2:VpceServiceName": endpoint_services}}, tag_keys),
-		object.remove(access_endpoint_request, ["StringLike"]),
-		object.remove(access_endpoint_request, ["ForAllValues:StringEquals"]),
-		object.union({"StringLike": {run_key: "itpa*"}, "StringEquals": {usecase_key: "audit-evidence", "ec2:VpceServiceName": endpoint_services}}, tag_keys),
-		object.union({"StringLike": {run_key: "itae*"}, "StringEquals": {usecase_key: "private-aws-access", "ec2:VpceServiceName": endpoint_services}}, tag_keys),
-		{"StringEquals": {"ec2:VpceServiceName": endpoint_services}},
-		# ほかは正しいまま、aws:TagKeys に余分な key を足す。
-		object.union(object.remove(access_endpoint_request, ["ForAllValues:StringEquals"]), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:env", "tabp:run", "tabp:usecase"]}}),
 	] {
 		shape_rejected(set(create_endpoint, {"Condition": c}))
 	}
@@ -2139,6 +2408,21 @@ test_violation_ec2_endpoint_service_condition if {
 	not fixture.has("[PLAN-INTEG-04]", reordered)
 	fixture.has(access_page_message("07", 0), reordered)
 	fixture.has(access_page_message("08", 0), reordered)
+}
+
+# 作成の Action の条件で、5つの service は正しいまま、要求の tag の対と aws:TagKeys を欠く・違える・余分に持つ。
+test_violation_ec2_endpoint_request_tag_condition if {
+	every c in [
+		object.union({"StringLike": {run_key: "itpa*"}, "StringEquals": {"ec2:VpceServiceName": endpoint_services}}, tag_keys),
+		object.remove(access_endpoint_request, ["StringLike"]),
+		object.remove(access_endpoint_request, ["ForAllValues:StringEquals"]),
+		object.union({"StringLike": {run_key: "itpa*"}, "StringEquals": {usecase_key: "audit-evidence", "ec2:VpceServiceName": endpoint_services}}, tag_keys),
+		object.union({"StringLike": {run_key: "itae*"}, "StringEquals": {usecase_key: "private-aws-access", "ec2:VpceServiceName": endpoint_services}}, tag_keys),
+		{"StringEquals": {"ec2:VpceServiceName": endpoint_services}},
+		object.union(object.remove(access_endpoint_request, ["ForAllValues:StringEquals"]), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:env", "tabp:run", "tabp:usecase"]}}),
+	] {
+		shape_rejected(set(create_endpoint, {"Condition": c}))
+	}
 }
 
 # 3つの形（と endpoint の作成）のどれも、正しい Condition に key を1つ足しただけの文を受けない。
@@ -2178,21 +2462,24 @@ test_pass_access_pages_follow_nondefault_prefix_and_tag_keys if {
 
 plan_with_attachments(attachments) := fixture.plan(array.concat(base(valid), array.concat(raw_pages, attachments)))
 
-# 7枚の頁を、検証の role にそれぞれ1つずつ付け、排他の集合も7枚にした付与。
 full_attachments := array.concat(raw_attachments, [exclusive(integration_name, page_arns)])
 
-# 7枚それぞれの付与の欠けの診断。0〜4 は page_addresses、5・6 は ops-notification の2枚。
-any_attach_missing_message(i) := attach_missing_message(i) if i < 5
+any_attach_missing_message(i) := attach_missing_message(i) if i < 6
 
-any_attach_missing_message(i) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [ops_addresses[i - 5], ops_arns[i - 5], integration_name]) if i >= 5
+any_attach_missing_message(i) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [ops_addresses[i - 6], ops_arns[i - 6], integration_name]) if {
+	i >= 6
+	i < 8
+}
+
+any_attach_missing_message(8) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [st_addresses[0], st_arns[0], integration_name])
 
 # 付与の欠け・重なり。
 test_violation_access_page_attachment_count if {
-	every i in [2, 3] {
-		kept := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4]; k != i], [ops_attachment(0), ops_attachment(1), exclusive(integration_name, page_arns)])
+	every i in [2, 3, 5] {
+		kept := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4, 5]; k != i], [ops_attachment(0), ops_attachment(1), st_attachment, exclusive(integration_name, page_arns)])
 		msgs := messages_for(plan_with_attachments(kept))
 		fixture.has(attach_missing_message(i), msgs)
-		every k in [n | some n in numbers.range(0, 6); n != i] {
+		every k in [n | some n in numbers.range(0, 8); n != i] {
 			not fixture.has(any_attach_missing_message(k), msgs)
 		}
 		dup := messages_for(plan_with_attachments(array.concat(full_attachments, [extra_attachment("dup", {"role": integration_name, "policy_arn": page_arns[i]})])))
@@ -2202,7 +2489,7 @@ test_violation_access_page_attachment_count if {
 
 # 頁を、掃除の role・apply の role に付ける、user・group へ配る、ほかの role の排他の集合に入れる。
 test_violation_access_page_attached_elsewhere if {
-	every after in [{"role": cleanup_name, "policy_arn": page_arns[2]}, {"role": "tabp-sandbox-ci-apply", "policy_arn": page_arns[3]}] {
+	every after in [{"role": cleanup_name, "policy_arn": page_arns[2]}, {"role": "tabp-sandbox-ci-apply", "policy_arn": page_arns[3]}, {"role": cleanup_name, "policy_arn": page_arns[5]}] {
 		msgs := messages_for(plan_with_attachments(array.concat(full_attachments, [extra_attachment("x", after)])))
 		fixture.has(sprintf("[PLAN-INTEG-10] %saws_iam_role_policy_attachment.x が、検証の role の頁（%s）を", [prefix, after.policy_arn]), msgs)
 		not fixture.has("[PLAN-INTEG-10] 頁 ", msgs)
@@ -2222,8 +2509,8 @@ test_violation_access_page_attached_elsewhere if {
 
 # 排他の付与の集合に、足した usecase の頁を足し忘れた形。
 test_violation_integration_exclusive_without_access_pages if {
-	five := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4]], [ops_attachment(0), ops_attachment(1)])
-	every arns in [array.slice(page_arns, 0, 2), array.slice(page_arns, 0, 3), array.slice(page_arns, 2, 4)] {
+	five := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4, 5]], [ops_attachment(0), ops_attachment(1), st_attachment])
+	every arns in [array.slice(page_arns, 0, 2), array.slice(page_arns, 0, 3), array.slice(page_arns, 2, 4), array.slice(page_arns, 0, 5)] {
 		msgs := messages_for(plan_with_attachments(array.concat(five, [exclusive(integration_name, arns)])))
 		fixture.has(exclusive_message, msgs)
 		not fixture.has("[PLAN-INTEG-10] 頁 ", msgs)
@@ -2234,17 +2521,20 @@ test_violation_integration_exclusive_without_access_pages if {
 
 ops_page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase ops-notification の %d 枚目", [n, ops_addresses[i], i + 1])
 
-ops_input(first, second) := fixture.plan(array.concat(base(valid), array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, first), ops_page(1, second), ops_attachment(0), ops_attachment(1)], array.concat(access_part, registry_part(page_3)))))
+ops_input(first, second) := fixture.plan(array.concat(base(valid), array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, first), ops_page(1, second), ops_attachment(0), ops_attachment(1)], array.concat(array.concat(access_part, registry_part(page_3)), st_changes))))
 
 test_pass_ops_pages if {
 	count(messages_for(ops_input(ops_page_1, ops_page_2))) == 0
 }
 
 # 頁の文は、頁ごとに一覧とちょうど同じ。欠けても、ほかの頁へ移っても、違う。
-test_violation_ops_page_statement_missing if {
+test_violation_ops_page_1_statement_missing if {
 	every sid in {s.Sid | some s in ops_page_1} {
 		fixture.has(ops_page_message("08", 0), messages_for(ops_input(without(ops_page_1, sid), ops_page_2)))
 	}
+}
+
+test_violation_ops_page_2_statement_missing if {
 	every sid in {s.Sid | some s in ops_page_2} {
 		fixture.has(ops_page_message("08", 1), messages_for(ops_input(ops_page_1, without(ops_page_2, sid))))
 	}
@@ -2288,7 +2578,7 @@ test_violation_ops_page_reaches_resident if {
 		"arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*",
 		"arn:aws:chatbot::111111111111:chat-configuration/slack-channel/*",
 	] {
-		x := object.union(ops_page_1[0], {"Resource": r})
+		x := object.union(by_sid(ops_page_1, "ManageOpsReplicaTopics"), {"Resource": r})
 		fixture.has(sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が", [policy_address, r]), messages_for(ops_input(replaced(ops_page_1, "ManageOpsReplicaTopics", x), ops_page_2)))
 	}
 }
@@ -2358,6 +2648,56 @@ test_violation_ops_list_region_condition_dropped if {
 	}
 }
 
+# topic の作成と tag 付けは、要求の tag の対と、付けてよい key の閉じで限る。
+test_violation_ops_topic_create_condition_differs if {
+	every c in [
+		{"Condition": {}},
+		{"Condition": object.remove(ops_request_tags, ["ForAllValues:StringEquals"])},
+		{"Condition": object.remove(ops_request_tags, ["StringEquals"])},
+		{"Condition": object.remove(ops_request_tags, ["StringLike"])},
+		{"Condition": object.union(ops_request_tags, {"StringEquals": {"aws:RequestTag/tabp:usecase": "private-aws-access"}})},
+		{"Condition": object.union(ops_request_tags, {"StringLike": {"aws:RequestTag/tabp:run": "itpa*"}})},
+		{"Action": ["sns:CreateTopic", "sns:DeleteTopic", "sns:TagResource"]},
+	] {
+		msgs := messages_for(ops_input(replaced(ops_page_1, "CreateOpsReplicaTopics", set(by_sid(ops_page_1, "CreateOpsReplicaTopics"), c)), ops_page_2))
+		fixture.has(ops_page_message("07", 0), msgs)
+		fixture.has(ops_page_message("08", 0), msgs)
+	}
+
+	# 作成を条件のない文へ戻す。
+	merged := set(object.remove(by_sid(ops_page_1, "ManageOpsReplicaTopics"), ["Condition"]), {"Action": ["sns:CreateTopic", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource", "sns:SetTopicAttributes", "sns:TagResource"]})
+	back := messages_for(ops_input(replaced(without(ops_page_1, "CreateOpsReplicaTopics"), "ManageOpsReplicaTopics", merged), ops_page_2))
+	fixture.has(sprintf("%sの Allow の文（Sid ManageOpsReplicaTopics）が", [ops_page_message("07", 0)]), back)
+	fixture.has(sprintf("%sに、決定23 の文（Action %v、Resource %v）がありません", [ops_page_message("08", 0), ["sns:createtopic", "sns:tagresource"], sort(ops_topics)]), back)
+}
+
+# 変更と削除を資源の tag の対から外す、別の usecase の対にする、読み取りの文へ移す。読み取りの文の IfExists の対を外す、厳しくする、広げる。
+test_violation_ops_topic_change_without_resource_tags if {
+	every c in [
+		["ManageOpsReplicaTopics", {"Condition": {}}],
+		["ManageOpsReplicaTopics", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}],
+		["ManageOpsReplicaTopics", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageOpsReplicaTopics", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}}}],
+		["ManageOpsReplicaTopics", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageOpsReplicaTopics", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}],
+		["ReadOpsReplicaTopics", {"Action": ["sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]}],
+		["ReadOpsReplicaTopics", {"Action": ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource", "sns:SetTopicAttributes"]}],
+		["ReadOpsReplicaTopics", {"Condition": {}}],
+		["ReadOpsReplicaTopics", {"Condition": ops_resource_tags}],
+		["ReadOpsReplicaTopics", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}],
+		["ReadOpsReplicaTopics", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadOpsReplicaTopics", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}}}],
+		["ReadOpsReplicaTopics", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadOpsReplicaTopics", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}],
+		["ReadOpsReplicaTopics", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}],
+		["ReadOpsReplicaTopics", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}],
+	] {
+		msgs := messages_for(ops_input(replaced(ops_page_1, c[0], set(by_sid(ops_page_1, c[0]), c[1])), ops_page_2))
+		fixture.has(ops_page_message("07", 0), msgs)
+		fixture.has(ops_page_message("08", 0), msgs)
+	}
+}
+
 # ops-notification の頁の文は、宣言の接頭辞から組む。
 ops_with_prefix(x, to) := json.unmarshal(replace(json.marshal(x), "iton", to))
 
@@ -2378,11 +2718,11 @@ test_violation_ops_prefix_differs_from_declaration if {
 # 排他の付与の集合と、頁の付与は、4枚の全部を、補わずに見る。
 raw_exclusive(arns) := change(sprintf("%saws_iam_role_policy_attachments_exclusive.this[\"%s\"]", [prefix, integration_name]), "aws_iam_role_policy_attachments_exclusive", {"role_name": integration_name, "policy_arns": arns})
 
-raw_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3), ops_page(0, ops_page_1), ops_page(1, ops_page_2)]
+raw_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3), page(5, audit_page_3), ops_page(0, ops_page_1), ops_page(1, ops_page_2), st_page(st_page_1)]
 
-raw_attachments := [attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), ops_attachment(0), ops_attachment(1)]
+raw_attachments := [attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), attachment(5, integration_name), ops_attachment(0), ops_attachment(1), st_attachment]
 
-all_arns := array.concat(page_arns, ops_arns)
+all_arns := array.concat(array.concat(page_arns, ops_arns), st_arns)
 
 raw_input(extra) := fixture.plan(array.concat(base(valid), array.concat(raw_pages, extra)))
 
@@ -2405,7 +2745,7 @@ test_violation_two_exclusives_each_complete if {
 
 test_violation_no_attachments_at_all if {
 	msgs := messages_for(raw_input([raw_exclusive(all_arns)]))
-	every i in numbers.range(0, 6) {
+	every i in numbers.range(0, 8) {
 		fixture.has(any_attach_missing_message(i), msgs)
 	}
 }
@@ -2421,7 +2761,7 @@ test_violation_ops_schedule_denial_form_dropped if {
 # --- ops-notification の頁の、partition と provider のリージョンの組 ---
 
 # aws の外の partition の instance（provider のリージョンもその partition のもの）。first は 1枚目の文。
-ops_outside(partition, r, first, second) := in_partition(to_region(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, first) | first != null], array.concat([ops_page(1, second) | second != null], [ops_attachment(0), ops_attachment(1)]))))), r), partition)
+ops_outside(partition, r, first, second) := in_partition(to_region(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, first) | first != null], array.concat([ops_page(1, second) | second != null], array.concat([ops_attachment(0), ops_attachment(1)], st_changes)))))), r), partition)
 
 ops_outside_cases := [["aws-cn", "cn-north-1"], ["aws-us-gov", "us-gov-west-1"]]
 
@@ -2441,6 +2781,20 @@ test_violation_ops_single_east_resource_outside_aws if {
 			msgs := messages_for(ops_outside(c[0], c[1], replaced(regional, sid, extra), ops_page_2))
 			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ops_page_message("07", 0), sid]), msgs)
 		}
+
+		# topic の文には、us-east-1 の正規の topic の ARN を足す。
+		every sid in ["CreateOpsReplicaTopics", "ManageOpsReplicaTopics"] {
+			st := [x | some x in regional; x.Sid == sid][0]
+			extra := object.union(st, {"Resource": array.concat(st.Resource, [ops_topics[1]])})
+			msgs := messages_for(ops_outside(c[0], c[1], replaced(regional, sid, extra), ops_page_2))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ops_page_message("07", 0), sid]), msgs)
+		}
+	}
+}
+
+test_violation_ops_single_east_listing_outside_aws if {
+	every c in ops_outside_cases {
+		regional := ops_without_east(ops_page_1)
 		every sid in ["SnsListTopics", "SnsListSubscriptions", "SchedulerListScheduleGroups", "SchedulerListSchedules"] {
 			st := [x | some x in regional; x.Sid == sid][0]
 			extra := object.union(object.remove(st, ["Condition"]), {"Condition": {"StringEquals": {"aws:RequestedRegion": ["ap-northeast-1", "us-east-1"]}}})
@@ -2474,4 +2828,344 @@ test_violation_registry_page_retire_grant_widened if {
 		msgs := messages_for(input_with_registry(replaced(page_3, "RetireImageReplicaKeyGrants", x)))
 		fixture.has(sprintf("%sの Allow の文（Sid RetireImageReplicaKeyGrants）", [registry_page_message("07")]), msgs)
 	}
+}
+
+# --- security-tooling の頁 ---
+
+st_page_message(n) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase security-tooling の 1 枚目", [n, st_addresses[0]])
+
+st_input_with(inline, statements) := fixture.plan(array.concat(base(inline), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_page(statements), st_attachment])))
+
+st_input(statements) := st_input_with(valid, statements)
+
+test_pass_st_page if {
+	count(messages_for(st_input(st_page_1))) == 0
+}
+
+test_violation_st_page_statement_missing if {
+	every sid in {s.Sid | some s in st_page_1} {
+		fixture.has(st_page_message("08"), messages_for(st_input(without(st_page_1, sid))))
+	}
+}
+
+# 1枚目の文 sid の欄を patch で置き換えると、07 と 08 の違反が出る。
+st_statement_differs(sid, patch) if {
+	st := [x | some x in st_page_1; x.Sid == sid][0]
+	msgs := messages_for(st_input(replaced(st_page_1, sid, set(st, patch))))
+	fixture.has(st_page_message("07"), msgs)
+	fixture.has(st_page_message("08"), msgs)
+}
+
+# 変更と削除の文を、資源の tag の対から外す、別の usecase の対にする。
+test_violation_st_change_without_resource_tags if {
+	every c in [
+		["ManageFindingReplicaTopicAndAlarms", {"Condition": {}}],
+		["ManageFindingReplicaTopicAndAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ManageFindingReplicaTopicAndAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageFindingReplicaTopicAndAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}}}],
+		["ManageFindingReplicaTopicAndAlarms", {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ManageFindingReplicaTopicAndAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageFindingReplicaTopicAndAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ManageFindingReplicaTopicAndAlarms", {"Action": ["cloudwatch:DeleteAlarms", "sns:DeleteTopic"]}],
+		["ManageFindingReplicaTopicAndAlarms", {"Resource": st_alarms}],
+	] { st_statement_differs(c[0], c[1]) }
+}
+
+# 読み取りの文の、資源の tag の対の条件を崩すか、別の usecase の対にするか、変更と削除の Action を足す。
+test_violation_st_read_statement_differs if {
+	every c in [
+		["ReadFindingReplicaTopicAndAlarms", {"Action": ["cloudwatch:ListTagsForResource", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource"]}],
+		["ReadFindingReplicaTopicAndAlarms", {"Action": ["cloudwatch:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:SetTopicAttributes"]}],
+		["ReadFindingReplicaTopicAndAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListTagsForResource"]}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {}}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": st_resource_tags}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}}}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaTopicAndAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+	] { st_statement_differs(c[0], c[1]) }
+}
+
+st_target_unconditioned := object.remove(st_target, ["Condition"])
+
+test_violation_st_put_targets_widened if {
+	every x in [
+		st_target_unconditioned,
+		object.union(st_target_unconditioned, {"Condition": {"ForAllValues:ArnLike": {"events:TargetArn": [st_topic]}}}),
+		object.union(st_target_unconditioned, {"Condition": {"Null": {"events:TargetArn": "false"}}}),
+		object.union(st_target_unconditioned, {"Condition": {"ForAllValues:ArnLike": {"events:TargetArn": ["arn:aws:sns:ap-northeast-1:111111111111:*"]}, "Null": {"events:TargetArn": "false"}}}),
+		object.union(st_target_unconditioned, {"Condition": {"ForAllValues:ArnLike": {"events:TargetArn": [st_topic, st_queue]}, "Null": {"events:TargetArn": "false"}}}),
+		object.union(st_target_unconditioned, {"Condition": {"ForAllValues:ArnLike": {"events:TargetArn": ["arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"]}, "Null": {"events:TargetArn": "false"}}}),
+		object.union(st_target_unconditioned, {"Condition": {"ForAnyValue:ArnLike": {"events:TargetArn": [st_topic]}, "Null": {"events:TargetArn": "false"}}}),
+		object.union(st_target, {"Action": ["events:PutTargets", "events:PutRule"]}),
+	] {
+		msgs := messages_for(st_input(replaced(st_page_1, "PutFindingReplicaTarget", x)))
+		fixture.has(st_page_message("07"), msgs)
+		fixture.has(st_page_message("08"), msgs)
+	}
+}
+
+st_alarms_unconditioned := object.remove(st_create_alarms, ["Condition"])
+
+test_violation_st_alarm_actions_widened if {
+	every x in [
+		st_alarms_unconditioned,
+		object.union(st_alarms_unconditioned, {"Condition": st_request_tags}),
+		object.union(st_alarms_unconditioned, {"Condition": object.union(st_request_tags, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": "arn:aws:sns:*"}})}),
+		object.union(st_alarms_unconditioned, {"Condition": object.union(st_request_tags, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"}})}),
+		object.union(st_alarms_unconditioned, {"Condition": {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": st_topic}}}),
+	] {
+		msgs := messages_for(st_input(replaced(st_page_1, "CreateFindingReplicaAlarms", x)))
+		fixture.has(st_page_message("07"), msgs)
+		fixture.has(st_page_message("08"), msgs)
+	}
+}
+
+test_violation_st_page_reaches_resident if {
+	every c in [
+		["ManageFindingReplicaRule", "arn:aws:events:ap-northeast-1:111111111111:rule/tabp-security-sec-guardduty"],
+		["ManageFindingReplicaRule", "arn:aws:events:ap-northeast-1:111111111111:rule/*"],
+		["PutFindingReplicaTarget", "arn:aws:events:ap-northeast-1:111111111111:rule/tabp-security-sec-guardduty"],
+		["ManageFindingReplicaQueue", "arn:aws:sqs:ap-northeast-1:111111111111:tabp-security-sec-guardduty-dlq"],
+		["ManageFindingReplicaQueue", "arn:aws:sqs:ap-northeast-1:111111111111:*"],
+		["ManageFindingReplicaTopicAndAlarms", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
+		["ManageFindingReplicaTopicAndAlarms", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
+		["ReadFindingReplicaTopicAndAlarms", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
+		["ReadFindingReplicaTopicAndAlarms", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
+		["ManageFindingReplicaKeyAliases", "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-security-sec-guardduty-dlq"],
+	] {
+		st := [x | some x in st_page_1; x.Sid == c[0]][0]
+		x := object.union(st, {"Resource": c[1]})
+		fixture.has(sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が、常駐の名前（tabp-）に届きます", [policy_address, c[1]]), messages_for(st_input(replaced(st_page_1, c[0], x))))
+	}
+}
+
+test_violation_st_resident_denial_missing if {
+	every c in [["DenyResidentEventRules", "EventBridge の rule"], ["DenyResidentQueues", "SQS の queue"]] {
+		fixture.has(resident_message(c[1]), messages_for(input_with(without(valid, c[0]))))
+	}
+	every c in [
+		["DenyResidentEventRules", object.union(events_denial, {"Resource": "arn:aws:events:ap-northeast-1:111111111111:rule/tabp-*"}), "EventBridge の rule"],
+		["DenyResidentEventRules", object.union(events_denial, {"Action": ["events:PutTargets", "events:RemoveTargets"]}), "EventBridge の rule"],
+		["DenyResidentEventRules", object.union(events_denial, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}), "EventBridge の rule"],
+		["DenyResidentQueues", object.union(sqs_denial, {"Resource": "arn:aws:sqs:ap-northeast-1:111111111111:tabp-*"}), "SQS の queue"],
+		["DenyResidentQueues", object.union(sqs_denial, {"Action": "sqs:DeleteQueue"}), "SQS の queue"],
+	] {
+		fixture.has(resident_message(c[2]), messages_for(input_with(replaced(valid, c[0], c[1]))))
+	}
+}
+
+test_violation_st_resident_denial_moved_to_page if {
+	every c in [[events_denial, "EventBridge の rule"], [sqs_denial, "SQS の queue"]] {
+		msgs := messages_for(st_input_with(without(valid, c[0].Sid), array.concat(st_page_1, [c[0]])))
+		fixture.has(sprintf("[PLAN-INTEG-09] %s: 頁に Allow でない文（Sid %s）が在ります", [st_addresses[0], c[0].Sid]), msgs)
+		fixture.has(resident_message(c[1]), msgs)
+	}
+}
+
+test_violation_st_statement_moved_inline if {
+	msgs := messages_for(st_input_with(array.concat(valid, [st_target]), without(st_page_1, "PutFindingReplicaTarget")))
+	fixture.has(sprintf("[PLAN-INTEG-07] %s: 検証の role の Allow の文（Sid PutFindingReplicaTarget）が", [policy_address]), msgs)
+	fixture.has(sprintf("%sに、決定23 の文（Action %v、Resource %v）がありません", [st_page_message("08"), ["events:puttargets"], [st_rule]]), msgs)
+}
+
+st_decl(to) := with_usecases(object.union(object.remove(decl.replica_usecases, ["security-tooling"]), {"security-tooling": {"prefix": to, "integration_policies": st_addresses}}))
+
+test_pass_st_prefix_follows_declaration if {
+	count(messages_with_decl(st_input(json.unmarshal(replace(json.marshal(st_page_1), "itst", "zzst"))), st_decl("zzst"))) == 0
+}
+
+test_violation_st_prefix_differs_from_declaration if {
+	msgs := messages_with_decl(st_input(st_page_1), st_decl("zzst"))
+	fixture.has(st_page_message("07"), msgs)
+	fixture.has(st_page_message("08"), msgs)
+}
+
+test_pass_st_wildcard_actions_declared if {
+	msgs := wildcard.deny with input as fixture.plan([st_page(st_page_1)])
+	not fixture.has("[PLAN-IAM-03]", msgs)
+	every a in ["events:ListRules", "sqs:ListQueues"] {
+		undeclared := wildcard.deny with input as fixture.plan([st_page(st_page_1)]) with data.policy_plan.resource_wildcard_actions as [x | some x in ["events:ListRules", "sqs:ListQueues"]; x != a]
+		fixture.has("[PLAN-IAM-03]", undeclared)
+	}
+}
+
+test_violation_exclusive_without_st_page if {
+	fixture.has(exclusive_message, messages_for(raw_input(array.concat(raw_attachments, [raw_exclusive(array.concat(page_arns, ops_arns))]))))
+}
+
+st_rule_and_queue_creates := {"CreateFindingReplicaRule": st_create_rule, "CreateFindingReplicaQueue": st_create_queue}
+
+test_violation_st_create_rule_or_queue_widened if {
+	every sid, st in st_rule_and_queue_creates {
+		unconditioned := object.remove(st, ["Condition"])
+		every x in [
+			unconditioned,
+			object.union(unconditioned, {"Condition": object.remove(st_request_tags, ["ForAllValues:StringEquals"])}),
+			object.union(unconditioned, {"Condition": object.union(st_request_tags, {"StringEquals": {"aws:RequestTag/tabp:usecase": "ops-notification"}})}),
+			object.union(unconditioned, {"Condition": object.union(st_request_tags, {"StringLike": {"aws:RequestTag/tabp:run": "*"}})}),
+		] {
+			msgs := messages_for(st_input(replaced(st_page_1, sid, x)))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [st_page_message("07"), sid]), msgs)
+			fixture.has(sprintf("%sに、決定23 の文（Action %v、Resource %v）がありません", [st_page_message("08"), sort([lower(a) | some a in st.Action]), [st.Resource]]), msgs)
+		}
+	}
+}
+
+test_violation_st_list_region_condition if {
+	every c in [["EventsListRules", "events:listrules"], ["SqsListQueues", "sqs:listqueues"]] {
+		st := [x | some x in st_page_1; x.Sid == c[0]][0]
+		every x in [
+			object.remove(st, ["Condition"]),
+			object.union(st, {"Condition": {"StringEquals": {"aws:RequestedRegion": "us-west-2"}}}),
+			object.union(st, {"Condition": {"StringEquals": {"aws:RequestedRegion": ["ap-northeast-1", "us-east-1"]}}}),
+		] {
+			msgs := messages_for(st_input(replaced(st_page_1, c[0], x)))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [st_page_message("07"), c[0]]), msgs)
+			fixture.has(sprintf("%sに、決定23 の文（Action %v、Resource %v）がありません", [st_page_message("08"), [c[1]], ["*"]]), msgs)
+		}
+	}
+}
+
+test_violation_st_page_absent_or_unreadable if {
+	absent := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_attachment])))
+	fixture.has(sprintf("[PLAN-INTEG-09] env sandbox の instance に、宣言の頁 %s がありません", [st_addresses[0]]), messages_for(absent))
+	every doc in ["", "{", json.marshal({"Statement": []})] {
+		broken := change(st_addresses[0], "aws_iam_policy", {"name": st_names[0], "arn": st_arns[0], "policy": doc})
+		msgs := messages_for(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), broken, st_attachment]))))
+		fixture.has(sprintf("[PLAN-INTEG-09] %s の文書が読めないか、文を持ちません", [st_addresses[0]]), msgs)
+	}
+}
+
+test_violation_st_declaration_missing if {
+	without_key := with_usecases(object.remove(decl.replica_usecases, ["security-tooling"]))
+	fixture.has(sprintf("[PLAN-INTEG-00] %s: 検証の role の文の一覧を組めません", [policy_address]), messages_with_decl(st_input(st_page_1), without_key))
+	every c in [{"prefix": "itst"}, {"prefix": "itst", "integration_policies": []}] {
+		d := with_usecases(object.union(object.remove(decl.replica_usecases, ["security-tooling"]), {"security-tooling": c}))
+		fixture.has("[PLAN-INTEG-09] data.policy_plan.deployment_identity.replica_usecases の security-tooling の integration_policies が", messages_with_decl(st_input(st_page_1), d))
+	}
+}
+
+custom_bus_message := sprintf("[PLAN-INTEG-01] %s: 検証の role が、custom event bus の rule（arn:aws:events:*:111111111111:rule/*/*）へのすべての Action を", [policy_address])
+
+# Deny の有無だけを検査すると、inline から頁に移した文を見逃す。
+test_violation_custom_bus_denial_missing_or_weakened if {
+	fixture.has(custom_bus_message, messages_for(input_with(without(valid, "DenyCustomBusRules"))))
+	every x in [
+		object.union(custom_bus_denial, {"Resource": "arn:aws:events:ap-northeast-1:111111111111:rule/*/*"}),
+		object.union(custom_bus_denial, {"Resource": "arn:aws:events:*:111111111111:rule/default/*"}),
+		object.union(custom_bus_denial, {"Action": ["events:PutRule", "events:DeleteRule"]}),
+		object.union(custom_bus_denial, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}),
+	] {
+		fixture.has(custom_bus_message, messages_for(input_with(replaced(valid, "DenyCustomBusRules", x))))
+	}
+	msgs := messages_for(st_input_with(without(valid, "DenyCustomBusRules"), array.concat(st_page_1, [custom_bus_denial])))
+	fixture.has(sprintf("[PLAN-INTEG-09] %s: 頁に Allow でない文（Sid DenyCustomBusRules）が在ります", [st_addresses[0]]), msgs)
+	fixture.has(custom_bus_message, msgs)
+}
+
+closed_set_message(label) := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy の Deny（%s）が、決定23 の Deny の一覧のどの文とも", [policy_address, label])
+
+outside_closed_set(msgs) := {m | some m in msgs; not startswith(m, sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy", [policy_address]))}
+
+# 常駐 ARN の有無だけを検査すると、同じ Deny に複製 ARN を足しても通る。
+test_violation_denial_widened_to_replica if {
+	every c in [
+		[events_denial, st_rule],
+		[sqs_denial, st_queue],
+		[topic_denial, st_queue],
+		[alarm_denial, "arn:aws:cloudwatch:*:111111111111:alarm:itst*"],
+		[d2, "arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-ops-notification"],
+	] {
+		x := object.union(c[0], {"Resource": array.concat(lib_as_array(c[0].Resource), [c[1]])})
+		fixture.has(closed_set_message(sprintf("Sid %s", [c[0].Sid])), messages_for(input_with(replaced(valid, c[0].Sid, x))))
+	}
+}
+
+lib_as_array(x) := x if is_array(x)
+
+lib_as_array(x) := [x] if not is_array(x)
+
+# 鍵の lockout の迂回の Deny（Resource "*"）は一覧の文で、同じ Resource "*" の別の Deny は一覧の外。
+test_violation_wildcard_resource_denial_outside_list if {
+	count(messages_for(input_with(valid))) == 0
+	x := {"Sid": "DenyRuleDeletion", "Effect": "Deny", "Action": "events:DeleteRule", "Resource": "*"}
+	fixture.has(closed_set_message("Sid DenyRuleDeletion"), messages_for(input_with(array.concat(valid, [x]))))
+}
+
+# 具体の run の ARN を拒む Deny は、Sid が新しくても無くても一覧の外。常駐の具体の ARN を拒む Deny も一覧の外だが、
+# 常駐の Deny の欠けとしては読まない。
+test_violation_denial_on_concrete_run_arn if {
+	run_rule := "arn:aws:events:ap-northeast-1:111111111111:rule/itst12345-security-sec-guardduty"
+	with_sid := {"Sid": "DenyOneRun", "Effect": "Deny", "Action": "events:DeleteRule", "Resource": run_rule}
+	fixture.has(closed_set_message("Sid DenyOneRun"), messages_for(input_with(array.concat(valid, [with_sid]))))
+	no_sid := object.remove(with_sid, ["Sid"])
+	fixture.has(closed_set_message(sprintf("Sid の無い %d 番目の文", [count(valid) + 1])), messages_for(input_with(array.concat(valid, [no_sid]))))
+	resident := object.union(with_sid, {"Resource": "arn:aws:events:ap-northeast-1:111111111111:rule/tabp-security-sec-guardduty"})
+	msgs := messages_for(input_with(array.concat(valid, [resident])))
+	fixture.has(closed_set_message("Sid DenyOneRun"), msgs)
+	not fixture.has(resident_message("EventBridge の rule"), msgs)
+}
+
+# NotResource の Deny は一覧に無い。
+test_violation_not_resource_denial if {
+	x := {"Sid": "DenyQueueDeletion", "Effect": "Deny", "Action": "sqs:DeleteQueue", "NotResource": "arn:aws:sqs:*:111111111111:tabp-security-sec-guardduty-dlq"}
+	fixture.has(closed_set_message("Sid DenyQueueDeletion"), messages_for(input_with(array.concat(valid, [x]))))
+}
+
+# Action の "?" は "*" の1文字に当たるが、すべての Action ではない。
+test_violation_denial_action_not_all if {
+	fixture.has(custom_bus_message, messages_for(input_with(replaced(valid, "DenyCustomBusRules", object.union(custom_bus_denial, {"Action": "?"})))))
+	every c in [[events_denial, "EventBridge の rule"], [sqs_denial, "SQS の queue"]] {
+		fixture.has(resident_message(c[1]), messages_for(input_with(replaced(valid, c[0].Sid, object.union(c[0], {"Action": "?"})))))
+	}
+}
+
+# custom event bus の Deny の Resource はちょうど rule/*/* だけ。default bus の複製の rule を足すと、複製を作れない。
+test_violation_custom_bus_denial_widened_to_default_bus if {
+	x := object.union(custom_bus_denial, {"Resource": [custom_bus_denial.Resource, st_rule]})
+	msgs := messages_for(input_with(replaced(valid, "DenyCustomBusRules", x)))
+	fixture.has(custom_bus_message, msgs)
+	fixture.has(closed_set_message("Sid DenyCustomBusRules"), msgs)
+}
+
+lockout_missing_message := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy に、決定23 の Deny（Action [\"kms:createkey\", \"kms:putkeypolicy\"]", [policy_address])
+
+test_violation_lockout_denial_missing if {
+	fixture.has(lockout_missing_message, messages_for(input_with(without(valid, "DenyLockoutSafetyBypass"))))
+	not fixture.has(lockout_missing_message, messages_for(input_with(valid)))
+}
+
+# 条件だけを外した同じ Action・Resource の文は、無条件に鍵の作成を拒むので一覧の外。
+test_violation_lockout_copy_without_condition if {
+	x := object.union(object.remove(lockout_denial, ["Condition"]), {"Sid": "DenyKeyCreation"})
+	msgs := messages_for(input_with(array.concat(valid, [x])))
+	fixture.has(closed_set_message("Sid DenyKeyCreation"), msgs)
+	not fixture.has(closed_set_message("Sid DenyLockoutSafetyBypass"), msgs)
+}
+
+# 一覧の文に NotResource だけを足すと一覧の外。
+test_violation_canonical_denial_with_not_resource if {
+	x := object.union(sqs_denial, {"NotResource": "arn:aws:sqs:*:111111111111:tabp-keep"})
+	msgs := messages_for(input_with(replaced(valid, "DenyResidentQueues", x)))
+	fixture.has(closed_set_message("Sid DenyResidentQueues"), msgs)
+	fixture.has(sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy に、決定23 の Deny（Action [\"*\"]、NotAction []、Resource [\"arn:aws:sqs:*:111111111111:tabp-*\"]", [policy_address]), msgs)
+}
+
+# 正規の lockout の Deny を、条件だけを外した文に差し替えると、一覧の外であり、正規の文の欠けでもある。
+test_violation_lockout_replaced_by_copy_without_condition if {
+	x := object.remove(lockout_denial, ["Condition"])
+	msgs := messages_for(input_with(replaced(valid, "DenyLockoutSafetyBypass", x)))
+	fixture.has(closed_set_message("Sid DenyLockoutSafetyBypass"), msgs)
+	fixture.has(lockout_missing_message, msgs)
+}
+
+# 正規の lockout の Deny を inline から頁へ移すと、頁の Allow でない文であり、inline の欠けでもある。
+test_violation_lockout_moved_to_page if {
+	msgs := messages_for(st_input_with(without(valid, "DenyLockoutSafetyBypass"), array.concat(st_page_1, [lockout_denial])))
+	fixture.has(sprintf("[PLAN-INTEG-09] %s: 頁に Allow でない文（Sid DenyLockoutSafetyBypass）が在ります", [st_addresses[0]]), msgs)
+	fixture.has(lockout_missing_message, msgs)
 }
