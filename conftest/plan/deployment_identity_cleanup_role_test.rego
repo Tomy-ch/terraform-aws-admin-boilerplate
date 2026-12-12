@@ -59,7 +59,9 @@ delete_alias := {"Sid": "DeleteReplicaAliases", "Effect": "Allow", "Action": "km
 
 delete_alias_of_keys := {"Sid": "DeleteReplicaAliasesOfKeys", "Effect": "Allow", "Action": "kms:DeleteAlias", "Resource": replica_key, "Condition": tag_condition}
 
-remove_roles := {"Sid": "RemoveReplicaRoles", "Effect": "Allow", "Action": ["iam:DeleteRole", "iam:GetRole"], "Resource": "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"}
+remove_roles := {"Sid": "RemoveReplicaRoles", "Effect": "Allow", "Action": "iam:DeleteRole", "Resource": "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*", "Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itsb*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "state-backend"}}}
+
+read_roles := {"Sid": "ReadReplicaRoles", "Effect": "Allow", "Action": "iam:GetRole", "Resource": "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*", "Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itsb*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "state-backend"}}}
 
 read_parameter := {"Sid": "ReadAccountIdsParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/organization-baseline/account-ids"}
 
@@ -113,7 +115,7 @@ unscoped := [{"Sid": sprintf("Unscoped%d", [i]), "Effect": "Allow", "Action": a,
 read_keys := {"Sid": "ReadKeys", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:ListResourceTags"], "Resource": replica_key}
 
 valid := array.concat(
-	[read_buckets, remove_buckets, remove_objects, read_keys, schedule, delete_alias, delete_alias_of_keys, remove_roles, read_parameter],
+	[read_buckets, remove_buckets, remove_objects, read_keys, schedule, delete_alias, delete_alias_of_keys, remove_roles, read_roles, read_parameter],
 	array.concat(unscoped, resident_denials),
 )
 
@@ -605,7 +607,7 @@ test_violation_tag_condition_keyed_by_project if {
 	other := object.union(role_after, {"name": "other-sandbox-ci-cleanup", "arn": "arn:aws:iam::111111111111:role/other-sandbox-ci-cleanup"})
 	other_denials := json.unmarshal(replace(json.marshal(resident_denials), "tabp-", "other-"))
 	other_valid := array.concat(
-		[read_buckets, remove_buckets, remove_objects, read_keys, schedule, delete_alias, delete_alias_of_keys, remove_roles, object.union(read_parameter, {"Resource": "arn:aws:ssm:ap-northeast-1:123456789012:parameter/other/organization-baseline/account-ids"})],
+		[read_buckets, remove_buckets, remove_objects, read_keys, schedule, delete_alias, delete_alias_of_keys, remove_roles, read_roles, object.union(read_parameter, {"Resource": "arn:aws:ssm:ap-northeast-1:123456789012:parameter/other/organization-baseline/account-ids"})],
 		array.concat(unscoped, other_denials),
 	)
 	other_exclusive := change(concat("", [prefix, "aws_iam_role_policy_attachments_exclusive.this[\"cleanup\"]"]), "aws_iam_role_policy_attachments_exclusive", {"role_name": "other-sandbox-ci-cleanup", "policy_arns": []})
@@ -697,14 +699,15 @@ narrowed(s, key, values) := object.union(object.remove(s, [key]), {key: values})
 # 残りは 02〜04 の一覧の内に在るので、07 だけが落とす。
 test_violation_required_statement_missing if {
 	allow_sids := [s.Sid | some s in valid; s.Effect == "Allow"]
-	count(allow_sids) == 16
+	count(allow_sids) == 17
 	every sid in allow_sids {
 		fixture.has(required_message, messages_for(input_with(without(valid, sid))))
 	}
 	every c in [
 		["RemoveReplicaObjects", narrowed(remove_objects, "Action", ["s3:DeleteObject"])],
 		["ReadReplicaBuckets", narrowed(read_buckets, "Resource", array.slice(replica_buckets, 0, 2))],
-		["RemoveReplicaRoles", narrowed(remove_roles, "Action", ["iam:GetRole"])],
+		["RemoveReplicaRoles", object.remove(remove_roles, ["Condition"])],
+		["ReadReplicaRoles", narrowed(read_roles, "Condition", object.union(read_roles.Condition, {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itsbx*"}}))],
 	] {
 		msgs := messages_for(input_with(replaced(valid, c[0], c[1])))
 		fixture.has(required_message, msgs)
@@ -734,6 +737,7 @@ test_violation_statement_outside_list if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:DeleteAlias", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfstate"},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "s3:DeleteBucket", "Resource": replica_buckets[0]},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:DeleteRole", "Resource": "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"},
+		object.union(read_roles, {"Sid": "Extra", "Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}}}),
 	] {
 		msgs := messages_for(input_with(array.concat(valid, [x])))
 		fixture.has(extra_message, msgs)
