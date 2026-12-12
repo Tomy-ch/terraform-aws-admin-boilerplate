@@ -369,6 +369,20 @@ var sandboxEnvs = environments{
 	names:      []string{"sandbox-plan", "sandbox-apply", "sandbox-apply-identity", "sandbox-unlock-identity", "sandbox-unlock"},
 	deployFrom: map[string]string{"sandbox-plan": "protected-and-pull-requests", "sandbox-apply": deployFromPullRequests, "sandbox-apply-identity": deployFromPullRequests, "sandbox-unlock-identity": "deploy-branch", "sandbox-unlock": "deploy-branch"},
 	validation: "sandbox",
+	download:   fixtureDownload(),
+}
+
+// fixtureDownload は、sandbox の木の出所の検査・照合・判定の job が inline で持つ download の step（[sandboxfixture.DownloadStep]）の
+// 正本。
+func fixtureDownload() gomodules.Download {
+	var steps []struct {
+		Env map[string]string `yaml:"env"`
+		Run string            `yaml:"run"`
+	}
+	if err := yaml.Unmarshal([]byte(sandboxfixture.DownloadStep), &steps); err != nil || len(steps) != 1 {
+		panic(fmt.Sprintf("sandboxfixture.DownloadStep を読めません: %v", err))
+	}
+	return gomodules.New(steps[0].Env, steps[0].Run)
 }
 
 // sandboxInfo は、sandbox の木の apply の workflow（src）の workflowInfo。
@@ -478,7 +492,7 @@ func Test_run(t *testing.T) {
 			"apply する木を base の commit で checkout する":            {sandboxfixture.SandboxWorkflow, "ref: ${{ github.event.pull_request.head.sha }}", "ref: ${{ github.event.pull_request.base.sha }}", "ref: ${{ github.event.pull_request.head.sha }} を置いて"},
 			"出所の検査を head の commit で checkout する":                {sandboxfixture.SandboxWorkflow, "ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n      - name: Download Go modules\n        shell: bash\n        env:\n          ATTEMPTS: \"4\"\n          DELAY_SECONDS: \"15\"\n        run: |\n          set -euo pipefail\n          for attempt in $(seq 1 \"$ATTEMPTS\"); do\n            if go -C scripts mod download; then\n              exit 0\n            fi\n            if [ \"$attempt\" -lt \"$ATTEMPTS\" ]; then\n              wait=$((DELAY_SECONDS * attempt))\n              echo \"go mod download failed (attempt ${attempt}/${ATTEMPTS}); retrying in ${wait}s\"\n              sleep \"$wait\"\n            fi\n          done\n          echo \"::error::go mod download failed ${ATTEMPTS} times\"\n          exit 1\n      - name: Check the source", "ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n      - name: Download Go modules\n        shell: bash\n        env:\n          ATTEMPTS: \"4\"\n          DELAY_SECONDS: \"15\"\n        run: |\n          set -euo pipefail\n          for attempt in $(seq 1 \"$ATTEMPTS\"); do\n            if go -C scripts mod download; then\n              exit 0\n            fi\n            if [ \"$attempt\" -lt \"$ATTEMPTS\" ]; then\n              wait=$((DELAY_SECONDS * attempt))\n              echo \"go mod download failed (attempt ${attempt}/${ATTEMPTS}); retrying in ${wait}s\"\n              sleep \"$wait\"\n            fi\n          done\n          echo \"::error::go mod download failed ${ATTEMPTS} times\"\n          exit 1\n      - name: Check the source", "ref: ${{ github.event.pull_request.base.sha }} を置いて"},
 			"出所の検査の env に入口が読まない名前を置く":                          {sandboxfixture.SandboxWorkflow, "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n          OTHER: x\n", "この step の env: に置けるのは BASE_REF"},
-			"revert-plan を置く":                                   {sandboxfixture.SandboxWorkflow, "        run: make ci-needs-judge RUNNER_MODE=host\n", "        run: make ci-needs-judge RUNNER_MODE=host\n  revert-plan:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo x\n", "revert-plan を置かないで"},
+			"revert-plan を置く":                                   {sandboxfixture.SandboxWorkflow, "          esac\n\n  apply-sandbox-identity:", "          esac\n  revert-plan:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo x\n\n  apply-sandbox-identity:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo x\n", "revert-plan を置かないで"},
 			"sandbox の apply の environment が pull-requests でない": {sandboxfixture.EnvironmentsFile, "{ \"name\": \"sandbox-apply\", \"deploy_from\": \"pull-requests\"", "{ \"name\": \"sandbox-apply\", \"deploy_from\": \"deploy-branch\"", "検証の器の env（branches.json の validation）の apply の job は"},
 			"validation が sandbox を名指さない":                       {sandboxfixture.BranchesFile, ",\n  \"validation\": { \"env\": \"sandbox\" }", "", "検証の器の env（branches.json の validation）の apply の job は"},
 			"pull-requests の environment で lock を残す":            {sandboxfixture.SandboxWorkflow, "run: make ci-apply-sandbox-identity RUNNER_MODE=host", "run: make ci-hold-sandbox-identity RUNNER_MODE=host", "apply の job のほかは使えません"},
@@ -2298,7 +2312,7 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := applyWith(t, "  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n",
 			"  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n\n  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, other]\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・掃除の job に限り同じ workflow の検証の job（make ci-test-*） ではありません")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）・掃除の job に限り同じ workflow の検証の job（make ci-test-*） ではありません")
 	})
 
 	t.Run("if: が順序の検査の成功を見なければ違反", func(t *testing.T) {
@@ -2549,7 +2563,7 @@ func Test_checkUpstream(t *testing.T) {
 func Test_allowedNeeds(t *testing.T) {
 	t.Parallel()
 
-	assert.Equal(t, "検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・掃除の job に限り同じ workflow の検証の job（make ci-test-*）", allowedNeeds())
+	assert.Equal(t, "検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）・掃除の job に限り同じ workflow の検証の job（make ci-test-*）", allowedNeeds())
 }
 
 func Test_checkGateJob(t *testing.T) {
@@ -7769,8 +7783,8 @@ func Test_checkSandboxApply(t *testing.T) {
 		"pull_request に branches-ignore":     {"    branches: # branch-set: deploy-env", "    branches-ignore:\n      - x\n    branches: # branch-set: deploy-env", "paths と branches-ignore を置かないで"},
 		"workflow 全体の group が式":              {"group: terraform-apply-sandbox", "group: ${{ github.ref }}", "字面の group で"},
 		"workflow 全体に concurrency が無い":       {"concurrency:\n  group: terraform-apply-sandbox\n  cancel-in-progress: false\n", "", "字面の group で"},
-		"needs から順序の検査を外す":                   {"sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, apply-sandbox-identity]", "sandbox-layer-check, sandbox-root-check, apply-sandbox-identity]", "make resource-order-check を走らせる job"},
-		"needs から identity root の apply を外す": {", sandbox-root-check, apply-sandbox-identity]", ", sandbox-root-check]", "identity root の apply の job apply-sandbox-identity を置いて"},
+		"needs から順序の検査を外す":                   {"sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]", "sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]", "make resource-order-check を走らせる job"},
+		"needs から identity root の apply を外す": {", sandbox-apply-reuse, apply-sandbox-identity]", ", sandbox-apply-reuse]", "identity root の apply の job apply-sandbox-identity を置いて"},
 		"apply の入口が2つ":                       {"        run: make ci-apply-sandbox-workload RUNNER_MODE=host\n", "        run: make ci-apply-sandbox-workload RUNNER_MODE=host\n      - run: make ci-apply-sandbox-workload RUNNER_MODE=host\n", "make ci-apply-* を1回だけ"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
@@ -8544,7 +8558,7 @@ func Test_checkSandboxIf(t *testing.T) {
 		"群が base の branch":    {"(startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", "(startsWith(github.base_ref, 'release/') || startsWith(github.base_ref, 'hotfix/'))", "github.head_ref の (startsWith(...) || ...) の群をちょうど1つ"},
 		"群が無い":                {" && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", "", "（0 件）"},
 		"head の branch の群が2つ": {" && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", " && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/'))", "（2 件）"},
-		"if: が無い":             {"    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines\n", "", "head の branch を線に限る if: を置いて"},
+		"if: が無い":             {"    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && needs.sandbox-apply-reuse.result == 'success' && needs.sandbox-apply-reuse.outputs.decision == 'apply' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines\n", "", "head の branch を線に限る if: を置いて"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
