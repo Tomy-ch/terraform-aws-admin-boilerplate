@@ -2,9 +2,11 @@
 ##
 ## 入力の作り方は conftest/plan/README.md の「入力」。terraform はホストで、opa と conftest はツールランナーで実行する。
 ## Rego のテスト（形の検査、opa と Conftest の内蔵の OPA の版の突き合わせ、opa test の起動と判定）は scripts/policy-rego
-## が、reference の root ごとの plan の取得と取り出しは scripts/tf-policy が、非推奨の書ける引数の取り出しは
+## が、reference の root と宣言（env_mock_roots）の env の root ごとの plan の取得と取り出し、それぞれに掛ける package
+## の一覧、その一覧での Conftest の起動は scripts/tf-policy が、非推奨の書ける引数の取り出しは
 ## scripts/provider-schema が、適用の結果の評価の数の突き合わせは tf-local policy-result が持つ。ここが持つのは段を
 ## 起動する順だけである（ADR-0702 決定24・25）。Conftest の終了コードは捨て、合否は結果を読む段が決める。
+## policy-result は、掛けた先ごとの package を、一覧とは独立に Policy の木と宣言から求めて突き合わせる。
 ## CI は Rego のテストを shard に分けて別の runner で走らせ、同じ policy-rego を直接呼ぶ（terraform-gates.yaml）。
 ## 手元も CI も、policy-rego の前に policy-rego-check を走らせる。
 ##
@@ -28,7 +30,7 @@ TF_POLICY_CANARY_DIR = tmp/tf-policy-canary
 TF_POLICY_CANARY_FLAGS = -canary-data "$(abspath $(TF_POLICY_CANARY_DIR))/data" -canary-work "$(TF_POLICY_CANARY_DIR)/work" \
 	-policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -layer $(POLICY_LAYER_DECL) -reference usecases/state-backend/reference
 
-.PHONY: tf-policy ## Policy Test を実行（Rego のテストと、reference の plan への適用）
+.PHONY: tf-policy ## Policy Test を実行（Rego のテストと、reference と env の root の plan への適用）
 # Rego のテストは tf-init の結果を読まないので、init と並行に走らせる。単独で呼んだときは子の make を -j2 で起動する。
 # ほかのゴールと一緒に呼ぶときは、tf-init を tf-validate・tf-test と1回で共有するため、親の make の依存のままにする。
 ifeq ($(strip $(MAKECMDGOALS)),tf-policy)
@@ -43,24 +45,26 @@ tf-policy-rego:
 	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,policy-rego-check,)
 	@$(call RUN_SCRIPT,policy-rego,shard -shard 1/1)
 
-# reference の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる（-j2 で Rego のテストと
+# reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる（-j2 で Rego のテストと
 # 並べると、ホストとツールランナーが同じ tmp/bin の道具を建て合う）。CI は Rego のテストを別の job で走らせ、tf-policy-eval
 # を呼ぶ。
 # コマンドラインから空にされて、plan の後半が飛ばないよう override で置く。
 override define TF_POLICY_EVAL
 	@$(POLICY_PATHS_GUARD)$(call BUILD_SCRIPT_HOST,provider-schema)
 	@PATH="$(CURDIR)/$(SCRIPT_BIN):$$PATH" $(call RUN_SCRIPT_HOST,tf-policy,plan -base "$(TF_BASE)" -data "$(TF_GATES_DATA)" -out "$(TF_POLICY_INPUT)/run" $(TF_POLICY_CANARY_FLAGS))
-	@$(call RUN_SCRIPT,tf-policy,extract -out "$(TF_POLICY_INPUT)/run" -decl $(POLICY_PLAN_DECL))
+	@$(call RUN_SCRIPT,tf-policy,extract -out "$(TF_POLICY_INPUT)/run" -decl $(POLICY_PLAN_DECL) -policy $(POLICY_PLAN_DIR))
 	@$(call RUN_SCRIPT,provider-schema,plan-deprecated -out "$(TF_POLICY_INPUT)/provider-schema.json" -list "$(TF_POLICY_INPUT)/run/plans.txt")
-	-@$(GO_TOOL) conftest test --combine --all-namespaces --no-color -o json --policy $(POLICY_PLAN_DIR) --data $(POLICY_PLAN_DECL) --data $(POLICY_LAYER_DECL) \
-		--data "$(TF_POLICY_INPUT)/provider-schema.json" "$(TF_POLICY_INPUT)/run/inputs" > "$(TF_POLICY_INPUT)/result.json"
-	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) $(TF_POLICY_INPUT)/result.json)
+	@$(call RUN_SCRIPT,tf-policy,conftest -run "$(TF_POLICY_INPUT)/run" -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) \
+		-layer $(POLICY_LAYER_DECL) -schema "$(TF_POLICY_INPUT)/provider-schema.json" -work "$(TF_POLICY_INPUT)/apply" \
+		-result "$(TF_POLICY_INPUT)/result.json" -env-result "$(TF_POLICY_INPUT)/result-env.json")
+	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target reference $(TF_POLICY_INPUT)/result.json)
+	@$(call RUN_SCRIPT,tf-local,policy-result -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -target env $(TF_POLICY_INPUT)/result-env.json)
 endef
 
 .PHONY: tf-policy-plan
 tf-policy-plan: tf-policy-rego tf-init
 	$(TF_POLICY_EVAL)
 
-.PHONY: tf-policy-eval ## reference の plan に Policy を適用する（Rego のテストを除く。CI 用）
+.PHONY: tf-policy-eval ## reference と env の root の plan に Policy を適用する（Rego のテストを除く。CI 用）
 tf-policy-eval: tf-init
 	$(TF_POLICY_EVAL)
