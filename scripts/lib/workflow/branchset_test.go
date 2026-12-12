@@ -55,3 +55,30 @@ func Test_WithoutGenerated(t *testing.T) {
 		})
 	}
 }
+
+func Test_DeployEnvOf(t *testing.T) {
+	t.Parallel()
+
+	cases := map[string]struct {
+		set    string
+		env    string
+		wantOK bool
+	}{
+		"deploy-env:<env> なら env を返す":   {"deploy-env:dev", "dev", true},
+		"ハイフンを含む env も返す":               {"deploy-env:log-archive", "log-archive", true},
+		"env が空なら返さない":                  {"deploy-env:", "", false},
+		"全宛先の deploy-env は1つの env ではない": {"deploy-env", "", false},
+		"ほかの集合は返さない":                    {"gate", "", false},
+		"接頭辞の大文字小文字が違えば返さない":            {"Deploy-env:dev", "", false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			env, ok := workflow.DeployEnvOf(c.set)
+			assert.Equal(t, c.wantOK, ok)
+			if c.wantOK {
+				assert.Equal(t, c.env, env)
+			}
+		})
+	}
+}

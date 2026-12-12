@@ -129,6 +129,13 @@ run "security_tooling_wiring" {
     error_message = "取り込む組織の trail の ARN が、組織の管理アカウントの ID を持つ tabp-organization の ARN になっていません。"
   }
 
+  # local.finding_export_bucket_name を、audit-evidence の README の公開契約の GuardDuty の受けの Bucket の名前の規則から、ここで独立に組んだ値と照らす。
+  # module の引数にこの local が渡ることは、security-tooling が宛先を出力しないので、ここでは見ない。
+  assert {
+    condition     = local.finding_export_bucket_name == "tabp-log-archive-audit-gd-111111111111-ap-northeast-1-an"
+    error_message = "local.finding_export_bucket_name が、log-archive のアカウントの GuardDuty の受けの Bucket（tabp-log-archive-audit-gd-<log-archive>-<リージョン>-an）になっていません。"
+  }
+
   assert {
     condition     = local.macie_account_import_ids == { "ap-northeast-1" = "123456789012@ap-northeast-1", "us-east-1" = "123456789012@us-east-1" }
     error_message = "取り込む Macie の session の ID が、使うリージョンごとの <このアカウントの ID>@<リージョン> になっていません。"

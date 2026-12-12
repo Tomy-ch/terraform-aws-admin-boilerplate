@@ -89,6 +89,23 @@ run "audit_evidence_writers" {
   }
 }
 
+# writers.guardduty が audit-evidence に渡ると、GuardDuty の受けの Bucket が置かれる（渡らなければ count が 0 で、名前は null）。
+# 名前は Bucket の ID から決まり plan では未知なので、Bucket の ID と ARN を plan で既知にする。
+run "guardduty_writer_reaches_audit_evidence" {
+  command = plan
+
+  override_resource {
+    target          = module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket.this
+    override_during = plan
+    values          = { arn = "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an" }
+  }
+
+  assert {
+    condition     = module.audit_evidence.guardduty_bucket_name != null
+    error_message = "writers.guardduty を渡す構成で、module.audit_evidence.guardduty_bucket_name が null です。"
+  }
+}
+
 # 使える ID が2つしかなく、既定の mock では env の間で ID が重なる。dev・stg・prd を1つずつ、ほかの
 # メンバーと違う ID にして、その env の ID がその env の位置に入ることを固定する。
 run "config_source_dev_takes_its_own_id" {
