@@ -558,7 +558,13 @@ func Test_applyKey(t *testing.T) {
 		require.NoError(t, err)
 		block := regexp.MustCompile(`(?s)module "apply_output" \{(.*?)\n\}`).FindStringSubmatch(string(raw))
 		require.Len(t, block, 2, "state-backend の main.tf の module \"apply_output\"")
-		writers := regexp.MustCompile(`key_prefix\s*=\s*"([^"]*)"`).FindAllStringSubmatch(block[1], -1)
+		var decl strings.Builder
+		for l := range strings.Lines(block[1]) {
+			if !strings.HasPrefix(strings.TrimSpace(l), "#") {
+				decl.WriteString(l)
+			}
+		}
+		writers := regexp.MustCompile(`role_arn\s*=\s*var\.ci_role_arns\.apply\s*,\s*key_prefix\s*=\s*"([^"]*)"`).FindAllStringSubmatch(decl.String(), -1)
 		require.Len(t, writers, 1, "state-backend の main.tf の apply の出力の Bucket の書き手の接頭辞")
 		assert.NotEmpty(t, writers[0][1], "apply の出力の Bucket の書き手の接頭辞が空でない")
 		assert.True(t, strings.HasPrefix(got, writers[0][1]), "apply の全文の key %s が、apply の出力の Bucket の書き手の接頭辞 %q の下にある", got, writers[0][1])

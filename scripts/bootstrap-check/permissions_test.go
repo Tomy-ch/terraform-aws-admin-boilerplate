@@ -2866,6 +2866,19 @@ func Test_outputPolicyRows(t *testing.T) {
 		assert.Contains(t, []string{allowed, explicitDeny}, r.want, r.desc())
 		assert.Empty(t, r.context, "Bucket Policy の行の context は args が組む")
 	}
+
+	// apply の出力の Bucket の行の action は、表と独立に書いた一覧と同じ。desc は action の件数しか持たない。
+	var applyActions [][]string
+	for _, r := range applyRows {
+		applyActions = append(applyActions, r.actions)
+	}
+
+	assert.Equal(t, [][]string{
+		{"s3:PutObject"},
+		{"s3:PutObject"},
+		{"s3:PutObject"},
+		{"s3:DeleteObject", "s3:DeleteObjectVersion"},
+	}, applyActions)
 }
 
 func Test_identityCenterGate(t *testing.T) {
