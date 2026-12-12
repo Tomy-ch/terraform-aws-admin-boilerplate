@@ -434,17 +434,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          present=0
-          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
-            if [ -e "$f" ]; then present=$((present + 1)); fi
-          done
-          if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
-          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi
-          case "$present" in
-            4) make ci-sandbox-reuse RUNNER_MODE=host ;;
-            0) echo "decision=apply" >> "$GITHUB_OUTPUT"; echo "observed=old-base" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）"; exit 1 ;;
-          esac
+          make ci-sandbox-reuse RUNNER_MODE=host
 
   apply-sandbox-identity:
     needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse]
@@ -553,18 +543,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          present=0
-          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
-            if [ -e "$f" ]; then present=$((present + 1)); fi
-          done
-          if grep -q '^ci-sandbox-judge:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
-          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi
-          case "$present" in
-            4) make ci-sandbox-judge RUNNER_MODE=host ;;
-            0) make ci-needs-judge RUNNER_MODE=host ;;
-            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）"; exit 1 ;;
-          esac
+        run: make ci-sandbox-judge RUNNER_MODE=host
 `,
 	".github/workflows/terraform-apply.yaml": `name: Terraform Apply
 

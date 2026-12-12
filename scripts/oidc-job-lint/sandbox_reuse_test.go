@@ -261,13 +261,11 @@ func Test_checkReuseStep(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, want string }{
 		"if: を置く":                      {"        id: reuse\n", "        id: reuse\n        if: false\n", "照合の step に置けるキーは"},
 		"continue-on-error を置く":        {"        id: reuse\n", "        id: reuse\n        continue-on-error: true\n", "照合の step に置けるキーは"},
-		"env に BASH_ENV を足す":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASH_ENV: /tmp/x\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "env: は"},
-		"HEAD_SHA を base の commit にする": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "env: は"},
-		"照合の後に後続のコマンドを置く":              {"            4) make ci-sandbox-reuse RUNNER_MODE=host ;;\n", "            4) make ci-sandbox-reuse RUNNER_MODE=host || true ;;\n", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"古い base の分岐で reuse を書く":       {"            0) echo \"decision=apply\"", "            0) echo \"decision=reuse\"", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"一部だけ在る base を古い base と読む":     {"            *) echo \"::error::", "            1|2|3) echo \"decision=apply\" >> \"$GITHUB_OUTPUT\" ;;\n            *) echo \"::error::", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"入口の有無を数えない":                   {"          if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi\n", "", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"照合の job の有無を数えない":             {"          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi\n", "", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
+		"env に BASH_ENV を足す":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          make ci-sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASH_ENV: /tmp/x\n        run: |\n          make ci-sandbox-reuse", "env: は"},
+		"HEAD_SHA を base の commit にする": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          make ci-sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: |\n          make ci-sandbox-reuse", "env: は"},
+		"照合の後に後続のコマンドを置く":              {"          make ci-sandbox-reuse RUNNER_MODE=host\n", "          make ci-sandbox-reuse RUNNER_MODE=host || true\n", "run: は make ci-sandbox-reuse RUNNER_MODE=host の1行だけ"},
+		"照合の前に apply の指示を書く":           {"          make ci-sandbox-reuse RUNNER_MODE=host\n", "          echo decision=apply >> \"$GITHUB_OUTPUT\"\n          make ci-sandbox-reuse RUNNER_MODE=host\n", "run: は make ci-sandbox-reuse RUNNER_MODE=host の1行だけ"},
+		"照合せずに apply を指示する":            {"          make ci-sandbox-reuse RUNNER_MODE=host\n", "          echo decision=apply >> \"$GITHUB_OUTPUT\"\n", "run: は make ci-sandbox-reuse RUNNER_MODE=host の1行だけ"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
