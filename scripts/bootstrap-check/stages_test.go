@@ -1435,7 +1435,7 @@ func Test_stage4Steps(t *testing.T) {
 			}
 
 			// 鍵が有効な対称鍵の行と、既定の暗号化がその鍵の行も、同じ describe-key で NG になる。
-			assert.Equal(t, "# 結果: 28 件のうち NG "+tc.total+" 件", lines[len(lines)-1])
+			assert.Equal(t, "# 結果: "+strconv.Itoa(len(stage4Descs(noExecutorDesc)))+" 件のうち NG "+tc.total+" 件", lines[len(lines)-1])
 		})
 	}
 
