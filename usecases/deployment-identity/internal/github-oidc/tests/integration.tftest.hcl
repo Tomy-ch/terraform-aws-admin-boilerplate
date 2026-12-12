@@ -145,10 +145,31 @@ run "integration_role_in_sandbox" {
           Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-boundary" } }
         },
         {
-          Sid      = "ManageReplicaRoles"
+          Sid       = "ManageReplicaRoles"
+          Effect    = "Allow"
+          Action    = "iam:DeleteRole"
+          Resource  = "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itsb*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }
+        },
+        {
+          Sid       = "ReadReplicaRoles"
+          Effect    = "Allow"
+          Action    = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
+          Resource  = "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itsb*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }
+        },
+        {
+          Sid      = "TagReplicaRoles"
           Effect   = "Allow"
-          Action   = ["iam:DeleteRole", "iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:TagRole"]
+          Action   = "iam:TagRole"
           Resource = "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"
+          Condition = {
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itsb*" }
+            StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+            StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itsb*" }
+            StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+          }
         },
         { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
         { Sid = "DenyResidentIam", Effect = "Deny", Action = "*", Resource = ["arn:aws:iam::111111111111:role/tabp-*", "arn:aws:iam::111111111111:policy/tabp-*"] },
@@ -467,8 +488,8 @@ run "replica_prefix_follows_input" {
           for r in flatten([st.Resource]) : r if strcontains(r, "itzz*-sandbox-")
         ] if st.Effect == "Allow"
       ]
-    ])) == 25
-    error_message = "検証の role と掃除の role の Allow の、複製の名前の Resource（Bucket・object・alias・role）が、入力の接頭辞で 25 件（検証の role 13、掃除の role 12）になっていません。"
+    ])) == 28
+    error_message = "検証の role と掃除の role の Allow の、複製の名前の Resource（Bucket・object・alias・role）が、入力の接頭辞で 28 件（検証の role 15、掃除の role 13）になっていません。"
   }
 
   assert {
@@ -492,6 +513,31 @@ run "replica_prefix_follows_input" {
       for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st.Condition if contains(["ScheduleReplicaKeyDeletion", "DeleteReplicaAliasesOfKeys"], st.Sid)
     ] == [for _ in range(2) : { StringLike = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
     error_message = "掃除の role の鍵の2文の run の tag の条件が、入力の接頭辞になっていません。"
+  }
+
+  assert {
+    condition = [
+      for doc in [aws_iam_role_policy.this["integration"].policy, aws_iam_role_policy.this["cleanup"].policy] : {
+        for st in jsondecode(doc).Statement : st.Sid => [st.Action, st.Resource, st.Condition] if contains(["ManageReplicaRoles", "RemoveReplicaRoles", "ReadReplicaRoles", "TagReplicaRoles"], st.Sid)
+      }
+      ] == [
+      {
+        ManageReplicaRoles = ["iam:DeleteRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLike = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
+        ReadReplicaRoles   = [["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"], "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
+        TagReplicaRoles = ["iam:TagRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", {
+          StringLike                  = { "aws:RequestTag/tabp:run" = "itzz*" }
+          StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+          StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itzz*" }
+          StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+        }]
+      },
+      {
+        RemoveReplicaRoles = ["iam:DeleteRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLike = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
+        ReadReplicaRoles   = ["iam:GetRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
+      },
+    ]
+    error_message = "検証の role と掃除の role の複製の role の文の Action・Resource・tag の条件の組が、入力の接頭辞の決定23・24 の形（削除は資源の tag の対、読み取りは IfExists、TagRole は要求の tag の対と IfExists）になっていません。"
   }
 }
 
