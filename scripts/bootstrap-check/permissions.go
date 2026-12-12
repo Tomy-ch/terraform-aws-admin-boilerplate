@@ -708,7 +708,8 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			sim(explicitDeny, apply, key, "s3:PutObject", "s3:DeleteObject"),
 			sim(explicitDeny, apply, pb, "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration", "s3:GetBucketPolicy"),
 			sim(explicitDeny, apply, pb+"/pr/1/x", "s3:PutObject", "s3:DeleteObjectVersion"),
-			sim(allowed, apply, ab+"/x", "s3:PutObject"),
+			sim(allowed, apply, ab+"/apply/x", "s3:PutObject"),
+			sim(implicitDeny, apply, ab+"/x", "s3:PutObject"),
 			sim(explicitDeny, apply, ab+"/x", "s3:GetObject", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObjectAcl"),
 			sim(explicitDeny, apply, ab, "s3:ListBucket", "s3:GetBucketPolicy", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration", "s3:DeleteBucket"),
 		}},
@@ -1340,7 +1341,8 @@ func outputPolicyRows(n names) ([]simRow, []simRow) {
 		sim(explicitDeny, plan, pb+"/pr/1/x", "s3:DeleteObject", "s3:DeleteObjectVersion"),
 		sim(explicitDeny, ai, pb+"/apply/1/x", "s3:DeleteObject", "s3:DeleteObjectVersion"),
 	}, []simRow{
-		sim(allowed, apply, ab+"/x", "s3:PutObject"),
+		sim(allowed, apply, ab+"/apply/x", "s3:PutObject"),
+		sim(explicitDeny, apply, ab+"/x", "s3:PutObject"),
 		sim(explicitDeny, ai, ab+"/x", "s3:PutObject"),
 		sim(explicitDeny, apply, ab+"/x", "s3:DeleteObject", "s3:DeleteObjectVersion"),
 	}
