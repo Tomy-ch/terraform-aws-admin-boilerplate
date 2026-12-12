@@ -68,11 +68,23 @@ Least Privilegeは一般にIAMの原則として語られるが、実際の権�
 10. AWS managed policyは原則として採用しない。service-linked role、およびAWSが機能上その使用を要求する場合に限り許容し、根拠を記録する。それ以外はcustomer managed policyを生成する。
 
     ただし、人が IAM Identity Center から到達するときの permission set には、AWS managed の職務別 policy を付ける。付けてよい policy と、それを付ける permission set は、`organization-baseline` の設計記録が閉じた一覧として持つ。人の作業は CI の role と違って前もって列挙できず、読み取りの Action を本リポジトリで列挙すると数千に及び、AWS のサービスが増えるたびに追随できないためである。AWS も、職務別の managed policy から始め、使われ方を見て絞ることを勧めている。これらの policy の中の Action wildcard は、本リポジトリが生成する policy document ではないので決定8 の対象外とする。break-glass の role（決定19）も同じ扱いである。
-11. ARNが事前に確定しない場合は、まずresource参照による依存順序の解決を試みる。解決できない場合に限り、prefixベースのARN patternをConditionで限定して使用し、根拠を記録する。
+11. Allow の対象の ARN は、要求に先立って確定できる部分をすべて固定する。完全な ARN を列挙するため、まず resource 参照による依存順序の解決を試みる。公開の出力、入力、公開された命名契約からの組み立ても確かめる。作成、更新、置換、破棄およびそれらに必要な読み取りのどの時点で権限を要するかを考慮する。
 
-    ただし、拒否する statement（`Deny`）の Resource は、ARN が確定していても、それらを覆う prefix ベースの ARN pattern で書いてよく、Condition での限定を要しない。pattern は拒む範囲を広げるだけで、Allow が許す範囲を広げないからである（決定8 が Deny の Action wildcard を許すのと同じ理由）。この但し書きを使う箇所は、次の3つを当該ユースケースの ADR に記録する: 覆うべき ARN のすべてが pattern に入ることを確かめる入力の検証か検査、pattern が覆うべき ARN の外に当てる範囲、列挙せずに pattern で書く理由。
+    完全な ARN を列挙できない場合は、可変の部分を必要な範囲に限った ARN pattern を使い、その Action・resource 型・用途の要求で効く Condition で限定し、根拠を記録する。複数の Action または resource 型を含む文は、それぞれについて条件の適用を確かめ、適用範囲が異なるときは文を分ける。
 
-    ARN の region の部分だけを `*` にした pattern は、ARN が事前に確定していても、許可する statement で使ってよい。条件は2つある。region を列挙した ARN では policy の文字数の上限を超えること。同じ role に、その statement の Action を、条件キー `aws:RequestedRegion` が許すリージョンの集合の外にあるときに拒む `Deny` の statement があること。リージョンごとの資源の ARN の region は、要求を受けた endpoint の region と一致するので、許す要求はリージョンを列挙した ARN と同じになる。この但し書きを使う箇所は、許すリージョンの集合とその根拠、`Deny` の Action が `Allow` の Action を覆うことを確かめる検査を、当該ユースケースの ADR に記録する（ADR-0209 決定4）。
+    その要求をさらに限定できる Condition がない場合に限り、当該ユースケースの ADR に次のすべてを記録し、名指しの例外を置ける。
+
+    1. 完全な ARN を列挙できない理由。必要な要求、可変の部分、その値が得られる時点を示す。一覧・探索のため事前に対象を列挙できない場合は、探索が必要な理由と探索範囲を示す。AWS が ID を採番することや、そのユースケースが名前を決めないことだけでは根拠にならない。
+    2. Condition で限定できない理由。該当する Action と resource 型に適用できるサービス固有・グローバルの条件キー、要求に値が載る時点、必要な要求を保ったまま除ける対象を確認する。所有を表す tag による限定は、作成時に所定の tag を強制でき、既存資源の取り込みと保護 tag の変更・削除を拒める場合に用いる。
+    3. 残る権限と検査。主体または boundary、用途、Action、resource 型、ARN pattern、条件、およびその組で届く範囲を名指す。生成される各 Allow が認めた組に収まり、対象外の組を許す Allow がないことを検査する。別の Deny に依存して範囲を限定する場合は、その Deny の適用主体・Action・Resource・条件も検査する。
+
+    拒否する statement の Resource は、確定した ARN を覆う prefix ベースの ARN pattern で書いてよく、Condition での限定を要しない。当該ユースケースの ADR に、対象の ARN をすべて覆うことを確かめる入力の検証か検査、対象の外にも当たる範囲、列挙しない理由を記録する。
+
+    ARN の region の部分だけを `*` にする既存の但し書きは、region を列挙すると policy の文字数上限を超え、同じ role の `aws:RequestedRegion` による Deny が許可リージョン外でその Allow の全 Action を拒む場合に適用する。許すリージョンの集合と根拠、Deny の Action の被覆を確かめる検査を当該ユースケースの ADR に記録する。
+
+    S3 object の複数の key を必要とする Allow は、完全に特定した Bucket の中で、固定した空でない接頭辞の末尾を `/` とし、その下の key を pattern にできる。当該ユースケースの ADR に Bucket、接頭辞、Action、用途、複数の key が必要な理由を記録する。必要な key が一致し、別の Bucket、隣の接頭辞、区切りの直前まで同名の接頭辞および対象外の Action が許可範囲に入らないことを検査する。
+
+    permissions boundary の Allow にもこの決定を適用する。当該ユースケースの ADR に、文ごとに、その文が許可の上限に含める Action・Resource・条件を記録する。boundary の同じ Action を許す他の文も含めて上限を検査する。
 12. KMS の鍵の暗号操作（`kms:Decrypt`・`kms:Encrypt`・`kms:GenerateDataKey` など）と `kms:CreateGrant` は、IAM policy で与えない。その鍵の Key Policy が、使う principal を名指して許す。IAM Identity Center の permission set の role は、割当の作り直しで ARN の接尾辞が変わる（IAM Identity Center User Guide「Referencing permission sets in resource policies」）ので、Principal を `*` とし、条件 `kms:CallerAccount` を鍵のアカウントの固定値に、`aws:PrincipalArn` を `ArnLike` でその permission set の role の名前の pattern に限って名指す。pattern は決定11 の対象であり、根拠を当該ユースケースの ADR に記録する。Key Policy がアカウントへ委任するのは鍵の管理の Action に限り、暗号操作と `kms:CreateGrant` を含めない。鍵を使う主体の一覧が、鍵ごとに Key Policy の1箇所に揃い、IAM の Allow を足しても鍵を使えるようにはならない。ただし、Key Policy が別のアカウントの IAM の role を ARN の完全一致で名指して暗号操作を許すときは、その role の IAM policy に、同じ鍵の同じ Action を、`kms:ViaService` と暗号化コンテキストの同じ条件で置く。KMS は、別のアカウントの主体に、Key Policy と主体のアカウントの IAM policy の両方の許可を求める（AWS KMS Developer Guide「Allowing users in other accounts to use a KMS key」）。この IAM の許可は Key Policy の名指しの写しであり、置く role と文は当該ユースケースの ADR に記録し、`PLAN-IAM-04` の除外として宣言する。
 
 ### ネットワーク
@@ -183,6 +195,7 @@ IAM Identity Center の文書の手順である。外部 IdP を前提とし、I
   - Resource wildcard が、許可リストに登録されたaction以外で使用されていないこと。同じ範囲を与える `NotResource` の Allow が無いこと。許可リストに、使われていない action が残っていないこと
   - `0.0.0.0/0` と `::/0` からのingressが、インターネット公開点として宣言されたresource以外に存在しないこと
   - 意味論的権限指定から生成されたActionの集合が、期待集合と完全一致すること
+  - 決定11 の例外表または但し書きへの適合を検証するときは、対象の role・policy・boundary と、その Allow が許す Action・Resource・Condition の組を特定する。生成された policy document の組を、該当する行が認める組と照合する。ある行の検査結果から、検査対象に含まれない文またはほかの行の適合を結論しない。
   - KMS Key Policy のアカウントへの委任に暗号操作と `kms:CreateGrant` が無いこと。identity-based policy（role・user・group の inline policy と customer managed policy）の Allow に KMS の暗号操作と `kms:CreateGrant` が無いこと
   - break-glass の IAM user がちょうど2つで、Terraform がアクセスキーと login profile を持たないこと。IAM user の Allow が break-glass の role の `sts:AssumeRole` と自身の MFA・パスワードの管理に限られ、長期の資格情報の作成（`iam:CreateAccessKey`・`iam:CreateServiceSpecificCredential`・`iam:UploadSSHPublicKey`・`iam:UploadSigningCertificate`）を、条件なしで全 Resource について Deny していること
     - 決定19 の `aws login` の期間は、IAM user の Allow に、加えて `oauth2/public-client/localhost` の Resource だけに限った `signin:AuthorizeOAuth2Access` と `signin:CreateOAuth2Token` が在ってよく、`signin:CreateOAuth2Token` の Allow が grant を authorization code と refresh token に限ること。ほかの Resource とほかの `signin:` の Action を許さないこと <!-- v1.0.0 で削除: #141 -->

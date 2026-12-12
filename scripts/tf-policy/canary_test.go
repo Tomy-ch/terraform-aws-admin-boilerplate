@@ -121,6 +121,18 @@ func Test_copyPolicy(t *testing.T) {
 		assert.NoFileExists(t, filepath.Join(dst, "account_baselinex.rego"))
 	})
 
+	t.Run("package が plan.env_ で始まる rego は、置き場に依らずテストも含めて外す", func(t *testing.T) {
+		t.Parallel()
+		src := policyTree(t)
+		require.NoError(t, writeText(filepath.Join(src, "lib", "wiring.rego"), "package plan.env_wiring\n\ndeny contains \"x\" if false\n"))
+		require.NoError(t, writeText(filepath.Join(src, "wiring_test.rego"), "package plan.env_wiring_test\n\ntest_pass_x if true\n"))
+		dst := filepath.Join(t.TempDir(), "rego")
+		require.NoError(t, copyPolicy(src, dst))
+		assert.NoFileExists(t, filepath.Join(dst, "lib", "wiring.rego"))
+		assert.NoFileExists(t, filepath.Join(dst, "wiring_test.rego"))
+		assert.FileExists(t, filepath.Join(dst, "iam_action_wildcard.rego"))
+	})
+
 	t.Run("当たらないパターンがあれば errCanary", func(t *testing.T) {
 		t.Parallel()
 		src := tree(t, map[string]string{"iam_action_wildcard.rego": policyOK})
@@ -171,8 +183,9 @@ func chainDir(t *testing.T, verify, plan, conftest string) string {
 	files := map[string]string{
 		"rego/p.rego": policyOK, "rego/p_test.rego": policyTestOK,
 		"rego/decl.json": "{}", "layer-decl.json": "{}", "data.json": `{"policy_plan":{"provider_format_version":"1.0"}}`,
+		"layer.json": `{"layer":1}`, "out/provider-schema.json": `{"schema":1}`,
 		"base/usecases/x/reference/tests/policy-input.tftest.hcl": "", "base/usecases/x/reference/plan.out": plan,
-		"verify.out": verify, "conftest.out": conftest,
+		"verify.out": verify, "apply/conftest.out": conftest,
 	}
 	return tree(t, files)
 }
@@ -191,8 +204,14 @@ func Test_policyChain(t *testing.T) {
 		require.NoError(t, err, out)
 		assert.Contains(t, out, "✅ plan.p: 規則 1 件を評価し、違反はありません")
 		root := filepath.Join(dir, "base/usecases/x/reference")
-		assert.Equal(t, []string{dir + " verify ", root + " init /d/usecases__x__reference", root + " plan /d/usecases__x__reference", dir + " deprecated ", dir + " conftest "}, calls())
+		assert.Equal(t, []string{dir + " verify ", root + " init /d/usecases__x__reference", root + " plan /d/usecases__x__reference", dir + " deprecated ", filepath.Join(dir, "apply") + " conftest "}, calls())
 		assert.FileExists(t, filepath.Join(dir, "out", "inputs", "x.json"))
+		assert.FileExists(t, filepath.Join(dir, "apply", "out", "inputs", "x.json"), "本走査と同じ配置に入力を写す")
+		assert.FileExists(t, filepath.Join(dir, "apply", "rego", "p.rego"))
+		assert.NoFileExists(t, filepath.Join(dir, "apply", "rego", "p_test.rego"), "テストの rego は写さない")
+		assert.Equal(t, `{"policy_plan":{"provider_format_version":"1.0"}}`, readText(t, filepath.Join(dir, "apply", "data.json")))
+		assert.Equal(t, `{"layer":1}`, readText(t, filepath.Join(dir, "apply", "layer.json")))
+		assert.Equal(t, `{"schema":1}`, readText(t, filepath.Join(dir, "apply", "out", "provider-schema.json")), "非推奨の引数の一覧を渡す")
 	})
 
 	t.Run("同じ Rego の木と宣言と上限なら opa test を1回だけ起動する", func(t *testing.T) {
