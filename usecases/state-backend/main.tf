@@ -92,5 +92,5 @@ module "apply_output" {
   name           = "${var.project}-${var.env}-tfapply"
   retention_days = var.plan_output_retention_days
   kms_key_arn    = module.output_kms.key_arn
-  writers        = [{ role_arn = var.ci_role_arns.apply, key_prefix = "" }]
+  writers        = [{ role_arn = var.ci_role_arns.apply, key_prefix = "apply/" }]
 }
