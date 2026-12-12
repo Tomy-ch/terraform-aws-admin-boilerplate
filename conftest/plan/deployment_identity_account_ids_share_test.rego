@@ -117,7 +117,7 @@ test_violation_unconditioned_extra_statement if {
 	every x in [
 		without(object.union(create, {"Sid": "Extra"}), "Condition"),
 		without(object.union(manage, {"Sid": "Extra"}), "Condition"),
-		{"Sid": "Extra", "Effect": "Allow", "Action": "ram:*ResourceShare", "Resource": [share]},
+		with_field(object.union(create, {"Sid": "Extra"}), "Action", "ram:*ResourceShare"),
 	] {
 		fixture.has(governance_message("Extra"), messages_for([create, manage, x], [read]))
 	}
@@ -149,4 +149,40 @@ test_violation_anchor_missing if {
 # Deny の文は見ない。
 test_pass_deny_not_counted if {
 	count(messages_for([create, manage, {"Effect": "Deny", "Action": "ram:*", "Resource": "*"}], [read])) == 0
+}
+
+# partition と region の書式によらず、基準の parameter の ARN から共有の ARN を組む。
+test_pass_other_partition_and_region if {
+	eusc_parameter := "arn:aws-eusc:ssm:eusc-de-east-1:111111111111:parameter/tabp/organization-baseline/account-ids"
+	eusc_share := "arn:aws-eusc:ram:eusc-de-east-1:111111111111:resource-share/*"
+	msgs := p.deny with input as fixture.plan([
+		policy_of("tabp", "governance", [
+			with_field(manage_parameter("tabp"), "Resource", eusc_parameter),
+			with_field(create, "Resource", [eusc_share]),
+			with_field(manage, "Resource", [eusc_share]),
+		]),
+		policy_of("tabp", "governance_read", [with_field(read_parameter("tabp"), "Resource", eusc_parameter), with_field(read, "Resource", [eusc_share])]),
+	])
+	count(msgs) == 0
+}
+
+# 基準の parameter の ARN が2つ在るときは、共有の ARN と一致するものを選ばずに落とす。
+test_violation_anchor_ambiguous if {
+	other := with_field(manage_parameter("tabp"), "Resource", "arn:aws:ssm:ap-northeast-1:222222222222:parameter/tabp/organization-baseline/account-ids")
+	msgs := p.deny with input as fixture.plan([
+		policy_of("tabp", "governance", [manage_parameter("tabp"), object.union(other, {"Sid": "Other"}), create, manage]),
+		policy_of("tabp", "governance_read", [read_parameter("tabp"), read]),
+	])
+	fixture.has(sprintf("[PLAN-RAMSHARE-00] p.json: %s に、共有の ARN を組む基準", [address("governance")]), msgs)
+}
+
+# 宣言に無い module の同じ名前の policy は、置き場の形を求めない。
+test_pass_undeclared_module_policy if {
+	stray := {
+		"address": "module.other.module.github_oidc.aws_iam_policy.governance[0]",
+		"type": "aws_iam_policy",
+		"change": {"actions": ["create"], "after": {"name": "tabp-admin-ci-governance", "policy": json.marshal({"Statement": [fixture.allow("s3:GetObject")]})}, "after_unknown": {}},
+	}
+	msgs := p.deny with input as fixture.plan([stray])
+	count(msgs) == 0
 }

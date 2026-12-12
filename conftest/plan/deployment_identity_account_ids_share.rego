@@ -44,10 +44,12 @@ project(d) := split(d.change.after.name, "-")[0] if {
 	regex.match(`^[a-z0-9]+-`, d.change.after.name)
 }
 
-# deployment-identity の github_oidc の customer managed policy の名前（governance・governance_read など）。
-kind(d) := regex.replace(lib.strip_index(d.address), `^.*\.module\.github_oidc\.aws_iam_policy\.`, "") if {
+# 宣言（deployment_identity.customer_managed_policies）の customer managed policy の、address の最後の名前（governance・governance_read など）。
+declared := {a | some a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "customer_managed_policies", [])}
+
+kind(d) := regex.replace(lib.strip_index(d.address), `^.*\.aws_iam_policy\.`, "") if {
 	d.type == "aws_iam_policy"
-	regex.match(`\.module\.github_oidc\.aws_iam_policy\.[a-z0-9_]+$`, lib.strip_index(d.address))
+	lib.strip_index(d.address) in declared
 }
 
 # 期待する共有の ARN は、同じ policy の、アカウントの ID の一覧の parameter の ARN（統制の policy と読み取りの policy の両方が
