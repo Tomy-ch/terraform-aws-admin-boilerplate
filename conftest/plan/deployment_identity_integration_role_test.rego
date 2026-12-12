@@ -2922,9 +2922,9 @@ test_violation_st_change_without_resource_tags if {
 # 読み取りの文の、資源の tag の対の条件を崩すか、別の usecase の対にするか、変更と削除の Action を足す。
 test_violation_st_read_statement_differs if {
 	every c in [
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "sns:DeleteTopic", "sns:GetTopicAttributes", "sns:ListTagsForResource"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sns:SetTopicAttributes"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListTagsForResource"]}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "cloudwatch:DeleteAlarms"]}],
 		["ReadFindingReplicaResources", {"Condition": {}}],
 		["ReadFindingReplicaResources", {"Condition": st_resource_tags}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
@@ -3305,4 +3305,32 @@ test_violation_state_backend_role_tag_condition_differs if {
 		fixture.has(listed_message(c[0]), msgs)
 		fixture.has(missing_message_08, msgs)
 	}
+}
+
+# iam:TagRole の要求の側だけを崩す（資源の側の IfExists は正しいまま）。要求の key を欠く、値を変える、付けてよい key を広げる。
+test_violation_audit_tag_role_request_condition_differs if {
+	tag_role := object.union(delivery_tag_condition, read_tags)
+	every c in [
+		object.remove(tag_role, ["StringLike"]),
+		object.union(tag_role, {"StringEquals": {"aws:RequestTag/tabp:usecase": "image-registry"}}),
+		object.union(tag_role, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}}),
+	] {
+		page_statement_differs(0, "TagAuditReplicaRoles", {"Condition": c})
+	}
+}
+
+test_violation_tag_role_request_condition_differs_in_other_usecases if {
+	registry_tag := [x | some x in page_3; x.Sid == "TagImageReplicaRoles"][0]
+	registry_msgs := messages_for(input_with_registry(replaced(page_3, "TagImageReplicaRoles", set(registry_tag, {"Condition": object.union(registry_tag.Condition, {"StringLike": {"aws:RequestTag/tabp:run": "itpa*"}})}))))
+	fixture.has(registry_page_message("07"), registry_msgs)
+	fixture.has(registry_page_message("08"), registry_msgs)
+
+	ops_tag := by_sid(ops_page_2, "TagOpsReplicaRoles")
+	ops_msgs := messages_for(ops_input(ops_page_1, replaced(ops_page_2, "TagOpsReplicaRoles", set(ops_tag, {"Condition": object.remove(ops_tag.Condition, ["StringEquals"])}))))
+	fixture.has(ops_page_message("07", 1), ops_msgs)
+	fixture.has(ops_page_message("08", 1), ops_msgs)
+
+	inline_msgs := messages_for(input_with(replaced(valid, "TagReplicaRoles", narrowed(tag_roles, "Condition", object.remove(tag_roles.Condition, ["ForAllValues:StringEquals"])))))
+	fixture.has(listed_message("TagReplicaRoles"), inline_msgs)
+	fixture.has(missing_message_08, inline_msgs)
 }

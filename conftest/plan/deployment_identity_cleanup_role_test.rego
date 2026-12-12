@@ -737,6 +737,7 @@ test_violation_statement_outside_list if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:DeleteAlias", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfstate"},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "s3:DeleteBucket", "Resource": replica_buckets[0]},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:DeleteRole", "Resource": "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"},
+		object.union(read_roles, {"Sid": "Extra", "Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}}}),
 	] {
 		msgs := messages_for(input_with(array.concat(valid, [x])))
 		fixture.has(extra_message, msgs)

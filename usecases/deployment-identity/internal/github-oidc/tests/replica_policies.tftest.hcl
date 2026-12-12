@@ -1158,6 +1158,15 @@ run "audit_evidence_prefix_follows_input" {
     ]
     error_message = "alarm の作成の文の要求の tag と通知先の条件か、削除の文の資源の tag の条件か、読み取りの文の IfExists の資源の tag の条件が、入力の接頭辞になっていません。"
   }
+
+  assert {
+    condition = jsonencode([
+      for s in flatten([for k in ["integration-audit-evidence", "integration-audit-evidence-2", "integration-audit-evidence-3"] : jsondecode(aws_iam_policy.replica[k].policy).Statement]) :
+      distinct(flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]])) if contains(["ReadAuditReplicaRoles", "TagAuditReplicaRoles", "CreateAuditReplicaTrail", "ManageAuditReplicaTrail", "ReadAuditReplicaTrail", "CreateAuditReplicaLogGroups", "ManageAuditReplicaLogGroups", "ReadAuditReplicaLogGroups", "TagAuditReplicaDeliveryEnds", "ManageAuditReplicaDeliveryEnds", "ReadAuditReplicaDeliveryEnds"], s.Sid)
+    ]) == jsonencode([for _ in range(11) : ["zzauditz*"]])
+    error_message = "接頭辞の入力を変えたとき、audit-evidence の複製の role・trail・Log Group・delivery の端点の tag の条件の文（11 文）の run の値が、入力の接頭辞 zzauditz* になっていません。"
+  }
+
 }
 
 run "image_registry_prefix_follows_input" {
@@ -1198,6 +1207,15 @@ run "image_registry_prefix_follows_input" {
     condition     = alltrue([for role in ["integration", "cleanup"] : [for s in jsondecode(aws_iam_role_policy.this[role].policy).Statement : s if s.Sid == "DenyResidentRepositories"] == [{ Sid = "DenyResidentRepositories", Effect = "Deny", NotAction = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:*:111111111111:repository/tabp-*" }]])
     error_message = "接頭辞の入力を変えたとき、常駐の repository の Deny が、常駐の名前（repository/<project>-*）への、一覧を除く Deny の1文ではありません。"
   }
+
+  assert {
+    condition = jsonencode([
+      for s in flatten([for k in ["integration-image-registry"] : jsondecode(aws_iam_policy.replica[k].policy).Statement]) :
+      distinct(flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]])) if contains(["CreateImageReplicaRepositories", "ManageImageReplicaRepositories", "ReadImageReplicaRepositories", "ReadImageReplicaRoles", "TagImageReplicaRoles"], s.Sid)
+    ]) == jsonencode([for _ in range(5) : ["zzimagez*"]])
+    error_message = "接頭辞の入力を変えたとき、image-registry の repository と push の role の tag の条件の文（5 文）の run の値が、入力の接頭辞 zzimagez* になっていません。"
+  }
+
 }
 
 run "private_aws_access_tag_conditions_follow_input" {
