@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/policyresult"
 	"terraform-aws-boilerplate/scripts/lib/tfoutput"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
@@ -792,7 +793,115 @@ func Test_runPolicyResult(t *testing.T) {
 		require.ErrorIs(t, err, errPolicyRules)
 	})
 
+	envTree := func(t *testing.T) string {
+		t.Helper()
+
+		return policyDirWith(t, map[string]string{
+			"p.rego":     "package plan.p\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+			"env_q.rego": "package plan.env_q\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"y\"\n}\n",
+		})
+	}
+	envDecl := `{"policy_plan":{"env_mock_roots":{"env-a":{"namespaces":["plan.env_q"]}}}}`
+
+	t.Run("-target reference は env の package を除いた package を、件数と突き合わせる", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "reference", fileWith(t, `[{"namespace":"plan.p","successes":1}]`)}, os.ReadFile)
+		require.NoError(t, err)
+		assert.Equal(t, "✅ plan.p: 規則 1 件を評価し、違反はありません", got)
+	})
+
+	t.Run("-target env は宣言の package だけを、件数と突き合わせる", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "env", fileWith(t, `[{"namespace":"plan.env_q","successes":2}]`)}, os.ReadFile)
+		require.NoError(t, err)
+		assert.Equal(t, "✅ plan.env_q: 規則 2 件を評価し、違反はありません", got)
+	})
+
+	t.Run("-target env のとき、宣言の package が結果に無ければ失敗する（env の入力に何も掛けていない）", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "env", fileWith(t, `[]`)}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyEmpty)
+		assert.Contains(t, err.Error(), "plan.env_q")
+	})
+
+	t.Run("-target reference のとき、reference の package が結果に無ければ失敗する（一覧から落ちた package）", func(t *testing.T) {
+		t.Parallel()
+
+		dir := policyDirWith(t, map[string]string{
+			"p.rego":     "package plan.p\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+			"r.rego":     "package plan.r\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+			"env_q.rego": "package plan.env_q\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+		})
+		_, err := runPolicyResult([]string{"-policy", dir, "-decl", fileWith(t, envDecl), "-target", "reference", fileWith(t, `[{"namespace":"plan.p","successes":1}]`)}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyEmpty)
+		assert.Contains(t, err.Error(), "plan.r")
+	})
+
+	t.Run("-target reference のとき、env の package の評価があれば失敗する（reference の入力に掛けた）", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "reference", fileWith(t, `[{"namespace":"plan.p","successes":1},{"namespace":"plan.env_q","successes":2}]`)}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyCount)
+	})
+
+	t.Run("-target env のとき、宣言の2つの package の片方だけが結果にあれば、欠けた名前を挙げて失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		dir := policyDirWith(t, map[string]string{
+			"p.rego":     "package plan.p\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+			"env_q.rego": "package plan.env_q\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+			"env_r.rego": "package plan.env_r\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+		})
+		decl := `{"policy_plan":{"env_mock_roots":{"env-a":{"namespaces":["plan.env_q","plan.env_r"]}}}}`
+		_, err := runPolicyResult([]string{"-policy", dir, "-decl", fileWith(t, decl), "-target", "env", fileWith(t, `[{"namespace":"plan.env_q","successes":1}]`)}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyEmpty)
+		assert.Contains(t, err.Error(), "plan.env_r")
+	})
+
+	t.Run("-target reference でも、宣言に無い plan.env_ の package が木にあれば、結果を読まずに失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		dir := policyDirWith(t, map[string]string{
+			"p.rego":     "package plan.p\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+			"env_q.rego": "package plan.env_q\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+			"env_z.rego": "package plan.env_z\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n",
+		})
+		_, err := runPolicyResult([]string{"-policy", dir, "-decl", fileWith(t, envDecl), "-target", "reference", filepath.Join(t.TempDir(), "missing")}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyRules)
+		assert.Contains(t, err.Error(), "plan.env_z")
+	})
+
+	t.Run("-target reference で、木に宣言の plan.env_ の package しか無ければ、結果を読まずに失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		dir := policyDirWith(t, map[string]string{"env_q.rego": "package plan.env_q\n\ndeny contains msg if {\n\tfalse\n\tmsg := \"x\"\n}\n"})
+		_, err := runPolicyResult([]string{"-policy", dir, "-decl", fileWith(t, envDecl), "-target", "reference", filepath.Join(t.TempDir(), "missing")}, os.ReadFile)
+		require.ErrorIs(t, err, errPolicyRules)
+	})
+
+	t.Run("-target のとき、違反があれば失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "env", fileWith(t, `[{"namespace":"plan.env_q","failures":[{"msg":"[X] だめ"}]}]`)}, os.ReadFile)
+		require.ErrorIs(t, err, policyresult.ErrViolation)
+		assert.Contains(t, err.Error(), "[X] だめ")
+	})
+
+	t.Run("-target の値が reference でも env でもなければ使い方の誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runPolicyResult([]string{"-policy", envTree(t), "-decl", fileWith(t, envDecl), "-target", "x", fileWith(t, "[]")}, os.ReadFile)
+		require.ErrorIs(t, err, errUsage)
+	})
+
 	cases := map[string][]string{
+		"-target と -namespace は併用できない": {"-namespace", "plan.p", "-rego", "r", "-decl", "d", "-target", "env", "f"},
+		"-target だけでは失敗する":             {"-target", "env", "f"},
+		"-policy に -decl だけでは失敗する":     {"-policy", "d", "-decl", "d.json", "f"},
+		"-policy に -target だけでは失敗する":   {"-policy", "d", "-target", "env", "f"},
 		"名前空間が無ければ失敗する":                {"-rego", "r", "f"},
 		"rego が無ければ使い方の誤り":             {"-namespace", "plan.p", "f"},
 		"ファイルが1つでなければ失敗する":             {"-namespace", "plan.p", "-rego", "r"},
@@ -1109,4 +1218,55 @@ func summaryOf(imports, add, chg, remove int) streamDiag {
 	return streamDiag{Summaries: []map[string]any{{
 		"import": float64(imports), "add": float64(add), "change": float64(chg), "remove": float64(remove), "operation": "plan",
 	}}}
+}
+
+func Test_selectTarget(t *testing.T) {
+	t.Parallel()
+
+	rules := map[string]int{"plan.p": 1, "plan.env_q": 2}
+	decl := `{"policy_plan":{"env_mock_roots":{"env-a":{"namespaces":["plan.env_q"]},"env-b":{"namespaces":["plan.env_q"]}}}}`
+
+	t.Run("reference は接頭辞 plan.env_ の無い package を、env は宣言の package を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := selectTarget(rules, fileWith(t, decl), "reference", os.ReadFile)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int{"plan.p": 1}, got)
+
+		got, err = selectTarget(rules, fileWith(t, decl), "env", os.ReadFile)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]int{"plan.env_q": 2}, got)
+	})
+
+	for name, c := range map[string]struct {
+		rules map[string]int
+		decl  string
+	}{
+		"宣言の package が接頭辞 plan.env_ で始まらない":     {rules, `{"policy_plan":{"env_mock_roots":{"env-a":{"namespaces":["plan.p","plan.env_q"]}}}}`},
+		"宣言の package が規則を持たない":                  {rules, `{"policy_plan":{"env_mock_roots":{"env-a":{"namespaces":["plan.env_q","plan.env_none"]}}}}`},
+		"接頭辞 plan.env_ の package が宣言に無い":        {map[string]int{"plan.p": 1, "plan.env_q": 2, "plan.env_r": 1}, decl},
+		"宣言が JSON でない":                          {rules, "x"},
+		"env に掛ける package が無い（宣言が無く env の木も無い）": {map[string]int{"plan.p": 1}, `{"policy_plan":{}}`},
+	} {
+		t.Run(name+"と失敗する", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := selectTarget(c.rules, fileWith(t, c.decl), "env", os.ReadFile)
+			require.ErrorIs(t, err, errPolicyRules)
+		})
+	}
+
+	t.Run("宣言を読めなければ失敗する", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := selectTarget(rules, filepath.Join(t.TempDir(), "missing"), "env", os.ReadFile)
+		require.ErrorIs(t, err, errPolicyRules)
+	})
+
+	t.Run("target が reference でも env でもなければ使い方の誤り", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := selectTarget(rules, fileWith(t, decl), "all", os.ReadFile)
+		require.ErrorIs(t, err, errUsage)
+	})
 }
