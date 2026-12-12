@@ -529,7 +529,11 @@ func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string)
 		add(k.Line, "を報告する job に name: を置かないでください。報告される context が job の ID と違う名前になります")
 	}
 
+	_, single := workflow.DeployEnvOf(set)
 	if filepath.Base(d.file) == lineVerifyFile {
+		if single {
+			add(j.line, "を %s が報告しています。宛先1つの context は、その宛先宛の Pull Request で起動する workflow が報告します", lineVerifyFile)
+		}
 		return findings
 	}
 	pr, ok := d.event("pull_request")
@@ -537,7 +541,6 @@ func directJobFindings(context, set string, d wfDoc, j wfJob, canon func(string)
 		add(1, "の workflow に pull_request トリガーがありません")
 		return findings
 	}
-	_, single := workflow.DeployEnvOf(set)
 	if single {
 		for _, e := range d.events {
 			if e.name != "pull_request" {
@@ -1119,10 +1122,16 @@ func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, do
 		for _, j := range d.jobs {
 			if pr && !contexts[j.id] {
 				for _, ctx := range planEntries(j) {
-					if !contexts[ctx] {
+					switch {
+					case !contexts[ctx]:
 						findings = append(findings, lintreport.Finding{
 							File: d.file, Line: j.line,
 							Message: fmt.Sprintf("job `%s` は Pull Request で make ci-%s を走らせますが、%s の plan_env を持つ検査の contexts に `%s` がありません。その plan は merge を止めません", j.id, ctx, checksPath, ctx),
+						})
+					case !slices.ContainsFunc(d.jobs, func(o wfJob) bool { return o.id == ctx }):
+						findings = append(findings, lintreport.Finding{
+							File: d.file, Line: j.line,
+							Message: fmt.Sprintf("job `%s` は Pull Request で make ci-%s を走らせますが、同じ workflow に判定の job `%s` がありません。その plan は merge を止めません", j.id, ctx, ctx),
 						})
 					}
 				}
@@ -1152,8 +1161,40 @@ func planJudgeFindings(decl checksdecl.Decl, checksPath string, docs []wfDoc, do
 	return findings
 }
 
-// planEntries は、job の steps の run: のうち、plan の入口をそのまま起動する行（`make ci-plan-<x> RUNNER_MODE=host`）の
-// `plan-<x>` を返します。ほかのコマンドの引数や表示の中の入口の名前は数えない。
+// sourceEnv は、出所の検査の step の env に渡す値。make deploy-source-check がこの4つを読み、BASE_REF が env を持つ
+// デプロイブランチでなければ「対象外」として成功する（scripts/repo-settings の source）。Pull Request の値の
+// ほかを渡すと、検査しないまま成功しうる。
+var sourceEnv = map[string]string{
+	"BASE_REF":       "${{ github.base_ref }}",
+	"BASE_SHA":       "${{ github.event.pull_request.base.sha }}",
+	"HEAD_SHA":       "${{ github.event.pull_request.head.sha }}",
+	"DEFAULT_BRANCH": "${{ github.event.repository.default_branch }}",
+}
+
+// sourceEnvFindings は、出所の検査の step の env が [sourceEnv] とちょうど一致することを検査します。
+func sourceEnvFindings(file, id string, st *yaml.Node) []lintreport.Finding {
+	got := map[string]string{}
+	line := st.Line
+	if k, env := lookup(st, "env"); env != nil && env.Kind == yaml.MappingNode {
+		line = k.Line
+		for i := 0; i+1 < len(env.Content); i += 2 {
+			got[env.Content[i].Value] = strings.TrimSpace(env.Content[i+1].Value)
+		}
+	}
+	if maps.Equal(got, sourceEnv) {
+		return nil
+	}
+	keys := slices.Sorted(maps.Keys(sourceEnv))
+	want := make([]string, 0, len(keys))
+	for _, k := range keys {
+		want = append(want, k+": "+sourceEnv[k])
+	}
+	return []lintreport.Finding{{File: file, Line: line, Message: fmt.Sprintf("出所の検査の job `%s` の `%s` の step の env は、%s だけにします", id, sourceRun, strings.Join(want, "、"))}}
+}
+
+// planEntries は、job の steps のうち、run: の全体が plan の入口だけ（`make ci-plan-<x> RUNNER_MODE=host`）で、if: も
+// continue-on-error: も持たない step の `plan-<x>` を返します。ほかのコマンドの引数や表示の中の入口の名前と、条件で
+// 省かれうるか失敗を無視する step は数えない —— plan を走らせずに本体の job が成功しうる。
 func planEntries(j wfJob) []string {
 	_, steps := j.get("steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {
@@ -1165,10 +1206,14 @@ func planEntries(j wfJob) []string {
 		if r == nil || r.Kind != yaml.ScalarNode {
 			continue
 		}
-		for line := range strings.SplitSeq(r.Value, "\n") {
-			if m := planRun.FindStringSubmatch(strings.TrimSpace(line)); m != nil {
-				out = append(out, m[1])
-			}
+		if k, _ := lookup(st, "if"); k != nil {
+			continue
+		}
+		if k, _ := lookup(st, "continue-on-error"); k != nil {
+			continue
+		}
+		if m := planRun.FindStringSubmatch(strings.TrimSpace(r.Value)); m != nil {
+			out = append(out, m[1])
 		}
 	}
 	return out
@@ -1204,11 +1249,15 @@ func sourceJobFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintre
 				add(j.line, "に steps がありません")
 				continue
 			}
-			checks, base := 0, false
+			checks, checkouts, base := 0, 0, false
 			for _, st := range steps.Content {
 				if _, u := lookup(st, "uses"); u != nil && strings.HasPrefix(u.Value, "actions/checkout@") {
+					checkouts++
 					_, with := lookup(st, "with")
-					if _, ref := lookup(with, "ref"); ref != nil && strings.TrimSpace(ref.Value) == sourceBaseRef {
+					_, ref := lookup(with, "ref")
+					k, _ := lookup(st, "if")
+					c, _ := lookup(st, "continue-on-error")
+					if ref != nil && strings.TrimSpace(ref.Value) == sourceBaseRef && k == nil && c == nil && checks == 0 {
 						base = true
 					}
 				}
@@ -1222,12 +1271,13 @@ func sourceJobFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintre
 						add(k.Line, "の `%s` の step に %s: を置けません", sourceRun, key)
 					}
 				}
+				findings = append(findings, sourceEnvFindings(d.file, j.id, st)...)
 			}
 			if checks != 1 {
 				add(j.line, "に `%s` だけを走らせる step が 1 件必要です（実際: %d）", sourceRun, checks)
 			}
-			if !base {
-				add(j.line, "は actions/checkout の with.ref を `%s` にします。検査のコードと宣言は base の commit のものを使います", sourceBaseRef)
+			if !base || checkouts != 1 {
+				add(j.line, "は、判定の step より前に、with.ref が `%s` の actions/checkout を、if: も continue-on-error: も持たずにちょうど1つ置きます（実際の checkout: %d）。検査のコードと宣言は base の commit のものを使います", sourceBaseRef, checkouts)
 			}
 		}
 	}

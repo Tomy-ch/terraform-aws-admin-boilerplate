@@ -673,6 +673,12 @@ func Test_directFindings(t *testing.T) {
 		assert.Contains(t, got, "の workflow が workflow_dispatch でも起動します")
 	})
 
+	t.Run("宛先1つの ruleset の context を line-verify.yaml が報告すれば違反", func(t *testing.T) {
+		t.Parallel()
+		d := parsed(t, "wf/"+lineVerifyFile, "on:\n  push:\n    branches: # branch-set: lines\n      - 'rel/**'\njobs:\n  plan-dev-identity:\n    runs-on: x\n")
+		assert.Contains(t, messages(directFindings(onlyDev, []wfDoc{d}, devDecl)), "を line-verify.yaml が報告しています")
+	})
+
 	t.Run("全宛先の context の workflow は branches を省いてもよい", func(t *testing.T) {
 		t.Parallel()
 		all := []requiredchecks.Context{{Name: "plan-dev-identity", File: "r/deploy-develop.json"}, {Name: "plan-dev-identity", File: "r/deploy-admin.json"}}
@@ -1754,6 +1760,14 @@ func Test_planJudgeFindings(t *testing.T) {
 		assert.Contains(t, got[0].Message, "job `run-plan-dev-workload` は Pull Request で make ci-plan-dev-workload を走らせますが")
 	})
 
+	// ほかの workflow の本体は、宛先の workflow の判定の job が待たないので、赤でも merge を止めない。
+	t.Run("宣言の context の本体が、判定の job の無い別の workflow にもあれば違反", func(t *testing.T) {
+		t.Parallel()
+		other := parsed(t, "wf/extra.yaml", "on:\n  pull_request:\njobs:\n  extra-plan:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-workload RUNNER_MODE=host\n")
+		got := messages(planJudgeFindings(planDecl, "checks.json", []wfDoc{doc(t, "", ""), other}, gomodules.Download{}))
+		assert.Contains(t, got, "job `extra-plan` は Pull Request で make ci-plan-dev-workload を走らせますが、同じ workflow に判定の job `plan-dev-workload` がありません")
+	})
+
 	t.Run("gate が呼ぶ workflow（pull_request で起動しない）の plan は、宣言の context を求めない", func(t *testing.T) {
 		t.Parallel()
 		decl := checksdecl.Decl{Checks: []checksdecl.Check{{Name: "terraform-plan-dev", Workflow: "terraform-plan-dev.yaml", PlanEnv: "dev"}}}
@@ -1946,6 +1960,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - name: Check the source of the deploy branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
 `
 
@@ -1972,21 +1991,33 @@ func Test_sourceJobFindings(t *testing.T) {
 
 	// skip された出所の検査は、出所を調べないまま required を満たす。
 	for name, c := range map[string]struct{ from, to, want string }{
-		"job に needs を置く":                  {"    runs-on: x\n", "    needs: other\n    runs-on: x\n", "に needs: を置けません"},
-		"job に if を置く":                     {"    runs-on: x\n", "    if: ${{ github.base_ref == 'develop' }}\n    runs-on: x\n", "に if: を置けません"},
-		"job に continue-on-error を置く":      {"    runs-on: x\n", "    continue-on-error: true\n    runs-on: x\n", "に continue-on-error: を置けません"},
-		"判定の step に if を置く":                {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        if: false\n", "の step に if: を置けません"},
-		"判定の step に continue-on-error を置く": {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        continue-on-error: true\n", "の step に continue-on-error: を置けません"},
-		"判定の step に後続のコマンドを置く":             {"run: make deploy-source-check RUNNER_MODE=host", "run: make deploy-source-check RUNNER_MODE=host || true", "だけを走らせる step が 1 件必要です（実際: 0）"},
-		"判定の step を2つ置く":                   {"      - name: Check the source of the deploy branch\n", "      - run: make deploy-source-check RUNNER_MODE=host\n      - name: Check the source of the deploy branch\n", "（実際: 2）"},
-		"head の commit を checkout する":      {"ref: ${{ github.event.pull_request.base.sha }}", "ref: ${{ github.event.pull_request.head.sha }}", "は actions/checkout の with.ref を"},
-		"checkout に ref が無い":               {"        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n", "", "は actions/checkout の with.ref を"},
+		"job に needs を置く":                    {"    runs-on: x\n", "    needs: other\n    runs-on: x\n", "に needs: を置けません"},
+		"job に if を置く":                       {"    runs-on: x\n", "    if: ${{ github.base_ref == 'develop' }}\n    runs-on: x\n", "に if: を置けません"},
+		"job に continue-on-error を置く":        {"    runs-on: x\n", "    continue-on-error: true\n    runs-on: x\n", "に continue-on-error: を置けません"},
+		"判定の step に if を置く":                  {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        if: false\n", "の step に if: を置けません"},
+		"判定の step に continue-on-error を置く":   {"      - name: Check the source of the deploy branch\n", "      - name: Check the source of the deploy branch\n        continue-on-error: true\n", "の step に continue-on-error: を置けません"},
+		"判定の step に後続のコマンドを置く":               {"run: make deploy-source-check RUNNER_MODE=host", "run: make deploy-source-check RUNNER_MODE=host || true", "だけを走らせる step が 1 件必要です（実際: 0）"},
+		"判定の step を2つ置く":                     {"      - name: Check the source of the deploy branch\n", "      - run: make deploy-source-check RUNNER_MODE=host\n      - name: Check the source of the deploy branch\n", "（実際: 2）"},
+		"head の commit を checkout する":        {"ref: ${{ github.event.pull_request.base.sha }}", "ref: ${{ github.event.pull_request.head.sha }}", "の actions/checkout を、if: も continue-on-error: も持たずにちょうど1つ置きます"},
+		"checkout に ref が無い":                 {"        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n", "", "の actions/checkout を、if: も continue-on-error: も持たずにちょうど1つ置きます"},
+		"判定の前に head の commit を checkout し直す": {"      - name: Check the source of the deploy branch\n", "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n      - name: Check the source of the deploy branch\n", "（実際の checkout: 2）"},
+		"base の checkout に if を置く":           {"        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n", "        if: false\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n", "の actions/checkout を、if: も continue-on-error: も持たずにちょうど1つ置きます"},
+		"BASE_REF に別の値を渡す":                   {"BASE_REF: ${{ github.base_ref }}", "BASE_REF: main", "の step の env は、BASE_REF: ${{ github.base_ref }}"},
+		"env から HEAD_SHA を外す":                {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n", "", "の step の env は"},
+		"env に名前を足す":                         {"          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n          MAKEFLAGS: -i\n", "の step の env は"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
 			assert.Contains(t, messages(sourceJobFindings(ctx, []wfDoc{doc(t, c.from, c.to)})), c.want)
 		})
 	}
+
+	t.Run("base の checkout を判定の step の後に置けば違反", func(t *testing.T) {
+		t.Parallel()
+		co := "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n"
+		src := strings.Replace(sourceWorkflow, co, "", 1) + co
+		assert.Contains(t, messages(sourceJobFindings(ctx, []wfDoc{parsed(t, "wf/x.yaml", src)})), "判定の step より前に")
+	})
 
 	t.Run("steps が無ければ違反", func(t *testing.T) {
 		t.Parallel()
@@ -2015,13 +2046,15 @@ func Test_planEntries(t *testing.T) {
 		steps string
 		want  []string
 	}{
-		"入口をそのまま起動する行を返す":      {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", []string{"plan-dev-identity"}},
-		"複数行の run: の中の行も返す":    {"      - run: |\n          set -e\n          make ci-plan-dev-workload RUNNER_MODE=host\n", []string{"plan-dev-workload"}},
-		"表示の引数の入口は返さない":        {"      - run: echo make ci-plan-dev-identity RUNNER_MODE=host\n", nil},
-		"後続のコマンドを持つ行は返さない":     {"      - run: make ci-plan-dev-identity RUNNER_MODE=host || true\n", nil},
-		"RUNNER_MODE が違えば返さない": {"      - run: make ci-plan-dev-identity RUNNER_MODE=container\n", nil},
-		"apply の入口は返さない":       {"      - run: make ci-apply-dev-identity RUNNER_MODE=host\n", nil},
-		"name: の入口は返さない":       {"      - name: make ci-plan-dev-identity RUNNER_MODE=host\n        run: echo\n", nil},
+		"入口をそのまま起動する行を返す":                   {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n", []string{"plan-dev-identity"}},
+		"複数行の run: の中の行は返さない":               {"      - run: |\n          set -e\n          make ci-plan-dev-workload RUNNER_MODE=host\n", nil},
+		"if: を持つ step は返さない":                {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n        if: false\n", nil},
+		"continue-on-error: を持つ step は返さない": {"      - run: make ci-plan-dev-identity RUNNER_MODE=host\n        continue-on-error: true\n", nil},
+		"表示の引数の入口は返さない":                     {"      - run: echo make ci-plan-dev-identity RUNNER_MODE=host\n", nil},
+		"後続のコマンドを持つ行は返さない":                  {"      - run: make ci-plan-dev-identity RUNNER_MODE=host || true\n", nil},
+		"RUNNER_MODE が違えば返さない":              {"      - run: make ci-plan-dev-identity RUNNER_MODE=container\n", nil},
+		"apply の入口は返さない":                    {"      - run: make ci-apply-dev-identity RUNNER_MODE=host\n", nil},
+		"name: の入口は返さない":                    {"      - name: make ci-plan-dev-identity RUNNER_MODE=host\n        run: echo\n", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -2035,4 +2068,37 @@ func Test_planEntries(t *testing.T) {
 		j := parsed(t, "x.yaml", "on:\n  push:\njobs:\n  a:\n    uses: ./.github/workflows/x.yaml\n").jobs[0]
 		assert.Empty(t, planEntries(j))
 	})
+}
+
+func Test_sourceEnvFindings(t *testing.T) {
+	t.Parallel()
+
+	step := func(t *testing.T, env string) *yaml.Node {
+		t.Helper()
+		var n yaml.Node
+		require.NoError(t, yaml.Unmarshal([]byte(env+"run: make deploy-source-check RUNNER_MODE=host\n"), &n))
+		return n.Content[0]
+	}
+	const full = "env:\n  BASE_REF: ${{ github.base_ref }}\n  BASE_SHA: ${{ github.event.pull_request.base.sha }}\n  HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n"
+
+	t.Run("Pull Request の4つの値だけなら違反0件", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, sourceEnvFindings("x.yaml", "deploy-source-check-dev", step(t, full)))
+	})
+
+	// BASE_REF がデプロイブランチでなければ、出所の検査は「対象外」として調べずに成功する。
+	for name, env := range map[string]string{
+		"env が無い":            "",
+		"BASE_REF の値が違う":     strings.Replace(full, "${{ github.base_ref }}", "develop", 1),
+		"DEFAULT_BRANCH が無い": strings.Replace(full, "  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "", 1),
+		"名前を足す":              full + "  MAKEFLAGS: -i\n",
+		"env が mapping でない":  "env: x\n",
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			got := sourceEnvFindings("x.yaml", "deploy-source-check-dev", step(t, env))
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, "出所の検査の job `deploy-source-check-dev` の `make deploy-source-check RUNNER_MODE=host` の step の env は、BASE_REF: ${{ github.base_ref }}、")
+		})
+	}
 }

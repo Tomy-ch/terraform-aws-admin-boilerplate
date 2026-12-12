@@ -164,8 +164,9 @@ ruleset が直接 required とする context は、merge の前に**報告され
   1つ無いことも落とす（「plan の job」）。逆向きに、`pull_request` で起動する workflow の plan の本体が宣言の context を
   持たないことも落とす
 - 宛先1つの ruleset だけが required とする context の workflow が、`pull_request` だけで起動し、`branches:` の印を持つこと
-- 出所の検査の context を報告する job が、`needs`・`if:`・`continue-on-error` を持たず、base の commit を checkout して
-  `make deploy-source-check RUNNER_MODE=host` だけの step を無条件に1つ持つこと
+- 出所の検査の context を報告する job が、`needs`・`if:`・`continue-on-error` を持たず、判定の step より前に base の
+  commit を無条件に1度だけ checkout し、`make deploy-source-check RUNNER_MODE=host` だけの step を無条件に1つ持ち、
+  その step の `env` が Pull Request の `BASE_REF`・`BASE_SHA`・`HEAD_SHA`・`DEFAULT_BRANCH` だけであること
 
 ### gate が呼ぶ workflow
 

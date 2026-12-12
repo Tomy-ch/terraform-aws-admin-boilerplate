@@ -607,6 +607,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - name: Check the source of the deploy branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
 `,
 	".github/workflows/deploy-gate-admin.yaml": `name: Deploy Gate (admin)
@@ -630,6 +635,11 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.base.sha }}
       - name: Check the source of the deploy branch
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
 `,
 	SandboxUnlockWorkflow: `name: Terraform Unlock sandbox
