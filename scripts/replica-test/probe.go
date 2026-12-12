@@ -54,17 +54,19 @@ func (j *job) emptyVersions() error {
 }
 
 // emptyBucket は、1つの Bucket の途中の multipart の upload を中断し、版と delete marker を消し、読み直して残って
-// いないことを確かめます。Bucket が既に無ければ何もしない。
+// いないことを確かめます。Bucket が既に無ければ何もしない。destroy が消したばかりの Bucket は、最初の列挙では見え、
+// 続く列挙で NoSuchBucket になることがあるので、どの列挙の NoSuchBucket も既に無いと読む。
 func (j *job) emptyBucket(b string) error {
 	region, aws := j.o.region, j.d.aws
+	reportGone := func() { j.r.OK("Bucket は既に無い", residueFields("s3-bucket", "", 0)...) }
 
 	out, ae, err := replica.Try(aws, replica.S3Args("list-object-versions", b, region)...)
 
 	switch {
 	case err != nil:
 		return err
-	case ae != nil && replica.Field(ae.Fields, "code") == "NoSuchBucket":
-		j.r.OK("Bucket は既に無い", residueFields("s3-bucket", "", 0)...)
+	case bucketGone(ae):
+		reportGone()
 
 		return nil
 	case ae != nil:
@@ -78,7 +80,11 @@ func (j *job) emptyBucket(b string) error {
 		return err
 	}
 
-	if err := j.abortUploads(b); err != nil {
+	if gone, err := j.abortUploads(b); err != nil || gone {
+		if gone {
+			reportGone()
+		}
+
 		return err
 	}
 
@@ -95,6 +101,10 @@ func (j *job) emptyBucket(b string) error {
 	switch {
 	case err != nil:
 		return err
+	case bucketGone(ae):
+		reportGone()
+
+		return nil
 	case ae != nil:
 		j.r.Fail("消した後の Bucket の版を列挙できない", ae.Fields...)
 
@@ -115,6 +125,11 @@ func (j *job) emptyBucket(b string) error {
 	j.r.OK("Bucket の版と delete marker を消し、残っていないことを読み直した", residueFields("s3-bucket", "", len(all))...)
 
 	return nil
+}
+
+// bucketGone は、S3 の拒否が Bucket の無いことを言っているかを返します。
+func bucketGone(ae *replica.Rejection) bool {
+	return ae != nil && replica.Field(ae.Fields, "code") == "NoSuchBucket"
 }
 
 // deleteVersions は、版と delete marker を1回の delete-objects で消し、応答の消えた数が渡した数と同じで、error が
@@ -159,21 +174,24 @@ func (j *job) deleteVersions(b string, batch []replica.ObjectVersion) error {
 }
 
 // abortUploads は、Bucket の途中の multipart の upload を中断します（残ると Bucket を消せない）。列挙の空の stdout は、
-// emptyBucket の列挙（replica.ParseVersions の空を許す呼び方）と同じく upload が無いと読む。
-func (j *job) abortUploads(b string) error {
+// emptyBucket の列挙（replica.ParseVersions の空を許す呼び方）と同じく upload が無いと読む。列挙が NoSuchBucket なら、
+// 何も出さずに gone を返す。
+func (j *job) abortUploads(b string) (gone bool, err error) {
 	out, ae, err := replica.Try(j.d.aws, replica.S3Args("list-multipart-uploads", b, j.o.region)...)
 
 	switch {
 	case err != nil:
-		return err
+		return false, err
+	case bucketGone(ae):
+		return true, nil
 	case ae != nil:
 		j.r.Fail("途中の multipart の upload を列挙できない", ae.Fields...)
 
-		return nil
+		return false, nil
 	}
 
 	if len(bytes.TrimSpace(out)) == 0 {
-		return nil
+		return false, nil
 	}
 
 	var body struct {
@@ -183,17 +201,17 @@ func (j *job) abortUploads(b string) error {
 		} `json:"Uploads"`
 	}
 	if err := json.Unmarshal(out, &body); err != nil {
-		return xerrors.Wrap(replica.ErrResponse, "s3api list-multipart-uploads")
+		return false, xerrors.Wrap(replica.ErrResponse, "s3api list-multipart-uploads")
 	}
 
 	for _, u := range body.Uploads {
 		if u.Key == "" || u.UploadID == "" {
-			return xerrors.Wrap(replica.ErrResponse, "s3api list-multipart-uploads: Key か UploadId がありません")
+			return false, xerrors.Wrap(replica.ErrResponse, "s3api list-multipart-uploads: Key か UploadId がありません")
 		}
 
 		_, ae, err := replica.Try(j.d.aws, replica.S3Args("abort-multipart-upload", b, j.o.region, "--key", u.Key, "--upload-id", u.UploadID)...)
 		if err != nil {
-			return err
+			return false, err
 		}
 
 		if ae != nil {
@@ -201,5 +219,5 @@ func (j *job) abortUploads(b string) error {
 		}
 	}
 
-	return nil
+	return false, nil
 }
