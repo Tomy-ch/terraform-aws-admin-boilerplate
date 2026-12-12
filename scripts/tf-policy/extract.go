@@ -7,10 +7,13 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/policyresult"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -83,6 +86,13 @@ func extractAll(out, want string, w io.Writer) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+
+	return extractList(out, jsonls, want, w)
+}
+
+// extractList は、jsonls の各 jsonl から Policy の入力を <out>/inputs/<name>.json に書き、件数を返します（extractAll と
+// 同じ判定）。
+func extractList(out string, jsonls []string, want string, w io.Writer) (int, error) {
 	inputs := filepath.Join(out, "inputs")
 	if err := os.MkdirAll(inputs, 0o750); err != nil {
 		return 0, xerrors.Wrapf(err, "%s の作成", inputs)
@@ -119,16 +129,118 @@ func extractAll(out, want string, w io.Writer) (int, error) {
 	return n, nil
 }
 
+// extractEnv は、宣言の root ごとに、この起動の <out>/env/runs の下の通常のファイルが一覧にちょうど1行ずつあり、入力の
+// 置き場に宣言に無い .json が無いことを確かめてから、その一覧の入力を <out>/env/inputs に書きます。違えば、名指して入力を
+// 書かずに errFailed です。
+func extractEnv(out, want string, decl map[string]envMockRoot, w io.Writer) (int, error) {
+	dir := filepath.Join(out, "env")
+	listed, err := readLines(filepath.Join(dir, "plans.txt"))
+	if err != nil {
+		return 0, err
+	}
+	seen := map[string]int{}
+	var bad []string
+	for _, p := range listed {
+		name := strings.TrimSuffix(filepath.Base(p), ".jsonl")
+		if _, ok := decl[name]; !ok || filepath.Clean(p) != filepath.Join(dir, "runs", name+".jsonl") || !regularFile(p) {
+			bad = append(bad, p+"（宣言の root の、この起動の出力ではない）")
+
+			continue
+		}
+		seen[name]++
+	}
+	for _, name := range slices.Sorted(maps.Keys(decl)) {
+		if seen[name] != 1 {
+			bad = append(bad, fmt.Sprintf("%s（一覧に %d 件）", name, seen[name]))
+		}
+	}
+	entries, err := os.ReadDir(filepath.Join(dir, "inputs"))
+	if err != nil && !os.IsNotExist(err) {
+		return 0, xerrors.Wrapf(errRead, "%v", err)
+	}
+	for _, e := range entries {
+		if name, ok := strings.CutSuffix(e.Name(), ".json"); ok {
+			if _, declared := decl[name]; !declared {
+				bad = append(bad, e.Name()+"（入力の置き場に残った、宣言に無い入力）")
+			}
+		}
+	}
+	if len(bad) > 0 {
+		return 0, xerrors.Wrapf(errFailed, "宣言の env の root の Policy の入力がそろいません（%s）", strings.Join(bad, " "))
+	}
+	n, err := extractList(dir, listed, want, w)
+	if err != nil {
+		return n, err
+	}
+	if n != len(decl) {
+		return n, xerrors.Wrapf(errFailed, "宣言の env の root の Policy の入力がそろいません（%d 件、宣言 %d 件）", n, len(decl))
+	}
+
+	return n, nil
+}
+
+// regularFile は、p が symlink でない通常のファイルかを返します。
+func regularFile(p string) bool {
+	info, err := os.Lstat(p)
+
+	return err == nil && info.Mode().IsRegular()
+}
+
+// writeNamespaces は、reference の入力に掛ける package（policy の木の規則を持つ package のうち、envNamespacePrefix で
+// 始まらないもの）を <out>/namespaces.txt に、env の root に掛ける package を <out>/env/namespaces.txt に書きます。
+// env の root に掛ける package が規則を持たないか、envNamespacePrefix で始まる package がどの env の root にも掛からなければ
+// errFailed です。
+func writeNamespaces(out, policy string, decl map[string]envMockRoot) error {
+	rules, err := policyresult.Rules(policy, os.ReadFile)
+	if err != nil {
+		return xerrors.Wrapf(errRead, "%v", err)
+	}
+	env := map[string]bool{}
+	for _, r := range decl {
+		for _, ns := range r.Namespaces {
+			if rules[ns] == 0 {
+				return xerrors.Wrapf(errFailed, "env の root に掛ける %s に deny contains がありません", ns)
+			}
+			env[ns] = true
+		}
+	}
+	for ns := range rules {
+		if strings.HasPrefix(ns, envNamespacePrefix) && !env[ns] {
+			return xerrors.Wrapf(errFailed, "%s はどの env の root にも掛かりません（宣言 env_mock_roots の namespaces に無い）", ns)
+		}
+	}
+	ref := referenceNamespaces(rules)
+	if len(ref) == 0 {
+		return xerrors.Wrap(errFailed, "reference の入力に掛ける package が0件です")
+	}
+	if err := os.WriteFile(filepath.Join(out, "namespaces.txt"), []byte(joinLines(ref)), 0o600); err != nil {
+		return xerrors.Wrapf(err, "%s の書き込み", filepath.Join(out, "namespaces.txt"))
+	}
+	p := filepath.Join(out, "env", "namespaces.txt")
+	if err := os.WriteFile(p, []byte(joinLines(slices.Sorted(maps.Keys(env)))), 0o600); err != nil {
+		return xerrors.Wrapf(err, "%s の書き込み", p)
+	}
+
+	return nil
+}
+
+// referenceNamespaces は、rules の package のうち envNamespacePrefix で始まらないもの（reference の入力に掛ける package）を
+// 辞書順で返します。
+func referenceNamespaces(rules map[string]int) []string {
+	return slices.DeleteFunc(slices.Sorted(maps.Keys(rules)), func(ns string) bool { return strings.HasPrefix(ns, envNamespacePrefix) })
+}
+
 func runExtract(args []string, w io.Writer) error {
 	fset := flag.NewFlagSet("tf-policy extract", flag.ContinueOnError)
 	fset.SetOutput(w)
 	out := fset.String("out", "", "tf-policy plan の -out")
-	declPath := fset.String("decl", "", "Policy の宣言（provider_format_version を読む）")
+	declPath := fset.String("decl", "", "Policy の宣言（provider_format_version と env_mock_roots を読む）")
+	policy := fset.String("policy", "", "Policy の木（conftest/plan）")
 	if err := fset.Parse(args); err != nil {
 		return xerrors.Wrapf(errUsage, "%v", err)
 	}
-	if *out == "" || *declPath == "" || fset.NArg() > 0 {
-		return xerrors.Wrap(errUsage, "tf-policy extract -out <dir> -decl <path>")
+	if *out == "" || *declPath == "" || *policy == "" || fset.NArg() > 0 {
+		return xerrors.Wrap(errUsage, "tf-policy extract -out <dir> -decl <path> -policy <dir>")
 	}
 	decl, err := os.ReadFile(filepath.Clean(*declPath))
 	if err != nil {
@@ -138,11 +250,22 @@ func runExtract(args []string, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	n, err := extractAll(*out, want, w)
+	envDecl, err := readEnvMockRoots(decl)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintf(w, "✅ Policy の入力 %d 件（reference の root ごとの plan）\n", n)
+	n, refErr := extractAll(*out, want, w)
+	m, envErr := extractEnv(*out, want, envDecl, w)
+	if err := xerrors.Join(refErr, envErr); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Join(*out, "env"), 0o750); err != nil {
+		return xerrors.Wrapf(err, "%s の作成", filepath.Join(*out, "env"))
+	}
+	if err := writeNamespaces(*out, *policy, envDecl); err != nil {
+		return err
+	}
+	fmt.Fprintf(w, "✅ Policy の入力 %d 件（reference の root ごとの plan）と、env の root の入力 %d 件\n", n, m)
 
 	return nil
 }
