@@ -104,7 +104,7 @@ plan_writes := [sprintf("%s/branch/*", [pb]), sprintf("%s/pr/*", [pb])]
 
 apply_identity_objects := array.concat(identity_keys, [sprintf("%s/apply/*", [pb])])
 
-apply_objects := array.concat(workload_keys, [sprintf("%s/*", [ab])])
+apply_objects := array.concat(workload_keys, [sprintf("%s/apply/*", [ab])])
 
 via_s3 := {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}}
 
@@ -145,7 +145,7 @@ apply_identity_policy := [
 apply_policy := [
 	{"Sid": "WriteWorkloadState", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": workload_keys[0]},
 	{"Sid": "LockWorkloadState", "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"], "Resource": workload_keys[1]},
-	{"Sid": "WriteWorkloadApplyOutput", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/*", [ab])},
+	{"Sid": "WriteWorkloadApplyOutput", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/apply/*", [ab])},
 	{"Sid": "DenyIdentityStateChange", "Effect": "Deny", "Action": "*", "Resource": identity_keys},
 ]
 
@@ -1431,7 +1431,7 @@ split_state_statements := [admin, read_write(a, workload_keys), read_write(ai, i
 
 output_reader := {"Sid": "PermissionSetsViaS3Read0", "Effect": "Allow", "Principal": {"AWS": "*"}, "Action": "kms:Decrypt", "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}}}
 
-split_output_statements := [admin, read_write(a, [sprintf("%s/*", [ab])]), read_write(ai, [sprintf("%s/apply/*", [pb])]), plan_write, output_reader]
+split_output_statements := [admin, read_write(a, [sprintf("%s/apply/*", [ab])]), read_write(ai, [sprintf("%s/apply/*", [pb])]), plan_write, output_reader]
 
 split_decl := with_state_backend({"output_key_policy": output_policy_address})
 
@@ -1458,7 +1458,7 @@ test_violation_output_key_extra_role if {
 }
 
 test_violation_output_key_missing_writer if {
-	msgs := messages_for(split_input(split_state_statements, [s | some s in split_output_statements; s != read_write(a, [sprintf("%s/*", [ab])])]), split_decl)
+	msgs := messages_for(split_input(split_state_statements, [s | some s in split_output_statements; s != read_write(a, [sprintf("%s/apply/*", [ab])])]), split_decl)
 	fixture.has("[PLAN-SBW-06] 出力の鍵の暗号操作を許す role", msgs)
 	fixture.has("[PLAN-SBW-10] apply_role の role", msgs)
 }
