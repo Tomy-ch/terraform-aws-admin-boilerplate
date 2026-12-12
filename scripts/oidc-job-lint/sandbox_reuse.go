@@ -307,7 +307,11 @@ func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lin
 	}
 	for _, name := range reuseOutputs {
 		if !seen[name] {
-			findings = append(findings, finding(reuse.Number, "照合の job %s の outputs に %s: ${{ steps.reuse.outputs.%s }} を置いてください。apply の job と判定がそれを読みます", reuse.ID, name, name))
+			reader := "判定"
+			if name == "decision" {
+				reader = "apply の job と判定"
+			}
+			findings = append(findings, finding(reuse.Number, "照合の job %s の outputs に %s: ${{ steps.reuse.outputs.%s }} を置いてください。%sがそれを読みます", reuse.ID, name, name, reader))
 		}
 	}
 	return findings

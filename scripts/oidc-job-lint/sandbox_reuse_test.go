@@ -290,8 +290,8 @@ func Test_checkReuseOutputs(t *testing.T) {
 		assert.Empty(t, check(t, sandboxTree()))
 	})
 	for name, c := range map[string]struct{ from, to, want string }{
-		"decision を外す":       {"      decision: ${{ steps.reuse.outputs.decision }}\n", "", "outputs に decision:"},
-		"source-run を外す":     {"      source-run: ${{ steps.reuse.outputs.source-run }}\n", "", "outputs に source-run:"},
+		"decision を外す":       {"      decision: ${{ steps.reuse.outputs.decision }}\n", "", "outputs に decision: ${{ steps.reuse.outputs.decision }} を置いてください。apply の job と判定がそれを読みます"},
+		"source-run を外す":     {"      source-run: ${{ steps.reuse.outputs.source-run }}\n", "", "outputs に source-run: ${{ steps.reuse.outputs.source-run }} を置いてください。判定がそれを読みます"},
 		"source-attempt を外す": {"      source-attempt: ${{ steps.reuse.outputs.source-attempt }}\n", "", "outputs に source-attempt:"},
 		"source-sha を外す":     {"      source-sha: ${{ steps.reuse.outputs.source-sha }}\n", "", "outputs に source-sha:"},
 		"source-pr を外す":      {"      source-pr: ${{ steps.reuse.outputs.source-pr }}\n", "", "outputs に source-pr:"},

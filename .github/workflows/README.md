@@ -438,7 +438,8 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
   - 照合の結果は `decision`（apply の job が読む指示）と、省くときの成功元の run・attempt・SHA・Pull Request である。
     成功元を特定したときだけ `decision=reuse`、成功が無ければ `decision=apply` で、apply の job は `decision == 'apply'`
     のときだけ走る。記録を読み切れなければ照合の job を失敗にし、apply も判定も通らない。照合器は Pull Request の
-    base の木のものが走るので、この動作は base のデプロイブランチにこの照合器が入った後の昇格から効く
+    base の木のものが走るので、この動作は base のデプロイブランチにこの照合器が入った後の昇格から効く。base の木に
+    入口（`ci-sandbox-reuse:`・`ci-sandbox-judge:`）が無ければ、照合の job か判定の job が失敗し、昇格は止まる
 - **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は照合の job と
   同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
   合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
