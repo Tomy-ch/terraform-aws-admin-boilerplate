@@ -7,10 +7,10 @@
 //	tf-local plan-header
 //	    plan の log の1行目（plan した commit と、作業ツリーに未コミットの変更があるか）を出す
 //	tf-local policy-result -namespace <ns> -rego <file> <conftest.json>
-//	tf-local policy-result -policy <dir> <conftest.json>
+//	tf-local policy-result -policy <dir> [-decl <decl.json> -target reference|env] <conftest.json>
 //	    `conftest test -o json` の結果から、名前空間の規則の評価件数と違反を読む。違反が無いのに
 //	    評価が rego の `deny contains` の数でなければ失敗する。-policy は dir の下の rego を走査して、
-//	    package ごとに突き合わせる
+//	    package ごとに突き合わせる。-target は、掛けた先（reference の入力か、宣言 env_mock_roots の env の root の入力か）の package だけを突き合わせる
 //	tf-local sso-login -profile <profile>
 //	    profile の IAM Identity Center の session を、aws sso login を人の端末につないで取り直す
 //

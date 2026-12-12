@@ -306,8 +306,9 @@ func buildCase(dir, policy string, planDecl, layerDecl []byte, c canaryCase) err
 	return nil
 }
 
-// copyPolicy は、Policy の木を dst へ写し、canaryExcluded に当たる rego を外します。各パターンが1件以上に
-// 当たらなければ失敗します —— 名前の変わった Policy を外し損ねると、canary の ok が宣言の欠けで落ちる。
+// copyPolicy は、Policy の木を dst へ写し、canaryExcluded に当たる rego と、package が envNamespacePrefix で始まる rego
+// （env の root の入力にだけ掛ける Policy とそのテスト。置き場に依らない）を外します。各パターンが1件以上に当たらなければ
+// 失敗します —— 名前の変わった Policy を外し損ねると、canary の ok が宣言の欠けで落ちる。
 func copyPolicy(src, dst string) error {
 	root, err := os.OpenRoot(src)
 	if err != nil {
@@ -331,6 +332,9 @@ func copyPolicy(src, dst string) error {
 		raw, err := root.ReadFile(p)
 		if err != nil {
 			return err
+		}
+		if m := packageLine.FindSubmatch(raw); m != nil && strings.HasPrefix(string(m[1]), envNamespacePrefix) {
+			return nil
 		}
 
 		return writeText(filepath.Join(dst, filepath.FromSlash(p)), string(raw))
@@ -431,19 +435,19 @@ func policyChain(dir, data, verifyStep string, tool toolFunc, verified map[strin
 	if code != 0 {
 		return out.String(), xerrors.Wrapf(errFailed, "非推奨の引数を取り出せません: exit status %d", code)
 	}
-	var result bytes.Buffer
-	test := tool(context.Background(), dir, env, stepConftest)
-	test.Stdout, test.Stderr = &result, &out
-	if _, err := toolrun.Exec(test); err != nil {
-		return out.String(), xerrors.Wrap(err, "conftest test")
-	}
 	rules, err := policyresult.Rules(filepath.Join(dir, "rego"), os.ReadFile)
 	if err != nil {
 		fmt.Fprintf(&out, "%v\n", err)
 
 		return out.String(), err
 	}
-	entries, err := policyresult.Parse(result.Bytes())
+	namespaces := referenceNamespaces(rules)
+	result, err := applyPolicy(filepath.Join(dir, "apply"), filepath.Join(dir, "rego"), namespaces, filepath.Join(outDir, "inputs"),
+		filepath.Join(dir, "data.json"), filepath.Join(dir, "layer.json"), filepath.Join(outDir, "provider-schema.json"), &out, tool)
+	if err != nil {
+		return out.String(), xerrors.Wrap(err, "conftest test")
+	}
+	entries, err := policyresult.Parse(result)
 	if err != nil {
 		fmt.Fprintf(&out, "%v\n", err)
 

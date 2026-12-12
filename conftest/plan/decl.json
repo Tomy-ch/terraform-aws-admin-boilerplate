@@ -780,6 +780,24 @@
       "budget_action": "aws_budgets_budget_action",
       "anomaly_subscription": "aws_ce_anomaly_subscription"
     },
+    "env_mock_roots": {
+      "env-security": { "dir": "env/security", "namespaces": ["plan.env_guardduty_wiring"] },
+      "env-log-archive": { "dir": "env/log-archive", "namespaces": ["plan.env_guardduty_wiring"] }
+    },
+    "guardduty_wiring": {
+      "security_root": "env-security",
+      "destination": "module.security_tooling.module.finding_export.aws_guardduty_publishing_destination.this",
+      "regions": ["ap-northeast-1", "us-east-1"],
+      "destination_arn": "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an",
+      "log_archive_root": "env-log-archive",
+      "bucket_policy": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_policy.this",
+      "statement": "AWSGuardDutyWrite",
+      "source_account": "333333333333",
+      "source_arns": [
+        "arn:aws:guardduty:ap-northeast-1:333333333333:detector/76d10d5cf15afcdec2638ed96b47dec7",
+        "arn:aws:guardduty:us-east-1:333333333333:detector/2ad10d5cec78e42c477f23c8bceafa17"
+      ]
+    },
     "network_foundation": {
       "vpc": "module.network_foundation.module.vpc.aws_vpc.this",
       "default_security_group": "module.network_foundation.module.vpc.aws_default_security_group.this",
