@@ -11,8 +11,8 @@
 // 検査を走らせるかどうかの条件は gate だけが持ち、gate が呼ぶ検査は call-<name> の job として同じ run に並びます。
 // gate の needs と call-* の集合が宣言からずれると、gate は呼ばれなかった検査を見ないまま判定します。
 //
-// sandbox への apply の context は、apply の job ではなく、同じ workflow の apply の job のすべてを待つ判定の job が
-// 報告します（ADR-0603 決定33）。apply の job を直接 required にすると、skip された job が成功として数えられます。
+// sandbox への apply の context は、apply の job ではなく、同じ workflow の照合の job と apply の job のすべてを待つ判定の
+// job が報告します（ADR-0603 決定33）。apply の job を直接 required にすると、skip された job が成功として数えられます。
 //
 // 検査の入力は保護設定の宣言と検査の宣言そのものです。検査が独自の一覧を持つと、宣言を変えたときに片方だけが
 // 動きます。
@@ -31,6 +31,7 @@ import (
 	"slices"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
@@ -95,6 +96,7 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 	fs.SetOutput(out)
 	rulesetsDir := fs.String("rulesets", defaultRulesetsDir, "役割ごとの ruleset の宣言を置くディレクトリ")
 	checksPath := fs.String("checks", checksdecl.File, "gate が呼ぶ検査と path の対応の宣言のパス")
+	branchesPath := fs.String("branches", branchdecl.File, "分岐のパターンの宣言のパス")
 	workflowsDir := fs.String("workflows", defaultWorkflowsDir, "workflow を探すディレクトリ")
 	if err := fs.Parse(args); err != nil {
 		return xerrors.Wrap(err, "引数の解釈")
@@ -117,6 +119,11 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 		return xerrors.Wrapf(checksdecl.ErrNoChecks, "%s: scope が tree で required の検査がありません（線の検証が何も見ません）", *checksPath)
 	}
 
+	branches, err := branchdecl.Read(*branchesPath)
+	if err != nil {
+		return xerrors.Wrap(err, "分岐のパターンの宣言の読み取り")
+	}
+
 	tree, err := files()
 	if err != nil {
 		return err
@@ -135,7 +142,7 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 		return err
 	}
 	findings := gateFindings(gateInput{
-		contexts: contexts, decl: decl, checksPath: *checksPath, workflowsDir: *workflowsDir, rulesetsDir: *rulesetsDir,
+		contexts: contexts, decl: decl, branches: branches, checksPath: *checksPath, workflowsDir: *workflowsDir, rulesetsDir: *rulesetsDir,
 		download: download,
 	}, sources)
 	findings = append(findings, pathFindings(decl, *checksPath, tree)...)

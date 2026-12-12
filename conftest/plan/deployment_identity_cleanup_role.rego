@@ -610,8 +610,13 @@ usecase_required("state-backend", prefix) := {
 	statement(["kms:ScheduleKeyDeletion"], [key_arn], usecase_tag_condition("state-backend", prefix)),
 	statement(["kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s*-%s-%s", [partition, region, account, prefix, cfg.env, n]) | some n in ["tfstate", "tfoutput"]], {}),
 	statement(["kms:DeleteAlias"], [key_arn], usecase_tag_condition("state-backend", prefix)),
-	statement(["iam:DeleteRole", "iam:GetRole"], [sprintf("arn:%s:iam::%s:role/%s*-%s-ci-*", [partition, account, prefix, cfg.env])], {}),
+	statement(["iam:DeleteRole"], [role], usecase_tag_condition("state-backend", prefix)),
+	statement(["iam:GetRole"], [role], {
+		"StringLikeIfExists": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
+		"StringEqualsIfExists": {sprintf("aws:ResourceTag/%s", [tags.usecase]): "state-backend"},
+	}),
 } if {
+	role := sprintf("arn:%s:iam::%s:role/%s*-%s-ci-*", [partition, account, prefix, cfg.env])
 	buckets := [sprintf("arn:%s:s3:::%s*-%s-%s-%s-%s-an", [partition, prefix, cfg.env, n, account, region]) | some n in ["tfstate", "tfplan", "tfapply"]]
 }
 

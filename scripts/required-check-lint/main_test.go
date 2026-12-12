@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
 	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
@@ -41,7 +43,9 @@ var errListFixture = xerrors.New("一覧を得られません")
 // validTree は、すべての不変条件を満たす最小の木。ケースは、ここから1か所だけを差し替える。
 func validTree() map[string]string {
 	return map[string]string{
-		"rulesets/common.json":       `{"rules": [{"type": "deletion"}]}`,
+		"rulesets/common.json": `{"rules": [{"type": "deletion"}]}`,
+		"branches.json": `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "main", "release_base": true}],
+  "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`,
 		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate"}]}}]}`,
 		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check"}, {"context": "line-gate"}]}}]}`,
 		"checks.json": `{"checks": [
@@ -99,6 +103,16 @@ jobs:
 jobs:
   deploy-source-check:
     runs-on: x
+    steps:
+      - uses: actions/checkout@0000000000000000000000000000000000000000
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+      - env:
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: make deploy-source-check RUNNER_MODE=host
 `,
 		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n",
 		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n",
@@ -126,6 +140,7 @@ func runArgs(root string) []string {
 	return []string{
 		"-rulesets", filepath.Join(root, "rulesets"),
 		"-checks", filepath.Join(root, "checks.json"),
+		"-branches", filepath.Join(root, "branches.json"),
 		"-workflows", filepath.Join(root, "wf"),
 	}
 }
@@ -136,6 +151,7 @@ func sandboxArgs(t *testing.T, tree sandboxfixture.Tree) []string {
 	return []string{
 		"-rulesets", filepath.Join(root, sandboxfixture.RulesetsDir),
 		"-checks", filepath.Join(root, sandboxfixture.ChecksFile),
+		"-branches", filepath.Join(root, sandboxfixture.BranchesFile),
 		"-workflows", filepath.Join(root, sandboxfixture.WorkflowsDir),
 	}
 }
@@ -150,8 +166,8 @@ func Test_run(t *testing.T) {
 		t.Run("ruleset の sandbox への apply を報告する判定の job が形を満たす", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out))
-			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 7 件")
+			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out), out.String())
+			assert.Contains(t, out.String(), "ruleset の required context 5 件、検査 1 件と workflow 8 件")
 		})
 
 		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
@@ -183,7 +199,7 @@ func Test_run(t *testing.T) {
 
 		t.Run("判定の job が apply の job を1つ待たなければ落ちる", func(t *testing.T) {
 			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "    needs: [apply-sandbox-identity, apply-sandbox-workload]\n", "    needs: [apply-sandbox-workload]\n")
+			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n", "    needs: [sandbox-apply-reuse, apply-sandbox-workload]\n")
 			var out bytes.Buffer
 			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "の needs: に `apply-sandbox-identity` がありません")
@@ -277,6 +293,24 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "pr-gate.yaml がありません")
 		})
 
+		// 入口が新しい検査を呼ばなくなっても、関数を直接呼ぶテストは緑のままである。
+		t.Run("出所の検査の step の BASE_REF が Pull Request の base でなければ、入口で落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := validTree()
+			tree["wf/deploy-gate.yaml"] = strings.Replace(tree["wf/deploy-gate.yaml"], "BASE_REF: ${{ github.base_ref }}", "BASE_REF: develop", 1)
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "出所の検査の job `deploy-source-check` の `make deploy-source-check RUNNER_MODE=host` の step の env は")
+		})
+
+		t.Run("Pull Request の workflow の plan の本体に宣言の context が無ければ、入口で落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := treeWith(map[string]string{"wf/extra.yaml": "on:\n  pull_request:\njobs:\n  extra-plan:\n    runs-on: x\n    steps:\n      - run: make ci-plan-dev-workload RUNNER_MODE=host\n"})
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "job `extra-plan` は Pull Request で make ci-plan-dev-workload を走らせますが")
+		})
+
 		t.Run("線の ruleset の違反は、-rulesets のディレクトリの lines.json へ報告する", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, treeWith(map[string]string{
@@ -327,6 +361,8 @@ func Test_run(t *testing.T) {
 			"checks.json を解釈できなければ読めない": {map[string]string{"checks.json": "nope"}, checksdecl.ErrDecl},
 			"検査が0件なら0件":                 {map[string]string{"checks.json": `{"checks": []}`}, checksdecl.ErrNoChecks},
 			"線の検証の検査が0件なら0件":            {map[string]string{"checks.json": `{"checks": [{"name": "b", "workflow": "b.yaml", "paths": [], "scope": "change", "required": true}]}`}, checksdecl.ErrNoChecks},
+			// 宛先ごとの印の集合は branches.json で展開する。読めないまま通すと、起動先と required の宛先を照らさない。
+			"branches.json を解釈できなければ読めない": {map[string]string{"branches.json": "nope"}, branchdecl.ErrDeclaration},
 		} {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
@@ -334,6 +370,12 @@ func Test_run(t *testing.T) {
 				require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), c.want)
 			})
 		}
+
+		t.Run("branches.json が無ければ成功で返らない", func(t *testing.T) {
+			t.Parallel()
+			root := writeFixture(t, treeWith(map[string]string{"branches.json": ""}))
+			require.ErrorIs(t, run(runArgs(root), treeFiles, &bytes.Buffer{}), fs.ErrNotExist)
+		})
 
 		t.Run("木のファイルが0件なら0件", func(t *testing.T) {
 			t.Parallel()

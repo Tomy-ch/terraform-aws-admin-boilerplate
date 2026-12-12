@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/replica"
 	"terraform-aws-boilerplate/scripts/lib/replica/replicatest"
 
@@ -237,6 +238,61 @@ func Test_job_emptyBucket(t *testing.T) {
 		assert.Len(t, h.aws.Calls, 1)
 	})
 
+	noSuchBucket := func(op string) replicatest.Result {
+		return replicatest.CLIFailure("An error occurred (NoSuchBucket) when calling the " + op + " operation: x")
+	}
+
+	t.Run("最初の列挙が通り、upload の列挙で NoSuchBucket なら、既に無いと読み、消さない", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, map[string]replicatest.Result{
+			"s3api list-object-versions " + stateBucket:   versionList(t, []replica.ObjectVersion{{Key: "a", VersionID: "1"}}, nil),
+			"s3api list-multipart-uploads " + stateBucket: noSuchBucket("ListMultipartUploads"),
+		})
+
+		out, err, res := empty(t, h)
+		require.NoError(t, err)
+		require.NoError(t, res)
+		assert.Equal(t, "✅ Bucket は既に無い\n診断: kind=residue; resource=s3-bucket; count=0\n", out)
+		assert.Equal(t, []string{
+			"s3api list-object-versions --bucket " + stateBucket + tail,
+			"s3api list-multipart-uploads --bucket " + stateBucket + tail,
+		}, h.aws.Calls)
+	})
+
+	t.Run("最初の列挙が通り、読み直しで NoSuchBucket なら、既に無いと読む", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, map[string]replicatest.Result{"s3api delete-objects " + stateBucket: {Out: `{"Deleted":[{}]}`}})
+		emptied(t, h, stateBucket, versionList(t, []replica.ObjectVersion{{Key: "a", VersionID: "1"}}, nil), noSuchBucket("ListObjectVersions"))
+
+		out, err, res := empty(t, h)
+		require.NoError(t, err)
+		require.NoError(t, res)
+		assert.Equal(t, "✅ Bucket は既に無い\n診断: kind=residue; resource=s3-bucket; count=0\n", out)
+		assert.Equal(t, []string{
+			"s3api list-object-versions --bucket " + stateBucket + tail,
+			"s3api list-multipart-uploads --bucket " + stateBucket + tail,
+			"s3api delete-objects --bucket " + stateBucket + ` --delete {"Objects":[{"Key":"a","VersionId":"1"}],"Quiet":false}` + tail,
+			"s3api list-object-versions --bucket " + stateBucket + tail,
+		}, h.aws.Calls)
+	})
+
+	t.Run("upload の列挙で aws を起動できなければ replica.ErrAWS で、消さない", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, map[string]replicatest.Result{
+			"s3api list-object-versions " + stateBucket:   versionList(t, []replica.ObjectVersion{{Key: "a", VersionID: "1"}}, nil),
+			"s3api list-multipart-uploads " + stateBucket: {Err: replica.ErrAWS},
+		})
+
+		out, err, res := empty(t, h)
+		require.ErrorIs(t, err, replica.ErrAWS)
+		require.NoError(t, res)
+		assert.Empty(t, out)
+		assert.Len(t, h.aws.Calls, 2)
+	})
+
 	t.Run("消した後も残っていれば NG", func(t *testing.T) {
 		t.Parallel()
 
@@ -355,14 +411,52 @@ func Test_job_deleteVersions(t *testing.T) {
 	})
 }
 
+func Test_bucketGone(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		ae   *replica.Rejection
+		want bool
+	}{
+		"拒否が無ければ false":        {nil, false},
+		"NoSuchBucket なら true": {&replica.Rejection{Fields: []publicdiag.Field{{Name: "code", Value: "NoSuchBucket"}}}, true},
+		"ほかの code なら false":    {&replica.Rejection{Fields: []publicdiag.Field{{Name: "code", Value: "AccessDenied"}}}, false},
+		"欄の無い拒否なら false":       {&replica.Rejection{}, false},
+		"code の無い拒否なら false":   {&replica.Rejection{Fields: []publicdiag.Field{{Name: "kind", Value: "cli"}}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, bucketGone(c.ae))
+		})
+	}
+}
+
+// abortGone は、abortUploads を走らせ、gone も返す。
+func abortGone(t *testing.T, r map[string]replicatest.Result) (*harness, string, bool, error, error) {
+	t.Helper()
+
+	var gone bool
+
+	h := newHarness(t, r)
+	out, err, res := runJob(t, h, awsOpts("empty-versions"), func(j *job) error {
+		var err error
+		gone, err = j.abortUploads(stateBucket)
+
+		return err
+	})
+
+	return h, out, gone, err, res
+}
+
 func Test_job_abortUploads(t *testing.T) {
 	t.Parallel()
 
 	abort := func(t *testing.T, r map[string]replicatest.Result) (*harness, string, error, error) {
 		t.Helper()
 
-		h := newHarness(t, r)
-		out, err, res := runJob(t, h, awsOpts("empty-versions"), func(j *job) error { return j.abortUploads(stateBucket) })
+		h, out, gone, err, res := abortGone(t, r)
+		assert.False(t, gone)
 
 		return h, out, err, res
 	}
@@ -427,6 +521,19 @@ func Test_job_abortUploads(t *testing.T) {
 			"s3api abort-multipart-upload " + stateBucket + " k": {Err: replica.ErrAWS},
 		})
 		require.ErrorIs(t, err, replica.ErrAWS)
+	})
+
+	t.Run("列挙が NoSuchBucket なら gone を返し、判定を出さない", func(t *testing.T) {
+		t.Parallel()
+
+		h, out, gone, err, res := abortGone(t, map[string]replicatest.Result{
+			listKey: replicatest.CLIFailure("An error occurred (NoSuchBucket) when calling the ListMultipartUploads operation: x"),
+		})
+		require.NoError(t, err)
+		require.NoError(t, res)
+		assert.True(t, gone)
+		assert.Empty(t, out)
+		assert.Len(t, h.aws.Calls, 1)
 	})
 
 	t.Run("列挙が拒まれれば NG", func(t *testing.T) {

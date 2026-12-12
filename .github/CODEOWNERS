@@ -38,8 +38,8 @@ scripts/repo-settings/                @Tomy-ch
 .github/workflows/repo-settings.yaml  @Tomy-ch
 
 # Pull Request の gate と線の検証（ADR-0603 決定17・37）、役割ごとの ruleset の宣言（決定35）。検査の paths を狭めても、
-# required を false にしても、gate はその宣言どおりに判定して通る。deploy-gate.yaml の deploy-source-check は base の commit の
-# コードと宣言で判定するが、job の定義は Pull Request の側のものである（ADR-0603 の保証しないこと）。
+# required を false にしても、gate はその宣言どおりに判定して通る。deploy-gate.yaml と deploy-gate-<env>.yaml の出所の検査は
+# base の commit のコードと宣言で判定するが、job の定義は Pull Request の側のものである（ADR-0603 の保証しないこと）。
 .github/settings/checks.json          @Tomy-ch
 .github/settings/rulesets/            @Tomy-ch
 scripts/lib/checksdecl/               @Tomy-ch
@@ -47,6 +47,12 @@ scripts/ci-gate/                      @Tomy-ch
 .github/workflows/pr-gate.yaml        @Tomy-ch
 .github/workflows/line-verify.yaml    @Tomy-ch
 .github/workflows/deploy-gate.yaml    @Tomy-ch
+.github/workflows/deploy-gate-admin.yaml @Tomy-ch
+.github/workflows/deploy-gate-security.yaml @Tomy-ch
+.github/workflows/deploy-gate-log-archive.yaml @Tomy-ch
+.github/workflows/deploy-gate-dev.yaml @Tomy-ch
+.github/workflows/deploy-gate-stg.yaml @Tomy-ch
+.github/workflows/deploy-gate-prd.yaml @Tomy-ch
 
 # Trivy の秘密の走査（gate の合否に数えない）と、走査の定期実行とその失敗と検出の通知。通知の job を通知の系統の宣言ごと
 # 外しても、検査は通る。

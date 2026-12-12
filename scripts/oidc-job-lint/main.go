@@ -42,7 +42,8 @@
 //     比べる値の出所（refusalEnv）の名前と文字列の値をちょうど1つずつ持ち、ほかには ACCOUNT_ID の secret だけを持つ。
 //     step のキーは name・id・env・run だけ（refusalKeys）で、CR を含む行を持たない —— 行で読むと、ほかのキーの値や
 //     別の mapping に書いた行を env: と取り違え、エスケープや明示のキーで書いた if: を見落とす
-//   - plan の job は、workflow の起動が workflow_call だけか、deploy-gate.yaml の pull_request だけで、id が refuse-untrusted で if: と continue-on-error: を持たない step を
+//   - plan の job は、workflow の起動が workflow_call だけか、deploy-gate-<env>.yaml（<env> は資格情報の CI_ENV）の、
+//     印 `# branch-set: deploy-env:<env>` の branches を持つ pull_request だけで、id が refuse-untrusted で if: と continue-on-error: を持たない step を
 //     資格情報の取得より前に置き（ADR-0602 決定14）、terraform を `make ci-plan-*` でだけ、ちょうど1回走らせる
 //     （lock を取らない経路。ADR-0604 決定8）。資格情報を取った後で plan の入口より前に
 //     `make ci-assume-denied CI_ENV=<env> RUNNER_MODE=host` だけの run: をちょうど1回持ち、その CI_ENV は資格情報と
@@ -73,7 +74,10 @@
 //     concurrency を1つ置いて job には置かず、資格情報の前に refuse-untrusted と refuse-stale の step を置き（refuse-stale は
 //     Pull Request の head の branch の先頭と head の commit を比べる）、needs に検出・順序・層・root の検査と、base の
 //     commit で make deploy-source-check を走らせる job を持ち、if: は印 `# branch-set: lines` で head の branch を線に
-//     限り、apply する木を Pull Request の head の commit で checkout し、同じ workflow に revert-plan を置かない。名前
+//     限り、apply する木を Pull Request の head の commit で checkout し、同じ workflow に revert-plan を置かない。さらに
+//     needs に照合の job（make ci-sandbox-reuse を走らせる job）をちょうど1つ持ち、if: で照合の成功と
+//     decision == 'apply' を要求し、apply の step の名前に Pull Request の記録を持つ。照合の job は資格情報を持たず、
+//     前提の検査の job を待ち、拒否の step の後に base の commit で照合する（checkSandboxReuse。ADR-0601 決定4）。名前
 //     （CI_ENV が validation の env）と種類（pull-requests）の片方だけを満たす apply の job と、pull-requests の
 //     environment を使う apply でない job は違反にする（ADR-0601 決定3・4、ADR-0602 決定14）。検証の器の env の lock の
 //     解除の job は deploy_from が deploy-env-branches の environment を使い、その environment はほかの job が使わない
@@ -157,10 +161,7 @@ const (
 	refuseUntrusted         = "refuse-untrusted"
 	refuseStale             = "refuse-stale"
 	refuseOffDefault        = "refuse-off-default"
-	// deployGateFile は、pull_request で起動して plan の job を持てる唯一の workflow（デプロイブランチへ入る Pull Request
-	// の検査）。線の Pull Request の plan は、gate が workflow_call で呼ぶ workflow が持つ。
-	deployGateFile    = "deploy-gate.yaml"
-	eventWorkflowCall = "workflow_call"
+	eventWorkflowCall       = "workflow_call"
 	// deployFromPullRequests は、Pull Request の ref だけを許す environment の種類（repo-settings の宣言の値）。
 	deployFromPullRequests = "pull-requests"
 	// deployFromDeployEnvBranches は、env を持つデプロイブランチだけを許す environment の種類。検証の器の env の
@@ -864,8 +865,12 @@ func jobKind(job workflow.Job, role string) string {
 
 func checkPlan(job workflow.Job, cred workflow.Line, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
-	if keys := triggerNames(w.on); !planTriggerAllowed(w.file, keys) {
-		findings = append(findings, finding(w.onLine, "plan の job を持つ workflow の起動は、workflow_call だけか、%s の pull_request だけにしてください（%s）", deployGateFile, strings.Join(keys, ", ")))
+	env := ""
+	if m := ciEnv.FindStringSubmatch(cred.Text); m != nil {
+		env = m[1]
+	}
+	if keys := triggerNames(w.on); !planTriggerAllowed(w, keys, env) {
+		findings = append(findings, finding(w.onLine, "plan の job を持つ workflow の起動は、workflow_call だけか、deploy-gate-<env>.yaml（<env> は資格情報の CI_ENV）の、印 `# branch-set: %s<env>` の branches を持つ pull_request だけにしてください（%s）", workflow.SetDeployEnvOf, strings.Join(keys, ", ")))
 	}
 	findings = append(findings, checkRefusal(job, cred, refuseUntrusted, finding)...)
 	findings = append(findings, checkRefusalContent(job, refuseUntrusted, false, finding)...)
@@ -873,14 +878,35 @@ func checkPlan(job workflow.Job, cred workflow.Line, w workflowInfo, finding fun
 	return append(findings, checkTerraform(job, cientry.Plan, finding)...)
 }
 
-// planTriggerAllowed は、plan の job を持つ workflow の起動のイベント keys が、workflow_call だけか、file が
-// deployGateFile で plan の種別の起動のイベント（pull_request）だけであるかを返します。workflow_call だけの workflow の
-// 呼び出し元は checkCallees が限る。
-func planTriggerAllowed(file string, keys []string) bool {
+// planTriggerAllowed は、plan の job を持つ workflow w の起動のイベント keys が、workflow_call だけか、plan の種別の
+// 起動のイベント（pull_request）だけであるかを返します。pull_request で起動するのは、env（資格情報の CI_ENV）の
+// デプロイブランチ宛の Pull Request の plan の workflow（deploy-gate-<env>.yaml）で、pull_request の branches の印が
+// deploy-env:<env> のものに限る。ほかの宛先で起動すると、同じ名前の required の check が skip で付き、同じ commit の
+// 別の Pull Request の required を成功として満たす（ADR-0603 決定38 と同じ理由）。印の集合が ruleset の required と
+// 一致することは required-check-lint が見る。workflow_call だけの workflow の呼び出し元は checkCallees が限る。
+func planTriggerAllowed(w workflowInfo, keys []string, env string) bool {
 	if slices.Equal(keys, []string{eventWorkflowCall}) {
 		return true
 	}
-	return filepath.Base(file) == deployGateFile && eventsAllowed(keys, kindOf[cientry.Plan])
+	m := deployGateEnvFile.FindStringSubmatch(filepath.Base(w.file))
+	if m == nil || m[1] != env || !eventsAllowed(keys, kindOf[cientry.Plan]) {
+		return false
+	}
+	markers := 0
+	for _, l := range w.on[cientry.EventPullRequest] {
+		code, comment := workflow.StripComment(l.Text)
+		switch {
+		case pushPaths.MatchString(code) || branchesIgnore.MatchString(code):
+			return false
+		case prBranches.MatchString(code):
+			mk := workflow.SetMarker.FindStringSubmatch(comment)
+			if mk == nil || mk[1] != workflow.SetDeployEnvOf+env {
+				return false
+			}
+			markers++
+		}
+	}
+	return markers == 1
 }
 
 func reusableCall(job workflow.Job) (string, int, bool) {
@@ -1073,6 +1099,7 @@ func checkSandboxApply(job workflow.Job, cred workflow.Line, w workflowInfo, fin
 	findings = append(findings, checkSandboxRefusal(job, finding)...)
 	findings = append(findings, checkSandboxIf(job, finding)...)
 	findings = append(findings, checkSandboxCheckout(job, w.jobs, finding)...)
+	findings = append(findings, checkSandboxReuse(job, w, finding)...)
 	if i := slices.IndexFunc(w.jobs, func(j workflow.Job) bool { return j.ID == revertPlanJob }); i >= 0 {
 		findings = append(findings, finding(w.jobs[i].Number, "sandbox の apply の workflow に %s を置かないでください。sandbox には戻す先のデプロイブランチがありません", revertPlanJob))
 	}
@@ -1660,7 +1687,7 @@ func checkSandboxCheckout(job workflow.Job, jobs []workflow.Job, finding func(in
 	for _, n := range needs(job) {
 		i := slices.IndexFunc(jobs, func(j workflow.Job) bool { return j.ID == n })
 		switch {
-		case i < 0 || upstreamApply(job, jobs[i]):
+		case i < 0 || upstreamApply(job, jobs[i]) || runsReuse(jobs[i]):
 		case runsGate(jobs[i], sourceGate):
 			findings = append(findings, checkoutAt(jobs[i], sandboxBaseSHA, finding)...)
 		default:
@@ -1966,6 +1993,9 @@ func checkUnlockEntry(job workflow.Job, finding func(int, string, ...any) lintre
 // envWord は env の名前の形。log-archive のようにハイフンで区切った語も env の名前である。
 const envWord = `[a-z0-9]+(?:-[a-z0-9]+)*`
 
+// deployGateEnvFile は、デプロイブランチ宛の Pull Request の、宛先ごとの workflow の名前。1つ目の部分一致が env である。
+var deployGateEnvFile = regexp.MustCompile(`^deploy-gate-(` + envWord + `)\.yaml$`)
+
 var entryNames = func() string {
 	kinds := cientry.Kinds()
 	names := make([]string, len(kinds))
@@ -2253,6 +2283,10 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, downloa
 			upstream = append(upstream, jobs[i])
 			continue
 		}
+		// 照合の job の形と if: の項は checkSandboxReuse が見る。
+		if i >= 0 && sandbox && runsReuse(jobs[i]) {
+			continue
+		}
 		if i >= 0 && sandbox && runsGate(jobs[i], sourceGate) {
 			g := sourceGate
 			g.inline = download
@@ -2338,7 +2372,7 @@ func checkUpstream(job workflow.Job, jobs []workflow.Job, finding func(int, stri
 
 // allowedNeeds は、資格情報を取る job の needs に置ける job の形を、違反の文のために並べます。
 func allowedNeeds() string {
-	parts := make([]string, 0, 5+len(applyGates))
+	parts := make([]string, 0, 6+len(applyGates))
 	parts = append(parts, fmt.Sprintf("%s（%s）", detectionGate.label, detectionGate.check))
 	for _, g := range applyGates {
 		parts = append(parts, fmt.Sprintf("%s（%s）", g.label, g.check))
@@ -2346,6 +2380,7 @@ func allowedNeeds() string {
 	parts = append(parts, "workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）")
 	parts = append(parts, fmt.Sprintf("drift の job に限り %s（%s）", targetGate.label, targetGate.check))
 	parts = append(parts, fmt.Sprintf("sandbox の apply の job に限り%s（%s）", sourceGate.label, sourceGate.check))
+	parts = append(parts, "sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）")
 	parts = append(parts, "掃除の job に限り同じ workflow の検証の job（make ci-test-*）")
 	return strings.Join(parts, "・")
 }
