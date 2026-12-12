@@ -185,7 +185,15 @@ func triggerPatterns(b branches, set string) ([]string, error) {
 	case setDeployEnv:
 		out = append(out, deployNamesByEnv(b, true)...)
 	default:
-		return nil, xerrors.Wrapf(errBranchSet, "未知の集合 %q（%s / %s / %s / %s / %s）", set, setRuleset, setDeploy, setLines, setGate, setDeployEnv)
+		env, ok := workflow.DeployEnvOf(set)
+		if !ok {
+			return nil, xerrors.Wrapf(errBranchSet, "未知の集合 %q（%s / %s / %s / %s / %s / %s<env>）", set, setRuleset, setDeploy, setLines, setGate, setDeployEnv, workflow.SetDeployEnvOf)
+		}
+		d, found := b.DeployForEnv(env)
+		if !found {
+			return nil, xerrors.Wrapf(errBranchSet, "集合 %q の env %q を apply するデプロイブランチがありません", set, env)
+		}
+		out = append(out, d.Branch)
 	}
 	if len(out) == 0 {
 		return nil, xerrors.Wrapf(errBranchSet, "集合 %s の展開が0件です", set)

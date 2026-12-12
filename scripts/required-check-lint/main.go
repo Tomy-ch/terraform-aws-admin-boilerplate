@@ -31,6 +31,7 @@ import (
 	"slices"
 	"time"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/gomodules"
@@ -95,6 +96,7 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 	fs.SetOutput(out)
 	rulesetsDir := fs.String("rulesets", defaultRulesetsDir, "役割ごとの ruleset の宣言を置くディレクトリ")
 	checksPath := fs.String("checks", checksdecl.File, "gate が呼ぶ検査と path の対応の宣言のパス")
+	branchesPath := fs.String("branches", branchdecl.File, "分岐のパターンの宣言のパス")
 	workflowsDir := fs.String("workflows", defaultWorkflowsDir, "workflow を探すディレクトリ")
 	if err := fs.Parse(args); err != nil {
 		return xerrors.Wrap(err, "引数の解釈")
@@ -117,6 +119,11 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 		return xerrors.Wrapf(checksdecl.ErrNoChecks, "%s: scope が tree で required の検査がありません（線の検証が何も見ません）", *checksPath)
 	}
 
+	branches, err := branchdecl.Read(*branchesPath)
+	if err != nil {
+		return xerrors.Wrap(err, "分岐のパターンの宣言の読み取り")
+	}
+
 	tree, err := files()
 	if err != nil {
 		return err
@@ -135,7 +142,7 @@ func run(args []string, files func() ([]string, error), out io.Writer) error {
 		return err
 	}
 	findings := gateFindings(gateInput{
-		contexts: contexts, decl: decl, checksPath: *checksPath, workflowsDir: *workflowsDir, rulesetsDir: *rulesetsDir,
+		contexts: contexts, decl: decl, branches: branches, checksPath: *checksPath, workflowsDir: *workflowsDir, rulesetsDir: *rulesetsDir,
 		download: download,
 	}, sources)
 	findings = append(findings, pathFindings(decl, *checksPath, tree)...)
