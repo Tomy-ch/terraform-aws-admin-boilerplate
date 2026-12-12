@@ -23,6 +23,10 @@
             "integration_id": 15368
           },
           {
+            "context": "deploy-source-check-security",
+            "integration_id": 15368
+          },
+          {
             "context": "plan-security-identity",
             "integration_id": 15368
           },
