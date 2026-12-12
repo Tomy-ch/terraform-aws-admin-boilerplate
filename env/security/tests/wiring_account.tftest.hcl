@@ -94,6 +94,11 @@ run "boundary_arn_is_built_from_the_account_and_partition" {
   }
 
   assert {
+    condition     = local.finding_export_bucket_name == "tabp-log-archive-audit-gd-111111111111-cn-north-1-an"
+    error_message = "local.finding_export_bucket_name のリージョンを、provider の region から組んでいません。"
+  }
+
+  assert {
     condition     = local.organization_trail_arn == "arn:aws-cn:cloudtrail:cn-north-1:222222222222:trail/tabp-organization"
     error_message = "取り込む組織の trail の ARN を、provider の partition と region と、組織の管理アカウントで組んでいません。"
   }

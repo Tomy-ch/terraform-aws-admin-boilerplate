@@ -23,6 +23,10 @@
             "integration_id": 15368
           },
           {
+            "context": "deploy-source-check-log-archive",
+            "integration_id": 15368
+          },
+          {
             "context": "plan-log-archive-identity",
             "integration_id": 15368
           },

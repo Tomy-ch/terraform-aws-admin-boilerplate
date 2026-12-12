@@ -278,12 +278,15 @@ func Test_triggerPatterns(t *testing.T) {
 		want    []string
 		wantErr bool
 	}{
-		"ruleset はデプロイブランチと線":            {setRuleset, []string{"admin", "prod", "rel/**", "hot/**"}, false},
-		"deploy はデプロイブランチだけ":             {setDeploy, []string{"admin", "prod"}, false},
-		"lines は線だけ":                     {setLines, []string{"rel/**", "hot/**"}, false},
-		"gate は env を持たないデプロイブランチと線":     {setGate, []string{"prod", "rel/**", "hot/**"}, false},
-		"deploy-env は env を持つデプロイブランチだけ": {setDeployEnv, []string{"admin"}, false},
-		"未知の集合は拒む":                       {"protected", nil, true},
+		"ruleset はデプロイブランチと線":                  {setRuleset, []string{"admin", "prod", "rel/**", "hot/**"}, false},
+		"deploy はデプロイブランチだけ":                   {setDeploy, []string{"admin", "prod"}, false},
+		"lines は線だけ":                           {setLines, []string{"rel/**", "hot/**"}, false},
+		"gate は env を持たないデプロイブランチと線":           {setGate, []string{"prod", "rel/**", "hot/**"}, false},
+		"deploy-env は env を持つデプロイブランチだけ":       {setDeployEnv, []string{"admin"}, false},
+		"deploy-env:<env> はその env のデプロイブランチだけ": {"deploy-env:admin", []string{"admin"}, false},
+		"deploy-env:<env> の env が無ければ拒む":       {"deploy-env:dev", nil, true},
+		"deploy-env: の env が空なら拒む":             {"deploy-env:", nil, true},
+		"未知の集合は拒む":                             {"protected", nil, true},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -297,6 +300,18 @@ func Test_triggerPatterns(t *testing.T) {
 			assert.Equal(t, tc.want, got)
 		})
 	}
+
+	// production 宛は env prd のように、env とブランチの名前は違いうる。展開するのはブランチの名前である。
+	t.Run("deploy-env:<env> は env ではなくブランチの名前へ展開する", func(t *testing.T) {
+		t.Parallel()
+		b := branches{Deploy: []branchdecl.DeployBranch{{Branch: "admin", Env: "admin"}, {Branch: "develop", Env: "dev"}, {Branch: "production", Env: "prd"}}, Lines: setDecl.Lines}
+		got, err := triggerPatterns(b, "deploy-env:dev")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"develop"}, got)
+		got, err = triggerPatterns(b, "deploy-env:prd")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"production"}, got)
+	})
 
 	t.Run("展開が0件なら拒む", func(t *testing.T) {
 		t.Parallel()
