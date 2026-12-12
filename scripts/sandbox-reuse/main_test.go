@@ -364,7 +364,7 @@ func Test_started(t *testing.T) {
 		"記録の無い古い名前の apply の step も開始":     {mk(step{Name: identity.step, Conclusion: ptr("failure"), StartedAt: ptr(at(1))}), true},
 		"取り消された apply の step も開始":         {mk(step{Name: identity.step, Conclusion: ptr("cancelled"), StartedAt: ptr(at(1))}), true},
 		"skipped は開始していない":                {mk(step{Name: identity.step, Conclusion: ptr("skipped"), StartedAt: ptr(at(1))}), false},
-		"step の記録が無く取り消された job は、始めたとみなす": {job{ID: 1, Status: "completed", Conclusion: ptr("cancelled"), StartedAt: ptr(at(1))}, true},
+		"step の記録が無く取り消された job は、始めたとみなす": {job{ID: 1, Status: "completed", Conclusion: ptr("cancelled"), StartedAt: ptr(at(1)), CompletedAt: ptr(at(9))}, true},
 		"実行中の job のまだ始まらない step":          {job{ID: 1, Status: "in_progress", Steps: []step{{Name: identity.step}}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -484,6 +484,12 @@ func Test_verify(t *testing.T) {
 		"refuse-untrusted の step に完了時刻が無い": {func(s *scenario) {
 			s.identity[0].job.Steps[0].CompletedAt = nil
 		}, "Refuse untrusted Pull Requests が、apply の前に成功していません"},
+		"workload の apply の step に完了時刻が無い": {func(s *scenario) {
+			s.workload[0].applyStep().CompletedAt = nil
+		}, "workload root の apply の終わりの時刻を確かめられません"},
+		"workload の apply の step の完了が開始より前": {func(s *scenario) {
+			s.workload[0].applyStep().CompletedAt = ptr(at(4))
+		}, "workload root の apply の終わりの時刻を確かめられません"},
 		"identity と workload が別の attempt": {func(s *scenario) {
 			s.workload[0].job.RunAttempt = 2
 		}, "別の run です"},
@@ -753,6 +759,41 @@ func Test_verify(t *testing.T) {
 		assert.False(t, got.found)
 		assert.Contains(t, got.reason, "別の run です")
 	})
+	t.Run("step の記録が無く取り消された job は、候補より前に始まっても後に終わっていれば古い成功を失効させる", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		x := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 0, "cancelled")
+		x.dep.CreatedAt = at(0).Add(-time.Minute)
+		x.job.StartedAt, x.job.CompletedAt, x.job.Steps = ptr(x.dep.CreatedAt), ptr(at(9)), nil
+		s.identity = append(s.identity, x)
+		got, err := s.verify(t)
+		require.NoError(t, err)
+		assert.False(t, got.found)
+	})
+	t.Run("候補より前に始まった apply が候補の開始の後まで走っていれば、成功は無い", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		x := newApply(workload, workloadEn, 400, 800, 80, 1, otherSHA, 3, 3, "success")
+		x.dep.CreatedAt = at(3)
+		x.applyStep().CompletedAt = ptr(at(8))
+		s.workload = append(s.workload, x)
+		got, err := s.verify(t)
+		require.NoError(t, err)
+		assert.False(t, got.found)
+		assert.Contains(t, got.reason, "最後の apply の開始の後まで走っています")
+	})
+	t.Run("候補より前に始まった apply に終わりの時刻が無ければ、成功は無い", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		x := newApply(workload, workloadEn, 400, 800, 80, 1, otherSHA, 3, 3, "failure")
+		x.dep.CreatedAt = at(3)
+		x.applyStep().CompletedAt = nil
+		s.workload = append(s.workload, x)
+		got, err := s.verify(t)
+		require.NoError(t, err)
+		assert.False(t, got.found)
+		assert.Contains(t, got.reason, "最後の apply の開始の後まで走っています")
+	})
 	t.Run("step の記録が無く取り消された後の job は、古い成功を失効させる", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
@@ -790,7 +831,7 @@ func Test_latestStarted(t *testing.T) {
 		s := newScenario()
 		refused := refusedApply(identity, identityEn, 601, 2001, 200, otherSHA, 10)
 		s.identity = append([]applyJob{refused}, s.identity...)
-		j, ok, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
+		j, ok, _, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
 		require.NoError(t, err)
 		assert.True(t, ok)
 		assert.Equal(t, int64(1001), j.ID)
@@ -799,7 +840,7 @@ func Test_latestStarted(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
 		*s.identity[0].applyStep() = step{Name: identity.step, Conclusion: ptr("skipped")}
-		_, ok, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
+		_, ok, _, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})
@@ -807,8 +848,23 @@ func Test_latestStarted(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
 		s.identity[0].job.Steps = append(s.identity[0].job.Steps, *s.identity[0].applyStep())
-		_, _, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
+		_, _, _, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
 		require.ErrorIs(t, err, errRecord)
+	})
+	t.Run("候補より前に始まり後まで走った job を overlap に返す", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		x := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 0, "success")
+		x.dep.CreatedAt = at(0).Add(-time.Minute)
+		x.job.StartedAt = ptr(x.dep.CreatedAt)
+		x.applyStep().CompletedAt = ptr(at(2))
+		s.identity = append(s.identity, x)
+		j, ok, overlap, err := latestStarted(api{g: s.getter(), base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)}, identityEn, identity)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		assert.Equal(t, int64(1001), j.ID)
+		require.NotNil(t, overlap)
+		assert.Equal(t, int64(800), overlap.ID)
 	})
 }
 

@@ -146,14 +146,14 @@ type pull struct {
 
 // started は、job の記録で、apply の step が開始されたか（開始時刻があり skipped でない）と、その step を返します。
 // apply の step は、名前が r.step か、Pull Request の記録を持つ r.step の形のものだけである。step の記録が無く取り消された
-// job は、job の開始の時刻に始めたとみなす。ほかに apply の step を持たない記録は、開始の有無を決められないので
+// job は、job の終わりの時刻に始めたとみなす。ほかに apply の step を持たない記録は、開始の有無を決められないので
 // errRecord を返す。
 func started(j job, r root) (step, bool, error) {
 	if len(j.Steps) == 0 {
 		// 取り消された job の step の記録が無いときは、apply を始めたかを決められない。古い成功を使わない側へ倒し、
-		// job の開始の時刻に apply を始めたとみなす（成功元にはならない）。
-		if j.Status == "completed" && j.Conclusion != nil && *j.Conclusion == "cancelled" && j.StartedAt != nil {
-			return step{Name: r.step, Conclusion: j.Conclusion, StartedAt: j.StartedAt}, true, nil
+		// job の終わりの時刻（始めえた最も遅い時刻）に apply を始めたとみなす（成功元にはならない）。
+		if j.Status == "completed" && j.Conclusion != nil && *j.Conclusion == "cancelled" && j.CompletedAt != nil {
+			return step{Name: r.step, Conclusion: j.Conclusion, StartedAt: j.CompletedAt, CompletedAt: j.CompletedAt}, true, nil
 		}
 		return step{}, false, xerrors.Wrapf(errRecord, "job %d に step の記録がありません", j.ID)
 	}
@@ -186,57 +186,69 @@ func started(j job, r root) (step, bool, error) {
 // latestStarted は、environment の deployment を新しい順にたどり、apply の step の開始の時刻が最も新しい job を返します。
 // 開始した job が1つも無ければ ok が偽。deployment は job の開始の前に Actions が作るので、作成の時刻が job の開始より
 // 後の deployment（API で後から作ったもの）は記録として読まない。job は作られてから runnerWindow のうちに終わるので、
-// 最新の開始より runnerWindow 以上前に作られた deployment の job は、それより後に apply を始めていない。そこで走査を
-// 止める。concurrency の group による直列は前提にしない。最新の開始の時刻が2つあれば順を決められないので errRecord。
-func latestStarted(a api, in input, environment string, r root) (job, bool, error) {
+// 最新の開始より runnerWindow 以上前に作られた deployment の job は、それより後に apply を始めておらず、その時刻まで
+// 走ってもいない。そこで走査を止める。concurrency の group による直列は前提にしない。最新の開始の時刻が2つあれば順を
+// 決められないので errRecord。最新より前に始まった apply が最新の開始の後まで走っていれば（終わりの時刻が無いときも）、
+// overlap に、その job を返す。
+func latestStarted(a api, in input, environment string, r root) (latest job, ok bool, overlap *job, err error) {
+	type run struct {
+		j  job
+		st step
+	}
 	seen := map[int64]bool{}
 	u := a.deploymentsURL(environment)
-	var latest *job
+	var runs []run
 	var latestAt time.Time
-	tie := false
+	found := -1
 	for u != "" {
 		var page []deployment
 		next, err := a.getJSON(u, &page)
 		if err != nil {
-			return job{}, false, err
+			return job{}, false, nil, err
 		}
 		for _, d := range page {
-			if latest != nil && d.CreatedAt.Before(latestAt.Add(-runnerWindow)) {
-				u = ""
+			if found >= 0 && d.CreatedAt.Before(latestAt.Add(-runnerWindow)) {
+				next = ""
 				break
 			}
 			j, err := deploymentJob(a, in, d, environment, r)
 			if err != nil {
-				return job{}, false, err
+				return job{}, false, nil, err
 			}
 			if seen[j.ID] {
-				return job{}, false, xerrors.Wrapf(errRecord, "job %d を指す deployment が2つあります", j.ID)
+				return job{}, false, nil, xerrors.Wrapf(errRecord, "job %d を指す deployment が2つあります", j.ID)
 			}
 			seen[j.ID] = true
-			st, ok, err := started(j, r)
+			st, started, err := started(j, r)
 			if err != nil {
-				return job{}, false, err
+				return job{}, false, nil, err
 			}
-			switch {
-			case !ok:
-			case latest == nil || st.StartedAt.After(latestAt):
-				jj := j
-				latest, latestAt, tie = &jj, *st.StartedAt, false
-			case st.StartedAt.Equal(latestAt):
-				tie = true
+			if !started {
+				continue
+			}
+			runs = append(runs, run{j, st})
+			if found < 0 || st.StartedAt.After(latestAt) {
+				found, latestAt = len(runs)-1, *st.StartedAt
 			}
 		}
-		if u != "" {
-			u = next
+		u = next
+	}
+	if found < 0 {
+		return job{}, false, nil, nil
+	}
+	for i, x := range runs {
+		if i == found {
+			continue
+		}
+		if x.st.StartedAt.Equal(latestAt) {
+			return job{}, false, nil, xerrors.Wrapf(errRecord, "%s で、最新の apply の開始の時刻が2つあります", environment)
+		}
+		if x.st.CompletedAt == nil || x.st.CompletedAt.After(latestAt) {
+			o := x.j
+			overlap = &o
 		}
 	}
-	if tie {
-		return job{}, false, xerrors.Wrapf(errRecord, "%s で、最新の apply の開始の時刻が2つあります", environment)
-	}
-	if latest != nil {
-		return *latest, true, nil
-	}
-	return job{}, false, nil
+	return runs[found].j, true, overlap, nil
 }
 
 // deploymentJob は、deployment の status が指す job の記録を読み、deployment と job の記録が同じ apply を指すことを
@@ -297,16 +309,21 @@ func verify(a api, in input) (outcome, error) {
 	if env == "" {
 		return outcome{}, xerrors.Wrap(errRecord, "branches.json に検証の器の env がありません")
 	}
-	id, idOK, err := latestStarted(a, in, env+"-"+identity.role, identity)
+	id, idOK, idOverlap, err := latestStarted(a, in, env+"-"+identity.role, identity)
 	if err != nil {
 		return outcome{}, err
 	}
-	wl, wlOK, err := latestStarted(a, in, env+"-"+workload.role, workload)
+	wl, wlOK, wlOverlap, err := latestStarted(a, in, env+"-"+workload.role, workload)
 	if err != nil {
 		return outcome{}, err
 	}
 	if !idOK || !wlOK {
 		return outcome{reason: "apply を開始した記録がありません"}, nil
+	}
+	for _, o := range []*job{idOverlap, wlOverlap} {
+		if o != nil {
+			return outcome{reason: fmt.Sprintf("job %d（%s）の apply が、最後の apply の開始の後まで走っています", o.ID, o.Name)}, nil
+		}
 	}
 	if id.RunID != wl.RunID || id.RunAttempt != wl.RunAttempt {
 		return outcome{reason: fmt.Sprintf("最後の identity root の apply（run %d・attempt %d）と workload root の apply（run %d・attempt %d）が別の run です", id.RunID, id.RunAttempt, wl.RunID, wl.RunAttempt)}, nil
@@ -356,6 +373,9 @@ func sourceJobs(id, wl job, headSHA string) string {
 	}
 	if idStep.CompletedAt == nil || idStep.CompletedAt.Before(*idStep.StartedAt) || wlStep.StartedAt.Before(*idStep.CompletedAt) {
 		return "workload root の apply が identity root の apply の終わった後に始まっていません"
+	}
+	if wlStep.CompletedAt == nil || wlStep.CompletedAt.Before(*wlStep.StartedAt) {
+		return "workload root の apply の終わりの時刻を確かめられません"
 	}
 	return ""
 }

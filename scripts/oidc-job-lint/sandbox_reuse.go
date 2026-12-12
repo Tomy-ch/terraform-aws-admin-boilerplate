@@ -237,7 +237,9 @@ func checkActionWith(step workflow.Step, jobID, action string, allowed []string,
 					findings = append(findings, finding(read.line(k), "照合の job %s の actions/checkout の persist-credentials は false にしてください", jobID))
 				}
 			case k.Value == "ref":
-				// 値は checkoutAt が base の commit の式に限る。
+				if v.Kind != yaml.ScalarNode || v.Value != sandboxBaseSHA {
+					findings = append(findings, finding(read.line(k), "照合の job %s の actions/checkout の ref は %s にしてください。照合器は base の commit のものを使います", jobID, sandboxBaseSHA))
+				}
 			case v.Kind != yaml.ScalarNode || strings.Contains(v.Value, "${{"):
 				findings = append(findings, finding(read.line(k), "照合の job %s の %s の with: の %s に式を置かないでください。secret などの資格情報を action に渡させません", jobID, action, k.Value))
 			}
