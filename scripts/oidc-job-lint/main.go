@@ -74,7 +74,10 @@
 //     concurrency を1つ置いて job には置かず、資格情報の前に refuse-untrusted と refuse-stale の step を置き（refuse-stale は
 //     Pull Request の head の branch の先頭と head の commit を比べる）、needs に検出・順序・層・root の検査と、base の
 //     commit で make deploy-source-check を走らせる job を持ち、if: は印 `# branch-set: lines` で head の branch を線に
-//     限り、apply する木を Pull Request の head の commit で checkout し、同じ workflow に revert-plan を置かない。名前
+//     限り、apply する木を Pull Request の head の commit で checkout し、同じ workflow に revert-plan を置かない。さらに
+//     needs に照合の job（make ci-sandbox-reuse を走らせる job）をちょうど1つ持ち、if: で照合の成功と
+//     decision == 'apply' を要求し、apply の step の名前に Pull Request の記録を持つ。照合の job は資格情報を持たず、
+//     前提の検査の job を待ち、拒否の step の後に base の commit で照合する（checkSandboxReuse。ADR-0601 決定4）。名前
 //     （CI_ENV が validation の env）と種類（pull-requests）の片方だけを満たす apply の job と、pull-requests の
 //     environment を使う apply でない job は違反にする（ADR-0601 決定3・4、ADR-0602 決定14）。検証の器の env の lock の
 //     解除の job は deploy_from が deploy-env-branches の environment を使い、その environment はほかの job が使わない
@@ -1096,6 +1099,7 @@ func checkSandboxApply(job workflow.Job, cred workflow.Line, w workflowInfo, fin
 	findings = append(findings, checkSandboxRefusal(job, finding)...)
 	findings = append(findings, checkSandboxIf(job, finding)...)
 	findings = append(findings, checkSandboxCheckout(job, w.jobs, finding)...)
+	findings = append(findings, checkSandboxReuse(job, w, finding)...)
 	if i := slices.IndexFunc(w.jobs, func(j workflow.Job) bool { return j.ID == revertPlanJob }); i >= 0 {
 		findings = append(findings, finding(w.jobs[i].Number, "sandbox の apply の workflow に %s を置かないでください。sandbox には戻す先のデプロイブランチがありません", revertPlanJob))
 	}
@@ -1683,7 +1687,7 @@ func checkSandboxCheckout(job workflow.Job, jobs []workflow.Job, finding func(in
 	for _, n := range needs(job) {
 		i := slices.IndexFunc(jobs, func(j workflow.Job) bool { return j.ID == n })
 		switch {
-		case i < 0 || upstreamApply(job, jobs[i]):
+		case i < 0 || upstreamApply(job, jobs[i]) || runsReuse(jobs[i]):
 		case runsGate(jobs[i], sourceGate):
 			findings = append(findings, checkoutAt(jobs[i], sandboxBaseSHA, finding)...)
 		default:
@@ -2279,6 +2283,10 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, downloa
 			upstream = append(upstream, jobs[i])
 			continue
 		}
+		// 照合の job の形と if: の項は checkSandboxReuse が見る。
+		if i >= 0 && sandbox && runsReuse(jobs[i]) {
+			continue
+		}
 		if i >= 0 && sandbox && runsGate(jobs[i], sourceGate) {
 			g := sourceGate
 			g.inline = download
@@ -2364,7 +2372,7 @@ func checkUpstream(job workflow.Job, jobs []workflow.Job, finding func(int, stri
 
 // allowedNeeds は、資格情報を取る job の needs に置ける job の形を、違反の文のために並べます。
 func allowedNeeds() string {
-	parts := make([]string, 0, 5+len(applyGates))
+	parts := make([]string, 0, 6+len(applyGates))
 	parts = append(parts, fmt.Sprintf("%s（%s）", detectionGate.label, detectionGate.check))
 	for _, g := range applyGates {
 		parts = append(parts, fmt.Sprintf("%s（%s）", g.label, g.check))
@@ -2372,6 +2380,7 @@ func allowedNeeds() string {
 	parts = append(parts, "workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）")
 	parts = append(parts, fmt.Sprintf("drift の job に限り %s（%s）", targetGate.label, targetGate.check))
 	parts = append(parts, fmt.Sprintf("sandbox の apply の job に限り%s（%s）", sourceGate.label, sourceGate.check))
+	parts = append(parts, "sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）")
 	parts = append(parts, "掃除の job に限り同じ workflow の検証の job（make ci-test-*）")
 	return strings.Join(parts, "・")
 }
