@@ -188,8 +188,8 @@ func started(j job, r root) (step, bool, error) {
 // 後の deployment（API で後から作ったもの）は記録として読まない。job は作られてから runnerWindow のうちに終わるので、
 // 最新の開始より runnerWindow 以上前に作られた deployment の job は、それより後に apply を始めておらず、その時刻まで
 // 走ってもいない。そこで走査を止める。concurrency の group による直列は前提にしない。最新の開始の時刻が2つあれば順を
-// 決められないので errRecord。最新より前に始まった apply が最新の開始の後まで走っていれば（終わりの時刻が無いときも）、
-// overlap に、その job を返す。
+// 決められないので errRecord。最新より前に始まった apply が最新の開始の時刻まで走っていれば（同じ時刻も、終わりの時刻が
+// 無いときも）、overlap に、その job を返す。
 func latestStarted(a api, in input, environment string, r root) (latest job, ok bool, overlap *job, err error) {
 	type run struct {
 		j  job
@@ -243,7 +243,7 @@ func latestStarted(a api, in input, environment string, r root) (latest job, ok 
 		if x.st.StartedAt.Equal(latestAt) {
 			return job{}, false, nil, xerrors.Wrapf(errRecord, "%s で、最新の apply の開始の時刻が2つあります", environment)
 		}
-		if x.st.CompletedAt == nil || x.st.CompletedAt.After(latestAt) {
+		if x.st.CompletedAt == nil || !x.st.CompletedAt.Before(latestAt) {
 			o := x.j
 			overlap = &o
 		}
@@ -298,6 +298,8 @@ func deploymentJob(a api, in input, d deployment, environment string, r root) (j
 		return job{}, xerrors.Wrapf(errRecord, "job %d に開始時刻がありません", jobID)
 	case d.CreatedAt.After(*j.StartedAt):
 		return job{}, xerrors.Wrapf(errRecord, "deployment %d が job %d の開始より後に作られています", d.ID, jobID)
+	case j.CompletedAt != nil && j.CompletedAt.Before(*j.StartedAt):
+		return job{}, xerrors.Wrapf(errRecord, "job %d の終わりの時刻が開始より前です", jobID)
 	}
 	return j, nil
 }
@@ -322,7 +324,7 @@ func verify(a api, in input) (outcome, error) {
 	}
 	for _, o := range []*job{idOverlap, wlOverlap} {
 		if o != nil {
-			return outcome{reason: fmt.Sprintf("job %d（%s）の apply が、最後の apply の開始の後まで走っています", o.ID, o.Name)}, nil
+			return outcome{reason: fmt.Sprintf("job %d（%s）の apply が、最後の apply の開始の時刻まで走っています", o.ID, o.Name)}, nil
 		}
 	}
 	if id.RunID != wl.RunID || id.RunAttempt != wl.RunAttempt {

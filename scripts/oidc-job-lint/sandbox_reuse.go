@@ -220,7 +220,7 @@ func checkActionWith(step workflow.Step, jobID, action string, allowed []string,
 			findings = append(findings, finding(read.line(k), "照合の job %s の %s の step に置けるキーは name・uses・with だけです（%s）", jobID, action, k.Value))
 		}
 	}
-	persisted := false
+	persisted, ref := false, false
 	for _, with := range read.values("with") {
 		if with.Kind != yaml.MappingNode {
 			findings = append(findings, finding(read.line(with), "照合の job %s の %s の with: を読めません", jobID, action))
@@ -237,6 +237,7 @@ func checkActionWith(step workflow.Step, jobID, action string, allowed []string,
 					findings = append(findings, finding(read.line(k), "照合の job %s の actions/checkout の persist-credentials は false にしてください", jobID))
 				}
 			case k.Value == "ref":
+				ref = true
 				if v.Kind != yaml.ScalarNode || v.Value != sandboxBaseSHA {
 					findings = append(findings, finding(read.line(k), "照合の job %s の actions/checkout の ref は %s にしてください。照合器は base の commit のものを使います", jobID, sandboxBaseSHA))
 				}
@@ -247,6 +248,9 @@ func checkActionWith(step workflow.Step, jobID, action string, allowed []string,
 	}
 	if action == "actions/checkout" && !persisted {
 		findings = append(findings, finding(step.Number, "照合の job %s の actions/checkout に persist-credentials: false を置いてください。token を作業ツリーに残しません", jobID))
+	}
+	if action == "actions/checkout" && !ref {
+		findings = append(findings, finding(step.Number, "照合の job %s の actions/checkout の with: に ref: %s を置いてください。照合器は base の commit のものを使います", jobID, sandboxBaseSHA))
 	}
 	return findings
 }

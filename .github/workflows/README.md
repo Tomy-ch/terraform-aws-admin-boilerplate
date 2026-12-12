@@ -389,8 +389,8 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
     最新の job を root ごとに決める。deployment は索引で、事実は job の記録から読む（deployment は `deployments: write`
     を持つ主体が API で作れるので、作成が job の開始より後のものは読まない）。最新は apply の step の開始の時刻で決め、
     最新の開始より30時間（GitHub が job を待たせる24時間と、1つの job の実行の6時間）以上前に作られた deployment で走査を
-    止める。concurrency の group による直列は前提にしない。最新より前に始まった apply が最新の開始の後まで走っていれば
-    （終わりの時刻が無いときも）、成功は無いとする。step の記録が無く取り消された job は、job の終わりの時刻に始めたとみなす
+    止める。concurrency の group による直列は前提にしない。最新より前に始まった apply が最新の開始の時刻まで走っていれば
+    （同じ時刻も、終わりの時刻が無いときも）、成功は無いとする。step の記録が無く取り消された job は、job の終わりの時刻に始めたとみなす
   - 2つの最新の apply が、同じ run の同じ attempt で、照合する commit を、拒否の2つの step を apply の前に終えたうえで、identity の
     apply が終わった後に workload の apply を始める順に当てて成功し、その attempt の前提の検査が成功し、run の head の
     branch が apply の step の記録の head と一致し、記録の Pull Request が、同じリポジトリの線から env を持つ
@@ -446,8 +446,11 @@ drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-e
   `sandbox-apply` の結果が、同じ commit のほかの Pull Request の required を満たす。共有してよいのはその commit の木の
   sandbox への実 apply の実績だけで、出所の検査は各宛先の required が持つ（ADR-0603 決定33）。照合は、別の Pull
   Request の run の成功を受け取る前に、その run の出所の検査と拒否と実 apply の順を記録で確かめる
-- **構成一式を失った base。** base の木から照合器・判定器・入口と base の workflow の照合の job がすべて消えると、
-  照合の job は古い base と読み、実際に apply し、判定は needs のすべての成功で行う。省くことはないので、閉じる向きである
+- **構成一式を失った base。** base の木から照合器・判定器・`ci-sandbox-reuse:` と base の workflow の照合の job が
+  すべて消えると、照合の job は古い base と読み、実際に apply する。判定が needs のすべての成功に戻るのは、さらに
+  `ci-sandbox-judge:` も消えたときで、残っていれば判定は失敗する。どちらも省くことはないので、閉じる向きである
+- **照合の前の準備の時間。** 照合の上限（3分）は照合器の起動から数える。拒否・checkout・Go の準備・ビルドが長引いて
+  job の上限（20分）に達すると、照合の job は失敗し、apply も判定も通らない（閉じる向き。走り直す）
 - **観察の成功元の Pull Request。** `observed=reuse` の `source-pr` は apply の step の名前の記録で、run を起動した
   Pull Request であることを記録の外から確かめていない。段2に進む判断では、この値を起動元の復元の証拠として数えない
 - **記録を消せる主体。** 書き込みの権限を持つ主体は、終わった deployment を API で消せる。後からの apply の記録を

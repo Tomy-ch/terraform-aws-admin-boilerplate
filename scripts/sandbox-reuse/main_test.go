@@ -613,7 +613,8 @@ func Test_verify(t *testing.T) {
 		"同じ作成の時刻に、開始した apply が2つある": func(s *scenario) {
 			s.identity = append(s.identity, newApply(identity, identityEn, 499, 999, 90, 1, otherSHA, 0, 1, "success"))
 		},
-		"job の開始時刻が無い": func(s *scenario) { s.identity[0].job.StartedAt = nil },
+		"job の開始時刻が無い":      func(s *scenario) { s.identity[0].job.StartedAt = nil },
+		"job の終わりの時刻が開始より前": func(s *scenario) { s.identity[0].job.CompletedAt = ptr(at(0).Add(-time.Second)) },
 		"apply の step の記録が無い job": func(s *scenario) {
 			x := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "failure")
 			x.job.Steps = x.job.Steps[:2]
@@ -780,7 +781,19 @@ func Test_verify(t *testing.T) {
 		got, err := s.verify(t)
 		require.NoError(t, err)
 		assert.False(t, got.found)
-		assert.Contains(t, got.reason, "最後の apply の開始の後まで走っています")
+		assert.Contains(t, got.reason, "最後の apply の開始の時刻まで走っています")
+	})
+	t.Run("候補より前に始まった apply が候補の開始と同じ時刻に終わっていれば、成功は無い", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		x := newApply(workload, workloadEn, 400, 800, 80, 1, otherSHA, 3, 3, "success")
+		x.dep.CreatedAt = at(3)
+		x.applyStep().CompletedAt = ptr(at(5))
+		s.workload = append(s.workload, x)
+		got, err := s.verify(t)
+		require.NoError(t, err)
+		assert.False(t, got.found)
+		assert.Contains(t, got.reason, "最後の apply の開始の時刻まで走っています")
 	})
 	t.Run("候補より前に始まった apply に終わりの時刻が無ければ、成功は無い", func(t *testing.T) {
 		t.Parallel()
@@ -792,7 +805,7 @@ func Test_verify(t *testing.T) {
 		got, err := s.verify(t)
 		require.NoError(t, err)
 		assert.False(t, got.found)
-		assert.Contains(t, got.reason, "最後の apply の開始の後まで走っています")
+		assert.Contains(t, got.reason, "最後の apply の開始の時刻まで走っています")
 	})
 	t.Run("step の記録が無く取り消された後の job は、古い成功を失効させる", func(t *testing.T) {
 		t.Parallel()
