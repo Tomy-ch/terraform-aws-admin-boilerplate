@@ -17,6 +17,9 @@ const (
 	// actionsApp は、Actions が作る deployment と job の記録の主体。
 	actionsApp = "github-actions"
 	dependabot = "dependabot[bot]"
+	// runnerWindow は、job が作られてから終わるまでの上限。GitHub は24時間を超えて待つ job を取り消し、1つの job の実行を
+	// 6時間までに限る。
+	runnerWindow = 30 * time.Hour
 )
 
 // root は、sandbox の1つの root の apply。job は workflow の job の id、step は apply の step の名前の頭、role は
@@ -142,13 +145,15 @@ type pull struct {
 }
 
 // started は、job の記録で、apply の step が開始されたか（開始時刻があり skipped でない）と、その step を返します。
-// apply の step は、名前が r.step か、Pull Request の記録を持つ r.step の形のものだけである。runner に渡る前に取り消された
-// job（step が1つも無く、結論が cancelled）は開始していない。ほかに apply の step を持たない記録は、開始の有無を決められ
-// ないので errRecord を返す。
+// apply の step は、名前が r.step か、Pull Request の記録を持つ r.step の形のものだけである。step の記録が無く取り消された
+// job は、job の開始の時刻に始めたとみなす。ほかに apply の step を持たない記録は、開始の有無を決められないので
+// errRecord を返す。
 func started(j job, r root) (step, bool, error) {
 	if len(j.Steps) == 0 {
-		if j.Status == "completed" && j.Conclusion != nil && *j.Conclusion == "cancelled" {
-			return step{}, false, nil
+		// 取り消された job の step の記録が無いときは、apply を始めたかを決められない。古い成功を使わない側へ倒し、
+		// job の開始の時刻に apply を始めたとみなす（成功元にはならない）。
+		if j.Status == "completed" && j.Conclusion != nil && *j.Conclusion == "cancelled" && j.StartedAt != nil {
+			return step{Name: r.step, Conclusion: j.Conclusion, StartedAt: j.StartedAt}, true, nil
 		}
 		return step{}, false, xerrors.Wrapf(errRecord, "job %d に step の記録がありません", j.ID)
 	}
@@ -178,16 +183,17 @@ func started(j job, r root) (step, bool, error) {
 	return s, true, nil
 }
 
-// latestStarted は、environment の deployment を新しい順にたどり、apply の step を開始した最新の job を返します。
+// latestStarted は、environment の deployment を新しい順にたどり、apply の step の開始の時刻が最も新しい job を返します。
 // 開始した job が1つも無ければ ok が偽。deployment は job の開始の前に Actions が作るので、作成の時刻が job の開始より
-// 後の deployment（API で後から作ったもの）は記録として読まない。sandbox の apply の workflow は1つの concurrency の
-// group で直列に走るので、同じ environment の deployment の作成の順は apply の開始の順である。その前提が崩れていない
-// ことを、最新の開始の job と、その1つ前に作られた deployment の job が重ならないことで確かめる。
+// 後の deployment（API で後から作ったもの）は記録として読まない。job は作られてから runnerWindow のうちに終わるので、
+// 最新の開始より runnerWindow 以上前に作られた deployment の job は、それより後に apply を始めていない。そこで走査を
+// 止める。concurrency の group による直列は前提にしない。最新の開始の時刻が2つあれば順を決められないので errRecord。
 func latestStarted(a api, in input, environment string, r root) (job, bool, error) {
 	seen := map[int64]bool{}
 	u := a.deploymentsURL(environment)
 	var latest *job
-	var latestCreated time.Time
+	var latestAt time.Time
+	tie := false
 	for u != "" {
 		var page []deployment
 		next, err := a.getJSON(u, &page)
@@ -195,6 +201,10 @@ func latestStarted(a api, in input, environment string, r root) (job, bool, erro
 			return job{}, false, err
 		}
 		for _, d := range page {
+			if latest != nil && d.CreatedAt.Before(latestAt.Add(-runnerWindow)) {
+				u = ""
+				break
+			}
 			j, err := deploymentJob(a, in, d, environment, r)
 			if err != nil {
 				return job{}, false, err
@@ -203,28 +213,25 @@ func latestStarted(a api, in input, environment string, r root) (job, bool, erro
 				return job{}, false, xerrors.Wrapf(errRecord, "job %d を指す deployment が2つあります", j.ID)
 			}
 			seen[j.ID] = true
-			if latest != nil && d.CreatedAt.Before(latestCreated) {
-				// 1つ前の job は、最新の開始の job が始まる前に終わっていなければならない。
-				if j.CompletedAt == nil || j.CompletedAt.After(*latest.StartedAt) {
-					return job{}, false, xerrors.Wrapf(errRecord, "%s の job %d と job %d が重なっています", environment, j.ID, latest.ID)
-				}
-				return *latest, true, nil
-			}
-			_, ok, err := started(j, r)
+			st, ok, err := started(j, r)
 			if err != nil {
 				return job{}, false, err
 			}
-			if !ok {
-				continue
+			switch {
+			case !ok:
+			case latest == nil || st.StartedAt.After(latestAt):
+				jj := j
+				latest, latestAt, tie = &jj, *st.StartedAt, false
+			case st.StartedAt.Equal(latestAt):
+				tie = true
 			}
-			if latest != nil {
-				// 同じ作成の時刻で、開始した job が2つある。順を決められない。
-				return job{}, false, xerrors.Wrapf(errRecord, "%s の deployment %d と同じ時刻に、開始した apply があります", environment, d.ID)
-			}
-			jj := j
-			latest, latestCreated = &jj, d.CreatedAt
 		}
-		u = next
+		if u != "" {
+			u = next
+		}
+	}
+	if tie {
+		return job{}, false, xerrors.Wrapf(errRecord, "%s で、最新の apply の開始の時刻が2つあります", environment)
 	}
 	if latest != nil {
 		return *latest, true, nil
@@ -347,13 +354,13 @@ func sourceJobs(id, wl job, headSHA string) string {
 	if idStep.Conclusion == nil || *idStep.Conclusion != "success" || wlStep.Conclusion == nil || *wlStep.Conclusion != "success" {
 		return "最後の apply の step が成功していません"
 	}
-	if idStep.CompletedAt == nil || wlStep.StartedAt.Before(*idStep.CompletedAt) {
+	if idStep.CompletedAt == nil || idStep.CompletedAt.Before(*idStep.StartedAt) || wlStep.StartedAt.Before(*idStep.CompletedAt) {
 		return "workload root の apply が identity root の apply の終わった後に始まっていません"
 	}
 	return ""
 }
 
-// refused は、job の記録に、名前が name の step がちょうど1つあり、成功して、apply の step より前に始まったかを返します。
+// refused は、job の記録に、名前が name の step がちょうど1つあり、成功して、apply の step が始まる前に終わったかを返します。
 func refused(j job, name string, applied step) bool {
 	var found []step
 	for _, s := range j.Steps {
@@ -365,7 +372,8 @@ func refused(j job, name string, applied step) bool {
 		return false
 	}
 	s := found[0]
-	return s.Conclusion != nil && *s.Conclusion == "success" && s.StartedAt != nil && applied.StartedAt != nil && !s.StartedAt.After(*applied.StartedAt)
+	return s.Conclusion != nil && *s.Conclusion == "success" && s.StartedAt != nil && s.CompletedAt != nil && applied.StartedAt != nil &&
+		!s.CompletedAt.Before(*s.StartedAt) && !s.CompletedAt.After(*applied.StartedAt)
 }
 
 // records は、2つの apply の step の名前が持つ Pull Request の記録を読み、同じであることを確かめます。

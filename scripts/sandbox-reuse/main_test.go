@@ -364,7 +364,7 @@ func Test_started(t *testing.T) {
 		"記録の無い古い名前の apply の step も開始":     {mk(step{Name: identity.step, Conclusion: ptr("failure"), StartedAt: ptr(at(1))}), true},
 		"取り消された apply の step も開始":         {mk(step{Name: identity.step, Conclusion: ptr("cancelled"), StartedAt: ptr(at(1))}), true},
 		"skipped は開始していない":                {mk(step{Name: identity.step, Conclusion: ptr("skipped"), StartedAt: ptr(at(1))}), false},
-		"runner に渡る前に取り消された job は開始していない": {job{ID: 1, Status: "completed", Conclusion: ptr("cancelled")}, false},
+		"step の記録が無く取り消された job は、始めたとみなす": {job{ID: 1, Status: "completed", Conclusion: ptr("cancelled"), StartedAt: ptr(at(1))}, true},
 		"実行中の job のまだ始まらない step":          {job{ID: 1, Status: "in_progress", Steps: []step{{Name: identity.step}}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -472,6 +472,18 @@ func Test_verify(t *testing.T) {
 		"identity の apply の step に完了時刻が無い": {func(s *scenario) {
 			s.identity[0].applyStep().CompletedAt = nil
 		}, "identity root の apply の終わった後に始まっていません"},
+		"identity の apply の step の完了が開始より前": {func(s *scenario) {
+			s.identity[0].applyStep().CompletedAt = ptr(at(0))
+			s.workload[0].applyStep().StartedAt = ptr(at(0))
+			s.workload[0].job.Steps[0].StartedAt, s.workload[0].job.Steps[0].CompletedAt = ptr(at(0)), ptr(at(0))
+			s.workload[0].job.Steps[1].StartedAt, s.workload[0].job.Steps[1].CompletedAt = ptr(at(0)), ptr(at(0))
+		}, "identity root の apply の終わった後に始まっていません"},
+		"refuse-stale の step が apply の後に終わっている": {func(s *scenario) {
+			s.workload[0].job.Steps[1].CompletedAt = ptr(at(6))
+		}, "Refuse stale commits が、apply の前に成功していません"},
+		"refuse-untrusted の step に完了時刻が無い": {func(s *scenario) {
+			s.identity[0].job.Steps[0].CompletedAt = nil
+		}, "Refuse untrusted Pull Requests が、apply の前に成功していません"},
 		"identity と workload が別の attempt": {func(s *scenario) {
 			s.workload[0].job.RunAttempt = 2
 		}, "別の run です"},
@@ -541,6 +553,8 @@ func Test_verify(t *testing.T) {
 			p := s.pulls[42]
 			p.Base.Ref = "production"
 			s.pulls[42] = p
+			s.identity[0].applyStep().Name = strings.Replace(recordName(identity, 42, headSHA), "to admin", "to production", 1)
+			s.workload[0].applyStep().Name = strings.Replace(recordName(workload, 42, headSHA), "to admin", "to production", 1)
 		}, "base \"production\" は"},
 		"Pull Request の base が記録と違う": {func(s *scenario) {
 			s.identity[0].applyStep().Name = strings.Replace(recordName(identity, 42, headSHA), "to admin", "to production", 1)
@@ -594,18 +608,6 @@ func Test_verify(t *testing.T) {
 			s.identity = append(s.identity, newApply(identity, identityEn, 499, 999, 90, 1, otherSHA, 0, 1, "success"))
 		},
 		"job の開始時刻が無い": func(s *scenario) { s.identity[0].job.StartedAt = nil },
-		"1つ前の job が最新の開始の job と重なる": func(s *scenario) {
-			older := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 1, "success")
-			older.dep.CreatedAt = at(0).Add(-time.Minute)
-			older.job.CompletedAt = ptr(at(3))
-			s.identity = append(s.identity, older)
-		},
-		"1つ前の job に完了時刻が無い": func(s *scenario) {
-			older := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 1, "success")
-			older.dep.CreatedAt = at(0).Add(-time.Minute)
-			older.job.CompletedAt = nil
-			s.identity = append(s.identity, older)
-		},
 		"apply の step の記録が無い job": func(s *scenario) {
 			x := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "failure")
 			x.job.Steps = x.job.Steps[:2]
@@ -722,14 +724,15 @@ func Test_verify(t *testing.T) {
 		_, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
 		require.ErrorIs(t, err, errAPI)
 	})
-	t.Run("最新の開始を見つけたら、重なりを見る1つ前より前の deployment は読まない", func(t *testing.T) {
+	t.Run("最新の開始より30時間以上前に作られた deployment は読まない", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		older := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 1, "success")
-		older.dep.CreatedAt = at(0).Add(-time.Hour)
-		older.job.StartedAt, older.job.CompletedAt = ptr(at(0).Add(-time.Hour)), ptr(at(0).Add(-50*time.Minute))
-		oldest := newApply(identity, identityEn, 300, 700, 70, 1, otherSHA, 0, 1, "success")
-		oldest.dep.CreatedAt = at(0).Add(-2 * time.Hour)
+		older := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 0, "success")
+		older.dep.CreatedAt = at(0).Add(-29 * time.Hour)
+		older.job.StartedAt = ptr(older.dep.CreatedAt)
+		older.applyStep().StartedAt, older.applyStep().CompletedAt = ptr(older.dep.CreatedAt), ptr(older.dep.CreatedAt)
+		oldest := newApply(identity, identityEn, 300, 700, 70, 1, otherSHA, 0, 0, "success")
+		oldest.dep.CreatedAt = at(1).Add(-31 * time.Hour)
 		s.identity = append(s.identity, older, oldest)
 		g := s.getter()
 		got, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
@@ -737,6 +740,28 @@ func Test_verify(t *testing.T) {
 		assert.True(t, got.found)
 		assert.Equal(t, 1, g.calls[testBase+"/actions/jobs/800"])
 		assert.Zero(t, g.calls[testBase+"/actions/jobs/700"])
+	})
+	t.Run("前に作られた deployment の job が後に apply を始めていれば、成功は無い", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		late := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 20, "failure")
+		late.dep.CreatedAt = at(0).Add(-time.Minute)
+		late.job.StartedAt = ptr(late.dep.CreatedAt)
+		s.identity = append(s.identity, late)
+		got, err := s.verify(t)
+		require.NoError(t, err)
+		assert.False(t, got.found)
+		assert.Contains(t, got.reason, "別の run です")
+	})
+	t.Run("step の記録が無く取り消された後の job は、古い成功を失効させる", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		x := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "cancelled")
+		x.job.Steps = nil
+		s.identity = append([]applyJob{x}, s.identity...)
+		got, err := s.verify(t)
+		require.NoError(t, err)
+		assert.False(t, got.found)
 	})
 	t.Run("deployment の一覧が null なら errAPI", func(t *testing.T) {
 		t.Parallel()
@@ -840,7 +865,9 @@ func Test_sourceJobs(t *testing.T) {
 		x := s.workload[0]
 		x.job.Steps = append([]step(nil), x.job.Steps...)
 		x.applyStep().StartedAt = ptr(at(1))
-		x.job.Steps[0].StartedAt, x.job.Steps[1].StartedAt = ptr(at(1)), ptr(at(1))
+		for i := range 2 {
+			x.job.Steps[i].StartedAt, x.job.Steps[i].CompletedAt = ptr(at(0)), ptr(at(0))
+		}
 		assert.Contains(t, sourceJobs(id, x.job, headSHA), "終わった後に始まっていません")
 	})
 }

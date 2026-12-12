@@ -14,10 +14,11 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// apiTimeout は、GitHub の REST への1回の要求の上限。budget は照合全体の上限で、照合の job の timeout-minutes より短い。
+// apiTimeout は、GitHub の REST への1回の要求の上限。budget は照合全体の上限で、照合の job の timeout-minutes から、拒否・
+// checkout・Go の準備・ビルドの時間を引いた残りより短くする。
 const (
 	apiTimeout = 30 * time.Second
-	budget     = 5 * time.Minute
+	budget     = 3 * time.Minute
 )
 
 var (

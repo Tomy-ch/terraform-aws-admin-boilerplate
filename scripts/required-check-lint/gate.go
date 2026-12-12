@@ -33,9 +33,9 @@ const (
 	lineRun    = "make ci-line-gate RUNNER_MODE=host"
 	changesRun = "make ci-changes RUNNER_MODE=host"
 	// sandboxJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0603 決定33）。base の木に照合器・判定器・
-	// 入口のどれも無い（それらを足した workflow が入った後の最初の昇格）ときだけ、needs のすべての成功で判定し、一部だけ
-	// 在るときは失敗にする。
-	sandboxJudgeRun = "present=0\nfor f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do\n  if [ -e \"$f\" ]; then present=$((present + 1)); fi\ndone\nif grep -q '^ci-sandbox-judge:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi\ncase \"$present\" in\n  3) make ci-sandbox-judge RUNNER_MODE=host ;;\n  0) make ci-needs-judge RUNNER_MODE=host ;;\n  *) echo \"::error::base の木に照合器と判定器の一部だけが在ります（${present}/3）\"; exit 1 ;;\nesac"
+	// 入口・照合の job のどれも無い（それらを足した workflow が入った後の最初の昇格）ときだけ、needs のすべての成功で判定し、
+	// 一部だけ在るときは失敗にする。
+	sandboxJudgeRun = "present=0\nfor f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do\n  if [ -e \"$f\" ]; then present=$((present + 1)); fi\ndone\nif grep -q '^ci-sandbox-judge:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi\nif grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi\ncase \"$present\" in\n  4) make ci-sandbox-judge RUNNER_MODE=host ;;\n  0) make ci-needs-judge RUNNER_MODE=host ;;\n  *) echo \"::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）\"; exit 1 ;;\nesac"
 	// sandboxHeadEnv は、sandbox への apply の判定の step の env の HEAD_SHA。省いた形の成功元の SHA と比べる。
 	sandboxHeadEnv = "${{ github.event.pull_request.head.sha }}"
 	needsEnv       = "${{ toJSON(needs) }}"

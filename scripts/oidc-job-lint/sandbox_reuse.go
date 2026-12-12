@@ -30,18 +30,19 @@ var (
 	reusePermissions = []string{"actions: read", "contents: read", "deployments: read", "pull-requests: read"}
 	// reuseEnv は、照合の step の env:。
 	reuseEnv = []string{"GH_TOKEN: ${{ github.token }}", "HEAD_SHA: " + sandboxHeadSHA}
-	// reuseBody は、照合の step の run: の本文。base の木に照合器・判定器・入口のどれも無いときだけ、照合せずに apply を
-	// 指示し、一部だけ在るときは失敗にする。
+	// reuseBody は、照合の step の run: の本文。base の木に照合器・判定器・入口・照合の job のどれも無いときだけ、照合せずに
+	// apply を指示し、一部だけ在るときは失敗にする。
 	reuseBody = []string{
 		"present=0",
 		"for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do",
 		"  if [ -e \"$f\" ]; then present=$((present + 1)); fi",
 		"done",
 		"if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi",
+		"if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi",
 		"case \"$present\" in",
-		"  3) make ci-sandbox-reuse RUNNER_MODE=host ;;",
+		"  4) make ci-sandbox-reuse RUNNER_MODE=host ;;",
 		"  0) echo \"decision=apply\" >> \"$GITHUB_OUTPUT\"; echo \"observed=old-base\" >> \"$GITHUB_OUTPUT\" ;;",
-		"  *) echo \"::error::base の木に照合器と判定器の一部だけが在ります（${present}/3）\"; exit 1 ;;",
+		"  *) echo \"::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）\"; exit 1 ;;",
 		"esac",
 	}
 	// reuseOutput は、照合の job の outputs の1行。値は照合の step の同じ名前の出力である。
@@ -219,6 +220,7 @@ func checkActionWith(step workflow.Step, jobID, action string, allowed []string,
 			findings = append(findings, finding(read.line(k), "照合の job %s の %s の step に置けるキーは name・uses・with だけです（%s）", jobID, action, k.Value))
 		}
 	}
+	persisted := false
 	for _, with := range read.values("with") {
 		if with.Kind != yaml.MappingNode {
 			findings = append(findings, finding(read.line(with), "照合の job %s の %s の with: を読めません", jobID, action))
@@ -229,10 +231,20 @@ func checkActionWith(step workflow.Step, jobID, action string, allowed []string,
 			switch {
 			case k.Kind != yaml.ScalarNode || !slices.Contains(allowed, k.Value):
 				findings = append(findings, finding(read.line(k), "照合の job %s の %s の with: に置ける key は %s だけです（%s）。資格情報を action に渡させません", jobID, action, strings.Join(allowed, "・"), k.Value))
-			case k.Value == "persist-credentials" && (v.Kind != yaml.ScalarNode || v.Value != "false"):
-				findings = append(findings, finding(read.line(k), "照合の job %s の actions/checkout の persist-credentials は false にしてください", jobID))
+			case k.Value == "persist-credentials":
+				persisted = v.Kind == yaml.ScalarNode && v.Value == "false"
+				if !persisted {
+					findings = append(findings, finding(read.line(k), "照合の job %s の actions/checkout の persist-credentials は false にしてください", jobID))
+				}
+			case k.Value == "ref":
+				// 値は checkoutAt が base の commit の式に限る。
+			case v.Kind != yaml.ScalarNode || strings.Contains(v.Value, "${{"):
+				findings = append(findings, finding(read.line(k), "照合の job %s の %s の with: の %s に式を置かないでください。secret などの資格情報を action に渡させません", jobID, action, k.Value))
 			}
 		}
+	}
+	if action == "actions/checkout" && !persisted {
+		findings = append(findings, finding(step.Number, "照合の job %s の actions/checkout に persist-credentials: false を置いてください。token を作業ツリーに残しません", jobID))
 	}
 	return findings
 }
@@ -268,7 +280,7 @@ func checkReuseStep(step workflow.Step, jobID string, finding func(int, string, 
 		want = append(want, strings.TrimSpace(l))
 	}
 	if !slices.Equal(got, want) {
-		findings = append(findings, finding(step.Number, "照合の step の run: は、base の木の照合器・判定器・入口の数で、3つなら make ci-sandbox-reuse RUNNER_MODE=host を、0 なら decision=apply を書き、ほかは失敗にする決まった並びにしてください"))
+		findings = append(findings, finding(step.Number, "照合の step の run: は、base の木の照合器・判定器・入口・照合の job の数で、4つなら make ci-sandbox-reuse RUNNER_MODE=host を、0 なら decision=apply を書き、ほかは失敗にする決まった並びにしてください"))
 	}
 	return findings
 }
