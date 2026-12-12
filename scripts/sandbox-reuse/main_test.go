@@ -131,13 +131,26 @@ func newApply(r root, env string, depID, jobID, runID int64, attempt int, sha st
 		dep: deployment{ID: depID, SHA: sha, Ref: "release/v0.2.0", Environment: env, CreatedAt: at(created), App: app()},
 		job: job{
 			ID: jobID, RunID: runID, RunAttempt: attempt, HeadSHA: sha, Name: r.job, Status: "completed",
-			Conclusion: ptr(conclusion), StartedAt: ptr(at(created)),
+			Conclusion: ptr(conclusion), StartedAt: ptr(at(created)), CompletedAt: ptr(at(stepStart + 2)),
 			Steps: []step{
-				{Name: "Refuse stale commits", Conclusion: ptr("success"), StartedAt: ptr(at(created))},
-				{Name: recordName(r, 42, sha), Conclusion: ptr(conclusion), StartedAt: ptr(at(stepStart))},
+				{Name: refusalSteps[0], Conclusion: ptr("success"), StartedAt: ptr(at(created)), CompletedAt: ptr(at(created))},
+				{Name: refusalSteps[1], Conclusion: ptr("success"), StartedAt: ptr(at(created)), CompletedAt: ptr(at(created))},
+				{Name: recordName(r, 42, sha), Conclusion: ptr(conclusion), StartedAt: ptr(at(stepStart)), CompletedAt: ptr(at(stepStart + 1))},
 			},
 		},
 	}
+}
+
+// applyStep は、apply の step（3つ目の step）を返します。
+func (x *applyJob) applyStep() *step { return &x.job.Steps[2] }
+
+// refusedApply は、拒否の step で止まり、apply の step が skipped の job です。
+func refusedApply(r root, env string, depID, jobID, runID int64, sha string, created int) applyJob {
+	x := newApply(r, env, depID, jobID, runID, 1, sha, created, created, "failure")
+	x.job.Steps[0].Conclusion = ptr("failure")
+	x.job.Steps[1].Conclusion = ptr("skipped")
+	*x.applyStep() = step{Name: recordName(r, 43, sha), Conclusion: ptr("skipped")}
+	return x
 }
 
 func newScenario() *scenario {
@@ -243,7 +256,7 @@ func Test_httpGetter_get(t *testing.T) {
 			_, _ = w.Write([]byte(`[1]`))
 		}))
 		t.Cleanup(srv.Close)
-		body, next, err := httpGetter{client: srv.Client(), token: "tok"}.get(srv.URL)
+		body, next, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL)
 		require.NoError(t, err)
 		assert.Equal(t, "[1]", string(body))
 		assert.Equal(t, "https://x/2", next)
@@ -252,17 +265,29 @@ func Test_httpGetter_get(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
 		t.Cleanup(srv.Close)
-		_, _, err := httpGetter{client: srv.Client(), token: "tok"}.get(srv.URL)
+		_, _, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL)
 		require.ErrorIs(t, err, errAPI)
 	})
 	t.Run("接続できなければ errAPI", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := httpGetter{client: &http.Client{}, token: "tok"}.get("http://127.0.0.1:0/")
+		_, _, err := httpGetter{client: &http.Client{}, token: "tok", deadline: time.Now().Add(time.Minute)}.get("http://127.0.0.1:0/")
 		require.ErrorIs(t, err, errAPI)
+	})
+	t.Run("照合全体の期限を過ぎていれば、要求を送らず errAPI", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			called = true
+			_, _ = w.Write([]byte(`[]`))
+		}))
+		t.Cleanup(srv.Close)
+		_, _, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(-time.Second)}.get(srv.URL)
+		require.ErrorIs(t, err, errAPI)
+		assert.False(t, called)
 	})
 	t.Run("URL として読めなければ errAPI", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := httpGetter{client: &http.Client{}, token: "tok"}.get("://")
+		_, _, err := httpGetter{client: &http.Client{}, token: "tok", deadline: time.Now().Add(time.Minute)}.get("://")
 		require.ErrorIs(t, err, errAPI)
 	})
 }
@@ -328,18 +353,19 @@ func Test_api_deploymentsURL(t *testing.T) {
 func Test_started(t *testing.T) {
 	t.Parallel()
 
-	mk := func(steps ...step) job { return job{ID: 1, Steps: steps} }
+	mk := func(steps ...step) job {
+		return job{ID: 1, Status: "completed", Conclusion: ptr("success"), Steps: steps}
+	}
 	for name, c := range map[string]struct {
 		j       job
 		started bool
 	}{
-		"記録を持つ apply の step が成功している":  {mk(step{Name: recordName(identity, 1, headSHA), Conclusion: ptr("success"), StartedAt: ptr(at(1))}), true},
-		"記録の無い古い名前の apply の step も開始": {mk(step{Name: identity.step, Conclusion: ptr("failure"), StartedAt: ptr(at(1))}), true},
-		"取り消された apply の step も開始":     {mk(step{Name: identity.step, Conclusion: ptr("cancelled"), StartedAt: ptr(at(1))}), true},
-		"skipped は開始していない":            {mk(step{Name: identity.step, Conclusion: ptr("skipped"), StartedAt: ptr(at(1))}), false},
-		"apply の step が無ければ開始していない":   {mk(step{Name: "Refuse stale commits", Conclusion: ptr("failure"), StartedAt: ptr(at(1))}), false},
-		"まだ始まっていない":                   {mk(step{Name: identity.step}), false},
-		"別の root の step は数えない":        {mk(step{Name: workload.step, Conclusion: ptr("success"), StartedAt: ptr(at(1))}), false},
+		"記録を持つ apply の step が成功している":      {mk(step{Name: recordName(identity, 1, headSHA), Conclusion: ptr("success"), StartedAt: ptr(at(1))}), true},
+		"記録の無い古い名前の apply の step も開始":     {mk(step{Name: identity.step, Conclusion: ptr("failure"), StartedAt: ptr(at(1))}), true},
+		"取り消された apply の step も開始":         {mk(step{Name: identity.step, Conclusion: ptr("cancelled"), StartedAt: ptr(at(1))}), true},
+		"skipped は開始していない":                {mk(step{Name: identity.step, Conclusion: ptr("skipped"), StartedAt: ptr(at(1))}), false},
+		"runner に渡る前に取り消された job は開始していない": {job{ID: 1, Status: "completed", Conclusion: ptr("cancelled")}, false},
+		"実行中の job のまだ始まらない step":          {job{ID: 1, Status: "in_progress", Steps: []step{{Name: identity.step}}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -348,16 +374,20 @@ func Test_started(t *testing.T) {
 			assert.Equal(t, c.started, ok)
 		})
 	}
-	t.Run("apply の step が2つあれば errRecord", func(t *testing.T) {
-		t.Parallel()
-		_, _, err := started(mk(step{Name: identity.step}, step{Name: identity.step}), identity)
-		require.ErrorIs(t, err, errRecord)
-	})
-	t.Run("終わったのに開始時刻が無ければ errRecord", func(t *testing.T) {
-		t.Parallel()
-		_, _, err := started(mk(step{Name: identity.step, Conclusion: ptr("failure")}), identity)
-		require.ErrorIs(t, err, errRecord)
-	})
+	for name, j := range map[string]job{
+		"apply の step が2つある":          mk(step{Name: identity.step}, step{Name: identity.step}),
+		"apply の step が無い":            mk(step{Name: "Refuse stale commits", Conclusion: ptr("failure"), StartedAt: ptr(at(1))}),
+		"別の root の step しか無い":         mk(step{Name: workload.step, Conclusion: ptr("success"), StartedAt: ptr(at(1))}),
+		"終わったのに開始時刻が無い":               mk(step{Name: identity.step, Conclusion: ptr("failure")}),
+		"終わった job の step に結論も開始時刻も無い": mk(step{Name: identity.step}),
+		"失敗した job に step の記録が無い":      {ID: 1, Status: "completed", Conclusion: ptr("failure")},
+	} {
+		t.Run(name+"なら errRecord", func(t *testing.T) {
+			t.Parallel()
+			_, _, err := started(j, identity)
+			require.ErrorIs(t, err, errRecord)
+		})
+	}
 }
 
 func Test_verify(t *testing.T) {
@@ -417,117 +447,130 @@ func Test_verify(t *testing.T) {
 	t.Run("後の run が apply の前に止まったなら、成功は失効しない", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		refused := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "failure")
-		refused.job.Steps[1] = step{Name: recordName(identity, 43, otherSHA), Conclusion: ptr("skipped"), StartedAt: ptr(at(10))}
+		refused := refusedApply(identity, identityEn, 601, 2001, 200, otherSHA, 10)
 		s.identity = append([]applyJob{refused}, s.identity...)
 		got, err := s.verify(t)
 		require.NoError(t, err)
 		assert.True(t, got.found)
 	})
 
-	// 成功元にしない: 最後の apply の記録が条件を満たさない。
-	notSource := map[string]func(s *scenario){
-		"最後の apply が別の SHA": func(s *scenario) {
+	// 成功元にしない: 最後の apply の記録が条件を満たさない。want は、その条件で拒んだことを表す理由の一部。
+	notSource := map[string]struct {
+		mutate func(s *scenario)
+		want   string
+	}{
+		"最後の apply が別の SHA": {func(s *scenario) {
 			s.identity = []applyJob{newApply(identity, identityEn, 501, 1001, 100, 1, otherSHA, 0, 1, "success")}
 			s.workload = []applyJob{newApply(workload, workloadEn, 502, 1002, 100, 1, otherSHA, 4, 5, "success")}
-		},
-		"最後の workload が失敗": func(s *scenario) {
+		}, "照合する commit ではありません"},
+		"最後の workload が失敗": {func(s *scenario) {
 			s.workload = []applyJob{newApply(workload, workloadEn, 502, 1002, 100, 1, headSHA, 4, 5, "failure")}
-		},
-		"workload が identity より先に始まっている": func(s *scenario) {
-			s.workload[0].job.Steps[1].StartedAt = ptr(at(1))
-			s.identity[0].job.Steps[1].StartedAt = ptr(at(3))
-			s.workload[0].dep.CreatedAt = at(4)
-			s.workload[0].job.StartedAt = ptr(at(4))
-		},
-		"identity と workload が別の attempt": func(s *scenario) {
+		}, "が成功していません"},
+		"workload が identity の終わる前に始まっている": {func(s *scenario) {
+			s.identity[0].applyStep().CompletedAt = ptr(at(6))
+		}, "identity root の apply の終わった後に始まっていません"},
+		"identity の apply の step に完了時刻が無い": {func(s *scenario) {
+			s.identity[0].applyStep().CompletedAt = nil
+		}, "identity root の apply の終わった後に始まっていません"},
+		"identity と workload が別の attempt": {func(s *scenario) {
 			s.workload[0].job.RunAttempt = 2
-		},
-		"apply の step が記録を持たない（古い名前）": func(s *scenario) {
-			s.identity[0].job.Steps[1].Name = identity.step
-		},
-		"2つの記録の Pull Request が違う": func(s *scenario) {
-			s.workload[0].job.Steps[1].Name = recordName(workload, 43, headSHA)
-		},
-		"記録の commit が job の commit と違う": func(s *scenario) {
-			s.identity[0].job.Steps[1].Name = recordName(identity, 42, otherSHA)
-			s.workload[0].job.Steps[1].Name = recordName(workload, 42, otherSHA)
-		},
-		"成功元の attempt の出所の検査が失敗": func(s *scenario) {
+		}, "別の run です"},
+		"refuse-untrusted の step が無い": {func(s *scenario) {
+			s.identity[0].job.Steps = s.identity[0].job.Steps[1:]
+		}, "Refuse untrusted Pull Requests が、apply の前に成功していません"},
+		"refuse-stale の step が apply の後に始まっている": {func(s *scenario) {
+			s.workload[0].job.Steps[1].StartedAt = ptr(at(6))
+		}, "Refuse stale commits が、apply の前に成功していません"},
+		"apply の step が記録を持たない（古い名前）": {func(s *scenario) {
+			s.identity[0].applyStep().Name = identity.step
+		}, "Pull Request の記録を持ちません"},
+		"2つの記録の Pull Request が違う": {func(s *scenario) {
+			s.workload[0].applyStep().Name = recordName(workload, 43, headSHA)
+		}, "Pull Request の記録が違います"},
+		"記録の commit が job の commit と違う": {func(s *scenario) {
+			s.identity[0].applyStep().Name = recordName(identity, 42, otherSHA)
+			s.workload[0].applyStep().Name = recordName(workload, 42, otherSHA)
+		}, "記録の commit が job の commit と違います"},
+		"成功元の attempt の出所の検査が失敗": {func(s *scenario) {
 			s.jobs["100/1"][0].Conclusion = ptr("failure")
-		},
-		"成功元の attempt に出所の検査が無い": func(s *scenario) {
+		}, "sandbox-source-check が成功していません"},
+		"成功元の attempt に出所の検査が無い": {func(s *scenario) {
 			s.jobs["100/1"] = s.jobs["100/1"][1:]
-		},
-		"成功元の run の workflow が違う": func(s *scenario) {
+		}, "sandbox-source-check が 0 件です"},
+		"成功元の run の workflow が違う": {func(s *scenario) {
 			r := s.attempts["100/1"]
 			r.Path = ".github/workflows/other.yaml"
 			s.attempts["100/1"] = r
-		},
-		"成功元の run の起動が pull_request でない": func(s *scenario) {
+		}, "workflow が"},
+		"成功元の run の起動が pull_request でない": {func(s *scenario) {
 			r := s.attempts["100/1"]
 			r.Event = "push"
 			s.attempts["100/1"] = r
-		},
-		"成功元の run の head が fork": func(s *scenario) {
+		}, "起動が \"push\""},
+		"成功元の run の head が fork": {func(s *scenario) {
 			r := s.attempts["100/1"]
 			r.HeadRepository = &repoRef{ID: 99}
 			s.attempts["100/1"] = r
-		},
-		"成功元の run の起動者が Dependabot": func(s *scenario) {
+		}, "同じリポジトリの Pull Request のものではありません"},
+		"成功元の run の起動者が Dependabot": {func(s *scenario) {
 			r := s.attempts["100/1"]
 			r.TriggeringActor.Login = dependabot
 			s.attempts["100/1"] = r
-		},
-		"成功元の run の actor が Dependabot": func(s *scenario) {
+		}, "起動者を確かめられないか、Dependabot"},
+		"成功元の run の actor が Dependabot": {func(s *scenario) {
 			r := s.attempts["100/1"]
 			r.Actor.Login = dependabot
 			s.attempts["100/1"] = r
-		},
-		"成功元の run の head の branch が線でない": func(s *scenario) {
+		}, "起動者を確かめられないか、Dependabot"},
+		"成功元の run の head の branch が線でない": {func(s *scenario) {
 			r := s.attempts["100/1"]
 			r.HeadBranch = "feature/x"
 			s.attempts["100/1"] = r
-		},
-		"成功元の run の commit が違う": func(s *scenario) {
+		}, "は線ではありません"},
+		"成功元の run の head の branch が記録の head と違う": {func(s *scenario) {
+			r := s.attempts["100/1"]
+			r.HeadBranch = "release/v0.3.0"
+			s.attempts["100/1"] = r
+		}, "apply の step の記録の head"},
+		"成功元の run の commit が違う": {func(s *scenario) {
 			r := s.attempts["100/1"]
 			r.HeadSHA = otherSHA
 			s.attempts["100/1"] = r
-		},
-		"Pull Request の base が env を持つデプロイブランチでない": func(s *scenario) {
+		}, "成功元の run の commit が照合する commit ではありません"},
+		"Pull Request の base が env を持つデプロイブランチでない": {func(s *scenario) {
 			p := s.pulls[42]
 			p.Base.Ref = "production"
 			s.pulls[42] = p
-		},
-		"Pull Request の base が記録と違う": func(s *scenario) {
-			s.identity[0].job.Steps[1].Name = strings.Replace(recordName(identity, 42, headSHA), "to admin", "to production", 1)
-			s.workload[0].job.Steps[1].Name = strings.Replace(recordName(workload, 42, headSHA), "to admin", "to production", 1)
-		},
-		"Pull Request の head が線でない": func(s *scenario) {
+		}, "base \"production\" は"},
+		"Pull Request の base が記録と違う": {func(s *scenario) {
+			s.identity[0].applyStep().Name = strings.Replace(recordName(identity, 42, headSHA), "to admin", "to production", 1)
+			s.workload[0].applyStep().Name = strings.Replace(recordName(workload, 42, headSHA), "to admin", "to production", 1)
+		}, "base \"admin\" は、記録の base"},
+		"Pull Request の head が線でない": {func(s *scenario) {
 			p := s.pulls[42]
 			p.Head.Ref = "feature/x"
 			s.pulls[42] = p
-		},
-		"Pull Request が fork のもの": func(s *scenario) {
+		}, "head \"feature/x\" は"},
+		"Pull Request が fork のもの": {func(s *scenario) {
 			p := s.pulls[42]
 			p.Head.Repo = &repoRef{ID: 99}
 			s.pulls[42] = p
-		},
-		"Pull Request の作成者が Dependabot": func(s *scenario) {
+		}, "fork のものです"},
+		"Pull Request の作成者が Dependabot": {func(s *scenario) {
 			p := s.pulls[42]
 			p.User.Login = dependabot
 			s.pulls[42] = p
-		},
+		}, "作成者を確かめられないか、Dependabot"},
 	}
-	for name, mutate := range notSource {
+	for name, c := range notSource {
 		t.Run(name+"なら成功は無い", func(t *testing.T) {
 			t.Parallel()
 			s := newScenario()
-			mutate(s)
+			c.mutate(s)
 			got, err := s.verify(t)
 			require.NoError(t, err)
 			assert.False(t, got.found)
-			assert.NotEmpty(t, got.reason)
+			assert.Contains(t, got.reason, c.want)
 		})
 	}
 
@@ -551,6 +594,23 @@ func Test_verify(t *testing.T) {
 			s.identity = append(s.identity, newApply(identity, identityEn, 499, 999, 90, 1, otherSHA, 0, 1, "success"))
 		},
 		"job の開始時刻が無い": func(s *scenario) { s.identity[0].job.StartedAt = nil },
+		"1つ前の job が最新の開始の job と重なる": func(s *scenario) {
+			older := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 1, "success")
+			older.dep.CreatedAt = at(0).Add(-time.Minute)
+			older.job.CompletedAt = ptr(at(3))
+			s.identity = append(s.identity, older)
+		},
+		"1つ前の job に完了時刻が無い": func(s *scenario) {
+			older := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 1, "success")
+			older.dep.CreatedAt = at(0).Add(-time.Minute)
+			older.job.CompletedAt = nil
+			s.identity = append(s.identity, older)
+		},
+		"apply の step の記録が無い job": func(s *scenario) {
+			x := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "failure")
+			x.job.Steps = x.job.Steps[:2]
+			s.identity = append([]applyJob{x}, s.identity...)
+		},
 	}
 	for name, mutate := range unreadable {
 		t.Run(name+"なら errRecord", func(t *testing.T) {
@@ -637,8 +697,7 @@ func Test_verify(t *testing.T) {
 	t.Run("deployment の次の頁を読み進めて、後の頁の成功元を特定する", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		refused := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "failure")
-		refused.job.Steps[1] = step{Name: identity.step, Conclusion: ptr("skipped"), StartedAt: ptr(at(10))}
+		refused := refusedApply(identity, identityEn, 601, 2001, 200, otherSHA, 10)
 		g := s.getter()
 		first := api{base: testBase}.deploymentsURL(identityEn)
 		second := first + "&page=2"
@@ -654,8 +713,7 @@ func Test_verify(t *testing.T) {
 	t.Run("deployment の次の頁を読めなければ errAPI", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		refused := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "failure")
-		refused.job.Steps[1] = step{Name: identity.step, Conclusion: ptr("skipped"), StartedAt: ptr(at(10))}
+		refused := refusedApply(identity, identityEn, 601, 2001, 200, otherSHA, 10)
 		g := s.getter()
 		first := api{base: testBase}.deploymentsURL(identityEn)
 		g.pages[first] = page{body: []deployment{refused.dep}, next: first + "&page=2"}
@@ -664,15 +722,28 @@ func Test_verify(t *testing.T) {
 		_, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
 		require.ErrorIs(t, err, errAPI)
 	})
-	t.Run("最新の開始を見つけたら、それより前に作られた deployment は読まない", func(t *testing.T) {
+	t.Run("最新の開始を見つけたら、重なりを見る1つ前より前の deployment は読まない", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		s.identity = append(s.identity, newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 1, "success"))
-		s.identity[1].dep.CreatedAt = at(0).Add(-time.Hour)
+		older := newApply(identity, identityEn, 400, 800, 80, 1, otherSHA, 0, 1, "success")
+		older.dep.CreatedAt = at(0).Add(-time.Hour)
+		older.job.StartedAt, older.job.CompletedAt = ptr(at(0).Add(-time.Hour)), ptr(at(0).Add(-50*time.Minute))
+		oldest := newApply(identity, identityEn, 300, 700, 70, 1, otherSHA, 0, 1, "success")
+		oldest.dep.CreatedAt = at(0).Add(-2 * time.Hour)
+		s.identity = append(s.identity, older, oldest)
 		g := s.getter()
-		_, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
+		got, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
 		require.NoError(t, err)
-		assert.Zero(t, g.calls[testBase+"/actions/jobs/800"])
+		assert.True(t, got.found)
+		assert.Equal(t, 1, g.calls[testBase+"/actions/jobs/800"])
+		assert.Zero(t, g.calls[testBase+"/actions/jobs/700"])
+	})
+	t.Run("deployment の一覧が null なら errAPI", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		s.extra[api{base: testBase}.deploymentsURL(identityEn)] = page{raw: "null"}
+		_, err := s.verify(t)
+		require.ErrorIs(t, err, errAPI)
 	})
 	t.Run("検証の器の env が宣言に無ければ errRecord", func(t *testing.T) {
 		t.Parallel()
@@ -692,8 +763,7 @@ func Test_latestStarted(t *testing.T) {
 	t.Run("新しい順で最初に開始した job を返す", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		refused := newApply(identity, identityEn, 601, 2001, 200, 1, otherSHA, 10, 11, "failure")
-		refused.job.Steps[1].Conclusion = ptr("skipped")
+		refused := refusedApply(identity, identityEn, 601, 2001, 200, otherSHA, 10)
 		s.identity = append([]applyJob{refused}, s.identity...)
 		j, ok, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
 		require.NoError(t, err)
@@ -703,7 +773,7 @@ func Test_latestStarted(t *testing.T) {
 	t.Run("開始した job が無ければ ok が偽", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		s.identity[0].job.Steps[1].Conclusion = ptr("skipped")
+		*s.identity[0].applyStep() = step{Name: identity.step, Conclusion: ptr("skipped")}
 		_, ok, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
 		require.NoError(t, err)
 		assert.False(t, ok)
@@ -711,7 +781,7 @@ func Test_latestStarted(t *testing.T) {
 	t.Run("apply の step が2つある job は errRecord", func(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
-		s.identity[0].job.Steps = append(s.identity[0].job.Steps, s.identity[0].job.Steps[1])
+		s.identity[0].job.Steps = append(s.identity[0].job.Steps, *s.identity[0].applyStep())
 		_, _, err := latestStarted(api{g: s.getter(), base: testBase}, in(t), identityEn, identity)
 		require.ErrorIs(t, err, errRecord)
 	})
@@ -760,15 +830,46 @@ func Test_sourceJobs(t *testing.T) {
 	})
 	t.Run("job が成功でも apply の step が失敗なら理由を返す", func(t *testing.T) {
 		t.Parallel()
-		j := wl
-		j.Steps = []step{{Name: recordName(workload, 42, headSHA), Conclusion: ptr("failure"), StartedAt: ptr(at(5))}}
-		assert.Contains(t, sourceJobs(id, j, headSHA), "apply の step が成功していません")
+		x := s.workload[0]
+		x.job.Steps = append([]step(nil), x.job.Steps...)
+		x.applyStep().Conclusion = ptr("failure")
+		assert.Contains(t, sourceJobs(id, x.job, headSHA), "apply の step が成功していません")
 	})
-	t.Run("同時に始まったなら理由を返す", func(t *testing.T) {
+	t.Run("identity の apply の途中で始まったなら理由を返す", func(t *testing.T) {
 		t.Parallel()
-		j := wl
-		j.Steps = []step{{Name: recordName(workload, 42, headSHA), Conclusion: ptr("success"), StartedAt: ptr(at(1))}}
-		assert.Contains(t, sourceJobs(id, j, headSHA), "後に始まっていません")
+		x := s.workload[0]
+		x.job.Steps = append([]step(nil), x.job.Steps...)
+		x.applyStep().StartedAt = ptr(at(1))
+		x.job.Steps[0].StartedAt, x.job.Steps[1].StartedAt = ptr(at(1)), ptr(at(1))
+		assert.Contains(t, sourceJobs(id, x.job, headSHA), "終わった後に始まっていません")
+	})
+}
+
+func Test_refused(t *testing.T) {
+	t.Parallel()
+
+	x := newScenario().identity[0]
+	applied := *x.applyStep()
+	t.Run("apply の前に成功した拒否の step は通った", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, refused(x.job, refusalSteps[0], applied))
+	})
+	t.Run("同じ名前の step が2つあれば通っていない", func(t *testing.T) {
+		t.Parallel()
+		j := x.job
+		j.Steps = append(append([]step(nil), j.Steps...), j.Steps[0])
+		assert.False(t, refused(j, refusalSteps[0], applied))
+	})
+	t.Run("失敗した拒否の step は通っていない", func(t *testing.T) {
+		t.Parallel()
+		j := x.job
+		j.Steps = append([]step(nil), j.Steps...)
+		j.Steps[0].Conclusion = ptr("failure")
+		assert.False(t, refused(j, refusalSteps[0], applied))
+	})
+	t.Run("apply の step に開始時刻が無ければ通っていない", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, refused(x.job, refusalSteps[0], step{Name: identity.step}))
 	})
 }
 
@@ -796,7 +897,7 @@ func Test_attemptChecks(t *testing.T) {
 
 	t.Run("条件を満たせば理由は空", func(t *testing.T) {
 		t.Parallel()
-		reason, err := attemptChecks(api{g: newScenario().getter(), base: testBase}, input{repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)}, 100, 1)
+		reason, err := attemptChecks(api{g: newScenario().getter(), base: testBase}, input{repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)}, 100, 1, source{pr: 42, base: "admin", head: "release/v0.2.0", sha: headSHA})
 		require.NoError(t, err)
 		assert.Empty(t, reason)
 	})
@@ -804,7 +905,7 @@ func Test_attemptChecks(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
 		s.jobs["100/1"] = append(s.jobs["100/1"], s.jobs["100/1"][0])
-		reason, err := attemptChecks(api{g: s.getter(), base: testBase}, input{repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)}, 100, 1)
+		reason, err := attemptChecks(api{g: s.getter(), base: testBase}, input{repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)}, 100, 1, source{pr: 42, base: "admin", head: "release/v0.2.0", sha: headSHA})
 		require.NoError(t, err)
 		assert.Contains(t, reason, "2 件")
 	})

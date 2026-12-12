@@ -430,12 +430,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ -e scripts/sandbox-reuse/main.go ]; then
-            make ci-sandbox-reuse RUNNER_MODE=host
-          else
-            echo "decision=apply" >> "$GITHUB_OUTPUT"
-            echo "observed=old-base" >> "$GITHUB_OUTPUT"
-          fi
+          present=0
+          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
+            if [ -e "$f" ]; then present=$((present + 1)); fi
+          done
+          if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
+          case "$present" in
+            3) make ci-sandbox-reuse RUNNER_MODE=host ;;
+            0) echo "decision=apply" >> "$GITHUB_OUTPUT"; echo "observed=old-base" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/3）"; exit 1 ;;
+          esac
 
   apply-sandbox-identity:
     needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse]
@@ -545,11 +549,16 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          if [ -e scripts/ci-gate/sandbox.go ]; then
-            make ci-sandbox-judge RUNNER_MODE=host
-          else
-            make ci-needs-judge RUNNER_MODE=host
-          fi
+          present=0
+          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
+            if [ -e "$f" ]; then present=$((present + 1)); fi
+          done
+          if grep -q '^ci-sandbox-judge:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
+          case "$present" in
+            3) make ci-sandbox-judge RUNNER_MODE=host ;;
+            0) make ci-needs-judge RUNNER_MODE=host ;;
+            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/3）"; exit 1 ;;
+          esac
 `,
 	".github/workflows/terraform-apply.yaml": `name: Terraform Apply
 

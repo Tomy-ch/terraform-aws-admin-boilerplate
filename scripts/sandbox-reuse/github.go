@@ -14,8 +14,11 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// apiTimeout は、GitHub の REST への1回の要求の上限。
-const apiTimeout = 30 * time.Second
+// apiTimeout は、GitHub の REST への1回の要求の上限。budget は照合全体の上限で、照合の job の timeout-minutes より短い。
+const (
+	apiTimeout = 30 * time.Second
+	budget     = 5 * time.Minute
+)
 
 var (
 	errAPI = xerrors.New("GitHub の REST を読めません")
@@ -28,14 +31,18 @@ type getter interface {
 	get(u string) (body []byte, next string, err error)
 }
 
-// httpGetter は、token を付けて GitHub の REST を読む [getter]。
+// httpGetter は、token を付けて GitHub の REST を読む [getter]。deadline を過ぎた要求は送らず、送った要求も deadline で
+// 打ち切る（照合の job の時間の上限より前に、照合を終えるため）。
 type httpGetter struct {
-	client *http.Client
-	token  string
+	client   *http.Client
+	token    string
+	deadline time.Time
 }
 
 func (h httpGetter) get(u string) ([]byte, string, error) {
-	req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, u, nil)
+	ctx, cancel := context.WithDeadline(context.Background(), h.deadline)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
 		return nil, "", xerrors.Wrapf(errAPI, "%s: %v", u, err)
 	}
@@ -78,8 +85,8 @@ func (a api) getJSON(u string, out any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if len(strings.TrimSpace(string(body))) == 0 {
-		return "", xerrors.Wrapf(errAPI, "%s: 応答が空です", u)
+	if trimmed := strings.TrimSpace(string(body)); trimmed == "" || trimmed == "null" {
+		return "", xerrors.Wrapf(errAPI, "%s: 応答が空か null です", u)
 	}
 	if err := json.Unmarshal(body, out); err != nil {
 		return "", xerrors.Wrapf(errAPI, "%s: %v", u, err)

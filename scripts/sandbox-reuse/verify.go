@@ -30,6 +30,8 @@ type root struct {
 var (
 	identity = root{job: "apply-sandbox-identity", step: "Apply the identity root", role: "apply-identity"}
 	workload = root{job: "apply-sandbox-workload", step: "Apply the workload root", role: "apply"}
+	// refusalSteps は、apply の job が資格情報の前に持つ拒否の step の名前（.github/workflows/terraform-apply-sandbox.yaml）。
+	refusalSteps = []string{"Refuse untrusted Pull Requests", "Refuse stale commits"}
 	// gateJobs は、apply の job が待つ、同じ attempt の前提の job（出所の検査を含む）。
 	gateJobs = []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
 )
@@ -85,21 +87,23 @@ type deploymentStatus struct {
 }
 
 type step struct {
-	Name       string     `json:"name"`
-	Conclusion *string    `json:"conclusion"`
-	StartedAt  *time.Time `json:"started_at"`
+	Name        string     `json:"name"`
+	Conclusion  *string    `json:"conclusion"`
+	StartedAt   *time.Time `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
 }
 
 type job struct {
-	ID         int64      `json:"id"`
-	RunID      int64      `json:"run_id"`
-	RunAttempt int        `json:"run_attempt"`
-	HeadSHA    string     `json:"head_sha"`
-	Name       string     `json:"name"`
-	Status     string     `json:"status"`
-	Conclusion *string    `json:"conclusion"`
-	StartedAt  *time.Time `json:"started_at"`
-	Steps      []step     `json:"steps"`
+	ID          int64      `json:"id"`
+	RunID       int64      `json:"run_id"`
+	RunAttempt  int        `json:"run_attempt"`
+	HeadSHA     string     `json:"head_sha"`
+	Name        string     `json:"name"`
+	Status      string     `json:"status"`
+	Conclusion  *string    `json:"conclusion"`
+	StartedAt   *time.Time `json:"started_at"`
+	CompletedAt *time.Time `json:"completed_at"`
+	Steps       []step     `json:"steps"`
 }
 
 type repoRef struct {
@@ -138,8 +142,16 @@ type pull struct {
 }
 
 // started は、job の記録で、apply の step が開始されたか（開始時刻があり skipped でない）と、その step を返します。
-// apply の step は、名前が r.step か、Pull Request の記録を持つ r.step の形のものだけである。
+// apply の step は、名前が r.step か、Pull Request の記録を持つ r.step の形のものだけである。runner に渡る前に取り消された
+// job（step が1つも無く、結論が cancelled）は開始していない。ほかに apply の step を持たない記録は、開始の有無を決められ
+// ないので errRecord を返す。
 func started(j job, r root) (step, bool, error) {
+	if len(j.Steps) == 0 {
+		if j.Status == "completed" && j.Conclusion != nil && *j.Conclusion == "cancelled" {
+			return step{}, false, nil
+		}
+		return step{}, false, xerrors.Wrapf(errRecord, "job %d に step の記録がありません", j.ID)
+	}
 	var found []step
 	for _, s := range j.Steps {
 		if s.Name == r.step {
@@ -150,43 +162,39 @@ func started(j job, r root) (step, bool, error) {
 			found = append(found, s)
 		}
 	}
-	switch {
-	case len(found) == 0:
-		return step{}, false, nil
-	case len(found) > 1:
-		return step{}, false, xerrors.Wrapf(errRecord, "job %d に apply の step が %d 個あります", j.ID, len(found))
+	if len(found) != 1 {
+		return step{}, false, xerrors.Wrapf(errRecord, "job %d の apply の step が %d 個です", j.ID, len(found))
 	}
 	s := found[0]
 	if s.Conclusion != nil && *s.Conclusion == "skipped" {
 		return s, false, nil
 	}
 	if s.StartedAt == nil {
-		if s.Conclusion == nil {
+		if s.Conclusion == nil && j.Status != "completed" {
 			return s, false, nil // まだ始まっていない
 		}
-		return step{}, false, xerrors.Wrapf(errRecord, "job %d の apply の step に開始時刻がありません（%s）", j.ID, *s.Conclusion)
+		return step{}, false, xerrors.Wrapf(errRecord, "job %d の apply の step に開始時刻がありません", j.ID)
 	}
 	return s, true, nil
 }
 
 // latestStarted は、environment の deployment を新しい順にたどり、apply の step を開始した最新の job を返します。
 // 開始した job が1つも無ければ ok が偽。deployment は job の開始の前に Actions が作るので、作成の時刻が job の開始より
-// 後の deployment（API で後から作ったもの）は記録として読まない。
+// 後の deployment（API で後から作ったもの）は記録として読まない。sandbox の apply の workflow は1つの concurrency の
+// group で直列に走るので、同じ environment の deployment の作成の順は apply の開始の順である。その前提が崩れていない
+// ことを、最新の開始の job と、その1つ前に作られた deployment の job が重ならないことで確かめる。
 func latestStarted(a api, in input, environment string, r root) (job, bool, error) {
 	seen := map[int64]bool{}
-	url := a.deploymentsURL(environment)
+	u := a.deploymentsURL(environment)
 	var latest *job
 	var latestCreated time.Time
-	for url != "" {
+	for u != "" {
 		var page []deployment
-		next, err := a.getJSON(url, &page)
+		next, err := a.getJSON(u, &page)
 		if err != nil {
 			return job{}, false, err
 		}
 		for _, d := range page {
-			if latest != nil && d.CreatedAt.Before(latestCreated) {
-				return *latest, true, nil
-			}
 			j, err := deploymentJob(a, in, d, environment, r)
 			if err != nil {
 				return job{}, false, err
@@ -195,6 +203,13 @@ func latestStarted(a api, in input, environment string, r root) (job, bool, erro
 				return job{}, false, xerrors.Wrapf(errRecord, "job %d を指す deployment が2つあります", j.ID)
 			}
 			seen[j.ID] = true
+			if latest != nil && d.CreatedAt.Before(latestCreated) {
+				// 1つ前の job は、最新の開始の job が始まる前に終わっていなければならない。
+				if j.CompletedAt == nil || j.CompletedAt.After(*latest.StartedAt) {
+					return job{}, false, xerrors.Wrapf(errRecord, "%s の job %d と job %d が重なっています", environment, j.ID, latest.ID)
+				}
+				return *latest, true, nil
+			}
 			_, ok, err := started(j, r)
 			if err != nil {
 				return job{}, false, err
@@ -209,7 +224,7 @@ func latestStarted(a api, in input, environment string, r root) (job, bool, erro
 			jj := j
 			latest, latestCreated = &jj, d.CreatedAt
 		}
-		url = next
+		u = next
 	}
 	if latest != nil {
 		return *latest, true, nil
@@ -296,7 +311,7 @@ func verify(a api, in input) (outcome, error) {
 	if reason != "" {
 		return outcome{reason: reason}, nil
 	}
-	if reason, err := attemptChecks(a, in, id.RunID, id.RunAttempt); err != nil || reason != "" {
+	if reason, err := attemptChecks(a, in, id.RunID, id.RunAttempt, rec); err != nil || reason != "" {
 		return outcome{reason: reason}, err
 	}
 	if reason, err := pullChecks(a, in, rec); err != nil || reason != "" {
@@ -306,15 +321,25 @@ func verify(a api, in input) (outcome, error) {
 	return outcome{found: true, src: rec}, nil
 }
 
-// sourceJobs は、最後の2つの apply が、どちらも成功し、照合する commit を当て、identity → workload の順に走ったかを
-// 見ます。満たさなければ理由を返す。
+// sourceJobs は、最後の2つの apply が、どちらも成功し、照合する commit を当て、拒否の step を通り、identity の apply が
+// 終わった後に workload の apply を始めたかを見ます。満たさなければ理由を返す。
 func sourceJobs(id, wl job, headSHA string) string {
-	for _, j := range []job{id, wl} {
+	for _, x := range []struct {
+		j job
+		r root
+	}{{id, identity}, {wl, workload}} {
+		j := x.j
 		if j.Status != "completed" || j.Conclusion == nil || *j.Conclusion != "success" {
 			return fmt.Sprintf("最後の apply の job %d（%s）が成功していません", j.ID, j.Name)
 		}
 		if j.HeadSHA != headSHA {
 			return fmt.Sprintf("最後の apply の job %d の commit %s は、照合する commit ではありません", j.ID, j.HeadSHA)
+		}
+		applied, _, _ := started(j, x.r)
+		for _, name := range refusalSteps {
+			if !refused(j, name, applied) {
+				return fmt.Sprintf("最後の apply の job %d の %s が、apply の前に成功していません", j.ID, name)
+			}
 		}
 	}
 	idStep, _, _ := started(id, identity)
@@ -322,10 +347,25 @@ func sourceJobs(id, wl job, headSHA string) string {
 	if idStep.Conclusion == nil || *idStep.Conclusion != "success" || wlStep.Conclusion == nil || *wlStep.Conclusion != "success" {
 		return "最後の apply の step が成功していません"
 	}
-	if !wlStep.StartedAt.After(*idStep.StartedAt) {
-		return "workload root の apply が identity root の apply の後に始まっていません"
+	if idStep.CompletedAt == nil || wlStep.StartedAt.Before(*idStep.CompletedAt) {
+		return "workload root の apply が identity root の apply の終わった後に始まっていません"
 	}
 	return ""
+}
+
+// refused は、job の記録に、名前が name の step がちょうど1つあり、成功して、apply の step より前に始まったかを返します。
+func refused(j job, name string, applied step) bool {
+	var found []step
+	for _, s := range j.Steps {
+		if s.Name == name {
+			found = append(found, s)
+		}
+	}
+	if len(found) != 1 {
+		return false
+	}
+	s := found[0]
+	return s.Conclusion != nil && *s.Conclusion == "success" && s.StartedAt != nil && applied.StartedAt != nil && !s.StartedAt.After(*applied.StartedAt)
 }
 
 // records は、2つの apply の step の名前が持つ Pull Request の記録を読み、同じであることを確かめます。
@@ -357,7 +397,7 @@ func records(id, wl job) (source, string) {
 
 // attemptChecks は、成功元の attempt が、この workflow を同じリポジトリの Pull Request が起動したもので、前提の job が
 // すべて成功したことを確かめます。
-func attemptChecks(a api, in input, runID int64, attempt int) (string, error) {
+func attemptChecks(a api, in input, runID int64, attempt int, rec source) (string, error) {
 	var r attemptRun
 	if err := a.one(fmt.Sprintf("/actions/runs/%d/attempts/%d", runID, attempt), &r); err != nil {
 		return "", err
@@ -377,6 +417,8 @@ func attemptChecks(a api, in input, runID int64, attempt int) (string, error) {
 		return "成功元の run の起動者を確かめられないか、Dependabot です", nil
 	case !in.branches.IsLine(r.HeadBranch):
 		return fmt.Sprintf("成功元の run の head の branch %q は線ではありません", r.HeadBranch), nil
+	case r.HeadBranch != rec.head:
+		return fmt.Sprintf("成功元の run の head の branch %q が、apply の step の記録の head %q と違います", r.HeadBranch, rec.head), nil
 	}
 	var page struct {
 		TotalCount int   `json:"total_count"`

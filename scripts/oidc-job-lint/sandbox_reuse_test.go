@@ -10,10 +10,20 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 )
 
-// reuseStepRun は、sandbox の木の照合の step の run: の本文。
-const reuseStepRun = "          if [ -e scripts/sandbox-reuse/main.go ]; then\n            make ci-sandbox-reuse RUNNER_MODE=host\n          else\n            echo \"decision=apply\" >> \"$GITHUB_OUTPUT\"\n            echo \"observed=old-base\" >> \"$GITHUB_OUTPUT\"\n          fi\n"
-
 func sandboxTree() string { return sandboxfixture.New()[sandboxfixture.SandboxWorkflow] }
+
+// reuseSource は、sandbox の木の照合の job の中だけで from を to に置き換えた workflow を返します。
+func reuseSource(t *testing.T, from, to string) string {
+	t.Helper()
+	src := sandboxTree()
+	start := strings.Index(src, "  sandbox-apply-reuse:\n")
+	end := strings.Index(src, "  apply-sandbox-identity:\n")
+	blk := src[start:end]
+	if !strings.Contains(blk, from) {
+		t.Fatalf("照合の job に置き換え元 %q がありません", from)
+	}
+	return src[:start] + strings.Replace(blk, from, to, 1) + src[end:]
+}
 
 func Test_runsReuse(t *testing.T) {
 	t.Parallel()
@@ -193,6 +203,28 @@ func Test_checkReuseSteps(t *testing.T) {
 		src := strings.Replace(sandboxTree(), reuseJob, moved, 1)
 		assert.Contains(t, check(t, src), "id が refuse-untrusted の step を置いて")
 	})
+	t.Run("checkout を拒否の step より前に置けば違反", func(t *testing.T) {
+		t.Parallel()
+		job := sandboxTree()
+		start := strings.Index(job, "  sandbox-apply-reuse:\n")
+		blk := job[start:strings.Index(job, "  apply-sandbox-identity:\n")]
+		r0 := strings.Index(blk, "      - name: Refuse untrusted Pull Requests\n")
+		c0 := strings.Index(blk, "      - uses: actions/checkout@")
+		c1 := strings.Index(blk, "      - uses: actions/setup-go@")
+		moved := blk[:r0] + blk[c0:c1] + blk[r0:c0] + blk[c1:]
+		assert.Contains(t, check(t, strings.Replace(job, blk, moved, 1)), "拒否の2つの step の後ろに置いて")
+	})
+	for name, c := range map[string]struct{ from, to, want string }{
+		"checkout に token を渡す":                      {"          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go", "          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n          token: ${{ secrets.X }}\n      - uses: actions/setup-go", "with: に置ける key は ref・fetch-depth・persist-credentials だけ"},
+		"checkout の persist-credentials を true にする": {"          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go", "          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: true\n      - uses: actions/setup-go", "persist-credentials は false に"},
+		"setup-go に token を渡す":                      {"          go-version-file: scripts/go.mod\n          cache: false\n" + sandboxfixture.DownloadStep + "      - name: Check for", "          go-version-file: scripts/go.mod\n          cache: false\n          token: ${{ secrets.X }}\n" + sandboxfixture.DownloadStep + "      - name: Check for", "with: に置ける key は go-version-file・cache・cache-dependency-path だけ"},
+		"checkout に env を置く":                        {"          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go", "          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n        env:\n          X: y\n      - uses: actions/setup-go", "置けるキーは name・uses・with だけ"},
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, check(t, reuseSource(t, c.from, c.to)), c.want)
+		})
+	}
 	t.Run("refuse-stale の本文を変えれば違反", func(t *testing.T) {
 		t.Parallel()
 		job := sandboxTree()
@@ -224,11 +256,12 @@ func Test_checkReuseStep(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, want string }{
 		"if: を置く":                      {"        id: reuse\n", "        id: reuse\n        if: false\n", "照合の step に置けるキーは"},
 		"continue-on-error を置く":        {"        id: reuse\n", "        id: reuse\n        continue-on-error: true\n", "照合の step に置けるキーは"},
-		"env に BASH_ENV を足す":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          if [ -e scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASH_ENV: /tmp/x\n        run: |\n          if [ -e scripts/sandbox-reuse", "env: は"},
-		"HEAD_SHA を base の commit にする": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          if [ -e scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: |\n          if [ -e scripts/sandbox-reuse", "env: は"},
-		"古い base の分岐を常に apply にする":     {reuseStepRun, "          echo \"decision=apply\" >> \"$GITHUB_OUTPUT\"\n", "run: は、base の木に照合器が在れば"},
-		"照合の後に後続のコマンドを置く":              {"            make ci-sandbox-reuse RUNNER_MODE=host\n", "            make ci-sandbox-reuse RUNNER_MODE=host || true\n", "run: は、base の木に照合器が在れば"},
-		"古い base の分岐で reuse を書く":       {"            echo \"decision=apply\" >> \"$GITHUB_OUTPUT\"\n", "            echo \"decision=reuse\" >> \"$GITHUB_OUTPUT\"\n", "run: は、base の木に照合器が在れば"},
+		"env に BASH_ENV を足す":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASH_ENV: /tmp/x\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "env: は"},
+		"HEAD_SHA を base の commit にする": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "env: は"},
+		"照合の後に後続のコマンドを置く":              {"            3) make ci-sandbox-reuse RUNNER_MODE=host ;;\n", "            3) make ci-sandbox-reuse RUNNER_MODE=host || true ;;\n", "run: は、base の木の照合器・判定器・入口の数で"},
+		"古い base の分岐で reuse を書く":       {"            0) echo \"decision=apply\"", "            0) echo \"decision=reuse\"", "run: は、base の木の照合器・判定器・入口の数で"},
+		"一部だけ在る base を古い base と読む":     {"            *) echo \"::error::", "            1|2) echo \"decision=apply\" >> \"$GITHUB_OUTPUT\" ;;\n            *) echo \"::error::", "run: は、base の木の照合器・判定器・入口の数で"},
+		"入口の有無を数えない":                   {"          if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi\n", "", "run: は、base の木の照合器・判定器・入口の数で"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -263,4 +296,34 @@ func Test_checkReuseOutputs(t *testing.T) {
 			assert.Contains(t, check(t, sandboxSource(t, c.from, c.to)), c.want)
 		})
 	}
+}
+
+func Test_checkActionWith(t *testing.T) {
+	t.Parallel()
+
+	step := func(t *testing.T, src, uses string) workflow.Step {
+		t.Helper()
+		for _, st := range workflow.SplitSteps(jobOf(t, src, "sandbox-apply-reuse")) {
+			if strings.Contains(st.Lines[0].Text, uses) {
+				return st
+			}
+		}
+		t.Fatalf("%s の step がありません", uses)
+		return workflow.Step{}
+	}
+	t.Run("sandbox の木の checkout と setup-go は違反0件", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkActionWith(step(t, sandboxTree(), "actions/checkout@"), "j", "actions/checkout", checkoutWith, formatted))
+		assert.Empty(t, checkActionWith(step(t, sandboxTree(), "actions/setup-go@"), "j", "actions/setup-go", setupGoWith, formatted))
+	})
+	t.Run("with: が mapping でなければ違反", func(t *testing.T) {
+		t.Parallel()
+		src := reuseSource(t, "        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n", "        with: x\n")
+		assert.Contains(t, messages(checkActionWith(step(t, src, "actions/checkout@"), "j", "actions/checkout", checkoutWith, formatted)), "with: を読めません")
+	})
+	t.Run("YAML として読めなければ違反", func(t *testing.T) {
+		t.Parallel()
+		src := reuseSource(t, "          persist-credentials: false\n      - uses: actions/setup-go", "          persist-credentials: [\n      - uses: actions/setup-go")
+		assert.Contains(t, messages(checkActionWith(step(t, src, "actions/checkout@"), "j", "actions/checkout", checkoutWith, formatted)), "YAML として読めません")
+	})
 }

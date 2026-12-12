@@ -22,6 +22,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -40,7 +41,7 @@ var (
 
 func main() {
 	log.SetFlags(0)
-	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN")}
+	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
 	if err := run(os.Getenv, g, apiRoot, ".", reuseEnabled, os.Stdout); err != nil {
 		log.Printf("❌ sandbox-reuse: %v", err)
 		os.Exit(1)
