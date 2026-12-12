@@ -382,9 +382,73 @@ jobs:
           persist-credentials: false
       - run: make -k root-check RUNNER_MODE=host
 
-  apply-sandbox-identity:
+  sandbox-apply-reuse:
     needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check]
-    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+      deployments: read
+      pull-requests: read
+    outputs:
+      decision: ${{ steps.reuse.outputs.decision }}
+      source-sha: ${{ steps.reuse.outputs.source-sha }}
+    steps:
+      - name: Refuse untrusted Pull Requests
+        id: refuse-untrusted
+        env:
+          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
+          REPO_ID: ${{ github.repository_id }}
+          ACTOR: ${{ github.actor }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          test "$HEAD_REPO_ID" = "$REPO_ID" || exit 1
+          test "$ACTOR" != "dependabot[bot]" || exit 1
+          test "$AUTHOR" != "dependabot[bot]" || exit 1
+      - name: Refuse stale commits
+        id: refuse-stale
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          REF: ${{ github.head_ref }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          test -n "$auth" || exit 1
+          echo "::add-mask::$auth"
+          head=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote "https://github.com/$REPO.git" "refs/heads/$REF" \
+            | awk -v ref="refs/heads/$REF" '$2 == ref { n++; sha = $1 } END { if (n != 1) exit 1; print sha }') \
+            || exit 1
+          test "$SHA" = "$head" || exit 1
+      - uses: actions/checkout@0000000000000000000000000000000000000000
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
+      - uses: actions/setup-go@0000000000000000000000000000000000000000
+        with:
+          go-version-file: scripts/go.mod
+          cache: false
+` + DownloadStep + `      - name: Check for a trusted success of the same commit
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          present=0
+          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
+            if [ -e "$f" ]; then present=$((present + 1)); fi
+          done
+          if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
+          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi
+          case "$present" in
+            4) make ci-sandbox-reuse RUNNER_MODE=host ;;
+            0) echo "decision=apply" >> "$GITHUB_OUTPUT"; echo "observed=old-base" >> "$GITHUB_OUTPUT" ;;
+            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）"; exit 1 ;;
+          esac
+
+  apply-sandbox-identity:
+    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse]
+    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && needs.sandbox-apply-reuse.result == 'success' && needs.sandbox-apply-reuse.outputs.decision == 'apply' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines
     runs-on: ubuntu-24.04
     environment: sandbox-apply-identity
     permissions:
@@ -423,12 +487,12 @@ jobs:
           persist-credentials: false
       - name: Assume the apply-identity role
         run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=apply-identity RUNNER_MODE=host
-      - name: Apply the identity root
+      - name: Apply the identity root for pull request ${{ github.event.pull_request.number }} from ${{ github.head_ref }} to ${{ github.base_ref }} at ${{ github.event.pull_request.head.sha }}
         run: make ci-apply-sandbox-identity RUNNER_MODE=host
 
   apply-sandbox-workload:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, apply-sandbox-identity]
-    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && needs.apply-sandbox-identity.result == 'success' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines
+    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]
+    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && needs.apply-sandbox-identity.result == 'success' && needs.sandbox-apply-reuse.result == 'success' && needs.sandbox-apply-reuse.outputs.decision == 'apply' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines
     runs-on: ubuntu-24.04
     environment: sandbox-apply
     permissions:
@@ -467,11 +531,11 @@ jobs:
           persist-credentials: false
       - name: Assume the apply role
         run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=apply RUNNER_MODE=host
-      - name: Apply the workload root
+      - name: Apply the workload root for pull request ${{ github.event.pull_request.number }} from ${{ github.head_ref }} to ${{ github.base_ref }} at ${{ github.event.pull_request.head.sha }}
         run: make ci-apply-sandbox-workload RUNNER_MODE=host
 
   sandbox-apply:
-    needs: [apply-sandbox-identity, apply-sandbox-workload]
+    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
@@ -488,7 +552,19 @@ jobs:
 ` + DownloadStep + `      - name: Judge the sandbox apply
         env:
           NEEDS: ${{ toJSON(needs) }}
-        run: make ci-needs-judge RUNNER_MODE=host
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          present=0
+          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
+            if [ -e "$f" ]; then present=$((present + 1)); fi
+          done
+          if grep -q '^ci-sandbox-judge:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
+          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi
+          case "$present" in
+            4) make ci-sandbox-judge RUNNER_MODE=host ;;
+            0) make ci-needs-judge RUNNER_MODE=host ;;
+            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）"; exit 1 ;;
+          esac
 `,
 	".github/workflows/terraform-apply.yaml": `name: Terraform Apply
 
