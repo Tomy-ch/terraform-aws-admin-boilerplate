@@ -122,6 +122,7 @@ scripts/provider-schema/                   @Tomy-ch
 scripts/lib/adrdoc/                        @Tomy-ch
 scripts/lib/atomicwrite/                   @Tomy-ch
 scripts/lib/conftestrule/                  @Tomy-ch
+scripts/lib/fakeexec/                      @Tomy-ch
 scripts/lib/gitenv/                        @Tomy-ch
 scripts/lib/lintreport/                    @Tomy-ch
 scripts/lib/mdscan/                        @Tomy-ch
