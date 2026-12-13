@@ -184,6 +184,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -203,13 +204,15 @@ type deps struct {
 	aws      awsFunc
 	getenv   func(string) string
 	readFile func(string) ([]byte, error)
-	stdin    io.Reader
-	isTTY    bool
-	hidden   func() ([]byte, error)
-	begin    func() (func(), error)
-	gh       ghFunc
-	now      func() time.Time
-	sleep    func(time.Duration)
+	// writeFile は、入口が後の確認のために残す記録を、リポジトリの tmp/ の下へ書く。
+	writeFile func(string, []byte) error
+	stdin     io.Reader
+	isTTY     bool
+	hidden    func() ([]byte, error)
+	begin     func() (func(), error)
+	gh        ghFunc
+	now       func() time.Time
+	sleep     func(time.Duration)
 	// plan は、SCP の試しの一覧を差し替える。nil なら scpProbePlan を使う。
 	plan *scpPlan
 }
@@ -244,11 +247,12 @@ type options struct {
 	repo         string
 	replace      bool
 
-	readFile func(string) ([]byte, error)
-	getenv   func(string) string
-	gh       ghFunc
-	now      func() time.Time
-	sleep    func(time.Duration)
+	readFile  func(string) ([]byte, error)
+	writeFile func(string, []byte) error
+	getenv    func(string) string
+	gh        ghFunc
+	now       func() time.Time
+	sleep     func(time.Duration)
 }
 
 // entry は、1つの入口。writes はその入口が起動してよい書き込みの操作（"<service> <operation>"）で、確認は空。
@@ -718,7 +722,7 @@ func main() {
 	begin, hidden := passwordReader(os.Stdin)
 
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
-		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
+		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeLocalFile, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
 		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"),
 	}))
 }
@@ -961,7 +965,7 @@ func run(args []string, out io.Writer, d deps) error {
 func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	var err error
 
-	o.readFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.getenv, d.gh, d.now, d.sleep
+	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep
 
 	o.plan = scpProbePlan
 	if d.plan != nil {
@@ -1008,4 +1012,13 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	}
 
 	return e.run(o, c, t, org)
+}
+
+// writeLocalFile は、path の親の directory を作り、本人だけが読み書きできる file として b を書く。
+func writeLocalFile(path string, b []byte) error {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return err
+	}
+
+	return os.WriteFile(path, b, 0o600)
 }
