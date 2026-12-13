@@ -183,6 +183,7 @@ func Test_expectNamedNotAllowed(t *testing.T) {
 		"permissions boundary に許す文が無い拒否": implicitDenyBy("permissions boundary", "ecr:DescribeRepositories"),
 		"SCP に許す文が無い拒否":                  implicitDenyBy("service control", "ecr:DescribeRepositories"),
 		"別の Action の許す文が無い拒否":            implicitDenyBy("identity-based", "ecr:DescribeImages"),
+		"別の Action の明示の Deny":            replicatest.CLIFailure(replicatest.ExplicitDenyStderr("AccessDeniedException", "DescribeRepositories", "ecr:DescribeImages", "identity-based")),
 		"ほかの code":                       cliError("ThrottlingException", "DescribeRepositories"),
 		"CLI の形でない失敗":                    replicatest.CLIFailure("x"),
 	} {

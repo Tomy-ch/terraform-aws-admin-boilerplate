@@ -72,14 +72,14 @@ func expectNamedNotAllowed(s *replica.Stage, r replicaSet, name string) error {
 	}
 
 	code := replica.Field(ae.Fields, "code")
-	denied := code == "AccessDenied" || code == "AccessDeniedException"
+	denied := (code == "AccessDenied" || code == "AccessDeniedException") && replica.Field(ae.Fields, "action") == describeAction
 
 	switch {
 	case code == "RepositoryNotFoundException":
 		s.Report.Fail(what+"が、認可を通った（拒まれなかった）", ae.Fields...)
 	case denied && replica.ExplicitDeny(ae.Fields, "explicit:"):
 		s.Report.Fail(what+"が、明示の Deny で拒まれた（許す文が無いことを立証できない）", ae.Fields...)
-	case denied && replica.Field(ae.Fields, "reason") == "implicit:identity-based" && replica.Field(ae.Fields, "action") == describeAction:
+	case denied && replica.Field(ae.Fields, "reason") == "implicit:identity-based":
 		s.Report.OK(what+"が、identity-based policy に許す文が無いことで拒まれた", ae.Fields...)
 	default:
 		s.Report.Line(what+"の失敗の理由を識別できない", ae.Fields)
