@@ -18,7 +18,7 @@ repository-wide/ADR-0604 (state-split-by-apply-role) 決定14-16 は、dev・stg
 3. 払い出す Bucket と鍵には、state の暗号化と版の保持について state-backend/ADR-0101 (sse-kms-with-state-key)・ADR-0102 (no-mfa-delete-or-object-lock)・ADR-0103 (expire-noncurrent-state-versions)・ADR-0104 (state-object-write-deny) を、サーバーアクセスログについて state-backend/ADR-0105 (no-server-access-logs) を、出力の暗号化・保持・読み手について state-backend/ADR-0201 (plan-output-bucket) の該当する決定を当てる。本リポジトリの bootstrap の初回の例外と固定の key は当てない。
 4. サービス基盤のリポジトリが使う state と lock の object の範囲を払い出しの契約に明示し、払い出した state Bucket の bucket policy で、書き手・対象・操作を組で限る。lock の解除の role は state の本体を書けず、版の削除もできない。払い出した出力の Bucket の object の削除を拒む。本リポジトリの CI の role に、払い出した Bucket の object の読み書きを許さない。
 5. 名前で区別する対象は、Bucket の名前と鍵の alias とする。払い出す Bucket の名前と鍵の alias は、本リポジトリの Bucket の名前と鍵の alias と交わらない。
-6. 既存の環境で払い出しの鍵を作る apply-identity の role の権限（deployment-identity/ADR-0201 (enumerated-permissions) 決定3 は、apply-identity の role に state の鍵と出力の鍵を作る権限を与えない）は、払い出しの鍵を作る時点までに有効にする。権限と鍵は同じ昇格に入れてよい（同 決定3）。
+6. 既存の環境では、払い出す state の鍵と出力の鍵を作る apply-identity の role の権限を、その鍵を作る時点までに有効にする。権限を足す変更と鍵を作る変更は、同じ昇格に入れてよい（deployment-identity/ADR-0201 決定3）。
 
 ## 検討した代替案
 
