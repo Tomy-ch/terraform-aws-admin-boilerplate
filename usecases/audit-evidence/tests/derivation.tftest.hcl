@@ -206,6 +206,11 @@ run "guardduty_key_policy_wiring" {
     condition     = length(module.guardduty_landing) == 1 && length(module.config_landing) == 0
     error_message = "writers.guardduty を渡したときに、GuardDuty の受けの Bucket だけが置かれていません。"
   }
+
+  assert {
+    condition     = module.guardduty_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"]
+    error_message = "GuardDuty の組だけを作るときに、その2つの role が permissions_boundary_arns.guardduty を持っていません。"
+  }
 }
 
 run "guardduty_absent" {
@@ -214,6 +219,11 @@ run "guardduty_absent" {
   assert {
     condition     = length([for s in jsondecode(module.archive_key.key_policy).Statement : s if s.Sid == "GuardDutyEncrypt"]) == 0
     error_message = "writers.guardduty を渡さないのに、証跡の鍵に GuardDuty の文が出ています。"
+  }
+
+  assert {
+    condition     = module.config_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"] && length(module.guardduty_landing) == 0
+    error_message = "Config の組だけを作るときに、その2つの role が permissions_boundary_arns.config を持っていないか、GuardDuty の組を置いています。"
   }
 }
 

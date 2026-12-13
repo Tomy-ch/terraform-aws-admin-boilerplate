@@ -76,4 +76,10 @@ run "receiver_matches_the_sender" {
     }
     error_message = "root が組んだ audit-evidence の permissions boundary の ARN が、deployment-identity の permissions_boundary_arns[\"audit-evidence-config\"]・[\"audit-evidence-guardduty\"] と一致しません。"
   }
+
+  # 照らした local をそのまま audit-evidence へ渡すこと（terraform test は module の引数を読めないので、字面で見る）。
+  assert {
+    condition     = length(regexall("(?m)^\\s*permissions_boundary_arns\\s*=\\s*local\\.audit_evidence_boundary_arns\\s*$", file("main.tf"))) == 1 && output.audit_evidence_permissions_boundary_arns != null
+    error_message = "main.tf が、照らした local.audit_evidence_boundary_arns をそのまま audit-evidence の permissions_boundary_arns に渡していません。"
+  }
 }

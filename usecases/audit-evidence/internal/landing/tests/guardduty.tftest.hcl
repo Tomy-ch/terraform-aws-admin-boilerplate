@@ -116,6 +116,11 @@ run "replication" {
     condition     = aws_iam_role.replication.name == "tabp-log-archive-audit-gd-replication" && aws_iam_role.batch_replication.name == "tabp-log-archive-audit-gd-batch-replication"
     error_message = "GuardDuty の受けの Bucket の2つの role の名前が、`<name>-replication`・`<name>-batch-replication` になっていません。"
   }
+
+  assert {
+    condition     = aws_iam_role.replication.permissions_boundary == "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty" && aws_iam_role.batch_replication.permissions_boundary == "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+    error_message = "GuardDuty の受けの Bucket の2つの role が、渡した permissions boundary を持っていません。"
+  }
 }
 
 # 複製の prefix は finding のアカウントの集合に追従し、folder は委任管理者のアカウントに追従する。
