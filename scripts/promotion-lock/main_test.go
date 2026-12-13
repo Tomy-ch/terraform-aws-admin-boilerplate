@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,6 +64,21 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"merge-check", "--pr", "12", "--head", headSHA}, getenvOf(map[string]string{"GH_TOKEN": "t", "GITHUB_REPOSITORY": testRepo}), w, testRoot, dir, fixedNow, &out))
 		assert.Contains(t, out.String(), "#12 を merge してよい")
+	})
+
+	t.Run("merge-check の入口は、run の一覧の次の頁が /repositories/<id>/ の形でも、同じ問いとして読み切って 0 を返す", func(t *testing.T) {
+		t.Parallel()
+		dir := writeDecl(t, goodCodeowners)
+		w := okWorld().withArtifact(t, normalVerdict())
+		w.idPaged = true
+		w.windowed = []workflowRun{
+			{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "completed"},
+			{ID: 802, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "completed"},
+		}
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"merge-check", "--pr", "12", "--head", headSHA}, getenvOf(map[string]string{"GH_TOKEN": "t", "GITHUB_REPOSITORY": testRepo}), w, testRoot, dir, fixedNow, &out), out.String())
+		q := url.Values{"created": {">=" + testSince}, "page": {"2"}, "per_page": {"100"}}
+		assert.Contains(t, w.calls, testIDBase+"/actions/workflows/"+applyWorkflow+"/runs?"+q.Encode(), "次の頁を読んだ")
 	})
 
 	t.Run("merge-check の入口が受付の job の一覧を読めなければ 2、読めて失敗なら 1", func(t *testing.T) {

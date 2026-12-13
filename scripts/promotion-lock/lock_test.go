@@ -112,6 +112,7 @@ func Test_runs(t *testing.T) {
 		"query が違う":               {repo: repoBody, next: testRoot + "/repositories/42/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100&status=completed"},
 		"リポジトリの応答の full_name が違う": {repo: `{"id": 42, "full_name": "other/repo"}`, next: idNextPage},
 		"リポジトリの応答に id が無い":        {repo: `{"full_name": "` + testRepo + `"}`, next: idNextPage},
+		"host だけが違う":              {repo: repoBody, next: "https://evil.test/repositories/42/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100"},
 	} {
 		t.Run("次の頁が /repositories/<id>/ の形で、"+name+"なら読み切れない", func(t *testing.T) {
 			t.Parallel()
@@ -137,13 +138,14 @@ func Test_runs(t *testing.T) {
 		assert.Equal(t, []string{firstPage}, g.calls)
 	})
 
-	t.Run("リポジトリの応答を読めなければ読み切れない", func(t *testing.T) {
+	t.Run("リポジトリの応答を読めなければ、その失敗のまま読み切れない", func(t *testing.T) {
 		t.Parallel()
+		errRepo := xerrors.Wrap(errAPI, "リポジトリの資源を読めない")
 		g := &paged{pages: map[string]string{
 			firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
-		}, links: map[string]string{firstPage: idNextPage}}
+		}, links: map[string]string{firstPage: idNextPage}, fail: map[string]error{testBase: errRepo}}
 		_, err := runs(api{g: g, base: testBase, root: testRoot}, applyWorkflow, url.Values{})
-		require.ErrorIs(t, err, errAPI)
+		require.ErrorIs(t, err, errRepo)
 		assert.NotContains(t, g.calls, idNextPage)
 	})
 
@@ -483,11 +485,15 @@ const repoBody = `{"id": 42, "full_name": "` + testRepo + `"}`
 type paged struct {
 	pages map[string]string
 	links map[string]string
+	fail  map[string]error // URL → その URL を読んだときに返す失敗
 	calls []string
 }
 
 func (p *paged) get(u string) ([]byte, string, error) {
 	p.calls = append(p.calls, u)
+	if err := p.fail[u]; err != nil {
+		return nil, "", err
+	}
 	body, ok := p.pages[u]
 	if !ok {
 		return nil, "", xerrors.Wrapf(errAPI, "想定外の URL %s", u)
