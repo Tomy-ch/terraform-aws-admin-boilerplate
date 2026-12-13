@@ -1472,8 +1472,14 @@ locals {
     Bool         = { "kms:MultiRegion" = "false" }
   }
   replica_owned_key_condition = { for u, c in local.replica_read_tag_condition : u => merge(local.replica_key_property_condition, c) }
-  # 鍵の管理と、CreateKey の Tags が要する kms:TagResource と、alias 操作の鍵の側。
-  replica_key_manage_actions = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+  # 既存の鍵の管理と、alias 操作の鍵の側。
+  replica_key_manage_actions = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+  # CreateKey の Tags が要する kms:TagResource の条件（決定13 の改定候補）。鍵の4条件と、要求の tag の対と key の閉じと、資源の
+  # tag の対の必須。鍵の性質と usecase の tag を同じ StringEquals に置く。
+  replica_create_key_condition = { for u, c in local.replica_create_tag_condition : u => merge(c, {
+    StringEquals = merge(local.replica_key_property_condition.StringEquals, c.StringEquals)
+    Bool         = local.replica_key_property_condition.Bool
+  }) }
 
   state_backend_replica_bucket_arns = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:${data.aws_partition.current.partition}:s3:::${local.replica_name_prefix["state-backend"]}${n}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"]
   state_backend_replica_alias_arns  = [for n in ["tfstate", "tfoutput"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.replica_name_prefix["state-backend"]}${n}"]
@@ -1687,6 +1693,7 @@ locals {
         },
         # 頁の長さのため、鍵の管理の文はこの頁に置く。
         { Sid = "ManageAuditReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["audit-evidence"] },
+        { Sid = "TagAuditReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["audit-evidence"] },
       ],
     ),
   ]
@@ -1757,6 +1764,8 @@ locals {
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "ManageOpsReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["ops-notification"] },
+      # 頁の長さのため、provider のリージョンと us-east-1 の鍵への kms:TagResource を1つの文にする。
+      { Sid = "TagOpsReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = distinct(concat([local.replica_key_arn], local.ops_notification_replica_east ? [local.ops_notification_replica_east_key_arn] : [])), Condition = local.replica_create_key_condition["ops-notification"] },
       # us-east-1 の鍵の管理と読み取り。us-east-1 で鍵を走査する照合は無いので、読み取りも同じ条件で限る。否定の確認の対照を持たないので
       # kms:UntagResource は与えない。
       {
@@ -1985,6 +1994,7 @@ locals {
     { Sid = "TagImageReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.image_registry_replica_role_arn, Condition = local.replica_tag_role_condition["image-registry"] },
     { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.image_registry_replica_alias_arn] },
     { Sid = "ManageImageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["image-registry"] },
+    { Sid = "TagImageReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["image-registry"] },
     # repository の作成と削除で ECR が鍵の grant を作り、廃止することを読む。
     { Sid = "ListKeyGrants", Effect = "Allow", Action = "kms:ListGrants", Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["image-registry"] },
     # ECR は repository を消した主体の資格で grant を廃止する。kms:RetireGrant は Key Policy では効かないので、IAM の側に置く
@@ -2066,6 +2076,7 @@ locals {
     ], [
     { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.security_tooling_replica_alias_arns },
     { Sid = "ManageFindingReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["security-tooling"] },
+    { Sid = "TagFindingReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["security-tooling"] },
   ]]
 
   # 複製を作る usecase ごとの塊。integration は検証の role の Allow、cleanup は掃除の role の Allow、deny は、その usecase が
@@ -2096,6 +2107,7 @@ locals {
         },
         { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.state_backend_replica_alias_arns },
         { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["state-backend"] },
+        { Sid = "TagReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["state-backend"] },
         # 検証の driver の否定の確認の対照（この run の鍵への、その鍵が持たない tag の key の要求）だけが要る。外せる tag の key を限る。
         {
           Sid      = "UntagReplicaKeys"
@@ -2353,6 +2365,7 @@ locals {
       },
       { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.config_replica_alias_arn] },
       { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["account-baseline"] },
+      { Sid = "TagReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["account-baseline"] },
       { Sid = "CreateConfigServiceLinkedRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole", Resource = local.config_slr_arn, Condition = { StringEquals = { "iam:AWSServiceName" = "config.amazonaws.com" } } },
       { Sid = "ReadConfigServiceLinkedRole", Effect = "Allow", Action = ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], Resource = local.config_slr_arn },
       # service-linked role が無いとき名前で引く GetRole は、path を持たない ARN で評価される。作る前の確かめと destroy の後の段が、

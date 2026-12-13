@@ -130,13 +130,25 @@ run "config_role_in_sandbox" {
         {
           Sid      = "ManageReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
             StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
             Bool                 = { "kms:MultiRegion" = "false" }
             StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itab*" }
             StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+          }
+        },
+        {
+          Sid      = "TagReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "account-baseline", "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itab*", "aws:ResourceTag/tabp:run" = "itab*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
         },
         { Sid = "CreateConfigServiceLinkedRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole", Resource = "arn:aws:iam::111111111111:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig", Condition = { StringEquals = { "iam:AWSServiceName" = "config.amazonaws.com" } } },

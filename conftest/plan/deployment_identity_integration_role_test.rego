@@ -80,7 +80,18 @@ owned_key(prefix, u) := {
 	"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": u},
 }
 
-key_manage_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+key_manage_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+
+create_key(prefix, u) := {
+	"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:RequestTag/tabp:usecase": u, "aws:ResourceTag/tabp:usecase": u},
+	"Bool": {"kms:MultiRegion": "false"},
+	"StringLike": {"aws:RequestTag/tabp:run": sprintf("%s*", [prefix]), "aws:ResourceTag/tabp:run": sprintf("%s*", [prefix])},
+	"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
+}
+
+key_tag(sid, prefix, u) := {"Sid": sid, "Effect": "Allow", "Action": "kms:TagResource", "Resource": replica_key, "Condition": create_key(prefix, u)}
+
+tag_key_allow := key_tag("TagReplicaKeys", "itsb", "state-backend")
 
 key_allow := {"Sid": "ManageReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("itsb", "state-backend")}
 
@@ -236,6 +247,7 @@ audit_page_3 := [
 	{"Sid": "ManageAuditReplicaResources", "Effect": "Allow", "Action": audit_monitor_manage_actions, "Resource": audit_monitors, "Condition": resource_tags},
 	{"Sid": "ReadAuditReplicaResources", "Effect": "Allow", "Action": audit_monitor_read_actions, "Resource": audit_monitors, "Condition": read_tags},
 	{"Sid": "ManageAuditReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("itae", "audit-evidence")},
+	key_tag("TagAuditReplicaKeys", "itae", "audit-evidence"),
 ]
 
 audit_log_groups := [log_group, concat("", [log_group, ":*"])]
@@ -377,6 +389,8 @@ tag_registry_roles := {"Sid": "TagImageReplicaRoles", "Effect": "Allow", "Action
 
 registry_alias := {"Sid": "ManageImageReplicaKeyAlias", "Effect": "Allow", "Action": ["kms:CreateAlias", "kms:DeleteAlias"], "Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itir*-sandbox-ecr"]}
 
+registry_tag_keys := key_tag("TagImageReplicaKeys", "itir", "image-registry")
+
 registry_keys := {"Sid": "ManageImageReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("itir", "image-registry")}
 
 list_grants := {"Sid": "ListKeyGrants", "Effect": "Allow", "Action": "kms:ListGrants", "Resource": replica_key, "Condition": owned_key("itir", "image-registry")}
@@ -389,7 +403,7 @@ retire_grants := {
 	"Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com"}},
 }
 
-page_3 := [create_repositories, manage_repositories, read_repositories, list_repositories, probe_repositories, write_registry_roles, read_registry_roles, tag_registry_roles, registry_alias, registry_keys, list_grants, retire_grants]
+page_3 := [create_repositories, manage_repositories, read_repositories, list_repositories, probe_repositories, write_registry_roles, read_registry_roles, tag_registry_roles, registry_alias, registry_keys, registry_tag_keys, list_grants, retire_grants]
 
 page_names := ["tabp-sandbox-ci-integration-audit-evidence", "tabp-sandbox-ci-integration-audit-evidence-2", "tabp-sandbox-ci-integration-private-aws-access", "tabp-sandbox-ci-integration-private-aws-access-2", "tabp-sandbox-ci-integration-image-registry", "tabp-sandbox-ci-integration-audit-evidence-3"]
 
@@ -458,6 +472,7 @@ ops_page_1 := [
 	{"Sid": "SnsListTopics", "Effect": "Allow", "Action": "sns:ListTopics", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "SnsListSubscriptions", "Effect": "Allow", "Action": "sns:ListSubscriptions", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "ManageOpsReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("iton", "ops-notification")},
+	{"Sid": "TagOpsReplicaKeys", "Effect": "Allow", "Action": "kms:TagResource", "Resource": [replica_key, ops_east_key], "Condition": create_key("iton", "ops-notification")},
 	{"Sid": "ManageOpsReplicaEastKeys", "Effect": "Allow", "Action": array.concat(key_manage_actions, ["kms:DescribeKey", "kms:ListResourceTags"]), "Resource": ops_east_key, "Condition": owned_key("iton", "ops-notification")},
 	{"Sid": "CreateOpsReplicaScheduleGroups", "Effect": "Allow", "Action": ["scheduler:CreateScheduleGroup", "scheduler:TagResource"], "Resource": ops_groups, "Condition": ops_request_tags},
 	{"Sid": "ManageOpsReplicaSchedules", "Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"], "Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/iton*-sandbox-ops-us-east-1"]},
@@ -550,6 +565,7 @@ st_resources := array.concat([st_rule, st_queue, st_topic], st_alarms)
 st_page_2 := [
 	{"Sid": "ManageFindingReplicaKeyAliases", "Effect": "Allow", "Action": ["kms:CreateAlias", "kms:DeleteAlias"], "Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-ops-notification", "arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-sec-guardduty-dlq"]},
 	{"Sid": "ManageFindingReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("itst", "security-tooling")},
+	key_tag("TagFindingReplicaKeys", "itst", "security-tooling"),
 ]
 
 st_names := ["tabp-sandbox-ci-integration-security-tooling", "tabp-sandbox-ci-integration-security-tooling-2"]
@@ -567,7 +583,7 @@ st_attachment_2 := change(sprintf("%saws_iam_role_policy_attachment.replica[\"st
 # state-backend の頁（決定21。検証の role の複製の文は、どの usecase のものも customer managed policy に置く）。
 sb_addresses := ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-state-backend\"]"]
 
-sb_page_1 := [create_buckets, s3_allow, objects_allow, alias_allow, key_allow, untag_allow, create_role, manage_roles, read_roles, tag_roles]
+sb_page_1 := [create_buckets, s3_allow, objects_allow, alias_allow, key_allow, tag_key_allow, untag_allow, create_role, manage_roles, read_roles, tag_roles]
 
 sb_names := ["tabp-sandbox-ci-integration-state-backend"]
 
@@ -989,7 +1005,7 @@ test_violation_listed_statement_missing if {
 	}
 	fixture.has(missing_message_08, messages_for(input_with(replaced(valid, "ReadKeys", narrowed(read_keys, "Action", ["kms:DescribeKey", "kms:GetKeyPolicy"])))))
 
-	count(sb_page_1) == 10
+	count(sb_page_1) == 11
 	every s in sb_page_1 {
 		msgs := messages_for(sb_input_with(without(sb_page_1, s.Sid)))
 		fixture.has(sb_page_message("08"), msgs)
@@ -1203,7 +1219,7 @@ test_violation_page_2_statement_missing if {
 audit_pages := {0: page_1, 1: page_2, 5: audit_page_3}
 
 test_violation_page_3_statement_missing if {
-	count(audit_page_3) == 9
+	count(audit_page_3) == 10
 	every s in audit_page_3 {
 		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, without(audit_page_3, s.Sid))], attachments_ok)))
 		only_missing(msgs, 5, s)
@@ -1923,8 +1939,8 @@ lib_array(x) := x if is_array(x)
 lib_array(x) := [x] if is_string(x)
 
 test_violation_registry_page_statement_missing if {
-	{s.Sid | some s in page_3} == {"CreateImageReplicaRepositories", "ManageImageReplicaRepositories", "ReadImageReplicaRepositories", "ListRepositories", "ProbeImageReplicaRepositoryDeny", "WriteImageReplicaRoles", "ReadImageReplicaRoles", "TagImageReplicaRoles", "ManageImageReplicaKeyAlias", "ManageImageReplicaKeys", "ListKeyGrants", "RetireImageReplicaKeyGrants"}
-	count(page_3) == 12
+	{s.Sid | some s in page_3} == {"CreateImageReplicaRepositories", "ManageImageReplicaRepositories", "ReadImageReplicaRepositories", "ListRepositories", "ProbeImageReplicaRepositoryDeny", "WriteImageReplicaRoles", "ReadImageReplicaRoles", "TagImageReplicaRoles", "ManageImageReplicaKeyAlias", "ManageImageReplicaKeys", "TagImageReplicaKeys", "ListKeyGrants", "RetireImageReplicaKeyGrants"}
+	count(page_3) == 13
 	every s in page_3 {
 		fixture.has(registry_page_message("08"), messages_for(input_with_registry(without(page_3, s.Sid))))
 	}
@@ -2920,7 +2936,7 @@ test_pass_ops_pages_outside_aws_with_own_region if {
 test_violation_ops_single_east_resource_outside_aws if {
 	every c in ops_outside_cases {
 		regional := ops_without_east(ops_page_1)
-		every sid in ["ManageOpsReplicaResources", "ManageOpsReplicaSchedules"] {
+		every sid in ["ManageOpsReplicaResources", "TagOpsReplicaKeys", "ManageOpsReplicaSchedules"] {
 			st := [x | some x in regional; x.Sid == sid][0]
 			extra := object.union(st, {"Resource": array.concat(st.Resource, [sprintf("arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-%s", [lower(sid)])])})
 			msgs := messages_for(ops_outside(c[0], c[1], replaced(regional, sid, extra), ops_without_east(ops_page_2)))
@@ -3441,6 +3457,7 @@ test_violation_tag_role_request_condition_differs_in_other_usecases if {
 }
 
 # 鍵の側の文は、鍵の4条件とその usecase の tag の対を欠くか、別の usecase の対を持てば一覧の外。alias の文は鍵を含めない。
+# kms:TagResource は管理の文に戻さず、作成の tag 付けの文は資源の tag の対を IfExists でなく必須で持つ。
 test_violation_key_statement_conditions if {
 	every c in [
 		["ManageReplicaKeys", object.remove(key_allow, ["Condition"])],
@@ -3449,6 +3466,18 @@ test_violation_key_statement_conditions if {
 		["UntagReplicaKeys", narrowed(untag_allow, "Condition", owned_key("itsb", "state-backend"))],
 		["UntagReplicaKeys", narrowed(untag_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:replica-test-probe", "tabp:run"]}, "Null": {"aws:TagKeys": "false"}}))],
 		["ManageReplicaKeyAliases", narrowed(alias_allow, "Resource", array.concat(alias_allow.Resource, [replica_key]))],
+		["ManageReplicaKeys", narrowed(key_allow, "Action", array.concat(key_manage_actions, ["kms:TagResource"]))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"StringLike": {"aws:RequestTag/tabp:run": "itsb*"}, "StringEquals": {"aws:RequestTag/tabp:usecase": "state-backend"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}}))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", {
+			"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:RequestTag/tabp:usecase": "state-backend"},
+			"Bool": {"kms:MultiRegion": "false"},
+			"StringLike": {"aws:RequestTag/tabp:run": "itsb*"},
+			"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
+		})],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", create_key("itsb", "image-registry"))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(create_key("itsb", "state-backend"), {"StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}}))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.remove(create_key("itsb", "state-backend"), ["Bool"]))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.remove(create_key("itsb", "state-backend"), ["ForAllValues:StringEquals"]))],
 	] {
 		msgs := messages_for(sb_input_with(replaced(sb_page_1, c[0], c[1])))
 		fixture.has(sprintf("%sの Allow の文（Sid %s）が", [sb_page_message("07"), c[0]]), msgs)
