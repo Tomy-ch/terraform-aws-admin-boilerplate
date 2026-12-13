@@ -20,6 +20,8 @@ repository-wide/ADR-0604 (state-split-by-apply-role) 決定14 は、dev・stg・
 5. 3つの role に付ける boundary を1つ置く。Allow の上限は明示の列挙とする。boundary は、本リポジトリの state Bucket・plan の出力の Bucket・apply の出力の Bucket とその object、state の鍵と出力の鍵の ARN を対象とする操作を、読み取りと復号を含めて拒否し、bootstrap の構成物・統制の構成物・アカウントの前提の構成物と本リポジトリの CI の role の変更を拒否する。サービス基盤のリポジトリが作る role には、用途ごとの boundary を付けさせる。push の role には、既存の `image-registry` 用の boundary（deployment-identity/ADR-0201 (enumerated-permissions) 決定15）を指定する。apply の role の role の作成・変更は、用途ごとの boundary の ARN を条件 `iam:PermissionsBoundary` に持ち、boundary の解除、別の用途の boundary への差し替え、boundary の policy の変更を許さない。CI の boundary と用途ごとの boundary を1枚にまとめない。
 6. 認証の後の識別子を、repository-wide/ADR-0605 (cross-account-values-via-shared-parameter) 決定8 の parameter として本 usecase が持つ。
 7. 新しく作る資源と、移管で引き継ぐ資源を分ける。サービス基盤のリポジトリが新しく作る資源の名前の規則は、払い出しの契約が固定する。本リポジトリから移管する既存の資源（ECR の repository、鍵とその alias、push の role）は名前を変えず、権限では ARN で特定する。接頭辞による一括の例外を作らない。
+8. 本 usecase の呼び出し元は、サービス基盤のリポジトリへの払い出しの有無を、既定値を持たず null を許さない真偽値の入力 `provision_service` で明示する。`true` は `env` が dev・stg・prd・sandbox のいずれかで、`service` がリポジトリと所有者の名前と ID、払い出す3つの Bucket の名前と2本の鍵の alias の名前、払い出しの契約を指定する場合に限る。`false` のとき `service` は null に限る。決定1の3つの role、決定5の CI 用の boundary、決定6の parameter、ならびに払い出し専用の権限の有無は `provision_service` だけで決める。専用の権限は、本リポジトリの apply-identity role の作成・設定権限と、plan role と apply-identity role の読み取り権限とする（deployment-identity/ADR-0201 決定3）。Bucket と鍵の alias の名前は `service` から受ける。払い出す鍵を作る権限は、state-backend/ADR-0002 決定6に従い、鍵を作る時点までに有効にする。
+9. dev・stg・prd・sandbox の identity root は `provision_service` に `true` を、管理・security・log-archive の identity root は `false` を指定する。各 root は同じ値を本 usecase と state-backend の両方に渡す。`true` の root は、同じ root の state-backend の出力 `service_bucket_names` と `service_key_alias_names` を、`service` の対応する名前に渡す。
 
 ## 検討した代替案
 
@@ -37,13 +39,16 @@ boundary の数が減る。ただし push の role の上限が CI の role の�
 
 ## 保証範囲
 
-- 保証すること: なし。決定1-7 の検査は未配線で、reference の plan の Policy Test と Unit Test は払い出しを置く変更が、実際の role での拒否の確かめは両方のリポジトリを使う sandbox の受け入れが作る（検証方法）
-- 保証しないこと: サービス基盤のリポジトリが、決定4 の列挙の内で作る資源の形と保護（サービス基盤のリポジトリが持つ）。boundary の拒否のほかの経路で、サービス基盤のリポジトリの CI の role が本リポジトリの state に届かないこと
+- 保証することは現時点ではない。決定1–9の保証は、検証方法に挙げた検査を配線し、その検査で確認できる範囲で記す。
+- サービス基盤のリポジトリが決定4の列挙の内で作る資源の形と保護、および boundary の拒否のほかの経路で同リポジトリの CI role が本リポジトリの state に届かないことは保証しない。権限の変更と鍵の作成を同じ昇格に含めたとき、IAM の反映が初回の `CreateKey` に間に合うこと、初回の apply が完了すること、一定回数の再実行で完了することも保証しない。
 
 ## 検証方法
 
 - Policy Test（未配線）: 3つの role の信頼条件の完全一致とワイルドカードの不在、各 role への boundary の付与、boundary の Allow の列挙と Deny、role の作成・変更が用途ごとの boundary の ARN を条件に持つこと。plan の role 自身の policy が許す変更系の Action が `s3:PutObject` だけで、その Resource が払い出した plan の出力の Bucket の中の object の ARN に限られること。lock の解除の role の `s3:ListBucket` の Resource が払い出した state Bucket の ARN に限られ、`s3:prefix` が払い出しの契約の lock の object の key と `StringEquals` で完全一致し、読み取りと削除が払い出しの契約の lock の object の ARN に限られ、復号を Key Policy が暗号化コンテキストで同じ object に限ること（決定2・3・5）
-- Unit Test（未配線）: 3つの role と parameter を dev・stg・prd・sandbox の identity root だけが持つこと、parameter の値（決定1・6）
+- Contract Test で `provision_service` の型、既定値がないこと、null を許さないこと、および `env`・`provision_service`・`service` の許される組と拒む組を検査する（決定8）。
+- 7つの実 identity root の module 呼び出しを HCL の配線検査で調べる。両 usecase に渡す真偽値を各 root の期待値と照合し、4つの root では `service` の Bucket と alias の名前が同じ root の state-backend の該当する出力を参照することを検査する（決定9）。
+- Unit Test で各 identity root の mock plan を検査し、4つの root に3つの role、CI 用の boundary、契約の parameter があり、ほかの3つにはないこと、および parameter の値を確かめる。`true` では `service` の属性が plan 時に未確定でも、これらの構成物の個数が決まることを検査する（決定1・6・8・9）。
+- Policy Test で、`true` のとき払い出し専用の管理権限が apply-identity role にあり、専用の読み取り policy が plan role と apply-identity role に付くこと、各文の Action・Resource・Condition が対象を所定の範囲に限ることを検査する。`false` のときは専用の管理文、読み取り policy とその付与がないことを検査する（決定8）。
 - 実環境の受け入れ（未配線）: サービス基盤のリポジトリの実際の role で、本リポジトリの state の読み取りと統制の構成物の変更が拒まれること（決定5）
 
 ## 見直し条件
