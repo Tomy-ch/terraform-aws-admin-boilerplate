@@ -4828,6 +4828,13 @@ run "security_tooling_in_security" {
     condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
     error_message = "security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
   }
+
+  # 上の Statement の比較と併せて、security-tooling の2つの policy と boundary の文書の全体を期待値と照合する（トップレベルは
+  # Version と Statement だけ）。
+  assert {
+    condition     = alltrue([for d in [aws_iam_policy.security_tooling[0].policy, aws_iam_policy.security_tooling_read[0].policy, aws_iam_policy.boundary["security-tooling"].policy] : jsonencode(sort(keys(jsondecode(d)))) == jsonencode(["Statement", "Version"]) && jsondecode(d).Version == "2012-10-17"])
+    error_message = "security-tooling の policy か boundary の文書のトップレベルが、Version（2012-10-17）と Statement だけではありません。"
+  }
 }
 
 
@@ -5220,7 +5227,7 @@ run "audit_evidence_in_log_archive" {
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys" || (contains([for a in flatten([try(s.Action, [])]) : lower(a)], "kms:describekey") && anytrue([for r in flatten([try(s.Resource, [])]) : !strcontains(r, ":123456789012:")]))]) == 0
+    condition     = length([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys" || (contains([for a in flatten([try(s.Action, [])]) : lower(a)], "kms:describekey") && (try(s.NotResource, null) != null || anytrue([for r in flatten([try(s.Resource, [])]) : !strcontains(r, ":123456789012:")])))]) == 0
     error_message = "log_archive_account_id の無い log-archive に、log-archive の鍵の DescribeKey の文があります。"
   }
 }

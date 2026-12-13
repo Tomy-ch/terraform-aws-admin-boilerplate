@@ -395,12 +395,12 @@ log_archive_decl(e) := ["declared", e.log_archive_account_id] if "log_archive_ac
 
 log_archive_decl(e) := ["missing", null] if not "log_archive_account_id" in object.keys(e)
 
-# メンバーの instance の宣言の項（state_backend.instances の、deployment_identity の接頭辞が同じ項）の log_archive_decl。
+# メンバーの instance の宣言の項（state_backend.instances の、その instance の root の、同じ名前の項）の log_archive_decl。
+# 名前は root の中で一意（plan.deployment_identity_instances の 00 が見る）。
 member_log_archive(inst) := log_archive_decl(e) if {
-	some list in raw_instances
-	some e in list
+	some e in raw_instances[inst.root]
 	is_object(e)
-	e.deployment_identity == inst.deployment_identity
+	e.name == inst.name
 }
 
 # 評価している instance の log_archive_decl（plan.deployment_identity_instances が with で与える。正規の instance は null で、
