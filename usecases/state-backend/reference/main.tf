@@ -89,6 +89,7 @@ module "state_backend_sandbox" {
     }
     state_keys           = ["service/terraform.tfstate"]
     break_glass_role_arn = "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"
+    provisioning_grant   = "tabp-ci-apply-identity-20261214000000000000000001"
   }
   providers = {
     aws = aws.sandbox
@@ -124,6 +125,7 @@ module "state_backend_dev" {
     }
     state_keys           = ["service/terraform.tfstate"]
     break_glass_role_arn = "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass"
+    provisioning_grant   = "tabp-ci-apply-identity-20261214000000000000000001"
   }
   providers = {
     aws = aws.dev

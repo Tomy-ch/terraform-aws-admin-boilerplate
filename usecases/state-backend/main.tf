@@ -109,6 +109,7 @@ module "service_backend" {
   service_role_arns                       = one(var.service[*].role_arns)
   state_keys                              = one(var.service[*].state_keys)
   break_glass_role_arn                    = one(var.service[*].break_glass_role_arn)
+  provisioning_grant                      = one(var.service[*].provisioning_grant)
   output_reader_permission_set_name       = var.output_reader_permission_set_name
   state_noncurrent_version_retention_days = var.state_noncurrent_version_retention_days
   plan_output_retention_days              = var.plan_output_retention_days

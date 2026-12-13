@@ -95,6 +95,11 @@ output "service_handoff" {
   } : null
 }
 
+output "service_provisioning_grant" {
+  description = "払い出しの管理の policy を apply-identity の role に付けた付与の識別子。払い出しの鍵と Bucket の作成をその付与の後に置くために、state-backend の service.provisioning_grant に渡す（state-backend/ADR-0002 決定6）。provision_service が false なら null。"
+  value       = local.service_provisioned ? aws_iam_role_policy_attachment.service_manage[0].id : null
+}
+
 output "service_role_arns" {
   description = "サービス基盤のリポジトリの CI の4つの role の ARN（plan・backend・resource・unlock）。role の resource だけに依存し、払い出す鍵の Key Policy の主体に渡せる。provision_service が false なら null。"
   value       = local.service_provisioned ? local.service_handoff_role_arns : null

@@ -28,6 +28,7 @@ module "state_backend" {
     }
     state_keys           = local.service_state_keys
     break_glass_role_arn = local.break_glass_arn
+    provisioning_grant   = module.deployment_identity.service_provisioning_grant
   }
 }
 

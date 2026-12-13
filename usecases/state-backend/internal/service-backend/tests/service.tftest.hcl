@@ -34,6 +34,7 @@ variables {
   ]
   state_keys                              = ["service/terraform.tfstate", "image-registry/terraform.tfstate"]
   break_glass_role_arn                    = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
+  provisioning_grant                      = "tabp-ci-apply-identity-20261214000000000000000001"
   output_reader_permission_set_name       = "tabp-terraform-plan"
   state_noncurrent_version_retention_days = 90
   plan_output_retention_days              = 30
@@ -59,6 +60,12 @@ run "names" {
   assert {
     condition     = aws_kms_alias.state.name == output.key_alias_names.state && aws_kms_alias.output.name == output.key_alias_names.output
     error_message = "alias の resource と出力の名前が食い違っています。"
+  }
+
+  # 出力の名前は module の出力を待たずに組み、Bucket の名前は付与の識別子に依存させても変わらない。
+  assert {
+    condition     = output.bucket_names == { state = module.s3.bucket_name, plan = module.plan_output.bucket_name, apply = module.apply_output.bucket_name }
+    error_message = "出力の Bucket の名前が、3つの module が作る Bucket の名前と食い違っています。"
   }
 }
 
