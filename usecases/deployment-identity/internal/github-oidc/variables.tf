@@ -131,3 +131,33 @@ variable "replica_prefixes" {
     error_message = "replica_prefixes の接頭辞は、互いの前方一致にしないでください（同じ値も受けません）。"
   }
 }
+
+variable "provision_service" {
+  description = "サービス基盤のリポジトリへの払い出しの CI の role・boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。"
+  type        = bool
+  nullable    = false
+}
+
+variable "service" {
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID、bucket_names と key_alias_names は state-backend が払い出した Bucket と鍵の alias の名前、state_key_arn は払い出した state の鍵の ARN、contract_version は払い出しの契約の版。provision_service が true のときだけ渡す。"
+  type = object({
+    github = object({
+      owner         = string
+      owner_id      = string
+      repository    = string
+      repository_id = string
+    })
+    bucket_names = object({
+      state = string
+      plan  = string
+      apply = string
+    })
+    key_alias_names = object({
+      state  = string
+      output = string
+    })
+    state_key_arn    = string
+    contract_version = string
+  })
+  default = null
+}

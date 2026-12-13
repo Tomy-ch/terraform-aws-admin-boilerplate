@@ -35,6 +35,8 @@ variables {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
   }
+  provision_service = true
+  service           = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
 }
 
 run "service_in_dev" {
@@ -214,6 +216,8 @@ run "service_follows_region_and_partition" {
   variables {
     name_prefix             = "acme-stg"
     env                     = "stg"
+    provision_service       = true
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "acme-svc-stg-tfstate-111111111111-us-gov-west-1-an", plan = "acme-svc-stg-tfplan-111111111111-us-gov-west-1-an", apply = "acme-svc-stg-tfapply-111111111111-us-gov-west-1-an" }, key_alias_names = { state = "alias/acme-svc-stg-tfstate", output = "alias/acme-svc-stg-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
     state_bucket_arn        = "arn:aws-us-gov:s3:::acme-stg-tfstate-111111111111-us-gov-west-1-an"
     state_key_arn           = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -313,6 +317,8 @@ run "service_in_prd" {
   variables {
     name_prefix             = "tabp-prd"
     env                     = "prd"
+    provision_service       = true
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
     state_bucket_arn        = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-prd-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-prd-tfapply-111111111111-ap-northeast-1-an"
@@ -381,6 +387,8 @@ run "service_in_sandbox" {
   variables {
     name_prefix             = "tabp-sandbox"
     env                     = "sandbox"
+    provision_service       = true
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
     state_bucket_arn        = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-sandbox-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"
@@ -450,6 +458,8 @@ run "no_service_in_security" {
   variables {
     name_prefix             = "tabp-security"
     env                     = "security"
+    provision_service       = false
+    service                 = null
     state_bucket_arn        = "arn:aws:s3:::tabp-security-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-security-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-security-tfapply-111111111111-ap-northeast-1-an"
@@ -475,6 +485,8 @@ run "no_service_in_log_archive" {
   variables {
     name_prefix             = "tabp-log-archive"
     env                     = "log-archive"
+    provision_service       = false
+    service                 = null
     state_bucket_arn        = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
@@ -495,6 +507,8 @@ run "no_service_in_admin" {
   variables {
     name_prefix                  = "tabp-admin"
     env                          = "admin"
+    provision_service            = false
+    service                      = null
     state_bucket_arn             = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn       = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn      = "arn:aws:s3:::tabp-admin-tfapply-111111111111-ap-northeast-1-an"
@@ -511,5 +525,30 @@ run "no_service_in_admin" {
       !strcontains(d, "tabp-svc-") && !strcontains(d, "-ci-service-") && !strcontains(d, "service-contract")
     ])
     error_message = "admin に、払い出しの読み取りの policy か、払い出しの構成物を名指す文があります。"
+  }
+}
+
+# provision_service が false なら、払い出しの env でも、払い出し専用の権限と読み取りの policy を置かない（deployment-identity/ADR-0003 決定8）。
+run "no_service_when_not_provisioned_in_dev" {
+  command = plan
+
+  variables {
+    provision_service = false
+    service           = null
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.service_read) == 0 && length(aws_iam_role_policy_attachment.service_read) == 0 && length(aws_iam_role_policy_attachment.plan_service_read) == 0
+    error_message = "provision_service が false の dev で、払い出しの読み取りの policy かその付与が置かれています。"
+  }
+
+  assert {
+    condition     = length([for st in [for x in jsondecode(aws_iam_policy.manage.policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServiceRoles", "ManageServiceRoles", "WriteServiceContract"], st.Sid)]) == 0
+    error_message = "provision_service が false の dev で、apply-identity の manage に払い出しの文があります。"
+  }
+
+  assert {
+    condition     = !strcontains(aws_iam_role_policy.this["apply"].policy, "-svc-")
+    error_message = "provision_service が false の dev で、apply の role に払い出しの Bucket の Deny があります。"
   }
 }

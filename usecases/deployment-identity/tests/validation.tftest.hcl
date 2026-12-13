@@ -22,6 +22,7 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  provision_service            = false
 }
 
 run "accepts_boundary_inputs" {
@@ -1150,4 +1151,84 @@ run "rejects_multi_region_output_key" {
   }
 
   expect_failures = [var.output_key_arn]
+}
+
+# --- provision_service と service の許される組（deployment-identity/ADR-0003 決定8） ---
+
+run "provision_service_in_dev" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+  }
+
+}
+
+run "provision_service_outside_provisioning_envs" {
+  command = plan
+
+  variables {
+    provision_service = true
+    service           = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+  }
+
+  expect_failures = [var.provision_service]
+}
+
+run "provision_service_without_service" {
+  command = plan
+
+  variables {
+    env                          = "sandbox"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_without_provision_service" {
+  command = plan
+
+  variables {
+    env                          = "stg"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_github_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "serv*", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_contract_version_zero" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "0" }
+  }
+
+  expect_failures = [var.service]
 }

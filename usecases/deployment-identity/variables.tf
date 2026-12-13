@@ -220,3 +220,56 @@ variable "log_archive_account_id" {
     error_message = "log_archive_account_id は12桁のアカウント ID にしてください。"
   }
 }
+
+variable "provision_service" {
+  description = "サービス基盤のリポジトリへの払い出しの CI の3つの role・boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
+  type        = bool
+  nullable    = false
+
+  validation {
+    condition     = !var.provision_service || contains(["dev", "stg", "prd", "sandbox"], var.env)
+    error_message = "provision_service を true にできるのは、env が dev・stg・prd・sandbox のときだけです。"
+  }
+}
+
+variable "service" {
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、state_key_arn は state-backend の出力 service_state_key_arn、contract_version は払い出しの契約の版（正の整数の文字列）。provision_service が true なら必ず渡し、false なら渡さない。"
+  type = object({
+    github = object({
+      owner         = string
+      owner_id      = string
+      repository    = string
+      repository_id = string
+    })
+    bucket_names = object({
+      state = string
+      plan  = string
+      apply = string
+    })
+    key_alias_names = object({
+      state  = string
+      output = string
+    })
+    state_key_arn    = string
+    contract_version = string
+  })
+  default = null
+
+  validation {
+    condition     = (var.service != null) == var.provision_service
+    error_message = "service は provision_service が true のときだけ、必ず渡してください。"
+  }
+
+  validation {
+    condition = var.service == null ? true : (
+      can(regex("^[A-Za-z0-9-]+$", var.service.github.owner)) && can(regex("^[0-9]+$", var.service.github.owner_id)) &&
+      can(regex("^[A-Za-z0-9_.-]+$", var.service.github.repository)) && can(regex("^[0-9]+$", var.service.github.repository_id))
+    )
+    error_message = "service.github の owner と repository は名前（ワイルドカードを含めない）、owner_id と repository_id は数字にしてください。"
+  }
+
+  validation {
+    condition     = var.service == null ? true : can(regex("^[1-9][0-9]*$", var.service.contract_version))
+    error_message = "service.contract_version は正の整数の文字列にしてください。"
+  }
+}

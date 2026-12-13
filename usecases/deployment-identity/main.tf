@@ -36,6 +36,9 @@ module "github_oidc" {
   management_account_id  = var.management_account_id
 
   replica_prefixes = local.replica_prefixes
+
+  provision_service = var.provision_service
+  service           = var.service
 }
 
 module "service_linked_roles" {

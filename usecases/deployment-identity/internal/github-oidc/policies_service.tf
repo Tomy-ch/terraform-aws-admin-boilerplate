@@ -1,13 +1,13 @@
 # サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003、state-backend/ADR-0002、deployment-identity/ADR-0201 決定3）。
-# 払い出しは dev・stg・prd・sandbox の identity root だけが持ち、その apply-identity の role が作り設定する。本リポジトリの
-# apply の role の workload の pattern（`<project>-<env>-`）に入らないよう、Bucket と alias の名前は `<project>-svc-<env>-` で
-# 始める。CI の3つの role は `<project>-<env>-ci-service-` で始め、決定5 の Deny（`role/<project>-<env>-ci-*`）に入れる。
+# 払い出しは provision_service が true の identity root（dev・stg・prd・sandbox）だけが持ち、その apply-identity の role が作り
+# 設定する。CI の3つの role は `<project>-<env>-ci-service-` で始め、決定5 の Deny（`role/<project>-<env>-ci-*`）に入れる。
 locals {
-  service_provisioned = contains(["dev", "stg", "prd", "sandbox"], var.env)
-  service_name_prefix = "${local.project}-svc-${var.env}"
+  # 置くかは provision_service だけで決める（deployment-identity/ADR-0003 決定8）。Bucket と alias の名前は state-backend の
+  # 出力から受け、ここで組まない（名前の定義は Bucket を作る module に1つ）。
+  service_provisioned = var.provision_service
 
-  service_bucket_arns = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:${data.aws_partition.current.partition}:s3:::${local.service_name_prefix}-${n}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"]
-  service_alias_arns  = [for n in ["tfstate", "tfoutput"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.service_name_prefix}-${n}"]
+  service_bucket_arns = local.service_provisioned ? [for k in ["state", "plan", "apply"] : "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names[k]}"] : []
+  service_alias_arns  = local.service_provisioned ? [for k in ["state", "output"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:${var.service.key_alias_names[k]}"] : []
   service_role_arns   = [for r in ["plan", "apply", "unlock"] : "${local.iam_arn_prefix}:role/${var.name_prefix}-ci-service-${r}"]
   # CI の3つの role に付ける boundary（deployment-identity/ADR-0003 決定5）。作成と版の更新は ManageCiPolicies が持つ。
   service_boundary_arn = "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-service-boundary"
