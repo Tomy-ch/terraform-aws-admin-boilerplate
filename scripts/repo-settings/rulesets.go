@@ -195,7 +195,7 @@ func deployContexts(env string, checks checksdecl.Decl, sandbox bool) ([]string,
 		for _, ctx := range c.Contexts {
 			switch prev, ok := owner[ctx]; {
 			case ctx == contextDeploySource || strings.HasPrefix(ctx, contextDeploySource+"-") || ctx == contextLineGate || ctx == requiredchecks.SandboxContext:
-				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s の context %q は、デプロイブランチの ruleset が別に required とする名前です", checksdecl.File, c.Name, ctx)
+				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s の context %q は、デプロイブランチの ruleset が別に required とする名前か、出所の検査の名前（%s で始まる）です", checksdecl.File, c.Name, ctx, contextDeploySource)
 			case ok && prev != c.Name:
 				return nil, xerrors.Wrapf(errDeployRuleset, "%s の %s と %s が同じ context %q を名指しています", checksdecl.File, prev, c.Name, ctx)
 			}
