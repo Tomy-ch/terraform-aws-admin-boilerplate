@@ -1010,6 +1010,8 @@ guardduty_replication_in_policy_file if {
 	some c in lib.changes
 	c.rc.address == address("guardduty_replication_configuration")
 	c.path == policy_path
+	is_object(c.rc.change.after)
+	c.rc.change.after == after("guardduty_replication_configuration")
 }
 
 expected_finding_accounts := shared | {management} if {
@@ -1272,14 +1274,29 @@ replica_key_ok(e) if e.replica_kms_key_id == vault_key_arn
 
 replica_key_ok(e) if {
 	not is_string(object.get(e, "replica_kms_key_id", null))
-	not vault_key_arn
-	key_policy_created
+	key_id_unknown_on_create
+	replica_key_unknown(e)
 }
 
-key_policy_created if {
+# 宣言の Key Policy を作る変更で、その key_id が after_unknown で未確定と示される。
+key_id_unknown_on_create if {
 	some c in lib.changes
 	c.rc.address == address("key_policy")
 	"create" in c.rc.change.actions
+	object.get(object.get(c.rc.change, "after_unknown", {}), "key_id", false) == true
+}
+
+# 複製の設定の、その暗号化の設定 e を持つルールの replica_kms_key_id が after_unknown で未確定と示される。
+replica_key_unknown(e) if {
+	some c in lib.changes
+	c.rc.address in {address("replication_configuration"), address("guardduty_replication_configuration")}
+	some i, rule in object.get(c.rc.change.after, "rule", [])
+	some d in rule.destination
+	e in d.encryption_configuration
+	unknown := object.get(object.get(c.rc.change, "after_unknown", {}), "rule", [])
+	is_array(unknown)
+	count(unknown) > i
+	object.get(object.get(object.get(unknown[i], "destination", [{}])[0], "encryption_configuration", [{}])[0], "replica_kms_key_id", false) == true
 }
 
 deny contains msg if {

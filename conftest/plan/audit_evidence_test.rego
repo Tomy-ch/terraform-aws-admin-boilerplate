@@ -1262,18 +1262,28 @@ test_violation_guardduty_replication_rule if {
 	}
 }
 
-# 鍵を作る plan で、鍵の ID と replica の鍵の ARN のどちらも決まらないときだけ、replica の鍵を照らさない。
+# 鍵を作る plan で、鍵の ID と replica の鍵の ARN のどちらも after_unknown で未確定と示されるときだけ、replica の鍵を照らさない。
 unknown_key_rules := [json.patch(r, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": null}]) | some r in guardduty_rules]
 
-key_without_id(actions) := object.union(change(decl.key_policy, object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"])), {"change": {"actions": actions, "after": object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"]), "after_unknown": {"key_id": true}}})
+replica_unknown_marks := [{"destination": [{"encryption_configuration": [{"replica_kms_key_id": true}]}]} | some _ in guardduty_rules]
+
+gd_replication_unknown(marks) := object.union(guardduty_replication(unknown_key_rules), {"change": {"after_unknown": {"rule": marks}}})
+
+key_without_id(actions, unknown) := object.union(change(decl.key_policy, object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"])), {"change": {"actions": actions, "after": object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"]), "after_unknown": unknown}})
 
 test_pass_guardduty_replica_key_unknown if {
-	not rules_said(replace(replace(valid_full, guardduty_replication(unknown_key_rules)), key_without_id(["create"])))
+	not rules_said(replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["create"], {"key_id": true})))
 }
 
-# 区別のための対: 鍵を作らない plan で鍵の ID と replica の鍵が欠ければ落とす。
-test_violation_guardduty_replica_key_missing_without_create if {
-	rules_said(replace(replace(valid_full, guardduty_replication(unknown_key_rules)), key_without_id(["update"])))
+# 区別のための対: 鍵を作らない plan、key_id の未確定の印が無い plan、replica の未確定の印が無い plan では、欠けた鍵を落とす。
+test_violation_guardduty_replica_key_missing if {
+	every rcs in [
+		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["update"], {"key_id": true})),
+		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["create"], {})),
+		replace(replace(valid_full, gd_replication_unknown([])), key_without_id(["create"], {"key_id": true})),
+	] {
+		rules_said(rcs)
+	}
 }
 
 test_violation_guardduty_key_one_action_only if {
@@ -1964,6 +1974,23 @@ test_violation_findings_replication_in_other_file if {
 	]
 	input_value := [
 		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": in_policy, "prior_state": {"values": {"root_module": {"resources": records}}}}},
+		{"path": "env/other.json", "contents": {"plan_format_version": "1.2", "resource_changes": gd}},
+	]
+	some m in p.deny with input as input_value with data.policy_plan as policy_data
+	contains(m, "期待の finding のアカウント")
+}
+
+# 同じファイルの複製の設定が forget（after が null）で、別のファイルに有効な設定があっても、期待の集合を読まない。
+test_violation_findings_replication_forgotten_in_policy_file if {
+	in_policy := [rc | some rc in valid_full; rc.address != decl.guardduty_replication_configuration]
+	forgotten := {"address": decl.guardduty_replication_configuration, "type": "t", "change": {"actions": ["forget"], "after": null, "after_unknown": {}}}
+	gd := [rc | some rc in valid_full; rc.address == decl.guardduty_replication_configuration]
+	records := [
+		findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}),
+		findings_org_record({"master_account_id": "222222222222"}),
+	]
+	input_value := [
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(in_policy, [forgotten]), "prior_state": {"values": {"root_module": {"resources": records}}}}},
 		{"path": "env/other.json", "contents": {"plan_format_version": "1.2", "resource_changes": gd}},
 	]
 	some m in p.deny with input as input_value with data.policy_plan as policy_data
