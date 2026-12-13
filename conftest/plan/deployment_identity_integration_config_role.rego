@@ -456,14 +456,20 @@ expected := {
 		"StringEqualsIfExists": {"kms:KeyOrigin": "AWS_KMS"},
 		"BoolIfExists": {"kms:MultiRegion": "false"},
 	}),
-	statement(["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"], [key_arn], {}),
 	statement(["kms:DescribeKey", "kms:ListResourceTags"], [key_arn], {}),
 	statement(["kms:ListKeys"], ["*"], {}),
 	statement(["kms:ListAliases"], ["*"], {}),
 	statement(["s3:CreateBucket"], [bucket], {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}),
 	statement(bucket_actions, [bucket], {}),
 	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [bucket])], {"StringEquals": {"s3:ResourceAccount": account}}),
-	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s-config", [partition, region, account, name]), key_arn], {}),
+	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s-config", [partition, region, account, name])], {}),
+	# 既存の鍵の管理と alias 操作の鍵の側（決定23・25）。鍵の4条件は必須、run と usecase の tag の対は IfExists。kms:UntagResource は持たない。
+	statement(["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"], [key_arn], {
+		"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"},
+		"Bool": {"kms:MultiRegion": "false"},
+		"StringLikeIfExists": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
+		"StringEqualsIfExists": {sprintf("aws:ResourceTag/%s", [tags.usecase]): usecase},
+	}),
 	statement(["iam:CreateServiceLinkedRole"], [slr], {"StringEquals": {"iam:AWSServiceName": "config.amazonaws.com"}}),
 	statement(["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], [slr], {}),
 	# service-linked role が無いとき名前で引く GetRole は、path を持たない ARN で評価される。
