@@ -47,10 +47,9 @@ type toolFunc = toolrun.Func
 func command(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
 	var cmd *exec.Cmd
 	switch step {
-	case stepCIPermissions:
+	case stepCIPermissions, stepCIAppliedPermissions, stepCILiveDrift, stepCILivePermissions, stepCILiveLegacy:
 		// bootstrap-check の置き場はリポジトリ直下を知る commandAt が決める。
-		cmd = exec.CommandContext(ctx, bootstrapCheckBin)
-		cmd.Err = xerrors.New("bootstrap-check の置き場を決められません（commandAt を使ってください）")
+		cmd = errorCommand(ctx, xerrors.New("bootstrap-check の置き場を決められません（commandAt を使ってください）"))
 	case stepCallerIdentity:
 		cmd = exec.CommandContext(ctx, "aws", "sts", "get-caller-identity", "--query", "[Account,Arn]", "--output", "text")
 	case stepListAliases:
@@ -67,6 +66,8 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		cmd = exec.CommandContext(ctx, "terraform", "plan", "-input=false", "-no-color", "-json", "-detailed-exitcode")
 	case stepCIShow:
 		cmd = exec.CommandContext(ctx, "terraform", "show")
+	case stepCIStateJSON:
+		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", "-no-color")
 	case stepCIShowText:
 		cmd = exec.CommandContext(ctx, "terraform", "show")
 	case stepCIApply:
@@ -91,6 +92,11 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 	case stepGitFetch:
 		// refspec は stdin の1行（refs/heads/<デプロイブランチ>）。hook を走らせない。
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin")
+	case stepGitArchive:
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "archive", "--format=tar", "FETCH_HEAD")
+	case stepLiveGoBuild:
+		// 版の木の scripts で起動し、作業ディレクトリ（木の親）の bootstrap-check へ書く（ciRunLive）。
+		cmd = exec.CommandContext(ctx, "go", "build", "-trimpath", "-o", "../../bootstrap-check", "./bootstrap-check")
 	case stepGitRevParse:
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
 	case stepRetryHead:
@@ -137,13 +143,23 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 	return cmd
 }
 
-// commandAt は、root をリポジトリ直下とする toolFunc の実物です。
+// commandAt は、root をリポジトリ直下とする toolFunc の実物です。bootstrap-check の段は、置き場を root か作業ディレクトリ
+// から段ごとの関数が固定の形で組む。
 func commandAt(root string) toolFunc {
 	return func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
-		if step != stepCIPermissions {
+		var cmd *exec.Cmd
+		switch step {
+		case stepCIPermissions:
+			cmd = permissionsCommand(ctx, root, operands)
+		case stepCIAppliedPermissions:
+			cmd = appliedCommand(ctx, root, operands)
+		case stepCILiveDrift:
+			cmd = liveDriftCommand(ctx, root, operands)
+		case stepCILivePermissions, stepCILiveLegacy:
+			cmd = liveToolCommand(ctx, dir, step, operands)
+		default:
 			return command(ctx, dir, env, step, operands...)
 		}
-		cmd := permissionsCommand(ctx, root, operands)
 		cmd.Dir, cmd.Env = dir, env
 
 		return cmd
@@ -169,17 +185,19 @@ func getObjectCommand(ctx context.Context, operands []string) *exec.Cmd {
 // option と読ませません。組み立てられなければ、起動せずに道具を起動できない（toolrun.ErrTool）とするコマンドを返します。
 func permissionsCommand(ctx context.Context, root string, operands []string) *exec.Cmd {
 	bin, err := filepath.Abs(filepath.Join(root, bootstrapCheckBin))
-	if err == nil && len(operands) != 2 {
-		err = xerrors.Newf("bootstrap-check の operand は project と region の2つです（%d 個）", len(operands))
+	if err == nil && (len(operands) < 2 || len(operands) > 3 || (len(operands) == 3 && operands[2] != permissionsAllowDeferral)) {
+		err = xerrors.Newf("bootstrap-check の operand は project と region の2つと、延期を許すときの %s です（%d 個）", permissionsAllowDeferral, len(operands))
 	}
 	if err != nil {
-		cmd := exec.CommandContext(ctx, bootstrapCheckBin)
-		cmd.Err = err
-
-		return cmd
+		return errorCommand(ctx, err)
 	}
 
-	return exec.CommandContext(ctx, bin, "plan-permissions", "-plan", "plan.json", "-decl", "decl.json", "-detail", permissionsDetail, "-project="+operands[0], "-region="+operands[1]) //nolint:gosec // G204: 道具は tmp/bin の bootstrap-check、option はリテラルで、project と region は呼び出し側が形を確かめた値を option の値にだけ置く
+	args := []string{"plan-permissions", "-plan", "plan.json", "-decl", "decl.json", "-detail", permissionsDetail, "-project=" + operands[0], "-region=" + operands[1]}
+	if len(operands) == 3 {
+		args = append(args, "-allow-deferral")
+	}
+
+	return exec.CommandContext(ctx, bin, args...) //nolint:gosec // G204: 道具は tmp/bin の bootstrap-check、option はリテラルで、project と region は呼び出し側が形を確かめた値を option の値にだけ置く
 }
 
 // localEnv は、aws と terraform に渡す環境です。資格情報・引数・対象の state・provider を変える変数を外し
