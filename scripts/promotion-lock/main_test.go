@@ -43,7 +43,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 		dir := writeDecl(t, goodCodeowners)
 		var out bytes.Buffer
-		assert.Equal(t, 0, run([]string{"gate"}, getenvOf(gateEnv(dir)), okWorld(), testRoot, dir, &out))
+		assert.Equal(t, 0, run([]string{"gate"}, getenvOf(gateEnv(dir)), okWorld(), testRoot, dir, fixedNow, &out))
 	})
 
 	t.Run("受け付けないときは 1", func(t *testing.T) {
@@ -52,8 +52,17 @@ func Test_run(t *testing.T) {
 		w := okWorld()
 		w.pulls = append(w.pulls, openPull(13, false))
 		var out bytes.Buffer
-		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
+		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, fixedNow, &out))
 		assert.Contains(t, out.String(), "L3")
+	})
+
+	t.Run("merge-check の入口は、照合が通れば 0 を返す", func(t *testing.T) {
+		t.Parallel()
+		dir := writeDecl(t, goodCodeowners)
+		w := okWorld().withArtifact(t, normalVerdict())
+		var out bytes.Buffer
+		assert.Equal(t, 0, run([]string{"merge-check", "--pr", "12", "--head", headSHA}, getenvOf(map[string]string{"GH_TOKEN": "t", "GITHUB_REPOSITORY": testRepo}), w, testRoot, dir, fixedNow, &out))
+		assert.Contains(t, out.String(), "#12 を merge してよい")
 	})
 
 	t.Run("merge-check の入口が受付の job の一覧を読めなければ 2、読めて失敗なら 1", func(t *testing.T) {
@@ -65,12 +74,12 @@ func Test_run(t *testing.T) {
 		broken := okWorld().withArtifact(t, normalVerdict())
 		broken.broken["/actions/runs/700/attempts"] = true
 		var out bytes.Buffer
-		assert.Equal(t, 2, run(args, getenvOf(env), broken, testRoot, dir, &out))
+		assert.Equal(t, 2, run(args, getenvOf(env), broken, testRoot, dir, fixedNow, &out))
 
 		failed := okWorld().withArtifact(t, normalVerdict())
 		failed.jobs[key(gateRun, 1)][0].Conclusion = "cancelled"
 		out.Reset()
-		assert.Equal(t, 1, run(args, getenvOf(env), failed, testRoot, dir, &out))
+		assert.Equal(t, 1, run(args, getenvOf(env), failed, testRoot, dir, fixedNow, &out))
 	})
 
 	t.Run("読み切れないときは 2", func(t *testing.T) {
@@ -79,7 +88,7 @@ func Test_run(t *testing.T) {
 		w := okWorld()
 		w.broken["/pulls"] = true
 		var out bytes.Buffer
-		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
+		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, fixedNow, &out))
 	})
 }
 
@@ -100,7 +109,7 @@ func Test_dispatch(t *testing.T) {
 		t.Run(name+"なら入力の誤り", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			err := dispatch(tc.args, getenvOf(tc.env), okWorld(), testRoot, dir, &out)
+			err := dispatch(tc.args, getenvOf(tc.env), okWorld(), testRoot, dir, fixedNow, &out)
 			require.ErrorIs(t, err, errUsage)
 		})
 	}
