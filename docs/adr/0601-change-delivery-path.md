@@ -187,7 +187,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 ## 検証方法
 
 - Static Analysis: apply を行う workflow の契機が、デプロイブランチへの push と、ref や commit を入力に取らない手動の起動に限定されていること（ADR-0602 決定14）。push のブランチが宣言から生成されたものと一致すること（make repo-settings-check）
-- 整合の検査（required の deploy-source-check）: デプロイブランチへ入る Pull Request について、デフォルトブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と一致すること（決定4、ADR-0603 決定31）
+- 整合の検査（宛先ごとの required の `deploy-source-check-<宛先>`、ADR-0603 決定35）: デプロイブランチへ入る Pull Request について、デフォルトブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と一致すること（決定4、ADR-0603 決定31）
 - 運用機構（make repo-settings-check）: 宣言で、デプロイブランチを持つ env がそれぞれちょうど1つのデプロイブランチを持ち、デプロイブランチが受け取る線が宣言の線であること（決定4）
 - Static Analysis で、Pull Request 契機の workflow に含まれる apply が決定3 の sandbox の例外に限られることを確かめる。
 - Static Analysis で、所定の昇格 Pull Request を受ける sandbox workflow 全体が1つの排他を持ち、照合と実 apply が出所の検査を含む前提 job の成功に依存することを確かめる。照合は base SHA のコードを読み取り権限だけで実行し、照合前と各 root の資格情報取得前に決定4 の拒否を行うことを確かめる。実 apply は照合が成功して実行を指示した場合に限り、両 root が PR の同じ完全な head SHA を checkout し、identity の成功に続いて workload を実行することを確かめる。

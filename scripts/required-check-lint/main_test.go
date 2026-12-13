@@ -47,7 +47,7 @@ func validTree() map[string]string {
 		"branches.json": `{"deploy": [{"branch": "admin", "env": "admin", "from": ["release/"]}, {"branch": "main", "release_base": true}],
   "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`,
 		"rulesets/lines.json":        `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "gate"}]}}]}`,
-		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check"}, {"context": "line-gate"}]}}]}`,
+		"rulesets/deploy-admin.json": `{"rules": [{"type": "required_status_checks", "parameters": {"required_status_checks": [{"context": "deploy-source-check-admin"}, {"context": "line-gate"}]}}]}`,
 		"checks.json": `{"checks": [
   {"name": "a", "workflow": "a.yaml", "paths": [], "scope": "tree", "required": true},
   {"name": "b", "workflow": "b.yaml", "paths": ["x/**"], "scope": "change", "required": true}
@@ -95,13 +95,13 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: make ci-line-gate RUNNER_MODE=host
 `,
-		"wf/deploy-gate.yaml": `on:
+		"wf/deploy-gate-admin.yaml": `on:
   pull_request:
     types: [opened, synchronize, reopened, edited]
-    branches: # branch-set: deploy-env
+    branches: # branch-set: deploy-env:admin
       - 'admin'
 jobs:
-  deploy-source-check:
+  deploy-source-check-admin:
     runs-on: x
     steps:
       - uses: actions/checkout@0000000000000000000000000000000000000000
@@ -167,7 +167,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out), out.String())
-			assert.Contains(t, out.String(), "ruleset の required context 5 件、検査 1 件と workflow 8 件")
+			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 8 件")
 		})
 
 		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
@@ -272,7 +272,7 @@ func Test_run(t *testing.T) {
 				"pull_request で起動します",
 			},
 			"デプロイブランチの ruleset の context の workflow の types が edited を欠く": {
-				map[string]string{"wf/deploy-gate.yaml": "on:\n  pull_request:\n    types: [opened, synchronize, reopened]\n    branches: # branch-set: deploy-env\n      - 'admin'\njobs:\n  deploy-source-check:\n    runs-on: x\n"},
+				map[string]string{"wf/deploy-gate-admin.yaml": "on:\n  pull_request:\n    types: [opened, synchronize, reopened]\n    branches: # branch-set: deploy-env:admin\n      - 'admin'\njobs:\n  deploy-source-check-admin:\n    runs-on: x\n"},
 				"（無いもの: edited）",
 			},
 		} {
@@ -297,10 +297,10 @@ func Test_run(t *testing.T) {
 		t.Run("出所の検査の step の BASE_REF が Pull Request の base でなければ、入口で落ちる", func(t *testing.T) {
 			t.Parallel()
 			tree := validTree()
-			tree["wf/deploy-gate.yaml"] = strings.Replace(tree["wf/deploy-gate.yaml"], "BASE_REF: ${{ github.base_ref }}", "BASE_REF: develop", 1)
+			tree["wf/deploy-gate-admin.yaml"] = strings.Replace(tree["wf/deploy-gate-admin.yaml"], "BASE_REF: ${{ github.base_ref }}", "BASE_REF: develop", 1)
 			var out bytes.Buffer
 			require.ErrorIs(t, run(runArgs(writeFixture(t, tree)), treeFiles, &out), errViolations)
-			assert.Contains(t, out.String(), "出所の検査の job `deploy-source-check` の `make deploy-source-check RUNNER_MODE=host` の step の env は")
+			assert.Contains(t, out.String(), "出所の検査の job `deploy-source-check-admin` の `make deploy-source-check RUNNER_MODE=host` の step の env は")
 		})
 
 		t.Run("Pull Request の workflow の plan の本体に宣言の context が無ければ、入口で落ちる", func(t *testing.T) {
