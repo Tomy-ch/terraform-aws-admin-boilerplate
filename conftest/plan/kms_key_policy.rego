@@ -954,6 +954,7 @@ well_formed_provisioned if {
 	every a, kind in provisioned {
 		regex.match(`^(module\.[a-z0-9_]+\.)*aws_kms_key\.[a-z0-9_]+$`, a)
 		kind in {"state", "output"}
+
 		# 文書として読むには、親の引数の排他所有の宣言が要る。
 		a in object.get(object.get(lib.inline_owned_documents, "aws_kms_key", {}), "policy", [])
 	}
@@ -1047,17 +1048,17 @@ recovery_statement(s, r) if {
 }
 
 # サービス基盤の CI の role の S3 経由の暗号操作。鍵の種類と role ごとに、操作と object を state-backend/ADR-0002 決定7 の組に限る。
-# state の鍵: plan は state の復号、apply は state と lock の復号と生成、unlock は lock の復号。出力の鍵: plan は plan の Bucket の
-# pr/・branch/、apply は apply の Bucket の apply/ の復号と生成。条件は S3 の kms:ViaService と object の暗号化コンテキストだけ。
+# state の鍵: plan は state の復号、backend は state と lock の復号と生成、unlock は lock の復号。出力の鍵: plan は plan の Bucket の
+# pr/・branch/、backend は apply の Bucket の apply/ の復号と生成。条件は S3 の kms:ViaService と object の暗号化コンテキストだけ。
 prov_service_rules := {
 	"state": {
 		"plan": {"actions": {"kms:decrypt"}, "object": `^tfstate/(.+\.tfstate)$`},
-		"apply": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfstate/(.+\.tfstate(\.tflock)?)$`},
+		"backend": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfstate/(.+\.tfstate(\.tflock)?)$`},
 		"unlock": {"actions": {"kms:decrypt"}, "object": `^tfstate/(.+\.tfstate\.tflock)$`},
 	},
 	"output": {
 		"plan": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfplan/((pr|branch)/\*)$`},
-		"apply": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfapply/(apply/\*)$`},
+		"backend": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfapply/(apply/\*)$`},
 	},
 }
 
@@ -1066,7 +1067,7 @@ prov_service_role(s, r) := role if {
 	object.keys(s.Principal) == {"AWS"}
 	ps := aws_principals(s)
 	count(ps) == 1
-	some role in ["plan", "apply", "unlock"]
+	some role in ["plan", "backend", "unlock"]
 	ps[0] == prov_role_arn(r, sprintf("service-%s", [role]))
 }
 
@@ -1116,20 +1117,20 @@ prov_bucket_arn(r, kind) := sprintf("arn:%s:s3:::%s-svc-%s-%s-%s-%s-an", [partit
 
 # role ごとの object の集合（state-backend/ADR-0002 決定4・7）。state の鍵: apply は plan が読む state とその lock、unlock はその lock
 # だけ。出力の鍵: plan は plan の Bucket の pr/* と branch/*、apply は apply の Bucket の apply/*。
-prov_expected_objects(r, "apply") := prov_role_objects(r, "plan") | {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
+prov_expected_objects(r, "backend") := prov_role_objects(r, "plan") | {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
 
 prov_expected_objects(r, "unlock") := {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
 
 prov_expected_objects(r, "plan") := {sprintf("%s/pr/*", [prov_bucket_arn(r, "tfplan")]), sprintf("%s/branch/*", [prov_bucket_arn(r, "tfplan")])} if provisioned_kind(r.document.address) == "output"
 
-prov_expected_objects(r, "apply") := {sprintf("%s/apply/*", [prov_bucket_arn(r, "tfapply")])} if provisioned_kind(r.document.address) == "output"
+prov_expected_objects(r, "backend") := {sprintf("%s/apply/*", [prov_bucket_arn(r, "tfapply")])} if provisioned_kind(r.document.address) == "output"
 
 deny contains msg if {
 	some r in key_policies
 	provisioned_kind(r.document.address)
 	account(r.body)
 	prov_name(r)
-	some role in ["plan", "apply", "unlock"]
+	some role in ["plan", "backend", "unlock"]
 	want := prov_expected_objects(r, role)
 	got := prov_role_objects(r, role)
 	got != want
@@ -1169,7 +1170,7 @@ deny contains msg if {
 		"plan の role の読み取りの文": count([s | some s in allows(r.body); provisioned_read(s, r)]),
 		"回復の委任の文": count([s | some s in allows(r.body); recovery_statement(s, r)]),
 		"サービス基盤の plan の role の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "plan"]),
-		"サービス基盤の apply の role の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "apply"]),
+		"サービス基盤の apply の backend の role の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "backend"]),
 	}
 	n != 1
 	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の%sが %d 件です（1件を期待）", [r.document.path, r.document.address, kind, n])

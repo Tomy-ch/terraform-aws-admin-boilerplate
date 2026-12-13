@@ -1925,6 +1925,7 @@ test_violation_declared_cross_account_reader_outside_its_shape if {
 	] {
 		"[PLAN-KMS-03]" in cross_ids([root, s], readers_decl)
 	}
+
 	# 別のアカウントの root は委任として数えられ、02 が落とす。
 	"[PLAN-KMS-02]" in cross_ids([root, object.union(reader_statement, {"Principal": {"AWS": "arn:aws:iam::222222222222:root"}})], readers_decl)
 }
@@ -1982,9 +1983,9 @@ prov_recovery := {
 }
 
 prov_crypto := {
-	"Sid": "ServiceApplyViaS3",
+	"Sid": "ServiceBackendViaS3",
 	"Effect": "Allow",
-	"Principal": {"AWS": ["arn:aws:iam::111111111111:role/tabp-dev-ci-service-apply"]},
+	"Principal": {"AWS": ["arn:aws:iam::111111111111:role/tabp-dev-ci-service-backend"]},
 	"Action": ["kms:Decrypt", "kms:GenerateDataKey"],
 	"Resource": "*",
 	"Condition": object.union(via_s3_service, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]}}),
@@ -2032,7 +2033,7 @@ good_prov := [prov_admin, prov_read, prov_recovery, prov_crypto, prov_svc_plan, 
 
 prov_out_plan := prov_svc("plan", ["kms:Decrypt", "kms:GenerateDataKey"], "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"])
 
-prov_out_apply := prov_svc("apply", ["kms:Decrypt", "kms:GenerateDataKey"], "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*"])
+prov_out_apply := prov_svc("backend", ["kms:Decrypt", "kms:GenerateDataKey"], "StringLike", ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*"])
 
 good_out := [prov_admin, prov_read, prov_recovery, prov_out_plan, prov_out_apply, prov_reader]
 
@@ -2146,12 +2147,12 @@ test_violation_provisioned_plan_role_with_put_key_policy if {
 
 test_violation_provisioned_service_statement_with_admin_action if {
 	c := json.patch(prov_crypto, [{"op": "add", "path": "/Action/-", "value": "kms:ScheduleKeyDeletion"}])
-	has16_sid(prov_with(3, c), "ServiceApplyViaS3")
+	has16_sid(prov_with(3, c), "ServiceBackendViaS3")
 }
 
 test_violation_provisioned_service_statement_other_role if {
 	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Principal/AWS", "value": ["arn:aws:iam::111111111111:role/tabp-dev-ci-apply"]}])
-	has16_sid(prov_with(3, c), "ServiceApplyViaS3")
+	has16_sid(prov_with(3, c), "ServiceBackendViaS3")
 }
 
 test_violation_provisioned_missing_admin_and_read if {
@@ -2219,10 +2220,13 @@ decl_shape_error(owned, decl) if {
 
 test_violation_provisioned_decl_shape if {
 	decl_shape_error(prov_owned, [])
+
 	# 種類だけが違う。
 	decl_shape_error(prov_owned, {prov_state: "other"})
+
 	# address の型だけが違う（所有の宣言には在る）。
 	decl_shape_error(prov_owned_with(["module.x.aws_kms_key_policy.this"]), {"module.x.aws_kms_key_policy.this": "state"})
+
 	# 所有の宣言に無いことだけが違う。
 	decl_shape_error(prov_owned, {"module.state_backend.module.service_backend.aws_kms_key.extra": "state"})
 }
@@ -2250,7 +2254,7 @@ prov_role(after, after_unknown) := {"address": "module.x.aws_iam_role.this[\"app
 
 test_violation_provisioned_key_unchanged_for_created_role if {
 	key := unchanged(prov_key(prov_indexed(prov_state), good_prov))
-	some m in prov_deny([key, prov_role({"name": "tabp-dev-ci-service-apply", "path": "/"}, {"arn": true})])
+	some m in prov_deny([key, prov_role({"name": "tabp-dev-ci-service-backend", "path": "/"}, {"arn": true})])
 	startswith(m, "[PLAN-KMS-10]")
 	contains(m, prov_indexed(prov_state))
 }
@@ -2264,7 +2268,7 @@ test_violation_provisioned_key_unchanged_for_role_with_unknown_name if {
 }
 
 test_pass_provisioned_key_rewritten_for_created_role if {
-	not fixture.has("[PLAN-KMS-10]", prov_deny([prov_key(prov_indexed(prov_state), good_prov), prov_role({"name": "tabp-dev-ci-service-apply", "path": "/"}, {"arn": true})]))
+	not fixture.has("[PLAN-KMS-10]", prov_deny([prov_key(prov_indexed(prov_state), good_prov), prov_role({"name": "tabp-dev-ci-service-backend", "path": "/"}, {"arn": true})]))
 }
 
 test_violation_provisioned_policy_unknown if {
@@ -2312,7 +2316,7 @@ test_violation_provisioned_service_variants if {
 		# state の鍵に出力の object。
 		json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*"]}]),
 	] {
-		has16_sid(prov_with(3, c), "ServiceApplyViaS3")
+		has16_sid(prov_with(3, c), "ServiceBackendViaS3")
 	}
 }
 
@@ -2338,7 +2342,7 @@ has16_output(statements, text) if {
 }
 
 test_violation_provisioned_output_key_with_state_object if {
-	has16_output(array.concat(good_out, [prov_crypto]), "の文 ServiceApplyViaS3 が")
+	has16_output(array.concat(good_out, [prov_crypto]), "の文 ServiceBackendViaS3 が")
 }
 
 test_violation_provisioned_output_key_with_unlock if {
@@ -2385,7 +2389,7 @@ test_violation_provisioned_unlock_other_lock if {
 
 test_violation_provisioned_apply_missing_lock if {
 	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": [sprintf("%s/service/terraform.tfstate", [prov_state_bucket])]}])
-	has16(prov_with(3, c), "のサービス基盤の apply の role の object")
+	has16(prov_with(3, c), "のサービス基盤の backend の role の object")
 }
 
 test_pass_provisioned_via_service_as_array if {
@@ -2395,9 +2399,8 @@ test_pass_provisioned_via_service_as_array if {
 
 test_violation_provisioned_via_service_two_values if {
 	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": ["s3.ap-northeast-1.amazonaws.com", "sqs.ap-northeast-1.amazonaws.com"]}])
-	has16_sid(prov_with(3, c), "ServiceApplyViaS3")
+	has16_sid(prov_with(3, c), "ServiceBackendViaS3")
 }
-
 
 test_violation_provisioned_policy_broken_json if {
 	k := json.patch(prov_key(prov_indexed(prov_state), good_prov), [{"op": "replace", "path": "/change/after/policy", "value": "{"}])
@@ -2441,4 +2444,3 @@ test_pass_provisioned_key_unchanged_unrelated_role if {
 	key := unchanged(prov_key(prov_indexed(prov_state), good_prov))
 	not fixture.has("[PLAN-KMS-10]", prov_deny([key, prov_role({"name": "tabp-dev-unrelated", "path": "/"}, {"arn": true})]))
 }
-

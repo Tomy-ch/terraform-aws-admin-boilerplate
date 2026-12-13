@@ -56,9 +56,9 @@ locals {
         Condition = { StringEquals = merge(local.via_s3, { "kms:EncryptionContext:aws:s3:arn" = local.state_objects }) }
       },
       {
-        Sid       = "ServiceApplyViaS3ReadWrite"
+        Sid       = "ServiceBackendViaS3ReadWrite"
         Effect    = "Allow"
-        Principal = { AWS = [var.service_role_arns.apply] }
+        Principal = { AWS = [var.service_role_arns.backend] }
         Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource  = "*"
         Condition = {
@@ -92,14 +92,14 @@ locals {
         }
       },
       {
-        Sid       = "ServiceApplyViaS3ReadWrite"
+        Sid       = "ServiceBackendViaS3ReadWrite"
         Effect    = "Allow"
-        Principal = { AWS = [var.service_role_arns.apply] }
+        Principal = { AWS = [var.service_role_arns.backend] }
         Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource  = "*"
         Condition = {
           StringEquals = local.via_s3
-          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = [for p in module.apply_output.writer_object_prefixes[var.service_role_arns.apply] : "${p}*"] }
+          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = [for p in module.apply_output.writer_object_prefixes[var.service_role_arns.backend] : "${p}*"] }
         }
       },
       # 人の読み手は permission set の role に限り、両方の出力の Bucket の object の復号だけ（state-backend/ADR-0201 決定10）。

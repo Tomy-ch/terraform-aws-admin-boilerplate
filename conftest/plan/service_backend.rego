@@ -80,7 +80,7 @@ contract_objects(m, role) := {o |
 
 lock_objects(m) := contract_objects(m, "unlock")
 
-writer_objects(m) := contract_objects(m, "apply")
+writer_objects(m) := contract_objects(m, "backend")
 
 actions(s) := {lower(a) | some a in lib.as_array(object.get(s, "Action", []))}
 
@@ -128,7 +128,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some m in modules
-	some role in ["plan", "apply", "unlock"]
+	some role in ["plan", "backend", "unlock"]
 	count(service_roles(m, role)) != 1
 	msg := sprintf("[PLAN-SVB-00] %s: 払い出しの state の鍵 %s から、サービス基盤の %s の role がちょうど1つに決まりません", [m.path, state_key(m), role])
 }
@@ -146,7 +146,7 @@ deny contains msg if {
 	some m in modules
 	body := doc_at(m.path, state_policy(m))
 	arn := bucket_arn(m, state_bucket(m))
-	want := {service_role(m, "apply"), service_role(m, "unlock")}
+	want := {service_role(m, "backend"), service_role(m, "unlock")}
 	n := count([s |
 		some s in denies(body)
 		actions(s) == object_write_actions
@@ -168,7 +168,7 @@ deny contains msg if {
 	some s in denies(body)
 	"ArnNotEquals" in object.keys(object.get(s, "Condition", {}))
 	some p in principal_condition(s, "ArnNotEquals")
-	not p in {service_role(m, "plan"), service_role(m, "apply"), service_role(m, "unlock")}
+	not p in {service_role(m, "plan"), service_role(m, "backend"), service_role(m, "unlock")}
 	msg := sprintf("[PLAN-SVB-01] %s: 払い出しの Bucket Policy %s の書き込みの拒否の例外に、サービス基盤の role でない %s があります", [m.path, a, p])
 }
 
@@ -194,15 +194,15 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SVB-02] %s: 払い出しの state Bucket の Bucket Policy %s が、lock の解除の role を lock の object（%v）の削除だけに閉じ込めていません（state の本体の書き込みと版の削除を拒む）", [m.path, state_policy(m), sort(objects)])
 }
 
-# --- 03: apply の role は契約の state と lock だけを書く ---
+# --- 03: backend の role は契約の state と lock だけを書く ---
 
 deny contains msg if {
 	some m in modules
 	body := doc_at(m.path, state_policy(m))
 	objects := writer_objects(m)
 	count(objects) > 0
-	not confined(body, service_role(m, "apply"), objects, object_write_actions - {"s3:deleteobject", "s3:putobject"})
-	msg := sprintf("[PLAN-SVB-03] %s: 払い出しの state Bucket の Bucket Policy %s が、apply の role を契約の state と lock の object（%v）の書き込みに閉じ込めていません（版の削除を拒む）", [m.path, state_policy(m), sort(objects)])
+	not confined(body, service_role(m, "backend"), objects, object_write_actions - {"s3:deleteobject", "s3:putobject"})
+	msg := sprintf("[PLAN-SVB-03] %s: 払い出しの state Bucket の Bucket Policy %s が、backend の role を契約の state と lock の object（%v）の書き込みに閉じ込めていません（版の削除を拒む）", [m.path, state_policy(m), sort(objects)])
 }
 
 # --- 04: 出力の Bucket ---
@@ -221,7 +221,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SVB-04] %s: 払い出しの出力の Bucket の Bucket Policy %s が、すべての主体の object の削除（s3:DeleteObject・s3:DeleteObjectVersion・s3:ReplicateDelete）を条件なしで拒否していません", [m.path, output_policy(m, kind)])
 }
 
-output_writer := {"plan_output": "plan", "apply_output": "apply"}
+output_writer := {"plan_output": "plan", "apply_output": "backend"}
 
 deny contains msg if {
 	some m in modules

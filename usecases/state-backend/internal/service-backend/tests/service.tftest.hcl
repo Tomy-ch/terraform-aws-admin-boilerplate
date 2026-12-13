@@ -21,9 +21,9 @@ variables {
     apply_identity = "arn:aws:iam::123456789012:role/tabp-dev-ci-apply-identity"
   }
   service_role_arns = {
-    plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
-    apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
-    unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
+    plan    = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
+    backend = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"
+    unlock  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
   }
   repository_ci_role_arns = [
     "arn:aws:iam::123456789012:role/tabp-dev-ci-plan",
@@ -141,10 +141,10 @@ run "state_key_policy" {
           ]
         } }
       }
-      ServiceApplyViaS3ReadWrite = {
-        Sid       = "ServiceApplyViaS3ReadWrite"
+      ServiceBackendViaS3ReadWrite = {
+        Sid       = "ServiceBackendViaS3ReadWrite"
         Effect    = "Allow"
-        Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"] }
+        Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"] }
         Action    = ["kms:Decrypt", "kms:GenerateDataKey"]
         Resource  = "*"
         Condition = {
@@ -176,7 +176,7 @@ run "state_key_policy" {
   }
 
   assert {
-    condition     = sort([for s in jsondecode(output.state_key_policy).Statement : s.Sid]) == sort(["ApplyIdentityKeyAdministration", "PlanRoleRead", "BreakGlassKeyRecovery", "ServicePlanViaS3Read", "ServiceApplyViaS3ReadWrite", "ServiceUnlockViaS3Read"])
+    condition     = sort([for s in jsondecode(output.state_key_policy).Statement : s.Sid]) == sort(["ApplyIdentityKeyAdministration", "PlanRoleRead", "BreakGlassKeyRecovery", "ServicePlanViaS3Read", "ServiceBackendViaS3ReadWrite", "ServiceUnlockViaS3Read"])
     error_message = "state の鍵の Key Policy の文の集合が想定と違います。"
   }
 }
@@ -193,7 +193,7 @@ run "output_key_policy" {
           "arn:aws:s3:::tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an/pr/*",
         ] }
       }
-      ServiceApplyViaS3ReadWrite = {
+      ServiceBackendViaS3ReadWrite = {
         StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
         StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an/apply/*"] }
       }
@@ -211,9 +211,9 @@ run "output_key_policy" {
 
   assert {
     condition = { for s in jsondecode(output.output_key_policy).Statement : s.Sid => [s.Principal, s.Action] if startswith(s.Sid, "Service") || startswith(s.Sid, "PermissionSets") } == {
-      ServicePlanViaS3ReadWrite  = [{ AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"] }, ["kms:Decrypt", "kms:GenerateDataKey"]]
-      ServiceApplyViaS3ReadWrite = [{ AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"] }, ["kms:Decrypt", "kms:GenerateDataKey"]]
-      PermissionSetsViaS3Read0   = [{ AWS = "*" }, "kms:Decrypt"]
+      ServicePlanViaS3ReadWrite    = [{ AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"] }, ["kms:Decrypt", "kms:GenerateDataKey"]]
+      ServiceBackendViaS3ReadWrite = [{ AWS = ["arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"] }, ["kms:Decrypt", "kms:GenerateDataKey"]]
+      PermissionSetsViaS3Read0     = [{ AWS = "*" }, "kms:Decrypt"]
     }
     error_message = "出力の鍵の文の主体と操作が想定と違います。"
   }
@@ -229,8 +229,8 @@ run "state_bucket_writers" {
 
   assert {
     condition = output.state_object_writers == {
-      serviceApply = {
-        principal_arn = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
+      serviceBackend = {
+        principal_arn = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"
         keys          = toset(["image-registry/terraform.tfstate", "image-registry/terraform.tfstate.tflock", "service/terraform.tfstate", "service/terraform.tfstate.tflock"])
         access        = "write"
       }
@@ -249,7 +249,7 @@ run "state_bucket_writers" {
   }
 
   assert {
-    condition     = module.apply_output.writers == toset([{ role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", key_prefix = "apply/" }])
+    condition     = module.apply_output.writers == toset([{ role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend", key_prefix = "apply/" }])
     error_message = "apply の出力の Bucket の書き手が、サービスの apply の role の apply/ だけになっていません。"
   }
 }
@@ -328,9 +328,9 @@ run "service_role_arns_distinct" {
 
   variables {
     service_role_arns = {
-      plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
-      apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
-      unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
+      plan    = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
+      backend = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
+      unlock  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
     }
   }
 
@@ -363,9 +363,9 @@ run "service_role_arns_not_unlock_role" {
 
   variables {
     service_role_arns = {
-      plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-unlock"
-      apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
-      unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
+      plan    = "arn:aws:iam::123456789012:role/tabp-dev-ci-unlock"
+      backend = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"
+      unlock  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
     }
   }
 
@@ -377,9 +377,9 @@ run "service_role_arns_not_plan_role" {
 
   variables {
     service_role_arns = {
-      plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
-      apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
-      unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-plan"
+      plan    = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
+      backend = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"
+      unlock  = "arn:aws:iam::123456789012:role/tabp-dev-ci-plan"
     }
   }
 
@@ -401,9 +401,9 @@ run "service_role_arns_rejects_user" {
 
   variables {
     service_role_arns = {
-      plan   = "arn:aws:iam::123456789012:user/tabp-dev-ci-service-plan"
-      apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
-      unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
+      plan    = "arn:aws:iam::123456789012:user/tabp-dev-ci-service-plan"
+      backend = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-backend"
+      unlock  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
     }
   }
 
