@@ -11,7 +11,7 @@ locals {
   guardduty       = var.writers.guardduty
   replica_prefixes = concat(
     [for a in local.config_accounts : "${local.bucket_arn}/AWSLogs/${a}/Config/*"],
-    local.guardduty == null ? [] : ["${local.bucket_arn}/AWSLogs/${local.guardduty.account_id}/GuardDuty/*"],
+    local.guardduty == null ? [] : [for a in sort(local.guardduty.finding_account_ids) : "${local.bucket_arn}/AWSLogs/${a}/GuardDuty/*"],
   )
 
   # Bucket と鍵の設定の変更の拒否は、Bucket Policy ではなく SCP が持つ（audit-evidence/ADR-0102 決定6）。

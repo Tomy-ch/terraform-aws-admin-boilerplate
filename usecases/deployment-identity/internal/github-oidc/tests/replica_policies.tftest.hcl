@@ -42,6 +42,16 @@ override_resource {
 }
 
 override_resource {
+  target = aws_iam_policy.replica["integration-security-tooling-2"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-security-tooling-2" }
+}
+
+override_resource {
+  target = aws_iam_policy.replica["integration-state-backend"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-state-backend" }
+}
+
+override_resource {
   target = aws_iam_policy.replica["integration-image-registry"]
   values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-image-registry" }
 }
@@ -90,8 +100,10 @@ run "replica_policies_in_sandbox" {
       "integration-ops-notification"     = "tabp-sandbox-ci-integration-ops-notification"
       "integration-ops-notification-2"   = "tabp-sandbox-ci-integration-ops-notification-2"
       "integration-security-tooling"     = "tabp-sandbox-ci-integration-security-tooling"
+      "integration-security-tooling-2"   = "tabp-sandbox-ci-integration-security-tooling-2"
+      "integration-state-backend"        = "tabp-sandbox-ci-integration-state-backend"
     }
-    error_message = "usecase ごとの customer managed policy が、検証の role の audit-evidence の3枚（名前は tabp-sandbox-ci-integration-audit-evidence と -2 と -3）と private-aws-access と ops-notification の2枚ずつ（名前は tabp-sandbox-ci-integration-<usecase> と -2）と image-registry と security-tooling の1枚ずつ（tabp-sandbox-ci-integration-<usecase>）とちょうど同じではありません。掃除の role の器は作りません。"
+    error_message = "usecase ごとの customer managed policy が、検証の role の audit-evidence の3枚（名前は tabp-sandbox-ci-integration-audit-evidence と -2 と -3）と private-aws-access と ops-notification の2枚ずつ（名前は tabp-sandbox-ci-integration-<usecase> と -2）と security-tooling の2枚（tabp-sandbox-ci-integration-security-tooling と -2）と image-registry と state-backend の1枚ずつ（tabp-sandbox-ci-integration-<usecase>）とちょうど同じではありません。掃除の role の器は作りません。"
   }
 
   assert {
@@ -129,20 +141,34 @@ run "replica_policies_in_sandbox" {
         { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
         { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
         {
+          Sid      = "ManageOpsReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "iton*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          }
+        },
+        {
           Sid      = "ManageOpsReplicaEastKeys"
           Effect   = "Allow"
-          Action   = ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
           Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "iton*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          }
         },
-        { Sid = "ReadOpsReplicaEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:us-east-1:111111111111:key/*" },
         {
-          Sid    = "ManageOpsReplicaKeyAliases"
-          Effect = "Allow"
-          Action = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = [
-            "arn:aws:kms:ap-northeast-1:111111111111:alias/iton*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/iton*-sandbox-ops-notification-us-east-1",
-            "arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*",
-          ]
+          Sid      = "ManageOpsReplicaKeyAliases"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/iton*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/iton*-sandbox-ops-notification-us-east-1"]
         },
         {
           Sid       = "CreateOpsReplicaScheduleGroups"
@@ -328,12 +354,6 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageFindingReplicaKeyAliases"
-          Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-ops-notification", "arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-sec-guardduty-dlq", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]
-        },
-        {
           Sid      = "CreateFindingReplicaAlarms"
           Effect   = "Allow"
           Action   = ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]
@@ -364,7 +384,29 @@ run "replica_policies_in_sandbox" {
         },
       ]
     }
-    error_message = "検証の role の security-tooling の頁（Events・SQS・SNS・KMS の alias・CloudWatch）が、決定23 の項の文とちょうど同じではありません。"
+    error_message = "検証の role の security-tooling の1枚目（Events・SQS・SNS・CloudWatch）が、決定23 の項の文とちょうど同じではありません。"
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_policy.replica["integration-security-tooling-2"].policy) == {
+      Version = "2012-10-17"
+      Statement = [
+        { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-ops-notification", "arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-sec-guardduty-dlq"] },
+        {
+          Sid      = "ManageFindingReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itst*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+          }
+        },
+      ]
+    }
+    error_message = "検証の role の security-tooling の2枚目（KMS の alias と鍵の管理）が、決定23 の項の文とちょうど同じではありません。"
   }
 
   assert {
@@ -384,7 +426,7 @@ run "replica_policies_in_sandbox" {
         "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-dlq-sent"      = false
         "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"        = false
         } : anytrue([
-          for r in flatten([for st in jsondecode(aws_iam_policy.replica["integration-security-tooling"].policy).Statement : st.Resource]) :
+          for r in flatten([for k in ["integration-security-tooling", "integration-security-tooling-2"] : [for st in jsondecode(aws_iam_policy.replica[k].policy).Statement : st.Resource]]) :
           length(regexall("^${replace(r, "*", ".*")}$", a)) > 0 if r != "*" && !endswith(r, ":key/*")
       ]) == want
     ])
@@ -417,7 +459,13 @@ run "replica_policies_in_sandbox" {
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
         },
         { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*" },
-        { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*" },
+        {
+          Sid       = "ProbeImageReplicaRepositoryDeny"
+          Effect    = "Allow"
+          Action    = ["ecr:BatchDeleteImage", "ecr:PutImage"]
+          Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
+        },
         {
           Sid       = "WriteImageReplicaRoles"
           Effect    = "Allow"
@@ -439,8 +487,31 @@ run "replica_policies_in_sandbox" {
           Resource  = "arn:aws:iam::111111111111:role/itir*-sandbox-ecr-publish-*"
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itir*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "image-registry" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
         },
-        { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itir*-sandbox-ecr", "arn:aws:kms:ap-northeast-1:111111111111:key/*"] },
-        { Sid = "ListKeyGrants", Effect = "Allow", Action = "kms:ListGrants", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" },
+        { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itir*-sandbox-ecr"] },
+        {
+          Sid      = "ManageImageReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itir*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" }
+          }
+        },
+        {
+          Sid      = "ListKeyGrants"
+          Effect   = "Allow"
+          Action   = "kms:ListGrants"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itir*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" }
+          }
+        },
         {
           Sid       = "RetireImageReplicaKeyGrants"
           Effect    = "Allow"
@@ -524,7 +595,7 @@ run "replica_policies_in_sandbox" {
           Sid      = "ManageAuditReplicaKeyAliases"
           Effect   = "Allow"
           Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itae*-sandbox-audit", "arn:aws:kms:ap-northeast-1:111111111111:alias/itae*-sandbox-audit-access-log", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itae*-sandbox-audit", "arn:aws:kms:ap-northeast-1:111111111111:alias/itae*-sandbox-audit-access-log"]
         },
         {
           Sid       = "WriteAuditReplicaRoles"
@@ -617,8 +688,8 @@ run "replica_policies_in_sandbox" {
           Action   = "logs:TagResource"
           Resource = "arn:aws:logs:ap-northeast-1:111111111111:delivery:*"
           Condition = {
-            StringLike                  = { "aws:RequestTag/tabp:run" = "itae*" }
-            StringEquals                = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itae*", "aws:ResourceTag/tabp:run" = "itae*" }
+            StringEquals                = { "aws:RequestTag/tabp:usecase" = "audit-evidence", "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
             "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
         },
@@ -646,7 +717,6 @@ run "replica_policies_in_sandbox" {
     condition = jsondecode(aws_iam_policy.replica["integration-audit-evidence-3"].policy) == {
       Version = "2012-10-17"
       Statement = [
-        { Sid = "CloudwatchDescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*" },
         {
           Sid       = "CreateAuditReplicaAlarms"
           Effect    = "Allow"
@@ -654,40 +724,13 @@ run "replica_policies_in_sandbox" {
           Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = "arn:aws:sns:ap-northeast-1:111111111111:itae*-sandbox-audit-notify" } }
         },
-        {
-          Sid       = "ManageAuditReplicaAlarms"
-          Effect    = "Allow"
-          Action    = "cloudwatch:DeleteAlarms"
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
-          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
-        },
-        {
-          Sid       = "ReadAuditReplicaAlarms"
-          Effect    = "Allow"
-          Action    = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
-          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
-        },
+        { Sid = "CloudwatchDescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*" },
         {
           Sid       = "CreateAuditReplicaLogGroups"
           Effect    = "Allow"
           Action    = ["logs:CreateLogGroup", "logs:TagResource"]
           Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-        },
-        {
-          Sid       = "ManageAuditReplicaLogGroups"
-          Effect    = "Allow"
-          Action    = ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
-          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
-          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
-        },
-        {
-          Sid       = "ReadAuditReplicaLogGroups"
-          Effect    = "Allow"
-          Action    = "logs:ListTagsForResource"
-          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
-          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
         {
@@ -697,24 +740,36 @@ run "replica_policies_in_sandbox" {
           Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
         },
+        { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
         {
-          Sid       = "ManageAuditReplicaTrail"
+          Sid       = "ManageAuditReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"]
-          Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+          Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         {
-          Sid       = "ReadAuditReplicaTrail"
+          Sid       = "ReadAuditReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"]
-          Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
-        { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
+        {
+          Sid      = "ManageAuditReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itae*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
+          }
+        },
       ]
     }
-    error_message = "検証の role の audit-evidence の3枚目（CloudWatch・Log Group・CloudTrail）が、決定23 の項の文とちょうど同じではありません。"
+    error_message = "検証の role の audit-evidence の3枚目（CloudWatch・Log Group・CloudTrail・鍵の管理）が、決定23 の項の文とちょうど同じではありません。"
   }
 
   assert {
@@ -822,11 +877,13 @@ run "replica_policies_in_sandbox" {
         "integration-ops-notification"     = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-notification"]
         "integration-ops-notification-2"   = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-notification-2"]
         "integration-security-tooling"     = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-security-tooling"]
+        "integration-security-tooling-2"   = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-security-tooling-2"]
+        "integration-state-backend"        = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-state-backend"]
       },
-      [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"],
+      [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"],
       [],
     ])
-    error_message = "器の9枚が検証の role にだけ付き、排他の付与の集合が検証の role で器の9枚、掃除の role で空になっていません。"
+    error_message = "器の11枚が検証の role にだけ付き、排他の付与の集合が検証の role で器の11枚、掃除の role で空になっていません。"
   }
 
   assert {
@@ -843,9 +900,9 @@ run "replica_policies_in_sandbox" {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-integration"
-      Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
     }]
-    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文が、検証の role に器の9枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
+    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文が、検証の role に器の11枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
   }
 
   assert {
@@ -874,9 +931,10 @@ run "replica_policies_in_sandbox" {
       r == "*" || r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || r == "arn:aws:logs:ap-northeast-1:111111111111:delivery:*" || r == "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*" || length(regexall("^arn:aws:(s3:::|iam::111111111111:role/|kms:ap-northeast-1:111111111111:alias/|logs:ap-northeast-1:111111111111:(log-group|delivery-source|delivery-destination):|cloudwatch:ap-northeast-1:111111111111:alarm:|cloudtrail:ap-northeast-1:111111111111:trail/)itae\\*-sandbox-audit(-[a-z0-9-]+)?(/\\*|:\\*)?$", r)) == 1 ||
       length(regexall("^arn:aws:ec2:ap-northeast-1:111111111111:(vpc|subnet|route-table|security-group|vpc-endpoint|security-group-rule)/\\*$", r)) == 1 ||
       length(regexall("^arn:aws:(sns:ap-northeast-1:111111111111:|cloudwatch:ap-northeast-1:111111111111:alarm:)itpa\\*-sandbox-vpce-[a-z-]+$", r)) == 1 ||
+      length(regexall("^arn:aws:(s3:::itsb\\*-sandbox-tf(state|plan|apply)-111111111111-ap-northeast-1-an(/\\*)?|kms:ap-northeast-1:111111111111:alias/itsb\\*-sandbox-tf(state|output)|iam::111111111111:role/itsb\\*-sandbox-ci-\\*)$", r)) == 1 ||
       length(regexall("^arn:aws:(ecr:ap-northeast-1:111111111111:repository/itir\\*-sandbox/\\*|iam::111111111111:role/itir\\*-sandbox-ecr-publish-\\*|kms:ap-northeast-1:111111111111:alias/itir\\*-sandbox-ecr)$", r)) == 1
     ])
-    error_message = "器の Allow の Resource に、複製の名前（itae*-sandbox-audit…・itpa*-sandbox-vpce-…・itir*-sandbox-…）で始まらないものが在ります（\"*\"・region の鍵・delivery・alarm の列挙・EC2 の型の全体を除く）。"
+    error_message = "器の Allow の Resource に、複製の名前（itae*-sandbox-audit…・itpa*-sandbox-vpce-…・itir*-sandbox-…・itsb*-sandbox-…）で始まらないものが在ります（\"*\"・region の鍵・delivery・alarm の列挙・EC2 の型の全体を除く）。"
   }
 
   assert {
@@ -1084,7 +1142,7 @@ run "audit_evidence_prefix_follows_input" {
   }
 
   assert {
-    condition     = alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "itae") && !strcontains(p.policy, "itpa")]) && length(aws_iam_policy.replica) == 9
+    condition     = alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "itae") && !strcontains(p.policy, "itpa")]) && length(aws_iam_policy.replica) == 11
     error_message = "接頭辞の入力を変えても、器の文に itae か itpa が残っています。"
   }
 
@@ -1143,39 +1201,35 @@ run "audit_evidence_prefix_follows_input" {
   assert {
     condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence-2"].policy).Statement : s.Condition if contains(["CreateAuditReplicaDeliveries", "TagAuditReplicaDeliveries", "ManageAuditReplicaDeliveries"], s.Sid)] == [
       { StringLike = { "aws:RequestTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" } },
-      { StringLike = { "aws:RequestTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } },
+      { StringLike = { "aws:RequestTag/tabp:run" = "zzauditz*", "aws:ResourceTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence", "aws:ResourceTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } },
       { StringLike = { "aws:ResourceTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
     ]
     error_message = "delivery の文の tag の条件が、入力の接頭辞になっていません。"
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence-3"].policy).Statement : s.Condition if contains(["CreateAuditReplicaAlarms", "ManageAuditReplicaAlarms", "ReadAuditReplicaAlarms"], s.Sid)] == [
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence-3"].policy).Statement : s.Condition if contains(["CreateAuditReplicaAlarms", "ManageAuditReplicaResources", "ReadAuditReplicaResources"], s.Sid)] == [
       { StringLike = { "aws:RequestTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = "arn:aws:sns:ap-northeast-1:111111111111:zzauditz*-sandbox-audit-notify" } },
       { StringLike = { "aws:ResourceTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
       { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzauditz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
     ]
-    error_message = "alarm の作成の文の要求の tag と通知先の条件か、削除の文の資源の tag の条件か、読み取りの文の IfExists の資源の tag の条件が、入力の接頭辞になっていません。"
+    error_message = "alarm の作成の文の要求の tag と通知先の条件か、alarm・Log Group・trail の変更と削除の文の資源の tag の条件か、読み取りの文の IfExists の資源の tag の条件が、入力の接頭辞になっていません。"
   }
 
   assert {
     condition = {
       for s in flatten([for k in ["integration-audit-evidence", "integration-audit-evidence-2", "integration-audit-evidence-3"] : jsondecode(aws_iam_policy.replica[k].policy).Statement]) :
-      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["ReadAuditReplicaRoles", "TagAuditReplicaRoles", "CreateAuditReplicaTrail", "ManageAuditReplicaTrail", "ReadAuditReplicaTrail", "CreateAuditReplicaLogGroups", "ManageAuditReplicaLogGroups", "ReadAuditReplicaLogGroups", "TagAuditReplicaDeliveryEnds", "ManageAuditReplicaDeliveryEnds", "ReadAuditReplicaDeliveryEnds"], s.Sid)
+      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["ReadAuditReplicaRoles", "TagAuditReplicaRoles", "CreateAuditReplicaTrail", "CreateAuditReplicaLogGroups", "TagAuditReplicaDeliveryEnds", "ManageAuditReplicaDeliveryEnds", "ReadAuditReplicaDeliveryEnds"], s.Sid)
       } == {
       ReadAuditReplicaRoles          = ["zzauditz*"]
       TagAuditReplicaRoles           = ["zzauditz*", "zzauditz*"]
       CreateAuditReplicaTrail        = ["zzauditz*"]
-      ManageAuditReplicaTrail        = ["zzauditz*"]
-      ReadAuditReplicaTrail          = ["zzauditz*"]
       CreateAuditReplicaLogGroups    = ["zzauditz*"]
-      ManageAuditReplicaLogGroups    = ["zzauditz*"]
-      ReadAuditReplicaLogGroups      = ["zzauditz*"]
       TagAuditReplicaDeliveryEnds    = ["zzauditz*"]
       ManageAuditReplicaDeliveryEnds = ["zzauditz*"]
       ReadAuditReplicaDeliveryEnds   = ["zzauditz*"]
     }
-    error_message = "接頭辞の入力を変えたとき、audit-evidence の複製の role・trail・Log Group・delivery の端点の tag の条件の文（11 文）の run の値が、入力の接頭辞 zzauditz* になっていません。"
+    error_message = "接頭辞の入力を変えたとき、audit-evidence の複製の role・trail・Log Group・delivery の端点の tag の条件の文（7 文）の run の値が、入力の接頭辞 zzauditz* になっていません。"
   }
 
 }
@@ -1188,7 +1242,7 @@ run "image_registry_prefix_follows_input" {
   }
 
   assert {
-    condition     = !strcontains(aws_iam_policy.replica["integration-image-registry"].policy, "itir") && length(aws_iam_policy.replica) == 9
+    condition     = !strcontains(aws_iam_policy.replica["integration-image-registry"].policy, "itir") && length(aws_iam_policy.replica) == 11
     error_message = "接頭辞の入力を変えても、image-registry の頁の文に itir が残っています。"
   }
 
@@ -1207,7 +1261,8 @@ run "image_registry_prefix_follows_input" {
       WriteImageReplicaRoles          = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
       ReadImageReplicaRoles           = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
       TagImageReplicaRoles            = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
-      ManageImageReplicaKeyAlias      = ["arn:aws:kms:ap-northeast-1:111111111111:alias/zzimagez*-sandbox-ecr", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]
+      ManageImageReplicaKeyAlias      = ["arn:aws:kms:ap-northeast-1:111111111111:alias/zzimagez*-sandbox-ecr"]
+      ManageImageReplicaKeys          = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
       ListKeyGrants                   = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
       RetireImageReplicaKeyGrants     = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
     }
@@ -1222,15 +1277,16 @@ run "image_registry_prefix_follows_input" {
   assert {
     condition = {
       for s in flatten([for k in ["integration-image-registry"] : jsondecode(aws_iam_policy.replica[k].policy).Statement]) :
-      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["CreateImageReplicaRepositories", "ManageImageReplicaRepositories", "ReadImageReplicaRepositories", "ReadImageReplicaRoles", "TagImageReplicaRoles"], s.Sid)
+      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["CreateImageReplicaRepositories", "ManageImageReplicaRepositories", "ReadImageReplicaRepositories", "ProbeImageReplicaRepositoryDeny", "ReadImageReplicaRoles", "TagImageReplicaRoles"], s.Sid)
       } == {
-      CreateImageReplicaRepositories = ["zzimagez*"]
-      ManageImageReplicaRepositories = ["zzimagez*"]
-      ReadImageReplicaRepositories   = ["zzimagez*"]
-      ReadImageReplicaRoles          = ["zzimagez*"]
-      TagImageReplicaRoles           = ["zzimagez*", "zzimagez*"]
+      CreateImageReplicaRepositories  = ["zzimagez*"]
+      ManageImageReplicaRepositories  = ["zzimagez*"]
+      ReadImageReplicaRepositories    = ["zzimagez*"]
+      ProbeImageReplicaRepositoryDeny = ["zzimagez*"]
+      ReadImageReplicaRoles           = ["zzimagez*"]
+      TagImageReplicaRoles            = ["zzimagez*", "zzimagez*"]
     }
-    error_message = "接頭辞の入力を変えたとき、image-registry の repository と push の role の tag の条件の文（5 文）の run の値が、入力の接頭辞 zzimagez* になっていません。"
+    error_message = "接頭辞の入力を変えたとき、image-registry の repository と push の role の tag の条件の文（6 文）の run の値が、入力の接頭辞 zzimagez* になっていません。"
   }
 
 }
@@ -1325,17 +1381,34 @@ run "ops_notification_follows_inputs" {
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
       { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
       {
+        Sid      = "ManageOpsReplicaKeys"
+        Effect   = "Allow"
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+        Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
+        Condition = {
+          StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+          Bool                 = { "kms:MultiRegion" = "false" }
+          StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
+          StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+        }
+      },
+      {
         Sid      = "ManageOpsReplicaEastKeys"
         Effect   = "Allow"
-        Action   = ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
         Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
+        Condition = {
+          StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+          Bool                 = { "kms:MultiRegion" = "false" }
+          StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
+          StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+        }
       },
-      { Sid = "ReadOpsReplicaEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:us-east-1:111111111111:key/*" },
       {
         Sid      = "ManageOpsReplicaKeyAliases"
         Effect   = "Allow"
         Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = ["arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification-us-east-1", "arn:aws:kms:us-east-1:111111111111:key/*"]
+        Resource = ["arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification-us-east-1"]
       },
       {
         Sid       = "CreateOpsReplicaScheduleGroups"
@@ -1541,7 +1614,7 @@ run "replica_policy_length" {
   assert {
     condition = [
       for c in [
-        ["integration-audit-evidence-3", "ReadAuditReplicaAlarms"],
+        ["integration-audit-evidence-3", "ReadAuditReplicaResources"],
         ["integration-security-tooling", "ReadFindingReplicaResources"],
         ["integration-image-registry", "ReadImageReplicaRepositories"],
         ["integration-image-registry", "ListRepositories"],
@@ -1549,8 +1622,12 @@ run "replica_policy_length" {
       ] == [
       [[
         "Allow",
-        ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"],
-        [for n in ["123456789012-us-isof-south-1-an-delivery-stalled", "cfg-replication-failed", "cfg-replication-delayed"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itaeitae*-sandbox-audit-${n}"],
+        ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"],
+        concat(
+          [for n in ["123456789012-us-isof-south-1-an-delivery-stalled", "cfg-replication-failed", "cfg-replication-delayed"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itaeitae*-sandbox-audit-${n}"],
+          [for s in ["", ":*"] : "arn:aws-us-gov:logs:us-isof-south-1:123456789012:log-group:itaeitae*-sandbox-audit-access-log${s}"],
+          ["arn:aws-us-gov:cloudtrail:us-isof-south-1:123456789012:trail/itaeitae*-sandbox-audit-it"],
+        ),
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itaeitae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
       ]],
       [[
@@ -1567,12 +1644,12 @@ run "replica_policy_length" {
       ]],
       [["Allow", "ecr:DescribeRepositories", "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/itiritir*-sandbox/*", null]],
     ]
-    error_message = "境界の入力で、複製の alarm と repository の名前の読み取りの文と一覧の文が、入力の partition・リージョン・アカウント・接頭辞から組んだ Effect・Action・Resource・条件とちょうど同じではありません。"
+    error_message = "境界の入力で、複製の alarm（audit-evidence は Log Group・trail と束ねた文）と repository の名前の読み取りの文と一覧の文が、入力の partition・リージョン・アカウント・接頭辞から組んだ Effect・Action・Resource・条件とちょうど同じではありません。"
   }
 
   assert {
-    condition     = length(aws_iam_policy.replica) == 9 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
-    error_message = "境界の入力で、usecase ごとの器が9枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
+    condition     = length(aws_iam_policy.replica) == 11 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
+    error_message = "境界の入力で、usecase ごとの器が11枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
   }
 
   assert {
@@ -1619,8 +1696,24 @@ run "replica_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns) == 9
-    error_message = "検証の role の managed policy が、器の9枚ではありません（決定21 の上限は 10 枚）。"
+    condition = jsonencode(sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns))) == jsonencode([
+      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
+      "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
+    ])
+    error_message = "境界の入力で、検証の role の managed policy の付与が、security-tooling-2 を含む11枚の期待の集合とちょうど同じではありません（決定21 の sandbox の検証の role の上限は 11 枚）。"
+  }
+
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : sort(s.Condition.ArnEquals["iam:PolicyARN"]) if s.Sid == "AttachIntegrationReplicaPolicies"]) == jsonencode([[
+      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
+      "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
+    ]])
+    error_message = "境界の入力で、apply-identity の role の検証の role への付与を許す iam:PolicyARN が、security-tooling-2 を含む11枚の期待の集合とちょうど同じではありません。"
+  }
+
+  assert {
+    condition     = alltrue([for k, e in aws_iam_role_policy_attachments_exclusive.this : length(e.policy_arns) <= 10 if k != "integration"])
+    error_message = "境界の入力で、検証の role のほかの role の managed policy の付与が 10 枚を超えています（決定21）。"
   }
 
   assert {
@@ -1646,11 +1739,6 @@ run "replica_policy_length" {
         StringEquals                = { "aws:RequestTag/tabp:usecase" = "security-tooling" }
         "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
       }],
-      ["ManageFindingReplicaKeyAliases", [
-        "arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/itstitst*-security-ops-notification",
-        "arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/itstitst*-security-sec-guardduty-dlq",
-        "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*",
-      ], null],
       ["CreateFindingReplicaAlarms", [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"], {
         StringLike                  = { "aws:RequestTag/tabp:run" = "itstitst*" }
         StringEquals                = { "aws:RequestTag/tabp:usecase" = "security-tooling" }
@@ -1739,10 +1827,22 @@ run "replica_policy_length" {
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
       { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
       {
+        Sid      = "ManageOpsReplicaKeys"
+        Effect   = "Allow"
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+        Resource = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*"
+        Condition = {
+          StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+          Bool                 = { "kms:MultiRegion" = "false" }
+          StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "iton*" }
+          StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+        }
+      },
+      {
         Sid      = "ManageOpsReplicaKeyAliases"
         Effect   = "Allow"
         Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = ["arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/iton*-sandbox-ops-notification", "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*"]
+        Resource = ["arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/iton*-sandbox-ops-notification"]
       },
       {
         Sid       = "CreateOpsReplicaScheduleGroups"
@@ -1820,6 +1920,22 @@ run "replica_policy_length" {
     ])
     error_message = "常駐の topic・schedule・Slack の channel の構成を守る Deny の Resource が、入力の partition・アカウント・project から組まれていません。"
   }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-security-tooling-2"].policy).Statement : [s.Sid, s.Resource, try(s.Condition, null)]] == [
+      ["ManageFindingReplicaKeyAliases", [
+        "arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/itstitst*-security-ops-notification",
+        "arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/itstitst*-security-sec-guardduty-dlq",
+      ], null],
+      ["ManageFindingReplicaKeys", "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*", {
+        StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+        Bool                 = { "kms:MultiRegion" = "false" }
+        StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
+        StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+      }],
+    ]
+    error_message = "境界の入力で、security-tooling の2枚目の alias と鍵の文の Resource と条件が、入力の partition・リージョン・アカウント・接頭辞に従っていません。"
+  }
 }
 
 # us-east-1 を置くのは aws の partition だけで、ほかのどの partition でも置かない。
@@ -1850,10 +1966,10 @@ run "ops_notification_in_aws_cn" {
 
   assert {
     condition = (
-      length(aws_iam_policy.replica) == 9 &&
+      length(aws_iam_policy.replica) == 11 &&
       alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "us-east-1")]) &&
       [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s.Sid] == [
-        "CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeyAliases", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaScheduleGroups", "ReadOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
+        "CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeys", "ManageOpsReplicaKeyAliases", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaScheduleGroups", "ReadOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
       ]
     )
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
@@ -1924,8 +2040,8 @@ run "ops_notification_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.replica) == 9 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
-    error_message = "境界の入力で、usecase ごとの器が9枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
+    condition     = length(aws_iam_policy.replica) == 11 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
+    error_message = "境界の入力で、usecase ごとの器が11枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
   }
 
   assert {

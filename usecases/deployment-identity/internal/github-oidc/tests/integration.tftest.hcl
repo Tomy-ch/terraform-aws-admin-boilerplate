@@ -73,12 +73,74 @@ run "integration_role_in_sandbox" {
       sort(tolist(aws_iam_role_policies_exclusive.this["integration"].policy_names)),
       aws_iam_role_policy_attachments_exclusive.this["integration"].role_name,
       sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns)),
-    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
+    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
     error_message = "検証の role が、inline policy の integration と、usecase ごとの customer managed policy だけを持つ排他になっていません。"
   }
 
   assert {
     condition = jsondecode(aws_iam_role_policy.this["integration"].policy) == {
+      Version = "2012-10-17"
+      Statement = [
+        { Sid = "ListAllMyBuckets", Effect = "Allow", Action = "s3:ListAllMyBuckets", Resource = "*" },
+        { Sid = "DenyResidentBuckets", Effect = "Deny", Action = "*", Resource = ["arn:aws:s3:::tabp-*", "arn:aws:s3:::tabp-*/*"] },
+        {
+          Sid      = "CreateReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:CreateKey"
+          Resource = "*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
+            StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
+            BoolIfExists         = { "kms:MultiRegion" = "false" }
+          }
+        },
+        { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" },
+        { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
+        { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
+        {
+          Sid       = "DenyResidentKeyChange"
+          Effect    = "Deny"
+          Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
+          Resource  = "arn:aws:kms:*:111111111111:key/*"
+          Condition = { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = "alias/tabp-*" } }
+        },
+        { Sid = "DenyResidentAliasChange", Effect = "Deny", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = "arn:aws:kms:*:111111111111:alias/tabp-*" },
+        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+        { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
+        { Sid = "DenyResidentIam", Effect = "Deny", Action = "*", Resource = ["arn:aws:iam::111111111111:role/tabp-*", "arn:aws:iam::111111111111:policy/tabp-*"] },
+        {
+          Sid      = "DenyResidentLogs"
+          Effect   = "Deny"
+          Action   = "*"
+          Resource = ["arn:aws:logs:*:111111111111:log-group:tabp-*", "arn:aws:logs:*:111111111111:delivery-source:tabp-*", "arn:aws:logs:*:111111111111:delivery-destination:tabp-*"]
+        },
+        { Sid = "DenyResidentAlarms", Effect = "Deny", Action = "*", Resource = "arn:aws:cloudwatch:*:111111111111:alarm:tabp-*" },
+        { Sid = "DenyResidentTrails", Effect = "Deny", Action = "*", Resource = "arn:aws:cloudtrail:*:111111111111:trail/tabp-*" },
+        { Sid = "DenyResidentTopics", Effect = "Deny", Action = "*", Resource = "arn:aws:sns:*:111111111111:tabp-*" },
+        {
+          Sid    = "DenyForeignEc2Change"
+          Effect = "Deny"
+          Action = [
+            "ec2:AssociateRouteTable", "ec2:AuthorizeSecurityGroupIngress", "ec2:DeleteRouteTable", "ec2:DeleteSecurityGroup", "ec2:DeleteSubnet", "ec2:DeleteVpc",
+            "ec2:DeleteVpcEndpoints", "ec2:DisassociateRouteTable", "ec2:ModifyVpcAttribute", "ec2:ModifyVpcEndpoint", "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress",
+          ]
+          Resource  = [for t in ["vpc", "subnet", "route-table", "security-group", "vpc-endpoint"] : "arn:aws:ec2:*:111111111111:${t}/*"]
+          Condition = { StringNotEquals = { "aws:ResourceTag/tabp:usecase" = "private-aws-access" } }
+        },
+        { Sid = "DenyResidentRepositories", Effect = "Deny", NotAction = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:*:111111111111:repository/tabp-*" },
+        { Sid = "DenyResidentSchedules", Effect = "Deny", Action = "*", Resource = ["arn:aws:scheduler:*:111111111111:schedule-group/tabp-*", "arn:aws:scheduler:*:111111111111:schedule/tabp-*", "arn:aws:scheduler:*:111111111111:schedule/*/tabp-*"] },
+        { Sid = "DenyResidentChatConfigurations", Effect = "Deny", Action = "*", Resource = "arn:aws:chatbot:*:111111111111:chat-configuration/slack-channel/tabp-*" },
+        { Sid = "DenyResidentEventRules", Effect = "Deny", Action = "*", Resource = "arn:aws:events:*:111111111111:rule/tabp-*" },
+        { Sid = "DenyResidentQueues", Effect = "Deny", Action = "*", Resource = "arn:aws:sqs:*:111111111111:tabp-*" },
+        { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:aws:events:*:111111111111:rule/*/*" },
+      ]
+    }
+    error_message = "検証の role の inline policy が、決定23 の文の並びになっていません。"
+  }
+
+  # state-backend の複製の Allow は、検証の role の usecase ごとの customer managed policy に置く（決定21）。
+  assert {
+    condition = jsondecode(aws_iam_policy.replica["integration-state-backend"].policy) == {
       Version = "2012-10-17"
       Statement = [
         {
@@ -100,43 +162,38 @@ run "integration_role_in_sandbox" {
           Action   = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
           Resource = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an/*"]
         },
-        { Sid = "ListAllMyBuckets", Effect = "Allow", Action = "s3:ListAllMyBuckets", Resource = "*" },
-        { Sid = "DenyResidentBuckets", Effect = "Deny", Action = "*", Resource = ["arn:aws:s3:::tabp-*", "arn:aws:s3:::tabp-*/*"] },
-        {
-          Sid      = "CreateReplicaKeys"
-          Effect   = "Allow"
-          Action   = "kms:CreateKey"
-          Resource = "*"
-          Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
-            StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
-            BoolIfExists         = { "kms:MultiRegion" = "false" }
-          }
-        },
-        {
-          Sid      = "ManageReplicaKeys"
-          Effect   = "Allow"
-          Action   = ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
-          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
-        },
         {
           Sid      = "ManageReplicaKeyAliases"
           Effect   = "Allow"
           Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfstate", "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfoutput", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfstate", "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfoutput"]
         },
-        { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" },
-        { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
-        { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
         {
-          Sid       = "DenyResidentKeyChange"
-          Effect    = "Deny"
-          Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
-          Resource  = "arn:aws:kms:*:111111111111:key/*"
-          Condition = { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = "alias/tabp-*" } }
+          Sid      = "ManageReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itsb*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+          }
         },
-        { Sid = "DenyResidentAliasChange", Effect = "Deny", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = "arn:aws:kms:*:111111111111:alias/tabp-*" },
-        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+        {
+          Sid      = "UntagReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:UntagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itsb*" }
+            StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:replica-test-probe"] }
+            Null                        = { "aws:TagKeys" = "false" }
+          }
+        },
         {
           Sid       = "CreateReplicaRoles"
           Effect    = "Allow"
@@ -171,43 +228,16 @@ run "integration_role_in_sandbox" {
             StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
           }
         },
-        { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
-        { Sid = "DenyResidentIam", Effect = "Deny", Action = "*", Resource = ["arn:aws:iam::111111111111:role/tabp-*", "arn:aws:iam::111111111111:policy/tabp-*"] },
-        {
-          Sid      = "DenyResidentLogs"
-          Effect   = "Deny"
-          Action   = "*"
-          Resource = ["arn:aws:logs:*:111111111111:log-group:tabp-*", "arn:aws:logs:*:111111111111:delivery-source:tabp-*", "arn:aws:logs:*:111111111111:delivery-destination:tabp-*"]
-        },
-        { Sid = "DenyResidentAlarms", Effect = "Deny", Action = "*", Resource = "arn:aws:cloudwatch:*:111111111111:alarm:tabp-*" },
-        { Sid = "DenyResidentTrails", Effect = "Deny", Action = "*", Resource = "arn:aws:cloudtrail:*:111111111111:trail/tabp-*" },
-        { Sid = "DenyResidentTopics", Effect = "Deny", Action = "*", Resource = "arn:aws:sns:*:111111111111:tabp-*" },
-        {
-          Sid    = "DenyForeignEc2Change"
-          Effect = "Deny"
-          Action = [
-            "ec2:AssociateRouteTable", "ec2:AuthorizeSecurityGroupIngress", "ec2:DeleteRouteTable", "ec2:DeleteSecurityGroup", "ec2:DeleteSubnet", "ec2:DeleteVpc",
-            "ec2:DeleteVpcEndpoints", "ec2:DisassociateRouteTable", "ec2:ModifyVpcAttribute", "ec2:ModifyVpcEndpoint", "ec2:RevokeSecurityGroupEgress", "ec2:RevokeSecurityGroupIngress",
-          ]
-          Resource  = [for t in ["vpc", "subnet", "route-table", "security-group", "vpc-endpoint"] : "arn:aws:ec2:*:111111111111:${t}/*"]
-          Condition = { StringNotEquals = { "aws:ResourceTag/tabp:usecase" = "private-aws-access" } }
-        },
-        { Sid = "DenyResidentRepositories", Effect = "Deny", NotAction = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:*:111111111111:repository/tabp-*" },
-        { Sid = "DenyResidentSchedules", Effect = "Deny", Action = "*", Resource = ["arn:aws:scheduler:*:111111111111:schedule-group/tabp-*", "arn:aws:scheduler:*:111111111111:schedule/tabp-*", "arn:aws:scheduler:*:111111111111:schedule/*/tabp-*"] },
-        { Sid = "DenyResidentChatConfigurations", Effect = "Deny", Action = "*", Resource = "arn:aws:chatbot:*:111111111111:chat-configuration/slack-channel/tabp-*" },
-        { Sid = "DenyResidentEventRules", Effect = "Deny", Action = "*", Resource = "arn:aws:events:*:111111111111:rule/tabp-*" },
-        { Sid = "DenyResidentQueues", Effect = "Deny", Action = "*", Resource = "arn:aws:sqs:*:111111111111:tabp-*" },
-        { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:aws:events:*:111111111111:rule/*/*" },
       ]
     }
-    error_message = "検証の role の inline policy が、決定23 の文の並びになっていません。"
+    error_message = "検証の role の state-backend の customer managed policy が、決定23 の state-backend の文の並びになっていません。"
   }
 
   # 常駐の名前（tabp-）は Deny で守り、Allow は複製の名前（itsb）か、resource 型を持たない Action の "*" か、provider の
   # region の鍵の pattern にだけ届く。
   assert {
     condition = alltrue(flatten([
-      for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : [
+      for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
         for r in flatten([st.Resource]) : (
           !strcontains(r, ":::tabp-") && !strcontains(r, ":role/tabp-") && !strcontains(r, ":policy/tabp-") && !strcontains(r, ":alias/tabp-") &&
           (r == "*" || r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || can(regex("^arn:aws:(s3:::|iam::111111111111:role/|kms:ap-northeast-1:111111111111:alias/)itsb\\*-sandbox-", r)))
@@ -219,7 +249,7 @@ run "integration_role_in_sandbox" {
 
   assert {
     condition = alltrue(flatten([
-      for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : [
+      for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
         for a in flatten([st.Action]) : !contains(["iam:passrole", "iam:putrolepolicy", "iam:attachrolepolicy", "iam:putrolepermissionsboundary", "iam:deleterolepermissionsboundary", "kms:updatealias", "kms:decrypt", "kms:generatedatakey"], lower(a))
       ] if st.Effect == "Allow"
     ]))
@@ -235,7 +265,7 @@ run "integration_role_in_sandbox" {
         "s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ListAllMyBuckets",
         "kms:DescribeKey", "kms:ListResourceTags", "kms:ListKeys", "kms:ListAliases", "kms:UntagResource",
         "iam:ListRoles",
-      ] : anytrue([for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : contains([for x in flatten([st.Action]) : lower(x)], lower(a)) if st.Effect == "Allow"])
+      ] : anytrue([for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : contains([for x in flatten([st.Action]) : lower(x)], lower(a)) if st.Effect == "Allow"])
     ])
     error_message = "検証の role の Allow が、検証の driver が複製へ送る要求の Action のどれかを持っていません。"
   }
@@ -243,7 +273,7 @@ run "integration_role_in_sandbox" {
   # S3・IAM と D2 の Deny は条件なし、D1 は kms:ResourceAliases の条件だけ。
   assert {
     condition = {
-      for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : st.Sid => try(st.Condition, null) if st.Effect == "Deny"
+      for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : st.Sid => try(st.Condition, null) if st.Effect == "Deny"
       } == {
       DenyResidentBuckets            = null
       DenyResidentKeyChange          = { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = "alias/tabp-*" } }
@@ -291,10 +321,10 @@ run "integration_role_in_sandbox" {
     error_message = "apply-identity の role の CI の policy の管理が、boundary の名前を覆う pattern になっていません。"
   }
 
-  # apply の role の DenyIdentityChange が、検証の role と boundary を守る（決定5・23）。
+  # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。
   assert {
-    condition     = one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Sid == "DenyIdentityChange"]) == ["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]
-    error_message = "apply の role の DenyIdentityChange が、検証の role と boundary を覆う CI の名前の pattern になっていません。"
+    condition     = length(setsubtract(toset(["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]), toset(one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*" && !can(st.Condition)])))) == 0
+    error_message = "apply の role の Deny が、検証の role と boundary を覆う CI の名前の pattern を持っていません。"
   }
 }
 
@@ -314,7 +344,7 @@ run "integration_keys_follow_region" {
 
   assert {
     condition = alltrue(flatten([
-      for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : [
+      for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
         for r in flatten([st.Resource]) : !startswith(r, "arn:aws:kms:") || startswith(r, "arn:aws:kms:eu-west-1:111111111111:") if st.Effect == "Allow"
       ]
     ]))
@@ -322,7 +352,7 @@ run "integration_keys_follow_region" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : st.Resource if st.Sid == "CreateReplicaBuckets"]) == ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-eu-west-1-an", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-eu-west-1-an", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-eu-west-1-an"]
+    condition     = one([for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : st.Resource if st.Sid == "CreateReplicaBuckets"]) == ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-eu-west-1-an", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-eu-west-1-an", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-eu-west-1-an"]
     error_message = "複製の Bucket の名前が、provider の region から組まれていません。"
   }
 }
@@ -337,7 +367,7 @@ run "integration_resident_prefix_follows_project" {
 
   assert {
     condition = {
-      for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : st.Sid => st.Resource if contains(["DenyResidentBuckets", "DenyResidentAliasChange", "DenyResidentIam"], st.Sid)
+      for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : st.Sid => st.Resource if contains(["DenyResidentBuckets", "DenyResidentAliasChange", "DenyResidentIam"], st.Sid)
       } == {
       DenyResidentBuckets     = ["arn:aws:s3:::t4bp-*", "arn:aws:s3:::t4bp-*/*"]
       DenyResidentAliasChange = "arn:aws:kms:*:111111111111:alias/t4bp-*"
@@ -472,7 +502,7 @@ run "replica_prefix_follows_input" {
 
   assert {
     condition = alltrue(flatten([
-      for doc in [aws_iam_role_policy.this["integration"].policy, aws_iam_role_policy.this["cleanup"].policy] : [
+      for doc in [jsonencode({ Statement = concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) }), aws_iam_role_policy.this["cleanup"].policy] : [
         for st in jsondecode(doc).Statement : [
           for r in flatten([st.Resource]) : !strcontains(r, "itsb")
         ]
@@ -483,7 +513,7 @@ run "replica_prefix_follows_input" {
 
   assert {
     condition = length(flatten([
-      for doc in [aws_iam_role_policy.this["integration"].policy, aws_iam_role_policy.this["cleanup"].policy] : [
+      for doc in [jsonencode({ Statement = concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) }), aws_iam_role_policy.this["cleanup"].policy] : [
         for st in jsondecode(doc).Statement : [
           for r in flatten([st.Resource]) : r if strcontains(r, "itzz*-sandbox-")
         ] if st.Effect == "Allow"
@@ -494,7 +524,7 @@ run "replica_prefix_follows_input" {
 
   assert {
     condition = alltrue([
-      for doc in [aws_iam_role_policy.this["integration"].policy, aws_iam_role_policy.this["cleanup"].policy] : toset(flatten([
+      for doc in [jsonencode({ Statement = concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) }), aws_iam_role_policy.this["cleanup"].policy] : toset(flatten([
         for st in jsondecode(doc).Statement : [
           for r in flatten([st.Resource]) : r if strcontains(r, "itzz")
         ] if st.Effect == "Allow"
@@ -517,7 +547,7 @@ run "replica_prefix_follows_input" {
 
   assert {
     condition = [
-      for doc in [aws_iam_role_policy.this["integration"].policy, aws_iam_role_policy.this["cleanup"].policy] : {
+      for doc in [jsonencode({ Statement = concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) }), aws_iam_role_policy.this["cleanup"].policy] : {
         for st in jsondecode(doc).Statement : st.Sid => [st.Action, st.Resource, st.Condition] if contains(["ManageReplicaRoles", "RemoveReplicaRoles", "ReadReplicaRoles", "TagReplicaRoles"], st.Sid)
       }
       ] == [
