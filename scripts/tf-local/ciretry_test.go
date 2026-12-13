@@ -220,7 +220,12 @@ func Test_ciRetryArmStep(t *testing.T) {
 		require.NoError(t, f.retry())
 		assert.Equal(t, []time.Duration{retryWait}, f.slept)
 		assert.Equal(t, 2, strings.Count(f.calls(), stepCIApply+" "))
-		assert.Equal(t, 2, strings.Count(f.calls(), stepCIConftest+" "))
+		// 2回目の Policy は2回目の plan の JSON を、2回目の apply は2回目の plan のファイルを受け取る。
+		assert.Equal(t, "tfplan-1\ntfplan-2\n", readKnob(t, f.k, "apply.plans"))
+		inputs := strings.Split(strings.TrimSuffix(readKnob(t, f.k, "conftest.inputs"), "\n"), "\n")
+		require.Len(t, inputs, 2)
+		assert.Equal(t, retryFirstPlan(t), inputs[0])
+		assert.Equal(t, retrySecondPlan(t, retryDoc(t, retryOldARN, retryNewARN), nil), inputs[1])
 		s := f.loaded()
 		assert.Equal(t, retryDone, s.Retry)
 		assert.Contains(t, strings.Join(s.Diag, "\n"), "初回の apply の失敗から回復")
@@ -242,6 +247,15 @@ func Test_ciRetryArmStep(t *testing.T) {
 		assert.Equal(t, retryRefused, f.loaded().Retry)
 		require.Error(t, f.finish())
 		assert.Contains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure="+stageApply)
+	})
+
+	t.Run("2回目の plan が、拒まれた付与を作成でなく置換にすれば、apply しない", func(t *testing.T) {
+		t.Parallel()
+		replace := []any{retryRC(retryAttachAdr, attachmentType, []string{"delete", "create"}, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN},
+			map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil)}
+		f := newRetryFlow(t, map[string]string{stepCIShow + ".2.out": retrySecondPlan(t, retryDoc(t, retryOldARN, retryNewARN), replace)})
+		require.ErrorIs(t, f.retry(), errRetryRefused)
+		assert.Equal(t, 1, strings.Count(f.calls(), stepCIApply+" "))
 	})
 
 	t.Run("2回目の plan が Policy を通らなければ、apply せず失敗の種類を apply に保つ", func(t *testing.T) {
@@ -364,8 +378,11 @@ func Test_ciRetryArmStep(t *testing.T) {
 		t.Parallel()
 		f := newRetryFlow(t, map[string]string{stepCIPutObject + ".rc": "1"})
 		require.NoError(t, f.step("ci-retry-arm", "-state", f.state))
-		require.Error(t, f.finish())
-		assert.Contains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure="+stageApply)
+		require.ErrorIs(t, f.step("ci-upload", "-state", f.state), errCIUpload)
+		err := f.step("ci-finish", "-state", f.state)
+		require.ErrorIs(t, err, errCIUnfinish)
+		assert.Equal(t, 1, exitCode(err), "判定に届いた失敗として終わる")
+		assert.Equal(t, "failure="+stageApply+"\n", readKnob(t, filepath.Dir(f.output), "output"))
 	})
 
 	t.Run("回復した job summary に、初回の拒否と2回目の結果が並ぶ", func(t *testing.T) {
@@ -443,6 +460,8 @@ func Test_retryLeft(t *testing.T) {
 	t.Parallel()
 	s := ciState{Started: 1_000}
 	assert.Empty(t, retryLeft(s, func() time.Time { return time.Unix(1_000, 0) }, retryStepMinimum))
+	assert.Empty(t, retryLeft(s, func() time.Time { return retryDeadline(s).Add(-retryStepMinimum) }, retryStepMinimum), "ちょうど足りれば始める")
+	assert.NotEmpty(t, retryLeft(s, func() time.Time { return retryDeadline(s).Add(-retryStepMinimum + time.Nanosecond) }, retryStepMinimum))
 	assert.NotEmpty(t, retryLeft(s, func() time.Time { return retryDeadline(s).Add(-time.Minute) }, retryStepMinimum))
 	assert.NotEmpty(t, retryLeft(s, nil, retryStepMinimum))
 }
@@ -527,35 +546,36 @@ func Test_retryEligible(t *testing.T) {
 		assert.Equal(t, []retryTarget{{Address: retryAttachAdr, Role: retryRoleName, PolicyARN: retryNewARN, PolicyRef: retryPolicyAdr}}, got)
 	})
 
-	cases := map[string]string{
-		"付与の要求が inline policy の更新の完了より前に始まっていれば対象外": strings.Join([]string{retryHook("apply_start", retryAttachAdr),
-			retryHook("apply_complete", retryInlineAdr), retryHookID(retryPolicyAdr, retryNewARN),
-			retryHook("apply_errored", retryAttachAdr), retryDiag(t, retryAttachAdr, retrySDKDeny)}, "\n"),
-		"拒否が inline policy の更新より前にあれば対象外": strings.Join([]string{retryHook("apply_errored", retryAttachAdr), retryDiag(t, retryAttachAdr, retrySDKDeny),
-			retryHook("apply_complete", retryInlineAdr), retryHookID(retryPolicyAdr, retryNewARN)}, "\n"),
-		"inline policy の更新が終わっていなければ対象外": strings.Join([]string{retryHookID(retryPolicyAdr, retryNewARN),
-			retryHook("apply_errored", retryAttachAdr), retryDiag(t, retryAttachAdr, retrySDKDeny)}, "\n"),
-		"付ける管理 policy の作成の記録に ARN が無ければ対象外": strings.Join([]string{retryHook("apply_start", retryInlineAdr), retryHook("apply_complete", retryInlineAdr),
-			retryHook("apply_complete", retryPolicyAdr), retryHook("apply_start", retryAttachAdr),
-			retryHook("apply_errored", retryAttachAdr), retryDiag(t, retryAttachAdr, retrySDKDeny)}, "\n"),
-		"拒否の診断が inline policy の更新の完了より前にあれば対象外": strings.Join([]string{retryDiag(t, retryAttachAdr, retrySDKDeny),
-			retryHook("apply_complete", retryInlineAdr), retryHookID(retryPolicyAdr, retryNewARN), retryHook("apply_start", retryAttachAdr),
-			retryHook("apply_errored", retryAttachAdr)}, "\n"),
-		"付ける管理 policy の作成が終わっていなければ対象外": strings.Join([]string{retryHook("apply_complete", retryInlineAdr),
-			retryHook("apply_errored", retryAttachAdr), retryDiag(t, retryAttachAdr, retrySDKDeny)}, "\n"),
-		"付与の拒否のほかの error が混じれば対象外": retryStream(t) + retryDiag(t, retryModule+"aws_iam_policy.x", "boom") + "\n",
-		"読めない error の行があれば対象外":     retryStream(t) + `{"@level":"error" broken` + "\n",
-		"拒否と失敗した resource の数が合わなければ対象外": strings.Join([]string{retryHook("apply_complete", retryInlineAdr), retryHookID(retryPolicyAdr, retryNewARN),
-			retryDiag(t, retryAttachAdr, retrySDKDeny)}, "\n"),
-		"拒否が付与でない resource なら対象外": strings.Join([]string{retryHook("apply_complete", retryInlineAdr), retryHook("apply_errored", retryPolicyAdr),
-			retryDiag(t, retryPolicyAdr, retrySDKDeny)}, "\n"),
-		"error が無ければ対象外": retryHook("apply_complete", retryInlineAdr) + "\n",
+	good := retryStream(t)
+	lines := strings.Split(strings.TrimSuffix(good, "\n"), "\n")
+	// lines: 0 inline start, 1 inline complete, 2 policy complete, 3 attach start, 4 attach errored, 5 deny
+	join := func(idx ...int) string {
+		var out []string
+		for _, i := range idx {
+			out = append(out, lines[i])
+		}
+		return strings.Join(out, "\n") + "\n"
 	}
-	for name, stream := range cases {
+	order := "拒否の対象か順を確かめられません"
+	for name, c := range map[string]struct{ stream, want string }{
+		"拒否の理由が明示の Deny なら対象外": {strings.Replace(good, "because no identity-based policy allows the", "with an explicit deny in an identity-based policy:", 1),
+			"付与の identity-based の拒否でない error があります"},
+		"付ける管理 policy の作成の記録が無ければ対象外":         {join(0, 1, 3, 4, 5), "付ける管理 policy の作成が終わっていません"},
+		"付ける管理 policy の作成の記録に ARN が無ければ対象外":   {join(0, 1, 3, 4, 5) + retryHook("apply_complete", retryPolicyAdr) + "\n", "付ける管理 policy の作成が終わっていません"},
+		"error でない読めない行があれば対象外":               {good + `{"broken` + "\n", "初回の apply の error を全部は読めません"},
+		"error が無ければ対象外":                      {join(0, 1, 2), "初回の apply の error を全部は読めません"},
+		"付与の拒否でない error が混じれば対象外":             {good + retryHook("apply_errored", retryModule+"aws_iam_policy.x") + "\n" + retryDiag(t, retryModule+"aws_iam_policy.x", "boom") + "\n", "付与の identity-based の拒否でない error があります"},
+		"inline policy の更新が終わっていなければ対象外":      {join(0, 2, 3, 4, 5), "自分の inline policy の更新が終わっていません"},
+		"拒否と失敗した resource の数が合わなければ対象外":       {join(0, 1, 2, 3, 5), "拒否と失敗した resource の数が合いません"},
+		"付与の開始が inline policy の更新の完了より前なら対象外": {join(0, 3, 1, 2, 4, 5), order},
+		"拒否の診断が付与の開始より前なら対象外":                 {join(0, 1, 2, 5, 3, 4), order},
+		"付与の失敗が付与の開始より前なら対象外":                 {join(0, 1, 2, 4, 3, 5), order},
+		"拒否の診断が inline policy の更新の完了より前なら対象外": {join(0, 5, 1, 2, 3, 4), order},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			got, reason := retryEligible(retryState(), first, []byte(stream))
-			assert.NotEmpty(t, reason)
+			got, reason := retryEligible(retryState(), first, []byte(c.stream))
+			assert.Equal(t, c.want, reason)
 			assert.Nil(t, got)
 		})
 	}
@@ -726,6 +746,26 @@ func Test_retryPolicyRef(t *testing.T) {
 		assert.False(t, ok)
 	})
 
+	for _, extra := range []string{"each.value", "count.index", "var.x", "local.y"} {
+		t.Run("1つの管理 policy の参照に "+extra+" が混じれば決められない", func(t *testing.T) {
+			t.Parallel()
+			var q retryPlan
+			require.NoError(t, json.Unmarshal([]byte(`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role_policy_attachment.r",`+
+				`"expressions":{"policy_arn":{"references":["aws_iam_policy.a","`+extra+`"]}}}]}}}`), &q))
+			_, ok := retryPolicyRef(q, "aws_iam_role_policy_attachment.r")
+			assert.False(t, ok)
+		})
+	}
+
+	t.Run("同じ resource の別の index を参照していれば決められない", func(t *testing.T) {
+		t.Parallel()
+		var q retryPlan
+		require.NoError(t, json.Unmarshal([]byte(`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role_policy_attachment.r",`+
+			`"expressions":{"policy_arn":{"references":["aws_iam_policy.a[0].arn","aws_iam_policy.a[1].arn","aws_iam_policy.a"]}}}]}}}`), &q))
+		_, ok := retryPolicyRef(q, "aws_iam_role_policy_attachment.r")
+		assert.False(t, ok)
+	})
+
 	t.Run("別の管理 policy の resource を参照していれば決められない", func(t *testing.T) {
 		t.Parallel()
 		var q retryPlan
@@ -815,9 +855,17 @@ func Test_retryBudget(t *testing.T) {
 		assert.NotEmpty(t, retryBudget(late, start.Add(11*time.Minute)))
 	})
 
-	t.Run("時刻の記録が無ければ理由を返す", func(t *testing.T) {
+	t.Run("時刻の記録のどちらかが無ければ理由を返す", func(t *testing.T) {
 		t.Parallel()
-		assert.NotEmpty(t, retryBudget(ciState{}, start))
+		assert.NotEmpty(t, retryBudget(ciState{ApplyEnded: s.ApplyEnded}, start))
+		assert.NotEmpty(t, retryBudget(ciState{Started: s.Started}, start))
+	})
+
+	t.Run("待った後にちょうど足りれば空、1秒足りなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		ended := retryDeadline(s).Add(-retryMinimum - retryWait)
+		assert.Empty(t, retryBudget(ciState{Started: s.Started, ApplyEnded: ended.Unix()}, ended))
+		assert.NotEmpty(t, retryBudget(ciState{Started: s.Started, ApplyEnded: ended.Unix() + 1}, ended))
 	})
 }
 
@@ -863,6 +911,16 @@ func Test_retryHeadCurrent(t *testing.T) {
 		assert.NotEmpty(t, retryHeadCurrent(s, d))
 	})
 
+	for name, step := range map[string]string{"rev-parse が落ちれば、stdout が正しくても理由を返す": stepRetryHead, "ls-remote が落ちれば、stdout が正しくても理由を返す": stepRetryRemote} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s, d := retryHeadDeps(t, push, commitSHA, retryRemote(commitSHA))
+			tool, _ := fakeFlow(t, map[string]string{stepRetryHead + ".out": commitSHA + "\n", stepRetryRemote + ".out": retryRemote(commitSHA), step + ".rc": "1"})
+			d.tool = tool
+			assert.NotEmpty(t, retryHeadCurrent(s, d))
+		})
+	}
+
 	for name, c := range map[string]struct {
 		environ      []string
 		head, remote string
@@ -871,6 +929,7 @@ func Test_retryHeadCurrent(t *testing.T) {
 		"checkout の commit が違えば理由を返す": {push, strings.Repeat("c", 40), retryRemote(commitSHA)},
 		"ブランチが無ければ理由を返す":              {push, commitSHA, commitSHA + "\trefs/heads/main\n"},
 		"起動した commit が分からなければ理由を返す":   {nil, commitSHA, retryRemote(commitSHA)},
+		"対象のブランチの行が2つあれば理由を返す":        {push, commitSHA, retryRemote(commitSHA) + commitSHA + "\trefs/heads/log-archive\n"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -959,10 +1018,29 @@ func Test_retryPlanCheck(t *testing.T) {
 		assert.NotEmpty(t, retryPlanCheck(first, []byte(retryJSON(t, p)), target()))
 	})
 
-	t.Run("state の管理 policy の ARN が初回の apply の記録と違えば理由を返す", func(t *testing.T) {
+	t.Run("state の管理 policy の ARN が初回の apply の記録と違えば、その理由を返す", func(t *testing.T) {
 		t.Parallel()
-		other := []retryTarget{{Address: retryAttachAdr, Role: retryRoleName, PolicyARN: retryOldARN, PolicyRef: retryPolicyAdr}}
-		assert.NotEmpty(t, retryPlanCheck(first, []byte(retrySecondPlan(t, newDoc, nil)), other))
+		second := strings.Replace(retrySecondPlan(t, newDoc, nil), `"values":{"arn":"`+retryNewARN+`"}`, `"values":{"arn":"`+retryOldARN+`"}`, 1)
+		require.NotEqual(t, retrySecondPlan(t, newDoc, nil), second)
+		assert.Equal(t, "付ける管理 policy の ARN が state と初回の apply の記録で違います", retryPlanCheck(first, []byte(second), target()))
+	})
+
+	limited := "2回目の plan の変更が初回に拒まれた付与の残りに限られません"
+	for name, rc := range map[string]any{
+		"拒まれた付与の更新は理由を返す":         retryRC(retryAttachAdr, attachmentType, []string{"update"}, nil, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil),
+		"拒まれた付与の置換は理由を返す":         retryRC(retryAttachAdr, attachmentType, []string{"delete", "create"}, nil, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil),
+		"拒まれた address の別の型は理由を返す": retryRC(retryAttachAdr, managedPolicyType, []string{"create"}, nil, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil),
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, limited, retryPlanCheck(first, []byte(retrySecondPlan(t, newDoc, []any{rc})), target()))
+		})
+	}
+
+	t.Run("付与先か policy が欠ければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		rc := retryRC(retryAttachAdr, attachmentType, []string{"create"}, nil, map[string]any{"role": retryRoleName}, nil)
+		assert.Equal(t, "2回目の plan の付与先か付ける policy が初回と違います", retryPlanCheck(first, []byte(retrySecondPlan(t, newDoc, []any{rc})), target()))
 	})
 
 	t.Run("drift があれば理由を返す", func(t *testing.T) {
