@@ -54,11 +54,11 @@ var (
 func main() {
 	log.SetFlags(0)
 	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
-	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", os.Stdout))
+	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", time.Now, os.Stdout))
 }
 
-func run(args []string, getenv func(string) string, g getter, root, dir string, out io.Writer) int {
-	err := dispatch(args, getenv, g, root, dir, out)
+func run(args []string, getenv func(string) string, g getter, root, dir string, now func() time.Time, out io.Writer) int {
+	err := dispatch(args, getenv, g, root, dir, now, out)
 	switch {
 	case err == nil:
 		return 0
@@ -71,7 +71,7 @@ func run(args []string, getenv func(string) string, g getter, root, dir string, 
 	}
 }
 
-func dispatch(args []string, getenv func(string) string, g getter, root, dir string, out io.Writer) error {
+func dispatch(args []string, getenv func(string) string, g getter, root, dir string, now func() time.Time, out io.Writer) error {
 	if len(args) == 0 {
 		return xerrors.Wrap(errUsage, "subcommand（gate か merge-check）がありません")
 	}
@@ -91,7 +91,7 @@ func dispatch(args []string, getenv func(string) string, g getter, root, dir str
 	case "gate":
 		return runGate(a, args[1:], getenv, branch, owner, out)
 	case "merge-check":
-		return runMergeCheck(a, args[1:], branch, owner, time.Now, out)
+		return runMergeCheck(a, args[1:], branch, owner, now, out)
 	default:
 		return xerrors.Wrapf(errUsage, "subcommand %q を知りません", args[0])
 	}
