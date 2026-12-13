@@ -1010,6 +1010,8 @@ guardduty_replication_in_policy_file if {
 	some c in lib.changes
 	c.rc.address == address("guardduty_replication_configuration")
 	c.path == policy_path
+	is_object(c.rc.change.after)
+	c.rc.change.after == after("guardduty_replication_configuration")
 }
 
 expected_finding_accounts := shared | {management} if {
@@ -1052,9 +1054,9 @@ deny contains msg if {
 
 guardduty_rules := object.get(after("guardduty_replication_configuration"), "rule", [])
 
-guardduty_rule_ok(r, a) if {
+guardduty_rule_ok(i, r, a) if {
 	r.id == sprintf("guardduty-to-vault-%s", [a])
-	replication_rule_matches(r, sprintf("AWSLogs/%s/GuardDuty/", [a]))
+	replication_rule_matches(r, sprintf("AWSLogs/%s/GuardDuty/", [a]), rule_unknown("guardduty_replication_configuration", i))
 }
 
 deny contains msg if {
@@ -1068,7 +1070,7 @@ deny contains msg if {
 guardduty_rules_match(accounts) if {
 	count(guardduty_rules) == count(accounts)
 	every a in accounts {
-		count([r | some r in guardduty_rules; guardduty_rule_ok(r, a)]) == 1
+		count([i | some i, r in guardduty_rules; guardduty_rule_ok(i, r, a)]) == 1
 	}
 	count({r.priority | some r in guardduty_rules}) == count(guardduty_rules)
 }
@@ -1252,7 +1254,8 @@ deny contains msg if {
 
 replication_rules := object.get(after("replication_configuration"), "rule", [])
 
-replication_rule_matches(r, prefix) if {
+# u は、そのルールと同じ位置の after_unknown（未確定の印）。
+replication_rule_matches(r, prefix, u) if {
 	r.status == "Enabled"
 	[f.prefix | some f in r.filter] == [prefix]
 	[m.status | some m in r.delete_marker_replication] == ["Disabled"]
@@ -1263,24 +1266,39 @@ replication_rule_matches(r, prefix) if {
 	count(object.get(d, "replication_time", [])) == 0
 	[m.status | some m in d.metrics] == ["Enabled"]
 	count(d.encryption_configuration) == 1
-	replica_key_ok(d.encryption_configuration[0])
+	replica_key_ok(d.encryption_configuration[0], u)
 }
 
 # replica の鍵は、宣言の Key Policy が付く証跡の鍵（audit-evidence/ADR-0106 決定3）。鍵を作る plan では、鍵の ID と
 # replica の鍵の ARN のどちらも決まらないので、両方が決まらないときだけ照らさない。
-replica_key_ok(e) if e.replica_kms_key_id == vault_key_arn
+replica_key_ok(e, _) if e.replica_kms_key_id == vault_key_arn
 
-replica_key_ok(e) if {
+replica_key_ok(e, u) if {
 	not is_string(object.get(e, "replica_kms_key_id", null))
-	not vault_key_arn
-	key_policy_created
+	key_id_unknown_on_create
+	object.get(object.get(object.get(u, "destination", [{}])[0], "encryption_configuration", [{}])[0], "replica_kms_key_id", false) == true
 }
 
-key_policy_created if {
+# 宣言の Key Policy を作る変更で、その key_id が after_unknown で未確定と示される。
+key_id_unknown_on_create if {
 	some c in lib.changes
 	c.rc.address == address("key_policy")
 	"create" in c.rc.change.actions
+	object.get(object.get(c.rc.change, "after_unknown", {}), "key_id", false) == true
 }
+
+# 照らす複製の設定の、照らす Bucket Policy と同じ plan のファイルの変更（address はファイルの中で1つ）の、i 番目の
+# ルールの after_unknown。無ければ空の object で、鍵の照合を省かない。
+rule_unknown(key, i) := u if {
+	some c in lib.changes
+	c.rc.address == address(key)
+	c.path == policy_path
+	c.rc.change.after == after(key)
+	unknown := object.get(object.get(c.rc.change, "after_unknown", {}), "rule", [])
+	is_array(unknown)
+	count(unknown) > i
+	u := unknown[i]
+} else := {}
 
 deny contains msg if {
 	after("replication_configuration")
@@ -1291,8 +1309,8 @@ deny contains msg if {
 
 one_rule(rules, prefix) if {
 	count(rules) == 1
-	some r in rules
-	replication_rule_matches(r, prefix)
+	some i, r in rules
+	replication_rule_matches(r, prefix, rule_unknown("replication_configuration", i))
 }
 
 replication_deny_all if {

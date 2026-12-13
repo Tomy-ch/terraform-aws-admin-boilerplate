@@ -363,3 +363,35 @@ run "guardduty_rejects_null_finding_accounts" {
 
   expect_failures = [var.guardduty]
 }
+
+run "guardduty_rejects_empty_finding_accounts" {
+  command = plan
+
+  variables {
+    config_source_accounts = []
+    guardduty = {
+      account_id             = "333333333333"
+      finding_account_ids    = []
+      detectors              = { "ap-northeast-1" = "76d10d5cf15afcdec2638ed96b47dec7" }
+      folder_writer_role_arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-apply"
+    }
+  }
+
+  expect_failures = [var.guardduty]
+}
+
+run "guardduty_rejects_bad_member_finding_account" {
+  command = plan
+
+  variables {
+    config_source_accounts = []
+    guardduty = {
+      account_id             = "333333333333"
+      finding_account_ids    = ["333333333333", "55555555555"]
+      detectors              = { "ap-northeast-1" = "76d10d5cf15afcdec2638ed96b47dec7" }
+      folder_writer_role_arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-apply"
+    }
+  }
+
+  expect_failures = [var.guardduty]
+}

@@ -1262,28 +1262,41 @@ test_violation_guardduty_replication_rule if {
 	}
 }
 
-# 鍵を作る plan で、鍵の ID と replica の鍵の ARN のどちらも決まらないときだけ、replica の鍵を照らさない。
+# 鍵を作る plan で、鍵の ID と replica の鍵の ARN のどちらも after_unknown で未確定と示されるときだけ、replica の鍵を照らさない。
 unknown_key_rules := [json.patch(r, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": null}]) | some r in guardduty_rules]
 
-key_without_id(actions) := object.union(change(decl.key_policy, object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"])), {"change": {"actions": actions, "after": object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"]), "after_unknown": {"key_id": true}}})
+replica_unknown_marks := [{"destination": [{"encryption_configuration": [{"replica_kms_key_id": true}]}]} | some _ in guardduty_rules]
+
+gd_replication_unknown(marks) := object.union(guardduty_replication(unknown_key_rules), {"change": {"after_unknown": {"rule": marks}}})
+
+key_without_id(actions, unknown) := object.union(change(decl.key_policy, object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"])), {"change": {"actions": actions, "after": object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"]), "after_unknown": unknown}})
 
 test_pass_guardduty_replica_key_unknown if {
-	not rules_said(replace(replace(valid_full, guardduty_replication(unknown_key_rules)), key_without_id(["create"])))
+	not rules_said(replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["create"], {"key_id": true})))
 }
 
-# 区別のための対: 鍵を作らない plan で鍵の ID と replica の鍵が欠ければ落とす。
-test_violation_guardduty_replica_key_missing_without_create if {
-	rules_said(replace(replace(valid_full, guardduty_replication(unknown_key_rules)), key_without_id(["update"])))
+# 区別のための対: 鍵を作らない plan、key_id の未確定の印が無い plan、replica の未確定の印が無い plan では、欠けた鍵を落とす。
+test_violation_guardduty_replica_key_missing if {
+	every rcs in [
+		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["update"], {"key_id": true})),
+		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["create"], {})),
+		replace(replace(valid_full, gd_replication_unknown([])), key_without_id(["create"], {"key_id": true})),
+		# 別のルールの未確定の印は、対象のルールの鍵の省略に使わない（2件目のルールに印が無い）。
+		replace(replace(valid_full, gd_replication_unknown([replica_unknown_marks[0], {}])), key_without_id(["create"], {"key_id": true})),
+	] {
+		rules_said(rcs)
+	}
 }
 
 test_violation_guardduty_key_one_action_only if {
 	key := valid_full_key(["444444444444", "666666666666"])
 	statements := json.unmarshal(key.change.after.policy).Statement
 	last := count(statements) - 1
-	every acts in [["kms:Encrypt"], ["kms:GenerateDataKey"]] {
-		broken := json.patch(statements[last], [{"op": "replace", "path": "/Action", "value": acts}])
-		rc := key_policy(array.concat([st | some i, st in statements; i != last], [broken]))
-		said07(replace(valid_full, rc), sprintf("%s が複製の role", [decl.key_policy]))
+	every pair in [[["kms:Encrypt"], "kms:generatedatakey", "kms:encrypt"], [["kms:GenerateDataKey"], "kms:encrypt", "kms:generatedatakey"]] {
+		broken := json.patch(statements[last], [{"op": "replace", "path": "/Action", "value": pair[0]}])
+		rc := replace(valid_full, key_policy(array.concat([st | some i, st in statements; i != last], [broken])))
+		said07(rc, sprintf("%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先", [decl.key_policy, pair[1]]))
+		not said07(rc, sprintf("%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先", [decl.key_policy, pair[2]]))
 	}
 }
 
@@ -1300,10 +1313,11 @@ test_violation_guardduty_replication_role_name if {
 
 test_violation_guardduty_role_one_action_only if {
 	statements := json.unmarshal(guardduty_role_policy(["444444444444", "666666666666"]).change.after.policy).Statement
-	every acts in [["s3:ReplicateObject"], ["s3:ReplicateTags"]] {
-		broken := json.patch(statements[2], [{"op": "replace", "path": "/Action", "value": acts}])
-		rc := change(decl.guardduty_replication_role_policy, {"policy": json.marshal({"Version": "2012-10-17", "Statement": [statements[0], statements[1], broken]})})
-		said07(replace(valid_full, rc), sprintf("%s が s3:replicate", [decl.guardduty_replication_role_policy]))
+	every pair in [[["s3:ReplicateObject"], "s3:replicatetags", "s3:replicateobject"], [["s3:ReplicateTags"], "s3:replicateobject", "s3:replicatetags"]] {
+		broken := json.patch(statements[2], [{"op": "replace", "path": "/Action", "value": pair[0]}])
+		rc := replace(valid_full, change(decl.guardduty_replication_role_policy, {"policy": json.marshal({"Version": "2012-10-17", "Statement": [statements[0], statements[1], broken]})}))
+		said07(rc, sprintf("%s が %s を許す宛先", [decl.guardduty_replication_role_policy, pair[1]]))
+		not said07(rc, sprintf("%s が %s を許す宛先", [decl.guardduty_replication_role_policy, pair[2]]))
 	}
 }
 
@@ -1333,9 +1347,16 @@ test_violation_guardduty_findings_declaration if {
 		some m in found
 		contains(m, "宣言 audit_evidence_guardduty_findings が無いか")
 	}
+
+	# 宣言のキーそのものが無い
+	absent := p.deny with input as fixture.plan(valid_full) with data.policy_plan as object.remove(policy_data, ["audit_evidence_guardduty_findings"])
+	some a in absent
+	contains(a, "宣言 audit_evidence_guardduty_findings が無いか")
+
 	found := p.deny with input as fixture.plan(valid_full) with data.policy_plan as with_findings_decl({"fixed": {}, "shared": findings_decl.shared})
 	some m in found
-	contains(m, "期待の finding のアカウント")
+	contains(m, "[PLAN-AUDIT-07] root p の期待の finding のアカウント")
+	contains(m, "を読めません")
 }
 
 # 委任管理者が1つに決まらなければ、GuardDuty の複製のルールの prefix を確かめずに落とす。
@@ -1876,7 +1897,7 @@ test_violation_guardduty_findings_from_shared_account_ids if {
 	# 読めない一覧と管理アカウント
 	every pair in [[json.marshal({"security": "4444"}), "666666666666"], ["{", "666666666666"], [json.marshal({"security": "444444444444"}), "6666"]] {
 		some m in findings_msgs(findings_plan(valid_full, pair[0], pair[1]))
-		contains(m, "期待の finding のアカウント")
+		read_failure(m)
 	}
 }
 
@@ -1913,8 +1934,18 @@ test_violation_member_dropped_everywhere if {
 
 # env の root でも同じ: 共有の一覧に在るメンバーを4箇所から同時に落とすと落ちる。
 test_violation_member_dropped_everywhere_shared if {
-	some m in findings_msgs(findings_plan(dropped_member, json.marshal({"security": "444444444444", "dev": "666666666666"}), "222222222222"))
-	contains(m, "666666666666")
+	# 管理アカウントを委任管理者と同じにし、欠落の前の構成は期待の集合（444444444444・666666666666）と一致させる。
+	count(findings_msgs(findings_plan(valid_full, json.marshal({"security": "444444444444", "dev": "666666666666"}), "444444444444"))) == 0
+	all := p.deny with input as findings_plan(dropped_member, json.marshal({"security": "444444444444", "dev": "666666666666"}), "444444444444") with data.policy_plan as policy_data
+	some m1 in all
+	contains(m1, sprintf("[PLAN-AUDIT-07] %s が、finding のアカウント", [decl.guardduty_replication_configuration]))
+	some m2 in all
+	contains(m2, sprintf("[PLAN-AUDIT-07] %s が s3:replicateobject を許す宛先", [decl.guardduty_replication_role_policy]))
+	some m3 in all
+	contains(m3, sprintf("[PLAN-AUDIT-07] %s が複製の role", [decl.key_policy]))
+	some m4 in all
+	contains(m4, "[PLAN-AUDIT-06] ")
+	contains(m4, "DenyReplicationOutsideLandings")
 }
 
 # 期待の集合の記録が欠けるか重なるか、値が欠けるか読めなければ落とす。
@@ -1945,7 +1976,7 @@ test_violation_findings_records if {
 		[object.union(findings_shared_record(ids), {"mode": "managed"}), findings_org_record(org)],
 	] {
 		some m in findings_msgs(findings_records(records))
-		contains(m, "期待の finding のアカウント")
+		read_failure(m)
 	}
 }
 
@@ -1967,5 +1998,73 @@ test_violation_findings_replication_in_other_file if {
 		{"path": "env/other.json", "contents": {"plan_format_version": "1.2", "resource_changes": gd}},
 	]
 	some m in p.deny with input as input_value with data.policy_plan as policy_data
-	contains(m, "期待の finding のアカウント")
+	read_failure(m)
+}
+
+# 同じファイルの複製の設定が forget（after が null）で、別のファイルに有効な設定があっても、期待の集合を読まない。
+test_violation_findings_replication_forgotten_in_policy_file if {
+	in_policy := [rc | some rc in valid_full; rc.address != decl.guardduty_replication_configuration]
+	forgotten := {"address": decl.guardduty_replication_configuration, "type": "t", "change": {"actions": ["forget"], "after": null, "after_unknown": {}}}
+	gd := [rc | some rc in valid_full; rc.address == decl.guardduty_replication_configuration]
+	records := [
+		findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}),
+		findings_org_record({"master_account_id": "222222222222"}),
+	]
+	input_value := [
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(in_policy, [forgotten]), "prior_state": {"values": {"root_module": {"resources": records}}}}},
+		{"path": "env/other.json", "contents": {"plan_format_version": "1.2", "resource_changes": gd}},
+	]
+	some m in p.deny with input as input_value with data.policy_plan as policy_data
+	read_failure(m)
+}
+
+# 未確定の印は、照らす Bucket Policy と同じファイルの複製の設定からだけ読む。別のファイルの同じ値の設定の印では省かない。
+test_violation_replica_key_mark_from_other_file if {
+	marked := gd_replication_unknown(replica_unknown_marks)
+	unmarked := gd_replication_unknown([])
+	rcs := replace(replace(valid_full, unmarked), key_without_id(["create"], {"key_id": true}))
+	found := p.deny with input as array.concat(fixture.plan(rcs), [{"path": "other.json", "contents": {"plan_format_version": "1.2", "resource_changes": [marked]}}]) with data.policy_plan as policy_data
+	some m in found
+	contains(m, sprintf("[PLAN-AUDIT-07] %s が、finding のアカウント", [decl.guardduty_replication_configuration]))
+}
+
+# 期待の集合を読めなかったこと（宣言の誤りや委任管理者の欠落でなく）を、root の名前と固有の文言で見る。
+read_failure(m) if {
+	contains(m, "[PLAN-AUDIT-07] root log-archive-workload の期待の finding のアカウント")
+	contains(m, "を読めません")
+}
+
+# 共有の一覧と組織の記録は、照らす Bucket Policy と同じパスのファイルからだけ読む。同じ basename の別のパスや、
+# shared.roots の外の root の記録では期待を読まない。
+test_violation_findings_records_in_other_path if {
+	ids := findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})})
+	org := findings_org_record({"master_account_id": "444444444444"})
+	every split_records in [[[ids], [org]], [[org], [ids]], [[], [ids, org]]] {
+		input_value := [
+			{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": split_records[0]}}}}},
+			{"path": "other/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": [], "prior_state": {"values": {"root_module": {"resources": split_records[1]}}}}},
+		]
+		some m in findings_msgs(input_value)
+		read_failure(m)
+	}
+}
+
+# 区別のための対: 2つの記録を照らすファイルへ戻せば読める。shared.roots の外の root では読まない。
+test_findings_records_root_scope if {
+	ids := findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})})
+	org := findings_org_record({"master_account_id": "444444444444"})
+	count(findings_msgs([{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}}])) == 0
+
+	# 同じ basename の別のパスに、別の値の同じ address の記録が在っても、照らすファイルの記録で読む。
+	other_ids := findings_shared_record({"insecure_value": json.marshal({"security": "999999999999"})})
+	other_org := findings_org_record({"master_account_id": "888888888888"})
+	count(findings_msgs([
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}},
+		{"path": "other/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": [], "prior_state": {"values": {"root_module": {"resources": [other_ids, other_org]}}}}},
+	])) == 0
+	outside := [m |
+		some m in p.deny with input as [{"path": "env/other-root.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}}] with data.policy_plan as policy_data
+		contains(m, "[PLAN-AUDIT-07] root other-root の期待の finding のアカウント")
+	]
+	count(outside) == 1
 }

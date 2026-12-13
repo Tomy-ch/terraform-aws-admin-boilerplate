@@ -359,3 +359,11 @@ run "rejects_guardduty_null_finding_accounts" {
   }
   expect_failures = [var.writers]
 }
+
+run "rejects_guardduty_empty_finding_accounts" {
+  command = plan
+  variables {
+    writers = { cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", creator_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }, guardduty = { account_id = "444444444444", finding_account_ids = [], detectors = { "ap-northeast-1" = "aaaa" } } }
+  }
+  expect_failures = [var.writers]
+}
