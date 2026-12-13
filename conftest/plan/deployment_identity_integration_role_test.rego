@@ -18,7 +18,7 @@ decl := {
 	},
 	"replica_tags": {"run": "tabp:run", "usecase": "tabp:usecase"},
 	"replica_usecases": {
-		"state-backend": {"prefix": "itsb"},
+		"state-backend": {"prefix": "itsb", "integration_policies": sb_addresses},
 		"audit-evidence": {"prefix": "itae", "integration_policies": audit_page_addresses},
 		"private-aws-access": {"prefix": "itpa", "integration_policies": access_page_addresses},
 		"account-baseline": {"prefix": "itab"},
@@ -142,7 +142,7 @@ custom_bus_denial := {"Sid": "DenyCustomBusRules", "Effect": "Deny", "Action": "
 
 lockout_denial := {"Sid": "DenyLockoutSafetyBypass", "Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}}
 
-valid := [create_buckets, s3_allow, objects_allow, list_buckets, s3_denial, create_keys, key_allow, alias_allow, read_keys, list_keys, list_aliases, d1, d2, create_role, manage_roles, read_roles, tag_roles, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial]
+valid := [list_buckets, s3_denial, create_keys, key_allow, read_keys, list_keys, list_aliases, d1, d2, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial]
 
 # audit-evidence の複製の頁（usecases/deployment-identity/internal/github-oidc/tests/replica_policies.tftest.hcl と同じ文）。
 vault := "arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an"
@@ -535,9 +535,22 @@ st_page(statements) := change(st_addresses[0], "aws_iam_policy", {"name": st_nam
 
 st_attachment := change(sprintf("%saws_iam_role_policy_attachment.replica[\"st-0\"]", [prefix]), "aws_iam_role_policy_attachment", {"role": integration_name, "policy_arn": st_arns[0]})
 
-st_changes := [st_page(st_page_1), st_attachment]
+# state-backend の頁（決定21。検証の role の複製の文は、どの usecase のものも customer managed policy に置く）。
+sb_addresses := ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-state-backend\"]"]
 
-exclusive_arns(role_name, arns) := array.concat(array.concat(arns, ops_arns), st_arns) if role_name == integration_name
+sb_page_1 := [create_buckets, s3_allow, objects_allow, alias_allow, create_role, manage_roles, read_roles, tag_roles]
+
+sb_names := ["tabp-sandbox-ci-integration-state-backend"]
+
+sb_arns := [sprintf("arn:aws:iam::111111111111:policy/%s", [n]) | some n in sb_names]
+
+sb_page(statements) := change(sb_addresses[0], "aws_iam_policy", {"name": sb_names[0], "arn": sb_arns[0], "policy": json.marshal({"Statement": statements})})
+
+sb_attachment := change(sprintf("%saws_iam_role_policy_attachment.replica[\"sb-0\"]", [prefix]), "aws_iam_role_policy_attachment", {"role": integration_name, "policy_arn": sb_arns[0]})
+
+st_changes := [st_page(st_page_1), st_attachment, sb_page(sb_page_1), sb_attachment]
+
+exclusive_arns(role_name, arns) := array.concat(array.concat(array.concat(arns, ops_arns), st_arns), sb_arns) if role_name == integration_name
 
 exclusive_arns(role_name, arns) := arns if role_name != integration_name
 
@@ -872,7 +885,7 @@ test_violation_create_role_unbounded if {
 # boundary の ARN が plan で決まらなければ、iam:CreateRole の Allow を限る値を確かめられない。
 test_violation_create_role_boundary_arn_unknown if {
 	b := change(boundary_address, "aws_iam_policy", {"name": "tabp-sandbox-ci-integration-boundary", "policy": json.marshal({"Statement": [blanket_denial]})})
-	fixture.has(create_role_message, messages_for(fixture.plan([role, policy(valid), b])))
+	fixture.has(create_role_message, messages_for(fixture.plan([role, policy(valid), b, sb_page(sb_page_1)])))
 }
 
 test_violation_create_role_other_boundary if {
@@ -892,6 +905,11 @@ narrowed(s, key, values) := object.union(object.remove(s, [key]), {key: values})
 
 # 一覧に無い文（Action を足す、Resource を広げる、条件を外す、一覧に無い service）は 07 で落ちる。同じ Sid の一覧の文は
 # 文書から消えるので、08 でも落ちる。
+# state-backend の頁の i 番目の文を差し替えた入力。
+sb_input_with(statements) := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_page(st_page_1), st_attachment, sb_page(statements), sb_attachment])))
+
+sb_page_message(n) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase state-backend の 1 枚目", [n, sb_addresses[0]])
+
 test_violation_statement_outside_list if {
 	every c in [
 		["ManageReplicaRoles", narrowed(manage_roles, "Action", ["iam:DeleteRole", "iam:PutRolePolicy"])],
@@ -902,10 +920,17 @@ test_violation_statement_outside_list if {
 		["ManageReplicaKeyAliases", narrowed(alias_allow, "Resource", ["arn:aws:kms:us-east-1:111111111111:alias/itsb*-sandbox-tfstate", "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfoutput", replica_key])],
 		["ManageReplicaBuckets", narrowed(s3_allow, "Resource", ["arn:aws:s3:::itae*-sandbox-tfstate-111111111111-ap-northeast-1-an"])],
 	] {
-		msgs := messages_for(input_with(replaced(valid, c[0], c[1])))
-		fixture.has(listed_message(c[0]), msgs)
-		fixture.has(missing_message_08, msgs)
+		msgs := messages_for(sb_input_with(replaced(sb_page_1, c[0], c[1])))
+		fixture.has(sprintf("%sの Allow の文（Sid %s）が", [sb_page_message("07"), c[0]]), msgs)
+		fixture.has(sb_page_message("08"), msgs)
 	}
+
+	# state-backend の文を inline policy に戻すと、inline policy の一覧の外と読み、頁の欠けと読む。
+	moved := messages_for(sb_input_with([s | some s in sb_page_1; s.Sid != "CreateReplicaBuckets"]))
+	inline := messages_for(fixture.plan(array.concat(base(array.concat(valid, [create_buckets])), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_page(st_page_1), st_attachment, sb_page([s | some s in sb_page_1; s.Sid != "CreateReplicaBuckets"]), sb_attachment]))))
+	fixture.has(sb_page_message("08"), moved)
+	fixture.has(listed_message("CreateReplicaBuckets"), inline)
+	fixture.has(sb_page_message("08"), inline)
 }
 
 test_violation_extra_statement if {
@@ -922,18 +947,26 @@ test_violation_extra_statement if {
 
 test_violation_listed_statement_missing if {
 	allow_sids := [s.Sid | some s in valid; s.Effect == "Allow"]
-	count(allow_sids) == 15
+	count(allow_sids) == 7
 	every sid in allow_sids {
 		msgs := messages_for(input_with(without(valid, sid)))
 		fixture.has(missing_message_08, msgs)
 		not fixture.has("[PLAN-INTEG-07]", msgs)
 	}
+	fixture.has(missing_message_08, messages_for(input_with(replaced(valid, "ReadKeys", narrowed(read_keys, "Action", ["kms:DescribeKey", "kms:GetKeyPolicy"])))))
+
+	# state-backend の頁の文の欠け。
+	count(sb_page_1) == 8
+	every s in sb_page_1 {
+		msgs := messages_for(sb_input_with(without(sb_page_1, s.Sid)))
+		fixture.has(sb_page_message("08"), msgs)
+		not fixture.has("[PLAN-INTEG-07]", msgs)
+	}
 	every c in [
 		["ManageReplicaObjects", narrowed(objects_allow, "Action", ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts"])],
 		["CreateReplicaBuckets", narrowed(create_buckets, "Resource", array.slice(replica_buckets, 0, 2))],
-		["ReadKeys", narrowed(read_keys, "Action", ["kms:DescribeKey", "kms:GetKeyPolicy"])],
 	] {
-		fixture.has(missing_message_08, messages_for(input_with(replaced(valid, c[0], c[1]))))
+		fixture.has(sb_page_message("08"), messages_for(sb_input_with(replaced(sb_page_1, c[0], c[1]))))
 	}
 }
 
@@ -945,9 +978,9 @@ test_pass_order_and_sid_ignored if {
 }
 
 test_violation_prefix_follows_declaration if {
-	msgs := messages_with_decl(input_with(valid), with_usecases(object.union(decl.replica_usecases, {"state-backend": {"prefix": "itzz"}})))
-	fixture.has(listed_message("ManageReplicaBuckets"), msgs)
-	fixture.has(missing_message_08, msgs)
+	msgs := messages_with_decl(input_with(valid), with_usecases(object.union(decl.replica_usecases, {"state-backend": {"prefix": "itzz", "integration_policies": sb_addresses}})))
+	fixture.has(sprintf("%sの Allow の文（Sid ManageReplicaBuckets）が", [sb_page_message("07")]), msgs)
+	fixture.has(sb_page_message("08"), msgs)
 }
 
 expected_message := sprintf("[PLAN-INTEG-00] %s: 検証の role の文の一覧を組めません", [policy_address])
@@ -1030,7 +1063,7 @@ test_violation_ops_list_regions_not_deduplicated_in_east if {
 # 文書の region が揃ってほかの region を指しても、state の region と違えば一覧の文と違う。
 test_violation_policy_in_other_region_than_state if {
 	msgs := messages_for(input_with(to_region(valid, "us-east-1")))
-	fixture.has(listed_message("ManageReplicaBuckets"), msgs)
+	fixture.has(listed_message("ReadKeys"), msgs)
 	fixture.has(missing_message_08, msgs)
 }
 
@@ -1333,8 +1366,10 @@ test_violation_pages_declaration_degenerate if {
 			}
 		}
 	}
-	msgs := messages_with_decl(input_with(valid), with_usecases(object.union(decl.replica_usecases, {"state-backend": {"prefix": "itsb", "integration_policies": [page_addresses[0]]}})))
-	fixture.has("[PLAN-INTEG-09] data.policy_plan.deployment_identity.replica_usecases の state-backend は", msgs)
+	every c in [{"prefix": "itsb"}, {"prefix": "itsb", "integration_policies": []}, {"prefix": "itsb", "integration_policies": [sb_addresses[0], sb_addresses[0]]}] {
+		msgs := messages_with_decl(input_with(valid), with_usecase_decl("state-backend", c))
+		fixture.has("[PLAN-INTEG-09] data.policy_plan.deployment_identity.replica_usecases の state-backend の integration_policies が", msgs)
+	}
 }
 
 # account-baseline の複製（Config）の文は専用の role に在る（決定25）。検証の role に頁を宣言させず、文も持たせない。
@@ -1534,7 +1569,7 @@ test_violation_page_statement_without_effect if {
 test_violation_declared_page_without_expected_statements if {
 	fourth := concat("", [prefix, "aws_iam_policy.replica[\"integration-audit-evidence-4\"]"])
 	d := with_audit({"prefix": "itae", "integration_policies": array.concat(audit_page_addresses, [fourth])})
-	msgs := p.deny with input as input_with(valid) with data.policy_plan as with_decl(d) with data.plan.lib.instance_env as "sandbox" with p.managed_pages as {"audit-evidence": 4, "image-registry": 1, "private-aws-access": 2}
+	msgs := p.deny with input as input_with(valid) with data.policy_plan as with_decl(d) with data.plan.lib.instance_env as "sandbox" with p.managed_pages as {"state-backend": 1, "audit-evidence": 4, "image-registry": 1, "private-aws-access": 2}
 	fixture.has(usecase_message("audit-evidence"), msgs)
 	not fixture.has(usecase_message("state-backend"), msgs)
 	not fixture.has(usecase_message("audit-evidence"), messages_for(input_with(valid)))
@@ -2555,7 +2590,7 @@ test_violation_access_page_attached_elsewhere if {
 
 # 排他の付与の集合に、足した usecase の頁を足し忘れた形。
 test_violation_integration_exclusive_without_access_pages if {
-	five := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4, 5]], [ops_attachment(0), ops_attachment(1), st_attachment])
+	five := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4, 5]], [ops_attachment(0), ops_attachment(1), st_attachment, sb_attachment])
 	every arns in [array.slice(page_arns, 0, 2), array.slice(page_arns, 0, 3), array.slice(page_arns, 2, 4), array.slice(page_arns, 0, 5)] {
 		msgs := messages_for(plan_with_attachments(array.concat(five, [exclusive(integration_name, arns)])))
 		fixture.has(exclusive_message, msgs)
@@ -2764,11 +2799,11 @@ test_violation_ops_prefix_differs_from_declaration if {
 # 排他の付与の集合と、頁の付与は、4枚の全部を、補わずに見る。
 raw_exclusive(arns) := change(sprintf("%saws_iam_role_policy_attachments_exclusive.this[\"%s\"]", [prefix, integration_name]), "aws_iam_role_policy_attachments_exclusive", {"role_name": integration_name, "policy_arns": arns})
 
-raw_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3), page(5, audit_page_3), ops_page(0, ops_page_1), ops_page(1, ops_page_2), st_page(st_page_1)]
+raw_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3), page(5, audit_page_3), ops_page(0, ops_page_1), ops_page(1, ops_page_2), st_page(st_page_1), sb_page(sb_page_1)]
 
-raw_attachments := [attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), attachment(5, integration_name), ops_attachment(0), ops_attachment(1), st_attachment]
+raw_attachments := [attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), attachment(5, integration_name), ops_attachment(0), ops_attachment(1), st_attachment, sb_attachment]
 
-all_arns := array.concat(array.concat(page_arns, ops_arns), st_arns)
+all_arns := array.concat(array.concat(array.concat(page_arns, ops_arns), st_arns), sb_arns)
 
 raw_input(extra) := fixture.plan(array.concat(base(valid), array.concat(raw_pages, extra)))
 
@@ -2880,7 +2915,7 @@ test_violation_registry_page_retire_grant_widened if {
 
 st_page_message(n) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase security-tooling の 1 枚目", [n, st_addresses[0]])
 
-st_input_with(inline, statements) := fixture.plan(array.concat(base(inline), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_page(statements), st_attachment])))
+st_input_with(inline, statements) := fixture.plan(array.concat(base(inline), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_page(statements), st_attachment, sb_page(sb_page_1), sb_attachment])))
 
 st_input(statements) := st_input_with(valid, statements)
 
@@ -3301,9 +3336,9 @@ test_violation_state_backend_role_tag_condition_differs if {
 		["ReadReplicaRoles", object.remove(read_roles, ["Condition"])],
 		["TagReplicaRoles", narrowed(tag_roles, "Condition", sb_request_tags)],
 	] {
-		msgs := messages_for(input_with(replaced(valid, c[0], c[1])))
-		fixture.has(listed_message(c[0]), msgs)
-		fixture.has(missing_message_08, msgs)
+		msgs := messages_for(sb_input_with(replaced(sb_page_1, c[0], c[1])))
+		fixture.has(sprintf("%sの Allow の文（Sid %s）が", [sb_page_message("07"), c[0]]), msgs)
+		fixture.has(sb_page_message("08"), msgs)
 	}
 }
 
@@ -3330,7 +3365,7 @@ test_violation_tag_role_request_condition_differs_in_other_usecases if {
 	fixture.has(ops_page_message("07", 1), ops_msgs)
 	fixture.has(ops_page_message("08", 1), ops_msgs)
 
-	inline_msgs := messages_for(input_with(replaced(valid, "TagReplicaRoles", narrowed(tag_roles, "Condition", object.remove(tag_roles.Condition, ["ForAllValues:StringEquals"])))))
-	fixture.has(listed_message("TagReplicaRoles"), inline_msgs)
-	fixture.has(missing_message_08, inline_msgs)
+	sb_msgs := messages_for(sb_input_with(replaced(sb_page_1, "TagReplicaRoles", narrowed(tag_roles, "Condition", object.remove(tag_roles.Condition, ["ForAllValues:StringEquals"])))))
+	fixture.has(sprintf("%sの Allow の文（Sid TagReplicaRoles）が", [sb_page_message("07")]), sb_msgs)
+	fixture.has(sb_page_message("08"), sb_msgs)
 }
