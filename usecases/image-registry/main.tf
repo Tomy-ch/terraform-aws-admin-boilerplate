@@ -1,7 +1,7 @@
 locals {
   name_prefix = "${var.project}-${var.env}"
 
-  # project の分は論理名を、ほかの project の token の分は "<token>/<論理名>" をキーにする。キーに / を含むのは後者だけである。
+  # 既存の state の address を保ち、ほかの token の分は "<token>/<論理名>" のキーで区別する（論理名は / を含めない）。
   repositories = merge(
     { for k, v in var.repositories : k => merge(v, { name_prefix = local.name_prefix, name = k }) },
     merge([for t, rs in var.project_repositories : { for k, v in rs : "${t}/${k}" => merge(v, { name_prefix = "${t}-${var.env}", name = k }) }]...),

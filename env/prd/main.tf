@@ -81,7 +81,6 @@ module "account_baseline" {
 
 module "image_registry" {
   source = "../../usecases/image-registry"
-  # このリポジトリは所有の tag を払い出されないので、鍵にも同じ provider を渡す（image-registry/ADR-0201 決定4）。
   providers = {
     aws            = aws
     aws.shared_key = aws

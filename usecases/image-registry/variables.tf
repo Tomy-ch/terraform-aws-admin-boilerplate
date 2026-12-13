@@ -64,7 +64,6 @@ variable "project_repositories" {
     error_message = "project_repositories のキー（token）は、project と同じく小文字と数字だけの20文字以内にしてください。"
   }
 
-  # 同じ token は project の repository と名前が重なる。
   validation {
     condition     = !contains(keys(var.project_repositories), var.project)
     error_message = "project_repositories のキー（token）に project と同じ値を使わないでください。project の repository は repositories に渡してください。"

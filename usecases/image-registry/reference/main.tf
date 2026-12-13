@@ -13,7 +13,7 @@ locals {
 
 module "image_registry" {
   source = "../"
-  # 所有の tag を払い出された受け側は、shared_key に、所有の tag の対を既定の tag に足した provider を渡す（image-registry/ADR-0201 決定4）。
+  # shared_key の渡し方は image-registry/ADR-0201 決定4。
   providers = {
     aws            = aws
     aws.shared_key = aws

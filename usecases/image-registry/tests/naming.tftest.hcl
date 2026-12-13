@@ -188,7 +188,6 @@ run "project_repositories_names" {
   }
 }
 
-# 上限の長さの token と論理名でも、role の名前の上限（64 文字）に収まる。
 run "longest_project_repository_names_fit" {
   command = plan
 

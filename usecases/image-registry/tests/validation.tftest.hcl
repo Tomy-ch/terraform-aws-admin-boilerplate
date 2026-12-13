@@ -155,11 +155,9 @@ run "rejects_project_repositories_uppercase_token" {
     }
   }
 
-
   expect_failures = [var.project_repositories]
 }
 
-# token は project と同じ20文字まで。境界の20文字は通り、21文字は拒む。
 run "accepts_project_repositories_token_of_20" {
   command = plan
 
@@ -202,7 +200,6 @@ run "rejects_project_repositories_token_of_21" {
     }
   }
 
-
   expect_failures = [var.project_repositories]
 }
 
@@ -226,7 +223,6 @@ run "rejects_project_repositories_token_equal_to_project" {
     }
   }
 
-
   expect_failures = [var.project_repositories]
 }
 
@@ -238,7 +234,6 @@ run "rejects_project_repositories_empty_token" {
       svc = {}
     }
   }
-
 
   expect_failures = [var.project_repositories]
 }
@@ -263,7 +258,6 @@ run "rejects_project_repositories_name_with_slash" {
     }
   }
 
-
   expect_failures = [var.project_repositories]
 }
 
@@ -286,7 +280,6 @@ run "rejects_project_repositories_name_of_21" {
       }
     }
   }
-
 
   expect_failures = [var.project_repositories]
 }

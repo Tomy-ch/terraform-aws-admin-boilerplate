@@ -63,7 +63,6 @@ run "outputs_shape" {
   }
 }
 
-# ほかの project の token の repository は、token と論理名で引く別の出力に出し、project の分の出力を変えない。
 run "project_repositories_shape" {
   command = plan
 
