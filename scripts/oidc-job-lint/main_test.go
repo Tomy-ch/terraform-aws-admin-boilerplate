@@ -2708,6 +2708,12 @@ func Test_mentionsLock(t *testing.T) {
 		assert.True(t, mentionsLock(jobWith(t, "make deploy-source-check RUNNER_MODE=host # promotion-lock-gate は次")))
 	})
 
+	t.Run("コメントの行だけで触れるなら見つけない", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Join([]string{"jobs:", "  x:", "    runs-on: ubuntu-24.04", "    steps:", "      # promotion-lock-gate は次の変更で足す", "      - run: make deploy-source-check RUNNER_MODE=host", ""}, "\n")
+		assert.False(t, mentionsLock(jobOf(t, src, "x")))
+	})
+
 	t.Run("触れなければ見つけない", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, mentionsLock(jobWith(t, "make deploy-source-check RUNNER_MODE=host")))

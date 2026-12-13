@@ -123,11 +123,13 @@ func Test_samePagedQuery(t *testing.T) {
 	})
 
 	for name, u := range map[string]string{
-		"絞りの値が変わる":         prefix + "created=%3E%3D2026-01-01T00%3A00%3A00Z&page=2&per_page=100",
-		"絞りが足される":          prefix + "created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100&status=completed",
-		"別の一覧の URL":        testBase + "/actions/workflows/other.yaml/runs?created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100",
-		"別のホスト":            "https://evil.test/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100",
-		"問いを fragment に置く": prefix + "page=2#created=%3E%3D2026-12-12T00%3A00%3A00Z&per_page=100",
+		"絞りの値が変わる":             prefix + "created=%3E%3D2026-01-01T00%3A00%3A00Z&page=2&per_page=100",
+		"絞りが足される":              prefix + "created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100&status=completed",
+		"別の一覧の URL":            testBase + "/actions/workflows/other.yaml/runs?created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100",
+		"別のホスト":                "https://evil.test/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100",
+		"問いを fragment に置く":     prefix + "page=2#created=%3E%3D2026-12-12T00%3A00%3A00Z&per_page=100",
+		"正しい問いに fragment を付ける": prefix + "created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100#x",
+		"正しい問いの末尾に # だけを付ける":   prefix + "created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100#",
 	} {
 		t.Run(name+"なら別の問い", func(t *testing.T) {
 			t.Parallel()
