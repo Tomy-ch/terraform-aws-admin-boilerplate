@@ -442,6 +442,8 @@ test_violation_statement_outside_list if {
 		["TagReplicaKeys", {"Condition": object.union(tag_key_condition, {"StringEquals": {"aws:ResourceTag/tabp:usecase": "state-backend"}})}],
 		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringLike"]), {"StringLike": {"aws:RequestTag/tabp:run": "itab*"}, "StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itab*"}})}],
 		["TagReplicaKeys", {"Condition": object.remove(tag_key_condition, ["Bool"])}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringEquals"]), {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "account-baseline"}})}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringLike"]), {"StringLike": {"aws:ResourceTag/tabp:run": "itab*"}})}],
 		["TagReplicaKeys", {"Resource": "*"}],
 		["PutDeliveryChannels", {"Action": ["config:PutDeliveryChannel", "config:PutRetentionConfiguration"]}],
 		["PutDeliveryChannels", {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}],

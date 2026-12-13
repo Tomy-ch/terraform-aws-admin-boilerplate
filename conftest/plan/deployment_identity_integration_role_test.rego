@@ -2971,6 +2971,17 @@ test_violation_ops_single_east_resource_outside_aws if {
 			msgs := messages_for(ops_outside(c[0], c[1], replaced(regional, sid, extra), ops_without_east(ops_page_2)))
 			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ops_page_message("07", 0), sid]), msgs)
 		}
+
+		# 鍵の tag 付けの文には us-east-1 の正規の鍵 ARN を、2枚目の alias の文には東部の alias を足す。
+		tag := [x | some x in regional; x.Sid == "TagOpsReplicaKeys"][0]
+		tag_extra := object.union(tag, {"Resource": array.concat(tag.Resource, [ops_east_key])})
+		key_msgs := messages_for(ops_outside(c[0], c[1], replaced(regional, "TagOpsReplicaKeys", tag_extra), ops_without_east(ops_page_2)))
+		fixture.has(sprintf("%sの Allow の文（Sid TagOpsReplicaKeys）が", [ops_page_message("07", 0)]), key_msgs)
+		second := ops_without_east(ops_page_2)
+		alias := [x | some x in second; x.Sid == "ManageOpsReplicaKeyAliases"][0]
+		alias_extra := object.union(alias, {"Resource": array.concat(alias.Resource, ["arn:aws:kms:us-east-1:111111111111:alias/iton*-sandbox-ops-notification-us-east-1"])})
+		alias_msgs := messages_for(ops_outside(c[0], c[1], regional, replaced(second, "ManageOpsReplicaKeyAliases", alias_extra)))
+		fixture.has(sprintf("%sの Allow の文（Sid ManageOpsReplicaKeyAliases）が", [ops_page_message("07", 1)]), alias_msgs)
 	}
 }
 
@@ -3495,6 +3506,8 @@ test_violation_key_statement_conditions if {
 			"StringLike": {"aws:RequestTag/tabp:run": "itsb*"},
 			"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
 		})],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(object.remove(create_key("itsb", "state-backend"), ["StringEquals"]), {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "state-backend"}}))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(object.remove(create_key("itsb", "state-backend"), ["StringLike"]), {"StringLike": {"aws:ResourceTag/tabp:run": "itsb*"}}))],
 		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", create_key("itsb", "image-registry"))],
 		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(create_key("itsb", "state-backend"), {"StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}}))],
 		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.remove(create_key("itsb", "state-backend"), ["Bool"]))],
