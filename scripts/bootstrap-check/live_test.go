@@ -117,6 +117,20 @@ func Test_ciPolicyDrift(t *testing.T) {
 		assert.Equal(t, []string{"x.a delete,create"}, ciPolicyDrift([]planChange{c}, n))
 	})
 
+	t.Run("変更の後の値の全体が plan で決まらない作成は、対象として数える", func(t *testing.T) {
+		t.Parallel()
+
+		c := planChange{address: "x.a", typ: typeRoleAttachment, actions: []string{"create"}, unknown: true}
+		assert.Equal(t, []string{"x.a create"}, ciPolicyDrift([]planChange{c}, n))
+	})
+
+	t.Run("付与先を前と後のどちらからも読めない変更は、対象として数える", func(t *testing.T) {
+		t.Parallel()
+
+		c := planChange{address: "x.a", typ: typeRoleAttachment, actions: []string{"update"}, before: map[string]any{}, after: map[string]any{}}
+		assert.Equal(t, []string{"x.a update"}, ciPolicyDrift([]planChange{c}, n))
+	})
+
 	t.Run("変更の後の付与先が plan で決まらなければ、対象として数える", func(t *testing.T) {
 		t.Parallel()
 
@@ -136,9 +150,13 @@ func Test_ownerValues(t *testing.T) {
 	assert.Empty(t, values)
 	assert.True(t, unknown, "後の値が決まらない")
 
-	values, unknown = ownerValues(planChange{before: map[string]any{"role": "a"}}, "role")
+	values, unknown = ownerValues(planChange{actions: []string{"delete"}, before: map[string]any{"role": "a"}}, "role")
 	assert.Equal(t, []string{"a"}, values, "削除は前の値だけ")
 	assert.False(t, unknown)
+
+	values, unknown = ownerValues(planChange{actions: []string{"create"}, unknown: true}, "role")
+	assert.Empty(t, values)
+	assert.True(t, unknown, "後の値の全体が決まらない作成も、後の値が決まらない")
 }
 
 func Test_missingExclusive(t *testing.T) {

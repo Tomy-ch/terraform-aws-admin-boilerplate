@@ -70,7 +70,8 @@ func parseLiveArgs(args []string) (liveOptions, error) {
 // noChangeActions は、CI の policy と付与に許す plan の actions。
 var noChangeActions = [][]string{{"no-op"}, {"read"}}
 
-// ownerValues は、変更の前と後の key の文字列。後の値が plan で決まらなければ unknown。
+// ownerValues は、変更の前と後の key の文字列。削除でない変更で、後の値が plan で決まらなければ（後の値の全体が
+// 決まらない場合を含む）unknown。
 func ownerValues(c planChange, key string) (values []string, unknown bool) {
 	for _, src := range []map[string]any{c.before, c.after} {
 		if s, ok := src[key].(string); ok && s != "" {
@@ -78,7 +79,7 @@ func ownerValues(c planChange, key string) (values []string, unknown bool) {
 		}
 	}
 
-	return values, c.after != nil && c.unknownAt(key)
+	return values, !slices.Equal(c.actions, []string{"delete"}) && c.unknownAt(key)
 }
 
 // ciPolicyDrift は、plan のうち、CI の role の inline policy・付与と、CI の customer managed policy（名前が
@@ -91,10 +92,11 @@ func ciPolicyDrift(changes []planChange, n names) []string {
 	}
 
 	prefix := n.project + "-admin-ci-"
+	// 前と後のどちらからも読めない変更は、対象から外れると言えないので数える。
 	matches := func(c planChange, key string, match func(string) bool) bool {
 		values, unknown := ownerValues(c, key)
 
-		return unknown || slices.ContainsFunc(values, match)
+		return unknown || len(values) == 0 || slices.ContainsFunc(values, match)
 	}
 	isRole := func(s string) bool { return slices.Contains(roles, s) }
 
