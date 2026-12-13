@@ -2859,7 +2859,6 @@ test_violation_exclusive_without_one_ops_page if {
 	fixture.has(exclusive_message, messages_for(raw_input(array.concat(raw_attachments, [raw_exclusive(array.concat(page_arns, [ops_arns[0]]))]))))
 }
 
-# security-tooling の2枚目の付与だけが欠けても、その頁を名指す。
 test_violation_st_page_2_attachment_missing if {
 	msgs := messages_for(raw_input(array.concat([a | some a in raw_attachments; a != st_attachment_2], [raw_exclusive(all_arns)])))
 	fixture.has(any_attach_missing_message(9), msgs)
