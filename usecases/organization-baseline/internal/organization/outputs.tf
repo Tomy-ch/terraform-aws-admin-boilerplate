@@ -55,3 +55,16 @@ output "guardduty_policy" {
     runtime_agents = local.guardduty_runtime_agents
   }
 }
+
+output "governance_arns" {
+  description = "組織 ID と、Root・管理アカウント・メンバーアカウント・OU・policy の ARN と、policy の型の集合。"
+  value = {
+    id                       = aws_organizations_organization.this.id
+    root_arn                 = aws_organizations_organization.this.roots[0].arn
+    management_account_arn   = aws_organizations_organization.this.master_account_arn
+    member_account_arns      = { for k, a in aws_organizations_account.this : k => a.arn }
+    organizational_unit_arns = merge({ for k, o in aws_organizations_organizational_unit.top : k => o.arn }, { for k, o in aws_organizations_organizational_unit.workloads : k => o.arn })
+    policy_arns              = { for k, p in aws_organizations_policy.this : k => p.arn }
+    policy_types             = toset([for p in local.policies : p.type])
+  }
+}

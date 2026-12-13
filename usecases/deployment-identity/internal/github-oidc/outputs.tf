@@ -20,6 +20,11 @@ output "governance_read_policy" {
   value       = one(aws_iam_policy.governance_read[*].policy)
 }
 
+output "governance_read_3_policy" {
+  description = "管理アカウントの plan と apply-identity の role が共有する、委任管理者の指定と既存の組織の構成物の読み取りの customer managed policy の文書（JSON）。管理アカウントの外では null。"
+  value       = one(aws_iam_policy.governance_read_3[*].policy)
+}
+
 output "oidc_provider_arn" {
   description = "GitHub Actions の OIDC provider の ARN。"
   # 作成の plan でも、この出力と workload root が組んだ ARN を照らせること（ADR-0102 決定16）。

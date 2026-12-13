@@ -33,6 +33,7 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 | --- | --- |
 | `break_glass_arns` | 管理アカウントの break-glass の IAM user 2つ・group・role の ARN。管理アカウントの identity root が `deployment-identity` へ渡し、apply の role にこれらの変更を拒ませる |
 | `account_ids` | メンバーアカウントの env から ID への map。管理アカウントの identity root の中で、アカウントを名指す usecase が使う |
+| `organization` | 組織 ID、Root と管理アカウントの ARN、メンバーアカウント（env から）・OU（名前から）・policy（key から）の ARN、policy の型の集合（`object({ id, root_arn, management_account_arn, member_account_arns, organizational_unit_arns, policy_arns, policy_types })`）。管理アカウントの identity root が `deployment-identity` の `organization` へ渡し、統制の権限の Resource を組ませる |
 | `account_ids_parameter_arn` | `account_ids` を JSON で持つ parameter の ARN。メンバーの root は state を読めないので、この parameter を ARN で読む（[ADR-0605](../../docs/adr/0605-cross-account-values-via-shared-parameter.md)） |
 | `bootstrapping_account_ids` | `bootstrapping` に入れたメンバーアカウントの env から ID への map。管理アカウントの identity root が、立ち上げの provider の引き受け先に使い、`deployment-identity` の `bootstrap_member_account_ids` へ渡して、引き受けをこのアカウントに限る |
 | `bootstrap_read_role` | メンバーへ配る立ち上げの読み取りの role の名前と path（`object({ name, path })`）。管理アカウントの identity root が `deployment-identity` へ渡し、その role を配る StackSet の権限と、plan の role の引き受けの Resource にさせる |
