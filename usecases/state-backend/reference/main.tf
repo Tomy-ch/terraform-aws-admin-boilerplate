@@ -5,6 +5,8 @@ provider "aws" {
 module "state_backend" {
   source = "../"
 
+  provision_service = false
+
   project                                 = "tabp"
   env                                     = "admin"
   state_noncurrent_version_retention_days = 90
@@ -25,6 +27,8 @@ provider "aws" {
 
 module "state_backend_security" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.security
   }
@@ -49,6 +53,8 @@ provider "aws" {
 
 module "state_backend_log_archive" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.log_archive
   }
@@ -73,6 +79,8 @@ provider "aws" {
 
 module "state_backend_sandbox" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.sandbox
   }
@@ -97,6 +105,8 @@ provider "aws" {
 
 module "state_backend_dev" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.dev
   }
@@ -121,6 +131,8 @@ provider "aws" {
 
 module "state_backend_stg" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.stg
   }
@@ -145,6 +157,8 @@ provider "aws" {
 
 module "state_backend_prd" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.prd
   }

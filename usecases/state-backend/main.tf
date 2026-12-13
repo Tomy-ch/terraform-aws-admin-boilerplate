@@ -95,12 +95,12 @@ module "apply_output" {
   writers        = [{ role_arn = var.ci_role_arns.apply, key_prefix = "apply/" }]
 }
 
-# サービス基盤のリポジトリへの払い出し（state-backend/ADR-0002 決定1）。置くかは env だけで決め、role の ARN に依らない。
-# Bucket の名前の出力が role と鍵に依らずに決まり、deployment-identity がその名前から権限を組めるようにするため。service が
-# 無い env では置かないので、属性は splat で読む（置く env で service が在ることは variable の validation が持つ）。
+# サービス基盤のリポジトリへの払い出し（state-backend/ADR-0002 決定1・9）。置くかは provision_service だけで決め、service と
+# role の ARN に依らない。Bucket の名前の出力が role と鍵に依らずに決まり、deployment-identity がその名前から権限を組めるように
+# するため。置かないときは service が null なので、属性は splat で読む（置くときに在ることは variable の validation が持つ）。
 module "service_backend" {
   source = "./internal/service-backend"
-  count  = contains(["dev", "stg", "prd", "sandbox"], var.env) ? 1 : 0
+  count  = var.provision_service ? 1 : 0
 
   project                                 = var.project
   env                                     = var.env

@@ -11,6 +11,7 @@ mock_provider "aws" {
 }
 
 variables {
+  provision_service                       = false
   state_noncurrent_version_retention_days = 90
   output_reader_permission_set_name       = "tabp-terraform-plan"
   ci_role_arns = {
@@ -42,9 +43,10 @@ run "project_at_limit_with_sandbox" {
   command = plan
 
   variables {
-    project = "abcdefghijkl"
-    env     = "sandbox"
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    project           = "abcdefghijkl"
+    env               = "sandbox"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -85,9 +87,10 @@ run "env_dev" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "dev"
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    project           = "tabp"
+    env               = "dev"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -100,9 +103,10 @@ run "env_stg" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "stg"
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    project           = "tabp"
+    env               = "stg"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -115,9 +119,10 @@ run "env_prd" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "prd"
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    project           = "tabp"
+    env               = "prd"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -234,9 +239,10 @@ run "output_key_name_follows_project_env" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "dev"
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    project           = "tabp"
+    env               = "dev"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {

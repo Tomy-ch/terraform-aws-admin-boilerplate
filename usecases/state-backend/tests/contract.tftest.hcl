@@ -22,6 +22,7 @@ override_resource {
 }
 
 variables {
+  provision_service                       = false
   project                                 = "tabp"
   env                                     = "admin"
   state_noncurrent_version_retention_days = 90
@@ -404,9 +405,10 @@ run "state_key_alias_name" {
   command = plan
 
   variables {
-    project = "t4bp"
-    env     = "dev"
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    project           = "t4bp"
+    env               = "dev"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -1032,6 +1034,7 @@ run "break_glass_dev" {
 
   variables {
     env                  = "dev"
+    provision_service    = true
     service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = replace(var.ci_role_arns.plan, "role/tabp-admin-ci-plan", "role/break-glass/tabp-break-glass")
   }
@@ -1048,6 +1051,7 @@ run "break_glass_stg" {
 
   variables {
     env                  = "stg"
+    provision_service    = true
     service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = replace(var.ci_role_arns.plan, "role/tabp-admin-ci-plan", "role/break-glass/tabp-break-glass")
   }
@@ -1064,6 +1068,7 @@ run "break_glass_prd" {
 
   variables {
     env                  = "prd"
+    provision_service    = true
     service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = replace(var.ci_role_arns.plan, "role/tabp-admin-ci-plan", "role/break-glass/tabp-break-glass")
   }
@@ -1080,6 +1085,7 @@ run "break_glass_other_env" {
 
   variables {
     env                  = "sandbox"
+    provision_service    = true
     service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
   }
@@ -1158,32 +1164,61 @@ run "service_absent_outside_provisioning_envs" {
   }
 }
 
-run "service_rejected_outside_provisioning_envs" {
+# env・provision_service・service の許される組（state-backend/ADR-0002 決定9）。
+run "provision_outside_provisioning_envs_rejected" {
   command = plan
 
   variables {
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+  }
+
+  expect_failures = [var.provision_service]
+}
+
+run "provision_without_service_rejected" {
+  command = plan
+
+  variables {
+    env               = "sandbox"
+    provision_service = true
   }
 
   expect_failures = [var.service]
 }
 
-run "service_required_in_provisioning_envs" {
+run "service_without_provision_rejected" {
+  command = plan
+
+  variables {
+    env     = "dev"
+    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+  }
+
+  expect_failures = [var.service]
+}
+
+# 複製は env に sandbox を使い、払い出さない（同 決定10）。
+run "sandbox_without_provision" {
   command = plan
 
   variables {
     env = "sandbox"
   }
 
-  expect_failures = [var.service]
+  assert {
+    condition     = length(module.service_backend) == 0 && output.service_bucket_names == null
+    error_message = "provision_service が false の sandbox で、払い出しの module が置かれています。"
+  }
 }
 
 run "service_outputs" {
   command = apply
 
   variables {
-    env     = "dev"
-    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+    env               = "dev"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   override_resource {
