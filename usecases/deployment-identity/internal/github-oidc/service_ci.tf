@@ -102,8 +102,6 @@ locals {
       Resource  = local.service_registry_push_arn
       Condition = { StringEquals = { "iam:PermissionsBoundary" = lookup(local.boundary_policy_arns, "image-registry", "") } }
     },
-    # tag の要求は iam:PermissionsBoundary を持たないので、boundary の条件の文と分ける。tag 付きの作成もこの権限を要する。
-    { Sid = "TagServicePushRoles", Effect = "Allow", Action = ["iam:TagRole", "iam:UntagRole"], Resource = local.service_registry_push_arn },
     { Sid = "ListServicePushRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = local.service_registry_push_arn },
     {
       Sid      = "CreateServiceRegistryKey"

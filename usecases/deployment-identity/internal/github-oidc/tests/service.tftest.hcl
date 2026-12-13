@@ -720,7 +720,6 @@ run "service_ci_roles" {
         Resource  = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*"
         Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } }
       },
-      { Sid = "TagServicePushRoles", Effect = "Allow", Action = ["iam:TagRole", "iam:UntagRole"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
       { Sid = "ListServicePushRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
       {
         Sid      = "CreateServiceRegistryKey"
