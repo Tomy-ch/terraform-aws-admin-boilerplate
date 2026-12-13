@@ -482,6 +482,121 @@ override_resource {
   }
 }
 
+override_resource {
+  target          = module.state_backend_sandbox.module.service_backend[0].module.s3.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    arn                 = "arn:aws:s3:::tabp-svc-sandbox-tfstate-333333333333-ap-northeast-1-an"
+    acceleration_status = null
+    acl                 = null
+    policy              = null
+    request_payer       = null
+  }
+}
+
+override_resource {
+  target          = module.state_backend_sandbox.module.service_backend[0].module.plan_output.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    arn                 = "arn:aws:s3:::tabp-svc-sandbox-tfplan-333333333333-ap-northeast-1-an"
+    acceleration_status = null
+    acl                 = null
+    policy              = null
+    request_payer       = null
+  }
+}
+
+override_resource {
+  target          = module.state_backend_sandbox.module.service_backend[0].module.apply_output.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    arn                 = "arn:aws:s3:::tabp-svc-sandbox-tfapply-333333333333-ap-northeast-1-an"
+    acceleration_status = null
+    acl                 = null
+    policy              = null
+    request_payer       = null
+  }
+}
+
+# 払い出す鍵の policy は宣言の文書のまま plan で決まるので、ARN だけを与える。
+override_resource {
+  target          = module.state_backend_sandbox.module.service_backend[0].aws_kms_key.state
+  override_during = plan
+  values = {
+    arn = "arn:aws:kms:ap-northeast-1:333333333333:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+}
+
+# 払い出す鍵の policy は宣言の文書のまま plan で決まるので、ARN だけを与える。
+override_resource {
+  target          = module.state_backend_sandbox.module.service_backend[0].aws_kms_key.output
+  override_during = plan
+  values = {
+    arn = "arn:aws:kms:ap-northeast-1:333333333333:key/bbbb1111-12ab-34cd-56ef-1234567890ab"
+  }
+}
+
+override_resource {
+  target          = module.state_backend_dev.module.service_backend[0].module.s3.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    arn                 = "arn:aws:s3:::tabp-svc-dev-tfstate-444444444444-ap-northeast-1-an"
+    acceleration_status = null
+    acl                 = null
+    policy              = null
+    request_payer       = null
+  }
+}
+
+override_resource {
+  target          = module.state_backend_dev.module.service_backend[0].module.plan_output.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    arn                 = "arn:aws:s3:::tabp-svc-dev-tfplan-444444444444-ap-northeast-1-an"
+    acceleration_status = null
+    acl                 = null
+    policy              = null
+    request_payer       = null
+  }
+}
+
+override_resource {
+  target          = module.state_backend_dev.module.service_backend[0].module.apply_output.aws_s3_bucket.this
+  override_during = plan
+  values = {
+    arn                 = "arn:aws:s3:::tabp-svc-dev-tfapply-444444444444-ap-northeast-1-an"
+    acceleration_status = null
+    acl                 = null
+    policy              = null
+    request_payer       = null
+  }
+}
+
+# 払い出す鍵の policy は宣言の文書のまま plan で決まるので、ARN だけを与える。
+override_resource {
+  target          = module.state_backend_dev.module.service_backend[0].aws_kms_key.state
+  override_during = plan
+  values = {
+    arn = "arn:aws:kms:ap-northeast-1:444444444444:key/aaaa2222-12ab-34cd-56ef-1234567890ab"
+  }
+}
+
+# 払い出す鍵の policy は宣言の文書のまま plan で決まるので、ARN だけを与える。
+override_resource {
+  target          = module.state_backend_dev.module.service_backend[0].aws_kms_key.output
+  override_during = plan
+  values = {
+    arn = "arn:aws:kms:ap-northeast-1:444444444444:key/bbbb2222-12ab-34cd-56ef-1234567890ab"
+  }
+}
+
 run "policy_input" {
   command = plan
+
+  # 払い出す鍵と Bucket の検査（plan.kms_key_policy の 16、plan.service_backend）が何も見ずに通らないよう、dev と sandbox の
+  # instance が払い出すことを固定する。
+  assert {
+    condition     = module.state_backend_dev.service_bucket_names != null && module.state_backend_sandbox.service_bucket_names != null
+    error_message = "reference の dev か sandbox の instance が払い出していません（provision_service = true を外すと、払い出しの検査が入力を失います）。"
+  }
 }
