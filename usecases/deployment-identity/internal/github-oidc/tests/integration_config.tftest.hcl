@@ -257,7 +257,6 @@ run "config_role_follows_inputs" {
     error_message = "Config の検証の role の Resource が、入力の接頭辞・project・アカウント・リージョンから組まれていません。"
   }
 
-  # 鍵の文の run の tag の値は、入力の接頭辞に従い、usecase の値は account-baseline のまま。
   assert {
     condition     = [for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : [s.Condition.StringLikeIfExists, s.Condition.StringEqualsIfExists] if s.Sid == "ManageReplicaKeys"] == [[{ "aws:ResourceTag/tabp:run" = "zzcfg*" }, { "aws:ResourceTag/tabp:usecase" = "account-baseline" }]]
     error_message = "Config の検証の role の鍵の文の tag の対が、入力の接頭辞（zzcfg*）と account-baseline になっていません。"

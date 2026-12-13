@@ -1894,6 +1894,22 @@ run "replica_policy_length" {
     ])
     error_message = "常駐の topic・schedule・Slack の channel の構成を守る Deny の Resource が、入力の partition・アカウント・project から組まれていません。"
   }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-security-tooling-2"].policy).Statement : [s.Sid, s.Resource, try(s.Condition, null)]] == [
+      ["ManageFindingReplicaKeyAliases", [
+        "arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/itstitst*-security-ops-notification",
+        "arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/itstitst*-security-sec-guardduty-dlq",
+      ], null],
+      ["ManageFindingReplicaKeys", "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*", {
+        StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+        Bool                 = { "kms:MultiRegion" = "false" }
+        StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
+        StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+      }],
+    ]
+    error_message = "境界の入力で、security-tooling の2枚目の alias と鍵の文の Resource と条件が、入力の partition・リージョン・アカウント・接頭辞に従っていません。"
+  }
 }
 
 # us-east-1 を置くのは aws の partition だけで、ほかのどの partition でも置かない。

@@ -2590,6 +2590,10 @@ any_attach_missing_message(i) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検�
 
 any_attach_missing_message(8) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [st_addresses[0], st_arns[0], integration_name])
 
+any_attach_missing_message(9) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [st_addresses[1], st_arns[1], integration_name])
+
+any_attach_missing_message(10) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [sb_addresses[0], sb_arns[0], integration_name])
+
 # 付与の欠け・重なり。
 test_violation_access_page_attachment_count if {
 	every i in [2, 3, 5] {
@@ -2855,6 +2859,13 @@ test_violation_exclusive_without_one_ops_page if {
 	fixture.has(exclusive_message, messages_for(raw_input(array.concat(raw_attachments, [raw_exclusive(array.concat(page_arns, [ops_arns[0]]))]))))
 }
 
+# security-tooling の2枚目の付与だけが欠けても、その頁を名指す。
+test_violation_st_page_2_attachment_missing if {
+	msgs := messages_for(raw_input(array.concat([a | some a in raw_attachments; a != st_attachment_2], [raw_exclusive(all_arns)])))
+	fixture.has(any_attach_missing_message(9), msgs)
+	not fixture.has(any_attach_missing_message(8), msgs)
+}
+
 test_violation_two_exclusives_each_complete if {
 	second := change(concat("", [prefix, "aws_iam_role_policy_attachments_exclusive.second"]), "aws_iam_role_policy_attachments_exclusive", {"role_name": integration_name, "policy_arns": all_arns})
 	fixture.has(exclusive_message, messages_for(raw_input(array.concat(raw_attachments, [raw_exclusive(all_arns), second]))))
@@ -2862,7 +2873,7 @@ test_violation_two_exclusives_each_complete if {
 
 test_violation_no_attachments_at_all if {
 	msgs := messages_for(raw_input([raw_exclusive(all_arns)]))
-	every i in numbers.range(0, 8) {
+	every i in numbers.range(0, 10) {
 		fixture.has(any_attach_missing_message(i), msgs)
 	}
 }
@@ -3097,7 +3108,6 @@ test_violation_st_statement_moved_inline if {
 
 st_decl(to) := with_usecases(object.union(object.remove(decl.replica_usecases, ["security-tooling"]), {"security-tooling": {"prefix": to, "integration_policies": st_addresses}}))
 
-# security-tooling の2枚を差し替えた入力。
 st_input_both(first, second) := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_page(first), st_attachment, st_page2(second), st_attachment_2, sb_page(sb_page_1), sb_attachment])))
 
 st_renamed(x) := json.unmarshal(replace(json.marshal(x), "itst", "zzst"))
@@ -3430,6 +3440,6 @@ test_violation_key_statement_conditions if {
 	crossed := replaced(st_page_2, "ManageFindingReplicaKeys", narrowed(st_page_2[1], "Condition", owned_key("itsb", "security-tooling")))
 	fixture.has(sprintf("[PLAN-INTEG-07] %s: 検証の role の usecase security-tooling の 2 枚目の Allow の文（Sid ManageFindingReplicaKeys）が", [st_addresses[1]]), messages_for(st_input_both(st_page_1, crossed)))
 
-	# 鍵の管理を inline policy に戻すと、inline の一覧の外。
+	# 頁に在る鍵の文を inline policy にも足すと、inline の一覧の外。
 	fixture.has(listed_message("ManageReplicaKeys"), messages_for(input_with(array.concat(valid, [key_allow]))))
 }
