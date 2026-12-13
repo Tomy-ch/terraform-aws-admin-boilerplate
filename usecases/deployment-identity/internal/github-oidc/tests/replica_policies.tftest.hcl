@@ -1545,26 +1545,29 @@ run "replica_policy_length" {
         ["integration-security-tooling", "ReadFindingReplicaResources"],
         ["integration-image-registry", "ReadImageReplicaRepositories"],
         ["integration-image-registry", "ListRepositories"],
-      ] : [for s in jsondecode(aws_iam_policy.replica[c[0]].policy).Statement : [s.Action, s.Resource, try(s.Condition, null)] if s.Sid == c[1]]
+      ] : [for s in jsondecode(aws_iam_policy.replica[c[0]].policy).Statement : [s.Effect, s.Action, s.Resource, try(s.Condition, null)] if s.Sid == c[1]]
       ] == [
       [[
+        "Allow",
         ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"],
         [for n in ["123456789012-us-isof-south-1-an-delivery-stalled", "cfg-replication-failed", "cfg-replication-delayed"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itaeitae*-sandbox-audit-${n}"],
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itaeitae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
       ]],
       [[
+        "Allow",
         ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"],
         concat(["arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"]),
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itstitst*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" } },
       ]],
       [[
+        "Allow",
         ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"],
         "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/itiritir*-sandbox/*",
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itiritir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } },
       ]],
-      [["ecr:DescribeRepositories", "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/itiritir*-sandbox/*", null]],
+      [["Allow", "ecr:DescribeRepositories", "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/itiritir*-sandbox/*", null]],
     ]
-    error_message = "境界の入力で、複製の alarm と repository の名前の読み取りの文と一覧の文が、入力の partition・リージョン・アカウント・接頭辞から組んだ Action・Resource・条件とちょうど同じではありません。"
+    error_message = "境界の入力で、複製の alarm と repository の名前の読み取りの文と一覧の文が、入力の partition・リージョン・アカウント・接頭辞から組んだ Effect・Action・Resource・条件とちょうど同じではありません。"
   }
 
   assert {
