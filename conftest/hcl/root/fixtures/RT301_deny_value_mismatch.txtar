@@ -17,29 +17,22 @@ terraform {
   }
 }
 -- env/mem/identity/main.tf --
-module "state_backend" {
-  source = "../../../usecases/sb"
-  provision_service = true
+module "b" {
+  source = "../../../usecases/b"
 }
 
-module "state_backend_2" {
-  source = "../../../usecases/sb"
-  provision_service = true
-}
-
-module "deployment_identity" {
-  source = "../../../usecases/di"
-  provision_service = true
-
-  service = {
-    contract_version = "1"
-    bucket_names     = module.state_backend.service_bucket_names
-    key_alias_names  = module.state_backend.service_key_alias_names
-  }
+locals {
+  config_source_envs   = ["admin", "mem"]
+  guardduty_source_env = "admin"
 }
 -- env/mem/main.tf --
 module "w" {
   source = "../../usecases/w"
+}
+
+locals {
+  config_source_envs   = ["admin", "mem"]
+  guardduty_source_env = "mem"
 }
 -- env/mgmt/identity/backend.tf --
 terraform {
@@ -51,24 +44,16 @@ terraform {
   }
 }
 -- env/mgmt/identity/main.tf --
-module "state_backend" {
-  source = "../../../usecases/sb"
-  provision_service = false
-}
-
-module "deployment_identity" {
-  source = "../../../usecases/di"
-  provision_service = false
+module "b" {
+  source = "../../../usecases/b"
 }
 
 module "c" {
   source = "../../../usecases/c"
 }
+-- usecases/b/main.tf --
+resource "aws_s3_bucket" "this" {}
 -- usecases/c/main.tf --
 resource "aws_organizations_organization" "this" {}
--- usecases/di/main.tf --
-resource "aws_iam_role" "this" {}
--- usecases/sb/main.tf --
-resource "aws_s3_bucket" "this" {}
 -- usecases/w/main.tf --
 resource "aws_sqs_queue" "this" {}

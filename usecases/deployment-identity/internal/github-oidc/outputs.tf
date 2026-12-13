@@ -32,7 +32,7 @@ output "oidc_provider_arn" {
 }
 
 output "permissions_boundary_arns" {
-  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（usecase の名前を key にした map）。"
+  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty で、移行の間は旧い audit-evidence も持つ）。"
   value       = { for k, p in aws_iam_policy.boundary : k => local.boundary_policy_arns[k] if p.name == local.boundary_policy_names[k] }
 }
 

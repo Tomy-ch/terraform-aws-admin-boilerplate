@@ -434,6 +434,18 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.boundary["audit-evidence-config"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-boundary-audit-evidence-config" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.boundary["audit-evidence-guardduty"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty" }
+}
+
+override_resource {
   target          = module.deployment_identity_log_archive.module.service_linked_roles.aws_iam_service_linked_role.chatbot[0]
   override_during = plan
   values          = { arn = "arn:aws:iam::222222222222:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" }

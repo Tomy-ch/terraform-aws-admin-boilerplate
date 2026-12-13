@@ -4,6 +4,7 @@ svc_decl := {
 	"management_env": "mgmt",
 	"usecases": {"sb": "bootstrap", "di": "bootstrap", "c": "control"},
 	"workload_bound": {"w": "mem"},
+	"shared_locals": {"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}},
 	"service_provisioning": {"envs": ["mem"], "backend": "sb", "identity": "di"},
 }
 
@@ -50,61 +51,61 @@ test_RT004_deny_provisioning_env_without_identity_root if {
 	msgs == {"RT004 [宣言が実体を指さない] service_provisioning.envs の nope の identity root（env/nope/identity）に .tf がありません"}
 }
 
-# --- RT301 ---
+# --- RT401 ---
 
-test_RT301_allow_literal_per_env if {
-	count(with_id(svc_denies(svc_tree), "RT301")) == 0
+test_RT401_allow_literal_per_env if {
+	count(with_id(svc_denies(svc_tree), "RT401")) == 0
 }
 
 # 宣言の無い木（fixture_decl）では、払い出しの検査は何も見ない。
-test_RT301_allow_without_declaration if {
-	count(with_id(denies(svc_tree), "RT301")) == 0
-	count(with_id(denies(svc_tree), "RT302")) == 0
+test_RT401_allow_without_declaration if {
+	count(with_id(denies(svc_tree), "RT401")) == 0
+	count(with_id(denies(svc_tree), "RT402")) == 0
 }
 
-test_RT301_deny_provision_values if {
-	msgs := with_id(svc_denies(fx("RT301_deny_provision_values")), "RT301")
+test_RT401_deny_provision_values if {
+	msgs := with_id(svc_denies(fx("RT401_deny_provision_values")), "RT401")
 	msgs == {
-		"RT301 [払い出しの真偽値] env/mem/identity/main.tf の module.state_backend の provision_service が真偽値のリテラル true ではありません（宣言 service_provisioning.envs）",
-		"RT301 [払い出しの真偽値] env/mem/identity/main.tf の module.deployment_identity の provision_service が真偽値のリテラル true ではありません（宣言 service_provisioning.envs）",
-		"RT301 [払い出しの真偽値] env/mgmt/identity/main.tf の module.state_backend の provision_service が真偽値のリテラル false ではありません（宣言 service_provisioning.envs）",
-		"RT301 [払い出しの真偽値] env/mgmt/identity/main.tf の module.deployment_identity の provision_service が真偽値のリテラル false ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mem/identity/main.tf の module.state_backend の provision_service が真偽値のリテラル true ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mem/identity/main.tf の module.deployment_identity の provision_service が真偽値のリテラル true ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mgmt/identity/main.tf の module.state_backend の provision_service が真偽値のリテラル false ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mgmt/identity/main.tf の module.deployment_identity の provision_service が真偽値のリテラル false ではありません（宣言 service_provisioning.envs）",
 	}
 }
 
 # 宣言の env を入れ替えると、同じ木の4つの呼び出しがすべて落ちる。
-test_RT301_deny_when_envs_swapped if {
-	msgs := with_id(svc_denies_decl(with_provisioning({"envs": ["mgmt"], "backend": "sb", "identity": "di"})), "RT301")
+test_RT401_deny_when_envs_swapped if {
+	msgs := with_id(svc_denies_decl(with_provisioning({"envs": ["mgmt"], "backend": "sb", "identity": "di"})), "RT401")
 	count(msgs) == 4
 }
 
-# --- RT302 ---
+# --- RT402 ---
 
-test_RT302_allow_names_from_backend if {
-	count(with_id(svc_denies(svc_tree), "RT302")) == 0
+test_RT402_allow_names_from_backend if {
+	count(with_id(svc_denies(svc_tree), "RT402")) == 0
 }
 
-test_RT302_deny_names_not_from_backend if {
-	msgs := with_id(svc_denies(fx("RT302_deny_names_not_from_backend")), "RT302")
+test_RT402_deny_names_not_from_backend if {
+	msgs := with_id(svc_denies(fx("RT402_deny_names_not_from_backend")), "RT402")
 	msgs == {
-		"RT302 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.bucket_names が、同じ root の sb の出力 service_bucket_names の参照ではありません",
-		"RT302 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.key_alias_names が、同じ root の sb の出力 service_key_alias_names の参照ではありません",
+		"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.bucket_names が、同じ root の sb の出力 service_bucket_names の参照ではありません",
+		"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.key_alias_names が、同じ root の sb の出力 service_key_alias_names の参照ではありません",
 	}
 }
 
-test_RT302_deny_two_backends if {
-	msgs := with_id(svc_denies(fx("RT302_deny_two_backends")), "RT302")
-	msgs == {"RT302 [払い出しの名前の出所] env/mem/identity が sb を 2 回呼びます（1回を期待）"}
+test_RT402_deny_two_backends if {
+	msgs := with_id(svc_denies(fx("RT402_deny_two_backends")), "RT402")
+	msgs == {"RT402 [払い出しの名前の出所] env/mem/identity が sb を 2 回呼びます（1回を期待）"}
 }
 
-test_RT302_deny_no_service if {
-	msgs := with_id(svc_denies(fx("RT302_deny_no_service")), "RT302")
+test_RT402_deny_no_service if {
+	msgs := with_id(svc_denies(fx("RT402_deny_no_service")), "RT402")
 	count(msgs) == 2
 }
 
-# 払い出さない env の identity root は、service を持たなくても RT302 にならない。
-test_RT302_allow_non_provisioning_root_without_service if {
-	every m in with_id(svc_denies(svc_tree), "RT302") {
+# 払い出さない env の identity root は、service を持たなくても RT402 にならない。
+test_RT402_allow_non_provisioning_root_without_service if {
+	every m in with_id(svc_denies(svc_tree), "RT402") {
 		not contains(m, "env/mgmt/")
 	}
 }

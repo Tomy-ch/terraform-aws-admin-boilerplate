@@ -7,6 +7,7 @@ fixture_decl := {
 	"management_env": "mgmt",
 	"usecases": {"b": "bootstrap", "c": "control"},
 	"workload_bound": {"w": "mem"},
+	"shared_locals": {"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}},
 }
 
 ok_tree := fx("ok_tree")
@@ -293,11 +294,20 @@ test_RT005_deny_count_mismatch if {
 
 # fixture_cases は fixtures の txtar のケース名すべて。ケースが欠けるか空なら、それを使うテストが空振りしないよう、ここで落とす。
 fixture_cases := {
+	"RT301_deny_empty_list",
+	"RT301_allow_same_locals",
+	"RT301_deny_order_mismatch",
+	"RT301_deny_value_mismatch",
+	"RT301_deny_missing",
+	"RT301_deny_duplicate_definition",
+	"RT301_deny_not_literal",
+	"RT301_deny_duplicate_env",
+	"RT301_deny_wrong_type",
 	"RT002_allow_reads_every_module_and_backend",
-	"RT301_deny_provision_values",
-	"RT302_deny_names_not_from_backend",
-	"RT302_deny_no_service",
-	"RT302_deny_two_backends",
+	"RT401_deny_provision_values",
+	"RT402_deny_names_not_from_backend",
+	"RT402_deny_no_service",
+	"RT402_deny_two_backends",
 	"svc_tree",
 	"RT002_deny_no_root",
 	"RT003_allow_override_outside_root",

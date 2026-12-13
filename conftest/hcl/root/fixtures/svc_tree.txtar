@@ -32,9 +32,17 @@ module "deployment_identity" {
     key_alias_names  = module.state_backend.service_key_alias_names
   }
 }
+
+locals {
+  config_source_envs = ["admin", "mem"]
+}
 -- env/mem/main.tf --
 module "w" {
   source = "../../usecases/w"
+}
+
+locals {
+  config_source_envs = ["admin", "mem"]
 }
 -- env/mgmt/identity/backend.tf --
 terraform {

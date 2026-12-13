@@ -12,6 +12,10 @@ mock_provider "aws" {
   mock_data "aws_organizations_organization" {
     defaults = { master_account_id = "999999999999" }
   }
+  # sandbox も載る共有の ID の一覧。Config の送信元に sandbox が入らないことを見る。
+  mock_data "aws_ssm_parameter" {
+    defaults = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
+  }
   mock_data "aws_kms_alias" {
     defaults = { target_key_id = "1234abcd-12ab-34cd-56ef-1234567890ab" }
   }
@@ -342,3 +346,31 @@ run "break_glass_arn" {
     error_message = "break-glass の role の ARN が、organization-baseline の member_break_glass_role と同じ path と名前になっていません。"
   }
 }
+
+# audit-evidence の boundary の送信元（deployment-identity/ADR-0201 決定15）。共有の ID の一覧と管理アカウントの ID から、Config は
+# sandbox を除く6つの env を、GuardDuty の finding の所属アカウントは sandbox を含む全部を引く。
+run "audit_evidence_sources_from_shared_ids" {
+  command = plan
+
+  assert {
+    condition = local.audit_evidence_sources == {
+      config_account_ids            = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
+      guardduty_finding_account_ids = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
+    }
+    error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は sandbox を含む全部になっていません。"
+  }
+
+  # module の呼び出しは、送信元の local をそのまま渡す（terraform test は子 module の resource を読めないので、渡し方を字面で見る）。
+  assert {
+    condition     = length(local.config_source_envs) > 0 && length(regexall("(?m)^\\s*audit_evidence_sources\\s*=\\s*local\\.audit_evidence_sources\\s*$", file("main.tf"))) == 1
+    error_message = "env/log-archive/identity/main.tf の deployment_identity の呼び出しが、audit_evidence_sources に local.audit_evidence_sources をそのまま渡していません。"
+  }
+
+  # Config の送信元の env の一覧は workload root と同じ字面にし、conftest/hcl/root の RT301 が一致を見る。その宣言が、この root と
+  # workload root の config_source_envs を名指していること（Rego のテストは実際の宣言を読まない）。
+  assert {
+    condition     = length(local.config_source_envs) > 0 && jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals == { dirs = ["env/log-archive", "env/log-archive/identity"], names = { config_source_envs = "env_list" } }
+    error_message = "conftest/hcl/root/decl.json の shared_locals が、log-archive の2つの root の config_source_envs（env_list）を名指していません。"
+  }
+}
+

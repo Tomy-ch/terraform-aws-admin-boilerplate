@@ -363,3 +363,27 @@ variable "service_state_key_arn" {
     error_message = "service_state_key_arn は、単一リージョンの KMS の鍵の ARN（alias と mrk- の鍵を除く）にしてください。"
   }
 }
+
+variable "audit_evidence_sources" {
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合で、委任管理者を含む）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
+  type = object({
+    config_account_ids            = set(string)
+    guardduty_finding_account_ids = set(string)
+  })
+  default = null
+
+  validation {
+    condition     = (var.env == "log-archive") == (var.audit_evidence_sources != null)
+    error_message = "audit_evidence_sources は、env が log-archive のときは渡し、ほかの env では渡さないでください。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.config_account_ids != null && alltrue([for a in var.audit_evidence_sources.config_account_ids : can(regex("^[0-9]{12}$", a))]), false)
+    error_message = "audit_evidence_sources.config_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.guardduty_finding_account_ids != null && alltrue([for a in var.audit_evidence_sources.guardduty_finding_account_ids : can(regex("^[0-9]{12}$", a))]), false)
+    error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
+  }
+}

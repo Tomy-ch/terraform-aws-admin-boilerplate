@@ -19,16 +19,29 @@ terraform {
 -- env/mem/identity/main.tf --
 module "state_backend" {
   source = "../../../usecases/sb"
-  provision_service = true
 }
 
 module "deployment_identity" {
   source = "../../../usecases/di"
-  provision_service = true
+  provision_service = "true"
+
+  service = {
+    contract_version = "1"
+    bucket_names     = module.state_backend.service_bucket_names
+    key_alias_names  = module.state_backend.service_key_alias_names
+  }
+}
+
+locals {
+  config_source_envs = ["admin", "mem"]
 }
 -- env/mem/main.tf --
 module "w" {
   source = "../../usecases/w"
+}
+
+locals {
+  config_source_envs = ["admin", "mem"]
 }
 -- env/mgmt/identity/backend.tf --
 terraform {
@@ -42,12 +55,12 @@ terraform {
 -- env/mgmt/identity/main.tf --
 module "state_backend" {
   source = "../../../usecases/sb"
-  provision_service = false
+  provision_service = true
 }
 
 module "deployment_identity" {
   source = "../../../usecases/di"
-  provision_service = false
+  provision_service = local.p
 }
 
 module "c" {
