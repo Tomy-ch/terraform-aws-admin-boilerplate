@@ -44,10 +44,25 @@ func Test_opaTest(t *testing.T) {
 	})
 }
 
+func Test_opaParse(t *testing.T) {
+	t.Run("本文を stdin で渡し、決めた形式で opa parse を起動して出力を返す", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		got, err := opaParse(context.Background(), t.TempDir(), "package p_test\n")
+		require.NoError(t, err)
+		assert.Equal(t, parseOK, string(got))
+		args, err := os.ReadFile(filepath.Clean(log + ".parse"))
+		require.NoError(t, err)
+		assert.Equal(t, "parse --format json --json-include locations,-comments /dev/stdin", strings.TrimSpace(string(args)))
+		stdin, err := os.ReadFile(filepath.Clean(log + ".stdin"))
+		require.NoError(t, err)
+		assert.Equal(t, "package p_test\n", string(stdin))
+	})
+}
+
 func Test_output(t *testing.T) {
 	t.Run("道具が無ければ errTool", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
-		_, err := output(exec.CommandContext(context.Background(), "opa", "version"), t.TempDir())
+		_, err := output(exec.CommandContext(context.Background(), "opa", "version"), t.TempDir(), nil)
 		require.ErrorIs(t, err, errTool)
 	})
 
@@ -55,7 +70,7 @@ func Test_output(t *testing.T) {
 		dir := t.TempDir()
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "opa"), []byte("#!/bin/sh\nkill -9 $$\n"), 0o700))
 		t.Setenv("PATH", dir)
-		_, err := output(exec.CommandContext(context.Background(), "opa", "version"), t.TempDir())
+		_, err := output(exec.CommandContext(context.Background(), "opa", "version"), t.TempDir(), nil)
 		require.ErrorIs(t, err, errTool)
 	})
 
@@ -65,8 +80,20 @@ func Test_output(t *testing.T) {
 		t.Setenv("PATH", dir)
 		work, err := filepath.EvalSymlinks(t.TempDir())
 		require.NoError(t, err)
-		got, err := output(exec.CommandContext(context.Background(), "opa", "version"), work)
+		got, err := output(exec.CommandContext(context.Background(), "opa", "version"), work, nil)
 		require.NoError(t, err)
 		assert.Equal(t, work, strings.TrimSpace(string(got)))
+	})
+
+	t.Run("stdin を渡す。nil なら何も渡さない", func(t *testing.T) {
+		dir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "opa"), []byte("#!/bin/sh\nread -r l; printf '%s' \"$l\"\n"), 0o700))
+		t.Setenv("PATH", dir)
+		got, err := output(exec.CommandContext(context.Background(), "opa", "version"), t.TempDir(), strings.NewReader("in"))
+		require.NoError(t, err)
+		assert.Equal(t, "in", string(got))
+		got, err = output(exec.CommandContext(context.Background(), "opa", "version"), t.TempDir(), nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 }

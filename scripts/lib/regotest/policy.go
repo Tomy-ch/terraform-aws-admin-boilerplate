@@ -62,8 +62,7 @@ func ReadPolicy(dir string) ([]File, error) {
 
 // CheckRego は、Policy の木が ADR-0402 決定8・9 の形を持つかを見て、違反の文を返します。規則は deny contains の形
 // だけを認め（warn は失敗にならず、下の検査も届かない）、deny を持つ Policy は違反する入力と違反しない入力の両方の
-// テストを持ち、deny は違反の ID を持ち、各 ID はテストのどれかが名指します。テストの rego は、Conftest が判定の規則
-// として評価する名前の規則を持てません（Conftest に読まれると判定に入り、msg を持たない要素で Conftest が止まる）。
+// テストを持ち、deny は違反の ID を持ち、各 ID はテストのどれかが名指します。
 func CheckRego(files []File) []string {
 	byRel := map[string]File{}
 	var testSrc strings.Builder
@@ -73,14 +72,10 @@ func CheckRego(files []File) []string {
 			testSrc.WriteString(f.Src)
 		}
 	}
-	var problems, otherForm, noTest, noID, testRule []string
+	var problems, otherForm, noTest, noID []string
 	ids := map[string]bool{}
 	for _, f := range files {
 		if f.Test {
-			for _, n := range conftestrule.HeadLines(f.Src) {
-				testRule = append(testRule, fmt.Sprintf("%s:%d", f.Rel, n))
-			}
-
 			continue
 		}
 		hasDeny := false
@@ -125,11 +120,42 @@ func CheckRego(files []File) []string {
 	if len(untested) > 0 {
 		problems = append(problems, "テストが一度も名指ししない違反の ID（ADR-0402 決定8・9）: "+strings.Join(untested, " "))
 	}
-	if len(testRule) > 0 {
-		problems = append(problems, "テストの rego に、Conftest が判定の規則として評価する名前（"+conftestrule.Names+"）の規則があります（名前を変える）: "+strings.Join(testRule, " "))
-	}
 
 	return problems
+}
+
+// CheckTestRules は、テストの rego のトップレベルの規則に、Conftest が判定の規則として評価する名前のものがあれば、
+// その `ファイル:行` を並べた違反の文を返します（Conftest に読まれると判定に入り、msg を持たない要素で Conftest が
+// 止まる）。parse は rego の本文から `opa parse` の出力を返す関数です。テストの rego が0件か、どれかの構文木を
+// 読めなければエラーです。
+func CheckTestRules(files []File, parse func(src string) ([]byte, error)) ([]string, error) {
+	var found []string
+	tests := 0
+	for _, f := range files {
+		if !f.Test {
+			continue
+		}
+		tests++
+		out, err := parse(f.Src)
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s", f.Rel)
+		}
+		rows, err := conftestrule.Rows(out)
+		if err != nil {
+			return nil, xerrors.Wrapf(ErrRead, "%s: %v", f.Rel, err)
+		}
+		for _, row := range rows {
+			found = append(found, fmt.Sprintf("%s:%d", f.Rel, row))
+		}
+	}
+	if tests == 0 {
+		return nil, xerrors.Wrap(ErrNoInput, "テストの rego が0件です")
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+
+	return []string{"テストの rego に、Conftest が判定の規則として評価する名前（" + conftestrule.Names + "）の規則があります（名前を変える）: " + strings.Join(found, " ")}, nil
 }
 
 // blockHasID は、lines[start] で始まる deny contains の規則が、違反の ID を持つかを返します。規則は行頭の `}` で

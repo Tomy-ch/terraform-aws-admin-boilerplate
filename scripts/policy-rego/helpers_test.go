@@ -44,6 +44,9 @@ func report(entries ...string) string { return "[" + strings.Join(entries, ",") 
 // fakeTools は、PATH の先頭に偽の opa と conftest を置く。opa version と conftest --version は環境変数の値を出し、opa test
 // は引数を FAKE_OPA_LOG に書いて FAKE_OPA_REPORT の中身を出し、FAKE_OPA_EXIT で終わる。t.Setenv を使うので、呼ぶテストは
 // 並行にしない。
+// parseOK は、Conftest の判定の名前の規則を持たないテストの rego の、`opa parse` の出力です。
+const parseOK = `{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"test_pass_a"}],"location":{"row":3}}}]}`
+
 func fakeTools(t *testing.T, opaReport string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -54,6 +57,7 @@ func fakeTools(t *testing.T, opaReport string) string {
 case "$1" in
 version) printf '%s' "$FAKE_OPA_VERSION" ;;
 test) echo "$@" > "$FAKE_OPA_LOG"; cat "$FAKE_OPA_REPORT"; exit "${FAKE_OPA_EXIT:-0}" ;;
+parse) echo "$@" > "$FAKE_OPA_LOG.parse"; cat >> "$FAKE_OPA_LOG.stdin"; printf '%s' "$FAKE_OPA_PARSE" ;;
 *) exit 9 ;;
 esac
 `), 0o700))
@@ -64,5 +68,6 @@ esac
 	t.Setenv("FAKE_OPA_LOG", log)
 	t.Setenv("FAKE_OPA_REPORT", reportFile)
 	t.Setenv("FAKE_OPA_EXIT", "0")
+	t.Setenv("FAKE_OPA_PARSE", parseOK)
 	return log
 }

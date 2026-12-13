@@ -161,6 +161,22 @@ func Test_runShard(t *testing.T) {
 		assert.NoFileExists(t, log)
 	})
 
+	t.Run("テストの rego に Conftest の判定の名前の規則があれば、名指して opa test を起動せずに ErrFailed", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		t.Setenv("FAKE_OPA_PARSE", `{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_only"}],"location":{"row":5}}}]}`)
+		var w bytes.Buffer
+		require.ErrorIs(t, runShard([]string{"-shard", "1/1"}, &w, repo(t, nil), ciEnv{}), regotest.ErrFailed)
+		assert.Contains(t, w.String(), "❌ テストの rego に、Conftest が判定の規則として評価する名前（deny|violation|warn）の規則があります（名前を変える）: p_test.rego:5")
+		assert.NoFileExists(t, log)
+	})
+
+	t.Run("テストの rego の構文木を読めなければ、opa test を起動せずに ErrRead", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		t.Setenv("FAKE_OPA_PARSE", "")
+		require.ErrorIs(t, runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, repo(t, nil), ciEnv{}), regotest.ErrRead)
+		assert.NoFileExists(t, log)
+	})
+
 	t.Run("上限の宣言が読めなければ、opa test を起動せずに ErrRead", func(t *testing.T) {
 		log := fakeTools(t, "[]")
 		require.ErrorIs(t, runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, repo(t, map[string]string{timeoutDecl: "X = 1\n"}), ciEnv{}), regotest.ErrRead)

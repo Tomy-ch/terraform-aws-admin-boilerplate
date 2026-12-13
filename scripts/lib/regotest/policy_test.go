@@ -1,7 +1,10 @@
 package regotest
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -66,30 +69,64 @@ func TestCheckRego(t *testing.T) {
 	}
 }
 
-func TestCheckRego_testRules(t *testing.T) {
+func TestCheckTestRules(t *testing.T) {
 	t.Parallel()
 
 	const want = "テストの rego に、Conftest が判定の規則として評価する名前（deny|violation|warn）の規則があります（名前を変える）: "
-	ok := []File{{Rel: "p.rego", Src: policyOK}, {Rel: "p_test.rego", Src: policyTestOK, Test: true}}
+	rules := func(heads ...string) string {
+		var b strings.Builder
+		b.WriteString(`{"package":{},"rules":[`)
+		for i, h := range heads {
+			name, row, _ := strings.Cut(h, ":")
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"head":{"ref":[{"type":"var","value":%q}],"location":{"row":%s}}}`, name, row)
+		}
+		b.WriteString("]}")
 
-	t.Run("本体が正しい木で、テストの rego の deny_only の行だけを名指す", func(t *testing.T) {
+		return b.String()
+	}
+	// parse は、本文をそのまま opa parse の出力として返す。テストの File の Src に出力を置く。
+	parse := func(src string) ([]byte, error) { return []byte(src), nil }
+	policy := File{Rel: "p.rego", Src: policyOK}
+
+	t.Run("名前が当たる規則を、入れ子のディレクトリのものまでファイルと行の順に名指す", func(t *testing.T) {
 		t.Parallel()
-		got := CheckRego([]File{ok[0], {Rel: "p_test.rego", Src: policyTestOK + "\ndeny_only := {\"x\"}\n", Test: true}})
-		assert.Equal(t, []string{want + "p_test.rego:7"}, got)
+		got, err := CheckTestRules([]File{
+			policy,
+			{Rel: "lib/a_test.rego", Src: rules("test_a:3", "deny_only:5", "warn:7"), Test: true},
+			{Rel: "p_test.rego", Src: rules("test_violation_x:3", "test_pass_x:5"), Test: true},
+		}, parse)
+		require.NoError(t, err)
+		assert.Equal(t, []string{want + "lib/a_test.rego:5 lib/a_test.rego:7"}, got)
 	})
 
-	t.Run("入れ子のディレクトリのテストの rego も見て、ファイルと行の順に並べる", func(t *testing.T) {
+	t.Run("当たる名前が無ければ違反なし。本体の rego は構文木を読まない", func(t *testing.T) {
 		t.Parallel()
-		got := CheckRego(append(ok,
-			File{Rel: "lib/a_test.rego", Src: "package plan.lib.a_test\n\nwarn if true\n\ndefault deny_x := false\n", Test: true},
-			File{Rel: "lib/b_test.rego", Src: "package plan.lib.b_test\n\nviolation contains \"v\" if false\n", Test: true}))
-		assert.Equal(t, []string{want + "lib/a_test.rego:3 lib/a_test.rego:5 lib/b_test.rego:3"}, got)
+		got, err := CheckTestRules([]File{{Rel: "p.rego", Src: "読めない本文"}, {Rel: "p_test.rego", Src: rules("test_pass_x:3"), Test: true}}, parse)
+		require.NoError(t, err)
+		assert.Empty(t, got)
 	})
 
-	t.Run("テストの rego の字下げしたローカル変数と test_ の名前は名指さない", func(t *testing.T) {
+	t.Run("テストの rego が0件なら ErrNoInput", func(t *testing.T) {
 		t.Parallel()
-		src := policyTestOK + "\ntest_deny_x if {\n\tdeny_only := {\"x\"}\n\tdeny_only[\"x\"]\n}\n"
-		assert.Empty(t, CheckRego([]File{ok[0], {Rel: "p_test.rego", Src: src, Test: true}}))
+		_, err := CheckTestRules([]File{policy}, parse)
+		require.ErrorIs(t, err, ErrNoInput)
+	})
+
+	t.Run("構文木を読めなければ、ファイルを名指して ErrRead", func(t *testing.T) {
+		t.Parallel()
+		_, err := CheckTestRules([]File{policy, {Rel: "p_test.rego", Src: `{"package":{},"rules":[]}`, Test: true}}, parse)
+		require.ErrorIs(t, err, ErrRead)
+		assert.ErrorContains(t, err, "p_test.rego")
+	})
+
+	t.Run("parse の失敗は、その誤りのまま返す", func(t *testing.T) {
+		t.Parallel()
+		sentinel := errors.New("起動できない")
+		_, err := CheckTestRules([]File{policy, {Rel: "p_test.rego", Src: "x", Test: true}}, func(string) ([]byte, error) { return nil, sentinel })
+		require.ErrorIs(t, err, sentinel)
 	})
 }
 

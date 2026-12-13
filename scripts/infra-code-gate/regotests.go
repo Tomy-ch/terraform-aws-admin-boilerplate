@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -9,6 +10,7 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -43,7 +45,8 @@ type regoSuite struct {
 	findings []lintreport.Finding
 }
 
-func runRegoTests(args []string, repo string, out io.Writer) error {
+// parse は、rego の本文から `opa parse` の出力を返す関数です（実物は opaParse）。
+func runRegoTests(args []string, repo string, out io.Writer, parse func(src string) ([]byte, error)) error {
 	fset := flag.NewFlagSet("rego-tests", flag.ContinueOnError)
 	fset.SetOutput(out)
 	policyDirs := fset.String("policy", "", "Rego の置き場所（, 区切り）。conftest verify の -p と同じもの")
@@ -60,7 +63,7 @@ func runRegoTests(args []string, repo string, out io.Writer) error {
 
 	suite := &regoSuite{ids: map[string]string{}, tests: map[string]string{}}
 	for _, dir := range strings.Split(*policyDirs, ",") {
-		s, err := scanRego(filepath.Join(repo, dir), strings.Split(*namespaces, ","))
+		s, err := scanRego(filepath.Join(repo, dir), strings.Split(*namespaces, ","), parse)
 		if err != nil {
 			return err
 		}
@@ -184,7 +187,25 @@ func checkStrayData(repo string, policyDirs []string) ([]lintreport.Finding, err
 	return findings, nil
 }
 
-func scanRego(dir string, namespaces []string) (*regoSuite, error) {
+// opaParse は、rego の本文 src を stdin で渡し、位置を持ちコメントを持たない構文木の JSON（`opa parse` の出力）を
+// 返します。構文の誤りは出力の errors にあり（読む側の conftestrule.Rows が落とす）、opa の終了コードは捨てる。opa を
+// 起動できないか、シグナルで終わればエラーです。
+func opaParse(src string) ([]byte, error) {
+	cmd := exec.CommandContext(context.Background(), "opa", "parse", "--format", "json", "--json-include", "locations,-comments", "/dev/stdin")
+	cmd.Stdin = strings.NewReader(src)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = os.Stderr
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if err != nil && (!xerrors.As(err, &exitErr) || !exitErr.Exited()) {
+		return nil, xerrors.Wrapf(err, "opa parse")
+	}
+
+	return stdout.Bytes(), nil
+}
+
+func scanRego(dir string, namespaces []string, parse func(src string) ([]byte, error)) (*regoSuite, error) {
 	suite := &regoSuite{ids: map[string]string{}, tests: map[string]string{}}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -233,7 +254,15 @@ func scanRego(dir string, namespaces []string) (*regoSuite, error) {
 			return nil
 		}
 		// テストの rego は、検出と同じ package を名乗れる。その名前の規則は検出の判定に入る。
-		for _, n := range conftestrule.HeadLines(src) {
+		parsed, err := parse(src)
+		if err != nil {
+			return xerrors.Wrapf(err, "%s", rel)
+		}
+		rows, err := conftestrule.Rows(parsed)
+		if err != nil {
+			return xerrors.Wrapf(err, "%s", rel)
+		}
+		for _, n := range rows {
 			suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: n,
 				Message: "テストの rego に、Conftest が判定の規則として評価する名前（" + conftestrule.Names + "）の規則があります（名前を変える）"})
 		}
