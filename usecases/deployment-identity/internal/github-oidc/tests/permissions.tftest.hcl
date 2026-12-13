@@ -6372,11 +6372,12 @@ run "workload_regions_in_aws_cn" {
   }
 
   assert {
-    condition = [for s in concat(jsondecode(aws_iam_policy.workload.policy).Statement, jsondecode(aws_iam_policy.workload_read.policy).Statement) : [s.Sid, s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules", "ReadWorkloadSchedules"], s.Sid)] == [
+    condition = [for p in [aws_iam_policy.workload.policy, aws_iam_policy.workload_read.policy] : [for s in jsondecode(p).Statement : [s.Sid, s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules", "ReadWorkloadSchedules"], s.Sid)]] == [[
       ["ManageWorkloadTopics", ["sns:CreateTopic", "sns:SetTopicAttributes"], ["arn:aws-cn:sns:cn-north-1:123456789012:tabp-admin-ops-notification"]],
       ["ManageWorkloadSchedules", ["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:UpdateSchedule"], ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule-group/tabp-admin-ops-heartbeat", "arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat"]],
+      ], [
       ["ReadWorkloadSchedules", ["scheduler:GetSchedule", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule-group/tabp-admin-ops-heartbeat", "arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat"]],
-    ]
+    ]]
     error_message = "aws の外の partition で、Topic と心拍の schedule の管理と読み取りの Action と Resource が provider の region の通常の名前だけになっていません。"
   }
 
@@ -7684,11 +7685,14 @@ run "audit_evidence_buckets_follow_region" {
   assert {
     condition = [
       for st in concat(jsondecode(aws_iam_policy.audit_evidence[0].policy).Statement, jsondecode(aws_iam_policy.audit_evidence_read[0].policy).Statement) : [st.Sid, st.Resource]
-      if contains(["CreateWorkloadBuckets", "PutWorkloadObjectLock", "PutLandingReplication", "ReadGuardDutyFolders"], st.Sid)
+      if contains(["CreateWorkloadBuckets", "ConfigureWorkloadBuckets", "PutWorkloadObjectLock", "PutLandingReplication", "WriteGuardDutyFolders", "ReadWorkloadBuckets", "ReadGuardDutyFolders"], st.Sid)
       ] == [
       ["CreateWorkloadBuckets", ["arn:aws:s3:::tabp-log-archive-audit-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an"]],
+      ["ConfigureWorkloadBuckets", ["arn:aws:s3:::tabp-log-archive-audit-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an"]],
       ["PutWorkloadObjectLock", "arn:aws:s3:::tabp-log-archive-audit-123456789012-eu-west-1-an"],
       ["PutLandingReplication", ["arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an"]],
+      ["WriteGuardDutyFolders", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an/AWSLogs/*/GuardDuty/*/"],
+      ["ReadWorkloadBuckets", ["arn:aws:s3:::tabp-log-archive-audit-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an"]],
       ["ReadGuardDutyFolders", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an/AWSLogs/*/GuardDuty/*/"],
     ]
     error_message = "log-archive の Bucket と GuardDuty の folder の名前の region が、provider の region に従っていません。"

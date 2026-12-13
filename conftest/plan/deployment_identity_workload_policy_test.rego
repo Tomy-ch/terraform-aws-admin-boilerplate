@@ -1573,8 +1573,17 @@ test_violation_plan_reads_moved_to_apply if {
 # Bucket の名前に wildcard を持つ Resource も、folder に届くなら同じ組に限る。
 test_violation_guardduty_folder_wildcard_bucket if {
 	wide := "arn:aws:s3:::tabp-admin-audit-gd-*/AWSLogs/*"
-	msgs := audit_messages_for(audit_plan_world(array.concat(valid_audit_evidence_read, [{"Effect": "Allow", "Action": "s3:GetObjectTagging", "Resource": wide}])), audit_plan_decl)
+	msgs := audit_messages_for(audit_plan_world(array.concat(valid_audit_evidence_read, [{"Effect": "Allow", "Action": "s3:GetObjectTagging", "Resource": wide, "Condition": own_account}])), audit_plan_decl)
 	every role in ["plan", "apply"] {
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（%s の role）の Allow が s3:getobjecttagging を %s に許しています。GuardDuty", [audit_evidence_read_address, role, wide]), msgs)
 	}
+}
+
+# 正しい folder でも、条件のアカウントが違えば落ちる。apply の書き込みは正しい組なら通る。
+test_guardduty_folder_condition_and_apply_write if {
+	other := {"StringEquals": {"s3:ResourceAccount": "210987654321"}}
+	msgs := audit_messages_for(audit_plan_world(array.concat(valid_audit_evidence_read, [{"Effect": "Allow", "Action": "s3:GetObject", "Resource": guardduty_folder, "Condition": other}])), audit_plan_decl)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が s3:getobject を %s に許しています。GuardDuty", [audit_evidence_read_address, guardduty_folder]), msgs)
+	write := array.concat(valid_audit_evidence, [{"Effect": "Allow", "Action": "s3:PutObject", "Resource": guardduty_folder, "Condition": own_account}])
+	count([m | some m in audit_messages(write); contains(m, "PLAN-AWP-06")]) == 0
 }
