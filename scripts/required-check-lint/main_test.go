@@ -242,6 +242,16 @@ func Test_run(t *testing.T) {
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
+		t.Run("admin の受付の配線から draft の切り替えの起動を外すと、入口が違反として落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := validTree()
+			tree["wf/deploy-gate-admin.yaml"] = strings.Replace(tree["wf/deploy-gate-admin.yaml"], ", converted_to_draft", "", 1)
+			root := writeFixture(t, tree)
+			var out bytes.Buffer
+			require.ErrorIs(t, run(runArgs(root), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "（無いもの: converted_to_draft）")
+		})
+
 		t.Run("宣言と workflow が一致すれば件数を出して通る", func(t *testing.T) {
 			t.Parallel()
 			root := writeFixture(t, validTree())

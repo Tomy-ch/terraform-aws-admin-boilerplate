@@ -150,8 +150,19 @@ func lockOutputFindings(job wfJob, add func(int, string, ...any)) {
 	}
 }
 
-// runsPlan は、job が admin の plan の入口（plan-admin-*）を走らせるかを、plan の判定の検査と同じ読み方（planEntries）で
-// 返します。
+// runsPlan は、job が admin の plan の入口（plan-admin-*）を走らせうるかを、plan の判定の検査と同じ入口の読み方（planRun）
+// で返します。if: や continue-on-error: を持つ step も数える（条件つきでも走りうる plan は、受付を待つべきである）。
 func runsPlan(j wfJob) bool {
-	return slices.ContainsFunc(planEntries(j), func(e string) bool { return strings.HasPrefix(e, "plan-admin-") })
+	_, steps := j.get("steps")
+	if steps == nil || steps.Kind != yaml.SequenceNode {
+		return false
+	}
+	return slices.ContainsFunc(steps.Content, func(st *yaml.Node) bool {
+		_, r := lookup(st, "run")
+		if r == nil || r.Kind != yaml.ScalarNode {
+			return false
+		}
+		m := planRun.FindStringSubmatch(strings.TrimSpace(r.Value))
+		return m != nil && strings.HasPrefix(m[2], "plan-admin-")
+	})
 }

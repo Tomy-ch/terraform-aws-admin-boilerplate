@@ -58,7 +58,7 @@ func lockDoc(t *testing.T, from, to string) wfDoc {
 	src := lockWorkflow
 	if from != "" {
 		require.Contains(t, src, from)
-		src = strings.Replace(src, from, to, 1)
+		src = strings.ReplaceAll(src, from, to)
 	}
 	return parsed(t, "wf/deploy-gate-admin.yaml", src)
 }
@@ -149,6 +149,12 @@ func Test_lockStepFindings(t *testing.T) {
 		"受付の出力先と artifact の path を、同じ別の名前にする": {
 			from: "          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n", to: "          PROMOTION_LOCK_FILE: other.json\n", want: "名前が `promotion-lock.json` のファイルを指す",
 		},
+		"受付の出力先と artifact の path の両方を、同じ別の名前にする": {
+			from: "${{ runner.temp }}/promotion-lock/promotion-lock.json", to: "other.json", want: "名前が `promotion-lock.json` のファイルを指す",
+		},
+		"artifact の path だけを null にする": {
+			from: "          path: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n", to: "          path: null\n", want: "受付の artifact の path は",
+		},
 		"受付の出力先を null にする": {
 			from: "          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n", to: "          PROMOTION_LOCK_FILE: null\n", want: "名前が `promotion-lock.json` のファイルを指す",
 		},
@@ -201,7 +207,10 @@ func Test_lockOutputFindings(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
-	for name, step := range lockOutputs {
+	for name, step := range map[string]string{
+		"pr": "pr", "head-sha": "head_sha", "base-sha": "base_sha", "apply-run-id": "apply_run_id",
+		"apply-run-attempt": "apply_run_attempt", "apply-head-sha": "apply_head_sha", "mode": "mode",
+	} {
 		t.Run("output の "+name+" を外すと、その名前の違反（集約の経路でも）", func(t *testing.T) {
 			t.Parallel()
 			line := "      " + name + ": ${{ steps.promotion-lock.outputs." + step + " }}\n"
@@ -230,6 +239,14 @@ func Test_runsPlan(t *testing.T) {
 		t.Parallel()
 		assert.True(t, runsPlan(d.jobs[1]))
 	})
+	t.Run("if: を持つ step の plan も plan の job とみなす", func(t *testing.T) {
+		t.Parallel()
+		src := lockWorkflow + "  extra-plan:\n    steps:\n      - if: ${{ true }}\n        run: make ci-plan-admin-identity RUNNER_MODE=host\n"
+		d := parsed(t, "wf/deploy-gate-admin.yaml", src)
+		assert.True(t, runsPlan(d.jobs[len(d.jobs)-1]))
+		assert.Contains(t, messages(lockFindings([]wfDoc{d})), "plan の job `extra-plan` の needs に")
+	})
+
 	t.Run("受付の job は plan の job でない", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, runsPlan(d.jobs[0]))
