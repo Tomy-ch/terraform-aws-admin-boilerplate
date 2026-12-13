@@ -256,6 +256,17 @@ locals {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
   }
+  # workload の鍵の alias は、env の root が呼ぶ usecase の公開名から完全な ARN を組む（決定13）。
+  workload_alias_names = concat(
+    ["${var.name_prefix}-ops-notification"],
+    var.env == "log-archive" ? ["${var.name_prefix}-audit", "${var.name_prefix}-audit-access-log"] : [],
+    local.security ? ["${var.name_prefix}-sec-cloudtrail-logs", "${var.name_prefix}-sec-guardduty-dlq"] : [],
+    local.image_registry ? ["${var.name_prefix}-ecr"] : [],
+  )
+  workload_alias_arns = concat(
+    [for n in local.workload_alias_names : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"],
+    data.aws_partition.current.partition == "aws" ? ["arn:aws:kms:us-east-1:${data.aws_caller_identity.current.account_id}:alias/${var.name_prefix}-ops-notification-us-east-1"] : [],
+  )
   # monitor と subscription の ARN は名前を含まないので、名前で限れない（決定13）。
   workload_budget_arn    = "arn:${data.aws_partition.current.partition}:budgets::${data.aws_caller_identity.current.account_id}:budget/${var.name_prefix}-*"
   anomaly_detection_arns = [for t in ["anomalymonitor", "anomalysubscription"] : "arn:${data.aws_partition.current.partition}:ce::${data.aws_caller_identity.current.account_id}:${t}/*"]
@@ -317,9 +328,14 @@ locals {
     [{ Sid = "ReadSecurityContactParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.security_contact_parameter_arn }],
     [for s in [{ Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.account_ids_parameter_arn }] : s if local.management],
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
-    # log-archive の鍵は、この provider のリージョンに在ることを前提にする。IAM の Resource に alias の ARN が効くかは公式に無いので、
-    # 鍵の ARN の pattern で限る（決定17）。
-    [for id in compact([var.log_archive_account_id]) : { Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${id}:key/*" }],
+    # log-archive の鍵は、この provider のリージョンに在ることを前提にする。鍵の ID は入力に持たないので、要求の alias の名前で限る（決定17）。
+    [for id in compact([var.log_archive_account_id]) : {
+      Sid       = "DescribeLogArchiveKeys"
+      Effect    = "Allow"
+      Action    = "kms:DescribeKey"
+      Resource  = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${id}:key/*"
+      Condition = { StringEquals = { "kms:RequestAlias" = "alias/${local.project}-log-archive-audit" } }
+    }],
     # メンバーアカウントの env の root は、組織の ID と管理アカウントの ID を data source で読む（repository-wide/ADR-0605 決定1）。
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     local.storage_read_statements,
@@ -728,7 +744,14 @@ locals {
       Sid      = "ManageWorkloadKeyAliases"
       Effect   = "Allow"
       Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource = concat([for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:kms:${x}:alias/${var.name_prefix}-*"], local.workload_key_arns)
+      Resource = local.workload_alias_arns
+    },
+    {
+      Sid       = "ManageWorkloadKeyAliasTargets"
+      Effect    = "Allow"
+      Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+      Resource  = local.workload_key_arns
+      Condition = local.workload_key_conditions
     },
     {
       Sid      = "ManageWorkloadTopics"

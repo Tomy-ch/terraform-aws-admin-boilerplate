@@ -1,0 +1,264 @@
+package plan.deployment_identity_workload_key_aliases_test
+
+import data.plan.deployment_identity_workload_key_aliases as p
+import data.plan.fixture
+
+alias_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+
+key_conditions := {
+	"Bool": {"kms:MultiRegion": "false"},
+	"StringEquals": {"kms:KeyOrigin": "AWS_KMS", "kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT"},
+}
+
+module := "module.deployment_identity.module.github_oidc."
+
+address(kind) := sprintf("%saws_iam_policy.%s", [module, kind])
+
+alias_arn(region, name) := sprintf("arn:aws:kms:%s:111111111111:alias/%s", [region, name])
+
+aliases(np, extra) := array.concat(
+	array.concat([alias_arn("ap-northeast-1", sprintf("%s-ops-notification", [np]))], [alias_arn("ap-northeast-1", sprintf("%s-%s", [np, n])) | some n in extra]),
+	[alias_arn("us-east-1", sprintf("%s-ops-notification-us-east-1", [np]))],
+)
+
+keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*"]
+
+alias_side(resources) := {"Sid": "ManageWorkloadKeyAliases", "Effect": "Allow", "Action": alias_actions, "Resource": resources}
+
+key_side := {"Sid": "ManageWorkloadKeyAliasTargets", "Effect": "Allow", "Action": alias_actions, "Resource": keys, "Condition": key_conditions}
+
+contact(project) := {"Sid": "ReadSecurityContactParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": sprintf("arn:aws:ssm:ap-northeast-1:111111111111:parameter/%s/account-baseline/security-contact", [project])}
+
+describe_with(condition) := object.union(
+	{"Sid": "DescribeLogArchiveKeys", "Effect": "Allow", "Action": "kms:DescribeKey", "Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/*"},
+	{"Condition": condition},
+)
+
+describe := describe_with({"StringEquals": {"kms:RequestAlias": "alias/tabp-log-archive-audit"}})
+
+policy_of(np, kind, statements) := {
+	"address": address(kind),
+	"type": "aws_iam_policy",
+	"change": {"actions": ["create"], "after": {"name": sprintf("%s-ci-apply-%s", [np, replace(kind, "_", "-")]), "policy": json.marshal({"Statement": statements})}, "after_unknown": {}},
+}
+
+messages_of(np, workload, read_2, others) := msgs if {
+	project := split(np, "-")[0]
+	msgs := p.deny with input as fixture.plan(array.concat(
+		[
+			policy_of(np, "workload", workload),
+			policy_of(np, "workload_read_2", array.concat([contact(project)], read_2)),
+		],
+		others,
+	))
+}
+
+dev := aliases("tabp-dev", ["ecr"])
+
+messages_for(workload, read_2) := messages_of("tabp-dev", workload, read_2, [])
+
+alias_message(kind, sid) := sprintf("[PLAN-WLKEYALIAS-01] p.json: %s の Allow の文（Sid %s）", [address(kind), sid])
+
+describe_message(kind, sid) := sprintf("[PLAN-WLKEYALIAS-03] p.json: %s の Allow の文（Sid %s）", [address(kind), sid])
+
+without(s, key) := object.remove(s, [key])
+
+with_field(s, key, value) := object.union(without(s, key), {key: value})
+
+test_pass_dev if {
+	count(messages_for([alias_side(dev), key_side], [describe])) == 0
+}
+
+# env ごとの公開名の組。直積ではなく、env の root が呼ぶ usecase の分だけ。
+test_pass_each_env if {
+	every e in [
+		["tabp-admin", []],
+		["tabp-security", ["sec-cloudtrail-logs", "sec-guardduty-dlq"]],
+		["tabp-log-archive", ["audit", "audit-access-log"]],
+		["tabp-stg", ["ecr"]],
+		["tabp-prd", ["ecr"]],
+		["tabp-sandbox", ["ecr"]],
+	] {
+		count(messages_of(e[0], [alias_side(aliases(e[0], e[1])), key_side], [], [])) == 0
+	}
+}
+
+# log_archive_account_id の無い env は、log-archive の鍵の文を求めない。
+test_pass_without_log_archive_input if {
+	count(messages_for([alias_side(dev), key_side], [])) == 0
+}
+
+# provider の region が us-east-1 なら、ops の2つの alias は同じ region に在り、鍵の ARN は1つになる。
+test_pass_provider_in_us_east_1 if {
+	east_aliases := [alias_arn("us-east-1", n) | some n in ["tabp-dev-ops-notification", "tabp-dev-ecr", "tabp-dev-ops-notification-us-east-1"]]
+	east_key := with_field(key_side, "Resource", ["arn:aws:kms:us-east-1:111111111111:key/*"])
+	east_contact := with_field(contact("tabp"), "Resource", "arn:aws:ssm:us-east-1:111111111111:parameter/tabp/account-baseline/security-contact")
+	east_describe := with_field(describe, "Resource", "arn:aws:kms:us-east-1:222222222222:key/*")
+	msgs := p.deny with input as fixture.plan([
+		policy_of("tabp-dev", "workload", [alias_side(east_aliases), east_key]),
+		{"address": address("workload_read_2"), "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-apply-workload-read-2", "policy": json.marshal({"Statement": [east_contact, east_describe]})}, "after_unknown": {}}},
+	])
+	count(msgs) == 0
+}
+
+# aws 以外の partition には us-east-1 の alias も鍵も無い。
+test_pass_other_partition if {
+	cn := "arn:aws-cn:kms:cn-north-1:111111111111"
+	msgs := p.deny with input as fixture.plan([
+		policy_of("tabp-dev", "workload", [
+			alias_side([sprintf("%s:alias/tabp-dev-ops-notification", [cn]), sprintf("%s:alias/tabp-dev-ecr", [cn])]),
+			with_field(key_side, "Resource", [sprintf("%s:key/*", [cn])]),
+		]),
+		policy_of("tabp-dev", "workload_read_2", [
+			with_field(contact("tabp"), "Resource", "arn:aws-cn:ssm:cn-north-1:111111111111:parameter/tabp/account-baseline/security-contact"),
+			with_field(describe, "Resource", "arn:aws-cn:kms:cn-north-1:222222222222:key/*"),
+		]),
+	])
+	count(msgs) == 0
+}
+
+test_violation_alias_side if {
+	every r in [
+		array.concat(dev, [alias_arn("ap-northeast-1", "tabp-dev-audit")]),
+		[alias_arn("ap-northeast-1", "tabp-dev-*"), alias_arn("us-east-1", "tabp-dev-*")],
+		[x | some x in dev; not endswith(x, "-ecr")],
+		array.concat(dev, keys),
+		array.concat(dev, [dev[0]]),
+	] {
+		fixture.has(alias_message("workload", "ManageWorkloadKeyAliases"), messages_for([alias_side(r), key_side], []))
+	}
+	fixture.has(alias_message("workload", "ManageWorkloadKeyAliases"), messages_for([object.union(alias_side(dev), {"Condition": key_conditions}), key_side], []))
+}
+
+# aws 以外の partition で us-east-1 の alias を足すと、組から外れる。
+test_violation_east_alias_outside_aws if {
+	cn := "arn:aws-cn:kms:cn-north-1:111111111111"
+	msgs := p.deny with input as fixture.plan([
+		policy_of("tabp-dev", "workload", [
+			alias_side([sprintf("%s:alias/tabp-dev-ops-notification", [cn]), sprintf("%s:alias/tabp-dev-ecr", [cn]), "arn:aws-cn:kms:us-east-1:111111111111:alias/tabp-dev-ops-notification-us-east-1"]),
+			with_field(key_side, "Resource", [sprintf("%s:key/*", [cn])]),
+		]),
+		policy_of("tabp-dev", "workload_read_2", [with_field(contact("tabp"), "Resource", "arn:aws-cn:ssm:cn-north-1:111111111111:parameter/tabp/account-baseline/security-contact")]),
+	])
+	fixture.has(alias_message("workload", "ManageWorkloadKeyAliases"), msgs)
+}
+
+test_violation_key_side if {
+	every c in [
+		without(key_side, "Condition"),
+		with_field(key_side, "Condition", object.union(key_conditions, {"Bool": {"kms:MultiRegion": "true"}})),
+		with_field(key_side, "Condition", {"BoolIfExists": {"kms:MultiRegion": "false"}, "StringEquals": key_conditions.StringEquals}),
+		with_field(key_side, "Condition", {"Bool": {"kms:MultiRegion": "false"}, "StringEquals": object.remove(key_conditions.StringEquals, ["kms:KeyOrigin"])}),
+		with_field(key_side, "Resource", ["arn:aws:kms:*:111111111111:key/*"]),
+		with_field(key_side, "Resource", array.concat(keys, ["arn:aws:kms:ap-northeast-1:222222222222:key/*"])),
+		with_field(key_side, "Action", array.concat(alias_actions, ["kms:PutKeyPolicy"])),
+	] {
+		fixture.has(alias_message("workload", "ManageWorkloadKeyAliasTargets"), messages_for([alias_side(dev), c], []))
+	}
+}
+
+# alias 側と鍵側を1つの文に戻した形。
+test_violation_merged_statement if {
+	merged := alias_side(array.concat(dev, keys))
+	msgs := messages_for([merged], [])
+	fixture.has(alias_message("workload", "ManageWorkloadKeyAliases"), msgs)
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-02] p.json: %s に、workload の鍵の alias 操作の key 側の形の文がありません", [address("workload")]), msgs)
+}
+
+# 正しい2文を残したまま、別の文や別の policy で同じ Action を足して条件を迂回する。
+test_violation_extra_statement if {
+	extra_keys := object.union(without(key_side, "Condition"), {"Sid": "Extra"})
+	fixture.has(alias_message("workload", "Extra"), messages_for([alias_side(dev), key_side, extra_keys], []))
+	wildcard := {"Sid": "Extra", "Effect": "Allow", "Action": "kms:*Alias", "Resource": "*"}
+	fixture.has(alias_message("workload", "Extra"), messages_for([alias_side(dev), key_side, wildcard], []))
+	moved := messages_of("tabp-dev", [alias_side(dev), key_side], [], [policy_of("tabp-dev", "workload_2", [object.union(key_side, {"Sid": "Extra"})])])
+	fixture.has(alias_message("workload_2", "Extra"), moved)
+	not_action := {"Sid": "Extra", "Effect": "Allow", "NotAction": "s3:*", "Resource": "*"}
+	fixture.has(alias_message("workload_2", "Extra"), messages_of("tabp-dev", [alias_side(dev), key_side], [], [policy_of("tabp-dev", "workload_2", [not_action])]))
+}
+
+# apply の role の inline policy の Allow も見る。
+test_violation_extra_statement_inline if {
+	inline := {
+		"address": sprintf(`%saws_iam_role_policy.this["apply"]`, [module]),
+		"type": "aws_iam_role_policy",
+		"change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-apply", "policy": json.marshal({"Statement": [object.union(alias_side(keys), {"Sid": "Extra"})]})}, "after_unknown": {}},
+	}
+	msgs := messages_of("tabp-dev", [alias_side(dev), key_side], [], [inline])
+	fixture.has(sprintf(`[PLAN-WLKEYALIAS-01] p.json: %saws_iam_role_policy.this["apply"] の Allow の文（Sid Extra）`, [module]), msgs)
+}
+
+test_violation_both_shapes_missing if {
+	msgs := messages_for([], [])
+	every want in ["alias", "key"] {
+		fixture.has(sprintf("[PLAN-WLKEYALIAS-02] p.json: %s に、workload の鍵の alias 操作の %s 側の形の文がありません", [address("workload"), want]), msgs)
+	}
+}
+
+test_violation_describe if {
+	every c in [
+		without(describe, "Condition"),
+		describe_with({"StringEqualsIfExists": {"kms:RequestAlias": "alias/tabp-log-archive-audit"}}),
+		describe_with({"StringEquals": {"kms:RequestAlias": "alias/tabp-log-archive-audit-access-log"}}),
+		describe_with({"StringEquals": {"kms:RequestAlias": "arn:aws:kms:ap-northeast-1:222222222222:alias/tabp-log-archive-audit"}}),
+		describe_with({"StringLike": {"kms:RequestAlias": "alias/tabp-*"}}),
+		with_field(describe, "Resource", "arn:aws:kms:us-east-1:222222222222:key/*"),
+		with_field(describe, "Resource", "arn:aws:kms:ap-northeast-1:*:key/*"),
+		with_field(describe, "Resource", ["arn:aws:kms:ap-northeast-1:222222222222:key/*", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]),
+		with_field(describe, "Action", ["kms:DescribeKey", "kms:GetKeyPolicy"]),
+	] {
+		fixture.has(describe_message("workload_read_2", "DescribeLogArchiveKeys"), messages_for([alias_side(dev), key_side], [c]))
+	}
+}
+
+# 正しい文を残したまま、別の文・別の policy で log-archive の鍵の DescribeKey を足す。
+test_violation_extra_describe if {
+	extra := object.union(without(describe, "Condition"), {"Sid": "Extra"})
+	fixture.has(describe_message("workload_read_2", "Extra"), messages_for([alias_side(dev), key_side], [describe, extra]))
+	moved := messages_of("tabp-dev", [alias_side(dev), key_side], [describe], [policy_of("tabp-dev", "workload_read", [object.union(describe, {"Sid": "Extra"})])])
+	fixture.has(describe_message("workload_read", "Extra"), moved)
+	star := {"Sid": "Extra", "Effect": "Allow", "Action": "kms:Describe*", "Resource": "*"}
+	fixture.has(describe_message("workload", "Extra"), messages_for([alias_side(dev), key_side, star], [describe]))
+}
+
+# 自アカウントの鍵の読み取り（workload の鍵の DescribeKey）は、この規則の対象ではない。
+test_pass_own_account_describe if {
+	own := {"Sid": "ReadWorkloadKeys", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:GetKeyPolicy"], "Resource": keys, "Condition": key_conditions}
+	count(messages_for([alias_side(dev), key_side, own], [describe])) == 0
+}
+
+# Deny の文は見ない。
+test_pass_deny_not_counted if {
+	deny_all := {"Effect": "Deny", "Action": "kms:*", "Resource": "*"}
+	count(messages_for([alias_side(dev), key_side, deny_all], [describe, deny_all])) == 0
+}
+
+# project・env を読めない workload の policy。
+test_violation_name_unreadable if {
+	unnamed := {
+		"address": address("workload"),
+		"type": "aws_iam_policy",
+		"change": {"actions": ["create"], "after": {"name": "Workload", "policy": json.marshal({"Statement": [key_side]})}, "after_unknown": {}},
+	}
+	msgs := p.deny with input as fixture.plan([unnamed])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-00] p.json: %s の名前から project と env を読めない", [address("workload")]), msgs)
+}
+
+test_violation_anchor_missing_or_ambiguous if {
+	missing := p.deny with input as fixture.plan([policy_of("tabp-dev", "workload", [alias_side(dev), key_side])])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-00] p.json: %s と同じ instance の2つ目の読み取りの policy に", [address("workload")]), missing)
+	other := object.union(with_field(contact("tabp"), "Resource", "arn:aws:ssm:ap-northeast-1:222222222222:parameter/tabp/account-baseline/security-contact"), {"Sid": "Other"})
+	ambiguous := messages_for([alias_side(dev), key_side], [other])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-00] p.json: %s と同じ instance の2つ目の読み取りの policy に", [address("workload")]), ambiguous)
+}
+
+# 宣言に無い module の同じ名前の policy は見ない。
+test_pass_undeclared_module_policy if {
+	stray := {
+		"address": "module.other.module.github_oidc.aws_iam_policy.workload",
+		"type": "aws_iam_policy",
+		"change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-apply-workload", "policy": json.marshal({"Statement": [fixture.allow("kms:CreateAlias")]})}, "after_unknown": {}},
+	}
+	msgs := p.deny with input as fixture.plan([stray])
+	count(msgs) == 0
+}

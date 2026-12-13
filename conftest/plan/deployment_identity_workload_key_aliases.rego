@@ -1,0 +1,244 @@
+# apply の role の workload の鍵の alias 操作と、log-archive の鍵の読み取りの形（deployment-identity/ADR-0201 決定13・17、
+# repository-wide/ADR-0301 決定11）。apply の role に付く policy で alias 操作に当たる Allow の文は、workload の policy の、
+# env の usecase の公開名の完全な alias ARN への文と、鍵の4条件を持つ鍵への文の、2つの形のどれかでなければならない。
+# 自アカウントの外の鍵に届く kms:DescribeKey の Allow の文は、2つ目の読み取りの policy の、kms:RequestAlias で
+# audit-evidence の公開名に限った形でなければならない。同じ Action を別の文で許して条件を迂回する形は落ちる。
+package plan.deployment_identity_workload_key_aliases
+
+import data.plan.lib
+
+alias_actions := {"kms:createalias", "kms:deletealias", "kms:updatealias"}
+
+describe_actions := {"kms:describekey"}
+
+key_conditions := {
+	"Bool": {"kms:MultiRegion": "false"},
+	"StringEquals": {"kms:KeyOrigin": "AWS_KMS", "kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT"},
+}
+
+# apply の role に付く customer managed policy（決定17）の、address の最後の名前。
+apply_kinds := {
+	"workload", "workload_2", "workload_3", "workload_read", "workload_read_2",
+	"security_tooling", "security_tooling_read", "audit_evidence", "image_registry", "image_registry_read",
+}
+
+declared := {a | some a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "customer_managed_policies", [])}
+
+kind(d) := regex.replace(lib.strip_index(d.address), `^.*\.aws_iam_policy\.`, "") if {
+	d.type == "aws_iam_policy"
+	lib.strip_index(d.address) in declared
+}
+
+# 宣言の customer managed policy の module の prefix（module.deployment_identity.module.github_oidc.）。
+module_of(address) := regex.replace(address, `aws_iam_(role_)?policy\..*$`, "")
+
+apply_policies contains r if {
+	some r in lib.readable
+	kind(r.document) in apply_kinds
+}
+
+apply_policies contains r if {
+	some r in lib.readable
+	r.document.type == "aws_iam_role_policy"
+	endswith(r.document.address, `aws_iam_role_policy.this["apply"]`)
+	some w in workload_policies
+	module_of(r.document.address) == module_of(w.document.address)
+}
+
+workload_policies contains r if {
+	some r in lib.readable
+	kind(r.document) == "workload"
+}
+
+# project と env は workload の policy の名前（<project>-<env>-ci-apply-workload）から読む。project は最初の - の前。
+name_parts(r) := [m[0][1], m[0][2]] if {
+	m := regex.find_all_string_submatch_n(`^([a-z0-9]+)-([a-z][a-z0-9-]*)-ci-apply-workload$`, object.get(r.document.change.after, "name", ""), 1)
+	count(m) == 1
+}
+
+# partition・region・アカウントは、同じ instance の2つ目の読み取りの policy の、代替の連絡先の parameter の ARN から組む。
+# alias や鍵の文の ARN だけを別の region やアカウントへ変えれば、ここと一致しない。
+anchors(w) := {a |
+	p := name_parts(w)[0]
+	some r in lib.readable
+	kind(r.document) == "workload_read_2"
+	module_of(r.document.address) == module_of(w.document.address)
+	some s in lib.statements(r.body)
+	some a in lib.as_array(object.get(s, "Resource", []))
+	regex.match(sprintf(`^arn:aws[a-z-]*:ssm:[a-z0-9-]+:[0-9]{12}:parameter/%s/account-baseline/security-contact$`, [p]), a)
+}
+
+# [partition, region, account]
+place(w) := [parts[1], parts[3], parts[4]] if {
+	arns := anchors(w)
+	count(arns) == 1
+	some a in arns
+	parts := split(a, ":")
+}
+
+usecase_aliases(env) := names if {
+	env == "log-archive"
+	names := ["audit", "audit-access-log"]
+}
+
+usecase_aliases("security") := ["sec-cloudtrail-logs", "sec-guardduty-dlq"]
+
+usecase_aliases(env) := ["ecr"] if env in {"dev", "stg", "prd", "sandbox"}
+
+usecase_aliases(env) := [] if not env in {"log-archive", "security", "dev", "stg", "prd", "sandbox"}
+
+expected_alias_arns(w) := regional | east if {
+	[project, env] := name_parts(w)
+	[partition, region, account] := place(w)
+	np := sprintf("%s-%s", [project, env])
+	regional := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s", [partition, region, account, np, n]) | some n in array.concat(["ops-notification"], usecase_aliases(env))}
+	east := {sprintf("arn:aws:kms:us-east-1:%s:alias/%s-ops-notification-us-east-1", [account, np]) | partition == "aws"}
+}
+
+expected_key_arns(w) := {sprintf("arn:%s:kms:%s:%s:key/*", [partition, r, account]) | some r in regions} if {
+	[partition, region, account] := place(w)
+	regions := {region} | {"us-east-1" | partition == "aws"}
+}
+
+actions(s) := {lower(a) | some a in lib.as_array(object.get(s, "Action", []))}
+
+touches(s, targets) if {
+	s.Effect == "Allow"
+	some a in lib.as_array(object.get(s, "Action", []))
+	some t in targets
+	regex.match(sprintf("^%s$", [lib.iam_regex(lower(a))]), t)
+}
+
+touches(s, _) if {
+	s.Effect == "Allow"
+	s.NotAction
+}
+
+resources(s) := {x | some x in lib.as_array(object.get(s, "Resource", []))}
+
+# 文の Resource が、配列の重複なしでちょうど want の集合であること。
+exact_resources(s, want) if {
+	not s.NotResource
+	rs := lib.as_array(object.get(s, "Resource", []))
+	count(rs) == count(want)
+	resources(s) == want
+}
+
+alias_shape(s, w) := "alias" if {
+	actions(s) == alias_actions
+	exact_resources(s, expected_alias_arns(w))
+	not s.Condition
+}
+
+alias_shape(s, w) := "key" if {
+	actions(s) == alias_actions
+	exact_resources(s, expected_key_arns(w))
+	object.get(s, "Condition", null) == key_conditions
+}
+
+instance_workload(r) := w if {
+	some w in workload_policies
+	module_of(w.document.address) == module_of(r.document.address)
+}
+
+alias_found contains {"policy": r, "statement": s} if {
+	some r in apply_policies
+	some s in lib.statements(r.body)
+	touches(s, alias_actions)
+}
+
+deny contains msg if {
+	some w in workload_policies
+	not name_parts(w)
+	msg := sprintf("[PLAN-WLKEYALIAS-00] %s: %s の名前から project と env を読めないので、alias の公開名を組めません", [w.document.path, w.document.address])
+}
+
+deny contains msg if {
+	some w in workload_policies
+	name_parts(w)
+	not place(w)
+	msg := sprintf("[PLAN-WLKEYALIAS-00] %s: %s と同じ instance の2つ目の読み取りの policy に、ARN を組む基準の代替の連絡先の parameter の ARN がちょうど1つありません", [w.document.path, w.document.address])
+}
+
+deny contains msg if {
+	some f in alias_found
+	w := instance_workload(f.policy)
+	place(w)
+	not placed_alias(f.statement, f.policy, w)
+	msg := sprintf("[PLAN-WLKEYALIAS-01] %s: %s の Allow の文（Sid %v）が、workload の policy の alias 側（Action は kms:CreateAlias・kms:DeleteAlias・kms:UpdateAlias、Resource は %v、Condition なし）と鍵側（同じ Action、Resource は %v、Condition は %v）のどちらの形でもありません", [f.policy.document.path, f.policy.document.address, object.get(f.statement, "Sid", ""), sort([a | some a in expected_alias_arns(w)]), sort([a | some a in expected_key_arns(w)]), key_conditions])
+}
+
+placed_alias(s, r, w) if {
+	kind(r.document) == "workload"
+	alias_shape(s, w)
+}
+
+# workload の policy は alias 側と鍵側の両方の形を持つ（alias 操作の文が0件でも落ちる）。
+deny contains msg if {
+	some w in workload_policies
+	place(w)
+	some want in ["alias", "key"]
+	not has_alias_shape(w, want)
+	msg := sprintf("[PLAN-WLKEYALIAS-02] %s: %s に、workload の鍵の alias 操作の %s 側の形の文がありません", [w.document.path, w.document.address, want])
+}
+
+has_alias_shape(w, want) if {
+	some s in lib.statements(w.body)
+	touches(s, alias_actions)
+	alias_shape(s, w) == want
+}
+
+# 自アカウントの外の鍵に届く Resource: 別のアカウントの鍵・alias の ARN、アカウントか region か service の欄が wildcard の ARN、"*"。
+foreign(x, account) if x == "*"
+
+foreign(x, account) if {
+	parts := split(x, ":")
+	count(parts) >= 6
+	parts[2] in {"kms", "*"}
+	parts[4] != account
+}
+
+foreign(x, account) if {
+	parts := split(x, ":")
+	count(parts) >= 6
+	parts[2] in {"kms", "*"}
+	regex.match(`[*?]`, concat(":", [parts[2], parts[3], parts[4]]))
+}
+
+describe_found contains {"policy": r, "statement": s, "workload": w} if {
+	some r in apply_policies
+	w := instance_workload(r)
+	[_, _, account] := place(w)
+	some s in lib.statements(r.body)
+	touches(s, describe_actions)
+	some x in resources(s)
+	foreign(x, account)
+}
+
+describe_found contains {"policy": r, "statement": s, "workload": w} if {
+	some r in apply_policies
+	w := instance_workload(r)
+	place(w)
+	some s in lib.statements(r.body)
+	touches(s, describe_actions)
+	s.NotResource
+}
+
+log_archive_condition(w) := {"StringEquals": {"kms:RequestAlias": sprintf("alias/%s-log-archive-audit", [name_parts(w)[0]])}}
+
+log_archive_shape(s, r, w) if {
+	kind(r.document) == "workload_read_2"
+	actions(s) == describe_actions
+	not s.NotResource
+	[partition, region, _] := place(w)
+	rs := lib.as_array(object.get(s, "Resource", []))
+	count(rs) == 1
+	regex.match(sprintf(`^arn:%s:kms:%s:[0-9]{12}:key/\*$`, [partition, region]), rs[0])
+	object.get(s, "Condition", null) == log_archive_condition(w)
+}
+
+deny contains msg if {
+	some f in describe_found
+	not log_archive_shape(f.statement, f.policy, f.workload)
+	msg := sprintf("[PLAN-WLKEYALIAS-03] %s: %s の Allow の文（Sid %v）が自アカウントの外の鍵に kms:DescribeKey を許しますが、2つ目の読み取りの policy の、Action が kms:DescribeKey だけで、Resource が provider の partition・region の別のアカウントの key/* の1つで、Condition が %v の形ではありません", [f.policy.document.path, f.policy.document.address, object.get(f.statement, "Sid", ""), log_archive_condition(f.workload)])
+}
