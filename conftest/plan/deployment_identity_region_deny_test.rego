@@ -519,9 +519,12 @@ test_violation_env_limited_policy_absent_in_its_env if {
 
 audit_evidence_address := "module.x.aws_iam_policy.audit_evidence[0]"
 
+audit_evidence_read_address := "module.x.aws_iam_policy.audit_evidence_read[0]"
+
 audit_di := json.patch(di, [
 	{"op": "add", "path": "/workload/audit_evidence", "value": audit_evidence_address},
-	{"op": "add", "path": "/env_only_policies", "value": {"log-archive": [audit_evidence_address]}},
+	{"op": "add", "path": "/workload/audit_evidence_read", "value": audit_evidence_read_address},
+	{"op": "add", "path": "/env_only_policies", "value": {"log-archive": [audit_evidence_address, audit_evidence_read_address]}},
 ])
 
 audit_world(apply_actions) := array.concat(
@@ -529,7 +532,10 @@ audit_world(apply_actions) := array.concat(
 		[region_deny(["config:DescribeConfigurationRecorders"], regions)],
 		[region_deny(["config:DescribeConfigurationRecorders", "config:PutConfigurationRecorder"], regions), region_deny(apply_actions, all_regions)],
 	),
-	[fixture.doc("aws_iam_policy", audit_evidence_address, "policy", {"Statement": [{"Effect": "Allow", "Action": "logs:CreateLogGroup", "Resource": "arn:aws:logs:*:*:log-group:tabp-log-archive-audit*"}]})],
+	[
+		fixture.doc("aws_iam_policy", audit_evidence_address, "policy", {"Statement": [{"Effect": "Allow", "Action": "logs:CreateLogGroup", "Resource": "arn:aws:logs:*:*:log-group:tabp-log-archive-audit*"}]}),
+		fixture.doc("aws_iam_policy", audit_evidence_read_address, "policy", {"Statement": []}),
+	],
 )
 
 test_pass_audit_evidence_policy if {
@@ -541,6 +547,14 @@ test_pass_audit_evidence_policy if {
 test_violation_audit_evidence_policy_not_covered if {
 	msgs := messages_for(audit_world([]), audit_di, regions) with data.plan.lib.instance_env as "log-archive"
 	fixture.has(sprintf("[PLAN-REGION-01] p.json: %s の Allow が、ARN の region を * にして logs:createloggroup を許していますが、apply の role", [audit_evidence_address]), msgs)
+}
+
+# 読み取りの頁だけを欠いても落ちる。
+test_violation_audit_evidence_read_absent_in_its_env if {
+	world := [r | some r in audit_world(["logs:CreateLogGroup"]); object.get(r, "address", "") != audit_evidence_read_address]
+	msgs := messages_for(world, audit_di, regions) with data.plan.lib.instance_env as "log-archive"
+	fixture.has(sprintf("[PLAN-REGION-03] apply の role の policy %q が入力に無いか", [audit_evidence_read_address]), msgs)
+	not fixture.has(sprintf("[PLAN-REGION-03] apply の role の policy %q が入力に無いか", [audit_evidence_address]), msgs)
 }
 
 test_violation_audit_evidence_policy_absent_in_its_env if {

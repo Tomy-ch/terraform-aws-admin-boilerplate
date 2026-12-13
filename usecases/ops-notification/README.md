@@ -41,7 +41,7 @@
 | Topic `<project>-<env>-ops-notification` と Topic Policy | `modules/sns` | 送り手は `budgets`・`cloudwatch`・`costalerts`・`events` に固定（[ops-notification/ADR-0101](docs/adr/0101-fixed-publishers.md)） |
 | us-east-1 の鍵（alias `alias/<project>-<env>-ops-notification-us-east-1`）と Topic `<project>-<env>-ops-notification-us-east-1`・Topic Policy | `internal/us-east-1-topic` | `modules/kms`・`modules/sns` と同じ値。送り手は `cloudwatch` だけ（[ops-notification/ADR-0101](docs/adr/0101-fixed-publishers.md)）。AWS が us-east-1 に固定した metric の alarm のためで、使わないアカウントにも置く |
 | 心拍（schedule group と schedule を provider の region に `<project>-<env>-ops-heartbeat`、us-east-1 に `<project>-<env>-ops-us-east-1`・role `<project>-<env>-ops-heartbeat`） | `internal/heartbeat` | 毎日 09:00（`Asia/Tokyo`）に2つの Topic へ1通ずつ。本文の region でどちらかを示す。role は2つの Topic への `sns:Publish` だけ（[ops-notification/ADR-0102](docs/adr/0102-daily-heartbeat.md)） |
-| Chatbot の Slack の channel の構成・channel role `<project>-<env>-ops-chat`・読み取りの policy `<project>-<env>-ops-chat-read` | `internal/chat-slack` | 2つの Topic を購読する。guardrail と channel role に同じ読み取りの policy（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md)） |
+| Chatbot の Slack の channel の構成と channel role（どちらも名前は `<project>-<env>-ops-chat`）・読み取りの policy `<project>-<env>-ops-chat-read` | `internal/chat-slack` | 2つの Topic を購読する。guardrail と channel role に同じ読み取りの policy（[ops-notification/ADR-0201](docs/adr/0201-chat-destination-read-only.md)） |
 
 `modules/sns` の `name`・`publishers` と、`modules/kms` の `users.services.sns` の `topic`・`publishers` には同じ値を渡す（`main.tf` の `local.publishers`）。両者の一致は Policy Test（`PLAN-NOTIFY-01`）が見る。us-east-1 の Topic と鍵の送り手は `internal/us-east-1-topic` の文書が持ち、宣言の `us_east_1.publishers` との一致を同じ規則が見る。
 

@@ -670,7 +670,9 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	boundary := []string{ctxEntry("iam:PermissionsBoundary", bp, "string")}
 	passed := func(svc string) []string { return []string{ctxEntry("iam:PassedToService", svc, "string")} }
 
-	budget := "arn:aws:budgets::" + n.account + ":budget/" + n.prefix + "-x"
+	// 予算は finops の公開名だけを許す（deployment-identity/ADR-0201 決定13）。ほかの名前の予算は拒まれる。
+	budget := "arn:aws:budgets::" + n.account + ":budget/" + n.prefix + "-monthly-cost"
+	otherBudget := "arn:aws:budgets::" + n.account + ":budget/" + n.prefix + "-x"
 	monitor := "arn:aws:ce::" + n.account + ":anomalymonitor/x"
 	subscription := "arn:aws:ce::" + n.account + ":anomalysubscription/x"
 	bootstrapTag := []string{ctxEntry("aws:ResourceTag/"+n.project+":bootstrap", "true", "string")}
@@ -969,6 +971,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 				sim(allowed, plan, monitor, "ce:GetAnomalyMonitors", "ce:ListTagsForResource"),
 				sim(allowed, plan, subscription, "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"),
 				sim(implicitDeny, plan, budget, "budgets:ModifyBudget"),
+				sim(implicitDeny, plan, otherBudget, "budgets:ViewBudget", "budgets:ListTagsForResource"),
 				sim(implicitDeny, plan, "*", "ce:CreateAnomalyMonitor", "ce:CreateAnomalySubscription"),
 				sim(implicitDeny, plan, monitor, "ce:UpdateAnomalyMonitor", "ce:DeleteAnomalyMonitor"),
 				sim(implicitDeny, plan, subscription, "ce:UpdateAnomalySubscription", "ce:DeleteAnomalySubscription"),
@@ -979,6 +982,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			gate: gateWorkload,
 			gated: []simRow{
 				sim(allowed, apply, budget, "budgets:ModifyBudget"),
+				sim(implicitDeny, apply, otherBudget, "budgets:ModifyBudget"),
 				sim(allowed, apply, "*", "ce:CreateAnomalyMonitor", "ce:CreateAnomalySubscription"),
 				sim(allowed, apply, monitor, "ce:UpdateAnomalyMonitor", "ce:DeleteAnomalyMonitor"),
 				sim(allowed, apply, subscription, "ce:UpdateAnomalySubscription", "ce:DeleteAnomalySubscription"),
