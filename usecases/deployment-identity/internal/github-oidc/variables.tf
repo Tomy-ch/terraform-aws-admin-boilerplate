@@ -126,3 +126,12 @@ variable "replica_prefixes" {
     error_message = "replica_prefixes の接頭辞は、互いの前方一致にしないでください（同じ値も受けません）。"
   }
 }
+
+variable "audit_evidence_sources" {
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元。config_account_ids は AWS Config が配信するアカウントの ID、guardduty_account_id は finding を書き出す GuardDuty の委任管理者の ID。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が log-archive のときは必須で、ほかの env では渡さない。"
+  type = object({
+    config_account_ids   = set(string)
+    guardduty_account_id = optional(string)
+  })
+  default = null
+}

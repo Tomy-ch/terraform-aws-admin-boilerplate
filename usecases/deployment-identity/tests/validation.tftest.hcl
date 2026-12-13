@@ -30,6 +30,7 @@ run "accepts_boundary_inputs" {
   variables {
     project                      = "abcdefghijklmnopqrstuvwxyz0123456"
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     github                       = { owner = "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc", owner_id = "1", repository = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr", repository_id = "1" }
@@ -385,6 +386,7 @@ run "accepts_log_archive" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -967,6 +969,7 @@ run "rejects_management_account_id_11_digits" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-123456789012-ap-northeast-1-an"
@@ -1137,4 +1140,82 @@ run "rejects_multi_region_output_key" {
   }
 
   expect_failures = [var.output_key_arn]
+}
+
+# audit_evidence_sources は、env が log-archive のときだけ渡す（deployment-identity/ADR-0201 決定15）。
+run "rejects_log_archive_without_audit_evidence_sources" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_audit_evidence_sources_outside_log_archive" {
+  command = plan
+
+  variables {
+    audit_evidence_sources = { config_account_ids = ["111111111111"] }
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_short_config_account_id" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["11111111111"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_null_config_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = null, guardduty_account_id = "222222222222" }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_short_guardduty_account_id" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = [], guardduty_account_id = "22222222222" }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "accepts_log_archive_without_any_audit_evidence_source" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = [] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
 }

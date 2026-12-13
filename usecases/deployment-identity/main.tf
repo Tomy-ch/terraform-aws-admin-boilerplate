@@ -34,6 +34,7 @@ module "github_oidc" {
 
   log_archive_account_id = var.log_archive_account_id
   management_account_id  = var.management_account_id
+  audit_evidence_sources = var.audit_evidence_sources
 
   replica_prefixes = local.replica_prefixes
 }

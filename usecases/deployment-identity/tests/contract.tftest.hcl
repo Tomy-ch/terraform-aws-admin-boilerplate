@@ -251,6 +251,7 @@ run "object_lock_wiring" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -291,6 +292,7 @@ run "management_account_id_wiring" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -348,6 +350,7 @@ run "audit_evidence_boundary_wiring" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -364,11 +367,8 @@ run "audit_evidence_boundary_wiring" {
   }
 
   assert {
-    condition = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == {
-      "audit-evidence"   = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-audit-evidence"
-      "ops-notification" = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-ops-notification"
-    }
-    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と audit-evidence の boundary の ARN を返していません。"
+    condition     = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == { for k in ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
+    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と、audit-evidence の Config 用・GuardDuty 用と移行の間の旧い boundary の ARN を、その key で返していません（deployment-identity/ADR-0201 決定15）。"
   }
 }
 

@@ -63,9 +63,12 @@ locals {
     "audit-evidence"   = { prefix = "${var.name_prefix}-audit-", passed_to = ["s3.amazonaws.com"], passed = ["cfg-replication", "gd-replication"], enabled = local.object_lock_configurable }
     "image-registry"   = { prefix = "${var.name_prefix}-ecr-", passed_to = [], passed = ["*"], enabled = local.image_registry }
   }
-  usecase_iam           = { for k, u in local.usecase_iam_all : k => u if u.enabled }
-  boundary_policy_names = { for k in keys(local.usecase_iam) : k => "${var.name_prefix}-ci-boundary-${k}" }
-  boundary_policy_arns  = { for k, n in local.boundary_policy_names : k => "${local.iam_arn_prefix}:policy/${n}" }
+  usecase_iam = { for k, u in local.usecase_iam_all : k => u if u.enabled }
+  # audit-evidence は Config 用と GuardDuty 用の boundary を持つ（決定15）。移行の間は、旧い audit-evidence の boundary も残す（決定15
+  # の経過措置）。
+  audit_evidence_boundary_keys = { config = "audit-evidence-config", guardduty = "audit-evidence-guardduty" }
+  boundary_policy_names        = { for k in concat(keys(local.usecase_iam), local.object_lock_configurable ? values(local.audit_evidence_boundary_keys) : []) : k => "${var.name_prefix}-ci-boundary-${k}" }
+  boundary_policy_arns         = { for k, n in local.boundary_policy_names : k => "${local.iam_arn_prefix}:policy/${n}" }
   # security-tooling の管理と読み取り（決定13・17）。
   security_tooling_policy_name      = "${var.name_prefix}-ci-apply-security-tooling"
   security_tooling_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.security_tooling_policy_name}"] : a if local.security]
@@ -527,6 +530,13 @@ locals {
     }
   } }
   ops_notification_iam = local.usecase_iam_statements["ops-notification"]
+  # audit-evidence の role の管理は、Config と GuardDuty の組ごとに、複製の role と Batch Replication の role の完全な ARN と、その組の
+  # boundary の ARN を対にする（決定14）。移行の間は、旧い audit-evidence の boundary の ARN も許す（決定15 の経過措置）。
+  audit_evidence_manage_role_statements = [for k, t in { config = "Config", guardduty = "GuardDuty" } : merge(local.usecase_iam_statements["audit-evidence"].manage_roles, {
+    Sid       = "Manage${t}BoundedRoles"
+    Resource  = local.audit_evidence_pair_roles[k]
+    Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns["audit-evidence"], local.boundary_policy_arns[local.audit_evidence_boundary_keys[k]]] } }
+  }) if local.object_lock_configurable]
 
   # 組織の trail（決定13・18）。trail は管理アカウントが所有し、委任管理者の要求で評価される ARN のアカウントが公式の文書に無いので、
   # アカウントの位置だけを `*` にする。名前は audit-evidence の公開契約。
@@ -664,6 +674,23 @@ locals {
   # 受けの Bucket（Config と GuardDuty）の複製のルール（決定13）。受けの Bucket と複製の role の名前は audit-evidence/ADR-0106
   # 決定1・4 が決める。audit-evidence の role は inline policy だけを持つので、customer managed policy の付与と書き込みを置かない。
   audit_evidence_landing_bucket_arns = [for k in ["cfg", "gd"] : "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${k}-*"]
+  # Config 用と GuardDuty 用の boundary の Resource（決定15）。受けの Bucket と保管庫の名前は audit-evidence/ADR-0106 決定1 の規則から
+  # 完全に組み、送信元の ID で保管庫の接頭辞を固定する。送信元が無い組は3文を置かない。apply の role の PutLandingReplication は
+  # 上の pattern のまま使う。
+  audit_evidence_sources = coalesce(var.audit_evidence_sources, { config_account_ids = toset([]), guardduty_account_id = null })
+  audit_evidence_bucket_arn = {
+    for k in ["cfg", "gd", ""] : k => "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${k == "" ? "" : "${k}-"}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
+  }
+  audit_evidence_boundary_s3 = {
+    config = length(local.audit_evidence_sources.config_account_ids) == 0 ? [] : [
+      { landing = local.audit_evidence_bucket_arn["cfg"], objects = ["${local.audit_evidence_bucket_arn["cfg"]}/AWSLogs/*"], vault = [for a in sort(tolist(local.audit_evidence_sources.config_account_ids)) : "${local.audit_evidence_bucket_arn[""]}/AWSLogs/${a}/Config/*"] },
+    ]
+    guardduty = local.audit_evidence_sources.guardduty_account_id == null ? [] : [
+      { landing = local.audit_evidence_bucket_arn["gd"], objects = ["${local.audit_evidence_bucket_arn["gd"]}/AWSLogs/${local.audit_evidence_sources.guardduty_account_id}/GuardDuty/*"], vault = ["${local.audit_evidence_bucket_arn[""]}/AWSLogs/${local.audit_evidence_sources.guardduty_account_id}/GuardDuty/*"] },
+    ]
+  }
+  # 組ごとの複製の role と Batch Replication の role（audit-evidence/ADR-0106 決定4・8）。
+  audit_evidence_pair_roles = { for k, t in { config = "cfg", guardduty = "gd" } : k => [for r in ["replication", "batch-replication"] : "${local.iam_arn_prefix}:role/${local.usecase_iam_all["audit-evidence"].prefix}${t}-${r}"] }
   # GuardDuty の受けの Bucket の folder（audit-evidence/ADR-0106 決定9）。Bucket Policy が、この role の書き込みを folder の key に限る。
   # Bucket は名前の規則（audit-evidence/ADR-0106 決定1）から組む。folder の key は委任管理者のアカウントとリージョンを持ち、
   # この root では決まらないので pattern で書き、Bucket のアカウントをこのアカウントに限る（repository-wide/ADR-0301 決定11）。
@@ -675,7 +702,8 @@ locals {
       # aws_s3_object の Create は PutObject を、Read は HeadObject（s3:GetObject）と tag の読み取りを呼ぶ（Provider 6.73.0）。
       { Sid = "WriteGuardDutyFolders", Effect = "Allow", Action = "s3:PutObject", Resource = local.audit_evidence_folder_arn, Condition = local.own_account_bucket_condition },
     ],
-    flatten([for k, s in local.usecase_iam_statements : [s.manage_roles, s.pass_roles] if k == "audit-evidence"]),
+    local.audit_evidence_manage_role_statements,
+    [for k, s in local.usecase_iam_statements : s.pass_roles if k == "audit-evidence"],
   )
 
   # ECR の repository と、その lifecycle policy・repository policy（決定13・18）。置かれるのは provider の region だけ。repository の
@@ -777,6 +805,15 @@ locals {
     },
   ]
 
+  # S3 を経た証跡の鍵の暗号操作（決定16）。audit-evidence の boundary が持つ。
+  audit_evidence_boundary_key_statement = {
+    Sid       = "UseKeysViaS3"
+    Effect    = "Allow"
+    Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+    Resource  = local.workload_key_arns
+    Condition = { StringEquals = { "kms:ViaService" = [for r in local.workload_regions : "s3.${r}.amazonaws.com"] } }
+  }
+
   # role を作る usecase ごとの boundary の Allow（決定15・16）。Deny は bootstrap_deny_statements を足す。
   boundary_allow_statements = {
     "ops-notification" = concat(
@@ -835,6 +872,7 @@ locals {
     )
     # Config の受けの Bucket から保管庫への複製の role と、Batch Replication の role（audit-evidence/ADR-0106 決定4・8）。
     # 保管庫の名前は受けの Bucket と違い、接頭辞の直後にアカウントの ID を置く。
+    # 移行の間だけ残す旧い boundary（決定15 の経過措置）。
     "audit-evidence" = [
       { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = local.audit_evidence_landing_bucket_arns },
       {
@@ -849,14 +887,19 @@ locals {
         Action   = ["s3:ReplicateObject", "s3:ReplicateTags"]
         Resource = [for w in ["Config", "GuardDuty"] : "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-*/AWSLogs/*/${w}/*"]
       },
-      {
-        Sid       = "UseKeysViaS3"
-        Effect    = "Allow"
-        Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
-        Resource  = local.workload_key_arns
-        Condition = { StringEquals = { "kms:ViaService" = [for r in local.workload_regions : "s3.${r}.amazonaws.com"] } }
-      },
+      local.audit_evidence_boundary_key_statement,
     ]
+    # Config 用と GuardDuty 用の boundary（決定15）。3文は、その組の送信元があるときだけ置く。
+    "audit-evidence-config" = concat(flatten([for x in local.audit_evidence_boundary_s3["config"] : [
+      { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = [x.landing] },
+      { Sid = "LandingObjects", Effect = "Allow", Action = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"], Resource = x.objects },
+      { Sid = "ReplicateToVault", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = x.vault },
+    ]]), [local.audit_evidence_boundary_key_statement])
+    "audit-evidence-guardduty" = concat(flatten([for x in local.audit_evidence_boundary_s3["guardduty"] : [
+      { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = [x.landing] },
+      { Sid = "LandingObjects", Effect = "Allow", Action = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"], Resource = x.objects },
+      { Sid = "ReplicateToVault", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = x.vault },
+    ]]), [local.audit_evidence_boundary_key_statement])
     # push の role の語彙（image-registry/ADR-0102）。KMS の暗号操作は置かない。push と pull の暗号操作は ECR が作る grant が持つ
     # （`modules/kms` の `via = "ecr"`）。
     "image-registry" = [
