@@ -917,9 +917,9 @@ deny contains msg if {
 	some x in role_allows
 	some r in resources(x.s)
 
-	# 自分の Bucket の folder に限る。security が書き出す log-archive の Bucket の folder は、別のアカウントの Bucket である。
-	startswith(r, sprintf("arn:%s:s3:::%s-audit-gd-%s-", [partition, name_prefix, account]))
-	contains(r, "-an/")
+	# 自分の Bucket の folder の object に当たりうる Resource（wildcard を含む）を見る。security が書き出す log-archive の Bucket の
+	# folder は、別のアカウントの Bucket である。
+	reaches_guardduty_folder(r)
 	some a in actions(x.s)
 	some m in {"s3:getobject", "s3:getobjecttagging", "s3:putobject", "s3:deleteobject"}
 	covers(a, m)
@@ -933,3 +933,13 @@ folder_allowed(x, m, r) if {
 	guardduty_folder(r)
 	condition_values(x.s, "StringEquals", "s3:ResourceAccount") == [account]
 }
+
+# folder の object の代表。IAM の pattern がこれに当たれば、folder に届きうる。
+guardduty_folder_object := sprintf("arn:%s:s3:::%s-audit-gd-%s-%s-an/AWSLogs/%s/GuardDuty/%s/x", [partition, name_prefix, account, provider_region, account, provider_region])
+
+reaches_guardduty_folder(r) if {
+	startswith(r, sprintf("arn:%s:s3:::%s-audit-gd-%s-", [partition, name_prefix, account]))
+	contains(r, "-an/")
+}
+
+reaches_guardduty_folder(r) if lib.iam_match(r, guardduty_folder_object)

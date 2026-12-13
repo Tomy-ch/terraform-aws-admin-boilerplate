@@ -1569,3 +1569,12 @@ test_violation_plan_reads_moved_to_apply if {
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が %s を %s に許しています", [apply_address, c[2], c[1]]), msgs)
 	}
 }
+
+# Bucket の名前に wildcard を持つ Resource も、folder に届くなら同じ組に限る。
+test_violation_guardduty_folder_wildcard_bucket if {
+	wide := "arn:aws:s3:::tabp-admin-audit-gd-*/AWSLogs/*"
+	msgs := audit_messages_for(audit_plan_world(array.concat(valid_audit_evidence_read, [{"Effect": "Allow", "Action": "s3:GetObjectTagging", "Resource": wide}])), audit_plan_decl)
+	every role in ["plan", "apply"] {
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（%s の role）の Allow が s3:getobjecttagging を %s に許しています。GuardDuty", [audit_evidence_read_address, role, wide]), msgs)
+	}
+}
