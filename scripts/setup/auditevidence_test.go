@@ -196,7 +196,10 @@ func replicationOf(t *testing.T, rules ...[3]string) awsResult {
 
 	rs := []map[string]any{}
 	for _, r := range rules {
-		rs = append(rs, map[string]any{"ID": r[0], "Status": r[1], "Filter": map[string]string{"Prefix": rulePrefix(r[0])}, "Destination": map[string]string{"Bucket": r[2]}})
+		rs = append(rs, map[string]any{
+			"ID": r[0], "Status": r[1], "Filter": map[string]string{"Prefix": rulePrefix(r[0])}, "Destination": map[string]string{"Bucket": r[2]},
+			"SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Enabled"}},
+		})
 	}
 
 	return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "arn:aws:iam::" + auditLA + ":role/r", "Rules": rs}}))
@@ -536,7 +539,10 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		}, "GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る"},
 		"複製のルールの1つが別の prefix を運ぶ": {gdRetry(getReplication), func(t *testing.T) awsResult {
 			rule := func(id, prefixAccount string) map[string]any {
-				return map[string]any{"ID": "guardduty-to-vault-" + id, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + prefixAccount + "/GuardDuty/"}, "Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}}
+				return map[string]any{
+					"ID": "guardduty-to-vault-" + id, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + prefixAccount + "/GuardDuty/"}, "Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket},
+					"SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Enabled"}},
+				}
 			}
 
 			return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{rule(auditAdmin, auditAdmin), rule(auditLA, auditSecurity), rule(auditSecurity, auditSecurity)}}}))
@@ -2363,12 +2369,15 @@ func Test_replicatesToVault(t *testing.T) {
 		r := replicationRule{ID: id, Status: status}
 		r.Destination.Bucket = bucket
 		r.Filter.Prefix = rulePrefix(id)
+		r.Source.SSEKMS.Status = "Enabled"
 
 		return r
 	}
 	good := rule(goodRule[0], goodRule[1], goodRule[2])
 	otherPrefix := good
 	otherPrefix.Filter.Prefix = "AWSLogs/x/"
+	noSSE := good
+	noSSE.Source.SSEKMS.Status = "Disabled"
 
 	t.Run("ただ1つの config-to-vault が Enabled で保管庫へ送れば真", func(t *testing.T) {
 		t.Parallel()
@@ -2377,12 +2386,13 @@ func Test_replicatesToVault(t *testing.T) {
 	})
 
 	cases := map[string][]replicationRule{
-		"ルールが無い":              nil,
-		"ルールが2つ":              {good, rule("other", "Enabled", goodRule[2])},
-		"ID が違う":              {rule("other", "Enabled", goodRule[2])},
-		"Disabled":            {rule(goodRule[0], "Disabled", goodRule[2])},
-		"送り先が受けの Bucket":      {rule(goodRule[0], "Enabled", v.landingARN)},
-		"filter の prefix が違う": {otherPrefix},
+		"ルールが無い":                 nil,
+		"ルールが2つ":                 {good, rule("other", "Enabled", goodRule[2])},
+		"ID が違う":                 {rule("other", "Enabled", goodRule[2])},
+		"Disabled":               {rule(goodRule[0], "Disabled", goodRule[2])},
+		"送り先が受けの Bucket":         {rule(goodRule[0], "Enabled", v.landingARN)},
+		"filter の prefix が違う":    {otherPrefix},
+		"SSE-KMS の object を運ばない": {noSSE},
 	}
 
 	for name, rules := range cases {
@@ -4008,6 +4018,19 @@ func Test_checkGuardDutyPrefixes(t *testing.T) {
 		assert.NotContains(t, out, "999999999999")
 	})
 
+	t.Run("SSE-KMS の object を運ばないルールは、運ぶと数えない", func(t *testing.T) {
+		t.Parallel()
+
+		r := world(t, prefixesOf(auditLA))
+		r[gdRetry(getReplication)] = ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{{
+			"ID": "guardduty-to-vault-" + auditLA, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + auditLA + "/GuardDuty/"},
+			"Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}, "SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Disabled"}},
+		}}}}))
+		out, err := run(t, r)
+		require.NoError(t, err)
+		assert.Contains(t, out, "（ルールの無いもの 1 件）")
+	})
+
 	t.Run("対応表のアカウントでも、そのルールが Disabled なら数える", func(t *testing.T) {
 		t.Parallel()
 
@@ -4025,4 +4048,32 @@ func Test_checkGuardDutyPrefixes(t *testing.T) {
 		require.ErrorIs(t, err, errAWSFailed)
 		assert.NotContains(t, err.Error(), gdRetry(auditLanding))
 	})
+}
+
+func Test_replicationRule_carries(t *testing.T) {
+	t.Parallel()
+
+	v := auditTestNames()
+	good := replicationRule{ID: "config-to-vault", Status: "Enabled"}
+	good.Source.SSEKMS.Status = "Enabled"
+	good.Destination.Bucket = v.bucketARN
+
+	t.Run("Enabled で、SSE-KMS の object を保管庫へ送るなら真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, good.carries(v))
+	})
+
+	disabled, noSSE, other := good, good, good
+	disabled.Status = "Disabled"
+	noSSE.Source.SSEKMS.Status = ""
+	other.Destination.Bucket = v.landingARN
+
+	for name, rule := range map[string]replicationRule{"Disabled": disabled, "SSE-KMS の状態が無い": noSSE, "送り先が保管庫でない": other} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, rule.carries(v))
+		})
+	}
 }

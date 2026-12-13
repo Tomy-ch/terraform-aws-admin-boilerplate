@@ -881,6 +881,11 @@ type replicationRule struct {
 	Filter struct {
 		Prefix string `json:"Prefix"`
 	} `json:"Filter"`
+	Source struct {
+		SSEKMS struct {
+			Status string `json:"Status"`
+		} `json:"SseKmsEncryptedObjects"`
+	} `json:"SourceSelectionCriteria"`
 	Destination struct {
 		Bucket string `json:"Bucket"`
 	} `json:"Destination"`
@@ -919,11 +924,16 @@ func ruleIDsMatch(rules []replicationRule, v auditVault) bool {
 	return slices.Equal(ids, v.landingRules)
 }
 
+// carries は、ルールが Enabled で、SSE-KMS の object を、保管庫へ送ること（audit-evidence/ADR-0106 決定3）。
+func (rule replicationRule) carries(v auditVault) bool {
+	return rule.Status == "Enabled" && rule.Source.SSEKMS.Status == "Enabled" && rule.Destination.Bucket == v.bucketARN
+}
+
 // replicatesToVault は、複製のルールが宣言の受けの Bucket のルールとちょうど一致し、どれも Enabled で、その ID の filter の
-// prefix で保管庫へ送ること。
+// prefix の SSE-KMS の object を保管庫へ送ること。
 func replicatesToVault(rules []replicationRule, v auditVault) bool {
 	return ruleIDsMatch(rules, v) && !slices.ContainsFunc(rules, func(rule replicationRule) bool {
-		return rule.Status != "Enabled" || rule.Destination.Bucket != v.bucketARN || rule.Filter.Prefix != v.landingPrefixes[rule.ID]
+		return !rule.carries(v) || rule.Filter.Prefix != v.landingPrefixes[rule.ID]
 	})
 }
 
@@ -1046,7 +1056,7 @@ func checkGuardDutyPrefixes(c *client, r *report, v auditVault) error {
 	carried := map[string]bool{}
 
 	for _, rule := range rules {
-		if rule.Status == "Enabled" && rule.Destination.Bucket == v.bucketARN {
+		if rule.carries(v) {
 			carried[rule.Filter.Prefix] = true
 		}
 	}
