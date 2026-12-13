@@ -555,3 +555,125 @@ test_LY307_allow_parent_in_other_module if {
 	count(with_id(msgs, "LY307")) == 0
 	count(with_id(msgs, "LY301")) == 1
 }
+
+# --- inline_owned_modules（LY304・LY307・LY310・LY001） ---
+
+owned_entry := {"reason": "経路を排他に持つ", "addresses": ["module.m.aws_route_table.t"]}
+
+module_owned_decl := object.union(object.remove(cox_decl, ["inline_owned"]), {
+	"inline_owned": {},
+	"inline_owned_modules": {"aws_route_table": {"route": {"modules/m": owned_entry}}},
+})
+
+# object.union は入れ子のオブジェクトを併せるので、宣言を差し替えるときは外してから足す。
+with_module_owned(x) := object.union(object.remove(module_owned_decl, ["inline_owned_modules"]), {"inline_owned_modules": x})
+
+module_owned_denies(name) := cox_denies_with(fx(name), module_owned_decl, cox_schema)
+
+test_LY304_allow_inline_owned_module if {
+	msgs := with_id(module_owned_denies("LY304_allow_inline_owned_module"), "LY304")
+	count(msgs) == 1
+	some m in msgs
+	startswith(m, "LY304 [親の inline の引数] modules/n/main.tf の aws_route_table.t が route を書いています")
+}
+
+test_LY304_deny_inline_owned_module_without_declaration if {
+	d := with_module_owned({})
+	count(with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY304")) == 2
+}
+
+test_LY307_deny_attachment_to_inline_owned_module if {
+	msgs := with_id(module_owned_denies("LY307_deny_attachment_to_inline_owned_module"), "LY307")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "modules/m/main.tf の aws_route.r が、route を module modules/m で排他に持つと宣言した親 aws_route_table.t")
+}
+
+test_LY310_deny_module_without_owned_argument if {
+	some m in with_id(module_owned_denies("LY310_deny_module_without_owned_argument"), "LY310")
+	contains(m, "inline_owned_modules.aws_route_table.route が名指す modules/m に、route を書く aws_route_table がありません")
+}
+
+test_LY310_deny_absent_module if {
+	d := with_module_owned({"aws_route_table": {"route": {"modules/x": owned_entry}}})
+	msgs := with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY310")
+	# ディレクトリに当たる resource が無いことと、address が指す resource が無いことの2件。
+	count(msgs) == 2
+	some m in msgs
+	contains(m, "名指す modules/x に")
+}
+
+test_LY310_allow_module_with_owned_argument if {
+	count(with_id(module_owned_denies("LY304_allow_inline_owned_module"), "LY310")) == 0
+}
+
+test_LY001_deny_inline_owned_modules_shape if {
+	every bad in [
+		[],
+		{"aws_route_table": {}},
+		{"aws_route_table": {"route": {}}},
+		{"aws_route_table": {"route": {"modules/m/": owned_entry}}},
+		{"aws_route_table": {"route": {"modules/m": "理由"}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "", "addresses": ["module.m.aws_route_table.t"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": []}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route.t"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t[0]"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["aws_route_table.t"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t"], "extra": 1}}}},
+		{"aws_route_table": {"route": "理由"}},
+	] {
+		d := with_module_owned(bad)
+		some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001")
+		contains(m, "data.layer_decl.inline_owned_modules が")
+	}
+}
+
+test_LY001_deny_inline_owned_modules_unknown_argument if {
+	d := with_module_owned({"aws_route_table": {"propagating_vgws": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t"]}}}})
+	some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001")
+	contains(m, "inline_owned_modules.aws_route_table.propagating_vgws（modules/m）は、どの attachment 型の parent_arguments にもありません")
+}
+
+test_LY001_deny_inline_owned_modules_overlapping_inline_owned if {
+	d := object.union(module_owned_decl, {"inline_owned": {"aws_route_table": {"route": "経路を排他に持つ"}}})
+	some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001")
+	contains(m, "inline_owned_modules.aws_route_table.route（modules/m）は、inline_owned にも在ります")
+}
+
+test_LY001_allow_inline_owned_modules_absent if {
+	d := object.remove(module_owned_decl, ["inline_owned_modules"])
+	count({m | some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001"); contains(m, "inline_owned_modules")}) == 0
+}
+
+test_LY310_deny_address_naming_other_resource if {
+	d := with_module_owned({"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.other"]}}}})
+	msgs := with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY310")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "の address module.m.aws_route_table.other が、route を書く aws_route_table.other を指していません")
+}
+
+test_LY310_deny_address_naming_resource_in_other_module if {
+	# 引数を書く同じ名前の親は modules/n に在るが、宣言した modules/m の中の resource だけを数える。
+	msgs := with_id(module_owned_denies("LY310_deny_owned_name_only_in_other_module"), "LY310")
+	msgs == {
+		"LY310 [当たらない排他の module の宣言] inline_owned_modules.aws_route_table.route が名指す modules/m に、route を書く aws_route_table がありません → 宣言を消すか、ディレクトリを直す",
+		"LY310 [当たらない排他の module の宣言] inline_owned_modules.aws_route_table.route の modules/m の address module.m.aws_route_table.t が、route を書く aws_route_table.t を指していません → address を直す",
+	}
+}
+
+test_LY307_deny_attachment_only_in_declared_module if {
+	# 両方の module の親が route を書き、両方に attachment が在る。宣言した modules/m の attachment だけが LY307、modules/n の親は LY304。
+	msgs := module_owned_denies("LY307_deny_attachment_only_in_declared_module")
+	l307 := with_id(msgs, "LY307")
+	count(l307) == 1
+	some m in l307
+	contains(m, "modules/m/main.tf の aws_route.r が")
+	count({x | some x in with_id(msgs, "LY304"); contains(x, "modules/n/main.tf")}) == 1
+}
+
+test_LY001_allow_inline_owned_modules_valid_and_empty if {
+	every d in [module_owned_decl, with_module_owned({})] {
+		count({m | some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001")}) == 0
+	}
+}

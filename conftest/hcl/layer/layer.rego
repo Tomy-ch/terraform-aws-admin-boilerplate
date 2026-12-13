@@ -120,6 +120,44 @@ unrelated_deprecated := object.get(decl, "unrelated_deprecated_arguments", null)
 
 inline_owned := object.get(decl, "inline_owned", null)
 
+# inline_owned_modules は、親の型・引数ごとに、その引数で設定の集合全体を排他に持つ module のディレクトリと、理由（reason）と、
+# plan の上のその親の address（addresses。index key を除いた形）。ADR-0102 決定18 の但し書きを module で限る形で、inline_owned
+# と違い、宣言した module の外の同じ型には効かない。plan の検査は addresses をここから読む（ADR-0402 決定17）。無ければ空。
+inline_owned_modules := object.get(decl, "inline_owned_modules", {})
+
+well_formed_module_owned(x) if {
+	is_object(x)
+	every t, args in x {
+		non_empty_string(t)
+		is_object(args)
+		count(args) > 0
+		every arg, dirs in args {
+			non_empty_string(arg)
+			is_object(dirs)
+			count(dirs) > 0
+			every d, e in dirs {
+				non_empty_string(d)
+				not endswith(d, "/")
+				is_object(e)
+				object.keys(e) == {"reason", "addresses"}
+				non_empty_string(e.reason)
+				is_array(e.addresses)
+				count(e.addresses) > 0
+				every a in e.addresses {
+					is_string(a)
+					regex.match(sprintf(`^(module\.[a-z0-9_]+\.)+%s\.[a-z0-9_]+$`, [t]), a)
+				}
+			}
+		}
+	}
+}
+
+module_owned_triples := {[t, arg, d] | some t, args in inline_owned_modules; some arg, dirs in args; some d, _ in dirs} if well_formed_module_owned(inline_owned_modules)
+
+default module_owned_triples := set()
+
+module_owned(c, t, arg) if [t, arg, hcl.dir(c.path)] in module_owned_triples
+
 declared_parent_types := {t | some _, a in attachments; some t in parent_types_of(a); t != "*"} if is_object(attachments)
 
 # parent_argument_decl は、attachment 型と同じ設定を書くと宣言した（親の型, 引数, それを宣言した attachment 型）の組。
@@ -192,6 +230,43 @@ deny contains msg if {
 	some arg, _ in args
 	not [t, arg] in parent_argument_pairs
 	msg := sprintf("LY001 [宣言の形] inline_owned.%s.%s は、どの attachment 型の parent_arguments にもありません", [t, arg])
+}
+
+deny contains msg if {
+	not well_formed_module_owned(inline_owned_modules)
+	msg := "LY001 [宣言の形] data.layer_decl.inline_owned_modules が、親の型から、引数と、module のディレクトリ（/ で終わらない）から空でない理由へのオブジェクトへのオブジェクトではありません"
+}
+
+deny contains msg if {
+	some [t, arg, d] in module_owned_triples
+	not [t, arg] in parent_argument_pairs
+	msg := sprintf("LY001 [宣言の形] inline_owned_modules.%s.%s（%s）は、どの attachment 型の parent_arguments にもありません", [t, arg, d])
+}
+
+# 型の全体で排他に持つ宣言があれば、module で限る宣言は意味を持たない。
+deny contains msg if {
+	some [t, arg, d] in module_owned_triples
+	[t, arg] in owned_pairs
+	msg := sprintf("LY001 [宣言の形] inline_owned_modules.%s.%s（%s）は、inline_owned にも在ります", [t, arg, d])
+}
+
+# plan の address の resource の名前は、宣言した module の中で引数を書く親の名前に限る。module の path は HCL から見えない。
+deny contains msg if {
+	some t, args in inline_owned_modules
+	well_formed_module_owned(inline_owned_modules)
+	some arg, dirs in args
+	some d, e in dirs
+	some a in e.addresses
+	name := regex.replace(a, `^.*\.`, "")
+	count({c | some c in resources; type_of(c) == t; hcl.dir(c.path) == d; address(c) == concat(".", [t, name]); written_arg(c, arg)}) == 0
+	msg := sprintf("LY310 [当たらない排他の module の宣言] inline_owned_modules.%s.%s の %s の address %s が、%s を書く %s.%s を指していません → address を直す", [t, arg, d, a, arg, t, name])
+}
+
+# 当たらない宣言は、消えた module への例外として残り続ける（ADR-0702 決定18）。
+deny contains msg if {
+	some [t, arg, d] in module_owned_triples
+	count({c | some c in resources; type_of(c) == t; hcl.dir(c.path) == d; written_arg(c, arg)}) == 0
+	msg := sprintf("LY310 [当たらない排他の module の宣言] inline_owned_modules.%s.%s が名指す %s に、%s を書く %s がありません → 宣言を消すか、ディレクトリを直す", [t, arg, d, arg, t])
 }
 
 deny contains msg if {
@@ -627,6 +702,7 @@ deny contains msg if {
 	t := type_of(c)
 	some arg in {a | some [t2, a] in parent_argument_pairs; t2 == t}
 	not [t, arg] in owned_pairs
+	not module_owned(c, t, arg)
 	written_arg(c, arg)
 	ats := sort({at | some [t3, arg3, at] in parent_argument_decl; t3 == t; arg3 == arg})
 	msg := sprintf("LY304 [親の inline の引数] %s の %s が %s を書いています。同じ設定を attachment 型（%s）が書くので、値を問わず書きません（ADR-0102 決定18）→ attachment 型の resource で書く", [c.path, address(c), arg, concat(", ", ats)])
@@ -647,6 +723,24 @@ deny contains msg if {
 	startswith(l, concat("", [t, "."]))
 	allowed_leaf(c, types, l)
 	msg := sprintf("LY307 [排他の引数の親への attachment] %s の %s が、%s を排他に持つと宣言した親 %s を指しています（ADR-0102 決定18）→ 親の %s で書く", [c.path, address(c), arg, l, arg])
+}
+
+# module で限って排他に持つ引数の親へは、同じ module の attachment 型を置かない（attachment は親と同じ module に置く。決定18）。
+deny contains msg if {
+	is_object(attachments)
+	some c in resources
+	a := attachments[type_of(c)]
+	well_formed_attachment(a)
+	some t, args in a.parent_arguments
+	some arg, _ in args
+	[t, arg, hcl.dir(c.path)] in module_owned_triples
+	some parg, types in a.parents
+	t in types
+	some at in resource_attrs(c, parg)
+	some l in leaves(c, at.refs)
+	startswith(l, concat("", [t, "."]))
+	allowed_leaf(c, types, l)
+	msg := sprintf("LY307 [排他の引数の親への attachment] %s の %s が、%s を module %s で排他に持つと宣言した親 %s を指しています（ADR-0102 決定18）→ 親の %s で書く", [c.path, address(c), arg, hcl.dir(c.path), l, arg])
 }
 
 # --- 決定18 の文書全体の attachment の重複（LY305・LY308） ---
