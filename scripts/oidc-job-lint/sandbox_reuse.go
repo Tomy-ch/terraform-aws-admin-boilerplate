@@ -30,24 +30,14 @@ var (
 	reusePermissions = []string{"actions: read", "contents: read", "deployments: read", "pull-requests: read"}
 	// reuseEnv は、照合の step の env:。
 	reuseEnv = []string{"GH_TOKEN: ${{ github.token }}", "HEAD_SHA: " + sandboxHeadSHA}
-	// reuseBody は、照合の step の run: の本文。base の木に照合器・判定器・入口・照合の job のどれも無いときだけ、照合せずに
-	// apply を指示し、一部だけ在るときは失敗にする。
-	reuseBody = []string{
-		"present=0",
-		"for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do",
-		"  if [ -e \"$f\" ]; then present=$((present + 1)); fi",
-		"done",
-		"if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi",
-		"if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi",
-		"case \"$present\" in",
-		"  4) make ci-sandbox-reuse RUNNER_MODE=host ;;",
-		"  0) echo \"decision=apply\" >> \"$GITHUB_OUTPUT\"; echo \"observed=old-base\" >> \"$GITHUB_OUTPUT\" ;;",
-		"  *) echo \"::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）\"; exit 1 ;;",
-		"esac",
-	}
+	// reuseBody は、照合の step の run: の本文。
+	reuseBody = []string{"make ci-sandbox-reuse RUNNER_MODE=host"}
 	// reuseOutput は、照合の job の outputs の1行。値は照合の step の同じ名前の出力である。
 	reuseOutput = regexp.MustCompile(`^ {6}([a-z][a-z0-9-]*):[ \t]*\$\{\{ steps\.reuse\.outputs\.([a-z][a-z0-9-]*) \}\}[ \t]*$`)
-	setupGoUses = regexp.MustCompile(`(?i)^ {6}(?:- | {2})uses:[ \t]*["']?actions/setup-go@`)
+	// reuseOutputs は、照合の job の outputs に要る出力。apply の job が decision を、判定（scripts/ci-gate の sandbox）が
+	// decision と成功元の値を読む。
+	reuseOutputs = []string{"decision", "source-run", "source-attempt", "source-sha", "source-pr"}
+	setupGoUses  = regexp.MustCompile(`(?i)^ {6}(?:- | {2})uses:[ \t]*["']?actions/setup-go@`)
 	// checkoutWith と setupGoWith は、照合の job の checkout と setup-go の with: に置ける key。token などの資格情報を
 	// action に渡させない。checkout の persist-credentials は false に限る。
 	checkoutWith = []string{"ref", "fetch-depth", "persist-credentials"}
@@ -286,14 +276,16 @@ func checkReuseStep(step workflow.Step, jobID string, finding func(int, string, 
 		want = append(want, strings.TrimSpace(l))
 	}
 	if !slices.Equal(got, want) {
-		findings = append(findings, finding(step.Number, "照合の step の run: は、base の木の照合器・判定器・入口・照合の job の数で、4つなら make ci-sandbox-reuse RUNNER_MODE=host を、0 なら decision=apply を書き、ほかは失敗にする決まった並びにしてください"))
+		findings = append(findings, finding(step.Number, "照合の step の run: は make ci-sandbox-reuse RUNNER_MODE=host の1行だけにしてください"))
 	}
 	return findings
 }
 
-// checkReuseOutputs は、照合の job の outputs が照合の step の同じ名前の出力だけを持ち、decision を持つことを検査します。
+// checkReuseOutputs は、照合の job の outputs が照合の step の同じ名前の出力だけを持ち、[reuseOutputs] をすべて持つことを
+// 検査します。
 func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	in, decision := false, false
+	in := false
+	seen := map[string]bool{}
 	var findings []lintreport.Finding
 	for _, l := range reuse.Lines {
 		switch {
@@ -311,10 +303,16 @@ func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lin
 			findings = append(findings, finding(l.Number, "照合の job %s の outputs は、照合の step（id: %s）の同じ名前の出力だけにしてください", reuse.ID, reuseStepID))
 			continue
 		}
-		decision = decision || m[1] == "decision"
+		seen[m[1]] = true
 	}
-	if !decision {
-		findings = append(findings, finding(reuse.Number, "照合の job %s の outputs に decision: ${{ steps.reuse.outputs.decision }} を置いてください。apply の job がそれを読みます", reuse.ID))
+	for _, name := range reuseOutputs {
+		if !seen[name] {
+			reader := "判定"
+			if name == "decision" {
+				reader = "apply の job と判定"
+			}
+			findings = append(findings, finding(reuse.Number, "照合の job %s の outputs に %s: ${{ steps.reuse.outputs.%s }} を置いてください。%sがそれを読みます", reuse.ID, name, name, reader))
+		}
 	}
 	return findings
 }
