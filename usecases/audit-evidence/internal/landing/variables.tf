@@ -48,10 +48,11 @@ variable "config_source_accounts" {
 }
 
 variable "guardduty" {
-  description = "GuardDuty の受けの Bucket のときに渡す、finding を書き出す委任管理者のアカウントの ID、リージョンの名前から detector の ID への map、folder を書く role（log-archive の CI の apply の role）の ARN。config_source_accounts とちょうど一方。"
+  description = "GuardDuty の受けの Bucket のときに渡す、finding を書き出す委任管理者のアカウントの ID、リージョンの名前から detector の ID への map、finding が書き出されるアカウント（委任管理者とメンバー）の ID、folder を書く role（log-archive の CI の apply の role）の ARN。config_source_accounts とちょうど一方。"
   type = object({
     account_id             = string
     detectors              = map(string)
+    finding_account_ids    = set(string)
     folder_writer_role_arn = string
   })
   default = null
@@ -70,6 +71,11 @@ variable "guardduty" {
   validation {
     condition     = var.guardduty == null || can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_-]+$", var.guardduty.folder_writer_role_arn))
     error_message = "guardduty.folder_writer_role_arn は IAM の role の ARN（path を持たない arn:<partition>:iam::<account>:role/<name>）にしてください。"
+  }
+
+  validation {
+    condition     = var.guardduty == null || try(alltrue([for a in var.guardduty.finding_account_ids : can(regex("^[0-9]{12}$", a))]) && contains(var.guardduty.finding_account_ids, var.guardduty.account_id), false)
+    error_message = "guardduty.finding_account_ids は12桁のアカウントの ID の集合で、guardduty.account_id を含めてください。"
   }
 }
 

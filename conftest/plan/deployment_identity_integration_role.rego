@@ -1017,7 +1017,7 @@ page_expected("image-registry", 0, prefix) := {
 	),
 	statement(["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
 	statement(["ecr:DescribeRepositories"], [repository_listing_arn], {}),
-	statement(["ecr:BatchDeleteImage", "ecr:PutImage"], [repositories], {}),
+	statement(["ecr:BatchDeleteImage", "ecr:PutImage"], [repositories], resource_tag_condition("image-registry", prefix)),
 	statement(["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles], {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
 	statement(role_read_actions, [roles], read_tag_condition("image-registry", prefix)),
 	statement(["iam:TagRole"], [roles], tag_role_condition("image-registry", prefix)),

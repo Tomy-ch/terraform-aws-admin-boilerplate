@@ -3,9 +3,13 @@
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たない。撤回: 共通の tag 入力を配線したとき。
 
 locals {
-  rule_id = local.guardduty == null ? "config-to-vault" : "guardduty-to-vault"
+  # GuardDuty の書き出しの key は finding のアカウントの prefix を持つので、そのアカウントごとに1ルールで運ぶ。key AWSLogs/ と
+  # 書き手の prefix の外は運ばない（audit-evidence/ADR-0106 決定3）。
+  replication_rules = local.guardduty == null ? [{ id = "config-to-vault", prefix = "AWSLogs/" }] : [
+    for a in local.finding_accounts : { id = "guardduty-to-vault-${a}", prefix = "AWSLogs/${a}/GuardDuty/" }
+  ]
   # 保管庫の、この書き手の prefix にだけ複製する（audit-evidence/ADR-0106 決定4）。
-  vault_writer_prefixes = local.guardduty == null ? [for a in local.config_accounts : "${local.vault_arn}/AWSLogs/${a}/Config/*"] : ["${local.vault_arn}/AWSLogs/${local.guardduty.account_id}/GuardDuty/*"]
+  vault_writer_prefixes = local.guardduty == null ? [for a in local.config_accounts : "${local.vault_arn}/AWSLogs/${a}/Config/*"] : [for a in local.finding_accounts : "${local.vault_arn}/AWSLogs/${a}/GuardDuty/*"]
 }
 
 # trust に条件を付けない（audit-evidence/ADR-0106 決定4）。
@@ -74,36 +78,38 @@ resource "aws_s3_bucket_replication_configuration" "this" {
   bucket = aws_s3_bucket.this.id
   role   = aws_iam_role.replication.arn
 
-  rule {
-    id       = local.rule_id
-    status   = "Enabled"
-    priority = 0
+  dynamic "rule" {
+    for_each = local.replication_rules
 
-    # GuardDuty の受けの Bucket は、書き出し先の作成が書きうる key AWSLogs/ を運ばない。保管庫は複製を書き手の prefix の外で
-    # 拒む（audit-evidence/ADR-0106 決定3）。
-    filter {
-      prefix = local.guardduty == null ? "AWSLogs/" : "AWSLogs/${local.guardduty.account_id}/GuardDuty/"
-    }
+    content {
+      id       = rule.value.id
+      status   = "Enabled"
+      priority = rule.key
 
-    delete_marker_replication {
-      status = "Disabled"
-    }
-
-    source_selection_criteria {
-      sse_kms_encrypted_objects {
-        status = "Enabled"
-      }
-    }
-
-    destination {
-      bucket = local.vault_arn
-
-      encryption_configuration {
-        replica_kms_key_id = var.kms_key_arn
+      filter {
+        prefix = rule.value.prefix
       }
 
-      metrics {
-        status = "Enabled"
+      delete_marker_replication {
+        status = "Disabled"
+      }
+
+      source_selection_criteria {
+        sse_kms_encrypted_objects {
+          status = "Enabled"
+        }
+      }
+
+      destination {
+        bucket = local.vault_arn
+
+        encryption_configuration {
+          replica_kms_key_id = var.kms_key_arn
+        }
+
+        metrics {
+          status = "Enabled"
+        }
       }
     }
   }
