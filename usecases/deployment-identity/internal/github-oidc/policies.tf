@@ -1955,9 +1955,9 @@ locals {
       Resource  = local.image_registry_replica_repository_arn
       Condition = local.replica_read_tag_condition["image-registry"]
     },
-    # destroy の後の残存の照合は、名前を指定しない一覧を読んでから接頭辞で絞る。名前を指定しない要求の評価対象はこの検査からは
-    # 特定できないので、常駐の repository の Deny も、この一覧は拒まない。
-    { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = local.image_registry_replica_repository_arn },
+    # destroy の後の残存の照合は、region のすべての repository の名前を読んでから接頭辞で絞る。常駐の repository の Deny も、
+    # この一覧は拒まない。
+    { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/*" },
     # 複数の種類の policy が拒むとき、AWS が報せる理由は1つで、どれかは決まっていない。許可が無いと、複製の repository policy の
     # 明示の Deny が拒んだことを見分けられない。
     { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = local.image_registry_replica_repository_arn, Condition = local.replica_key_tag_condition["image-registry"] },

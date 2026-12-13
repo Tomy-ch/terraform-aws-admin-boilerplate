@@ -359,7 +359,7 @@ manage_repositories := {
 
 read_repositories := {"Sid": "ReadImageReplicaRepositories", "Effect": "Allow", "Action": ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], "Resource": registry_repositories, "Condition": ir_read_tags}
 
-list_repositories := {"Sid": "ListRepositories", "Effect": "Allow", "Action": "ecr:DescribeRepositories", "Resource": registry_repositories}
+list_repositories := {"Sid": "ListRepositories", "Effect": "Allow", "Action": "ecr:DescribeRepositories", "Resource": registry_listing}
 
 probe_repositories := {"Sid": "ProbeImageReplicaRepositoryDeny", "Effect": "Allow", "Action": ["ecr:BatchDeleteImage", "ecr:PutImage"], "Resource": registry_repositories, "Condition": ir_resource_tags}
 
@@ -1838,41 +1838,27 @@ test_pass_repository_listing_is_not_resident_reach if {
 	}
 }
 
-# 一覧の文に Action を足す・別の Action にする・条件を付けると、頁が決定23 の文とちょうど同じでなくなる。
-test_violation_repository_listing_differs if {
-	every x in array.concat(
-		[object.union(list_repositories, {"Action": ["ecr:DescribeRepositories", extra]}) | some extra in ["ecr:ListTagsForResource", "ecr:BatchGetImage", "ecr:DeleteRepository", "ecr:PutImage"]],
-		array.concat(
-			[object.union(list_repositories, {"Action": a}) | some a in ["ecr:ListTagsForResource", "ecr:Describe*", []]],
-			[object.union(list_repositories, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}})],
-		),
-	) {
-		msgs := messages_for(input_with_registry(replaced(page_3, "ListRepositories", x)))
-		fixture.has(registry_page_message("07"), msgs)
-		fixture.has(registry_page_message("08"), msgs)
+test_violation_repository_listing_with_extra_action if {
+	every extra in ["ecr:ListTagsForResource", "ecr:BatchGetImage", "ecr:DeleteRepository", "ecr:PutImage", "ecr:DescribeRepositories", null] {
+		x := object.union(list_repositories, {"Action": ["ecr:DescribeRepositories", extra]})
+		fixture.has(registry_resource_message(registry_listing), messages_for(input_with_registry(replaced(page_3, "ListRepositories", x))))
 	}
 }
 
-# 一覧の文の Resource を複製名の範囲の内へ狭めても、決定23 の文とちょうど同じでなくなる（常駐には届かない）。
-test_violation_repository_listing_resource_differs if {
-	r := "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/app"
-	msgs := messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Resource": r}))))
-	not fixture.has(registry_resource_message(r), msgs)
-	fixture.has(registry_page_message("07"), msgs)
-	fixture.has(registry_page_message("08"), msgs)
+test_violation_repository_listing_other_action if {
+	every a in ["ecr:ListTagsForResource", "ecr:Describe*", []] {
+		x := object.union(list_repositories, {"Action": a})
+		fixture.has(registry_resource_message(registry_listing), messages_for(input_with_registry(replaced(page_3, "ListRepositories", x))))
+	}
 }
 
-# 名前の読み取りの文から DescribeRepositories を落とした形（段A の前の形）は、決定23 の文とちょうど同じでない。
-test_violation_registry_read_without_describe if {
-	x := object.union(read_repositories, {"Action": ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]})
-	msgs := messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", x)))
-	fixture.has(registry_page_message("07"), msgs)
-	fixture.has(registry_page_message("08"), msgs)
+test_violation_repository_listing_conditioned if {
+	x := object.union(list_repositories, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}})
+	fixture.has(registry_resource_message(registry_listing), messages_for(input_with_registry(replaced(page_3, "ListRepositories", x))))
 }
 
-# 一覧の文を region のすべての repository へ広げると、常駐の名前に届く。repository/* の例外は無い。
-test_violation_repository_listing_widened if {
-	every r in [registry_listing, "arn:aws:ecr:us-east-1:111111111111:repository/*", "arn:aws:ecr:*:111111111111:repository/*", "arn:aws:ecr:ap-northeast-1:111111111111:*"] {
+test_violation_repository_listing_other_region if {
+	every r in ["arn:aws:ecr:us-east-1:111111111111:repository/*", "arn:aws:ecr:*:111111111111:repository/*", "arn:aws:ecr:ap-northeast-1:111111111111:*"] {
 		x := object.union(list_repositories, {"Resource": r})
 		fixture.has(registry_resource_message(r), messages_for(input_with_registry(replaced(page_3, "ListRepositories", x))))
 	}
@@ -1883,6 +1869,14 @@ test_violation_repository_listing_with_second_resource if {
 	msgs := messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Resource": [registry_listing, second]}))))
 	fixture.has(registry_resource_message(registry_listing), msgs)
 	fixture.has(registry_resource_message(second), msgs)
+}
+
+# 名前の読み取りの文から DescribeRepositories を落とした形（段A の前の形）は、決定23 の文とちょうど同じでない。
+test_violation_registry_read_without_describe if {
+	x := object.union(read_repositories, {"Action": ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]})
+	msgs := messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", x)))
+	fixture.has(registry_page_message("07"), msgs)
+	fixture.has(registry_page_message("08"), msgs)
 }
 
 test_violation_repository_probe_reaches_resident if {
