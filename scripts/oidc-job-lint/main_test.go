@@ -2037,7 +2037,7 @@ func Test_checkDetection(t *testing.T) {
 	t.Run("sandbox の apply の job は出所の検査の job を needs に置け、if: の生成した群を読まない", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		assert.Empty(t, checkDetection(jobOf(t, src, "apply-sandbox-workload"), workflow.SplitJobs(src).Jobs, true, false, download, formatted))
+		assert.Empty(t, checkDetection(jobOf(t, src, "apply-sandbox-workload"), workflow.SplitJobs(src).Jobs, true, "", download, formatted))
 	})
 
 	// 出所の検査の job が置ける download の step は、go-modules の action の正本とちょうど同じものだけである。
@@ -2052,75 +2052,75 @@ func Test_checkDetection(t *testing.T) {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
 			src := replaced(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow], c.from, c.to)
-			assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, false, download, formatted)), c.want)
+			assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", download, formatted)), c.want)
 		})
 	}
 
 	t.Run("検出の job は、正本と同じ download の step も run: として違反", func(t *testing.T) {
 		t.Parallel()
 		src := replaced(t, sandboxfixture.New()[sandboxfixture.SandboxWorkflow], "      - run: make -k infra-code-gate RUNNER_MODE=host\n", sandboxfixture.DownloadStep+"      - run: make -k infra-code-gate RUNNER_MODE=host\n")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, false, download, formatted)), "の run: は make infra-code-gate だけ")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", download, formatted)), "の run: は make infra-code-gate だけ")
 	})
 
 	t.Run("download の step の正本を読まなければ、出所の検査の job の download の step も違反", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, false, gomodules.Download{}, formatted)), "の run: は make deploy-source-check だけ")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", gomodules.Download{}, formatted)), "の run: は make deploy-source-check だけ")
 	})
 
 	t.Run("掃除の job は検証の job を needs に置け、if: が決まった形なら違反0件", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, checkDetection(jobOf(t, cleanupWorkflow, "cleanup-sandbox-state-backend"), workflow.SplitJobs(cleanupWorkflow).Jobs, false, false, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(jobOf(t, cleanupWorkflow, "cleanup-sandbox-state-backend"), workflow.SplitJobs(cleanupWorkflow).Jobs, false, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("掃除の job でなければ検証の job を needs に置けない", func(t *testing.T) {
 		t.Parallel()
 		src := cleanupWorkflow + "\n" + strings.ReplaceAll(strings.ReplaceAll(testJobBody(), "test-sandbox-state-backend:", "test-sandbox-other:"), "    needs: test-infra-code-gate\n", "    needs: [test-infra-code-gate, test-sandbox-state-backend]\n")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "test-sandbox-other"), workflow.SplitJobs(src).Jobs, false, false, gomodules.Download{}, formatted)), "needs の test-sandbox-state-backend は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "test-sandbox-other"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "needs の test-sandbox-state-backend は")
 	})
 
 	t.Run("掃除の job の if: が always() と検出の成功の形でなければ違反", func(t *testing.T) {
 		t.Parallel()
 		src := replaced(t, cleanupWorkflow, "${{ always() && needs.test-infra-code-gate.result == 'success' }}", "${{ !cancelled() && needs.test-infra-code-gate.result == 'success' }}")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "cleanup-sandbox-state-backend"), workflow.SplitJobs(src).Jobs, false, false, gomodules.Download{}, formatted)), "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' }} だけに")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "cleanup-sandbox-state-backend"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' }} だけに")
 	})
 
 	t.Run("掃除の job でない job の if: の always() は違反", func(t *testing.T) {
 		t.Parallel()
 		src := replaced(t, testWorkflow, "    needs: test-infra-code-gate\n", "    needs: test-infra-code-gate\n    if: ${{ always() && needs.test-infra-code-gate.result == 'success' }}\n")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "test-sandbox-state-backend"), workflow.SplitJobs(src).Jobs, false, false, gomodules.Download{}, formatted)), "status の関数・|| ・! を置かないで")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "test-sandbox-state-backend"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "status の関数・|| ・! を置かないで")
 	})
 
 	t.Run("sandbox の apply の job でなければ出所の検査の job を needs に置けない", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxfixture.New()[sandboxfixture.SandboxWorkflow]
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-workload"), workflow.SplitJobs(src).Jobs, false, false, gomodules.Download{}, formatted)), "needs の sandbox-source-check は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-workload"), workflow.SplitJobs(src).Jobs, false, "", gomodules.Download{}, formatted)), "needs の sandbox-source-check は")
 	})
 
 	t.Run("sandbox の apply の job の if: が出所の検査の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxSource(t, "    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate", "    if: ${{ needs.sandbox-infra-code-gate")
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, false, gomodules.Download{}, formatted)), "needs.sandbox-source-check.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", gomodules.Download{}, formatted)), "needs.sandbox-source-check.result == 'success' を含めて")
 	})
 
 	t.Run("出所の検査の job の step の env: は入口が読む名前を置ける", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxSource(t, "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n", "          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}\n          PATH: /tmp\n")
-		f := messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, false, gomodules.Download{}, formatted))
+		f := messages(checkDetection(jobOf(t, src, "apply-sandbox-identity"), workflow.SplitJobs(src).Jobs, true, "", gomodules.Download{}, formatted))
 		assert.Contains(t, f, "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH だけです")
 	})
 
 	t.Run("検出の job に依り、if: がその成功を見れば違反0件", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Empty(t, checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), w.jobs, false, false, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), w.jobs, false, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("if: が無ければ既定の成功の条件で足りる", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && github.ref_name == github.event.repository.default_branch }}\n", "")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
 	})
 
 	lockPlan := func(lockSteps ...string) string {
@@ -2158,28 +2158,49 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock...)
-		assert.Empty(t, checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, true, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted))
 	})
 
 	t.Run("deploy-gate でない workflow の plan の job は、受付の job を待てない", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, false, gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
+	})
+
+	t.Run("受付の job が make deploy-source-check を走らせなければ、受付の job として待てない", func(t *testing.T) {
+		t.Parallel()
+
+		src := lockPlan(goodLock[4:]...)
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
+	})
+
+	t.Run("受付の job の id が deploy-source-check-<env> でなければ、受付の job として待てない", func(t *testing.T) {
+		t.Parallel()
+
+		src := strings.ReplaceAll(lockPlan(goodLock...), "deploy-source-check-admin", "other-lock")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs の other-lock は")
+	})
+
+	t.Run("受付の job が在るのに plan の job がそれを待たなければ違反", func(t *testing.T) {
+		t.Parallel()
+
+		src := strings.Replace(lockPlan(goodLock...), "    needs: [infra-code-gate, deploy-source-check-admin]\n    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", "    needs: infra-code-gate\n", 1)
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "受付の job deploy-source-check-admin を置いてください")
 	})
 
 	t.Run("make promotion-lock-gate を走らせない出所の検査の job は、受付の job として待てない", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(goodLock[:4]...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, true, gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs の deploy-source-check-admin は")
 	})
 
 	t.Run("受付の job にほかの run: が在れば違反", func(t *testing.T) {
 		t.Parallel()
 
 		src := lockPlan(append(slices.Clone(goodLock), "      - run: echo x")...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, true, gomodules.Download{}, formatted)), "の run: は make deploy-source-check と make promotion-lock-gate だけ")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "の run: は make deploy-source-check と make promotion-lock-gate だけ")
 	})
 
 	t.Run("受付の job の step の env: に入口が読まない名前が在れば違反", func(t *testing.T) {
@@ -2188,20 +2209,20 @@ func Test_checkDetection(t *testing.T) {
 		bad := slices.Clone(goodLock)
 		bad[8] = "          OTHER: x"
 		src := lockPlan(bad...)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, true, gomodules.Download{}, formatted)), "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH・GH_TOKEN・PR_NUMBER・PROMOTION_LOCK_FILE だけです")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "この step の env: に置けるのは BASE_REF・BASE_SHA・HEAD_SHA・DEFAULT_BRANCH・GH_TOKEN・PR_NUMBER・PROMOTION_LOCK_FILE だけです")
 	})
 
 	t.Run("plan の job の if: が受付の job の成功を要求しなければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		src := strings.Replace(lockPlan(goodLock...), " && needs.deploy-source-check-admin.result == 'success'", "", 1)
-		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, true, gomodules.Download{}, formatted)), "needs.deploy-source-check-admin.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs.deploy-source-check-admin.result == 'success' を含めて")
 	})
 
 	t.Run("infra-code-gate という名前の job も中身で認める", func(t *testing.T) {
 		t.Parallel()
 
-		f := checkDetection(jobOf(t, planWorkflow, "plan-admin-identity"), infoOf(planWorkflow).jobs, false, false, gomodules.Download{}, formatted)
+		f := checkDetection(jobOf(t, planWorkflow, "plan-admin-identity"), infoOf(planWorkflow).jobs, false, "", gomodules.Download{}, formatted)
 		assert.Empty(t, f, "infra-code-gate という名前の job も、make infra-code-gate を走らせるので認める")
 	})
 
@@ -2209,41 +2230,41 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("検出に似た名前のターゲットだけの job は検出と認めない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate-test RUNNER_MODE=host\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("name: とコメントの中の検出は認めない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - name: make infra-code-gate\n        run: echo\n        # make infra-code-gate\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("needs の先の job が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Contains(t, messages(checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), infoOf(planWorkflow).jobs, false, false, gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
+		assert.Contains(t, messages(checkDetection(jobOf(t, applyWorkflow, "apply-admin-identity"), infoOf(planWorkflow).jobs, false, "", gomodules.Download{}, formatted)), "make infra-code-gate を走らせる job")
 	})
 
 	t.Run("if: が検出の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-infra-code-gate.result == 'success' && ", "always() && ")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
 	})
 
 	t.Run("検出の job の if: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  apply-infra-code-gate:\n    if: github.event_name == 'push'\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:")
 	})
 
 	t.Run("検出の job の continue-on-error: は違反", func(t *testing.T) {
@@ -2257,7 +2278,7 @@ func Test_checkDetection(t *testing.T) {
 				t.Parallel()
 
 				src := strings.Replace(applyWorkflow, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", to, 1)
-				assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, false, false, gomodules.Download{}, formatted)), "continue-on-error:")
+				assert.Contains(t, messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, false, "", gomodules.Download{}, formatted)), "continue-on-error:")
 			})
 		}
 	})
@@ -2270,7 +2291,7 @@ func Test_checkDetection(t *testing.T) {
 				t.Parallel()
 
 				j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate RUNNER_MODE=host\n"+cond)
-				assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
+				assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
 			})
 		}
 	})
@@ -2279,14 +2300,14 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  apply-infra-code-gate:\n    'continue-on-error': true\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に if:・continue-on-error:")
 	})
 
 	t.Run("検出の job の needs: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-infra-code-gate:\n    runs-on: ubuntu-24.04\n", "  apply-infra-code-gate:\n    needs: changes\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に needs:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "検出の job apply-infra-code-gate に needs:")
 	})
 
 	t.Run("status の関数や論理和で検出の失敗を越える if: は違反", func(t *testing.T) {
@@ -2305,7 +2326,7 @@ func Test_checkDetection(t *testing.T) {
 				t.Parallel()
 
 				j, aw := applyWith(t, "if: ${{ needs.apply-infra-code-gate", "if: ${{ "+prefix+"needs.apply-infra-code-gate")
-				assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "status の関数")
+				assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "status の関数")
 			})
 		}
 	})
@@ -2314,21 +2335,21 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "    if: ${{ needs.apply-infra-code-gate.result == 'success' && ", "    \"if\": ${{ always() && ")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success'")
 	})
 
 	t.Run("!= の比較は status の関数と読まない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "github.ref_name == github.event.repository.default_branch", "github.ref_name != 'x'")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("status の関数を持たず検出の成功も見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-infra-code-gate.result == 'success' && ", "")
-		f := messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted))
+		f := messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
 		assert.Contains(t, f, "needs.apply-infra-code-gate.result == 'success'")
 		assert.NotContains(t, f, "status の関数")
 	})
@@ -2337,14 +2358,14 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "result == 'success'", "result != 'failure'")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
 	})
 
 	t.Run("成功の比較を別の比較で包む if: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "${{ needs.apply-infra-code-gate.result == 'success' &&", "${{ (needs.apply-infra-code-gate.result == 'success') == false &&")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-infra-code-gate.result == 'success' を含めて")
 	})
 
 	t.Run("ブロックの if: も読む", func(t *testing.T) {
@@ -2352,7 +2373,7 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := applyWith(t, "    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && github.ref_name == github.event.repository.default_branch }}\n",
 			"    if: >-\n      needs.apply-infra-code-gate.result == 'success' &&\n      needs.apply-resource-order-check.result == 'success' &&\n      needs.apply-layer-check.result == 'success' &&\n      needs.apply-root-check.result == 'success' &&\n      github.ref_name == github.event.repository.default_branch\n")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
 	})
 
 	const (
@@ -2378,7 +2399,7 @@ func Test_checkDetection(t *testing.T) {
 			t.Parallel()
 
 			j, aw := applyWith(t, c.from, c.to)
-			assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), c.want)
+			assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), c.want)
 		})
 	}
 
@@ -2387,42 +2408,42 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := applyWith(t, "  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n",
 			"  other:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo\n\n  apply-admin-identity:\n    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, other]\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate）・掃除の job に限り同じ workflow の検証の job（make ci-test-*） ではありません")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs の other は、検出の job（make infra-code-gate）・順序の検査の job（make resource-order-check）・層の検査の job（make layer-check）・root の検査の job（make root-check）・workload root の apply の job に限り同じ env の identity root の apply の job（make ci-apply-<env>-identity）・drift の job に限り drift の木の job（make ci-target-drift CI_ENV=<env>）・sandbox の apply の job に限り出所の検査の job（make deploy-source-check）・sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）・deploy-gate-<env>.yaml の plan の job に限り受付の job（make deploy-source-check と make promotion-lock-gate）・掃除の job に限り同じ workflow の検証の job（make ci-test-*） ではありません")
 	})
 
 	t.Run("if: が順序の検査の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-resource-order-check.result == 'success' && ", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-resource-order-check.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-resource-order-check.result == 'success' を含めて")
 	})
 
 	t.Run("順序の検査の job も検出の job と同じ規則で見る", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-resource-order-check:\n    runs-on: ubuntu-24.04\n", "  apply-resource-order-check:\n    continue-on-error: true\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check に if:・continue-on-error:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check に if:・continue-on-error:")
 	})
 
 	t.Run("if: が層の検査の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-layer-check.result == 'success' && ", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-layer-check.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-layer-check.result == 'success' を含めて")
 	})
 
 	t.Run("if: が root の検査の成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "needs.apply-root-check.result == 'success' && ", "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-root-check.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-root-check.result == 'success' を含めて")
 	})
 
 	t.Run("層の検査の job も検出の job と同じ規則で見る", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "  apply-layer-check:\n    runs-on: ubuntu-24.04\n", "  apply-layer-check:\n    continue-on-error: true\n    runs-on: ubuntu-24.04\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "層の検査の job apply-layer-check に if:・continue-on-error:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "層の検査の job apply-layer-check に if:・continue-on-error:")
 	})
 
 	t.Run("2つの検査を1つの job で走らせれば違反", func(t *testing.T) {
@@ -2430,21 +2451,21 @@ func Test_checkDetection(t *testing.T) {
 
 		const orderStep = "      - run: make resource-order-check RUNNER_MODE=host\n"
 		j, aw := applyWith(t, orderStep, orderStep+"      - run: make layer-check RUNNER_MODE=host\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check の run: は make resource-order-check だけ")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "順序の検査の job apply-resource-order-check の run: は make resource-order-check だけ")
 	})
 
 	t.Run("検出の job のコメントの if: は読まない", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate RUNNER_MODE=host\n        # if: false\n")
-		assert.Empty(t, checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("検出の step の working-directory: は違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := applyWith(t, "      - run: make infra-code-gate RUNNER_MODE=host\n", "      - run: make infra-code-gate RUNNER_MODE=host\n        working-directory: /tmp\n")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "working-directory:")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "working-directory:")
 	})
 
 	const identitySuccess = " && needs.apply-admin-identity.result == 'success'"
@@ -2463,14 +2484,14 @@ func Test_checkDetection(t *testing.T) {
 		t.Parallel()
 
 		j, aw := waiting(t)
-		assert.Empty(t, checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted))
+		assert.Empty(t, checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted))
 	})
 
 	t.Run("identity root の apply を待つのに if: がその成功を見なければ違反", func(t *testing.T) {
 		t.Parallel()
 
 		j, aw := waiting(t, identitySuccess, "")
-		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)), "needs.apply-admin-identity.result == 'success' を含めて")
+		assert.Contains(t, messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)), "needs.apply-admin-identity.result == 'success' を含めて")
 	})
 
 	refused := func(id string) string {
@@ -2494,7 +2515,7 @@ func Test_checkDetection(t *testing.T) {
 			t.Parallel()
 
 			j, aw := waiting(t, edit...)
-			assert.Equal(t, refused("apply-admin-identity"), messages(checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)))
+			assert.Equal(t, refused("apply-admin-identity"), messages(checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)))
 		})
 	}
 
@@ -2504,7 +2525,7 @@ func Test_checkDetection(t *testing.T) {
 		src := replaced(t, applyWorkflow, "  revert-plan:\n", fullWorkloadApplyJob+"  revert-plan:\n")
 		src = replaced(t, src, "    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]\n    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && github",
 			"    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, apply-admin-workload]\n    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && needs.apply-admin-workload.result == 'success' && github")
-		assert.Equal(t, refused("apply-admin-workload"), messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, false, false, gomodules.Download{}, formatted)))
+		assert.Equal(t, refused("apply-admin-workload"), messages(checkDetection(jobOf(t, src, "apply-admin-identity"), infoOf(src).jobs, false, "", gomodules.Download{}, formatted)))
 	})
 
 	t.Run("identity root の apply を待っても検出を欠けば違反", func(t *testing.T) {
@@ -2512,7 +2533,7 @@ func Test_checkDetection(t *testing.T) {
 
 		j, aw := waiting(t, "    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, apply-admin-identity]\n    if: ${{ needs.apply-infra-code-gate.result == 'success' && ",
 			"    needs: [apply-resource-order-check, apply-layer-check, apply-root-check, apply-admin-identity]\n    if: ${{ ")
-		f := checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted)
+		f := checkDetection(j, aw.jobs, false, "", gomodules.Download{}, formatted)
 		assert.Len(t, f, 1, messages(f))
 		assert.Contains(t, messages(f), "make infra-code-gate を走らせる job")
 	})

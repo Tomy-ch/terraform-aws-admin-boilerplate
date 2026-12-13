@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"net/url"
 	"testing"
 
@@ -51,6 +52,30 @@ func Test_runs(t *testing.T) {
 		_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
 		require.ErrorIs(t, err, errAPI)
 	})
+
+	t.Run("workflow_runs が無ければ、total_count が 0 でも読み切れない", func(t *testing.T) {
+		t.Parallel()
+		_, err := runs(api{g: &fixed{body: `{"total_count": 0}`}, base: testBase}, applyWorkflow, url.Values{})
+		require.ErrorIs(t, err, errAPI)
+	})
+
+	t.Run("id か path の欠けた行があれば読み切れない", func(t *testing.T) {
+		t.Parallel()
+		g := &fixed{body: `{"total_count": 1, "workflow_runs": [{"id": 1, "run_attempt": 1, "status": "completed"}]}`}
+		_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
+		require.ErrorIs(t, err, errAPI)
+	})
+
+	t.Run("次の頁をたどって全件を読む", func(t *testing.T) {
+		t.Parallel()
+		row := func(id int) string {
+			return fmt.Sprintf(`{"id": %d, "run_attempt": 1, "status": "completed", "path": ".github/workflows/%s"}`, id, applyWorkflow)
+		}
+		g := &paged{pages: []string{`{"total_count": 2, "workflow_runs": [` + row(1) + `]}`, `{"total_count": 2, "workflow_runs": [` + row(2) + `]}`}}
+		rs, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
+		require.NoError(t, err)
+		assert.Len(t, rs, 2)
+	})
 }
 
 func Test_latestApply(t *testing.T) {
@@ -72,6 +97,15 @@ func Test_latestApply(t *testing.T) {
 		assert.False(t, at.Completed)
 		assert.Equal(t, 2, at.Attempt)
 		assert.Zero(t, w.called("/jobs"))
+	})
+
+	t.Run("2つの apply の job が成功なら、通知の job の失敗で run の結論が failure でも成功とみなす", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.applies[baseSHA] = []apply{{id: applyRun, attempt: 1, status: "completed", conclusion: "failure", identity: "success", workload: "success"}}
+		at, err := latestApply(w.api(), "admin", baseSHA)
+		require.NoError(t, err)
+		assert.True(t, at.Successful)
 	})
 
 	t.Run("run が0件なら受け付けない", func(t *testing.T) {
@@ -122,13 +156,18 @@ func Test_soleOpen(t *testing.T) {
 		"この PR が draft なら通さない":  {pulls: []pull{openPull(testPR, true)}},
 		"この PR が一覧に無ければ通さない":    {pulls: []pull{openPull(13, false)}},
 		"一覧が空なら通さない（0件を成功にしない）": {pulls: []pull{}},
+		"この PR の今の head が判定する head と違えば通さない": {pulls: func() []pull {
+			p := openPull(testPR, false)
+			p.Head.SHA = otherSHA
+			return []pull{p}
+		}()},
 	}
 	for name, tc := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			w := okWorld()
 			w.pulls = tc.pulls
-			err := soleOpen(w.api(), "admin", testPR)
+			err := soleOpen(w.api(), "admin", testPR, headSHA)
 			if tc.ok {
 				require.NoError(t, err)
 				return
@@ -160,12 +199,30 @@ func Test_recoveryApproved(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("起動したのが所有者でなければ受け付けない", func(t *testing.T) {
+	t.Run("起動したのが所有者でなければ数えない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		w.approvals = []approval{{id: 1, title: good, actor: "someone-else"}}
+		ok, err := recoveryApproved(w.api(), testOwner, failed, baseSHA, testPR, headSHA)
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("所有者でない run が並んでも、所有者の run が1つなら真", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.approvals = []approval{{id: 1, title: good, actor: "someone-else"}, {id: 2, title: good, actor: testOwner}}
+		ok, err := recoveryApproved(w.api(), testOwner, failed, baseSHA, testPR, headSHA)
+		require.NoError(t, err)
+		assert.True(t, ok)
+	})
+
+	t.Run("起動した人を読めなければ読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.approvals = []approval{{id: 1, title: good}}
 		_, err := recoveryApproved(w.api(), testOwner, failed, baseSHA, testPR, headSHA)
-		require.ErrorIs(t, err, errLock)
+		require.ErrorIs(t, err, errAPI)
 	})
 
 	for name, title := range map[string]string{
@@ -200,17 +257,47 @@ func Test_noActiveApply(t *testing.T) {
 
 	t.Run("待機中・実行中の apply が無ければ通す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, noActiveApply(okWorld().api()))
+		require.NoError(t, noActiveApply(okWorld().api(), "2026-12-12T00:00:00Z"))
 	})
 
-	for _, s := range []string{"queued", "in_progress", "waiting", "requested", "pending"} {
+	t.Run("窓の中に完了していない run が在れば通さない（状態ごとの問いの間に状態を移った run）", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "in_progress"}}
+		require.ErrorIs(t, noActiveApply(w.api(), "2026-12-12T00:00:00Z"), errLock)
+	})
+
+	t.Run("窓の中の run がすべて完了なら通す", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "completed"}}
+		require.NoError(t, noActiveApply(w.api(), "2026-12-12T00:00:00Z"))
+	})
+
+	for _, s := range activeStatuses {
 		t.Run(s+" の apply が在れば通さない", func(t *testing.T) {
 			t.Parallel()
 			w := okWorld()
 			w.active[s] = 1
-			require.ErrorIs(t, noActiveApply(w.api()), errLock)
+			require.ErrorIs(t, noActiveApply(w.api(), "2026-12-12T00:00:00Z"), errLock)
 		})
 	}
+}
+
+// paged は、呼ばれるたびに pages を順に返し、最後の頁のほかは次の頁を持つ getter。
+type paged struct {
+	pages []string
+	n     int
+}
+
+func (p *paged) get(string) ([]byte, string, error) {
+	body := p.pages[p.n]
+	p.n++
+	next := ""
+	if p.n < len(p.pages) {
+		next = "https://api.test/next"
+	}
+	return []byte(body), next, nil
 }
 
 // fixed は、どの URL にも同じ本体を返す getter。

@@ -807,8 +807,11 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 	sandbox := kind == cientry.Apply && named && pullRequests
 	findings = append(findings, checkRole(job, cred, role, kind, finding)...)
 	findings = append(findings, checkSteps(job, cred, finding)...)
-	gatePlan := kind == cientry.Plan && deployGateEnvFile.MatchString(filepath.Base(w.file))
-	findings = append(findings, checkDetection(job, w.jobs, sandbox, gatePlan, envs.download, finding)...)
+	gateEnv := ""
+	if m := deployGateEnvFile.FindStringSubmatch(filepath.Base(w.file)); kind == cientry.Plan && m != nil {
+		gateEnv = m[1]
+	}
+	findings = append(findings, checkDetection(job, w.jobs, sandbox, gateEnv, envs.download, finding)...)
 	refusal := refuseStale
 	switch kind {
 	case cientry.Plan:
@@ -2255,7 +2258,9 @@ var (
 	// base の commit の検査のコードと宣言で走らせる。
 	sourceGate = gate{noun: "Pull Request の出所の検査", label: "出所の検査の job", check: "make deploy-source-check", marks: sourceCheck, env: sourceEnvKeys}
 	// lockGate は base の commit のコードと宣言で走らせる。Pull Request 自身に受付の判定を変えさせないため。
-	lockGate = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate", marks: lockCheck, env: lockEnvKeys}
+	// lockJobPrefix は、受付の job の id の頭。後ろに deploy-gate-<env>.yaml の env が付く（required の context の名前）。
+	lockJobPrefix = "deploy-source-check-"
+	lockGate      = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate", marks: lockCheck, env: lockEnvKeys}
 )
 
 // checkDetection は、job が同じ workflow の検出の job の成功を待つことを検査します（ADR-0601 決定9）。
@@ -2265,7 +2270,7 @@ var (
 // status の関数で失敗を越えないよう、検出の成功と、needs のすべての検査と identity root の apply の成功を含むときだけ
 // 認めます。掃除の job の if: は、検証の失敗を越えて走るので、ちょうど `${{ always() && needs.<検出の job>.result ==
 // 'success' }}` に限り、欠けても違反にする。if: は [ifCondition] で読む。
-func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox, gatePlan bool, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, gateEnv string, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	type gated struct {
 		job  workflow.Job
 		gate gate
@@ -2301,7 +2306,7 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox, gatePlan boo
 			checks = append(checks, gated{jobs[i], g})
 			continue
 		}
-		if i >= 0 && gatePlan && runsGate(jobs[i], gate{marks: lockRun}) {
+		if i >= 0 && gateEnv != "" && jobs[i].ID == lockJobPrefix+gateEnv && runsGate(jobs[i], gate{marks: lockRun}) && runsGate(jobs[i], sourceGate) {
 			g := lockGate
 			g.inline = download
 			checks = append(checks, gated{jobs[i], g})
@@ -2313,6 +2318,9 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox, gatePlan boo
 			continue
 		}
 		checks = append(checks, gated{jobs[i], applyGates[k]})
+	}
+	if gateEnv != "" && slices.ContainsFunc(jobs, func(j workflow.Job) bool { return runsGate(j, gate{marks: lockRun}) }) && !slices.Contains(needs(job), lockJobPrefix+gateEnv) {
+		findings = append(findings, finding(job.Number, "plan の job の needs に、受付の job %s%s を置いてください。受付の前に plan を始めます", lockJobPrefix, gateEnv))
 	}
 	if len(detectors) == 0 {
 		return append(findings, finding(job.Number, "needs に、make infra-code-gate を走らせる job を同じ workflow の中に置いてください。資格情報を取る job は検出より先にコードを実行しません（ADR-0601 決定9）"))

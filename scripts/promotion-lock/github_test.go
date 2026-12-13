@@ -80,6 +80,26 @@ func Test_api_one(t *testing.T) {
 	}
 }
 
+func Test_api_page(t *testing.T) {
+	t.Parallel()
+
+	t.Run("1頁を decode し、次の頁の URL を返す", func(t *testing.T) {
+		t.Parallel()
+		var out []int
+		next, err := api{g: &fixed{body: `[1]`, next: "https://x/2"}, base: testBase}.page("https://x/1", &out)
+		require.NoError(t, err)
+		assert.Equal(t, []int{1}, out)
+		assert.Equal(t, "https://x/2", next)
+	})
+
+	t.Run("null は読めない", func(t *testing.T) {
+		t.Parallel()
+		var out any
+		_, err := api{g: &fixed{body: "null"}, base: testBase}.page("https://x/1", &out)
+		require.ErrorIs(t, err, errAPI)
+	})
+}
+
 func Test_api_raw(t *testing.T) {
 	t.Parallel()
 

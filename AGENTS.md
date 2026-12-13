@@ -19,6 +19,7 @@
 - 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— `lifecycle.ignore_changes`
   を決定20 の一覧に限る HCL の検査、発火側の role の PassRole と Service の更新の Policy Test、元にする revision の
   Contract Test は未作成である。決定20 の一覧を使う最初のユースケースを足す変更が作る
+- admin への昇格の受付（`scripts/promotion-lock`、`make promotion-lock-gate`・`make promotion-lock-merge-check`）—— 道具と承認の workflow（`admin-recovery-approve.yaml`）は在るが、`deploy-gate-admin.yaml` の受付の job も admin への merge の入口も、まだこれを呼ばない。呼ぶ配線を足す変更がこの項を外す
 - Release の契機の実環境テスト（[0401](docs/adr/0401-testing-policy.md) 決定8）—— 実環境テストの複製のテストは、どのユースケースのものも
   `terraform-test-sandbox.yaml` の schedule と手動の起動だけで走り、Release の契機からは走らない（#816）
 - サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、

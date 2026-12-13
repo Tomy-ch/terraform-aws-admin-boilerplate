@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -85,6 +86,7 @@ type world struct {
 	active    map[string]int // status → apply の run の件数
 	gateRuns  []workflowRun
 	gateJobOK bool
+	windowed  []workflowRun // created で絞る問いだけが返す apply の run
 	artifacts []map[string]any
 	zip       []byte
 	broken    map[string]bool // path の頭 → 読めない
@@ -193,9 +195,11 @@ func (w *world) route(path string, q url.Values) (any, error) {
 		var rs []workflowRun
 		for _, a := range w.approvals {
 			r := workflowRun{ID: a.id, RunAttempt: 1, Event: "workflow_dispatch", Path: ".github/workflows/" + recoveryWorkflow, Status: "completed", Conclusion: "success", DisplayTitle: a.title}
-			r.Actor = &struct {
-				Login string `json:"login"`
-			}{Login: a.actor}
+			if a.actor != "" {
+				r.Actor = &struct {
+					Login string `json:"login"`
+				}{Login: a.actor}
+			}
 			rs = append(rs, r)
 		}
 		return page(rs), nil
@@ -217,10 +221,21 @@ func page(rs []workflowRun) map[string]any {
 }
 
 func (w *world) applyRuns(q url.Values) map[string]any {
-	if s := q.Get("status"); s != "" {
+	active := func(s string) []workflowRun {
 		rs := make([]workflowRun, 0, w.active[s])
 		for i := 0; i < w.active[s]; i++ {
-			rs = append(rs, workflowRun{ID: int64(800 + i), Status: s})
+			rs = append(rs, workflowRun{ID: int64(800 + i), RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: s})
+		}
+		return rs
+	}
+	if s := q.Get("status"); s != "" {
+		return page(active(s))
+	}
+	// created で絞る問いは、状態を問わず、窓の中の run（windowed）と待機中・実行中の run を返す。
+	if q.Get("created") != "" {
+		rs := slices.Clone(w.windowed)
+		for _, s := range activeStatuses {
+			rs = append(rs, active(s)...)
 		}
 		return page(rs)
 	}

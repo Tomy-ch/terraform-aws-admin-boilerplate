@@ -38,6 +38,13 @@ const (
 	codeownersRel = ".github/CODEOWNERS"
 )
 
+// activeWindow は、M4 で状態を絞らずに読む apply の run の作成の幅。GitHub は24時間を超えて待つ job を取り消し、1つの
+// job の実行を6時間までに限る。
+const activeWindow = 30 * time.Hour
+
+// now は、テストが差し替える時刻。
+var now = time.Now
+
 var (
 	errUsage = xerrors.New("入力が誤っています")
 	errWrite = xerrors.New("出力先に書けません")
@@ -197,7 +204,8 @@ func runMergeCheck(a api, args []string, branch, owner string, out io.Writer) er
 	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *pr < 1 || !fullSHA.MatchString(*head) {
 		return xerrors.Wrapf(errUsage, "merge-check --pr <番号> --head <完全な SHA>: %v", args)
 	}
-	v, err := mergeCheck(a, request{branch: branch, owner: owner, pr: *pr, head: *head})
+	since := now().Add(-activeWindow).UTC().Format(time.RFC3339)
+	v, err := mergeCheck(a, request{branch: branch, owner: owner, pr: *pr, head: *head, since: since})
 	if err != nil {
 		return err
 	}

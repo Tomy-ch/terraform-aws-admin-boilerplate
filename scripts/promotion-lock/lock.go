@@ -74,8 +74,8 @@ type workflowRun struct {
 }
 
 type runsPage struct {
-	TotalCount *int          `json:"total_count"`
-	Runs       []workflowRun `json:"workflow_runs"`
+	TotalCount *int           `json:"total_count"`
+	Runs       *[]workflowRun `json:"workflow_runs"`
 }
 
 type jobsPage struct {
@@ -117,18 +117,35 @@ func tip(a api, branch string) (string, error) {
 	return ref.Object.SHA, nil
 }
 
-// runs は、1頁で読み切れる workflow の run の一覧を読みます。total_count と件数が合わなければ失敗にする。
+// runs は、workflow の run の一覧を、すべての頁を読んで返します。workflow_runs か total_count が無い応答、件数が
+// total_count と合わない応答、id・attempt・path の欠けた行は読み切れないとして失敗にする。
 func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 	q.Set("per_page", "100")
-	var p runsPage
 	path := "/actions/workflows/" + workflow + "/runs?" + q.Encode()
-	if err := a.one(path, &p); err != nil {
-		return nil, err
+	var all []workflowRun
+	total := -1
+	for u := a.base + path; u != ""; {
+		var p runsPage
+		next, err := a.page(u, &p)
+		if err != nil {
+			return nil, err
+		}
+		if p.TotalCount == nil || p.Runs == nil || (total >= 0 && *p.TotalCount != total) {
+			return nil, xerrors.Wrapf(errAPI, "%s の run の一覧の形が違います", path)
+		}
+		total = *p.TotalCount
+		all = append(all, *p.Runs...)
+		u = next
 	}
-	if p.TotalCount == nil || *p.TotalCount != len(p.Runs) {
-		return nil, xerrors.Wrapf(errAPI, "%s の run の一覧を読み切れません", path)
+	if total != len(all) {
+		return nil, xerrors.Wrapf(errAPI, "%s の run の一覧を読み切れません（%d 件のうち %d 件）", path, total, len(all))
 	}
-	return p.Runs, nil
+	for _, r := range all {
+		if r.ID < 1 || r.RunAttempt < 1 || r.Path != ".github/workflows/"+workflow || r.Status == "" {
+			return nil, xerrors.Wrapf(errAPI, "%s の run %d の記録が欠けています", path, r.ID)
+		}
+	}
+	return all, nil
 }
 
 // latestApply は、branch の sha に対応する唯一の push の apply の run の、最新の attempt を返します。
@@ -141,14 +158,14 @@ func latestApply(a api, branch, sha string) (applyAttempt, error) {
 		return applyAttempt{}, xerrors.Wrapf(errLock, "%s の %s の push の apply の run が %d 件です（1件であるべき）", branch, sha, len(rs))
 	}
 	r := rs[0]
-	if r.HeadSHA != sha || r.Event != "push" || r.HeadBranch != branch || r.RunAttempt < 1 || r.Path != ".github/workflows/"+applyWorkflow {
+	if r.HeadSHA != sha || r.Event != "push" || r.HeadBranch != branch {
 		return applyAttempt{}, xerrors.Wrapf(errAPI, "apply の run %d の記録が問いと合いません", r.ID)
 	}
 	at := applyAttempt{attemptRef: attemptRef{RunID: r.ID, Attempt: r.RunAttempt, HeadSHA: r.HeadSHA}, Completed: r.Status == "completed"}
 	if !at.Completed {
 		return at, nil
 	}
-	at.Successful = r.Conclusion == "success"
+	at.Successful = true
 	for _, name := range applyJobs {
 		ok, err := jobSucceeded(a, r.ID, r.RunAttempt, name)
 		if err != nil {
@@ -173,8 +190,9 @@ func openPulls(a api, branch string) ([]pull, error) {
 	return ps, nil
 }
 
-// soleOpen は、branch を宛先にする open な Pull Request が pr の1件だけで、その pr が draft でないことを確かめます（L3・M5）。
-func soleOpen(a api, branch string, pr int) error {
+// soleOpen は、branch を宛先にする open な Pull Request が pr の1件だけで、その pr が draft でなく、今の head が head で
+// あることを確かめます（L3・M5）。
+func soleOpen(a api, branch string, pr int, head string) error {
 	ps, err := openPulls(a, branch)
 	if err != nil {
 		return err
@@ -183,10 +201,12 @@ func soleOpen(a api, branch string, pr int) error {
 	self := false
 	for _, p := range ps {
 		switch {
-		case p.Number == pr && !*p.Draft:
-			self = true
-		case p.Number == pr:
+		case p.Number == pr && *p.Draft:
 			return xerrors.Wrapf(errLock, "#%d は draft です", pr)
+		case p.Number == pr && p.Head.SHA != head:
+			return xerrors.Wrapf(errLock, "#%d の今の head は %s で、判定する head %s と違います", pr, p.Head.SHA, head)
+		case p.Number == pr:
+			self = true
 		default:
 			others = append(others, p.Number)
 		}
@@ -217,10 +237,12 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 		if r.Event != "workflow_dispatch" || r.Status != "completed" || r.Conclusion != "success" || r.Path != ".github/workflows/"+recoveryWorkflow {
 			continue
 		}
-		if r.Actor == nil || r.Actor.Login != owner {
-			return false, xerrors.Wrapf(errLock, "回復の承認の run %d を起動したのが所有者（%s）ではありません", r.ID, owner)
+		if r.Actor == nil || r.Actor.Login == "" {
+			return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の起動した人を読めません", r.ID)
 		}
-		n++
+		if r.Actor.Login == owner {
+			n++
+		}
 	}
 	if n > 1 {
 		return false, xerrors.Wrapf(errLock, "回復の承認が %d 件あります（1件であるべき）", n)
@@ -228,9 +250,20 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 	return n == 1, nil
 }
 
-// noActiveApply は、apply の workflow に、待機中・実行中の run が無いことを確かめます（M4）。
-func noActiveApply(a api) error {
-	for _, s := range []string{"queued", "in_progress", "waiting", "requested", "pending"} {
+// noActiveApply は、apply の workflow に、完了していない run が無いことを確かめます（M4）。since 以降に作られた run を状態で
+// 絞らずに読み、各行の status を見る（状態ごとに分けて問うと、問いの間に状態を移った run を見落とす）。それより前に
+// 作られた run は、状態ごとの問いで拾う。
+func noActiveApply(a api, since string) error {
+	rs, err := runs(a, applyWorkflow, url.Values{"created": {">=" + since}})
+	if err != nil {
+		return err
+	}
+	for _, r := range rs {
+		if r.Status != "completed" {
+			return xerrors.Wrapf(errLock, "apply の run %d が %s です。終わってから受け付けます", r.ID, r.Status)
+		}
+	}
+	for _, s := range activeStatuses {
 		rs, err := runs(a, applyWorkflow, url.Values{"status": {s}})
 		if err != nil {
 			return err
@@ -241,3 +274,6 @@ func noActiveApply(a api) error {
 	}
 	return nil
 }
+
+// activeStatuses は、完了していない run の状態（GitHub の REST の status の値）。
+var activeStatuses = []string{"queued", "in_progress", "waiting", "requested", "pending"}

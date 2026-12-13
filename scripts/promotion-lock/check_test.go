@@ -57,6 +57,15 @@ func Test_gate(t *testing.T) {
 		assert.Contains(t, err.Error(), "L3")
 	})
 
+	t.Run("L3: PR の head が起動の後に進んでいれば受け付けない（古い run の再実行）", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.pulls[0].Head.SHA = otherSHA
+		_, err := gate(w.api(), gateReq())
+		require.ErrorIs(t, err, errLock)
+		assert.Contains(t, err.Error(), "L3")
+	})
+
 	t.Run("L2: apply が失敗していて承認が無ければ受け付けない", func(t *testing.T) {
 		t.Parallel()
 		_, err := gate(failedWorld().api(), gateReq())
@@ -141,7 +150,7 @@ func Test_applyState(t *testing.T) {
 func Test_mergeCheck(t *testing.T) {
 	t.Parallel()
 
-	req := request{branch: "admin", owner: testOwner, pr: testPR, head: headSHA}
+	req := request{branch: "admin", owner: testOwner, pr: testPR, head: headSHA, since: "2026-12-12T00:00:00Z"}
 
 	t.Run("受付の組が今も成り立てば、その組を返す", func(t *testing.T) {
 		t.Parallel()
@@ -198,6 +207,12 @@ func Test_mergeCheck(t *testing.T) {
 		"M4: apply が実行中なら merge しない": {
 			mutate: func(_ *testing.T, w *world) { w.active["in_progress"] = 1 },
 			want:   "M4",
+		},
+		"M4: 窓の中の run が完了していなければ merge しない": {
+			mutate: func(_ *testing.T, w *world) {
+				w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "waiting"}}
+			},
+			want: "M4",
 		},
 		"M5: ほかに open な PR が在れば merge しない": {
 			mutate: func(_ *testing.T, w *world) { w.pulls = append(w.pulls, openPull(13, false)) },
@@ -265,12 +280,20 @@ func Test_gateVerdict(t *testing.T) {
 	t.Run("同じ head の gate の run のうち run_number の最も大きいものの artifact を読む", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld().withArtifact(t, normalVerdict())
-		w.gateRuns = append([]workflowRun{{ID: 1, RunAttempt: 1, RunNumber: 1, HeadSHA: headSHA, Event: "pull_request", Path: ".github/workflows/" + gateWorkflow}}, w.gateRuns...)
+		w.gateRuns = append([]workflowRun{{ID: 1, RunAttempt: 1, RunNumber: 1, HeadSHA: headSHA, Event: "pull_request", Path: ".github/workflows/" + gateWorkflow, Status: "completed"}}, w.gateRuns...)
 		v, err := gateVerdict(w.api(), req)
 		require.NoError(t, err)
 		assert.Equal(t, normalVerdict(), v)
 		assert.Equal(t, 1, w.called("/actions/runs/700/artifacts"))
 		assert.Zero(t, w.called("/actions/runs/1/artifacts"))
+	})
+
+	t.Run("同じ head の run に event の違う記録が混ざれば、古い run へ進まず読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld().withArtifact(t, normalVerdict())
+		w.gateRuns = append(w.gateRuns, workflowRun{ID: 9, RunAttempt: 1, RunNumber: 9, HeadSHA: headSHA, Event: "push", Path: ".github/workflows/" + gateWorkflow, Status: "completed"})
+		_, err := gateVerdict(w.api(), req)
+		require.ErrorIs(t, err, errAPI)
 	})
 
 	t.Run("gate の run が無ければ受け付けない", func(t *testing.T) {

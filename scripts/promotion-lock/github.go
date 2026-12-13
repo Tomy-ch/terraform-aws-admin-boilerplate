@@ -94,6 +94,21 @@ func (a api) one(path string, out any) error {
 	return nil
 }
 
+// page は、u の1頁を out へ decode し、次の頁の URL を返します。空・null は失敗にする。
+func (a api) page(u string, out any) (string, error) {
+	body, next, err := a.g.get(u)
+	if err != nil {
+		return "", err
+	}
+	if trimmed := strings.TrimSpace(string(body)); trimmed == "" || trimmed == "null" {
+		return "", xerrors.Wrapf(errAPI, "%s: 応答が空か null です", u)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return "", xerrors.Wrapf(errAPI, "%s: %v", u, err)
+	}
+	return next, nil
+}
+
 // raw は、頁を持たない資源の本体をそのまま読みます（artifact の zip）。
 func (a api) raw(path string) ([]byte, error) {
 	u := a.base + path

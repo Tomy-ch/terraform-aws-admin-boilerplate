@@ -19,6 +19,7 @@ type request struct {
 	pr     int
 	head   string
 	base   string // gate だけ: 起動の event の base の sha
+	since  string // merge-check だけ: M4 で状態を絞らずに読む run の作成の下限（RFC 3339）
 }
 
 // gate は、admin 宛の Pull Request の受付を判定します（L1・L2・L3・L1′・L4）。成功のときだけ評価した組を返す。
@@ -34,7 +35,7 @@ func gate(a api, r request) (verdict, error) {
 	if err != nil {
 		return verdict{}, err
 	}
-	if err := soleOpen(a, r.branch, r.pr); err != nil {
+	if err := soleOpen(a, r.branch, r.pr, r.head); err != nil {
 		return verdict{}, xerrors.Wrap(err, "L3")
 	}
 	again, err := tip(a, r.branch)
@@ -95,10 +96,10 @@ func mergeCheck(a api, r request) (verdict, error) {
 	if err := sameAttempt(a, r, v); err != nil {
 		return verdict{}, err
 	}
-	if err := noActiveApply(a); err != nil {
+	if err := noActiveApply(a, r.since); err != nil {
 		return verdict{}, xerrors.Wrap(err, "M4")
 	}
-	if err := soleOpen(a, r.branch, r.pr); err != nil {
+	if err := soleOpen(a, r.branch, r.pr, r.head); err != nil {
 		return verdict{}, xerrors.Wrap(err, "M5")
 	}
 	return v, nil
@@ -144,7 +145,10 @@ func gateVerdict(a api, r request) (verdict, error) {
 	}
 	var last *workflowRun
 	for i := range rs {
-		if rs[i].HeadSHA == r.head && rs[i].Path == ".github/workflows/"+gateWorkflow && (last == nil || rs[i].RunNumber > last.RunNumber) {
+		if rs[i].HeadSHA != r.head || rs[i].Event != "pull_request" || rs[i].RunNumber < 1 {
+			return verdict{}, xerrors.Wrapf(errAPI, "head %s の受付の run %d の記録が問いと合いません", r.head, rs[i].ID)
+		}
+		if last == nil || rs[i].RunNumber > last.RunNumber {
 			last = &rs[i]
 		}
 	}
