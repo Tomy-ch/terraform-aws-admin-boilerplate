@@ -298,14 +298,15 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", xerrors.Wrap(errCIState, err.Error())
 	}
-	// -promotion-route の入口は、Pull Request の base がその env のデプロイブランチかで昇格かを決め、昇格なら先行する apply
-	// の版の評価の段を要る。権限の段を要る入口（管理アカウントの identity root の plan）にだけ渡せる。state を書く前に決める。
+	// 権限の段を要る入口（管理アカウントの identity root の plan）は、-promotion-route を必ず受け、Pull Request の base が
+	// その env のデプロイブランチかで昇格かを決める。昇格なら先行する apply の版の評価の段を要る。引数がまとめて欠けた
+	// 入口を、昇格でないものとして通さない。state を書く前に決める。
 	promotion := false
 	switch {
 	case !*byRoute && (lock.present() || *prBaseRef != ""):
 		return "", xerrors.Wrap(errUsage, "promotion-lock の値と -pr-base-ref は、-promotion-route を渡す入口にだけ渡せます")
-	case *byRoute && !permissionsRequired(*mode, *env, *root):
-		return "", xerrors.Wrap(errUsage, "-promotion-route は、権限の段を要る入口（管理アカウントの identity root の plan）にだけ渡せます")
+	case *byRoute != permissionsRequired(*mode, *env, *root):
+		return "", xerrors.Wrap(errUsage, "-promotion-route は、権限の段を要る入口（管理アカウントの identity root の plan）にだけ、必ず渡します")
 	case *byRoute:
 		ref, err := deployBranch(d.root, *env)
 		if err != nil {

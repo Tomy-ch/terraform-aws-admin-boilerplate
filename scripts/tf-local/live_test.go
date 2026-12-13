@@ -445,7 +445,26 @@ func Test_ciRunLive(t *testing.T) {
 		assert.NotEmpty(t, readKnob(t, k, "live.plan"), "版の木の plan の JSON を渡す")
 		assert.Equal(t, []string{stepGitFetch, stepGitRevParse, stepGitArchive, stepCIInit, stepCIPlanNoLock, stepCIShow, stepLiveGoBuild, stepCILivePermissions}, stepsOf(t, k),
 			"fetch した commit を確かめてから取り出し、plan の後に版の木で build して評価する")
+		assert.Contains(t, readKnob(t, k, "build.env"), "GOWORK=off\n", "版の木の go.mod で build する")
 		assert.Contains(t, out.String(), "# 管理アカウントへの昇格（mode normal）。先行する apply: run 42 の試行 1（版 "+liveSHA+"）\n")
+	})
+
+	t.Run("リポジトリ直下と root のディレクトリが相対パスでも（入口の root は .）、作業ディレクトリを絶対パスにして評価する", func(t *testing.T) {
+		t.Parallel()
+
+		d, dir, k := liveDeps(t, treeKnobs(t, treePost))
+		cwd, err := os.Getwd()
+		require.NoError(t, err)
+		rel, err := filepath.Rel(cwd, d.root)
+		require.NoError(t, err)
+		relDir, err := filepath.Rel(cwd, dir)
+		require.NoError(t, err)
+		d.root = rel
+
+		require.NoError(t, ciRunLive(liveState(relDir), d, io.Discard, "tmp/ci-live"))
+		pwd := strings.TrimSpace(readKnob(t, k, "live.pwd"))
+		assert.True(t, filepath.IsAbs(pwd), "評価器を絶対パスの作業ディレクトリで起動する: %s", pwd)
+		assert.Contains(t, readKnob(t, k, "calls.log"), "plan=-out=/", "版の木の root で起動する plan に、絶対パスの置き場を渡す")
 	})
 
 	t.Run("導入前の版は、Pull Request の木の評価器で変更が無いことを先に確かめ、版の木の plan-permissions で評価する", func(t *testing.T) {

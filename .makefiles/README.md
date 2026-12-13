@@ -128,7 +128,9 @@ CI（OIDC で role を assume しての plan と apply）。
 その前に段 `ci-live-permissions` が、直列化の promotion-lock が名指した先行する apply の版の木を取り出し、その木の
 identity root を plan して、その木の評価器で表の全行を CI の role の実際の本文に当てる。昇格かどうかは、
 `tf-local ci-prepare` が Pull Request の base（`GITHUB_BASE_REF`）が管理アカウントのデプロイブランチ（分岐の宣言）かで決め、昇格なら `CI_LOCK_*` の
-promotion-lock の値を要る。通常の昇格（mode が `normal`）でこの段が通ったときだけ、段 `ci-permissions` は本文の
+promotion-lock の値を要り、その版が Pull Request の base（`CI_PR_BASE_SHA`）と同じことを確かめる。版の木が評価器を
+持たない導入前の版は、Pull Request の木の `bootstrap-check live-drift` で版の plan に CI の変更が無いことを先に確かめ、
+その版の `plan-permissions` で評価する。通常の昇格（mode が `normal`）でこの段が通ったときだけ、段 `ci-permissions` は本文の
 決まらない policy の延期を許す。回復の昇格（mode が `recovery`）は、promotion-lock を確かめるだけで先行する版の評価を
 免除し、延期を許さない。identity root の plan の入口
 （`ci-plan-<env>-identity`）と apply の入口（`ci-apply-<env>-identity`）は、

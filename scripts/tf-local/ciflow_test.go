@@ -92,6 +92,7 @@ bootstrap-check-plan-permissions) shift; echo "$*" > "$k/permissions.args"; cp p
 ci-terraform-apply) if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
 bootstrap-check-applied-permissions) shift; echo "$*" > "$k/applied.args"; cp state.json "$k/applied.state"; cp decl.json "$k/applied.decl"; pwd > "$k/applied.pwd" ;;
 bootstrap-check-live-permissions) shift; echo "$*" > "$k/live.args"; cp live.json "$k/live.plan"; pwd > "$k/live.pwd" ;;
+ci-live-go-build) env > "$k/build.env" ;;
 bootstrap-check-live-drift) shift; echo "$*" > "$k/drift.args"; cp live.json "$k/drift.plan" ;;
 bootstrap-check-live-legacy) shift; echo "$*" > "$k/legacy.args"; cp live.json "$k/legacy.plan"; cp tree/conftest/plan/decl.json "$k/legacy.decl" ;;
 s3api-get-object) shift; printf '%s\n' "$@" >> "$k/get.args"; if [ -e "$k/lock.body" ]; then cp "$k/lock.body" lock.json; fi ;;
@@ -227,8 +228,12 @@ func (f *flow) all(mode, root string) error {
 
 func (f *flow) allSteps(mode, root string, permissions bool) error {
 	f.state = filepath.Join(filepath.Dir(f.state), "admin-"+root+".json")
-	if err := f.step("ci-prepare", "-mode", mode, "-project", "tabp", "-env", "admin", "-root", root,
-		"-profile", "tabp-admin-ci-"+mode, "-base", f.base, "-header", f.header, "-state", f.state); err != nil {
+	args := []string{"-mode", mode, "-project", "tabp", "-env", "admin", "-root", root,
+		"-profile", "tabp-admin-ci-" + mode, "-base", f.base, "-header", f.header, "-state", f.state}
+	if mode == ciModePlan && root == "identity" {
+		args = append(args, "-promotion-route", "-pr-base-ref", "release/v0.2.0")
+	}
+	if err := f.step("ci-prepare", args...); err != nil {
 		return err
 	}
 	if err := f.step("ci-init", "-state", f.state); err != nil {
@@ -543,7 +548,7 @@ func Test_ciFinishStep(t *testing.T) {
 	preparedState := func(t *testing.T, established bool, drop bool) *flow {
 		t.Helper()
 		f := newFlow(t, nil)
-		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 			"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
 		require.NoError(t, f.step("ci-init", "-state", f.state))
 		st, err := loadCIState(f.state)
@@ -700,7 +705,7 @@ func Test_ciPrepareStep(t *testing.T) {
 	t.Run("plan の入口は失敗しても outputs に書かない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, map[string]string{stepCallerIdentity + ".rc": "1"})
-		require.Error(t, prepare(f, "-mode", ciModePlan))
+		require.Error(t, prepare(f, "-mode", ciModePlan, "-promotion-route", "-pr-base-ref", "release/v0.2.0"))
 		assert.Empty(t, readKnob(t, filepath.Dir(f.output), "output"))
 	})
 
@@ -716,7 +721,7 @@ func Test_ciPrepareStep(t *testing.T) {
 		want  bool
 		close bool
 	}{
-		"管理アカウントの identity root の plan の入口": {[]string{"-mode", ciModePlan}, true, true},
+		"管理アカウントの identity root の plan の入口": {[]string{"-mode", ciModePlan, "-promotion-route", "-pr-base-ref", "release/v0.2.0"}, true, true},
 		"identity root の apply の入口":         {[]string{"-mode", ciModeApply}, false, true},
 		"identity root の lock を残す入口":        {[]string{"-mode", ciModeHold}, false, false},
 		"workload root の plan の入口":          {[]string{"-mode", ciModePlan, "-root", "workload"}, false, false},
@@ -799,6 +804,14 @@ func Test_ciPrepareStep(t *testing.T) {
 		require.NoError(t, err)
 	})
 
+	t.Run("管理アカウントの identity root の plan の入口に昇格の経路の引数が無ければ、昇格でないとして通さない", func(t *testing.T) {
+		t.Parallel()
+		f := newFlow(t, nil)
+		require.ErrorIs(t, prepare(f, "-mode", ciModePlan), errUsage)
+		assert.NoFileExists(t, f.state)
+		assert.Empty(t, f.calls())
+	})
+
 	t.Run("-permissions のフラグは受けない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
@@ -818,7 +831,7 @@ func Test_ciPrepareStep(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
 		bin := stale(t, f)
-		require.NoError(t, prepare(f, "-mode", ciModePlan))
+		require.NoError(t, prepare(f, "-mode", ciModePlan, "-promotion-route", "-pr-base-ref", "release/v0.2.0"))
 		assert.NoFileExists(t, bin)
 	})
 
@@ -835,7 +848,7 @@ func Test_ciPrepareStep(t *testing.T) {
 		f := newFlow(t, nil)
 		bin := filepath.Join(f.d.root, filepath.FromSlash(bootstrapCheckBin))
 		require.NoError(t, os.MkdirAll(filepath.Join(bin, "x"), 0o700), "中身のあるディレクトリにして消せなくする")
-		require.ErrorIs(t, prepare(f, "-mode", ciModePlan), errCIState)
+		require.ErrorIs(t, prepare(f, "-mode", ciModePlan, "-promotion-route", "-pr-base-ref", "release/v0.2.0"), errCIState)
 		assert.NoFileExists(t, f.state)
 		assert.Empty(t, f.calls())
 	})
@@ -942,7 +955,7 @@ func Test_ciRunInit(t *testing.T) {
 		f := newFlow(t, map[string]string{stepCIInit + ".rc": "1", stepCIInit + ".out": `{"@level":"error","type":"diagnostic","diagnostic":` +
 			`{"severity":"error","summary":"Failed to get existing workspaces: operation error S3: ListObjectsV2, https response error StatusCode: 403, ` +
 			`RequestID: a, HostID: b, api error AccessDenied: arn:aws:iam::` + account + `:role/x","address":""}}` + "\n"})
-		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 			"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
 		require.ErrorIs(t, f.step("ci-init", "-state", f.state), errCIInit)
 		stderr := f.d.stderr.(*bytes.Buffer).String()
@@ -957,7 +970,7 @@ func Test_ciPlanStep(t *testing.T) {
 	t.Run("init が終わっていなければ plan しない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
-		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 			"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
 		require.NoError(t, f.step("ci-plan", "-state", f.state))
 		assert.NotContains(t, f.calls(), "ci-terraform-plan")
@@ -1101,7 +1114,7 @@ func Test_ciPermissionsStep(t *testing.T) {
 	prepared := func(t *testing.T, mutate func(*ciState)) *flow {
 		t.Helper()
 		f := newFlow(t, nil)
-		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 			"-profile", "tabp-admin-ci-plan", "-base", f.base, "-header", f.header, "-state", f.state))
 		require.NoError(t, f.step("ci-init", "-state", f.state))
 		require.NoError(t, f.step("ci-plan", "-state", f.state))
@@ -2230,7 +2243,7 @@ func Test_ciApplyStep(t *testing.T) {
 	t.Run("plan の入口の state は apply しない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
-		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 			"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
 		require.ErrorIs(t, f.step("ci-apply", "-state", f.state, "-timeout", "1s"), errUsage)
 	})

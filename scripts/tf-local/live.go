@@ -193,6 +193,10 @@ func ciRunLive(s ciState, d deps, stdout io.Writer, parent string) error {
 		return err
 	}
 	defer cleanup()
+	// 版の木の root で起動する terraform と、作業ディレクトリの固定名を起動する段に、同じ置き場を渡す。
+	if work, err = filepath.Abs(work); err != nil {
+		return xerrors.Wrap(errCILiveRun, err.Error())
+	}
 
 	tree := filepath.Join(work, "tree")
 	if err := fetchTree(d, s.Lock.HeadSHA, tree); err != nil {
@@ -205,16 +209,21 @@ func ciRunLive(s ciState, d deps, stdout io.Writer, parent string) error {
 	if err := livePlan(s, d, filepath.Join(tree, rel), work, filepath.Join(work, "live.json")); err != nil {
 		return err
 	}
-	if err := runQuiet(d, filepath.Join(tree, "scripts"), d.environ, stepLiveGoBuild); err != nil {
+	// 版の木の go.mod で build する（外の Go workspace の置き換えを受けない）。
+	if err := runQuiet(d, filepath.Join(tree, "scripts"), append(slices.Clone(d.environ), "GOWORK=off"), stepLiveGoBuild); err != nil {
 		return errors.Join(errCILiveRun, xerrors.Wrap(err, "版の木の評価器を build できない"))
 	}
-	if _, err := os.Stat(filepath.Join(tree, "scripts", "bootstrap-check", "live.go")); err == nil {
+	_, err = os.Stat(filepath.Join(tree, "scripts", "bootstrap-check", "live.go"))
+	switch {
+	case err == nil:
 		_, err := liveVerdict(runLiveTool(s, d, stdout, work, stepCILivePermissions, s.Project, s.Region, s.Lock.RunID, s.Lock.RunAttempt, s.Lock.HeadSHA))
 
 		return err
+	case errors.Is(err, os.ErrNotExist):
+		return runLegacy(s, d, stdout, work)
+	default:
+		return xerrors.Wrapf(errCILiveRun, "版の木の評価器の有無を決められない: %v", err)
 	}
-
-	return runLegacy(s, d, stdout, work)
 }
 
 // runLegacy は、評価器（live.go）を持たない版の木を評価します。構造の宣言（policy_structures）も無ければ導入前の版とし、
