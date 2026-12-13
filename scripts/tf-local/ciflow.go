@@ -573,7 +573,17 @@ func ciPlanStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if s.Stage != "" || !slices.Contains(s.Done, stageInit) {
 		return "前の段が終わっていないので plan しません", nil
 	}
+	var firstDiag []string
+	if retry {
+		if d.now == nil || retryDeadline(s).Sub(d.now()) < retryMinimum {
+			return "", s.refuseRetry(statePath, "job の残りの時間が足りません", nil)
+		}
+		firstDiag = append(slices.Clone(s.Diag), retryRecordPrefix+"以下の plan の要約と変わる resource の一覧は2回目の plan のもの")
+	}
 	summary, err := ciRunPlan(&s, d, stdout)
+	if retry {
+		s.Diag = append(firstDiag, s.Diag...)
+	}
 	if err != nil && retry {
 		return "", s.refuseRetry(statePath, "2回目の plan が失敗しました", err)
 	}
@@ -1243,6 +1253,18 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 		return "", err
 	}
 	s.ApplyEnded = unixNow(d)
+	// 終了コード 0 の後に記録や出力で落ちても、適用は終わっている。失敗の種類を applied にして先に残す（revert しない）。
+	if code == 0 {
+		s.Applied = true
+		s.Stage = ""
+		s.fail("applied")
+		if retry {
+			s.Retry = retryDone
+		}
+		if err := s.save(statePath); err != nil {
+			return "", err
+		}
+	}
 	if _, err := fmt.Fprintf(stdout, "apply の終了コード: %d\n", code); err != nil {
 		return "", err
 	}
@@ -1261,6 +1283,10 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	s.Stage = ""
 	kind := failureKind(stageApply, code, out)
 	if kind != "applied" {
+		// やり直しの apply は初回の apply の後なので、lock で落ちても初回の apply の失敗として残す（打ち切りはそのまま）。
+		if retry && kind != "timeout" {
+			kind = stageApply
+		}
 		s.fail(kind)
 		s.Established = true
 		if retry {

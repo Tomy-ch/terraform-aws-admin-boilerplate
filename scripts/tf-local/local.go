@@ -93,6 +93,11 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin")
 	case stepGitRevParse:
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}")
+	case stepRetryHead:
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}")
+	case stepRetryRemote:
+		// checkout が残した origin（資格情報を持たない）の、ブランチの先頭の一覧。
+		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "ls-remote", "--heads", "origin")
 	case stepGitCatFile:
 		// object の名前は stdin の1行（<commit>:<path>）。
 		cmd = exec.CommandContext(ctx, "git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch")

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -22,6 +23,7 @@ const (
 	retryPolicyAdr    = retryModule + "aws_iam_policy.audit_evidence_read[0]"
 	retryRoleAdr      = retryModule + `aws_iam_role.this["apply"]`
 	retryRoleName     = "tabp-log-archive-ci-apply"
+	retryProfile      = "tabp-log-archive-ci-apply-identity"
 	retryRoleArnValue = "arn:aws:iam::123456789012:role/" + retryRoleName
 	retryOldARN       = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload"
 	retryNewARN       = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read"
@@ -66,8 +68,8 @@ func retryFirstPlan(t *testing.T) string {
 	return retryJSON(t, map[string]any{
 		"format_version": "1.2",
 		"resource_changes": []any{
-			retryRC(retryInlineAdr, inlinePolicyType, []string{"update"}, map[string]any{"policy": retryDoc(t, retryOldARN)},
-				map[string]any{"policy": retryDoc(t, retryOldARN, retryNewARN)}, nil),
+			retryRC(retryInlineAdr, inlinePolicyType, []string{"update"}, map[string]any{"policy": retryDoc(t, retryOldARN), "role": retryProfile},
+				map[string]any{"policy": retryDoc(t, retryOldARN, retryNewARN), "role": retryProfile}, nil),
 			retryRC(retryPolicyAdr, managedPolicyType, []string{"create"}, nil, map[string]any{"name": "x"}, map[string]any{"arn": true}),
 			retryRC(retryAttachAdr, attachmentType, []string{"create"}, nil, map[string]any{"role": retryRoleName}, map[string]any{"policy_arn": true}),
 		},
@@ -125,27 +127,18 @@ func retryDiag(t *testing.T, address, detail string) string {
 func retryStream(t *testing.T) string {
 	t.Helper()
 	return strings.Join([]string{
+		retryHook("apply_start", retryInlineAdr),
 		retryHook("apply_complete", retryInlineAdr),
 		retryHook("apply_complete", retryPolicyAdr),
+		retryHook("apply_start", retryAttachAdr),
 		retryHook("apply_errored", retryAttachAdr),
 		retryDiag(t, retryAttachAdr, retrySDKDeny),
 	}, "\n") + "\n"
 }
 
-// retryGit は、checkout の commit と ls-remote の先頭を返す git の stub です。
-func retryGit(head, remote string) func(args ...string) (string, error) {
-	return func(args ...string) (string, error) {
-		switch args[0] {
-		case "rev-parse":
-			return head + "\n", nil
-		case "ls-remote":
-			if remote == "" {
-				return "", errExec
-			}
-			return remote + "\trefs/heads/log-archive\n", nil
-		}
-		return "", errExec
-	}
+// retryRemote は、ls-remote の応答です。
+func retryRemote(sha string) string {
+	return sha + "\trefs/heads/main\n" + sha + "\trefs/heads/log-archive\n"
 }
 
 type retryFlow struct {
@@ -163,18 +156,20 @@ func newRetryFlow(t *testing.T, knobs map[string]string) *retryFlow {
 		stepCIApply + ".1.out":    retryStream(t),
 		stepCIApply + ".1.rc":     "1",
 		stepCIApply + ".2.out":    `{"@level":"info","type":"log"}` + "\n",
+		stepRetryHead + ".out":    commitSHA + "\n",
+		stepRetryRemote + ".out":  retryRemote(commitSHA),
 	}
 	for k, v := range knobs {
 		defaults[k] = v
 	}
 	f := &retryFlow{flow: memberFlowWith(t, "log-archive", "identity", defaults)}
-	f.d.environ = append(f.d.environ, "GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA="+commitSHA)
-	f.d.git = retryGit(commitSHA, commitSHA)
+	f.d.environ = append(f.d.environ, "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA="+commitSHA)
+
 	clock := time.Unix(1_800_000_000, 0)
 	f.d.now = func() time.Time { return clock }
 	f.d.sleep = func(d time.Duration) { f.slept = append(f.slept, d); clock = clock.Add(d) }
 	require.NoError(t, f.step("ci-prepare", "-mode", ciModeApply, "-project", "tabp", "-env", "log-archive", "-root", "identity",
-		"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
+		"-profile", retryProfile, "-base", f.base, "-header", f.header, "-state", f.state))
 	require.NoError(t, f.step("ci-init", "-state", f.state))
 	require.NoError(t, f.step("ci-plan", "-state", f.state))
 	require.NoError(t, f.step("ci-policy", f.policyArgs()...))
@@ -254,8 +249,7 @@ func Test_ciRetryArmStep(t *testing.T) {
 
 	t.Run("待った後に起動した commit がブランチの先頭でなくなっていれば、plan し直さない", func(t *testing.T) {
 		t.Parallel()
-		f := newRetryFlow(t, nil)
-		f.d.git = retryGit(commitSHA, strings.Repeat("b", 40))
+		f := newRetryFlow(t, map[string]string{stepRetryRemote + ".out": retryRemote(strings.Repeat("b", 40))})
 		require.ErrorIs(t, f.retry(), errRetryRefused)
 		assert.Equal(t, 1, strings.Count(f.calls(), stepCIPlanLock+" "))
 		assert.Equal(t, stageApply, f.loaded().Stage)
@@ -344,20 +338,20 @@ func Test_ciRetryHeadStep(t *testing.T) {
 		dir := t.TempDir()
 		statePath := filepath.Join(dir, "s.json")
 		require.NoError(t, ciState{Mode: ciModeApply, Root: "dev-identity", Dir: dir, Out: filepath.Join(dir, "out")}.save(statePath))
-		called := false
+		tool, k := fakeFlow(t, nil)
 		d := testDeps(nil)
-		d.git = func(...string) (string, error) { called = true; return "", nil }
+		d.tool = tool
 		got, err := ciRetryHeadStep([]string{"-state", statePath}, d)
 		require.NoError(t, err)
 		assert.Equal(t, "やり直しの対象ではありません", got)
-		assert.False(t, called)
+		assert.Empty(t, readKnob(t, k, "calls.log"))
 	})
 
 	t.Run("先頭が動いていれば、印を外して初回の apply の失敗にする", func(t *testing.T) {
 		t.Parallel()
 		f := newRetryFlow(t, nil)
+		require.NoError(t, os.WriteFile(filepath.Join(f.k, stepRetryRemote+".out"), []byte(retryRemote(strings.Repeat("b", 40))), 0o600))
 		require.NoError(t, f.step("ci-retry-arm", "-state", f.state))
-		f.d.git = retryGit(commitSHA, strings.Repeat("b", 40))
 		require.ErrorIs(t, f.step("ci-retry-head", "-state", f.state), errRetryRefused)
 		s := f.loaded()
 		assert.Equal(t, retryRefused, s.Retry)
@@ -432,7 +426,7 @@ func Test_retryApplyGate(t *testing.T) {
 }
 
 func retryState() ciState {
-	return ciState{Mode: ciModeApply, Root: "log-archive-identity", Stage: stageApply, Established: true}
+	return ciState{Mode: ciModeApply, Root: "log-archive-identity", Profile: retryProfile, Stage: stageApply, Established: true}
 }
 
 func Test_retryEligible(t *testing.T) {
@@ -447,6 +441,9 @@ func Test_retryEligible(t *testing.T) {
 	})
 
 	cases := map[string]string{
+		"付与の要求が inline policy の更新の完了より前に始まっていれば対象外": strings.Join([]string{retryHook("apply_start", retryAttachAdr),
+			retryHook("apply_complete", retryInlineAdr), retryHook("apply_complete", retryPolicyAdr),
+			retryHook("apply_errored", retryAttachAdr), retryDiag(t, retryAttachAdr, retrySDKDeny)}, "\n"),
 		"拒否が inline policy の更新より前にあれば対象外": strings.Join([]string{retryHook("apply_errored", retryAttachAdr), retryDiag(t, retryAttachAdr, retrySDKDeny),
 			retryHook("apply_complete", retryInlineAdr), retryHook("apply_complete", retryPolicyAdr)}, "\n"),
 		"inline policy の更新が終わっていなければ対象外": strings.Join([]string{retryHook("apply_complete", retryPolicyAdr),
@@ -469,6 +466,14 @@ func Test_retryEligible(t *testing.T) {
 			assert.Nil(t, got)
 		})
 	}
+
+	t.Run("更新した inline policy が apply を行う role のものでなければ対象外", func(t *testing.T) {
+		t.Parallel()
+		s := retryState()
+		s.Profile = "tabp-log-archive-ci-apply"
+		_, reason := retryEligible(s, first, []byte(retryStream(t)))
+		assert.NotEmpty(t, reason)
+	})
 
 	t.Run("初回の失敗が判定に届いていなければ対象外", func(t *testing.T) {
 		t.Parallel()
@@ -628,6 +633,15 @@ func Test_retryPolicyRef(t *testing.T) {
 		assert.False(t, ok)
 	})
 
+	t.Run("別の管理 policy の resource を参照していれば決められない", func(t *testing.T) {
+		t.Parallel()
+		var q retryPlan
+		require.NoError(t, json.Unmarshal([]byte(`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role_policy_attachment.r",`+
+			`"expressions":{"policy_arn":{"references":["aws_iam_policy.a[0].arn","aws_iam_policy.a","aws_iam_policy.b"]}}}]}}}`), &q))
+		_, ok := retryPolicyRef(q, "aws_iam_role_policy_attachment.r[0]")
+		assert.False(t, ok)
+	})
+
 	t.Run("index の無い参照が1つなら、その resource の address にする", func(t *testing.T) {
 		t.Parallel()
 		var q retryPlan
@@ -666,12 +680,13 @@ func Test_stripKey(t *testing.T) {
 func Test_parseApplyEvents(t *testing.T) {
 	t.Parallel()
 	ev := parseApplyEvents([]byte(retryStream(t) + "not json\n"))
-	assert.Equal(t, map[string]int{retryInlineAdr: 1, retryPolicyAdr: 2}, ev.Completed)
-	assert.Equal(t, []indexedAddress{{Address: retryAttachAdr, Index: 3}}, ev.Errored)
+	assert.Equal(t, map[string]int{retryInlineAdr: 1, retryAttachAdr: 4}, ev.Started)
+	assert.Equal(t, map[string]int{retryInlineAdr: 2, retryPolicyAdr: 3}, ev.Completed)
+	assert.Equal(t, []indexedAddress{{Address: retryAttachAdr, Index: 5}}, ev.Errored)
 	require.Len(t, ev.Denies, 1)
 	assert.Equal(t, retryAttachAdr, ev.Denies[0].Address)
 	assert.Equal(t, "implicit:identity-based", ev.Denies[0].Fields["reason"])
-	assert.Equal(t, 4, ev.Denies[0].Index)
+	assert.Equal(t, 6, ev.Denies[0].Index)
 	assert.Equal(t, 1, ev.ErrorLines)
 	assert.Equal(t, 1, ev.Unparsed)
 }
@@ -711,41 +726,81 @@ func Test_retryDeadline(t *testing.T) {
 	assert.Less(t, retryWait+retryMinimum, applyJobTimeout-retrySetupAllowance-retryFinishReserve)
 }
 
+func retryHeadDeps(t *testing.T, environ []string, head, remote string) (ciState, deps) {
+	t.Helper()
+	tool, _ := fakeFlow(t, map[string]string{stepRetryHead + ".out": head + "\n", stepRetryRemote + ".out": remote, stepRetryRemote + ".stderr": "remote: secret-ish text\n"})
+	out := fileWith(t, "")
+	return ciState{Out: out}, deps{environ: append([]string{"PATH=" + os.Getenv("PATH")}, environ...), readFile: os.ReadFile, tool: tool, root: t.TempDir()}
+}
+
 func Test_retryHeadCurrent(t *testing.T) {
 	t.Parallel()
-	env := []string{"GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA=" + commitSHA}
+	push := []string{"GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA=" + commitSHA}
 
 	t.Run("push の契機で、checkout の commit が起動した commit で、ブランチの先頭なら空", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, retryHeadCurrent(deps{environ: env, git: retryGit(commitSHA, commitSHA)}))
+		s, d := retryHeadDeps(t, push, commitSHA, retryRemote(commitSHA))
+		assert.Empty(t, retryHeadCurrent(s, d))
 	})
 
 	t.Run("Pull Request の契機は、merge の commit ではなく event の head の commit と head のブランチを比べる", func(t *testing.T) {
 		t.Parallel()
 		event := fileWith(t, `{"pull_request":{"head":{"sha":"`+commitSHA+`"}}}`)
-		pr := []string{"GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_REF_NAME=12/merge",
-			"GITHUB_SHA=" + strings.Repeat("m", 40), "GITHUB_EVENT_PATH=" + event}
-		assert.Empty(t, retryHeadCurrent(deps{environ: pr, readFile: os.ReadFile, git: retryGit(commitSHA, commitSHA)}))
-		assert.NotEmpty(t, retryHeadCurrent(deps{environ: pr, readFile: os.ReadFile, git: retryGit(commitSHA, strings.Repeat("b", 40))}))
+		pr := []string{"GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_REF_NAME=12/merge",
+			"GITHUB_SHA=" + strings.Repeat("e", 40), "GITHUB_EVENT_PATH=" + event}
+		s, d := retryHeadDeps(t, pr, commitSHA, retryRemote(commitSHA))
+		assert.Empty(t, retryHeadCurrent(s, d))
+		s, d = retryHeadDeps(t, pr, commitSHA, retryRemote(strings.Repeat("b", 40)))
+		assert.NotEmpty(t, retryHeadCurrent(s, d))
 	})
 
 	t.Run("Pull Request の event を読めなければ理由を返す", func(t *testing.T) {
 		t.Parallel()
-		pr := []string{"GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_EVENT_PATH=/nonexistent"}
-		assert.NotEmpty(t, retryHeadCurrent(deps{environ: pr, readFile: os.ReadFile, git: retryGit(commitSHA, commitSHA)}))
+		pr := []string{"GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_EVENT_PATH=/nonexistent"}
+		s, d := retryHeadDeps(t, pr, commitSHA, retryRemote(commitSHA))
+		assert.NotEmpty(t, retryHeadCurrent(s, d))
 	})
 
-	for name, d := range map[string]deps{
-		"ブランチの先頭が動いていれば理由を返す":         {environ: env, git: retryGit(commitSHA, strings.Repeat("b", 40))},
-		"checkout の commit が違えば理由を返す": {environ: env, git: retryGit(strings.Repeat("c", 40), commitSHA)},
-		"ls-remote が落ちれば理由を返す":        {environ: env, git: retryGit(commitSHA, "")},
-		"起動した commit が分からなければ理由を返す":   {environ: nil, git: retryGit(commitSHA, commitSHA)},
+	for name, c := range map[string]struct {
+		environ      []string
+		head, remote string
+	}{
+		"ブランチの先頭が動いていれば理由を返す":         {push, commitSHA, retryRemote(strings.Repeat("b", 40))},
+		"checkout の commit が違えば理由を返す": {push, strings.Repeat("c", 40), retryRemote(commitSHA)},
+		"ブランチが無ければ理由を返す":              {push, commitSHA, commitSHA + "\trefs/heads/main\n"},
+		"起動した commit が分からなければ理由を返す":   {nil, commitSHA, retryRemote(commitSHA)},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.NotEmpty(t, retryHeadCurrent(d))
+			s, d := retryHeadDeps(t, c.environ, c.head, c.remote)
+			assert.NotEmpty(t, retryHeadCurrent(s, d))
 		})
 	}
+}
+
+func Test_retryGitStep(t *testing.T) {
+	t.Parallel()
+
+	t.Run("stdout を返し、stderr は公開のログに出さず全文に足す", func(t *testing.T) {
+		t.Parallel()
+		s, d := retryHeadDeps(t, nil, commitSHA, retryRemote(commitSHA))
+		var stderr bytes.Buffer
+		d.stderr = &stderr
+		got, err := retryGitStep(s, d, d.environ, stepRetryRemote)
+		require.NoError(t, err)
+		assert.Equal(t, retryRemote(commitSHA), got)
+		assert.Empty(t, stderr.String())
+		body, rerr := os.ReadFile(s.Out)
+		require.NoError(t, rerr)
+		assert.Contains(t, string(body), "secret-ish text")
+	})
+
+	t.Run("0 以外で終われば error", func(t *testing.T) {
+		t.Parallel()
+		tool, _ := fakeFlow(t, map[string]string{stepRetryRemote + ".rc": "128"})
+		_, err := retryGitStep(ciState{Out: fileWith(t, "")}, deps{environ: []string{"PATH=" + os.Getenv("PATH")}, tool: tool, root: t.TempDir()}, nil, stepRetryRemote)
+		require.Error(t, err)
+	})
 }
 
 func Test_retryPlanCheck(t *testing.T) {
@@ -782,6 +837,25 @@ func Test_retryPlanCheck(t *testing.T) {
 			assert.NotEmpty(t, retryPlanCheck(first, []byte(second), target()))
 		})
 	}
+
+	t.Run("no-op の import か移動があれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		moved := retryRC(retryModule+"aws_iam_policy.moved", managedPolicyType, []string{"no-op"}, nil, nil, nil)
+		moved["previous_address"] = retryModule + "aws_iam_policy.old"
+		imported := retryRC(retryModule+"aws_iam_policy.imported", managedPolicyType, []string{"no-op"}, nil, nil, nil)
+		imported["change"].(map[string]any)["importing"] = map[string]any{"id": "x"}
+		for _, rc := range []any{moved, imported} {
+			assert.NotEmpty(t, retryPlanCheck(first, []byte(retrySecondPlan(t, newDoc, []any{rc, attach(retryRoleName, retryNewARN)})), target()))
+		}
+	})
+
+	t.Run("provider の action を起動する plan は理由を返す", func(t *testing.T) {
+		t.Parallel()
+		var p map[string]any
+		require.NoError(t, json.Unmarshal([]byte(retrySecondPlan(t, newDoc, nil)), &p))
+		p["action_invocations"] = []any{map[string]any{"address": "action.x.y"}}
+		assert.NotEmpty(t, retryPlanCheck(first, []byte(retryJSON(t, p)), target()))
+	})
 
 	t.Run("drift があれば理由を返す", func(t *testing.T) {
 		t.Parallel()
@@ -834,15 +908,70 @@ func Test_retryAllowAdded(t *testing.T) {
 			[]retryTarget{{Address: retryAttachAdr, Role: retryRoleName, PolicyARN: retryOldARN}}))
 	})
 
-	t.Run("評価できない文書なら理由を返す", func(t *testing.T) {
+	t.Run("2回目の plan に残っていない拒否も含め、拒まれた付与のすべてを評価する", func(t *testing.T) {
 		t.Parallel()
-		assert.NotEmpty(t, retryAllowAdded(first, state(`{"Statement":[{"Effect":"Allow","NotAction":"iam:Get*","Resource":"*"}]}`), targets))
+		both := append(slices.Clone(targets), retryTarget{Address: "b", Role: retryRoleName, PolicyARN: "arn:aws:iam::123456789012:policy/unrelated"})
+		assert.NotEmpty(t, retryAllowAdded(first, state(retryDoc(t, retryOldARN, retryNewARN)), both))
+	})
+
+	t.Run("state の文書が初回の plan の更新後の文書と違えば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.NotEmpty(t, retryAllowAdded(first, state(retryDoc(t, retryNewARN)), targets))
+	})
+
+	t.Run("拒まれた付与が無ければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.NotEmpty(t, retryAllowAdded(first, state(retryDoc(t, retryOldARN, retryNewARN)), nil))
 	})
 
 	t.Run("state に inline policy が無ければ理由を返す", func(t *testing.T) {
 		t.Parallel()
 		assert.NotEmpty(t, retryAllowAdded(first, map[string]retryStateResource{}, targets))
 	})
+}
+
+func Test_retryAllowPrecheck(t *testing.T) {
+	t.Parallel()
+	var p retryPlan
+	require.NoError(t, json.Unmarshal([]byte(retryFirstPlan(t)), &p))
+	inline, reason := retryInline(p)
+	require.Empty(t, reason)
+
+	t.Run("ARN の決まった付与に、更新が Allow を足していれば空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, retryAllowPrecheck(p, inline, []retryTarget{{Role: retryRoleName, PolicyARN: retryNewARN}}))
+	})
+
+	t.Run("ARN の決まった付与を、更新前から許していれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.NotEmpty(t, retryAllowPrecheck(p, inline, []retryTarget{{Role: retryRoleName, PolicyARN: retryOldARN}}))
+	})
+
+	t.Run("ARN の決まらない付与は、ここでは判定しない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, retryAllowPrecheck(p, inline, []retryTarget{{Role: retryRoleName, PolicyRef: retryPolicyAdr}}))
+	})
+
+	t.Run("文書が変わらない更新は理由を返す", func(t *testing.T) {
+		t.Parallel()
+		same := inline
+		same.Change.After = map[string]any{"policy": inline.Change.Before["policy"]}
+		assert.NotEmpty(t, retryAllowPrecheck(p, same, nil))
+	})
+}
+
+func Test_retryAllowDiff(t *testing.T) {
+	t.Parallel()
+	assert.Empty(t, retryAllowDiff(retryDoc(t, retryOldARN), retryDoc(t, retryNewARN), retryRoleArnValue, retryNewARN))
+	assert.NotEmpty(t, retryAllowDiff(retryDoc(t, retryNewARN), retryDoc(t, retryNewARN), retryRoleArnValue, retryNewARN))
+	assert.NotEmpty(t, retryAllowDiff(retryDoc(t, retryOldARN), retryDoc(t, retryOldARN), retryRoleArnValue, retryNewARN))
+	assert.NotEmpty(t, retryAllowDiff("{", retryDoc(t, retryNewARN), retryRoleArnValue, retryNewARN))
+}
+
+func Test_canonicalJSON(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, canonicalJSON(`{"b":1,"a":[2]}`), canonicalJSON("{ \"a\": [2],\n \"b\": 1 }"))
+	assert.Equal(t, "{", canonicalJSON("{"))
 }
 
 func Test_retryRoleARN(t *testing.T) {
@@ -866,6 +995,15 @@ func Test_collectState(t *testing.T) {
 	assert.Contains(t, into, "module.m.b")
 }
 
+// retryWithDeny は、retryDoc(retryNewARN) に action の Deny の文を足した文書です。
+func retryWithDeny(t *testing.T, action string) string {
+	t.Helper()
+	var doc map[string]any
+	require.NoError(t, json.Unmarshal([]byte(retryDoc(t, retryNewARN)), &doc))
+	doc["Statement"] = append(doc["Statement"].([]any), map[string]any{"Effect": "Deny", "Action": action, "Resource": "*"})
+	return retryJSON(t, doc)
+}
+
 func Test_policyAllowsAttach(t *testing.T) {
 	t.Parallel()
 
@@ -873,17 +1011,19 @@ func Test_policyAllowsAttach(t *testing.T) {
 		doc, policy string
 		allowed, ok bool
 	}{
-		"条件の ARN に当たれば許す":            {retryDoc(t, retryNewARN), retryNewARN, true, true},
-		"条件の ARN に当たらなければ許さない":       {retryDoc(t, retryOldARN), retryNewARN, false, true},
-		"空の文書は許さない":                  {"", retryNewARN, false, true},
-		"wildcard の条件も照らす":           {strings.Replace(retryDoc(t, retryOldARN), retryOldARN, "arn:aws:iam::123456789012:policy/tabp-*", 1), retryNewARN, true, true},
-		"Statement が1つの object でも読む": {`{"Statement":{"Effect":"Allow","Action":"iam:*","Resource":"*"}}`, retryNewARN, true, true},
-		"Action が当たらなければ許さない":        {`{"Statement":[{"Effect":"Allow","Action":"iam:Get*","Resource":"*"}]}`, retryNewARN, false, true},
-		"Resource が当たらなければ許さない":      {`{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"arn:aws:iam::123456789012:role/x"}]}`, retryNewARN, false, true},
-		"Deny の文は Allow に数えない":       {`{"Statement":[{"Effect":"Deny","Action":"iam:*","Resource":"*"}]}`, retryNewARN, false, true},
-		"NotAction の Allow は評価できない":  {`{"Statement":[{"Effect":"Allow","NotAction":"s3:*","Resource":"*"}]}`, retryNewARN, false, false},
-		"ほかの条件の鍵は評価できない":             {`{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*","Condition":{"StringEquals":{"aws:ResourceTag/x":"y"}}}]}`, retryNewARN, false, false},
-		"読めない JSON は評価できない":          {"{", retryNewARN, false, false},
+		"条件の ARN に当たれば許す":              {retryDoc(t, retryNewARN), retryNewARN, true, true},
+		"条件の ARN に当たらなければ許さない":         {retryDoc(t, retryOldARN), retryNewARN, false, true},
+		"空の文書は許さない":                    {"", retryNewARN, false, true},
+		"wildcard の条件も照らす":             {strings.Replace(retryDoc(t, retryOldARN), retryOldARN, "arn:aws:iam::123456789012:policy/tabp-*", 1), retryNewARN, true, true},
+		"Statement が1つの object でも読む":   {`{"Statement":{"Effect":"Allow","Action":"iam:*","Resource":"*"}}`, retryNewARN, true, true},
+		"Action が当たらなければ許さない":          {`{"Statement":[{"Effect":"Allow","Action":"iam:Get*","Resource":"*"}]}`, retryNewARN, false, true},
+		"Resource が当たらなければ許さない":        {`{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"arn:aws:iam::123456789012:role/x"}]}`, retryNewARN, false, true},
+		"対象に当たりうる Deny があれば評価できない":     {retryWithDeny(t, "iam:*"), retryNewARN, false, false},
+		"対象に当たらない Deny は許可を妨げない":       {retryWithDeny(t, "s3:*"), retryNewARN, true, true},
+		"Resource の policy の変数は評価できない": {`{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"arn:aws:iam::${aws:PrincipalAccount}:role/*"}]}`, retryNewARN, false, false},
+		"NotAction の Allow は評価できない":    {`{"Statement":[{"Effect":"Allow","NotAction":"s3:*","Resource":"*"}]}`, retryNewARN, false, false},
+		"ほかの条件の鍵は評価できない":               {`{"Statement":[{"Effect":"Allow","Action":"iam:*","Resource":"*","Condition":{"StringEquals":{"aws:ResourceTag/x":"y"}}}]}`, retryNewARN, false, false},
+		"読めない JSON は評価できない":            {"{", retryNewARN, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

@@ -2,16 +2,20 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 	"strings"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
+	"terraform-aws-boilerplate/scripts/lib/gitenv"
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
+	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -27,7 +31,9 @@ const (
 	// 通った）を分に切り上げた運用の値で、反映を保証しない。
 	retryWait = 7 * time.Minute
 	// retrySetupAllowance は、job の始まりから ci-prepare までに見込む時間。prepare の時刻から job の残りを見積もる。
-	retrySetupAllowance = 5 * time.Minute
+	// job の始まりの時刻は job の中から読めないので、runner の準備・checkout・道具の準備・資格情報の取得に見込む上限で
+	// 引く。超えたときは job の timeout が先に来うる（保証しないこと）。
+	retrySetupAllowance = 8 * time.Minute
 	// retryFinishReserve は、2回目の apply の後に、state の書き戻しと lock の解放、全文の upload と finish に残す時間。
 	retryFinishReserve = 3 * time.Minute
 	// retryMinimum は、待った後の plan・Policy・apply に最低限要る時間。足りなければやり直さない。
@@ -50,6 +56,10 @@ const (
 	retryDenyOperation = "AttachRolePolicy"
 	retryDenyCode      = "AccessDenied"
 	retryDenyReason    = "implicit:identity-based"
+
+	// stepRetryHead と stepRetryRemote は、ci-retry-head が起動する git。どちらも引数を固定し、stderr は全文にだけ書く。
+	stepRetryHead   = "git-rev-parse-head-retry"
+	stepRetryRemote = "git-ls-remote-heads-origin"
 )
 
 var errRetryRefused = xerrors.New("❌ やり直しの条件を確かめられないので apply しません（理由は上の行）")
@@ -106,7 +116,9 @@ type retryConfigModule struct {
 type retryPlan struct {
 	ResourceChanges []retryChange `json:"resource_changes"`
 	ResourceDrift   []retryChange `json:"resource_drift"`
-	OutputChanges   map[string]struct {
+	// ActionInvocations は、plan が起動を予定した provider の action。やり直しでは1つも許さない。
+	ActionInvocations []json.RawMessage `json:"action_invocations"`
+	OutputChanges     map[string]struct {
 		Actions []string `json:"actions"`
 	} `json:"output_changes"`
 	PriorState *struct {
@@ -121,7 +133,8 @@ type retryPlan struct {
 
 // applyEvents は、apply の `-json` の stream のうち、やり直しの判定が読む事実です。Index は stream の行の順。
 type applyEvents struct {
-	// Completed は、apply_complete の address と、その最初の行の順。
+	// Started と Completed は、apply_start と apply_complete の address と、その最初の行の順。
+	Started   map[string]int
 	Completed map[string]int
 	// Errored は、apply_errored の address と行の順。
 	Errored []indexedAddress
@@ -219,7 +232,7 @@ func ciRetryHeadStep(args []string, d deps) (string, error) {
 	if s.Retry != retryArmed {
 		return "やり直しの対象ではありません", nil
 	}
-	if reason := retryHeadCurrent(d); reason != "" {
+	if reason := retryHeadCurrent(s, d); reason != "" {
 		return "", s.refuseRetry(statePath, reason, nil)
 	}
 
@@ -284,6 +297,9 @@ func retryEligible(s ciState, first, stream []byte) ([]retryTarget, string) {
 	if reason != "" {
 		return nil, reason
 	}
+	if role, _ := inline.Change.After["role"].(string); role == "" || role != s.Profile {
+		return nil, "更新した inline policy が apply を行う role のものではありません"
+	}
 	updated, ok := ev.Completed[inline.Address]
 	if !ok {
 		return nil, "自分の inline policy の更新が終わっていません"
@@ -301,7 +317,7 @@ func retryEligible(s ciState, first, stream []byte) ([]retryTarget, string) {
 		if !retryDenyMatches(deny.Fields) {
 			return nil, "付与の identity-based の拒否でない error があります"
 		}
-		if deny.Address == "" || seen[deny.Address] || !errored[deny.Address] || deny.Index < updated {
+		if started, ok := ev.Started[deny.Address]; deny.Address == "" || seen[deny.Address] || !errored[deny.Address] || !ok || started < updated {
 			return nil, "拒否の対象か順を確かめられません"
 		}
 		seen[deny.Address] = true
@@ -321,8 +337,71 @@ func retryEligible(s ciState, first, stream []byte) ([]retryTarget, string) {
 			return nil, "拒否の対象か順を確かめられません"
 		}
 	}
+	if reason := retryAllowPrecheck(plan, inline, targets); reason != "" {
+		return nil, reason
+	}
 
 	return targets, ""
+}
+
+// retryAllowPrecheck は、待つ前に、初回の plan だけで決まる付与について、inline policy の更新がその付与への Allow を足した
+// ものかを確かめます。付ける policy の ARN が初回の plan で決まらない付与は、2回目の plan の state で retryPlanCheck が
+// 確かめる。更新後の文書が初回の plan で決まらなければ、ここでは判定しない。
+func retryAllowPrecheck(plan retryPlan, inline retryChange, targets []retryTarget) string {
+	before, _ := inline.Change.Before["policy"].(string)
+	after, ok := inline.Change.After["policy"].(string)
+	if !ok {
+		return ""
+	}
+	if canonicalJSON(before) == canonicalJSON(after) {
+		return "初回の plan が自分の inline policy の文書を変えていません"
+	}
+	state := map[string]retryStateResource{}
+	if plan.PriorState != nil {
+		collectState(plan.PriorState.Values.RootModule, state)
+	}
+	for _, t := range targets {
+		if t.PolicyARN == "" {
+			continue
+		}
+		roleARN, reason := retryRoleARN(state, t.Role)
+		if reason != "" {
+			return reason
+		}
+		if reason := retryAllowDiff(before, after, roleARN, t.PolicyARN); reason != "" {
+			return reason
+		}
+	}
+
+	return ""
+}
+
+// retryAllowDiff は、更新前の文書が付与を許さず、更新後の文書が許すことを確かめます。
+func retryAllowDiff(before, after, roleARN, policyARN string) string {
+	was, ok1 := policyAllowsAttach(before, roleARN, policyARN)
+	now, ok2 := policyAllowsAttach(after, roleARN, policyARN)
+	switch {
+	case !ok1 || !ok2:
+		return "inline policy の許可を評価できません"
+	case was || !now:
+		return "inline policy の更新がその付与への Allow を足したものではありません"
+	default:
+		return ""
+	}
+}
+
+// canonicalJSON は、JSON の文書を、空白とキーの順によらない形にします。読めなければそのまま返す。
+func canonicalJSON(doc string) string {
+	var v any
+	if err := json.Unmarshal([]byte(doc), &v); err != nil {
+		return doc
+	}
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return doc
+	}
+
+	return string(raw)
 }
 
 // retryDenyMatches は、拒否の欄が、付与の identity-based policy の Allow の欠けであるかを返します。この診断は Allow が
@@ -396,7 +475,9 @@ func rawNull(raw json.RawMessage) bool {
 }
 
 // retryPolicyRef は、付与の instance の policy_arn の式が参照する管理 policy の instance の address を、構成から1つに
-// 決めます。index の付いた参照があればそれを、無ければ index の無い参照を採る。どちらも1つに決まらなければ false。
+// 決めます。参照はすべて同じ管理 policy の resource を指し、index の付いた参照はすべて同じ index でなければならない。
+// index の付いた参照があればその instance を、無ければ resource の address を返す（count も for_each も持たない resource
+// であることは、2回目の plan の state にその address の instance があることで確かめる）。決まらなければ false。
 func retryPolicyRef(plan retryPlan, address string) (string, bool) {
 	modules, resource := splitAddress(address)
 	mod := plan.Configuration.RootModule
@@ -413,30 +494,45 @@ func retryPolicyRef(plan retryPlan, address string) (string, bool) {
 			refs = r.Expressions["policy_arn"].References
 		}
 	}
-	var indexed, plain []string
+	var indexed []string
+	names := map[string]bool{}
 	for _, ref := range refs {
 		ref = strings.TrimSuffix(ref, ".arn")
-		if !strings.HasPrefix(ref, managedPolicyType+".") || strings.Count(ref, ".") != 1 {
+		if !strings.HasPrefix(ref, managedPolicyType+".") {
+			if strings.HasPrefix(ref, "each.") || strings.HasPrefix(ref, "count.") || strings.HasPrefix(ref, "var.") || strings.HasPrefix(ref, "local.") {
+				return "", false
+			}
+
 			continue
 		}
-		if strings.Contains(ref, "[") {
+		name := ref
+		if i := strings.IndexByte(ref, '['); i >= 0 {
+			name = ref[:i]
 			indexed = append(indexed, ref)
-		} else {
-			plain = append(plain, ref)
 		}
+		if strings.Count(name, ".") != 1 {
+			return "", false
+		}
+		names[name] = true
+	}
+	if len(names) != 1 {
+		return "", false
 	}
 	prefix := ""
 	if len(modules) > 0 {
 		prefix = strings.Join(modules, ".") + "."
 	}
-	switch {
-	case len(slices.Compact(slices.Sorted(slices.Values(indexed)))) == 1:
+	indexed = slices.Compact(slices.Sorted(slices.Values(indexed)))
+	switch len(indexed) {
+	case 0:
+		for name := range names {
+			return prefix + name, true
+		}
+	case 1:
 		return prefix + indexed[0], true
-	case len(indexed) == 0 && len(slices.Compact(slices.Sorted(slices.Values(plain)))) == 1:
-		return prefix + plain[0], true
-	default:
-		return "", false
 	}
+
+	return "", false
 }
 
 // splitAddress は、resource の address を、module の段（`module.<name>[<key>]`）と resource の部分に分けます。
@@ -496,7 +592,7 @@ func stripKey(segment string) string {
 
 // parseApplyEvents は、apply の stream から apply_complete・apply_errored・error の診断を読みます。
 func parseApplyEvents(stream []byte) applyEvents {
-	ev := applyEvents{Completed: map[string]int{}}
+	ev := applyEvents{Started: map[string]int{}, Completed: map[string]int{}}
 	index := 0
 	for raw := range bytes.SplitSeq(stream, []byte("\n")) {
 		raw = bytes.TrimSpace(raw)
@@ -514,6 +610,10 @@ func parseApplyEvents(stream []byte) applyEvents {
 			continue
 		}
 		switch {
+		case l.Type == "apply_start" && l.Hook != nil:
+			if _, ok := ev.Started[l.Hook.Resource.Addr]; !ok {
+				ev.Started[l.Hook.Resource.Addr] = index
+			}
 		case l.Type == "apply_complete" && l.Hook != nil:
 			if _, ok := ev.Completed[l.Hook.Resource.Addr]; !ok {
 				ev.Completed[l.Hook.Resource.Addr] = index
@@ -569,8 +669,9 @@ func retryDeadline(s ciState) time.Time {
 
 // retryHeadCurrent は、待った後も、checkout した commit が起動したブランチの先頭であることを確かめます。Pull Request の
 // 契機（sandbox）は head のブランチと head の commit を、push と手動の契機（デプロイブランチ）は起動した ref と commit を
-// 比べる。リポジトリは公開なので、資格情報なしで ls-remote する。確かめられなければ理由を返す。
-func retryHeadCurrent(d deps) string {
+// 比べる。リポジトリは公開なので、checkout が残した origin へ資格情報なしで ls-remote する。git の stderr は全文にだけ
+// 書く。確かめられなければ理由を返す。
+func retryHeadCurrent(s ciState, d deps) string {
 	ref, sha := envValue(d.environ, "GITHUB_REF_NAME"), envValue(d.environ, "GITHUB_SHA")
 	if envValue(d.environ, "GITHUB_EVENT_NAME") == "pull_request" {
 		ref, sha = envValue(d.environ, "GITHUB_HEAD_REF"), ""
@@ -585,15 +686,18 @@ func retryHeadCurrent(d deps) string {
 			sha = event.PullRequest.Head.SHA
 		}
 	}
-	repo := envValue(d.environ, "GITHUB_REPOSITORY")
-	if repo == "" || ref == "" || sha == "" {
+	if ref == "" || sha == "" {
 		return "起動した commit とブランチが分かりません"
 	}
-	head, err := d.git("rev-parse", "HEAD")
+	env, err := gitenv.Env(d.environ)
+	if err != nil {
+		return "git の環境を決められません"
+	}
+	head, err := retryGitStep(s, d, env, stepRetryHead)
 	if err != nil || strings.TrimSpace(head) != sha {
 		return "checkout した commit が起動した commit と違います"
 	}
-	out, err := d.git("ls-remote", "https://github.com/"+repo+".git", "refs/heads/"+ref)
+	out, err := retryGitStep(s, d, env, stepRetryRemote)
 	if err != nil {
 		return "ブランチの先頭を読めません"
 	}
@@ -610,6 +714,26 @@ func retryHeadCurrent(d deps) string {
 	return ""
 }
 
+// retryGitStep は、引数を固定した git を起動して stdout を返します。stderr はリモートの自由文を含みうるので、公開される
+// ログに出さず全文に足す（ADR-0602 決定13）。
+func retryGitStep(s ciState, d deps, env []string, step string) (string, error) {
+	var out, errOut strings.Builder
+	cmd := d.tool(context.Background(), d.root, env, step)
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	code, err := toolrun.Exec(cmd)
+	if herr := appendHidden(s, errOut.String()); herr != nil {
+		return "", herr
+	}
+	if err != nil {
+		return "", xerrors.Wrap(err, step)
+	}
+	if code != 0 {
+		return "", xerrors.Wrapf(errRetryRefused, "%s: exit status %d", step, code)
+	}
+
+	return out.String(), nil
+}
+
 // retryPlanCheck は、2回目の plan の変更が、初回に拒まれた付与の残りに限られ、付与先と付ける policy が同じであることと、
 // 自分の inline policy の更新が、その付与への Allow を足したものであることを確かめます。外れれば理由を返す。
 func retryPlanCheck(first, second []byte, targets []retryTarget) string {
@@ -619,6 +743,9 @@ func retryPlanCheck(first, second []byte, targets []retryTarget) string {
 	}
 	if len(p2.ResourceDrift) > 0 {
 		return "2回目の plan に drift があります"
+	}
+	if len(p2.ActionInvocations) > 0 {
+		return "2回目の plan が provider の action を起動します"
 	}
 	for _, oc := range p2.OutputChanges {
 		if strings.Join(oc.Actions, ",") != "no-op" {
@@ -638,8 +765,10 @@ func retryPlanCheck(first, second []byte, targets []retryTarget) string {
 		}
 		byAddress[t.Address] = targets[i]
 	}
-	var remaining []retryTarget
 	for _, rc := range p2.ResourceChanges {
+		if !rawNull(rc.Change.Importing) || (rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address) {
+			return "2回目の plan に import か移動があります"
+		}
 		actions := strings.Join(rc.Change.Actions, ",")
 		switch {
 		case actions == "no-op":
@@ -648,8 +777,7 @@ func retryPlanCheck(first, second []byte, targets []retryTarget) string {
 			continue
 		}
 		t, ok := byAddress[rc.Address]
-		if !ok || rc.Mode != "managed" || rc.Type != attachmentType || actions != "create" || !rawNull(rc.Change.Importing) ||
-			(rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address) {
+		if !ok || rc.Mode != "managed" || rc.Type != attachmentType || actions != "create" {
 			return "2回目の plan の変更が初回に拒まれた付与の残りに限られません"
 		}
 		role, _ := rc.Change.After["role"].(string)
@@ -657,15 +785,15 @@ func retryPlanCheck(first, second []byte, targets []retryTarget) string {
 		if role != t.Role || arn != t.PolicyARN {
 			return "2回目の plan の付与先か付ける policy が初回と違います"
 		}
-		remaining = append(remaining, t)
 	}
 
-	return retryAllowAdded(p1, state, remaining)
+	return retryAllowAdded(p1, state, slices.Collect(maps.Values(byAddress)))
 }
 
-// retryAllowAdded は、残った付与のそれぞれについて、初回の plan の更新前の inline policy が付与を許さず、2回目の plan の
-// state の inline policy が許すことを確かめます。
-func retryAllowAdded(first retryPlan, state map[string]retryStateResource, remaining []retryTarget) string {
+// retryAllowAdded は、初回に拒まれた付与のすべてについて、初回の plan の更新前の inline policy が付与を許さず、更新後が
+// 許すことを確かめます。更新後の文書は、初回の plan で決まっていればそれを使い、2回目の plan の state の文書がそれと
+// 同じであることも確かめる。決まっていなければ state の文書を使う。
+func retryAllowAdded(first retryPlan, state map[string]retryStateResource, targets []retryTarget) string {
 	inline, reason := retryInline(first)
 	if reason != "" {
 		return reason
@@ -675,18 +803,19 @@ func retryAllowAdded(first retryPlan, state map[string]retryStateResource, remai
 	if !ok || state[inline.Address].Type != inlinePolicyType {
 		return "自分の inline policy を state から読めません"
 	}
-	for _, t := range remaining {
+	if planned, ok := inline.Change.After["policy"].(string); ok && canonicalJSON(planned) != canonicalJSON(current) {
+		return "自分の inline policy が初回の plan の更新後の文書と違います"
+	}
+	if len(targets) == 0 {
+		return "初回に拒まれた付与がありません"
+	}
+	for _, t := range targets {
 		roleARN, reason := retryRoleARN(state, t.Role)
 		if reason != "" {
 			return reason
 		}
-		was, ok1 := policyAllowsAttach(before, roleARN, t.PolicyARN)
-		now, ok2 := policyAllowsAttach(current, roleARN, t.PolicyARN)
-		if !ok1 || !ok2 {
-			return "inline policy の許可を評価できません"
-		}
-		if was || !now {
-			return "inline policy の更新がその付与への Allow を足したものではありません"
+		if reason := retryAllowDiff(before, current, roleARN, t.PolicyARN); reason != "" {
+			return reason
 		}
 	}
 
@@ -719,8 +848,8 @@ func collectState(m retryStateModule, into map[string]retryStateResource) {
 }
 
 // policyAllowsAttach は、identity-based policy の文書が、roleARN への policyARN の iam:AttachRolePolicy を Allow するかを
-// 返します。2つ目の値は評価できたかで、NotAction・NotResource、iam:PolicyARN 以外の条件の鍵、否定や集合の演算子、
-// policy の変数を持つ Allow の文が対象に当たりうるときは評価できないとする。文書が空なら許さない。
+// 返します。2つ目の値は評価できたかで、NotAction・NotResource、policy の変数、iam:PolicyARN 以外の条件の鍵、否定や
+// 集合の演算子を持つ文と、対象に当たりうる Deny の文があれば評価できないとする。文書が空なら許さない。
 func policyAllowsAttach(doc, roleARN, policyARN string) (bool, bool) {
 	if strings.TrimSpace(doc) == "" {
 		return false, true
@@ -739,14 +868,14 @@ func policyAllowsAttach(doc, roleARN, policyARN string) (bool, bool) {
 		}
 		statements = []map[string]json.RawMessage{one}
 	}
-	indeterminate := false
+	indeterminate, allowed := false, false
 	for _, st := range statements {
 		var effect string
 		if json.Unmarshal(st["Effect"], &effect) != nil {
 			return false, false
 		}
-		if effect != "Allow" {
-			continue
+		if effect != "Allow" && effect != "Deny" {
+			return false, false
 		}
 		if st["NotAction"] != nil || st["NotResource"] != nil {
 			indeterminate = true
@@ -758,8 +887,19 @@ func policyAllowsAttach(doc, roleARN, policyARN string) (bool, bool) {
 		if !ok1 || !ok2 {
 			return false, false
 		}
+		if slices.ContainsFunc(append(slices.Clone(actions), resources...), func(v string) bool { return strings.Contains(v, "${") }) {
+			indeterminate = true
+
+			continue
+		}
 		if !slices.ContainsFunc(actions, func(a string) bool { return iamGlob(strings.ToLower(a), strings.ToLower(attachAction)) }) ||
 			!slices.ContainsFunc(resources, func(r string) bool { return iamGlob(r, roleARN) }) {
+			continue
+		}
+		// 対象に当たりうる Deny があれば、条件を読まずに評価できないとする（許可を確定させない側）。
+		if effect == "Deny" {
+			indeterminate = true
+
 			continue
 		}
 		match, ok := conditionAllowsPolicy(st["Condition"], policyARN)
@@ -767,11 +907,14 @@ func policyAllowsAttach(doc, roleARN, policyARN string) (bool, bool) {
 		case !ok:
 			indeterminate = true
 		case match:
-			return true, true
+			allowed = true
 		}
 	}
+	if indeterminate {
+		return false, false
+	}
 
-	return false, !indeterminate
+	return allowed, true
 }
 
 // conditionAllowsPolicy は、文の Condition が policyARN の付与で満たされるかを返します。評価できない形なら2つ目が false。
