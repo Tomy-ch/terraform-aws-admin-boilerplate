@@ -216,9 +216,12 @@ func ciRunLive(s ciState, d deps, stdout io.Writer, parent string) error {
 	_, err = os.Stat(filepath.Join(tree, "scripts", "bootstrap-check", "live.go"))
 	switch {
 	case err == nil:
-		_, err := liveVerdict(runLiveTool(s, d, stdout, work, stepCILivePermissions, s.Project, s.Region, s.Lock.RunID, s.Lock.RunAttempt, s.Lock.HeadSHA))
+		out, err := liveVerdict(runLiveTool(s, d, stdout, work, stepCILivePermissions, s.Project, s.Region, s.Lock.RunID, s.Lock.RunAttempt, s.Lock.HeadSHA))
+		if err != nil {
+			return err
+		}
 
-		return err
+		return evaluatedAll(out)
 	case errors.Is(err, os.ErrNotExist):
 		return runLegacy(s, d, stdout, work)
 	default:
@@ -251,6 +254,19 @@ func runLegacy(s ciState, d deps, stdout io.Writer, work string) error {
 		if strings.HasPrefix(line, "SKIP") {
 			return xerrors.Wrap(errCILiveRun, "導入前の版の評価が行を確かめずに残した（SKIP の行）")
 		}
+	}
+
+	return evaluatedAll(out)
+}
+
+// resultLine は、bootstrap-check の表の評価の結果の行（plan-permissions と live-permissions に共通）。
+var resultLine = regexp.MustCompile(`(?m)^# 結果: ([1-9][0-9]*) 件のうち NG 0 件$`)
+
+// evaluatedAll は、評価器の出力に、1件以上を評価して NG が0件の結果の行があること。終了コード 0 でも、結果の行が
+// 無い（空の出力、0件）なら、行を評価したとは言えないので評価できないとする。
+func evaluatedAll(out string) error {
+	if !resultLine.MatchString(out) {
+		return xerrors.Wrap(errCILiveRun, "版の評価器の出力に、1件以上を評価して NG が0件の結果の行が無い")
 	}
 
 	return nil
