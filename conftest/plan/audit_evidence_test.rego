@@ -25,6 +25,7 @@ decl := {
 	"guardduty_landing_bucket_policy": "module.a.module.guardduty_landing[0].aws_s3_bucket_policy.this",
 	"guardduty_replication_configuration": "module.a.module.guardduty_landing[0].aws_s3_bucket_replication_configuration.this",
 	"guardduty_lifecycle_configuration": "module.a.module.guardduty_landing[0].aws_s3_bucket_lifecycle_configuration.this",
+	"guardduty_replication_role_policy": "module.a.module.guardduty_landing[0].aws_iam_role_policy.replication",
 }
 
 blocking(sid, actions, condition) := object.union(
@@ -162,7 +163,7 @@ replication_rule := {
 		"access_control_translation": [],
 		"account": "",
 		"bucket": bucket_arn,
-		"encryption_configuration": [{"replica_kms_key_id": "arn:aws:kms:ap-northeast-1:111111111111:key/k"}],
+		"encryption_configuration": [{"replica_kms_key_id": "arn:aws:kms:ap-northeast-1:123456789012:key/k"}],
 		"metrics": [{"event_threshold": [], "status": "Enabled"}],
 		"replication_time": [],
 		"storage_class": "",
@@ -189,8 +190,13 @@ replace(rcs, rc) := array.concat([x | some x in rcs; x.address != rc.address], [
 
 reader_decl := {"fixed": {"p": "222222222222"}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "key": "security", "roots": ["log-archive-workload"]}, "optional_roots": ["p", "log-archive-workload"]}
 
+# finding のアカウントの期待。委任管理者 444444444444 とメンバー 666666666666。
+findings_decl := {"fixed": {"p": ["444444444444", "666666666666"]}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"]}}
+
+policy_data := {"audit_evidence": decl, "audit_evidence_reader": reader_decl, "audit_evidence_guardduty_findings": findings_decl}
+
 msgs(rcs) := found if {
-	found := p.deny with input as fixture.plan(rcs) with data.policy_plan as {"audit_evidence": decl, "audit_evidence_reader": reader_decl}
+	found := p.deny with input as fixture.plan(rcs) with data.policy_plan as policy_data
 }
 
 ids(rcs) := {substring(m, 0, 16) | some m in msgs(rcs)}
@@ -843,19 +849,33 @@ guardduty_landing_policy(statements) := guardduty_landing_policy_raw(array.conca
 
 guardduty_landing_bucket(enabled) := change(decl.guardduty_landing_bucket, {"object_lock_enabled": enabled, "bucket": "tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an", "arn": guardduty_arn})
 
-guardduty_replication(rules) := change(decl.guardduty_replication_configuration, {"role": "arn:aws:iam::111111111111:role/g", "rule": rules})
+guardduty_replication(rules) := change(decl.guardduty_replication_configuration, {"role": "arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication", "rule": rules})
 
-guardduty_replication_rule := json.patch(replication_rule, [
-	{"op": "replace", "path": "/id", "value": "guardduty-to-vault"},
-	{"op": "replace", "path": "/filter/0/prefix", "value": "AWSLogs/444444444444/GuardDuty/"},
+guardduty_rule(account, priority) := json.patch(replication_rule, [
+	{"op": "replace", "path": "/id", "value": sprintf("guardduty-to-vault-%s", [account])},
+	{"op": "replace", "path": "/priority", "value": priority},
+	{"op": "replace", "path": "/filter/0/prefix", "value": sprintf("AWSLogs/%s/GuardDuty/", [account])},
 ])
 
-vault_replication_deny_both := json.patch(replication_deny(["222222222222"]), [{"op": "add", "path": "/NotResource/-", "value": sprintf("%s/AWSLogs/444444444444/GuardDuty/*", [bucket_arn])}])
+guardduty_replication_rule := guardduty_rule("444444444444", 0)
+
+guardduty_rules := [guardduty_replication_rule, guardduty_rule("666666666666", 1)]
+
+gd_notresources(accounts) := [sprintf("%s/AWSLogs/%s/GuardDuty/*", [bucket_arn, a]) | some a in accounts]
+
+vault_replication_deny_both := json.patch(replication_deny(["222222222222"]), [{"op": "replace", "path": "/NotResource", "value": array.concat(replication_deny(["222222222222"]).NotResource, gd_notresources(["444444444444", "666666666666"]))}])
+
+# internal/landing の replication.tf の、GuardDuty の複製の role の inline policy。
+guardduty_role_policy(accounts) := change(decl.guardduty_replication_role_policy, {"policy": json.marshal({"Version": "2012-10-17", "Statement": [
+	{"Sid": "ReadSourceBucket", "Effect": "Allow", "Action": ["s3:GetReplicationConfiguration", "s3:ListBucket"], "Resource": guardduty_arn},
+	{"Sid": "ReadSourceObjects", "Effect": "Allow", "Action": ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging"], "Resource": sprintf("%s/*", [guardduty_arn])},
+	{"Sid": "ReplicateGuardDuty", "Effect": "Allow", "Action": ["s3:ReplicateObject", "s3:ReplicateTags"], "Resource": gd_notresources(accounts)},
+]})})
 
 # Config と GuardDuty の受けの Bucket を持つ instance。GuardDuty の受けの Bucket Policy は、各テストが足す。
 valid_gd := array.concat(
 	replace(valid, bucket_policy(array.concat(denies, [vault_replication_deny_both, trail_write]))),
-	[guardduty_landing_bucket(false), guardduty_replication([guardduty_replication_rule]), guardduty_lifecycle(0)],
+	[guardduty_landing_bucket(false), guardduty_replication(guardduty_rules), guardduty_lifecycle(0), guardduty_role_policy(["444444444444", "666666666666"])],
 )
 
 # provider の plan の JSON の、GuardDuty の受けの Bucket の lifecycle（internal/landing の main.tf）。size は失効の filter の大きさ。
@@ -869,7 +889,7 @@ guardduty_bucket(location, write) := guardduty_landing_policy(array.concat(guard
 
 with_guardduty_parts(location, write, key_detectors) := replace(
 	replace(valid_gd, guardduty_bucket(location, write)),
-	key_policy([key_admin, key_trail, key_config, key_guardduty(key_detectors), describe_key(["222222222222"])]),
+	key_policy([key_admin, key_trail, key_config, key_guardduty(key_detectors), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 )
 
 with_guardduty(bucket_detectors, key_detectors) := with_guardduty_parts(bucket_detectors, bucket_detectors, key_detectors)
@@ -897,7 +917,7 @@ no_arn(st) := json.patch(st, [{"op": "remove", "path": "/Condition/StringEquals/
 test_violation_guardduty_without_source_arn if {
 	rcs := replace(
 		replace(valid_gd, guardduty_landing_policy(array.concat(guardduty_denies, [no_arn(guardduty_location([detector])), no_arn(guardduty_write([detector]))]))),
-		key_policy([key_admin, key_trail, key_config, no_arn(key_guardduty([detector])), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, no_arn(key_guardduty([detector])), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	said(rcs, "が、aws:SourceArn で detector を名指していません")
 }
@@ -906,7 +926,7 @@ test_violation_guardduty_without_encryption_denies if {
 	every sid in ["DenyGuardDutyUnencryptedObjectUploads", "DenyGuardDutyIncorrectEncryptionHeader"] {
 		rcs := replace(
 			replace(valid_gd, guardduty_landing_policy(array.concat([d | some d in guardduty_denies; d.Sid != sid], [guardduty_location([detector]), guardduty_write([detector])]))),
-			key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+			key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 		)
 		said(rcs, sprintf("の Deny %s が", [sid]))
 	}
@@ -916,13 +936,13 @@ test_violation_guardduty_encryption_deny_widened if {
 	widened := json.patch(guardduty_denies[1], [{"op": "replace", "path": "/Condition/StringNotEquals/s3:x-amz-server-side-encryption-aws-kms-key-id", "value": "*"}])
 	rcs := replace(
 		replace(valid_gd, guardduty_landing_policy([guardduty_denies[0], widened, guardduty_location([detector]), guardduty_write([detector])])),
-		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	said(rcs, "の Deny DenyGuardDutyIncorrectEncryptionHeader が")
 }
 
 test_violation_guardduty_key_without_bucket if {
-	said(replace(valid, key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])])), "が書き込みを許す GuardDuty の detector")
+	said(replace(valid, key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])])), "が書き込みを許す GuardDuty の detector")
 }
 
 test_violation_guardduty_mismatch if {
@@ -931,7 +951,7 @@ test_violation_guardduty_mismatch if {
 
 guardduty_with_denies(denies) := replace(
 	replace(valid_gd, guardduty_landing_policy(array.concat(denies, [guardduty_location([detector]), guardduty_write([detector])]))),
-	key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+	key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 )
 
 test_violation_guardduty_deny_shape if {
@@ -977,14 +997,14 @@ test_violation_guardduty_location_wider_than_write_alone if {
 test_violation_guardduty_location_missing if {
 	rcs := replace(
 		replace(valid_gd, guardduty_landing_policy(array.concat(guardduty_denies, [guardduty_write([detector])]))),
-		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	said(rcs, "Bucket の位置の読み取りを許す GuardDuty の detector")
 }
 
 guardduty_with_allows(allows) := replace(
 	replace(valid_gd, guardduty_landing_policy(array.concat(guardduty_denies, allows))),
-	key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+	key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 )
 
 test_violation_guardduty_list_bucket if {
@@ -1054,13 +1074,13 @@ test_violation_guardduty_one_statement_without_source_arn if {
 	every i, allows in bucket_cases {
 		rcs := replace(
 			replace(valid_gd, guardduty_landing_policy(array.concat(guardduty_denies, allows))),
-			key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+			key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 		)
 		said(rcs, sprintf("%s の GuardDuty の Allow %s が、aws:SourceArn", [decl.guardduty_landing_bucket_policy, allows[i].Sid]))
 	}
 	key_only := replace(
 		replace(valid_gd, guardduty_bucket([detector], [detector])),
-		key_policy([key_admin, key_trail, key_config, no_arn(key_guardduty([detector])), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, no_arn(key_guardduty([detector])), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	said(key_only, sprintf("%s の GuardDuty の Allow GuardDutyEncrypt が、aws:SourceArn", [decl.key_policy]))
 }
@@ -1068,7 +1088,7 @@ test_violation_guardduty_one_statement_without_source_arn if {
 test_violation_guardduty_denies_with_two_detectors if {
 	rcs := replace(
 		replace(valid_gd, guardduty_landing_policy([guardduty_denies[1], guardduty_location([detector, other_detector]), guardduty_write([detector, other_detector])])),
-		key_policy([key_admin, key_trail, key_config, key_guardduty([detector, other_detector]), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, key_guardduty([detector, other_detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	said(rcs, "の Deny DenyGuardDutyUnencryptedObjectUploads が")
 }
@@ -1084,7 +1104,7 @@ test_violation_guardduty_allow_with_wildcard_action if {
 	])
 	rcs := replace(
 		replace(valid_gd, guardduty_landing_policy(array.concat(guardduty_denies, [guardduty_location([detector]), guardduty_write([detector]), extra]))),
-		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	said(rcs, sprintf("%s の GuardDuty の Allow Extra の Action", [decl.guardduty_landing_bucket_policy]))
 }
@@ -1112,15 +1132,27 @@ test_violation_guardduty_allow_with_non_string_action if {
 	odd := json.patch(guardduty_write([detector]), [{"op": "replace", "path": "/Action", "value": ["s3:PutObject", 42]}])
 	rcs := replace(
 		replace(valid_gd, guardduty_landing_policy(array.concat(guardduty_denies, [guardduty_location([detector]), odd]))),
-		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	said(rcs, sprintf("%s の GuardDuty の Allow AWSGuardDutyWrite の Action", [decl.guardduty_landing_bucket_policy]))
 }
 
 # Config と GuardDuty の受けの Bucket をどちらも持つ instance（log-archive の配線の形）。
+# modules/kms の RolesViaS3ReplicationWrite の形の、GuardDuty の複製の role の暗号化の文。
+key_gd_replication(accounts) := {
+	"Sid": "RolesViaS3ReplicationWrite0",
+	"Effect": "Allow",
+	"Principal": {"AWS": ["arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication"]},
+	"Action": ["kms:Encrypt", "kms:GenerateDataKey"],
+	"Resource": "*",
+	"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": gd_notresources(accounts)}},
+}
+
+valid_full_key(accounts) := key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(accounts)])
+
 valid_full := replace(
 	replace(valid_gd, guardduty_bucket([detector], [detector])),
-	key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"])]),
+	valid_full_key(["444444444444", "666666666666"]),
 )
 
 test_pass_valid_full if {
@@ -1132,13 +1164,14 @@ test_pass_guardduty_without_config if {
 		bucket(true),
 		lock("COMPLIANCE", 731),
 		lifecycle(731),
-		bucket_policy(array.concat(denies, [json.patch(replication_deny([]), [{"op": "replace", "path": "/NotResource", "value": [sprintf("%s/AWSLogs/444444444444/GuardDuty/*", [bucket_arn])]}]), trail_write])),
-		key_policy([key_admin, key_trail, key_guardduty([detector])]),
+		bucket_policy(array.concat(denies, [json.patch(replication_deny([]), [{"op": "replace", "path": "/NotResource", "value": gd_notresources(["444444444444", "666666666666"])}]), trail_write])),
+		key_policy([key_admin, key_trail, key_guardduty([detector]), key_gd_replication(["444444444444", "666666666666"])]),
 		change(decl.metric_alarm, {"alarm_name": "a"}),
 		guardduty_landing_bucket(false),
 		guardduty_bucket([detector], [detector]),
-		guardduty_replication([guardduty_replication_rule]),
+		guardduty_replication(guardduty_rules),
 		guardduty_lifecycle(0),
+		guardduty_role_policy(["444444444444", "666666666666"]),
 	]
 	count(msgs(rcs)) == 0
 }
@@ -1205,17 +1238,125 @@ test_violation_guardduty_landing_other_principal_exception if {
 	said07(guardduty_with_base([base[0], base[1], broken, base[3]]), sprintf("%s の Deny DenyObjectDeletion が、主体による例外", [decl.guardduty_landing_bucket_policy]))
 }
 
+rules_said(rcs) if said07(rcs, sprintf("%s が、finding のアカウント [\"444444444444\", \"666666666666\"] のそれぞれについて", [decl.guardduty_replication_configuration]))
+
 test_violation_guardduty_replication_rule if {
+	member := guardduty_rule("666666666666", 1)
 	every rules in [
 		[],
-		[guardduty_replication_rule, guardduty_replication_rule],
-		[json.patch(guardduty_replication_rule, [{"op": "replace", "path": "/destination/0/bucket", "value": landing_arn}])],
-		[json.patch(guardduty_replication_rule, [{"op": "replace", "path": "/filter/0/prefix", "value": "AWSLogs/444444444444/"}])],
-		[json.patch(guardduty_replication_rule, [{"op": "replace", "path": "/filter/0/prefix", "value": "AWSLogs/"}])],
-		[json.patch(guardduty_replication_rule, [{"op": "replace", "path": "/filter/0/prefix", "value": "AWSLogs/555555555555/GuardDuty/"}])],
+		[guardduty_replication_rule],
+		[member],
+		[guardduty_replication_rule, member, guardduty_rule("777777777777", 2)],
+		[guardduty_replication_rule, guardduty_rule("666666666666", 0)],
+		[guardduty_replication_rule, member, member],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/destination/0/bucket", "value": landing_arn}])],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/filter/0/prefix", "value": "AWSLogs/666666666666/"}])],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/filter/0/prefix", "value": "AWSLogs/"}])],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/id", "value": "guardduty-to-vault"}])],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": "arn:aws:kms:ap-northeast-1:111111111111:key/k"}])],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": "arn:aws:kms:us-east-1:123456789012:key/k"}])],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": "arn:aws:kms:ap-northeast-1:123456789012:key/other"}])],
+		[guardduty_replication_rule, json.patch(member, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": null}])],
 	] {
-		said07(replace(valid_full, guardduty_replication(rules)), sprintf("%s が、AWSLogs/444444444444/GuardDuty/ の SSE-KMS の object を保管庫", [decl.guardduty_replication_configuration]))
+		rules_said(replace(valid_full, guardduty_replication(rules)))
 	}
+}
+
+# 鍵を作る plan で、鍵の ID と replica の鍵の ARN のどちらも after_unknown で未確定と示されるときだけ、replica の鍵を照らさない。
+unknown_key_rules := [json.patch(r, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": null}]) | some r in guardduty_rules]
+
+replica_unknown_marks := [{"destination": [{"encryption_configuration": [{"replica_kms_key_id": true}]}]} | some _ in guardduty_rules]
+
+gd_replication_unknown(marks) := object.union(guardduty_replication(unknown_key_rules), {"change": {"after_unknown": {"rule": marks}}})
+
+key_without_id(actions, unknown) := object.union(change(decl.key_policy, object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"])), {"change": {"actions": actions, "after": object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"]), "after_unknown": unknown}})
+
+test_pass_guardduty_replica_key_unknown if {
+	not rules_said(replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["create"], {"key_id": true})))
+}
+
+# 区別のための対: 鍵を作らない plan、key_id の未確定の印が無い plan、replica の未確定の印が無い plan では、欠けた鍵を落とす。
+test_violation_guardduty_replica_key_missing if {
+	every rcs in [
+		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["update"], {"key_id": true})),
+		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["create"], {})),
+		replace(replace(valid_full, gd_replication_unknown([])), key_without_id(["create"], {"key_id": true})),
+		# 別のルールの未確定の印は、対象のルールの鍵の省略に使わない（2件目のルールに印が無い）。
+		replace(replace(valid_full, gd_replication_unknown([replica_unknown_marks[0], {}])), key_without_id(["create"], {"key_id": true})),
+	] {
+		rules_said(rcs)
+	}
+}
+
+test_violation_guardduty_key_one_action_only if {
+	key := valid_full_key(["444444444444", "666666666666"])
+	statements := json.unmarshal(key.change.after.policy).Statement
+	last := count(statements) - 1
+	every pair in [[["kms:Encrypt"], "kms:generatedatakey", "kms:encrypt"], [["kms:GenerateDataKey"], "kms:encrypt", "kms:generatedatakey"]] {
+		broken := json.patch(statements[last], [{"op": "replace", "path": "/Action", "value": pair[0]}])
+		rc := replace(valid_full, key_policy(array.concat([st | some i, st in statements; i != last], [broken])))
+		said07(rc, sprintf("%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先", [decl.key_policy, pair[1]]))
+		not said07(rc, sprintf("%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先", [decl.key_policy, pair[2]]))
+	}
+}
+
+# Key Policy の宛先は、role を作る plan（複製の設定の role が決まらない）でも、受けの Bucket の名前から組んだ role で照らす。
+test_violation_guardduty_key_checked_when_role_unknown if {
+	unknown_role := change(decl.guardduty_replication_configuration, {"role": null, "rule": guardduty_rules})
+	said07(replace(replace(valid_full, unknown_role), valid_full_key(["444444444444"])), sprintf("%s が複製の role", [decl.key_policy]))
+}
+
+test_violation_guardduty_replication_role_name if {
+	other := change(decl.guardduty_replication_configuration, {"role": "arn:aws:iam::123456789012:role/other", "rule": guardduty_rules})
+	said07(replace(valid_full, other), sprintf("%s の role arn:aws:iam::123456789012:role/other が、受けの Bucket の名前から組んだ複製の role", [decl.guardduty_replication_configuration]))
+}
+
+test_violation_guardduty_role_one_action_only if {
+	statements := json.unmarshal(guardduty_role_policy(["444444444444", "666666666666"]).change.after.policy).Statement
+	every pair in [[["s3:ReplicateObject"], "s3:replicatetags", "s3:replicateobject"], [["s3:ReplicateTags"], "s3:replicateobject", "s3:replicatetags"]] {
+		broken := json.patch(statements[2], [{"op": "replace", "path": "/Action", "value": pair[0]}])
+		rc := replace(valid_full, change(decl.guardduty_replication_role_policy, {"policy": json.marshal({"Version": "2012-10-17", "Statement": [statements[0], statements[1], broken]})}))
+		said07(rc, sprintf("%s が %s を許す宛先", [decl.guardduty_replication_role_policy, pair[1]]))
+		not said07(rc, sprintf("%s が %s を許す宛先", [decl.guardduty_replication_role_policy, pair[2]]))
+	}
+}
+
+test_violation_guardduty_role_destinations if {
+	every accounts in [["444444444444"], ["666666666666"], ["444444444444", "666666666666", "777777777777"], []] {
+		said07(replace(valid_full, guardduty_role_policy(accounts)), sprintf("%s が s3:replicateobject を許す宛先", [decl.guardduty_replication_role_policy]))
+	}
+}
+
+test_violation_vault_replication_deny_without_member_prefix if {
+	missing := json.patch(replication_deny(["222222222222"]), [{"op": "replace", "path": "/NotResource", "value": array.concat(replication_deny(["222222222222"]).NotResource, gd_notresources(["444444444444"]))}])
+	replication_deny_said(replace(valid_full, bucket_policy(array.concat(denies, [missing, trail_write]))))
+}
+
+# object.union は入れ子を混ぜるので、宣言を外してから足す。
+with_findings_decl(d) := object.union(object.remove(policy_data, ["audit_evidence_guardduty_findings"]), {"audit_evidence_guardduty_findings": d})
+
+# 期待の集合が読めなければ、4箇所が揃っていても落とす。
+test_violation_guardduty_findings_declaration if {
+	every d in [
+		null,
+		{"fixed": {"p": []}, "shared": findings_decl.shared},
+		{"fixed": {"p": ["4444"]}, "shared": findings_decl.shared},
+		{"fixed": {"p": ["444444444444"]}},
+	] {
+		found := p.deny with input as fixture.plan(valid_full) with data.policy_plan as with_findings_decl(d)
+		some m in found
+		contains(m, "宣言 audit_evidence_guardduty_findings が無いか")
+	}
+
+	# 宣言のキーそのものが無い
+	absent := p.deny with input as fixture.plan(valid_full) with data.policy_plan as object.remove(policy_data, ["audit_evidence_guardduty_findings"])
+	some a in absent
+	contains(a, "宣言 audit_evidence_guardduty_findings が無いか")
+
+	found := p.deny with input as fixture.plan(valid_full) with data.policy_plan as with_findings_decl({"fixed": {}, "shared": findings_decl.shared})
+	some m in found
+	contains(m, "[PLAN-AUDIT-07] root p の期待の finding のアカウント")
+	contains(m, "を読めません")
 }
 
 # 委任管理者が1つに決まらなければ、GuardDuty の複製のルールの prefix を確かめずに落とす。
@@ -1225,7 +1366,7 @@ test_violation_guardduty_replication_without_single_account if {
 	other := "arn:aws:guardduty:us-east-1:555555555555:detector/cccc"
 	two := replace(
 		replace(valid_gd, guardduty_landing_policy(array.concat(guardduty_denies, [guardduty_location([detector, other]), guardduty_write([detector, other])]))),
-		key_policy([key_admin, key_trail, key_config, key_guardduty([detector, other]), describe_key(["222222222222"])]),
+		key_policy([key_admin, key_trail, key_config, key_guardduty([detector, other]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]),
 	)
 	none := replace(valid_full, guardduty_landing_policy(array.concat(guardduty_denies, [guardduty_location([detector])])))
 	said07(none, sprintf("%s が、GuardDuty に書き込みを許していません", [decl.guardduty_landing_bucket_policy]))
@@ -1233,20 +1374,15 @@ test_violation_guardduty_replication_without_single_account if {
 	placeholder := json.patch(guardduty_replication_rule, [{"op": "replace", "path": "/filter/0/prefix", "value": "AWSLogs/<委任管理者>/GuardDuty/"}])
 	every rcs in [two, none, replace(two, guardduty_replication([broken])), replace(none, guardduty_replication([broken])), replace(two, guardduty_replication([placeholder]))] {
 		ms := replication_msgs(rcs)
-		count(ms) == 1
 		some m in ms
-		contains(m, sprintf("[PLAN-AUDIT-07] %s の prefix を決める委任管理者のアカウントが", [decl.guardduty_replication_configuration]))
+		contains(m, sprintf("[PLAN-AUDIT-07] %s の prefix を確かめる委任管理者のアカウントが", [decl.guardduty_replication_configuration]))
 	}
 }
 
-# 複製のルールの prefix は、書き込みを許す detector のアカウントに追従する。委任管理者を入力のすべての箇所で替える。
-test_guardduty_replication_prefix_follows_admin if {
-	follows := json.unmarshal(strings.replace_n({"444444444444": "555555555555"}, json.marshal(valid_full)))
-	count(msgs(follows)) == 0
-	stale := replication_msgs(replace(follows, guardduty_replication([guardduty_replication_rule])))
-	count(stale) == 1
-	some m in stale
-	contains(m, sprintf("[PLAN-AUDIT-07] %s が、AWSLogs/555555555555/GuardDuty/ の SSE-KMS の object を保管庫", [decl.guardduty_replication_configuration]))
+# 委任管理者は、期待の finding のアカウントに含まれなければならない。委任管理者を入力のすべての箇所で替え、期待を替えない。
+test_violation_guardduty_admin_outside_findings if {
+	moved := json.unmarshal(strings.replace_n({"444444444444": "555555555555"}, json.marshal(valid_full)))
+	said07(moved, "期待の finding のアカウント [\"444444444444\", \"666666666666\"] が、委任管理者のアカウント 555555555555 を含みません")
 }
 
 # 受けの Bucket か Bucket Policy が欠けた構成では、欠けたことだけを報告し、委任管理者の診断を出さない。
@@ -1254,7 +1390,7 @@ test_guardduty_replication_admin_diagnosis_needs_landing if {
 	every key in ["guardduty_landing_bucket", "guardduty_landing_bucket_policy"] {
 		rcs := [rc | some rc in valid_full; rc.address != decl[key]]
 		said(rcs, "[PLAN-AUDIT-00]")
-		not said(rcs, "の prefix を決める委任管理者のアカウントが")
+		not said(rcs, "の prefix を確かめる委任管理者のアカウントが")
 	}
 }
 
@@ -1263,7 +1399,7 @@ test_violation_vault_replication_deny_without_guardduty_prefix if {
 }
 
 test_violation_guardduty_landing_partial if {
-	every key in ["guardduty_landing_bucket", "guardduty_landing_bucket_policy", "guardduty_replication_configuration", "guardduty_lifecycle_configuration"] {
+	every key in ["guardduty_landing_bucket", "guardduty_landing_bucket_policy", "guardduty_replication_configuration", "guardduty_lifecycle_configuration", "guardduty_replication_role_policy"] {
 		said([x | some x in valid_full; x.address != decl[key]], sprintf("宣言した %s が入力にありません（GuardDuty の受けの Bucket のほかの構成物は在ります）", [decl[key]]))
 	}
 }
@@ -1339,7 +1475,7 @@ test_violation_guardduty_landing_policy_not_string if {
 }
 
 test_violation_vault_replication_deny_without_config_prefix_with_both if {
-	gd_only := json.patch(replication_deny([]), [{"op": "replace", "path": "/NotResource", "value": [sprintf("%s/AWSLogs/444444444444/GuardDuty/*", [bucket_arn])]}])
+	gd_only := json.patch(replication_deny([]), [{"op": "replace", "path": "/NotResource", "value": gd_notresources(["444444444444", "666666666666"])}])
 	replication_deny_said(replace(valid_full, bucket_policy(array.concat(denies, [gd_only, trail_write]))))
 }
 
@@ -1450,14 +1586,6 @@ test_violation_guardduty_landing_base_deny_shape if {
 }
 
 # 保管庫の複製の例外は、書き込みを許す detector のアカウントから組む（Allow の要求元のアカウントからではない）。
-test_violation_vault_replication_prefix_from_source_account if {
-	other := "arn:aws:guardduty:ap-northeast-1:555555555555:detector/cccc"
-	location := json.patch(guardduty_location([other]), [{"op": "replace", "path": "/Condition/StringEquals/aws:SourceAccount", "value": "444444444444"}])
-	write := json.patch(guardduty_write([other]), [{"op": "replace", "path": "/Condition/StringEquals/aws:SourceAccount", "value": "444444444444"}])
-	rcs := replace(valid_full, guardduty_landing_policy(array.concat(guardduty_denies, [location, write])))
-	replication_deny_said(rcs)
-}
-
 test_violation_guardduty_allow_condition_shape if {
 	every c in [
 		{"StringEquals": {"aws:SourceAccount": "444444444444", "aws:SourceArn": [detector]}, "StringLike": {"aws:SourceAccount": "555555555555"}},
@@ -1596,7 +1724,7 @@ shared_plan(rcs, ids) := [{"path": "env/log-archive-workload.json", "contents": 
 }}]
 
 shared_msgs(input_value) := found if {
-	found := p.deny with input as input_value with data.policy_plan as {"audit_evidence": decl, "audit_evidence_reader": reader_decl}
+	found := p.deny with input as input_value with data.policy_plan as policy_data
 }
 
 test_pass_reader_from_shared_account_ids if {
@@ -1738,4 +1866,205 @@ test_required_shared_root_pair if {
 	d := object.union(reader_decl, {"optional_roots": ["p"]})
 	some m in p.deny with input as files with data.policy_plan as {"audit_evidence": decl, "audit_evidence_reader": d}
 	contains(m, "読み手を必ず置く root")
+}
+
+# env の root は、同じ root の plan が読んだ共有のアカウントの一覧のすべての値と、組織の管理アカウントを、期待の finding の
+# アカウントにする。
+findings_plan(rcs, ids, management) := [{"path": "env/log-archive-workload.json", "contents": {
+	"plan_format_version": "1.2",
+	"resource_changes": rcs,
+	"prior_state": {"values": {"root_module": {"resources": [
+		{"address": "data.aws_ssm_parameter.account_ids", "mode": "data", "values": {"insecure_value": ids}},
+		{"address": "data.aws_organizations_organization.this", "mode": "data", "values": {"master_account_id": management}},
+	]}}},
+}}]
+
+findings_msgs(input_value) := [m |
+	some m in p.deny with input as input_value with data.policy_plan as policy_data
+	contains(m, "[PLAN-AUDIT-07]")
+]
+
+test_pass_guardduty_findings_from_shared_account_ids if {
+	count(findings_msgs(findings_plan(valid_full, json.marshal({"security": "444444444444"}), "666666666666"))) == 0
+	count(findings_msgs(findings_plan(valid_full, json.marshal({"security": "444444444444", "dev": "666666666666"}), "666666666666"))) == 0
+}
+
+test_violation_guardduty_findings_from_shared_account_ids if {
+	# 共有の一覧のメンバーの規則が欠ける
+	some m1 in findings_msgs(findings_plan(valid_full, json.marshal({"security": "444444444444", "dev": "777777777777"}), "666666666666"))
+	contains(m1, "finding のアカウント [\"444444444444\", \"666666666666\", \"777777777777\"] のそれぞれについて")
+
+	# 読めない一覧と管理アカウント
+	every pair in [[json.marshal({"security": "4444"}), "666666666666"], ["{", "666666666666"], [json.marshal({"security": "444444444444"}), "6666"]] {
+		some m in findings_msgs(findings_plan(valid_full, pair[0], pair[1]))
+		read_failure(m)
+	}
+}
+
+test_violation_guardduty_key_destinations if {
+	every accounts in [["444444444444"], ["444444444444", "666666666666", "777777777777"], []] {
+		said07(replace(valid_full, valid_full_key(accounts)), sprintf("%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に kms:encrypt を許す宛先", [decl.key_policy]))
+	}
+}
+
+# 4箇所（複製のルール・複製の role の宛先・保管庫の複製の Deny・Key Policy の複製の宛先）から同じメンバーを同時に落としても、
+# 独立した期待の集合が捕まえる。
+dropped_member := array.concat(
+	replace(
+		replace(
+			replace(
+				replace(valid_full, guardduty_replication([guardduty_replication_rule])),
+				guardduty_role_policy(["444444444444"]),
+			),
+			bucket_policy(array.concat(denies, [json.patch(replication_deny(["222222222222"]), [{"op": "replace", "path": "/NotResource", "value": array.concat(replication_deny(["222222222222"]).NotResource, gd_notresources(["444444444444"]))}]), trail_write])),
+		),
+		valid_full_key(["444444444444"]),
+	),
+	[],
+)
+
+test_violation_member_dropped_everywhere if {
+	ms := [m | some m in msgs(dropped_member); contains(m, "666666666666")]
+	count(ms) >= 4
+	said07(dropped_member, sprintf("%s が、finding のアカウント", [decl.guardduty_replication_configuration]))
+	said07(dropped_member, sprintf("%s が s3:replicateobject を許す宛先", [decl.guardduty_replication_role_policy]))
+	said07(dropped_member, sprintf("%s が複製の role", [decl.key_policy]))
+	replication_deny_said(dropped_member)
+}
+
+# env の root でも同じ: 共有の一覧に在るメンバーを4箇所から同時に落とすと落ちる。
+test_violation_member_dropped_everywhere_shared if {
+	# 管理アカウントを委任管理者と同じにし、欠落の前の構成は期待の集合（444444444444・666666666666）と一致させる。
+	count(findings_msgs(findings_plan(valid_full, json.marshal({"security": "444444444444", "dev": "666666666666"}), "444444444444"))) == 0
+	all := p.deny with input as findings_plan(dropped_member, json.marshal({"security": "444444444444", "dev": "666666666666"}), "444444444444") with data.policy_plan as policy_data
+	some m1 in all
+	contains(m1, sprintf("[PLAN-AUDIT-07] %s が、finding のアカウント", [decl.guardduty_replication_configuration]))
+	some m2 in all
+	contains(m2, sprintf("[PLAN-AUDIT-07] %s が s3:replicateobject を許す宛先", [decl.guardduty_replication_role_policy]))
+	some m3 in all
+	contains(m3, sprintf("[PLAN-AUDIT-07] %s が複製の role", [decl.key_policy]))
+	some m4 in all
+	contains(m4, "[PLAN-AUDIT-06] ")
+	contains(m4, "DenyReplicationOutsideLandings")
+}
+
+# 期待の集合の記録が欠けるか重なるか、値が欠けるか読めなければ落とす。
+findings_records(records) := [{"path": "env/log-archive-workload.json", "contents": {
+	"plan_format_version": "1.2",
+	"resource_changes": valid_full,
+	"prior_state": {"values": {"root_module": {"resources": records}}},
+}}]
+
+findings_shared_record(value) := {"address": "data.aws_ssm_parameter.account_ids", "mode": "data", "values": value}
+
+findings_org_record(value) := {"address": "data.aws_organizations_organization.this", "mode": "data", "values": value}
+
+test_violation_findings_records if {
+	ids := {"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}
+	org := {"master_account_id": "222222222222"}
+	every records in [
+		[],
+		[findings_shared_record(ids)],
+		[findings_org_record(org)],
+		[findings_shared_record(ids), findings_shared_record(ids), findings_org_record(org)],
+		[findings_shared_record(ids), findings_org_record(org), findings_org_record(org)],
+		[findings_shared_record({}), findings_org_record(org)],
+		[findings_shared_record({"insecure_value": "{"}), findings_org_record(org)],
+		[findings_shared_record({"insecure_value": json.marshal(["444444444444"])}), findings_org_record(org)],
+		[findings_shared_record(ids), findings_org_record({})],
+		[findings_shared_record(ids), findings_org_record({"master_account_id": null})],
+		[object.union(findings_shared_record(ids), {"mode": "managed"}), findings_org_record(org)],
+	] {
+		some m in findings_msgs(findings_records(records))
+		read_failure(m)
+	}
+}
+
+# 区別のための対: 2つの記録がちょうど1件ずつで値が読めれば、期待の集合で通る。
+test_pass_findings_records if {
+	count(findings_msgs(findings_records([findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}), findings_org_record({"master_account_id": "666666666666"})]))) == 0
+}
+
+# 期待の集合は、照らす Bucket Policy と同じファイルの複製の設定についてだけ読む。複製の設定が別のファイルにあれば、期待を読まない。
+test_violation_findings_replication_in_other_file if {
+	in_policy := [rc | some rc in valid_full; rc.address != decl.guardduty_replication_configuration]
+	gd := [rc | some rc in valid_full; rc.address == decl.guardduty_replication_configuration]
+	records := [
+		findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}),
+		findings_org_record({"master_account_id": "222222222222"}),
+	]
+	input_value := [
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": in_policy, "prior_state": {"values": {"root_module": {"resources": records}}}}},
+		{"path": "env/other.json", "contents": {"plan_format_version": "1.2", "resource_changes": gd}},
+	]
+	some m in p.deny with input as input_value with data.policy_plan as policy_data
+	read_failure(m)
+}
+
+# 同じファイルの複製の設定が forget（after が null）で、別のファイルに有効な設定があっても、期待の集合を読まない。
+test_violation_findings_replication_forgotten_in_policy_file if {
+	in_policy := [rc | some rc in valid_full; rc.address != decl.guardduty_replication_configuration]
+	forgotten := {"address": decl.guardduty_replication_configuration, "type": "t", "change": {"actions": ["forget"], "after": null, "after_unknown": {}}}
+	gd := [rc | some rc in valid_full; rc.address == decl.guardduty_replication_configuration]
+	records := [
+		findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}),
+		findings_org_record({"master_account_id": "222222222222"}),
+	]
+	input_value := [
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(in_policy, [forgotten]), "prior_state": {"values": {"root_module": {"resources": records}}}}},
+		{"path": "env/other.json", "contents": {"plan_format_version": "1.2", "resource_changes": gd}},
+	]
+	some m in p.deny with input as input_value with data.policy_plan as policy_data
+	read_failure(m)
+}
+
+# 未確定の印は、照らす Bucket Policy と同じファイルの複製の設定からだけ読む。別のファイルの同じ値の設定の印では省かない。
+test_violation_replica_key_mark_from_other_file if {
+	marked := gd_replication_unknown(replica_unknown_marks)
+	unmarked := gd_replication_unknown([])
+	rcs := replace(replace(valid_full, unmarked), key_without_id(["create"], {"key_id": true}))
+	found := p.deny with input as array.concat(fixture.plan(rcs), [{"path": "other.json", "contents": {"plan_format_version": "1.2", "resource_changes": [marked]}}]) with data.policy_plan as policy_data
+	some m in found
+	contains(m, sprintf("[PLAN-AUDIT-07] %s が、finding のアカウント", [decl.guardduty_replication_configuration]))
+}
+
+# 期待の集合を読めなかったこと（宣言の誤りや委任管理者の欠落でなく）を、root の名前と固有の文言で見る。
+read_failure(m) if {
+	contains(m, "[PLAN-AUDIT-07] root log-archive-workload の期待の finding のアカウント")
+	contains(m, "を読めません")
+}
+
+# 共有の一覧と組織の記録は、照らす Bucket Policy と同じパスのファイルからだけ読む。同じ basename の別のパスや、
+# shared.roots の外の root の記録では期待を読まない。
+test_violation_findings_records_in_other_path if {
+	ids := findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})})
+	org := findings_org_record({"master_account_id": "444444444444"})
+	every split_records in [[[ids], [org]], [[org], [ids]], [[], [ids, org]]] {
+		input_value := [
+			{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": split_records[0]}}}}},
+			{"path": "other/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": [], "prior_state": {"values": {"root_module": {"resources": split_records[1]}}}}},
+		]
+		some m in findings_msgs(input_value)
+		read_failure(m)
+	}
+}
+
+# 区別のための対: 2つの記録を照らすファイルへ戻せば読める。shared.roots の外の root では読まない。
+test_findings_records_root_scope if {
+	ids := findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})})
+	org := findings_org_record({"master_account_id": "444444444444"})
+	count(findings_msgs([{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}}])) == 0
+
+	# 同じ basename の別のパスに、別の値の同じ address の記録が在っても、照らすファイルの記録で読む。
+	other_ids := findings_shared_record({"insecure_value": json.marshal({"security": "999999999999"})})
+	other_org := findings_org_record({"master_account_id": "888888888888"})
+	count(findings_msgs([
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}},
+		{"path": "other/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": [], "prior_state": {"values": {"root_module": {"resources": [other_ids, other_org]}}}}},
+	])) == 0
+	outside := [m |
+		some m in p.deny with input as [{"path": "env/other-root.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}}] with data.policy_plan as policy_data
+		contains(m, "[PLAN-AUDIT-07] root other-root の期待の finding のアカウント")
+	]
+	count(outside) == 1
 }
