@@ -1,0 +1,110 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// apiTimeout は、GitHub の REST への1回の要求の上限。budget は判定全体の上限で、出所の検査の job の timeout-minutes より短くする。
+const (
+	apiTimeout = 30 * time.Second
+	budget     = 4 * time.Minute
+)
+
+var (
+	errAPI = xerrors.New("GitHub の REST を読めません")
+	// nextLink は、Link の header のうち次の頁を指す項。
+	nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
+)
+
+// getter は、GitHub の REST の1頁を読む。next は次の頁の URL で、最後の頁なら空。
+type getter interface {
+	get(u string) (body []byte, next string, err error)
+}
+
+// httpGetter は、token を付けて GitHub の REST を読む [getter]。deadline を過ぎた要求は送らない。artifact の zip の
+// 取得は別のホストへの redirect になり、net/http は別のホストへ Authorization を渡さない。
+type httpGetter struct {
+	client   *http.Client
+	token    string
+	deadline time.Time
+}
+
+func (h httpGetter) get(u string) ([]byte, string, error) {
+	ctx, cancel := context.WithDeadline(context.Background(), h.deadline)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, "", xerrors.Wrapf(errAPI, "%s: %v", u, err)
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	req.Header.Set("Authorization", "Bearer "+h.token)
+	resp, err := h.client.Do(req)
+	if err != nil {
+		return nil, "", xerrors.Wrapf(errAPI, "%s: %v", u, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, "", xerrors.Wrapf(errAPI, "%s: %v", u, err)
+	}
+	if resp.StatusCode != http.StatusOK {
+		return nil, "", xerrors.Wrapf(errAPI, "%s: HTTP %d", u, resp.StatusCode)
+	}
+	return body, parseNext(resp.Header.Get("Link")), nil
+}
+
+// parseNext は、Link の header から次の頁の URL を返します。無ければ空。
+func parseNext(link string) string {
+	m := nextLink.FindStringSubmatch(link)
+	if m == nil {
+		return ""
+	}
+	return m[1]
+}
+
+// api は、1つのリポジトリの REST の読み手。
+type api struct {
+	g    getter
+	base string // 例: https://api.github.com/repos/<owner>/<repo>
+}
+
+// one は、頁を持たない資源を1つ読み、out へ decode します。空・null・次の頁は失敗にする。
+func (a api) one(path string, out any) error {
+	u := a.base + path
+	body, next, err := a.g.get(u)
+	if err != nil {
+		return err
+	}
+	if next != "" {
+		return xerrors.Wrapf(errAPI, "%s: 1頁で読み切れません", u)
+	}
+	if trimmed := strings.TrimSpace(string(body)); trimmed == "" || trimmed == "null" {
+		return xerrors.Wrapf(errAPI, "%s: 応答が空か null です", u)
+	}
+	if err := json.Unmarshal(body, out); err != nil {
+		return xerrors.Wrapf(errAPI, "%s: %v", u, err)
+	}
+	return nil
+}
+
+// raw は、頁を持たない資源の本体をそのまま読みます（artifact の zip）。
+func (a api) raw(path string) ([]byte, error) {
+	u := a.base + path
+	body, next, err := a.g.get(u)
+	if err != nil {
+		return nil, err
+	}
+	if next != "" || len(body) == 0 {
+		return nil, xerrors.Wrapf(errAPI, "%s: 本体を読めません", u)
+	}
+	return body, nil
+}

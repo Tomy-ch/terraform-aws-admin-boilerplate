@@ -1,0 +1,98 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_parseNext(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rel=next の URL を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "https://x/2", parseNext(`<https://x/2>; rel="next", <https://x/9>; rel="last"`))
+	})
+
+	t.Run("next が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, parseNext(`<https://x/9>; rel="last"`))
+	})
+}
+
+func Test_httpGetter_get(t *testing.T) {
+	t.Parallel()
+
+	t.Run("token を Bearer で送り、本体と次の頁を返す", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer tok", r.Header.Get("Authorization"))
+			w.Header().Set("Link", `<https://x/2>; rel="next"`)
+			_, _ = w.Write([]byte(`{}`))
+		}))
+		t.Cleanup(srv.Close)
+		body, next, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL)
+		require.NoError(t, err)
+		assert.Equal(t, "{}", string(body))
+		assert.Equal(t, "https://x/2", next)
+	})
+
+	t.Run("200 でなければ読めない", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
+		t.Cleanup(srv.Close)
+		_, _, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL)
+		require.ErrorIs(t, err, errAPI)
+	})
+
+	t.Run("deadline を過ぎていれば送らない", func(t *testing.T) {
+		t.Parallel()
+		_, _, err := httpGetter{client: http.DefaultClient, token: "tok", deadline: time.Now().Add(-time.Second)}.get("http://127.0.0.1:1/")
+		require.ErrorIs(t, err, errAPI)
+	})
+}
+
+func Test_api_one(t *testing.T) {
+	t.Parallel()
+
+	t.Run("1頁の資源を decode する", func(t *testing.T) {
+		t.Parallel()
+		var out map[string]int
+		require.NoError(t, api{g: &fixed{body: `{"a":1}`}, base: testBase}.one("/x", &out))
+		assert.Equal(t, map[string]int{"a": 1}, out)
+	})
+
+	for name, f := range map[string]*fixed{
+		"次の頁があれば読み切れない":  {body: `[]`, next: "https://x/2"},
+		"空の応答は読めない":      {body: ` `},
+		"null は読めない":     {body: `null`},
+		"JSON でなければ読めない": {body: `<html>`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var out any
+			require.ErrorIs(t, api{g: f, base: testBase}.one("/x", &out), errAPI)
+		})
+	}
+}
+
+func Test_api_raw(t *testing.T) {
+	t.Parallel()
+
+	t.Run("本体をそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		b, err := api{g: &fixed{body: "PK"}, base: testBase}.raw("/z")
+		require.NoError(t, err)
+		assert.Equal(t, "PK", string(b))
+	})
+
+	t.Run("空の本体は読めない", func(t *testing.T) {
+		t.Parallel()
+		_, err := api{g: &fixed{body: ""}, base: testBase}.raw("/z")
+		require.ErrorIs(t, err, errAPI)
+	})
+}

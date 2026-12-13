@@ -45,7 +45,9 @@
 //   - plan の job は、workflow の起動が workflow_call だけか、deploy-gate-<env>.yaml（<env> は資格情報の CI_ENV）の、
 //     印 `# branch-set: deploy-env:<env>` の branches を持つ pull_request だけで、id が refuse-untrusted で if: と continue-on-error: を持たない step を
 //     資格情報の取得より前に置き（ADR-0602 決定14）、terraform を `make ci-plan-*` でだけ、ちょうど1回走らせる
-//     （lock を取らない経路。ADR-0604 決定8）。資格情報を取った後で plan の入口より前に
+//     （lock を取らない経路。ADR-0604 決定8）。deploy-gate-<env>.yaml の plan の job に限り、needs に、make
+//     deploy-source-check と make promotion-lock-gate を走らせる受付の job を置ける（ADR-0603 の admin の受付の決定）。
+//     受付の job の run: はその2つだけで、step の env: は入口が読む名前に限る。資格情報を取った後で plan の入口より前に
 //     `make ci-assume-denied CI_ENV=<env> RUNNER_MODE=host` だけの run: をちょうど1回持ち、その CI_ENV は資格情報と
 //     同じである —— この job の token で apply 系の role の assume が拒否されることを確かめる。この step は
 //     plan と drift の job のほかに置かない
@@ -228,6 +230,9 @@ var (
 	layerCheck  = makeRun(`layer-check`)
 	rootCheck   = makeRun(`root-check`)
 	sourceCheck = makeRun(`deploy-source-check`)
+	lockRun     = makeRun(`promotion-lock-gate`)
+	// lockCheck は、受付の job（deploy-gate-<env>.yaml の出所の検査の job）が置ける run: の2つ。
+	lockCheck = regexp.MustCompile(sourceCheck.String() + `|` + lockRun.String())
 	// 論理和と否定は、status の関数（workflow.StatusFunc）と同じく、検出の失敗を越えて job を走らせうる。!= は比較なので除く。
 	orNot     = regexp.MustCompile(`\|\||!(?:[^=]|$)`)
 	pushPaths = regexp.MustCompile(`^\s+["']?paths(?:-ignore)?["']?[ \t]*:`)
@@ -325,6 +330,9 @@ var stepEnvKeys = []string{"GH_TOKEN", "REPO", "REF", "SHA", "ACCOUNT_ID", "HEAD
 
 // sourceEnvKeys は、make deploy-source-check を走らせる job の step が env: に置ける名前。入口が読む値に限る。
 var sourceEnvKeys = []string{"BASE_REF", "BASE_SHA", "HEAD_SHA", "DEFAULT_BRANCH"}
+
+// lockEnvKeys は、受付の job の step が env: に置ける名前。make deploy-source-check と make promotion-lock-gate が読む値に限る。
+var lockEnvKeys = append(slices.Clone(sourceEnvKeys), "GH_TOKEN", "PR_NUMBER", "PROMOTION_LOCK_FILE")
 
 var (
 	errNoTarget    = xerrors.New("OIDC で role を assume する job が1つもありません")
@@ -802,7 +810,8 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 	sandbox := kind == cientry.Apply && named && pullRequests
 	findings = append(findings, checkRole(job, cred, role, kind, finding)...)
 	findings = append(findings, checkSteps(job, cred, finding)...)
-	findings = append(findings, checkDetection(job, w.jobs, sandbox, envs.download, finding)...)
+	gatePlan := kind == cientry.Plan && deployGateEnvFile.MatchString(filepath.Base(w.file))
+	findings = append(findings, checkDetection(job, w.jobs, sandbox, gatePlan, envs.download, finding)...)
 	refusal := refuseStale
 	switch kind {
 	case cientry.Plan:
@@ -2248,6 +2257,9 @@ var (
 	// sourceGate は、sandbox の apply の job が待つ、Pull Request の head が線から来たことの検査（ADR-0603 決定31）。
 	// base の commit の検査のコードと宣言で走らせる。
 	sourceGate = gate{noun: "Pull Request の出所の検査", label: "出所の検査の job", check: "make deploy-source-check", marks: sourceCheck, env: sourceEnvKeys}
+	// lockGate は、deploy-gate-<env>.yaml の plan の job が待てる、出所の検査と昇格の受付の job（ADR-0603 の admin の受付の
+	// 決定）。base の commit の検査のコードと宣言で走らせる。
+	lockGate = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate", marks: lockCheck, env: lockEnvKeys}
 )
 
 // checkDetection は、job が同じ workflow の検出の job の成功を待つことを検査します（ADR-0601 決定9）。
@@ -2257,7 +2269,7 @@ var (
 // status の関数で失敗を越えないよう、検出の成功と、needs のすべての検査と identity root の apply の成功を含むときだけ
 // 認めます。掃除の job の if: は、検証の失敗を越えて走るので、ちょうど `${{ always() && needs.<検出の job>.result ==
 // 'success' }}` に限り、欠けても違反にする。if: は [ifCondition] で読む。
-func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox, gatePlan bool, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	type gated struct {
 		job  workflow.Job
 		gate gate
@@ -2289,6 +2301,12 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, downloa
 		}
 		if i >= 0 && sandbox && runsGate(jobs[i], sourceGate) {
 			g := sourceGate
+			g.inline = download
+			checks = append(checks, gated{jobs[i], g})
+			continue
+		}
+		if i >= 0 && gatePlan && runsGate(jobs[i], gate{marks: lockRun}) {
+			g := lockGate
 			g.inline = download
 			checks = append(checks, gated{jobs[i], g})
 			continue
@@ -2381,6 +2399,7 @@ func allowedNeeds() string {
 	parts = append(parts, fmt.Sprintf("drift の job に限り %s（%s）", targetGate.label, targetGate.check))
 	parts = append(parts, fmt.Sprintf("sandbox の apply の job に限り%s（%s）", sourceGate.label, sourceGate.check))
 	parts = append(parts, "sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）")
+	parts = append(parts, fmt.Sprintf("deploy-gate-<env>.yaml の plan の job に限り%s（%s）", lockGate.label, lockGate.check))
 	parts = append(parts, "掃除の job に限り同じ workflow の検証の job（make ci-test-*）")
 	return strings.Join(parts, "・")
 }

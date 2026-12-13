@@ -23,8 +23,18 @@ jobs:
   deploy-source-check-admin:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # actions と pull-requests の読み取りは、昇格の受付（promotion-lock）が apply の run と open な Pull Request を読むため。
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
+    # 受付で評価した組。plan と、merge の直前の照合が読む（ADR-0603 の admin の受付の決定）。
+    outputs:
+      base-sha: ${{ steps.promotion-lock.outputs.base_sha }}
+      apply-run-id: ${{ steps.promotion-lock.outputs.apply_run_id }}
+      apply-run-attempt: ${{ steps.promotion-lock.outputs.apply_run_attempt }}
+      apply-head-sha: ${{ steps.promotion-lock.outputs.apply_head_sha }}
+      mode: ${{ steps.promotion-lock.outputs.mode }}
 
     steps:
       - name: Harden the runner
@@ -174,6 +184,24 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
 
+      - name: Admit the promotion to admin one at a time
+        id: promotion-lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json
+        run: make promotion-lock-gate RUNNER_MODE=host
+
+      - name: Upload the admitted promotion
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: promotion-lock-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/promotion-lock/promotion-lock.json
+          if-no-files-found: error
+
   detect-infra-code:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -301,8 +329,8 @@ jobs:
 
   # 規則は README.md の「plan の job」.
   run-plan-admin-identity:
-    needs: detect-infra-code
-    if: ${{ needs.detect-infra-code.result == 'success' }}
+    needs: [deploy-source-check-admin, detect-infra-code]
+    if: ${{ needs.deploy-source-check-admin.result == 'success' && needs.detect-infra-code.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: admin-plan
@@ -654,8 +682,8 @@ jobs:
 
   # 規則は README.md の「plan の job」.
   run-plan-admin-workload:
-    needs: detect-infra-code
-    if: ${{ needs.detect-infra-code.result == 'success' }}
+    needs: [deploy-source-check-admin, detect-infra-code]
+    if: ${{ needs.deploy-source-check-admin.result == 'success' && needs.detect-infra-code.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: admin-plan

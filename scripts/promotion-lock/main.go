@@ -1,0 +1,238 @@
+// promotion-lock は、admin のデプロイブランチへの昇格を1件ずつ受け付けます（ADR-0603 の admin の受付の決定、ADR-0601
+// 決定19）。
+//
+//	promotion-lock gate
+//	    admin 宛の Pull Request の出所の検査の job（deploy-source-check-admin）で、Pull Request の base の commit のコードで
+//	    走らせる。base が今の admin の先頭で、その先頭の apply の最新の attempt が identity と workload とも成功（または
+//	    所有者の回復の承認）、admin 宛の open な Pull Request がこの1つだけ、のときだけ成功する。評価した組を GITHUB_OUTPUT
+//	    と PROMOTION_LOCK_FILE（artifact に上げる）へ書く。
+//	    入力: GH_TOKEN・GITHUB_REPOSITORY・BASE_REF・BASE_SHA・HEAD_SHA・PR_NUMBER・GITHUB_OUTPUT・PROMOTION_LOCK_FILE・
+//	    GITHUB_STEP_SUMMARY（任意）
+//
+//	promotion-lock merge-check --pr <番号> --head <SHA>
+//	    admin への merge の直前に、受付の組が今も成り立つかを照らす。入力: GH_TOKEN・GITHUB_REPOSITORY
+//
+// 宣言（branches.json と .github/CODEOWNERS）は作業ディレクトリから読む。終了コードは、受け付けるときが 0、受け付けない
+// ときが 1、入力が誤っているか読み切れないときが 2。
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+const (
+	apiRoot       = "https://api.github.com"
+	codeownersRel = ".github/CODEOWNERS"
+)
+
+var (
+	errUsage = xerrors.New("入力が誤っています")
+	errWrite = xerrors.New("出力先に書けません")
+	// ownerToken は、CODEOWNERS の所有者の欄（team を含まない個人）。
+	ownerToken = regexp.MustCompile(`^@([A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?)$`)
+	repoName   = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+)
+
+func main() {
+	log.SetFlags(0)
+	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
+	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", os.Stdout))
+}
+
+// run は、subcommand を実行し、終了コードを返します。
+func run(args []string, getenv func(string) string, g getter, root, dir string, out io.Writer) int {
+	err := dispatch(args, getenv, g, root, dir, out)
+	switch {
+	case err == nil:
+		return 0
+	case xerrors.Is(err, errLock):
+		fmt.Fprintf(out, "❌ promotion-lock: %v\n", err)
+		return 1
+	default:
+		fmt.Fprintf(out, "❌ promotion-lock: %v\n", err)
+		return 2
+	}
+}
+
+func dispatch(args []string, getenv func(string) string, g getter, root, dir string, out io.Writer) error {
+	if len(args) == 0 {
+		return xerrors.Wrap(errUsage, "subcommand（gate か merge-check）がありません")
+	}
+	if getenv("GH_TOKEN") == "" {
+		return xerrors.Wrap(errUsage, "GH_TOKEN がありません")
+	}
+	repo := getenv("GITHUB_REPOSITORY")
+	if !repoName.MatchString(repo) {
+		return xerrors.Wrapf(errUsage, "GITHUB_REPOSITORY=%q", repo)
+	}
+	branch, owner, err := declarations(dir)
+	if err != nil {
+		return err
+	}
+	a := api{g: g, base: root + "/repos/" + repo}
+	switch args[0] {
+	case "gate":
+		return runGate(a, args[1:], getenv, branch, owner, out)
+	case "merge-check":
+		return runMergeCheck(a, args[1:], branch, owner, out)
+	default:
+		return xerrors.Wrapf(errUsage, "subcommand %q を知りません", args[0])
+	}
+}
+
+// declarations は、admin のデプロイブランチの名前と、CODEOWNERS のただ1人の所有者を読みます。
+func declarations(dir string) (string, string, error) {
+	b, err := branchdecl.Read(filepath.Join(dir, branchdecl.File))
+	if err != nil {
+		return "", "", err
+	}
+	d, ok := b.DeployForEnv(lockEnv)
+	if !ok {
+		return "", "", xerrors.Wrapf(errUsage, "%s に env %s のデプロイブランチがありません", branchdecl.File, lockEnv)
+	}
+	owner, err := soleOwner(filepath.Join(dir, codeownersRel))
+	if err != nil {
+		return "", "", err
+	}
+	return d.Branch, owner, nil
+}
+
+// soleOwner は、CODEOWNERS の所有者の欄がすべて同じ1人の個人であるとき、その login を返します。
+func soleOwner(path string) (string, error) {
+	f, err := os.Open(filepath.Clean(path))
+	if err != nil {
+		return "", xerrors.Wrapf(errUsage, "%s: %v", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	owners := map[string]bool{}
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) == 0 || strings.HasPrefix(fields[0], "#") {
+			continue
+		}
+		if len(fields) < 2 {
+			return "", xerrors.Wrapf(errUsage, "%s: 所有者の無い行があります: %q", path, sc.Text())
+		}
+		for _, o := range fields[1:] {
+			m := ownerToken.FindStringSubmatch(o)
+			if m == nil {
+				return "", xerrors.Wrapf(errUsage, "%s: 個人の所有者でない欄 %q があります", path, o)
+			}
+			owners[m[1]] = true
+		}
+	}
+	if err := sc.Err(); err != nil {
+		return "", xerrors.Wrapf(errUsage, "%s: %v", path, err)
+	}
+	if len(owners) != 1 {
+		return "", xerrors.Wrapf(errUsage, "%s の所有者が1人ではありません（%d 人）", path, len(owners))
+	}
+	for o := range owners {
+		return o, nil
+	}
+	return "", nil
+}
+
+func runGate(a api, args []string, getenv func(string) string, branch, owner string, out io.Writer) error {
+	if len(args) != 0 {
+		return xerrors.Wrapf(errUsage, "gate は引数を取りません: %v", args)
+	}
+	if getenv("BASE_REF") != branch {
+		return xerrors.Wrapf(errUsage, "BASE_REF=%q は %s ではありません", getenv("BASE_REF"), branch)
+	}
+	pr, err := strconv.Atoi(getenv("PR_NUMBER"))
+	if err != nil || pr < 1 {
+		return xerrors.Wrapf(errUsage, "PR_NUMBER=%q", getenv("PR_NUMBER"))
+	}
+	base, head := getenv("BASE_SHA"), getenv("HEAD_SHA")
+	if !fullSHA.MatchString(base) || !fullSHA.MatchString(head) {
+		return xerrors.Wrapf(errUsage, "BASE_SHA=%q・HEAD_SHA=%q は完全な SHA ではありません", base, head)
+	}
+	output, file := getenv("GITHUB_OUTPUT"), getenv("PROMOTION_LOCK_FILE")
+	if output == "" || file == "" {
+		return xerrors.Wrap(errUsage, "GITHUB_OUTPUT と PROMOTION_LOCK_FILE が要ります")
+	}
+	v, err := gate(a, request{branch: branch, owner: owner, pr: pr, head: head, base: base})
+	if err != nil {
+		_ = appendFile(getenv("GITHUB_STEP_SUMMARY"), fmt.Sprintf("## admin への昇格の受付\n\n❌ %v\n", err))
+		return err
+	}
+	data, err := json.Marshal(v)
+	if err != nil {
+		return xerrors.Wrapf(errWrite, "受付の組: %v", err)
+	}
+	if err := os.MkdirAll(filepath.Dir(filepath.Clean(file)), 0o750); err != nil {
+		return xerrors.Wrapf(errWrite, "%s: %v", file, err)
+	}
+	if err := os.WriteFile(filepath.Clean(file), append(data, '\n'), 0o600); err != nil {
+		return xerrors.Wrapf(errWrite, "%s: %v", file, err)
+	}
+	lines := outputLines(v)
+	if err := appendFile(output, strings.Join(lines, "\n")+"\n"); err != nil {
+		return err
+	}
+	text := "## admin への昇格の受付\n\n" + "- `" + strings.Join(lines, "`\n- `") + "`\n"
+	fmt.Fprint(out, text)
+	return appendFile(getenv("GITHUB_STEP_SUMMARY"), text)
+}
+
+func runMergeCheck(a api, args []string, branch, owner string, out io.Writer) error {
+	fs := flag.NewFlagSet("merge-check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	pr := fs.Int("pr", 0, "")
+	head := fs.String("head", "", "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *pr < 1 || !fullSHA.MatchString(*head) {
+		return xerrors.Wrapf(errUsage, "merge-check --pr <番号> --head <完全な SHA>: %v", args)
+	}
+	v, err := mergeCheck(a, request{branch: branch, owner: owner, pr: *pr, head: *head})
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "✅ promotion-lock: #%d を merge してよい（%s）\n", v.PR, strings.Join(outputLines(v), " "))
+	return nil
+}
+
+// outputLines は、受付の組を GITHUB_OUTPUT の行にします。
+func outputLines(v verdict) []string {
+	return []string{
+		fmt.Sprintf("pr=%d", v.PR),
+		"head_sha=" + v.HeadSHA,
+		"base_sha=" + v.BaseSHA,
+		fmt.Sprintf("apply_run_id=%d", v.RunID),
+		fmt.Sprintf("apply_run_attempt=%d", v.Attempt),
+		"apply_head_sha=" + v.attemptRef.HeadSHA,
+		"mode=" + v.Mode,
+	}
+}
+
+// appendFile は、path（空なら何もしない）へ text を足します。
+func appendFile(path, text string) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+	}
+	defer func() { _ = f.Close() }()
+	if _, err := fmt.Fprint(f, text); err != nil {
+		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+	}
+	return nil
+}
