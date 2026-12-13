@@ -42,6 +42,7 @@ policy_suffixes := {
 	"security_tooling": "-ci-apply-security-tooling",
 	"security_tooling_read": "-ci-apply-security-tooling-read",
 	"audit_evidence": "-ci-apply-audit-evidence",
+	"audit_evidence_read": "-ci-apply-audit-evidence-read",
 	"image_registry": "-ci-apply-image-registry",
 	"image_registry_read": "-ci-apply-image-registry-read",
 }
@@ -192,7 +193,7 @@ boundary_instances := {c.rc.address |
 
 deny contains msg if {
 	not well_formed
-	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・usecases（boundaries と同じ key の、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
+	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・usecases（boundaries と同じ key の、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
 }
 
 deny contains msg if {
@@ -581,4 +582,92 @@ deny contains msg if {
 	doc(apply_policy)
 	not boundary_removal_denied
 	msg := sprintf("[PLAN-AWP-05] apply の role の %s が、iam:DeleteRolePermissionsBoundary を Resource \"*\" の条件なしの Deny で拒んでいません（deployment-identity/ADR-0201 決定14）", [apply_policy])
+}
+
+# --- PLAN-AWP-06: 公開名から組んだ完全な ARN の文（deployment-identity/ADR-0201 決定13・14・17） ---
+# apply と plan の role に付く文書（inline と managed policy）の、同じ Action を許すすべての Allow を見る。別の Sid・別の頁・inline に
+# 足した Allow で、公開名の外を許す迂回も落とす。provider の region に置く名前の region の一致は terraform test が見る。
+
+plan_policy := object.get(object.get(di, "plan_role", {}), "policy", "")
+
+role_documents := {"apply": array.concat([apply_policy], [a | some _, a in expected_policies]), "plan": array.concat([plan_policy], [a | some a in lib.as_array(object.get(object.get(di, "plan_role", {}), "managed_policies", [])); not a in lib.env_excluded])}
+
+role_allows contains {"role": role, "path": r.document.path, "address": address, "s": s} if {
+	well_formed
+	some role, addresses in role_documents
+	some address in addresses
+	r := doc(address)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+}
+
+named_families := {
+	"sns": {"sns:createtopic", "sns:settopicattributes", "sns:gettopicattributes", "sns:listtagsforresource"},
+	"scheduler": {"scheduler:createschedule", "scheduler:updateschedule", "scheduler:deleteschedule", "scheduler:getschedule", "scheduler:createschedulegroup", "scheduler:deleteschedulegroup", "scheduler:getschedulegroup", "scheduler:listtagsforresource"},
+	"chatbot": {"chatbot:updateslackchannelconfiguration", "chatbot:deleteslackchannelconfiguration"},
+	"budgets": {"budgets:modifybudget", "budgets:viewbudget", "budgets:listtagsforresource"},
+	"bucket": {"s3:createbucket", "s3:allowvendedlogdeliveryforresource", "s3:deletebucketpolicy", "s3:putbucketownershipcontrols", "s3:putbucketpolicy", "s3:putbucketpublicaccessblock", "s3:putbucketversioning", "s3:putencryptionconfiguration", "s3:putlifecycleconfiguration", "s3:putmetricsconfiguration"},
+	"object_lock": {"s3:putbucketobjectlockconfiguration"},
+	"replication": {"s3:putreplicationconfiguration"},
+}
+
+named_arn("sns", r) if {
+	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification(-us-east-1)?$`, [partition, account, name_prefix]), r, 1)
+	count(parts) == 1
+	us_east_1_named(parts[0][1], parts[0][2] != "")
+}
+
+named_arn("scheduler", r) if {
+	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(-group/%s-ops-(heartbeat|us-east-1)|/%s-ops-(heartbeat|us-east-1)/%s-ops-(heartbeat|us-east-1))$`, [partition, account, name_prefix, name_prefix, name_prefix]), r, 1)
+	count(parts) == 1
+	names := {n | some i in [3, 4, 5]; n := parts[0][i]; n != ""}
+	count(names) == 1
+	us_east_1_named(parts[0][1], names == {"us-east-1"})
+}
+
+named_arn("chatbot", r) if r == sprintf("arn:%s:chatbot::%s:chat-configuration/slack-channel/%s-ops-chat", [partition, account, name_prefix])
+
+named_arn("budgets", r) if r == sprintf("arn:%s:budgets::%s:budget/%s-monthly-cost", [partition, account, name_prefix])
+
+named_arn("bucket", r) if audit_bucket(r, `(cfg-|gd-)?`)
+
+named_arn("object_lock", r) if audit_bucket(r, "")
+
+named_arn("replication", r) if audit_bucket(r, `(cfg-|gd-)`)
+
+# us-east-1 の名前は us-east-1 にだけ置く。
+us_east_1_named(region, true) if region == "us-east-1"
+
+us_east_1_named(_, false)
+
+# audit-evidence の Bucket は log-archive の instance にだけ在る。
+audit_bucket(r, kind) if {
+	sprintf("%v", [lib.instance_env]) == "log-archive"
+	regex.match(sprintf(`^arn:%s:s3:::%s-audit-%s%s-[a-z0-9-]+-an$`, [partition, name_prefix, kind, account]), r)
+}
+
+deny contains msg if {
+	some x in role_allows
+	some a in actions(x.s)
+	some family, members in named_families
+	a in members
+	some r in resources(x.s)
+	not named_arn(family, r)
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。公開名から組んだ完全な ARN に限ってください（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, a, r])
+}
+
+# instance profile の一覧は apply の role だけに与える。
+deny contains msg if {
+	some x in role_allows
+	x.role == "plan"
+	"iam:listinstanceprofilesforrole" in actions(x.s)
+	msg := sprintf("[PLAN-AWP-06] %s: %s（plan の role）の Allow が iam:ListInstanceProfilesForRole を許しています。apply の role だけに与えてください（deployment-identity/ADR-0201 決定14・17）", [x.path, x.address])
+}
+
+# Bucket の ARN は region とアカウントを持たないので、作成は account regional namespace の条件で限る（決定13）。
+deny contains msg if {
+	some x in role_allows
+	"s3:createbucket" in actions(x.s)
+	condition_values(x.s, "StringEquals", "s3:x-amz-bucket-namespace") != ["account-regional"]
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が s3:CreateBucket を、条件 StringEquals の s3:x-amz-bucket-namespace を account-regional に限らずに許しています（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role])
 }

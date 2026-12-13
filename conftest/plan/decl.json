@@ -203,6 +203,7 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.workload_read_2",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_2[0]",
@@ -429,7 +430,8 @@
         ],
         "log-archive": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence\"]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read[0]"
         ],
         "dev": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
@@ -524,6 +526,7 @@
       },
       "customer_managed_policies": [
         "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2",
@@ -639,6 +642,7 @@
           "DenyMacieOutsideUsedRegions"
         ],
         "audit_evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
+        "audit_evidence_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read[0]",
         "image_registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
         "image_registry_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
       }
