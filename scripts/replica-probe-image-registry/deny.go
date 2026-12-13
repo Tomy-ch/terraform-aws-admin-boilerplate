@@ -68,7 +68,7 @@ func expectListed(s *replica.Stage, r replicaSet, name string) error {
 	case "RepositoryNotFoundException":
 		s.Report.OK("常駐の名前の形の repository の一覧の要求が、拒まれなかった", ae.Fields...)
 	case "AccessDenied", "AccessDeniedException":
-		s.Report.Fail("常駐の名前の形の repository の一覧の要求が、拒まれた（残存の照合が repository を読めない）", ae.Fields...)
+		s.Report.Fail("常駐の名前の形を指定した repository の describe-repositories の要求が、拒まれた", ae.Fields...)
 	default:
 		s.Report.Line("常駐の名前の形の repository の一覧の要求の失敗の理由を読めない", ae.Fields)
 

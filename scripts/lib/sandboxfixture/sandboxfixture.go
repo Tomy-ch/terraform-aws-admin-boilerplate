@@ -644,7 +644,7 @@ jobs:
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
     branches: # branch-set: deploy-env:admin
       - 'admin'
 
@@ -656,6 +656,16 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.promotion-lock.outputs.pr }}
+      head-sha: ${{ steps.promotion-lock.outputs.head_sha }}
+      base-sha: ${{ steps.promotion-lock.outputs.base_sha }}
+      apply-run-id: ${{ steps.promotion-lock.outputs.apply_run_id }}
+      apply-run-attempt: ${{ steps.promotion-lock.outputs.apply_run_attempt }}
+      apply-head-sha: ${{ steps.promotion-lock.outputs.apply_head_sha }}
+      mode: ${{ steps.promotion-lock.outputs.mode }}
     steps:
       - uses: actions/checkout@0000000000000000000000000000000000000000
         with:
@@ -667,6 +677,18 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
+      - name: Admit the promotion to admin one at a time
+        id: promotion-lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json
+        run: make promotion-lock-gate RUNNER_MODE=host
+      - name: Upload the admitted promotion
+        uses: actions/upload-artifact@0000000000000000000000000000000000000000
+        with:
+          name: promotion-lock-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/promotion-lock/promotion-lock.json
+          if-no-files-found: error
 `,
 	SandboxUnlockWorkflow: `name: Terraform Unlock sandbox
 

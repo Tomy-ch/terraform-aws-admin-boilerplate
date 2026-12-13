@@ -174,10 +174,9 @@ run "integration_role_in_sandbox" {
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itsb*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itsb*" }
           }
         },
         {
@@ -198,10 +197,9 @@ run "integration_role_in_sandbox" {
           Action   = "kms:UntagResource"
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "state-backend" }
             Bool                        = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itsb*" }
-            StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            StringLike                  = { "aws:ResourceTag/tabp:run" = "itsb*" }
             "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:replica-test-probe"] }
             Null                        = { "aws:TagKeys" = "false" }
           }
