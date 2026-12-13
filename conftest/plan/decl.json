@@ -487,11 +487,13 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-4\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-3\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-state-backend\"]"
@@ -528,7 +530,8 @@
           "integration_policies": [
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence\"]",
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]",
-            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]"
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]",
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-4\"]"
           ]
         },
         "account-baseline": { "prefix": "itab" },
@@ -549,7 +552,8 @@
           "prefix": "iton",
           "integration_policies": [
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
-            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]"
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]",
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-3\"]"
           ]
         },
         "security-tooling": {
