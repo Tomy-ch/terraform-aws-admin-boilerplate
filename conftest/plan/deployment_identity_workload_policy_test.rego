@@ -1356,7 +1356,26 @@ test_violation_boundary_usecases_malformed if {
 		[{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence": {"usecase": "audit-evidence", "roles": ["x"]}}}],
 		# usecase の名前の boundary も組の boundary も無い usecase。
 		[{"op": "remove", "path": "/workload/boundaries/audit-evidence"}],
+		# 組の role の名前に wildcard を書くと、完全な ARN の制約を宣言の側から外せる。
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-*"]}}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["Cfg-replication"]}}}]),
 	] {
 		fixture.has(malformed, messages_for(valid_world, json.patch(decl, patch)))
 	}
+}
+
+# 段1 で、組の role の条件が旧い boundary だけに退くと、段2 の差し替えに要る許可が欠ける。
+test_violation_audit_pair_missing_new_boundary if {
+	s := pair_write(cfg_roles, [audit_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	startswith(m, sprintf("[PLAN-AWP-02] 組 audit-evidence-config の role %s への", [cfg_roles[0]]))
+}
+
+# 作成だけを許し、boundary の差し替えを許さないと落ちる。
+test_violation_audit_pair_without_put_boundary if {
+	s := object.union(pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), {"Action": "iam:CreateRole"})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "への iam:putrolepermissionsboundary を許す boundary が []")
 }

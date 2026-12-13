@@ -65,6 +65,9 @@ well_formed_boundary_pair(k, u) if {
 	nonempty_strings(u.roles)
 	count(u.roles) > 0
 	count({r | some r in u.roles}) == count(u.roles)
+	every r in u.roles {
+		regex.match(`^[a-z0-9][a-z0-9-]*$`, r)
+	}
 }
 
 # usecase は、名前の key か、組の key のどちらかで boundary を持つ。
@@ -247,7 +250,7 @@ boundary_instances := {c.rc.address |
 
 deny contains msg if {
 	not well_formed
-	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・usecases（boundaries と同じ key の、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
+	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・usecases（usecase を key にし、usecase の名前の boundary か boundary_usecases の組の boundary のどちらかを持つ、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
 }
 
 deny contains msg if {
@@ -455,6 +458,27 @@ deny contains msg if {
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
 	not v in p.allowed
 	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が組 %s の role %s への %s を、その組の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, b, r, a, sort(p.allowed), v])
+}
+
+# 組の各 role の作成と boundary の差し替えは、組の許す boundary のすべてを条件に許す（段1 は旧と組の新の2つ、段3 は組の新だけ）。
+# 片方が欠けると、段2 の差し替えか、旧い boundary の role の管理が止まる。
+pair_boundary_writes := {"iam:createrole", "iam:putrolepermissionsboundary"}
+
+granted_boundaries(r, a) := {v |
+	some x in workload_allows
+	some a2 in actions(x.s)
+	matches(a2, a)
+	some r2 in resources(x.s)
+	r2 == r
+	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
+}
+
+deny contains msg if {
+	some b, p in boundary_pairs
+	some r in p.roles
+	some a in pair_boundary_writes
+	granted_boundaries(r, a) != p.allowed
+	msg := sprintf("[PLAN-AWP-02] 組 %s の role %s への %s を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [b, r, a, sort(granted_boundaries(r, a)), sort(p.allowed)])
 }
 
 paired_role(r) if {
