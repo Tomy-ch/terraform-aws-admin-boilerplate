@@ -3573,7 +3573,7 @@ run "policy_length_image_registry" {
       for r in [
         jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
         jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement[0].Resource,
-        flatten([one([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))])])[0],
+        one([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if try(st.Sid, "") == "Publish"]),
       ] : r == "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/*"
     ])
     error_message = "image-registry の repository の ARN が、provider の partition と region と name_prefix から組まれていません。"
@@ -5930,7 +5930,24 @@ run "image_registry_in_dev" {
               "ecr:PutImage",
               "ecr:UploadLayerPart",
             ]
-            Resource = ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-dev/*"]
+            Resource  = "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/*"
+            Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/acmesvc-dev-ecr-publish-*" } }
+          },
+          {
+            Sid    = "PublishServiceRegistry"
+            Effect = "Allow"
+            Action = [
+              "ecr:BatchCheckLayerAvailability",
+              "ecr:BatchGetImage",
+              "ecr:CompleteLayerUpload",
+              "ecr:DescribeImageScanFindings",
+              "ecr:DescribeImages",
+              "ecr:InitiateLayerUpload",
+              "ecr:PutImage",
+              "ecr:UploadLayerPart",
+            ]
+            Resource  = "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-dev/*"
+            Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/acmesvc-dev-ecr-publish-*" } }
           },
           { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
         ],
@@ -5939,7 +5956,7 @@ run "image_registry_in_dev" {
       length([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"]) > 0 &&
       output.permissions_boundary_arns == { "image-registry" = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry", "ops-notification" = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-ops-notification" }
     )
-    error_message = "dev の image-registry の boundary が、push の語彙の8つ（provider の region の repository）と registry へのログインと、ops-notification と同じ Deny になっていないか、出力に2つの boundary がありません。"
+    error_message = "dev の image-registry の boundary が、push の語彙の8つ（既存の範囲は新しい push の role を除き、新規の範囲は新しい push の role に限る）と registry へのログインと、ops-notification と同じ Deny になっていないか、出力に2つの boundary がありません。"
   }
 
   assert {
@@ -6102,7 +6119,7 @@ run "image_registry_in_stg" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]]
+    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]
     error_message = "stg に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が stg の repository と role の接頭辞になっていません。"
   }
 
@@ -6250,7 +6267,7 @@ run "image_registry_in_prd" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]]
+    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]
     error_message = "prd に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が prd の repository と role の接頭辞になっていません。"
   }
 
@@ -6369,7 +6386,7 @@ run "image_registry_in_sandbox" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]]
+    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]
     error_message = "sandbox に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が sandbox の repository と role の接頭辞になっていません。"
   }
 

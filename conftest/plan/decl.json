@@ -437,7 +437,8 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_3[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_4[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.members[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]"
         ]
       },
       "service_read_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",

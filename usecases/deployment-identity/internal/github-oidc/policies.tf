@@ -885,26 +885,30 @@ locals {
     ]
     # push の role の語彙（image-registry/ADR-0102）。KMS の暗号操作は置かない。push と pull の暗号操作は ECR が作る grant が持つ
     # （`modules/kms` の `via = "ecr"`）。
-    "image-registry" = [
-      {
-        Sid    = "Publish"
-        Effect = "Allow"
-        Action = [
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:BatchGetImage",
-          "ecr:CompleteLayerUpload",
-          "ecr:DescribeImageScanFindings",
-          "ecr:DescribeImages",
-          "ecr:InitiateLayerUpload",
-          "ecr:PutImage",
-          "ecr:UploadLayerPart",
-        ]
-        # サービス基盤のリポジトリが新しく作る push の role にも同じ boundary を付ける（deployment-identity/ADR-0003 決定5・7）。
-        Resource = jsondecode(local.service_provisioned ? jsonencode([local.image_registry_repository_arn, local.service_registry_repo_arn]) : jsonencode(local.image_registry_repository_arn))
-      },
-      { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
-    ]
+    # サービス基盤のリポジトリが新しく作る push の role にも同じ boundary を付ける（deployment-identity/ADR-0003 決定5・7）。repository
+    # の範囲と push の role の範囲を対にし、新しい push の role に既存の範囲の repository を許さない。
+    "image-registry" = jsondecode(local.service_provisioned ? jsonencode(concat(
+      [merge(local.image_registry_publish, { Condition = { ArnNotLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
+      [merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
+      [local.image_registry_login],
+    )) : jsonencode([local.image_registry_publish, local.image_registry_login]))
   }
+  image_registry_publish = {
+    Sid    = "Publish"
+    Effect = "Allow"
+    Action = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:CompleteLayerUpload",
+      "ecr:DescribeImageScanFindings",
+      "ecr:DescribeImages",
+      "ecr:InitiateLayerUpload",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart",
+    ]
+    Resource = local.image_registry_repository_arn
+  }
+  image_registry_login = { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" }
 
   # Resource "*" でしか与えられない Action は、Action ごとの別の文にする（deployment-identity/ADR-0201 決定1）。
   governance_wildcard_read_actions = [

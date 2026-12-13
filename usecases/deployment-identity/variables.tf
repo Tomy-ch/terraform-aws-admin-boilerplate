@@ -322,6 +322,11 @@ variable "service" {
     condition     = var.service == null ? true : can(regex("^[a-z0-9]{1,20}$", var.service.registry_project))
     error_message = "service.registry_project は英小文字と数字の1〜20文字にしてください（image-registry の project の形）。"
   }
+  # 権限と boundary はこの token から範囲を組むので、本リポジトリと複製の範囲に重ならないことを、資源を作る前に見る。
+  validation {
+    condition     = var.service == null ? true : (var.service.registry_project != var.project && alltrue([for p in values(local.replica_prefixes) : !startswith(var.service.registry_project, p)]))
+    error_message = "service.registry_project は、project と同じにせず、実環境テストの複製の名前の接頭辞（${join("・", sort(values(local.replica_prefixes)))}）で始めないでください。"
+  }
 
   validation {
     condition     = var.service == null ? true : can(regex("^[1-9][0-9]*$", var.service.contract_version))

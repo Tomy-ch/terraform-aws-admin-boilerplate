@@ -710,16 +710,17 @@ run "service_ci_roles" {
       {
         Sid      = "ManageServiceRepositories"
         Effect   = "Allow"
-        Action   = ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"]
+        Action   = ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:TagResource", "ecr:UntagResource"]
         Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*"
       },
       {
         Sid       = "ManageServicePushRoles"
         Effect    = "Allow"
-        Action    = ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+        Action    = ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
         Resource  = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*"
         Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } }
       },
+      { Sid = "TagServicePushRoles", Effect = "Allow", Action = ["iam:TagRole", "iam:UntagRole"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
       { Sid = "ListServicePushRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
       {
         Sid      = "CreateServiceRegistryKey"
@@ -830,8 +831,8 @@ run "service_ci_roles" {
       })],
       # 資源の role の boundary だけが、共有鍵の ECR 経由の読み取りと grant の作成の上限を持つ（deployment-identity/ADR-0003 決定4）。
       k == "resource" ? [
-        jsonencode({ Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" } } }),
-        jsonencode({ Effect = "Allow", Action = "kms:CreateGrant", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" }, Bool = { "kms:GrantIsForAWSResource" = "true" } } }),
+        jsonencode({ Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" } } }),
+        jsonencode({ Effect = "Allow", Action = "kms:CreateGrant", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:GrantIsForAWSResource" = "true" } } }),
       ] : [],
     )) }
     error_message = "役割ごとの boundary の Allow が、その role の inline の Allow と暗号操作の上限と一致しません。"

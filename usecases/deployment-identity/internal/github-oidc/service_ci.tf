@@ -80,6 +80,8 @@ locals {
         "ecr:PutImageTagMutability",
         "ecr:PutLifecyclePolicy",
         "ecr:SetRepositoryPolicy",
+        "ecr:TagResource",
+        "ecr:UntagResource",
       ]
       Resource = local.service_registry_repo_arn
     },
@@ -90,6 +92,7 @@ locals {
         "iam:CreateRole",
         "iam:DeleteRole",
         "iam:DeleteRolePolicy",
+        "iam:DetachRolePolicy",
         "iam:PutRolePermissionsBoundary",
         "iam:PutRolePolicy",
         "iam:UpdateAssumeRolePolicy",
@@ -99,6 +102,8 @@ locals {
       Resource  = local.service_registry_push_arn
       Condition = { StringEquals = { "iam:PermissionsBoundary" = lookup(local.boundary_policy_arns, "image-registry", "") } }
     },
+    # tag の要求は iam:PermissionsBoundary を持たないので、boundary の条件の文と分ける。tag 付きの作成もこの権限を要する。
+    { Sid = "TagServicePushRoles", Effect = "Allow", Action = ["iam:TagRole", "iam:UntagRole"], Resource = local.service_registry_push_arn },
     { Sid = "ListServicePushRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = local.service_registry_push_arn },
     {
       Sid      = "CreateServiceRegistryKey"
@@ -183,18 +188,23 @@ locals {
   } : {}
   # 新規の範囲の repository の作成で ECR が呼び手の資格で鍵を読み、grant を作る。共有鍵の Key Policy が資源の role を名指して
   # ECR 経由に限って許す（deployment-identity/ADR-0003 決定4）ので、資源の role の boundary にだけ、その経路の上限を置く。
+  # ECR 経由の上限も、所有の tag の対を持つ鍵に限る。
+  service_registry_ecr_via = {
+    "kms:ViaService"                                          = "ecr.${data.aws_region.current.region}.amazonaws.com"
+    "aws:ResourceTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value
+  }
   service_boundary_ecr_key = local.service_provisioned ? [
     {
       Effect    = "Allow"
       Action    = "kms:DescribeKey"
-      Resource  = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
-      Condition = { StringEquals = { "kms:ViaService" = "ecr.${data.aws_region.current.region}.amazonaws.com" } }
+      Resource  = local.service_registry_key_arn
+      Condition = { StringEquals = local.service_registry_ecr_via }
     },
     {
       Effect    = "Allow"
       Action    = "kms:CreateGrant"
-      Resource  = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
-      Condition = { StringEquals = { "kms:ViaService" = "ecr.${data.aws_region.current.region}.amazonaws.com" }, Bool = { "kms:GrantIsForAWSResource" = "true" } }
+      Resource  = local.service_registry_key_arn
+      Condition = { StringEquals = local.service_registry_ecr_via, Bool = { "kms:GrantIsForAWSResource" = "true" } }
     },
   ] : []
   service_boundary_crypto = { for r, cs in local.service_crypto_scope : r => [for c in cs : {

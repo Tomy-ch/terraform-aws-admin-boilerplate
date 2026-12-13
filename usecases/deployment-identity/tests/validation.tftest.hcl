@@ -1429,6 +1429,38 @@ run "service_registry_project_malformed" {
   expect_failures = [var.service]
 }
 
+run "service_registry_project_same_as_project" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "tabp" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_replica_prefix" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "itirsvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
 run "service_names_with_wildcard" {
   command = plan
 

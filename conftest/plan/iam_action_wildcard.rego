@@ -107,6 +107,7 @@ service_boundary_addresses := {lib.rebase(a, i) |
 service_boundary_via_s3(r, s) if {
 	r.document.type == "aws_iam_policy"
 	r.document.address in service_boundary_addresses
+	not endswith(r.document.address, `service_boundary["resource"]`)
 	object.keys(s) == {"Effect", "Action", "Resource", "Condition"}
 	object.keys(s.Condition) == {"StringEquals", "StringLike"}
 	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
@@ -221,7 +222,8 @@ wildcard(a) if regex.match(`^[*?]*\*[*?]*$`, a)
 wildcard(a) if regex.match(`^[^:]*:[*?]*\*[*?]*$`, a)
 
 # 資源の role の boundary の、共有鍵の ECR 経由の grant の作成の上限（deployment-identity/ADR-0003 決定4）。Action は kms:CreateGrant だけ、
-# Resource は鍵の ARN 1つ、Condition は ECR の1つの kms:ViaService と kms:GrantIsForAWSResource の true だけ。
+# Resource は鍵の ARN 1つ、Condition は鍵と同じ region の ECR の1つの kms:ViaService と、所有の tag の対1つと、
+# kms:GrantIsForAWSResource の true だけ。
 service_boundary_via_ecr(r, s) if {
 	r.document.type == "aws_iam_policy"
 	r.document.address in service_boundary_addresses
@@ -229,10 +231,14 @@ service_boundary_via_ecr(r, s) if {
 	object.keys(s) == {"Effect", "Action", "Resource", "Condition"}
 	lib.lower_all(s.Action) == ["kms:creategrant"]
 	is_string(s.Resource)
-	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/`, s.Resource)
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:kms:([a-z0-9-]+):[0-9]{12}:key/`, s.Resource, 1)
+	count(m) == 1
 	object.keys(s.Condition) == {"StringEquals", "Bool"}
-	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
-	is_string(s.Condition.StringEquals["kms:ViaService"])
-	regex.match(`^ecr\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
+	count(object.keys(s.Condition.StringEquals)) == 2
+	s.Condition.StringEquals["kms:ViaService"] == sprintf("ecr.%s.amazonaws.com", [m[0][1]])
+	some k, v in s.Condition.StringEquals
+	regex.match(`^aws:ResourceTag/[A-Za-z0-9_.-]+:registry-owner$`, k)
+	is_string(v)
+	v != ""
 	s.Condition.Bool == {"kms:GrantIsForAWSResource": "true"}
 }
