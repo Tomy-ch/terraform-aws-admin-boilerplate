@@ -148,10 +148,12 @@ test_violation_state_writers_include_resource_role if {
 }
 
 test_violation_output_writer_resource_role if {
-	w := json.patch(apply_out[0], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": [role("resource")]}])
-	msgs := messages(world(state_statements, plan_out, [w, apply_out[1], apply_out[2]]))
-	some m in msgs
-	contains(m, "object の書き込みをサービス基盤の backend の role の外に拒否する文が 0 件")
+	every v in [[role("resource")], [role("backend"), role("resource")]] {
+		w := json.patch(apply_out[0], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": v}])
+		msgs := messages(world(state_statements, plan_out, [w, apply_out[1], apply_out[2]]))
+		some m in msgs
+		contains(m, sprintf("%smodule.apply_output.aws_s3_bucket_policy.this に、object の書き込みをサービス基盤の backend の role の外に拒否する文が 0 件", [pre_decl]))
+	}
 }
 
 test_violation_state_writers_absent if {

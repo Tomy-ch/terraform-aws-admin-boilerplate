@@ -928,7 +928,7 @@ run "service_governance_deny" {
 
   assert {
     condition = length([for _, b in aws_iam_policy.service_boundary : b if length([
-      for st in jsondecode(b.policy).Statement : st if st.Effect == "Deny" && contains(flatten([st.Action]), "sts:AssumeRoot") && st.Resource == "*" && try(st.Condition, null) == null
+      for st in jsondecode(b.policy).Statement : st if st.Effect == "Deny" && contains(flatten([st.Action]), "sts:AssumeRoot") && st.Resource == "*" && !contains(keys(st), "Condition")
     ]) == 1]) == 4
     error_message = "役割ごとの boundary に、統制の変更の Deny（Resource が * で条件の無い文）がちょうど1つずつありません。"
   }
