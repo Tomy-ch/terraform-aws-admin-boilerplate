@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/conftestrule"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -24,7 +25,7 @@ var (
 	// denyID は deny のメッセージの先頭に置く固定の ID です。英大文字2つは検査の木ごとの区分である。
 	denyID = regexp.MustCompile(`"([A-Z]{2}\d{3}) `)
 	// Conftest が規則として評価する名前。`deny[msg]` の書き方も同じ規則である。
-	ruleHead = regexp.MustCompile(`(?m)^(?:deny|warn|violation)(?:_[A-Za-z0-9]+)*\s*(?:contains\b|\[|if\b|:?=|\{)`)
+	ruleHead = regexp.MustCompile(`(?m)^(?:` + conftestrule.Names + `)(?:_[A-Za-z0-9]+)*\s*(?:contains\b|\[|if\b|:?=|\{)`)
 	testName = regexp.MustCompile(`(?m)^(test_[A-Za-z0-9_]+)\b`)
 	pairName = regexp.MustCompile(`^test_([A-Z]{2}\d{3})_(deny|allow)_`)
 	// forbiddenBuiltin は、判定を外界に依存させる組み込み関数です。字面で見るので、コメントや文字列の中の同じ並びにも
@@ -230,6 +231,11 @@ func scanRego(dir string, namespaces []string) (*regoSuite, error) {
 					Message: fmt.Sprintf("package %s の規則は、検出が評価する名前空間（%s）にありません", pkg[1], strings.Join(namespaces, ", "))})
 			}
 			return nil
+		}
+		// テストの rego は、検出と同じ package を名乗れる。その名前の規則は検出の判定に入る。
+		for _, n := range conftestrule.HeadLines(src) {
+			suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: n,
+				Message: "テストの rego に、Conftest が判定の規則として評価する名前（" + conftestrule.Names + "）の規則があります（名前を変える）"})
 		}
 		for _, m := range testName.FindAllStringSubmatch(src, -1) {
 			suite.tests["data."+pkg[1]+"."+m[1]] = rel

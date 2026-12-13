@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 )
 
@@ -252,6 +253,21 @@ func Test_scanRego(t *testing.T) {
 
 	_, err = scanRego(filepath.Join(dir, "none"), nil)
 	require.ErrorIs(t, err, os.ErrNotExist)
+
+	t.Run("テストの rego の、Conftest が判定に読む名前の規則を、入れ子のディレクトリまで行ごとに違反にする", func(t *testing.T) {
+		t.Parallel()
+		d := t.TempDir()
+		writeFile(t, filepath.Join(d, "a.rego"), policyOK)
+		writeFile(t, filepath.Join(d, "a_test.rego"), policyTestOK+"\ndeny_only := {\"x\"}\n\ntest_x if {\n\tdeny_y := 1\n\tdeny_y == 1\n}\n")
+		writeFile(t, filepath.Join(d, "sub/b_test.rego"), "package infra_code\n\ndeny_x if { true }\n\ndenylist := 1\n")
+		suite, err := scanRego(d, []string{"infra_code"})
+		require.NoError(t, err)
+		const msg = "テストの rego に、Conftest が判定の規則として評価する名前（deny|violation|warn）の規則があります（名前を変える）"
+		assert.ElementsMatch(t, []lintreport.Finding{
+			{File: filepath.ToSlash(filepath.Join(d, "a_test.rego")), Line: 7, Message: msg},
+			{File: filepath.ToSlash(filepath.Join(d, "sub/b_test.rego")), Line: 3, Message: msg},
+		}, suite.findings)
+	})
 
 	t.Run("読めないディレクトリと読めない Rego はエラー", func(t *testing.T) {
 		t.Parallel()

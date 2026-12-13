@@ -11,12 +11,13 @@ import (
 	"slices"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/conftestrule"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 var (
 	// ruleLine は、Conftest が規則として評価する名前の行頭です。deny_list のような名前も含みます。
-	ruleLine = regexp.MustCompile(`^(default +)?(deny|warn|violation)`)
+	ruleLine = regexp.MustCompile(`^(default +)?(` + conftestrule.Names + `)`)
 	// planID は、違反の ID（[PLAN-<区分>-<番号>]）です。
 	planID = regexp.MustCompile(`\[PLAN-[A-Z0-9]*-[0-9]*\]`)
 )
@@ -61,7 +62,8 @@ func ReadPolicy(dir string) ([]File, error) {
 
 // CheckRego は、Policy の木が ADR-0402 決定8・9 の形を持つかを見て、違反の文を返します。規則は deny contains の形
 // だけを認め（warn は失敗にならず、下の検査も届かない）、deny を持つ Policy は違反する入力と違反しない入力の両方の
-// テストを持ち、deny は違反の ID を持ち、各 ID はテストのどれかが名指します。
+// テストを持ち、deny は違反の ID を持ち、各 ID はテストのどれかが名指します。テストの rego は、Conftest が判定の規則
+// として評価する名前の規則を持てません（Conftest に読まれると判定に入り、msg を持たない要素で Conftest が止まる）。
 func CheckRego(files []File) []string {
 	byRel := map[string]File{}
 	var testSrc strings.Builder
@@ -71,10 +73,14 @@ func CheckRego(files []File) []string {
 			testSrc.WriteString(f.Src)
 		}
 	}
-	var problems, otherForm, noTest, noID []string
+	var problems, otherForm, noTest, noID, testRule []string
 	ids := map[string]bool{}
 	for _, f := range files {
 		if f.Test {
+			for _, n := range conftestrule.HeadLines(f.Src) {
+				testRule = append(testRule, fmt.Sprintf("%s:%d", f.Rel, n))
+			}
+
 			continue
 		}
 		hasDeny := false
@@ -118,6 +124,9 @@ func CheckRego(files []File) []string {
 	}
 	if len(untested) > 0 {
 		problems = append(problems, "テストが一度も名指ししない違反の ID（ADR-0402 決定8・9）: "+strings.Join(untested, " "))
+	}
+	if len(testRule) > 0 {
+		problems = append(problems, "テストの rego に、Conftest が判定の規則として評価する名前（"+conftestrule.Names+"）の規則があります（名前を変える）: "+strings.Join(testRule, " "))
 	}
 
 	return problems
