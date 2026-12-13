@@ -463,12 +463,11 @@ expected := {
 	statement(bucket_actions, [bucket], {}),
 	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [bucket])], {"StringEquals": {"s3:ResourceAccount": account}}),
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s-config", [partition, region, account, name])], {}),
-	# 既存の鍵の管理と alias 操作の鍵の側（決定23・25）。鍵の4条件は必須、run と usecase の tag の対は IfExists。kms:UntagResource は持たない。
+	# 既存の鍵の管理と alias 操作の鍵の側（決定23・25）。鍵の4条件と、run と usecase の tag の対は必須。kms:UntagResource は持たない。
 	statement(["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"], [key_arn], {
-		"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"},
+		"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", sprintf("aws:ResourceTag/%s", [tags.usecase]): usecase},
 		"Bool": {"kms:MultiRegion": "false"},
-		"StringLikeIfExists": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
-		"StringEqualsIfExists": {sprintf("aws:ResourceTag/%s", [tags.usecase]): usecase},
+		"StringLike": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
 	}),
 	# CreateKey の Tags が要する kms:TagResource（決定13 の改定候補）。鍵の4条件と、要求の tag の対と key の閉じと、資源の tag の対の必須。
 	statement(["kms:TagResource"], [key_arn], {

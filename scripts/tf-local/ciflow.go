@@ -892,10 +892,15 @@ func writeInRoot(path string, data []byte) error {
 	return f.Close()
 }
 
+// copyTree は、src の木を下の階層ごと dst へ写します。テストの rego（*_test.rego）は写しません —— reference の
+// tf-policy の写しと揃え、テストの規則を Conftest の評価に入れない。
 func copyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if !e.IsDir() && strings.HasSuffix(e.Name(), "_test.rego") {
+			return nil
 		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {

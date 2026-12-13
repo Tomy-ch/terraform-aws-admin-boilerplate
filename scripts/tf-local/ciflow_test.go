@@ -2683,12 +2683,21 @@ func Test_copyFile(t *testing.T) {
 func Test_copyTree(t *testing.T) {
 	t.Parallel()
 
-	t.Run("下の階層ごと写す", func(t *testing.T) {
+	t.Run("下の階層ごと写し、どの階層のテストの rego も写さない", func(t *testing.T) {
 		t.Parallel()
-		src := policyDirWith(t, map[string]string{"a.rego": "a", "lib/b.rego": "b"})
+		src := policyDirWith(t, map[string]string{"a.rego": "a", "a_test.rego": "t", "lib/b.rego": "b", "lib/b_test.rego": "t", "decl.json": "{}", "fixtures_test.rego/keep.rego": "k"})
 		dst := filepath.Join(t.TempDir(), "rego")
 		require.NoError(t, copyTree(src, dst))
-		assert.FileExists(t, filepath.Join(dst, "lib", "b.rego"))
+		var got []string
+		require.NoError(t, filepath.WalkDir(dst, func(p string, e fs.DirEntry, err error) error {
+			if err == nil && !e.IsDir() {
+				rel, _ := filepath.Rel(dst, p)
+				got = append(got, filepath.ToSlash(rel))
+			}
+
+			return err
+		}))
+		assert.ElementsMatch(t, []string{"a.rego", "decl.json", "fixtures_test.rego/keep.rego", "lib/b.rego"}, got, "_test.rego で終わる名前のディレクトリは写す")
 		require.Error(t, copyTree(filepath.Join(t.TempDir(), "none"), dst))
 	})
 }
