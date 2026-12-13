@@ -27,6 +27,48 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  # 組織の構成物の ARN（organization-baseline の出力）。policy の長さを実際の件数で測るため、OU・アカウント・policy をそろえる。
+  organization = {
+    id                     = "o-exampleorg1"
+    root_arn               = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+    management_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+    member_account_arns = {
+      "security"    = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"
+      "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222"
+      "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/333333333333"
+      "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/444444444444"
+      "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/555555555555"
+      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg1/666666666666"
+    }
+    organizational_unit_arns = {
+      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sec00001"
+      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-wrk00001"
+      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sbx00001"
+      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-stg00001"
+      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-prd00001"
+      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-npd00001"
+    }
+    policy_arns = {
+      "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000001"
+      "data-perimeter-prod-principals" = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000002"
+      "data-perimeter-prod-resources"  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000003"
+      "deny-baseline-stop"             = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000004"
+      "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000005"
+      "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000006"
+      "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000007"
+      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000008"
+      "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000009"
+      "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000010"
+      "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000011"
+      "deny-state-write"               = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000012"
+      "ec2-defaults"                   = "arn:aws:organizations::123456789012:policy/o-exampleorg1/declarative_policy_ec2/p-00000013"
+      "guardduty-enablement"           = "arn:aws:organizations::123456789012:policy/o-exampleorg1/guardduty_policy/p-00000014"
+      "inspector-scans"                = "arn:aws:organizations::123456789012:policy/o-exampleorg1/inspector_policy/p-00000015"
+      "protect-governance-roles"       = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000016"
+      "protect-log-vault"              = "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000017"
+    }
+    policy_types = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+  }
   # 決定5 の共有の Deny の期待値のうち、state の鍵と出力の鍵の管理の Action と、管理アカウントの外の統制の Deny の Action の写し。
   expected_state_key_admin_actions = [
     "kms:CancelKeyDeletion",
@@ -1407,6 +1449,64 @@ run "policies" {
     error_message = "統制の読み取りの policy の文が、統制の構成物とアカウントの ID の一覧の読み取りになっていません（委任管理者の指定の読み取りは -ci-governance-read-3 に置く）。"
   }
 
+  # 決定4。既存の OU・アカウント・policy の読み取りは、plan と apply-identity が共有する policy の完全な ARN。
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
+      {
+        Sid    = "ReadOrganizationalUnitsByArn"
+        Effect = "Allow"
+        Action = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
+        Resource = [
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-npd00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-stg00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-prd00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sbx00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sec00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-wrk00001",
+        ]
+      },
+      {
+        Sid    = "ReadOrganizationPoliciesByArn"
+        Effect = "Allow"
+        Action = ["organizations:DescribePolicy", "organizations:ListTagsForResource", "organizations:ListTargetsForPolicy"]
+        Resource = [
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000001",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000002",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000003",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000004",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000005",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000006",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000007",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000008",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000009",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000010",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000011",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000012",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/declarative_policy_ec2/p-00000013",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/guardduty_policy/p-00000014",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/inspector_policy/p-00000015",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000016",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000017",
+        ]
+      },
+      {
+        Sid    = "ReadMemberAccountsByArn"
+        Effect = "Allow"
+        Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"]
+        Resource = [
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/333333333333",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/555555555555",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/666666666666",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/444444444444",
+        ]
+      },
+    ]
+    error_message = "既存の OU・アカウント・policy の読み取りが、organization の完全な ARN になっていません。"
+  }
+
   # 決定7・21。委任管理者の指定の読み取りは、plan と apply-identity の role が共有する3つ目の読み取りの policy に置く。
   assert {
     condition     = aws_iam_policy.governance_read_3[0].name == "tabp-admin-ci-governance-read-3"
@@ -1420,7 +1520,7 @@ run "policies" {
   }
 
   assert {
-    condition = jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement == [
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if !endswith(st.Sid, "ByArn")] == [
       { Sid = "OrganizationsListDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
       {
         Sid      = "ReadCloudTrailServiceLinkedRoles"
@@ -1876,6 +1976,15 @@ run "key_arn_follows_input" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     state_key_arn  = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
     break_glass_arns = [
@@ -2052,6 +2161,16 @@ run "policy_length" {
   state_key = "policy_length"
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2250,6 +2369,16 @@ run "policy_length_governance_read" {
   state_key = "policy_length_governance_read"
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2315,6 +2444,16 @@ run "policy_length_governance_read_aws" {
   state_key = "policy_length_governance_read_aws"
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2373,6 +2512,11 @@ run "policy_length_governance_read_aws" {
     condition     = alltrue([for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : length(p.policy) <= 6144])
     error_message = "統制の customer managed policy が 6,144 文字を超えています: ${join(", ", [for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : "${p.name}=${length(p.policy)}"])}"
   }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : length(st.Resource) if endswith(st.Sid, "ByArn")] == [6, 24, 7]
+    error_message = "aws の長さの境界で、完全な ARN の読み取りの OU・policy・アカウントの件数が入力と違います。"
+  }
 }
 
 run "policy_length_outside_admin" {
@@ -2385,6 +2529,16 @@ run "policy_length_outside_admin" {
   }
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
     bootstrap_read_role          = null
@@ -2987,6 +3141,16 @@ run "policy_length_security" {
   }
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
     management_account_id        = "444444444444"
@@ -3194,6 +3358,15 @@ run "policy_length_security_aws" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
     management_account_id        = "444444444444"
@@ -3391,6 +3564,16 @@ run "policy_length_image_registry" {
   }
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "sandbox"
     bootstrap_read_role          = null
@@ -3538,6 +3721,15 @@ run "policy_length_image_registry_aws" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "sandbox"
     bootstrap_read_role          = null
@@ -3705,6 +3897,15 @@ run "role_arns_follow_data_sources" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix    = "t4bp-dev"
     state_key_arn  = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
@@ -3884,6 +4085,15 @@ run "chatbot_slr_absent_outside_aws" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix    = "t4bp-dev"
     state_key_arn  = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
@@ -4517,6 +4727,15 @@ run "security_tooling_in_aws_cn" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-security"
     env                          = "security"
     management_account_id        = "444444444444"
@@ -5041,6 +5260,15 @@ run "security_tooling_other_account" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-security"
     env                          = "security"
     management_account_id        = "444444444444"
@@ -6122,6 +6350,15 @@ run "storage_permissions_in_log_archive" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -6224,6 +6461,15 @@ run "storage_permissions_in_dev" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
     state_bucket_arn             = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
@@ -6282,6 +6528,15 @@ run "storage_permissions_in_sandbox" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
     state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
@@ -6392,6 +6647,15 @@ run "storage_permissions_in_prd" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-prd"
     env                          = "prd"
     state_bucket_arn             = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
@@ -6544,6 +6808,15 @@ run "governance_follows_data_sources" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix = "t4bp-admin"
     break_glass_arns = [
       "arn:aws-us-gov:iam::210987654321:user/break-glass/break-glass-1",
@@ -6645,7 +6918,7 @@ run "governance_follows_data_sources" {
   }
 
   assert {
-    condition = jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement == [
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if !endswith(st.Sid, "ByArn")] == [
       { Sid = "OrganizationsListDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
       {
         Sid      = "ReadCloudTrailServiceLinkedRoles"
@@ -6789,6 +7062,13 @@ run "governance_follows_data_sources" {
     }) == jsonencode({ for r in keys(aws_iam_role_policy_attachments_exclusive.this) : r => lookup(tomap({}), r, []) })
     error_message = "governance_follows_data_sources: GuardDuty の SLR を名指す文が、role ごとの期待と違います。"
   }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
+      { Sid = "ReadMemberAccountsByArn", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = ["arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"] },
+    ]
+    error_message = "完全な ARN の読み取りが、この run の partition とアカウントの管理アカウントの ARN だけになっていません。"
+  }
 }
 
 # us-east-1 は provider の region と重ねず、aws の partition の外では足さない（repository-wide/ADR-0208 決定4・5）。
@@ -6825,6 +7105,15 @@ run "workload_regions_in_aws_cn" {
   state_key = "workload_regions_in_aws_cn"
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     state_bucket_arn        = "arn:aws-cn:s3:::tabp-admin-tfstate-123456789012-cn-north-1-an"
     state_key_arn           = "arn:aws-cn:kms:cn-north-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-cn:kms:cn-north-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -6919,6 +7208,15 @@ run "workload_regions_in_aws_iso_b" {
   state_key = "workload_regions_in_aws_iso_b"
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-iso-b:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-iso-b:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     state_bucket_arn        = "arn:aws-iso-b:s3:::tabp-admin-tfstate-123456789012-us-isob-east-1-an"
     state_key_arn           = "arn:aws-iso-b:kms:us-isob-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-iso-b:kms:us-isob-east-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -7042,6 +7340,15 @@ run "baseline_arns_follow_data_sources" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix    = "t4bp-dev"
     state_key_arn  = "arn:aws:kms:eu-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws:kms:eu-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
@@ -7113,6 +7420,15 @@ run "baseline_partition_unsupported_member" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "t4bp-dev"
     env                          = "dev"
     bootstrap_read_role          = null
@@ -7370,7 +7686,7 @@ run "identity_center_policies" {
 
   # 委任管理者の指定の読み取りの policy は、Identity Center の入力によらず同じ文を持つ（決定7・21）。
   assert {
-    condition = jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement == [
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if !endswith(st.Sid, "ByArn")] == [
       { Sid = "OrganizationsListDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
       {
         Sid      = "ReadCloudTrailServiceLinkedRoles"
@@ -7574,6 +7890,11 @@ run "identity_center_policies" {
     }])
     error_message = "Identity Center のインスタンスを受けたとき、-governance-2 の GuardDuty の SLR の文が、作成の文ちょうど1つになっていません。"
   }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid if endswith(st.Sid, "ByArn")] == ["ReadOrganizationalUnitsByArn", "ReadOrganizationPoliciesByArn", "ReadMemberAccountsByArn"]
+    error_message = "Identity Center があるとき、完全な ARN の読み取りの文が欠けています。"
+  }
 }
 
 # 管理アカウントへの割当の role の path は、identity source が us-east-1 のとき region を持たない（IAM Identity Center User Guide）。
@@ -7729,6 +8050,15 @@ run "account_alias_permissions_in_sandbox" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
     state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
@@ -7779,6 +8109,15 @@ run "no_account_alias_permissions_in_dev" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
     state_bucket_arn             = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
@@ -8177,4 +8516,165 @@ run "rejects_security_without_management_account_id" {
   }
 
   expect_failures = [var.management_account_id]
+}
+
+# 決定4。OU・policy の ARN が無ければ、その読み取りの文を置かない。アカウントの文は管理アカウントだけを置く。
+run "organization_read_without_ous_and_policies" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
+      {
+        Sid      = "ReadMemberAccountsByArn"
+        Effect   = "Allow"
+        Action   = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"]
+        Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
+      },
+    ]
+    error_message = "OU・policy の ARN が無いのに、その読み取りの文があるか、アカウントの文が管理アカウントだけではありません。"
+  }
+}
+
+# 入力の ARN が、この role の partition の管理アカウントのものでなければ、本文を書かない。
+run "rejects_organization_of_other_account" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [aws_iam_policy.governance_read_3]
+}
+
+# 本文が customer managed policy の上限を超える入力では、本文を書かない。
+run "rejects_organization_over_policy_size" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = { for i in range(100) : format("p%03d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-%08d", i) }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [aws_iam_policy.governance_read_3]
+}
+
+# 入力の ARN の partition が role と違えば、アカウントが同じでも本文を書かない。
+run "rejects_organization_of_other_partition" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [aws_iam_policy.governance_read_3]
+}
+
+# 決定4。種類ごとに、空の種類の文だけを省く。
+run "organization_read_without_ous" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = {}
+      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid if endswith(st.Sid, "ByArn")] == ["ReadOrganizationPoliciesByArn", "ReadMemberAccountsByArn"]
+    error_message = "OU が空のとき、OU の読み取りの文だけが省かれていません。"
+  }
+}
+
+run "organization_read_without_policies" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  assert {
+    condition = {
+      for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid => st.Resource if endswith(st.Sid, "ByArn")
+      } == {
+      ReadOrganizationalUnitsByArn = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
+      ReadMemberAccountsByArn      = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"]
+    }
+    error_message = "policy が空のとき、policy の読み取りの文だけが省かれていないか、OU とアカウントの Resource が欠けています。"
+  }
+}
+
+run "organization_read_without_members" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  assert {
+    condition = {
+      for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid => st.Resource if endswith(st.Sid, "ByArn")
+      } == {
+      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
+      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111"]
+      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
+    }
+    error_message = "メンバーが空のとき、アカウントの文が管理アカウントだけではないか、ほかの文が欠けています。"
+  }
 }
