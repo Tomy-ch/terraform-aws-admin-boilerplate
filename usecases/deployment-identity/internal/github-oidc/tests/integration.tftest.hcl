@@ -335,7 +335,7 @@ run "integration_role_in_sandbox" {
 
   # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。
   assert {
-    condition     = length(setsubtract(toset(["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]), toset(one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*" && !can(st.Condition)])))) == 0
+    condition     = length(setsubtract(toset(["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]), toset(one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*" && !can(st.Condition) && !strcontains(jsonencode(st), ":s3:::tabp-svc-")])))) == 0
     error_message = "apply の role の Deny が、検証の role と boundary を覆う CI の名前の pattern を持っていません。"
   }
 }
