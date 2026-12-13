@@ -198,6 +198,14 @@ created_roles contains c.rc if {
 	"create" in c.rc.change.actions
 }
 
+# 同じ plan（入力のファイル）で作る role。払い出す鍵は、同じアカウントの role だけを名指す。
+created_roles_in(path) := {c.rc |
+	some c in lib.changes
+	c.path == path
+	c.rc.type == "aws_iam_role"
+	"create" in c.rc.change.actions
+}
+
 role_suffix(rc) := sprintf(":role%s%s", [role_path(rc), rc.change.after.name]) if is_string(rc.change.after.name)
 
 role_path(rc) := object.get(rc.change.after, "path", "/") if is_string(object.get(rc.change.after, "path", "/"))
@@ -228,7 +236,7 @@ deny contains msg if {
 	some r in key_policies
 	provisioned_kind(r.document.address)
 	not rewritten(r.document)
-	some rc in created_roles
+	some rc in created_roles_in(r.document.path)
 	not role_suffix(rc)
 	msg := sprintf("[PLAN-KMS-10] %s: 作る role %s の名前が plan で決まらないので、%s が名指すかを確かめられません", [r.document.path, rc.address, r.document.address])
 }
@@ -237,7 +245,7 @@ deny contains msg if {
 	some r in key_policies
 	provisioned_kind(r.document.address)
 	not rewritten(r.document)
-	some rc in created_roles
+	some rc in created_roles_in(r.document.path)
 	suffix := role_suffix(rc)
 	some s in allows(r.body)
 	some a in aws_principals(s)
@@ -976,25 +984,50 @@ exact_actions(s, want) if {
 	count(lib.as_array(s.Action)) == count(want)
 }
 
+# 文書の S3 の object の Bucket（<project>-svc-<env>-<種類>-<account>-<region>-an）から、払い出しの <project>-<env> を1つに決める。
+# 管理・読み取り・サービス基盤の文の主体は、その名前から組んだ role の完全な ARN と比べる。
+prov_objects(s) := [o |
+	some op in ["StringEquals", "StringLike"]
+	some o in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), op, {}), "kms:EncryptionContext:aws:s3:arn", []))
+]
+
+prov_bucket_parts(o, r) := [m[1], m[2], m[3], m[4]] if {
+	is_string(o)
+	some m in regex.find_all_string_submatch_n(sprintf(`^arn:%s:s3:::([a-z0-9]+)-svc-([a-z][a-z0-9-]*)-(tfstate|tfplan|tfapply)-%s-([a-z0-9-]+)-an/(.+)$`, [partition(r.body), account(r.body)]), o, 1)
+}
+
+prov_names(r) := {sprintf("%s-%s", [p[0], p[1]]) |
+	some s in allows(r.body)
+	some o in prov_objects(s)
+	p := prov_bucket_parts(o, r)
+}
+
+prov_name(r) := n if {
+	count(prov_names(r)) == 1
+	some n in prov_names(r)
+}
+
+prov_role_arn(r, suffix) := sprintf("arn:%s:iam::%s:role/%s-ci-%s", [partition(r.body), account(r.body), prov_name(r), suffix])
+
 one_role(s, r, suffix) if {
 	is_object(s.Principal)
 	object.keys(s.Principal) == {"AWS"}
 	ps := aws_principals(s)
 	count(ps) == 1
-	regex.match(sprintf(`^arn:%s:iam::%s:role/[A-Za-z0-9+=,.@_-]+%s$`, [partition(r.body), account(r.body), suffix]), ps[0])
+	ps[0] == prov_role_arn(r, suffix)
 }
 
 provisioned_admin(s, r) if {
 	provisioned_kind(r.document.address)
 	plain_shape(s)
-	one_role(s, r, "-ci-apply-identity")
+	one_role(s, r, "apply-identity")
 	exact_actions(s, provisioned_admin_actions)
 }
 
 provisioned_read(s, r) if {
 	provisioned_kind(r.document.address)
 	plain_shape(s)
-	one_role(s, r, "-ci-plan")
+	one_role(s, r, "plan")
 	exact_actions(s, provisioned_read_actions)
 }
 
@@ -1013,20 +1046,63 @@ recovery_statement(s, r) if {
 	s.Condition == {"ArnEquals": {"aws:PrincipalArn": expected_break_glass(r)}}
 }
 
-# S3 経由の暗号操作。経由するサービスと object の限定は 04・12 が見る。
-provisioned_service(s, r) if {
-	no_extras(s)
-	s.Effect == "Allow"
-	s.Resource == "*"
+# サービス基盤の CI の role の S3 経由の暗号操作。鍵の種類と role ごとに、操作と object を state-backend/ADR-0002 決定7 の組に限る。
+# state の鍵: plan は state の復号、apply は state と lock の復号と生成、unlock は lock の復号。出力の鍵: plan は plan の Bucket の
+# pr/・branch/、apply は apply の Bucket の apply/ の復号と生成。条件は S3 の kms:ViaService と object の暗号化コンテキストだけ。
+prov_service_rules := {
+	"state": {
+		"plan": {"actions": {"kms:decrypt"}, "object": `^tfstate/(.+\.tfstate)$`},
+		"apply": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfstate/(.+\.tfstate(\.tflock)?)$`},
+		"unlock": {"actions": {"kms:decrypt"}, "object": `^tfstate/(.+\.tfstate\.tflock)$`},
+	},
+	"output": {
+		"plan": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfplan/((pr|branch)/\*)$`},
+		"apply": {"actions": {"kms:decrypt", "kms:generatedatakey"}, "object": `^tfapply/(apply/\*)$`},
+	},
+}
+
+prov_service_role(s, r) := role if {
 	is_object(s.Principal)
 	object.keys(s.Principal) == {"AWS"}
-	count(aws_principals(s)) > 0
-	every p in aws_principals(s) {
-		regex.match(sprintf(`^arn:%s:iam::%s:role/[A-Za-z0-9+=,.@_-]+-ci-service-(plan|apply|unlock)$`, [partition(r.body), account(r.body)]), p)
+	ps := aws_principals(s)
+	count(ps) == 1
+	some role in ["plan", "apply", "unlock"]
+	ps[0] == prov_role_arn(r, sprintf("service-%s", [role]))
+}
+
+prov_service_condition(s, r) if {
+	ops := object.keys(s.Condition)
+	ops - {"StringEquals", "StringLike"} == set()
+	every op in ops {
+		object.keys(s.Condition[op]) - {"kms:ViaService", "kms:EncryptionContext:aws:s3:arn"} == set()
 	}
-	count(action_set(s)) > 0
-	action_set(s) - {"kms:decrypt", "kms:generatedatakey"} == set()
-	is_object(object.get(s, "Condition", null))
+	s.Condition.StringEquals["kms:ViaService"] == sprintf("s3.%s.amazonaws.com", [prov_region(r)])
+	count([op | some op in ops; "kms:ViaService" in object.keys(s.Condition[op])]) == 1
+}
+
+prov_regions(r) := {p[3] | some s in allows(r.body); some o in prov_objects(s); p := prov_bucket_parts(o, r)}
+
+prov_region(r) := g if {
+	count(prov_regions(r)) == 1
+	some g in prov_regions(r)
+}
+
+provisioned_service(s, r) if {
+	kind := provisioned_kind(r.document.address)
+	no_extras(s)
+	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
+	s.Effect == "Allow"
+	s.Resource == "*"
+	role := prov_service_role(s, r)
+	rule := prov_service_rules[kind][role]
+	exact_actions(s, rule.actions)
+	prov_service_condition(s, r)
+	objects := prov_objects(s)
+	count(objects) > 0
+	every o in objects {
+		parts := prov_bucket_parts(o, r)
+		regex.match(rule.object, sprintf("%s/%s", [parts[2], split(o, "-an/")[count(split(o, "-an/")) - 1]]))
+	}
 }
 
 provisioned_classified(s, r) if provisioned_admin(s, r)
@@ -1061,6 +1137,8 @@ deny contains msg if {
 		"apply-identity の role の管理の文": count([s | some s in allows(r.body); provisioned_admin(s, r)]),
 		"plan の role の読み取りの文": count([s | some s in allows(r.body); provisioned_read(s, r)]),
 		"回復の委任の文": count([s | some s in allows(r.body); recovery_statement(s, r)]),
+		"サービス基盤の plan の role の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "plan"]),
+		"サービス基盤の apply の role の文": count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "apply"]),
 	}
 	n != 1
 	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の%sが %d 件です（1件を期待）", [r.document.path, r.document.address, kind, n])
@@ -1103,4 +1181,21 @@ deny contains msg if {
 	r.document.type == "aws_kms_key"
 	not provisioned_kind(r.document.address)
 	msg := sprintf("[PLAN-KMS-16] %s: %s の policy を文書として読みますが、kms_key_policy.provisioned に宣言していません", [r.document.path, r.document.address])
+}
+
+deny contains msg if {
+	some r in key_policies
+	provisioned_kind(r.document.address) == "state"
+	account(r.body)
+	n := count([s | some s in allows(r.body); provisioned_service(s, r); prov_service_role(s, r) == "unlock"])
+	n != 1
+	msg := sprintf("[PLAN-KMS-16] 払い出す state の鍵 %s のサービス基盤の unlock の role の文が %d 件です（1件を期待）", [r.document.address, n])
+}
+
+deny contains msg if {
+	some r in key_policies
+	provisioned_kind(r.document.address)
+	account(r.body)
+	count(prov_names(r)) != 1
+	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の S3 の object の Bucket から、払い出しの <project>-<env> が1つに決まりません（%v）", [r.document.path, r.document.address, sort(prov_names(r))])
 }
