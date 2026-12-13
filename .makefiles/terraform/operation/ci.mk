@@ -67,14 +67,14 @@ define CI_PERMISSIONS
 -@$(call TF_LOCAL,ci-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions -decl $(POLICY_PLAN_DECL))
 endef
 
-# $(1)=env $(2)=root。立ち上げを閉じる順序の段（tf-local の ci-bootstrap-close。ADR-0604 決定6）。木の
+# $(1)=env $(2)=root $(3)=やり直しの段の印（-retry。無ければ空）。立ち上げを閉じる順序の段（tf-local の ci-bootstrap-close。ADR-0604 決定6）。木の
 # 管理アカウントの identity root の removed block に、メンバーの plan と、手放す env のメンバーの plan が gate に数えられる
 # ことを照らし、管理アカウントの plan では取り込みの書き漏れ、メンバーの plan では取り込みの前の作成と削除も見る。
 # identity root の plan の入口と、メンバーの identity root の apply の入口が持つ。段が要るかは prepare が入口の値から
 # 決めて state に残し、apply はその段を通った plan だけを当て、finish がそれで落とす。
 define CI_BOOTSTRAP_CLOSE
 
--@$(call TF_LOCAL,ci-bootstrap-close -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-bootstrap-close -state "$(call CI_STATE,$(1),$(2))" $(3))
 endef
 
 define CI_STEPS_FINISH
@@ -90,12 +90,17 @@ endef
 
 # $(1)=env $(2)=root。apply する commit で plan し直し、Policy を通った plan だけを apply する（ADR-0601 決定6、
 # ADR-0604 決定11）。変更の無い plan も apply し、経路と lock の取得を毎回同じにする。
-# ci-apply-retry は、identity root の初回の apply が、自分の inline policy の更新で許した付与だけを拒まれたときに、待ってから
-# 同じ commit で plan・Policy・立ち上げを閉じる順序を通し直して1回だけ apply する（ADR-0601 決定17）。当たらなければ何もしない。
+# ci-apply の後の段は、identity root の初回の apply が、自分の inline policy の更新で許した付与だけを拒まれたときのやり直し
+# （ADR-0601 決定17）。ci-retry-arm が判定して待ち、ci-retry-head が先頭を照らし、`-retry` の段が plan から1回だけ通し直す。
+# 判定に当たらなければ、どの段も何もしない。
 define CI_APPLY
 $(call CI_STEPS_PLAN,apply,$(1),$(2))
 -@$(call TF_LOCAL,ci-apply -state "$(call CI_STATE,$(1),$(2))")
--@$(call TF_LOCAL,ci-apply-retry -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-policy -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -layer $(POLICY_LAYER_DECL) $(foreach ns,$(CI_POLICY_NAMESPACES),-namespace $(ns)))
+-@$(call TF_LOCAL,ci-retry-arm -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-retry-head -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-plan -state "$(call CI_STATE,$(1),$(2))" -retry)
+-@$(call TF_LOCAL,ci-policy -state "$(call CI_STATE,$(1),$(2))" -retry -work tmp/ci-policy -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -layer $(POLICY_LAYER_DECL) $(foreach ns,$(CI_POLICY_NAMESPACES),-namespace $(ns)))$(foreach m,$(CI_AFTER_POLICY),$(call $(m),$(1),$(2),-retry))
+-@$(call TF_LOCAL,ci-apply -state "$(call CI_STATE,$(1),$(2))" -retry)
 $(call CI_STEPS_FINISH,$(1),$(2))
 endef
 

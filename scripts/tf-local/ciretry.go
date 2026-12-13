@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"slices"
@@ -16,10 +15,12 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// ci-apply-retry は、identity root の apply が、apply を行う role 自身の inline policy の更新の直後に、その更新で許した
-// 付与だけを identity-based policy の Allow が無いことで拒まれたとき、待ってから同じ commit で plan からやり直す段です
-// （ADR-0601 決定17）。IAM の変更は結果整合で、反映までの時間の上限は公表されていない。やり直しは1回に限り、2回目の
-// plan の変更が初回に拒まれた付与の残りに限られることを確かめてから apply する。条件に当たらなければ何もしない。
+// identity root の apply のやり直し（ADR-0601 決定17）。apply を行う role 自身の inline policy の更新の直後に、その更新で
+// 許した付与だけを identity-based policy の Allow が無いことで拒まれたとき、待ってから同じ commit で plan からやり直す。
+// IAM の変更は結果整合で、反映までの時間の上限は公表されていない。段は ADR-0702 決定24 に従って分ける —— ci-retry-arm
+// （判定と待ち。道具を起動しない）、ci-retry-head（git）、`-retry` を付けた ci-plan・ci-policy・ci-bootstrap-close・
+// ci-apply。`-retry` の段はやり直しの印（retryArmed）があるときだけ動く。2回目の apply は1回に限り、2回目の plan の変更が
+// 初回に拒まれた付与の残りに限られることを ci-apply が確かめてから行う。
 
 const (
 	// retryWait は、初回の apply の終わりから2回目の plan までの待ち。#1662 の記録（拒否の約6分半後に別の run で付与が
@@ -33,7 +34,9 @@ const (
 	retryMinimum = 5 * time.Minute
 
 	retrySkipped = "skipped"
+	retryArmed   = "armed"
 	retryRefused = "refused"
+	retryFailed  = "failed"
 	retryDone    = "retried"
 
 	inlinePolicyType   = "aws_iam_role_policy"
@@ -150,22 +153,13 @@ type applyHookLine struct {
 	} `json:"hook"`
 }
 
-// ciApplyRetryStep は ci-apply-retry です。引数は ci-policy と同じで、2回目の plan に同じ Policy を掛ける。
-func ciApplyRetryStep(args []string, d deps, stdout io.Writer) (string, error) {
-	var policy, decl, layer, work string
-	var namespaces stringList
-	statePath, err := ciStepArgs("ci-apply-retry", args, d, func(fs *flag.FlagSet) {
-		fs.StringVar(&work, "work", "", "")
-		fs.StringVar(&policy, "policy", "", "")
-		fs.StringVar(&decl, "decl", "", "")
-		fs.StringVar(&layer, "layer", "", "")
-		fs.Var(&namespaces, "namespace", "")
-	})
+// ciRetryArmStep は ci-retry-arm です。道具を起動しない。初回の apply の失敗がやり直しの条件に当たれば、初回の plan の
+// JSON を残し、初回の apply の終わりから retryWait まで待って、plan からの段をやり直しの印（retryArmed）で開く。当たらなければ
+// 理由を記録に残して何もしない。
+func ciRetryArmStep(args []string, d deps, stdout io.Writer) (string, error) {
+	statePath, err := ciStepArgs("ci-retry-arm", args, d, nil)
 	if err != nil {
 		return "", err
-	}
-	if work == "" || policy == "" || decl == "" || layer == "" || len(namespaces) == 0 {
-		return "", xerrors.Wrap(errUsage, "ci-apply-retry は -work・-policy・-decl・-layer と1つ以上の -namespace が要ります")
 	}
 	s, err := loadCIState(statePath)
 	if err != nil {
@@ -193,106 +187,83 @@ func ciApplyRetryStep(args []string, d deps, stdout io.Writer) (string, error) {
 
 		return "やり直しの対象外です（" + reason + "）", s.save(statePath)
 	}
+	if err := writeInRoot(s.firstJSON(), first); err != nil {
+		return "", xerrors.Wrap(errCIState, "初回の plan を残せません")
+	}
+	s.RetryTargets = targets
 	s.Diag = append(s.Diag, fmt.Sprintf("%s初回の apply で拒まれた付与 %d 件を、待ってから同じ commit で plan し直します", retryRecordPrefix, len(targets)))
-	if _, err := fmt.Fprintf(stdout, "初回の apply で拒まれた付与 %d 件があります。%s 待ってから plan し直します\n", len(targets), retryWait); err != nil {
+	if _, err := fmt.Fprintf(stdout, "初回の apply で拒まれた付与 %d 件があります。初回の apply の終わりから %s 待ってから plan し直します\n", len(targets), retryWait); err != nil {
 		return "", err
 	}
 	if wait := time.Unix(s.ApplyEnded, 0).Add(retryWait).Sub(d.now()); wait > 0 {
 		d.sleep(wait)
 	}
-	msg, err := ciRunRetry(&s, d, stdout, first, targets, work, policy, decl, layer, namespaces)
-	if err != nil {
-		if serr := s.save(statePath); serr != nil {
-			return "", errors.Join(err, serr)
-		}
+	s.Retry = retryArmed
+	s.Stage = ""
+	s.Done = []string{stagePrepare, stageInit}
 
-		return "", err
-	}
-
-	return msg, s.save(statePath)
+	return "✅ 待ちが終わりました。plan からやり直します", s.save(statePath)
 }
 
-// ciRunRetry は、待った後の再照合・plan・Policy・立ち上げを閉じる順序・部分集合の検査・apply を順に行います。apply に
-// 届く前に落ちれば、失敗の種類は初回の apply のまま残す（初回に適用された変更が実環境に残るので、revert の判定は
-// apply の失敗として読む）。
-func ciRunRetry(s *ciState, d deps, stdout io.Writer, first []byte, targets []retryTarget, work, policy, decl, layer string, namespaces []string) (string, error) {
-	refuse := func(reason string, err error) (string, error) {
-		s.Retry = retryRefused
-		s.Stage = stageApply
-		s.Established = true
-		s.Diag = append(s.Diag, retryRecordPrefix+"apply しません（"+reason+"）")
-		if err == nil {
-			err = errRetryRefused
-		}
-
-		return "", xerrors.Wrapf(err, "%s", reason)
+// ciRetryHeadStep は ci-retry-head です。git だけを起動し、待った後も起動した commit がブランチの先頭であることを確かめる。
+// やり直しの印が無ければ何もしない。
+func ciRetryHeadStep(args []string, d deps) (string, error) {
+	statePath, err := ciStepArgs("ci-retry-head", args, d, nil)
+	if err != nil {
+		return "", err
+	}
+	s, err := loadCIState(statePath)
+	if err != nil {
+		return "", err
+	}
+	if s.Retry != retryArmed {
+		return "やり直しの対象ではありません", nil
 	}
 	if reason := retryHeadCurrent(d); reason != "" {
-		return refuse(reason, nil)
+		return "", s.refuseRetry(statePath, reason, nil)
 	}
+
+	return "✅ 起動した commit はブランチの先頭のままです", nil
+}
+
+// refuseRetry は、やり直しを apply の前で止めます。初回に適用された変更が実環境に残るので、失敗の種類は初回の apply の
+// まま（stageApply）にし、判定に届いた失敗とする。state を書いて、errRetryRefused を返す。
+func (s *ciState) refuseRetry(statePath, reason string, cause error) error {
 	s.Retry = retryRefused
-	s.Stage = ""
-	if _, err := ciRunPlan(s, d, stdout); err != nil {
-		return refuse("2回目の plan が失敗しました", err)
+	s.Stage = stageApply
+	s.Established = true
+	s.Diag = append(s.Diag, retryRecordPrefix+"apply しません（"+reason+"）")
+	err := xerrors.Wrapf(errRetryRefused, "%s", reason)
+	if cause != nil {
+		err = errors.Join(err, cause)
 	}
-	if err := ciRunPolicy(*s, d, stdout, work, policy, decl, layer, namespaces); err != nil {
-		return refuse("2回目の plan が Policy を通りません", err)
+	if serr := s.save(statePath); serr != nil {
+		return errors.Join(err, serr)
 	}
-	if s.Close {
-		if _, err := ciRunBootstrapClose(*s, d, stdout); err != nil {
-			return refuse("2回目の plan が立ち上げを閉じる順序を通りません", err)
-		}
+
+	return err
+}
+
+// retryApplyGate は、ci-apply -retry が apply の前に行う判定です。2回目の plan を初回に照らし、job の残りから apply の
+// 打ち切りを決める。外れれば理由を返す。
+func retryApplyGate(s ciState, now time.Time, limit time.Duration) (time.Duration, string) {
+	first, err := readInRoot(s.firstJSON())
+	if err != nil {
+		return 0, "初回の plan を読めません"
 	}
 	second, err := readInRoot(s.JSON)
 	if err != nil {
-		return refuse("2回目の plan の JSON を読めません", nil)
+		return 0, "2回目の plan の JSON を読めません"
 	}
-	if reason := retryPlanCheck(first, second, targets); reason != "" {
-		return refuse(reason, nil)
+	if reason := retryPlanCheck(first, second, s.RetryTargets); reason != "" {
+		return 0, reason
 	}
-	limit := retryDeadline(*s).Sub(d.now())
-	if limit < time.Minute {
-		return refuse("job の残りの時間が足りません", nil)
+	left := retryDeadline(s).Sub(now)
+	if left < time.Minute {
+		return 0, "job の残りの時間が足りません"
 	}
-	limit = min(limit, applyTimeout)
-	s.Stage = stageApply
-	before, err := readInRoot(s.Out)
-	if err != nil {
-		return "", xerrors.Wrap(err, "全文")
-	}
-	code, err := ciRunApply(*s, d, limit)
-	if err != nil {
-		return "", err
-	}
-	if _, err := fmt.Fprintf(stdout, "2回目の apply の終了コード: %d\n", code); err != nil {
-		return "", err
-	}
-	out, err := readInRoot(s.Out)
-	if err != nil || len(out) < len(before) {
-		return "", xerrors.Wrap(errCIState, "全文")
-	}
-	diag := diagReport(readStream(out[len(before):]), code)
-	s.Diag = append(s.Diag, diag...)
-	if err := writeLines(stdout, diag); err != nil {
-		return "", err
-	}
-	s.Stage = ""
-	if kind := failureKind(stageApply, code, out); kind != "applied" {
-		s.fail(kind)
-		s.Established = true
-		s.Diag = append(s.Diag, retryRecordPrefix+"2回目の apply も失敗しました")
-		if code == applyTimedOut {
-			return "", errApplyTimeout
-		}
 
-		return "", xerrors.Wrapf(errApplyFailed, "2回目の終了コード %d", code)
-	}
-	s.Retry = retryDone
-	s.Applied = true
-	s.done(stageApply)
-	s.Diag = append(s.Diag, retryRecordPrefix+"2回目の apply が終わりました（初回の apply の失敗から回復）")
-
-	return "✅ 2回目の apply が終わりました", nil
+	return min(limit, left), ""
 }
 
 // retryEligible は、初回の plan と apply の stream から、やり直しの条件を確かめます。当たれば拒まれた付与を、当たらなければ

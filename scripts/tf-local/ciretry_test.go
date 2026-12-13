@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -186,8 +187,16 @@ func (f *retryFlow) policyArgs() []string {
 	return []string{"-state", f.state, "-work", "tmp/ci-policy", "-policy", f.policy, "-decl", fileWith(f.t, "{}"), "-layer", fileWith(f.t, "{}"), "-namespace", "plan.p"}
 }
 
+// retry は、make の CI_APPLY と同じ順でやり直しの段を起動し、落ちた段の error をまとめて返します（make の `-`）。
 func (f *retryFlow) retry() error {
-	return f.step("ci-apply-retry", f.policyArgs()...)
+	return errors.Join(
+		f.step("ci-retry-arm", "-state", f.state),
+		f.step("ci-retry-head", "-state", f.state),
+		f.step("ci-plan", "-state", f.state, "-retry"),
+		f.step("ci-policy", append(f.policyArgs(), "-retry")...),
+		f.step("ci-bootstrap-close", "-state", f.state, "-retry"),
+		f.step("ci-apply", "-state", f.state, "-timeout", "5s", "-retry"),
+	)
 }
 
 func (f *retryFlow) finish() error {
@@ -202,7 +211,7 @@ func (f *retryFlow) loaded() ciState {
 	return s
 }
 
-func Test_ciApplyRetryStep(t *testing.T) {
+func Test_ciRetryArmStep(t *testing.T) {
 	t.Parallel()
 
 	t.Run("自分の inline policy の更新で許した付与だけが拒まれれば、7分待って plan し直し、残りの付与を apply して回復する", func(t *testing.T) {
@@ -298,32 +307,127 @@ func Test_ciApplyRetryStep(t *testing.T) {
 		dir := t.TempDir()
 		statePath := filepath.Join(dir, "s.json")
 		require.NoError(t, ciState{Mode: ciModeApply, Root: "dev-workload", Dir: dir, Out: filepath.Join(dir, "out"), Stage: stageApply, Established: true}.save(statePath))
-		got, err := ciApplyRetryStep([]string{"-state", statePath, "-work", "w", "-policy", "p", "-decl", "d", "-layer", "l", "-namespace", "n"}, testDeps(nil), &bytes.Buffer{})
+		got, err := ciRetryArmStep([]string{"-state", statePath}, testDeps(nil), &bytes.Buffer{})
 		require.NoError(t, err)
 		assert.Equal(t, "やり直しの対象ではありません", got)
 	})
 
-	t.Run("Policy の引数が欠ければ errUsage", func(t *testing.T) {
+	t.Run("やり直しの印が無ければ、-retry の段は何もしない", func(t *testing.T) {
 		t.Parallel()
-		_, err := ciApplyRetryStep([]string{"-state", "s"}, testDeps(nil), &bytes.Buffer{})
+		f := newRetryFlow(t, map[string]string{stepCIApply + ".1.rc": "0"})
+		require.NoError(t, f.retry())
+		assert.Equal(t, 1, strings.Count(f.calls(), stepCIPlanLock+" "))
+		assert.Equal(t, 1, strings.Count(f.calls(), stepCIConftest+" "))
+	})
+
+	t.Run("やり直しを開いたまま段が止まれば、finish は初回の apply の失敗で落とす", func(t *testing.T) {
+		t.Parallel()
+		f := newRetryFlow(t, nil)
+		require.NoError(t, f.step("ci-retry-arm", "-state", f.state))
+		assert.Equal(t, retryArmed, f.loaded().Retry)
+		require.Error(t, f.finish())
+		assert.Contains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure="+stageApply)
+	})
+
+	t.Run("-state が無ければ errUsage", func(t *testing.T) {
+		t.Parallel()
+		_, err := ciRetryArmStep(nil, testDeps(nil), &bytes.Buffer{})
 		require.ErrorIs(t, err, errUsage)
 	})
 }
 
-func Test_ciRunRetry(t *testing.T) {
+func Test_ciRetryHeadStep(t *testing.T) {
 	t.Parallel()
 
-	t.Run("job の残りの時間が1分に満たなければ、apply に届かず失敗の種類を apply にする", func(t *testing.T) {
+	t.Run("印が無ければ git を起動しない", func(t *testing.T) {
+		t.Parallel()
+		dir := t.TempDir()
+		statePath := filepath.Join(dir, "s.json")
+		require.NoError(t, ciState{Mode: ciModeApply, Root: "dev-identity", Dir: dir, Out: filepath.Join(dir, "out")}.save(statePath))
+		called := false
+		d := testDeps(nil)
+		d.git = func(...string) (string, error) { called = true; return "", nil }
+		got, err := ciRetryHeadStep([]string{"-state", statePath}, d)
+		require.NoError(t, err)
+		assert.Equal(t, "やり直しの対象ではありません", got)
+		assert.False(t, called)
+	})
+
+	t.Run("先頭が動いていれば、印を外して初回の apply の失敗にする", func(t *testing.T) {
 		t.Parallel()
 		f := newRetryFlow(t, nil)
+		require.NoError(t, f.step("ci-retry-arm", "-state", f.state))
+		f.d.git = retryGit(commitSHA, strings.Repeat("b", 40))
+		require.ErrorIs(t, f.step("ci-retry-head", "-state", f.state), errRetryRefused)
 		s := f.loaded()
-		f.d.now = func() time.Time { return time.Unix(s.Started, 0).Add(applyJobTimeout) }
-		targets, reason := retryEligible(s, []byte(retryFirstPlan(t)), []byte(retryStream(t)))
-		require.Empty(t, reason)
-		_, err := ciRunRetry(&s, f.d, &bytes.Buffer{}, []byte(retryFirstPlan(t)), targets, "tmp/ci-policy", f.policy, fileWith(t, "{}"), fileWith(t, "{}"), []string{"plan.p"})
-		require.ErrorIs(t, err, errRetryRefused)
+		assert.Equal(t, retryRefused, s.Retry)
 		assert.Equal(t, stageApply, s.Stage)
-		assert.Equal(t, 1, strings.Count(f.calls(), stepCIApply+" "))
+		assert.True(t, s.Established)
+	})
+}
+
+func Test_ciState_refuseRetry(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "s.json")
+	s := ciState{Mode: ciModeApply, Dir: dir, Out: filepath.Join(dir, "out"), Stage: stagePlan, Retry: retryArmed}
+	err := s.refuseRetry(statePath, "理由", errPlanFailed)
+	require.ErrorIs(t, err, errRetryRefused)
+	require.ErrorIs(t, err, errPlanFailed)
+	after, lerr := loadCIState(statePath)
+	require.NoError(t, lerr)
+	assert.Equal(t, stageApply, after.Stage)
+	assert.Equal(t, retryRefused, after.Retry)
+	assert.True(t, after.Established)
+	assert.Contains(t, after.Diag[len(after.Diag)-1], "理由")
+}
+
+func Test_ciState_firstJSON(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, "/x/plan.json.first", ciState{JSON: "/x/plan.json"}.firstJSON())
+}
+
+func Test_retryApplyGate(t *testing.T) {
+	t.Parallel()
+	setup := func(t *testing.T, second string) ciState {
+		t.Helper()
+		dir := t.TempDir()
+		s := ciState{JSON: filepath.Join(dir, "plan.json"), Started: 1_000,
+			RetryTargets: []retryTarget{{Address: retryAttachAdr, Role: retryRoleName, PolicyRef: retryPolicyAdr}}}
+		require.NoError(t, os.WriteFile(s.firstJSON(), []byte(retryFirstPlan(t)), 0o600))
+		require.NoError(t, os.WriteFile(s.JSON, []byte(second), 0o600))
+		return s
+	}
+	good := func(t *testing.T) string { return retrySecondPlan(t, retryDoc(t, retryOldARN, retryNewARN), nil) }
+
+	t.Run("部分集合を通れば、job の残りと与えた打ち切りの短い方を返す", func(t *testing.T) {
+		t.Parallel()
+		s := setup(t, good(t))
+		got, reason := retryApplyGate(s, time.Unix(1_000, 0).Add(10*time.Minute), 20*time.Minute)
+		require.Empty(t, reason)
+		assert.Equal(t, applyJobTimeout-retrySetupAllowance-retryFinishReserve-10*time.Minute, got)
+	})
+
+	t.Run("job の残りが1分に満たなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		s := setup(t, good(t))
+		_, reason := retryApplyGate(s, time.Unix(1_000, 0).Add(applyJobTimeout), time.Minute)
+		assert.NotEmpty(t, reason)
+	})
+
+	t.Run("部分集合を外れれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		s := setup(t, retrySecondPlan(t, retryDoc(t, retryOldARN), nil))
+		_, reason := retryApplyGate(s, time.Unix(1_000, 0), time.Minute)
+		assert.NotEmpty(t, reason)
+	})
+
+	t.Run("初回の plan が残っていなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		s := setup(t, good(t))
+		require.NoError(t, os.Remove(s.firstJSON()))
+		_, reason := retryApplyGate(s, time.Unix(1_000, 0), time.Minute)
+		assert.NotEmpty(t, reason)
 	})
 }
 
