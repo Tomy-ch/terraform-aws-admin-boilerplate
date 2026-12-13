@@ -281,7 +281,6 @@ test_violation_key_arn_unknown if {
 	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の ARN", messages_for(rcs, decl))
 }
 
-# env の限定（envs）の形の誤り。
 test_violation_type_envs_malformed if {
 	every d in [
 		with_type("aws_kms_key", {"class": "key", "envs": ["dev"]}),
@@ -853,7 +852,6 @@ security_messages_for(rcs) := msgs if {
 	msgs := messages_for(rcs, with_two_workload_decl) with data.plan.lib.instance_env as "security"
 }
 
-# env security の instance では、apply の role に security-tooling の2つの policy も付く。
 test_pass_security_instance_attaches_security_tooling if {
 	count(security_messages_for(security_world(all_security_arns))) == 0
 }
@@ -864,7 +862,6 @@ test_violation_security_instance_without_security_tooling if {
 	fixture.has("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.security_tooling_read", security_messages_for(world))
 }
 
-# 正規の instance と env の違う instance は、security-tooling の policy を apply の role に付けない。
 test_violation_security_tooling_attached_outside_security if {
 	every env in [null, "dev", "log-archive"] {
 		msgs := messages_for(security_world(all_security_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -886,7 +883,6 @@ audit_messages_for(rcs) := msgs if {
 	msgs := messages_for(rcs, with_two_workload_decl) with data.plan.lib.instance_env as "log-archive"
 }
 
-# env log-archive の instance では、apply の role に audit-evidence の policy も付く。
 test_pass_log_archive_instance_attaches_audit_evidence if {
 	count(audit_messages_for(audit_world(all_audit_arns))) == 0
 }
@@ -897,7 +893,6 @@ test_violation_log_archive_instance_without_audit_evidence if {
 	fixture.has("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.audit_evidence", audit_messages_for(world))
 }
 
-# 正規の instance と env の違う instance は、audit-evidence の policy を apply の role に付けない。
 test_violation_audit_evidence_attached_outside_log_archive if {
 	every env in [null, "security", "sandbox"] {
 		msgs := messages_for(audit_world(all_audit_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -928,7 +923,6 @@ image_world(arns) := array.concat(
 
 image_registry_envs := ["dev", "stg", "prd", "sandbox"]
 
-# env dev・stg・prd・sandbox の instance では、apply の role に image-registry の2つの policy も付く。
 test_pass_image_registry_instances_attach_image_registry if {
 	every env in image_registry_envs {
 		msgs := messages_for(image_world(all_image_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -948,7 +942,6 @@ test_violation_image_registry_instance_without_image_registry if {
 	}
 }
 
-# 正規の instance と env の違う instance は、image-registry の policy を apply の role に付けない。
 test_violation_image_registry_attached_outside_its_envs if {
 	every env in [null, "security", "log-archive"] {
 		msgs := messages_for(image_world(all_image_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -1516,7 +1509,6 @@ managed_policy(address, name, arn, statements) := res("aws_iam_policy", address,
 
 slr_world(apply_extra, workload, read, boundary, roles) := slr_world_2(apply_extra, workload, read, [], boundary, roles)
 
-# 基底の world の前提の service-linked role を外し、roles で置き直す。
 slr_world_2(apply_extra, workload, read, policy_2, boundary, roles) := array.concat(
 	with_after(without(world(array.concat(array.concat(valid_statements, [full_deny(array.concat(all_workload_arns, [boundary_arn]))]), apply_extra)), slr_address), exclusives[1].address, {"role_name": "ci-apply", "policy_arns": all_workload_arns}),
 	array.concat(
@@ -2006,7 +1998,6 @@ test_violation_provisioned_child_absent_with_module if {
 }
 
 test_violation_unprovisioned_child_absent if {
-	# 払い出しの module の外の子は、従来どおり入力に無ければ落ちる。
 	d := with_child("module.state_backend.module.extra.aws_s3_bucket.this", {"suffixes": ["/*"]})
 	fixture.has("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の module.state_backend.module.extra.aws_s3_bucket.this が入力にありません", messages_for(world(valid_statements), d))
 }

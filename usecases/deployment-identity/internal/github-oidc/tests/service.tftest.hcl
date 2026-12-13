@@ -57,7 +57,7 @@ variables {
 run "service_in_dev" {
   command = apply
 
-  # 読み取りは plan と apply-identity が共有する policy に置く。Bucket・鍵・role・parameter の ARN を名前から組む。
+  # 共有の読み取り policy の期待値は、Bucket・role・parameter の名前から独立に組む。
   assert {
     condition = jsondecode(aws_iam_policy.service_read[0].policy).Statement == [
       { Sid = "ReadServiceBuckets", Effect = "Allow", Action = concat(["s3:ListBucket"], [
@@ -73,7 +73,7 @@ run "service_in_dev" {
     error_message = "dev の払い出しの読み取りの policy が、固定した4つの文と一致しません。"
   }
 
-  # 書き込みは apply-identity の manage の policy の末尾に置く。削除と boundary の解除は無い。
+  # 払い出し用の管理文に boundary の解除を含めない。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s if !contains(["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "ReadAccountIdsParameter"], lookup(s, "Sid", "(Sid なし)"))] == [
       { Sid = "CreateServiceBuckets", Effect = "Allow", Action = "s3:CreateBucket", Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an"] },
@@ -624,7 +624,6 @@ run "no_service_when_not_provisioned_in_dev" {
   }
 }
 
-# サービス基盤のリポジトリの CI の3つの role・boundary・契約の parameter（deployment-identity/ADR-0003 決定1-6）。
 run "service_ci_roles" {
   command = plan
 
@@ -640,8 +639,7 @@ run "service_ci_roles" {
     error_message = "サービス基盤の CI の role・inline policy・boundary が3つずつと、契約の parameter が1つ、そろっていません。"
   }
 
-  # plan の role の inline policy は、state の一覧と契約の state の object の読み取り、plan の出力の書き込み、契約の parameter の読み取りだけ
-  # （deployment-identity/ADR-0003 決定3）。boundary の期待は inline から組むので、inline は独立した値で固定する。
+  # boundary の期待は inline から組むため、inline の権限は独立した期待値で固定する（deployment-identity/ADR-0003 決定3）。
   assert {
     condition = jsondecode(aws_iam_role_policy.service["plan"].policy).Statement == [
       { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an" },
@@ -748,13 +746,11 @@ run "service_ci_roles" {
     error_message = "役割ごとの boundary の Allow が、その role の inline の Allow と暗号操作の上限と一致しません。"
   }
 
-  # plan の boundary は apply の role の書き込み（state の書き込み・image-registry の管理）を含まない。
   assert {
     condition     = !strcontains(aws_iam_policy.service_boundary["plan"].policy, "ecr:CreateRepository") && !strcontains(aws_iam_policy.service_boundary["unlock"].policy, "s3:PutObject")
     error_message = "plan か lock の解除の boundary に、apply の role の書き込みが含まれています。"
   }
 
-  # 契約の parameter の共通の5項目は、引き渡しの出力と同じ値（repository-wide/ADR-0605 決定7・8）。
   assert {
     condition = jsondecode(aws_ssm_parameter.service_contract[0].value) == {
       account_id             = "111111111111"

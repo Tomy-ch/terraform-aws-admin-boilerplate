@@ -48,7 +48,6 @@ test_pass_specific_actions if {
 	count(p.deny) == 0 with input as fixture.plan([fixture.role_policy([fixture.allow(["s3:GetObject", "s3:PutObject"])])]) with data.policy_plan.resource_wildcard_actions as []
 }
 
-# ADR-0301 決定8 は Deny の wildcard と部分 wildcard を禁じない。
 test_pass_deny_wildcard_and_partial_wildcard if {
 	deny_all := {"Effect": "Deny", "Action": ["iam:*", "*"], "Resource": "*"}
 	count(p.deny) == 0 with input as fixture.plan([fixture.role_policy([deny_all, fixture.allow(["s3:Get*", "s3:Put*", "s3:?etObject"])])]) with data.policy_plan.resource_wildcard_actions as []
@@ -407,7 +406,6 @@ test_violation_cross_account_key_readers_not_array_or_duplicated if {
 	count([m | some m in msgs; contains(m, "KMS の暗号操作 kms:decrypt")]) == 1
 }
 
-# 形の崩れた要素は、宣言の診断を出し、その要素で文を外さない。
 test_violation_malformed_element_does_not_exempt if {
 	rc := fixture.doc("aws_iam_role_policy", reader_address, "policy", {"Statement": [key_reader]})
 	msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.cross_account_key_readers as [{"address": reader_address, "sid": "DecryptArchiveViaS3", "x": 1}]
@@ -415,14 +413,12 @@ test_violation_malformed_element_does_not_exempt if {
 	count([m | some m in msgs; contains(m, "KMS の暗号操作 kms:decrypt")]) == 1
 }
 
-# 役割の key を持たない boundary の address（index の誤り）を宣言しても、例外にならない。
 test_violation_crypto_in_service_boundary_with_other_index if {
 	other := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"read\"]"
 	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
 	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
 }
 
-# 末尾が同じでも、github-oidc の外の module の address は例外にならない。
 test_violation_crypto_in_service_boundary_outside_github_oidc if {
 	other := "module.state_backend.aws_iam_policy.service_boundary[\"plan\"]"
 	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})

@@ -137,7 +137,6 @@ run "reference_roles" {
     ])) == 5
     error_message = "reference の値から5つの role が組まれていません。"
   }
-  # dev・stg・prd・sandbox だけが、サービス基盤の CI の3つの role と引き渡しの値を持つ（deployment-identity/ADR-0003 決定9）。
   assert {
     condition = {
       sandbox                      = module.deployment_identity_sandbox.service_role_arns

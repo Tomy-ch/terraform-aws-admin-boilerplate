@@ -30,7 +30,6 @@ locals {
     }]
   }) }
 
-  # 払い出さない root では使わない（下の文の map は provision_service で絞る）ので、空の文字列にする。
   service_state_bucket_arn = local.service_provisioned ? "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names.state}" : ""
   service_plan_bucket_arn  = local.service_provisioned ? "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names.plan}" : ""
   service_apply_bucket_arn = local.service_provisioned ? "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names.apply}" : ""
@@ -69,8 +68,7 @@ locals {
     ]
   } : k => v if local.service_provisioned }
 
-  # 役割ごとの boundary の Allow は、その role の inline の Allow（deployment-identity/ADR-0003 決定5）。Sid を外し、Effect・Resource・
-  # Condition が同じ文だけを Action の和で1文にまとめる（上限は変わらない。文書サイズの基準は deployment-identity/ADR-0201 決定21）。
+  # boundary の上限を保ったまま文書サイズを抑える（deployment-identity/ADR-0003 決定5、ADR-0201 決定21）。
   service_boundary_groups = { for r, sts in local.service_ci_statements : r => {
     for st in sts : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => flatten([st.Action])...
   } }
@@ -139,7 +137,7 @@ resource "aws_iam_role" "service" {
   assume_role_policy   = local.service_trust_policies[each.key]
   permissions_boundary = aws_iam_policy.service_boundary[each.key].arn
 
-  # apply-identity に CreateServiceRoles を付与してから role を作る（deployment-identity/ADR-0003 決定8）。
+  # apply-identity に role の作成権限を付与してから作る（deployment-identity/ADR-0003 決定8）。
   depends_on = [aws_iam_role_policy_attachment.manage]
 }
 
