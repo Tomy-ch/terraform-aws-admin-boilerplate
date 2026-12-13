@@ -86,10 +86,10 @@ echo "$step $(basename "$PWD") profile=${AWS_PROFILE:-} region=${AWS_REGION:-} i
 case "$step" in
 s3api-put-object) cat input.json >> "$k/upload.log"; echo >> "$k/upload.log"; cp body.txt "$k/body.txt" ;;
 s3api-get-bucket-encryption) cat input.json >> "$k/encryption.log" ;;
-ci-terraform-plan*) out="${TF_CLI_ARGS_plan#-out=}"; echo tfplan > "$out" ;;
-ci-conftest) ls -R > "$k/conftest.ls" ;;
+ci-terraform-plan*) out="${TF_CLI_ARGS_plan#-out=}"; plan_n=$(( $(cat "$k/plan.count" 2>/dev/null || echo 0) + 1 )); echo "$plan_n" > "$k/plan.count"; echo "tfplan-$plan_n" > "$out" ;;
+ci-conftest) ls -R > "$k/conftest.ls"; cat input/*.json >> "$k/conftest.inputs"; echo >> "$k/conftest.inputs" ;;
 bootstrap-check-plan-permissions) shift; echo "$*" > "$k/permissions.args"; cp plan.json "$k/permissions.plan"; cp decl.json "$k/permissions.decl"; pwd > "$k/permissions.pwd"; env > "$k/permissions.env"; if [ -e "$k/permissions.detail" ]; then cp "$k/permissions.detail" detail.txt; fi ;;
-ci-terraform-apply) if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
+ci-terraform-apply) cat "${TF_CLI_ARGS_apply##* }" >> "$k/apply.plans" 2>/dev/null; if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
 bootstrap-check-applied-permissions) shift; echo "$*" > "$k/applied.args"; cp state.json "$k/applied.state"; cp decl.json "$k/applied.decl"; pwd > "$k/applied.pwd" ;;
 bootstrap-check-live-permissions) shift; echo "$*" > "$k/live.args"; cp live.json "$k/live.plan"; pwd > "$k/live.pwd"; cat bootstrap-check > "$k/live.bin" ;;
 ci-live-go-build) env > "$k/build.env"; basename "$PWD" > "$k/build.pwd"; echo "built-from-tree" > ../../bootstrap-check ;;
@@ -104,7 +104,7 @@ if [ -e "$k/$step.$n.out" ]; then cat "$k/$step.$n.out"; elif [ -e "$k/$step.out
 if [ -e "$k/$step.stderr" ]; then cat "$k/$step.stderr" >&2; fi
 if [ "$step" = ci-terraform-plan-hold ] && [ -e "$k/hold.sleep" ]; then while :; do sleep 0.05; done; fi
 if [ -e "$k/$step.signal" ]; then kill -KILL $$; fi
-rc=0; if [ -e "$k/$step.rc" ]; then rc=$(cat "$k/$step.rc"); fi
+rc=0; if [ -e "$k/$step.$n.rc" ]; then rc=$(cat "$k/$step.$n.rc"); elif [ -e "$k/$step.rc" ]; then rc=$(cat "$k/$step.rc"); fi
 exit "$rc"
 `
 	require.NoError(t, os.WriteFile(script, []byte(body), 0o600))
