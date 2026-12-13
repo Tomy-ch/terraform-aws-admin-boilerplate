@@ -167,7 +167,7 @@ func newRetryFlow(t *testing.T, knobs map[string]string) *retryFlow {
 		defaults[k] = v
 	}
 	f := &retryFlow{flow: memberFlowWith(t, "log-archive", "identity", defaults)}
-	f.d.environ = append(f.d.environ, "GITHUB_REPOSITORY=o/r", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA="+commitSHA)
+	f.d.environ = append(f.d.environ, "GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA="+commitSHA)
 	f.d.git = retryGit(commitSHA, commitSHA)
 	clock := time.Unix(1_800_000_000, 0)
 	f.d.now = func() time.Time { return clock }
@@ -609,11 +609,26 @@ func Test_retryDeadline(t *testing.T) {
 
 func Test_retryHeadCurrent(t *testing.T) {
 	t.Parallel()
-	env := []string{"GITHUB_REPOSITORY=o/r", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA=" + commitSHA}
+	env := []string{"GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=push", "GITHUB_REF_NAME=log-archive", "GITHUB_SHA=" + commitSHA}
 
-	t.Run("checkout の commit が起動した commit で、ブランチの先頭なら空", func(t *testing.T) {
+	t.Run("push の契機で、checkout の commit が起動した commit で、ブランチの先頭なら空", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, retryHeadCurrent(deps{environ: env, git: retryGit(commitSHA, commitSHA)}))
+	})
+
+	t.Run("Pull Request の契機は、merge の commit ではなく event の head の commit と head のブランチを比べる", func(t *testing.T) {
+		t.Parallel()
+		event := fileWith(t, `{"pull_request":{"head":{"sha":"`+commitSHA+`"}}}`)
+		pr := []string{"GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_REF_NAME=12/merge",
+			"GITHUB_SHA=" + strings.Repeat("m", 40), "GITHUB_EVENT_PATH=" + event}
+		assert.Empty(t, retryHeadCurrent(deps{environ: pr, readFile: os.ReadFile, git: retryGit(commitSHA, commitSHA)}))
+		assert.NotEmpty(t, retryHeadCurrent(deps{environ: pr, readFile: os.ReadFile, git: retryGit(commitSHA, strings.Repeat("b", 40))}))
+	})
+
+	t.Run("Pull Request の event を読めなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		pr := []string{"GITHUB_REPOSITORY=o/r", "GITHUB_EVENT_NAME=pull_request", "GITHUB_HEAD_REF=log-archive", "GITHUB_EVENT_PATH=/nonexistent"}
+		assert.NotEmpty(t, retryHeadCurrent(deps{environ: pr, readFile: os.ReadFile, git: retryGit(commitSHA, commitSHA)}))
 	})
 
 	for name, d := range map[string]deps{
