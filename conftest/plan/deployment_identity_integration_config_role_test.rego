@@ -468,6 +468,8 @@ test_violation_extra_statement if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:ListRoles", "Resource": "*"},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "config:PutConfigRule", "Resource": "arn:aws:config:*:111111111111:config-rule/*"},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:CreateRole", "Resource": "arn:aws:iam::111111111111:role/itab*-sandbox-ci-*"},
+		# us-east-1 の鍵の条件なしの読み取りは検証の role だけが持つ（deployment-identity/ADR-0201 決定13 の R1）。
+		{"Sid": "Extra", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:ListResourceTags"], "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"},
 	] {
 		fixture.has(outside_message("Extra"), messages_for(input_with(array.concat(valid, [s]))))
 	}

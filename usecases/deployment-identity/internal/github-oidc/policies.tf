@@ -2233,6 +2233,11 @@ locals {
   ]
   # 検証の role にだけ置く Deny。複製の rule の Resource（rule/<接頭辞>*-…）の * は / にも当たり、custom event bus の rule
   # （rule/<bus>/<rule>）に届く。掃除の role は events の Allow を持たないので、置かない。
+  # ops-notification の期待残存の宣言は us-east-1 でも鍵を走査するので、検証の role だけに us-east-1 の鍵の読み取りを条件なしで与える
+  # （決定13 の R1）。掃除の role と Config の検証の role には置かない。
+  integration_only_allow_statements = local.ops_notification_replica_east ? [
+    { Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.ops_notification_replica_east_key_arn },
+  ] : []
   integration_only_deny_statements = [
     { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:events:*:${data.aws_caller_identity.current.account_id}:rule/*/*" },
   ]
@@ -2271,9 +2276,10 @@ locals {
   ])
 
   # inline policy の中の文の並び。表と文の Sid の集合の一致は、aws_iam_role_policy.this の precondition が見る。
-  integration_sid_order = [
+  integration_sid_order = [for sid in local.integration_sid_order_all : sid if sid != "ReadEastKeys" || local.ops_notification_replica_east]
+  integration_sid_order_all = [
     "ListAllMyBuckets", "DenyResidentBuckets",
-    "CreateReplicaKeys", "ReadKeys", "ListKeys", "ListKeyAliases",
+    "CreateReplicaKeys", "ReadKeys", "ReadEastKeys", "ListKeys", "ListKeyAliases",
     "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass",
     "IamListRoles", "DenyResidentIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
@@ -2307,7 +2313,7 @@ locals {
     for k in sort(keys(local.replica_policies)) : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-${k}" if local.replica_policies[k].role == role && local.integration
   ] }
   # 同じ Sid の文は1つに畳む（複数の usecase が同じ service の常駐を守る Deny を持つ）。字面が違えば precondition が落とす。
-  integration_statement_json_by_sid = { for s in concat(local.integration_common_statements, flatten([for u in local.replica_inline_usecases.integration : local.replica_usecases[u].integration]), flatten([for u, c in local.replica_usecases : c.deny]), local.integration_only_deny_statements) : s.Sid => jsonencode(s)... }
+  integration_statement_json_by_sid = { for s in concat(local.integration_common_statements, flatten([for u in local.replica_inline_usecases.integration : local.replica_usecases[u].integration]), flatten([for u, c in local.replica_usecases : c.deny]), local.integration_only_allow_statements, local.integration_only_deny_statements) : s.Sid => jsonencode(s)... }
   cleanup_statement_json_by_sid     = { for s in concat(local.cleanup_common_statements, flatten([for u in local.replica_inline_usecases.cleanup : local.replica_usecases[u].cleanup]), flatten([for u, c in local.replica_usecases : c.deny])) : s.Sid => jsonencode(s)... }
   integration_statement_by_sid      = { for sid, js in local.integration_statement_json_by_sid : sid => jsondecode(js[0]) }
   cleanup_statement_by_sid          = { for sid, js in local.cleanup_statement_json_by_sid : sid => jsondecode(js[0]) }

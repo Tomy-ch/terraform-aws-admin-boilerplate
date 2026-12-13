@@ -1177,7 +1177,12 @@ page_expected("security-tooling", 1, prefix) := {
 
 # inline policy の Allow は、usecase に依らない文とちょうど同じ。頁の文は頁ごとに比べる。全体の和で比べると、文を inline policy と
 # 頁の間、頁と頁の間で移しても通る。
-expected := common_expected
+# 検証の role だけが、aws の partition の instance で、us-east-1 の鍵を条件なしで読む（決定13 の R1、決定23 の ops-notification の KMS の項）。
+east_read_expected := {statement(["kms:DescribeKey", "kms:ListResourceTags"], [sprintf("arn:%s:kms:%s:%s:key/*", [partition, r, account])], {}) |
+	some r in ops_east_regions
+}
+
+expected := common_expected | east_read_expected
 
 has_expected(u, _) if u in dedicated
 
@@ -1413,4 +1418,43 @@ deny contains msg if {
 	some r in lib.as_array(attribute(c.rc, "roles"))
 	same_role(r)
 	msg := sprintf("[PLAN-INTEG-10] %s が、roles で検証の role（%s）に managed policy を付けています。頁は aws_iam_role_policy_attachment で付けます", [c.rc.address, role_name])
+}
+
+# --- 11: 鍵の metadata と tag の条件なしの読み取り（決定13 の R1） ---
+# inline policy と全頁を通じて、kms:DescribeKey・kms:ListResourceTags を条件なしで与える Allow は、provider の region の key/* の組と、
+# aws の partition の instance の us-east-1 の key/* の組の、ちょうどその文だけ。
+
+key_read_actions := {"kms:describekey", "kms:listresourcetags"}
+
+grants_key_read(s) if {
+	some a in actions(s)
+	some k in key_read_actions
+	glob.match(lower(a), [], k)
+}
+
+key_read_expected := {statement(["kms:DescribeKey", "kms:ListResourceTags"], [key_arn], {})} | east_read_expected
+
+unconditioned_key_reads := array.concat(
+	[{"address": cfg.policy, "statement": s} | some s in inline_allows; count(object.get(s, "Condition", {})) == 0; grants_key_read(s)],
+	[{"address": pg.address, "statement": s} |
+		some pg in pages
+		some s in page_statements(pg.address)
+		s.Effect == "Allow"
+		count(object.get(s, "Condition", {})) == 0
+		grants_key_read(s)
+	],
+)
+
+deny contains msg if {
+	expected_known
+	some h in unconditioned_key_reads
+	not normalized(h.statement) in key_read_expected
+	msg := sprintf("[PLAN-INTEG-11] %s: 鍵の metadata か tag の読み取りを条件なしで与える Allow の文（Sid %v）が、provider の region と（aws の partition では）us-east-1 の key/* の組ではありません", [h.address, object.get(h.statement, "Sid", "")])
+}
+
+deny contains msg if {
+	expected_known
+	some e in key_read_expected
+	not e in {normalized(h.statement) | some h in unconditioned_key_reads}
+	msg := sprintf("[PLAN-INTEG-11] %s: 鍵の metadata と tag を条件なしで読む文（Resource %v）がありません", [cfg.policy, sort([r | some r in e.resources])])
 }

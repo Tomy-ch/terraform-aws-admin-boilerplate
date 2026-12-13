@@ -108,6 +108,8 @@ alias_allow := {"Sid": "ManageReplicaKeyAliases", "Effect": "Allow", "Action": [
 
 read_keys := {"Sid": "ReadKeys", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:ListResourceTags"], "Resource": replica_key}
 
+read_east_keys := {"Sid": "ReadEastKeys", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:ListResourceTags"], "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"}
+
 list_keys := {"Sid": "ListKeys", "Effect": "Allow", "Action": "kms:ListKeys", "Resource": "*"}
 
 list_aliases := {"Sid": "ListKeyAliases", "Effect": "Allow", "Action": "kms:ListAliases", "Resource": "*"}
@@ -172,7 +174,7 @@ custom_bus_denial := {"Sid": "DenyCustomBusRules", "Effect": "Deny", "Action": "
 
 lockout_denial := {"Sid": "DenyLockoutSafetyBypass", "Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}}
 
-valid := [list_buckets, s3_denial, create_keys, read_keys, list_keys, list_aliases, d1, d2, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial]
+valid := [list_buckets, s3_denial, create_keys, read_keys, read_east_keys, list_keys, list_aliases, d1, d2, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial]
 
 # audit-evidence の複製の頁（usecases/deployment-identity/internal/github-oidc/tests/replica_policies.tftest.hcl と同じ文）。
 vault := "arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an"
@@ -623,6 +625,9 @@ plan_policy := plan_policy_with(["arn:aws:s3:::tabp-sandbox-tfstate-111111111111
 
 base(statements) := [role, policy(statements), boundary([blanket_denial]), plan_policy]
 
+# aws の partition の外の instance の inline policy は、us-east-1 の鍵の読み取りを持たない。
+valid_regional := without(valid, "ReadEastKeys")
+
 input_with(statements) := fixture.plan(array.concat(base(statements), pages_and_attachments))
 
 input_with_pages(extra) := fixture.plan(array.concat(base(valid), array.concat(array.concat(access_part_for(extra), with_registry_page(extra)), ops_changes)))
@@ -1005,7 +1010,7 @@ test_violation_extra_statement if {
 
 test_violation_listed_statement_missing if {
 	allow_sids := [s.Sid | some s in valid; s.Effect == "Allow"]
-	count(allow_sids) == 6
+	count(allow_sids) == 7
 	every sid in allow_sids {
 		msgs := messages_for(input_with(without(valid, sid)))
 		fixture.has(missing_message_08, msgs)
@@ -1119,7 +1124,7 @@ test_violation_ops_list_regions_not_deduplicated_in_east if {
 
 # 文書の region が揃ってほかの region を指しても、state の region と違えば一覧の文と違う。
 test_violation_policy_in_other_region_than_state if {
-	msgs := messages_for(input_with(to_region(valid, "us-east-1")))
+	msgs := messages_for(input_with(to_region(valid, "us-west-2")))
 	fixture.has(listed_message("ReadKeys"), msgs)
 	fixture.has(missing_message_08, msgs)
 
@@ -1143,7 +1148,7 @@ ops_regional(st) := st if not is_array(st.Resource)
 
 audit_pages_and_attachments := array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(access_part, registry_part(page_3)))
 
-outside_aws(first, partition) := in_partition(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, first), ops_page(1, ops_without_east(ops_page_2)), ops_attachment(0), ops_attachment(1)], st_changes)))), partition)
+outside_aws(first, partition) := in_partition(fixture.plan(array.concat(base(valid_regional), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, first), ops_page(1, ops_without_east(ops_page_2)), ops_attachment(0), ops_attachment(1)], st_changes)))), partition)
 
 test_pass_other_partition if {
 	every partition in ["aws-cn", "aws-us-gov"] {
@@ -1161,7 +1166,7 @@ test_violation_ops_east_statements_outside_aws_partition if {
 
 	# us-east-1 の鍵の文を1つ残しただけでも落ちる。
 	east_key := in_partition([st | some st in ops_page_1; st.Sid == "ManageOpsReplicaEastKeys"], "aws-us-gov")
-	msgs := messages_for(in_partition(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, array.concat(ops_without_east(ops_page_1), east_key)), ops_page(1, ops_without_east(ops_page_2)), ops_attachment(0), ops_attachment(1)]))), "aws-us-gov"))
+	msgs := messages_for(in_partition(fixture.plan(array.concat(base(valid_regional), array.concat(audit_pages_and_attachments, [ops_page(0, array.concat(ops_without_east(ops_page_1), east_key)), ops_page(1, ops_without_east(ops_page_2)), ops_attachment(0), ops_attachment(1)]))), "aws-us-gov"))
 	fixture.has(ops_page_message("07", 0), msgs)
 }
 
@@ -3001,7 +3006,7 @@ test_violation_ops_schedule_denial_form_dropped if {
 # --- ops-notification の頁の、partition と provider のリージョンの組 ---
 
 # aws の外の partition の instance（provider のリージョンもその partition のもの）。first は 1枚目の文。
-ops_outside(partition, r, first, second) := in_partition(to_region(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, first) | first != null], array.concat([ops_page(1, second) | second != null], array.concat([ops_attachment(0), ops_attachment(1)], st_changes)))))), r), partition)
+ops_outside(partition, r, first, second) := in_partition(to_region(fixture.plan(array.concat(base(valid_regional), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, first) | first != null], array.concat([ops_page(1, second) | second != null], array.concat([ops_attachment(0), ops_attachment(1)], st_changes)))))), r), partition)
 
 ops_outside_cases := [["aws-cn", "cn-north-1"], ["aws-us-gov", "us-gov-west-1"]]
 
@@ -3648,4 +3653,48 @@ test_violation_key_statement_conditions if {
 
 	# 頁に在る鍵の文を inline policy にも足すと、inline の一覧の外。
 	fixture.has(listed_message("ManageReplicaKeys"), messages_for(input_with(array.concat(valid, [key_allow]))))
+}
+
+# --- 11: 鍵の metadata と tag の条件なしの読み取り（決定13 の R1） ---
+
+key_read_message := "[PLAN-INTEG-11]"
+
+test_pass_east_key_read_is_the_us_east_1_set if {
+	count([m | some m in messages_for(input_with(valid)); contains(m, key_read_message)]) == 0
+}
+
+test_violation_east_key_read_missing_or_differs if {
+	every c in [
+		without(valid, "ReadEastKeys"),
+		replaced(valid, "ReadEastKeys", narrowed(read_east_keys, "Resource", "arn:aws:kms:us-west-2:111111111111:key/*")),
+		replaced(valid, "ReadEastKeys", narrowed(read_east_keys, "Resource", "arn:aws:kms:*:111111111111:key/*")),
+		replaced(valid, "ReadEastKeys", narrowed(read_east_keys, "Action", ["kms:DescribeKey"])),
+	] {
+		msgs := messages_for(input_with(c))
+		fixture.has(sprintf("%s %s: 鍵の metadata と tag を条件なしで読む文（Resource [\"arn:aws:kms:us-east-1:111111111111:key/*\"]）がありません", [key_read_message, policy_address]), msgs)
+	}
+}
+
+test_violation_unconditioned_key_read_outside_the_sets if {
+	widened := {"Sid": "ReadAllKeys", "Effect": "Allow", "Action": "kms:Describe*", "Resource": "arn:aws:kms:*:111111111111:key/*"}
+	msgs := messages_for(input_with(array.concat(valid, [widened])))
+	fixture.has(sprintf("%s %s: 鍵の metadata か tag の読み取りを条件なしで与える Allow の文（Sid ReadAllKeys）が", [key_read_message, policy_address]), msgs)
+
+	# 頁に置いても落ちる。
+	page_msgs := messages_for(sb_input_with(array.concat(sb_page_1, [widened])))
+	fixture.has(sprintf("%s %s: 鍵の metadata か tag の読み取りを条件なしで与える Allow の文（Sid ReadAllKeys）が", [key_read_message, sb_page([]).address]), page_msgs)
+}
+
+# 条件を付けた読み取り（ManageOpsReplicaEastKeys の形）は、この検査の対象にしない。
+test_pass_conditioned_key_read_is_not_counted if {
+	conditioned := object.union(read_east_keys, {"Sid": "ReadEastKeysConditioned", "Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}}})
+	count([m | some m in messages_for(input_with(array.concat(valid, [conditioned]))); contains(m, key_read_message)]) == 0
+}
+
+# aws の partition の外の instance が us-east-1 の鍵の読み取りを持てば落ちる。
+test_violation_east_key_read_outside_aws if {
+	every partition in ["aws-cn", "aws-us-gov"] {
+		msgs := messages_for(in_partition(fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat([ops_page(0, ops_without_east(ops_page_1)), ops_page(1, ops_without_east(ops_page_2)), ops_attachment(0), ops_attachment(1)], st_changes)))), partition))
+		fixture.has(sprintf("%s %s: 鍵の metadata か tag の読み取りを条件なしで与える Allow の文（Sid ReadEastKeys）が", [key_read_message, policy_address]), msgs)
+	}
 }
