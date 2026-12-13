@@ -1389,10 +1389,11 @@ run "policies" {
         Resource = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/organization-baseline/account-ids"
       },
       {
-        Sid      = "ReadAccountIdsShare"
-        Effect   = "Allow"
-        Action   = "ram:ListResourceSharePermissions"
-        Resource = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Sid       = "ReadAccountIdsShare"
+        Effect    = "Allow"
+        Action    = "ram:ListResourceSharePermissions"
+        Resource  = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Condition = { StringEquals = { "ram:ResourceShareName" = "tabp-account-ids" } }
       },
     ]
     error_message = "統制の読み取りの policy の文が、統制の構成物とアカウントの ID の一覧の読み取りになっていません（委任管理者の指定の読み取りは -ci-governance-read-3 に置く）。"
@@ -1714,18 +1715,25 @@ run "policies" {
         Resource = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/organization-baseline/account-ids"
       },
       {
+        Sid       = "CreateAccountIdsShare"
+        Effect    = "Allow"
+        Action    = "ram:CreateResourceShare"
+        Resource  = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Condition = { Bool = { "ram:RequestedAllowsExternalPrincipals" = "false" } }
+      },
+      {
         Sid    = "ManageAccountIdsShare"
         Effect = "Allow"
         Action = [
           "ram:AssociateResourceShare",
-          "ram:CreateResourceShare",
           "ram:DeleteResourceShare",
           "ram:DisassociateResourceShare",
           "ram:TagResource",
           "ram:UntagResource",
           "ram:UpdateResourceShare",
         ]
-        Resource = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Resource  = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Condition = { StringEquals = { "ram:ResourceShareName" = "tabp-account-ids" } }
       },
     ]
     error_message = "統制の customer managed policy の文書が、統制の構成物の作成と設定だけになっていません。"
@@ -3881,6 +3889,27 @@ run "plan_output_bucket_arn_follows_input" {
       ["arn:aws:s3:::other-tfplan-210987654321-us-west-2-an/pr/*", "arn:aws:s3:::other-tfplan-210987654321-us-west-2-an/branch/*"],
     ]
     error_message = "plan の role の plan の出力の書き込み先が、入力の plan の出力の Bucket の pr/* と branch/* になっていません。"
+  }
+}
+
+# アカウントの ID の一覧の共有の名前は、project（name_prefix から -<env> を外した値）から組む（決定4）。
+run "account_ids_share_follows_project" {
+  command = apply
+
+  variables {
+    name_prefix = "t4bp-admin"
+  }
+
+  assert {
+    condition = {
+      for s in concat(jsondecode(aws_iam_policy.governance[0].policy).Statement, jsondecode(aws_iam_policy.governance_read[0].policy).Statement) : s.Sid => try(s.Condition, null)
+      if contains(["CreateAccountIdsShare", "ManageAccountIdsShare", "ReadAccountIdsShare"], s.Sid)
+      } == {
+      CreateAccountIdsShare = { Bool = { "ram:RequestedAllowsExternalPrincipals" = "false" } }
+      ManageAccountIdsShare = { StringEquals = { "ram:ResourceShareName" = "t4bp-account-ids" } }
+      ReadAccountIdsShare   = { StringEquals = { "ram:ResourceShareName" = "t4bp-account-ids" } }
+    }
+    error_message = "アカウントの ID の一覧の共有の3文の条件が、入力の project の共有の名前（t4bp-account-ids）と、外部の主体を許さない作成になっていません。"
   }
 }
 
