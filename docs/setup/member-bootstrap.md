@@ -60,6 +60,14 @@
 `env/<env>/identity` を足す Pull Request の CI の `plan-<env>-identity` が、取り込み（import）だけを示すことを確かめる。add と destroy は0、update は state の鍵（`module.state_backend.module.kms.aws_kms_key.this`）と出力の鍵（`module.state_backend.module.output_kms.aws_kms_key.this`）の2件だけである。v1.0.0 までの手元の apply の例外を持つ root（dev・stg・prd）では、加えて state Bucket の Bucket Policy（`module.state_backend.module.s3.aws_s3_bucket_policy.this`）と state の鍵の Key Policy（`module.state_backend.module.kms.aws_kms_key_policy.this`）の2件が、break-glass の role の例外を足す update として出る <!-- v1.0.0 で削除: #141 -->
 import が読み戻さない属性（`deletion_window_in_days` と `bypass_policy_lockout_safety_check`）を state に書くだけで、API を呼ばない（AWS Provider の source で確かめた見込み）。そのほかの update が出たら、merge せず原因を調べる。件数と address を Pull Request に書く（読み方は [bootstrap 手順書](bootstrap.md#昇格の-pull-request-の-plan-を読む) の「昇格の Pull Request の plan を読む」）。add が1件でもあれば merge しない。とくに鍵の取り込みが欠けると、新しい鍵ができる。CI の段 `ci-bootstrap-close` が次を機械で止める（[ADR-0604](../adr/0604-state-split-by-apply-role.md) 決定6）。管理アカウントの `plan-admin-identity` は、管理アカウントの state のそのメンバーの構成物が `env/<env>/identity` の `import` block に書かれていなければ落ちる（resource の block の単位。`for_each` の import の instance の一部の欠けは見ない）。メンバーの identity root の plan と apply の入口は、state が構成物を1件も持たない間（取り込みの前）、作成か削除を含む plan で落ちる。取り込みの apply が途中で落ちて state が構成物の一部を持つと、残りの作成はこれでは止まらない。この件数の確認は、それらが見ない update の中身を読むために行う。
 
+`env/log-archive/identity/imports.tf` は、`deployment-identity` の audit-evidence の読み取りの policy（`<project>-log-archive-ci-apply-audit-evidence-read`）と、その apply と plan の role への2つの付与の `import` block を持たない。既に引き渡した log-archive では、この3つを log-archive の identity root の通常の apply が作る。新しいリポジトリで log-archive を立ち上げると、管理アカウントの立ち上げがこの3つを作るので、取り込みの Pull Request で次の3つの `import` block を足す（ID の組み方は `imports.tf` の `local.policy_arns` と `local.attachments` と同じ）。
+
+- `to = module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read[0]`。`id` は policy の ARN `arn:<partition>:iam::<log-archive のアカウントの ID>:policy/<project>-log-archive-ci-apply-audit-evidence-read`
+- `to = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.audit_evidence_read[0]`。`id` は `<project>-log-archive-ci-apply/<上の policy の ARN>`
+- `to = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.plan_audit_evidence_read[0]`。`id` は `<project>-log-archive-ci-plan/<上の policy の ARN>`
+
+管理アカウントが `removed` block（`destroy = false`）で手放す前に、管理アカウントの plan の state にこの3つが在ることと、メンバーの取り込みの plan がこの3つの import を示すことを突き合わせ、Pull Request に書く。
+
 その Pull Request の merge の後に、次を行う。`<env>` は立ち上げる env のそれぞれである。
 
 1. リポジトリの管理者が `make apply-branch-protection` で、`deploy-<branch>` の ruleset に `plan-<env>-identity` を足す。実態の承認者数を手で下げているなら、適用の後に下げ直す（[`.github/settings/README.md`](../../.github/settings/README.md) の「実態の承認者数だけを下げる」）
