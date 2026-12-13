@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -74,6 +75,12 @@ func readStructureDecl(decl []byte) (structureDecl, error) {
 
 		if address == "" || !rolesOK || len(roles) == 0 {
 			return structureDecl{}, xerrors.Wrapf(errPlanPermDecl, "policy_structures の policies の %s に address か空でない roles が無い", key)
+		}
+
+		// key は構造の input の key で、Terraform の policy の resource の名前と同じ。address の取り違えを、付与とは別の
+		// 根拠（名前）で落とす。
+		if !strings.HasSuffix(address, "."+typeManagedPolicy+"."+key+"[0]") && !strings.HasSuffix(address, "."+typeManagedPolicy+"."+key) {
+			return structureDecl{}, xerrors.Wrapf(errPlanPermDecl, "policy_structures の policies の %s の address が %s.%s ではない", key, typeManagedPolicy, key)
 		}
 
 		out.policies[key] = structurePolicy{address: address, roles: roles}
@@ -176,9 +183,14 @@ func declaredAttachment(changes []planChange, c planChange, key string, p struct
 			return fmt.Sprintf("宣言の policy %s の role %s の %s が %d 個（1個を期待）", key, roleName, typeRoleAttachments, len(attachments))
 		}
 
+		// policy_arns が plan で決まらない role は、role の文書を組む段（roleDocuments）が決められない理由に残す。
 		arns, ok := attachments[0].stringsOf("policy_arns")
-		if !ok || arn == "" || !slices.Contains(arns, arn) {
-			return "宣言の policy " + key + " が、role " + roleName + " の付与（policy_arns）に無いか、plan で決まらない"
+		if !ok {
+			continue
+		}
+
+		if arn == "" || !slices.Contains(arns, arn) {
+			return "宣言の policy " + key + " が、role " + roleName + " の付与（policy_arns）に無い"
 		}
 	}
 

@@ -43,9 +43,9 @@ func Test_createdOrganizationResources(t *testing.T) {
 func Test_readStructureDecl(t *testing.T) {
 	t.Parallel()
 
-	got, err := readStructureDecl([]byte(`{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":["plan","apply-identity"]}}}}}}`))
+	got, err := readStructureDecl([]byte(`{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"m.aws_iam_policy.k[0]","roles":["plan","apply-identity"]}}}}}}`))
 	require.NoError(t, err)
-	assert.Equal(t, structureDecl{structure: "s", policies: map[string]structurePolicy{"k": {address: "a", roles: []string{"plan", "apply-identity"}}}}, got)
+	assert.Equal(t, structureDecl{structure: "s", policies: map[string]structurePolicy{"k": {address: "m.aws_iam_policy.k[0]", roles: []string{"plan", "apply-identity"}}}}, got)
 
 	got, err = readStructureDecl([]byte(`{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{}}}}}`))
 	require.NoError(t, err)
@@ -60,6 +60,7 @@ func Test_readStructureDecl(t *testing.T) {
 		"roles が空":              `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[]}}}}}}`,
 		"roles に文字列でない値":        `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[1]}}}}}}`,
 		"2つの key が同じ address":   `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":["plan"]},"j":{"address":"a","roles":["plan"]}}}}}}`,
+		"address の名前が key と違う":  `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"m.aws_iam_policy.other[0]","roles":["plan"]}}}}}}`,
 	} {
 		t.Run(name+"なら errPlanPermDecl", func(t *testing.T) {
 			t.Parallel()
@@ -348,11 +349,11 @@ func Test_structurePlanReason(t *testing.T) {
 		"決まらない値だけを持つ key も数える": {[]planChange{structure(map[string]any{"input": map[string]any{"governance_read_3": map[string]any{}}}, map[string]any{"input": map[string]any{"extra": true}}), present, attached(arn)}, decl,
 			"構造の input の key [extra governance_read_3] が、宣言の policy [governance_read_3] と合わない"},
 		"宣言の policy が plan に無い": {[]planChange{ok, attached(arn)}, decl, "宣言の policy governance_read_3（" + policy + "）が plan に無いか、削除される"},
-		"宣言の address が managed policy ではない": {[]planChange{ok, attached(arn)},
-			structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"governance_read_3": {address: structureAddress, roles: []string{"plan"}}}},
-			"宣言の policy governance_read_3（" + structureAddress + "）が aws_iam_policy ではない"},
+		"宣言の address が managed policy ではない": {[]planChange{ok, {address: oidcPrefix + "x.aws_iam_policy.governance_read_3[0]", typ: typeTerraformData, after: map[string]any{}}, attached(arn)},
+			structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"governance_read_3": {address: oidcPrefix + "x.aws_iam_policy.governance_read_3[0]", roles: []string{"plan"}}}},
+			"宣言の policy governance_read_3（" + oidcPrefix + "x.aws_iam_policy.governance_read_3[0]" + "）が aws_iam_policy ではない"},
 		"宣言の role に付いていない": {[]planChange{ok, present, attached("arn:aws:iam::" + testAccount + ":policy/other")}, decl,
-			"宣言の policy governance_read_3 が、role tabp-admin-ci-plan の付与（policy_arns）に無いか、plan で決まらない"},
+			"宣言の policy governance_read_3 が、role tabp-admin-ci-plan の付与（policy_arns）に無い"},
 		"宣言の role の付与が無い": {[]planChange{ok, present}, decl,
 			"宣言の policy governance_read_3 の role tabp-admin-ci-plan の aws_iam_role_policy_attachments_exclusive が 0 個（1個を期待）"},
 	} {
@@ -375,7 +376,9 @@ func Test_declaredAttachment(t *testing.T) {
 	}
 
 	assert.Empty(t, declaredAttachment([]planChange{attach("tabp-admin-ci-plan", arn), attach("tabp-admin-ci-apply-identity", arn)}, c, "k", structurePolicy{roles: []string{"plan", "apply-identity"}}, n))
-	assert.Equal(t, "宣言の policy k が、role tabp-admin-ci-apply-identity の付与（policy_arns）に無いか、plan で決まらない",
+	assert.Empty(t, declaredAttachment([]planChange{attach("tabp-admin-ci-plan", nil), attach("tabp-admin-ci-apply-identity", arn)}, c, "k", structurePolicy{roles: []string{"plan", "apply-identity"}}, n),
+		"policy_arns が plan で決まらない role は飛ばし、role の文書を組む段に残す")
+	assert.Equal(t, "宣言の policy k が、role tabp-admin-ci-apply-identity の付与（policy_arns）に無い",
 		declaredAttachment([]planChange{attach("tabp-admin-ci-plan", arn), attach("tabp-admin-ci-apply-identity")}, c, "k", structurePolicy{roles: []string{"plan", "apply-identity"}}, n),
 		"宣言のどの role も照らす")
 }
