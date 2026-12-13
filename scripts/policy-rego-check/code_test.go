@@ -26,6 +26,15 @@ func Test_checkCode(t *testing.T) {
 		assert.Equal(t, 4, files, "main.go・tool.go・policy-rego-check/main.go・helper.go")
 	})
 
+	t.Run("tool.go が opa parse を output に直接渡し、output が cmd.Stdin に代入しても違反にしない", func(t *testing.T) {
+		t.Parallel()
+		src := strings.Replace(fixtureTool, "\tcmd.Dir = dir\n", "\tcmd.Dir = dir\n\tcmd.Stdin = nil\n", 1) +
+			"\nfunc p(dir string) ([]byte, error) { return output(exec.Command(\"opa\", \"parse\", \"--format\", \"json\"), dir) }\n"
+		violations, _, err := checkCode(fixture(t, map[string]string{"scripts/policy-rego/tool.go": src}))
+		require.NoError(t, err)
+		assert.Empty(t, violations)
+	})
+
 	for name, c := range map[string]struct {
 		path, src, want string
 	}{

@@ -2685,7 +2685,7 @@ func Test_copyTree(t *testing.T) {
 
 	t.Run("下の階層ごと写し、どの階層のテストの rego も写さない", func(t *testing.T) {
 		t.Parallel()
-		src := policyDirWith(t, map[string]string{"a.rego": "a", "a_test.rego": "t", "lib/b.rego": "b", "lib/b_test.rego": "t", "decl.json": "{}"})
+		src := policyDirWith(t, map[string]string{"a.rego": "a", "a_test.rego": "t", "lib/b.rego": "b", "lib/b_test.rego": "t", "decl.json": "{}", "fixtures_test.rego/keep.rego": "k"})
 		dst := filepath.Join(t.TempDir(), "rego")
 		require.NoError(t, copyTree(src, dst))
 		var got []string
@@ -2697,7 +2697,7 @@ func Test_copyTree(t *testing.T) {
 
 			return err
 		}))
-		assert.ElementsMatch(t, []string{"a.rego", "decl.json", "lib/b.rego"}, got)
+		assert.ElementsMatch(t, []string{"a.rego", "decl.json", "fixtures_test.rego/keep.rego", "lib/b.rego"}, got, "_test.rego で終わる名前のディレクトリは写す")
 		require.Error(t, copyTree(filepath.Join(t.TempDir(), "none"), dst))
 	})
 }

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -14,6 +15,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/conftestrule"
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -64,6 +66,27 @@ func Test_runRegoTests(t *testing.T) {
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "resource_order"}, repo, &out, parseFixed(parseOK))
 		require.ErrorIs(t, err, errViolations)
 		assert.Contains(t, out.String(), "ID RO001 に test_RO001_deny_* のテストがありません")
+	})
+
+	t.Run("テストの rego の Conftest の判定の名前の規則を、ファイルと行で違反に出す", func(t *testing.T) {
+		t.Parallel()
+		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		var out bytes.Buffer
+		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &out,
+			parseFixed(`{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_only"}],"location":{"row":5}}}]}`))
+		require.ErrorIs(t, err, errViolations)
+		assert.Contains(t, out.String(), "a_test.rego")
+		assert.Contains(t, out.String(), ":5")
+		assert.Contains(t, out.String(), "テストの rego に、Conftest が判定の規則として評価する名前（deny|violation|warn）の規則があります（名前を変える）")
+	})
+
+	t.Run("テストの rego の構文木を読めなければ、ErrParse で止める", func(t *testing.T) {
+		t.Parallel()
+		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &bytes.Buffer{},
+			parseFixed(`{"errors":[{"message":"unexpected assign token","location":{"row":4}}]}`))
+		require.ErrorIs(t, err, conftestrule.ErrParse)
+		assert.ErrorContains(t, err, "a_test.rego")
 	})
 
 	t.Run("落ちたテストがあれば、名前と理由を写してから違反を出す", func(t *testing.T) {
@@ -231,8 +254,7 @@ func Test_opaParse(t *testing.T) {
 	t.Run("本文を stdin で渡し、決めた形式で opa parse を起動して、0 以外の終了コードでも出力を返す", func(t *testing.T) {
 		dir := t.TempDir()
 		log := filepath.Join(dir, "log")
-		writeFile(t, filepath.Join(dir, "opa"), "#!/bin/sh\necho \"$@\" > \"$FAKE_LOG\"\nread -r l\nprintf '%s' \"$l\"\nexit 1\n")
-		require.NoError(t, os.Chmod(filepath.Join(dir, "opa"), 0o700))
+		fakeexec.Write(t, filepath.Join(dir, "opa"), "#!/bin/sh\necho \"$@\" > \"$FAKE_LOG\"\nread -r l\nprintf '%s' \"$l\"\nexit 1\n", 0o700)
 		t.Setenv("PATH", dir)
 		t.Setenv("FAKE_LOG", log)
 		got, err := opaParse("package p\n")
@@ -243,19 +265,20 @@ func Test_opaParse(t *testing.T) {
 		assert.Equal(t, "parse --format json --json-include locations,-comments /dev/stdin", strings.TrimSpace(string(raw)))
 	})
 
-	t.Run("opa を起動できなければエラー", func(t *testing.T) {
+	t.Run("opa を起動できなければ exec.ErrNotFound", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
 		_, err := opaParse("package p\n")
-		require.Error(t, err)
+		require.ErrorIs(t, err, exec.ErrNotFound)
 	})
 
-	t.Run("シグナルで終わればエラー", func(t *testing.T) {
+	t.Run("シグナルで終われば、終わらなかった ExitError のエラー", func(t *testing.T) {
 		dir := t.TempDir()
-		writeFile(t, filepath.Join(dir, "opa"), "#!/bin/sh\nkill -9 $$\n")
-		require.NoError(t, os.Chmod(filepath.Join(dir, "opa"), 0o700))
+		fakeexec.Write(t, filepath.Join(dir, "opa"), "#!/bin/sh\nkill -9 $$\n", 0o700)
 		t.Setenv("PATH", dir)
 		_, err := opaParse("package p\n")
-		require.Error(t, err)
+		var exitErr *exec.ExitError
+		require.ErrorAs(t, err, &exitErr)
+		assert.False(t, exitErr.Exited())
 	})
 }
 

@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 )
 
 func Test_opaVersion(t *testing.T) {
@@ -87,7 +89,7 @@ func Test_output(t *testing.T) {
 
 	t.Run("stdin を渡す。nil なら何も渡さない", func(t *testing.T) {
 		dir := t.TempDir()
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "opa"), []byte("#!/bin/sh\nread -r l; printf '%s' \"$l\"\n"), 0o700))
+		fakeexec.Write(t, filepath.Join(dir, "opa"), "#!/bin/sh\nread -r l; printf '%s' \"$l\"\n", 0o700)
 		t.Setenv("PATH", dir)
 		got, err := output(exec.CommandContext(context.Background(), "opa", "version"), t.TempDir(), strings.NewReader("in"))
 		require.NoError(t, err)
