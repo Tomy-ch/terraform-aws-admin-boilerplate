@@ -8,6 +8,16 @@
     },
     "workload_bound": {
       "security-tooling": "security"
+    },
+    "shared_locals": {
+      "dirs": [
+        "env/log-archive",
+        "env/log-archive/identity"
+      ],
+      "names": {
+        "config_source_envs": "env_list",
+        "guardduty_source_env": "env"
+      }
     }
   }
 }

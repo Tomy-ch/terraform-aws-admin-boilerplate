@@ -36,8 +36,11 @@ data "aws_ssm_parameter" "account_ids" {
 
 locals {
   account_ids = merge(jsondecode(data.aws_ssm_parameter.account_ids.insecure_value), { admin = data.aws_organizations_organization.this.master_account_id })
-  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。
+  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。identity root の同じ local と、
+  # conftest/hcl/root の検査が字面の一致を見る。
   config_source_envs = ["admin", "security", "log-archive", "dev", "stg", "prd"]
+  # finding を書き出す GuardDuty の委任管理者の env。identity root の同じ local と、conftest/hcl/root の検査が字面の一致を見る。
+  guardduty_source_env = "security"
 
   audit_evidence_writers = {
     # 組織の trail の名前は audit-evidence の README の依存が持つ。
@@ -53,7 +56,7 @@ locals {
     # GuardDuty の委任管理者（security）の detector。ID はほかの値から組めず、detector を作り直すと変わる
     # （usecases/audit-evidence の README の依存）。保管庫の鍵を作った apply の後で足す（audit-evidence/ADR-0102 の影響）。
     guardduty = {
-      account_id = local.account_ids["security"]
+      account_id = local.account_ids[local.guardduty_source_env]
       detectors = {
         "ap-northeast-1" = "76d10d5cf15afcdec2638ed96b47dec7"
         "us-east-1"      = "2ad10d5cec78e42c477f23c8bceafa17"

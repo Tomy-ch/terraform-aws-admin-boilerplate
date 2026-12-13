@@ -40,6 +40,23 @@ module "deployment_identity" {
   apply_output_bucket_arn = module.state_backend.apply_output_bucket_arn
   break_glass_arns        = [local.break_glass_arn]
   management_account_id   = data.aws_organizations_organization.this.master_account_id
+  # audit-evidence の Config 用と GuardDuty 用の boundary の送信元（deployment-identity/ADR-0201 決定15）。
+  audit_evidence_sources = {
+    config_account_ids   = [for e in local.config_source_envs : local.account_ids[e]]
+    guardduty_account_id = local.account_ids[local.guardduty_source_env]
+  }
+}
+
+# 送信元の ID は、管理アカウントが RAM で組織へ共有するアカウントの ID の一覧から、完全な ARN で読む（repository-wide/ADR-0605 決定2）。
+data "aws_ssm_parameter" "account_ids" {
+  name = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_organizations_organization.this.master_account_id}:parameter/${local.project}/organization-baseline/account-ids"
+}
+
+locals {
+  account_ids = merge(jsondecode(data.aws_ssm_parameter.account_ids.insecure_value), { admin = data.aws_organizations_organization.this.master_account_id })
+  # workload root（env/log-archive/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が一致を見る。
+  config_source_envs   = ["admin", "security", "log-archive", "dev", "stg", "prd"]
+  guardduty_source_env = "security"
 }
 
 # repository-wide/ADR-0605 決定1。
