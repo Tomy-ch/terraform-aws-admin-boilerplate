@@ -1068,21 +1068,14 @@ func Test_run(t *testing.T) {
 		return string(b)
 	}
 
-	t.Run("観察の間は、成功元を特定しても apply を指示し、成功元を出力に残す", func(t *testing.T) {
+	t.Run("成功元を特定したら reuse を指示し、成功元の値を出力と要約に書く", func(t *testing.T) {
 		t.Parallel()
 		dir := repoDir(t)
 		var out bytes.Buffer
-		require.NoError(t, run(env(dir, nil), newScenario().getter(), "https://api.test", dir, false, &out))
-		got := read(t, filepath.Join(dir, "out"))
-		assert.Contains(t, got, "decision=apply\nobserved=reuse\nsource-run=100\nsource-attempt=1\nsource-sha="+headSHA+"\nsource-pr=42\n")
-		assert.Contains(t, read(t, filepath.Join(dir, "summary")), "observed=reuse")
-	})
-	t.Run("省くことを許せば、成功元を特定したときに reuse を指示する", func(t *testing.T) {
-		t.Parallel()
-		dir := repoDir(t)
-		var out bytes.Buffer
-		require.NoError(t, run(env(dir, nil), newScenario().getter(), "https://api.test", dir, true, &out))
-		assert.True(t, strings.HasPrefix(read(t, filepath.Join(dir, "out")), "decision=reuse\nobserved=reuse\n"))
+		require.NoError(t, run(env(dir, nil), newScenario().getter(), "https://api.test", dir, &out))
+		want := "decision=reuse\nsource-run=100\nsource-attempt=1\nsource-sha=" + headSHA + "\nsource-pr=42\nsource-identity-job=1001\nsource-workload-job=1002\n"
+		assert.Equal(t, want, read(t, filepath.Join(dir, "out")))
+		assert.Contains(t, read(t, filepath.Join(dir, "summary")), "`source-run=100`")
 	})
 	t.Run("成功が無ければ apply を指示し、理由を要約に出す", func(t *testing.T) {
 		t.Parallel()
@@ -1090,29 +1083,21 @@ func Test_run(t *testing.T) {
 		s := newScenario()
 		s.workload[0].job.Conclusion = ptr("failure")
 		var out bytes.Buffer
-		require.NoError(t, run(env(dir, nil), s.getter(), "https://api.test", dir, true, &out))
-		assert.Equal(t, "decision=apply\nobserved=none\n", read(t, filepath.Join(dir, "out")))
+		require.NoError(t, run(env(dir, nil), s.getter(), "https://api.test", dir, &out))
+		assert.Equal(t, "decision=apply\n", read(t, filepath.Join(dir, "out")))
 		assert.Contains(t, out.String(), "有効な成功はありません")
 	})
-	t.Run("観察の間は、読み切れなくても apply を指示して成功する", func(t *testing.T) {
+	t.Run("読み切れなければ失敗し、出力を書かずに理由を要約に出す", func(t *testing.T) {
 		t.Parallel()
 		dir := repoDir(t)
 		s := newScenario()
 		s.identity[0].dep.App = nil
 		var out bytes.Buffer
-		require.NoError(t, run(env(dir, nil), s.getter(), "https://api.test", dir, false, &out))
-		assert.Equal(t, "decision=apply\nobserved=unreadable\n", read(t, filepath.Join(dir, "out")))
-		assert.Contains(t, out.String(), "記録を読み切れません")
-	})
-	t.Run("省くことを許せば、読み切れないときは失敗し、出力を書かない", func(t *testing.T) {
-		t.Parallel()
-		dir := repoDir(t)
-		s := newScenario()
-		s.identity[0].dep.App = nil
-		var out bytes.Buffer
-		require.ErrorIs(t, run(env(dir, nil), s.getter(), "https://api.test", dir, true, &out), errRecord)
+		require.ErrorIs(t, run(env(dir, nil), s.getter(), "https://api.test", dir, &out), errRecord)
 		_, err := os.Stat(filepath.Join(dir, "out"))
 		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.Contains(t, read(t, filepath.Join(dir, "summary")), "記録を読み切れません")
+		assert.NotContains(t, out.String(), "decision=")
 	})
 	for name, override := range map[string]map[string]string{
 		"GH_TOKEN が無い":                       {"GH_TOKEN": ""},
@@ -1125,20 +1110,20 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			dir := repoDir(t)
 			var out bytes.Buffer
-			require.ErrorIs(t, run(env(dir, override), newScenario().getter(), "https://api.test", dir, false, &out), errUsage)
+			require.ErrorIs(t, run(env(dir, override), newScenario().getter(), "https://api.test", dir, &out), errUsage)
 		})
 	}
 	t.Run("branches.json を読めなければ失敗する", func(t *testing.T) {
 		t.Parallel()
 		dir := t.TempDir()
 		var out bytes.Buffer
-		require.ErrorIs(t, run(env(dir, nil), newScenario().getter(), "https://api.test", dir, false, &out), os.ErrNotExist)
+		require.ErrorIs(t, run(env(dir, nil), newScenario().getter(), "https://api.test", dir, &out), os.ErrNotExist)
 	})
 	t.Run("出力先に書けなければ errWrite", func(t *testing.T) {
 		t.Parallel()
 		dir := repoDir(t)
 		var out bytes.Buffer
-		require.ErrorIs(t, run(env(dir, map[string]string{"GITHUB_OUTPUT": filepath.Join(dir, "missing", "out")}), newScenario().getter(), "https://api.test", dir, false, &out), errWrite)
+		require.ErrorIs(t, run(env(dir, map[string]string{"GITHUB_OUTPUT": filepath.Join(dir, "missing", "out")}), newScenario().getter(), "https://api.test", dir, &out), errWrite)
 	})
 }
 
@@ -1176,24 +1161,16 @@ func Test_decide(t *testing.T) {
 	t.Parallel()
 
 	found := outcome{found: true, src: source{pr: 42, sha: headSHA, runID: 100, attempt: 1, identity: 1001, workload: 1002}}
-	t.Run("読み切れなければ apply と unreadable", func(t *testing.T) {
+	t.Run("成功が無ければ apply だけ", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"decision=apply", "observed=unreadable"}, decide(found, errRecord, true))
+		assert.Equal(t, []string{"decision=apply"}, decide(outcome{reason: "x"}))
 	})
-	t.Run("成功が無ければ apply と none", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, []string{"decision=apply", "observed=none"}, decide(outcome{}, nil, true))
-	})
-	t.Run("観察の間は成功元があっても apply", func(t *testing.T) {
-		t.Parallel()
-		assert.Equal(t, "decision=apply", decide(found, nil, false)[0])
-	})
-	t.Run("許せば reuse と成功元の値", func(t *testing.T) {
+	t.Run("成功元があれば reuse と成功元の値", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{
-			"decision=reuse", "observed=reuse", "source-run=100", "source-attempt=1", "source-sha=" + headSHA,
+			"decision=reuse", "source-run=100", "source-attempt=1", "source-sha=" + headSHA,
 			"source-pr=42", "source-identity-job=1001", "source-workload-job=1002",
-		}, decide(found, nil, true))
+		}, decide(found))
 	})
 }
 
