@@ -16,13 +16,21 @@ mock_provider "aws" {
   # 子の OU の parent_id の検査を通す形にする。
   mock_resource "aws_organizations_organization" {
     defaults = {
-      id                = "o-exampleorg1"
-      master_account_id = "123456789012"
-      roots             = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+      id                 = "o-exampleorg1"
+      master_account_id  = "123456789012"
+      master_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
     }
   }
+  # deployment-identity の入力 organization の validation を通すため、ARN を形のある値にする。
   mock_resource "aws_organizations_organizational_unit" {
-    defaults = { id = "ou-exam-abcdefgh" }
+    defaults = { id = "ou-exam-abcdefgh", arn = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-exam-abcdefgh" }
+  }
+  mock_resource "aws_organizations_account" {
+    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+  }
+  mock_resource "aws_organizations_policy" {
+    defaults = { id = "p-abcdefgh", arn = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-abcdefgh" }
   }
 }
 
@@ -175,32 +183,32 @@ run "admin_identity_center" {
   override_resource {
     target          = module.organization_baseline.module.organization.aws_organizations_account.this["security"]
     override_during = plan
-    values          = { id = "333333333333" }
+    values          = { id = "333333333333", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/333333333333" }
   }
   override_resource {
     target          = module.organization_baseline.module.organization.aws_organizations_account.this["log-archive"]
     override_during = plan
-    values          = { id = "444444444444" }
+    values          = { id = "444444444444", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/444444444444" }
   }
   override_resource {
     target          = module.organization_baseline.module.organization.aws_organizations_account.this["dev"]
     override_during = plan
-    values          = { id = "111111111111" }
+    values          = { id = "111111111111", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
   }
   override_resource {
     target          = module.organization_baseline.module.organization.aws_organizations_account.this["stg"]
     override_during = plan
-    values          = { id = "111111111111" }
+    values          = { id = "111111111111", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
   }
   override_resource {
     target          = module.organization_baseline.module.organization.aws_organizations_account.this["prd"]
     override_during = plan
-    values          = { id = "222222222222" }
+    values          = { id = "222222222222", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222" }
   }
   override_resource {
     target          = module.organization_baseline.module.organization.aws_organizations_account.this["sandbox"]
     override_during = plan
-    values          = { id = "222222222222" }
+    values          = { id = "222222222222", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222" }
   }
 }
 
@@ -219,6 +227,15 @@ run "without_identity_center" {
       bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
       member_break_glass_role      = { name = "tabp-break-glass", path = "/break-glass/" }
       identity_center_instance_arn = null
+      organization = {
+        id                       = "o-exampleorg1"
+        root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+        management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+        member_account_arns      = {}
+        organizational_unit_arns = {}
+        policy_arns              = {}
+        policy_types             = []
+      }
       ec2_report = {
         bucket_name    = "tabp-ec2-report-123456789012-ap-northeast-1-an"
         bucket_arn     = "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an"

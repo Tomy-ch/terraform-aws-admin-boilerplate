@@ -32,6 +32,8 @@ module "github_oidc" {
 
   ec2_report = var.ec2_report
 
+  organization = var.organization
+
   log_archive_account_id = var.log_archive_account_id
   management_account_id  = var.management_account_id
 
