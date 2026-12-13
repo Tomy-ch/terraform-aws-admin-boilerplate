@@ -156,7 +156,7 @@ deny contains msg if {
 		principal_condition(s, "ArnNotEquals") == want
 	])
 	n != 1
-	msg := sprintf("[PLAN-SVB-01] %s: 払い出しの state Bucket の Bucket Policy %s に、object の書き込みをサービス基盤の apply と unlock の role の外に拒否する文が %d 件です（1件を期待）", [m.path, state_policy(m), n])
+	msg := sprintf("[PLAN-SVB-01] %s: 払い出しの state Bucket の Bucket Policy %s に、object の書き込みをサービス基盤の backend と unlock の role の外に拒否する文が %d 件です（1件を期待）", [m.path, state_policy(m), n])
 }
 
 # 書き込みの拒否の例外（ArnNotEquals）に、サービス基盤の role の外の主体を置かない。本リポジトリの CI の role に払い出した

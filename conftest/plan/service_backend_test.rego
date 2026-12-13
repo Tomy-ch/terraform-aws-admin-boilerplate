@@ -132,9 +132,26 @@ test_violation_state_writers_include_other_role if {
 	s := json.patch(state_statements[0], [{"op": "add", "path": "/Condition/ArnNotEquals/aws:PrincipalArn/-", "value": sprintf("arn:aws:iam::%s:role/tabp-dev-ci-apply", [acct])}])
 	msgs := messages(state_with(0, s))
 	some m in msgs
-	contains(m, "object の書き込みをサービス基盤の apply と unlock の role の外に拒否する文が 0 件")
+	contains(m, "object の書き込みをサービス基盤の backend と unlock の role の外に拒否する文が 0 件")
 	some m2 in msgs
 	contains(m2, "サービス基盤の role でない arn:aws:iam::111111111111:role/tabp-dev-ci-apply があります")
+}
+
+# 資源の role は払い出した state と出力の書き手にならない（state-backend/ADR-0002 決定4・7）。
+test_violation_state_writers_include_resource_role if {
+	s := json.patch(state_statements[0], [{"op": "add", "path": "/Condition/ArnNotEquals/aws:PrincipalArn/-", "value": role("resource")}])
+	msgs := messages(state_with(0, s))
+	some m in msgs
+	contains(m, "object の書き込みをサービス基盤の backend と unlock の role の外に拒否する文が 0 件")
+	some m2 in msgs
+	contains(m2, sprintf("サービス基盤の role でない %s があります", [role("resource")]))
+}
+
+test_violation_output_writer_resource_role if {
+	w := json.patch(apply_out[0], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": [role("resource")]}])
+	msgs := messages(world(state_statements, plan_out, [w, apply_out[1], apply_out[2]]))
+	some m in msgs
+	contains(m, "object の書き込みをサービス基盤の backend の role の外に拒否する文が 0 件")
 }
 
 test_violation_state_writers_absent if {

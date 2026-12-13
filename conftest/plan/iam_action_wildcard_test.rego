@@ -439,6 +439,20 @@ test_pass_ecr_grant_in_resource_boundary if {
 	count(p.deny) == 0 with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [resource_boundary_address]}
 }
 
+# 宣言に resource の boundary が無ければ、形の正しい文でも外さない。
+test_violation_ecr_grant_without_declaration if {
+	other_module := "module.state_backend.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]"
+	every c in [
+		[resource_boundary_address, []],
+		[resource_boundary_address, [service_boundary_address]],
+		[other_module, [other_module]],
+	] {
+		rc := fixture.doc("aws_iam_policy", c[0], "policy", {"Statement": [via_ecr_grant]})
+		msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": c[1]}
+		count([m | some m in msgs; startswith(m, "[PLAN-IAM-04]"); contains(m, c[0])]) > 0
+	}
+}
+
 test_violation_ecr_grant_outside_resource_boundary_or_other_shapes if {
 	every c in [
 		[service_boundary_address, via_ecr_grant],

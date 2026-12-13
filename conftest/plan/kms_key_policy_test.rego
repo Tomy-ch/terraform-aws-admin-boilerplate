@@ -2155,6 +2155,16 @@ test_violation_provisioned_service_statement_other_role if {
 	has16_sid(prov_with(3, c), "ServiceBackendViaS3")
 }
 
+# 資源の role は払い出した鍵の主体にならない（state-backend/ADR-0002 決定7）。backend の文の主体を資源の role に替えても、
+# 加えても落ちる。
+test_violation_provisioned_service_statement_resource_role if {
+	resource := "arn:aws:iam::111111111111:role/tabp-dev-ci-service-resource"
+	every v in [[resource], ["arn:aws:iam::111111111111:role/tabp-dev-ci-service-backend", resource]] {
+		c := json.patch(prov_crypto, [{"op": "replace", "path": "/Principal/AWS", "value": v}])
+		has16_sid(prov_with(3, c), "ServiceBackendViaS3")
+	}
+}
+
 test_violation_provisioned_missing_admin_and_read if {
 	has16([prov_recovery, prov_crypto, prov_svc_plan, prov_svc_unlock], "apply-identity の role の管理の文が 0 件です")
 	has16([prov_recovery, prov_crypto, prov_svc_plan, prov_svc_unlock], "plan の role の読み取りの文が 0 件です")

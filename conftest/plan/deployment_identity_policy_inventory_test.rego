@@ -434,7 +434,7 @@ test_violation_service_read_policy_other_address if {
 	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [sprintf("%saws_iam_policy.manage", [g])]}, "service_read_policy": service_read}))
 }
 
-# 欠落は3役割を1つずつ外して確認し、別 env への混入は plan の診断を確認する。
+# 欠落は4役割を1つずつ外して確認し、別 env への混入は plan の診断を確認する。
 service_boundary_decl := object.union(env_decl({"dev": service_boundaries}), {
 	"customer_managed_policies": array.concat(declared, [sprintf("%saws_iam_policy.service_boundary", [g])]),
 	"service_boundary_policies": service_boundaries,
@@ -447,8 +447,8 @@ test_pass_service_boundaries_in_their_env if {
 }
 
 test_violation_service_boundary_missing_in_its_env if {
-	every i in [0, 1, 2] {
-		missing := service_boundaries[i]
+	count(service_boundaries) == 4
+	every missing in service_boundaries {
 		rcs := [x | some x in service_boundary_rcs; x.address != missing]
 		fixture.has(sprintf("[PLAN-CMP-02] env dev に限った policy %s（deployment_identity.env_only_policies）が、この instance の入力にありません", [missing]), env_messages(rcs, service_boundary_decl, "dev"))
 	}
