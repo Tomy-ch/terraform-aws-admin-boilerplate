@@ -97,8 +97,8 @@ deny contains msg if {
 deny contains msg if {
 	is_object(raw_decl)
 	some k, _ in decl
-	not k in {"management_env", "usecases", "workload_bound"}
-	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound だけ）", [k])
+	not k in {"management_env", "usecases", "workload_bound", "shared_locals"}
+	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals だけ）", [k])
 }
 
 deny contains msg if {
@@ -110,6 +110,34 @@ deny contains msg if {
 env_token(s) if {
 	is_string(s)
 	regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, s)
+}
+
+# shared_locals は、同じ字面を持つべき local の組（2つ以上の root のディレクトリと、local の名前から値の種類への対応）。
+# 値の種類は env（env の名前の文字列）と env_list（重複の無い env の名前の文字列の配列。順序も見る）。
+shared_locals := object.get(decl, "shared_locals", null)
+
+shared_kinds := {"env", "env_list"}
+
+shared_locals_ok if {
+	is_object(shared_locals)
+	{k | some k, _ in shared_locals} == {"dirs", "names"}
+	is_array(shared_locals.dirs)
+	count(shared_locals.dirs) >= 2
+	count({d | some d in shared_locals.dirs}) == count(shared_locals.dirs)
+	every d in shared_locals.dirs {
+		root_kind(d)
+	}
+	is_object(shared_locals.names)
+	count(shared_locals.names) > 0
+	every _, v in shared_locals.names {
+		v in shared_kinds
+	}
+}
+
+deny contains msg if {
+	is_object(raw_decl)
+	not shared_locals_ok
+	msg := "RT001 [宣言の形] data.root_decl.shared_locals が無いか、dirs（2つ以上の重複の無い root のディレクトリ）と names（local の名前から env か env_list への空でない対応）だけを持つオブジェクトではありません"
 }
 
 deny contains msg if {
@@ -359,4 +387,61 @@ deny contains msg if {
 	some b in root_s3
 	has_attr(b, "kms_key_id")
 	msg := sprintf("RT206 [鍵の書き方] %s が kms_key_id を書きます → 書かず、init の -backend-config で渡す（ADR-0604 決定7。make の init が state の鍵と照合した値を渡す）", [b.path])
+}
+
+# --- root の間の locals の一致（deployment-identity/ADR-0201 決定15） ---
+#
+# 宣言 shared_locals の各 root のトップレベルの locals に、各名前がちょうど1つ、リテラルで在り、値の種類に合い、どの root
+# でも同じ字面であること。参照や関数の呼び出しを含む値は、中身を読まずにリテラルでないものとして落とす。
+
+shared_defs(d, n) := [a | some [d2, a] in hcl.local_attrs(doc); d2 == d; a.path == n]
+
+shared_value(d, n) := shared_defs(d, n)[0].expr.value if {
+	count(shared_defs(d, n)) == 1
+	hcl.is_literal(shared_defs(d, n)[0].expr)
+}
+
+shared_valid(d, n, kind) if shared_kind_ok(kind, shared_value(d, n))
+
+shared_kind_ok("env", v) if env_token(v)
+
+shared_kind_ok("env_list", v) if {
+	is_array(v)
+	count(v) > 0
+	every x in v {
+		env_token(x)
+	}
+	count({x | some x in v}) == count(v)
+}
+
+deny contains msg if {
+	hcl.input_ok
+	shared_locals_ok
+	some d in shared_locals.dirs
+	some n, _ in shared_locals.names
+	count(shared_defs(d, n)) != 1
+	msg := sprintf("RT301 [root の間の locals] %s の locals に %s がちょうど1つではありません（%d 個）（宣言 shared_locals）", [d, n, count(shared_defs(d, n))])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	shared_locals_ok
+	some d in shared_locals.dirs
+	some n, kind in shared_locals.names
+	count(shared_defs(d, n)) == 1
+	not shared_valid(d, n, kind)
+	msg := sprintf("RT301 [root の間の locals] %s の local.%s が、%s のリテラル（env は env の名前の文字列、env_list は重複の無い env の名前の空でない配列）ではありません", [d, n, kind])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	shared_locals_ok
+	some n, kind in shared_locals.names
+	some d1 in shared_locals.dirs
+	some d2 in shared_locals.dirs
+	d1 < d2
+	shared_kind_ok(kind, shared_value(d1, n))
+	shared_kind_ok(kind, shared_value(d2, n))
+	shared_value(d1, n) != shared_value(d2, n)
+	msg := sprintf("RT301 [root の間の locals] local.%s の字面が %s（%v）と %s（%v）で違います（宣言 shared_locals）", [n, d1, shared_value(d1, n), d2, shared_value(d2, n)])
 }
