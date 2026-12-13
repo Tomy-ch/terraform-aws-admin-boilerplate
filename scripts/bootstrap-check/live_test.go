@@ -676,7 +676,7 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 	}
 	var target simRow
 
-	for _, g := range planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance) {
+	for _, g := range planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance, testOrg) {
 		if i := slices.IndexFunc(g.items, func(it planItem) bool { return it.row != nil && it.row.role == n.plan && it.row.want == allowed }); i >= 0 {
 			target = *g.items[i].row
 

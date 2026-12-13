@@ -173,6 +173,8 @@
       "policy_structures": {
         "structure": "module.deployment_identity.module.github_oidc.terraform_data.policy_structures[0]",
         "policies": {
+          "governance_5": {"address": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]", "roles": ["apply-identity"]},
+          "governance_6": {"address": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]", "roles": ["apply-identity"]},
           "governance_read_3": {"address": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3[0]", "roles": ["plan", "apply-identity"]}
         }
       },
@@ -412,6 +414,8 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.manage",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_3[0]",
@@ -421,9 +425,16 @@
         ]
       },
       "service_read_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+      "organization_policies": {
+        "structure": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
+        "policies": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]",
+        "delegated_admin": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2[0]"
+      },
       "management_only_policies": [
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0]",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2[0]",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read[0]",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_2[0]",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3[0]",
@@ -557,6 +568,8 @@
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_3",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_4",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_2",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3",
@@ -1040,6 +1053,7 @@
     },
     "organization_baseline": {
       "organization": "module.organization_baseline.module.organization.aws_organizations_organization.this",
+      "governance_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
       "organizational_units": {
         "Security": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"Security\"]",
         "Workloads": "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"Workloads\"]",

@@ -1,0 +1,179 @@
+package plan.deployment_identity_organization_test
+
+import data.plan.deployment_identity_organization as p
+
+m := "module.deployment_identity.module.github_oidc."
+
+ai_inline := concat("", [m, "aws_iam_role_policy.apply_identity"])
+
+plan_inline := concat("", [m, "aws_iam_role_policy.this[\"plan\"]"])
+
+gov := concat("", [m, "aws_iam_policy.governance[0]"])
+
+gov5 := concat("", [m, "aws_iam_policy.governance_5[0]"])
+
+gov6 := concat("", [m, "aws_iam_policy.governance_6[0]"])
+
+read3 := concat("", [m, "aws_iam_policy.governance_read_3[0]"])
+
+gov2 := concat("", [m, "aws_iam_policy.governance_2[0]"])
+
+decl := {
+	"documents": {"aws_iam_policy": ["policy"], "aws_iam_role_policy": ["policy"]},
+	"deployment_identity": {
+		"apply_identity_role": {"policy": ai_inline, "managed_policies": [gov, gov2, gov5, gov6, read3]},
+		"plan_role": {"policy": plan_inline, "managed_policies": [read3]},
+		"organization_policies": {"structure": gov5, "policies": gov6, "delegated_admin": gov2},
+	},
+}
+
+pre := "arn:aws:organizations::123456789012:"
+
+stmt(sid, actions, resources) := {"Sid": sid, "Effect": "Allow", "Action": actions, "Resource": resources}
+
+ok_structure := [
+	stmt("ManagePolicyTypes", ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], [concat("", [pre, "root/o-exampleorg1/r-ab12"])]),
+	stmt("ReadCreatedOrganizationalUnits", ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"], [concat("", [pre, "ou/o-exampleorg1/ou-ab12-*"])]),
+	stmt("MoveMemberAccounts", "organizations:MoveAccount", [concat("", [pre, "account/o-exampleorg1/*"])]),
+	stmt("ReadCreatedMemberAccounts", ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], [concat("", [pre, "account/o-exampleorg1/*"])]),
+]
+
+ok_policies := [
+	stmt("ReadCreatedOrganizationPolicies", ["organizations:DescribePolicy", "organizations:ListTagsForResource"], [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"])]),
+	stmt("ManageOrganizationPolicies", ["organizations:DeletePolicy", "organizations:UpdatePolicy"], [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-00000001"])]),
+]
+
+ok_delegated := [{"Sid": "RegisterDelegatedAdministrators", "Effect": "Allow", "Action": ["organizations:RegisterDelegatedAdministrator"], "Resource": [concat("", [pre, "account/o-*/*"])], "Condition": {"StringEquals": {"organizations:ServicePrincipal": ["config.amazonaws.com"]}}}]
+
+ok_read := [stmt("ReadOrganizationalUnits", ["organizations:DescribeOrganizationalUnit"], [concat("", [pre, "ou/o-exampleorg1/ou-ab12-11111111"])])]
+
+doc(address, type, statements) := {"address": address, "type": type, "mode": "managed", "change": {"actions": ["create"], "after": {"policy": json.marshal({"Version": "2012-10-17", "Statement": statements})}, "after_unknown": {}}}
+
+world(structure, policies, delegated, read, plan) := [{"path": "deployment-identity.json", "contents": {"resource_changes": [
+	doc(ai_inline, "aws_iam_role_policy", [stmt("Core", "iam:GetRole", ["arn:aws:iam::123456789012:role/x"])]),
+	doc(gov, "aws_iam_policy", [stmt("Core", "iam:GetRole", ["arn:aws:iam::123456789012:role/x"])]),
+	doc(gov2, "aws_iam_policy", delegated),
+	doc(gov5, "aws_iam_policy", structure),
+	doc(gov6, "aws_iam_policy", policies),
+	doc(read3, "aws_iam_policy", read),
+	doc(plan_inline, "aws_iam_role_policy", plan),
+]}}]
+
+ok_world := world(ok_structure, ok_policies, ok_delegated, ok_read, [stmt("Core", "iam:GetRole", ["arn:aws:iam::123456789012:role/x"])])
+
+has(msgs, id) if {
+	some msg in msgs
+	startswith(msg, id)
+}
+
+test_pass_allowed_pairs if {
+	count(p.deny) == 0 with input as ok_world with data.policy_plan as decl
+}
+
+# 作った直後の pattern を、別の policy（-governance）に足す。
+test_violation_pattern_in_other_policy if {
+	moved := world(ok_structure, ok_policies, array.concat(ok_delegated, [stmt("X", "organizations:MoveAccount", [concat("", [pre, "account/o-exampleorg1/*"])])]), ok_read, [])
+	has(p.deny, "[PLAN-DIORG-03]") with input as moved with data.policy_plan as decl
+}
+
+# 作った直後の pattern を、plan と共有の読み取りの policy に足す（plan への誤付与）。
+test_violation_pattern_in_shared_read if {
+	shared := world(ok_structure, ok_policies, ok_delegated, array.concat(ok_read, [stmt("X", ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], [concat("", [pre, "account/o-exampleorg1/*"])])]), [])
+	has(p.deny, "[PLAN-DIORG-04]") with input as shared with data.policy_plan as decl
+}
+
+test_violation_pattern_in_plan_inline if {
+	inline := world(ok_structure, ok_policies, ok_delegated, ok_read, [stmt("X", "organizations:DescribePolicy", [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"])])])
+	has(p.deny, "[PLAN-DIORG-04]") with input as inline with data.policy_plan as decl
+}
+
+# 組織 ID の wildcard は、正しい policy と Action でも通さない。
+test_violation_any_organization if {
+	wide := world([stmt("MoveMemberAccounts", "organizations:MoveAccount", [concat("", [pre, "account/o-*/*"])])], ok_policies, ok_delegated, ok_read, [])
+	has(p.deny, "[PLAN-DIORG-03]") with input as wide with data.policy_plan as decl
+}
+
+# pattern の組に別の Action を足す。
+test_violation_extra_action_on_pattern if {
+	extra := world([stmt("ReadCreatedMemberAccounts", ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource", "organizations:MoveAccount"], [concat("", [pre, "account/o-exampleorg1/*"])])], ok_policies, ok_delegated, ok_read, [])
+	has(p.deny, "[PLAN-DIORG-03]") with input as extra with data.policy_plan as decl
+}
+
+test_violation_wide_action if {
+	wide := world(ok_structure, array.concat(ok_policies, [stmt("X", "organizations:Update*", [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-00000001"])])]), ok_delegated, ok_read, [])
+	has(p.deny, "[PLAN-DIORG-01]") with input as wide with data.policy_plan as decl
+}
+
+test_violation_all_organizations if {
+	wide := world(ok_structure, ok_policies, array.concat(ok_delegated, [stmt("X", "organizations:*", "*")]), ok_read, [])
+	has(p.deny, "[PLAN-DIORG-01]") with input as wide with data.policy_plan as decl
+}
+
+test_violation_forbidden_action if {
+	forbidden := world(ok_structure, array.concat(ok_policies, [stmt("X", "organizations:TagResource", [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-00000001"])])]), ok_delegated, ok_read, [])
+	has(p.deny, "[PLAN-DIORG-02]") with input as forbidden with data.policy_plan as decl
+}
+
+# 委任管理者の文から条件を外すと、組織の wildcard を通さない。
+test_violation_delegated_admin_without_condition if {
+	bare := world(ok_structure, ok_policies, [stmt("RegisterDelegatedAdministrators", ["organizations:RegisterDelegatedAdministrator"], [concat("", [pre, "account/o-*/*"])])], ok_read, [])
+	has(p.deny, "[PLAN-DIORG-03]") with input as bare with data.policy_plan as decl
+}
+
+test_violation_policy_pattern_in_structure if {
+	misplaced := world(array.concat(ok_structure, [stmt("X", ["organizations:DescribePolicy", "organizations:ListTagsForResource"], [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"])])]), ok_policies, ok_delegated, ok_read, [])
+	has(p.deny, "[PLAN-DIORG-03]") with input as misplaced with data.policy_plan as decl
+}
+
+# 作成は、作った直後の pattern でも、完全な ARN でも、"*" でも与えない。
+test_violation_create_policy if {
+	every r in [
+		concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"]),
+		concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-00000001"]),
+		"*",
+	] {
+		created := world(ok_structure, array.concat(ok_policies, [stmt("CreateOrganizationPolicies", "organizations:CreatePolicy", [r])]), ok_delegated, ok_read, [])
+		has(p.deny, "[PLAN-DIORG-05]") with input as created with data.policy_plan as decl
+	}
+}
+
+# 作った policy の読み戻しの組に作成を足すと、pattern の組からも外れる。
+test_violation_create_policy_in_read_pair if {
+	paired := world(ok_structure, [stmt("ReadCreatedOrganizationPolicies", ["organizations:CreatePolicy", "organizations:DescribePolicy", "organizations:ListTagsForResource"], [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"])])], ok_delegated, ok_read, [])
+	has(p.deny, "[PLAN-DIORG-03]") with input as paired with data.policy_plan as decl
+	has(p.deny, "[PLAN-DIORG-05]") with input as paired with data.policy_plan as decl
+}
+
+test_violation_declaration_missing if {
+	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as {"documents": decl.documents, "deployment_identity": {"apply_identity_role": decl.deployment_identity.apply_identity_role}}
+}
+
+# 委任管理者の文を別の policy に置くと、組織の wildcard を通さない。
+test_violation_delegated_admin_in_other_policy if {
+	moved := [{"path": "deployment-identity.json", "contents": {"resource_changes": [
+		doc(ai_inline, "aws_iam_role_policy", []),
+		doc(gov, "aws_iam_policy", ok_delegated),
+		doc(gov2, "aws_iam_policy", []),
+		doc(gov5, "aws_iam_policy", ok_structure),
+		doc(gov6, "aws_iam_policy", ok_policies),
+		doc(read3, "aws_iam_policy", ok_read),
+		doc(plan_inline, "aws_iam_role_policy", []),
+	]}}]
+	has(p.deny, "[PLAN-DIORG-03]") with input as moved with data.policy_plan as decl
+}
+
+test_violation_delegated_admin_principal_wildcard if {
+	wild := [{"Sid": "RegisterDelegatedAdministrators", "Effect": "Allow", "Action": ["organizations:RegisterDelegatedAdministrator"], "Resource": [concat("", [pre, "account/o-*/*"])], "Condition": {"StringEquals": {"organizations:ServicePrincipal": ["*"]}}}]
+	has(p.deny, "[PLAN-DIORG-03]") with input as world(ok_structure, ok_policies, wild, ok_read, []) with data.policy_plan as decl
+}
+
+# 宣言を role に付かない policy に向けると落とす。
+test_violation_declared_policy_not_attached if {
+	bad := json.patch(decl, [{"op": "replace", "path": "/deployment_identity/organization_policies/structure", "value": concat("", [m, "aws_iam_policy.unattached[0]"])}])
+	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as bad
+}
+
+test_violation_same_structure_and_policies if {
+	bad := json.patch(decl, [{"op": "replace", "path": "/deployment_identity/organization_policies/policies", "value": gov5}])
+	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as bad
+}
