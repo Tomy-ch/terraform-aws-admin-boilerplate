@@ -75,6 +75,8 @@
 //	                       管理アカウントでは organization_admin も）が AccessDenied で読めず、読み手が identity root の
 //	                       state を読めないことを確かめる。資格情報のアカウントは、Bucket の名前（env とアカウントを含む）が
 //	                       在ることでだけ確かめる（-usecase・-env・-deny-profiles。-region はその identity root の region）
+//	service-handoff-set    サービス基盤への引き渡し: 払い出しの契約の parameter から、受け側の3つの environment に secret を gh で置く（-env・-repo）
+//	service-handoff-check  サービス基盤への引き渡しの確認: 受け側の3つの environment に、管理する5つの secret がそろう（-env・-repo、-since は必須で set が出した基準の時刻）
 //	member-env-secrets     メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID）を gh で置く（-environments・-repo。在れば -replace のときだけ置き直す）
 //
 // 入口（bootstrap の手順書。資格情報は bootstrap の一時 IAM user）:
@@ -160,6 +162,10 @@
 //	                         job が Complete で、失敗した task が無く、運んだ版が在る
 //	audit-guardduty-replication-retry GuardDuty の受けの Bucket の複製の失敗の後: audit-config-replication-retry と同じ
 //	audit-guardduty-replication-retry-check audit-guardduty-replication-retry の後: audit-config-replication-retry-check と同じ
+//	audit-guardduty-replication-backfill GuardDuty の複製のルールが無い間に届いた版の後: log-archive の資格情報で、複製の状態を
+//	  持たない版を版ごとに出してから、保管庫へ運ぶ S3 Batch Replication の job を作る
+//	audit-guardduty-replication-backfill-check audit-guardduty-replication-backfill の後: 最新の job と、版ごとの複製の状態と
+//	  保管庫の replica の保持
 //
 // env の一覧、OU の階層、メールの形、break-glass の user と role と password policy、委任管理者のサービスの主体、
 // ops-notification の Topic と Chatbot の構成の名前と Chatbot の region、dns-zone の env の一覧と zone の名前と
@@ -177,6 +183,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"errors"
 	"flag"
 	"io"
 	"os"
@@ -199,13 +207,15 @@ type deps struct {
 	aws      awsFunc
 	getenv   func(string) string
 	readFile func(string) ([]byte, error)
-	stdin    io.Reader
-	isTTY    bool
-	hidden   func() ([]byte, error)
-	begin    func() (func(), error)
-	gh       ghFunc
-	now      func() time.Time
-	sleep    func(time.Duration)
+	// writeFile は、入口が後の確認のために残す記録を、setupRecordDir の下の名前へ書く。
+	writeFile func(string, []byte) error
+	stdin     io.Reader
+	isTTY     bool
+	hidden    func() ([]byte, error)
+	begin     func() (func(), error)
+	gh        ghFunc
+	now       func() time.Time
+	sleep     func(time.Duration)
 	// plan は、SCP の試しの一覧を差し替える。nil なら scpProbePlan を使う。
 	plan *scpPlan
 }
@@ -240,11 +250,12 @@ type options struct {
 	repo         string
 	replace      bool
 
-	readFile func(string) ([]byte, error)
-	getenv   func(string) string
-	gh       ghFunc
-	now      func() time.Time
-	sleep    func(time.Duration)
+	readFile  func(string) ([]byte, error)
+	writeFile func(string, []byte) error
+	getenv    func(string) string
+	gh        ghFunc
+	now       func() time.Time
+	sleep     func(time.Duration)
 }
 
 // entry は、1つの入口。writes はその入口が起動してよい書き込みの操作（"<service> <operation>"）で、確認は空。
@@ -261,6 +272,10 @@ type entry struct {
 	needsPrincipals   bool
 	needsZone         bool
 	needsEnvironments bool
+	// needsRepo は、-environments を受けずに -repo を必ず受けるか（service-handoff- の入口）。
+	needsRepo bool
+	// quietCaller は、書き込みの前提の確認の aws の失敗を、センチネルと操作の名前だけにするか。
+	quietCaller bool
 	// needsTarget は、-env か -ou のちょうど1つを受けるか（-env は needsEnv の代わりにここで受ける）。
 	needsTarget   bool
 	needsReportID bool
@@ -460,6 +475,18 @@ var entries = map[string]entry{
 			return setEnvSecrets(o, c, t, o.gh, true)
 		},
 	},
+	"service-handoff-set": {
+		writes: []string{"gh secret set"}, account: true, needsEnv: true, needsRepo: true, quietCaller: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return setServiceHandoffEntry(o, c, t)
+		},
+	},
+	"service-handoff-check": {
+		needsEnv: true, needsRepo: true, since: true,
+		run: func(o options, _ *client, t *terminal, _ organization) error {
+			return checkServiceHandoffEntry(o, t.out)
+		},
+	},
 	"break-glass-usage-check": {
 		usecase: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
@@ -575,24 +602,36 @@ var entries = map[string]entry{
 	},
 	"audit-config-replication-retry-check": {
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return checkReplicationRetry(o, c, t.out, configLanding)
+			return checkReplicationRetry(o, c, t.out, configLanding, failedRetry)
 		},
 	},
 	"audit-config-replication-retry": {
 		writes: []string{"s3control create-job"}, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return retryReplication(o, c, t, configLanding)
+			return retryReplication(o, c, t, configLanding, failedRetry)
 		},
 	},
 	"audit-guardduty-replication-retry-check": {
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return checkReplicationRetry(o, c, t.out, guarddutyLanding)
+			return checkReplicationRetry(o, c, t.out, guarddutyLanding, failedRetry)
 		},
 	},
 	"audit-guardduty-replication-retry": {
 		writes: []string{"s3control create-job"}, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return retryReplication(o, c, t, guarddutyLanding)
+			return retryReplication(o, c, t, guarddutyLanding, failedRetry)
+		},
+	},
+	"audit-guardduty-replication-backfill-check": {
+		namedReads: []string{headObjectRead},
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return checkGuardDutyBackfill(o, c, t.out)
+		},
+	},
+	"audit-guardduty-replication-backfill": {
+		writes: []string{"s3control create-job"}, namedReads: []string{headObjectRead}, account: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return retryReplication(o, c, t, guarddutyLanding, noneBackfill)
 		},
 	},
 	"staging-placement-check": {
@@ -702,7 +741,7 @@ func main() {
 	begin, hidden := passwordReader(os.Stdin)
 
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
-		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
+		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeSetupRecord, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
 		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"),
 	}))
 }
@@ -879,7 +918,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case e.needsTarget && (o.env == "") == (o.ou == ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "ec2-report と ec2-report-check には -env か -ou のちょうど1つを渡します")
 	case !e.needsTarget && e.needsEnv != (o.env != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check の入口にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff- の入口にだけ渡します")
 	case !e.needsTarget && o.ou != "":
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ou は ec2-report と ec2-report-check にだけ渡します")
 	case e.needsReportID != (o.reportID != ""):
@@ -894,12 +933,12 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-users は identity-center-principals にだけ必ず渡し、-groups もそこにだけ渡します")
 	case e.needsZone != (o.zone != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-zone は dns- の入口にだけ渡します")
-	case e.needsEnvironments != (o.environments != ""), e.needsEnvironments != (o.repo != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets と member-env-secrets にだけ、両方を渡します")
+	case e.needsEnvironments != (o.environments != ""), (e.needsEnvironments || e.needsRepo) != (o.repo != ""):
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets と member-env-secrets にだけ、両方を渡します（-repo は service-handoff- の入口にも、-environments なしで渡します）")
 	case o.replace && !e.needsEnvironments:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets と member-env-secrets にだけ渡します")
 	case o.since != "" && !e.since:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
 	case o.showIDs && !e.ids:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}
@@ -945,7 +984,7 @@ func run(args []string, out io.Writer, d deps) error {
 func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	var err error
 
-	o.readFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.getenv, d.gh, d.now, d.sleep
+	o.readFile, o.writeFile, o.getenv, o.gh, o.now, o.sleep = d.readFile, d.writeFile, d.getenv, d.gh, d.now, d.sleep
 
 	o.plan = scpProbePlan
 	if d.plan != nil {
@@ -987,9 +1026,99 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 		}
 
 		if err := check(c, profile, out); err != nil {
+			if e.quietCaller {
+				return quietHandoffAWS("sts get-caller-identity", err)
+			}
+
 			return err
 		}
 	}
 
 	return e.run(o, c, t, org)
+}
+
+// setupRecordDir は、入口が後の確認のために残す記録を置く、リポジトリの tmp/ の下の directory（git が追わない）。
+const setupRecordDir = "tmp/setup"
+
+// writeSetupRecord は、作業ディレクトリ（リポジトリの直下）を os.Root として開き、その中だけで setupRecordDir を作り、
+// その下の name（directory を含まない名前）へ、本人だけが読み書きできる file として b を書く。tmp と tmp/setup が
+// symlink なら書かない（git が追う場所へ記録を書かない）。記録の directory を一度開き、作成・付け替え・削除をその
+// handle に対して行う。一時 file は名前の衝突を避けて排他的に作り、閉じてから付け替え、どのエラーでも消す。
+func writeSetupRecord(name string, b []byte) (err error) {
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, root.Close()) }()
+
+	if err := root.MkdirAll(setupRecordDir, 0o700); err != nil {
+		return err
+	}
+
+	for _, d := range []string{"tmp", setupRecordDir} {
+		info, err := root.Lstat(d)
+		if err != nil {
+			return xerrors.Wrap(err, d)
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return xerrors.New(d + " が symlink か directory でないので、記録を書きません")
+		}
+	}
+
+	dir, err := root.OpenRoot(setupRecordDir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+
+	f, partial, err := createPartial(dir, name)
+	if err != nil {
+		return err
+	}
+
+	// umask に寄らず、付け替える前に 0600 にする。
+	if err := errors.Join(f.Chmod(0o600), writeAll(f, b)); err != nil {
+		return errors.Join(err, f.Close(), dir.Remove(partial))
+	}
+
+	if err := f.Close(); err != nil {
+		return errors.Join(err, dir.Remove(partial))
+	}
+
+	if err := dir.Rename(partial, name); err != nil {
+		return errors.Join(err, dir.Remove(partial))
+	}
+
+	return nil
+}
+
+// createPartial は、dir の中に name の一時 file を、乱数の接尾辞で排他的に作る。名前が衝突すれば別の接尾辞で数回まで
+// 作り直す。
+func createPartial(dir *os.Root, name string) (*os.File, string, error) {
+	var err error
+
+	for range 5 {
+		partial := name + "." + rand.Text() + ".partial"
+
+		var f *os.File
+
+		f, err = dir.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			return f, partial, nil
+		}
+
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+	}
+
+	return nil, "", err
+}
+
+// writeAll は、b を w へ書く。
+func writeAll(w io.Writer, b []byte) error {
+	_, err := w.Write(b)
+
+	return err
 }

@@ -456,14 +456,29 @@ expected := {
 		"StringEqualsIfExists": {"kms:KeyOrigin": "AWS_KMS"},
 		"BoolIfExists": {"kms:MultiRegion": "false"},
 	}),
-	statement(["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"], [key_arn], {}),
 	statement(["kms:DescribeKey", "kms:ListResourceTags"], [key_arn], {}),
 	statement(["kms:ListKeys"], ["*"], {}),
 	statement(["kms:ListAliases"], ["*"], {}),
 	statement(["s3:CreateBucket"], [bucket], {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}),
 	statement(bucket_actions, [bucket], {}),
 	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [bucket])], {"StringEquals": {"s3:ResourceAccount": account}}),
-	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s-config", [partition, region, account, name]), key_arn], {}),
+	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s-config", [partition, region, account, name])], {}),
+	# 既存の鍵の管理と alias 操作の鍵の側（決定23・25）。鍵の4条件と、run と usecase の tag の対は必須。kms:UntagResource は持たない。
+	statement(["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"], [key_arn], {
+		"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", sprintf("aws:ResourceTag/%s", [tags.usecase]): usecase},
+		"Bool": {"kms:MultiRegion": "false"},
+		"StringLike": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
+	}),
+	# CreateKey の Tags が要する kms:TagResource（決定13 の改定候補）。鍵の4条件と、要求の tag の対と key の閉じと、資源の tag の対の必須。
+	statement(["kms:TagResource"], [key_arn], {
+		"StringEquals": {
+			"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS",
+			sprintf("aws:RequestTag/%s", [tags.usecase]): usecase, sprintf("aws:ResourceTag/%s", [tags.usecase]): usecase,
+		},
+		"Bool": {"kms:MultiRegion": "false"},
+		"StringLike": {sprintf("aws:RequestTag/%s", [tags.run]): sprintf("%s*", [prefix]), sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
+		"ForAllValues:StringEquals": {"aws:TagKeys": [tags.run, tags.usecase]},
+	}),
 	statement(["iam:CreateServiceLinkedRole"], [slr], {"StringEquals": {"iam:AWSServiceName": "config.amazonaws.com"}}),
 	statement(["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], [slr], {}),
 	# service-linked role が無いとき名前で引く GetRole は、path を持たない ARN で評価される。
@@ -491,8 +506,8 @@ name := sprintf("%s*-%s", [prefix, cfg.env])
 
 regional_allows := {s |
 	regional
-	recorder := sprintf("arn:%s:config:*:%s:configuration-recorder/%s/*", [partition, account, name])
-	some s in ({statement(recorder_actions.read, [recorder], {}), statement(recorder_actions.manage, [recorder], {})} | {statement([a], ["*"], {}) | some a in config_wildcard_actions})
+	recorders := [sprintf("arn:%s:config:%s:%s:configuration-recorder/%s/*", [partition, r, account, name]) | some r in used_region_list]
+	some s in ({statement(recorder_actions.read, recorders, {}), statement(recorder_actions.manage, recorders, {})} | {statement([a], ["*"], {}) | some a in config_wildcard_actions})
 }
 
 present := {normalized(s) | some s in allows}
@@ -555,8 +570,8 @@ deny contains msg if {
 
 # --- 09: Config の Action を、使うリージョンの外で拒むこと ---
 
-# delivery channel と retention configuration の Action は Resource "*" で、recorder の ARN は region を * にする。どちらも
-# aws:RequestedRegion の Deny だけが使うリージョンに限る（repository-wide/ADR-0209 決定4・8）。
+# delivery channel と retention configuration の Action は Resource "*" で、aws:RequestedRegion の Deny だけが使うリージョンに
+# 限る（repository-wide/ADR-0209 決定4・8）。recorder の ARN は使うリージョンを並べるが、同じ Deny を recorder の Action にも置く。
 region_denied(action) if {
 	some s in denials
 	resources(s) == ["*"]

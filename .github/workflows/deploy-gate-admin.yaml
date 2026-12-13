@@ -6,9 +6,10 @@ name: Deploy Gate (admin)
 # 「デプロイブランチへの経路」）。
 
 on:
-  # edited は base の付け替えを含む。付け替えた後の base がこの宛先かで、起動するかが変わる。
+  # edited は base の付け替えを含む。付け替えた後の base がこの宛先かで、起動するかが変わる。ready_for_review と
+  # converted_to_draft は、昇格の受付（draft でないこと）を判定し直す。
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
     branches: # branch-set: deploy-env:admin
       - 'admin'
 
@@ -23,8 +24,19 @@ jobs:
   deploy-source-check-admin:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    # actions と pull-requests の読み取りは、昇格の受付（promotion-lock）が apply の run と open な Pull Request を読むため。
     permissions:
       contents: read
+      actions: read
+      pull-requests: read
+    outputs:
+      pr: ${{ steps.promotion-lock.outputs.pr }}
+      head-sha: ${{ steps.promotion-lock.outputs.head_sha }}
+      base-sha: ${{ steps.promotion-lock.outputs.base_sha }}
+      apply-run-id: ${{ steps.promotion-lock.outputs.apply_run_id }}
+      apply-run-attempt: ${{ steps.promotion-lock.outputs.apply_run_attempt }}
+      apply-head-sha: ${{ steps.promotion-lock.outputs.apply_head_sha }}
+      mode: ${{ steps.promotion-lock.outputs.mode }}
 
     steps:
       - name: Harden the runner
@@ -77,15 +89,15 @@ jobs:
           sources=/etc/apt/sources.list.d/ubuntu.sources
           grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
           if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=http://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
           else
-            fallback=http://azure.archive.ubuntu.com/ubuntu/
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
           fi
           if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
           printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
           for wait in 0 10 15 20; do
             sleep "$wait"
-            if curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
               exit 0
             fi
           done
@@ -174,6 +186,24 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
 
+      - name: Admit the promotion to admin one at a time
+        id: promotion-lock
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE_REF: ${{ github.base_ref }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json
+        run: make promotion-lock-gate RUNNER_MODE=host
+
+      - name: Upload the admitted promotion
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: promotion-lock-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/promotion-lock/promotion-lock.json
+          if-no-files-found: error
+
   detect-infra-code:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -230,15 +260,15 @@ jobs:
           sources=/etc/apt/sources.list.d/ubuntu.sources
           grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
           if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=http://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
           else
-            fallback=http://azure.archive.ubuntu.com/ubuntu/
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
           fi
           if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
           printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
           for wait in 0 10 15 20; do
             sleep "$wait"
-            if curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
               exit 0
             fi
           done
@@ -301,8 +331,8 @@ jobs:
 
   # 規則は README.md の「plan の job」.
   run-plan-admin-identity:
-    needs: detect-infra-code
-    if: ${{ needs.detect-infra-code.result == 'success' }}
+    needs: [deploy-source-check-admin, detect-infra-code]
+    if: ${{ needs.deploy-source-check-admin.result == 'success' && needs.detect-infra-code.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: admin-plan
@@ -383,15 +413,15 @@ jobs:
           sources=/etc/apt/sources.list.d/ubuntu.sources
           grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
           if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=http://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
           else
-            fallback=http://azure.archive.ubuntu.com/ubuntu/
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
           fi
           if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
           printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
           for wait in 0 10 15 20; do
             sleep "$wait"
-            if curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
               exit 0
             fi
           done
@@ -560,15 +590,15 @@ jobs:
           sources=/etc/apt/sources.list.d/ubuntu.sources
           grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
           if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=http://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
           else
-            fallback=http://azure.archive.ubuntu.com/ubuntu/
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
           fi
           if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
           printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
           for wait in 0 10 15 20; do
             sleep "$wait"
-            if curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
               exit 0
             fi
           done
@@ -654,8 +684,8 @@ jobs:
 
   # 規則は README.md の「plan の job」.
   run-plan-admin-workload:
-    needs: detect-infra-code
-    if: ${{ needs.detect-infra-code.result == 'success' }}
+    needs: [deploy-source-check-admin, detect-infra-code]
+    if: ${{ needs.deploy-source-check-admin.result == 'success' && needs.detect-infra-code.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: admin-plan
@@ -806,15 +836,15 @@ jobs:
           sources=/etc/apt/sources.list.d/ubuntu.sources
           grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
           if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=http://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
           else
-            fallback=http://azure.archive.ubuntu.com/ubuntu/
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
           fi
           if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
           printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
           for wait in 0 10 15 20; do
             sleep "$wait"
-            if curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
               exit 0
             fi
           done
@@ -1053,15 +1083,15 @@ jobs:
           sources=/etc/apt/sources.list.d/ubuntu.sources
           grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
           if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=http://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
           else
-            fallback=http://azure.archive.ubuntu.com/ubuntu/
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
           fi
           if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
           printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
           for wait in 0 10 15 20; do
             sleep "$wait"
-            if curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
               exit 0
             fi
           done

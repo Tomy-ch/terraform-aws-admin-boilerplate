@@ -2,8 +2,10 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -34,11 +36,12 @@ func testDeps(f *fakeAWS, input string, read *[]string) deps {
 
 			return files(name)
 		},
-		stdin:  strings.NewReader(input),
-		isTTY:  true,
-		hidden: hiddenLines(testPassword, testPassword, testPassword, testPassword),
-		now:    func() time.Time { return testNow },
-		sleep:  func(time.Duration) {},
+		writeFile: func(string, []byte) error { return nil },
+		stdin:     strings.NewReader(input),
+		isTTY:     true,
+		hidden:    hiddenLines(testPassword, testPassword, testPassword, testPassword),
+		now:       func() time.Time { return testNow },
+		sleep:     func(time.Duration) {},
 	}
 }
 
@@ -49,75 +52,79 @@ func Test_entries(t *testing.T) {
 		t.Parallel()
 
 		want := map[string][]string{
-			"member-emails":                           {"ssm put-parameter"},
-			"member-emails-check":                     nil,
-			"member-email-update":                     {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
-			"account-quota-check":                     nil,
-			"member-accounts-check":                   nil,
-			"stacksets-access":                        {"cloudformation activate-organizations-access"},
-			"stacksets-access-check":                  nil,
-			"stack-instances-check":                   nil,
-			"service-access":                          {"organizations enable-aws-service-access"},
-			"service-access-check":                    nil,
-			"ram-sharing":                             {"ram enable-sharing-with-aws-organization"},
-			"ram-sharing-check":                       nil,
-			"delegated-admin-check":                   nil,
-			"inspector-preflight-check":               nil,
-			"inspector-status":                        nil,
-			"inspector-member-status":                 nil,
-			"inspector-check":                         nil,
-			"guardduty-check":                         nil,
-			"guardduty-member-check":                  nil,
-			"organization-check":                      nil,
-			"identity-center-check":                   nil,
-			"identity-center-user-check":              nil,
-			"identity-center-principals":              {"ssm put-parameter"},
-			"break-glass-login":                       {"iam create-login-profile"},
-			"break-glass-check":                       nil,
-			"break-glass-usage-check":                 nil,
-			"bootstrap-contacts":                      {"account put-contact-information", "account put-alternate-contact"},
-			"bootstrap-anomaly-tag":                   {"ce tag-resource"},
-			"bootstrap-env-secrets":                   {"gh secret set"},
-			"member-env-secrets":                      {"gh secret set"},
-			"ops-chatbot-role-check":                  nil,
-			"ops-workspace-check":                     nil,
-			"ops-subscriptions-check":                 nil,
-			"ops-resubscribe":                         {"chatbot update-slack-channel-configuration"},
-			"audit-vault-check":                       nil,
-			"audit-describe-key-check":                nil,
-			"audit-writer-check":                      nil,
-			"audit-config-replication-retry":          {"s3control create-job"},
-			"audit-config-replication-retry-check":    nil,
-			"audit-guardduty-replication-retry":       {"s3control create-job"},
-			"audit-guardduty-replication-retry-check": nil,
-			"staging-placement-check":                 nil,
-			"staging-probe":                           scpWritesWant,
-			"organization-baseline-deny-probe":        scpWritesWant,
-			"account-baseline-preflight-check":        nil,
-			"finops-preflight-check":                  nil,
-			"account-baseline-security-contact":       {"ssm put-parameter"},
-			"dns-delegation-values":                   nil,
-			"dns-signing-check":                       nil,
-			"dns-ksk-activate":                        {"route53 activate-key-signing-key"},
-			"dns-registrar-ns":                        {"route53domains update-domain-nameservers"},
-			"dns-registrar-ds":                        {"route53domains associate-delegation-signer-to-domain"},
-			"ec2-report":                              {"ec2 start-declarative-policies-report"},
-			"ec2-report-check":                        nil,
-			"ec2-report-cancel":                       {"ec2 cancel-declarative-policies-report"},
-			"ec2-impact":                              nil,
-			"ec2-defaults-check":                      nil,
-			"output-read-check":                       nil,
-			"sectool-notification-check":              nil,
-			"sectool-aggregator-check":                nil,
-			"sectool-sample-findings":                 {"guardduty create-sample-findings"},
-			"sectool-dlq-read":                        {"sqs receive-message"},
-			"sectool-alarm-notify":                    {"cloudwatch set-alarm-state"},
-			"sectool-export-check":                    nil,
-			"sectool-macie-check":                     nil,
-			"sectool-access-analyzer-check":           nil,
-			"sectool-macie-members":                   {"macie2 create-member"},
-			"sectool-retired-regions-check":           nil,
-			"sectool-retired-regions-disable":         {"guardduty delete-detector", "securityhub disable-security-hub"},
+			"member-emails":                              {"ssm put-parameter"},
+			"member-emails-check":                        nil,
+			"member-email-update":                        {"organizations enable-aws-service-access", "account start-primary-email-update", "account accept-primary-email-update", "ssm put-parameter"},
+			"account-quota-check":                        nil,
+			"member-accounts-check":                      nil,
+			"stacksets-access":                           {"cloudformation activate-organizations-access"},
+			"stacksets-access-check":                     nil,
+			"stack-instances-check":                      nil,
+			"service-access":                             {"organizations enable-aws-service-access"},
+			"service-access-check":                       nil,
+			"ram-sharing":                                {"ram enable-sharing-with-aws-organization"},
+			"ram-sharing-check":                          nil,
+			"delegated-admin-check":                      nil,
+			"inspector-preflight-check":                  nil,
+			"inspector-status":                           nil,
+			"inspector-member-status":                    nil,
+			"inspector-check":                            nil,
+			"guardduty-check":                            nil,
+			"guardduty-member-check":                     nil,
+			"organization-check":                         nil,
+			"identity-center-check":                      nil,
+			"identity-center-user-check":                 nil,
+			"identity-center-principals":                 {"ssm put-parameter"},
+			"break-glass-login":                          {"iam create-login-profile"},
+			"break-glass-check":                          nil,
+			"break-glass-usage-check":                    nil,
+			"bootstrap-contacts":                         {"account put-contact-information", "account put-alternate-contact"},
+			"bootstrap-anomaly-tag":                      {"ce tag-resource"},
+			"bootstrap-env-secrets":                      {"gh secret set"},
+			"member-env-secrets":                         {"gh secret set"},
+			"service-handoff-set":                        {"gh secret set"},
+			"service-handoff-check":                      nil,
+			"ops-chatbot-role-check":                     nil,
+			"ops-workspace-check":                        nil,
+			"ops-subscriptions-check":                    nil,
+			"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
+			"audit-vault-check":                          nil,
+			"audit-describe-key-check":                   nil,
+			"audit-writer-check":                         nil,
+			"audit-config-replication-retry":             {"s3control create-job"},
+			"audit-config-replication-retry-check":       nil,
+			"audit-guardduty-replication-retry":          {"s3control create-job"},
+			"audit-guardduty-replication-retry-check":    nil,
+			"audit-guardduty-replication-backfill":       {"s3control create-job"},
+			"audit-guardduty-replication-backfill-check": nil,
+			"staging-placement-check":                    nil,
+			"staging-probe":                              scpWritesWant,
+			"organization-baseline-deny-probe":           scpWritesWant,
+			"account-baseline-preflight-check":           nil,
+			"finops-preflight-check":                     nil,
+			"account-baseline-security-contact":          {"ssm put-parameter"},
+			"dns-delegation-values":                      nil,
+			"dns-signing-check":                          nil,
+			"dns-ksk-activate":                           {"route53 activate-key-signing-key"},
+			"dns-registrar-ns":                           {"route53domains update-domain-nameservers"},
+			"dns-registrar-ds":                           {"route53domains associate-delegation-signer-to-domain"},
+			"ec2-report":                                 {"ec2 start-declarative-policies-report"},
+			"ec2-report-check":                           nil,
+			"ec2-report-cancel":                          {"ec2 cancel-declarative-policies-report"},
+			"ec2-impact":                                 nil,
+			"ec2-defaults-check":                         nil,
+			"output-read-check":                          nil,
+			"sectool-notification-check":                 nil,
+			"sectool-aggregator-check":                   nil,
+			"sectool-sample-findings":                    {"guardduty create-sample-findings"},
+			"sectool-dlq-read":                           {"sqs receive-message"},
+			"sectool-alarm-notify":                       {"cloudwatch set-alarm-state"},
+			"sectool-export-check":                       nil,
+			"sectool-macie-check":                        nil,
+			"sectool-access-analyzer-check":              nil,
+			"sectool-macie-members":                      {"macie2 create-member"},
+			"sectool-retired-regions-check":              nil,
+			"sectool-retired-regions-disable":            {"guardduty delete-detector", "securityhub disable-security-hub"},
 		}
 		require.Equal(t, slices.Sorted(maps.Keys(want)), slices.Sorted(maps.Keys(entries)))
 
@@ -139,15 +146,17 @@ func Test_entries(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, 38, checks)
+		assert.Equal(t, 40, checks)
 	})
 
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {
 		t.Parallel()
 
 		want := map[string][]string{
-			"inspector-status": {"inspector2 batch-get-account-status"},
-			"inspector-check":  {"inspector2 batch-get-account-status"},
+			"inspector-status":                           {"inspector2 batch-get-account-status"},
+			"inspector-check":                            {"inspector2 batch-get-account-status"},
+			"audit-guardduty-replication-backfill":       {"s3api head-object"},
+			"audit-guardduty-replication-backfill-check": {"s3api head-object"},
 		}
 
 		for name, e := range entries {
@@ -273,6 +282,12 @@ func Test_entries(t *testing.T) {
 
 			return newFakeAWS(t, m)
 		}, "tabp\n", listAccountsCall},
+		"service-handoff-set": {[]string{"-env", "dev", "-repo", testRepo}, func(t *testing.T) *fakeAWS {
+			return hoWorld(t, hoParamResult(t, "String", hoValue(t, nil)))
+		}, "tabp\n", hoParam},
+		"service-handoff-check": {[]string{"-env", "dev", "-repo", testRepo, "-since", hoOld.Format(time.RFC3339)}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, map[string]awsResult{"sts get-caller-identity": ok(callerUser)})
+		}, "", ""},
 		"audit-vault-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, vaultResponses(t))
 		}, "", describeDeliv},
@@ -296,6 +311,10 @@ func Test_entries(t *testing.T) {
 				listJobs:       jobsOf(t, retryJob("j", guarddutyLanding.retryDescription(gdRetry(auditLanding)), "Complete", "2026-11-20T00:00:00+00:00", 1, 0)),
 			})
 		}, "", listJobs},
+		"audit-guardduty-replication-backfill": {nil, gdBackfillWorld, "tabp\n", backfillCreate},
+		"audit-guardduty-replication-backfill-check": {nil, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, gdBackfillCheckWorld(t))
+		}, "", gdHeadReplica},
 		"staging-placement-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return stagingPlacementWorld(t, "ou-staging", stagedSCPs, stagedRCPs)
 		}, "", "organizations list-parents --child-id " + stagingAccount},
@@ -424,7 +443,8 @@ func Test_entries(t *testing.T) {
 	}
 
 	runFiles := map[string]map[string]string{
-		"ops-workspace-check": opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
+		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON},
+		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
 		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
@@ -489,6 +509,27 @@ func Test_entries(t *testing.T) {
 
 			g := ghWorld(t)
 			d.gh = g.fn()
+
+			if strings.HasPrefix(name, "service-handoff-") {
+				hg := newHandoffGH(t).filled("dev", hoOld)
+				d.gh = hg.fn()
+
+				defer func() {
+					if name == "service-handoff-set" {
+						assert.Len(t, hg.sets(), 15)
+
+						return
+					}
+
+					var lists []string
+					for _, r := range handoffRoles {
+						lists = append(lists, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
+					}
+
+					assert.Equal(t, lists, hg.calls)
+				}()
+			}
+
 			require.NoError(t, run(args, &bytes.Buffer{}, d))
 
 			switch name {
@@ -501,7 +542,9 @@ func Test_entries(t *testing.T) {
 			default:
 				assert.Empty(t, g.calls)
 			}
-			assert.Contains(t, append(f.joined(), f.writes()...), tc.want)
+			if tc.want != "" {
+				assert.Contains(t, append(f.joined(), f.writes()...), tc.want)
+			}
 
 			switch {
 			case name == "ec2-impact" || name == "ec2-defaults-check":
@@ -824,7 +867,7 @@ func Test_parseArgs(t *testing.T) {
 		"ec2-defaults-check に -org-profile が無い":     {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-org-profile は"},
 		"ec2-defaults-check に -ou":                  {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-org-profile", "o", "-ou", "Sandbox"}, "-ou は"},
 		"output-read-check に -deny-profiles が無い":    {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-deny-profiles は"},
-		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check の入口"},
+		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff- の入口"},
 		"output-read-check に -usecase が無い":          {[]string{"output-read-check", "-project", "p", "-region", "r", "-env", "dev", "-deny-profiles", "x"}, "-usecase は"},
 		"output-read-check に -ids":                  {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-deny-profiles", "x", "-ids"}, "-ids は"},
 		"ほかの入口に -deny-profiles":                     {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "-deny-profiles は"},
@@ -1411,5 +1454,163 @@ func Test_newHiddenReader(t *testing.T) {
 		require.ErrorIs(t, err, errTerminalState)
 		require.ErrorIs(t, err, os.ErrInvalid)
 		assert.Nil(t, restore)
+	})
+}
+
+// t.Chdir は t.Parallel と両立しないので、この関数のケースは並べない。
+func Test_writeSetupRecord(t *testing.T) {
+	read := func(t *testing.T) (string, os.FileMode) {
+		t.Helper()
+
+		b, err := os.ReadFile(filepath.Join("tmp", "setup", "x.json"))
+		require.NoError(t, err)
+
+		info, err := os.Stat(filepath.Join("tmp", "setup", "x.json"))
+		require.NoError(t, err)
+
+		return string(b), info.Mode().Perm()
+	}
+	partials := func(t *testing.T) []string {
+		t.Helper()
+
+		found, err := filepath.Glob(filepath.Join("tmp", "setup", "*.partial"))
+		require.NoError(t, err)
+
+		return found
+	}
+
+	t.Run("tmp/setup を作り、その下へ本人だけが読み書きできる file を書き、一時 file を残さない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		body, mode := read(t)
+		assert.Equal(t, `{}`, body)
+		assert.Equal(t, os.FileMode(0o600), mode)
+		assert.Empty(t, partials(t))
+	})
+
+	t.Run("既に在る広い権限の file を、0600 の新しい file で置き換える", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, os.MkdirAll(filepath.Join("tmp", "setup"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join("tmp", "setup", "x.json"), []byte(`old`), 0o644))
+		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		body, mode := read(t)
+		assert.Equal(t, `{}`, body)
+		assert.Equal(t, os.FileMode(0o600), mode)
+	})
+
+	t.Run("前の起動の一時 file が残っていても書ける", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, os.MkdirAll(filepath.Join("tmp", "setup"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join("tmp", "setup", "x.json.1.1.partial"), []byte(`stale`), 0o600))
+		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		body, _ := read(t)
+		assert.Equal(t, `{}`, body)
+	})
+
+	t.Run("付け替えが落ちれば、一時 file を消してエラー", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, os.MkdirAll(filepath.Join("tmp", "setup", "x.json", "d"), 0o700))
+		require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
+		assert.Empty(t, partials(t))
+	})
+
+	t.Run("tmp/setup が作業ディレクトリの中を指す symlink でも、その先へ書かない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, os.MkdirAll("tracked", 0o700))
+		require.NoError(t, os.MkdirAll("tmp", 0o700))
+		require.NoError(t, os.Symlink(filepath.Join("..", "tracked"), filepath.Join("tmp", "setup")))
+		require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		found, err := filepath.Glob(filepath.Join("tracked", "*"))
+		require.NoError(t, err)
+		assert.Empty(t, found)
+	})
+
+	for name, link := range map[string]string{"tmp": "tmp", "tmp/setup": filepath.Join("tmp", "setup")} {
+		t.Run(name+" が作業ディレクトリの外を指す symlink なら、その先へ書かない", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			outside := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
+			require.NoError(t, os.Symlink(outside, link))
+			require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+			found, err := filepath.Glob(filepath.Join(outside, "*"))
+			require.NoError(t, err)
+			assert.Empty(t, found)
+		})
+	}
+
+	t.Run("作業ディレクトリの外へ出る名前は書かない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.Error(t, writeSetupRecord("../../../escape.json", []byte(`{}`)))
+	})
+}
+
+func Test_writeAll(t *testing.T) {
+	t.Parallel()
+
+	t.Run("b をすべて書く", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+
+		require.NoError(t, writeAll(&buf, []byte(`{}`)))
+		assert.Equal(t, `{}`, buf.String())
+	})
+
+	t.Run("書けなければそのエラーを返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, writeAll(recordFailingWriter{}, []byte(`{}`)), errWriteFailed)
+	})
+}
+
+var errWriteFailed = errors.New("書けません")
+
+type recordFailingWriter struct{}
+
+func (recordFailingWriter) Write([]byte) (int, error) { return 0, errWriteFailed }
+
+// t.Chdir は t.Parallel と両立しないので、この関数のケースは並べない。
+func Test_createPartial(t *testing.T) {
+	t.Run("名前の後ろに乱数の接尾辞を付けた 0600 の一時 file を排他的に作る", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		root, err := os.OpenRoot(".")
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
+		f, a, err := createPartial(root, "x.json")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		g, b, err := createPartial(root, "x.json")
+		require.NoError(t, err)
+		require.NoError(t, g.Close())
+
+		assert.NotEqual(t, a, b)
+		assert.True(t, strings.HasPrefix(a, "x.json.") && strings.HasSuffix(a, ".partial"), a)
+	})
+
+	t.Run("作れないエラーは、作り直さずに返す", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		root, err := os.OpenRoot(".")
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
+		_, _, err = createPartial(root, filepath.Join("missing", "x.json"))
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, os.ErrExist)
 	})
 }

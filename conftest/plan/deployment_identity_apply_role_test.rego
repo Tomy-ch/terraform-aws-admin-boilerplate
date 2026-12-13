@@ -266,7 +266,7 @@ test_violation_role_path if {
 }
 
 test_violation_key_policy_missing if {
-	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this と同じ module の下の Key Policy（aws_kms_key_policy）が 0 件", messages_for(without(world(valid_statements), key_policy_address), decl))
+	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 0 件", messages_for(without(world(valid_statements), key_policy_address), decl))
 }
 
 # Principal が AWS の主体でない Allow は、アカウントへの委任ではない。
@@ -737,6 +737,10 @@ audit_evidence_address := sprintf("%saws_iam_policy.audit_evidence[0]", [g])
 
 audit_evidence_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-audit-evidence", [account])
 
+audit_evidence_read_address := sprintf("%saws_iam_policy.audit_evidence_read[0]", [g])
+
+audit_evidence_read_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-audit-evidence-read", [account])
+
 image_registry_address := sprintf("%saws_iam_policy.image_registry[0]", [g])
 
 image_registry_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-image-registry", [account])
@@ -749,8 +753,8 @@ image_registry_read_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-image-regist
 # instance にだけ、image-registry の2つの policy は env dev・stg・prd・sandbox の instance にだけ在る
 # （deployment_identity.env_only_policies）。
 with_two_workload_decl := json.patch(with_type("aws_iam_policy", {"class": "target"}), [
-	{"op": "add", "path": "/deployment_identity/workload", "value": {"policy": workload_policy_address, "read_policy": read_policy_address, "read_policy_2": read_2_policy_address, "policy_2": policy_2_address, "policy_3": policy_3_address, "security_tooling": security_tooling_address, "security_tooling_read": security_tooling_read_address, "audit_evidence": audit_evidence_address, "image_registry": image_registry_address, "image_registry_read": image_registry_read_address, "service_linked_roles": [slr_service]}},
-	{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"security": [security_tooling_address, security_tooling_read_address], "log-archive": [audit_evidence_address], "dev": [image_registry_address, image_registry_read_address], "stg": [image_registry_address, image_registry_read_address], "prd": [image_registry_address, image_registry_read_address], "sandbox": [image_registry_address, image_registry_read_address]}},
+	{"op": "add", "path": "/deployment_identity/workload", "value": {"policy": workload_policy_address, "read_policy": read_policy_address, "read_policy_2": read_2_policy_address, "policy_2": policy_2_address, "policy_3": policy_3_address, "security_tooling": security_tooling_address, "security_tooling_read": security_tooling_read_address, "audit_evidence": audit_evidence_address, "audit_evidence_read": audit_evidence_read_address, "image_registry": image_registry_address, "image_registry_read": image_registry_read_address, "service_linked_roles": [slr_service]}},
+	{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"security": [security_tooling_address, security_tooling_read_address], "log-archive": [audit_evidence_address, audit_evidence_read_address], "dev": [image_registry_address, image_registry_read_address], "stg": [image_registry_address, image_registry_read_address], "prd": [image_registry_address, image_registry_read_address], "sandbox": [image_registry_address, image_registry_read_address]}},
 ])
 
 all_workload_arns := [workload_policy_arn, read_policy_arn, read_2_policy_arn, policy_2_arn, policy_3_arn]
@@ -800,12 +804,13 @@ test_violation_security_tooling_attached_outside_security if {
 	}
 }
 
-all_audit_arns := array.concat(all_workload_arns, [audit_evidence_arn])
+all_audit_arns := array.concat(all_workload_arns, [audit_evidence_arn, audit_evidence_read_arn])
 
 audit_world(arns) := array.concat(
 	with_after(world(array.concat(valid_statements, [full_deny(all_audit_arns)])), exclusives[1].address, {"role_name": "ci-apply", "policy_arns": arns}),
 	array.concat([r | some r in two_workload_world(all_workload_arns); r.type == "aws_iam_policy"; startswith(r.address, g)], [
 		res("aws_iam_policy", audit_evidence_address, {"name": "ci-apply-audit-evidence", "arn": audit_evidence_arn, "policy": json.marshal({"Statement": []})}),
+		res("aws_iam_policy", audit_evidence_read_address, {"name": "ci-apply-audit-evidence-read", "arn": audit_evidence_read_arn, "policy": json.marshal({"Statement": []})}),
 	]),
 )
 
@@ -828,6 +833,17 @@ test_violation_log_archive_instance_without_audit_evidence if {
 test_violation_audit_evidence_attached_outside_log_archive if {
 	every env in [null, "security", "sandbox"] {
 		msgs := messages_for(audit_world(all_audit_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
+		fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), msgs)
+	}
+}
+
+# 読み取りの頁だけを欠いても、読み取りの頁だけを env log-archive の外で付けても落ちる。
+test_violation_audit_evidence_read_alone if {
+	world := [r | some r in audit_world(all_audit_arns); r.address != audit_evidence_read_address]
+	fixture.has("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.audit_evidence_read", audit_messages_for(world))
+	read_only := array.concat(all_workload_arns, [audit_evidence_read_arn])
+	every env in [null, "security", "sandbox"] {
+		msgs := messages_for(audit_world(read_only), with_two_workload_decl) with data.plan.lib.instance_env as env
 		fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), msgs)
 	}
 }
@@ -938,7 +954,7 @@ test_violation_key_policy_without_key if {
 
 test_violation_two_key_policies_one_key if {
 	extra := json.patch(key_policy, [{"op": "replace", "path": "/address", "value": "module.state_backend.module.kms.aws_kms_key_policy.extra"}])
-	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this と同じ module の下の Key Policy（aws_kms_key_policy）が 2 件", messages_for(array.concat(world(valid_statements), [extra]), decl))
+	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 2 件", messages_for(array.concat(world(valid_statements), [extra]), decl))
 }
 
 test_violation_two_keys_one_key_policy if {
@@ -1815,4 +1831,85 @@ test_violation_member_form_still_requires_governance_actions if {
 	some a in governance_actions
 	statements := [s | some s in valid_statements; not s == governance_deny]
 	fixture.has(denied_06(a), member_messages_for(without(world(statements), governance_policy_address), decl))
+}
+
+# 作成時から最終の Key Policy を持つ鍵（層の宣言 inline_owned_modules の addresses）は、鍵の policy を Key Policy として対にする。その委任は
+# break-glass に限った回復の1文（PLAN-KMS-16）なので、apply の role の Deny を求めない（PLAN-APPLY-01）。
+owned_key_address := "module.state_backend.module.service_backend.aws_kms_key.state"
+
+owned_key_arn := "arn:aws:kms:ap-northeast-1:111111111111:key/0000aaaa-0000-0000-0000-000000000003"
+
+owned_key_rc := res("aws_kms_key", sprintf("%s", [replace_index(owned_key_address)]), {
+	"arn": owned_key_arn, "id": "owned-id", "key_id": "owned-kid",
+	"policy": json.marshal({"Version": "2012-10-17", "Statement": [{
+		"Effect": "Allow",
+		"Principal": {"AWS": "arn:aws:iam::111111111111:root"},
+		"Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy"],
+		"Resource": "*",
+		"Condition": {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"}},
+	}]}),
+})
+
+replace_index(address) := regex.replace(address, `\.module\.service_backend\.`, ".module.service_backend[0].")
+
+owned_modules := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [owned_key_address]}}}}
+
+owned_messages_with(rcs, owned) := {m | some m in messages_for(rcs, decl) with data.layer_decl as fixture.layer_decl_owning(owned); contains(m, "service_backend")}
+
+owned_messages(owned) := owned_messages_with(array.concat(world(valid_statements), [owned_key_rc]), owned)
+
+test_pass_owned_key_paired_with_own_policy if {
+	count(owned_messages(owned_modules)) == 0
+}
+
+test_violation_owned_key_without_declaration if {
+	some m in owned_messages({})
+	startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend[0].aws_kms_key.state の Key Policy")
+	contains(m, "が 0 件")
+}
+
+test_violation_sibling_key_policy_of_owned_key if {
+	# 同じ module に aws_kms_key_policy を置いても、宣言した鍵の対にしない。鍵の側は自分の policy と組のまま、置いた Key Policy は
+	# 組の鍵が無いとして落ちる（重ね書きは HCL の LY307 も落とす）。
+	sibling := json.patch(key_policy, [{"op": "replace", "path": "/address", "value": "module.state_backend.module.service_backend[0].aws_kms_key_policy.this"}])
+	msgs := owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, sibling]), owned_modules)
+	count({m | some m in msgs; startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend")}) == 0
+	some m in msgs
+	startswith(m, "[PLAN-APPLY-00] p.json: Key Policy module.state_backend.module.service_backend[0].aws_kms_key_policy.this と同じ module の下の鍵が 0 件")
+}
+
+test_violation_owned_key_unknown_policy if {
+	# 宣言した鍵の policy が読めなければ、組が無いとして落ちる。
+	k := json.patch(owned_key_rc, [{"op": "replace", "path": "/change/after/policy", "value": "not json"}])
+	some m in owned_messages_with(array.concat(world(valid_statements), [k]), owned_modules)
+	startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend[0].aws_kms_key.state の Key Policy")
+}
+
+test_violation_owned_key_policy_without_delegation if {
+	# 読める文書で委任が0件なら、組は保ったまま、委任が無いことで落ちる。
+	k := json.patch(owned_key_rc, [{"op": "replace", "path": "/change/after/policy", "value": json.marshal({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::111111111111:role/x"}, "Action": "kms:DescribeKey", "Resource": "*"}]})}])
+	msgs := owned_messages_with(array.concat(world(valid_statements), [k]), owned_modules)
+	count({m | some m in msgs; startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend")}) == 0
+	sprintf("[PLAN-APPLY-00] p.json: %s に、アカウントへの委任の Allow（Principal の AWS が :root の ARN）がありません", [replace_index(owned_key_address)]) in msgs
+}
+
+owned_second_address := "module.state_backend.module.service_backend.aws_kms_key.output"
+
+owned_second_rc := json.patch(owned_key_rc, [
+	{"op": "replace", "path": "/address", "value": replace_index(owned_second_address)},
+	{"op": "replace", "path": "/change/after/arn", "value": "arn:aws:kms:ap-northeast-1:111111111111:key/0000aaaa-0000-0000-0000-000000000004"},
+	{"op": "replace", "path": "/change/after/id", "value": "owned2-id"},
+	{"op": "replace", "path": "/change/after/key_id", "value": "owned2-kid"},
+])
+
+owned_two := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [owned_key_address, owned_second_address]}}}}
+
+test_pass_two_owned_keys_in_one_module if {
+	count(owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, owned_second_rc]), owned_two)) == 0
+}
+
+test_violation_one_of_two_owned_keys_unreadable if {
+	broken := json.patch(owned_second_rc, [{"op": "replace", "path": "/change/after/policy", "value": "not json"}])
+	msgs := {m | some m in owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, broken]), owned_two); startswith(m, "[PLAN-APPLY-00] 鍵 ")}
+	msgs == {sprintf("[PLAN-APPLY-00] 鍵 %s の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 0 件です（1件を期待）", [replace_index(owned_second_address)])}
 }

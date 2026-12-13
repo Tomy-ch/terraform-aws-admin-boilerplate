@@ -9,6 +9,8 @@
 .PHONY: apply-environments ## environments.json を対象リポジトリの environment へ適用
 .PHONY: apply-vulnerability-reporting ## private-vulnerability-reporting.json を対象リポジトリの Private Vulnerability Reporting へ適用
 .PHONY: deploy-source-check ## [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31）
+.PHONY: promotion-lock-gate ## [CI] admin への昇格を1件ずつ受け付ける判定（ADR-0603 決定40〜42）
+.PHONY: promotion-lock-merge-check ## admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=）
 .PHONY: ci-changes ## [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17）
 .PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
@@ -46,6 +48,14 @@ apply-vulnerability-reporting:
 # 引数は RUN_SCRIPT_HOST の sh が環境変数から展開する。以降の target も同じ。
 deploy-source-check:
 	@$(call RUN_SCRIPT_HOST,repo-settings,source -base "$${BASE_REF:-}" -base-sha "$${BASE_SHA:-}" -head-sha "$${HEAD_SHA:-}" -default "$${DEFAULT_BRANCH:-}")
+
+# 入力と出力先は scripts/promotion-lock/main.go の gate の説明が持つ。
+promotion-lock-gate:
+	@$(call RUN_SCRIPT_HOST,promotion-lock,gate)
+
+# 終了コードの意味は scripts/promotion-lock/main.go の説明が持つ。
+promotion-lock-merge-check:
+	@GH_TOKEN="$${GH_TOKEN:-$$(gh auth token 2>/dev/null || true)}" GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST,promotion-lock,merge-check --pr "$${PR:-}" --head "$${HEAD:-}")
 
 # 判定は scripts/ci-gate が持つ。git の履歴を読むので、ツールランナーを経由しない。
 ci-changes:

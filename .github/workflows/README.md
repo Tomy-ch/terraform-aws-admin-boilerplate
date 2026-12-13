@@ -289,6 +289,11 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
 
   これにより `admin` の木は、常にリリース線でレビューされた commit の木と一致する。feature のブランチと
   hotfix の線からは `admin` へ入れられない
+- **`admin` への昇格は1件ずつ受け付ける（ADR-0603 決定40〜42）。** 同じ job は、出所の検査の後に `make promotion-lock-gate`
+  で受付を判定する。起動の base が今の `admin` の先頭で、その先頭の apply の最新の attempt が identity と workload とも
+  成功（または所有者の回復の承認）し、`admin` 宛の open な Pull Request がそれ1つだけのときだけ通す。評価した組は job の
+  outputs と artifact（`promotion-lock-<attempt>`）に残し、plan の job はこの job の成功の後に始める。`admin` への merge
+  は、merge の直前に `make promotion-lock-merge-check PR=<番号> HEAD=<SHA>` を打ち、0 のときだけ行う
 - **昇格は、線の検証が成功した commit だけを運ぶ。** `deploy-admin` の ruleset は `deploy-source-check-admin`・plan・
   `line-gate` を required とし（検証の器の env の root が在れば `sandbox-apply` も。「sandbox の apply の job」）、
   `gate` を required としない。昇格の Pull Request はコードの検査を走らせ直さず、
@@ -378,7 +383,10 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   そのうえで昇格する
 - **GitHub の merge の結果が、`deploy-source-check-admin` が `git merge-tree` で求めた木と一致すること。** 必須検査は
   base の更新を要求しないので、検査の後に `admin` かデフォルトブランチが進むこともある。違えば、apply の失敗の
-  revert の判定が `admin` の先頭とその第2親の木の不一致として検出し、revert を用意しない
+  revert の判定が `admin` の先頭とその第2親の木の不一致として検出し、revert を用意しない。merge の直前の照合
+  （`make promotion-lock-merge-check`）が見るのは受付の組（Pull Request の head、`admin` の先頭、apply の attempt）までで、
+  デフォルトブランチの先頭と、成立した merge の木は見ない。照合を呼ばない merge（GitHub の画面など）と、照合から merge
+  の成立までの間の割り込みも見ない（ADR-0603 決定40 と保証範囲）
 
 ### sandbox の apply の job
 
@@ -706,8 +714,9 @@ environment `admin-unlock` の下で unlock の role を assume して、workloa
   公開のログに出さない
 - **自動では起動しない。** 残った lock は apply が途中で止まった信号であり、外す前に人が止まった run の
   ログを見る。push でも起動しない —— merge のたびに lock を消す経路になる
-- **外した後、lock で落ちた apply の run を「Re-run failed jobs」で再実行する。** `admin` の先頭の
-  commit のままなら `refuse-stale` を通る
+- **外した後、lock で落ちた apply の run を「Re-run all jobs」で再実行する。** `admin` の先頭の
+  commit のままなら `refuse-stale` を通る。「Re-run failed jobs」では成功した identity root の job が新しい attempt に
+  入らず、次の昇格の受付（ADR-0603 決定40）が、最新の attempt で identity と workload の両方の成功を見つけられない
 - **`admin` から起動する**（`gh workflow run terraform-unlock.yaml --ref admin`）。hotfix の間も同じである。
   古い commit の拒否（`refuse-stale`）と検出への依存（`unlock-infra-code-gate`）は、apply の job と同じで
   ある。job の `if:` は ref で絞らず、起動できるブランチは environment `admin-unlock-identity` と `admin-unlock` が `admin` だけに

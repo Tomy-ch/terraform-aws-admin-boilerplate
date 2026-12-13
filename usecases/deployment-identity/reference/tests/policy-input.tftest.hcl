@@ -422,6 +422,12 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.audit_evidence_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-apply-audit-evidence-read" }
+}
+
+override_resource {
   target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.boundary["audit-evidence"]
   override_during = plan
   values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-boundary-audit-evidence" }
@@ -548,6 +554,12 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-read" }
+}
+
+override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-boundary-image-registry" }
@@ -569,6 +581,12 @@ override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-audit-evidence-3"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-audit-evidence-3" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-audit-evidence-4"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-audit-evidence-4" }
 }
 
 override_resource {
@@ -602,9 +620,21 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-ops-notification-3"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-ops-notification-3" }
+}
+
+override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-security-tooling"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-security-tooling" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-security-tooling-2"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-security-tooling-2" }
 }
 
 override_resource {
@@ -710,6 +740,12 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-read" }
+}
+
+override_resource {
   target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-boundary-image-registry" }
@@ -812,6 +848,12 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-read" }
+}
+
+override_resource {
   target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-boundary-image-registry" }
@@ -911,6 +953,12 @@ override_resource {
   target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.image_registry_read[0]
   override_during = plan
   values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-image-registry-read" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-read" }
 }
 
 override_resource {

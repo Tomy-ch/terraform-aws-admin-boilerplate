@@ -68,7 +68,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 8. Pull Request 契機で実行するレイヤーは ADR-0401 決定8 に従う。本 ADR はそこへ `terraform plan` と Infracost（ADR-0501 決定24）を加える。
 9. AWS credentials を要する検証を、要さない検証より先に実行しない。credentials の取得失敗によって ADR-0401 決定6 のレイヤーが巻き添えで失敗する順序を採らない。`terraform` を AWS credentials 付きで実行する job（`terraform plan` を含む）は、ADR-0103 のコード実行の検出の成功に依存させる。
-10. 検証が失敗した Pull Request を merge しない。デプロイブランチへの merge は apply を起動するので、その merge の可否は実環境への適用の可否と同義である。リリース線へ merge した commit は、昇格でそのままデプロイブランチへ入る（決定4）ので、リリース線への merge にも同じ検証を課す。昇格の Pull Request は、線の検証（ADR-0603 決定37）の成功が付いた commit だけを運び、コードの検査を走らせ直さない。昇格の Pull Request は、その CI の plan の行と変わる resource の一覧が、本文に書いた見込みと一致することを確かめて merge する。見込みに無い変更（destroy を含む）と、取り消せない変更を含むときは、merge の前に人が止める。
+10. 検証が失敗した Pull Request を merge しない。デプロイブランチへの merge は apply を起動するので、その merge の可否は実環境への適用の可否と同義である。リリース線へ merge した commit は、昇格でそのままデプロイブランチへ入る（決定4）ので、リリース線への merge にも同じ検証を課す。昇格の Pull Request は、線の検証（ADR-0603 決定37）の成功が付いた commit だけを運び、コードの検査を走らせ直さない。昇格の Pull Request は、その CI の plan の行と変わる resource の一覧が、本文に書いた見込みと一致することを確かめて merge する。見込みに無い変更（destroy を含む）と、取り消せない変更を含むときは、merge の前に人が止める。env が admin のデプロイブランチへの昇格には、ADR-0603 決定40・41 の受付を加える。
 
 ### Drift
 
@@ -93,9 +93,9 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 ### apply の失敗
 
-17. merge の後の apply が、commit の宣言を AWS に対して評価した後に失敗した場合も、その状態からの回復は Git の経路で行う。CI は最後に成功した apply の commit を apply し直さない（決定6）。CI が用意するのは、最後に成功した apply の commit へ宣言を戻す revert のブランチまでとし、Pull Request を開いて merge するのは人である（決定10）。revert のブランチは、失敗した apply の merge が運んだリリース線の commit から切り、リリース線へ向ける。デプロイブランチの上では revert しない。そこでだけ戻すと、次にリリース線から運ぶ merge が戻した変更を運び直さず、2本の木が分かれる。リリース線へ merge した revert は、決定4 の経路でデプロイブランチへ運ぶ。
+17. merge の後の apply が、commit の宣言を AWS に対して評価した後に失敗した場合も、その状態からの回復は Git の経路で行う。CI は最後に成功した apply の commit を apply し直さない（決定6）。CI が用意するのは、最後に成功した apply の commit へ宣言を戻す revert のブランチまでとし、Pull Request を開いて merge するのは人である（決定10）。revert のブランチは、失敗した apply の merge が運んだリリース線の commit から切り、リリース線へ向ける。デプロイブランチの上では revert しない。そこでだけ戻すと、次にリリース線から運ぶ merge が戻した変更を運び直さず、2本の木が分かれる。リリース線へ merge した revert は、決定4 の経路でデプロイブランチへ運ぶ。この経路でコードの修正を admin へ運ぶとき、先行する apply が失敗したままなら、その回復の昇格の受付に ADR-0603 決定41 の所有者の承認を要する。
 18. revert のブランチを用意するために CI が持つリポジトリへの書き込みの資格情報は、その run の間だけ有効な `GITHUB_TOKEN` の `contents: write` に限る。それを持つ job は判定を持たず、道具を導入せず、決まった commit の revert と push だけを行う。戻すかどうかと戻す範囲は、読み取りの権限だけを持つ job が決める。
-19. apply の失敗は、revert が merge されるまで後続の apply を止めない。apply は常にデプロイブランチの先頭の木全体を適用するので、後続の apply が成功すれば実環境は Git と一致する。後続の apply はそのブランチへの merge でだけ起きるので、止める必要があるときは、人がそこへの merge を止める。
+19. apply の失敗は、revert が merge されるまで後続の apply を止めない。apply は常にデプロイブランチの先頭の木全体を適用するので、後続の apply が成功すれば実環境は Git と一致する。後続の apply はそのブランチへの merge でだけ起きるので、止める必要があるときは、人がそこへの merge を止める。ただし env が admin のデプロイブランチでは、先頭の apply の失敗後、同じ先頭の最新の試行が成功するまで、新しい昇格の受付を失敗させる。例外は ADR-0603 決定41 で所有者が名指した1回の回復の昇格に限る。承認の workflow は所有者が起動し、エージェントは起動しない。
 
 ### 発火側が所有する状態
 
