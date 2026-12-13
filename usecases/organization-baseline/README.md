@@ -166,6 +166,7 @@ unsupported:
 - メンバーへは group で割り当てる（Well-Architected FND02-BP03）
 - permission set の inline policy は空白を除いて 10,240 文字まで（IAM Identity Center User Guide の Quotas）
 - `principal_id` の形（AWS Provider v6.73.0 の `account_assignment.go`）を、主体の parameter の検査に使う
+- 立ち上げの読み取りの role に、メンバーの払い出しの契約の parameter の refresh が呼ぶ `ssm:GetParameter`・`ssm:ListTagsForResource`（parameter の完全な ARN）と `ssm:DescribeParameters`（resource-level の権限を持たないので Resource `"*"` に置き、`aws:RequestedRegion` を stack instance の region に限る）を与える（AWS Provider v6.73.0 の `internal/service/ssm/parameter.go` の Read、2026-12-14 参照。[organization-baseline/ADR-0203](docs/adr/0203-member-bootstrap-read-role.md) 決定4）
 
 - account status report の出力を、呼び手と同じアカウントの Bucket に identity policy だけで書く形と、書き込みに `s3:PutObject` と鍵の生成が要ること（AWS Organizations User Guide。鍵は Key Policy が名指す。[organization-baseline/ADR-0102](docs/adr/0102-ec2-account-status-report.md) 決定1・3）
 - `ec2:StartDeclarativePoliciesReport`・`ec2:DescribeDeclarativePoliciesReports` を Resource `"*"` で、要約の読み取りと取り消しを `declarative-policies-report` の resource で与える（Service Authorization Reference）
