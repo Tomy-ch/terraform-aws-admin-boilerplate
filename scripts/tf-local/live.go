@@ -259,14 +259,22 @@ func runLegacy(s ciState, d deps, stdout io.Writer, work string) error {
 	return evaluatedAll(out)
 }
 
-// resultLine は、bootstrap-check の表の評価の結果の行（plan-permissions と live-permissions に共通）。
-var resultLine = regexp.MustCompile(`(?m)^# 結果: ([1-9][0-9]*) 件のうち NG 0 件$`)
+// resultLine は、bootstrap-check の表の評価の結果の行（plan-permissions と live-permissions に共通）。評価器は区分と
+// NG の行の後に、この行を最後に1回だけ出す。
+var resultLine = regexp.MustCompile(`^# 結果: ([1-9][0-9]*) 件のうち NG 0 件$`)
 
-// evaluatedAll は、評価器の出力に、1件以上を評価して NG が0件の結果の行があること。終了コード 0 でも、結果の行が
-// 無い（空の出力、0件）なら、行を評価したとは言えないので評価できないとする。
+// evaluatedAll は、評価器の出力の最後の行が、1件以上を評価して NG が0件の結果の行で、NG と SKIP の行が無いこと。
+// 終了コード 0 でも、結果の行が無い（空の出力、0件）か、結果の行と矛盾する行があれば、全行を評価して通ったとは
+// 言えないので評価できないとする。
 func evaluatedAll(out string) error {
-	if !resultLine.MatchString(out) {
-		return xerrors.Wrap(errCILiveRun, "版の評価器の出力に、1件以上を評価して NG が0件の結果の行が無い")
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	for _, l := range lines {
+		if strings.HasPrefix(l, "NG  ") || strings.HasPrefix(l, "SKIP") {
+			return xerrors.Wrapf(errCILiveRun, "版の評価器が終了コード 0 で、通らない行を出した: %s", l)
+		}
+	}
+	if !resultLine.MatchString(lines[len(lines)-1]) || slices.ContainsFunc(lines[:len(lines)-1], resultLine.MatchString) {
+		return xerrors.Wrap(errCILiveRun, "版の評価器の出力の最後に、1件以上を評価して NG が0件の結果の行が1つだけある形ではない")
 	}
 
 	return nil
