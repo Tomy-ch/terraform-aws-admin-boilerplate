@@ -9,7 +9,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// admin の昇格の受付の形（ADR-0603 の admin の受付の決定、ADR-0601 決定19）。
+// admin の昇格の受付の形（ADR-0603 決定40〜42、ADR-0601 決定19）。
 const (
 	// applyWorkflow は、admin への push で apply を走らせる workflow。
 	applyWorkflow = "terraform-apply.yaml"
