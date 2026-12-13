@@ -32,8 +32,8 @@ locals {
       Resource = local.service_role_arns
     },
     { Sid = "ReadServiceContract", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = local.service_contract_parameter_arn },
-    # DescribeParameters は resource-level 権限を持たない（Service Authorization Reference）。
-    { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*" },
+    # DescribeParameters は resource-level 権限を持たない（Service Authorization Reference）。契約を置く provider の region に限る。
+    { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } },
   ] : s if local.service_provisioned]
 
   # 本リポジトリの apply の role の workload の鍵の文（ManageWorkloadKeys など）は、鍵の性質の条件で `key/*` を許すので、
@@ -57,7 +57,7 @@ locals {
       Action   = "kms:CreateKey"
       Resource = "*"
       Condition = {
-        StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
+        StringEquals         = { "aws:RequestedRegion" = data.aws_region.current.region, "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
         StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
         BoolIfExists         = { "kms:MultiRegion" = "false" }
       }
