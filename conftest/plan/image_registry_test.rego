@@ -90,7 +90,11 @@ valid_key_policy := key_policy([administration, ecr_grant({"AWS": [manager]}), e
 
 registry(rcs) := fixture.plan(rcs)
 
-valid := [valid_repository, valid_lifecycle, valid_repository_policy, role, valid_key_policy]
+alias_address := "module.image_registry.module.kms.aws_kms_alias.this"
+
+key_alias(name) := rc(alias_address, "aws_kms_alias", {"name": name, "target_key_id": "k"})
+
+valid := [valid_repository, valid_lifecycle, valid_repository_policy, role, valid_key_policy, key_alias("alias/tabp-dev-ecr")]
 
 replace(i, x) := array.concat(array.concat(array.slice(valid, 0, i), [x]), array.slice(valid, i + 1, count(valid)))
 
@@ -285,7 +289,7 @@ gov_writes := object.union(writes_denial, {
 
 gov_deletion := object.union(deletion_denial, {"Principal": {"AWS": "arn:aws-us-gov:iam::210987654321:root"}})
 
-gov(statements) := registry([valid_repository, valid_lifecycle, repository_policy(statements), gov_role, gov_key_policy])
+gov(statements) := registry([valid_repository, valid_lifecycle, repository_policy(statements), gov_role, gov_key_policy, key_alias("alias/tabp-dev-ecr")])
 
 test_pass_other_partition_and_account if {
 	count(p.deny) == 0 with input as gov([gov_writes, gov_deletion])
@@ -467,10 +471,10 @@ test_pass_key_policy_other_service_statement if {
 	not fixture.has("[PLAN-ECR-13]", msgs)
 }
 
-# repository と鍵の主体が同じ誤った env を指す入力にし、両者の一致だけでは通らないことを確かめる。
+# alias と鍵の主体が同じ誤った env を指す入力にし、両者の一致だけでは通らないことを確かめる。
 test_violation_env_of_root if {
 	stg := "arn:aws:iam::123456789012:role/tabp-stg-ci-apply"
-	rcs := [repository({"name": "tabp-stg/api", "force_delete": false}), lifecycle(lifecycle_doc([count_rule(30)])), valid_repository_policy, role, key_policy([administration, ecr_grant({"AWS": [stg]}), ecr_describe({"AWS": [stg]})])]
+	rcs := [repository({"name": "tabp-stg/api", "force_delete": false}), lifecycle(lifecycle_doc([count_rule(30)])), valid_repository_policy, role, key_policy([administration, ecr_grant({"AWS": [stg]}), ecr_describe({"AWS": [stg]})]), key_alias("alias/tabp-stg-ecr")]
 	as_dev := [{"path": "dev-workload.json", "contents": registry(rcs)[0].contents}]
 	fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as as_dev
 	as_stg := [{"path": "stg-workload.json", "contents": registry(rcs)[0].contents}]
@@ -490,11 +494,28 @@ test_violation_key_policy_unreadable if {
 	fixture.has(ecr13, p.deny) with input as registry(replace(4, unknown))
 }
 
-# name_prefix は同じ usecase の instance の repository の名前から取り、2つに割れれば決めない。
+# name_prefix は同じ鍵の module の alias から取る。ほかの project の token の repository が在っても割れない（image-registry/ADR-0201 決定5）。
+test_pass_key_policy_name_prefix_with_other_project_repository if {
+	web := "module.image_registry.module.repository[\"svc/api\"]"
+	others := [
+		rc(sprintf("%s.aws_ecr_repository.this", [web]), "aws_ecr_repository", {"name": "svc-dev/api", "force_delete": false}),
+		rc(sprintf("%s.aws_ecr_lifecycle_policy.this", [web]), "aws_ecr_lifecycle_policy", {"repository": "svc-dev/api", "policy": lifecycle_doc([count_rule(30)])}),
+	]
+	msgs := p.deny with input as registry(array.concat(valid, others))
+	not fixture.has("[PLAN-ECR-13]", msgs)
+}
+
+# alias が無いか、2つ以上か、形が合わなければ name_prefix を決めない。alias が鍵の主体と別の接頭辞を指しても落とす。
 test_violation_key_policy_name_prefix_undecided if {
-	split_names := array.concat(valid, [rc("module.image_registry.module.repository[\"web\"].aws_ecr_repository.this", "aws_ecr_repository", {"name": "tabp-stg/web", "force_delete": false})])
-	fixture.has(ecr13, p.deny) with input as registry(split_names)
-	fixture.has(ecr13, p.deny) with input as registry(array.concat([repository({"name": "other/api", "force_delete": false})], array.slice(valid, 1, 5)))
+	fixture.has(ecr13, p.deny) with input as registry(array.slice(valid, 0, 5))
+	second := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.kms.aws_kms_alias.second"})
+	fixture.has(ecr13, p.deny) with input as registry(array.concat(valid, [second]))
+	every name in ["alias/tabp-dev-other", "alias/tabp-admin-ecr", "alias/Tabp-dev-ecr", "tabp-dev-ecr", "alias/-dev-ecr"] {
+		fixture.has(ecr13, p.deny) with input as registry(replace(5, key_alias(name)))
+	}
+	unknown := json.patch(key_alias("alias/tabp-dev-ecr"), [{"op": "remove", "path": "/change/after/name"}, {"op": "replace", "path": "/change/after_unknown", "value": {"name": true}}])
+	fixture.has(ecr13, p.deny) with input as registry(replace(5, unknown))
+	fixture.has(ecr13, p.deny) with input as registry(replace(5, key_alias("alias/svc-dev-ecr")))
 }
 
 test_violation_federated if {
