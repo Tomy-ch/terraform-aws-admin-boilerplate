@@ -31,6 +31,9 @@ resource "aws_iam_role" "empty" {
 module "state_backend" {
   source = "../../.."
 
+  # 払い出しは置かない（state-backend/ADR-0002 決定10）。
+  provision_service = false
+
   project                                 = var.project
   env                                     = "sandbox"
   state_noncurrent_version_retention_days = 90
