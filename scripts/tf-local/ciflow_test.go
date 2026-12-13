@@ -64,6 +64,8 @@ func fakeFlow(t *testing.T, knobs map[string]string) (toolFunc, string) {
 		stepCIPutObject + ".out":          `{"VersionId":"v1","ETag":"e"}`,
 		stepCIInit + ".out":               "init\n",
 		stepCIPermissions + ".out":        "# 結果: 209 件のうち NG 0 件\n",
+		stepCIStateJSON + ".out":          `{"values":{"root_module":{}}}`,
+		stepCIAppliedPermissions + ".out": "# 結果: 3 件のうち NG 0 件\n",
 		"sts-caller-identity.placeholder": "",
 	}
 	for name, body := range knobs {
@@ -88,6 +90,7 @@ ci-terraform-plan*) out="${TF_CLI_ARGS_plan#-out=}"; echo tfplan > "$out" ;;
 ci-conftest) ls -R > "$k/conftest.ls" ;;
 bootstrap-check-plan-permissions) shift; echo "$*" > "$k/permissions.args"; cp plan.json "$k/permissions.plan"; cp decl.json "$k/permissions.decl"; pwd > "$k/permissions.pwd"; env > "$k/permissions.env"; if [ -e "$k/permissions.detail" ]; then cp "$k/permissions.detail" detail.txt; fi ;;
 ci-terraform-apply) if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
+bootstrap-check-applied-permissions) shift; echo "$*" > "$k/applied.args"; cp state.json "$k/applied.state"; pwd > "$k/applied.pwd" ;;
 s3api-get-object) shift; printf '%s\n' "$@" >> "$k/get.args"; if [ -e "$k/lock.body" ]; then cp "$k/lock.body" lock.json; fi ;;
 s3api-delete-object) cat input.json >> "$k/delete.log"; echo >> "$k/delete.log" ;;
 git-*) cat > "$k/$step.stdin" ;;
@@ -238,6 +241,9 @@ func (f *flow) allSteps(mode, root string, permissions bool) error {
 	}
 	if mode == ciModeApply {
 		_ = f.step("ci-apply", "-state", f.state, "-timeout", "5s")
+	}
+	if appliedCheckRequired(mode, "admin", root) {
+		_ = f.step("ci-applied-permissions", "-state", f.state, "-work", "tmp/ci-permissions")
 	}
 	_ = f.step("ci-upload", "-state", f.state)
 
@@ -2493,11 +2499,13 @@ func Test_ciRequired(t *testing.T) {
 		s    ciState
 		want []string
 	}{
-		"plan の入口は apply の段を要らない":               {ciState{Mode: ciModePlan}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
-		"apply の入口は apply の段を要る":                {ciState{Mode: ciModeApply}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageUpload}},
-		"権限の段が要る入口は、Policy の後に権限の段を要る":          {ciState{Mode: ciModePlan, Permissions: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageUpload}},
-		"立ち上げを閉じる順序の段だけが要る入口は、Policy の後にその段を要る": {ciState{Mode: ciModePlan, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageUpload}},
-		"立ち上げを閉じる順序の段が要る入口は、権限の段の後にその段を要る":      {ciState{Mode: ciModePlan, Permissions: true, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageClose, stageUpload}},
+		"plan の入口は apply の段を要らない":                     {ciState{Mode: ciModePlan}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
+		"apply の入口は apply の段を要る":                      {ciState{Mode: ciModeApply}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageUpload}},
+		"権限の段が要る入口は、Policy の後に権限の段を要る":                {ciState{Mode: ciModePlan, Permissions: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageUpload}},
+		"立ち上げを閉じる順序の段だけが要る入口は、Policy の後にその段を要る":       {ciState{Mode: ciModePlan, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageClose, stageUpload}},
+		"立ち上げを閉じる順序の段が要る入口は、権限の段の後にその段を要る":            {ciState{Mode: ciModePlan, Permissions: true, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageClose, stageUpload}},
+		"apply の後の権限の段が要る apply の入口は、apply の後にその段を要る": {ciState{Mode: ciModeApply, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageAppliedPermissions, stageUpload}},
+		"plan の入口は、apply の後の権限の段を要らない":                {ciState{Mode: ciModePlan, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

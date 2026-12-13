@@ -48,6 +48,7 @@ CI_STATE = $(CI_PLAN_DIR)/$(1)-$(2).json
 # plan と apply の入口の段（tf-local の ci-*）。prepare と init が落ちればそこで止まる。それより後の段は `-` で続け、
 # 前の段の失敗を state で知って何もしない。upload は必ず走り、finish が state の判定で落とす。
 # CI_AFTER_POLICY は、Policy の後に足す段の macro の名前の並び（入口の target が与える。空なら足さない）。
+# CI_AFTER_APPLY は、apply の入口の apply の後に足す段の macro の名前の並び（入口の target が与える。空なら足さない）。
 # $(1)=plan|apply $(2)=env $(3)=root
 define CI_STEPS_PLAN
 @mkdir -p "$(CI_PLAN_DIR)"
@@ -77,6 +78,15 @@ define CI_BOOTSTRAP_CLOSE
 -@$(call TF_LOCAL,ci-bootstrap-close -state "$(call CI_STATE,$(1),$(2))")
 endef
 
+# $(1)=env $(2)=root。apply の後に、統制の policy の実際の本文と付与を、apply した構造と照らす段（tf-local の
+# ci-applied-permissions。deployment-identity/ADR-0201 決定4）。段が要るかは prepare が入口の値から決めて state に残し、
+# finish がそれで落とす。apply は済んでいるので、失敗の種類は applied で、revert の対象にしない。
+define CI_APPLIED_PERMISSIONS
+
+-@$(call BUILD_SCRIPT_HOST,bootstrap-check)
+-@$(call TF_LOCAL,ci-applied-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions)
+endef
+
 define CI_STEPS_FINISH
 -@$(call TF_LOCAL,ci-upload -state "$(call CI_STATE,$(1),$(2))")
 @$(call TF_LOCAL,ci-finish -state "$(call CI_STATE,$(1),$(2))")
@@ -92,7 +102,7 @@ endef
 # ADR-0604 決定11）。変更の無い plan も apply し、経路と lock の取得を毎回同じにする。
 define CI_APPLY
 $(call CI_STEPS_PLAN,apply,$(1),$(2))
--@$(call TF_LOCAL,ci-apply -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-apply -state "$(call CI_STATE,$(1),$(2))")$(foreach m,$(CI_AFTER_APPLY),$(call $(m),$(1),$(2)))
 $(call CI_STEPS_FINISH,$(1),$(2))
 endef
 
@@ -197,6 +207,7 @@ ci-plan-admin-identity:
 ci-apply-admin-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_IDENTITY)
 ci-apply-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply-identity)
 ci-apply-admin-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-apply-admin-identity: CI_AFTER_APPLY := CI_APPLIED_PERMISSIONS
 ci-apply-admin-identity:
 	@$(call CI_APPLY,admin,identity)
 

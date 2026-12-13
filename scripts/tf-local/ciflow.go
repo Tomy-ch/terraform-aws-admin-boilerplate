@@ -122,6 +122,8 @@ type ciState struct {
 	Done        []string `json:"done"`
 	Permissions bool     `json:"permissions"`
 	Close       bool     `json:"close"`
+	// AppliedCheck は、入口が apply の後の権限の段（applied.go）を要ること。
+	AppliedCheck bool `json:"applied_check"`
 	// Stage は失敗した段の種類。空なら失敗していない。
 	Stage string `json:"stage"`
 	// Established は、Stage の失敗が対象について否と言えた判定であることです。無ければ成り立たない側に倒します。
@@ -306,7 +308,7 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile, base, header, statePath string) (ciState, error) {
 	out, jsonPath, tfplan := ciStatePaths(statePath)
 	s := ciState{Mode: mode, Project: project, Root: env + "-" + root, Profile: profile, Out: out, JSON: jsonPath, TFPlan: tfplan,
-		Permissions: permissionsRequired(mode, env, root)}
+		Permissions: permissionsRequired(mode, env, root), AppliedCheck: appliedCheckRequired(mode, env, root)}
 	if mode == ciModeApply && root == string(cientry.RootIdentity) {
 		decl, err := readCloseDecl(d.root)
 		if err != nil {
@@ -1348,6 +1350,9 @@ func ciRequired(s ciState) []string {
 	if s.Mode == ciModeApply {
 		steps = append(steps, stageApply)
 	}
+	if s.Mode == ciModeApply && s.AppliedCheck {
+		steps = append(steps, stageAppliedPermissions)
+	}
 
 	return append(steps, stageUpload)
 }
@@ -1383,7 +1388,7 @@ func ciFinishStep(args []string, d deps) (string, error) {
 			err = xerrors.Wrapf(errCINotEstablished, "%v", err)
 		}
 		if s.Mode == ciModeApply {
-			if werr := writeFailure(d.environ, s.Stage); werr != nil {
+			if werr := writeFailure(d.environ, failureOutput(s.Stage)); werr != nil {
 				return "", errors.Join(err, werr)
 			}
 		}

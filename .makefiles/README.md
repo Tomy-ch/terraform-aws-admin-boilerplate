@@ -128,7 +128,10 @@ CI（OIDC で role を assume しての plan と apply）。
 （`ci-plan-<env>-identity`）と apply の入口（`ci-apply-<env>-identity`）は、
 その後に段 `ci-bootstrap-close` を起動して、立ち上げを閉じる順序を判定する。段が要るかは同じく `tf-local ci-prepare` が
 入口の値（plan か apply・env・identity）から決め、apply の入口はその段を通った plan だけを当てる。Policy の後に足す段は、入口の target が
-`CI_AFTER_POLICY` に macro の名前の並びで与える。
+`CI_AFTER_POLICY` に macro の名前の並びで与える。`ci-apply-admin-identity` は、apply の後に段 `ci-applied-permissions` を起動し、統制の policy の実際の本文と付与を、
+apply した構造と `bootstrap-check applied-permissions` で照らす。段が要るかは `tf-local ci-prepare` が入口の値（apply・admin・
+identity）から決め、段が走らなければ `ci-finish` が落とす。apply は済んでいるので、失敗の種類は `applied` と書く（revert しない）。
+apply の後に足す段は、入口の target が `CI_AFTER_APPLY` に macro の名前の並びで与える。
 
 `local-plan-<env>-*` と `local-apply-<env>-*`（env は `admin`・`security`・`log-archive` と、identity root だけの
 `dev`・`stg`・`prd`）は、v1.0.0 まで所有者（人）だけが、

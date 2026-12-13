@@ -47,7 +47,7 @@ type toolFunc = toolrun.Func
 func command(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
 	var cmd *exec.Cmd
 	switch step {
-	case stepCIPermissions:
+	case stepCIPermissions, stepCIAppliedPermissions:
 		// bootstrap-check の置き場はリポジトリ直下を知る commandAt が決める。
 		cmd = exec.CommandContext(ctx, bootstrapCheckBin)
 		cmd.Err = xerrors.New("bootstrap-check の置き場を決められません（commandAt を使ってください）")
@@ -67,6 +67,8 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 		cmd = exec.CommandContext(ctx, "terraform", "plan", "-input=false", "-no-color", "-json", "-detailed-exitcode")
 	case stepCIShow:
 		cmd = exec.CommandContext(ctx, "terraform", "show")
+	case stepCIStateJSON:
+		cmd = exec.CommandContext(ctx, "terraform", "show", "-json", "-no-color")
 	case stepCIShowText:
 		cmd = exec.CommandContext(ctx, "terraform", "show")
 	case stepCIApply:
@@ -135,6 +137,19 @@ func command(ctx context.Context, dir string, env []string, step string, operand
 // commandAt は、root をリポジトリ直下とする toolFunc の実物です。
 func commandAt(root string) toolFunc {
 	return func(ctx context.Context, dir string, env []string, step string, operands ...string) *exec.Cmd {
+		if step == stepCIAppliedPermissions {
+			bin, args, err := appliedCommand(root, operands)
+			if err != nil {
+				cmd := exec.CommandContext(ctx, bootstrapCheckBin)
+				cmd.Err, cmd.Dir, cmd.Env = err, dir, env
+
+				return cmd
+			}
+			cmd := exec.CommandContext(ctx, bin, args...) //nolint:gosec // G204: 道具は tmp/bin の bootstrap-check、option はリテラルで、project と region は呼び出し側が形を確かめた値を option の値にだけ置く
+			cmd.Dir, cmd.Env = dir, env
+
+			return cmd
+		}
 		if step != stepCIPermissions {
 			return command(ctx, dir, env, step, operands...)
 		}
