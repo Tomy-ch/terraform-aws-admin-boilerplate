@@ -172,6 +172,7 @@ run "no_cleanup_in_log_archive" {
     env                     = "log-archive"
     provision_service       = false
     service                 = null
+    audit_evidence_sources  = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     state_bucket_arn        = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
