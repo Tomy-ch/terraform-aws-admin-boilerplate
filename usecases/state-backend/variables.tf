@@ -110,3 +110,33 @@ variable "plan_output_retention_days" {
     error_message = "plan_output_retention_days は1以上の整数にしてください。"
   }
 }
+
+variable "provision_service" {
+  description = "サービス基盤のリポジトリへ backend 一式（3つの Bucket と2本の鍵）を払い出すか（state-backend/ADR-0002 決定9）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。払い出しを置くかはこの値だけで決める。どの root が true にするかは同 決定10 が決め、root の Unit Test が見る。"
+  type        = bool
+  nullable    = false
+
+  validation {
+    condition     = !var.provision_service || contains(["dev", "stg", "prd", "sandbox"], var.env)
+    error_message = "provision_service を true にできるのは、env が dev・stg・prd・sandbox のときだけです。"
+  }
+}
+
+variable "service" {
+  description = "サービス基盤のリポジトリへの払い出し先（state-backend/ADR-0002）。role_arns はサービス基盤のリポジトリの CI の plan・apply・lock の解除の role の ARN、state_keys は払い出しの契約の state の object の key（lock の object の key はそれぞれに `.tflock` を付けたもの）、break_glass_role_arn は払い出す鍵の Key Policy の回復に使う同じアカウントの break-glass の role の ARN。provision_service が true なら必ず渡し、false なら渡さない。"
+  type = object({
+    role_arns = object({
+      plan   = string
+      apply  = string
+      unlock = string
+    })
+    state_keys           = set(string)
+    break_glass_role_arn = string
+  })
+  default = null
+
+  validation {
+    condition     = (var.service != null) == var.provision_service
+    error_message = "service は provision_service が true のときだけ、必ず渡してください。"
+  }
+}
