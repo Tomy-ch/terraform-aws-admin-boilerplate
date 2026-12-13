@@ -702,6 +702,7 @@ state_key_regions contains m[1] if {
 	some address in [apply_policy, plan_policy]
 	r := doc(address)
 	some s in lib.statements(r.body)
+	object.get(s, "Sid", "") in {"ReadStateKey", "DenyStateAndOutputKeyChange"}
 	some x in resources(s)
 	is_string(x)
 	some m in regex.find_all_string_submatch_n(sprintf(`^arn:%s:kms:([a-z]{2}(?:-[a-z]+)+-[0-9]+):%s:key/[^*?/]+$`, [partition, account]), x, 1)
@@ -712,18 +713,27 @@ provider_region := r if {
 	some r in state_key_regions
 }
 
-# 通常の Topic と心拍の schedule は provider の region に置く。
+deny contains msg if {
+	well_formed
+	doc(apply_policy)
+	count(state_key_regions) != 1
+	msg := sprintf("[PLAN-AWP-06] apply と plan の role の inline policy の state の鍵（ReadStateKey・DenyStateAndOutputKeyChange）から、provider の region が1つに決まりません（候補 %v）。region を持つ公開名と Bucket の名前を照合できません", [sort(state_key_regions)])
+}
+
+# 通常の Topic と心拍の schedule は provider の region に置く。audit-evidence の Bucket の名前の region も provider の region で
+# ある。Action によらず、どの Allow の Resource でも見る。
 deny contains msg if {
 	some x in role_allows
 	some r in resources(x.s)
 	some pattern in [
 		sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification$`, [partition, account, name_prefix]),
-		sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(-group)?/%s-ops-heartbeat(/%s-ops-heartbeat)?$`, [partition, account, name_prefix, name_prefix]),
+		sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(?:-group)?/%s-ops-heartbeat(?:/%s-ops-heartbeat)?$`, [partition, account, name_prefix, name_prefix]),
+		sprintf(`^arn:%s:s3:::%s-audit-(?:cfg-|gd-)?%s-([a-z0-9-]+)-an(?:/.*)?$`, [partition, name_prefix, account]),
 	]
 	parts := regex.find_all_string_submatch_n(pattern, r, 1)
 	count(parts) == 1
-	not parts[0][1] == provider_region
-	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が、provider の region（%v）の外の %s を許しています（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, object.get({"r": provider_region}, "r", "決まらない"), r])
+	parts[0][1] != provider_region
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が、provider の region（%s）の外の %s を許しています（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, provider_region, r])
 }
 
 management := endswith(name_prefix, "-admin")
@@ -760,6 +770,7 @@ workload_role_arn(r) if {
 ci_role_arns contains iam_arn("role", c.rc.change.after.name) if {
 	some c in lib.changes
 	c.rc.type == "aws_iam_role"
+	lib.strip_index(c.rc.address) in lib.as_array(object.get(di, "roles", []))
 	n := object.get(c.rc.change.after, "name", "")
 	is_string(n)
 	startswith(n, sprintf("%s-ci-", [name_prefix]))
@@ -782,30 +793,64 @@ pair_allowed("plan", a, r) if {
 	r in ci_role_arns
 }
 
-pair_allowed(_, "iam:getrole", r) if regex.match(sprintf(`^arn:%s:iam::%s:role/aws-service-role/[^*?]+$`, [partition, account]), r)
+slr_arn(service, name) := iam_arn("role", sprintf("aws-service-role/%s/%s", [service, name]))
 
-# 管理アカウントの統制の読み取り（plan の role だけ）: break-glass の role、path を持たない GuardDuty の service-linked role、
-# account status report の role と Bucket（決定3・7）。
-pair_allowed("plan", a, r) if {
-	management
-	a in role_read_actions
-	regex.match(sprintf(`^arn:%s:iam::%s:role/break-glass/[^*?/]+$`, [partition, account]), r)
+# service-linked role への iam:GetRole（Provider は tag を GetRole の応答から読む）。Chatbot と Config の SLR は共有の読み取りの
+# policy、CloudTrail の SLR は security の security-tooling の policy と、管理アカウントの plan の統制の読み取り（使うリージョンの
+# 集合を持つ partition）が持つ。
+pair_allowed(_, "iam:getrole", r) if r in {slr_arn("management.chatbot.amazonaws.com", "AWSServiceRoleForAWSChatbot"), slr_arn("config.amazonaws.com", "AWSServiceRoleForConfig")}
+
+pair_allowed("apply", "iam:getrole", r) if {
+	sprintf("%v", [lib.instance_env]) == "security"
+	r == slr_arn("cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrail")
 }
 
+# 管理アカウントの統制の読み取り（plan の role だけ。決定3・7）。
 pair_allowed("plan", "iam:getrole", r) if {
 	management
-	r == iam_arn("role", "AWSServiceRoleForAmazonGuardDuty")
+	not without_region_set
+	r in {
+		slr_arn("cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrail"),
+		slr_arn("context.cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrailEventContext"),
+		slr_arn("guardduty.amazonaws.com", "AWSServiceRoleForAmazonGuardDuty"),
+		iam_arn("role", "AWSServiceRoleForAmazonGuardDuty"),
+	}
+}
+
+# break-glass の role は、統制の policy の ManageBreakGlassRole が名指す完全な ARN だけ。
+break_glass_role_arns contains x if {
+	some d in lib.readable
+	some s in lib.statements(d.body)
+	object.get(s, "Sid", "") == "ManageBreakGlassRole"
+	some x in resources(s)
+	regex.match(sprintf(`^arn:%s:iam::%s:role/break-glass/[^*?]+$`, [partition, account]), x)
 }
 
 pair_allowed("plan", a, r) if {
 	management
 	a in role_read_actions
+	r in break_glass_role_arns
+}
+
+# account status report の role と Bucket は、apply の role の DenyEc2ReportChange が名指す ARN だけ（ec2_report を受けたときに在る）。
+ec2_report_arns contains x if {
+	r := doc(apply_policy)
+	some s in lib.statements(r.body)
+	object.get(s, "Sid", "") == "DenyEc2ReportChange"
+	some x in resources(s)
+}
+
+pair_allowed("plan", a, r) if {
+	management
+	a in role_read_actions
+	r in ec2_report_arns
 	r == iam_arn("role", sprintf("ec2-report/%s-ec2-report", [project]))
 }
 
 pair_allowed("plan", a, r) if {
 	management
 	a in bucket_config_reads
+	r in ec2_report_arns
 	r == sprintf("arn:%s:s3:::%s-ec2-report-%s-%s-an", [partition, project, account, provider_region])
 }
 
