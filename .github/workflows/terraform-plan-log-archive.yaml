@@ -1,7 +1,7 @@
 name: Terraform Plan log-archive
 
 # log-archive の env の root の plan（規則は README.md の「plan の job」）。pr-gate.yaml が、base が log-archive へ変更を運ぶ線の
-# Pull Request で呼ぶ。log-archive のデプロイブランチへの Pull Request の plan は、deploy-gate.yaml の native の job が報告する。
+# Pull Request で呼ぶ。log-archive のデプロイブランチへの Pull Request の plan は、deploy-gate-log-archive.yaml の native の job が報告する。
 
 on:
   workflow_call:
