@@ -106,7 +106,7 @@ attached(path, address, role) if {
 	is_string(name)
 	ppath := object.get(rc.change.after, "path", "/")
 	is_string(ppath)
-	some c in exclusives
+	some c in all_exclusives
 	c.path == path
 	c.rc.change.after.role_name == role_name(path, role)
 	some a in object.get(c.rc.change.after, "policy_arns", [])
@@ -120,7 +120,14 @@ attached(path, address, role) if {
 	rc.change.after.role == role_name(path, role)
 }
 
-# deployment-identity の module の排他の attachment（CI の role の付与）。ほかの usecase の role の付与を対象にしない。
+# 付与先が決まっている排他の attachment は、module によらず role の名前で照らす。
+all_exclusives contains c if {
+	some c in lib.changes
+	c.rc.type == "aws_iam_role_policy_attachments_exclusive"
+}
+
+# 付与先か一覧が決まらない attachment で落とすのは、deployment-identity の module の中のもの（CI の role の付与）だけに
+# する。ほかの usecase の role の付与を対象にしない。
 di_module := object.get(di, "module", "")
 
 exclusives contains c if {

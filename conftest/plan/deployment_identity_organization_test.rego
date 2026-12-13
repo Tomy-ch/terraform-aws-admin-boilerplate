@@ -309,7 +309,20 @@ test_violation_structure_key_unknown if {
 	others := [rc | some rc in ok_world[0].contents.resource_changes; rc.address != read3]
 	structure := {"address": structures, "type": "terraform_data", "mode": "managed", "change": {"actions": ["update"], "after": {"input": {"governance_5": {"Statement": ok_structure}}}, "after_unknown": {"input": {"governance_read_3": true}}}}
 	w := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(others, [unknown_read3, structure])}}]
-	has(p.deny, "[PLAN-DIORG-00]") with input as w with data.policy_plan as read3_decl
+	msgs := p.deny with input as w with data.policy_plan as read3_decl
+	some msg in msgs
+	startswith(msg, "[PLAN-DIORG-00]")
+	contains(msg, read3)
+	contains(msg, "対応する key も読めません")
+}
+
+# 検査対象の role の排他の attachment を別の module に移しても、付与先が決まっていれば照らす。
+test_violation_attached_from_other_module if {
+	moved := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(
+		[pathed_rc(rc, "/") | some rc in ok_world[0].contents.resource_changes],
+		[plan_role_rc, {"address": "module.other.aws_iam_role_policy_attachments_exclusive.plan", "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": "tabp-admin-ci-plan", "policy_arns": ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5"]}, "after_unknown": {}}}],
+	)}}]
+	has(p.deny, "[PLAN-DIORG-04]") with input as moved with data.policy_plan as plan_role_decl
 }
 
 unlock_exclusive(role_name) := {"address": concat("", [m, "aws_iam_role_policy_attachments_exclusive.this[\"unlock\"]"]), "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": role_name, "policy_arns": [null]}, "after_unknown": {}}}
