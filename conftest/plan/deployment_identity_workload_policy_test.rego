@@ -1312,6 +1312,42 @@ test_pass_named_arns if {
 	count(messages(workload)) == 0
 }
 
+# schedule group の削除は group の中の schedule の DeleteSchedule でも認可されるので、常駐の group の中のすべての schedule への削除だけを受ける。
+test_pass_group_schedules_deletion if {
+	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
+	]}])
+	count(messages(workload)) == 0
+}
+
+test_violation_group_schedules_other_than_deletion if {
+	r := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
+	every a in ["scheduler:UpdateSchedule", "scheduler:GetSchedule", "scheduler:*"] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": a, "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が %s を %s に許しています", [workload_address, lower(a), r]), messages(workload))
+	}
+}
+
+test_violation_group_schedules_outside_resident_groups if {
+	every r in [
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-dev-ops-heartbeat/*",
+		"arn:aws:scheduler:ap-northeast-1:210987654321:schedule/tabp-admin-ops-heartbeat/*",
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/*/*",
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*/*",
+	] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(workload))
+	}
+}
+
+test_violation_group_schedules_outside_provider_region if {
+	r := "arn:aws:scheduler:eu-west-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
+	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": r}])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が、provider の region（ap-northeast-1）の外の %s を許しています", [workload_address, r]), messages(workload))
+}
+
 test_violation_bucket_outside_log_archive if {
 	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"}]))])
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を", [policy_3_address]), messages_for(rcs, decl))
