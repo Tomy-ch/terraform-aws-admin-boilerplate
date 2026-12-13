@@ -38,7 +38,7 @@ scripts/repo-settings/                @Tomy-ch
 .github/workflows/repo-settings.yaml  @Tomy-ch
 
 # Pull Request の gate と線の検証（ADR-0603 決定17・37）、役割ごとの ruleset の宣言（決定35）。検査の paths を狭めても、
-# required を false にしても、gate はその宣言どおりに判定して通る。deploy-gate.yaml と deploy-gate-<env>.yaml の出所の検査は
+# required を false にしても、gate はその宣言どおりに判定して通る。deploy-gate-<env>.yaml の出所の検査は
 # base の commit のコードと宣言で判定するが、job の定義は Pull Request の側のものである（ADR-0603 の保証しないこと）。
 .github/settings/checks.json          @Tomy-ch
 .github/settings/rulesets/            @Tomy-ch
