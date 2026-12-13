@@ -411,18 +411,23 @@ const applyTimedOut = 124
 // Terraform の版を上げたら、この文言が変わっていないかを見直す。
 const lockError = "Error acquiring the state lock"
 
+// runPolicyResult の -decl と -target は、-policy の木の package のうち、掛けた先（reference の入力か、宣言 env_mock_roots
+// の env の root の入力か）の package だけを結果と突き合わせます。掛けた package の一覧（tf-policy extract が書く）とは
+// 独立に、木と宣言から求めます。
 func runPolicyResult(args []string, readFile func(string) ([]byte, error)) (string, error) {
 	fs := flag.NewFlagSet("policy-result", flag.ContinueOnError)
 	namespace := fs.String("namespace", "", "")
 	rego := fs.String("rego", "", "")
 	policy := fs.String("policy", "", "")
+	decl := fs.String("decl", "", "")
+	target := fs.String("target", "", "")
 
 	if err := fs.Parse(args); err != nil {
 		return "", xerrors.Wrap(errUsage, err.Error())
 	}
 
 	single := *namespace != "" || *rego != ""
-	if fs.NArg() != 1 || single == (*policy != "") || single && (*namespace == "" || *rego == "") {
+	if fs.NArg() != 1 || single == (*policy != "") || single && (*namespace == "" || *rego == "") || single && (*decl != "" || *target != "") || (*decl == "") != (*target == "") {
 		return "", errUsage
 	}
 
@@ -441,6 +446,12 @@ func runPolicyResult(args []string, readFile func(string) ([]byte, error)) (stri
 		var err error
 		if rules, err = policyresult.Rules(*policy, readFile); err != nil {
 			return "", err
+		}
+
+		if *target != "" {
+			if rules, err = selectTarget(rules, *decl, *target, readFile); err != nil {
+				return "", err
+			}
 		}
 	}
 
@@ -463,6 +474,66 @@ func runPolicyResult(args []string, readFile func(string) ([]byte, error)) (stri
 	}
 
 	return policyresult.Judge(rules, entries)
+}
+
+// envNamespacePrefix は、宣言 env_mock_roots の env の root の入力にだけ掛ける package の名前の接頭辞です（tf-policy と同じ）。
+const envNamespacePrefix = "plan.env_"
+
+// selectTarget は、rules のうち target に掛ける package だけを返します。reference は envNamespacePrefix で始まらない
+// package、env は宣言（decl の policy_plan.env_mock_roots の namespaces の和）の package です。宣言の package が
+// envNamespacePrefix で始まらないか規則を持たないか、envNamespacePrefix で始まる package が宣言に無いか、target が
+// どちらでもなければ失敗します。
+func selectTarget(rules map[string]int, decl, target string, readFile func(string) ([]byte, error)) (map[string]int, error) {
+	if target != "reference" && target != "env" {
+		return nil, xerrors.Wrap(errUsage, "-target は reference か env です")
+	}
+
+	data, err := readFile(decl)
+	if err != nil {
+		return nil, xerrors.Wrap(errPolicyRules, decl+": ファイルを読めません")
+	}
+
+	var d struct {
+		PolicyPlan struct {
+			EnvMockRoots map[string]struct {
+				Namespaces []string `json:"namespaces"`
+			} `json:"env_mock_roots"`
+		} `json:"policy_plan"`
+	}
+	if err := json.Unmarshal(data, &d); err != nil {
+		return nil, xerrors.Wrap(errPolicyRules, decl+": "+err.Error())
+	}
+
+	env := map[string]bool{}
+
+	for _, r := range d.PolicyPlan.EnvMockRoots {
+		for _, ns := range r.Namespaces {
+			if !strings.HasPrefix(ns, envNamespacePrefix) || rules[ns] == 0 {
+				return nil, xerrors.Wrap(errPolicyRules, decl+": env_mock_roots の "+ns+" は、"+envNamespacePrefix+" で始まり規則を持つ package ではありません")
+			}
+
+			env[ns] = true
+		}
+	}
+
+	selected := map[string]int{}
+
+	for ns, n := range rules {
+		isEnv := strings.HasPrefix(ns, envNamespacePrefix)
+		if isEnv && !env[ns] {
+			return nil, xerrors.Wrap(errPolicyRules, ns+" はどの env の root にも掛かりません（"+decl+" の env_mock_roots に無い）")
+		}
+
+		if isEnv == (target == "env") {
+			selected[ns] = n
+		}
+	}
+
+	if len(selected) == 0 {
+		return nil, xerrors.Wrap(errPolicyRules, target+" に掛ける package が1つもありません")
+	}
+
+	return selected, nil
 }
 
 // fileSHA256 は、ファイルの SHA-256 を base64 で返します。S3 は受け取った本文をこの値と突き合わせ、違えば

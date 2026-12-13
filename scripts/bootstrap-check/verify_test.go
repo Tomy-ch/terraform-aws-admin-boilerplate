@@ -762,7 +762,7 @@ func Test_checkVerify(t *testing.T) {
 
 	// permissionsNG は、permissiveHandler（すべて allowed、委任管理者と IAM Identity Center の policy は付いていない）に対して、allowed を
 	// 期待しない行の数を区分ごとに表と独立に数えた和。
-	permissionsNG := 15 + // S3 と IAM
+	permissionsNG := 16 + // S3 と IAM
 		12 + // state の鍵
 		18 + 22 + // 統制の構成物（条件つきを含む）
 		12 + // 委任管理者の指定（条件つきは走らない）
@@ -784,9 +784,9 @@ func Test_checkVerify(t *testing.T) {
 		{verifyOptions{stage: "stage4", executor: "bob"}, "# 結果: 29 件のうち NG 28 件"},
 		{verifyOptions{stage: "permissions"}, "# 結果: " + strconv.Itoa(permissionsBase+governanceGated+workloadGatedCount+budgetsGatedCount) + " 件のうち NG " + strconv.Itoa(permissionsNG) + " 件（確かめていない区分 2）"},
 		{verifyOptions{stage: "stage5"}, "# 結果: 5 件のうち NG 4 件"},
-		{verifyOptions{stage: "output-policy", policySource: "live"}, "# 結果: 13 件のうち NG 7 件"},
+		{verifyOptions{stage: "output-policy", policySource: "live"}, "# 結果: 14 件のうち NG 8 件"},
 		{verifyOptions{stage: "iam-users"}, "# 結果: 6 件のうち NG 6 件"},
-		{verifyOptions{stage: "output-policy", policySource: "reference", referenceDir: testReferenceDir}, "# 結果: 13 件のうち NG 7 件"},
+		{verifyOptions{stage: "output-policy", policySource: "reference", referenceDir: testReferenceDir}, "# 結果: 14 件のうち NG 8 件"},
 	} {
 		o := tc.o
 		t.Run(o.stage+o.executor+o.policySource+" は読むだけの操作（get-・list-・describe-・head-・simulate-）しか呼ばない", func(t *testing.T) {
