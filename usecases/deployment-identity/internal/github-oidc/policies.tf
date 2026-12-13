@@ -1099,9 +1099,7 @@ locals {
     },
   ] : s if local.ec2_report]
   # deployment-identity/ADR-0201 決定5。
-  ec2_report_deny_statements = [for s in [
-    { Sid = "DenyEc2ReportChange", Effect = "Deny", Action = "*", Resource = [local.ec2_report_input.role_arn, local.ec2_report_input.bucket_arn, "${local.ec2_report_input.bucket_arn}/*"] },
-  ] : s if local.ec2_report]
+  ec2_report_protected_arns = local.ec2_report ? [local.ec2_report_input.role_arn, local.ec2_report_input.bucket_arn, "${local.ec2_report_input.bucket_arn}/*"] : []
 
   governance_wildcard_write_actions = [
     "iam:DeleteAccountPasswordPolicy",
@@ -2408,29 +2406,29 @@ locals {
     ["sts:AssumeRoot"],
   )
 
-  # apply の role の Deny（deployment-identity/ADR-0201 決定5）。
-  bootstrap_deny_statements = concat([
-    { Sid = "DenyIdentityChange", Effect = "Deny", Action = "*", Resource = concat(local.ci_arn_patterns, [aws_iam_openid_connect_provider.github.arn]) },
-    { Sid = "DenyIdentityStateChange", Effect = "Deny", Action = "*", Resource = [local.identity_state_key, "${local.identity_state_key}.tflock"] },
-    { Sid = "DenyStateBucketChange", Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-    { Sid = "DenyStateVersionDeletion", Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-    { Sid = "DenyPlanOutputChange", Effect = "Deny", Action = "*", Resource = [var.plan_output_bucket_arn, "${var.plan_output_bucket_arn}/*"] },
-    { Sid = "DenyApplyOutputBucketChange", Effect = "Deny", Action = "*", Resource = var.apply_output_bucket_arn },
-    { Sid = "DenyApplyOutputChange", Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
+  # apply の role と boundary が共有する Deny（deployment-identity/ADR-0201 決定5・15）。boundary を決定21 の 90% に収めるため、
+  # Sid を付けず、Action が "*" で条件の無い拒否は Resource を1つの文に連ねる。
+  bootstrap_deny_statements = [
+    {
+      Effect = "Deny"
+      Action = "*"
+      Resource = concat(
+        local.ci_arn_patterns, [aws_iam_openid_connect_provider.github.arn],
+        [local.identity_state_key, "${local.identity_state_key}.tflock"],
+        [var.plan_output_bucket_arn, "${var.plan_output_bucket_arn}/*", var.apply_output_bucket_arn],
+        [for p in local.break_glass_arn_prefixes : "${p}*"],
+        # Identity Center が管理アカウントに作る role と SAML provider。path と名前の接頭辞は Identity Center が固定で付ける。
+        local.management ? [local.identity_center_principals_parameter_arn, "${local.iam_arn_prefix}:role/aws-reserved/sso.amazonaws.com/*", "${local.iam_arn_prefix}:saml-provider/AWSSSO_*"] : [],
+        local.ec2_report_protected_arns,
+      )
+    },
+    { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
+    { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
+    { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
     # kms:* にすると、Key Policy が role を名指して許す暗号操作まで塞ぐ。
-    { Sid = "DenyStateAndOutputKeyChange", Effect = "Deny", Action = local.state_key_administration_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-    { Sid = "DenyGovernanceChange", Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
-    { Sid = "DenyBreakGlassChange", Effect = "Deny", Action = "*", Resource = [for p in local.break_glass_arn_prefixes : "${p}*"] },
-    ], [for s in [
-      { Sid = "DenyIdentityCenterPrincipalsChange", Effect = "Deny", Action = "*", Resource = local.identity_center_principals_parameter_arn },
-      # Identity Center が管理アカウントに作る role と SAML provider。path と名前の接頭辞は Identity Center が固定で付ける。
-      {
-        Sid      = "DenyIdentityCenterRoleChange"
-        Effect   = "Deny"
-        Action   = "*"
-        Resource = ["${local.iam_arn_prefix}:role/aws-reserved/sso.amazonaws.com/*", "${local.iam_arn_prefix}:saml-provider/AWSSSO_*"]
-      },
-  ] : s if local.management], local.ec2_report_deny_statements)
+    { Effect = "Deny", Action = local.state_key_administration_actions, Resource = [var.state_key_arn, var.output_key_arn] },
+    { Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
+  ]
 
   statements = {
     plan = concat(
@@ -2546,7 +2544,7 @@ resource "aws_iam_role_policy" "apply_identity" {
       error_message = "output_key_arn が、role と同じ partition・リージョン・アカウントの鍵ではありません。"
     }
 
-    # apply の role の DenyBreakGlassChange は path の pattern なので、その外の ARN には効かない。
+    # apply の role の break-glass の Deny は path の pattern なので、その外の ARN には効かない。
     precondition {
       condition     = length(var.break_glass_arns) > 0 && alltrue([for a in var.break_glass_arns : anytrue([for p in local.break_glass_arn_prefixes : startswith(a, p)])])
       error_message = "break_glass_arns が空か、role と同じ partition・アカウントの、path が /break-glass/ の IAM user・group・role の ARN ではありません。"

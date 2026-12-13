@@ -146,7 +146,7 @@ apply_policy := [
 	{"Sid": "WriteWorkloadState", "Effect": "Allow", "Action": ["s3:GetObject", "s3:PutObject"], "Resource": workload_keys[0]},
 	{"Sid": "LockWorkloadState", "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"], "Resource": workload_keys[1]},
 	{"Sid": "WriteWorkloadApplyOutput", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/apply/*", [ab])},
-	{"Sid": "DenyIdentityStateChange", "Effect": "Deny", "Action": "*", "Resource": identity_keys},
+	{"Effect": "Deny", "Action": "*", "Resource": identity_keys},
 ]
 
 unlock_policy(keys) := [
