@@ -74,7 +74,7 @@ variable "guardduty" {
   }
 
   validation {
-    condition     = var.guardduty == null || (alltrue([for a in try(var.guardduty.finding_account_ids, []) : can(regex("^[0-9]{12}$", a))]) && contains(try(var.guardduty.finding_account_ids, []), try(var.guardduty.account_id, "")))
+    condition     = var.guardduty == null || try(alltrue([for a in var.guardduty.finding_account_ids : can(regex("^[0-9]{12}$", a))]) && contains(var.guardduty.finding_account_ids, var.guardduty.account_id), false)
     error_message = "guardduty.finding_account_ids は12桁のアカウントの ID の集合で、guardduty.account_id を含めてください。"
   }
 }

@@ -93,7 +93,7 @@ variable "writers" {
 
   # 書き出しの key は finding のアカウントの prefix を持つので、委任管理者自身の finding の prefix も複製する（audit-evidence/ADR-0106 決定3）。
   validation {
-    condition     = alltrue([for g in var.writers.guardduty == null ? [] : [var.writers.guardduty] : alltrue([for a in g.finding_account_ids : can(regex("^[0-9]{12}$", a))]) && contains(g.finding_account_ids, g.account_id)])
+    condition     = alltrue([for g in var.writers.guardduty == null ? [] : [var.writers.guardduty] : try(alltrue([for a in g.finding_account_ids : can(regex("^[0-9]{12}$", a))]) && contains(g.finding_account_ids, g.account_id), false)])
     error_message = "writers.guardduty.finding_account_ids は12桁のアカウントの ID の集合で、writers.guardduty.account_id を含めてください。"
   }
 }

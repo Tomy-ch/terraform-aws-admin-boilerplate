@@ -106,7 +106,7 @@ variable "writers" {
 
   # 形は usecase の入力 writers.guardduty.finding_account_ids と同じにする。
   validation {
-    condition     = alltrue([for g in var.writers.guardduty == null ? [] : [var.writers.guardduty] : alltrue([for a in g.finding_account_ids : can(regex("^[0-9]{12}$", a))]) && contains(g.finding_account_ids, g.account_id)])
+    condition     = alltrue([for g in var.writers.guardduty == null ? [] : [var.writers.guardduty] : try(alltrue([for a in g.finding_account_ids : can(regex("^[0-9]{12}$", a))]) && contains(g.finding_account_ids, g.account_id), false)])
     error_message = "writers.guardduty.finding_account_ids は12桁のアカウントの ID の集合で、writers.guardduty.account_id を含めてください。"
   }
 }
