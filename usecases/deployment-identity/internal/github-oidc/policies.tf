@@ -157,7 +157,7 @@ locals {
   # 統制の構成物（organization-baseline）は管理アカウントの identity root だけが持つ（deployment-identity/ADR-0201 決定3）。
   management = var.env == "admin"
 
-  # 組織の ID は作る前に決まらないので、Organizations の ARN は pattern で書く（deployment-identity/ADR-0201 決定4）。
+  # 作る前の構成物は組織の ID が決まらないので、その Organizations の ARN は pattern で書く（deployment-identity/ADR-0201 決定4）。
   org_arn_prefix = "arn:${data.aws_partition.current.partition}:organizations::${data.aws_caller_identity.current.account_id}"
   org_root_arns  = ["${local.org_arn_prefix}:root/o-*/r-*"]
   org_ou_arns    = ["${local.org_arn_prefix}:ou/o-*/ou-*"]
@@ -1267,9 +1267,7 @@ locals {
     # 評価されるので、作成の直後の Read と、消えた role の refresh のために両方の ARN を与える。
     [for s in [{ Sid = "ReadGuardDutyServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = [local.guardduty_slr_arn, "${local.iam_arn_prefix}:role/AWSServiceRoleForAmazonGuardDuty"] }] : s if local.baseline_supported],
   ) : s if local.management]
-  # 使うリージョンの外の拒否を policy の中にも置き、付けた時点から、inline policy と -governance-2 の Deny を待たずに効かせる。
-  # 既存の OU・アカウント・policy の読み取り。完全な ARN だけを、plan と apply-identity の role が共有する policy に置く（決定4）。
-  # 対象が無い文は置かない。
+  # 既存の OU・アカウント・policy の完全な ARN の読み取り（決定4・21）。
   organization_read_statements = [for s in [
     {
       Sid      = "ReadOrganizationalUnitsByArn"
@@ -1285,6 +1283,7 @@ locals {
     },
     { Sid = "ReadMemberAccountsByArn", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = local.org_existing_account },
   ] : s if local.management && length(s.Resource) > 0]
+  # 使うリージョンの外の拒否を policy の中にも置き、付けた時点から、inline policy と -governance-2 の Deny を待たずに効かせる。
   delegated_admin_read_3_statements = concat(
     local.delegated_admin_read_statements,
     [for a in local.macie_read_actions : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" } if local.baseline_supported && local.management],

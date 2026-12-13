@@ -2126,7 +2126,7 @@ run "policy_length" {
   state_key = "policy_length"
 
   variables {
-    # 組織の構成物の ARN。policy は、今の17より多い24で長さを測る。
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -2333,7 +2333,7 @@ run "policy_length_governance_read" {
   state_key = "policy_length_governance_read"
 
   variables {
-    # 組織の構成物の ARN。policy は、今の17より多い24で長さを測る。
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -2408,7 +2408,7 @@ run "policy_length_governance_read_aws" {
   state_key = "policy_length_governance_read_aws"
 
   variables {
-    # 組織の構成物の ARN。policy は、今の17より多い24で長さを測る。
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
@@ -2493,7 +2493,7 @@ run "policy_length_outside_admin" {
   }
 
   variables {
-    # 組織の構成物の ARN。policy は、今の17より多い24で長さを測る。
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -3096,7 +3096,7 @@ run "policy_length_security" {
   }
 
   variables {
-    # 組織の構成物の ARN。policy は、今の17より多い24で長さを測る。
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -3514,7 +3514,7 @@ run "policy_length_image_registry" {
   }
 
   variables {
-    # 組織の構成物の ARN。policy は、今の17より多い24で長さを測る。
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
@@ -6699,6 +6699,7 @@ run "governance_follows_data_sources" {
   }
 }
 
+# us-east-1 は provider の region と重ねず、aws の partition の外では足さない（repository-wide/ADR-0208 決定4・5）。
 run "workload_regions_in_us_east_1" {
   command   = apply
   state_key = "workload_regions_in_us_east_1"
@@ -7524,6 +7525,7 @@ run "identity_center_policies" {
   }
 }
 
+# 管理アカウントへの割当の role の path は、identity source が us-east-1 のとき region を持たない（IAM Identity Center User Guide）。
 run "identity_center_role_path_in_us_east_1" {
   command = apply
 
