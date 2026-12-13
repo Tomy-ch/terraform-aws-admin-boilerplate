@@ -181,10 +181,21 @@ func Test_runShard(t *testing.T) {
 		assert.NoFileExists(t, log)
 	})
 
+	t.Run("opa parse の出力が空なら、ファイルを名指して opa test を起動せずに ErrRead", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		t.Setenv("FAKE_OPA_PARSE", "")
+		err := runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, repo(t, nil), ciEnv{})
+		require.ErrorIs(t, err, regotest.ErrRead)
+		assert.ErrorContains(t, err, "p_test.rego")
+		assert.NoFileExists(t, log)
+	})
+
 	t.Run("テストの rego が0件なら、構文木も opa test も起動せずに ErrNoInput", func(t *testing.T) {
 		log := fakeTools(t, "[]")
 		root := tree(t, map[string]string{"conftest/plan/lib/l.rego": "package plan.lib\n\nx := 1\n", timeoutDecl: "# 上限\n\nPOLICY_TEST_TIMEOUT = 60s\n"})
-		require.ErrorIs(t, runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, root, ciEnv{}), regotest.ErrNoInput)
+		err := runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, root, ciEnv{})
+		require.ErrorIs(t, err, regotest.ErrNoInput)
+		assert.ErrorContains(t, err, "テストの rego が0件です")
 		assert.NoFileExists(t, log+".parse")
 		assert.NoFileExists(t, log)
 	})

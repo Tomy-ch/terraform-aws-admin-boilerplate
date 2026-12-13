@@ -68,16 +68,24 @@ func Test_runRegoTests(t *testing.T) {
 		assert.Contains(t, out.String(), "ID RO001 に test_RO001_deny_* のテストがありません")
 	})
 
-	t.Run("テストの rego の Conftest の判定の名前の規則を、ファイルと行で違反に出す", func(t *testing.T) {
+	t.Run("テストの rego の Conftest の判定の名前の規則を、ファイルごとに行と理由で違反に出す", func(t *testing.T) {
 		t.Parallel()
 		repo, p := setup(t, policyOK, policyTestOK, reportOK)
+		const other = "package infra_code\n# sub\n"
+		writeFile(t, filepath.Join(repo, "conftest/hcl/sub/b_test.rego"), other)
+		parsed := map[string]string{
+			policyTestOK: `{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_only"}],"location":{"row":5}}}]}`,
+			other:        `{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"warn"}],"location":{"row":2}}},{"head":{"ref":[{"type":"var","value":"test_x"}],"location":{"row":4}}}]}`,
+		}
 		var out bytes.Buffer
 		err := runRegoTests([]string{"-policy", "conftest/hcl", "-report", p, "-namespaces", "infra_code"}, repo, &out,
-			parseFixed(`{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_only"}],"location":{"row":5}}}]}`))
+			func(src string) ([]byte, error) { return []byte(parsed[src]), nil })
 		require.ErrorIs(t, err, errViolations)
-		assert.Contains(t, out.String(), "a_test.rego")
-		assert.Contains(t, out.String(), ":5")
-		assert.Contains(t, out.String(), "テストの rego に、Conftest が判定の規則として評価する名前（deny|violation|warn）の規則があります（名前を変える）")
+		const msg = "テストの rego に、Conftest が判定の規則として評価する名前（deny|violation|warn）の規則があります（名前を変える）"
+		base := filepath.ToSlash(filepath.Join(repo, "conftest/hcl"))
+		assert.Contains(t, out.String(), "  "+base+"/a_test.rego\n    :5  "+msg)
+		assert.Contains(t, out.String(), "  "+base+"/sub/b_test.rego\n    :2  "+msg)
+		assert.Equal(t, 2, strings.Count(out.String(), msg))
 	})
 
 	t.Run("テストの rego の構文木を読めなければ、ErrParse で止める", func(t *testing.T) {

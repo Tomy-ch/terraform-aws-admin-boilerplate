@@ -28,8 +28,9 @@ func Test_checkCode(t *testing.T) {
 
 	t.Run("tool.go が opa parse を output に直接渡し、output が cmd.Stdin に代入しても違反にしない", func(t *testing.T) {
 		t.Parallel()
-		src := strings.Replace(fixtureTool, "\tcmd.Dir = dir\n", "\tcmd.Dir = dir\n\tcmd.Stdin = nil\n", 1) +
-			"\nfunc p(dir string) ([]byte, error) { return output(exec.Command(\"opa\", \"parse\", \"--format\", \"json\"), dir) }\n"
+		withStdin := strings.Replace(fixtureTool, "\tcmd.Dir = dir\n", "\tcmd.Dir = dir\n\tcmd.Stdin = nil\n", 1)
+		require.NotEqual(t, fixtureTool, withStdin, "output に cmd.Stdin の代入を足せていない")
+		src := withStdin + "\nfunc p(ctx context.Context, dir string) ([]byte, error) {\n\treturn output(exec.CommandContext(ctx, \"opa\", \"parse\", \"--format\", \"json\"), dir)\n}\n"
 		violations, _, err := checkCode(fixture(t, map[string]string{"scripts/policy-rego/tool.go": src}))
 		require.NoError(t, err)
 		assert.Empty(t, violations)

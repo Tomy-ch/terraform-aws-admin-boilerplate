@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 )
 
 // tree は files（`/` 区切りの相対パスから中身）を一時ディレクトリに置き、そのパスを返す。
@@ -54,15 +56,15 @@ func fakeTools(t *testing.T, opaReport string) string {
 	log := filepath.Join(dir, "opa.log")
 	reportFile := filepath.Join(dir, "report.json")
 	require.NoError(t, os.WriteFile(reportFile, []byte(opaReport), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "opa"), []byte(`#!/bin/sh
+	fakeexec.Write(t, filepath.Join(dir, "opa"), `#!/bin/sh
 case "$1" in
 version) printf '%s' "$FAKE_OPA_VERSION" ;;
 test) echo "$@" > "$FAKE_OPA_LOG"; cat "$FAKE_OPA_REPORT"; exit "${FAKE_OPA_EXIT:-0}" ;;
 parse) echo "$@" > "$FAKE_OPA_LOG.parse"; cat >> "$FAKE_OPA_LOG.stdin"; printf '%s' "$FAKE_OPA_PARSE"; exit "${FAKE_OPA_PARSE_EXIT:-0}" ;;
 *) exit 9 ;;
 esac
-`), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "conftest"), []byte("#!/bin/sh\nprintf '%s' \"$FAKE_CONFTEST_VERSION\"\n"), 0o700))
+`, 0o700)
+	fakeexec.Write(t, filepath.Join(dir, "conftest"), "#!/bin/sh\nprintf '%s' \"$FAKE_CONFTEST_VERSION\"\n", 0o700)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_OPA_VERSION", opaOut)
 	t.Setenv("FAKE_CONFTEST_VERSION", conftestOut)
