@@ -81,20 +81,28 @@ locals {
   # Key Policy が role の ARN を名指す許可も boundary の暗黙の拒否に掛かるので、その role が使う Bucket の object の S3 経由の暗号操作を
   # boundary にだけ置く（object ごとの限定は鍵の Key Policy が持つ）。鍵の ARN を名指すと boundary が鍵の作成を待ち、鍵の Key Policy が
   # 名指す role と循環するので key/* にする。本リポジトリの鍵は下の Deny が拒む。
-  service_crypto_scope = {
-    plan   = { actions = ["kms:Decrypt", "kms:GenerateDataKey"], buckets = ["state", "plan"] }
-    apply  = { actions = ["kms:Decrypt", "kms:GenerateDataKey"], buckets = ["state", "apply"] }
-    unlock = { actions = ["kms:Decrypt"], buckets = ["state"] }
-  }
-  service_boundary_crypto = { for r, c in local.service_crypto_scope : r => {
+  # 役割ごとの暗号操作の上限は、鍵の Key Policy の役割ごとの許可と同じ object に限る（state-backend/ADR-0002 決定7）。
+  service_crypto_scope = local.service_provisioned ? {
+    plan = [
+      { actions = ["kms:Decrypt"], objects = local.service_state_objects },
+      { actions = ["kms:Decrypt", "kms:GenerateDataKey"], objects = ["${local.service_plan_bucket_arn}/branch/*", "${local.service_plan_bucket_arn}/pr/*"] },
+    ]
+    apply = [
+      { actions = ["kms:Decrypt", "kms:GenerateDataKey"], objects = sort(concat(local.service_state_objects, local.service_lock_objects, ["${local.service_apply_bucket_arn}/apply/*"])) },
+    ]
+    unlock = [
+      { actions = ["kms:Decrypt"], objects = local.service_lock_objects },
+    ]
+  } : {}
+  service_boundary_crypto = { for r, cs in local.service_crypto_scope : r => [for c in cs : {
     Effect   = "Allow"
     Action   = c.actions
     Resource = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
     Condition = {
       StringEquals = { "kms:ViaService" = "s3.${data.aws_region.current.region}.amazonaws.com" }
-      StringLike   = { "kms:EncryptionContext:aws:s3:arn" = [for b in c.buckets : "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names[b]}/*"] }
+      StringLike   = { "kms:EncryptionContext:aws:s3:arn" = c.objects }
     }
-  } if local.service_provisioned }
+  }] }
   service_boundary_deny = [
     {
       Effect = "Deny"
@@ -117,7 +125,7 @@ resource "aws_iam_policy" "service_boundary" {
   name = "${var.name_prefix}-ci-service-${each.key}-boundary"
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = concat(local.service_boundary_allow[each.key], [local.service_boundary_crypto[each.key]], local.service_boundary_deny)
+    Statement = concat(local.service_boundary_allow[each.key], local.service_boundary_crypto[each.key], local.service_boundary_deny)
   })
 
   depends_on = [aws_iam_role_policy_attachment.manage]

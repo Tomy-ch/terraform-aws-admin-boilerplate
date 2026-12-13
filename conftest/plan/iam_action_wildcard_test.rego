@@ -118,6 +118,26 @@ test_violation_crypto_in_service_boundary_without_via_service if {
 	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
 }
 
+# 役割の key を持たない address（読み取りの policy など）を宣言に混ぜても、例外にならない。
+test_violation_crypto_in_service_boundary_declared_for_other_policy if {
+	other := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
+}
+
+# S3 のほかのサービスを経た暗号操作と、暗号化コンテキストを欠く文は外さない。
+test_violation_crypto_in_service_boundary_other_shapes if {
+	every s in [
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "sns.ap-northeast-1.amazonaws.com"}]),
+		json.patch(via_s3_service, [{"op": "remove", "path": "/Condition/StringLike"}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["*"]}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:Encrypt"]}]),
+	] {
+		rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [s]})
+		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
+	}
+}
+
 test_violation_crypto_in_undeclared_service_boundary if {
 	rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [via_s3_service]})
 	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": []}

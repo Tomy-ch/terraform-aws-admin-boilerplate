@@ -682,20 +682,24 @@ run "service_ci_roles" {
     error_message = "boundary が本リポジトリの state と CI の構成物か、boundary の解除を拒んでいません。"
   }
 
-  # 各 boundary の Allow は、その role の inline の Allow を Effect・Resource・Condition の同じ組でまとめたものと、その role が使う Bucket の
-  # object の S3 経由の暗号操作だけ。ほかの role の権限を含まない。
+  # 各 boundary の Allow は、その role の inline の Allow を Effect・Resource・Condition の同じ組でまとめたものと、Key Policy がその role に
+  # 許す object と同じ object の S3 経由の暗号操作だけ。ほかの role の権限を含まない。
   assert {
     condition = { for k, b in aws_iam_policy.service_boundary : k => sort([for st in jsondecode(b.policy).Statement : jsonencode(st) if st.Effect == "Allow"]) } == { for k, rp in aws_iam_role_policy.service : k => sort(concat(
       [for g, acts in { for st in jsondecode(rp.policy).Statement : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => flatten([st.Action])... } :
       jsonencode(merge({ for kk, v in jsondecode(g) : kk => v if v != null }, { Action = sort(distinct(flatten(acts))) }))],
-      [jsonencode({
-        Effect   = "Allow"
-        Action   = k == "unlock" ? ["kms:Decrypt"] : ["kms:Decrypt", "kms:GenerateDataKey"]
-        Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
-        Condition = {
-          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = [for n in { plan = ["tfstate", "tfplan"], apply = ["tfstate", "tfapply"], unlock = ["tfstate"] }[k] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an/*"] }
-        }
+      [for c in {
+        plan   = [[["kms:Decrypt"], ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"]], [["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]]]
+        apply  = [[["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]]]
+        unlock = [[["kms:Decrypt"], ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]]]
+        }[k] : jsonencode({
+          Effect   = "Allow"
+          Action   = c[0]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
+            StringLike   = { "kms:EncryptionContext:aws:s3:arn" = c[1] }
+          }
       })],
     )) }
     error_message = "役割ごとの boundary の Allow が、その role の inline の Allow と暗号操作の上限と一致しません。"

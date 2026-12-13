@@ -80,6 +80,7 @@ deny contains msg if {
 	some c in lib.crypto_actions
 	glob.match(a, null, c)
 	not boundary_via_service(r, s)
+	not service_boundary_via_s3(r, s)
 	not cross_account_key_reader(r, s)
 	msg := sprintf("[PLAN-IAM-04] %s: %s の %s が KMS の暗号操作 %s を IAM で許可しています。鍵の Key Policy で principal を名指してください", [r.document.path, r.document.address, r.document.attr, c])
 }
@@ -90,14 +91,38 @@ deny contains msg if {
 # Resource は鍵の ARN だけ。SNS の組は SNS Developer Guide の例、logs の組は CloudWatch Logs User Guide の例、s3 の組は
 # Amazon S3 User Guide「Troubleshooting replication」の複製の role の組（audit-evidence/ADR-0201 決定1）を列挙したもの。
 # instance ごとの boundary は、宣言の address を instance の接頭辞へ付け替えて読む（lib/instances.rego）。
-boundary_addresses := {lib.rebase(a, i) | some _, a in object.get(object.get(object.get(data.policy_plan, "deployment_identity", {}), "workload", {}), "boundaries", {}); some i in lib.instances} | service_boundary_addresses
+boundary_addresses := {lib.rebase(a, i) | some _, a in object.get(object.get(object.get(data.policy_plan, "deployment_identity", {}), "workload", {}), "boundaries", {}); some i in lib.instances}
 
 # サービス基盤のリポジトリの CI の役割ごとの boundary（deployment_identity.service_boundary_policies。deployment-identity/ADR-0003
-# 決定5）。Key Policy が role の ARN を名指す復号も boundary に掛かるので、S3 を経た暗号操作の上限を置く。
+# 決定5）。Key Policy が role の ARN を名指す復号も boundary に掛かるので、S3 を経た暗号操作の上限だけを外す。宣言は役割の key を
+# 持つ3つの boundary の address に限り、文は S3 の1つの kms:ViaService と、object の暗号化コンテキストの StringLike を必ず持つ。
 service_boundary_addresses := {lib.rebase(a, i) |
 	some a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "service_boundary_policies", [])
 	is_string(a)
+	regex.match(`\.aws_iam_policy\.service_boundary\["(plan|apply|unlock)"\]$`, a)
 	some i in lib.instances
+}
+
+service_boundary_via_s3(r, s) if {
+	r.document.type == "aws_iam_policy"
+	r.document.address in service_boundary_addresses
+	object.keys(s) == {"Effect", "Action", "Resource", "Condition"}
+	object.keys(s.Condition) == {"StringEquals", "StringLike"}
+	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
+	is_string(s.Condition.StringEquals["kms:ViaService"])
+	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
+	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
+	contexts := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+	count(contexts) > 0
+	every c in contexts {
+		is_string(c)
+		regex.match(`^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]+/.+$`, c)
+	}
+	every a in lib.lower_all(s.Action) {
+		a in {"kms:decrypt", "kms:generatedatakey"}
+	}
+	is_string(s.Resource)
+	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/`, s.Resource)
 }
 
 via_service_actions := {
