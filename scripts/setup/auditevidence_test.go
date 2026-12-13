@@ -3914,3 +3914,80 @@ func Test_checkAuditObjectRetention(t *testing.T) {
 func xerrorsWrapFailed(line string) error {
 	return xerrors.Wrap(errAWSFailed, "aws x: "+line)
 }
+
+func Test_ruleIDsMatch(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landingRules: []string{"guardduty-to-vault-111111111111", "guardduty-to-vault-333333333333"}}
+	rule := func(id string) replicationRule { return replicationRule{ID: id} }
+
+	t.Run("並びによらず、ID の集合がちょうど一致すれば真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, ruleIDsMatch([]replicationRule{rule("guardduty-to-vault-333333333333"), rule("guardduty-to-vault-111111111111")}, v))
+	})
+
+	for name, rules := range map[string][]replicationRule{
+		"0件":         nil,
+		"1つ欠ける":      {rule("guardduty-to-vault-111111111111")},
+		"余分が在る":      {rule("guardduty-to-vault-111111111111"), rule("guardduty-to-vault-333333333333"), rule("guardduty-to-vault-999999999999")},
+		"同じ ID が重なる": {rule("guardduty-to-vault-111111111111"), rule("guardduty-to-vault-111111111111")},
+		"別の ID":      {rule("guardduty-to-vault-111111111111"), rule("guardduty-to-vault")},
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, ruleIDsMatch(rules, v))
+		})
+	}
+}
+
+func Test_checkGuardDutyPrefixes(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landing: gdRetry(auditLanding)}
+	ids := map[string]string{"log-archive": auditLA, "security": auditSecurity}
+	run := func(t *testing.T, r awsResult) (string, error) {
+		t.Helper()
+
+		var out bytes.Buffer
+
+		rep := newReport(&out, "x")
+		err := checkGuardDutyPrefixes(testClient(newFakeAWS(t, map[string]awsResult{gdListPrefixes: r})), rep, v, ids)
+
+		return out.String(), err
+	}
+
+	t.Run("prefix がどれも対応表のアカウントなら通す", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, prefixesOf(auditSecurity, auditLA))
+		require.NoError(t, err)
+		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 0 件）")
+	})
+
+	t.Run("prefix が無くても通す", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, ok(`{"IsTruncated":false}`))
+		require.NoError(t, err)
+		assert.Contains(t, out, "（対応表の外 0 件）")
+	})
+
+	t.Run("対応表の外の prefix を数え、ID を出さない", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, prefixesOf(auditSecurity, "999999999999", "888888888888"))
+		require.NoError(t, err)
+		assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 2 件）")
+		assert.NotContains(t, out, "999999999999")
+	})
+
+	t.Run("読み取りが落ちれば errAWSFailed で、Bucket の名前を載せない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, fail(t, "An error occurred (AccessDenied) when calling the ListObjectsV2 operation: denied on "+gdRetry(auditLanding)))
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.NotContains(t, err.Error(), gdRetry(auditLanding))
+	})
+}
