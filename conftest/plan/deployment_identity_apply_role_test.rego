@@ -418,6 +418,21 @@ test_violation_unclassified_type if {
 	fixture.has("[PLAN-APPLY-02] bootstrap の構成物 module.state_backend.module.logs.aws_cloudwatch_log_group.this の型", messages_for(rcs, decl))
 }
 
+test_no_violation_builtin_terraform_data if {
+	rc := object.union(res("terraform_data", sprintf("%sterraform_data.policy_structures[0]", [g]), {"input": {}}), {"provider_name": "terraform.io/builtin/terraform"})
+	msgs := messages_for(array.concat(world(valid_statements), [rc]), decl)
+	not fixture.has("[PLAN-APPLY-02] bootstrap の構成物", msgs)
+	count(msgs) == count(messages_for(world(valid_statements), decl))
+}
+
+# 除くのは組み込みの provider の resource だけで、型の名前では除かない。
+test_violation_terraform_data_other_provider if {
+	every provider in [{"provider_name": "registry.terraform.io/hashicorp/aws"}, {}] {
+		rc := object.union(res("terraform_data", sprintf("%sterraform_data.policy_structures[0]", [g]), {"input": {}}), provider)
+		fixture.has("[PLAN-APPLY-02] bootstrap の構成物 module.deployment_identity.", messages_for(array.concat(world(valid_statements), [rc]), decl))
+	}
+}
+
 test_violation_covered_by_points_outside if {
 	every c in [
 		["module.state_backend.module.s3.aws_s3_bucket_versioning.this", {"bucket": "other-bucket"}],

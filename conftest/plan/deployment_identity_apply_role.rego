@@ -150,10 +150,12 @@ in_scope(address) if {
 	startswith(address, m)
 }
 
+# terraform_data（provider は Terraform の組み込み）は AWS の resource を作らず、apply の role が変えうる構成物を持たない。
 resources contains c.rc if {
 	well_formed_bootstrap
 	some c in lib.changes
 	in_scope(c.rc.address)
+	object.get(c.rc, "provider_name", "") != "terraform.io/builtin/terraform"
 }
 
 class_of(type) := types[type].class
