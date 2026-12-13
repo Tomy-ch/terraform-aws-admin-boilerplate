@@ -327,6 +327,7 @@ func Test_gateVerdict(t *testing.T) {
 		require.ErrorIs(t, err, errLock)
 		assert.Equal(t, 1, w.called("/actions/runs/700/attempts/2/jobs"))
 		assert.Zero(t, w.called("/actions/runs/700/attempts/1/jobs"))
+		assert.Zero(t, w.called("/actions/runs/700/artifacts"), "取り消された job を見た時点で、artifact の一覧へ進まない")
 		assert.Zero(t, w.called("/zip"))
 	})
 

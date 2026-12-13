@@ -164,11 +164,14 @@ func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 
 // samePagedQuery は、u が prefix の一覧の URL で、頁の番号（page）を除く問いが first と同じかを返します。
 func samePagedQuery(u, prefix, first string) bool {
-	rest, ok := strings.CutPrefix(u, prefix)
-	if !ok {
+	if !strings.HasPrefix(u, prefix) {
 		return false
 	}
-	q, err := url.ParseQuery(rest)
+	parsed, err := url.Parse(u)
+	if err != nil || parsed.Fragment != "" || strings.Contains(u, "#") {
+		return false
+	}
+	q, err := url.ParseQuery(parsed.RawQuery)
 	if err != nil {
 		return false
 	}

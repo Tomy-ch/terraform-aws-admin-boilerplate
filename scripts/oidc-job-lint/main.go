@@ -2392,18 +2392,18 @@ func checkUpstream(job workflow.Job, jobs []workflow.Job, finding func(int, stri
 	return findings
 }
 
-// mentionsLock は、job の step の run: の値が promotion-lock-gate を含むかを返します。値は YAML として読むので、引用符と
-// エスケープの書き方に依らない。YAML として読めない step は、行の字面で見る（形の誤りは別の規則が落とす）。形そのものは、
-// plan の job が待てば checkGateJob が見る。
+// mentionsLock は、job が受付（promotion-lock-gate）に触れうるかを返します。コメントの行の外の字面と、YAML として読んだ
+// step の run: の値（引用符とエスケープの書き方に依らない）の、どちらかに在れば真。触れうるものは受付とみなし、plan の
+// job に待つことを求める向きに倒す。形そのものは、plan の job が待てば checkGateJob が見る。
 func mentionsLock(job workflow.Job) bool {
+	if slices.ContainsFunc(job.Lines, func(l workflow.Line) bool {
+		return !commentLine.MatchString(l.Text) && strings.Contains(l.Text, "promotion-lock-gate")
+	}) {
+		return true
+	}
 	for _, step := range workflow.SplitSteps(job) {
 		read, err := readStep(step)
 		if err != nil {
-			if slices.ContainsFunc(step.Lines, func(l workflow.Line) bool {
-				return !commentLine.MatchString(l.Text) && strings.Contains(l.Text, "promotion-lock-gate")
-			}) {
-				return true
-			}
 			continue
 		}
 		if slices.ContainsFunc(read.values("run"), func(v *yaml.Node) bool {
