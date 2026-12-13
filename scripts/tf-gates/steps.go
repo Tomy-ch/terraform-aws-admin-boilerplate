@@ -367,19 +367,81 @@ func validateOne(data, out string, i int, t target, tool toolFunc) (r validateRe
 
 		return r
 	}
+	remove, err := placeAliasStub(t.path)
+	if err != nil {
+		_ = stdout.Close()
+		_ = stderr.Close()
+		r.err = err
+
+		return r
+	}
 	cmd := tool(context.Background(), t.path, tfexec.Env(os.Environ(), "TF_DATA_DIR="+tfexec.DataDir(data, t.rel)), stepValidate)
 	cmd.Stdout, cmd.Stderr = stdout, stderr
 	code, err := toolrun.Exec(cmd)
 	_ = stdout.Close()
 	_ = stderr.Close()
+	removeErr := remove()
 	if err != nil {
 		r.err = xerrors.Wrapf(err, "%s の validate で打ち切りました", t.path)
+		if removeErr != nil {
+			r.err = xerrors.Wrapf(removeErr, "%v。あわせて", r.err)
+		}
+
+		return r
+	}
+	if removeErr != nil {
+		r.err = removeErr
 
 		return r
 	}
 	r.code = code
 
 	return r
+}
+
+// aliasStubFile は、validate の間だけ置く、configuration_aliases の別名ごとの空の provider の宣言のファイルです。
+const aliasStubFile = "zz_tf_gates_configuration_aliases.tf"
+
+// errAliasStub は、configuration_aliases の空の provider の宣言を置けないか、消せないときのエラーです。
+var errAliasStub = xerrors.New("configuration_aliases の空の provider の宣言を置けないか、消せません")
+
+// placeAliasStub は、dir の required_providers が configuration_aliases を宣言していれば、別名ごとの空の provider の
+// 宣言を dir に置き、それを消して消えたことを確かめる関数を返します。configuration_aliases を持つ module は、呼び手が
+// provider を渡すので、単独の validate では provider が無いとして落ちます。宣言が無ければ何も置きません。前の起動の
+// ファイルが残っていれば、上書きせずに落とします（手で書いた同じ名前のファイルを消さないため）。
+func placeAliasStub(dir string) (func() error, error) {
+	aliases, err := configurationAliases(dir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errAliasStub, "%s の configuration_aliases を読めません: %v", dir, err)
+	}
+	if len(aliases) == 0 {
+		return func() error { return nil }, nil
+	}
+	p := filepath.Join(dir, aliasStubFile)
+	if _, err := os.Lstat(p); err == nil {
+		return nil, xerrors.Wrapf(errAliasStub, "%s が既に在ります。前の起動のものなら消してください", p)
+	} else if !xerrors.Is(err, fs.ErrNotExist) {
+		return nil, xerrors.Wrapf(errAliasStub, "%s: %v", p, err)
+	}
+	var b strings.Builder
+	for _, a := range aliases {
+		local, alias, _ := strings.Cut(a, ".")
+		fmt.Fprintf(&b, "provider %q {\n  alias = %q\n}\n", local, alias)
+	}
+	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
+		return nil, xerrors.Wrapf(errAliasStub, "%s の書き込み: %v", p, err)
+	}
+
+	return func() error {
+		if err := os.Remove(p); err != nil {
+			return xerrors.Wrapf(errAliasStub, "%s の削除: %v", p, err)
+		}
+		if _, err := os.Lstat(p); !xerrors.Is(err, fs.ErrNotExist) {
+			return xerrors.Wrapf(errAliasStub, "%s が消えずに残っています", p)
+		}
+
+		return nil
+	}, nil
 }
 
 // runTest は、*.tftest.hcl を持つディレクトリで terraform test を起動します。そうしたディレクトリが0件なら落とします。

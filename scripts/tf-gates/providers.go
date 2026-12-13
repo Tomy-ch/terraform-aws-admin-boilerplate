@@ -74,11 +74,11 @@ func requiredIn(src []byte, name string) ([]string, error) {
 				continue
 			}
 			for local, attr := range rp.Body.Attributes {
-				val, diags := attr.Expr.Value(nil)
-				if diags.HasErrors() || !val.Type().IsObjectType() || !val.Type().HasAttribute("source") || val.GetAttr("source").Type() != cty.String {
-					return nil, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source を読めません", name, local)
+				e, err := readEntry(local, attr, name)
+				if err != nil {
+					return nil, err
 				}
-				source := val.GetAttr("source").AsString()
+				source := e.source
 				if parts := strings.Split(source, "/"); len(parts) < 2 || len(parts) > 3 || slices.Contains(parts, "") {
 					return nil, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source %q は [host/]namespace/type ではありません", name, local, source)
 				}
@@ -88,6 +88,120 @@ func requiredIn(src []byte, name string) ([]string, error) {
 	}
 
 	return addrs, nil
+}
+
+// providerEntry は required_providers の1つの要求です。aliases は configuration_aliases の `<local>.<alias>` です。
+type providerEntry struct {
+	source  string
+	aliases []string
+}
+
+// readEntry は required_providers の1つの要求を、項目ごとに読みます。configuration_aliases は provider への参照なので、
+// 要求の全体を値として評価すると読めません。source は文字列の値、configuration_aliases は `<local>.<alias>` の参照の
+// 並びだけを受け、ほかの項目（version）は読みません。
+func readEntry(local string, attr *hclsyntax.Attribute, name string) (providerEntry, error) {
+	obj, ok := attr.Expr.(*hclsyntax.ObjectConsExpr)
+	if !ok {
+		return providerEntry{}, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source を読めません", name, local)
+	}
+	var e providerEntry
+	hasSource := false
+	for _, item := range obj.Items {
+		switch hcl.ExprAsKeyword(item.KeyExpr) {
+		case "source":
+			val, diags := item.ValueExpr.Value(nil)
+			if diags.HasErrors() || !val.IsKnown() || val.IsNull() || val.Type() != cty.String {
+				return providerEntry{}, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source を読めません", name, local)
+			}
+			e.source, hasSource = val.AsString(), true
+		case "configuration_aliases":
+			aliases, err := readAliases(local, item.ValueExpr, name)
+			if err != nil {
+				return providerEntry{}, err
+			}
+			e.aliases = aliases
+		}
+	}
+	if !hasSource {
+		return providerEntry{}, xerrors.Wrapf(errProviders, "%s: required_providers の %s の source を読めません", name, local)
+	}
+
+	return e, nil
+}
+
+func readAliases(local string, expr hcl.Expression, name string) ([]string, error) {
+	items, diags := hcl.ExprList(expr)
+	if diags.HasErrors() {
+		return nil, xerrors.Wrapf(errProviders, "%s: required_providers の %s の configuration_aliases が並びではありません", name, local)
+	}
+	out := make([]string, 0, len(items))
+	for _, item := range items {
+		tr, diags := hcl.AbsTraversalForExpr(item)
+		if diags.HasErrors() || len(tr) != 2 || tr.RootName() != local {
+			return nil, xerrors.Wrapf(errProviders, "%s: required_providers の %s の configuration_aliases は %s.<別名> の並びにしてください", name, local, local)
+		}
+		attr, ok := tr[1].(hcl.TraverseAttr)
+		if !ok {
+			return nil, xerrors.Wrapf(errProviders, "%s: required_providers の %s の configuration_aliases は %s.<別名> の並びにしてください", name, local, local)
+		}
+		out = append(out, local+"."+attr.Name)
+	}
+
+	return out, nil
+}
+
+// configurationAliases は、dir の `.tf` の terraform block の required_providers が宣言する configuration_aliases を、
+// `<local>.<alias>` の形で、重複を除いて辞書順で返します。
+func configurationAliases(dir string) ([]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, xerrors.Wrapf(err, "%s", dir)
+	}
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".tf") {
+			continue
+		}
+		p := filepath.Join(dir, e.Name())
+		src, err := os.ReadFile(filepath.Clean(p))
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s", p)
+		}
+		file, diags := hclsyntax.ParseConfig(src, p, hcl.InitialPos)
+		if diags.HasErrors() {
+			return nil, xerrors.Wrapf(errProviders, "%s: %s", p, diags.Error())
+		}
+		body, ok := file.Body.(*hclsyntax.Body)
+		if !ok {
+			return nil, xerrors.Wrapf(errProviders, "%s", p)
+		}
+		for _, tf := range body.Blocks {
+			if tf.Type != "terraform" {
+				continue
+			}
+			for _, rp := range tf.Body.Blocks {
+				if rp.Type != "required_providers" {
+					continue
+				}
+				for local, attr := range rp.Body.Attributes {
+					entry, err := readEntry(local, attr, p)
+					if err != nil {
+						return nil, err
+					}
+					for _, a := range entry.aliases {
+						seen[a] = true
+					}
+				}
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for a := range seen {
+		out = append(out, a)
+	}
+	slices.Sort(out)
+
+	return out, nil
 }
 
 // providerAddr は source を `host/namespace/type` の小文字の形にします。
