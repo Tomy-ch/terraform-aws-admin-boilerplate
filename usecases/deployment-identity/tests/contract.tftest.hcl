@@ -240,8 +240,8 @@ run "wiring" {
   }
 
   assert {
-    condition     = !strcontains(module.github_oidc.workload_3_policy, "s3:PutBucketObjectLockConfiguration")
-    error_message = "env が dev の apply の role に、Object Lock の既定の保持の書き込みが渡っています。"
+    condition     = !strcontains(module.github_oidc.workload_3_policy, "s3:PutBucketObjectLockConfiguration") && module.github_oidc.audit_evidence_policy == null
+    error_message = "env が dev の apply の role に、Object Lock の既定の保持の書き込みか audit-evidence の管理の policy が渡っています。"
   }
 }
 
@@ -267,7 +267,7 @@ run "object_lock_wiring" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(module.github_oidc.workload_3_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-*"
+    condition     = one([for s in jsondecode(module.github_oidc.audit_evidence_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an" && !strcontains(module.github_oidc.workload_3_policy, "s3:PutBucketObjectLockConfiguration")
     error_message = "env が log-archive の apply の role に、Object Lock の既定の保持の書き込みが渡っていません。"
   }
 }
