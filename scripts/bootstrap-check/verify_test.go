@@ -769,7 +769,7 @@ func Test_checkVerify(t *testing.T) {
 		5 + // IAM Identity Center（条件つきは走らない）
 		3 + // Chatbot の service-linked role
 		15 + 15 + // workload（条件つきを含む）
-		6 + 0 + // budgets（条件つきを含む）
+		7 + 1 + // budgets（条件つきを含む）
 		4 + // unlock-identity
 		5 // unlock
 

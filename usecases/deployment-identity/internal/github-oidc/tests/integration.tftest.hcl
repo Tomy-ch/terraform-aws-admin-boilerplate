@@ -73,7 +73,7 @@ run "integration_role_in_sandbox" {
       sort(tolist(aws_iam_role_policies_exclusive.this["integration"].policy_names)),
       aws_iam_role_policy_attachments_exclusive.this["integration"].role_name,
       sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns)),
-    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
+    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
     error_message = "検証の role が、inline policy の integration と、usecase ごとの customer managed policy だけを持つ排他になっていません。"
   }
 
@@ -93,12 +93,6 @@ run "integration_role_in_sandbox" {
             StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
             BoolIfExists         = { "kms:MultiRegion" = "false" }
           }
-        },
-        {
-          Sid      = "ManageReplicaKeys"
-          Effect   = "Allow"
-          Action   = ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
-          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
         },
         { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" },
         { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
@@ -172,7 +166,33 @@ run "integration_role_in_sandbox" {
           Sid      = "ManageReplicaKeyAliases"
           Effect   = "Allow"
           Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfstate", "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfoutput", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfstate", "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfoutput"]
+        },
+        {
+          Sid      = "ManageReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itsb*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+          }
+        },
+        {
+          Sid      = "UntagReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:UntagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itsb*" }
+            StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:replica-test-probe"] }
+            Null                        = { "aws:TagKeys" = "false" }
+          }
         },
         {
           Sid       = "CreateReplicaRoles"
@@ -301,10 +321,10 @@ run "integration_role_in_sandbox" {
     error_message = "apply-identity の role の CI の policy の管理が、boundary の名前を覆う pattern になっていません。"
   }
 
-  # apply の role の DenyIdentityChange が、検証の role と boundary を守る（決定5・23）。
+  # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。
   assert {
-    condition     = one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Sid == "DenyIdentityChange"]) == ["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]
-    error_message = "apply の role の DenyIdentityChange が、検証の role と boundary を覆う CI の名前の pattern になっていません。"
+    condition     = length(setsubtract(toset(["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]), toset(one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*" && !can(st.Condition)])))) == 0
+    error_message = "apply の role の Deny が、検証の role と boundary を覆う CI の名前の pattern を持っていません。"
   }
 }
 
