@@ -20,8 +20,13 @@ override_resource {
 }
 
 override_resource {
-  target = aws_iam_policy.service_boundary["apply"]
-  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-apply-boundary" }
+  target = aws_iam_policy.service_boundary["backend"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-backend-boundary" }
+}
+
+override_resource {
+  target = aws_iam_policy.service_boundary["resource"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-resource-boundary" }
 }
 
 override_resource {
@@ -50,7 +55,7 @@ variables {
     Bool         = { "kms:MultiRegion" = "false" }
   }
   provision_service     = true
-  service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+  service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
   service_state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
 }
 
@@ -66,7 +71,7 @@ run "service_in_dev" {
         "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration",
         "s3:ListTagsForResource",
       ]), Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an"] },
-      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${r}"] },
+      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${r}"] },
       { Sid = "ReadServiceContract", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
       { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
     ]
@@ -75,7 +80,7 @@ run "service_in_dev" {
 
   # 払い出し用の管理文に boundary の解除を含めない。
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s if !contains(["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "ReadAccountIdsParameter"], lookup(s, "Sid", "(Sid なし)"))] == [
+    condition = jsondecode(aws_iam_policy.service_manage[0].policy).Statement == [
       { Sid = "CreateServiceBuckets", Effect = "Allow", Action = "s3:CreateBucket", Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an"] },
       {
         Sid    = "ConfigureServiceBuckets"
@@ -106,11 +111,18 @@ run "service_in_dev" {
         Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-plan-boundary" } }
       },
       {
-        Sid       = "CreateServiceApplyRole"
+        Sid       = "CreateServiceBackendRole"
         Effect    = "Allow"
         Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws:iam::111111111111:role/tabp-dev-ci-service-apply"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-apply-boundary" } }
+        Resource  = "arn:aws:iam::111111111111:role/tabp-dev-ci-service-backend"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-backend-boundary" } }
+      },
+      {
+        Sid       = "CreateServiceResourceRole"
+        Effect    = "Allow"
+        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+        Resource  = "arn:aws:iam::111111111111:role/tabp-dev-ci-service-resource"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-resource-boundary" } }
       },
       {
         Sid       = "CreateServiceUnlockRole"
@@ -123,26 +135,27 @@ run "service_in_dev" {
         Sid      = "ManageServiceRoles"
         Effect   = "Allow"
         Action   = ["iam:DeleteRole", "iam:DeleteRolePolicy", "iam:ListInstanceProfilesForRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
-        Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${r}"]
+        Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${r}"]
       },
       { Sid = "WriteServiceContract", Effect = "Allow", Action = "ssm:PutParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
     ]
-    error_message = "dev の apply-identity の manage の policy の払い出しの文が、固定した7つの文と一致しません。"
+    error_message = "dev の apply-identity の manage の policy の払い出しの文が、固定した10の文と一致しません。"
   }
 
   # 迂回の負例: 各 role の inline policy と、実際に付く managed policy のすべての Allow のうち、Resource が払い出しの Bucket・object
   # （S3 は Bucket の部分と、object の代表の key の両方で照らす）・role・parameter・alias の具体的な ARN に IAM の wildcard（`*` と `?` のほかは字義どおり）として当たる文を、role・policy・Sid の組で固定する。
   # 払い出しの文が別の role や policy に写されても、別の Sid で同じ対象を許しても落ちる。Resource が "*" の文は下の別の検査が見る。
   assert {
-    condition = sort(flatten([for r, a in aws_iam_role_policy_attachments_exclusive.this : [for d in concat([{ name = "inline", doc = r == "apply_identity" ? aws_iam_role_policy.apply_identity.policy : aws_iam_role_policy.this[r].policy }], [for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read]) : { name = p.name, doc = p.policy } if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [for st in jsondecode(d.doc).Statement : "${r}|${d.name}|${lookup(st, "Sid", "(Sid なし)")}" if st.Effect == "Allow" && anytrue([for pat in [for x in flatten([try(st.Resource, [])]) : x if x != "*"] : startswith(pat, "arn:aws:s3:::") ? (anytrue([for t in [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an"] : can(regex(format("^%s$", join("", [for c in split("", regex("^[^/]*", pat)) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))]) || anytrue([for t in flatten([for n in ["tfstate", "tfplan", "tfapply"] : [for k in ["x/terraform.tfstate", "x/terraform.tfstate.tflock", "apply/x", "pr/x"] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an/${k}"]]) : can(regex(format("^%s$", join("", [for c in split("", pat) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))])) : anytrue([for t in concat([for x in ["plan", "apply", "unlock"] : "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${x}"], ["arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract"], [for n in ["tfstate", "tfoutput"] : "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-dev-${n}"]) : can(regex(format("^%s$", join("", [for c in split("", pat) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))])])]]])) == sort([
-      "apply_identity|tabp-dev-ci-apply-identity-manage|ConfigureServiceBuckets",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|CreateServiceBuckets",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|CreateServiceKeyAliases",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|CreateServiceApplyRole",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|CreateServicePlanRole",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|CreateServiceUnlockRole",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|ManageServiceRoles",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|WriteServiceContract",
+    condition = sort(flatten([for r, a in aws_iam_role_policy_attachments_exclusive.this : [for d in concat([{ name = "inline", doc = r == "apply_identity" ? aws_iam_role_policy.apply_identity.policy : aws_iam_role_policy.this[r].policy }], [for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read, aws_iam_policy.service_manage]) : { name = p.name, doc = p.policy } if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [for st in jsondecode(d.doc).Statement : "${r}|${d.name}|${lookup(st, "Sid", "(Sid なし)")}" if st.Effect == "Allow" && anytrue([for pat in [for x in flatten([try(st.Resource, [])]) : x if x != "*"] : startswith(pat, "arn:aws:s3:::") ? (anytrue([for t in [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an"] : can(regex(format("^%s$", join("", [for c in split("", regex("^[^/]*", pat)) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))]) || anytrue([for t in flatten([for n in ["tfstate", "tfplan", "tfapply"] : [for k in ["x/terraform.tfstate", "x/terraform.tfstate.tflock", "apply/x", "pr/x"] : "arn:aws:s3:::tabp-svc-dev-${n}-111111111111-ap-northeast-1-an/${k}"]]) : can(regex(format("^%s$", join("", [for c in split("", pat) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))])) : anytrue([for t in concat([for x in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${x}"], ["arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract"], [for n in ["tfstate", "tfoutput"] : "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-dev-${n}"]) : can(regex(format("^%s$", join("", [for c in split("", pat) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))])])]]])) == sort([
+      "apply_identity|tabp-dev-ci-apply-identity-service|ConfigureServiceBuckets",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceBuckets",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceKeyAliases",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceBackendRole",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceResourceRole",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServicePlanRole",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceUnlockRole",
+      "apply_identity|tabp-dev-ci-apply-identity-service|ManageServiceRoles",
+      "apply_identity|tabp-dev-ci-apply-identity-service|WriteServiceContract",
       "apply_identity|tabp-dev-ci-service-read|ReadServiceBuckets",
       "apply_identity|tabp-dev-ci-service-read|ReadServiceContract",
       "apply_identity|tabp-dev-ci-service-read|ReadServiceRoles",
@@ -156,9 +169,9 @@ run "service_in_dev" {
   # plan と apply-identity の role で、Resource が "*" の Allow のうち、Action（IAM の wildcard を含む）が KMS か SSM に当たる文は、
   # 既存の alias の一覧（ListKeyAliases）と、払い出しの2つの文だけ（region の条件は上の完全一致が見る）。
   assert {
-    condition = sort(flatten([for r, a in aws_iam_role_policy_attachments_exclusive.this : [for d in concat([{ name = "inline", doc = r == "apply_identity" ? aws_iam_role_policy.apply_identity.policy : aws_iam_role_policy.this[r].policy }], [for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read]) : { name = p.name, doc = p.policy } if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [for st in jsondecode(d.doc).Statement : "${r}|${d.name}|${lookup(st, "Sid", "(Sid なし)")}" if st.Effect == "Allow" && flatten([st.Resource]) == ["*"] && anytrue([for x in flatten([st.Action]) : anytrue([for t in ["kms:createkey", "kms:putkeypolicy", "kms:createalias", "kms:decrypt", "ssm:describeparameters", "ssm:getparameter"] : can(regex(format("^%s$", join("", [for c in split("", lower(x)) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))]) || startswith(lower(x), "kms:") || startswith(lower(x), "ssm:")])]] if contains(["plan", "apply_identity"], r)])) == sort([
+    condition = sort(flatten([for r, a in aws_iam_role_policy_attachments_exclusive.this : [for d in concat([{ name = "inline", doc = r == "apply_identity" ? aws_iam_role_policy.apply_identity.policy : aws_iam_role_policy.this[r].policy }], [for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read, aws_iam_policy.service_manage]) : { name = p.name, doc = p.policy } if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [for st in jsondecode(d.doc).Statement : "${r}|${d.name}|${lookup(st, "Sid", "(Sid なし)")}" if st.Effect == "Allow" && flatten([st.Resource]) == ["*"] && anytrue([for x in flatten([st.Action]) : anytrue([for t in ["kms:createkey", "kms:putkeypolicy", "kms:createalias", "kms:decrypt", "ssm:describeparameters", "ssm:getparameter"] : can(regex(format("^%s$", join("", [for c in split("", lower(x)) : c == "*" ? ".*" : (c == "?" ? "." : (contains([".", "+", "(", ")", "[", "]", "{", "}", "^", "$", "|", "\\"], c) ? "\\${c}" : c))])), t))]) || startswith(lower(x), "kms:") || startswith(lower(x), "ssm:")])]] if contains(["plan", "apply_identity"], r)])) == sort([
       "apply_identity|inline|ListKeyAliases",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|CreateServiceKeys",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceKeys",
       "apply_identity|tabp-dev-ci-service-read|DescribeServiceContract",
       "plan|inline|ListKeyAliases",
       "plan|tabp-dev-ci-service-read|DescribeServiceContract",
@@ -168,10 +181,10 @@ run "service_in_dev" {
 
   # plan と apply-identity の鍵を名指す Allow は、文の所在と内容を固定する。払い出す鍵の管理と読み取りは鍵の Key Policy が許す（state-backend/ADR-0002 決定7）。
   assert {
-    condition = sort(flatten([for r, a in aws_iam_role_policy_attachments_exclusive.this : [for d in concat([{ name = "inline", doc = r == "apply_identity" ? aws_iam_role_policy.apply_identity.policy : aws_iam_role_policy.this[r].policy }], [for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read]) : { name = p.name, doc = p.policy } if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [for st in jsondecode(d.doc).Statement : "${r}|${d.name}|${lookup(st, "Sid", "(Sid なし)")}" if st.Effect == "Allow" && anytrue([for x in flatten([st.Action]) : startswith(lower(x), "kms:")]) && flatten([st.Resource]) != ["*"]]] if contains(["plan", "apply_identity"], r)])) == sort([
+    condition = sort(flatten([for r, a in aws_iam_role_policy_attachments_exclusive.this : [for d in concat([{ name = "inline", doc = r == "apply_identity" ? aws_iam_role_policy.apply_identity.policy : aws_iam_role_policy.this[r].policy }], [for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read, aws_iam_policy.service_manage]) : { name = p.name, doc = p.policy } if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [for st in jsondecode(d.doc).Statement : "${r}|${d.name}|${lookup(st, "Sid", "(Sid なし)")}" if st.Effect == "Allow" && anytrue([for x in flatten([st.Action]) : startswith(lower(x), "kms:")]) && flatten([st.Resource]) != ["*"]]] if contains(["plan", "apply_identity"], r)])) == sort([
       "apply_identity|inline|ReadOutputKey",
       "apply_identity|inline|ReadStateKey",
-      "apply_identity|tabp-dev-ci-apply-identity-manage|CreateServiceKeyAliases",
+      "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceKeyAliases",
       "apply_identity|tabp-dev-ci-apply-identity-manage|ManageOutputKey",
       "apply_identity|tabp-dev-ci-apply-identity-manage|ManageStateKey",
       "plan|inline|ReadOutputKey",
@@ -201,7 +214,7 @@ run "service_in_dev" {
 
   # 走査の候補の policy が、各 role に実際に付く managed policy をすべて覆う（候補に無い policy が黙って走査から落ちない）。
   assert {
-    condition     = alltrue([for r, a in aws_iam_role_policy_attachments_exclusive.this : toset([for arn in a.policy_arns : regex("[^/]+$", arn)]) == toset([for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])])
+    condition     = alltrue([for r, a in aws_iam_role_policy_attachments_exclusive.this : toset([for arn in a.policy_arns : regex("[^/]+$", arn)]) == toset([for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read, aws_iam_policy.service_manage]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])])
     error_message = "dev で、role に付く managed policy のどれかが、払い出しの検査の走査の候補にありません。"
   }
 
@@ -246,7 +259,7 @@ run "service_follows_region_and_partition" {
     name_prefix             = "acme-stg"
     env                     = "stg"
     provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "acme-svc-stg-tfstate-111111111111-us-gov-west-1-an", plan = "acme-svc-stg-tfplan-111111111111-us-gov-west-1-an", apply = "acme-svc-stg-tfapply-111111111111-us-gov-west-1-an" }, key_alias_names = { state = "alias/acme-svc-stg-tfstate", output = "alias/acme-svc-stg-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "acme-svc-stg-tfstate-111111111111-us-gov-west-1-an", plan = "acme-svc-stg-tfplan-111111111111-us-gov-west-1-an", apply = "acme-svc-stg-tfapply-111111111111-us-gov-west-1-an" }, key_alias_names = { state = "alias/acme-svc-stg-tfstate", output = "alias/acme-svc-stg-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn   = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     state_bucket_arn        = "arn:aws-us-gov:s3:::acme-stg-tfstate-111111111111-us-gov-west-1-an"
     state_key_arn           = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -269,15 +282,15 @@ run "service_follows_region_and_partition" {
     condition = [
       one([for s in [for x in jsondecode(aws_iam_policy.service_read[0].policy).Statement : x if contains(keys(x), "Sid")] : s.Resource if s.Sid == "ReadServiceBuckets"]),
       one([for s in [for x in jsondecode(aws_iam_policy.service_read[0].policy).Statement : x if contains(keys(x), "Sid")] : s.Resource if s.Sid == "ReadServiceContract"]),
-      one([for s in [for x in jsondecode(aws_iam_policy.manage.policy).Statement : x if contains(keys(x), "Sid")] : s.Resource if s.Sid == "CreateServiceKeyAliases"]),
-      one([for s in [for x in jsondecode(aws_iam_policy.manage.policy).Statement : x if contains(keys(x), "Sid")] : s.Condition if s.Sid == "CreateServiceApplyRole"]),
-      one([for s in [for x in jsondecode(aws_iam_policy.manage.policy).Statement : x if contains(keys(x), "Sid")] : s.Condition.StringEquals["aws:RequestedRegion"] if s.Sid == "CreateServiceKeys"]),
+      one([for s in [for x in jsondecode(aws_iam_policy.service_manage[0].policy).Statement : x if contains(keys(x), "Sid")] : s.Resource if s.Sid == "CreateServiceKeyAliases"]),
+      one([for s in [for x in jsondecode(aws_iam_policy.service_manage[0].policy).Statement : x if contains(keys(x), "Sid")] : s.Condition if s.Sid == "CreateServiceResourceRole"]),
+      one([for s in [for x in jsondecode(aws_iam_policy.service_manage[0].policy).Statement : x if contains(keys(x), "Sid")] : s.Condition.StringEquals["aws:RequestedRegion"] if s.Sid == "CreateServiceKeys"]),
       one([for s in [for x in jsondecode(aws_iam_policy.service_read[0].policy).Statement : x if contains(keys(x), "Sid")] : s.Condition if s.Sid == "DescribeServiceContract"]),
       ] == [
       [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws-us-gov:s3:::acme-svc-stg-${n}-111111111111-us-gov-west-1-an"],
       "arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/acme/deployment-identity/service-contract",
       [for n in ["tfstate", "tfoutput"] : "arn:aws-us-gov:kms:us-gov-west-1:111111111111:alias/acme-svc-stg-${n}"],
-      { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::111111111111:policy/acme-stg-ci-service-apply-boundary" } },
+      { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::111111111111:policy/acme-stg-ci-service-resource-boundary" } },
       "us-gov-west-1",
       { StringEquals = { "aws:RequestedRegion" = "us-gov-west-1" } },
     ]
@@ -292,10 +305,10 @@ run "service_follows_region_and_partition" {
         "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration",
         "s3:ListTagsForResource",
       ]), Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws-us-gov:s3:::acme-svc-stg-${n}-111111111111-us-gov-west-1-an"] },
-      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws-us-gov:iam::111111111111:role/acme-stg-ci-service-${r}"] },
+      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws-us-gov:iam::111111111111:role/acme-stg-ci-service-${r}"] },
       { Sid = "ReadServiceContract", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = "arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/acme/deployment-identity/service-contract" },
       { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "us-gov-west-1" } } },
-      ] && [for st in jsondecode(aws_iam_policy.manage.policy).Statement : st if !contains(["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "ReadAccountIdsParameter"], lookup(st, "Sid", "(Sid なし)"))] == [
+      ] && jsondecode(aws_iam_policy.service_manage[0].policy).Statement == [
       { Sid = "CreateServiceBuckets", Effect = "Allow", Action = "s3:CreateBucket", Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws-us-gov:s3:::acme-svc-stg-${n}-111111111111-us-gov-west-1-an"] },
       {
         Sid      = "ConfigureServiceBuckets"
@@ -323,11 +336,18 @@ run "service_follows_region_and_partition" {
         Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::111111111111:policy/acme-stg-ci-service-plan-boundary" } }
       },
       {
-        Sid       = "CreateServiceApplyRole"
+        Sid       = "CreateServiceBackendRole"
         Effect    = "Allow"
         Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws-us-gov:iam::111111111111:role/acme-stg-ci-service-apply"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::111111111111:policy/acme-stg-ci-service-apply-boundary" } }
+        Resource  = "arn:aws-us-gov:iam::111111111111:role/acme-stg-ci-service-backend"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::111111111111:policy/acme-stg-ci-service-backend-boundary" } }
+      },
+      {
+        Sid       = "CreateServiceResourceRole"
+        Effect    = "Allow"
+        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+        Resource  = "arn:aws-us-gov:iam::111111111111:role/acme-stg-ci-service-resource"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::111111111111:policy/acme-stg-ci-service-resource-boundary" } }
       },
       {
         Sid       = "CreateServiceUnlockRole"
@@ -340,15 +360,15 @@ run "service_follows_region_and_partition" {
         Sid      = "ManageServiceRoles"
         Effect   = "Allow"
         Action   = ["iam:DeleteRole", "iam:DeleteRolePolicy", "iam:ListInstanceProfilesForRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
-        Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws-us-gov:iam::111111111111:role/acme-stg-ci-service-${r}"]
+        Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws-us-gov:iam::111111111111:role/acme-stg-ci-service-${r}"]
       },
       { Sid = "WriteServiceContract", Effect = "Allow", Action = "ssm:PutParameter", Resource = "arn:aws-us-gov:ssm:us-gov-west-1:111111111111:parameter/acme/deployment-identity/service-contract" },
     ]
-    error_message = "stg の払い出しの読み取りの4文か、manage の policy の払い出しの9文が、固定した文と一致しません。"
+    error_message = "stg の払い出しの読み取りの4文か、払い出しの管理の policy の10文が、固定した文と一致しません。"
   }
 
   assert {
-    condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceApplyRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
+    condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceBackendRole", "CreateServiceResourceRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
     error_message = "manage の policy の払い出しの文の外の文が、払い出しの構成物を名指しています。"
   }
 }
@@ -360,7 +380,7 @@ run "service_in_prd" {
     name_prefix             = "tabp-prd"
     env                     = "prd"
     provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn   = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     state_bucket_arn        = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-prd-tfplan-111111111111-ap-northeast-1-an"
@@ -375,10 +395,10 @@ run "service_in_prd" {
         "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration",
         "s3:ListTagsForResource",
       ]), Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-prd-${n}-111111111111-ap-northeast-1-an"] },
-      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws:iam::111111111111:role/tabp-prd-ci-service-${r}"] },
+      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-prd-ci-service-${r}"] },
       { Sid = "ReadServiceContract", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
       { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
-      ] && [for st in jsondecode(aws_iam_policy.manage.policy).Statement : st if !contains(["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "ReadAccountIdsParameter"], lookup(st, "Sid", "(Sid なし)"))] == [
+      ] && jsondecode(aws_iam_policy.service_manage[0].policy).Statement == [
       { Sid = "CreateServiceBuckets", Effect = "Allow", Action = "s3:CreateBucket", Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-prd-${n}-111111111111-ap-northeast-1-an"] },
       {
         Sid      = "ConfigureServiceBuckets"
@@ -406,11 +426,18 @@ run "service_in_prd" {
         Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-prd-ci-service-plan-boundary" } }
       },
       {
-        Sid       = "CreateServiceApplyRole"
+        Sid       = "CreateServiceBackendRole"
         Effect    = "Allow"
         Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws:iam::111111111111:role/tabp-prd-ci-service-apply"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-prd-ci-service-apply-boundary" } }
+        Resource  = "arn:aws:iam::111111111111:role/tabp-prd-ci-service-backend"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-prd-ci-service-backend-boundary" } }
+      },
+      {
+        Sid       = "CreateServiceResourceRole"
+        Effect    = "Allow"
+        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+        Resource  = "arn:aws:iam::111111111111:role/tabp-prd-ci-service-resource"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-prd-ci-service-resource-boundary" } }
       },
       {
         Sid       = "CreateServiceUnlockRole"
@@ -423,15 +450,15 @@ run "service_in_prd" {
         Sid      = "ManageServiceRoles"
         Effect   = "Allow"
         Action   = ["iam:DeleteRole", "iam:DeleteRolePolicy", "iam:ListInstanceProfilesForRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
-        Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws:iam::111111111111:role/tabp-prd-ci-service-${r}"]
+        Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-prd-ci-service-${r}"]
       },
       { Sid = "WriteServiceContract", Effect = "Allow", Action = "ssm:PutParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
     ]
-    error_message = "prd の払い出しの読み取りの4文か、manage の policy の払い出しの9文が、固定した文と一致しません。"
+    error_message = "prd の払い出しの読み取りの4文か、払い出しの管理の policy の10文が、固定した文と一致しません。"
   }
 
   assert {
-    condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceApplyRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
+    condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceBackendRole", "CreateServiceResourceRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
     error_message = "manage の policy の払い出しの文の外の文が、払い出しの構成物を名指しています。"
   }
 }
@@ -443,7 +470,7 @@ run "service_in_sandbox" {
     name_prefix             = "tabp-sandbox"
     env                     = "sandbox"
     provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn   = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     state_bucket_arn        = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-sandbox-tfplan-111111111111-ap-northeast-1-an"
@@ -458,10 +485,10 @@ run "service_in_sandbox" {
         "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration",
         "s3:ListTagsForResource",
       ]), Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-sandbox-${n}-111111111111-ap-northeast-1-an"] },
-      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-${r}"] },
+      { Sid = "ReadServiceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"], Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-${r}"] },
       { Sid = "ReadServiceContract", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
       { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
-      ] && [for st in jsondecode(aws_iam_policy.manage.policy).Statement : st if !contains(["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "ReadAccountIdsParameter"], lookup(st, "Sid", "(Sid なし)"))] == [
+      ] && jsondecode(aws_iam_policy.service_manage[0].policy).Statement == [
       { Sid = "CreateServiceBuckets", Effect = "Allow", Action = "s3:CreateBucket", Resource = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-svc-sandbox-${n}-111111111111-ap-northeast-1-an"] },
       {
         Sid      = "ConfigureServiceBuckets"
@@ -489,11 +516,18 @@ run "service_in_sandbox" {
         Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-plan-boundary" } }
       },
       {
-        Sid       = "CreateServiceApplyRole"
+        Sid       = "CreateServiceBackendRole"
         Effect    = "Allow"
         Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-        Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-apply"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-apply-boundary" } }
+        Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-backend"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-backend-boundary" } }
+      },
+      {
+        Sid       = "CreateServiceResourceRole"
+        Effect    = "Allow"
+        Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+        Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-resource"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-service-resource-boundary" } }
       },
       {
         Sid       = "CreateServiceUnlockRole"
@@ -506,15 +540,15 @@ run "service_in_sandbox" {
         Sid      = "ManageServiceRoles"
         Effect   = "Allow"
         Action   = ["iam:DeleteRole", "iam:DeleteRolePolicy", "iam:ListInstanceProfilesForRole", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
-        Resource = [for r in ["plan", "apply", "unlock"] : "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-${r}"]
+        Resource = [for r in ["plan", "backend", "resource", "unlock"] : "arn:aws:iam::111111111111:role/tabp-sandbox-ci-service-${r}"]
       },
       { Sid = "WriteServiceContract", Effect = "Allow", Action = "ssm:PutParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
     ]
-    error_message = "sandbox の払い出しの読み取りの4文か、manage の policy の払い出しの9文が、固定した文と一致しません。"
+    error_message = "sandbox の払い出しの読み取りの4文か、払い出しの管理の policy の10文が、固定した文と一致しません。"
   }
 
   assert {
-    condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceApplyRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
+    condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceBackendRole", "CreateServiceResourceRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
     error_message = "manage の policy の払い出しの文の外の文が、払い出しの構成物を名指しています。"
   }
 }
@@ -609,7 +643,7 @@ run "no_service_when_not_provisioned_in_dev" {
   }
 
   assert {
-    condition     = length([for st in [for x in jsondecode(aws_iam_policy.manage.policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceApplyRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], st.Sid)]) == 0
+    condition     = length(aws_iam_policy.service_manage) == 0 && length(aws_iam_role_policy_attachment.service_manage) == 0 && length([for st in [for x in jsondecode(aws_iam_policy.manage.policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServicePlanRole", "CreateServiceBackendRole", "CreateServiceResourceRole", "CreateServiceUnlockRole", "ManageServiceRoles", "WriteServiceContract"], st.Sid)]) == 0
     error_message = "provision_service が false の dev で、apply-identity の manage に払い出しの文があります。"
   }
 
@@ -629,14 +663,14 @@ run "service_ci_roles" {
 
   assert {
     condition = { for k, r in aws_iam_role.service : k => [r.name, r.permissions_boundary, r.max_session_duration] } == {
-      for k in ["plan", "apply", "unlock"] : k => ["tabp-dev-ci-service-${k}", "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-${k}-boundary", 3600]
+      for k in ["plan", "backend", "resource", "unlock"] : k => ["tabp-dev-ci-service-${k}", "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-${k}-boundary", 3600]
     }
-    error_message = "3つの role の名前・boundary・セッションの上限が期待と違います。"
+    error_message = "4つの role の名前・boundary・セッションの上限が期待と違います。"
   }
 
   assert {
-    condition     = length(aws_iam_role.service) == 3 && length(aws_iam_role_policy.service) == 3 && length(aws_iam_policy.service_boundary) == 3 && length(aws_ssm_parameter.service_contract) == 1
-    error_message = "サービス基盤の CI の role・inline policy・boundary が3つずつと、契約の parameter が1つ、そろっていません。"
+    condition     = length(aws_iam_role.service) == 4 && length(aws_iam_role_policy.service) == 4 && length(aws_iam_policy.service_boundary) == 4 && length(aws_ssm_parameter.service_contract) == 1 && length(aws_iam_policy.service_manage) == 1 && length(aws_iam_role_policy_attachments_exclusive.this["apply_identity"].policy_arns) <= 10
+    error_message = "サービス基盤の CI の role・inline policy・boundary が4つずつと、契約の parameter と払い出しの管理の policy が1つずつ、そろっていないか、apply-identity の managed policy が10枚を超えます。"
   }
 
   # boundary の期待は inline から組むため、inline の権限は独立した期待値で固定する（deployment-identity/ADR-0003 決定3）。
@@ -646,32 +680,83 @@ run "service_ci_roles" {
       { Sid = "ReadServiceState", Effect = "Allow", Action = "s3:GetObject", Resource = ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"] },
       { Sid = "WriteServicePlanOutput", Effect = "Allow", Action = "s3:PutObject", Resource = ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"] },
       { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
+      { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } } },
+      { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
+      { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*" },
+      { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
     ]
     error_message = "plan の role の inline policy が期待と違います。"
   }
 
   assert {
-    condition = jsondecode(aws_iam_role_policy.service["apply"].policy).Statement == [
+    condition = jsondecode(aws_iam_role_policy.service["backend"].policy).Statement == [
       { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an" },
       { Sid = "WriteServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"] },
       { Sid = "DeleteServiceLock", Effect = "Allow", Action = "s3:DeleteObject", Resource = ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"] },
       { Sid = "WriteServiceApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*" },
       { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
     ]
-    error_message = "apply の role の inline policy が期待と違います。"
+    error_message = "backend の role の inline policy が期待と違います。"
+  }
+
+  # 資源の role は、新規の範囲の image-registry の読み取りと管理だけを持ち、払い出した state・lock・出力と契約の parameter を持たない
+  # （deployment-identity/ADR-0003 決定3・4・7）。
+  assert {
+    condition = jsondecode(aws_iam_role_policy.service["resource"].policy).Statement == [
+      { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } } },
+      { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
+      { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*" },
+      { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
+      {
+        Sid      = "ManageServiceRepositories"
+        Effect   = "Allow"
+        Action   = ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"]
+        Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*"
+      },
+      {
+        Sid       = "ManageServicePushRoles"
+        Effect    = "Allow"
+        Action    = ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+        Resource  = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*"
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } }
+      },
+      { Sid = "ListServicePushRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
+      {
+        Sid      = "CreateServiceRegistryKey"
+        Effect   = "Allow"
+        Action   = "kms:CreateKey"
+        Resource = "*"
+        Condition = {
+          StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "aws:RequestedRegion" = "ap-northeast-1", "aws:RequestTag/tabp:registry-owner" = "acmesvc" }
+          StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
+          BoolIfExists         = { "kms:MultiRegion" = "false" }
+        }
+      },
+      {
+        Sid       = "TagServiceRegistryKey"
+        Effect    = "Allow"
+        Action    = "kms:TagResource"
+        Resource  = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+        Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc", "aws:RequestTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } }
+      },
+      { Sid = "ManageServiceRegistryKey", Effect = "Allow", Action = ["kms:CreateAlias", "kms:EnableKeyRotation", "kms:PutKeyPolicy"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } } },
+      { Sid = "CreateServiceRegistryAlias", Effect = "Allow", Action = "kms:CreateAlias", Resource = "arn:aws:kms:ap-northeast-1:111111111111:alias/acmesvc-dev-ecr" },
+      { Sid = "DenyServiceRegistryKeyLockoutBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+    ]
+    error_message = "資源の role の inline policy が期待と違います。"
   }
 
   # 信頼条件は immutable 形式の sub と ID の完全一致で、ワイルドカードを含まない（deployment-identity/ADR-0101 決定2、ADR-0003 決定2）。
   assert {
     condition = { for k, r in aws_iam_role.service : k => jsondecode(r.assume_role_policy).Statement } == {
-      for k in ["plan", "apply", "unlock"] : k => [{
+      for k in ["plan", "backend", "resource", "unlock"] : k => [{
         Effect    = "Allow"
         Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
         Action    = "sts:AssumeRoleWithWebIdentity"
         Condition = {
           StringEquals = {
             "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
-            "token.actions.githubusercontent.com:sub"                 = "repo:acme@182787471/service@1494671082:environment:dev-service-${k}"
+            "token.actions.githubusercontent.com:sub"                 = "repo:acme@182787471/service@1494671082:environment:dev-service-${ { plan = "plan", backend = "apply", resource = "apply", unlock = "unlock" }[k]}"
             "token.actions.githubusercontent.com:repository_id"       = "1494671082"
             "token.actions.githubusercontent.com:repository_owner_id" = "182787471"
           }
@@ -704,10 +789,10 @@ run "service_ci_roles" {
     error_message = "lock の解除の role の権限が、契約の lock の object に限られていません。"
   }
 
-  # 3つの role に役割ごとの boundary を1つずつ付ける（deployment-identity/ADR-0003 決定5）。
+  # 4つの role に役割ごとの boundary を1つずつ付ける（deployment-identity/ADR-0003 決定5）。
   assert {
-    condition = { for k, r in aws_iam_role.service : k => r.permissions_boundary } == { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-${k}-boundary" } && {
-    for k, b in aws_iam_policy.service_boundary : k => b.name } == { for k in ["plan", "apply", "unlock"] : k => "tabp-dev-ci-service-${k}-boundary" }
+    condition = { for k, r in aws_iam_role.service : k => r.permissions_boundary } == { for k in ["plan", "backend", "resource", "unlock"] : k => "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-${k}-boundary" } && {
+    for k, b in aws_iam_policy.service_boundary : k => b.name } == { for k in ["plan", "backend", "resource", "unlock"] : k => "tabp-dev-ci-service-${k}-boundary" }
     error_message = "サービス基盤の CI の role に、その役割の boundary が付いていません。"
   }
 
@@ -727,12 +812,13 @@ run "service_ci_roles" {
   # 許す object と同じ object の S3 経由の暗号操作だけ。ほかの role の権限を含まない。
   assert {
     condition = { for k, b in aws_iam_policy.service_boundary : k => sort([for st in jsondecode(b.policy).Statement : jsonencode(st) if st.Effect == "Allow"]) } == { for k, rp in aws_iam_role_policy.service : k => sort(concat(
-      [for g, acts in { for st in jsondecode(rp.policy).Statement : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => flatten([st.Action])... } :
+      [for g, acts in { for st in jsondecode(rp.policy).Statement : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => flatten([st.Action])... if st.Effect == "Allow" } :
       jsonencode(merge({ for kk, v in jsondecode(g) : kk => v if v != null }, { Action = sort(distinct(flatten(acts))) }))],
       [for c in {
-        plan   = [[["kms:Decrypt"], ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"]], [["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]]]
-        apply  = [[["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]]]
-        unlock = [[["kms:Decrypt"], ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]]]
+        plan     = [[["kms:Decrypt"], ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"]], [["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]]]
+        backend  = [[["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]]]
+        unlock   = [[["kms:Decrypt"], ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]]]
+        resource = []
         }[k] : jsonencode({
           Effect   = "Allow"
           Action   = c[0]
@@ -742,6 +828,11 @@ run "service_ci_roles" {
             StringLike   = { "kms:EncryptionContext:aws:s3:arn" = c[1] }
           }
       })],
+      # 資源の role の boundary だけが、共有鍵の ECR 経由の読み取りと grant の作成の上限を持つ（deployment-identity/ADR-0003 決定4）。
+      k == "resource" ? [
+        jsonencode({ Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" } } }),
+        jsonencode({ Effect = "Allow", Action = "kms:CreateGrant", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com" }, Bool = { "kms:GrantIsForAWSResource" = "true" } } }),
+      ] : [],
     )) }
     error_message = "役割ごとの boundary の Allow が、その role の inline の Allow と暗号操作の上限と一致しません。"
   }
@@ -754,13 +845,20 @@ run "service_ci_roles" {
   assert {
     condition = jsondecode(aws_ssm_parameter.service_contract[0].value) == {
       account_id             = "111111111111"
-      role_arns              = { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${k}" }
+      role_arns              = { for k in ["plan", "backend", "resource", "unlock"] : k => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${k}" }
       state_bucket           = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
       state_key_arn          = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
       contract_version       = "1"
       oidc_provider_arn      = aws_iam_openid_connect_provider.github.arn
       push_role_boundary_arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry"
       output_buckets         = { plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }
+      image_registry = {
+        project           = "acmesvc"
+        repository_prefix = "acmesvc-dev/"
+        push_role_prefix  = "acmesvc-dev-ecr-publish-"
+        key_alias_name    = "alias/acmesvc-dev-ecr"
+        key_owner_tag     = { key = "tabp:registry-owner", value = "acmesvc" }
+      }
     }
     error_message = "契約の parameter の値が期待と違います。"
   }
@@ -773,7 +871,7 @@ run "service_ci_roles" {
   assert {
     condition = output.service_handoff == {
       account_id       = "111111111111"
-      role_arns        = { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${k}" }
+      role_arns        = { for k in ["plan", "backend", "resource", "unlock"] : k => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${k}" }
       state_bucket     = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
       state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
       contract_version = "1"
@@ -792,13 +890,66 @@ run "service_two_state_keys" {
   command = plan
 
   variables {
-    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["a/terraform.tfstate", "b/terraform.tfstate"] }
+    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["a/terraform.tfstate", "b/terraform.tfstate"], registry_project = "acmesvc" }
   }
 
   assert {
     condition = [for st in jsondecode(aws_iam_role_policy.service["unlock"].policy).Statement : st.Resource if st.Sid == "UnlockServiceState"] == [["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate.tflock", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate.tflock"]] && [
-      for st in jsondecode(aws_iam_policy.service_boundary["apply"].policy).Statement : st.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"] if st.Effect == "Allow" && contains(flatten([st.Action]), "kms:Decrypt")
+      for st in jsondecode(aws_iam_policy.service_boundary["backend"].policy).Statement : st.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"] if st.Effect == "Allow" && contains(flatten([st.Action]), "kms:Decrypt")
     ] == [["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate.tflock", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate.tflock"]]
     error_message = "2つの state の key の object と lock の object が、unlock の権限か apply の暗号操作の上限に入っていません。"
   }
+}
+
+# 役割ごとの boundary の統制の変更の Deny（サービスの単位の wildcard）は、本リポジトリの apply の role の統制の変更の Deny の列挙を
+# すべて包み、どの boundary の Allow の Action にも当たらない（deployment-identity/ADR-0003 決定5）。
+run "service_governance_deny" {
+  command = plan
+
+  assert {
+    condition = alltrue(flatten([for _, b in aws_iam_policy.service_boundary : [
+      for d in [for st in jsondecode(b.policy).Statement : st if st.Effect == "Deny" && contains(flatten([st.Action]), "sts:AssumeRoot")] : [
+        for orig in one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : flatten([st.Action]) if st.Effect == "Deny" && contains(flatten([try(st.Action, [])]), "sts:AssumeRoot")]) :
+        anytrue([for pat in flatten([d.Action]) : can(regex("^${replace(replace(pat, ".", "\\."), "*", ".*")}$", orig))])
+      ]
+    ]]))
+    error_message = "サービス基盤の CI の boundary の統制の変更の Deny が、本リポジトリの apply の role の統制の変更の Deny の列挙を包んでいません。"
+  }
+
+  assert {
+    condition = alltrue(flatten([for _, b in aws_iam_policy.service_boundary : [
+      for a in flatten([for st in jsondecode(b.policy).Statement : flatten([st.Action]) if st.Effect == "Allow"]) : [
+        for pat in one([for st in jsondecode(b.policy).Statement : flatten([st.Action]) if st.Effect == "Deny" && contains(flatten([st.Action]), "sts:AssumeRoot")]) :
+        !can(regex("^${replace(replace(pat, ".", "\\."), "*", ".*")}$", a))
+      ]
+    ]]))
+    error_message = "サービス基盤の CI の boundary の統制の変更の Deny が、その boundary の Allow の Action に当たります。"
+  }
+
+  assert {
+    condition     = length([for _, b in aws_iam_policy.service_boundary : b if length([for st in jsondecode(b.policy).Statement : st if st.Effect == "Deny" && contains(flatten([st.Action]), "sts:AssumeRoot")]) == 1]) == 4
+    error_message = "役割ごとの boundary に、統制の変更の Deny がちょうど1つずつありません。"
+  }
+}
+
+# 新設の image-registry の token は、本リポジトリの project と、実環境テストの複製の接頭辞と重ならない（deployment-identity/ADR-0003 決定7）。
+run "service_registry_project_same_as_project" {
+  command = plan
+
+  variables {
+    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "tabp" }
+  }
+
+  expect_failures = [aws_ssm_parameter.service_contract]
+}
+
+# 新設の image-registry の token は、本リポジトリの project と、実環境テストの複製の接頭辞と重ならない（deployment-identity/ADR-0003 決定7）。
+run "service_registry_project_replica_prefix" {
+  command = plan
+
+  variables {
+    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "itsbsvc" }
+  }
+
+  expect_failures = [aws_ssm_parameter.service_contract]
 }

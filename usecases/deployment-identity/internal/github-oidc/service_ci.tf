@@ -2,12 +2,13 @@
 # e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
 # e38a8e0a（tag）: tag は共通の単一入力でだけ付ける（ADR-0204 決定5）。この module はその入力を持たず、tag の書き込みの権限も持たない（deployment-identity/ADR-0201）。撤回: 共通の tag 入力を配線したとき。
 
-# サービス基盤のリポジトリの CI の3つの role と boundary と、払い出しの契約の parameter（deployment-identity/ADR-0003 決定1-6）。
+# サービス基盤のリポジトリの CI の4つの role と役割ごとの boundary と、払い出しの契約の parameter（deployment-identity/ADR-0003 決定1-6）。
 # 置くかは provision_service だけで決める（同 決定8）。
 
 locals {
+  # apply の backend の role と資源の role は、同じ apply の environment を信頼する（deployment-identity/ADR-0003 決定2）。
   service_ci_roles = local.service_provisioned ? {
-    for r in ["plan", "apply", "unlock"] : r => { name = "${var.name_prefix}-ci-service-${r}", environment = "${var.env}-service-${r}" }
+    for r, e in { plan = "plan", backend = "apply", resource = "apply", unlock = "unlock" } : r => { name = "${var.name_prefix}-ci-service-${r}", environment = "${var.env}-service-${e}" }
   } : {}
 
   # immutable 形式の sub（deployment-identity/ADR-0101 決定2）。environment は役割から固定で組み、入力にしない（ADR-0003 決定2）。
@@ -37,6 +38,93 @@ locals {
   service_lock_keys        = local.service_provisioned ? sort([for k in var.service.state_keys : "${k}.tflock"]) : []
   service_lock_objects     = [for k in local.service_lock_keys : "${local.service_state_bucket_arn}/${k}"]
 
+  # 新設の image-registry の専用の名前の範囲（deployment-identity/ADR-0003 決定7）。image-registry の公開契約の導出（<project>-<env>/<名前>、
+  # <project>-<env>-ecr-publish-<名前>、alias/<project>-<env>-ecr）を、所有者が割り当てた token で組む。
+  service_registry_prefix      = local.service_provisioned ? "${var.service.registry_project}-${var.env}" : ""
+  service_registry_repo_arn    = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${local.service_registry_prefix}/*"
+  service_registry_push_prefix = "${local.service_registry_prefix}-ecr-publish-"
+  service_registry_push_arn    = "${local.iam_arn_prefix}:role/${local.service_registry_push_prefix}*"
+  service_registry_alias_name  = "alias/${local.service_registry_prefix}-ecr"
+  service_registry_alias_arn   = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:${local.service_registry_alias_name}"
+  # 共有鍵の作成時に付ける所有の tag（deployment-identity/ADR-0003 決定4、repository-wide/ADR-0605 決定8）。権限の条件と契約に同じ対を使う。
+  service_registry_owner_tag = { key = "${local.project}:registry-owner", value = local.service_provisioned ? var.service.registry_project : "" }
+  service_registry_key_arn   = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
+  service_registry_key_spec = {
+    "kms:KeySpec"  = "SYMMETRIC_DEFAULT"
+    "kms:KeyUsage" = "ENCRYPT_DECRYPT"
+  }
+  # 作成後の鍵の側の許可は、鍵の4条件と所有の tag の対を持つ鍵に限る。この対の後付けは作成の要求に限る（TagResource は要求と資源の
+  # 両方の対を求める）。tag の key の集合は閉じない（受け側の共通の tag と一緒に送れる）。
+  service_registry_owned_key = {
+    StringEquals = merge(local.service_registry_key_spec, { "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value })
+    Bool         = { "kms:MultiRegion" = "false" }
+  }
+
+  # 新規の範囲の repository と push の role の読み取り（plan と apply）と管理（apply）。repository の削除と、push の role の
+  # boundary の解除は与えない（deployment-identity/ADR-0003 決定4・5）。push の role は inline policy だけを持つ。
+  service_registry_read = [
+    { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = local.service_registry_key_arn, Condition = local.service_registry_owned_key },
+    { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
+    { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = local.service_registry_repo_arn },
+    { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.service_registry_push_arn },
+  ]
+  service_registry_manage = [
+    {
+      Sid    = "ManageServiceRepositories"
+      Effect = "Allow"
+      Action = [
+        "ecr:CreateRepository",
+        "ecr:DeleteLifecyclePolicy",
+        "ecr:DeleteRepositoryPolicy",
+        "ecr:PutImageScanningConfiguration",
+        "ecr:PutImageTagMutability",
+        "ecr:PutLifecyclePolicy",
+        "ecr:SetRepositoryPolicy",
+      ]
+      Resource = local.service_registry_repo_arn
+    },
+    {
+      Sid    = "ManageServicePushRoles"
+      Effect = "Allow"
+      Action = [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:PutRolePermissionsBoundary",
+        "iam:PutRolePolicy",
+        "iam:UpdateAssumeRolePolicy",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription",
+      ]
+      Resource  = local.service_registry_push_arn
+      Condition = { StringEquals = { "iam:PermissionsBoundary" = lookup(local.boundary_policy_arns, "image-registry", "") } }
+    },
+    { Sid = "ListServicePushRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = local.service_registry_push_arn },
+    {
+      Sid      = "CreateServiceRegistryKey"
+      Effect   = "Allow"
+      Action   = "kms:CreateKey"
+      Resource = "*"
+      Condition = {
+        StringEquals         = merge(local.service_registry_key_spec, { "aws:RequestedRegion" = data.aws_region.current.region, "aws:RequestTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value })
+        StringEqualsIfExists = { "kms:KeyOrigin" = "AWS_KMS" }
+        BoolIfExists         = { "kms:MultiRegion" = "false" }
+      }
+    },
+    {
+      Sid      = "TagServiceRegistryKey"
+      Effect   = "Allow"
+      Action   = "kms:TagResource"
+      Resource = local.service_registry_key_arn
+      Condition = merge(local.service_registry_owned_key, {
+        StringEquals = merge(local.service_registry_owned_key.StringEquals, { "aws:RequestTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value })
+      })
+    },
+    { Sid = "ManageServiceRegistryKey", Effect = "Allow", Action = ["kms:CreateAlias", "kms:EnableKeyRotation", "kms:PutKeyPolicy"], Resource = local.service_registry_key_arn, Condition = local.service_registry_owned_key },
+    { Sid = "CreateServiceRegistryAlias", Effect = "Allow", Action = "kms:CreateAlias", Resource = local.service_registry_alias_arn },
+    { Sid = "DenyServiceRegistryKeyLockoutBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+  ]
+
   service_contract_read = { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.service_contract_parameter_arn }
 
   # 役割ごとの inline policy（deployment-identity/ADR-0003 決定3）。サービス資源（決定4 の image-registry）の権限は、新規の名前の範囲と
@@ -48,14 +136,15 @@ locals {
       { Sid = "ReadServiceState", Effect = "Allow", Action = "s3:GetObject", Resource = local.service_state_objects },
       { Sid = "WriteServicePlanOutput", Effect = "Allow", Action = "s3:PutObject", Resource = ["${local.service_plan_bucket_arn}/branch/*", "${local.service_plan_bucket_arn}/pr/*"] },
       local.service_contract_read,
-    ])
-    apply = concat([
+    ], local.service_registry_read)
+    backend = [
       { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = local.service_state_bucket_arn },
       { Sid = "WriteServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = sort(concat(local.service_state_objects, local.service_lock_objects)) },
       { Sid = "DeleteServiceLock", Effect = "Allow", Action = "s3:DeleteObject", Resource = local.service_lock_objects },
       { Sid = "WriteServiceApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${local.service_apply_bucket_arn}/apply/*" },
       local.service_contract_read,
-    ])
+    ]
+    resource = concat(local.service_registry_read, local.service_registry_manage)
     unlock = [
       {
         Sid       = "ListServiceLock"
@@ -85,13 +174,29 @@ locals {
       { actions = ["kms:Decrypt"], objects = local.service_state_objects },
       { actions = ["kms:Decrypt", "kms:GenerateDataKey"], objects = ["${local.service_plan_bucket_arn}/branch/*", "${local.service_plan_bucket_arn}/pr/*"] },
     ]
-    apply = [
+    backend = [
       { actions = ["kms:Decrypt", "kms:GenerateDataKey"], objects = sort(concat(local.service_state_objects, local.service_lock_objects, ["${local.service_apply_bucket_arn}/apply/*"])) },
     ]
     unlock = [
       { actions = ["kms:Decrypt"], objects = local.service_lock_objects },
     ]
   } : {}
+  # 新規の範囲の repository の作成で ECR が呼び手の資格で鍵を読み、grant を作る。共有鍵の Key Policy が資源の role を名指して
+  # ECR 経由に限って許す（deployment-identity/ADR-0003 決定4）ので、資源の role の boundary にだけ、その経路の上限を置く。
+  service_boundary_ecr_key = local.service_provisioned ? [
+    {
+      Effect    = "Allow"
+      Action    = "kms:DescribeKey"
+      Resource  = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
+      Condition = { StringEquals = { "kms:ViaService" = "ecr.${data.aws_region.current.region}.amazonaws.com" } }
+    },
+    {
+      Effect    = "Allow"
+      Action    = "kms:CreateGrant"
+      Resource  = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
+      Condition = { StringEquals = { "kms:ViaService" = "ecr.${data.aws_region.current.region}.amazonaws.com" }, Bool = { "kms:GrantIsForAWSResource" = "true" } }
+    },
+  ] : []
   service_boundary_crypto = { for r, cs in local.service_crypto_scope : r => [for c in cs : {
     Effect   = "Allow"
     Action   = c.actions
@@ -101,6 +206,12 @@ locals {
       StringLike   = { "kms:EncryptionContext:aws:s3:arn" = c.objects }
     }
   }] }
+  # 統制の変更の Deny（deployment-identity/ADR-0003 決定5）を、サービスの単位の wildcard でまとめる。サービス基盤の CI の Allow はこれらの
+  # サービスの Action を含まないので、拒む範囲を広げても権限を削らない（元の列挙を包むことと Allow に当たらないことは Unit Test が見る）。
+  service_governance_deny_actions = [
+    "account:CloseAccount", "cloudformation:*OrganizationsAccess", "cloudformation:*StackInstances", "cloudformation:*StackSet*",
+    "iam:*AccountPasswordPolicy", "iam:*OrganizationsRoot*", "organizations:*", "sso:*", "sts:AssumeRoot",
+  ]
   service_boundary_deny = [
     {
       Effect = "Deny"
@@ -112,7 +223,7 @@ locals {
         [for p in local.break_glass_arn_prefixes : "${p}*"],
       )
     },
-    { Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
+    { Effect = "Deny", Action = local.service_governance_deny_actions, Resource = "*" },
     { Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
   ]
 }
@@ -123,10 +234,10 @@ resource "aws_iam_policy" "service_boundary" {
   name = "${var.name_prefix}-ci-service-${each.key}-boundary"
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = concat(local.service_boundary_allow[each.key], local.service_boundary_crypto[each.key], local.service_boundary_deny)
+    Statement = concat(local.service_boundary_allow[each.key], lookup(local.service_boundary_crypto, each.key, []), each.key == "resource" ? local.service_boundary_ecr_key : [], local.service_boundary_deny)
   })
 
-  depends_on = [aws_iam_role_policy_attachment.manage]
+  depends_on = [aws_iam_role_policy_attachment.service_manage]
 }
 
 resource "aws_iam_role" "service" {
@@ -137,8 +248,8 @@ resource "aws_iam_role" "service" {
   assume_role_policy   = local.service_trust_policies[each.key]
   permissions_boundary = aws_iam_policy.service_boundary[each.key].arn
 
-  # apply-identity に role の作成権限を付与してから作る（deployment-identity/ADR-0003 決定8）。
-  depends_on = [aws_iam_role_policy_attachment.manage]
+  # apply-identity に払い出しの管理の policy（role の作成権限）を付けてから作る（deployment-identity/ADR-0003 決定8）。
+  depends_on = [aws_iam_role_policy_attachment.service_manage]
 }
 
 resource "aws_iam_role_policy" "service" {
@@ -166,9 +277,24 @@ resource "aws_ssm_parameter" "service_contract" {
     oidc_provider_arn      = aws_iam_openid_connect_provider.github.arn
     push_role_boundary_arn = local.boundary_policy_arns["image-registry"]
     output_buckets         = { plan = var.service.bucket_names.plan, apply = var.service.bucket_names.apply }
+    image_registry = {
+      project           = var.service.registry_project
+      repository_prefix = "${local.service_registry_prefix}/"
+      push_role_prefix  = local.service_registry_push_prefix
+      key_alias_name    = local.service_registry_alias_name
+      key_owner_tag     = local.service_registry_owner_tag
+    }
   })
 
-  depends_on = [aws_iam_role_policy_attachment.manage]
+  lifecycle {
+    # 新設の image-registry の token は、本リポジトリの project と、実環境テストの複製の接頭辞と重ならない（deployment-identity/ADR-0003 決定7）。
+    precondition {
+      condition     = var.service.registry_project != local.project && !anytrue([for _, p in var.replica_prefixes : startswith(var.service.registry_project, p)])
+      error_message = "service.registry_project が、本リポジトリの project と同じか、実環境テストの複製の接頭辞で始まります。"
+    }
+  }
+
+  depends_on = [aws_iam_role_policy_attachment.service_manage]
 }
 
 locals {

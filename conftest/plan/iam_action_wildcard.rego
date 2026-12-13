@@ -81,6 +81,7 @@ deny contains msg if {
 	glob.match(a, null, c)
 	not boundary_via_service(r, s)
 	not service_boundary_via_s3(r, s)
+	not service_boundary_via_ecr(r, s)
 	not cross_account_key_reader(r, s)
 	msg := sprintf("[PLAN-IAM-04] %s: %s の %s が KMS の暗号操作 %s を IAM で許可しています。鍵の Key Policy で principal を名指してください", [r.document.path, r.document.address, r.document.attr, c])
 }
@@ -99,7 +100,7 @@ boundary_addresses := {lib.rebase(a, i) | some _, a in object.get(object.get(obj
 service_boundary_addresses := {lib.rebase(a, i) |
 	some a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "service_boundary_policies", [])
 	is_string(a)
-	regex.match(`^module\.deployment_identity\.module\.github_oidc\.aws_iam_policy\.service_boundary\["(plan|apply|unlock)"\]$`, a)
+	regex.match(`^module\.deployment_identity\.module\.github_oidc\.aws_iam_policy\.service_boundary\["(plan|backend|resource|unlock)"\]$`, a)
 	some i in lib.instances
 }
 
@@ -218,3 +219,20 @@ well_formed_key_reader(d) if {
 wildcard(a) if regex.match(`^[*?]*\*[*?]*$`, a)
 
 wildcard(a) if regex.match(`^[^:]*:[*?]*\*[*?]*$`, a)
+
+# 資源の role の boundary の、共有鍵の ECR 経由の grant の作成の上限（deployment-identity/ADR-0003 決定4）。Action は kms:CreateGrant だけ、
+# Resource は鍵の ARN 1つ、Condition は ECR の1つの kms:ViaService と kms:GrantIsForAWSResource の true だけ。
+service_boundary_via_ecr(r, s) if {
+	r.document.type == "aws_iam_policy"
+	r.document.address in service_boundary_addresses
+	endswith(r.document.address, `service_boundary["resource"]`)
+	object.keys(s) == {"Effect", "Action", "Resource", "Condition"}
+	lib.lower_all(s.Action) == ["kms:creategrant"]
+	is_string(s.Resource)
+	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/`, s.Resource)
+	object.keys(s.Condition) == {"StringEquals", "Bool"}
+	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
+	is_string(s.Condition.StringEquals["kms:ViaService"])
+	regex.match(`^ecr\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
+	s.Condition.Bool == {"kms:GrantIsForAWSResource": "true"}
+}

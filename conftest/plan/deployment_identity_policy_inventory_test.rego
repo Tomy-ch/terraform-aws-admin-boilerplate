@@ -418,9 +418,9 @@ test_violation_service_read_policy_undeclared if {
 }
 
 # 払い出しの CI の boundary も、deployment_identity.service_boundary_policies に宣言したときだけ env に限れる。
-service_boundary := sprintf("%saws_iam_policy.service_boundary[\"apply\"]", [g])
+service_boundary := sprintf("%saws_iam_policy.service_boundary[\"backend\"]", [g])
 
-service_boundaries := [sprintf("%saws_iam_policy.service_boundary[\"%s\"]", [g, r]) | some r in ["plan", "apply", "unlock"]]
+service_boundaries := [sprintf("%saws_iam_policy.service_boundary[\"%s\"]", [g, r]) | some r in ["plan", "backend", "resource", "unlock"]]
 
 test_pass_service_boundary_policy_limited_to_env if {
 	env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [service_boundary]}, "service_boundary_policies": service_boundaries}))
@@ -440,7 +440,7 @@ service_boundary_decl := object.union(env_decl({"dev": service_boundaries}), {
 	"service_boundary_policies": service_boundaries,
 })
 
-service_boundary_rcs := array.concat(valid, [policy(sprintf("service_boundary[\"%s\"]", [r])) | some r in ["plan", "apply", "unlock"]])
+service_boundary_rcs := array.concat(valid, [policy(sprintf("service_boundary[\"%s\"]", [r])) | some r in ["plan", "backend", "resource", "unlock"]])
 
 test_pass_service_boundaries_in_their_env if {
 	count(env_messages(service_boundary_rcs, service_boundary_decl, "dev")) == 0

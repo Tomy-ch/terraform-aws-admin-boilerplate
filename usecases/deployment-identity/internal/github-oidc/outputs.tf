@@ -91,6 +91,6 @@ output "service_handoff" {
 }
 
 output "service_role_arns" {
-  description = "サービス基盤のリポジトリの CI の3つの role の ARN（plan・apply・unlock）。role の resource だけに依存し、払い出す鍵の Key Policy の主体に渡せる。provision_service が false なら null。"
+  description = "サービス基盤のリポジトリの CI の4つの role の ARN（plan・backend・resource・unlock）。role の resource だけに依存し、払い出す鍵の Key Policy の主体に渡せる。provision_service が false なら null。"
   value       = local.service_provisioned ? local.service_handoff_role_arns : null
 }
