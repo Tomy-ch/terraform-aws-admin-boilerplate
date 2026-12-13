@@ -2043,7 +2043,7 @@ prov_indexed(address) := replace(address, ".module.service_backend.", ".module.s
 prov_deny_with(docs, owned, decl) := found if {
 	found := p.deny with input as fixture.plan(array.concat([key_policy([root, via_s3])], docs))
 		with data.layer_decl as fixture.layer_decl_owning(owned)
-		with data.policy_plan.kms_key_policy as prov_kms_decl(decl)
+		with data.policy_plan as fixture.policy_plan_provisioning(decl)
 }
 
 prov_deny(docs) := prov_deny_with(docs, prov_owned, prov_decl)
@@ -2361,7 +2361,7 @@ test_pass_provisioned_key_unchanged_role_in_other_file if {
 	key := unchanged(prov_key(prov_indexed(prov_state), good_prov))
 	msgs := p.deny with input as array.concat(fixture.plan([key_policy([root, via_s3]), key]), [{"path": "q.json", "contents": {"plan_format_version": data.policy_plan.plan_format_version, "resource_changes": [prov_role({}, {"name": true, "arn": true})]}}])
 		with data.layer_decl as fixture.layer_decl_owning(prov_owned)
-		with data.policy_plan.kms_key_policy as prov_kms_decl(prov_decl)
+		with data.policy_plan as fixture.policy_plan_provisioning(prov_decl)
 	not fixture.has("[PLAN-KMS-10]", msgs)
 }
 
@@ -2442,5 +2442,3 @@ test_pass_provisioned_key_unchanged_unrelated_role if {
 	not fixture.has("[PLAN-KMS-10]", prov_deny([key, prov_role({"name": "tabp-dev-unrelated", "path": "/"}, {"arn": true})]))
 }
 
-# kms_key_policy の provisioned を decl に差し替えた宣言（with は入れ子の object を併せるので、キーを外してから足す）。
-prov_kms_decl(decl) := object.union(object.remove(data.policy_plan.kms_key_policy, ["provisioned"]), {"provisioned": decl})

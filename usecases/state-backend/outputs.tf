@@ -42,3 +42,23 @@ output "apply_output_bucket_arn" {
   description = "workload root の apply の出力を置く Bucket の ARN。CI の role の IAM で、その Bucket の作成と設定と書き込みの Resource を絞るのに使う。"
   value       = module.apply_output.bucket_arn
 }
+
+output "service_bucket_names" {
+  description = "サービス基盤のリポジトリへ払い出した state Bucket・plan の出力の Bucket・apply の出力の Bucket の完全な名前（`state`・`plan`・`apply`）。Bucket を作る module の名前の定義をそのまま返し、role と鍵より前に参照できる。払い出さない env では null。"
+  value       = one(module.service_backend[*].bucket_names)
+}
+
+output "service_key_alias_names" {
+  description = "払い出した state の鍵と出力の鍵の alias の名前（`state`・`output`）。払い出さない env では null。"
+  value       = one(module.service_backend[*].key_alias_names)
+}
+
+output "service_state_key_arn" {
+  description = "払い出した state の鍵の ARN。払い出さない env では null。"
+  value       = one(module.service_backend[*].state_key_arn)
+}
+
+output "service_output_key_arn" {
+  description = "払い出した出力の鍵の ARN。払い出さない env では null。"
+  value       = one(module.service_backend[*].output_key_arn)
+}

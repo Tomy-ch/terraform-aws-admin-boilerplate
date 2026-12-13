@@ -180,10 +180,20 @@ run "service_in_dev" {
     error_message = "dev の apply の role が払い出しの構成物を名指すか、CI の名前の role の pattern（`role/tabp-dev-ci-*`）を拒む Deny がありません。"
   }
 
-  # 本リポジトリの apply の role に、払い出しの鍵のための Deny は置かない（作成の時点の Key Policy が守る）。
+  # 本リポジトリの apply の role と usecase の boundary が払い出しの構成物を名指すのは、3つの Bucket とその object の Deny の1文だけ
+  # （repository-wide/ADR-0604 決定16）。払い出しの鍵の Deny は置かない（作成の時点の Key Policy が守る）。
   assert {
-    condition     = !strcontains(aws_iam_role_policy.this["apply"].policy, "tabp-svc-") && alltrue([for p in values(aws_iam_policy.boundary) : !strcontains(p.policy, "tabp-svc-")])
-    error_message = "dev の apply の role か usecase の boundary が、払い出しの構成物を名指しています。"
+    condition = alltrue([for d in concat([aws_iam_role_policy.this["apply"].policy], [for p in values(aws_iam_policy.boundary) : p.policy]) :
+      [for st in jsondecode(d).Statement : st if strcontains(jsonencode(st), "tabp-svc-")] == [{
+        Effect = "Deny"
+        Action = "*"
+        Resource = flatten([for k in ["tfstate", "tfplan", "tfapply"] : [
+          "arn:aws:s3:::tabp-svc-dev-${k}-111111111111-ap-northeast-1-an",
+          "arn:aws:s3:::tabp-svc-dev-${k}-111111111111-ap-northeast-1-an/*",
+        ]])
+      }]
+    ])
+    error_message = "dev の apply の role か usecase の boundary が、払い出しの構成物を、3つの Bucket とその object の Deny の1文のほかで名指しています。"
   }
 
   assert {

@@ -398,6 +398,21 @@
               "writes": [
                 "s3:PutObject"
               ]
+            },
+            "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this": {
+              "suffixes": [
+                "/*"
+              ]
+            },
+            "module.state_backend.module.service_backend[0].module.plan_output.aws_s3_bucket.this": {
+              "suffixes": [
+                "/*"
+              ]
+            },
+            "module.state_backend.module.service_backend[0].module.apply_output.aws_s3_bucket.this": {
+              "suffixes": [
+                "/*"
+              ]
             }
           }
         }
@@ -1486,7 +1501,14 @@
       "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
       "named_administrators": ["module.organization_baseline.module.ec2_report.aws_kms_key_policy.this"],
       "named_user_statement_sids": ["BootstrapExecutorKeyAdministration"],
-      "provisioned": {}
+      "provisioned": {
+        "module.state_backend.module.service_backend.aws_kms_key.state": "state",
+        "module.state_backend.module.service_backend.aws_kms_key.output": "output",
+        "module.state_backend_sandbox.module.service_backend.aws_kms_key.state": "state",
+        "module.state_backend_sandbox.module.service_backend.aws_kms_key.output": "output",
+        "module.state_backend_dev.module.service_backend.aws_kms_key.state": "state",
+        "module.state_backend_dev.module.service_backend.aws_kms_key.output": "output"
+      }
     },
     "workload_roots": {
       "log-archive-workload": {
