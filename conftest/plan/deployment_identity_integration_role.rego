@@ -664,10 +664,10 @@ tag_role_condition(u, prefix) := object.union(request_tag_condition(u, prefix), 
 # 作成に伴う tag 付けの候補の条件（決定13 の改定候補）。要求の tag の対と key の閉じに、資源の tag の対の必須を重ねる。
 create_tag_condition(u, prefix) := object.union(request_tag_condition(u, prefix), resource_tag_condition(u, prefix))
 
-# 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件は必須、run と usecase の tag の対はその usecase の値の IfExists。
+# 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件と、run と usecase の tag の対はその usecase の値で必須。
 owned_key_condition(u, prefix) := object.union(
 	{"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}},
-	read_tag_condition(u, prefix),
+	resource_tag_condition(u, prefix),
 )
 
 key_manage_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]

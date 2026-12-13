@@ -72,8 +72,15 @@ create_keys := {
 	},
 }
 
-# 既存の鍵の管理と alias 操作の鍵の側（決定23）。鍵の4条件と、その usecase の run と usecase の tag の対の IfExists。
+# 既存の鍵の管理と alias 操作の鍵の側（決定23）。鍵の4条件と、その usecase の run と usecase の tag の対の必須。
 owned_key(prefix, u) := {
+	"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": u},
+	"Bool": {"kms:MultiRegion": "false"},
+	"StringLike": {"aws:ResourceTag/tabp:run": sprintf("%s*", [prefix])},
+}
+
+# 退化の形: 鍵の4条件と、tag の対の IfExists（tag の対を持たない既存の鍵にも当たる）。
+owned_key_if_exists(prefix, u) := {
 	"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"},
 	"Bool": {"kms:MultiRegion": "false"},
 	"StringLikeIfExists": {"aws:ResourceTag/tabp:run": sprintf("%s*", [prefix])},
@@ -3510,11 +3517,15 @@ test_violation_key_statement_conditions if {
 		["ManageReplicaKeys", object.remove(key_allow, ["Condition"])],
 		["ManageReplicaKeys", narrowed(key_allow, "Condition", owned_key("itsb", "image-registry"))],
 		["ManageReplicaKeys", narrowed(key_allow, "Condition", object.remove(owned_key("itsb", "state-backend"), ["Bool"]))],
+		["ManageReplicaKeys", narrowed(key_allow, "Condition", owned_key_if_exists("itsb", "state-backend"))],
+		["ManageReplicaKeys", narrowed(key_allow, "Condition", object.remove(owned_key("itsb", "state-backend"), ["StringLike"]))],
+		["ManageReplicaKeys", narrowed(key_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}}))],
+		["UntagReplicaKeys", narrowed(untag_allow, "Condition", object.union(owned_key_if_exists("itsb", "state-backend"), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:replica-test-probe"]}, "Null": {"aws:TagKeys": "false"}}))],
 		["UntagReplicaKeys", narrowed(untag_allow, "Condition", owned_key("itsb", "state-backend"))],
 		["UntagReplicaKeys", narrowed(untag_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:replica-test-probe", "tabp:run"]}, "Null": {"aws:TagKeys": "false"}}))],
 		["ManageReplicaKeyAliases", narrowed(alias_allow, "Resource", array.concat(alias_allow.Resource, [replica_key]))],
 		["ManageReplicaKeys", narrowed(key_allow, "Action", array.concat(key_manage_actions, ["kms:TagResource"]))],
-		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"StringLike": {"aws:RequestTag/tabp:run": "itsb*"}, "StringEquals": {"aws:RequestTag/tabp:usecase": "state-backend"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}}))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(owned_key_if_exists("itsb", "state-backend"), {"StringLike": {"aws:RequestTag/tabp:run": "itsb*"}, "StringEquals": {"aws:RequestTag/tabp:usecase": "state-backend"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}}))],
 		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", {
 			"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:RequestTag/tabp:usecase": "state-backend"},
 			"Bool": {"kms:MultiRegion": "false"},
@@ -3531,6 +3542,16 @@ test_violation_key_statement_conditions if {
 		msgs := messages_for(sb_input_with(replaced(sb_page_1, c[0], c[1])))
 		fixture.has(sprintf("%sの Allow の文（Sid %s）が", [sb_page_message("07"), c[0]]), msgs)
 	}
+
+	# ほかの usecase の鍵の管理の文も、tag の対を IfExists に戻せば一覧の外。
+	audit_if_exists := replaced(audit_page_3, "ManageAuditReplicaKeys", narrowed(by_sid(audit_page_3, "ManageAuditReplicaKeys"), "Condition", owned_key_if_exists("itae", "audit-evidence")))
+	fixture.has("[PLAN-INTEG-07]", messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, audit_if_exists)], attachments_ok))))
+	fixture.has(registry_page_message("07"), messages_for(input_with_registry(replaced(page_3, "ManageImageReplicaKeys", narrowed(registry_keys, "Condition", owned_key_if_exists("itir", "image-registry"))))))
+	fixture.has(registry_page_message("07"), messages_for(input_with_registry(replaced(page_3, "ListKeyGrants", narrowed(list_grants, "Condition", owned_key_if_exists("itir", "image-registry"))))))
+	every sid in ["ManageOpsReplicaKeys", "ManageOpsReplicaEastKeys"] {
+		fixture.has(ops_page_message("07", 0), messages_for(ops_input(replaced(ops_page_1, sid, narrowed(by_sid(ops_page_1, sid), "Condition", owned_key_if_exists("iton", "ops-notification"))), ops_page_2)))
+	}
+	fixture.has(sprintf("[PLAN-INTEG-07] %s: 検証の role の usecase security-tooling の 2 枚目の Allow の文（Sid ManageFindingReplicaKeys）が", [st_addresses[1]]), messages_for(st_input_both(st_page_1, replaced(st_page_2, "ManageFindingReplicaKeys", narrowed(by_sid(st_page_2, "ManageFindingReplicaKeys"), "Condition", owned_key_if_exists("itst", "security-tooling"))))))
 
 	crossed := replaced(st_page_2, "ManageFindingReplicaKeys", narrowed(st_page_2[1], "Condition", owned_key("itsb", "security-tooling")))
 	fixture.has(sprintf("[PLAN-INTEG-07] %s: 検証の role の usecase security-tooling の 2 枚目の Allow の文（Sid ManageFindingReplicaKeys）が", [st_addresses[1]]), messages_for(st_input_both(st_page_1, crossed)))
