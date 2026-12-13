@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -69,10 +70,36 @@ func parseNext(link string) string {
 	return m[1]
 }
 
-// api は、1つのリポジトリの REST の読み手。
+// api は、1つのリポジトリの REST の読み手。root は REST の根（例: https://api.github.com）で、GitHub が次の頁を
+// /repositories/<id>/ の形で返すときに、それが同じリポジトリを指すかを確かめるのに使う。空なら、その形の次の頁を拒む。
 type api struct {
 	g    getter
 	base string // 例: https://api.github.com/repos/<owner>/<repo>
+	root string
+}
+
+// newAPI は、REST の根 root の下の、リポジトリ repo（<owner>/<repo>）の読み手を返します。
+func newAPI(g getter, root, repo string) api {
+	return api{g: g, base: root + "/repos/" + repo, root: root}
+}
+
+// idBase は、base と同じリポジトリを /repositories/<id> の形で指す URL を返します。id は base の資源の応答から読み、
+// 応答の full_name が base の <owner>/<repo> と合わなければ失敗にする。
+func (a api) idBase() (string, error) {
+	if a.root == "" {
+		return "", xerrors.Wrapf(errAPI, "%s: REST の根が無く、/repositories/<id> の形を確かめられません", a.base)
+	}
+	var repo struct {
+		ID       int64  `json:"id"`
+		FullName string `json:"full_name"`
+	}
+	if err := a.one("", &repo); err != nil {
+		return "", err
+	}
+	if repo.ID < 1 || !strings.EqualFold(a.root+"/repos/"+repo.FullName, a.base) {
+		return "", xerrors.Wrapf(errAPI, "%s: リポジトリの id を読めません（id %d、full_name %q）", a.base, repo.ID, repo.FullName)
+	}
+	return a.root + "/repositories/" + strconv.FormatInt(repo.ID, 10), nil
 }
 
 // one は、頁を持たない資源を1つ読み、out へ decode します。空・null・次の頁は失敗にする。
