@@ -324,7 +324,7 @@ var (
 
 // stepEnvKeys は、資格情報を取る job の step が env: に置いてよい名前です。拒否の step が読む値と、
 // 入口が読む値に限る。ほかの名前を拒む理由は scripts/README.md の oidc-job-lint の行が持つ。
-var stepEnvKeys = []string{"GH_TOKEN", "REPO", "REF", "SHA", "ACCOUNT_ID", "HEAD_REPO_ID", "REPO_ID", "ACTOR", "AUTHOR", "CI_ACCOUNT_ID", "CI_PR"}
+var stepEnvKeys = []string{"GH_TOKEN", "REPO", "REF", "SHA", "ACCOUNT_ID", "HEAD_REPO_ID", "REPO_ID", "ACTOR", "AUTHOR", "CI_ACCOUNT_ID", "CI_PR", "CI_LOCK_RUN_ID", "CI_LOCK_RUN_ATTEMPT", "CI_LOCK_HEAD_SHA", "CI_LOCK_MODE", "CI_PR_BASE_SHA"}
 
 // sourceEnvKeys は、make deploy-source-check を走らせる job の step が env: に置ける名前。入口が読む値に限る。
 var sourceEnvKeys = []string{"BASE_REF", "BASE_SHA", "HEAD_SHA", "DEFAULT_BRANCH"}
@@ -812,6 +812,9 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 		gateEnv = m[1]
 	}
 	findings = append(findings, checkDetection(job, w.jobs, sandbox, gateEnv, envs.download, finding)...)
+	if gateEnv != "" && slices.ContainsFunc(w.jobs, mentionsLock) {
+		findings = append(findings, checkLockHandoff(job, gateEnv, finding)...)
+	}
 	refusal := refuseStale
 	switch kind {
 	case cientry.Plan:
@@ -2413,6 +2416,47 @@ func mentionsLock(job workflow.Job) bool {
 		}
 	}
 	return false
+}
+
+// lockHandoff は、identity root の昇格の plan の入口へ、受付の job の出力と Pull Request の base を渡す step の env: の
+// 名前と値です。入口は昇格でこの値を必須にするので、渡し漏れは plan の失敗として現れるが、ここでは workflow の字面で先に落とす。
+func lockHandoff(env string) [][2]string {
+	out := "${{ needs." + lockJobPrefix + env + ".outputs."
+	return [][2]string{
+		{"CI_LOCK_RUN_ID", out + "apply-run-id }}"},
+		{"CI_LOCK_RUN_ATTEMPT", out + "apply-run-attempt }}"},
+		{"CI_LOCK_HEAD_SHA", out + "apply-head-sha }}"},
+		{"CI_LOCK_MODE", out + "mode }}"},
+		{"CI_PR_BASE_SHA", "${{ github.event.pull_request.base.sha }}"},
+	}
+}
+
+// checkLockHandoff は、受付を持つ deploy-gate の workflow で、identity root の plan の入口
+// （make ci-plan-<env>-identity）を走らせる step が、lockHandoff の名前を1つずつ、決めた値で持つことを検査します。
+// run: は YAML として読み、引用符とブロックスカラーの書き方に依らずに入口を見つける。
+func checkLockHandoff(job workflow.Job, env string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	entry := regexp.MustCompile(`(?:^|\s)make\s+ci-plan-` + regexp.QuoteMeta(env) + `-identity(?:\s|$)`)
+	var findings []lintreport.Finding
+	for _, step := range workflow.SplitSteps(job) {
+		read, err := readStep(step)
+		if err != nil || !slices.ContainsFunc(read.values("run"), func(v *yaml.Node) bool {
+			return v.Kind == yaml.ScalarNode && entry.MatchString(v.Value)
+		}) {
+			continue
+		}
+		got := map[string][]string{}
+		for _, e := range stepEnvLines(step) {
+			if e.kind == envEntry {
+				got[e.key] = append(got[e.key], e.value)
+			}
+		}
+		for _, kv := range lockHandoff(env) {
+			if vs := got[kv[0]]; len(vs) != 1 || vs[0] != kv[1] {
+				findings = append(findings, finding(step.Lines[0].Number, "identity root の plan の入口の step の env: に、%s: %s をちょうど1つ置いてください。昇格の plan は受付が決めた先行する apply を評価します", kv[0], kv[1]))
+			}
+		}
+	}
+	return findings
 }
 
 // allowedNeeds は、資格情報を取る job の needs に置ける job の形を、違反の文のために並べます。

@@ -2677,6 +2677,161 @@ func Test_checkUpstream(t *testing.T) {
 	})
 }
 
+func Test_lockHandoff(t *testing.T) {
+	t.Parallel()
+
+	t.Run("受付の job の4つの出力と Pull Request の base を、入口が読む名前で返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, [][2]string{
+			{"CI_LOCK_RUN_ID", "${{ needs.deploy-source-check-admin.outputs.apply-run-id }}"},
+			{"CI_LOCK_RUN_ATTEMPT", "${{ needs.deploy-source-check-admin.outputs.apply-run-attempt }}"},
+			{"CI_LOCK_HEAD_SHA", "${{ needs.deploy-source-check-admin.outputs.apply-head-sha }}"},
+			{"CI_LOCK_MODE", "${{ needs.deploy-source-check-admin.outputs.mode }}"},
+			{"CI_PR_BASE_SHA", "${{ github.event.pull_request.base.sha }}"},
+		}, lockHandoff("admin"))
+	})
+}
+
+// handoffLines は、admin の受付から identity root の plan の入口へ渡す env: の行です。
+var handoffLines = []string{
+	"          CI_LOCK_RUN_ID: ${{ needs.deploy-source-check-admin.outputs.apply-run-id }}",
+	"          CI_LOCK_RUN_ATTEMPT: ${{ needs.deploy-source-check-admin.outputs.apply-run-attempt }}",
+	"          CI_LOCK_HEAD_SHA: ${{ needs.deploy-source-check-admin.outputs.apply-head-sha }}",
+	"          CI_LOCK_MODE: ${{ needs.deploy-source-check-admin.outputs.mode }}",
+	"          CI_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}",
+}
+
+func Test_checkLockHandoff(t *testing.T) {
+	t.Parallel()
+
+	const entry = "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n"
+	// planJob は、planWorkflow の入口の step を、env: に lines を持つ step（lines が空なら env: を持たない）に替えた job です。
+	planJob := func(t *testing.T, run string, lines ...string) workflow.Job {
+		t.Helper()
+		step := "      - name: Plan the identity root\n"
+		if len(lines) > 0 {
+			step += "        env:\n" + strings.Join(lines, "\n") + "\n"
+		}
+		step += run
+		return jobOf(t, replaced(t, planWorkflow, entry, step), "plan-admin-identity")
+	}
+	identityRun := "        run: make ci-plan-admin-identity RUNNER_MODE=host\n"
+
+	t.Run("5つの名前を決めた値で1つずつ持てば違反なし", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkLockHandoff(planJob(t, identityRun, handoffLines...), "admin", formatted))
+	})
+
+	for i, kv := range lockHandoff("admin") {
+		t.Run(kv[0]+" が欠ければ、その名前の違反を1件出す", func(t *testing.T) {
+			t.Parallel()
+			lines := slices.Delete(slices.Clone(handoffLines), i, i+1)
+			got := checkLockHandoff(planJob(t, identityRun, lines...), "admin", formatted)
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0].Message, kv[0]+": "+kv[1]+" をちょうど1つ置いてください")
+		})
+	}
+
+	t.Run("env: を持たなければ5件の違反", func(t *testing.T) {
+		t.Parallel()
+		assert.Len(t, checkLockHandoff(planJob(t, identityRun), "admin", formatted), 5)
+	})
+
+	t.Run("別の env の受付の出力を渡せば違反", func(t *testing.T) {
+		t.Parallel()
+		lines := slices.Clone(handoffLines)
+		lines[0] = "          CI_LOCK_RUN_ID: ${{ needs.deploy-source-check-stg.outputs.apply-run-id }}"
+		got := checkLockHandoff(planJob(t, identityRun, lines...), "admin", formatted)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "CI_LOCK_RUN_ID: ")
+	})
+
+	t.Run("Pull Request の head の SHA を base として渡せば違反", func(t *testing.T) {
+		t.Parallel()
+		lines := slices.Clone(handoffLines)
+		lines[4] = "          CI_PR_BASE_SHA: ${{ github.event.pull_request.head.sha }}"
+		got := checkLockHandoff(planJob(t, identityRun, lines...), "admin", formatted)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "CI_PR_BASE_SHA: ")
+	})
+
+	t.Run("値を引用符で包めば、決めた値と読まず違反", func(t *testing.T) {
+		t.Parallel()
+		lines := slices.Clone(handoffLines)
+		lines[3] = `          CI_LOCK_MODE: "${{ needs.deploy-source-check-admin.outputs.mode }}"`
+		assert.Len(t, checkLockHandoff(planJob(t, identityRun, lines...), "admin", formatted), 1)
+	})
+
+	t.Run("同じ名前を2つ置けば違反", func(t *testing.T) {
+		t.Parallel()
+		lines := append(slices.Clone(handoffLines), handoffLines[2])
+		got := checkLockHandoff(planJob(t, identityRun, lines...), "admin", formatted)
+		require.Len(t, got, 1)
+		assert.Contains(t, got[0].Message, "CI_LOCK_HEAD_SHA: ")
+	})
+
+	t.Run("run: をブロックスカラーで書いても入口を見つける", func(t *testing.T) {
+		t.Parallel()
+		assert.Len(t, checkLockHandoff(planJob(t, "        run: |\n          make ci-plan-admin-identity RUNNER_MODE=host\n"), "admin", formatted), 5)
+	})
+
+	t.Run("workload root の plan の入口には求めない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkLockHandoff(planJob(t, "        run: make ci-plan-admin-workload RUNNER_MODE=host\n"), "admin", formatted))
+	})
+
+	t.Run("名前の続く別のターゲットは入口と読まない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkLockHandoff(planJob(t, "        run: make ci-plan-admin-identity-x RUNNER_MODE=host\n"), "admin", formatted))
+	})
+
+	t.Run("env が違えば、admin の入口を受け渡しの対象と読まない", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkLockHandoff(planJob(t, identityRun), "stg", formatted))
+	})
+
+	// gateSource は、admin の受付の job を持つ deploy-gate の plan の workflow で、入口の step の env: を lines にしたものです。
+	gateSource := func(t *testing.T, lines ...string) string {
+		t.Helper()
+		lock := strings.Join([]string{
+			"  deploy-source-check-admin:",
+			"    runs-on: ubuntu-24.04",
+			"    permissions:",
+			"      contents: read",
+			"    steps:",
+			"      - name: Admit the promotion",
+			"        env:",
+			"          GH_TOKEN: x",
+			"        run: make promotion-lock-gate RUNNER_MODE=host",
+			"",
+		}, "\n")
+		src := replaced(t, planWorkflow, "  plan-admin-identity:\n    needs: infra-code-gate\n",
+			lock+"\n  plan-admin-identity:\n    needs: [infra-code-gate, deploy-source-check-admin]\n")
+		step := "      - name: Plan the identity root\n"
+		if len(lines) > 0 {
+			step += "        env:\n" + strings.Join(lines, "\n") + "\n"
+		}
+		return replaced(t, src, entry, step+identityRun)
+	}
+	const want = "identity root の plan の入口の step の env: に"
+
+	t.Run("入口（check）は、受付を持つ deploy-gate-<env>.yaml の plan の job に受け渡しを求める", func(t *testing.T) {
+		t.Parallel()
+		_, missing := check(deployGateAdminFile, gateSource(t), testEnvs)
+		assert.Equal(t, 5, strings.Count(messages(missing), want))
+		_, wired := check(deployGateAdminFile, gateSource(t, handoffLines...), testEnvs)
+		assert.NotContains(t, messages(wired), want)
+	})
+
+	t.Run("入口（check）は、deploy-gate でない workflow と、受付を持たない deploy-gate には求めない", func(t *testing.T) {
+		t.Parallel()
+		_, other := check("terraform-plan.yaml", gateSource(t), testEnvs)
+		assert.NotContains(t, messages(other), want)
+		_, noLock := check(deployGateAdminFile, planWorkflow, testEnvs)
+		assert.NotContains(t, messages(noLock), want)
+	})
+}
+
 func Test_mentionsLock(t *testing.T) {
 	t.Parallel()
 
