@@ -318,6 +318,18 @@ func Test_gateVerdict(t *testing.T) {
 		assert.Zero(t, w.called("/zip"))
 	})
 
+	t.Run("同じ run の最新の attempt の受付が取り消されていれば、旧い attempt の成功へ戻らない", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld().withArtifact(t, normalVerdict())
+		w.gateRuns = []workflowRun{gateRunOf(gateRun, 3, 2)}
+		w.jobs[key(gateRun, 2)] = []job{{Name: gateJob, Status: "completed", Conclusion: "cancelled", RunAttempt: 2}}
+		_, err := gateVerdict(w.api(), mergeReq())
+		require.ErrorIs(t, err, errLock)
+		assert.Equal(t, 1, w.called("/actions/runs/700/attempts/2/jobs"))
+		assert.Zero(t, w.called("/actions/runs/700/attempts/1/jobs"))
+		assert.Zero(t, w.called("/zip"))
+	})
+
 	t.Run("同じ head の run に event の違う記録が混ざれば、古い run へ進まず読めない誤り", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld().withArtifact(t, normalVerdict())
@@ -378,6 +390,7 @@ func Test_jobSucceeded(t *testing.T) {
 		"完了した job の conclusion が無い": `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "run_attempt": 1}]}`,
 		"job の run_attempt が無い":     `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "conclusion": "success"}]}`,
 		"job の name が無い":            `{"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
+		"job の status が無い":          `{"total_count": 1, "jobs": [{"name": "x", "conclusion": "success", "run_attempt": 1}]}`,
 	} {
 		t.Run(name+"なら読めない誤り", func(t *testing.T) {
 			t.Parallel()
@@ -409,6 +422,15 @@ func Test_readArtifact(t *testing.T) {
 		w.artifacts[0].expired = true
 		_, err := readArtifact(w.api(), gateRun, 1)
 		require.ErrorIs(t, err, errLock)
+		assert.Zero(t, w.called("/zip"))
+	})
+
+	t.Run("artifact の id が無ければ、zip を読まずに読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld().withArtifact(t, normalVerdict())
+		w.artifacts[0].id = 0
+		_, err := readArtifact(w.api(), gateRun, 1)
+		require.ErrorIs(t, err, errAPI)
 		assert.Zero(t, w.called("/zip"))
 	})
 

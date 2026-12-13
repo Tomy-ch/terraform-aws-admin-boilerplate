@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -51,8 +52,8 @@ func Test_runs(t *testing.T) {
 	t.Run("2頁目で total_count が変われば読み切れない", func(t *testing.T) {
 		t.Parallel()
 		g := &paged{pages: map[string]string{
-			firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
-			nextPage:  `{"total_count": 3, "workflow_runs": [` + runRow(2) + `]}`,
+			firstPage: `{"total_count": 3, "workflow_runs": [` + runRow(1) + `]}`,
+			nextPage:  `{"total_count": 2, "workflow_runs": [` + runRow(2) + `]}`,
 		}, links: map[string]string{firstPage: nextPage}}
 		_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
 		require.ErrorIs(t, err, errAPI)
@@ -104,6 +105,7 @@ func Test_runs(t *testing.T) {
 			_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
 			require.ErrorIs(t, err, errAPI)
 			assert.NotContains(t, g.calls, "https://evil.test/x", "別の URL へ token を送らない")
+			assert.Equal(t, 1, countOf(g.calls, firstPage), "同じ URL を2回読まない")
 		})
 	}
 }
@@ -306,6 +308,37 @@ func Test_recoveryApproved(t *testing.T) {
 		require.ErrorIs(t, err, errAPI)
 	})
 
+	approvalRow := func(id int, event, conclusion string) string {
+		row := `{"id": ` + strconv.Itoa(id) + `, "run_attempt": 1, "status": "completed", "path": ".github/workflows/` + recoveryWorkflow + `", "display_title": "` + good + `", "triggering_actor": {"login": "` + testOwner + `"}`
+		if event != "" {
+			row += `, "event": "` + event + `"`
+		}
+		if conclusion != "" {
+			row += `, "conclusion": "` + conclusion + `"`
+		}
+		return row + `}`
+	}
+
+	t.Run("run-name の合う承認の run の event を読めなければ読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 1, "workflow_runs": [` + approvalRow(1, "", "success") + `]}`
+		_, err := recoveryApproved(api{g: &fixed{body: body}, base: testBase}, testOwner, failed, baseSHA, testPR, headSHA)
+		require.ErrorIs(t, err, errAPI)
+	})
+
+	for name, row := range map[string]string{
+		"別の event": approvalRow(1, "push", "success"),
+		"失敗の結論":    approvalRow(1, "workflow_dispatch", "failure"),
+	} {
+		t.Run("run-name が合っても"+name+"なら数えない", func(t *testing.T) {
+			t.Parallel()
+			body := `{"total_count": 1, "workflow_runs": [` + row + `]}`
+			ok, err := recoveryApproved(api{g: &fixed{body: body}, base: testBase}, testOwner, failed, baseSHA, testPR, headSHA)
+			require.NoError(t, err)
+			assert.False(t, ok)
+		})
+	}
+
 	t.Run("run-name を読めない承認の run が在れば読めない誤り", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
@@ -336,6 +369,19 @@ func Test_noActiveApply(t *testing.T) {
 		w := okWorld()
 		w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "in_progress"}}
 		require.ErrorIs(t, noActiveApply(w.api(), testSince), errLock)
+	})
+
+	t.Run("窓の外は、状態を run が進む向きの順に問う", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		require.NoError(t, noActiveApply(w.api(), testSince))
+		var order []string
+		for _, c := range w.calls {
+			if i := strings.Index(c, "status="); i >= 0 {
+				order = append(order, strings.SplitN(c[i+len("status="):], "&", 2)[0])
+			}
+		}
+		assert.Equal(t, []string{"requested", "queued", "waiting", "pending", "in_progress"}, order)
 	})
 
 	t.Run("窓の外の待機中の run は、状態ごとの問いだけが拾う", func(t *testing.T) {
@@ -382,6 +428,16 @@ func (p *paged) get(u string) ([]byte, string, error) {
 		return nil, "", xerrors.Wrapf(errAPI, "想定外の URL %s", u)
 	}
 	return []byte(body), p.links[u], nil
+}
+
+func countOf(xs []string, x string) int {
+	n := 0
+	for _, v := range xs {
+		if v == x {
+			n++
+		}
+	}
+	return n
 }
 
 func runRow(id int) string {

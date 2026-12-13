@@ -49,6 +49,18 @@ func Test_httpGetter_get(t *testing.T) {
 		require.ErrorIs(t, err, errAPI)
 	})
 
+	t.Run("期限の内なら、要求の context に httpGetter の deadline を付けて送る", func(t *testing.T) {
+		t.Parallel()
+		deadline := time.Now().Add(time.Minute)
+		rt := &recordTrip{}
+		_, _, err := httpGetter{client: &http.Client{Transport: rt}, token: "tok", deadline: deadline}.get("https://x/")
+		require.NoError(t, err)
+		got, ok := rt.deadline()
+		require.True(t, ok)
+		assert.True(t, got.Equal(deadline))
+		assert.Equal(t, 1, rt.sent)
+	})
+
 	t.Run("要求に deadline を付け、過ぎていれば送らない", func(t *testing.T) {
 		t.Parallel()
 		deadline := time.Now().Add(-time.Second)
