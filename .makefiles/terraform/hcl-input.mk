@@ -8,7 +8,9 @@
 comma := ,
 space := $(subst ,, )
 CONFTEST_BIN ?= conftest
-OPA_BIN ?= opa
+# infra-code-gate rego-tests は、テストの rego の構文木を PATH の opa（opa parse）で読む。版を突き合わせる opa と
+# 同じものにするため、上書きさせない。
+override OPA_BIN = opa
 
 # HCL_TALLY は、$(1) の下の root $(3) を数え、$(2) に found.txt・hcl-counts.json（と、$(4) のフラグに従い
 # files.json）を書く。

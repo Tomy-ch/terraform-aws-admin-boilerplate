@@ -121,17 +121,27 @@ func tip(a api, branch string) (string, error) {
 // runs は、workflow の run の一覧を、すべての頁を読んで返します。次の読み切れない応答は失敗にする: workflow_runs か
 // total_count が無い、頁の間で total_count が変わる、同じ run が2回現れる、件数が total_count と合わない、次の頁の URL が
 // 同じ一覧の問いでない・既に読んだ URL である・行の無い頁や件数に達した後に次の頁がある、id・attempt・path・status の
-// 欠けた行。
+// 欠けた行。GitHub は次の頁を /repositories/<id>/ の形で返すことがあり、id が同じリポジトリのものなら同じ一覧と読む。
 func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 	q.Set("per_page", "100")
-	path := "/actions/workflows/" + workflow + "/runs?" + q.Encode()
-	prefix := a.base + "/actions/workflows/" + workflow + "/runs?"
+	rel := "/actions/workflows/" + workflow + "/runs?"
+	path := rel + q.Encode()
+	prefix := a.base + rel
+	idPrefix := ""
 	first := q.Encode()
 	var all []workflowRun
 	seen, visited := map[int64]bool{}, map[string]bool{}
 	total := -1
 	for u := a.base + path; u != ""; {
-		if visited[u] || !samePagedQuery(u, prefix, first) {
+		if idPrefix == "" && a.root != "" && strings.HasPrefix(u, a.root+"/repositories/") {
+			b, err := a.idBase()
+			if err != nil {
+				return nil, err
+			}
+			idPrefix = b + rel
+		}
+		same := samePagedQuery(u, prefix, first) || (idPrefix != "" && samePagedQuery(u, idPrefix, first))
+		if visited[u] || !same {
 			return nil, xerrors.Wrapf(errAPI, "%s の次の頁の URL を使えません: %s", path, u)
 		}
 		visited[u] = true

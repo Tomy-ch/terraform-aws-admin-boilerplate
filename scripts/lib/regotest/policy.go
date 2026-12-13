@@ -11,12 +11,13 @@ import (
 	"slices"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/conftestrule"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 var (
 	// ruleLine は、Conftest が規則として評価する名前の行頭です。deny_list のような名前も含みます。
-	ruleLine = regexp.MustCompile(`^(default +)?(deny|warn|violation)`)
+	ruleLine = regexp.MustCompile(`^(default +)?(` + conftestrule.Names + `)`)
 	// planID は、違反の ID（[PLAN-<区分>-<番号>]）です。
 	planID = regexp.MustCompile(`\[PLAN-[A-Z0-9]*-[0-9]*\]`)
 )
@@ -121,6 +122,40 @@ func CheckRego(files []File) []string {
 	}
 
 	return problems
+}
+
+// CheckTestRules は、テストの rego のトップレベルの規則に、Conftest が判定の規則として評価する名前のものがあれば、
+// その `ファイル:行` を並べた違反の文を返します（Conftest に読まれると判定に入り、msg を持たない要素で Conftest が
+// 止まる）。parse は rego の本文から `opa parse` の出力を返す関数です。テストの rego が0件か、どれかの構文木を
+// 読めなければエラーです。
+func CheckTestRules(files []File, parse func(src string) ([]byte, error)) ([]string, error) {
+	var found []string
+	tests := 0
+	for _, f := range files {
+		if !f.Test {
+			continue
+		}
+		tests++
+		out, err := parse(f.Src)
+		if err != nil {
+			return nil, xerrors.Wrapf(err, "%s", f.Rel)
+		}
+		rows, err := conftestrule.Rows(out)
+		if err != nil {
+			return nil, xerrors.Wrapf(ErrRead, "%s: %v", f.Rel, err)
+		}
+		for _, row := range rows {
+			found = append(found, fmt.Sprintf("%s:%d", f.Rel, row))
+		}
+	}
+	if tests == 0 {
+		return nil, xerrors.Wrap(ErrNoInput, "テストの rego が0件です")
+	}
+	if len(found) == 0 {
+		return nil, nil
+	}
+
+	return []string{"テストの rego に、Conftest が判定の規則として評価する名前（" + conftestrule.Names + "）の規則があります（名前を変える）: " + strings.Join(found, " ")}, nil
 }
 
 // blockHasID は、lines[start] で始まる deny contains の規則が、違反の ID を持つかを返します。規則は行頭の `}` で

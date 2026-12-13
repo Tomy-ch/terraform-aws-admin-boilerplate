@@ -19,17 +19,20 @@ import (
 )
 
 const (
-	testRepo  = "o/r"
-	testRoot  = "https://api.test"
-	testBase  = testRoot + "/repos/" + testRepo
-	testOwner = "owner-a"
-	baseSHA   = "1111111111111111111111111111111111111111"
-	nextSHA   = "2222222222222222222222222222222222222222"
-	headSHA   = "3333333333333333333333333333333333333333"
-	otherSHA  = "4444444444444444444444444444444444444444"
-	applyRun  = int64(500)
-	gateRun   = int64(700)
-	testPR    = 12
+	testRepo = "o/r"
+	testRoot = "https://api.test"
+	testBase = testRoot + "/repos/" + testRepo
+	// testRepoID は、testRepo の REST の資源の id。testIDBase は、GitHub が次の頁に使う同じリポジトリの別の形。
+	testRepoID = "42"
+	testIDBase = testRoot + "/repositories/" + testRepoID
+	testOwner  = "owner-a"
+	baseSHA    = "1111111111111111111111111111111111111111"
+	nextSHA    = "2222222222222222222222222222222222222222"
+	headSHA    = "3333333333333333333333333333333333333333"
+	otherSHA   = "4444444444444444444444444444444444444444"
+	applyRun   = int64(500)
+	gateRun    = int64(700)
+	testPR     = 12
 	// testSince は、M4 の窓の下限として merge-check が送る値の例。
 	testSince = "2026-12-12T00:00:00Z"
 )
@@ -104,6 +107,8 @@ type world struct {
 	approvals []approval
 	active    map[string]int // status → その状態の apply の run（窓の外の古いもの）
 	windowed  []workflowRun  // created で絞る問いだけが返す apply の run
+	// idPaged は、created で絞る問いの1頁目が1行だけを返し、次の頁を /repositories/<testRepoID>/ の形で示すようにする。
+	idPaged   bool
 	gateRuns  []workflowRun
 	artifacts []artifact
 	broken    map[string]bool // path の頭 → 読めない
@@ -174,12 +179,24 @@ func (w *world) api() api { return api{g: w, base: testBase} }
 
 func (w *world) get(u string) ([]byte, string, error) {
 	w.calls = append(w.calls, u)
-	if !strings.HasPrefix(u, testBase) {
+	var rel string
+	switch {
+	case strings.HasPrefix(u, testBase):
+		rel = strings.TrimPrefix(u, testBase)
+	case w.idPaged && strings.HasPrefix(u, testIDBase+"/"):
+		rel = strings.TrimPrefix(u, testIDBase)
+	default:
 		return nil, "", xerrors.Wrapf(errAPI, "想定外の URL %s", u)
 	}
-	p, err := url.Parse(strings.TrimPrefix(u, testBase))
+	p, err := url.Parse(rel)
 	if err != nil {
 		return nil, "", err
+	}
+	if p.Path == "" {
+		return []byte(`{"id": ` + testRepoID + `, "full_name": "` + testRepo + `"}`), "", nil
+	}
+	if w.idPaged && p.Path == "/actions/workflows/"+applyWorkflow+"/runs" && p.Query().Has("created") {
+		return w.idPage(p.Query())
 	}
 	for prefix := range w.broken {
 		if strings.HasPrefix(p.Path, prefix) {
@@ -195,6 +212,27 @@ func (w *world) get(u string) ([]byte, string, error) {
 	}
 	data, err := json.Marshal(body)
 	return data, "", err
+}
+
+// idPage は、created で絞る問いを2頁に分けて返します。1頁目は1行と、/repositories/<testRepoID>/ の形の次の頁。
+func (w *world) idPage(q url.Values) ([]byte, string, error) {
+	n := q.Get("page")
+	q.Del("page")
+	if err := want(q, "created", ">="+testSince); err != nil || len(w.windowed) < 2 {
+		return nil, "", xerrors.Wrapf(errAPI, "想定外の問い %s", q.Encode())
+	}
+	rows, next := w.windowed[:1], ""
+	switch n {
+	case "":
+		q.Set("page", "2")
+		next = testIDBase + "/actions/workflows/" + applyWorkflow + "/runs?" + q.Encode()
+	case "2":
+		rows = w.windowed[1:]
+	default:
+		return nil, "", xerrors.Wrapf(errAPI, "想定外の頁 %s", n)
+	}
+	data, err := json.Marshal(map[string]any{"total_count": len(w.windowed), "workflow_runs": rows})
+	return data, next, err
 }
 
 // want は、q がちょうど kv の組と per_page=100 であることを確かめます。

@@ -96,6 +96,12 @@ func runShard(args []string, w io.Writer, root string, ci ciEnv) error {
 	if err != nil {
 		return err
 	}
+	ctx := context.Background()
+	testRules, err := regotest.CheckTestRules(files, func(src string) ([]byte, error) { return opaParse(ctx, root, src) })
+	if err != nil {
+		return err
+	}
+	problems = append(problems, testRules...)
 	if len(problems) > 0 {
 		for _, p := range problems {
 			fmt.Fprintf(w, "❌ %s\n", p)
@@ -111,7 +117,6 @@ func runShard(args []string, w io.Writer, root string, ci ciEnv) error {
 	if err != nil {
 		return xerrors.Wrapf(regotest.ErrRead, "%s の POLICY_TEST_TIMEOUT %q: %v", timeoutDecl, timeout, err)
 	}
-	ctx := context.Background()
 	conftestOut, err := conftestVersion(ctx, root)
 	if err != nil {
 		return err
