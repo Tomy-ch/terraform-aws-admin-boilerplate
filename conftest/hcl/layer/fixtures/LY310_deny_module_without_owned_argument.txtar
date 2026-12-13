@@ -1,0 +1,2 @@
+-- modules/m/main.tf --
+resource "aws_route_table" "t" {}
