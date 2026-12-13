@@ -1,0 +1,230 @@
+package main
+
+import (
+	"bytes"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const (
+	appliedStatePath  = "state.json"
+	appliedPolicyARN  = "arn:aws:iam::" + testAccount + ":policy/tabp-admin-ci-governance-read-3"
+	appliedPolicyName = "tabp-admin-ci-governance-read-3"
+)
+
+// appliedDoc は、構造と実際の本文に置く policy の文書。
+var appliedDoc = map[string]any{"Version": "2012-10-17", "Statement": []any{
+	map[string]any{"Sid": "ReadOrganizationalUnits", "Effect": "Allow", "Action": []any{"organizations:DescribeOrganizationalUnit"},
+		"Resource": []any{"arn:aws:organizations::" + testAccount + ":ou/o-exampleorg1/ou-ab12-11111111"}},
+}}
+
+// appliedState は、apply の後の state の JSON。resources は子の module の resource。
+func appliedState(resources ...map[string]any) string {
+	list := make([]any, 0, len(resources))
+	for _, r := range resources {
+		list = append(list, r)
+	}
+
+	return jsonOf(map[string]any{"values": map[string]any{"root_module": map[string]any{
+		"child_modules": []any{map[string]any{"child_modules": []any{map[string]any{"resources": list}}}},
+	}}})
+}
+
+func stateRes(address, typ string, values map[string]any) map[string]any {
+	return map[string]any{"address": oidcPrefix + address, "mode": "managed", "type": typ, "values": values}
+}
+
+func appliedResources() []map[string]any {
+	return []map[string]any{
+		stateRes(structuresName, typeTerraformData, map[string]any{"input": map[string]any{"governance_read_3": appliedDoc}}),
+		stateRes("aws_iam_policy.governance_read_3[0]", typeManagedPolicy, map[string]any{"arn": appliedPolicyARN, "name": appliedPolicyName, "policy": jsonOf(appliedDoc)}),
+		stateRes(`aws_iam_role_policy_attachments_exclusive.this["plan"]`, typeRoleAttachments, map[string]any{"role_name": "tabp-admin-ci-plan", "policy_arns": []any{appliedPolicyARN}}),
+		stateRes(`aws_iam_role_policy_attachments_exclusive.this["apply_identity"]`, typeRoleAttachments, map[string]any{"role_name": "tabp-admin-ci-apply-identity", "policy_arns": []any{appliedPolicyARN}}),
+	}
+}
+
+func appliedResponses(live map[string]any) map[string]awsResult {
+	attached := okResult(`{"AttachedPolicies":[{"PolicyName":"` + appliedPolicyName + `"}]}`)
+
+	return map[string]awsResult{
+		jsonKey("iam", "get-policy", "--policy-arn", appliedPolicyARN):                               okResult(`{"Policy":{"DefaultVersionId":"v2"}}`),
+		jsonKey("iam", "get-policy-version", "--policy-arn", appliedPolicyARN, "--version-id", "v2"): okResult(jsonOf(map[string]any{"PolicyVersion": map[string]any{"Document": live}})),
+		jsonKey("iam", "list-attached-role-policies", "--role-name", "tabp-admin-ci-plan"):           attached,
+		jsonKey("iam", "list-attached-role-policies", "--role-name", "tabp-admin-ci-apply-identity"): attached,
+	}
+}
+
+func Test_parseAppliedArgs(t *testing.T) {
+	t.Parallel()
+
+	o, err := parseAppliedArgs([]string{"-state", "s.json", "-project", "tabp", "-region", "ap-northeast-1"})
+	require.NoError(t, err)
+	assert.Equal(t, appliedOptions{state: "s.json", project: "tabp", region: "ap-northeast-1"}, o)
+
+	for name, args := range map[string][]string{
+		"state が無い":   {"-project", "tabp", "-region", "ap-northeast-1"},
+		"余分な operand": {"-state", "s", "-project", "tabp", "-region", "r", "x"},
+		"知らない flag":   {"-x"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseAppliedArgs(args)
+
+			require.ErrorIs(t, err, errUsage)
+		})
+	}
+}
+
+func Test_readStateResources(t *testing.T) {
+	t.Parallel()
+
+	got, err := readStateResources([]byte(appliedState(appliedResources()...)))
+	require.NoError(t, err)
+	assert.Len(t, got, 4, "入れ子の子の module の resource も読む")
+
+	_, err = readStateResources([]byte(`x`))
+	require.ErrorIs(t, err, errAppliedInput)
+
+	_, err = readStateResources([]byte(`{"values":{}}`))
+	require.ErrorIs(t, err, errAppliedInput)
+}
+
+func Test_checkAppliedPermissions(t *testing.T) {
+	t.Parallel()
+
+	opts := appliedOptions{state: appliedStatePath, project: testProject, region: testRegion}
+	run := func(t *testing.T, resources []map[string]any, responses map[string]awsResult) (string, error) {
+		t.Helper()
+
+		f := &fakeAWS{t: t, responses: responses}
+
+		var out bytes.Buffer
+
+		err := checkAppliedPermissions(opts, &out, verifyDeps(f, map[string]string{appliedStatePath: appliedState(resources...)}))
+
+		return out.String(), err
+	}
+
+	t.Run("実際の既定の版が構造と同じで、両方の role に付いていれば ok", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, appliedResources(), appliedResponses(appliedDoc))
+
+		require.NoError(t, err)
+		assert.Contains(t, out, "# 結果: 3 件のうち NG 0 件")
+	})
+
+	t.Run("実際の本文が構造と違えば、apply が済んだことと権限のずれを出して落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		live := map[string]any{"Version": "2012-10-17", "Statement": []any{}}
+		out, err := run(t, appliedResources(), appliedResponses(live))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out, "NG  policy "+appliedPolicyName+": 種類=本文が構造と違う（実際の既定の版）")
+		assert.Contains(t, out, "# apply は済みました。CI の role の権限が、apply した構造とずれています")
+	})
+
+	t.Run("state の付与先の role に付いていなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		r := appliedResponses(appliedDoc)
+		r[jsonKey("iam", "list-attached-role-policies", "--role-name", "tabp-admin-ci-plan")] = okResult(`{"AttachedPolicies":[]}`)
+		out, err := run(t, appliedResources(), r)
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out, "NG  role tabp-admin-ci-plan の policy "+appliedPolicyName+": 種類=付与が無い")
+	})
+
+	t.Run("実際の policy を読めなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		r := appliedResponses(appliedDoc)
+		r[jsonKey("iam", "get-policy", "--policy-arn", appliedPolicyARN)] = failed("denied")
+		out, err := run(t, appliedResources(), r)
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out, "NG  policy "+appliedPolicyName+": 実際の policy を読めない（")
+	})
+
+	t.Run("構造に在る policy が state に無ければ落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, slicesWithout(appliedResources(), 1), appliedResponses(appliedDoc))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out, "NG  policy governance_read_3: 構造に在るのに state に policy が無い")
+	})
+
+	t.Run("構造が1つも無ければ、何も見ずに通さない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, slicesWithout(appliedResources(), 0), appliedResponses(appliedDoc))
+
+		require.ErrorIs(t, err, errAppliedEmpty)
+	})
+
+	t.Run("state を読めなければ errAppliedInput", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t}
+
+		err := checkAppliedPermissions(opts, &bytes.Buffer{}, verifyDeps(f, nil))
+
+		require.ErrorIs(t, err, errAppliedInput)
+	})
+}
+
+func Test_appliedFindings(t *testing.T) {
+	t.Parallel()
+
+	resources := []stateResource{}
+	for _, r := range appliedResources() {
+		got, err := readStateResources([]byte(appliedState(r)))
+		require.NoError(t, err)
+
+		resources = append(resources, got...)
+	}
+
+	f := &fakeAWS{t: t, responses: appliedResponses(appliedDoc)}
+
+	got, err := appliedFindings(newQuery(f.fn, testRegion), resources)
+
+	require.NoError(t, err)
+	assert.Len(t, got, 3, "本文の1件と、2つの role への付与の2件")
+
+	_, err = appliedFindings(newQuery(f.fn, testRegion), nil)
+	require.ErrorIs(t, err, errAppliedEmpty)
+}
+
+func Test_appliedPolicy(t *testing.T) {
+	t.Parallel()
+
+	resources, err := readStateResources([]byte(appliedState(appliedResources()...)))
+	require.NoError(t, err)
+
+	f := &fakeAWS{t: t, responses: appliedResponses(appliedDoc)}
+	got, err := appliedPolicy(newQuery(f.fn, testRegion), resources, oidcPrefix, "governance_read_3", appliedDoc)
+
+	require.NoError(t, err)
+
+	lines := make([]string, 0, len(got))
+	for _, g := range got {
+		lines = append(lines, g.line)
+		assert.False(t, g.ng)
+	}
+
+	assert.Equal(t, "policy "+appliedPolicyName+": 実際の既定の版の本文が構造と同じ", lines[0])
+	assert.True(t, strings.HasPrefix(lines[1], "role tabp-admin-ci-"))
+}
+
+func slicesWithout(list []map[string]any, i int) []map[string]any {
+	out := make([]map[string]any, 0, len(list)-1)
+	out = append(out, list[:i]...)
+
+	return append(out, list[i+1:]...)
+}

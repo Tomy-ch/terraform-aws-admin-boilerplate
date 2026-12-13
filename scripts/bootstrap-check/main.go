@@ -21,6 +21,7 @@
 //	    -executor は stage4 の、段3 で例外に入れた段4 の実行者。-policy-source は output-policy が評価する
 //	    Bucket Policy の文書の出所（既定は live）。何も作らず、何も変えない
 //	bootstrap-check plan-permissions -plan <terraform show -json の出力> -decl <conftest/plan/decl.json> -project <project> -region <region> [-detail <file>]
+//	bootstrap-check applied-permissions -state <apply の後の terraform show -json の出力> -project <project> -region <region>
 //	    identity root の plan の CI の role の policy の文書を、permissions と同じ表で simulate-custom-policy にかける。
 //	    CI の plan の job（tf-local ci-permissions）が plan の role の資格情報で起動する。AWS の resource は変えない。
 //	    出力に resource の ARN と context の値を出さない。aws の失敗は許可の文法に当たる欄だけを出し、error の文そのものは
@@ -61,7 +62,7 @@ const (
 var (
 	accountPattern = regexp.MustCompile(`[0-9]{12}`)
 
-	errUsage = xerrors.New("使い方: bootstrap-check plan [-partial] -header-file <plan-header の出力> <plan の JSON | -> | bootstrap-check plan -mock -test-exit-file <file> <terraform test -json -verbose の出力> | bootstrap-check account -project <project> -region <region> [-tf-base <木の根>] | bootstrap-check verify -stage <stage1|before-apply|stage4|permissions|stage5|output-policy|iam-users> -project <project> -region <region> [-executor <user>] [-policy-source live|reference -reference-dir <make tf-policy の -out>] | bootstrap-check plan-permissions -plan <terraform show -json の出力> -decl <conftest/plan/decl.json> -project <project> -region <region> [-detail <file>]")
+	errUsage = xerrors.New("使い方: bootstrap-check plan [-partial] -header-file <plan-header の出力> <plan の JSON | -> | bootstrap-check plan -mock -test-exit-file <file> <terraform test -json -verbose の出力> | bootstrap-check account -project <project> -region <region> [-tf-base <木の根>] | bootstrap-check verify -stage <stage1|before-apply|stage4|permissions|stage5|output-policy|iam-users> -project <project> -region <region> [-executor <user>] [-policy-source live|reference -reference-dir <make tf-policy の -out>] | bootstrap-check plan-permissions -plan <terraform show -json の出力> -decl <conftest/plan/decl.json> -project <project> -region <region> [-detail <file>] | bootstrap-check applied-permissions -state <apply の後の terraform show -json の出力> -project <project> -region <region>")
 	// errMismatch は、期待値と plan に差分があること。理由は結果の行が述べるので、メッセージを持たない。
 	errMismatch = xerrors.New("差分があります")
 )
@@ -128,7 +129,7 @@ func execute(args []string, stdout io.Writer, d deps) int {
 	err := run(args, &out, d)
 
 	mask := maskAccounts
-	if len(args) > 0 && (args[0] == "account" || args[0] == "verify" || args[0] == "plan-permissions") {
+	if len(args) > 0 && (args[0] == "account" || args[0] == "verify" || args[0] == "plan-permissions" || args[0] == "applied-permissions") {
 		mask = maskAllAccounts
 	}
 
@@ -261,6 +262,15 @@ func run(args []string, out io.Writer, d deps) error {
 		}
 
 		return finish(out, false, checkVerify(o, out, d))
+	}
+
+	if len(args) > 0 && args[0] == "applied-permissions" {
+		o, err := parseAppliedArgs(args[1:])
+		if err != nil {
+			return finish(out, false, err)
+		}
+
+		return finish(out, false, checkAppliedPermissions(o, out, d))
 	}
 
 	if len(args) > 0 && args[0] == "plan-permissions" {

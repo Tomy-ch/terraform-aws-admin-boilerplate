@@ -1,0 +1,263 @@
+package main
+
+import (
+	"encoding/json"
+	"flag"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// applied-permissions は、identity root の apply の後に、統制の policy の構造（terraform_data.policy_structures）の
+// policy ごとに、実際の既定の版の本文が構造と同じ値で、state の付与先の role に付いていることを確かめる。plan の時点で
+// 作る組織の資源の ARN が決まらず、PR の確かめが本文の一部だけを見た分を、apply の後に照らす（deployment-identity/
+// ADR-0201 決定4）。apply は済んでいるので、不一致は「権限が実際とずれている」として出す。
+
+var (
+	errAppliedInput = xerrors.New("apply の後の state の JSON を読めません")
+	errAppliedEmpty = xerrors.New("apply の後の state に、統制の policy の構造が1つもありません")
+)
+
+type appliedOptions struct {
+	state   string
+	project string
+	region  string
+}
+
+func parseAppliedArgs(args []string) (appliedOptions, error) {
+	fs := flag.NewFlagSet("applied-permissions", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	var o appliedOptions
+
+	fs.StringVar(&o.state, "state", "", "")
+	fs.StringVar(&o.project, "project", "", "")
+	fs.StringVar(&o.region, "region", "", "")
+
+	if err := fs.Parse(args); err != nil {
+		return appliedOptions{}, xerrors.Wrap(errUsage, err.Error())
+	}
+
+	if fs.NArg() != 0 || o.state == "" || o.project == "" || o.region == "" {
+		return appliedOptions{}, errUsage
+	}
+
+	return o, nil
+}
+
+// stateResource は、`terraform show -json` の state の managed resource の1件。
+type stateResource struct {
+	address string
+	typ     string
+	values  map[string]any
+}
+
+// readStateResources は、state の JSON の values の root_module と、子の module（入れ子を含む）の managed resource。
+func readStateResources(data []byte) ([]stateResource, error) {
+	top, ok := decodeObject(data)
+	if !ok {
+		return nil, errAppliedInput
+	}
+
+	root, ok := at(top, "values", "root_module").(map[string]any)
+	if !ok {
+		return nil, xerrors.Wrap(errAppliedInput, "values.root_module がありません")
+	}
+
+	var out []stateResource
+
+	var walk func(m map[string]any)
+	walk = func(m map[string]any) {
+		list, _ := m["resources"].([]any)
+		for _, raw := range list {
+			r, _ := raw.(map[string]any)
+			address, _ := r["address"].(string)
+			typ, _ := r["type"].(string)
+			mode, _ := r["mode"].(string)
+			values, _ := r["values"].(map[string]any)
+
+			if address != "" && mode == "managed" {
+				out = append(out, stateResource{address: address, typ: typ, values: values})
+			}
+		}
+
+		children, _ := m["child_modules"].([]any)
+		for _, c := range children {
+			if cm, ok := c.(map[string]any); ok {
+				walk(cm)
+			}
+		}
+	}
+
+	walk(root)
+
+	return out, nil
+}
+
+// appliedFinding は、照らした1件の結果。ng が空なら ok。
+type appliedFinding struct {
+	line string
+	ng   bool
+}
+
+func checkAppliedPermissions(o appliedOptions, out io.Writer, d deps) error {
+	if _, err := awsProfile(d.getenv); err != nil {
+		return err
+	}
+
+	raw, err := d.readFile(o.state)
+	if err != nil {
+		return xerrors.Wrap(errAppliedInput, o.state)
+	}
+
+	resources, err := readStateResources(raw)
+	if err != nil {
+		return err
+	}
+
+	q := newQuery(d.aws, o.region)
+	q.terse = true
+
+	findings, err := appliedFindings(q, resources)
+	if err != nil {
+		return err
+	}
+
+	ng := 0
+
+	for _, f := range findings {
+		mark := "ok  "
+		if f.ng {
+			mark = "NG  "
+			ng++
+		}
+
+		fmt.Fprintln(out, mark+f.line)
+	}
+
+	fmt.Fprintf(out, "# 結果: %d 件のうち NG %d 件\n", len(findings), ng)
+
+	if ng > 0 {
+		fmt.Fprintln(out, "# apply は済みました。CI の role の権限が、apply した構造とずれています。次の昇格の plan の権限の確かめも落ちます")
+
+		return errMismatch
+	}
+
+	return nil
+}
+
+// appliedFindings は、構造の policy ごとに、実際の本文と付与を照らす。構造が1つも無ければ errAppliedEmpty（何も見ずに
+// 通さない）。
+func appliedFindings(q *query, resources []stateResource) ([]appliedFinding, error) {
+	var findings []appliedFinding
+
+	structures := 0
+
+	for _, s := range resources {
+		if s.typ != typeTerraformData || !strings.HasSuffix(s.address, "."+structuresName) && s.address != structuresName {
+			continue
+		}
+
+		structures++
+
+		prefix := strings.TrimSuffix(s.address, structuresName)
+
+		input, _ := s.values["input"].(map[string]any)
+		keys := make([]string, 0, len(input))
+
+		for k := range input {
+			keys = append(keys, k)
+		}
+
+		slices.Sort(keys)
+
+		for _, key := range keys {
+			doc, _ := input[key].(map[string]any)
+
+			f, err := appliedPolicy(q, resources, prefix, key, doc)
+			if err != nil {
+				return nil, err
+			}
+
+			findings = append(findings, f...)
+		}
+	}
+
+	if structures == 0 {
+		return nil, errAppliedEmpty
+	}
+
+	return findings, nil
+}
+
+// appliedPolicy は、構造の key の policy の、実際の既定の版の本文と、state の付与先の role への付与を照らす。
+func appliedPolicy(q *query, resources []stateResource, prefix, key string, doc map[string]any) ([]appliedFinding, error) {
+	address := prefix + typeManagedPolicy + "." + key + "[0]"
+
+	idx := slices.IndexFunc(resources, func(r stateResource) bool { return r.address == address })
+	if idx < 0 {
+		return []appliedFinding{{line: "policy " + key + ": 構造に在るのに state に policy が無い", ng: true}}, nil
+	}
+
+	arn, _ := resources[idx].values["arn"].(string)
+	name, _ := resources[idx].values["name"].(string)
+
+	v, reason, err := q.object("iam", "get-policy", "--policy-arn", arn)
+	if err != nil {
+		return nil, err
+	}
+
+	if reason != "" {
+		return []appliedFinding{{line: "policy " + name + ": 実際の policy を読めない（" + reason + "）", ng: true}}, nil
+	}
+
+	version, _ := at(v, "Policy", "DefaultVersionId").(string)
+
+	pv, reason, err := q.object("iam", "get-policy-version", "--policy-arn", arn, "--version-id", version)
+	if err != nil {
+		return nil, err
+	}
+
+	if reason != "" {
+		return []appliedFinding{{line: "policy " + name + ": 実際の既定の版を読めない（" + reason + "）", ng: true}}, nil
+	}
+
+	live, err := json.Marshal(at(pv, "PolicyVersion", "Document"))
+	if err != nil {
+		return nil, xerrors.Wrap(errAppliedInput, "実際の本文を JSON にできない")
+	}
+
+	if !sameDocument(string(live), doc) {
+		return []appliedFinding{{line: "policy " + name + ": 種類=本文が構造と違う（実際の既定の版）", ng: true}}, nil
+	}
+
+	findings := []appliedFinding{{line: "policy " + name + ": 実際の既定の版の本文が構造と同じ"}}
+
+	for _, r := range resources {
+		arns, _ := r.values["policy_arns"].([]any)
+		if r.typ != typeRoleAttachments || !slices.Contains(arns, any(arn)) {
+			continue
+		}
+
+		role, _ := r.values["role_name"].(string)
+
+		names, reason, err := attachedNames(q, role)
+		if err != nil {
+			return nil, err
+		}
+
+		switch {
+		case reason != "":
+			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 付与を読めない（" + reason + "）", ng: true})
+		case !slices.Contains(names, name):
+			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=付与が無い", ng: true})
+		default:
+			findings = append(findings, appliedFinding{line: "role " + role + " に policy " + name + " が付いている"})
+		}
+	}
+
+	return findings, nil
+}
