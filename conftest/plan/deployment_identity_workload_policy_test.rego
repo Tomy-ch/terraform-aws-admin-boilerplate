@@ -52,10 +52,10 @@ slr := sprintf("%s:role/aws-service-role/management.chatbot.amazonaws.com/AWSSer
 slr_condition := {"StringEquals": {"iam:AWSServiceName": "management.chatbot.amazonaws.com"}}
 
 valid_workload := [
-	{"Effect": "Allow", "Action": ["iam:GetRole", "iam:ListRolePolicies"], "Resource": sprintf("%s:role/tabp-admin-*", [iam])},
+	{"Effect": "Allow", "Action": ["iam:GetRole", "iam:ListRolePolicies"], "Resource": [sprintf("%s:role/tabp-admin-ops-chat", [iam]), sprintf("%s:role/tabp-admin-ops-heartbeat", [iam])]},
 	{"Effect": "Allow", "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRole"], "Resource": [ops_roles], "Condition": pb},
 	{"Effect": "Allow", "Action": "iam:AttachRolePolicy", "Resource": [ops_roles], "Condition": object.union(pb, {"ArnLike": {"iam:PolicyARN": [ops_policies]}})},
-	{"Effect": "Allow", "Action": ["iam:CreatePolicy", "iam:ListPolicyVersions"], "Resource": [ops_policies]},
+	{"Effect": "Allow", "Action": ["iam:CreatePolicy", "iam:ListPolicyVersions"], "Resource": [sprintf("%s:policy/tabp-admin-ops-chat-read", [iam])]},
 	{"Effect": "Allow", "Action": "iam:PassRole", "Resource": [ops_roles], "Condition": {"StringEquals": {"iam:PassedToService": ["scheduler.amazonaws.com"]}}},
 	{"Effect": "Allow", "Action": "iam:CreateServiceLinkedRole", "Resource": slr, "Condition": slr_condition},
 	{"Effect": "Allow", "Action": "sns:CreateTopic", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"},
@@ -539,7 +539,7 @@ test_violation_iam_write_wildcard_action if {
 
 test_pass_iam_reads_outside_usecase if {
 	s := {"Effect": "Allow", "Action": ["iam:GenerateCredentialReport", "iam:SimulatePrincipalPolicy", "iam:GetRole"], "Resource": sprintf("%s:role/other", [iam])}
-	count(messages(array.concat(valid_workload, [s]))) == 0
+	count([m | some m in messages(array.concat(valid_workload, [s])); contains(m, "PLAN-AWP-01")]) == 0
 }
 
 # 名前の wildcard は書き込みに当たりうるので、読み取りの動詞で始まっても書き込みとする。
@@ -1349,4 +1349,38 @@ test_violation_provider_named_regions if {
 	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "sns:GetTopicAttributes", "Resource": "arn:aws:sns:eu-west-1:123456789012:tabp-admin-ops-notification"}]))])
 	fixture.has("[PLAN-AWP-06] provider の region に置く公開名の ARN が、複数の region [\"ap-northeast-1\", \"eu-west-1\"] で許されています", messages_for(rcs, decl))
 	count([m | some m in messages(valid_workload); contains(m, "複数の region")]) == 0
+}
+
+# workload の role・ops の policy・Bucket の読み取りも、公開名と同じ Action の別の用途（CI の role と policy、service-linked
+# role、break-glass、state と出力の Bucket）の外を許すと落ちる。
+test_violation_named_reads if {
+	every c in [
+		["iam:GetRole", sprintf("%s:role/other", [iam]), "iam:getrole"],
+		["iam:GetRolePolicy", sprintf("%s:role/tabp-admin-*", [iam]), "iam:getrolepolicy"],
+		["iam:GetPolicy", sprintf("%s:policy/tabp-admin-*", [iam]), "iam:getpolicy"],
+		["iam:CreatePolicy", sprintf("%s:policy/tabp-admin-ci-*", [iam]), "iam:createpolicy"],
+		["iam:ListInstanceProfilesForRole", sprintf("%s:role/tabp-admin-ci-apply", [iam]), "iam:listinstanceprofilesforrole"],
+		["s3:GetBucketPolicy", "arn:aws:s3:::tabp-admin-other", "s3:getbucketpolicy"],
+		["s3:ListBucket", "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an", "s3:listbucket"],
+	] {
+		rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": c[0], "Resource": c[1]}]))])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が %s を %s に許しています", [read_2_address, c[2], c[1]]), messages_for(rcs, decl))
+	}
+}
+
+test_pass_named_reads_other_uses if {
+	extra := [
+		{"Effect": "Allow", "Action": ["iam:GetRole", "iam:ListRolePolicies"], "Resource": [sprintf("%s:role/tabp-admin-ci-plan", [iam]), sprintf("%s:role/break-glass/tabp-break-glass", [iam])]},
+		{"Effect": "Allow", "Action": "iam:GetRole", "Resource": [sprintf("%s:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig", [iam]), sprintf("%s:role/AWSServiceRoleForAmazonGuardDuty", [iam])]},
+		{"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:ListPolicyVersions"], "Resource": sprintf("%s:policy/tabp-admin-ci-*", [iam])},
+		{"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy"], "Resource": ["arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an"]},
+	]
+	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, extra))])
+	count([m | some m in messages_for(rcs, decl); contains(m, "PLAN-AWP-06")]) == 0
+	audit_read := [
+		{"Effect": "Allow", "Action": "s3:ListBucket", "Resource": "arn:aws:s3:::tabp-admin-audit-gd-123456789012-ap-northeast-1-an"},
+		{"Effect": "Allow", "Action": "iam:GetRole", "Resource": sprintf("%s:role/tabp-admin-audit-gd-replication", [iam])},
+	]
+	world := array.concat([r | some r in valid_audit_world; r.address != audit_evidence_read_address], [audit_evidence_read_rc(audit_read)])
+	count([m | some m in audit_messages_for(world, decl); contains(m, "PLAN-AWP-06")]) == 0
 }
