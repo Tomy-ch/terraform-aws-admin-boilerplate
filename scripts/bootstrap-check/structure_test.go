@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,6 +63,7 @@ func Test_readStructureDecl(t *testing.T) {
 		"roles が空":              `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[]}}}}}}`,
 		"roles に文字列でない値":        `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[1]}}}}}}`,
 		"address の名前が key と違う":  `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"m.aws_iam_policy.other[0]","roles":["plan"]}}}}}}`,
+		"key が名前の形でない（[0] を含む）": `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k[0]":{"address":"m.aws_iam_policy.k[0]","roles":["plan"]}}}}}}`,
 	} {
 		t.Run(name+"なら errPlanPermDecl", func(t *testing.T) {
 			t.Parallel()
@@ -405,7 +408,7 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 	}
 	createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
 	createdOU["address"] = "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"New\"]"
-	run := func(t *testing.T, changes []map[string]any, declText string) (string, error) {
+	run := func(t *testing.T, changes []map[string]any, declText string) (string, []string, error) {
 		t.Helper()
 
 		policies := planDocuments(mustChanges(t, changes), n, false, decl)
@@ -416,7 +419,7 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 
 		err := checkPlanPermissions(opts, &out, verifyDeps(f, map[string]string{planPath: planOf(changes), declPath: declText}))
 
-		return out.String(), err
+		return out.String(), f.calls, err
 	}
 
 	t.Run("作る OU の ARN だけが決まらない本文は、決まる部分で評価し、延期した数を出す", func(t *testing.T) {
@@ -424,33 +427,43 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 
 		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
 			structure(structureDocWith("*", nil), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`), createdOU)
-		out, err := run(t, changes, declared)
+		out, calls, err := run(t, changes, declared)
 
 		require.NoError(t, err)
 		assert.Contains(t, out, "# 作る組織の資源の ARN の要素 2 個を、apply の後と次の plan の確かめへ送った")
+
+		// 評価器へ渡す本文は、決まる Resource を残し、決まらない要素だけを除いたもの（期待は planDocuments から作らない）。
+		want := `{"Statement":[{"Action":"s3:GetObject","Effect":"Allow","Resource":["*"],"Sid":"workloadread"}],"Version":"2012-10-17"}`
+		assert.True(t, slices.ContainsFunc(calls, func(c string) bool {
+			return strings.Contains(c, "simulate-custom-policy") && strings.Contains(c, strings.Trim(jsonOf(want), `"`))
+		}), "決まる部分の本文が --policy-input-list に載る")
 	})
 
 	for name, tc := range map[string]struct {
 		changes []map[string]any
 		decl    string
 		want    error
+		reason  string
 	}{
-		"宣言が無い": {identityPlanChanges(), `{"policy_plan":{"state_backend":{"output_key":"x"}}}`, errPlanPermDecl},
-		"宣言した policy の構造が plan に無い": {identityPlanChanges(), declared, errMismatch},
-		"構造の input が空":              {append(identityPlanChanges(), planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, `{"input":{}}`, `{}`)), declared, errMismatch},
-		"構造が在るのに宣言の policy が0件":     {append(identityPlanChanges(), structure(structureDocWith("*"), `{}`)), declOf(`{}`), errMismatch},
+		"宣言が無い": {identityPlanChanges(), `{"policy_plan":{"state_backend":{"output_key":"x"}}}`, errPlanPermDecl, "policy_plan.deployment_identity.policy_structures が object ではない"},
+		"宣言した policy の構造が plan に無い": {identityPlanChanges(), declared, errMismatch, "NG  構造の宣言と plan が合わない: 構造（" + structureAddress + "）が plan に無いか、削除される"},
+		"構造の input が空":              {append(identityPlanChanges(), planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, `{"input":{}}`, `{}`)), declared, errMismatch, "NG  構造の宣言と plan が合わない: 構造の input の key [] が、宣言の policy [workload_read] と合わない"},
+		"構造が在るのに宣言の policy が0件":     {append(identityPlanChanges(), structure(structureDocWith("*"), `{}`)), declOf(`{}`), errMismatch, "NG  構造の宣言と plan が合わない: 構造（" + structureAddress + "）が plan に在るのに、構造を持つ policy の宣言が無い"},
 		"Resource のほかの位置が決まらない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
-			structure(structureDocWith("*"), `{"input":{"workload_read":{"Statement":[{"Action":true}]}}}`), createdOU), declared, errMismatch},
+			structure(structureDocWith("*", nil), `{"input":{"workload_read":{"Statement":[{"Action":true,"Resource":[false,true]}]}}}`), createdOU), declared, errMismatch, "の構造の文 0 の Action が plan で決まらない）"},
 		"決まらない要素が作る資源の数を超える": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
-			structure(structureDocWith("*", nil, nil), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true,true]}]}}}`), createdOU), declared, errMismatch},
-		"本文が決まり、構造と違う": {append(identityPlanChanges(), structure(structureDocWith("other"), `{}`)), declared, errMismatch},
+			structure(structureDocWith("*", nil, nil), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true,true]}]}}}`), createdOU), declared, errMismatch,
+			"の構造の文 0 の決まらない Resource が 2 個で、この plan で作る組織の資源の 1 個を超える）"},
+		"本文が決まり、構造と違う": {append(identityPlanChanges(), structure(structureDocWith("other"), `{}`)), declared, errMismatch,
+			"の本文と構造（" + structureAddress + "）が同じ値ではない）"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			_, err := run(t, tc.changes, tc.decl)
+			out, _, err := run(t, tc.changes, tc.decl)
 
 			require.ErrorIs(t, err, tc.want)
+			assert.Contains(t, out+err.Error(), tc.reason, "意図した理由で落ちる")
 		})
 	}
 }

@@ -34,8 +34,10 @@ func Test_appliedCommand(t *testing.T) {
 	assert.Equal(t, filepath.Join("/repo", bootstrapCheckBin), bin)
 	assert.Equal(t, []string{"applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project=tabp", "-region=ap-northeast-1"}, args)
 
-	_, _, err = appliedCommand("/repo", []string{"tabp"})
-	require.ErrorIs(t, err, errUsage, "operand が2つでなければ起動しない")
+	for _, ops := range [][]string{{"tabp"}, {"tabp", "ap-northeast-1", "x"}} {
+		_, _, err = appliedCommand("/repo", ops)
+		require.ErrorIs(t, err, errUsage, "operand が2つでなければ起動しない（%d 個）", len(ops))
+	}
 }
 
 func Test_ciAppliedPermissionsStep(t *testing.T) {
@@ -191,6 +193,9 @@ func Test_ciAppliedPermissions_finish(t *testing.T) {
 			assert.Contains(t, err.Error(), "失敗の段: "+stageAppliedPermissions)
 			assert.Contains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure=applied\n")
 			assert.Contains(t, f.calls(), stepCIStateJSON, "apply の後に state を読む")
+			assert.Contains(t, f.calls(), stepCIAppliedPermissions, "bootstrap-check まで届く（state の書き込みや宣言の写しで落ちていない）")
+			stepErr := map[string]error{"1": errCIApplied, "2": errCIAppliedRun}[c.rc]
+			require.ErrorIs(t, f.errs["ci-applied-permissions"], stepErr, "段の失敗は bootstrap-check の終了コードから")
 		})
 	}
 }

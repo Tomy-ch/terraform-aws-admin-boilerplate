@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -77,6 +78,10 @@ func readStructureDecl(decl []byte) (structureDecl, error) {
 			return structureDecl{}, xerrors.Wrapf(errPlanPermDecl, "policy_structures の policies の %s に address か空でない roles が無い", key)
 		}
 
+		if !structureKeyPattern.MatchString(key) {
+			return structureDecl{}, xerrors.Wrapf(errPlanPermDecl, "policy_structures の policies の key %q が resource の名前の形（英小文字・数字・_）ではない", key)
+		}
+
 		// key は構造の input の key で、Terraform の policy の resource の名前と同じ。address の取り違えを、付与とは別の
 		// 根拠（名前）で落とす。
 		if !strings.HasSuffix(address, "."+typeManagedPolicy+"."+key+"[0]") && !strings.HasSuffix(address, "."+typeManagedPolicy+"."+key) {
@@ -89,6 +94,9 @@ func readStructureDecl(decl []byte) (structureDecl, error) {
 	// key と address の名前を結ぶので、2つの key が同じ address を持つことはない。
 	return out, nil
 }
+
+// structureKeyPattern は、構造の key（= policy の resource の名前）の形。
+var structureKeyPattern = regexp.MustCompile(`^[a-z][a-z0-9_]*$`)
 
 // structurePlanReason は、宣言を起点に、plan の構造の resource と input の key の集合、宣言の policy の在りかを照らし、
 // 合わなければ理由を返す。宣言の policy が無いのに構造の resource が plan に在る場合も合わない。

@@ -254,6 +254,7 @@ func Test_checkAppliedPermissions(t *testing.T) {
 		err := checkAppliedPermissions(opts, &bytes.Buffer{}, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: `{"policy_plan":{"deployment_identity":{}}}`}))
 
 		require.ErrorIs(t, err, errPlanPermDecl)
+		assert.Contains(t, err.Error(), "policy_plan.deployment_identity.policy_structures", "読めた宣言の形の誤りとして落ちる")
 	})
 
 	t.Run("構造の input が object でなければ落ちる", func(t *testing.T) {
