@@ -92,6 +92,61 @@ func Test_runs(t *testing.T) {
 		assert.Equal(t, []string{firstPage, nextPage}, g.calls)
 	})
 
+	t.Run("次の頁が同じリポジトリの /repositories/<id>/ の形なら、同じ一覧として全件を読む", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{
+			firstPage:  `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+			testBase:   repoBody,
+			idNextPage: `{"total_count": 2, "workflow_runs": [` + runRow(2) + `]}`,
+		}, links: map[string]string{firstPage: idNextPage}}
+		rs, err := runs(api{g: g, base: testBase, root: testRoot}, applyWorkflow, url.Values{})
+		require.NoError(t, err)
+		assert.Equal(t, []int64{1, 2}, []int64{rs[0].ID, rs[1].ID})
+		assert.Equal(t, []string{firstPage, testBase, idNextPage}, g.calls)
+	})
+
+	for name, c := range map[string]struct{ repo, next string }{
+		"id が違う":                  {repo: repoBody, next: testRoot + "/repositories/43/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100"},
+		"id の後ろに桁が続く":             {repo: repoBody, next: testRoot + "/repositories/421/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100"},
+		"path が別の一覧":              {repo: repoBody, next: testRoot + "/repositories/42/actions/workflows/other.yaml/runs?page=2&per_page=100"},
+		"query が違う":               {repo: repoBody, next: testRoot + "/repositories/42/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100&status=completed"},
+		"リポジトリの応答の full_name が違う": {repo: `{"id": 42, "full_name": "other/repo"}`, next: idNextPage},
+		"リポジトリの応答に id が無い":        {repo: `{"full_name": "` + testRepo + `"}`, next: idNextPage},
+	} {
+		t.Run("次の頁が /repositories/<id>/ の形で、"+name+"なら読み切れない", func(t *testing.T) {
+			t.Parallel()
+			g := &paged{pages: map[string]string{
+				firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+				testBase:  c.repo,
+				c.next:    `{"total_count": 2, "workflow_runs": [` + runRow(2) + `]}`,
+			}, links: map[string]string{firstPage: c.next}}
+			_, err := runs(api{g: g, base: testBase, root: testRoot}, applyWorkflow, url.Values{})
+			require.ErrorIs(t, err, errAPI)
+			assert.NotContains(t, g.calls, c.next, "別の問いへ token を送らない")
+		})
+	}
+
+	t.Run("REST の根を持たない読み手は、/repositories/<id>/ の形の次の頁を拒む", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{
+			firstPage:  `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+			idNextPage: `{"total_count": 2, "workflow_runs": [` + runRow(2) + `]}`,
+		}, links: map[string]string{firstPage: idNextPage}}
+		_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
+		require.ErrorIs(t, err, errAPI)
+		assert.Equal(t, []string{firstPage}, g.calls)
+	})
+
+	t.Run("リポジトリの応答を読めなければ読み切れない", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{
+			firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+		}, links: map[string]string{firstPage: idNextPage}}
+		_, err := runs(api{g: g, base: testBase, root: testRoot}, applyWorkflow, url.Values{})
+		require.ErrorIs(t, err, errAPI)
+		assert.NotContains(t, g.calls, idNextPage)
+	})
+
 	for name, g := range map[string]*paged{
 		"次の頁が別の一覧の URL": {pages: map[string]string{firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`}, links: map[string]string{firstPage: "https://evil.test/x"}},
 		"次の頁が既に読んだ URL": {pages: map[string]string{firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`}, links: map[string]string{firstPage: firstPage}},
@@ -417,6 +472,12 @@ func Test_noActiveApply(t *testing.T) {
 const firstPage = testBase + "/actions/workflows/" + applyWorkflow + "/runs?per_page=100"
 
 const nextPage = testBase + "/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100"
+
+// idNextPage は、GitHub が次の頁を /repositories/<id>/ の形で返したときの、同じ一覧の2頁目。
+const idNextPage = testRoot + "/repositories/42/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100"
+
+// repoBody は、testBase の資源の応答（id 42）。
+const repoBody = `{"id": 42, "full_name": "` + testRepo + `"}`
 
 // paged は、URL ごとの頁を返す getter。links に在る URL の頁は、その値を次の頁として返す。
 type paged struct {

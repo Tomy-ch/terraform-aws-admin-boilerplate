@@ -3,6 +3,7 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -135,6 +136,53 @@ func Test_api_page(t *testing.T) {
 		_, err := api{g: &fixed{body: "null"}, base: testBase}.page("https://x/1", &out)
 		require.ErrorIs(t, err, errAPI)
 	})
+}
+
+func Test_newAPI(t *testing.T) {
+	t.Parallel()
+
+	t.Run("リポジトリの base と、/repositories/<id> の形を確かめる REST の根を持つ", func(t *testing.T) {
+		t.Parallel()
+		a := newAPI(&fixed{body: `{"id": 42, "full_name": "` + testRepo + `"}`}, testRoot, testRepo)
+		assert.Equal(t, testBase, a.base)
+		got, err := a.idBase()
+		require.NoError(t, err)
+		assert.Equal(t, testRoot+"/repositories/42", got)
+	})
+}
+
+func Test_api_idBase(t *testing.T) {
+	t.Parallel()
+
+	t.Run("base の資源の id から、同じリポジトリの /repositories/<id> の URL を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := api{g: &fixed{body: `{"id": 42, "full_name": "` + testRepo + `"}`}, base: testBase, root: testRoot}.idBase()
+		require.NoError(t, err)
+		assert.Equal(t, testRoot+"/repositories/42", got)
+	})
+
+	t.Run("full_name は大文字と小文字を区別しない", func(t *testing.T) {
+		t.Parallel()
+		_, err := api{g: &fixed{body: `{"id": 42, "full_name": "` + strings.ToUpper(testRepo) + `"}`}, base: testBase, root: testRoot}.idBase()
+		require.NoError(t, err)
+	})
+
+	for name, c := range map[string]struct {
+		body string
+		root string
+	}{
+		"REST の根が無い":   {body: `{"id": 42, "full_name": "` + testRepo + `"}`, root: ""},
+		"id が無い":       {body: `{"full_name": "` + testRepo + `"}`, root: testRoot},
+		"id が 0":       {body: `{"id": 0, "full_name": "` + testRepo + `"}`, root: testRoot},
+		"full_name が別": {body: `{"id": 42, "full_name": "other/repo"}`, root: testRoot},
+		"応答が null":     {body: `null`, root: testRoot},
+	} {
+		t.Run(name+"なら読めない", func(t *testing.T) {
+			t.Parallel()
+			_, err := api{g: &fixed{body: c.body}, base: testBase, root: c.root}.idBase()
+			require.ErrorIs(t, err, errAPI)
+		})
+	}
 }
 
 func Test_api_raw(t *testing.T) {
