@@ -558,9 +558,11 @@ test_LY307_allow_parent_in_other_module if {
 
 # --- inline_owned_modules（LY304・LY307・LY310・LY001） ---
 
+owned_entry := {"reason": "経路を排他に持つ", "addresses": ["module.m.aws_route_table.t"]}
+
 module_owned_decl := object.union(object.remove(cox_decl, ["inline_owned"]), {
 	"inline_owned": {},
-	"inline_owned_modules": {"aws_route_table": {"route": {"modules/m": "経路を排他に持つ"}}},
+	"inline_owned_modules": {"aws_route_table": {"route": {"modules/m": owned_entry}}},
 })
 
 # object.union は入れ子のオブジェクトを併せるので、宣言を差し替えるときは外してから足す。
@@ -593,9 +595,10 @@ test_LY310_deny_module_without_owned_argument if {
 }
 
 test_LY310_deny_absent_module if {
-	d := with_module_owned({"aws_route_table": {"route": {"modules/x": "理由"}}})
+	d := with_module_owned({"aws_route_table": {"route": {"modules/x": owned_entry}}})
 	msgs := with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY310")
-	count(msgs) == 1
+	# ディレクトリに当たる resource が無いことと、address が指す resource が無いことの2件。
+	count(msgs) == 2
 	some m in msgs
 	contains(m, "名指す modules/x に")
 }
@@ -609,8 +612,14 @@ test_LY001_deny_inline_owned_modules_shape if {
 		[],
 		{"aws_route_table": {}},
 		{"aws_route_table": {"route": {}}},
-		{"aws_route_table": {"route": {"modules/m/": "理由"}}},
-		{"aws_route_table": {"route": {"modules/m": ""}}},
+		{"aws_route_table": {"route": {"modules/m/": owned_entry}}},
+		{"aws_route_table": {"route": {"modules/m": "理由"}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "", "addresses": ["module.m.aws_route_table.t"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": []}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route.t"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t[0]"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["aws_route_table.t"]}}}},
+		{"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t"], "extra": 1}}}},
 		{"aws_route_table": {"route": "理由"}},
 	] {
 		d := with_module_owned(bad)
@@ -620,7 +629,7 @@ test_LY001_deny_inline_owned_modules_shape if {
 }
 
 test_LY001_deny_inline_owned_modules_unknown_argument if {
-	d := with_module_owned({"aws_route_table": {"propagating_vgws": {"modules/m": "理由"}}})
+	d := with_module_owned({"aws_route_table": {"propagating_vgws": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t"]}}}})
 	some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001")
 	contains(m, "inline_owned_modules.aws_route_table.propagating_vgws（modules/m）は、どの attachment 型の parent_arguments にもありません")
 }
@@ -634,4 +643,18 @@ test_LY001_deny_inline_owned_modules_overlapping_inline_owned if {
 test_LY001_allow_inline_owned_modules_absent if {
 	d := object.remove(module_owned_decl, ["inline_owned_modules"])
 	count({m | some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001"); contains(m, "inline_owned_modules")}) == 0
+}
+
+test_LY310_deny_address_naming_other_resource if {
+	d := with_module_owned({"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.other"]}}}})
+	msgs := with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY310")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "の address module.m.aws_route_table.other が、route を書く aws_route_table.other を指していません")
+}
+
+test_LY310_deny_address_naming_resource_in_other_module if {
+	# modules/n の aws_route_table.t も route を書くが、宣言した modules/m の中の resource だけを数える。
+	d := with_module_owned({"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t"]}}}})
+	count(with_id(cox_denies_with(fx("LY310_deny_module_without_owned_argument"), d, cox_schema), "LY310")) == 2
 }

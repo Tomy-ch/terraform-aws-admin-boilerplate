@@ -493,7 +493,7 @@ role_shape(a) if {
 deny contains msg if {
 	some k in keys
 	count({p | some p in pairs; p.key == k}) != 1
-	msg := sprintf("[PLAN-APPLY-00] 鍵 %s の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_documents に宣言した鍵の policy）が %d 件です（1件を期待）", [k.address, count({p | some p in pairs; p.key == k})])
+	msg := sprintf("[PLAN-APPLY-00] 鍵 %s の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が %d 件です（1件を期待）", [k.address, count({p | some p in pairs; p.key == k})])
 }
 
 deny contains msg if {

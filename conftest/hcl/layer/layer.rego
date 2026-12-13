@@ -120,8 +120,9 @@ unrelated_deprecated := object.get(decl, "unrelated_deprecated_arguments", null)
 
 inline_owned := object.get(decl, "inline_owned", null)
 
-# inline_owned_modules は、親の型・引数ごとに、その引数で設定の集合全体を排他に持つ module のディレクトリと理由（ADR-0102
-# 決定18 の但し書きを module で限る形）。inline_owned と違い、宣言した module の外の同じ型には効かない。無ければ空。
+# inline_owned_modules は、親の型・引数ごとに、その引数で設定の集合全体を排他に持つ module のディレクトリと、理由（reason）と、
+# plan の上のその親の address（addresses。index key を除いた形）。ADR-0102 決定18 の但し書きを module で限る形で、inline_owned
+# と違い、宣言した module の外の同じ型には効かない。plan の検査は addresses をここから読む（ADR-0402 決定17）。無ければ空。
 inline_owned_modules := object.get(decl, "inline_owned_modules", {})
 
 well_formed_module_owned(x) if {
@@ -134,10 +135,18 @@ well_formed_module_owned(x) if {
 			non_empty_string(arg)
 			is_object(dirs)
 			count(dirs) > 0
-			every d, reason in dirs {
+			every d, e in dirs {
 				non_empty_string(d)
 				not endswith(d, "/")
-				non_empty_string(reason)
+				is_object(e)
+				object.keys(e) == {"reason", "addresses"}
+				non_empty_string(e.reason)
+				is_array(e.addresses)
+				count(e.addresses) > 0
+				every a in e.addresses {
+					is_string(a)
+					regex.match(sprintf(`^(module\.[a-z0-9_]+\.)+%s\.[a-z0-9_]+$`, [t]), a)
+				}
 			}
 		}
 	}
@@ -239,6 +248,18 @@ deny contains msg if {
 	some [t, arg, d] in module_owned_triples
 	[t, arg] in owned_pairs
 	msg := sprintf("LY001 [宣言の形] inline_owned_modules.%s.%s（%s）は、inline_owned にも在ります", [t, arg, d])
+}
+
+# plan の address の resource の名前は、宣言した module の中で引数を書く親の名前に限る。module の path は HCL から見えない。
+deny contains msg if {
+	some t, args in inline_owned_modules
+	well_formed_module_owned(inline_owned_modules)
+	some arg, dirs in args
+	some d, e in dirs
+	some a in e.addresses
+	name := regex.replace(a, `^.*\.`, "")
+	count({c | some c in resources; type_of(c) == t; hcl.dir(c.path) == d; address(c) == concat(".", [t, name]); written_arg(c, arg)}) == 0
+	msg := sprintf("LY310 [当たらない排他の module の宣言] inline_owned_modules.%s.%s の %s の address %s が、%s を書く %s.%s を指していません → address を直す", [t, arg, d, a, arg, t, name])
 }
 
 # 当たらない宣言は、消えた module への例外として残り続ける（ADR-0702 決定18）。

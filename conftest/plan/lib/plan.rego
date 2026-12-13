@@ -16,10 +16,18 @@ documents contains {"path": c.path, "address": c.rc.address, "type": c.rc.type, 
 	some attr in data.policy_plan.documents[c.rc.type]
 }
 
-# 親の引数で設定の集合全体を排他に持つと宣言した address（ADR-0102 決定18 の但し書き、ADR-0402 決定17 の追記）。その引数を
-# 文書の読み元にし、親の引数の禁止（inline_arguments）からは外す。宣言の address は index key を除いた形で持つ。宣言から
-# 外れた address の同じ引数は、禁止のまま落ちる。
-inline_owned_documents := object.get(data.policy_plan, "inline_owned_documents", {})
+# 親の引数で設定の集合全体を排他に持つと宣言した address（ADR-0102 決定18 の但し書き、ADR-0402 決定17 の追記）。層の検査の
+# 宣言 inline_owned_modules から導き、型・引数ごとの address（index key を除いた形）にする。その引数を文書の読み元にし、親の
+# 引数の禁止（inline_arguments）からは外す。宣言から外れた address の同じ引数は、禁止のまま落ちる。
+inline_owned_modules := data.layer_decl.inline_owned_modules
+
+default inline_owned_modules := {}
+
+inline_owned_documents := {t: {arg: sort({a | some _, e in dirs; some a in object.get(e, "addresses", [])}) | some arg, dirs in args} |
+	some t, args in inline_owned_modules
+} if is_object(inline_owned_modules)
+
+default inline_owned_documents := {}
 
 owned_document(type, arg, address) if {
 	addresses := inline_owned_documents[type][arg]

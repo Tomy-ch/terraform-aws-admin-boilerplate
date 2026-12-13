@@ -1028,7 +1028,6 @@
         "aws_service_access_principals": null
       }
     },
-    "inline_owned_documents": {},
     "organization_baseline": {
       "organization": "module.organization_baseline.module.organization.aws_organizations_organization.this",
       "organizational_units": {

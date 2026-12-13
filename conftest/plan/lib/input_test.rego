@@ -453,52 +453,52 @@ test_derived_merges_parent_arguments_across_attachments if {
 	got == {"aws_s3_bucket": {"policy": null, "website": []}}
 }
 
-# --- inline_owned_documents（ADR-0102 決定18 の但し書きを address で限る宣言） ---
+# --- 層の宣言 inline_owned_modules の addresses から導く排他所有（ADR-0102 決定18 の但し書き） ---
 
-owned_kms := {"aws_kms_key": {"policy": ["module.x.aws_kms_key.this"]}}
+owned_kms := {"aws_kms_key": {"policy": {"modules/x": {"reason": "fixture", "addresses": ["module.x.aws_kms_key.this"]}}}}
 
 owned_key(address, value) := object.union(with_arg("aws_kms_key", "policy", value), {"address": address})
 
 test_pass_inline_owned_document_not_inline_write if {
 	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.x.aws_kms_key.this", written_value(null))])
-		with data.policy_plan.inline_owned_documents as owned_kms with data.provider_schema as fixture.provider_schema
+		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
 	not fixture.has("[PLAN-INPUT-09]", msgs)
 }
 
 test_pass_inline_owned_document_with_index if {
 	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.x[0].aws_kms_key.this", written_value(null))])
-		with data.policy_plan.inline_owned_documents as {"aws_kms_key": {"policy": ["module.x.aws_kms_key.this"]}} with data.provider_schema as fixture.provider_schema
+		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
 	not fixture.has("[PLAN-INPUT-09]", msgs)
 }
 
 test_violation_inline_owned_document_other_address if {
 	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.y.aws_kms_key.this", written_value(null))])
-		with data.policy_plan.inline_owned_documents as owned_kms with data.provider_schema as fixture.provider_schema
+		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
 	fixture.has("[PLAN-INPUT-09] p.json: module.y.aws_kms_key.this の policy ", msgs)
 }
 
 test_pass_inline_owned_document_read_as_document if {
 	ds := lib.documents with input as fixture.plan([valid, owned_key("module.x.aws_kms_key.this", written_value(null))])
-		with data.policy_plan.inline_owned_documents as owned_kms
+		with data.layer_decl.inline_owned_modules as owned_kms
 	count({d | some d in ds; d.type == "aws_kms_key"; d.attr == "policy"; d.address == "module.x.aws_kms_key.this"}) == 1
 }
 
 test_pass_inline_owned_document_absent_is_not_document if {
 	ds := lib.documents with input as fixture.plan([valid, owned_key("module.y.aws_kms_key.this", written_value(null))])
-		with data.policy_plan.inline_owned_documents as owned_kms
+		with data.layer_decl.inline_owned_modules as owned_kms
 	count({d | some d in ds; d.type == "aws_kms_key"}) == 0
 }
 
 test_violation_inline_owned_document_unknown if {
 	rc := object.union(owned_key("module.x.aws_kms_key.this", null), {"change": {"after_unknown": {"policy": true}}})
 	msgs := gate.deny with input as fixture.clean([valid, rc])
-		with data.policy_plan.inline_owned_documents as owned_kms with data.provider_schema as fixture.provider_schema
+		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
 	fixture.has("[PLAN-INPUT-04] p.json: module.x.aws_kms_key.this の policy ", msgs)
 }
 
 test_violation_inline_owned_document_not_written if {
 	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.x.aws_kms_key.this", null)])
-		with data.policy_plan.inline_owned_documents as owned_kms with data.provider_schema as fixture.provider_schema
+		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
 	fixture.has("[PLAN-INPUT-05] p.json: module.x.aws_kms_key.this の policy ", msgs)
 }
 
@@ -506,17 +506,20 @@ test_violation_inline_owned_documents_shape if {
 	every bad in [
 		[],
 		{"aws_kms_key": {}},
-		{"aws_kms_key": {"policy": []}},
-		{"aws_kms_key": {"policy": "module.x.aws_kms_key.this"}},
-		{"aws_kms_key": {"policy": ["module.x[0].aws_kms_key.this"]}},
-		{"aws_kms_key": {"description": ["module.x.aws_kms_key.this"]}},
+		{"aws_kms_key": {"policy": {}}},
+		{"aws_kms_key": {"policy": {"modules/x": "理由"}}},
+		{"aws_kms_key": {"policy": {"modules/x": {"reason": "r", "addresses": []}}}},
+		{"aws_kms_key": {"policy": {"modules/x": {"reason": "r", "addresses": ["module.x[0].aws_kms_key.this"]}}}},
+		{"aws_kms_key": {"policy": {"modules/x": {"reason": "r", "addresses": ["module.x.aws_kms_key_policy.this"]}}}},
+		{"aws_kms_key": {"policy": {"modules/x": {"reason": "r", "addresses": ["aws_kms_key.this"]}}}},
+		{"aws_kms_key": {"description": {"modules/x": {"reason": "r", "addresses": ["module.x.aws_kms_key.this"]}}}},
 	] {
-		msgs := gate.deny with input as fixture.clean([valid]) with data.policy_plan.inline_owned_documents as bad with data.provider_schema as fixture.provider_schema
+		msgs := gate.deny with input as fixture.clean([valid]) with data.layer_decl.inline_owned_modules as bad with data.provider_schema as fixture.provider_schema
 		fixture.has("[PLAN-INPUT-13]", msgs)
 	}
 }
 
 test_pass_inline_owned_documents_shape if {
-	msgs := gate.deny with input as fixture.clean([valid]) with data.policy_plan.inline_owned_documents as owned_kms with data.provider_schema as fixture.provider_schema
+	msgs := gate.deny with input as fixture.clean([valid]) with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
 	not fixture.has("[PLAN-INPUT-13]", msgs)
 }

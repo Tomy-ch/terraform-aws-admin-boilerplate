@@ -9,7 +9,7 @@ key_policies contains r if {
 	r.document.type == "aws_kms_key_policy"
 }
 
-# 作成時から最終の Key Policy を持つ鍵（state-backend/ADR-0002 決定7）。lib.inline_owned_documents に宣言した address の
+# 作成時から最終の Key Policy を持つ鍵（state-backend/ADR-0002 決定7）。層の宣言 inline_owned_modules の addresses（lib.inline_owned_documents）の
 # aws_kms_key の policy が文書になる。
 key_policies contains r if {
 	some r in lib.readable
@@ -23,8 +23,6 @@ key_policies contains r if {
 provisioned := object.get(object.get(data.policy_plan, "kms_key_policy", {}), "provisioned", {})
 
 provisioned_kind(address) := provisioned[lib.strip_index(address)] if is_object(provisioned)
-
-provisioned_bodies := {r.body | some r in key_policies; provisioned_kind(r.document.address)}
 
 # 払い出す鍵の名指しの管理の文が許してよい操作（state-backend/ADR-0002 決定7）。
 provisioned_admin_actions := {
@@ -99,7 +97,7 @@ named_policy(address) if {
 named_bodies := {r.body | some r in key_policies; named_policy(r.document.address)}
 
 named_admin(s, body) if {
-	body in (named_bodies | provisioned_bodies)
+	body in named_bodies
 	s.Effect == "Allow"
 	count({"NotPrincipal", "NotAction", "NotResource", "Condition"} & {k | some k, _ in s}) == 0
 	is_object(s.Principal)
@@ -224,6 +222,15 @@ deny contains msg if {
 	some a in aws_principals(s)
 	endswith(a, suffix)
 	msg := sprintf("[PLAN-KMS-10] %s: role %s を作るのに、それを名指す %s を書き直しません。KMS は作る前の role を名指し続けます", [r.document.path, rc.address, r.document.address])
+}
+
+deny contains msg if {
+	some r in key_policies
+	provisioned_kind(r.document.address)
+	not rewritten(r.document)
+	some rc in created_roles
+	not role_suffix(rc)
+	msg := sprintf("[PLAN-KMS-10] %s: 作る role %s の名前が plan で決まらないので、%s が名指すかを確かめられません", [r.document.path, rc.address, r.document.address])
 }
 
 deny contains msg if {
@@ -489,6 +496,7 @@ deny contains msg if {
 	some a in aws_principals(s)
 	not account_root(a)
 	not named_admin(s, r.body)
+	not provisioned_plain(s, r)
 	not via_service_limited(s)
 	msg := sprintf("[PLAN-KMS-04] %s: %s が %s に、経由するサービス（kms:ViaService）を限らずに許可しています", [r.document.path, r.document.address, a])
 }
@@ -920,11 +928,18 @@ foreign_root(a, body, acct) if {
 }
 
 # --- 払い出す鍵（16） ---
+#
+# 文は state-backend/ADR-0002 決定7 の組のどれかに当たらなければならない。本リポジトリの apply-identity の role の管理、plan の role の
+# 読み取り、break-glass の role に限った回復の委任、サービス基盤の CI の role の S3 経由の暗号操作、出力の鍵の人の読み手。
+# 管理と読み取りの文の主体は role の名前の末尾で、回復の主体は宣言した break-glass の role（state_backend.break_glass）の完全な ARN
+# で見る。例外（04）は、この判定を通った文書の文にだけ当てる。
 
 deny contains msg if {
 	not well_formed_provisioned
-	msg := "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が、index key を除いた aws_kms_key の address から \"state\" か \"output\" へのオブジェクトではありません"
+	msg := "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が、index key を除いた aws_kms_key の address から \"state\" か \"output\" へのオブジェクトではないか、その address が層の宣言 inline_owned_modules の aws_kms_key の policy に無いか、宣言 state_backend.break_glass の name と path が文字列ではありません"
 }
+
+declared_break_glass := object.get(object.get(data.policy_plan, "state_backend", {}), "break_glass", {})
 
 well_formed_provisioned if {
 	is_object(provisioned)
@@ -934,42 +949,152 @@ well_formed_provisioned if {
 		# 文書として読むには、親の引数の排他所有の宣言が要る。
 		a in object.get(object.get(lib.inline_owned_documents, "aws_kms_key", {}), "policy", [])
 	}
+	break_glass_declared
 }
 
-recovery_statement(s, acct) if {
+break_glass_declared if count(provisioned) == 0
+
+break_glass_declared if {
+	is_string(declared_break_glass.name)
+	is_string(declared_break_glass.path)
+}
+
+expected_break_glass(r) := sprintf("arn:%s:iam::%s:role%s%s", [partition(r.body), account(r.body), declared_break_glass.path, declared_break_glass.name])
+
+no_extras(s) if count({"NotPrincipal", "NotAction", "NotResource"} & object.keys(s)) == 0
+
+plain_shape(s) if {
+	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource"}
+	s.Effect == "Allow"
+	s.Resource == "*"
+}
+
+action_set(s) := {a | some a in lib.lower_all(s.Action)}
+
+exact_actions(s, want) if {
+	action_set(s) == want
+	count(lib.as_array(s.Action)) == count(want)
+}
+
+one_role(s, r, suffix) if {
+	is_object(s.Principal)
+	object.keys(s.Principal) == {"AWS"}
+	ps := aws_principals(s)
+	count(ps) == 1
+	regex.match(sprintf(`^arn:%s:iam::%s:role/[A-Za-z0-9+=,.@_-]+%s$`, [partition(r.body), account(r.body), suffix]), ps[0])
+}
+
+provisioned_admin(s, r) if {
+	provisioned_kind(r.document.address)
+	plain_shape(s)
+	one_role(s, r, "-ci-apply-identity")
+	exact_actions(s, provisioned_admin_actions)
+}
+
+provisioned_read(s, r) if {
+	provisioned_kind(r.document.address)
+	plain_shape(s)
+	one_role(s, r, "-ci-plan")
+	exact_actions(s, provisioned_read_actions)
+}
+
+provisioned_plain(s, r) if provisioned_admin(s, r)
+
+provisioned_plain(s, r) if provisioned_read(s, r)
+
+provisioned_read_actions := {"kms:describekey", "kms:getkeypolicy", "kms:getkeyrotationstatus", "kms:listresourcetags"}
+
+recovery_statement(s, r) if {
 	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
 	s.Effect == "Allow"
-	s.Principal == {"AWS": sprintf("arn:%s:iam::%s:root", [split(s.Condition.ArnEquals["aws:PrincipalArn"], ":")[1], acct])}
+	s.Principal == {"AWS": sprintf("arn:%s:iam::%s:root", [partition(r.body), account(r.body)])}
 	s.Resource == "*"
-	{a | some a in lib.lower_all(s.Action)} == provisioned_recovery_actions
-	count(lib.as_array(s.Action)) == count(provisioned_recovery_actions)
-	object.keys(s.Condition) == {"ArnEquals"}
-	object.keys(s.Condition.ArnEquals) == {"aws:PrincipalArn"}
-	is_string(s.Condition.ArnEquals["aws:PrincipalArn"])
-	regex.match(sprintf(`^arn:aws[a-z-]*:iam::%s:role/[A-Za-z0-9+=,.@_/-]+$`, [acct]), s.Condition.ArnEquals["aws:PrincipalArn"])
+	exact_actions(s, provisioned_recovery_actions)
+	s.Condition == {"ArnEquals": {"aws:PrincipalArn": expected_break_glass(r)}}
+}
+
+# S3 経由の暗号操作。経由するサービスと object の限定は 04・12 が見る。
+provisioned_service(s, r) if {
+	no_extras(s)
+	s.Effect == "Allow"
+	s.Resource == "*"
+	is_object(s.Principal)
+	object.keys(s.Principal) == {"AWS"}
+	count(aws_principals(s)) > 0
+	every p in aws_principals(s) {
+		regex.match(sprintf(`^arn:%s:iam::%s:role/[A-Za-z0-9+=,.@_-]+-ci-service-(plan|apply|unlock)$`, [partition(r.body), account(r.body)]), p)
+	}
+	count(action_set(s)) > 0
+	action_set(s) - {"kms:decrypt", "kms:generatedatakey"} == set()
+	is_object(object.get(s, "Condition", null))
+}
+
+provisioned_classified(s, r) if provisioned_admin(s, r)
+
+provisioned_classified(s, r) if provisioned_read(s, r)
+
+provisioned_classified(s, r) if recovery_statement(s, r)
+
+provisioned_classified(s, r) if provisioned_service(s, r)
+
+provisioned_classified(s, r) if {
+	provisioned_kind(r.document.address) == "output"
+	permission_set_reader(s, r)
 }
 
 delegations(body) := [s | some s in allows(body); some a in aws_principals(s); account_root(a)]
 
-# アカウントへの委任は、break-glass の role 1つの完全な ARN を ArnEquals の aws:PrincipalArn に持ち、Key Policy の特定・
-# 読み出し・修復の3つの操作だけを許す1文に限る。件数は 02 が、暗号操作は 08 が見る。
 deny contains msg if {
 	some r in key_policies
 	provisioned_kind(r.document.address)
-	acct := account(r.body)
-	some s in delegations(r.body)
-	not recovery_statement(s, acct)
-	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s のアカウントへの委任 %v が、break-glass の role 1つの完全な ARN を条件 ArnEquals の aws:PrincipalArn に持ち、kms:DescribeKey・kms:GetKeyPolicy・kms:PutKeyPolicy だけを許す形ではありません", [r.document.path, r.document.address, object.get(s, "Sid", "(Sid なし)")])
+	account(r.body)
+	some s in allows(r.body)
+	not provisioned_classified(s, r)
+	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の文 %v が、state-backend/ADR-0002 決定7 の組（apply-identity の role の管理、plan の role の読み取り、宣言した break-glass の role に限った回復の委任、サービス基盤の CI の role の暗号操作、出力の鍵の人の読み手）のどれにも当たりません", [r.document.path, r.document.address, object.get(s, "Sid", "(Sid なし)")])
 }
 
 deny contains msg if {
 	some r in key_policies
 	provisioned_kind(r.document.address)
-	some s in allows(r.body)
-	named_admin(s, r.body)
-	some a in lib.lower_all(s.Action)
-	not a in provisioned_admin_actions
-	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の名指しの管理の文 %v が %s を許しています（許すのは鍵の読み取りと PutKeyPolicy・EnableKeyRotation・CreateAlias だけ）", [r.document.path, r.document.address, object.get(s, "Sid", "(Sid なし)"), a])
+	account(r.body)
+	some kind, n in {
+		"apply-identity の role の管理の文": count([s | some s in allows(r.body); provisioned_admin(s, r)]),
+		"plan の role の読み取りの文": count([s | some s in allows(r.body); provisioned_read(s, r)]),
+		"回復の委任の文": count([s | some s in allows(r.body); recovery_statement(s, r)]),
+	}
+	n != 1
+	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の%sが %d 件です（1件を期待）", [r.document.path, r.document.address, kind, n])
+}
+
+# 鍵の ARN（plan で決まるとき）のアカウントは、委任のアカウントと同じでなければならない。root と条件の ARN をそろえて別の
+# アカウントへ向けた文書を落とす。
+deny contains msg if {
+	some r in key_policies
+	provisioned_kind(r.document.address)
+	acct := account(r.body)
+	arn := object.get(r.document.change.after, "arn", null)
+	is_string(arn)
+	split(arn, ":")[4] != acct
+	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s の委任のアカウント %s が、鍵のアカウントと違います", [r.document.path, r.document.address, acct])
+}
+
+# 排他に持つ鍵の Key Policy を、別の aws_kms_key_policy が書き換えない（ADR-0102 決定18 の但し書き。HCL では LY307）。
+owned_key_refs contains v if {
+	some c in lib.changes
+	c.rc.type == "aws_kms_key"
+	provisioned_kind(c.rc.address)
+	some k in ["arn", "id", "key_id"]
+	v := object.get(c.rc.change.after, k, null)
+	is_string(v)
+	v != ""
+}
+
+deny contains msg if {
+	some c in lib.changes
+	c.rc.type == "aws_kms_key_policy"
+	v := object.get(c.rc.change.after, "key_id", null)
+	v in owned_key_refs
+	msg := sprintf("[PLAN-KMS-16] %s: %s が、Key Policy を鍵の policy で排他に持つ払い出す鍵を指しています", [c.path, c.rc.address])
 }
 
 # 宣言の外の aws_kms_key の文書は、払い出す鍵の形を確かめないまま読まれる。

@@ -1952,7 +1952,7 @@ prov_state := "module.state_backend.module.service_backend.aws_kms_key.state"
 
 prov_output := "module.state_backend.module.service_backend.aws_kms_key.output"
 
-prov_owned := {"aws_kms_key": {"policy": [prov_state, prov_output]}}
+prov_owned := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [prov_state, prov_output]}}}}
 
 prov_decl := {prov_state: "state", prov_output: "output"}
 
@@ -2011,7 +2011,7 @@ prov_indexed(address) := replace(address, ".module.service_backend.", ".module.s
 
 prov_deny_with(docs, owned, decl) := found if {
 	found := p.deny with input as fixture.plan(array.concat([key_policy([root, via_s3])], docs))
-		with data.policy_plan.inline_owned_documents as owned
+		with data.layer_decl.inline_owned_modules as owned
 		with data.policy_plan.kms_key_policy.provisioned as decl
 }
 
@@ -2027,61 +2027,132 @@ test_pass_provisioned_output_key if {
 	count(prov_deny([prov_key(prov_indexed(prov_output), array.concat(good_prov, [prov_reader]))])) == 0
 }
 
-test_violation_provisioned_recovery_without_condition if {
-	ids := prov_ids([prov_admin, prov_read, without(prov_recovery, "/Condition"), prov_crypto])
-	ids == {"[PLAN-KMS-16]"}
+# good_prov の i 番目を s に置き換えた並び。
+prov_with(i, s) := [x | some j, y in good_prov; x := pick(j, i, y, s)]
+
+pick(j, i, _, s) := s if j == i
+
+pick(j, i, y, _) := y if j != i
+
+prov_msgs(statements) := prov_deny([prov_key(prov_indexed(prov_state), statements)])
+
+has16(statements, text) if {
+	some m in prov_msgs(statements)
+	startswith(m, "[PLAN-KMS-16]")
+	contains(m, text)
+}
+
+test_violation_provisioned_recovery_variants if {
+	every r in [
+		without(prov_recovery, "/Condition"),
+		with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/*"}}),
+		with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/tabp-break-glas?"}}),
+		with_condition(prov_recovery, {"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"}}),
+		with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/tabp-dev-ci-apply"}}),
+		with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/tabp-break-glass"}}),
+		with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]}}),
+		with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"}, "Bool": {"aws:SecureTransport": "true"}}),
+		json.patch(prov_recovery, [{"op": "remove", "path": "/Action/2"}]),
+		json.patch(prov_recovery, [{"op": "add", "path": "/Action/-", "value": "kms:DescribeKey"}]),
+		json.patch(prov_recovery, [{"op": "replace", "path": "/Resource", "value": "arn:aws:kms:ap-northeast-1:111111111111:key/x"}]),
+	] {
+		has16(prov_with(2, r), "のどれにも当たりません")
+	}
 }
 
 test_violation_provisioned_recovery_with_decrypt if {
 	r := json.patch(prov_recovery, [{"op": "add", "path": "/Action/-", "value": "kms:Decrypt"}])
-	ids := prov_ids([prov_admin, prov_read, r, prov_crypto])
-	ids == {"[PLAN-KMS-08]", "[PLAN-KMS-16]"}
+	ids := {substring(m, 0, 13) | some m in prov_msgs(prov_with(2, r))}
+	"[PLAN-KMS-08]" in ids
+	"[PLAN-KMS-16]" in ids
 }
 
-test_violation_provisioned_recovery_missing_action if {
-	r := json.patch(prov_recovery, [{"op": "remove", "path": "/Action/2"}])
-	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
+test_violation_provisioned_recovery_extra_principal if {
+	r := json.patch(prov_recovery, [{"op": "replace", "path": "/Principal/AWS", "value": ["arn:aws:iam::111111111111:root", "arn:aws:iam::111111111111:role/x"]}])
+	has16(prov_with(2, r), "のどれにも当たりません")
 }
 
-test_violation_provisioned_recovery_wildcard_principal_arn if {
-	r := with_condition(prov_recovery, {"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/*"}})
-	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
-}
-
-test_violation_provisioned_recovery_two_principal_arns if {
-	r := with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": ["arn:aws:iam::111111111111:role/a", "arn:aws:iam::111111111111:role/b"]}})
-	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
-}
-
-test_violation_provisioned_recovery_other_account_role if {
-	r := with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"}})
-	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
-}
-
-test_violation_provisioned_admin_schedules_deletion if {
-	a := json.patch(prov_admin, [{"op": "add", "path": "/Action/-", "value": "kms:ScheduleKeyDeletion"}])
-	some m in prov_deny([prov_key(prov_indexed(prov_state), [a, prov_read, prov_recovery, prov_crypto])])
+# root と条件の ARN をそろえて別のアカウントへ向けると、鍵の ARN のアカウントと食い違う。
+test_violation_provisioned_recovery_consistent_other_account if {
+	r := json.patch(prov_recovery, [
+		{"op": "replace", "path": "/Principal/AWS", "value": "arn:aws:iam::222222222222:root"},
+		{"op": "replace", "path": "/Condition/ArnEquals/aws:PrincipalArn", "value": "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"},
+	])
+	k := json.patch(prov_key(prov_indexed(prov_state), prov_with(2, r)), [{"op": "add", "path": "/change/after/arn", "value": "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"}])
+	some m in prov_deny([k])
 	startswith(m, "[PLAN-KMS-16]")
-	contains(m, "kms:schedulekeydeletion")
+	contains(m, "の委任のアカウント 222222222222 が、鍵のアカウントと違います")
+}
+
+test_pass_provisioned_key_arn_same_account if {
+	k := json.patch(prov_key(prov_indexed(prov_state), good_prov), [{"op": "add", "path": "/change/after/arn", "value": "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"}])
+	count(prov_deny([k])) == 0
+}
+
+test_violation_provisioned_admin_variants if {
+	every a in [
+		json.patch(prov_admin, [{"op": "add", "path": "/Action/-", "value": "kms:ScheduleKeyDeletion"}]),
+		json.patch(prov_admin, [{"op": "remove", "path": "/Action/0"}]),
+		json.patch(prov_admin, [{"op": "replace", "path": "/Principal/AWS", "value": ["arn:aws:iam::111111111111:role/tabp-dev-ci-apply"]}]),
+		json.patch(prov_admin, [{"op": "replace", "path": "/Principal/AWS", "value": ["arn:aws:iam::111111111111:role/tabp-dev-ci-apply-identity", "arn:aws:iam::111111111111:role/tabp-dev-ci-plan"]}]),
+		json.patch(prov_admin, [{"op": "add", "path": "/Condition", "value": {"Bool": {"aws:SecureTransport": "true"}}}]),
+	] {
+		has16(prov_with(0, a), "のどれにも当たりません")
+	}
+}
+
+test_violation_provisioned_plan_role_with_put_key_policy if {
+	r := json.patch(prov_read, [{"op": "add", "path": "/Action/-", "value": "kms:PutKeyPolicy"}])
+	has16(prov_with(1, r), "のどれにも当たりません")
+}
+
+test_violation_provisioned_service_statement_with_admin_action if {
+	c := json.patch(prov_crypto, [{"op": "add", "path": "/Action/-", "value": "kms:ScheduleKeyDeletion"}])
+	has16(prov_with(3, c), "のどれにも当たりません")
+}
+
+test_violation_provisioned_service_statement_other_role if {
+	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Principal/AWS", "value": ["arn:aws:iam::111111111111:role/tabp-dev-ci-apply"]}])
+	has16(prov_with(3, c), "のどれにも当たりません")
+}
+
+test_violation_provisioned_missing_admin_and_read if {
+	has16([prov_recovery, prov_crypto], "apply-identity の role の管理の文が 0 件です")
+	has16([prov_recovery, prov_crypto], "plan の role の読み取りの文が 0 件です")
+}
+
+test_violation_provisioned_two_admin if {
+	has16(array.concat(good_prov, [json.patch(prov_admin, [{"op": "replace", "path": "/Sid", "value": "Second"}])]), "apply-identity の role の管理の文が 2 件です")
 }
 
 test_violation_provisioned_two_delegations if {
 	# 委任が1件でないとアカウントが決まらず、12 も object を限っていないと読んで落とす。
-	"[PLAN-KMS-02]" in prov_ids([prov_admin, prov_read, prov_recovery, json.patch(prov_recovery, [{"op": "replace", "path": "/Sid", "value": "Second"}]), prov_crypto])
+	"[PLAN-KMS-02]" in {substring(m, 0, 13) | some m in prov_msgs(array.concat(good_prov, [json.patch(prov_recovery, [{"op": "replace", "path": "/Sid", "value": "Second"}])]))}
 }
 
 test_violation_provisioned_no_delegation if {
-	"[PLAN-KMS-02]" in prov_ids([prov_admin, prov_read, prov_crypto])
+	"[PLAN-KMS-02]" in {substring(m, 0, 13) | some m in prov_msgs([prov_admin, prov_read, prov_crypto])}
 }
 
 test_violation_provisioned_state_key_with_reader if {
-	"[PLAN-KMS-01]" in prov_ids(array.concat(good_prov, [prov_reader]))
+	ids := {substring(m, 0, 13) | some m in prov_msgs(array.concat(good_prov, [prov_reader]))}
+	"[PLAN-KMS-01]" in ids
+	"[PLAN-KMS-16]" in ids
 }
 
 test_violation_provisioned_output_key_without_reader if {
 	some m in prov_deny([prov_key(prov_indexed(prov_output), good_prov)])
 	startswith(m, "[PLAN-KMS-15]")
 	contains(m, "払い出す出力の鍵")
+}
+
+# 例外は宣言した文書にだけ当てる。同じ本文を宣言の外の aws_kms_key_policy に置くと、その文書では管理と読み取りの文が 04 で落ちる。
+test_violation_same_body_outside_declaration if {
+	other := fixture.doc("aws_kms_key_policy", "module.x.module.kms.aws_kms_key_policy.this", "policy", {"Version": "2012-10-17", "Statement": good_prov})
+	msgs := prov_deny([prov_key(prov_indexed(prov_state), good_prov), other])
+	some m in msgs
+	startswith(m, "[PLAN-KMS-04] p.json: module.x.module.kms.aws_kms_key_policy.this")
+	count({m2 | some m2 in msgs; contains(m2, "service_backend")}) == 0
 }
 
 test_violation_owned_key_not_provisioned if {
@@ -2103,24 +2174,61 @@ test_violation_provisioned_decl_shape if {
 	}
 }
 
+test_violation_provisioned_without_break_glass_decl if {
+	msgs := prov_deny([prov_key(prov_indexed(prov_state), good_prov)]) with data.policy_plan.state_backend.break_glass.name as null
+	some m in msgs
+	startswith(m, "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が")
+}
+
 test_pass_provisioned_decl_empty if {
 	not fixture.has("[PLAN-KMS-16]", prov_deny_with([], {}, {}))
 }
 
+test_pass_provisioned_decl_empty_without_break_glass if {
+	msgs := prov_deny_with([], {}, {}) with data.policy_plan.state_backend.break_glass.name as null
+	not fixture.has("[PLAN-KMS-16]", msgs)
+}
+
+prov_role(after, after_unknown) := {"address": "module.x.aws_iam_role.this[\"apply\"]", "type": "aws_iam_role", "change": {"actions": ["create"], "after": after, "after_unknown": after_unknown}}
+
 test_violation_provisioned_key_unchanged_for_created_role if {
 	key := unchanged(prov_key(prov_indexed(prov_state), good_prov))
-	role := {"address": "module.x.aws_iam_role.this[\"apply\"]", "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-service-apply", "path": "/"}, "after_unknown": {"arn": true}}}
-	some m in prov_deny([key, role])
+	some m in prov_deny([key, prov_role({"name": "tabp-dev-ci-service-apply", "path": "/"}, {"arn": true})])
 	startswith(m, "[PLAN-KMS-10]")
 	contains(m, prov_indexed(prov_state))
 }
 
+test_violation_provisioned_key_unchanged_for_role_with_unknown_name if {
+	key := unchanged(prov_key(prov_indexed(prov_state), good_prov))
+	some m in prov_deny([key, prov_role({}, {"name": true, "arn": true})])
+	startswith(m, "[PLAN-KMS-10]")
+	contains(m, "の名前が plan で決まらないので")
+	contains(m, prov_indexed(prov_state))
+}
+
 test_pass_provisioned_key_rewritten_for_created_role if {
-	role := {"address": "module.x.aws_iam_role.this[\"apply\"]", "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-service-apply", "path": "/"}, "after_unknown": {"arn": true}}}
-	not fixture.has("[PLAN-KMS-10]", prov_deny([prov_key(prov_indexed(prov_state), good_prov), role]))
+	not fixture.has("[PLAN-KMS-10]", prov_deny([prov_key(prov_indexed(prov_state), good_prov), prov_role({"name": "tabp-dev-ci-service-apply", "path": "/"}, {"arn": true})]))
 }
 
 test_violation_provisioned_policy_unknown if {
 	k := object.union(prov_key(prov_indexed(prov_state), good_prov), {"change": {"after": {"policy": null}, "after_unknown": {"policy": true}}})
 	"[PLAN-KMS-09]" in {substring(m, 0, 13) | some m in prov_deny([k])}
+}
+
+test_violation_key_policy_attached_to_owned_key if {
+	k := json.patch(prov_key(prov_indexed(prov_state), good_prov), [{"op": "add", "path": "/change/after/key_id", "value": "owned-kid"}])
+	other := json.patch(created_key_policy("module.state_backend.module.service_backend[0].aws_kms_key_policy.this", good_prov), [{"op": "add", "path": "/change/after/key_id", "value": "owned-kid"}])
+	some m in prov_deny([k, other])
+	startswith(m, "[PLAN-KMS-16]")
+	contains(m, "Key Policy を鍵の policy で排他に持つ払い出す鍵を指しています")
+}
+
+test_pass_key_policy_attached_to_other_key if {
+	k := json.patch(prov_key(prov_indexed(prov_state), good_prov), [{"op": "add", "path": "/change/after/key_id", "value": "owned-kid"}])
+	not has_attached_to_owned([k, json.patch(key_policy([root, via_s3]), [{"op": "add", "path": "/change/after/key_id", "value": "other-kid"}])])
+}
+
+has_attached_to_owned(docs) if {
+	some m in prov_deny(docs)
+	contains(m, "排他に持つ払い出す鍵を指しています")
 }

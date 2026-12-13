@@ -266,7 +266,7 @@ test_violation_role_path if {
 }
 
 test_violation_key_policy_missing if {
-	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_documents に宣言した鍵の policy）が 0 件", messages_for(without(world(valid_statements), key_policy_address), decl))
+	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 0 件", messages_for(without(world(valid_statements), key_policy_address), decl))
 }
 
 # Principal が AWS の主体でない Allow は、アカウントへの委任ではない。
@@ -954,7 +954,7 @@ test_violation_key_policy_without_key if {
 
 test_violation_two_key_policies_one_key if {
 	extra := json.patch(key_policy, [{"op": "replace", "path": "/address", "value": "module.state_backend.module.kms.aws_kms_key_policy.extra"}])
-	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_documents に宣言した鍵の policy）が 2 件", messages_for(array.concat(world(valid_statements), [extra]), decl))
+	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 2 件", messages_for(array.concat(world(valid_statements), [extra]), decl))
 }
 
 test_violation_two_keys_one_key_policy if {
@@ -1833,7 +1833,7 @@ test_violation_member_form_still_requires_governance_actions if {
 	fixture.has(denied_06(a), member_messages_for(without(world(statements), governance_policy_address), decl))
 }
 
-# 作成時から最終の Key Policy を持つ鍵（inline_owned_documents）は、鍵の policy を Key Policy として対にする。その委任は
+# 作成時から最終の Key Policy を持つ鍵（層の宣言 inline_owned_modules の addresses）は、鍵の policy を Key Policy として対にする。その委任は
 # break-glass に限った回復の1文（PLAN-KMS-16）なので、apply の role の Deny を求めない（PLAN-APPLY-01）。
 owned_key_address := "module.state_backend.module.service_backend.aws_kms_key.state"
 
@@ -1852,23 +1852,35 @@ owned_key_rc := res("aws_kms_key", sprintf("%s", [replace_index(owned_key_addres
 
 replace_index(address) := regex.replace(address, `\.module\.service_backend\.`, ".module.service_backend[0].")
 
-owned_decl := object.union(decl, {"inline_owned_documents": {"aws_kms_key": {"policy": [owned_key_address]}}})
+owned_modules := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [owned_key_address]}}}}
 
-owned_messages(d) := {m | some m in messages_for(array.concat(world(valid_statements), [owned_key_rc]), d); contains(m, "service_backend")}
+owned_messages_with(rcs, owned) := {m | some m in messages_for(rcs, decl) with data.layer_decl.inline_owned_modules as owned; contains(m, "service_backend")}
+
+owned_messages(owned) := owned_messages_with(array.concat(world(valid_statements), [owned_key_rc]), owned)
 
 test_pass_owned_key_paired_with_own_policy if {
-	count(owned_messages(owned_decl)) == 0
+	count(owned_messages(owned_modules)) == 0
 }
 
 test_violation_owned_key_without_declaration if {
-	some m in owned_messages(decl)
+	some m in owned_messages({})
 	startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend[0].aws_kms_key.state の Key Policy")
 	contains(m, "が 0 件")
 }
 
-test_pass_owned_key_policy_not_paired_by_module if {
-	# 同じ module に aws_kms_key_policy を置いても、宣言した鍵の対にしない（排他所有の宣言の対象の重ね書きは LY307 と PLAN-INPUT-09 が落とす）。
+test_violation_sibling_key_policy_of_owned_key if {
+	# 同じ module に aws_kms_key_policy を置いても、宣言した鍵の対にしない。鍵の側は自分の policy と組のまま、置いた Key Policy は
+	# 組の鍵が無いとして落ちる（重ね書きは HCL の LY307 も落とす）。
 	sibling := json.patch(key_policy, [{"op": "replace", "path": "/address", "value": "module.state_backend.module.service_backend[0].aws_kms_key_policy.this"}])
-	msgs := {m | some m in messages_for(array.concat(world(valid_statements), [owned_key_rc, sibling]), owned_decl); startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend")}
-	count(msgs) == 0
+	msgs := owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, sibling]), owned_modules)
+	count({m | some m in msgs; startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend")}) == 0
+	some m in msgs
+	startswith(m, "[PLAN-APPLY-00] p.json: Key Policy module.state_backend.module.service_backend[0].aws_kms_key_policy.this と同じ module の下の鍵が 0 件")
+}
+
+test_violation_owned_key_unknown_policy if {
+	# 宣言した鍵の policy が読めなければ、組が無いとして落ちる。
+	k := json.patch(owned_key_rc, [{"op": "replace", "path": "/change/after/policy", "value": "not json"}])
+	some m in owned_messages_with(array.concat(world(valid_statements), [k]), owned_modules)
+	startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend[0].aws_kms_key.state の Key Policy")
 }
