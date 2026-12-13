@@ -70,8 +70,20 @@ func parseLiveArgs(args []string) (liveOptions, error) {
 // noChangeActions は、CI の policy と付与に許す plan の actions。
 var noChangeActions = [][]string{{"no-op"}, {"read"}}
 
+// ownerValues は、変更の前と後の key の文字列。後の値が plan で決まらなければ unknown。
+func ownerValues(c planChange, key string) (values []string, unknown bool) {
+	for _, src := range []map[string]any{c.before, c.after} {
+		if s, ok := src[key].(string); ok && s != "" {
+			values = append(values, s)
+		}
+	}
+
+	return values, c.after != nil && c.unknownAt(key)
+}
+
 // ciPolicyDrift は、plan のうち、CI の role の inline policy・付与と、CI の customer managed policy（名前が
-// <project>-admin-ci- で始まる）の、no-op・read でない変更の address と actions。
+// <project>-admin-ci- で始まる）の、no-op・read でない変更の address と actions。対象かは変更の前と後の両方で見て、
+// 後の値が決まらない変更は対象として数える（CI の role から外れる置換と、付与先の決まらない変更を見落とさない）。
 func ciPolicyDrift(changes []planChange, n names) []string {
 	roles := make([]string, 0, len(n.ciRoles()))
 	for _, r := range n.ciRoles() {
@@ -79,6 +91,12 @@ func ciPolicyDrift(changes []planChange, n names) []string {
 	}
 
 	prefix := n.project + "-admin-ci-"
+	matches := func(c planChange, key string, match func(string) bool) bool {
+		values, unknown := ownerValues(c, key)
+
+		return unknown || slices.ContainsFunc(values, match)
+	}
+	isRole := func(s string) bool { return slices.Contains(roles, s) }
 
 	var out []string
 
@@ -86,14 +104,12 @@ func ciPolicyDrift(changes []planChange, n names) []string {
 		var relevant bool
 
 		switch c.typ {
-		case typeRolePolicy:
-			relevant = slices.Contains(roles, c.owner("role"))
+		case typeRolePolicy, typeRoleAttachment:
+			relevant = matches(c, "role", isRole)
 		case typeRolePolicies, typeRoleAttachments:
-			relevant = slices.Contains(roles, c.owner("role_name"))
-		case typeRoleAttachment:
-			relevant = slices.Contains(roles, c.owner("role"))
+			relevant = matches(c, "role_name", isRole)
 		case typeManagedPolicy:
-			relevant = strings.HasPrefix(c.owner("name"), prefix)
+			relevant = matches(c, "name", func(s string) bool { return strings.HasPrefix(s, prefix) })
 		}
 
 		if relevant && !slices.ContainsFunc(noChangeActions, func(a []string) bool { return slices.Equal(a, c.actions) }) {
@@ -146,8 +162,34 @@ func liveDocuments(q *query, n names) (map[string]rolePolicies, error) {
 	return out, nil
 }
 
+// missingExclusive は、plan に、排他の inline policy と排他の managed policy の付与（変更の前か後の role_name）が無い
+// CI の role と型。変更を確かめる対象を plan で識別できない。
+func missingExclusive(changes []planChange, n names) []string {
+	var out []string
+
+	for _, role := range n.ciRoles() {
+		for _, typ := range []string{typeRolePolicies, typeRoleAttachments} {
+			found := slices.ContainsFunc(changes, func(c planChange) bool {
+				values, _ := ownerValues(c, "role_name")
+
+				return c.typ == typ && slices.Contains(values, n.roleName(role))
+			})
+			if !found {
+				out = append(out, role+" の "+typ)
+			}
+		}
+	}
+
+	return out
+}
+
 // reportDrift は、版の plan の CI の policy と付与の変更を NG の行に出し、1件でもあれば errMismatch と errLiveDrift。
+// CI の role の排他の付与を plan で識別できなければ、変更が無いとは言えないので errLiveInput。
 func reportDrift(out io.Writer, changes []planChange, n names) error {
+	if missing := missingExclusive(changes, n); len(missing) > 0 {
+		return xerrors.Wrapf(errLiveInput, "版の plan に CI の role の付与が無い: %s", strings.Join(missing, "、"))
+	}
+
 	if drift := ciPolicyDrift(changes, n); len(drift) > 0 {
 		for _, l := range drift {
 			fmt.Fprintln(out, "NG  "+l)

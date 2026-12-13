@@ -95,6 +95,27 @@ func Test_readStateResources(t *testing.T) {
 
 	_, err = readStateResources([]byte(`{"values":{}}`))
 	require.ErrorIs(t, err, errAppliedInput)
+
+	got, err = readStateResources([]byte(`{"values":{"root_module":{}}}`))
+	require.NoError(t, err, "resource を持たない state は読み切れる")
+	assert.Empty(t, got)
+
+	for name, body := range map[string]string{
+		"resources が配列でない":            `{"values":{"root_module":{"resources":{}}}}`,
+		"resource が object でない":       `{"values":{"root_module":{"resources":[1]}}}`,
+		"resource の address が無い":      `{"values":{"root_module":{"resources":[{"mode":"managed","type":"t","values":{}}]}}}`,
+		"managed の values が無い":        `{"values":{"root_module":{"resources":[{"address":"a","mode":"managed","type":"t"}]}}}`,
+		"child_modules が配列でない":        `{"values":{"root_module":{"child_modules":{}}}}`,
+		"child_module が object でない":   `{"values":{"root_module":{"child_modules":["x"]}}}`,
+		"入れ子の child_module の要素が壊れている": `{"values":{"root_module":{"child_modules":[{"resources":[null]}]}}}`,
+	} {
+		t.Run(name+"なら、読み落としを不在にせず落とす", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readStateResources([]byte(body))
+			require.ErrorIs(t, err, errAppliedInput)
+		})
+	}
 }
 
 func Test_checkAppliedPermissions(t *testing.T) {

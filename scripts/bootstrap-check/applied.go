@@ -69,30 +69,62 @@ func readStateResources(data []byte) ([]stateResource, error) {
 
 	var out []stateResource
 
-	var walk func(m map[string]any)
-	walk = func(m map[string]any) {
-		list, _ := m["resources"].([]any)
-		for _, raw := range list {
-			r, _ := raw.(map[string]any)
+	// 在る欄は読み切る。読めない欄や要素を捨てると、照合する resource の不在と区別できない。
+	var walk func(m map[string]any) error
+	walk = func(m map[string]any) error {
+		list, ok := m["resources"].([]any)
+		if raw, present := m["resources"]; present && !ok {
+			return xerrors.Wrapf(errAppliedInput, "resources が配列ではない（%T）", raw)
+		}
+
+		for i, raw := range list {
+			r, ok := raw.(map[string]any)
+			if !ok {
+				return xerrors.Wrapf(errAppliedInput, "resources の %d 番目が object ではない", i)
+			}
+
 			address, _ := r["address"].(string)
 			typ, _ := r["type"].(string)
 			mode, _ := r["mode"].(string)
-			values, _ := r["values"].(map[string]any)
 
-			if address != "" && mode == "managed" {
-				out = append(out, stateResource{address: address, typ: typ, values: values})
+			if address == "" || typ == "" || mode == "" {
+				return xerrors.Wrapf(errAppliedInput, "resources の %d 番目の address・type・mode が文字列ではない", i)
+			}
+
+			if mode != "managed" {
+				continue
+			}
+
+			values, ok := r["values"].(map[string]any)
+			if !ok {
+				return xerrors.Wrapf(errAppliedInput, "%s の values が object ではない", address)
+			}
+
+			out = append(out, stateResource{address: address, typ: typ, values: values})
+		}
+
+		children, ok := m["child_modules"].([]any)
+		if raw, present := m["child_modules"]; present && !ok {
+			return xerrors.Wrapf(errAppliedInput, "child_modules が配列ではない（%T）", raw)
+		}
+
+		for i, c := range children {
+			cm, ok := c.(map[string]any)
+			if !ok {
+				return xerrors.Wrapf(errAppliedInput, "child_modules の %d 番目が object ではない", i)
+			}
+
+			if err := walk(cm); err != nil {
+				return err
 			}
 		}
 
-		children, _ := m["child_modules"].([]any)
-		for _, c := range children {
-			if cm, ok := c.(map[string]any); ok {
-				walk(cm)
-			}
-		}
+		return nil
 	}
 
-	walk(root)
+	if err := walk(root); err != nil {
+		return nil, err
+	}
 
 	return out, nil
 }

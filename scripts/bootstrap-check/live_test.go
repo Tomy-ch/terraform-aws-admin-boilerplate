@@ -108,6 +108,49 @@ func Test_ciPolicyDrift(t *testing.T) {
 		c := planChange{address: "x.p", typ: typeManagedPolicy, actions: []string{"delete"}, before: map[string]any{"name": "tabp-admin-ci-governance-6"}}
 		assert.Equal(t, []string{"x.p delete"}, ciPolicyDrift([]planChange{c}, n))
 	})
+
+	t.Run("付与先が CI の role から外れる置き換えは、変更の前の付与先で数える", func(t *testing.T) {
+		t.Parallel()
+
+		c := planChange{address: "x.a", typ: typeRoleAttachment, actions: []string{"delete", "create"},
+			before: map[string]any{"role": "tabp-admin-ci-plan"}, after: map[string]any{"role": "tabp-admin-ops"}}
+		assert.Equal(t, []string{"x.a delete,create"}, ciPolicyDrift([]planChange{c}, n))
+	})
+
+	t.Run("変更の後の付与先が plan で決まらなければ、対象として数える", func(t *testing.T) {
+		t.Parallel()
+
+		c := planChange{address: "x.a", typ: typeRoleAttachment, actions: []string{"create"}, after: map[string]any{}, unknown: map[string]any{"role": true}}
+		assert.Equal(t, []string{"x.a create"}, ciPolicyDrift([]planChange{c}, n))
+	})
+}
+
+func Test_ownerValues(t *testing.T) {
+	t.Parallel()
+
+	values, unknown := ownerValues(planChange{before: map[string]any{"role": "a"}, after: map[string]any{"role": "b"}}, "role")
+	assert.Equal(t, []string{"a", "b"}, values, "変更の前と後の両方")
+	assert.False(t, unknown)
+
+	values, unknown = ownerValues(planChange{after: map[string]any{}, unknown: map[string]any{"role": true}}, "role")
+	assert.Empty(t, values)
+	assert.True(t, unknown, "後の値が決まらない")
+
+	values, unknown = ownerValues(planChange{before: map[string]any{"role": "a"}}, "role")
+	assert.Equal(t, []string{"a"}, values, "削除は前の値だけ")
+	assert.False(t, unknown)
+}
+
+func Test_missingExclusive(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+
+	assert.Empty(t, missingExclusive(mustChanges(t, identityPlanChanges()), n), "5つの CI の role の排他の付与が揃う")
+
+	changes := withChange(identityPlanChanges(), "aws_iam_role_policy_attachments_exclusive.this[\"plan\"]", nil)
+	got := missingExclusive(mustChanges(t, changes), n)
+	assert.Contains(t, got, n.plan+" の "+typeRoleAttachments)
 }
 
 // liveFake は、role ごとに、inline に docs[role] の文書を、managed に managed[role] の名前（本文は文を持たない）を返す
@@ -458,6 +501,17 @@ func Test_checkLiveDrift(t *testing.T) {
 
 		require.ErrorIs(t, err, errLiveDrift)
 		assert.Equal(t, 1, exitCode(err), "変更は判定（終了コード 1）")
+	})
+
+	t.Run("CI の role の排他の付与を plan で識別できなければ、変更が無いとは言わない", func(t *testing.T) {
+		t.Parallel()
+
+		changes := withChange(identityPlanChanges(), "aws_iam_role_policies_exclusive.this[\"apply\"]", nil)
+
+		err := checkLiveDrift(opts, &bytes.Buffer{}, verifyDeps(&fakeAWS{t: t}, planFiles(planOf(changes))))
+
+		require.ErrorIs(t, err, errLiveInput)
+		assert.NotErrorIs(t, err, errMismatch, "評価できない（終了コード 2）")
 	})
 
 	t.Run("版の plan を読めなければ errLiveInput", func(t *testing.T) {
