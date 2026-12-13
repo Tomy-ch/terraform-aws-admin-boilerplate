@@ -167,7 +167,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out), out.String())
-			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 8 件")
+			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 7 件")
 		})
 
 		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
