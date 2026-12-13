@@ -728,7 +728,7 @@ deny contains msg if {
 	some pattern in [
 		sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification$`, [partition, account, name_prefix]),
 		sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(?:-group)?/%s-ops-heartbeat(?:/%s-ops-heartbeat)?$`, [partition, account, name_prefix, name_prefix]),
-		sprintf(`^arn:%s:s3:::%s-audit-(?:cfg-|gd-)?%s-([a-z0-9-]+)-an(?:/.*)?$`, [partition, name_prefix, account]),
+		sprintf(`^arn:%s:s3:::[a-z0-9-]+-audit-(?:cfg-|gd-)?[0-9]{12}-([^/]+)-an(?:/.*)?$`, [partition]),
 	]
 	parts := regex.find_all_string_submatch_n(pattern, r, 1)
 	count(parts) == 1
@@ -798,7 +798,13 @@ slr_arn(service, name) := iam_arn("role", sprintf("aws-service-role/%s/%s", [ser
 # service-linked role への iam:GetRole（Provider は tag を GetRole の応答から読む）。Chatbot と Config の SLR は共有の読み取りの
 # policy、CloudTrail の SLR は security の security-tooling の policy と、管理アカウントの plan の統制の読み取り（使うリージョンの
 # 集合を持つ partition）が持つ。
-pair_allowed(_, "iam:getrole", r) if r in {slr_arn("management.chatbot.amazonaws.com", "AWSServiceRoleForAWSChatbot"), slr_arn("config.amazonaws.com", "AWSServiceRoleForConfig")}
+pair_allowed(_, "iam:getrole", r) if r == slr_arn("config.amazonaws.com", "AWSServiceRoleForConfig")
+
+# Chatbot の service-linked role は aws の partition だけに在る。
+pair_allowed(_, "iam:getrole", r) if {
+	partition == "aws"
+	r == slr_arn("management.chatbot.amazonaws.com", "AWSServiceRoleForAWSChatbot")
+}
 
 pair_allowed("apply", "iam:getrole", r) if {
 	sprintf("%v", [lib.instance_env]) == "security"
@@ -808,19 +814,21 @@ pair_allowed("apply", "iam:getrole", r) if {
 # 管理アカウントの統制の読み取り（plan の role だけ。決定3・7）。
 pair_allowed("plan", "iam:getrole", r) if {
 	management
+	r in {slr_arn("cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrail"), slr_arn("context.cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrailEventContext")}
+}
+
+# GuardDuty の委任管理者の指定は、使うリージョンの集合を持つ partition にだけ在る。
+pair_allowed("plan", "iam:getrole", r) if {
+	management
 	not without_region_set
-	r in {
-		slr_arn("cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrail"),
-		slr_arn("context.cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrailEventContext"),
-		slr_arn("guardduty.amazonaws.com", "AWSServiceRoleForAmazonGuardDuty"),
-		iam_arn("role", "AWSServiceRoleForAmazonGuardDuty"),
-	}
+	r in {slr_arn("guardduty.amazonaws.com", "AWSServiceRoleForAmazonGuardDuty"), iam_arn("role", "AWSServiceRoleForAmazonGuardDuty")}
 }
 
 # break-glass の role は、統制の policy の ManageBreakGlassRole が名指す完全な ARN だけ。
 break_glass_role_arns contains x if {
-	some d in lib.readable
-	some s in lib.statements(d.body)
+	governance := object.get(object.get(object.get(di, "apply_role", {}), "governance", {}), "management_policy", "")
+	some s in lib.statements(doc(governance).body)
+	s.Effect == "Allow"
 	object.get(s, "Sid", "") == "ManageBreakGlassRole"
 	some x in resources(s)
 	regex.match(sprintf(`^arn:%s:iam::%s:role/break-glass/[^*?]+$`, [partition, account]), x)
@@ -834,9 +842,10 @@ pair_allowed("plan", a, r) if {
 
 # account status report の role と Bucket は、apply の role の DenyEc2ReportChange が名指す ARN だけ（ec2_report を受けたときに在る）。
 ec2_report_arns contains x if {
-	r := doc(apply_policy)
-	some s in lib.statements(r.body)
+	some s in denies(apply_policy)
 	object.get(s, "Sid", "") == "DenyEc2ReportChange"
+	lib.as_array(object.get(s, "Action", [])) == ["*"]
+	count(object.get(s, "Condition", {})) == 0
 	some x in resources(s)
 }
 
