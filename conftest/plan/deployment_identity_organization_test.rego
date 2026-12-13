@@ -335,6 +335,16 @@ test_exclusive_unknown_other_role if {
 	has(p.deny, "[PLAN-DIORG-00]") with input as with_unlock(null) with data.policy_plan as plan_role_decl
 }
 
+# 同じ plan の別のアカウントの同名の role への付与は、管理アカウントの plan の role への付与と読まない。
+test_pass_same_name_role_other_account if {
+	role_with_arn := json.patch(plan_role_rc, [{"op": "add", "path": "/change/after/arn", "value": "arn:aws:iam::123456789012:role/tabp-admin-ci-plan"}])
+	other := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(
+		[pathed_rc(rc, "/") | some rc in ok_world[0].contents.resource_changes],
+		[role_with_arn, {"address": "module.member.aws_iam_role_policy_attachments_exclusive.plan", "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": "tabp-admin-ci-plan", "policy_arns": ["arn:aws:iam::111111111111:policy/tabp-admin-ci-apply-identity-governance-5"]}, "after_unknown": {}}}],
+	)}}]
+	not has(p.deny, "[PLAN-DIORG-04]") with input as other with data.policy_plan as plan_role_decl
+}
+
 test_violation_declaration_missing if {
 	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as {"documents": decl.documents, "deployment_identity": {"apply_identity_role": decl.deployment_identity.apply_identity_role}}
 }

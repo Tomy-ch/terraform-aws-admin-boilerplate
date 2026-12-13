@@ -112,6 +112,17 @@ attached(path, address, role) if {
 	some a in object.get(c.rc.change.after, "policy_arns", [])
 	is_string(a)
 	endswith(a, concat("", [":policy", ppath, name]))
+	same_account(a, object.get(rc.change.after, "arn", null))
+	same_account(a, object.get(rc_in(path, object.get(object.get(di, role, {}), "role", "")).change.after, "arn", null))
+}
+
+# reference の mock の plan は1つのファイルに複数のアカウントを持つので、名前のほかに ARN のアカウントの欄も照らす。
+# 照らす側の ARN が plan で決まらなければ、名前だけで照らす。
+same_account(_, other) if not is_string(other)
+
+same_account(a, other) if {
+	is_string(other)
+	split(a, ":")[4] == split(other, ":")[4]
 }
 
 attached(path, address, role) if {
