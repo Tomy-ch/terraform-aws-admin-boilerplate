@@ -609,6 +609,11 @@ ci-test-sandbox-security-tooling: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,
 ci-test-sandbox-security-tooling:
 	@$(call CI_TEST,sandbox,security-tooling)
 
+.PHONY: ci-test-sandbox-ops-notification ## [CI] sandbox アカウントで ops-notification の実環境テストの複製（Chatbot の構成を除く）を作り、照らし、消す
+ci-test-sandbox-ops-notification: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration)
+ci-test-sandbox-ops-notification:
+	@$(call CI_TEST,sandbox,ops-notification)
+
 .PHONY: ci-test-sandbox-account-baseline ## [CI] sandbox アカウントで account-baseline の実環境テストの複製（Config）を作り、照らし、消す
 ci-test-sandbox-account-baseline: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,integration-config)
 ci-test-sandbox-account-baseline:

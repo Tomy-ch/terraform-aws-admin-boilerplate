@@ -1292,3 +1292,12 @@ test_violation_lockout_denial_in_cleanup if {
 test_violation_cleanup_denial_missing if {
 	fixture.has(sprintf("[PLAN-CLEAN-01] %s: 掃除の role で、inline policy に、決定24 の Deny（Action [\"*\"]、NotAction []、Resource [\"arn:aws:sqs:*:111111111111:tabp-*\"]", [policy_address]), messages_for(input_with(without(valid, "DenyResidentQueues"))))
 }
+
+# us-east-1 の鍵の条件なしの読み取りは検証の role だけが持つ（deployment-identity/ADR-0201 決定13 の R1）。掃除の role に足せば落ちる。
+test_violation_east_key_read if {
+	x := {"Sid": "ReadEastKeys", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:ListResourceTags"], "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"}
+	msgs := messages_for(input_with(array.concat(valid, [x])))
+	every a in ["kms:DescribeKey", "kms:ListResourceTags"] {
+		fixture.has(resource_message(a, "arn:aws:kms:us-east-1:111111111111:key/*"), msgs)
+	}
+}
