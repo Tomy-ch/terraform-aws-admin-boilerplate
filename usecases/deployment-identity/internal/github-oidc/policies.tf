@@ -172,6 +172,8 @@ locals {
   shared_account_ids_parameter_arns = [for id in compact([var.management_account_id]) : "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${id}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/account-ids" if !local.management]
   # 共有の ARN の末尾の ID は作るまで決まらない。
   account_ids_share_arns = ["arn:${data.aws_partition.current.partition}:ram:${local.regional_arn_suffix}:resource-share/*"]
+  # 共有の名前は organization-baseline の README の公開名 <project>-account-ids（deployment-identity/ADR-0201 決定4）。
+  account_ids_share_name_condition = { StringEquals = { "ram:ResourceShareName" = "${trimsuffix(var.name_prefix, "-${var.env}")}-account-ids" } }
 
   # IAM Identity Center（deployment-identity/ADR-0201 決定3・4）。permission set の ID は作るまで決まらない。
   identity_center              = local.management && var.identity_center_instance_arn != null
@@ -512,9 +514,10 @@ locals {
   } }
   ops_notification_iam = local.usecase_iam_statements["ops-notification"]
 
-  # 組織の trail（決定13・18）。trail は管理アカウントが所有し、委任管理者の要求で評価される ARN のアカウントが公式の文書に無いので、
-  # アカウントの位置だけを `*` にする。名前は audit-evidence の公開契約。
-  organization_trail_arn = "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:*:trail/${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
+  # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。CreateTrail の Resource の根拠と見直す条件は決定13 が持つ。
+  organization_trail_name       = "${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
+  organization_trail_arn        = var.management_account_id == null ? null : "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:${var.management_account_id}:trail/${local.organization_trail_name}"
+  organization_trail_create_arn = "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:*:trail/${local.organization_trail_name}"
   # GuardDuty の finding の通知（決定13）。名前は security-tooling/ADR-0201 決定1 が決める。
   finding_notification_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_arn_suffix}:rule/${var.name_prefix}-sec-guardduty"
   finding_notification_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_arn_suffix}:${var.name_prefix}-sec-guardduty-dlq"
@@ -535,7 +538,10 @@ locals {
   # trail の削除・logging の停止・selector と tag の書き込みは与えない（決定18）。CloudTrail が引き受ける role は inline policy
   # だけを持つので、customer managed policy の書き込みを置かない。
   security_tooling_manage_statements = concat(
-    [{ Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:CreateTrail", "cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = local.organization_trail_arn }],
+    [
+      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = local.organization_trail_create_arn },
+      { Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = local.organization_trail_arn },
+    ],
     # 組織の trail を作る主体の最小権限のうち、委任管理者の security に要る読み（CloudTrail User Guide「Prepare for creating a
     # trail for your organization」）。信頼アクセスと SLR の作成は与えない（決定13 の公式推奨からの逸脱）。
     [for a in ["organizations:ListAccounts", "organizations:ListAWSServiceAccessForOrganization"] : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" }],
@@ -1019,7 +1025,7 @@ locals {
     [for a in ["ram:GetResourceShareAssociations", "ram:GetResourceShares", "ssm:DescribeParameters"] : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" }],
     [
       { Sid = "ReadAccountIdsParameter", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = local.account_ids_parameter_arn },
-      { Sid = "ReadAccountIdsShare", Effect = "Allow", Action = "ram:ListResourceSharePermissions", Resource = local.account_ids_share_arns },
+      { Sid = "ReadAccountIdsShare", Effect = "Allow", Action = "ram:ListResourceSharePermissions", Resource = local.account_ids_share_arns, Condition = local.account_ids_share_name_condition },
     ],
   ) : s if local.management]
 
@@ -1181,11 +1187,20 @@ locals {
         Action   = ["ssm:AddTagsToResource", "ssm:DeleteParameter", "ssm:DeleteResourcePolicy", "ssm:GetResourcePolicies", "ssm:PutParameter", "ssm:PutResourcePolicy", "ssm:RemoveTagsFromResource"]
         Resource = local.account_ids_parameter_arn
       },
+      # 作成の認可で ram:ResourceShareName が要求の名前を持つかは確かめていないので、作成は外部の主体を許さない要求だけで限る。
       {
-        Sid      = "ManageAccountIdsShare"
-        Effect   = "Allow"
-        Action   = ["ram:AssociateResourceShare", "ram:CreateResourceShare", "ram:DeleteResourceShare", "ram:DisassociateResourceShare", "ram:TagResource", "ram:UntagResource", "ram:UpdateResourceShare"]
-        Resource = local.account_ids_share_arns
+        Sid       = "CreateAccountIdsShare"
+        Effect    = "Allow"
+        Action    = "ram:CreateResourceShare"
+        Resource  = local.account_ids_share_arns
+        Condition = { Bool = { "ram:RequestedAllowsExternalPrincipals" = "false" } }
+      },
+      {
+        Sid       = "ManageAccountIdsShare"
+        Effect    = "Allow"
+        Action    = ["ram:AssociateResourceShare", "ram:DeleteResourceShare", "ram:DisassociateResourceShare", "ram:TagResource", "ram:UntagResource", "ram:UpdateResourceShare"]
+        Resource  = local.account_ids_share_arns
+        Condition = local.account_ids_share_name_condition
       },
     ],
   )
@@ -2228,10 +2243,10 @@ locals {
 
   # inline policy の中の文の並び。表と文の Sid の集合の一致は、aws_iam_role_policy.this の precondition が見る。
   integration_sid_order = [
-    "CreateReplicaBuckets", "ManageReplicaBuckets", "ManageReplicaObjects", "ListAllMyBuckets", "DenyResidentBuckets",
-    "CreateReplicaKeys", "ManageReplicaKeys", "ManageReplicaKeyAliases", "ReadKeys", "ListKeys", "ListKeyAliases",
+    "ListAllMyBuckets", "DenyResidentBuckets",
+    "CreateReplicaKeys", "ManageReplicaKeys", "ReadKeys", "ListKeys", "ListKeyAliases",
     "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass",
-    "CreateReplicaRoles", "ManageReplicaRoles", "ReadReplicaRoles", "TagReplicaRoles", "IamListRoles", "DenyResidentIam",
+    "IamListRoles", "DenyResidentIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues", "DenyCustomBusRules",
   ]
@@ -2243,12 +2258,13 @@ locals {
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues",
     "DescribeRegions", "ListAccountAliases", "DescribeOrganization",
   ]
-  # inline policy に文を置く usecase。
-  replica_inline_usecases = ["state-backend"]
+  # role ごとの、inline policy に Allow を置く usecase。検証の role の Allow はどの usecase のものも customer managed policy に置く（決定21）。
+  replica_inline_usecases = { integration = [], cleanup = ["state-backend"] }
   # 検証の role と掃除の role のどちらにも文を置かない usecase。文は専用の role（決定25）の inline policy に在る。
   replica_dedicated_usecases = ["account-baseline"]
-  # inline に置かない usecase の、role ごとの頁（policy 1枚 = 文の list 1つ）。頁を持たない role には器を作らない。
+  # role ごとの、inline に置かない usecase の頁（policy 1枚 = 文の list 1つ）。頁を持たない role には器を作らない。
   replica_managed_pages = {
+    state-backend      = { integration = [local.replica_usecases["state-backend"].integration], cleanup = [] }
     audit-evidence     = { integration = local.audit_evidence_integration_pages, cleanup = [] }
     private-aws-access = { integration = local.private_access_integration_pages, cleanup = [] }
     image-registry     = { integration = local.image_registry_integration_pages, cleanup = [] }
@@ -2262,8 +2278,8 @@ locals {
     for k in sort(keys(local.replica_policies)) : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-${k}" if local.replica_policies[k].role == role && local.integration
   ] }
   # 同じ Sid の文は1つに畳む（複数の usecase が同じ service の常駐を守る Deny を持つ）。字面が違えば precondition が落とす。
-  integration_statement_json_by_sid = { for s in concat(local.integration_common_statements, flatten([for u in local.replica_inline_usecases : local.replica_usecases[u].integration]), flatten([for u, c in local.replica_usecases : c.deny]), local.integration_only_deny_statements) : s.Sid => jsonencode(s)... }
-  cleanup_statement_json_by_sid     = { for s in concat(local.cleanup_common_statements, flatten([for u in local.replica_inline_usecases : local.replica_usecases[u].cleanup]), flatten([for u, c in local.replica_usecases : c.deny])) : s.Sid => jsonencode(s)... }
+  integration_statement_json_by_sid = { for s in concat(local.integration_common_statements, flatten([for u in local.replica_inline_usecases.integration : local.replica_usecases[u].integration]), flatten([for u, c in local.replica_usecases : c.deny]), local.integration_only_deny_statements) : s.Sid => jsonencode(s)... }
+  cleanup_statement_json_by_sid     = { for s in concat(local.cleanup_common_statements, flatten([for u in local.replica_inline_usecases.cleanup : local.replica_usecases[u].cleanup]), flatten([for u, c in local.replica_usecases : c.deny])) : s.Sid => jsonencode(s)... }
   integration_statement_by_sid      = { for sid, js in local.integration_statement_json_by_sid : sid => jsondecode(js[0]) }
   cleanup_statement_by_sid          = { for sid, js in local.cleanup_statement_json_by_sid : sid => jsondecode(js[0]) }
   integration_statements            = [for sid in local.integration_sid_order : local.integration_statement_by_sid[sid]]
@@ -2599,11 +2615,15 @@ resource "aws_iam_role_policy" "this" {
     precondition {
       condition = (
         toset(keys(local.replica_usecases)) == toset(keys(var.replica_prefixes)) &&
-        toset(concat(local.replica_inline_usecases, keys(local.replica_managed_pages), local.replica_dedicated_usecases)) == toset(keys(local.replica_usecases)) &&
-        length(concat(local.replica_inline_usecases, keys(local.replica_managed_pages), local.replica_dedicated_usecases)) == length(local.replica_usecases) &&
+        length(setsubtract(toset(concat(keys(local.replica_managed_pages), flatten(values(local.replica_inline_usecases)))), toset(keys(local.replica_usecases)))) == 0 &&
+        length(setintersection(toset(keys(local.replica_managed_pages)), toset(local.replica_dedicated_usecases))) == 0 &&
+        alltrue([for role in ["integration", "cleanup"] : alltrue([for u, c in local.replica_usecases :
+          (contains(local.replica_inline_usecases[role], u) ? 1 : 0) + (length(try(local.replica_managed_pages[u][role], [])) > 0 ? 1 : 0) == (length(c[role]) > 0 ? 1 : 0) &&
+          (contains(local.replica_inline_usecases[role], u) ? true : jsonencode(flatten(try(local.replica_managed_pages[u][role], []))) == jsonencode(c[role]))
+        ])]) &&
         alltrue([for u in local.replica_dedicated_usecases : length(concat(local.replica_usecases[u].integration, local.replica_usecases[u].cleanup, local.replica_usecases[u].deny)) == 0])
       )
-      error_message = "複製を作る usecase の塊（replica_usecases）と接頭辞の入力（replica_prefixes）が一致しないか、usecase が inline policy・customer managed policy・専用の role のちょうど1つに置かれていないか、専用の role に置く usecase が検証の role か掃除の role の文を持っています。"
+      error_message = "複製を作る usecase の塊（replica_usecases）と接頭辞の入力（replica_prefixes）が一致しないか、role ごとに、usecase の Allow が inline policy と customer managed policy のちょうど一方に置かれていないか、頁の文が塊の文と同じでないか、塊に無い usecase か専用の role に置く usecase の頁が在るか、専用の role に置く usecase が検証の role か掃除の role の文を持っています。"
     }
   }
 }

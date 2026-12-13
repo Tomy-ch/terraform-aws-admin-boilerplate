@@ -1368,10 +1368,11 @@ run "policies" {
         Resource = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/organization-baseline/account-ids"
       },
       {
-        Sid      = "ReadAccountIdsShare"
-        Effect   = "Allow"
-        Action   = "ram:ListResourceSharePermissions"
-        Resource = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Sid       = "ReadAccountIdsShare"
+        Effect    = "Allow"
+        Action    = "ram:ListResourceSharePermissions"
+        Resource  = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Condition = { StringEquals = { "ram:ResourceShareName" = "tabp-account-ids" } }
       },
     ]
     error_message = "統制の読み取りの policy の文が、統制の構成物とアカウントの ID の一覧の読み取りになっていません（委任管理者の指定の読み取りは -ci-governance-read-3 に置く）。"
@@ -1693,18 +1694,25 @@ run "policies" {
         Resource = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/organization-baseline/account-ids"
       },
       {
+        Sid       = "CreateAccountIdsShare"
+        Effect    = "Allow"
+        Action    = "ram:CreateResourceShare"
+        Resource  = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Condition = { Bool = { "ram:RequestedAllowsExternalPrincipals" = "false" } }
+      },
+      {
         Sid    = "ManageAccountIdsShare"
         Effect = "Allow"
         Action = [
           "ram:AssociateResourceShare",
-          "ram:CreateResourceShare",
           "ram:DeleteResourceShare",
           "ram:DisassociateResourceShare",
           "ram:TagResource",
           "ram:UntagResource",
           "ram:UpdateResourceShare",
         ]
-        Resource = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Resource  = ["arn:aws:ram:ap-northeast-1:123456789012:resource-share/*"]
+        Condition = { StringEquals = { "ram:ResourceShareName" = "tabp-account-ids" } }
       },
     ]
     error_message = "統制の customer managed policy の文書が、統制の構成物の作成と設定だけになっていません。"
@@ -2926,6 +2934,7 @@ run "policy_length_security" {
   variables {
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
+    management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456789-security"
@@ -3131,6 +3140,7 @@ run "policy_length_security_aws" {
   variables {
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
+    management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456789-security"
@@ -3869,6 +3879,27 @@ run "plan_output_bucket_arn_follows_input" {
   }
 }
 
+# アカウントの ID の一覧の共有の名前は、project（name_prefix から -<env> を外した値）から組む（決定4）。
+run "account_ids_share_follows_project" {
+  command = apply
+
+  variables {
+    name_prefix = "t4bp-admin"
+  }
+
+  assert {
+    condition = {
+      for s in concat(jsondecode(aws_iam_policy.governance[0].policy).Statement, jsondecode(aws_iam_policy.governance_read[0].policy).Statement) : s.Sid => try(s.Condition, null)
+      if contains(["CreateAccountIdsShare", "ManageAccountIdsShare", "ReadAccountIdsShare"], s.Sid)
+      } == {
+      CreateAccountIdsShare = { Bool = { "ram:RequestedAllowsExternalPrincipals" = "false" } }
+      ManageAccountIdsShare = { StringEquals = { "ram:ResourceShareName" = "t4bp-account-ids" } }
+      ReadAccountIdsShare   = { StringEquals = { "ram:ResourceShareName" = "t4bp-account-ids" } }
+    }
+    error_message = "アカウントの ID の一覧の共有の3文の条件が、入力の project の共有の名前（t4bp-account-ids）と、外部の主体を許さない作成になっていません。"
+  }
+}
+
 run "apply_output_bucket_arn_follows_input" {
   command = apply
 
@@ -4197,6 +4228,7 @@ run "finding_notification_in_us_east_1" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -4253,7 +4285,7 @@ run "finding_notification_in_us_east_1" {
 
   assert {
     condition = [for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : st.Sid]] == [
-      ["ManageOrganizationTrail", "OrganizationsListAccounts", "OrganizationsListAWSServiceAccessForOrganization", "ReadCloudTrailServiceLinkedRole", "ManageBoundedRoles", "PassWorkloadRoles", "ListSecurityToolingRoleInstanceProfiles", "ManageFindingNotificationRule", "PutFindingNotificationTarget", "ManageFindingNotificationQueue", "GuarddutyCreatePublishingDestination", "ManageFindingPublishingDestinations", "FindingExportDestinationLocation", "FindingExportDestinationWrite", "Macie2UpdateOrganizationConfiguration", "CreateOrganizationAnalyzers", "PutConfigAggregator", "ListConfigDelegatedAdministrators", "PassConfigAggregatorRole"],
+      ["CreateOrganizationTrail", "ManageOrganizationTrail", "OrganizationsListAccounts", "OrganizationsListAWSServiceAccessForOrganization", "ReadCloudTrailServiceLinkedRole", "ManageBoundedRoles", "PassWorkloadRoles", "ListSecurityToolingRoleInstanceProfiles", "ManageFindingNotificationRule", "PutFindingNotificationTarget", "ManageFindingNotificationQueue", "GuarddutyCreatePublishingDestination", "ManageFindingPublishingDestinations", "FindingExportDestinationLocation", "FindingExportDestinationWrite", "Macie2UpdateOrganizationConfiguration", "CreateOrganizationAnalyzers", "PutConfigAggregator", "ListConfigDelegatedAdministrators", "PassConfigAggregatorRole"],
       ["ReadSecurityToolingRoles", "ReadOrganizationTrail", "CloudtrailDescribeTrails", "ReadFindingNotificationRule", "ReadFindingNotificationQueue", "ReadFindingPublishingDestinations", "GetGuardDutyDetectors", "GuarddutyListDetectors", "Macie2DescribeOrganizationConfiguration", "Macie2GetMacieSession", "ReadOrganizationAnalyzers", "ConfigDescribeConfigurationAggregators", "ReadConfigAggregatorTags"],
     ]
     error_message = "provider の region が us-east-1 のとき、security-tooling の2つの policy の文の一覧が、provider の region が ap-northeast-1 のときと違います。"
@@ -4265,6 +4297,14 @@ run "finding_notification_in_us_east_1" {
       [["Deny", ["guardduty:CreatePublishingDestination", "guardduty:DeletePublishingDestination", "guardduty:DescribePublishingDestination", "guardduty:GetDetector", "guardduty:ListDetectors", "guardduty:UpdatePublishingDestination"], "*", { StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }]],
     ]
     error_message = "provider の region が us-east-1 のとき、plan と apply の role の inline policy に、GuardDuty の書き出し先の Action を us-east-1 の外で拒む Deny が1つずつありません。"
+  }
+
+  assert {
+    condition = [for st in concat(jsondecode(aws_iam_policy.security_tooling[0].policy).Statement, jsondecode(aws_iam_policy.security_tooling_read[0].policy).Statement) : st if contains(["ManageOrganizationTrail", "ReadOrganizationTrail"], try(st.Sid, ""))] == [
+      { Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = "arn:aws:cloudtrail:us-east-1:444444444444:trail/tabp-organization" },
+      { Sid = "ReadOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], Resource = "arn:aws:cloudtrail:us-east-1:444444444444:trail/tabp-organization" },
+    ]
+    error_message = "us-east-1 の security の組織の trail の管理と読み取りの文が、region と管理アカウントの ID に追従していません。"
   }
 
   # Macie の Allow は使うリージョンの外を、plan と apply の role の inline policy の Deny で拒む（repository-wide/ADR-0209 決定4）。
@@ -4360,6 +4400,7 @@ run "security_tooling_in_aws_cn" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws-cn:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -4377,6 +4418,15 @@ run "security_tooling_in_aws_cn" {
   override_data {
     target = data.aws_region.current
     values = { region = "cn-north-1" }
+  }
+
+  assert {
+    condition = [for st in concat(jsondecode(aws_iam_policy.security_tooling[0].policy).Statement, jsondecode(aws_iam_policy.security_tooling_read[0].policy).Statement) : st if contains(["CreateOrganizationTrail", "ManageOrganizationTrail", "ReadOrganizationTrail"], try(st.Sid, ""))] == [
+      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = "arn:aws-cn:cloudtrail:cn-north-1:*:trail/tabp-organization" },
+      { Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = "arn:aws-cn:cloudtrail:cn-north-1:444444444444:trail/tabp-organization" },
+      { Sid = "ReadOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], Resource = "arn:aws-cn:cloudtrail:cn-north-1:444444444444:trail/tabp-organization" },
+    ]
+    error_message = "aws-cn の security の組織の trail の3文が、partition・region・管理アカウントの ID に追従していません。"
   }
   override_resource {
     target = aws_iam_openid_connect_provider.github
@@ -4428,6 +4478,7 @@ run "security_tooling_in_security" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    management_account_id        = "555555555555"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -4445,8 +4496,15 @@ run "security_tooling_in_security" {
   }
 
   assert {
-    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => jsondecode(replace(d, "tabp-dev", "tabp-security")) } == { for k, d in output.workload_policies : k => jsondecode(d) }
-    error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のものと name_prefix のほかで違います。"
+    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => jsondecode(replace(d, "tabp-dev", "tabp-security")) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if try(st.Sid, "") != "ReadAccountIdsParameterForWorkload"] }) }
+    error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のもの（management_account_id を渡さない）と、name_prefix と共有の account-ids の parameter の読みのほかで違います。"
+  }
+
+  assert {
+    condition = { for k, d in output.workload_policies : k => [for st in jsondecode(d).Statement : st if try(st.Sid, "") == "ReadAccountIdsParameterForWorkload"] if length([for st in jsondecode(d).Statement : st if try(st.Sid, "") == "ReadAccountIdsParameterForWorkload"]) > 0 } == {
+      "apply-workload-read-2" = [{ Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:555555555555:parameter/tabp/organization-baseline/account-ids" }]
+    }
+    error_message = "security の共有の workload の policy で、dev との比較から外した文が、apply-workload-read-2 の、管理アカウントの共有の account-ids の parameter の読み1つではありません。"
   }
 
   # 比べる文書の集合が縮むと、上の比較は縮んだまま通る。
@@ -4464,11 +4522,12 @@ run "security_tooling_in_security" {
 
   assert {
     condition = jsondecode(aws_iam_policy.security_tooling[0].policy).Statement == [
+      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = "arn:aws:cloudtrail:ap-northeast-1:*:trail/tabp-organization" },
       {
         Sid      = "ManageOrganizationTrail"
         Effect   = "Allow"
-        Action   = ["cloudtrail:CreateTrail", "cloudtrail:StartLogging", "cloudtrail:UpdateTrail"]
-        Resource = "arn:aws:cloudtrail:ap-northeast-1:*:trail/tabp-organization"
+        Action   = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"]
+        Resource = "arn:aws:cloudtrail:ap-northeast-1:555555555555:trail/tabp-organization"
       },
       { Sid = "OrganizationsListAccounts", Effect = "Allow", Action = "organizations:ListAccounts", Resource = "*" },
       { Sid = "OrganizationsListAWSServiceAccessForOrganization", Effect = "Allow", Action = "organizations:ListAWSServiceAccessForOrganization", Resource = "*" },
@@ -4526,13 +4585,13 @@ run "security_tooling_in_security" {
         Condition = { StringEquals = { "iam:PassedToService" = ["config.amazonaws.com"] } }
       },
     ] && aws_iam_policy.security_tooling[0].name == "tabp-security-ci-apply-security-tooling"
-    error_message = "security-tooling の管理の policy が、組織の trail の作成・logging の開始・更新と、組織の trail を作る主体の組織と CloudTrail の SLR の読みと、security-tooling の接頭辞と boundary に限った role の書き込みと CloudTrail への PassRole と、finding の通知の rule・target・dead-letter queue の管理と、使うリージョンの finding の書き出し先の作成・更新・削除と、Macie の組織の設定の更新と、使うリージョンの組織の analyzer の作成と、aggregator の Put と、Config が引き受ける role 1つの Config への PassRole になっていません。"
+    error_message = "security-tooling の管理の policy が、組織の trail の作成（作成専用の文）と、管理アカウントの組織の trail の logging の開始・更新と、組織の trail を作る主体の組織と CloudTrail の SLR の読みと、security-tooling の接頭辞と boundary に限った role の書き込みと CloudTrail への PassRole と、finding の通知の rule・target・dead-letter queue の管理と、使うリージョンの finding の書き出し先の作成・更新・削除と、Macie の組織の設定の更新と、使うリージョンの組織の analyzer の作成と、aggregator の Put と、Config が引き受ける role 1つの Config への PassRole になっていません。"
   }
 
   assert {
     condition = jsondecode(aws_iam_policy.security_tooling_read[0].policy).Statement == [
       { Sid = "ReadSecurityToolingRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::123456789012:role/tabp-security-sec-audit-reader", "arn:aws:iam::123456789012:role/tabp-security-sec-cloudtrail-logs", "arn:aws:iam::123456789012:role/tabp-security-sec-config-org"] },
-      { Sid = "ReadOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], Resource = "arn:aws:cloudtrail:ap-northeast-1:*:trail/tabp-organization" },
+      { Sid = "ReadOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], Resource = "arn:aws:cloudtrail:ap-northeast-1:555555555555:trail/tabp-organization" },
       { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
       { Sid = "ReadFindingNotificationRule", Effect = "Allow", Action = ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule"], Resource = "arn:aws:events:ap-northeast-1:123456789012:rule/tabp-security-sec-guardduty" },
       { Sid = "ReadFindingNotificationQueue", Effect = "Allow", Action = ["sqs:GetQueueAttributes", "sqs:ListQueueTags"], Resource = "arn:aws:sqs:ap-northeast-1:123456789012:tabp-security-sec-guardduty-dlq" },
@@ -4808,6 +4867,7 @@ run "security_tooling_other_account" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::210987654321:role/break-glass/tabp-break-glass"]
@@ -4822,9 +4882,45 @@ run "security_tooling_other_account" {
     target = data.aws_caller_identity.current
     values = { account_id = "210987654321" }
   }
+
+  assert {
+    condition = [for st in concat(jsondecode(aws_iam_policy.security_tooling[0].policy).Statement, jsondecode(aws_iam_policy.security_tooling_read[0].policy).Statement) : st if contains(["CreateOrganizationTrail", "ManageOrganizationTrail", "ReadOrganizationTrail"], try(st.Sid, ""))] == [
+      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = "arn:aws:cloudtrail:ap-northeast-1:*:trail/tabp-organization" },
+      { Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = "arn:aws:cloudtrail:ap-northeast-1:444444444444:trail/tabp-organization" },
+      { Sid = "ReadOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], Resource = "arn:aws:cloudtrail:ap-northeast-1:444444444444:trail/tabp-organization" },
+    ]
+    error_message = "呼び出し元が別のアカウントの security の組織の trail の3文が、partition・region・管理アカウントの ID に追従していません。"
+  }
   override_resource {
     target = aws_iam_openid_connect_provider.github
     values = { arn = "arn:aws:iam::210987654321:oidc-provider/token.actions.githubusercontent.com" }
+  }
+}
+run "organization_trail_follows_project" {
+  command = apply
+
+  variables {
+    name_prefix                  = "acme-security"
+    env                          = "security"
+    management_account_id        = "444444444444"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/acme-break-glass"]
+    log_archive_account_id       = "333333333333"
+    state_bucket_arn             = "arn:aws:s3:::acme-security-tfstate-123456789012-ap-northeast-1-an"
+    state_key_arn                = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn               = "arn:aws:kms:ap-northeast-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn       = "arn:aws:s3:::acme-security-tfplan-123456789012-ap-northeast-1-an"
+    apply_output_bucket_arn      = "arn:aws:s3:::acme-security-tfapply-123456789012-ap-northeast-1-an"
+  }
+
+  assert {
+    condition = [for st in concat(jsondecode(aws_iam_policy.security_tooling[0].policy).Statement, jsondecode(aws_iam_policy.security_tooling_read[0].policy).Statement) : st.Resource if contains(["CreateOrganizationTrail", "ManageOrganizationTrail", "ReadOrganizationTrail"], try(st.Sid, ""))] == [
+      "arn:aws:cloudtrail:ap-northeast-1:*:trail/acme-organization",
+      "arn:aws:cloudtrail:ap-northeast-1:444444444444:trail/acme-organization",
+      "arn:aws:cloudtrail:ap-northeast-1:444444444444:trail/acme-organization",
+    ]
+    error_message = "組織の trail の3文の Resource が、project（name_prefix の env の前）に追従していません。"
   }
 }
 # log-archive のアカウントの ID が無いと保管庫の名前を組めないので、調査用の role の読み取りの上限を置かない。
@@ -4834,6 +4930,7 @@ run "security_tooling_without_log_archive" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -7697,4 +7794,19 @@ run "audit_evidence_buckets_follow_region" {
     ]
     error_message = "log-archive の Bucket と GuardDuty の folder の名前の region が、provider の region に従っていません。"
   }
+}
+
+run "rejects_security_without_management_account_id" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-security"
+    env                          = "security"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  expect_failures = [var.management_account_id]
 }
