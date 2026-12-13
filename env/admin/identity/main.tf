@@ -1,6 +1,9 @@
 module "state_backend" {
   source = "../../../usecases/state-backend"
 
+  # 払い出しは置かない（state-backend/ADR-0002 決定10）。
+  provision_service = false
+
   project                                 = "tabp"
   env                                     = "admin"
   state_noncurrent_version_retention_days = 90

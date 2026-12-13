@@ -137,7 +137,7 @@ run "ec2_report_wiring" {
   }
 
   assert {
-    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:role/ec2-report/tabp-ec2-report", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition)])))) == 0
+    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:role/ec2-report/tabp-ec2-report", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition) && contains(flatten([s.Resource]), "arn:aws:iam::123456789012:role/break-glass/*")])))) == 0
     error_message = "ec2_report が内部の module の apply の role の Deny へ渡っていません。"
   }
 
@@ -256,7 +256,7 @@ run "wiring" {
   }
 
   assert {
-    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:group/break-glass/*", "arn:aws:iam::123456789012:role/break-glass/*", "arn:aws:iam::123456789012:user/break-glass/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition)])))) == 0
+    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:group/break-glass/*", "arn:aws:iam::123456789012:role/break-glass/*", "arn:aws:iam::123456789012:user/break-glass/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition) && contains(flatten([s.Resource]), "arn:aws:iam::123456789012:role/break-glass/*")])))) == 0
     error_message = "apply の role の break-glass の Deny が、path が /break-glass/ の user・group・role の pattern になっていません。"
   }
 

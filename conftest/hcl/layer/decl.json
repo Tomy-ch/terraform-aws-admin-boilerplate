@@ -2413,6 +2413,23 @@
         "security_group_ids": "作成の時点から機能の Security Group だけを付け、VPC の既定の Security Group が付く間を作らない（private-aws-access/ADR-0101 決定5）。同じ設定を書く aws_vpc_endpoint_security_group_association は置かない",
         "subnet_ids": "ENI を置く subnet を排他に持ち、帯域外で足された subnet を plan に出す（private-aws-access/ADR-0101 決定5）。同じ設定を書く aws_vpc_endpoint_subnet_association は置かない"
       }
+    },
+    "inline_owned_modules": {
+      "aws_kms_key": {
+        "policy": {
+          "usecases/state-backend/internal/service-backend": {
+            "reason": "払い出す state の鍵と出力の鍵は、最初の CreateKey から最終の Key Policy を持つ。既定の委任の Key Policy の間に IAM の許可が届くのを防ぐ（state-backend/ADR-0002 決定7）。同じ鍵を指す aws_kms_key_policy は置かない",
+            "addresses": [
+              "module.state_backend.module.service_backend.aws_kms_key.state",
+              "module.state_backend.module.service_backend.aws_kms_key.output",
+              "module.state_backend_sandbox.module.service_backend.aws_kms_key.state",
+              "module.state_backend_sandbox.module.service_backend.aws_kms_key.output",
+              "module.state_backend_dev.module.service_backend.aws_kms_key.state",
+              "module.state_backend_dev.module.service_backend.aws_kms_key.output"
+            ]
+          }
+        }
+      }
     }
   }
 }
