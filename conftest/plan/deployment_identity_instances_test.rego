@@ -2,6 +2,7 @@ package plan.deployment_identity_instances_test
 
 import data.plan.deployment_identity_apply_role_test as apply_fixture
 import data.plan.deployment_identity_instances as p
+import data.plan.deployment_identity_organization_trail_test as trail_fixture
 import data.plan.fixture
 import data.plan.lib
 
@@ -49,7 +50,9 @@ direct(inp) := msgs if {
 	integration := data.plan.deployment_identity_integration_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	cleanup := data.plan.deployment_identity_cleanup_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	integration_config := data.plan.deployment_identity_integration_config_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
-	all := (((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | wlkeyalias) | region) | inventory) | integration) | cleanup) | integration_config
+	management := lib.canonical_account with input as inp with data.policy_plan as decl
+	trail := data.plan.deployment_identity_organization_trail.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env with data.plan.lib.instance_management_account as management
+	all := ((((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | wlkeyalias) | region) | inventory) | integration) | cleanup) | integration_config) | trail
 	msgs := {sprintf("[PLAN-DIM-01] instance m: %s", [m]) | some m in all}
 }
 
@@ -271,4 +274,55 @@ test_violation_member_workload_key_aliases if {
 	missing := p.deny with input as member_input([member_policy("workload", valid), member_policy("workload_read_2", [contact])]) with data.policy_plan as missing_decl
 	fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-05] di.json: module.deployment_identity.module.github_oidc.aws_iam_policy.workload の instance の宣言に log_archive_account_id がありません", missing)
 	fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-01] di.json: module.deployment_identity.module.github_oidc.aws_iam_policy.workload の Allow の文（Sid Extra）", bad)
+}
+
+sec := {"name": "s", "env": "security", "state_backend": "module.state_backend_s.", "deployment_identity": "module.deployment_identity_s.", "deployment_identity_root": "di"}
+
+sec_decl := object.union(data.policy_plan, {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"sb": [sec]}})})
+
+moved_s(rc) := object.union(rc, {"address": concat("", [sec.deployment_identity, substring(rc.address, count("module.deployment_identity."), -1)])}) if startswith(rc.address, "module.deployment_identity.")
+
+moved_s(rc) := object.union(rc, {"address": concat("", [sec.state_backend, substring(rc.address, count("module.state_backend."), -1)])}) if startswith(rc.address, "module.state_backend.")
+
+moved_s(rc) := rc if {
+	not startswith(rc.address, "module.deployment_identity.")
+	not startswith(rc.address, "module.state_backend.")
+}
+
+sec_trail_owner(account) := sprintf("arn:aws:cloudtrail:ap-northeast-1:%s:trail/tabp-organization", [account])
+
+sec_policies(account) := [
+	trail_fixture.policy_rc("security_tooling", [trail_fixture.create_statement, object.union(trail_fixture.manage_statement, {"Resource": sec_trail_owner(account)})]),
+	trail_fixture.policy_rc("security_tooling_read", [object.union(trail_fixture.read_statement, {"Resource": sec_trail_owner(account)}), trail_fixture.describe_statement]),
+]
+
+member_account := "210987654321"
+
+as_member(rc) := json.unmarshal(replace(json.marshal(moved_s(rc)), apply_fixture.account, member_account))
+
+sec_input(account) := sec_input_from(rcs, account)
+
+# メンバーの identity と別の root の組織の trail を照合できるよう、trail は別の plan に置く。
+sec_input_from(canonical, account) := [
+	file("sb.json", []),
+	file("di.json", array.concat(canonical, array.concat([as_member(rc) | some rc in rcs], [json.unmarshal(replace(json.marshal(moved_s(rc)), "111111111111", member_account)) | some rc in sec_policies(account)]))),
+	file("st.json", [trail_fixture.trail_rc(trail_fixture.trail_address, trail_fixture.valid_trail)]),
+]
+
+trail_messages(inp) := {m |
+	some m in p.deny with input as inp with data.policy_plan as sec_decl
+	contains(m, "[PLAN-DIOT-")
+}
+
+test_pass_security_member_trail_uses_the_canonical_account if {
+	count(trail_messages(sec_input(apply_fixture.account))) == 0
+}
+
+test_violation_security_member_trail_uses_the_caller_account if {
+	fixture.has("[PLAN-DIM-01] instance s: [PLAN-DIOT-01]", trail_messages(sec_input(member_account)))
+}
+
+test_violation_security_member_without_management_account if {
+	canonical := [rc | some rc in rcs; rc.address != "module.deployment_identity.module.github_oidc.aws_iam_role.apply_identity"]
+	fixture.has("[PLAN-DIM-01] instance s: [PLAN-DIOT-00] env が security の instance の評価に、管理アカウントの ID", trail_messages(sec_input_from(canonical, apply_fixture.account)))
 }
