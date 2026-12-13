@@ -26,16 +26,18 @@ declared := [a | some k in declared_keys; a := cfg.publisher[k]]
 usecase_instance(address) := regex.replace(address, `\.module\.[a-z0-9_]+(\[[^\]]*\])?\.[a-z0-9_]+\.[a-z0-9_]+$`, "")
 
 # 鍵の alias（alias/<name_prefix>-ecr）は project から導く（image-registry/ADR-0201 決定5）。同じ usecase の instance の、宣言した
-# Key Policy と同じ module の alias から読み、2つ以上か、形が合わなければ決めない。
+# Key Policy と同じ module の instance（添字を含む）の alias から読み、2つ以上か、形が合わなければ決めない。
 key_prefix(path, usecase) := m[1] if {
-	alias_address := sprintf("%s.aws_kms_alias.this", [instance(cfg.key_policy)])
-	names := [object.get(c.rc.change.after, "name", null) |
-		some c in lib.changes
-		c.path == path
-		c.rc.type == "aws_kms_alias"
-		is_object(c.rc.change.after)
-		lib.strip_index(c.rc.address) == alias_address
-		usecase_instance(c.rc.address) == usecase
+	names := [object.get(a.rc.change.after, "name", null) |
+		some kp in lib.changes
+		kp.path == path
+		lib.strip_index(kp.rc.address) == cfg.key_policy
+		usecase_instance(kp.rc.address) == usecase
+		some a in lib.changes
+		a.path == path
+		a.rc.type == "aws_kms_alias"
+		is_object(a.rc.change.after)
+		a.rc.address == sprintf("%s.aws_kms_alias.this", [instance(kp.rc.address)])
 	]
 	count(names) == 1
 	is_string(names[0])
