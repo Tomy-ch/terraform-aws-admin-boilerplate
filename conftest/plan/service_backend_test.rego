@@ -261,3 +261,14 @@ test_violation_policy_unknown_without_creating_bucket if {
 updating_bucket(x) := json.patch(x, [{"op": "replace", "path": "/change/actions", "value": ["update"]}]) if x.type == "aws_s3_bucket"
 
 updating_bucket(x) := x if x.type != "aws_s3_bucket"
+
+test_pass_output_prefix_confinement_with_principal_array if {
+	arr := json.patch(apply_out[2], [{"op": "replace", "path": "/Condition/ArnEquals/aws:PrincipalArn", "value": [role("apply")]}])
+	count(messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], arr]))) == 0
+}
+
+test_violation_output_prefix_confinement_extra_condition if {
+	extra := json.patch(apply_out[2], [{"op": "add", "path": "/Condition/StringEquals", "value": {"aws:SourceVpce": "vpce-1"}}])
+	some m in messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], extra]))
+	contains(m, "サービス基盤の apply の role の")
+}

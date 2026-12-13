@@ -53,12 +53,12 @@ variable "service_role_arns" {
     error_message = "service_role_arns の3つの role は別々にしてください。"
   }
 
-  # 本リポジトリの CI の role を払い出しの role に取り違えると、Key Policy がその role に払い出した鍵の暗号操作を許す
-  # （state-backend/ADR-0002 決定4）。
-  validation {
-    condition     = length(setintersection(toset(values(var.service_role_arns)), toset(values(var.ci_role_arns)))) == 0
-    error_message = "service_role_arns に、本リポジトリの CI の role（ci_role_arns）を渡さないでください。"
-  }
+}
+
+variable "repository_ci_role_arns" {
+  description = "本リポジトリの CI のすべての role の ARN。service_role_arns と交わらないことを確かめるためだけに使う（state-backend/ADR-0002 決定4。取り違えると、Key Policy がその role に払い出した鍵の暗号操作を許す）。"
+  type        = set(string)
+  nullable    = false
 }
 
 variable "state_keys" {

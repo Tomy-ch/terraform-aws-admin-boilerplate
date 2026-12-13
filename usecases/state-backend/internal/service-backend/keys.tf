@@ -139,6 +139,11 @@ resource "aws_kms_key" "state" {
       condition     = startswith(var.break_glass_role_arn, "arn:${local.partition}:iam::${local.account}:role/")
       error_message = "break_glass_role_arn が、鍵と同じ partition とアカウントの role ではありません。"
     }
+    # variable の validation は別の入力を参照できない（下限の Terraform 1.7.0）。
+    precondition {
+      condition     = length(setintersection(toset(values(var.service_role_arns)), var.repository_ci_role_arns)) == 0
+      error_message = "service_role_arns に、本リポジトリの CI の role を渡さないでください。"
+    }
   }
 }
 

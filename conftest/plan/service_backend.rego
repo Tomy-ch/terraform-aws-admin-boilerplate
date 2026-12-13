@@ -251,7 +251,9 @@ deny contains msg if {
 	want := {sprintf("%s/%s*", [arn, p]) | some p in output_prefixes[kind]}
 	n := count([s |
 		some s in denies(body)
-		s.Condition == {"ArnEquals": {"aws:PrincipalArn": service_role(m, role)}}
+		object.keys(s.Condition) == {"ArnEquals"}
+		object.keys(s.Condition.ArnEquals) == {"aws:PrincipalArn"}
+		principal_condition(s, "ArnEquals") == {service_role(m, role)}
 		{"s3:putobject", "s3:replicateobject"} - actions(s) == set()
 		{o | some o in lib.as_array(s.NotResource)} == want
 	])

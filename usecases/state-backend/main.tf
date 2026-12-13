@@ -105,6 +105,7 @@ module "service_backend" {
   project                                 = var.project
   env                                     = var.env
   ci_role_arns                            = { plan = var.ci_role_arns.plan, apply_identity = var.ci_role_arns.apply_identity }
+  repository_ci_role_arns                 = toset(values(var.ci_role_arns))
   service_role_arns                       = one(var.service[*].role_arns)
   state_keys                              = one(var.service[*].state_keys)
   break_glass_role_arn                    = one(var.service[*].break_glass_role_arn)

@@ -126,6 +126,7 @@ deny contains msg if {
 	some p in pairs
 	some c in lib.changes
 	c.rc.address == p.policy
+	lib.in_root(c.path, p.instance)
 	writes(c)
 	not on(c, p)
 	not created_together(c, p)

@@ -798,8 +798,12 @@ svc_bucket(mod, id, unknown) := {"address": sprintf("%smodule.%s.aws_s3_bucket.t
 
 svc_policy(address, bucket, unknown) := {"address": address, "type": "aws_s3_bucket_policy", "change": {"actions": ["create"], "after": object.union({"policy": "{}"}, {k: bucket | k := "bucket"; not unknown}), "after_unknown": {k: true | k := "bucket"; unknown}}}
 
+# 払い出しの module の親（正規の state-backend の instance）の resource。そのファイルに親が無ければ、払い出しの module は未宣言の
+# instance として数えられる（lib/instances.rego）。
+svc_parent := {"address": "module.state_backend.module.s3.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {"bucket": "parent"}, "after_unknown": {}}}
+
 svc_messages(rcs) := found if {
-	found := {m | some m in gate.deny with input as fixture.plan(rcs) with data.policy_plan as fixture.policy_plan_provisioning(svc_provisioned); contains(m, "service_backend")}
+	found := {m | some m in gate.deny with input as fixture.plan(array.concat([svc_parent], rcs)) with data.policy_plan as fixture.policy_plan_provisioning(svc_provisioned); contains(m, "service_backend")}
 }
 
 svc_known := [
@@ -843,4 +847,15 @@ test_violation_provisioned_policies_without_declaration if {
 	rcs := [svc_bucket("s3", "", true), svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), "", true)]
 	msgs := {m | some m in gate.deny with input as fixture.plan(rcs) with data.policy_plan as fixture.policy_plan_provisioning({})}
 	sprintf("[PLAN-RPE-01] p.json: %smodule.s3.aws_s3_bucket_policy.this がどの resource を指すかを plan で読めません。宣言した resource の policy は宣言した1つだけに置いてください", [svc_pre]) in msgs
+}
+
+svc_root_file(path, suffix) := {"path": path, "contents": {"plan_format_version": data.policy_plan.plan_format_version, "resource_changes": [
+	svc_bucket("s3", sprintf("id-s3-%s", [suffix]), false),
+	svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), sprintf("id-s3-%s", [suffix]), false),
+]}}
+
+test_pass_provisioned_policies_in_two_roots if {
+	# 同じ address の払い出しを2つの root の plan で結合しても、Bucket Policy はそれぞれの root の Bucket と比べる。
+	msgs := {m | some m in gate.deny with input as [svc_root_file("dev-identity.json", "dev"), svc_root_file("stg-identity.json", "stg")] with data.policy_plan as fixture.policy_plan_provisioning(svc_provisioned); contains(m, "service_backend")}
+	count(msgs) == 0
 }

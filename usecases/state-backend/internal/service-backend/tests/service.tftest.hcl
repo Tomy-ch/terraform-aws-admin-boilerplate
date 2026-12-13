@@ -25,6 +25,13 @@ variables {
     apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
     unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
   }
+  repository_ci_role_arns = [
+    "arn:aws:iam::123456789012:role/tabp-dev-ci-plan",
+    "arn:aws:iam::123456789012:role/tabp-dev-ci-apply",
+    "arn:aws:iam::123456789012:role/tabp-dev-ci-apply-identity",
+    "arn:aws:iam::123456789012:role/tabp-dev-ci-unlock-identity",
+    "arn:aws:iam::123456789012:role/tabp-dev-ci-unlock",
+  ]
   state_keys                              = ["service/terraform.tfstate", "image-registry/terraform.tfstate"]
   break_glass_role_arn                    = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
   output_reader_permission_set_name       = "tabp-terraform-plan"
@@ -350,18 +357,33 @@ run "break_glass_role_arn_rejects_user" {
   expect_failures = [var.break_glass_role_arn]
 }
 
-run "service_role_arns_not_ci_roles" {
+# 本リポジトリの CI の5つの role のどれも、払い出しの role に取り違えられない（plan・apply-identity の外の3つも）。
+run "service_role_arns_not_unlock_role" {
   command = plan
 
   variables {
     service_role_arns = {
-      plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-plan"
+      plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-unlock"
       apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
       unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
     }
   }
 
-  expect_failures = [var.service_role_arns]
+  expect_failures = [aws_kms_key.state]
+}
+
+run "service_role_arns_not_plan_role" {
+  command = plan
+
+  variables {
+    service_role_arns = {
+      plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan"
+      apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
+      unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-plan"
+    }
+  }
+
+  expect_failures = [aws_kms_key.state]
 }
 
 run "break_glass_role_in_other_account" {

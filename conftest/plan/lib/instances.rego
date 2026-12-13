@@ -270,7 +270,21 @@ known_prefix("state_backend", prefix, root) if {
 	provisioned_parent(parent, root)
 }
 
-provisioned_parent(parent, _) if parent == sb_module
+# 正規の親は、そのファイルの root に払い出しの外の resource を持つときだけ親と読む（結合した入力の別のファイルの親を数えない）。
+provisioned_parent(parent, root) if {
+	parent == sb_module
+	some f in input
+	root_name(f.path) == root
+	some rc in f.contents.resource_changes
+	is_string(rc.address)
+	startswith(rc.address, parent)
+	not provisioned_address(rc.address)
+}
+
+provisioned_address(address) if {
+	some x in provisioned_module_prefixes
+	startswith(strip_index(address), x)
+}
 
 provisioned_parent(parent, root) if {
 	some m in declared_members

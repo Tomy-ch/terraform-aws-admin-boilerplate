@@ -536,8 +536,11 @@ test_pass_inline_owned_documents_shape if {
 
 marker_rc(prefix) := {"address": concat("", [prefix, lib.instance_markers.state_backend]), "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
 
+# 正規の親を表す、払い出しの外の state-backend の resource。
+parent_rc := {"address": "module.state_backend.module.s3.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
+
 undeclared_prefixes(prefix, provisioned) := {u.prefix |
-	some u in lib.undeclared_instances with input as fixture.plan([marker_rc(prefix)])
+	some u in lib.undeclared_instances with input as fixture.plan([parent_rc, marker_rc(prefix)])
 		with data.policy_plan as fixture.policy_plan_provisioning(provisioned)
 }
 
@@ -559,4 +562,14 @@ test_violation_provisioned_module_under_unknown_parent if {
 	# 親の接頭辞が、そのファイルの root の state-backend の instance でなければ外さない。
 	other := {"module.state_backend_other.module.service_backend.aws_kms_key.state": "state"}
 	"module.state_backend_other.module.service_backend[0]." in undeclared_prefixes("module.state_backend_other.module.service_backend[0].", other)
+}
+
+test_violation_provisioned_module_with_parent_only_in_another_file if {
+	# 結合した入力の別のファイルに正規の親が在っても、そのファイルの払い出しの module の親とは読まない。
+	inp := [
+		{"path": "p.json", "contents": {"plan_format_version": data.policy_plan.plan_format_version, "resource_changes": [marker_rc("module.state_backend.module.service_backend[0].")]}},
+		{"path": "q.json", "contents": {"plan_format_version": data.policy_plan.plan_format_version, "resource_changes": [parent_rc]}},
+	]
+	got := {u.prefix | some u in lib.undeclared_instances with input as inp with data.policy_plan as fixture.policy_plan_provisioning(provisioned_one); u.path == "p.json"}
+	"module.state_backend.module.service_backend[0]." in got
 }
