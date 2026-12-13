@@ -18,9 +18,10 @@ locals {
   config_accounts = sort(var.config_source_accounts)
 
   # 書き手の種類（audit-evidence/ADR-0106 決定1）。Config のときに組む値は、種類を足す前と同じにする。
-  guardduty     = var.guardduty
-  writer_label  = local.guardduty == null ? "Config" : "GuardDuty"
-  detector_arns = local.guardduty == null ? [] : sort([for r, id in local.guardduty.detectors : "arn:${local.partition}:guardduty:${r}:${local.guardduty.account_id}:detector/${id}"])
+  guardduty        = var.guardduty
+  writer_label     = local.guardduty == null ? "Config" : "GuardDuty"
+  finding_accounts = local.guardduty == null ? [] : sort(local.guardduty.finding_account_ids)
+  detector_arns    = local.guardduty == null ? [] : sort([for r, id in local.guardduty.detectors : "arn:${local.partition}:guardduty:${r}:${local.guardduty.account_id}:detector/${id}"])
   # GuardDuty は書き出しの前に folder が在ることを求める（GuardDuty User Guide「Exporting generated findings to Amazon S3」）。
   folder_keys = local.guardduty == null ? {} : { for r, _ in local.guardduty.detectors : r => "AWSLogs/${local.guardduty.account_id}/GuardDuty/${r}/" }
 }

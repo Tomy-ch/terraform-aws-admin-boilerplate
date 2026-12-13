@@ -861,10 +861,9 @@ pair_allowed("plan", a, r) if {
 	r in break_glass_role_arns
 }
 
-# account status report の role と Bucket は、apply の role の DenyEc2ReportChange が名指す ARN だけ（ec2_report を受けたときに在る）。
+# account status report の role と Bucket は、apply の role の共有の Deny（Action が "*" で条件なしの文）が名指す ARN だけ（ec2_report を受けたときに在る。deployment-identity/ADR-0201 決定5）。
 ec2_report_arns contains x if {
 	some s in denies(apply_policy)
-	object.get(s, "Sid", "") == "DenyEc2ReportChange"
 	lib.as_array(object.get(s, "Action", [])) == ["*"]
 	count(object.get(s, "Condition", {})) == 0
 	some x in resources(s)
