@@ -328,6 +328,18 @@ func Test_ciRetryArmStep(t *testing.T) {
 		assert.Contains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure="+stageApply)
 	})
 
+	t.Run("やり直しの間は、-retry の無い plan・Policy・立ち上げを閉じる順序の段は何もしない", func(t *testing.T) {
+		t.Parallel()
+		f := newRetryFlow(t, nil)
+		require.NoError(t, f.step("ci-retry-arm", "-state", f.state))
+		require.NoError(t, f.step("ci-plan", "-state", f.state))
+		require.NoError(t, f.step("ci-policy", f.policyArgs()...))
+		require.NoError(t, f.step("ci-bootstrap-close", "-state", f.state))
+		assert.Equal(t, 1, strings.Count(f.calls(), stepCIPlanLock+" "))
+		assert.Equal(t, 1, strings.Count(f.calls(), stepCIConftest+" "))
+		assert.Equal(t, []string{stagePrepare, stageInit}, f.loaded().Done)
+	})
+
 	t.Run("先頭の照合を通らないまま plan の段が呼ばれても、plan しない", func(t *testing.T) {
 		t.Parallel()
 		f := newRetryFlow(t, nil)
@@ -416,6 +428,15 @@ func Test_retryErroredIndex(t *testing.T) {
 	ev := applyEvents{Errored: []indexedAddress{{Address: "a", Index: 3}}}
 	assert.Equal(t, 3, retryErroredIndex(ev, "a"))
 	assert.Equal(t, -1, retryErroredIndex(ev, "b"))
+}
+
+func Test_ciState_retryInProgress(t *testing.T) {
+	t.Parallel()
+	assert.True(t, ciState{Retry: retryWaited}.retryInProgress())
+	assert.True(t, ciState{Retry: retryArmed}.retryInProgress())
+	for _, r := range []string{"", retrySkipped, retryRefused, retryFailed, retryDone} {
+		assert.False(t, ciState{Retry: r}.retryInProgress(), r)
+	}
 }
 
 func Test_retryLeft(t *testing.T) {
@@ -755,6 +776,14 @@ func Test_parseApplyEvents(t *testing.T) {
 	assert.Equal(t, map[string]int{retryInlineAdr: 1, retryAttachAdr: 4}, ev.Started)
 	assert.Equal(t, map[string]int{retryInlineAdr: 2, retryPolicyAdr: 3}, ev.Completed)
 	assert.Equal(t, retryNewARN, ev.CompletedID[retryPolicyAdr])
+
+	replaced := parseApplyEvents([]byte(strings.Join([]string{
+		`{"@level":"info","type":"apply_complete","hook":{"resource":{"addr":"p"},"action":"delete","id_value":"arn:old"}}`,
+		`{"@level":"info","type":"apply_complete","hook":{"resource":{"addr":"p"},"action":"create","id_value":"arn:new"}}`,
+	}, "\n")))
+	assert.Equal(t, "arn:new", replaced.CompletedID["p"], "置換では create の側の id を取る")
+	twice := parseApplyEvents([]byte(strings.Repeat(`{"@level":"info","type":"apply_complete","hook":{"resource":{"addr":"p"},"action":"create","id_value":"arn:x"}}`+"\n", 2)))
+	assert.Empty(t, twice.CompletedID["p"], "同じ address の create が2つあれば決めない")
 	assert.Equal(t, []indexedAddress{{Address: retryAttachAdr, Index: 5}}, ev.Errored)
 	require.Len(t, ev.Denies, 1)
 	assert.Equal(t, retryAttachAdr, ev.Denies[0].Address)

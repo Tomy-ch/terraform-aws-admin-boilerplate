@@ -140,7 +140,8 @@ type applyEvents struct {
 	// Started と Completed は、apply_start と apply_complete の address と、その最初の行の順。
 	Started   map[string]int
 	Completed map[string]int
-	// CompletedID は、apply_complete の address と、hook の id_value（aws_iam_policy では ARN）。
+	// CompletedID は、action が create の apply_complete の address と、hook の id_value（aws_iam_policy では ARN）。置換
+	// （delete と create）では create の側だけを持つ。同じ address の create が2つあれば空にする。
 	CompletedID map[string]string
 	// Errored は、apply_errored の address と行の順。
 	Errored []indexedAddress
@@ -169,6 +170,7 @@ type applyHookLine struct {
 		Resource struct {
 			Addr string `json:"addr"`
 		} `json:"resource"`
+		Action  string `json:"action"`
 		IDValue string `json:"id_value"`
 	} `json:"hook"`
 }
@@ -642,7 +644,13 @@ func parseApplyEvents(stream []byte) applyEvents {
 		case l.Type == "apply_complete" && l.Hook != nil:
 			if _, ok := ev.Completed[l.Hook.Resource.Addr]; !ok {
 				ev.Completed[l.Hook.Resource.Addr] = index
-				ev.CompletedID[l.Hook.Resource.Addr] = l.Hook.IDValue
+			}
+			if l.Hook.Action == "create" {
+				if _, dup := ev.CompletedID[l.Hook.Resource.Addr]; dup {
+					ev.CompletedID[l.Hook.Resource.Addr] = ""
+				} else {
+					ev.CompletedID[l.Hook.Resource.Addr] = l.Hook.IDValue
+				}
 			}
 		case l.Type == "apply_errored" && l.Hook != nil:
 			ev.Errored = append(ev.Errored, indexedAddress{Address: l.Hook.Resource.Addr, Index: index})
@@ -669,6 +677,11 @@ func unixNow(d deps) int64 {
 	}
 
 	return d.now().Unix()
+}
+
+// retryInProgress は、やり直しを待ち終えてから適用に届くまでの間かを返します。その間は `-retry` の段だけが動く。
+func (s ciState) retryInProgress() bool {
+	return s.Retry == retryWaited || s.Retry == retryArmed
 }
 
 // retryLeft は、2回目の段を始めるのに残りの時間が足りるかを返します。足りなければ理由を返す。

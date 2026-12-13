@@ -570,6 +570,9 @@ func ciPlanStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if retry && s.Retry != retryArmed {
 		return "やり直しの対象ではないので plan しません", nil
 	}
+	if !retry && s.retryInProgress() {
+		return "やり直しの間は -retry の段だけが plan します", nil
+	}
 	if s.Stage != "" || !slices.Contains(s.Done, stageInit) {
 		return "前の段が終わっていないので plan しません", nil
 	}
@@ -733,6 +736,9 @@ func ciPolicyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 	if retry && s.Retry != retryArmed {
 		return "やり直しの対象ではないので Policy を掛けません", nil
+	}
+	if !retry && s.retryInProgress() {
+		return "やり直しの間は -retry の段だけが Policy を掛けます", nil
 	}
 	if s.Stage != "" || !slices.Contains(s.Done, stagePlan) {
 		return "前の段が終わっていないので Policy を掛けません", nil
@@ -1055,6 +1061,9 @@ func ciBootstrapCloseStep(args []string, d deps, stdout io.Writer) (string, erro
 	if retry && s.Retry != retryArmed {
 		return "やり直しの対象ではないので立ち上げを閉じる順序を判定しません", nil
 	}
+	if !retry && s.retryInProgress() {
+		return "やり直しの間は -retry の段だけが立ち上げを閉じる順序を判定します", nil
+	}
 	if s.Stage != "" || !slices.Contains(s.Done, stagePolicy) || (s.Permissions && !slices.Contains(s.Done, stagePermissions)) {
 		return "前の段が終わっていないので立ち上げを閉じる順序を判定しません", nil
 	}
@@ -1239,7 +1248,7 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 		return "やり直しの対象ではないので apply しません", nil
 	}
 	// やり直しの間の state に、部分集合の検査を通らない apply を当てない。
-	if !retry && (s.Retry == retryWaited || s.Retry == retryArmed) {
+	if !retry && s.retryInProgress() {
 		return "", s.refuseRetry(statePath, "やり直しの state に、やり直しでない apply を当てません", nil)
 	}
 	// 立ち上げを閉じる順序の段を要る入口は、その判定を通った plan だけを当てる（ADR-0604 決定6）。
@@ -1487,7 +1496,7 @@ func ciFinishStep(args []string, d deps) (string, error) {
 	}
 	// やり直しを開いたまま適用に届かずに終わっていれば、後の段の失敗（全文の upload を含む）に関わらず、初回の apply の
 	// 失敗として渡す。初回に適用された変更が実環境に残るので、revert の判定はそれを読む。
-	if (s.Retry == retryWaited || s.Retry == retryArmed) && !s.Applied {
+	if s.retryInProgress() && !s.Applied {
 		if s.Stage != "" && s.Stage != stageApply {
 			s.Diag = append(s.Diag, retryRecordPrefix+"やり直しの途中で "+s.Stage+" の段が落ちました")
 		}
