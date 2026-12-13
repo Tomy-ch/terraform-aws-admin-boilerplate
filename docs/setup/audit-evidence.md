@@ -118,14 +118,14 @@ make setup-audit-evidence-guardduty-replication-retry-check PROFILE=<log-archive
 GuardDuty の受けの Bucket に、その prefix を運ぶ複製のルールが無い間に届いた finding の版は、複製の状態を持たない。複製の状態が `PENDING`・`FAILED` の版と違い、受けの Bucket の lifecycle の失効・削除が保留されないので、運ぶ前に消えうる（[audit-evidence/ADR-0106](../../usecases/audit-evidence/docs/adr/0106-config-landing-bucket-and-replication.md) 決定5・8）。2 の確認がルールの無い prefix を数えたとき、そのアカウントのルールを足す変更を log-archive に昇格してから行う。権限と profile は 4 と同じである。
 
 1. そのアカウントの複製のルールを足す変更が log-archive に昇格していることを、2 の確認（ルールの無い prefix が0件）で確かめる。ルールに当たらない版は、job の manifest に入らない
-2. log-archive の break-glass の role の profile で job を作る。入口は、4 の 2 と同じ確かめの後、finding のアカウントの prefix の下の 0 byte を超える版を現行・非現行ともに列挙し、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・複製の状態を出す。列挙か状態の読み取りが落ちるか、複製の状態を持たない版（候補）が無ければ、job を作らずに終わる。候補が在れば、作る job を示し、project の名前の打ち込みを受けて、候補の key と version ID を `tmp/setup/<受けの Bucket の名前>-backfill-candidates.json` に残してから作る。残せなければ job を作らない
+2. log-archive の break-glass の role の profile で job を作る。入口は、資格情報が log-archive の `<project>-break-glass` の role のセッションであることと、4 の 2 と同じ確かめの後、finding のアカウントの prefix の下の 0 byte を超える版を現行・非現行ともに列挙し、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・複製の状態を出す。列挙か状態の読み取りが落ちるか、複製の状態を持たない版（候補）が無ければ、job を作らずに終わる。候補が在れば、作る job を示し、project の名前の打ち込みを受けて、候補の key と version ID を `tmp/setup/<受けの Bucket の名前>-backfill-candidates.json` に残してから作る。残せなければ job を作らない
 
    ```sh
    make setup-audit-evidence-guardduty-replication-backfill PROFILE=<log-archive の break-glass の role の profile>
    ```
 
    job は、複製の状態を持たない版（`NONE`）を対象に S3 が生成した manifest で、複製のルールに従って版を運ぶ。FAILED の版の再試行（4）の job とは Description で分ける
-3. 2 と同じ checkout で、log-archive の read-only の profile で確かめる。この入口が作った最新の job が `Complete` で失敗した task が無いことと、2 で残した候補の key と version ID の組ごとに、受けの Bucket のその版の複製の状態が `COMPLETED` で、保管庫の同じ key と version ID の版が replica で Object Lock の保持を持つことを確かめる。版を読めない組を含め、確かめられなかった組を `❌` の行で出し、その件数も出す。組ごとの mode と期限も出す
+3. 2 と同じ checkout で、log-archive の read-only の profile で確かめる。2 で残した記録と同じ起動の job（Description に起動の識別子を持つ）が `Complete` で失敗した task が無く成功した task が在ることと、2 で残した候補の key と version ID の組ごとに、受けの Bucket のその版の複製の状態が `COMPLETED` で、保管庫の同じ key と version ID の版が replica で Object Lock の保持を持つことを確かめる。版を読めない組を含め、確かめられなかった組を `❌` の行で出し、その件数も出す。組ごとの mode と期限も出す
 
    ```sh
    make setup-audit-evidence-guardduty-replication-backfill-check PROFILE=<log-archive の read-only の profile>

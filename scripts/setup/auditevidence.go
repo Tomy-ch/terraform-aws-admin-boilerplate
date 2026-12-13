@@ -109,13 +109,15 @@ type replicationJobKind struct {
 	token       string
 	target      string
 	title       string
+	// perRun は、job の Description に起動ごとの識別子を足し、確認の入口がその起動の記録と job を対にすること。
+	perRun bool
 }
 
 var (
 	// failedRetry は、複製に失敗した版（FAILED）を運ぶ。
 	failedRetry = replicationJobKind{statuses: []string{"FAILED"}, description: landingWriter.retryDescription, token: "retry", target: "複製の状態が FAILED の版", title: "%s の複製に失敗した版を運ぶ job"}
 	// noneBackfill は、複製のルールが無い間に届き、複製の状態を持たない版（NONE）を運ぶ。
-	noneBackfill = replicationJobKind{statuses: []string{"NONE"}, description: landingWriter.backfillDescription, token: "backfill", target: "複製の状態を持たない版", title: "%s の受けの Bucket の、複製の状態を持たない版を運ぶ job"}
+	noneBackfill = replicationJobKind{statuses: []string{"NONE"}, description: landingWriter.backfillDescription, token: "backfill", target: "複製の状態を持たない版", title: "%s の受けの Bucket の、複製の状態を持たない版を運ぶ job", perRun: true}
 )
 
 func readCaller(c *client) (auditCaller, error) {
@@ -1271,11 +1273,26 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 		return xerrors.Wrap(errAWSResponse, "iam get-role: Batch Replication の role の Arn を読めません")
 	}
 
+	run := o.now().UTC().Format("20060102T150405.000000000Z")
+
 	// 状態を持たない版は、運ぶ前に現行・非現行の版ごとに出し、候補として残して後の確認（checkGuardDutyBackfill）が
 	// 照らす（audit-evidence/ADR-0106 決定8）。列挙か状態の読み取りが落ちるか、候補が0件なら job を作らない。
 	var candidates []backfillCandidate
 
-	if kind.token == noneBackfill.token {
+	if kind.perRun {
+		// job は所有者が break-glass の role の profile で作る（決定8）。role の名前は organization-baseline の公開契約。
+		var who struct {
+			Arn string `json:"Arn"`
+		}
+
+		if err := c.read(&who, "sts", "get-caller-identity"); err != nil {
+			return err
+		}
+
+		if !strings.HasPrefix(who.Arn, "arn:"+la.partition+":sts::"+la.account+":assumed-role/"+o.project+"-break-glass/") {
+			return xerrors.Wrap(errPrecondition, "資格情報が log-archive の "+o.project+"-break-glass の role のセッションではありません")
+		}
+
 		versions, err := listLandingVersions(c, v, ids)
 		if err != nil {
 			return err
@@ -1305,14 +1322,14 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 
 	// 候補を残せなければ、後で照らせないので job を作らない。
 	if len(candidates) > 0 {
-		if err := writeBackfillCandidates(o, v, candidates); err != nil {
+		if err := writeBackfillCandidates(o, v, run, candidates); err != nil {
 			return err
 		}
 
 		fmt.Fprintf(t.out, "候補 %d 件を %s に残しました（確認の入口が照らします）\n", len(candidates), backfillCandidatesPath(v))
 	}
 
-	id, err := createReplicationJob(o, c, v, la, w, kind)
+	id, err := createReplicationJob(c, v, la, w, kind, run)
 	if err != nil {
 		return err
 	}
@@ -1349,7 +1366,7 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 
 // createReplicationJob は、create-job を起動して job の ID を返す。ClientRequestToken は起動の時刻から組み、
 // 起動ごとに別の job にする。
-func createReplicationJob(o options, c *client, v auditVault, la auditCaller, w landingWriter, kind replicationJobKind) (string, error) {
+func createReplicationJob(c *client, v auditVault, la auditCaller, w landingWriter, kind replicationJobKind, run string) (string, error) {
 	generator, err := json.Marshal(map[string]any{"S3JobManifestGenerator": map[string]any{
 		"ExpectedBucketOwner":  la.account,
 		"SourceBucket":         v.landingARN,
@@ -1363,12 +1380,12 @@ func createReplicationJob(o options, c *client, v auditVault, la auditCaller, w 
 		return "", err
 	}
 
-	token := strings.ToLower(w.label) + "-replication-" + kind.token + "-" + o.now().UTC().Format("20060102T150405.000000000Z")
+	token := strings.ToLower(w.label) + "-replication-" + kind.token + "-" + run
 
 	res, err := c.call("", "s3control", "create-job", "--account-id", la.account, "--no-confirmation-required",
 		"--operation", `{"S3ReplicateObject":{}}`, "--report", `{"Enabled":false}`, "--manifest-generator", string(generator),
 		"--priority", "10", "--role-arn", v.batchRoleARN, "--client-request-token", token,
-		"--description", kind.description(w, v.landing))
+		"--description", jobDescription(w, v, kind, run))
 	if err != nil {
 		return "", err
 	}
@@ -1393,8 +1410,22 @@ func checkReplicationRetry(o options, c *client, w io.Writer, lw landingWriter, 
 		return err
 	}
 
-	description := kind.description(lw, auditNamesFor(o.project, o.region, la, lw).landing)
+	return checkLatestJob(c, w, la, fmt.Sprintf(kind.title, lw.label), kind.description(lw, auditNamesFor(o.project, o.region, la, lw).landing))
+}
 
+// jobDescription は、作る job の Description。起動ごとの種類は、起動の識別子 run を足す。
+func jobDescription(w landingWriter, v auditVault, kind replicationJobKind, run string) string {
+	if kind.perRun {
+		return kind.description(w, v.landing) + " " + run
+	}
+
+	return kind.description(w, v.landing)
+}
+
+// checkLatestJob は、Description が description の S3ReplicateObject の job のうち最も新しいもの（list-jobs が返す
+// 90日以内）が Complete で、失敗した task が無く、成功した task が1件以上在ることを確かめる（audit-evidence/ADR-0106
+// 決定8）。
+func checkLatestJob(c *client, w io.Writer, la auditCaller, title, description string) error {
 	var resp struct {
 		Jobs []struct {
 			JobID       string `json:"JobId"`
@@ -1414,7 +1445,7 @@ func checkReplicationRetry(o options, c *client, w io.Writer, lw landingWriter, 
 		return err
 	}
 
-	r := newReport(w, fmt.Sprintf(kind.title, lw.label))
+	r := newReport(w, title)
 
 	latest := -1
 
@@ -1459,6 +1490,7 @@ func checkReplicationRetry(o options, c *client, w io.Writer, lw landingWriter, 
 	r.check(j.Status == "Complete", "最新の job の状態が Complete（"+j.Status+"）")
 	r.check(*j.Progress.Failed == 0, fmt.Sprintf("最新の job の失敗した task が無い（%d 件）", *j.Progress.Failed))
 	r.check(*j.Progress.Total > 0, fmt.Sprintf("最新の job の task が1件以上在る（task 全 %d 件）", *j.Progress.Total))
+	r.check(*j.Progress.Succeeded > 0, fmt.Sprintf("最新の job の成功した task が1件以上在る（%d 件）", *j.Progress.Succeeded))
 
 	return r.result()
 }
@@ -1634,52 +1666,86 @@ type landingVersion struct {
 // 複製のルールの prefix の下にある 0 byte を超える版を、head-object で複製の状態を読んで返す。folder（0 byte）と
 // delete marker は返さない。一覧が1回で読み切れなければ errAWSResponse。
 func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]landingVersion, error) {
-	var list struct {
-		IsTruncated *bool `json:"IsTruncated"`
-		Versions    []struct {
-			Key       string `json:"Key"`
-			VersionID string `json:"VersionId"`
-			Size      *int64 `json:"Size"`
-			IsLatest  bool   `json:"IsLatest"`
-		} `json:"Versions"`
-	}
-
-	if err := c.read(&list, "s3api", "list-object-versions", "--bucket", v.landing, "--prefix", "AWSLogs/", "--no-paginate"); err != nil {
-		return nil, quietAWS("s3api list-object-versions", err)
-	}
-
-	if list.IsTruncated == nil || *list.IsTruncated {
-		return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: AWSLogs/ の下の版を1回で読めません（IsTruncated）")
-	}
-
 	var out []landingVersion
 
-	for _, ver := range list.Versions {
-		if ver.Key == "" || ver.VersionID == "" || ver.Size == nil {
-			return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めません")
-		}
+	for _, env := range slices.Sorted(maps.Keys(ids)) {
+		prefix := "AWSLogs/" + ids[env] + "/GuardDuty/"
+		keyMarker, versionMarker := "", ""
 
-		if *ver.Size == 0 || !underFindingPrefix(ver.Key, ids) {
-			continue
-		}
+		for {
+			var list struct {
+				IsTruncated *bool  `json:"IsTruncated"`
+				NextKey     string `json:"NextKeyMarker"`
+				NextVersion string `json:"NextVersionIdMarker"`
+				Versions    []struct {
+					Key       string `json:"Key"`
+					VersionID string `json:"VersionId"`
+					Size      *int64 `json:"Size"`
+					IsLatest  bool   `json:"IsLatest"`
+				} `json:"Versions"`
+			}
 
-		var head struct {
-			ReplicationStatus string `json:"ReplicationStatus"`
-		}
+			args := []string{"s3api", "list-object-versions", "--bucket", v.landing, "--prefix", prefix, "--no-paginate"}
+			if keyMarker != "" {
+				args = append(args, "--key-marker", keyMarker, "--version-id-marker", versionMarker)
+			}
 
-		if err := c.read(&head, "s3api", "head-object", "--bucket", v.landing, "--key", ver.Key, "--version-id", ver.VersionID); err != nil {
-			return nil, quietAWS("s3api head-object", err)
-		}
+			if err := c.read(&list, args...); err != nil {
+				return nil, quietAWS("s3api list-object-versions", err)
+			}
 
-		status := head.ReplicationStatus
-		if status == "" {
-			status = "NONE"
-		}
+			if list.IsTruncated == nil {
+				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: IsTruncated を読めません")
+			}
 
-		out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, latest: ver.IsLatest})
+			for _, ver := range list.Versions {
+				if ver.Key == "" || ver.VersionID == "" || ver.Size == nil || !strings.HasPrefix(ver.Key, prefix) {
+					return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
+				}
+
+				if *ver.Size == 0 {
+					continue
+				}
+
+				status, err := readReplicationStatus(c, v.landing, ver.Key, ver.VersionID)
+				if err != nil {
+					return nil, err
+				}
+
+				out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, latest: ver.IsLatest})
+			}
+
+			if !*list.IsTruncated {
+				break
+			}
+
+			// 続きの印が無いか進まなければ、全部を読めたと言えないので止める。
+			if list.NextKey == "" || (list.NextKey == keyMarker && list.NextVersion == versionMarker) {
+				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、進みません")
+			}
+
+			keyMarker, versionMarker = list.NextKey, list.NextVersion
+		}
 	}
 
 	return out, nil
+}
+
+// readReplicationStatus は、受けの Bucket の版の複製の状態。状態を持たなければ NONE。
+func readReplicationStatus(c *client, bucket, key, versionID string) (string, error) {
+	var head struct {
+		ReplicationStatus string `json:"ReplicationStatus"`
+	}
+
+	if err := c.read(&head, "s3api", "head-object", "--bucket", bucket, "--key", key, "--version-id", versionID); err != nil {
+		return "", quietAWS("s3api head-object", err)
+	}
+
+	if head.ReplicationStatus == "" {
+		return "NONE", nil
+	}
+
+	return head.ReplicationStatus, nil
 }
 
 // underFindingPrefix は、key が finding のアカウント ids のどれかの AWSLogs/<アカウント>/GuardDuty/ の下にあること。
@@ -1733,9 +1799,11 @@ type backfillCandidate struct {
 	VersionID string `json:"versionId"`
 }
 
-// backfillRecord は、job を作る前に残す候補の記録。landing は受けの Bucket の名前。
+// backfillRecord は、job を作る前に残す候補の記録。landing は受けの Bucket の名前、run は job の Description に足す
+// 起動の識別子。
 type backfillRecord struct {
 	Landing    string              `json:"landing"`
+	Run        string              `json:"run"`
 	Candidates []backfillCandidate `json:"candidates"`
 }
 
@@ -1749,8 +1817,8 @@ func backfillCandidatesPath(v auditVault) string {
 	return setupRecordDir + "/" + backfillCandidatesName(v)
 }
 
-func writeBackfillCandidates(o options, v auditVault, candidates []backfillCandidate) error {
-	b, err := json.MarshalIndent(backfillRecord{Landing: v.landing, Candidates: candidates}, "", "  ")
+func writeBackfillCandidates(o options, v auditVault, run string, candidates []backfillCandidate) error {
+	b, err := json.MarshalIndent(backfillRecord{Landing: v.landing, Run: run, Candidates: candidates}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -1768,24 +1836,24 @@ func writeBackfillCandidates(o options, v auditVault, candidates []backfillCandi
 
 // readBackfillCandidates は、job を作る前に残した候補の記録を読む。無いか、別の受けの Bucket の記録か、候補が0件なら
 // errPrecondition。
-func readBackfillCandidates(o options, v auditVault) ([]backfillCandidate, error) {
+func readBackfillCandidates(o options, v auditVault) (backfillRecord, error) {
 	b, err := o.readFile(backfillCandidatesPath(v))
 	if err != nil {
-		return nil, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" を読めません。guardduty-replication-backfill を走らせた checkout で確かめてください")
+		return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" を読めません。guardduty-replication-backfill を走らせた checkout で確かめてください")
 	}
 
 	var rec backfillRecord
-	if err := json.Unmarshal(b, &rec); err != nil || rec.Landing != v.landing || len(rec.Candidates) == 0 {
-		return nil, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" が、この受けの Bucket の1件以上の候補の記録ではありません")
+	if err := json.Unmarshal(b, &rec); err != nil || rec.Landing != v.landing || rec.Run == "" || len(rec.Candidates) == 0 {
+		return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" が、この受けの Bucket の、起動の識別子と1件以上の候補を持つ記録ではありません")
 	}
 
 	for _, cand := range rec.Candidates {
 		if cand.Key == "" || cand.VersionID == "" {
-			return nil, xerrors.Wrap(errPrecondition, "候補の記録に、key か version ID の無い候補があります")
+			return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録に、key か version ID の無い候補があります")
 		}
 	}
 
-	return rec.Candidates, nil
+	return rec, nil
 }
 
 // checkGuardDutyBackfill は、log-archive のアカウントの資格情報で、状態を持たない版を運ぶ job の後に、最新の job を確かめ
@@ -1793,11 +1861,6 @@ func readBackfillCandidates(o options, v auditVault) ([]backfillCandidate, error
 // 決定8）。組ごとに、受けの Bucket のその版の複製の状態が COMPLETED で、保管庫の同じ key と version ID の版が replica で
 // Object Lock の保持を持つことを確かめる。版を読めない組を含め、確かめられなかった組を NG の行として出す。
 func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
-	jobErr := checkReplicationRetry(o, c, w, guarddutyLanding, noneBackfill)
-	if jobErr != nil && !xerrors.Is(jobErr, errNG) {
-		return jobErr
-	}
-
 	la, err := readCaller(c)
 	if err != nil {
 		return err
@@ -1815,24 +1878,38 @@ func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
 
 	v := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), ids)
 
-	candidates, err := readBackfillCandidates(o, v)
+	rec, err := readBackfillCandidates(o, v)
 	if err != nil {
 		return err
 	}
 
-	r := newReport(w, fmt.Sprintf("job を作る前の候補 %d 件の、受けの Bucket の複製の状態と保管庫の replica", len(candidates)))
+	// 候補の記録と同じ起動の job を見る。別の起動の job の完了で、この記録の候補を確かめたことにしない。
+	jobErr := checkLatestJob(c, w, la, fmt.Sprintf(noneBackfill.title, guarddutyLanding.label), jobDescription(guarddutyLanding, v, noneBackfill, rec.Run))
+	if jobErr != nil && !xerrors.Is(jobErr, errNG) {
+		return jobErr
+	}
+
+	r := newReport(w, fmt.Sprintf("job を作る前の候補 %d 件の、受けの Bucket の複製の状態と保管庫の replica", len(rec.Candidates)))
 	unconfirmed := 0
 
-	for _, cand := range candidates {
+	for _, cand := range rec.Candidates {
 		label := maskedKey(cand.Key, ids) + "（version " + cand.VersionID + "）"
 
 		var src struct {
 			ReplicationStatus string `json:"ReplicationStatus"`
 		}
 
+		var status string
+
 		found, err := c.readOptional("Not Found", &src, "s3api", "head-object", "--bucket", v.landing, "--key", cand.Key, "--version-id", cand.VersionID)
-		if err != nil {
-			return quietAWS("s3api head-object", err)
+
+		switch {
+		case err != nil:
+			status = "受けの Bucket で読めない: " + quietAWS("s3api head-object", err).Error()
+		case !found:
+			status = "受けの Bucket で読めない"
+		default:
+			status = src.ReplicationStatus
 		}
 
 		var replica struct {
@@ -1841,27 +1918,25 @@ func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
 			Until             string `json:"ObjectLockRetainUntilDate"`
 		}
 
-		inVault, err := c.readOptional("Not Found", &replica, "s3api", "head-object", "--bucket", v.bucket, "--key", cand.Key, "--version-id", cand.VersionID)
-		if err != nil {
-			return quietAWS("s3api head-object", err)
+		inVault, vaultErr := c.readOptional("Not Found", &replica, "s3api", "head-object", "--bucket", v.bucket, "--key", cand.Key, "--version-id", cand.VersionID)
+		vaultNote := ""
+
+		if vaultErr != nil {
+			inVault = false
+			vaultNote = "、保管庫で読めない: " + quietAWS("s3api head-object", vaultErr).Error()
 		}
 
-		status := src.ReplicationStatus
-		if !found {
-			status = "受けの Bucket で読めない"
-		}
-
-		completed := found && src.ReplicationStatus == "COMPLETED"
+		completed := err == nil && found && src.ReplicationStatus == "COMPLETED"
 		held := inVault && replica.ReplicationStatus == "REPLICA" && replica.Mode != "" && replica.Until != ""
 		r.check(completed, label+"の、受けの Bucket の複製の状態が COMPLETED（"+status+"）")
-		r.check(held, fmt.Sprintf("%sの replica が保管庫に在り、Object Lock の保持を持つ（在る %t、mode %s、期限 %s）", label, inVault, replica.Mode, replica.Until))
+		r.check(held, fmt.Sprintf("%sの replica が保管庫に在り、Object Lock の保持を持つ（在る %t、mode %s、期限 %s%s）", label, inVault, replica.Mode, replica.Until, vaultNote))
 
 		if !completed || !held {
 			unconfirmed++
 		}
 	}
 
-	fmt.Fprintf(w, "  候補 %d 件のうち、確かめられなかった組 %d 件\n", len(candidates), unconfirmed)
+	fmt.Fprintf(w, "  候補 %d 件のうち、確かめられなかった組 %d 件\n", len(rec.Candidates), unconfirmed)
 
 	if err := r.result(); err != nil {
 		return err

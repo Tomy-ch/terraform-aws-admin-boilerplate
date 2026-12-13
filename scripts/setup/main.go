@@ -1024,10 +1024,23 @@ func writeSetupRecord(name string, b []byte) error {
 		return err
 	}
 
+	// 記録の directory の要素が symlink なら、その先へ書かない。
+	for _, dir := range []string{"tmp", setupRecordDir} {
+		info, err := os.Lstat(dir)
+		if err != nil {
+			return err
+		}
+
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return xerrors.New(dir + " が symlink か directory でないので、記録を書きません")
+		}
+	}
+
 	root, err := os.OpenRoot(setupRecordDir)
 	if err != nil {
 		return err
 	}
 
-	return errors.Join(root.WriteFile(name, b, 0o600), root.Close())
+	// 既に在る file を上書きしても、本人だけが読み書きできる形にする。
+	return errors.Join(root.WriteFile(name, b, 0o600), root.Chmod(name, 0o600), root.Close())
 }

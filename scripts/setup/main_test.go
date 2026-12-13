@@ -1441,6 +1441,30 @@ func Test_writeSetupRecord(t *testing.T) {
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	})
 
+	t.Run("既に在る file を上書きしても、本人だけが読み書きできる形にする", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, os.MkdirAll(filepath.Join("tmp", "setup"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join("tmp", "setup", "x.json"), []byte(`old`), 0o644))
+		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		info, err := os.Stat(filepath.Join("tmp", "setup", "x.json"))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	})
+
+	t.Run("tmp/setup が symlink なら、その先へ書かない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		outside := t.TempDir()
+		require.NoError(t, os.MkdirAll("tmp", 0o700))
+		require.NoError(t, os.Symlink(outside, filepath.Join("tmp", "setup")))
+		require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		_, err := os.Stat(filepath.Join(outside, "x.json"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+
 	t.Run("tmp/setup の外へ出る名前は書かない", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
