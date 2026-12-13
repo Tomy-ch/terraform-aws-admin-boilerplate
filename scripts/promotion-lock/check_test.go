@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,6 +10,10 @@ import (
 
 func gateReq() request {
 	return request{branch: "admin", owner: testOwner, pr: testPR, head: headSHA, base: baseSHA}
+}
+
+func mergeReq() request {
+	return request{branch: "admin", owner: testOwner, pr: testPR, head: headSHA, since: testSince}
 }
 
 func failedWorld() *world {
@@ -39,13 +44,23 @@ func Test_gate(t *testing.T) {
 		assert.Zero(t, w.called("/pulls"), "L1 で止まり、後を読まない")
 	})
 
-	t.Run("L1′: 判定の間に先頭が進めば受け付けない（先の昇格が L3 の前に merge された順序）", func(t *testing.T) {
+	t.Run("L1′: PR の一覧を読んだ直後に先の昇格が merge されて先頭が進めば受け付けない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
-		w.tips = []string{baseSHA, nextSHA}
+		w.onPulls = func(w *world) { w.tips = []string{nextSHA} }
 		_, err := gate(w.api(), gateReq())
 		require.ErrorIs(t, err, errLock)
 		assert.Contains(t, err.Error(), "L1′")
+		var order []string
+		for _, c := range w.calls {
+			switch {
+			case strings.Contains(c, "/git/ref/heads/admin"):
+				order = append(order, "tip")
+			case strings.Contains(c, "/pulls?"):
+				order = append(order, "pulls")
+			}
+		}
+		assert.Equal(t, []string{"tip", "pulls", "tip"}, order, "先頭 → 一覧 → 先頭の順に読む")
 	})
 
 	t.Run("L3: ほかに open な PR が在れば受け付けない", func(t *testing.T) {
@@ -98,16 +113,21 @@ func Test_applyState(t *testing.T) {
 
 	cases := map[string]struct {
 		applies   []apply
+		jobs      map[string][]job
 		approvals []approval
 		mode      string
 		lock      bool
-		apiErr    bool
 	}{
 		"最新の attempt が完了し両方の job が success なら normal": {
 			applies: []apply{{id: applyRun, attempt: 1, status: "completed", conclusion: "success", identity: "success", workload: "success"}}, mode: "normal",
 		},
 		"最新の attempt が実行中なら受け付けない（過去の成功を選び直さない）": {
 			applies: []apply{{id: applyRun, attempt: 3, status: "in_progress"}}, lock: true,
+		},
+		"旧い attempt が成功でも、最新の attempt が取消なら受け付けない": {
+			applies: []apply{{id: applyRun, attempt: 2, status: "completed", conclusion: "cancelled", identity: "success", workload: "cancelled"}},
+			jobs:    map[string][]job{key(applyRun, 1): {{Name: "apply-admin-identity", Status: "completed", Conclusion: "success", RunAttempt: 1}, {Name: "apply-admin-workload", Status: "completed", Conclusion: "success", RunAttempt: 1}}},
+			lock:    true,
 		},
 		"identity だけが成功し workload が失敗なら、承認が無ければ受け付けない": {
 			applies: []apply{{id: applyRun, attempt: 1, status: "completed", conclusion: "failure", identity: "success", workload: "failure"}}, lock: true,
@@ -135,6 +155,9 @@ func Test_applyState(t *testing.T) {
 			t.Parallel()
 			w := okWorld()
 			w.applies = map[string][]apply{baseSHA: tc.applies}
+			for k, v := range tc.jobs {
+				w.jobs[k] = v
+			}
 			w.approvals = tc.approvals
 			mode, _, err := applyState(w.api(), gateReq(), baseSHA)
 			if tc.lock {
@@ -150,12 +173,10 @@ func Test_applyState(t *testing.T) {
 func Test_mergeCheck(t *testing.T) {
 	t.Parallel()
 
-	req := request{branch: "admin", owner: testOwner, pr: testPR, head: headSHA, since: "2026-12-12T00:00:00Z"}
-
 	t.Run("受付の組が今も成り立てば、その組を返す", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld().withArtifact(t, normalVerdict())
-		v, err := mergeCheck(w.api(), req)
+		v, err := mergeCheck(w.api(), mergeReq())
 		require.NoError(t, err)
 		assert.Equal(t, normalVerdict(), v)
 	})
@@ -169,7 +190,7 @@ func Test_mergeCheck(t *testing.T) {
 			want:   "M1:",
 		},
 		"M1: 受付の job が成功していなければ merge しない": {
-			mutate: func(_ *testing.T, w *world) { w.gateJobOK = false },
+			mutate: func(_ *testing.T, w *world) { w.jobs[key(gateRun, 1)][0].Conclusion = "failure" },
 			want:   "M1:",
 		},
 		"M1: artifact が無ければ merge しない": {
@@ -200,17 +221,13 @@ func Test_mergeCheck(t *testing.T) {
 			},
 			want: "M3:",
 		},
-		"M4: apply が待機中なら merge しない": {
-			mutate: func(_ *testing.T, w *world) { w.active["queued"] = 1 },
-			want:   "M4",
-		},
-		"M4: apply が実行中なら merge しない": {
-			mutate: func(_ *testing.T, w *world) { w.active["in_progress"] = 1 },
+		"M4: 窓の外の apply が待機中なら merge しない": {
+			mutate: func(_ *testing.T, w *world) { w.active["waiting"] = 1 },
 			want:   "M4",
 		},
 		"M4: 窓の中の run が完了していなければ merge しない": {
 			mutate: func(_ *testing.T, w *world) {
-				w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "waiting"}}
+				w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "in_progress"}}
 			},
 			want: "M4",
 		},
@@ -224,7 +241,7 @@ func Test_mergeCheck(t *testing.T) {
 			t.Parallel()
 			w := okWorld().withArtifact(t, normalVerdict())
 			tc.mutate(t, w)
-			_, err := mergeCheck(w.api(), req)
+			_, err := mergeCheck(w.api(), mergeReq())
 			require.ErrorIs(t, err, errLock)
 			assert.Contains(t, err.Error(), tc.want)
 		})
@@ -234,73 +251,97 @@ func Test_mergeCheck(t *testing.T) {
 func Test_sameAttempt(t *testing.T) {
 	t.Parallel()
 
-	req := request{branch: "admin", owner: testOwner, pr: testPR, head: headSHA}
 	recovery := verdict{PR: testPR, HeadSHA: headSHA, BaseSHA: baseSHA, attemptRef: attemptRef{RunID: applyRun, Attempt: 2, HeadSHA: baseSHA}, Mode: "recovery"}
 
 	t.Run("normal の組で最新の attempt が同じ成功なら通す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, sameAttempt(okWorld().api(), req, normalVerdict()))
+		require.NoError(t, sameAttempt(okWorld().api(), mergeReq(), normalVerdict()))
 	})
 
 	t.Run("recovery の組で、失敗のままで承認が残っていれば通す", func(t *testing.T) {
 		t.Parallel()
 		w := failedWorld()
 		w.approvals = []approval{{id: 1, title: recoveryTitleOf(baseSHA, applyRun, 2, testPR, headSHA), actor: testOwner}}
-		require.NoError(t, sameAttempt(w.api(), req, recovery))
+		require.NoError(t, sameAttempt(w.api(), mergeReq(), recovery))
 	})
 
 	t.Run("recovery の組で承認が消えていれば通さない", func(t *testing.T) {
 		t.Parallel()
-		err := sameAttempt(failedWorld().api(), req, recovery)
-		require.ErrorIs(t, err, errLock)
+		require.ErrorIs(t, sameAttempt(failedWorld().api(), mergeReq(), recovery), errLock)
 	})
 
 	t.Run("recovery の組で apply が成功に変わっていれば通さない（新しい検査で normal から始め直す）", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		w.applies[baseSHA] = []apply{{id: applyRun, attempt: 2, status: "completed", conclusion: "success", identity: "success", workload: "success"}}
-		err := sameAttempt(w.api(), req, recovery)
-		require.ErrorIs(t, err, errLock)
+		require.ErrorIs(t, sameAttempt(w.api(), mergeReq(), recovery), errLock)
 	})
 
 	t.Run("mode を読めなければ通さない", func(t *testing.T) {
 		t.Parallel()
 		v := normalVerdict()
 		v.Mode = "other"
-		err := sameAttempt(okWorld().api(), req, v)
-		require.ErrorIs(t, err, errLock)
+		require.ErrorIs(t, sameAttempt(okWorld().api(), mergeReq(), v), errLock)
 	})
 }
 
 func Test_gateVerdict(t *testing.T) {
 	t.Parallel()
 
-	req := request{branch: "admin", owner: testOwner, pr: testPR, head: headSHA}
+	t.Run("run_number の最も大きい run の、最新の attempt の artifact を読む（応答の順に依らない）", func(t *testing.T) {
+		t.Parallel()
+		for _, order := range [][]int{{0, 1}, {1, 0}} {
+			w := okWorld()
+			rs := []workflowRun{gateRunOf(1, 1, 1), gateRunOf(gateRun, 3, 2)}
+			w.gateRuns = []workflowRun{rs[order[0]], rs[order[1]]}
+			w.jobs[key(1, 1)] = []job{{Name: gateJob, Status: "completed", Conclusion: "success", RunAttempt: 1}}
+			w.jobs[key(gateRun, 2)] = []job{{Name: gateJob, Status: "completed", Conclusion: "success", RunAttempt: 2}}
+			old := normalVerdict()
+			old.HeadSHA = otherSHA
+			w.artifacts = []artifact{artifactOf(t, 901, 1, 1, old), artifactOf(t, 902, gateRun, 1, old), artifactOf(t, 903, gateRun, 2, normalVerdict())}
+			v, err := gateVerdict(w.api(), mergeReq())
+			require.NoError(t, err)
+			assert.Equal(t, normalVerdict(), v)
+			assert.Equal(t, 1, w.called("/actions/artifacts/903/zip"))
+			assert.Zero(t, w.called("/actions/artifacts/901/zip"))
+			assert.Zero(t, w.called("/actions/artifacts/902/zip"))
+		}
+	})
 
-	t.Run("同じ head の gate の run のうち run_number の最も大きいものの artifact を読む", func(t *testing.T) {
+	t.Run("新しい run の受付が取り消されていれば、古い成功の run へ戻らない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld().withArtifact(t, normalVerdict())
-		w.gateRuns = append([]workflowRun{{ID: 1, RunAttempt: 1, RunNumber: 1, HeadSHA: headSHA, Event: "pull_request", Path: ".github/workflows/" + gateWorkflow, Status: "completed"}}, w.gateRuns...)
-		v, err := gateVerdict(w.api(), req)
-		require.NoError(t, err)
-		assert.Equal(t, normalVerdict(), v)
-		assert.Equal(t, 1, w.called("/actions/runs/700/artifacts"))
-		assert.Zero(t, w.called("/actions/runs/1/artifacts"))
+		w.gateRuns = []workflowRun{gateRunOf(gateRun+1, 9, 1), gateRunOf(gateRun, 3, 1)}
+		w.jobs[key(gateRun+1, 1)] = []job{{Name: gateJob, Status: "completed", Conclusion: "cancelled", RunAttempt: 1}}
+		_, err := gateVerdict(w.api(), mergeReq())
+		require.ErrorIs(t, err, errLock)
+		assert.Zero(t, w.called("/zip"))
 	})
 
 	t.Run("同じ head の run に event の違う記録が混ざれば、古い run へ進まず読めない誤り", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld().withArtifact(t, normalVerdict())
-		w.gateRuns = append(w.gateRuns, workflowRun{ID: 9, RunAttempt: 1, RunNumber: 9, HeadSHA: headSHA, Event: "push", Path: ".github/workflows/" + gateWorkflow, Status: "completed"})
-		_, err := gateVerdict(w.api(), req)
+		bad := gateRunOf(9, 9, 1)
+		bad.Event = "push"
+		w.gateRuns = append(w.gateRuns, bad)
+		_, err := gateVerdict(w.api(), mergeReq())
 		require.ErrorIs(t, err, errAPI)
+	})
+
+	t.Run("受付の job の一覧を読めなければ、拒否でなく読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld().withArtifact(t, normalVerdict())
+		w.broken["/actions/runs/700/attempts"] = true
+		_, err := gateVerdict(w.api(), mergeReq())
+		require.ErrorIs(t, err, errAPI)
+		assert.NotErrorIs(t, err, errLock)
 	})
 
 	t.Run("gate の run が無ければ受け付けない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		w.gateRuns = nil
-		_, err := gateVerdict(w.api(), req)
+		_, err := gateVerdict(w.api(), mergeReq())
 		require.ErrorIs(t, err, errLock)
 	})
 }
@@ -315,6 +356,13 @@ func Test_jobSucceeded(t *testing.T) {
 		assert.True(t, ok)
 	})
 
+	t.Run("正当な空の一覧なら偽", func(t *testing.T) {
+		t.Parallel()
+		ok, err := jobSucceeded(api{g: &fixed{body: `{"total_count": 0, "jobs": []}`}, base: testBase}, applyRun, 1, "apply-admin-workload")
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
 	t.Run("名前の job が無ければ偽", func(t *testing.T) {
 		t.Parallel()
 		ok, err := jobSucceeded(okWorld().api(), applyRun, 1, "other")
@@ -322,11 +370,22 @@ func Test_jobSucceeded(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("job の一覧を読めなければ誤り", func(t *testing.T) {
+	for name, body := range map[string]string{
+		"jobs が null":         `{"total_count": 0, "jobs": null}`,
+		"jobs が無い":            `{"total_count": 0}`,
+		"total_count が無い":     `{"jobs": []}`,
+		"件数が total_count と違う": `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
+	} {
+		t.Run(name+"なら読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := jobSucceeded(api{g: &fixed{body: body}, base: testBase}, applyRun, 1, "x")
+			require.ErrorIs(t, err, errAPI)
+		})
+	}
+
+	t.Run("次の頁があれば読めない誤り", func(t *testing.T) {
 		t.Parallel()
-		w := okWorld()
-		w.broken["/actions/runs/"] = true
-		_, err := jobSucceeded(w.api(), applyRun, 1, "apply-admin-workload")
+		_, err := jobSucceeded(api{g: &fixed{body: `{"total_count": 0, "jobs": []}`, next: "https://x/2"}, base: testBase}, applyRun, 1, "x")
 		require.ErrorIs(t, err, errAPI)
 	})
 }
@@ -341,59 +400,87 @@ func Test_readArtifact(t *testing.T) {
 		assert.Equal(t, normalVerdict(), v)
 	})
 
-	t.Run("期限切れの artifact は使わない", func(t *testing.T) {
+	t.Run("期限切れの artifact は zip を読まずに使わない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld().withArtifact(t, normalVerdict())
-		w.artifacts[0]["expired"] = true
+		w.artifacts[0].expired = true
+		_, err := readArtifact(w.api(), gateRun, 1)
+		require.ErrorIs(t, err, errLock)
+		assert.Zero(t, w.called("/zip"))
+	})
+
+	t.Run("artifact が2つなら使わない", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld().withArtifact(t, normalVerdict())
+		second := w.artifacts[0]
+		second.id = 901
+		w.artifacts = append(w.artifacts, second)
 		_, err := readArtifact(w.api(), gateRun, 1)
 		require.ErrorIs(t, err, errLock)
 	})
 
 	t.Run("別の run の artifact は使わない", func(t *testing.T) {
 		t.Parallel()
-		w := okWorld().withArtifact(t, normalVerdict())
-		w.artifacts[0]["workflow_run"] = map[string]any{"id": 1}
-		_, err := readArtifact(w.api(), gateRun, 1)
+		body := `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": false, "workflow_run": {"id": 1}}]}`
+		_, err := readArtifact(api{g: &fixed{body: body}, base: testBase}, gateRun, 1)
 		require.ErrorIs(t, err, errLock)
 	})
 
-	t.Run("artifact が2つなら使わない", func(t *testing.T) {
-		t.Parallel()
-		w := okWorld().withArtifact(t, normalVerdict())
-		w.artifacts = append(w.artifacts, w.artifacts[0])
-		_, err := readArtifact(w.api(), gateRun, 1)
-		require.ErrorIs(t, err, errLock)
-	})
+	for name, body := range map[string]string{
+		"artifacts が null":    `{"total_count": 0, "artifacts": null}`,
+		"件数が total_count と違う": `{"total_count": 2, "artifacts": []}`,
+		"expired が無い":         `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "workflow_run": {"id": 700}}]}`,
+		"expired が null":      `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": null, "workflow_run": {"id": 700}}]}`,
+		"workflow_run が無い":    `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": false}]}`,
+		"id が無い":              `{"total_count": 1, "artifacts": [{"name": "promotion-lock-1", "expired": false, "workflow_run": {"id": 700}}]}`,
+	} {
+		t.Run(name+"なら読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			_, err := readArtifact(api{g: &fixed{body: body}, base: testBase}, gateRun, 1)
+			require.ErrorIs(t, err, errAPI)
+		})
+	}
 }
 
 func Test_decodeArtifact(t *testing.T) {
 	t.Parallel()
 
+	good := `{"pr":12,"head_sha":"` + headSHA + `","base_sha":"` + baseSHA + `","apply_run_id":500,"apply_run_attempt":1,"apply_head_sha":"` + baseSHA + `","mode":"normal"}`
+
 	t.Run("lockFile だけを持つ zip から組を読む", func(t *testing.T) {
 		t.Parallel()
-		w := okWorld().withArtifact(t, normalVerdict())
-		v, err := decodeArtifact(w.zip)
+		v, err := decodeArtifact(zipOf(t, map[string][]byte{lockFile: []byte(good)}))
 		require.NoError(t, err)
 		assert.Equal(t, normalVerdict(), v)
 	})
 
+	t.Run("zip でなければ読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		_, err := decodeArtifact([]byte("not a zip"))
+		require.ErrorIs(t, err, errAPI)
+	})
+
 	cases := map[string]func(t *testing.T) []byte{
-		"zip でなければ読めない": func(_ *testing.T) []byte { return []byte("not a zip") },
-		"別のファイルが混ざれば使わない": func(t *testing.T) []byte {
-			return zipOf(t, map[string][]byte{lockFile: []byte(`{}`), "x": []byte("y")})
+		"空の zip": func(t *testing.T) []byte { return zipOf(t, map[string][]byte{}) },
+		"別のファイルが混ざる": func(t *testing.T) []byte {
+			return zipOf(t, map[string][]byte{lockFile: []byte(good), "x": []byte("y")})
 		},
-		"未知の欄があれば使わない": func(t *testing.T) []byte {
-			return zipOf(t, map[string][]byte{lockFile: []byte(`{"pr":1,"extra":true}`)})
+		"有効な組に未知の欄が1つだけ在る": func(t *testing.T) []byte {
+			return zipOf(t, map[string][]byte{lockFile: []byte(good[:len(good)-1] + `,"extra":true}`)})
 		},
-		"apply の sha が base と違えば使わない": func(t *testing.T) []byte {
-			return zipOf(t, map[string][]byte{lockFile: []byte(`{"pr":12,"head_sha":"` + headSHA + `","base_sha":"` + baseSHA + `","apply_run_id":5,"apply_run_attempt":1,"apply_head_sha":"` + otherSHA + `","mode":"normal"}`)})
+		"JSON が null": func(t *testing.T) []byte { return zipOf(t, map[string][]byte{lockFile: []byte(`null`)}) },
+		"必須の値が欠ける": func(t *testing.T) []byte {
+			return zipOf(t, map[string][]byte{lockFile: []byte(`{"pr":12,"mode":"normal"}`)})
+		},
+		"apply の sha が base と違う": func(t *testing.T) []byte {
+			return zipOf(t, map[string][]byte{lockFile: []byte(strings.Replace(good, `"apply_head_sha":"`+baseSHA, `"apply_head_sha":"`+otherSHA, 1))})
 		},
 	}
 	for name, body := range cases {
-		t.Run(name, func(t *testing.T) {
+		t.Run(name+"なら受け付けない", func(t *testing.T) {
 			t.Parallel()
 			_, err := decodeArtifact(body(t))
-			require.Error(t, err)
+			require.ErrorIs(t, err, errLock)
 		})
 	}
 }

@@ -7,9 +7,12 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 )
 
 const goodCodeowners = "# 所有者\n.github/x.toml @owner-a\nscripts/ @owner-a\n"
@@ -27,6 +30,11 @@ func gateEnv(dir string) map[string]string {
 }
 
 func getenvOf(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
+
+// fixedNow は、M4 の窓の下限が testSince になる時刻（30時間後）を、UTC でない地域時刻で返す。
+func fixedNow() time.Time {
+	return time.Date(2026, 12, 13, 15, 0, 0, 0, time.FixedZone("JST", 9*3600))
+}
 
 func Test_run(t *testing.T) {
 	t.Parallel()
@@ -46,6 +54,23 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
 		assert.Contains(t, out.String(), "L3")
+	})
+
+	t.Run("merge-check の入口が受付の job の一覧を読めなければ 2、読めて失敗なら 1", func(t *testing.T) {
+		t.Parallel()
+		dir := writeDecl(t, goodCodeowners)
+		env := map[string]string{"GH_TOKEN": "t", "GITHUB_REPOSITORY": testRepo}
+		args := []string{"merge-check", "--pr", "12", "--head", headSHA}
+
+		broken := okWorld().withArtifact(t, normalVerdict())
+		broken.broken["/actions/runs/700/attempts"] = true
+		var out bytes.Buffer
+		assert.Equal(t, 2, run(args, getenvOf(env), broken, testRoot, dir, &out))
+
+		failed := okWorld().withArtifact(t, normalVerdict())
+		failed.jobs[key(gateRun, 1)][0].Conclusion = "cancelled"
+		out.Reset()
+		assert.Equal(t, 1, run(args, getenvOf(env), failed, testRoot, dir, &out))
 	})
 
 	t.Run("読み切れないときは 2", func(t *testing.T) {
@@ -92,10 +117,21 @@ func Test_declarations(t *testing.T) {
 		assert.Equal(t, testOwner, owner)
 	})
 
-	t.Run("branches.json が無ければ誤り", func(t *testing.T) {
+	t.Run("branches.json が無ければ、ファイルが無いことを辿れる誤り", func(t *testing.T) {
 		t.Parallel()
 		_, _, err := declarations(t.TempDir())
-		require.Error(t, err)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("admin の env を持つデプロイブランチが無ければ入力の誤り", func(t *testing.T) {
+		t.Parallel()
+		dir := writeDecl(t, goodCodeowners)
+		p := filepath.Join(dir, branchdecl.File)
+		data, err := os.ReadFile(p)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(p, []byte(strings.Replace(string(data), `"env": "admin"`, `"env": "other"`, 1)), 0o600))
+		_, _, err = declarations(dir)
+		require.ErrorIs(t, err, errUsage)
 	})
 }
 
@@ -182,8 +218,10 @@ func Test_runMergeCheck(t *testing.T) {
 	t.Run("照合が通れば、merge してよいと書く", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
-		require.NoError(t, runMergeCheck(okWorld().withArtifact(t, normalVerdict()).api(), []string{"--pr", "12", "--head", headSHA}, "admin", testOwner, &out))
+		w := okWorld().withArtifact(t, normalVerdict())
+		require.NoError(t, runMergeCheck(w.api(), []string{"--pr", "12", "--head", headSHA}, "admin", testOwner, fixedNow, &out))
 		assert.Contains(t, out.String(), "#12 を merge してよい")
+		assert.Equal(t, 1, w.called("created=%3E%3D2026-12-12T00%3A00%3A00Z"), "M4 の窓の下限は、時刻の30時間前を UTC の RFC 3339 で送る")
 	})
 
 	for name, args := range map[string][]string{
@@ -194,7 +232,7 @@ func Test_runMergeCheck(t *testing.T) {
 		t.Run(name+"なら入力の誤り", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
-			require.ErrorIs(t, runMergeCheck(okWorld().api(), args, "admin", testOwner, &out), errUsage)
+			require.ErrorIs(t, runMergeCheck(okWorld().api(), args, "admin", testOwner, fixedNow, &out), errUsage)
 		})
 	}
 }

@@ -8,7 +8,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -31,6 +30,8 @@ const (
 	applyRun  = int64(500)
 	gateRun   = int64(700)
 	testPR    = 12
+	// testSince は、M4 の窓の下限として merge-check が送る値の例。
+	testSince = "2026-12-12T00:00:00Z"
 )
 
 // editorconfig-checker-disable -- raw string の fixture は埋め込んだ JSON の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
@@ -49,7 +50,6 @@ const branchesJSON = `{
 
 // editorconfig-checker-enable
 
-// writeDecl は、branches.json と CODEOWNERS を dir に置きます。
 func writeDecl(t *testing.T, codeowners string) string {
 	t.Helper()
 	dir := t.TempDir()
@@ -59,7 +59,15 @@ func writeDecl(t *testing.T, codeowners string) string {
 	return dir
 }
 
-// apply は、偽の世界の1つの apply の run（最新の attempt）。
+// job は、偽の世界の1つの job。
+type job struct {
+	Name       string `json:"name"`
+	Status     string `json:"status"`
+	Conclusion string `json:"conclusion"`
+	RunAttempt int    `json:"run_attempt"`
+}
+
+// apply は、偽の世界の1つの apply の run（最新の attempt の状態）。
 type apply struct {
 	id         int64
 	attempt    int
@@ -76,33 +84,48 @@ type approval struct {
 	actor string
 }
 
-// world は、偽の GitHub の状態。tips は admin の先頭を読むたびに先頭から1つずつ返す（最後の値は繰り返す）。
+// artifact は、偽の世界の1つの artifact。
+type artifact struct {
+	id      int64
+	run     int64
+	name    string
+	expired bool
+	zip     []byte
+}
+
+// world は、偽の GitHub の状態。問いの形（path と query）が実の REST の使い方と違えば、読めない誤りを返す。
 type world struct {
-	tips      []string
+	tips      []string // admin の先頭を読むたびに先頭から1つずつ返す（最後の値は繰り返す）
 	tipReads  int
 	applies   map[string][]apply // admin の sha → push の apply の run
+	jobs      map[string][]job   // "<run>/<attempt>" → job。無ければ applies の最新の attempt から作る
 	pulls     []pull
+	onPulls   func(w *world) // PR の一覧を読んだ直後に状態を変える（割り込みの順序）
 	approvals []approval
-	active    map[string]int // status → apply の run の件数
+	active    map[string]int // status → その状態の apply の run（窓の外の古いもの）
+	windowed  []workflowRun  // created で絞る問いだけが返す apply の run
 	gateRuns  []workflowRun
-	gateJobOK bool
-	windowed  []workflowRun // created で絞る問いだけが返す apply の run
-	artifacts []map[string]any
-	zip       []byte
+	artifacts []artifact
 	broken    map[string]bool // path の頭 → 読めない
 	calls     []string
 }
 
 func okWorld() *world {
 	return &world{
-		tips:      []string{baseSHA},
-		applies:   map[string][]apply{baseSHA: {{id: applyRun, attempt: 1, status: "completed", conclusion: "success", identity: "success", workload: "success"}}},
-		pulls:     []pull{openPull(testPR, false)},
-		active:    map[string]int{},
-		gateRuns:  []workflowRun{{ID: gateRun, RunAttempt: 1, RunNumber: 3, HeadSHA: headSHA, Event: "pull_request", Path: ".github/workflows/" + gateWorkflow, Status: "completed", Conclusion: "success"}},
-		gateJobOK: true,
-		broken:    map[string]bool{},
+		tips:     []string{baseSHA},
+		applies:  map[string][]apply{baseSHA: {{id: applyRun, attempt: 1, status: "completed", conclusion: "success", identity: "success", workload: "success"}}},
+		jobs:     map[string][]job{key(gateRun, 1): {{Name: gateJob, Status: "completed", Conclusion: "success", RunAttempt: 1}}},
+		pulls:    []pull{openPull(testPR, false)},
+		active:   map[string]int{},
+		gateRuns: []workflowRun{gateRunOf(gateRun, 3, 1)},
+		broken:   map[string]bool{},
 	}
+}
+
+func key(run int64, attempt int) string { return fmt.Sprintf("%d/%d", run, attempt) }
+
+func gateRunOf(id int64, number, attempt int) workflowRun {
+	return workflowRun{ID: id, RunAttempt: attempt, RunNumber: number, HeadSHA: headSHA, Event: "pull_request", Path: ".github/workflows/" + gateWorkflow, Status: "completed", Conclusion: "success"}
 }
 
 func openPull(n int, draft bool) pull {
@@ -114,11 +137,15 @@ func openPull(n int, draft bool) pull {
 
 func (w *world) withArtifact(t *testing.T, v verdict) *world {
 	t.Helper()
+	w.artifacts = []artifact{artifactOf(t, 900, gateRun, 1, v)}
+	return w
+}
+
+func artifactOf(t *testing.T, id, run int64, attempt int, v verdict) artifact {
+	t.Helper()
 	data, err := json.Marshal(v)
 	require.NoError(t, err)
-	w.zip = zipOf(t, map[string][]byte{lockFile: data})
-	w.artifacts = []map[string]any{{"id": 900, "name": artifactPrefix + "1", "expired": false, "workflow_run": map[string]any{"id": gateRun}}}
-	return w
+	return artifact{id: id, run: run, name: artifactPrefix + strconv.Itoa(attempt), zip: zipOf(t, map[string][]byte{lockFile: data})}
 }
 
 func zipOf(t *testing.T, files map[string][]byte) []byte {
@@ -159,8 +186,7 @@ func (w *world) get(u string) ([]byte, string, error) {
 			return nil, "", xerrors.Wrapf(errAPI, "読めない %s", p.Path)
 		}
 	}
-	q := p.Query()
-	body, err := w.route(p.Path, q)
+	body, err := w.route(p.Path, p.Query())
 	if err != nil {
 		return nil, "", err
 	}
@@ -171,6 +197,18 @@ func (w *world) get(u string) ([]byte, string, error) {
 	return data, "", err
 }
 
+// want は、q がちょうど kv の組と per_page=100 であることを確かめます。
+func want(q url.Values, kv ...string) error {
+	exp := url.Values{"per_page": {"100"}}
+	for i := 0; i+1 < len(kv); i += 2 {
+		exp.Set(kv[i], kv[i+1])
+	}
+	if q.Encode() != exp.Encode() {
+		return xerrors.Wrapf(errAPI, "問いが違います: %s（期待 %s）", q.Encode(), exp.Encode())
+	}
+	return nil
+}
+
 func (w *world) route(path string, q url.Values) (any, error) {
 	switch {
 	case path == "/git/ref/heads/admin":
@@ -178,11 +216,18 @@ func (w *world) route(path string, q url.Values) (any, error) {
 		w.tipReads++
 		return map[string]any{"object": map[string]any{"sha": w.tips[i], "type": "commit"}}, nil
 	case path == "/actions/workflows/"+applyWorkflow+"/runs":
-		return w.applyRuns(q), nil
+		return w.applyRuns(q)
 	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/jobs"):
-		return w.jobs(path), nil
+		return w.jobsOf(path, q)
 	case path == "/pulls":
-		return w.pulls, nil
+		if err := want(q, "state", "open", "base", "admin"); err != nil {
+			return nil, err
+		}
+		ps := w.pulls
+		if w.onPulls != nil {
+			w.onPulls(w)
+		}
+		return ps, nil
 	case strings.HasPrefix(path, "/pulls/"):
 		n, _ := strconv.Atoi(strings.TrimPrefix(path, "/pulls/"))
 		for _, p := range w.pulls {
@@ -192,23 +237,25 @@ func (w *world) route(path string, q url.Values) (any, error) {
 		}
 		return nil, xerrors.Wrapf(errAPI, "#%d が無い", n)
 	case path == "/actions/workflows/"+recoveryWorkflow+"/runs":
-		var rs []workflowRun
-		for _, a := range w.approvals {
-			r := workflowRun{ID: a.id, RunAttempt: 1, Event: "workflow_dispatch", Path: ".github/workflows/" + recoveryWorkflow, Status: "completed", Conclusion: "success", DisplayTitle: a.title}
-			if a.actor != "" {
-				r.Actor = &struct {
-					Login string `json:"login"`
-				}{Login: a.actor}
-			}
-			rs = append(rs, r)
+		if err := want(q, "event", "workflow_dispatch", "status", "success"); err != nil {
+			return nil, err
 		}
-		return page(rs), nil
+		return page(w.approvalRuns()), nil
 	case path == "/actions/workflows/"+gateWorkflow+"/runs":
+		if err := want(q, "event", "pull_request", "head_sha", headSHA); err != nil {
+			return nil, err
+		}
 		return page(w.gateRuns), nil
-	case strings.HasSuffix(path, "/artifacts"):
-		return map[string]any{"total_count": len(w.artifacts), "artifacts": w.artifacts}, nil
-	case strings.HasSuffix(path, "/zip"):
-		return w.zip, nil
+	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/artifacts"):
+		return w.artifactList(path, q)
+	case strings.HasPrefix(path, "/actions/artifacts/") && strings.HasSuffix(path, "/zip"):
+		id, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(path, "/actions/artifacts/"), "/zip"), 10, 64)
+		for _, a := range w.artifacts {
+			if a.id == id {
+				return a.zip, nil
+			}
+		}
+		return nil, xerrors.Wrapf(errAPI, "artifact %d が無い", id)
 	}
 	return nil, xerrors.Wrapf(errAPI, "想定外の path %s", path)
 }
@@ -220,68 +267,95 @@ func page(rs []workflowRun) map[string]any {
 	return map[string]any{"total_count": len(rs), "workflow_runs": rs}
 }
 
-func (w *world) applyRuns(q url.Values) map[string]any {
-	active := func(s string) []workflowRun {
+func (w *world) approvalRuns() []workflowRun {
+	var rs []workflowRun
+	for _, a := range w.approvals {
+		r := workflowRun{ID: a.id, RunAttempt: 1, Event: "workflow_dispatch", Path: ".github/workflows/" + recoveryWorkflow, Status: "completed", Conclusion: "success", DisplayTitle: a.title}
+		if a.actor != "" {
+			r.Actor = &struct {
+				Login string `json:"login"`
+			}{Login: a.actor}
+		}
+		rs = append(rs, r)
+	}
+	return rs
+}
+
+func (w *world) applyRuns(q url.Values) (any, error) {
+	switch {
+	case q.Has("status"):
+		s := q.Get("status")
+		if err := want(q, "status", s); err != nil {
+			return nil, err
+		}
 		rs := make([]workflowRun, 0, w.active[s])
 		for i := 0; i < w.active[s]; i++ {
 			rs = append(rs, workflowRun{ID: int64(800 + i), RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: s})
 		}
-		return rs
-	}
-	if s := q.Get("status"); s != "" {
-		return page(active(s))
-	}
-	// created で絞る問いは、状態を問わず、窓の中の run（windowed）と待機中・実行中の run を返す。
-	if q.Get("created") != "" {
-		rs := slices.Clone(w.windowed)
-		for _, s := range activeStatuses {
-			rs = append(rs, active(s)...)
+		return page(rs), nil
+	case q.Has("created"):
+		if err := want(q, "created", ">="+testSince); err != nil {
+			return nil, err
 		}
-		return page(rs)
+		return page(w.windowed), nil
 	}
 	sha := q.Get("head_sha")
+	if err := want(q, "event", "push", "branch", "admin", "head_sha", sha); err != nil {
+		return nil, err
+	}
 	var rs []workflowRun
 	for _, a := range w.applies[sha] {
-		rs = append(rs, workflowRun{ID: a.id, RunAttempt: a.attempt, HeadSHA: sha, HeadBranch: q.Get("branch"), Event: "push", Path: ".github/workflows/" + applyWorkflow, Status: a.status, Conclusion: a.conclusion})
+		rs = append(rs, workflowRun{ID: a.id, RunAttempt: a.attempt, HeadSHA: sha, HeadBranch: "admin", Event: "push", Path: ".github/workflows/" + applyWorkflow, Status: a.status, Conclusion: a.conclusion})
 	}
-	return page(rs)
+	return page(rs), nil
 }
 
-func (w *world) jobs(path string) map[string]any {
-	type job struct {
-		Name       string `json:"name"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		RunAttempt int    `json:"run_attempt"`
+// jobsOf は、run と attempt の job を返します。jobs に組が在ればそれを、無ければ applies の最新の attempt から作る。
+func (w *world) jobsOf(path string, q url.Values) (any, error) {
+	if err := want(q); err != nil {
+		return nil, err
 	}
-	parts := strings.Split(path, "/") // /actions/runs/<id>/attempts/<n>/jobs
+	parts := strings.Split(path, "/") // ["", actions, runs, <id>, attempts, <n>, jobs]
+	if len(parts) != 7 || parts[4] != "attempts" {
+		return nil, xerrors.Wrapf(errAPI, "想定外の path %s", path)
+	}
 	id, _ := strconv.ParseInt(parts[3], 10, 64)
 	attempt, _ := strconv.Atoi(parts[5])
-	var js []job
-	if id == gateRun {
-		c := "failure"
-		if w.gateJobOK {
-			c = "success"
-		}
-		js = append(js, job{Name: gateJob, Status: "completed", Conclusion: c, RunAttempt: attempt})
-	}
-	for _, as := range w.applies {
-		for _, a := range as {
-			if a.id != id {
-				continue
-			}
-			if a.identity != "" {
-				js = append(js, job{Name: "apply-admin-identity", Status: "completed", Conclusion: a.identity, RunAttempt: attempt})
-			}
-			if a.workload != "" {
-				js = append(js, job{Name: "apply-admin-workload", Status: "completed", Conclusion: a.workload, RunAttempt: attempt})
+	js, ok := w.jobs[key(id, attempt)]
+	if !ok {
+		for _, as := range w.applies {
+			for _, a := range as {
+				if a.id != id || a.attempt != attempt {
+					continue
+				}
+				if a.identity != "" {
+					js = append(js, job{Name: "apply-admin-identity", Status: "completed", Conclusion: a.identity, RunAttempt: attempt})
+				}
+				if a.workload != "" {
+					js = append(js, job{Name: "apply-admin-workload", Status: "completed", Conclusion: a.workload, RunAttempt: attempt})
+				}
 			}
 		}
 	}
 	if js == nil {
 		js = []job{}
 	}
-	return map[string]any{"total_count": len(js), "jobs": js}
+	return map[string]any{"total_count": len(js), "jobs": js}, nil
+}
+
+func (w *world) artifactList(path string, q url.Values) (any, error) {
+	run, _ := strconv.ParseInt(strings.TrimSuffix(strings.TrimPrefix(path, "/actions/runs/"), "/artifacts"), 10, 64)
+	name := q.Get("name")
+	if err := want(q, "name", name); err != nil {
+		return nil, err
+	}
+	list := []map[string]any{}
+	for _, a := range w.artifacts {
+		if a.run == run && a.name == name {
+			list = append(list, map[string]any{"id": a.id, "name": a.name, "expired": a.expired, "workflow_run": map[string]any{"id": a.run}})
+		}
+	}
+	return map[string]any{"total_count": len(list), "artifacts": list}, nil
 }
 
 // called は、path を含む URL が読まれた回数を返します。

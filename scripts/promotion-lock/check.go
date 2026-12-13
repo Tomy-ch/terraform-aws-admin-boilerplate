@@ -155,8 +155,12 @@ func gateVerdict(a api, r request) (verdict, error) {
 	if last == nil || last.RunAttempt < 1 {
 		return verdict{}, xerrors.Wrapf(errLock, "M1: head %s の受付の run がありません", r.head)
 	}
-	if ok, err := jobSucceeded(a, last.ID, last.RunAttempt, gateJob); err != nil || !ok {
-		return verdict{}, xerrors.Wrapf(errLock, "M1: 受付の run %d・attempt %d の %s が成功していません（%v）", last.ID, last.RunAttempt, gateJob, err)
+	ok, err := jobSucceeded(a, last.ID, last.RunAttempt, gateJob)
+	if err != nil {
+		return verdict{}, err
+	}
+	if !ok {
+		return verdict{}, xerrors.Wrapf(errLock, "M1: 受付の run %d・attempt %d の %s が成功していません", last.ID, last.RunAttempt, gateJob)
 	}
 	return readArtifact(a, last.ID, last.RunAttempt)
 }
@@ -168,11 +172,11 @@ func jobSucceeded(a api, runID int64, attempt int, name string) (bool, error) {
 	if err := a.one(path, &p); err != nil {
 		return false, err
 	}
-	if p.TotalCount == nil || *p.TotalCount != len(p.Jobs) {
+	if p.TotalCount == nil || p.Jobs == nil || *p.TotalCount != len(*p.Jobs) {
 		return false, xerrors.Wrapf(errAPI, "%s の job を読み切れません", path)
 	}
 	n, ok := 0, false
-	for _, j := range p.Jobs {
+	for _, j := range *p.Jobs {
 		if j.Name == name {
 			n++
 			ok = j.RunAttempt == attempt && j.Status == "completed" && j.Conclusion == "success"
@@ -186,11 +190,11 @@ func readArtifact(a api, runID int64, attempt int) (verdict, error) {
 	name := artifactPrefix + strconv.Itoa(attempt)
 	var list struct {
 		TotalCount *int `json:"total_count"`
-		Artifacts  []struct {
+		Artifacts  *[]struct {
 			ID          int64  `json:"id"`
 			Name        string `json:"name"`
-			Expired     bool   `json:"expired"`
-			WorkflowRun struct {
+			Expired     *bool  `json:"expired"`
+			WorkflowRun *struct {
 				ID int64 `json:"id"`
 			} `json:"workflow_run"`
 		} `json:"artifacts"`
@@ -198,11 +202,17 @@ func readArtifact(a api, runID int64, attempt int) (verdict, error) {
 	if err := a.one(fmt.Sprintf("/actions/runs/%d/artifacts?%s", runID, url.Values{"name": {name}, "per_page": {"100"}}.Encode()), &list); err != nil {
 		return verdict{}, err
 	}
-	if list.TotalCount == nil || *list.TotalCount != 1 || len(list.Artifacts) != 1 {
-		return verdict{}, xerrors.Wrapf(errLock, "M1: run %d の artifact %s がちょうど1つではありません", runID, name)
+	if list.TotalCount == nil || list.Artifacts == nil || *list.TotalCount != len(*list.Artifacts) {
+		return verdict{}, xerrors.Wrapf(errAPI, "run %d の artifact の一覧を読み切れません", runID)
 	}
-	art := list.Artifacts[0]
-	if art.Name != name || art.Expired || art.WorkflowRun.ID != runID {
+	if len(*list.Artifacts) != 1 {
+		return verdict{}, xerrors.Wrapf(errLock, "M1: run %d の artifact %s がちょうど1つではありません（%d 件）", runID, name, len(*list.Artifacts))
+	}
+	art := (*list.Artifacts)[0]
+	if art.ID < 1 || art.Expired == nil || art.WorkflowRun == nil {
+		return verdict{}, xerrors.Wrapf(errAPI, "run %d の artifact %s の記録が欠けています", runID, name)
+	}
+	if art.Name != name || *art.Expired || art.WorkflowRun.ID != runID {
 		return verdict{}, xerrors.Wrapf(errLock, "M1: run %d の artifact %s を使えません（期限切れか、別の run のもの）", runID, name)
 	}
 	body, err := a.raw(fmt.Sprintf("/actions/artifacts/%d/zip", art.ID))

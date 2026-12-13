@@ -49,12 +49,37 @@ func Test_httpGetter_get(t *testing.T) {
 		require.ErrorIs(t, err, errAPI)
 	})
 
-	t.Run("deadline を過ぎていれば送らない", func(t *testing.T) {
+	t.Run("要求に deadline を付け、過ぎていれば送らない", func(t *testing.T) {
 		t.Parallel()
-		_, _, err := httpGetter{client: http.DefaultClient, token: "tok", deadline: time.Now().Add(-time.Second)}.get("http://127.0.0.1:1/")
+		deadline := time.Now().Add(-time.Second)
+		rt := &recordTrip{}
+		_, _, err := httpGetter{client: &http.Client{Transport: rt}, token: "tok", deadline: deadline}.get("https://x/")
 		require.ErrorIs(t, err, errAPI)
+		got, ok := rt.deadline()
+		if ok {
+			assert.True(t, got.Equal(deadline), "要求の context の deadline は httpGetter の deadline")
+		}
+		assert.Zero(t, rt.sent, "deadline を過ぎた要求は、応答を受け取らない")
 	})
 }
+
+// recordTrip は、要求の context の deadline を記録し、context が生きていれば 200 を返す RoundTripper。
+type recordTrip struct {
+	at   time.Time
+	ok   bool
+	sent int
+}
+
+func (r *recordTrip) RoundTrip(req *http.Request) (*http.Response, error) {
+	r.at, r.ok = req.Context().Deadline()
+	if err := req.Context().Err(); err != nil {
+		return nil, err
+	}
+	r.sent++
+	return &http.Response{StatusCode: http.StatusOK, Body: http.NoBody, Header: http.Header{}}, nil
+}
+
+func (r *recordTrip) deadline() (time.Time, bool) { return r.at, r.ok }
 
 func Test_api_one(t *testing.T) {
 	t.Parallel()

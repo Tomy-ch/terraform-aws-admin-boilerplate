@@ -2189,6 +2189,18 @@ func Test_checkDetection(t *testing.T) {
 		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "受付の job deploy-source-check-admin を置いてください")
 	})
 
+	t.Run("入口（check）は、deploy-gate-<env>.yaml のファイル名から env を取り、その名前の workflow の plan の job にだけ受付の job を認める", func(t *testing.T) {
+		t.Parallel()
+
+		src := lockPlan(goodLock...)
+		_, gateFindings := check("deploy-gate-admin.yaml", src, testEnvs)
+		assert.NotContains(t, messages(gateFindings), "needs の deploy-source-check-admin は")
+		_, otherFindings := check("terraform-gates.yaml", src, testEnvs)
+		assert.Contains(t, messages(otherFindings), "needs の deploy-source-check-admin は")
+		_, stgFindings := check("deploy-gate-stg.yaml", src, testEnvs)
+		assert.Contains(t, messages(stgFindings), "needs の deploy-source-check-admin は", "env が stg の workflow では、admin の受付の job を待てない")
+	})
+
 	t.Run("make promotion-lock-gate を走らせない出所の検査の job は、受付の job として待てない", func(t *testing.T) {
 		t.Parallel()
 

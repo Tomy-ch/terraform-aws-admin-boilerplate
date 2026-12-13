@@ -7,6 +7,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 func Test_tip(t *testing.T) {
@@ -33,15 +35,25 @@ func Test_runs(t *testing.T) {
 
 	t.Run("1頁の run の一覧を返す", func(t *testing.T) {
 		t.Parallel()
-		rs, err := runs(okWorld().api(), applyWorkflow, url.Values{"head_sha": {baseSHA}, "branch": {"admin"}})
+		rs, err := runs(okWorld().api(), applyWorkflow, url.Values{"event": {"push"}, "head_sha": {baseSHA}, "branch": {"admin"}})
 		require.NoError(t, err)
 		require.Len(t, rs, 1)
 		assert.Equal(t, applyRun, rs[0].ID)
 	})
 
-	t.Run("total_count と件数が合わなければ読み切れない", func(t *testing.T) {
+	t.Run("行が完全でも、total_count と件数が合わなければ読み切れない", func(t *testing.T) {
 		t.Parallel()
-		g := &fixed{body: `{"total_count": 2, "workflow_runs": [{"id": 1}]}`}
+		g := &fixed{body: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`}
+		_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
+		require.ErrorIs(t, err, errAPI)
+	})
+
+	t.Run("2頁目で total_count が変われば読み切れない", func(t *testing.T) {
+		t.Parallel()
+		g := &paged{pages: map[string]string{
+			testBase + "/actions/workflows/" + applyWorkflow + "/runs?per_page=100": `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+			"https://api.test/next": `{"total_count": 3, "workflow_runs": [` + runRow(2) + `]}`,
+		}}
 		_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
 		require.ErrorIs(t, err, errAPI)
 	})
@@ -66,15 +78,17 @@ func Test_runs(t *testing.T) {
 		require.ErrorIs(t, err, errAPI)
 	})
 
-	t.Run("次の頁をたどって全件を読む", func(t *testing.T) {
+	t.Run("Link が指す次の頁をたどって全件を読む", func(t *testing.T) {
 		t.Parallel()
-		row := func(id int) string {
-			return fmt.Sprintf(`{"id": %d, "run_attempt": 1, "status": "completed", "path": ".github/workflows/%s"}`, id, applyWorkflow)
-		}
-		g := &paged{pages: []string{`{"total_count": 2, "workflow_runs": [` + row(1) + `]}`, `{"total_count": 2, "workflow_runs": [` + row(2) + `]}`}}
+		first := testBase + "/actions/workflows/" + applyWorkflow + "/runs?per_page=100"
+		g := &paged{pages: map[string]string{
+			first:                   `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+			"https://api.test/next": `{"total_count": 2, "workflow_runs": [` + runRow(2) + `]}`,
+		}}
 		rs, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
 		require.NoError(t, err)
-		assert.Len(t, rs, 2)
+		assert.Equal(t, []int64{1, 2}, []int64{rs[0].ID, rs[1].ID})
+		assert.Equal(t, []string{first, "https://api.test/next"}, g.calls)
 	})
 }
 
@@ -257,21 +271,29 @@ func Test_noActiveApply(t *testing.T) {
 
 	t.Run("待機中・実行中の apply が無ければ通す", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, noActiveApply(okWorld().api(), "2026-12-12T00:00:00Z"))
+		require.NoError(t, noActiveApply(okWorld().api(), testSince))
 	})
 
 	t.Run("窓の中に完了していない run が在れば通さない（状態ごとの問いの間に状態を移った run）", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "in_progress"}}
-		require.ErrorIs(t, noActiveApply(w.api(), "2026-12-12T00:00:00Z"), errLock)
+		require.ErrorIs(t, noActiveApply(w.api(), testSince), errLock)
+	})
+
+	t.Run("窓の外の待機中の run は、状態ごとの問いだけが拾う", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.active["waiting"] = 1
+		require.ErrorIs(t, noActiveApply(w.api(), testSince), errLock)
+		assert.Equal(t, 1, w.called("status=waiting"))
 	})
 
 	t.Run("窓の中の run がすべて完了なら通す", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		w.windowed = []workflowRun{{ID: 801, RunAttempt: 1, Path: ".github/workflows/" + applyWorkflow, Status: "completed"}}
-		require.NoError(t, noActiveApply(w.api(), "2026-12-12T00:00:00Z"))
+		require.NoError(t, noActiveApply(w.api(), testSince))
 	})
 
 	for _, s := range activeStatuses {
@@ -279,25 +301,32 @@ func Test_noActiveApply(t *testing.T) {
 			t.Parallel()
 			w := okWorld()
 			w.active[s] = 1
-			require.ErrorIs(t, noActiveApply(w.api(), "2026-12-12T00:00:00Z"), errLock)
+			require.ErrorIs(t, noActiveApply(w.api(), testSince), errLock)
 		})
 	}
 }
 
-// paged は、呼ばれるたびに pages を順に返し、最後の頁のほかは次の頁を持つ getter。
+// paged は、URL ごとの頁を返す getter。最初の頁（next でない URL）だけが、次の頁 https://api.test/next を持つ。
 type paged struct {
-	pages []string
-	n     int
+	pages map[string]string
+	calls []string
 }
 
-func (p *paged) get(string) ([]byte, string, error) {
-	body := p.pages[p.n]
-	p.n++
+func (p *paged) get(u string) ([]byte, string, error) {
+	p.calls = append(p.calls, u)
+	body, ok := p.pages[u]
+	if !ok {
+		return nil, "", xerrors.Wrapf(errAPI, "想定外の URL %s", u)
+	}
 	next := ""
-	if p.n < len(p.pages) {
+	if u != "https://api.test/next" {
 		next = "https://api.test/next"
 	}
 	return []byte(body), next, nil
+}
+
+func runRow(id int) string {
+	return fmt.Sprintf(`{"id": %d, "run_attempt": 1, "status": "completed", "path": ".github/workflows/%s"}`, id, applyWorkflow)
 }
 
 // fixed は、どの URL にも同じ本体を返す getter。

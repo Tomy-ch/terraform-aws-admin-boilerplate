@@ -42,9 +42,6 @@ const (
 // job の実行を6時間までに限る。
 const activeWindow = 30 * time.Hour
 
-// now は、テストが差し替える時刻。
-var now = time.Now
-
 var (
 	errUsage = xerrors.New("入力が誤っています")
 	errWrite = xerrors.New("出力先に書けません")
@@ -93,7 +90,7 @@ func dispatch(args []string, getenv func(string) string, g getter, root, dir str
 	case "gate":
 		return runGate(a, args[1:], getenv, branch, owner, out)
 	case "merge-check":
-		return runMergeCheck(a, args[1:], branch, owner, out)
+		return runMergeCheck(a, args[1:], branch, owner, time.Now, out)
 	default:
 		return xerrors.Wrapf(errUsage, "subcommand %q を知りません", args[0])
 	}
@@ -196,7 +193,7 @@ func runGate(a api, args []string, getenv func(string) string, branch, owner str
 	return appendFile(getenv("GITHUB_STEP_SUMMARY"), text)
 }
 
-func runMergeCheck(a api, args []string, branch, owner string, out io.Writer) error {
+func runMergeCheck(a api, args []string, branch, owner string, now func() time.Time, out io.Writer) error {
 	fs := flag.NewFlagSet("merge-check", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	pr := fs.Int("pr", 0, "")

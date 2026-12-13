@@ -80,7 +80,7 @@ type runsPage struct {
 
 type jobsPage struct {
 	TotalCount *int `json:"total_count"`
-	Jobs       []struct {
+	Jobs       *[]struct {
 		Name       string `json:"name"`
 		Status     string `json:"status"`
 		Conclusion string `json:"conclusion"`
