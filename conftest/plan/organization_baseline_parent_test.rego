@@ -15,7 +15,7 @@ decl := {"organization_baseline": {"organization": org, "governance_policy": gov
 prefix := "arn:aws:organizations::123456789012:"
 
 body := {"Version": "2012-10-17", "Statement": [
-	{"Sid": "CreateOrganizationalUnits", "Effect": "Allow", "Action": "organizations:CreateOrganizationalUnit", "Resource": [concat("", [prefix, "root/o-exampleorg1/r-ab12"]), concat("", [prefix, "ou/o-exampleorg1/ou-ab12-wrk00001"])]},
+	{"Sid": "CreateOrganizationalUnits", "Effect": "Allow", "Action": "organizations:CreateOrganizationalUnit", "Resource": [concat("", [prefix, "root/o-exampleorg1/r-ab12"]), concat("", [prefix, "ou/o-exampleorg1/ou-ab12-00000001"])]},
 	{"Sid": "MoveMemberAccountParents", "Effect": "Allow", "Action": "organizations:MoveAccount", "Resource": [concat("", [prefix, "root/o-exampleorg1/r-ab12"]), concat("", [prefix, "ou/o-exampleorg1/ou-ab12-npd00001"])]},
 	{"Sid": "MoveMemberAccounts", "Effect": "Allow", "Action": "organizations:MoveAccount", "Resource": [concat("", [prefix, "account/o-exampleorg1/*"])]},
 ]}
@@ -43,7 +43,7 @@ has(msgs, id) if {
 }
 
 test_pass_child_ou_under_promoted_parent if {
-	count(p.deny) == 0 with input as file([new_ou("ou-ab12-wrk00001")], ok_prior) with data.policy_plan as decl
+	count(p.deny) == 0 with input as file([new_ou("ou-ab12-00000001")], ok_prior) with data.policy_plan as decl
 }
 
 test_pass_ou_under_root if {
@@ -83,8 +83,8 @@ test_violation_pattern_resource_not_parent if {
 }
 
 test_violation_conditioned_allow_not_parent if {
-	conditioned := {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "organizations:CreateOrganizationalUnit", "Resource": concat("", [prefix, "ou/o-exampleorg1/ou-ab12-wrk00001"]), "Condition": {"Bool": {"aws:SecureTransport": "true"}}}]}
-	has(p.deny, "[PLAN-OBP-02]") with input as file([new_ou("ou-ab12-wrk00001")], prior(json.marshal(conditioned))) with data.policy_plan as decl
+	conditioned := {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "organizations:CreateOrganizationalUnit", "Resource": concat("", [prefix, "ou/o-exampleorg1/ou-ab12-00000001"]), "Condition": {"Bool": {"aws:SecureTransport": "true"}}}]}
+	has(p.deny, "[PLAN-OBP-02]") with input as file([new_ou("ou-ab12-00000001")], prior(json.marshal(conditioned))) with data.policy_plan as decl
 }
 
 test_violation_account_moved_to_unallowed_parent if {
@@ -98,21 +98,21 @@ test_pass_account_update_without_move if {
 }
 
 test_violation_replace_includes_create if {
-	replaced := change(ou_addr, "aws_organizations_organizational_unit", ["delete", "create"], {"parent_id": "ou-ab12-wrk00001"}, {"parent_id": "ou-ab12-zzz00001"}, {})
+	replaced := change(ou_addr, "aws_organizations_organizational_unit", ["delete", "create"], {"parent_id": "ou-ab12-00000001"}, {"parent_id": "ou-ab12-zzz00001"}, {})
 	has(p.deny, "[PLAN-OBP-02]") with input as file([replaced], ok_prior) with data.policy_plan as decl
 }
 
 test_violation_prior_governance_missing if {
 	no_gov := {"values": {"root_module": {"resources": [{"address": org, "mode": "managed", "type": "aws_organizations_organization", "values": org_values}]}}}
-	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-wrk00001")], no_gov) with data.policy_plan as decl
+	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-00000001")], no_gov) with data.policy_plan as decl
 }
 
 test_violation_prior_governance_unreadable if {
-	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-wrk00001")], prior("{")) with data.policy_plan as decl
+	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-00000001")], prior("{")) with data.policy_plan as decl
 }
 
 test_violation_governance_not_declared if {
-	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-wrk00001")], ok_prior) with data.policy_plan as {"organization_baseline": {"organization": org}}
+	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-00000001")], ok_prior) with data.policy_plan as {"organization_baseline": {"organization": org}}
 }
 
 # 段4 の組織を作る plan と、mock の reference の入力は、変更前の state に組織が無い。
@@ -123,8 +123,8 @@ test_pass_no_prior_organization if {
 
 # 末尾の ID が同じでも、別の組織の OU の ARN は親を許さない。
 test_violation_same_tail_other_organization if {
-	other := {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "organizations:CreateOrganizationalUnit", "Resource": [concat("", [prefix, "ou/o-otherorg22/ou-ab12-wrk00001"])]}]}
-	has(p.deny, "[PLAN-OBP-02]") with input as file([new_ou("ou-ab12-wrk00001")], prior(json.marshal(other))) with data.policy_plan as decl
+	other := {"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Action": "organizations:CreateOrganizationalUnit", "Resource": [concat("", [prefix, "ou/o-otherorg22/ou-ab12-00000001"])]}]}
+	has(p.deny, "[PLAN-OBP-02]") with input as file([new_ou("ou-ab12-00000001")], prior(json.marshal(other))) with data.policy_plan as decl
 }
 
 # 権限を移す最初の変更は、変更前の state に組織の構成の policy が無くても、OU とアカウントを変えなければ通す。
@@ -135,7 +135,7 @@ test_pass_no_prior_governance_without_targets if {
 
 # 組織の宣言が欠けるかずれると、変更前の組織が在る plan を見落とさず落とす。
 test_violation_organization_not_declared if {
-	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-wrk00001")], ok_prior) with data.policy_plan as {"organization_baseline": {"governance_policy": gov}}
+	has(p.deny, "[PLAN-OBP-00]") with input as file([new_ou("ou-ab12-00000001")], ok_prior) with data.policy_plan as {"organization_baseline": {"governance_policy": gov}}
 }
 
 test_violation_organization_address_moved if {
@@ -179,7 +179,7 @@ has_reason(msgs, id, reason) if {
 # 組織が既に在る（変更が変更前の値を持つ）のに、変更前の state から組織を読めなければ落とす。
 test_violation_prior_state_unreadable if {
 	existing := change(org, "aws_organizations_organization", ["no-op"], org_values, org_values, {})
-	msgs := p.deny with input as file([existing, new_ou("ou-ab12-wrk00001")], {}) with data.policy_plan as decl
+	msgs := p.deny with input as file([existing, new_ou("ou-ab12-00000001")], {}) with data.policy_plan as decl
 	has_reason(msgs, "[PLAN-OBP-00]", "変更前の state（prior_state.values）から読めません")
 }
 
