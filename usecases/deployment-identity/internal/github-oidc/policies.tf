@@ -233,7 +233,7 @@ locals {
   # 委任管理者の指定の読み取りは、plan と apply-identity の role が共有する3つ目の読み取りの policy に置く（決定7・21）。
   governance_read_3_policy_name = "${var.name_prefix}-ci-governance-read-3"
   governance_read_3_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_3_policy_name}"] : a if local.management]
-  shared_read_policy_arns       = concat(local.governance_read_policy_arns, local.governance_read_2_policy_arns, local.governance_read_3_policy_arns)
+  shared_read_policy_arns       = concat(local.governance_read_policy_arns, local.governance_read_2_policy_arns, local.governance_read_3_policy_arns, local.service_read_policy_arns)
   # IAM Identity Center の permission set と割当の作成と設定と読み取り（決定7・21）。
   governance_3_policy_name = "${var.name_prefix}-ci-apply-identity-governance-3"
   governance_3_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_3_policy_name}"] : a if local.management]
@@ -243,9 +243,9 @@ locals {
   governance_4_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_4_policy_name}"] : a if local.management]
 
   managed_policy_arns = {
-    apply_identity = concat(local.apply_identity_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_3_policy_arns : [], local.ec2_report ? local.governance_4_policy_arns : [])
+    apply_identity = concat(local.apply_identity_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_3_policy_arns : [], local.ec2_report ? local.governance_4_policy_arns : [], local.service_read_policy_arns)
     apply          = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns)
-    plan           = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_read_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_read_2_policy_arns : [])
+    plan           = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_read_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_read_2_policy_arns : [], local.service_read_policy_arns)
     integration    = local.replica_policy_arns.integration
     cleanup        = local.replica_policy_arns.cleanup
   }
@@ -1427,6 +1427,7 @@ locals {
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     # メンバーアカウントの identity root は、log-archive の ID を共有の parameter から読む（repository-wide/ADR-0605 決定2）。
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
+    local.service_manage_statements,
   )
 
   # 検証の role（deployment-identity/ADR-0201 決定23）と掃除の role（同 決定24）。
