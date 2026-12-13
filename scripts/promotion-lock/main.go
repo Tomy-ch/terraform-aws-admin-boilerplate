@@ -1,4 +1,4 @@
-// promotion-lock は、admin のデプロイブランチへの昇格を1件ずつ受け付けます（ADR-0603 の admin の受付の決定、ADR-0601
+// promotion-lock は、admin のデプロイブランチへの昇格を1件ずつ受け付けます（ADR-0603 決定40〜42、ADR-0601
 // 決定19）。
 //
 //	promotion-lock gate
@@ -38,8 +38,9 @@ const (
 	codeownersRel = ".github/CODEOWNERS"
 )
 
-// activeWindow は、M4 で状態を絞らずに読む apply の run の作成の幅。GitHub は workflow の run の実行を35日までに限る。
-// 再実行がそれより前に作られた run に及ぶ場合は、状態ごとの問いだけが拾う（ADR-0603 の保証しないこと）。
+// activeWindow は、M4 で状態を絞らずに読む apply の run の作成の幅。GitHub の文書の workflow の run の実行の上限に合わせた
+// 値で、上限が実際にこの値であることは確かめていない。それより前に作られた run の再実行は、状態ごとの問いだけが拾う
+// （ADR-0603 の保証範囲の「保証しないこと」）。
 const activeWindow = 35 * 24 * time.Hour
 
 var (
@@ -53,11 +54,11 @@ var (
 func main() {
 	log.SetFlags(0)
 	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
-	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", os.Stdout))
+	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", time.Now, os.Stdout))
 }
 
-func run(args []string, getenv func(string) string, g getter, root, dir string, out io.Writer) int {
-	err := dispatch(args, getenv, g, root, dir, out)
+func run(args []string, getenv func(string) string, g getter, root, dir string, now func() time.Time, out io.Writer) int {
+	err := dispatch(args, getenv, g, root, dir, now, out)
 	switch {
 	case err == nil:
 		return 0
@@ -70,7 +71,7 @@ func run(args []string, getenv func(string) string, g getter, root, dir string, 
 	}
 }
 
-func dispatch(args []string, getenv func(string) string, g getter, root, dir string, out io.Writer) error {
+func dispatch(args []string, getenv func(string) string, g getter, root, dir string, now func() time.Time, out io.Writer) error {
 	if len(args) == 0 {
 		return xerrors.Wrap(errUsage, "subcommand（gate か merge-check）がありません")
 	}
@@ -90,7 +91,7 @@ func dispatch(args []string, getenv func(string) string, g getter, root, dir str
 	case "gate":
 		return runGate(a, args[1:], getenv, branch, owner, out)
 	case "merge-check":
-		return runMergeCheck(a, args[1:], branch, owner, time.Now, out)
+		return runMergeCheck(a, args[1:], branch, owner, now, out)
 	default:
 		return xerrors.Wrapf(errUsage, "subcommand %q を知りません", args[0])
 	}

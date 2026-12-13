@@ -165,7 +165,8 @@ func gateVerdict(a api, r request) (verdict, error) {
 	return readArtifact(a, last.ID, last.RunAttempt)
 }
 
-// jobSucceeded は、run の attempt で、name の job がちょうど1つ在り success であるかを返します。
+// jobSucceeded は、run の attempt で、name の job が success であるかを返します。name の job が2つ以上在るか、その attempt
+// が問いと違えば、どれが対象かを決められないので読めない誤りにする（承認で置き換えられる不成功と区別する）。
 func jobSucceeded(a api, runID int64, attempt int, name string) (bool, error) {
 	var p jobsPage
 	path := fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs?per_page=100", runID, attempt)
@@ -181,9 +182,15 @@ func jobSucceeded(a api, runID int64, attempt int, name string) (bool, error) {
 			return false, xerrors.Wrapf(errAPI, "%s の job の記録が欠けています", path)
 		}
 		if j.Name == name {
+			if j.RunAttempt != attempt {
+				return false, xerrors.Wrapf(errAPI, "%s の %s の attempt が %d です", path, name, j.RunAttempt)
+			}
 			n++
-			ok = j.RunAttempt == attempt && j.Status == "completed" && j.Conclusion == "success"
+			ok = j.Status == "completed" && j.Conclusion == "success"
 		}
+	}
+	if n > 1 {
+		return false, xerrors.Wrapf(errAPI, "%s に %s が %d 件あります", path, name, n)
 	}
 	return n == 1 && ok, nil
 }
