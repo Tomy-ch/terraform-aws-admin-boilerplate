@@ -1908,7 +1908,7 @@ listing_holder_count_message(n) := sprintf("%s（%d 文）", [listing_holder_mes
 
 # 宣言に image-registry の頁が残ったまま、plan から頁だけが無いと、一覧の文は0文と読む。
 test_violation_listing_holder_page_missing if {
-	pages_without_registry := array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(access_part, ops_changes))
+	pages_without_registry := array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(array.concat(access_part, [attachment(4, integration_name)]), ops_changes))
 	fixture.has(listing_holder_count_message(0), messages_for(fixture.plan(array.concat(base(valid), pages_without_registry))))
 }
 
