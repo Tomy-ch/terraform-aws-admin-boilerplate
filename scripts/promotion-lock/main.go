@@ -86,7 +86,7 @@ func dispatch(args []string, getenv func(string) string, g getter, root, dir str
 	if err != nil {
 		return err
 	}
-	a := api{g: g, base: root + "/repos/" + repo}
+	a := newAPI(g, root, repo)
 	switch args[0] {
 	case "gate":
 		return runGate(a, args[1:], getenv, branch, owner, out)
