@@ -23,6 +23,15 @@ variables {
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
   provision_service            = false
+  organization = {
+    id                       = "o-exampleorg1"
+    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+    member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+    policy_types             = ["SERVICE_CONTROL_POLICY"]
+  }
 }
 
 run "accepts_boundary_inputs" {
@@ -31,6 +40,7 @@ run "accepts_boundary_inputs" {
   variables {
     project                      = "abcdefghijklmnopqrstuvwxyz0123456"
     env                          = "log-archive"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     github                       = { owner = "abbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbc", owner_id = "1", repository = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr", repository_id = "1" }
@@ -45,11 +55,129 @@ run "accepts_boundary_inputs" {
   }
 }
 
+run "rejects_organization_outside_admin" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_missing_organization_in_admin" {
+  command = plan
+
+  variables {
+    organization = null
+  }
+
+  expect_failures = [var.organization]
+}
+
+# OU の ARN だけ別の管理アカウント。
+run "rejects_organization_other_management_account" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::999999999999:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+# メンバーの ARN だけ別の partition。
+run "rejects_organization_other_partition" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+# policy の ARN だけ別の組織 ID。
+run "rejects_organization_other_organization" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-otherorg22/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+# 管理アカウントの ARN の末尾が、アカウントの欄と違う。
+run "rejects_management_account_arn_other_target" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+# OU の欄に Root の ARN。
+run "rejects_organization_root_as_ou" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
 run "accepts_dev" {
   command = plan
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -60,6 +188,7 @@ run "accepts_stg" {
 
   variables {
     env                          = "stg"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -70,6 +199,7 @@ run "accepts_prd" {
 
   variables {
     env                          = "prd"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -371,6 +501,7 @@ run "accepts_security" {
 
   variables {
     env                          = "security"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     management_account_id        = "444444444444"
@@ -387,6 +518,7 @@ run "accepts_log_archive" {
 
   variables {
     env                          = "log-archive"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -402,6 +534,7 @@ run "accepts_sandbox" {
 
   variables {
     env                          = "sandbox"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -539,7 +672,8 @@ run "rejects_unknown_env" {
   command = plan
 
   variables {
-    env = "production"
+    env          = "production"
+    organization = null
   }
 
   expect_failures = [var.env]
@@ -624,6 +758,15 @@ run "accepts_key_arn_in_other_partition" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     break_glass_arns = [
       "arn:aws-us-gov:iam::123456789012:user/break-glass/break-glass-1",
       "arn:aws-us-gov:iam::123456789012:group/break-glass/break-glass",
@@ -968,6 +1111,7 @@ run "rejects_management_account_id_11_digits" {
 
   variables {
     env                          = "log-archive"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-123456789012-ap-northeast-1-an"
@@ -985,6 +1129,7 @@ run "rejects_security_without_management_account_id" {
 
   variables {
     env                          = "security"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -1159,6 +1304,7 @@ run "provision_service_in_dev" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1183,6 +1329,7 @@ run "no_provision_service_outputs" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -1210,6 +1357,7 @@ run "provision_service_without_service" {
 
   variables {
     env                          = "sandbox"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1223,6 +1371,7 @@ run "service_without_provision_service" {
 
   variables {
     env                          = "stg"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
@@ -1237,6 +1386,7 @@ run "service_github_wildcard" {
 
   variables {
     env                          = "prd"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1252,6 +1402,7 @@ run "service_contract_version_zero" {
 
   variables {
     env                          = "prd"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1267,6 +1418,7 @@ run "service_names_with_wildcard" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1282,6 +1434,7 @@ run "service_alias_aws_managed" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1297,6 +1450,7 @@ run "service_alias_wildcard" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1312,6 +1466,7 @@ run "service_state_keys_wildcard" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1327,6 +1482,7 @@ run "service_state_keys_empty" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1342,6 +1498,7 @@ run "service_state_keys_leading_slash" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1357,6 +1514,7 @@ run "service_state_keys_empty_segment" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1372,6 +1530,7 @@ run "service_state_keys_wrong_suffix" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1387,6 +1546,7 @@ run "service_state_keys_policy_variable" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1412,6 +1572,7 @@ run "service_state_key_arn_alias" {
 
   variables {
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
@@ -1420,4 +1581,41 @@ run "service_state_key_arn_alias" {
   }
 
   expect_failures = [var.service_state_key_arn]
+}
+
+# 欠けた集合や崩れた ARN で validation の式が失敗しても、拒否として扱う。
+run "rejects_organization_with_null_map" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = null
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_with_malformed_root_arn" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/bad"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [var.organization]
 }
