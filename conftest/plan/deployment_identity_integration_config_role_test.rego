@@ -73,6 +73,13 @@ wildcard_actions := {
 	"DeleteRetentionConfigurations": "config:DeleteRetentionConfiguration",
 }
 
+tag_key_condition := {
+	"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:RequestTag/tabp:usecase": "account-baseline", "aws:ResourceTag/tabp:usecase": "account-baseline"},
+	"Bool": {"kms:MultiRegion": "false"},
+	"StringLike": {"aws:RequestTag/tabp:run": "itab*", "aws:ResourceTag/tabp:run": "itab*"},
+	"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
+}
+
 valid := array.concat(
 	[
 		s3_denial,
@@ -102,7 +109,7 @@ valid := array.concat(
 		{
 			"Sid": "ManageReplicaKeys",
 			"Effect": "Allow",
-			"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"],
+			"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"],
 			"Resource": key,
 			"Condition": {
 				"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"},
@@ -111,6 +118,7 @@ valid := array.concat(
 				"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "account-baseline"},
 			},
 		},
+		{"Sid": "TagReplicaKeys", "Effect": "Allow", "Action": "kms:TagResource", "Resource": key, "Condition": tag_key_condition},
 		{"Sid": "CreateConfigServiceLinkedRole", "Effect": "Allow", "Action": "iam:CreateServiceLinkedRole", "Resource": slr, "Condition": {"StringEquals": {"iam:AWSServiceName": "config.amazonaws.com"}}},
 		{"Sid": "ReadConfigServiceLinkedRole", "Effect": "Allow", "Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], "Resource": slr},
 		{"Sid": "ReadAbsentConfigServiceLinkedRole", "Effect": "Allow", "Action": "iam:GetRole", "Resource": "arn:aws:iam::111111111111:role/AWSServiceRoleForConfig"},
@@ -429,6 +437,14 @@ test_violation_statement_outside_list if {
 		["ManageReplicaObjects", {"Condition": {"StringEquals": {"s3:ResourceAccount": "222222222222"}}}],
 		["CreateReplicaBuckets", {"Resource": "arn:aws:s3:::itab*-sandbox-config-111111111111-us-east-1-an"}],
 		["ManageReplicaKeys", {"Resource": "arn:aws:kms:*:111111111111:key/*"}],
+		["ManageReplicaKeys", {"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]}],
+		["TagReplicaKeys", {"Condition": object.remove(tag_key_condition, ["ForAllValues:StringEquals"])}],
+		["TagReplicaKeys", {"Condition": object.union(tag_key_condition, {"StringEquals": {"aws:ResourceTag/tabp:usecase": "state-backend"}})}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringLike"]), {"StringLike": {"aws:RequestTag/tabp:run": "itab*"}, "StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itab*"}})}],
+		["TagReplicaKeys", {"Condition": object.remove(tag_key_condition, ["Bool"])}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringEquals"]), {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "account-baseline"}})}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringLike"]), {"StringLike": {"aws:ResourceTag/tabp:run": "itab*"}})}],
+		["TagReplicaKeys", {"Resource": "*"}],
 		["PutDeliveryChannels", {"Action": ["config:PutDeliveryChannel", "config:PutRetentionConfiguration"]}],
 		["PutDeliveryChannels", {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}],
 	] {
@@ -457,7 +473,7 @@ test_violation_extra_statement if {
 
 test_violation_listed_statement_missing if {
 	listed := [s | some s in valid; s.Effect == "Allow"]
-	count(listed) == 25
+	count(listed) == 26
 	every s in listed {
 		msgs := messages_for(input_with(without(valid, s.Sid)))
 		missing_message("[PLAN-INTCFG-08] %s: Config の検証の role の文書に、決定25 の文（Action %v、Resource %v）がありません", s) in msgs

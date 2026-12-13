@@ -931,3 +931,26 @@ test_violation_delete_and_replace_of_organization_analyzer_under_declaration if 
 		}
 	}
 }
+
+test_pass_inline_owned_document_on_create if {
+	after := {"policy": inline_written(null)}
+	msgs := stateful_protection.deny with input as fixture.plan([inline_change("aws_kms_key", ["create"], null, after, {})])
+		with data.policy_plan.stateful_protection as inline_decl
+		with data.layer_decl as fixture.layer_decl_owning({"aws_kms_key": {"policy": {"modules/x": {"reason": "r", "addresses": ["module.x.aws_kms_key.this"]}}}})
+	not fixture.has("[PLAN-STATE-08]", msgs)
+}
+
+owned_unknown_update := fixture.plan([inline_change("aws_kms_key", ["update"], {"policy": inline_written(null)}, {"policy": inline_written(null)}, {"policy": true})])
+
+test_pass_inline_owned_document_unknown_on_update if {
+	msgs := stateful_protection.deny with input as owned_unknown_update
+		with data.policy_plan.stateful_protection as inline_decl
+		with data.layer_decl as fixture.layer_decl_owning({"aws_kms_key": {"policy": {"modules/x": {"reason": "r", "addresses": ["module.x.aws_kms_key.this"]}}}})
+	not fixture.has("[PLAN-STATE-08]", msgs)
+}
+
+test_violation_unknown_update_without_owned_declaration if {
+	msgs := stateful_protection.deny with input as owned_unknown_update
+		with data.policy_plan.stateful_protection as inline_decl
+	fixture.has("[PLAN-STATE-08] p.json: module.x.aws_kms_key.this の policy を書く変更です", msgs)
+}
