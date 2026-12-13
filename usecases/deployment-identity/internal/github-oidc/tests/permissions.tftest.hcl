@@ -7970,3 +7970,32 @@ run "rejects_security_without_management_account_id" {
 
   expect_failures = [var.management_account_id]
 }
+
+# 決定4。OU・policy の ARN が無ければ、その読み取りの文を置かない。アカウントの文は管理アカウントだけを置く。
+run "organization_read_without_ous_and_policies" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
+      {
+        Sid      = "ReadMemberAccountsByArn"
+        Effect   = "Allow"
+        Action   = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"]
+        Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
+      },
+    ]
+    error_message = "OU・policy の ARN が無いのに、その読み取りの文があるか、アカウントの文が管理アカウントだけではありません。"
+  }
+}

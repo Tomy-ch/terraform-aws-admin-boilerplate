@@ -190,7 +190,7 @@ variable "identity_center_member_account_ids" {
 }
 
 variable "organization" {
-  description = "組織 ID と、Root・管理アカウント・メンバーアカウント・OU・policy の ARN と、policy の型の集合（`organization-baseline` の `organization`）。管理アカウント（`admin`）では必須で、ほかでは渡さない。統制の権限の Resource を、これらの完全な ARN と、作った直後の要求に限った pattern で組む。"
+  description = "組織 ID と、Root・管理アカウント・メンバーアカウント・OU・policy の ARN と、policy の型の集合（`organization-baseline` の `organization`）。管理アカウント（`admin`）では必須で、ほかでは渡さない。既存の OU・アカウント・Organizations policy の読み取りを、これらの完全な ARN で与える。"
   type = object({
     id                       = string
     root_arn                 = string
