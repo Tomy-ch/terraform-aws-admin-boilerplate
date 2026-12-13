@@ -423,11 +423,16 @@ resource "aws_iam_policy" "replica" {
 resource "aws_iam_policy" "boundary" {
   for_each = local.boundary_policy_names
 
-  name = each.value
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = concat(local.boundary_allow_statements[each.key], local.bootstrap_deny_statements)
-  })
+  name   = each.value
+  policy = local.boundary_documents[each.key]
+
+  # 送信元の集合は入力で増やせるので、IAM の上限（6,144 文字）を超える文書を plan で止める（deployment-identity/ADR-0201 決定21）。
+  lifecycle {
+    precondition {
+      condition     = length(local.boundary_documents[each.key]) <= 6144
+      error_message = "boundary ${each.key} の文書が ${length(local.boundary_documents[each.key])} 文字で、customer managed policy の上限の 6,144 文字を超えます。"
+    }
+  }
 
   depends_on = [aws_iam_role_policy.apply_identity]
 }

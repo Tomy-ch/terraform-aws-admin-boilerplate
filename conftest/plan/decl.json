@@ -400,6 +400,21 @@
               "writes": [
                 "s3:PutObject"
               ]
+            },
+            "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this": {
+              "suffixes": [
+                "/*"
+              ]
+            },
+            "module.state_backend.module.service_backend[0].module.plan_output.aws_s3_bucket.this": {
+              "suffixes": [
+                "/*"
+              ]
+            },
+            "module.state_backend.module.service_backend[0].module.apply_output.aws_s3_bucket.this": {
+              "suffixes": [
+                "/*"
+              ]
             }
           }
         }
@@ -451,6 +466,8 @@
         ],
         "log-archive": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-config\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-guardduty\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read[0]"
         ],
@@ -617,7 +634,25 @@
           "ops-notification": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"ops-notification\"]",
           "security-tooling": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"security-tooling\"]",
           "audit-evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence\"]",
+          "audit-evidence-config": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-config\"]",
+          "audit-evidence-guardduty": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-guardduty\"]",
           "image-registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]"
+        },
+        "boundary_usecases": {
+          "audit-evidence-config": {
+            "usecase": "audit-evidence",
+            "roles": [
+              "cfg-replication",
+              "cfg-batch-replication"
+            ]
+          },
+          "audit-evidence-guardduty": {
+            "usecase": "audit-evidence",
+            "roles": [
+              "gd-replication",
+              "gd-batch-replication"
+            ]
+          }
         },
         "usecases": {
           "ops-notification": {
@@ -1501,7 +1536,14 @@
       "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
       "named_administrators": ["module.organization_baseline.module.ec2_report.aws_kms_key_policy.this"],
       "named_user_statement_sids": ["BootstrapExecutorKeyAdministration"],
-      "provisioned": {}
+      "provisioned": {
+        "module.state_backend.module.service_backend.aws_kms_key.state": "state",
+        "module.state_backend.module.service_backend.aws_kms_key.output": "output",
+        "module.state_backend_sandbox.module.service_backend.aws_kms_key.state": "state",
+        "module.state_backend_sandbox.module.service_backend.aws_kms_key.output": "output",
+        "module.state_backend_dev.module.service_backend.aws_kms_key.state": "state",
+        "module.state_backend_dev.module.service_backend.aws_kms_key.output": "output"
+      }
     },
     "workload_roots": {
       "log-archive-workload": {
