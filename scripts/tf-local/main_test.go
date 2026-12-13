@@ -770,6 +770,8 @@ func Test_exitCode(t *testing.T) {
 		"Policy の違反（CI）":         errCIPolicy,
 		"Policy の違反":             policyresult.ErrViolation,
 		"権限が表と一致しない":             errCIPermissions,
+		"apply の後に権限が構造とずれている":   errCIApplied,
+		"先行する apply の版の評価が期待と違う": errCILive,
 		"立ち上げを閉じる順序":             bootstrapclose.ErrOrder,
 		"手放す env の plan が数えられない": bootstrapclose.ErrUncounted,
 		"取り込みの書き漏れ":              bootstrapclose.ErrImports,

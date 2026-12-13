@@ -349,6 +349,9 @@ hosts = ["ram.ap-northeast-1.amazonaws.com"]
 [type.aws_region]
 hosts = []
 
+[type.terraform_data]
+hosts = []
+
 [type.aws_s3_]
 hosts = [
   "s3.ap-northeast-1.amazonaws.com",
