@@ -122,20 +122,20 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageOpsReplicaTopics"
+          Sid      = "ManageOpsReplicaResources"
           Effect   = "Allow"
-          Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-          Resource = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1"]
+          Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+          Resource = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
           Condition = {
             StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
             StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
           }
         },
         {
-          Sid       = "ReadOpsReplicaTopics"
+          Sid       = "ReadOpsReplicaResources"
           Effect    = "Allow"
-          Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-          Resource  = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1"]
+          Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+          Resource  = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
@@ -143,7 +143,7 @@ run "replica_policies_in_sandbox" {
         {
           Sid      = "ManageOpsReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
             StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
@@ -153,9 +153,21 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
+          Sid      = "TagOpsReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*"]
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "ops-notification", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "iton*", "aws:ResourceTag/tabp:run" = "iton*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+          }
+        },
+        {
           Sid      = "ManageOpsReplicaEastKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
           Condition = {
             StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
@@ -165,31 +177,11 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageOpsReplicaKeyAliases"
-          Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/iton*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/iton*-sandbox-ops-notification-us-east-1"]
-        },
-        {
           Sid       = "CreateOpsReplicaScheduleGroups"
           Effect    = "Allow"
           Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
           Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-        },
-        {
-          Sid       = "ManageOpsReplicaScheduleGroups"
-          Effect    = "Allow"
-          Action    = "scheduler:DeleteScheduleGroup"
-          Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
-          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
-        },
-        {
-          Sid       = "ReadOpsReplicaScheduleGroups"
-          Effect    = "Allow"
-          Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
-          Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
-          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         {
           Sid    = "ManageOpsReplicaSchedules"
@@ -211,6 +203,12 @@ run "replica_policies_in_sandbox" {
     condition = jsondecode(aws_iam_policy.replica["integration-ops-notification-2"].policy) == {
       Version = "2012-10-17"
       Statement = [
+        {
+          Sid      = "ManageOpsReplicaKeyAliases"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/iton*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/iton*-sandbox-ops-notification-us-east-1"]
+        },
         {
           Sid       = "WriteOpsReplicaRoles"
           Effect    = "Allow"
@@ -395,13 +393,25 @@ run "replica_policies_in_sandbox" {
         {
           Sid      = "ManageFindingReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
             StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
             Bool                 = { "kms:MultiRegion" = "false" }
             StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itst*" }
             StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+          }
+        },
+        {
+          Sid      = "TagFindingReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "security-tooling", "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itst*", "aws:ResourceTag/tabp:run" = "itst*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
         },
       ]
@@ -491,13 +501,25 @@ run "replica_policies_in_sandbox" {
         {
           Sid      = "ManageImageReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
             StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
             Bool                 = { "kms:MultiRegion" = "false" }
             StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itir*" }
             StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" }
+          }
+        },
+        {
+          Sid      = "TagImageReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "image-registry", "aws:ResourceTag/tabp:usecase" = "image-registry" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itir*", "aws:ResourceTag/tabp:run" = "itir*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
         },
         {
@@ -758,13 +780,25 @@ run "replica_policies_in_sandbox" {
         {
           Sid      = "ManageAuditReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
             StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
             Bool                 = { "kms:MultiRegion" = "false" }
             StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itae*" }
             StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
+          }
+        },
+        {
+          Sid      = "TagAuditReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "audit-evidence", "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itae*", "aws:ResourceTag/tabp:run" = "itae*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
         },
       ]
@@ -1264,10 +1298,11 @@ run "image_registry_prefix_follows_input" {
       TagImageReplicaRoles            = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
       ManageImageReplicaKeyAlias      = ["arn:aws:kms:ap-northeast-1:111111111111:alias/zzimagez*-sandbox-ecr"]
       ManageImageReplicaKeys          = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+      TagImageReplicaKeys             = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
       ListKeyGrants                   = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
       RetireImageReplicaKeyGrants     = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
     }
-    error_message = "接頭辞の入力を変えたとき、image-registry の頁の11文の Resource が、入力の接頭辞の複製の名前（と、region の repository の一覧・region の鍵）とちょうど同じではありません。"
+    error_message = "接頭辞の入力を変えたとき、image-registry の頁の12文の Resource が、入力の接頭辞の複製の名前（と、region の repository の一覧・region の鍵）とちょうど同じではありません。"
   }
 
   assert {
@@ -1363,20 +1398,20 @@ run "ops_notification_follows_inputs" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaTopics"
+        Sid      = "ManageOpsReplicaResources"
         Effect   = "Allow"
-        Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-        Resource = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1"]
+        Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+        Resource = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
         Condition = {
           StringLike   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
           StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
         }
       },
       {
-        Sid       = "ReadOpsReplicaTopics"
+        Sid       = "ReadOpsReplicaResources"
         Effect    = "Allow"
-        Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1"]
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+        Resource  = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
         Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
@@ -1384,19 +1419,31 @@ run "ops_notification_follows_inputs" {
       {
         Sid      = "ManageOpsReplicaKeys"
         Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
         Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
         Condition = {
           StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
           Bool                 = { "kms:MultiRegion" = "false" }
           StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
           StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+        }
+      },
+      {
+        Sid      = "TagOpsReplicaKeys"
+        Effect   = "Allow"
+        Action   = "kms:TagResource"
+        Resource = ["arn:aws:kms:us-east-1:111111111111:key/*"]
+        Condition = {
+          StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "ops-notification", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          Bool                        = { "kms:MultiRegion" = "false" }
+          StringLike                  = { "aws:RequestTag/tabp:run" = "zzopszz*", "aws:ResourceTag/tabp:run" = "zzopszz*" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
         }
       },
       {
         Sid      = "ManageOpsReplicaEastKeys"
         Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
         Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
         Condition = {
           StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
@@ -1404,12 +1451,6 @@ run "ops_notification_follows_inputs" {
           StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
           StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
         }
-      },
-      {
-        Sid      = "ManageOpsReplicaKeyAliases"
-        Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = ["arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification-us-east-1"]
       },
       {
         Sid       = "CreateOpsReplicaScheduleGroups"
@@ -1417,20 +1458,6 @@ run "ops_notification_follows_inputs" {
         Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
         Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-      },
-      {
-        Sid       = "ManageOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = "scheduler:DeleteScheduleGroup"
-        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
-        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
-      },
-      {
-        Sid       = "ReadOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
-        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
-        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       {
         Sid      = "ManageOpsReplicaSchedules"
@@ -1446,6 +1473,12 @@ run "ops_notification_follows_inputs" {
 
   assert {
     condition = jsondecode(aws_iam_policy.replica["integration-ops-notification-2"].policy).Statement == [
+      {
+        Sid      = "ManageOpsReplicaKeyAliases"
+        Effect   = "Allow"
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
+        Resource = ["arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification-us-east-1"]
+      },
       {
         Sid       = "WriteOpsReplicaRoles"
         Effect    = "Allow"
@@ -1809,20 +1842,20 @@ run "replica_policy_length" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaTopics"
+        Sid      = "ManageOpsReplicaResources"
         Effect   = "Allow"
-        Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-        Resource = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification"]
+        Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+        Resource = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification", "arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = {
           StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
           StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
         }
       },
       {
-        Sid       = "ReadOpsReplicaTopics"
+        Sid       = "ReadOpsReplicaResources"
         Effect    = "Allow"
-        Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification"]
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+        Resource  = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification", "arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
@@ -1830,7 +1863,7 @@ run "replica_policy_length" {
       {
         Sid      = "ManageOpsReplicaKeys"
         Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
         Resource = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*"
         Condition = {
           StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
@@ -1840,10 +1873,16 @@ run "replica_policy_length" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaKeyAliases"
+        Sid      = "TagOpsReplicaKeys"
         Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = ["arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/iton*-sandbox-ops-notification"]
+        Action   = "kms:TagResource"
+        Resource = ["arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*"]
+        Condition = {
+          StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "ops-notification", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          Bool                        = { "kms:MultiRegion" = "false" }
+          StringLike                  = { "aws:RequestTag/tabp:run" = "iton*", "aws:ResourceTag/tabp:run" = "iton*" }
+          "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+        }
       },
       {
         Sid       = "CreateOpsReplicaScheduleGroups"
@@ -1851,20 +1890,6 @@ run "replica_policy_length" {
         Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
         Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-      },
-      {
-        Sid       = "ManageOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = "scheduler:DeleteScheduleGroup"
-        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
-        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
-      },
-      {
-        Sid       = "ReadOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
-        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
-        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       {
         Sid      = "ManageOpsReplicaSchedules"
@@ -1887,6 +1912,7 @@ run "replica_policy_length" {
 
   assert {
     condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification-2"].policy).Statement : [s.Sid, try(s.Condition, null)]] == [
+      ["ManageOpsReplicaKeyAliases", null],
       ["WriteOpsReplicaRoles", { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-boundary" } }],
       ["WriteOpsReplicaHeartbeatPolicy", { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-boundary" } }],
       ["ReadOpsReplicaRoles", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
@@ -1934,6 +1960,12 @@ run "replica_policy_length" {
         StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
         StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
       }],
+      ["TagFindingReplicaKeys", "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*", {
+        StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "security-tooling", "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+        Bool                        = { "kms:MultiRegion" = "false" }
+        StringLike                  = { "aws:RequestTag/tabp:run" = "itstitst*", "aws:ResourceTag/tabp:run" = "itstitst*" }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+      }],
     ]
     error_message = "境界の入力で、security-tooling の2枚目の alias と鍵の文の Resource と条件が、入力の partition・リージョン・アカウント・接頭辞に従っていません。"
   }
@@ -1970,16 +2002,16 @@ run "ops_notification_in_aws_cn" {
       length(aws_iam_policy.replica) == 11 &&
       alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "us-east-1")]) &&
       [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s.Sid] == [
-        "CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeys", "ManageOpsReplicaKeyAliases", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaScheduleGroups", "ReadOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
+        "CreateOpsReplicaTopics", "ManageOpsReplicaResources", "ReadOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeys", "TagOpsReplicaKeys", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
       ]
     )
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : [s.Resource, try(s.Condition, null)] if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "SchedulerListScheduleGroups", "SchedulerListSchedules"], s.Sid)] == [
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : [s.Resource, try(s.Condition, null)] if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "SchedulerListScheduleGroups", "SchedulerListSchedules"], s.Sid)] == [
       [["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"], { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }],
-      [["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"], { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
+      [["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification", "arn:aws-cn:scheduler:cn-north-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat"], { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
       ["*", { StringEquals = { "aws:RequestedRegion" = ["cn-north-1"] } }],
       ["*", { StringEquals = { "aws:RequestedRegion" = ["cn-north-1"] } }],
       ["*", { StringEquals = { "aws:RequestedRegion" = ["cn-north-1"] } }],
@@ -1989,7 +2021,7 @@ run "ops_notification_in_aws_cn" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics"], s.Sid)] == [
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaResources", "ReadOpsReplicaResources"], s.Sid)] == [
       {
         Sid      = "CreateOpsReplicaTopics"
         Effect   = "Allow"
@@ -2002,20 +2034,20 @@ run "ops_notification_in_aws_cn" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaTopics"
+        Sid      = "ManageOpsReplicaResources"
         Effect   = "Allow"
-        Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-        Resource = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"]
+        Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+        Resource = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification", "arn:aws-cn:scheduler:cn-north-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = {
           StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
           StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
         }
       },
       {
-        Sid       = "ReadOpsReplicaTopics"
+        Sid       = "ReadOpsReplicaResources"
         Effect    = "Allow"
-        Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"]
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+        Resource  = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification", "arn:aws-cn:scheduler:cn-north-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
     ]

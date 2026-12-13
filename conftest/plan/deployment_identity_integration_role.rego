@@ -670,7 +670,13 @@ owned_key_condition(u, prefix) := object.union(
 	read_tag_condition(u, prefix),
 )
 
-key_manage_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+key_manage_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+
+# CreateKey の Tags が要する kms:TagResource の条件（決定13 の改定候補）。鍵の4条件と、作成に伴う tag 付けの候補の条件。
+create_key_condition(u, prefix) := object.union(
+	{"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}},
+	create_tag_condition(u, prefix),
+)
 
 role_read_actions := ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
 
@@ -893,6 +899,7 @@ page_expected("state-backend", 0, prefix) := {
 	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [b]) | some b in buckets], {}),
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s*-%s-%s", [partition, region, account, prefix, cfg.env, n]) | some n in ["tfstate", "tfoutput"]], {}),
 	statement(key_manage_actions, [key_arn], owned_key_condition("state-backend", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("state-backend", prefix)),
 	statement(["kms:UntagResource"], [key_arn], object.union(owned_key_condition("state-backend", prefix), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:replica-test-probe"]}, "Null": {"aws:TagKeys": "false"}})),
 	statement(["iam:CreateRole"], [role_resource], {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
 	statement(["iam:DeleteRole"], [role_resource], resource_tag_condition("state-backend", prefix)),
@@ -958,6 +965,7 @@ page_expected("audit-evidence", 1, prefix) := ({
 page_expected("audit-evidence", 2, prefix) := {
 	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(request_tag_condition("audit-evidence", prefix), {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])}})),
 	statement(key_manage_actions, [key_arn], owned_key_condition("audit-evidence", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("audit-evidence", prefix)),
 	statement(["logs:CreateLogGroup", "logs:TagResource"], log_groups, request_tag_condition("audit-evidence", prefix)),
 	statement(["logs:DescribeLogGroups"], ["*"], {}),
 	statement(["cloudtrail:AddTags", "cloudtrail:CreateTrail"], [trail], request_tag_condition("audit-evidence", prefix)),
@@ -1024,6 +1032,7 @@ page_expected("image-registry", 0, prefix) := {
 	statement(["iam:TagRole"], [roles], tag_role_condition("image-registry", prefix)),
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s*-%s-ecr", [partition, region, account, prefix, cfg.env])], {}),
 	statement(key_manage_actions, [key_arn], owned_key_condition("image-registry", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("image-registry", prefix)),
 	statement(["kms:ListGrants"], [key_arn], owned_key_condition("image-registry", prefix)),
 	statement(["kms:RetireGrant"], [key_arn], {"StringEquals": {"kms:ViaService": sprintf("ecr.%s.amazonaws.com", [region])}}),
 } if {
@@ -1049,17 +1058,11 @@ ops_arns(regional, east) := array.concat([regional], [east | some _ in ops_east_
 
 page_expected("ops-notification", 0, prefix) := ({
 	statement(["sns:CreateTopic", "sns:TagResource"], topics, request_tag_condition("ops-notification", prefix)),
-	statement(["sns:DeleteTopic", "sns:SetTopicAttributes"], topics, resource_tag_condition("ops-notification", prefix)),
-	statement(["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], topics, read_tag_condition("ops-notification", prefix)),
-	statement(
-		["kms:CreateAlias", "kms:DeleteAlias"],
-		ops_arns(sprintf("arn:%s:kms:%s:%s:alias/%s-notification", [partition, region, account, name]), sprintf("arn:%s:kms:%s:%s:alias/%s-notification-us-east-1", [partition, ops_east, account, name])),
-		{},
-	),
+	statement(["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"], array.concat(topics, groups), resource_tag_condition("ops-notification", prefix)),
+	statement(["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], array.concat(topics, groups), read_tag_condition("ops-notification", prefix)),
 	statement(key_manage_actions, [key_arn], owned_key_condition("ops-notification", prefix)),
+	statement(["kms:TagResource"], ops_arns(key_arn, east_key), create_key_condition("ops-notification", prefix)),
 	statement(["scheduler:CreateScheduleGroup", "scheduler:TagResource"], groups, request_tag_condition("ops-notification", prefix)),
-	statement(["scheduler:DeleteScheduleGroup"], groups, resource_tag_condition("ops-notification", prefix)),
-	statement(["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], groups, read_tag_condition("ops-notification", prefix)),
 	statement(
 		["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"],
 		ops_arns(
@@ -1081,6 +1084,11 @@ page_expected("ops-notification", 0, prefix) := ({
 # 検証の role が managed policy の付与を持つのは、3つ目の文の1組だけ: 付ける先は複製の channel role、付ける policy は複製の読み取りの
 # policy、role は全拒否の boundary を持つ。
 page_expected("ops-notification", 1, prefix) := {
+	statement(
+		["kms:CreateAlias", "kms:DeleteAlias"],
+		ops_arns(sprintf("arn:%s:kms:%s:%s:alias/%s-notification", [partition, region, account, name]), sprintf("arn:%s:kms:%s:%s:alias/%s-notification-us-east-1", [partition, ops_east, account, name])),
+		{},
+	),
 	statement(["iam:CreateRole", "iam:DeleteRole"], roles, bounded),
 	statement(["iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles[0]], bounded),
 	statement(role_read_actions, roles, read_tag_condition("ops-notification", prefix)),
@@ -1139,6 +1147,7 @@ page_expected("security-tooling", 0, prefix) := {
 page_expected("security-tooling", 1, prefix) := {
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s", [partition, region, account, n]) | some n in [sprintf("%s*-security-ops-notification", [prefix]), sprintf("%s*-security-sec-guardduty-dlq", [prefix])]], {}),
 	statement(key_manage_actions, [key_arn], owned_key_condition("security-tooling", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("security-tooling", prefix)),
 }
 
 # inline policy の Allow は、usecase に依らない文とちょうど同じ。頁の文は頁ごとに比べる。全体の和で比べると、文を inline policy と
