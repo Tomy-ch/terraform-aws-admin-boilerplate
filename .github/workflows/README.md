@@ -891,6 +891,10 @@ apply）で戻す。CI は Pull Request を
 作らず、merge もしない。前の commit を apply し直すことはしない。決定は ADR-0601 決定17-19 が持ち、ここは
 その運用の細則を持つ。
 
+- **identity root の apply の job は、やり直しを終えた後の結果を outputs に書く。** 初回の apply が、自分の inline policy の
+  更新で許した付与だけを IAM の反映の遅れで拒まれうる形のとき、同じ job の中で `ci-retry-arm` からのやり直しの段が1回だけやり直す
+  （ADR-0601 決定17。条件は `scripts/README.md` の `tf-local/`）。`failure` と apply の step の結果は、その最終の結果で、
+  回復すれば revert も workload の apply の待ちも成功として読み、回復しなければ `failure` は `apply`（2回目の apply の打ち切りなら `timeout`）で次の段へ渡る
 - **戻すのは、commit の中身が原因でありうる失敗だけである。** apply の入口（`.makefiles/terraform/operation/ci.mk` の `CI_APPLY` が起動する
   `scripts/tf-local` の段）が失敗した段を apply の job の outputs の `failure` に書き、`scripts/apply-revert` が読む。plan・Policy・apply・
   apply の打ち切りは戻す。init までの準備、plan と apply の lock の取得、apply が終わった後（全文の置き場への

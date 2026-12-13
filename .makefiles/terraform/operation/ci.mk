@@ -48,14 +48,24 @@ CI_STATE = $(CI_PLAN_DIR)/$(1)-$(2).json
 # plan と apply の入口の段（tf-local の ci-*）。prepare と init が落ちればそこで止まる。それより後の段は `-` で続け、
 # 前の段の失敗を state で知って何もしない。upload は必ず走り、finish が state の判定で落とす。
 # CI_AFTER_POLICY は、Policy の後に足す段の macro の名前の並び（入口の target が与える。空なら足さない）。
+# CI_AFTER_APPLY は、apply の入口の apply の後に足す段の macro の名前の並び（入口の target が与える。空なら足さない）。
+# CI_PREPARE_EXTRA は、prepare に足す flag（入口の target が与える。空なら足さない）。
 # $(1)=plan|apply $(2)=env $(3)=root
 define CI_STEPS_PLAN
 @mkdir -p "$(CI_PLAN_DIR)"
 -@$(call TF_LOCAL,plan-header) > "$(CI_PLAN_DIR)/$(2)-$(3).header"
-@$(call TF_LOCAL,ci-prepare -mode $(1) -project $(TF_LOCAL_PROJECT) -env $(2) -root $(3) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(2)-$(3).header" -state "$(call CI_STATE,$(2),$(3))")
+@$(call TF_LOCAL,ci-prepare -mode $(1) -project $(TF_LOCAL_PROJECT) -env $(2) -root $(3) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(2)-$(3).header" -state "$(call CI_STATE,$(2),$(3))" $(CI_PREPARE_EXTRA))
 @$(call TF_LOCAL,ci-init -state "$(call CI_STATE,$(2),$(3))")
 -@$(call TF_LOCAL,ci-plan -state "$(call CI_STATE,$(2),$(3))")
 -@$(call TF_LOCAL,ci-policy -state "$(call CI_STATE,$(2),$(3))" -work tmp/ci-policy -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -layer $(POLICY_LAYER_DECL) $(foreach ns,$(CI_POLICY_NAMESPACES),-namespace $(ns)))$(foreach m,$(CI_AFTER_POLICY),$(call $(m),$(2),$(3)))
+endef
+
+# $(1)=env $(2)=root。先頭の空行で Policy の段の行と分ける。段の契約は .makefiles/README.md の terraform/operation/ 節。
+# Pull Request の木の bootstrap-check は、導入前の版の plan に CI の policy と付与の変更が無いことを確かめるために build する。
+define CI_LIVE_PERMISSIONS
+
+-@$(call BUILD_SCRIPT_HOST,bootstrap-check)
+-@$(call TF_LOCAL,ci-live-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-live)
 endef
 
 # $(1)=env $(2)=root。CI の role の権限を評価する段（tf-local の ci-permissions）。段が要るかは prepare が入口の値から
@@ -67,14 +77,22 @@ define CI_PERMISSIONS
 -@$(call TF_LOCAL,ci-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions -decl $(POLICY_PLAN_DECL))
 endef
 
-# $(1)=env $(2)=root。立ち上げを閉じる順序の段（tf-local の ci-bootstrap-close。ADR-0604 決定6）。木の
+# $(1)=env $(2)=root $(3)=やり直しの段の印（-retry。無ければ空）。立ち上げを閉じる順序の段（tf-local の ci-bootstrap-close。ADR-0604 決定6）。木の
 # 管理アカウントの identity root の removed block に、メンバーの plan と、手放す env のメンバーの plan が gate に数えられる
 # ことを照らし、管理アカウントの plan では取り込みの書き漏れ、メンバーの plan では取り込みの前の作成と削除も見る。
 # identity root の plan の入口と、メンバーの identity root の apply の入口が持つ。段が要るかは prepare が入口の値から
 # 決めて state に残し、apply はその段を通った plan だけを当て、finish がそれで落とす。
 define CI_BOOTSTRAP_CLOSE
 
--@$(call TF_LOCAL,ci-bootstrap-close -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-bootstrap-close -state "$(call CI_STATE,$(1),$(2))" $(3))
+endef
+
+# $(1)=env $(2)=root。apply の後に、統制の policy の実際の本文と付与を、apply した構造と照らす段（tf-local の
+# ci-applied-permissions。.makefiles/README.md）。
+define CI_APPLIED_PERMISSIONS
+
+-@$(call BUILD_SCRIPT_HOST,bootstrap-check)
+-@$(call TF_LOCAL,ci-applied-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions -decl $(POLICY_PLAN_DECL))
 endef
 
 define CI_STEPS_FINISH
@@ -90,9 +108,17 @@ endef
 
 # $(1)=env $(2)=root。apply する commit で plan し直し、Policy を通った plan だけを apply する（ADR-0601 決定6、
 # ADR-0604 決定11）。変更の無い plan も apply し、経路と lock の取得を毎回同じにする。
+# ci-apply の後の段は、identity root の初回の apply が、自分の inline policy の更新で許した付与だけを拒まれたときのやり直し
+# （ADR-0601 決定17）。ci-retry-arm が判定して待ち、ci-retry-head が先頭を照らし、`-retry` の段が plan から1回だけ通し直す。
+# 判定に当たらなければ、どの段も何もしない。
 define CI_APPLY
 $(call CI_STEPS_PLAN,apply,$(1),$(2))
 -@$(call TF_LOCAL,ci-apply -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-retry-arm -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-retry-head -state "$(call CI_STATE,$(1),$(2))")
+-@$(call TF_LOCAL,ci-plan -state "$(call CI_STATE,$(1),$(2))" -retry)
+-@$(call TF_LOCAL,ci-policy -state "$(call CI_STATE,$(1),$(2))" -retry -work tmp/ci-policy -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -layer $(POLICY_LAYER_DECL) $(foreach ns,$(CI_POLICY_NAMESPACES),-namespace $(ns)))$(foreach m,$(CI_AFTER_POLICY),$(call $(m),$(1),$(2),-retry))
+-@$(call TF_LOCAL,ci-apply -state "$(call CI_STATE,$(1),$(2))" -retry)$(foreach m,$(CI_AFTER_APPLY),$(call $(m),$(1),$(2)))
 $(call CI_STEPS_FINISH,$(1),$(2))
 endef
 
@@ -189,7 +215,16 @@ ci-report-drift:
 .PHONY: ci-plan-admin-identity ## [CI] 管理アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-admin-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_IDENTITY)
 ci-plan-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,plan)
-ci-plan-admin-identity: CI_AFTER_POLICY := CI_PERMISSIONS CI_BOOTSTRAP_CLOSE
+ci-plan-admin-identity: CI_AFTER_POLICY := CI_LIVE_PERMISSIONS CI_PERMISSIONS CI_BOOTSTRAP_CLOSE
+# 昇格の prepare には promotion-lock と Pull Request の base の値が要る。受け取った値はレシピに展開せず、字面のまま
+# 環境変数で渡す。
+ci-plan-admin-identity: export CI_PREPARE_PR_BASE_REF = $(call literal_value,GITHUB_BASE_REF)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_RUN_ID = $(call literal_value,CI_LOCK_RUN_ID)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_RUN_ATTEMPT = $(call literal_value,CI_LOCK_RUN_ATTEMPT)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_HEAD_SHA = $(call literal_value,CI_LOCK_HEAD_SHA)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_MODE = $(call literal_value,CI_LOCK_MODE)
+ci-plan-admin-identity: export CI_PREPARE_PR_BASE_SHA = $(call literal_value,CI_PR_BASE_SHA)
+ci-plan-admin-identity: CI_PREPARE_EXTRA = -promotion-route -pr-base-ref "$$CI_PREPARE_PR_BASE_REF" -lock-run-id "$$CI_PREPARE_LOCK_RUN_ID" -lock-run-attempt "$$CI_PREPARE_LOCK_RUN_ATTEMPT" -lock-head-sha "$$CI_PREPARE_LOCK_HEAD_SHA" -lock-mode "$$CI_PREPARE_LOCK_MODE" -pr-base-sha "$$CI_PREPARE_PR_BASE_SHA"
 ci-plan-admin-identity:
 	@$(call CI_PLAN,admin,identity)
 
@@ -197,6 +232,7 @@ ci-plan-admin-identity:
 ci-apply-admin-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_IDENTITY)
 ci-apply-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,apply-identity)
 ci-apply-admin-identity: CI_AFTER_POLICY := CI_BOOTSTRAP_CLOSE
+ci-apply-admin-identity: CI_AFTER_APPLY := CI_APPLIED_PERMISSIONS
 ci-apply-admin-identity:
 	@$(call CI_APPLY,admin,identity)
 
