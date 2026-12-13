@@ -8274,7 +8274,7 @@ run "organization_read_without_policies" {
       id                       = "o-exampleorg1"
       root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
       management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = {}
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
       organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
       policy_arns              = {}
       policy_types             = []
@@ -8282,8 +8282,13 @@ run "organization_read_without_policies" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid if endswith(st.Sid, "ByArn")] == ["ReadOrganizationalUnitsByArn", "ReadMemberAccountsByArn"]
-    error_message = "policy が空のとき、policy の読み取りの文だけが省かれていません。"
+    condition = {
+      for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid => st.Resource if endswith(st.Sid, "ByArn")
+      } == {
+      ReadOrganizationalUnitsByArn = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
+      ReadMemberAccountsByArn      = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"]
+    }
+    error_message = "policy が空のとき、policy の読み取りの文だけが省かれていないか、OU とアカウントの Resource が欠けています。"
   }
 }
 
