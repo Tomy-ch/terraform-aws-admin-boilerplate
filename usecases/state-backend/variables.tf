@@ -110,3 +110,22 @@ variable "plan_output_retention_days" {
     error_message = "plan_output_retention_days は1以上の整数にしてください。"
   }
 }
+
+variable "service" {
+  description = "サービス基盤のリポジトリへの払い出し（state-backend/ADR-0002）。role_arns はサービス基盤のリポジトリの CI の plan・apply・lock の解除の role の ARN、state_keys は払い出しの契約の state の object の key（lock の object の key はそれぞれに `.tflock` を付けたもの）、break_glass_role_arn は払い出す鍵の Key Policy の回復に使う同じアカウントの break-glass の role の ARN。env が dev・stg・prd・sandbox なら必ず渡し、ほかの env では渡さない。"
+  type = object({
+    role_arns = object({
+      plan   = string
+      apply  = string
+      unlock = string
+    })
+    state_keys           = set(string)
+    break_glass_role_arn = string
+  })
+  default = null
+
+  validation {
+    condition     = (var.service != null) == contains(["dev", "stg", "prd", "sandbox"], var.env)
+    error_message = "service は env が dev・stg・prd・sandbox のときだけ、必ず渡してください。"
+  }
+}

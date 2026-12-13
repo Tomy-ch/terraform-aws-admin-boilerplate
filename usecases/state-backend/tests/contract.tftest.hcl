@@ -406,6 +406,7 @@ run "state_key_alias_name" {
   variables {
     project = "t4bp"
     env     = "dev"
+    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -1031,6 +1032,7 @@ run "break_glass_dev" {
 
   variables {
     env                  = "dev"
+    service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = replace(var.ci_role_arns.plan, "role/tabp-admin-ci-plan", "role/break-glass/tabp-break-glass")
   }
 
@@ -1046,6 +1048,7 @@ run "break_glass_stg" {
 
   variables {
     env                  = "stg"
+    service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = replace(var.ci_role_arns.plan, "role/tabp-admin-ci-plan", "role/break-glass/tabp-break-glass")
   }
 
@@ -1061,6 +1064,7 @@ run "break_glass_prd" {
 
   variables {
     env                  = "prd"
+    service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = replace(var.ci_role_arns.plan, "role/tabp-admin-ci-plan", "role/break-glass/tabp-break-glass")
   }
 
@@ -1076,6 +1080,7 @@ run "break_glass_other_env" {
 
   variables {
     env                  = "sandbox"
+    service              = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
     break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
   }
 
@@ -1135,4 +1140,94 @@ run "break_glass_same_as_ci_role" {
   }
 
   expect_failures = [var.break_glass_role_arn]
+}
+
+# --- サービス基盤のリポジトリへの払い出し（service） ---
+
+run "service_absent_outside_provisioning_envs" {
+  command = plan
+
+  assert {
+    condition     = output.service_bucket_names == null && output.service_key_alias_names == null && output.service_state_key_arn == null && output.service_output_key_arn == null
+    error_message = "払い出さない env（admin）で、払い出しの出力が null になっていません。"
+  }
+
+  assert {
+    condition     = length(module.service_backend) == 0
+    error_message = "払い出さない env（admin）で、払い出しの module が置かれています。"
+  }
+}
+
+run "service_rejected_outside_provisioning_envs" {
+  command = plan
+
+  variables {
+    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-admin-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_required_in_provisioning_envs" {
+  command = plan
+
+  variables {
+    env = "sandbox"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_outputs" {
+  command = apply
+
+  variables {
+    env     = "dev"
+    service = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
+  }
+
+  override_resource {
+    target = module.service_backend[0].aws_kms_key.state
+    values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaaaaaa-12ab-34cd-56ef-1234567890ab" }
+  }
+
+  override_resource {
+    target = module.service_backend[0].aws_kms_key.output
+    values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/bbbbbbbb-12ab-34cd-56ef-1234567890ab" }
+  }
+
+  assert {
+    condition = output.service_bucket_names == {
+      state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an"
+      plan  = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an"
+      apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an"
+    }
+    error_message = "service_bucket_names が払い出す3つの Bucket の名前を返していません。"
+  }
+
+  assert {
+    condition     = output.service_bucket_names == module.service_backend[0].bucket_names
+    error_message = "service_bucket_names が、Bucket を作る module の名前をそのまま返していません。"
+  }
+
+  assert {
+    condition     = output.service_key_alias_names == { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }
+    error_message = "service_key_alias_names が払い出す鍵の alias を返していません。"
+  }
+
+  assert {
+    condition     = output.service_state_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/aaaaaaaa-12ab-34cd-56ef-1234567890ab" && output.service_output_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/bbbbbbbb-12ab-34cd-56ef-1234567890ab"
+    error_message = "払い出した鍵の ARN の出力が、それぞれの鍵を指していません。"
+  }
+
+  # 払い出しの Bucket と alias は、本リポジトリのものと交わらない（state-backend/ADR-0002 決定5）。
+  assert {
+    condition     = length(setintersection(toset(values(output.service_bucket_names)), toset([output.bucket_name, output.plan_output_bucket_name, module.apply_output.bucket_name]))) == 0
+    error_message = "払い出す Bucket の名前が本リポジトリの Bucket の名前と交わります。"
+  }
+
+  assert {
+    condition     = length(setintersection(toset(values(output.service_key_alias_names)), toset([output.state_key_alias_name, output.output_key_alias_name]))) == 0
+    error_message = "払い出す鍵の alias が本リポジトリの鍵の alias と交わります。"
+  }
 }
