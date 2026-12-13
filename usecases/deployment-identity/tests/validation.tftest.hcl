@@ -1163,7 +1163,7 @@ run "provision_service_in_dev" {
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
   }
 
 }
@@ -1173,7 +1173,7 @@ run "provision_service_outside_provisioning_envs" {
 
   variables {
     provision_service = true
-    service           = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+    service           = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
   }
 
   expect_failures = [var.provision_service]
@@ -1199,7 +1199,7 @@ run "service_without_provision_service" {
     env                          = "stg"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
   }
 
   expect_failures = [var.service]
@@ -1213,7 +1213,7 @@ run "service_github_wildcard" {
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "serv*", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "serv*", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
   }
 
   expect_failures = [var.service]
@@ -1227,7 +1227,7 @@ run "service_contract_version_zero" {
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "0" }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "a", plan = "b", apply = "c" }, key_alias_names = { state = "alias/a", output = "alias/b" }, state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab", contract_version = "0", state_keys = ["service/terraform.tfstate"] }
   }
 
   expect_failures = [var.service]

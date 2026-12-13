@@ -57,8 +57,22 @@ nonempty_string(x) if {
 well_formed_type(t) if {
 	is_object(t)
 	t.class == "target"
-	object.keys(t) - {"class", "children"} == set()
+	object.keys(t) - {"class", "children", "envs"} == set()
 	is_boolean(object.get(t, "children", false))
+	well_formed_envs(object.get(t, "envs", null))
+}
+
+# envs は、その型が在るメンバーの env（払い出しのように env を限った構成物）。無ければすべての instance に在る。
+well_formed_envs(null)
+
+well_formed_envs(envs) if {
+	is_array(envs)
+	count(envs) > 0
+	count({e | some e in envs}) == count(envs)
+	every e in envs {
+		is_string(e)
+		regex.match(`^[a-z][a-z0-9-]*$`, e)
+	}
 }
 
 well_formed_type(t) if {
@@ -159,6 +173,12 @@ resources contains c.rc if {
 class_of(type) := types[type].class
 
 instances(type) := {r | some r in resources; r.type == type}
+
+# env を限った型は、その env の instance にだけ在ることを求める（env を限った policy の lib.env_excluded と同じ。正規の instance と env
+# の root は instance_env が null で、メンバーの分を求めない）。
+type_expected(t) if not is_array(object.get(t, "envs", null))
+
+type_expected(t) if lib.instance_env in t.envs
 
 # 型の名前の前までが module の path（module.a.module.b.）。
 module_of(r) := substring(r.address, 0, indexof(r.address, sprintf("%s.", [r.type])))
@@ -541,6 +561,7 @@ deny contains msg if {
 	well_formed_bootstrap
 	some type, t in types
 	t.class in {"target", "key"}
+	type_expected(t)
 	count(instances(type)) == 0
 	msg := sprintf("[PLAN-APPLY-00] bootstrap の構成物の型 %s の resource が入力にありません", [type])
 }

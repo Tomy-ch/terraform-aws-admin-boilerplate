@@ -373,6 +373,10 @@
               "parent": "aws_s3_bucket",
               "ref": "bucket",
               "parent_ref": "id"
+            },
+            "aws_ssm_parameter": {
+              "class": "target",
+              "envs": ["dev", "prd", "sandbox", "stg"]
             }
           },
           "children": {
@@ -430,6 +434,7 @@
         ]
       },
       "service_read_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+      "service_boundary_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[0]",
       "management_only_policies": [
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0]",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2[0]",
@@ -455,19 +460,22 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[0]"
         ],
         "stg": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[0]"
         ],
         "prd": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[0]"
         ],
         "sandbox": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.integration_boundary[0]",
@@ -475,6 +483,7 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]",
@@ -573,6 +582,7 @@
         "module.deployment_identity.module.github_oidc.aws_iam_policy.replica",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling_read",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.workload",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.workload_2",

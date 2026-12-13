@@ -281,6 +281,22 @@ test_violation_key_arn_unknown if {
 	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の ARN", messages_for(rcs, decl))
 }
 
+# env の限定（envs）の形の誤り。
+test_violation_type_envs_malformed if {
+	every d in [
+		with_type("aws_kms_key", {"class": "key", "envs": ["dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": []}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": "dev"}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["Dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": [""]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": [1]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "env": ["dev"]}),
+	] {
+		fixture.has(malformed, messages_for(world(valid_statements), d))
+	}
+}
+
 test_violation_bootstrap_malformed if {
 	every d in [
 		with_bootstrap({"modules": []}),
@@ -356,6 +372,23 @@ test_violation_module_prefix_empty if {
 test_violation_target_type_absent if {
 	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
 	fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", messages_for(rcs, decl))
+}
+
+# env を限った型は、その env の instance では在ることを求め、ほかの env と正規の instance（instance_env が null）では求めない。
+test_violation_env_limited_type_absent if {
+	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
+	d := with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]})
+	msgs_dev := messages_for(rcs, d) with data.plan.lib.instance_env as "dev"
+	fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_dev)
+}
+
+test_no_violation_env_limited_type_outside_envs if {
+	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
+	d := with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]})
+	msgs_security := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
+	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", messages_for(rcs, d))
+	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_security)
+	not fixture.has(malformed, msgs_security)
 }
 
 # 鍵が消えると組が無くなり、PLAN-APPLY-01 は何も見なくなる。

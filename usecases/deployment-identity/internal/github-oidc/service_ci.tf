@@ -1,0 +1,146 @@
+# サービス基盤のリポジトリの CI の3つの role と boundary と、払い出しの契約の parameter（deployment-identity/ADR-0003 決定1-6）。
+# 置くかは provision_service だけで決める（同 決定8）。
+
+locals {
+  service_ci_roles = local.service_provisioned ? {
+    for r in ["plan", "apply", "unlock"] : r => { name = "${var.name_prefix}-ci-service-${r}", environment = "${var.env}-service-${r}" }
+  } : {}
+
+  # immutable 形式の sub（deployment-identity/ADR-0101 決定2）。environment は役割から固定で組み、入力にしない（ADR-0003 決定2）。
+  service_sub_prefix = local.service_provisioned ? "repo:${var.service.github.owner}@${var.service.github.owner_id}/${var.service.github.repository}@${var.service.github.repository_id}" : ""
+
+  service_trust_policies = { for k, r in local.service_ci_roles : k => jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect    = "Allow"
+      Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+      Action    = "sts:AssumeRoleWithWebIdentity"
+      Condition = {
+        StringEquals = {
+          "${local.issuer}:aud"                 = "sts.amazonaws.com"
+          "${local.issuer}:sub"                 = "${local.service_sub_prefix}:environment:${r.environment}"
+          "${local.issuer}:repository_id"       = var.service.github.repository_id
+          "${local.issuer}:repository_owner_id" = var.service.github.owner_id
+        }
+      }
+    }]
+  }) }
+
+  # 払い出さない root では使わない（下の文の map は provision_service で絞る）ので、空の文字列にする。
+  service_state_bucket_arn = local.service_provisioned ? "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names.state}" : ""
+  service_plan_bucket_arn  = local.service_provisioned ? "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names.plan}" : ""
+  service_apply_bucket_arn = local.service_provisioned ? "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names.apply}" : ""
+  service_state_objects    = local.service_provisioned ? sort([for k in var.service.state_keys : "${local.service_state_bucket_arn}/${k}"]) : []
+  service_lock_keys        = local.service_provisioned ? sort([for k in var.service.state_keys : "${k}.tflock"]) : []
+  service_lock_objects     = [for k in local.service_lock_keys : "${local.service_state_bucket_arn}/${k}"]
+
+  service_contract_read = { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.service_contract_parameter_arn }
+
+  # 役割ごとの inline policy（deployment-identity/ADR-0003 決定3・4）。暗号操作は IAM で与えず、払い出した鍵の Key Policy が
+  # 契約の object に限って許す（state-backend/ADR-0002 決定7）。
+  service_ci_statements = { for k, v in {
+    plan = concat([
+      { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = local.service_state_bucket_arn },
+      { Sid = "ReadServiceState", Effect = "Allow", Action = "s3:GetObject", Resource = local.service_state_objects },
+      { Sid = "WriteServicePlanOutput", Effect = "Allow", Action = "s3:PutObject", Resource = ["${local.service_plan_bucket_arn}/branch/*", "${local.service_plan_bucket_arn}/pr/*"] },
+      local.service_contract_read,
+    ], local.image_registry_read_statements)
+    apply = concat([
+      { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = local.service_state_bucket_arn },
+      { Sid = "WriteServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = sort(concat(local.service_state_objects, local.service_lock_objects)) },
+      { Sid = "DeleteServiceLock", Effect = "Allow", Action = "s3:DeleteObject", Resource = local.service_lock_objects },
+      { Sid = "WriteServiceApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${local.service_apply_bucket_arn}/apply/*" },
+      local.service_contract_read,
+    ], local.image_registry_read_statements, local.image_registry_manage_statements)
+    unlock = [
+      {
+        Sid       = "ListServiceLock"
+        Effect    = "Allow"
+        Action    = "s3:ListBucket"
+        Resource  = local.service_state_bucket_arn
+        Condition = { StringEquals = { "s3:prefix" = local.service_lock_keys } }
+      },
+      { Sid = "UnlockServiceState", Effect = "Allow", Action = ["s3:DeleteObject", "s3:GetObject"], Resource = local.service_lock_objects },
+    ]
+  } : k => v if local.service_provisioned }
+
+  # CI の boundary（deployment-identity/ADR-0003 決定5）。Allow の上限は3つの role の inline policy の Allow の和。Deny は、本リポジトリの
+  # 3つの Bucket とその object と2本の鍵（読み取りと復号を含む）、bootstrap・統制・前提の構成物と本リポジトリの CI の role の変更、
+  # この boundary の policy の変更と boundary の解除。
+  # 文の形が役割ごとに違うので、Sid を外した JSON の文字列で重なりを除く。
+  service_boundary_allow = distinct(flatten([for _, sts in local.service_ci_statements : [for st in sts : jsonencode({ for k, v in st : k => v if k != "Sid" })]]))
+  service_boundary_deny = [
+    {
+      Effect = "Deny"
+      Action = "*"
+      Resource = concat(
+        [var.state_bucket_arn, "${var.state_bucket_arn}/*", var.plan_output_bucket_arn, "${var.plan_output_bucket_arn}/*", var.apply_output_bucket_arn, "${var.apply_output_bucket_arn}/*"],
+        [var.state_key_arn, var.output_key_arn],
+        local.ci_arn_patterns, [aws_iam_openid_connect_provider.github.arn],
+        [for p in local.break_glass_arn_prefixes : "${p}*"],
+      )
+    },
+    { Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
+    { Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+  ]
+}
+
+resource "aws_iam_policy" "service_boundary" {
+  count = local.service_provisioned ? 1 : 0
+
+  name = "${var.name_prefix}-ci-service-boundary"
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = concat([for st in local.service_boundary_allow : jsondecode(st)], local.service_boundary_deny)
+  })
+
+  depends_on = [aws_iam_role_policy_attachment.manage]
+}
+
+resource "aws_iam_role" "service" {
+  for_each = local.service_ci_roles
+
+  name                 = each.value.name
+  max_session_duration = 3600
+  assume_role_policy   = local.service_trust_policies[each.key]
+  permissions_boundary = aws_iam_policy.service_boundary[0].arn
+
+  # apply-identity が払い出しの role を作る権限（manage の CreateServiceRoles）を得てから作る（state-backend/ADR-0002 決定6）。
+  depends_on = [aws_iam_role_policy_attachment.manage]
+}
+
+resource "aws_iam_role_policy" "service" {
+  for_each = local.service_ci_roles
+
+  name   = each.value.name
+  role   = aws_iam_role.service[each.key].name
+  policy = jsonencode({ Version = "2012-10-17", Statement = local.service_ci_statements[each.key] })
+}
+
+# 払い出しの契約（repository-wide/ADR-0605 決定8）。同じアカウントの standard tier の String で、RAM で共有しない。
+resource "aws_ssm_parameter" "service_contract" {
+  #checkov:skip=CKV2_AWS_34:値は ARN と名前と版で秘密ではない。サービス基盤のリポジトリの CI が読むので、SecureString にすると鍵の復号の付与が要る（repository-wide/ADR-0605 決定8）。撤回: 秘密の値を載せるとき
+  count = local.service_provisioned ? 1 : 0
+
+  name = "/${local.project}/deployment-identity/service-contract"
+  type = "String"
+  tier = "Standard"
+  value = jsonencode({
+    account_id             = data.aws_caller_identity.current.account_id
+    role_arns              = local.service_handoff_role_arns
+    state_bucket           = var.service.bucket_names.state
+    state_key_arn          = var.service.state_key_arn
+    contract_version       = var.service.contract_version
+    oidc_provider_arn      = aws_iam_openid_connect_provider.github.arn
+    push_role_boundary_arn = local.boundary_policy_arns["image-registry"]
+    output_buckets         = { plan = var.service.bucket_names.plan, apply = var.service.bucket_names.apply }
+  })
+
+  depends_on = [aws_iam_role_policy_attachment.manage]
+}
+
+locals {
+  # computed の arn を読まず名前から組み、作成の plan でも契約の値と Key Policy の文書が決まる。r を読むのは role の作成を待つ依存の
+  # ためで、KMS は存在しない principal を名指す Key Policy を拒む（state-backend の鍵の入力に渡す）。
+  service_handoff_role_arns = { for k, r in aws_iam_role.service : k => "${local.iam_arn_prefix}:role/${local.service_ci_roles[k].name}" if r.name == local.service_ci_roles[k].name }
+}

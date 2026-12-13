@@ -47,3 +47,13 @@ output "ec2_report_manage_role_arn" {
   description = "EC2 の account status report の Bucket と role を作る role（apply-identity）の ARN。その作成と読み取りの policy を role に付けた後に決まる。`ec2_report` が null なら null。`organization-baseline` の `ec2_report_manage_role_arn` に渡す。"
   value       = module.github_oidc.ec2_report_manage_role_arn
 }
+
+output "service_handoff" {
+  description = "払い出しの引き渡しの値（repository-wide/ADR-0605 決定7。契約の parameter と共通の5項目: account_id・role_arns（plan・apply・unlock）・state_bucket・state_key_arn・contract_version）。role の ARN は role の resource に依存する。provision_service が false なら null。"
+  value       = module.github_oidc.service_handoff
+}
+
+output "service_role_arns" {
+  description = "サービス基盤のリポジトリの CI の3つの role の ARN（plan・apply・unlock）。state-backend の service.role_arns に渡し、払い出す鍵の Key Policy が role の作成を待つ依存を残す。provision_service が false なら null。"
+  value       = one(module.github_oidc.service_handoff[*].role_arns)
+}

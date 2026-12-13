@@ -36,7 +36,7 @@ variables {
     Bool         = { "kms:MultiRegion" = "false" }
   }
   provision_service = true
-  service           = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+  service           = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
 }
 
 run "service_in_dev" {
@@ -182,17 +182,18 @@ run "service_in_dev" {
     error_message = "dev の apply の role が払い出しの構成物を名指すか、CI の名前の role の pattern（`role/tabp-dev-ci-*`）を拒む Deny がありません。"
   }
 
-  # 本リポジトリの apply の role と usecase の boundary が払い出しの構成物を名指すのは、3つの Bucket とその object の Deny の1文だけ
-  # （repository-wide/ADR-0604 決定16）。払い出しの鍵の Deny は置かない（作成の時点の Key Policy が守る）。
+  # 本リポジトリの apply の role と usecase の boundary が払い出しの構成物を名指すのは、3つの Bucket とその object と契約の parameter の
+  # Deny の1文だけ（repository-wide/ADR-0604 決定16、deployment-identity/ADR-0003 決定6）。払い出しの鍵の Deny は置かない（作成の時点の
+  # Key Policy が守る）。
   assert {
     condition = alltrue([for d in concat([aws_iam_role_policy.this["apply"].policy], [for p in values(aws_iam_policy.boundary) : p.policy]) :
       [for st in jsondecode(d).Statement : st if strcontains(jsonencode(st), "tabp-svc-")] == [{
         Effect = "Deny"
         Action = "*"
-        Resource = flatten([for k in ["tfstate", "tfplan", "tfapply"] : [
+        Resource = concat(flatten([for k in ["tfstate", "tfplan", "tfapply"] : [
           "arn:aws:s3:::tabp-svc-dev-${k}-111111111111-ap-northeast-1-an",
           "arn:aws:s3:::tabp-svc-dev-${k}-111111111111-ap-northeast-1-an/*",
-        ]])
+        ]]), ["arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract"])
       }]
     ])
     error_message = "dev の apply の role か usecase の boundary が、払い出しの構成物を、3つの Bucket とその object の Deny の1文のほかで名指しています。"
@@ -217,7 +218,7 @@ run "service_follows_region_and_partition" {
     name_prefix             = "acme-stg"
     env                     = "stg"
     provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "acme-svc-stg-tfstate-111111111111-us-gov-west-1-an", plan = "acme-svc-stg-tfplan-111111111111-us-gov-west-1-an", apply = "acme-svc-stg-tfapply-111111111111-us-gov-west-1-an" }, key_alias_names = { state = "alias/acme-svc-stg-tfstate", output = "alias/acme-svc-stg-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "acme-svc-stg-tfstate-111111111111-us-gov-west-1-an", plan = "acme-svc-stg-tfplan-111111111111-us-gov-west-1-an", apply = "acme-svc-stg-tfapply-111111111111-us-gov-west-1-an" }, key_alias_names = { state = "alias/acme-svc-stg-tfstate", output = "alias/acme-svc-stg-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
     state_bucket_arn        = "arn:aws-us-gov:s3:::acme-stg-tfstate-111111111111-us-gov-west-1-an"
     state_key_arn           = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -318,7 +319,7 @@ run "service_in_prd" {
     name_prefix             = "tabp-prd"
     env                     = "prd"
     provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
     state_bucket_arn        = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-prd-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-prd-tfapply-111111111111-ap-northeast-1-an"
@@ -388,7 +389,7 @@ run "service_in_sandbox" {
     name_prefix             = "tabp-sandbox"
     env                     = "sandbox"
     provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1" }
+    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", contract_version = "1", state_keys = ["service/terraform.tfstate"] }
     state_bucket_arn        = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-sandbox-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"
@@ -548,7 +549,101 @@ run "no_service_when_not_provisioned_in_dev" {
   }
 
   assert {
+    condition     = length(aws_iam_role.service) == 0 && length(aws_iam_role_policy.service) == 0 && length(aws_iam_policy.service_boundary) == 0 && length(aws_ssm_parameter.service_contract) == 0 && output.service_handoff == null
+    error_message = "provision_service が false の dev で、サービス基盤の CI の role・boundary・契約の parameter か引き渡しの値があります。"
+  }
+
+  assert {
     condition     = !strcontains(aws_iam_role_policy.this["apply"].policy, "-svc-")
     error_message = "provision_service が false の dev で、apply の role に払い出しの Bucket の Deny があります。"
+  }
+}
+
+# サービス基盤のリポジトリの CI の3つの role・boundary・契約の parameter（deployment-identity/ADR-0003 決定1-6）。
+run "service_ci_roles" {
+  command = plan
+
+  assert {
+    condition = { for k, r in aws_iam_role.service : k => [r.name, r.permissions_boundary, r.max_session_duration] } == {
+      for k in ["plan", "apply", "unlock"] : k => ["tabp-dev-ci-service-${k}", "arn:aws:iam::111111111111:policy/mock", 3600]
+    }
+    error_message = "3つの role の名前・boundary・セッションの上限が期待と違います。"
+  }
+
+  # 信頼条件は immutable 形式の sub と ID の完全一致で、ワイルドカードを含まない（deployment-identity/ADR-0101 決定2、ADR-0003 決定2）。
+  assert {
+    condition = { for k, r in aws_iam_role.service : k => jsondecode(r.assume_role_policy).Statement } == {
+      for k in ["plan", "apply", "unlock"] : k => [{
+        Effect    = "Allow"
+        Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+        Action    = "sts:AssumeRoleWithWebIdentity"
+        Condition = {
+          StringEquals = {
+            "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+            "token.actions.githubusercontent.com:sub"                 = "repo:acme@182787471/service@1494671082:environment:dev-service-${k}"
+            "token.actions.githubusercontent.com:repository_id"       = "1494671082"
+            "token.actions.githubusercontent.com:repository_owner_id" = "182787471"
+          }
+        }
+      }]
+    }
+    error_message = "サービス基盤の CI の role の信頼条件が期待と違います。"
+  }
+
+  # plan の role が許す変更系は、払い出した plan の出力の Bucket の中の object への s3:PutObject だけ（ADR-0003 決定3）。
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.service["plan"].policy).Statement : [st.Action, st.Resource] if st.Sid == "WriteServicePlanOutput"] == [
+      ["s3:PutObject", ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]],
+    ]
+    error_message = "plan の role の書き込みが、払い出した plan の出力の Bucket の object に限られていません。"
+  }
+
+  # lock の解除は、契約の lock の object の key に完全一致する ListBucket と、その object の読み取りと削除だけ（ADR-0003 決定3）。
+  assert {
+    condition = jsondecode(aws_iam_role_policy.service["unlock"].policy).Statement == [
+      {
+        Sid       = "ListServiceLock"
+        Effect    = "Allow"
+        Action    = "s3:ListBucket"
+        Resource  = "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
+        Condition = { StringEquals = { "s3:prefix" = ["service/terraform.tfstate.tflock"] } }
+      },
+      { Sid = "UnlockServiceState", Effect = "Allow", Action = ["s3:DeleteObject", "s3:GetObject"], Resource = ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"] },
+    ]
+    error_message = "lock の解除の role の権限が、契約の lock の object に限られていません。"
+  }
+
+  # boundary は本リポジトリの3つの Bucket とその object と2本の鍵、CI の role と policy、OIDC provider、break-glass を拒む（ADR-0003 決定5）。
+  assert {
+    condition = alltrue([for a in [
+      "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an/*",
+      "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an/*",
+      "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab",
+      "arn:aws:iam::111111111111:role/tabp-dev-ci-*", "arn:aws:iam::111111111111:policy/tabp-dev-ci-*", "arn:aws:iam::111111111111:role/break-glass/*",
+      ] : contains(one([for st in jsondecode(aws_iam_policy.service_boundary[0].policy).Statement : st.Resource if st.Effect == "Deny" && st.Action == "*"]), a)
+    ]) && contains([for st in jsondecode(aws_iam_policy.service_boundary[0].policy).Statement : st.Action if st.Effect == "Deny"], "iam:DeleteRolePermissionsBoundary")
+    error_message = "boundary が本リポジトリの state と CI の構成物か、boundary の解除を拒んでいません。"
+  }
+
+  # 契約の parameter の共通の5項目は、引き渡しの出力と同じ値（repository-wide/ADR-0605 決定7・8）。
+  assert {
+    condition     = { for k, v in jsondecode(aws_ssm_parameter.service_contract[0].value) : k => v if contains(["account_id", "role_arns", "state_bucket", "state_key_arn", "contract_version"], k) } == output.service_handoff
+    error_message = "契約の parameter の共通の5項目が、引き渡しの出力と違います。"
+  }
+
+  assert {
+    condition = output.service_handoff == {
+      account_id       = "111111111111"
+      role_arns        = { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${k}" }
+      state_bucket     = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
+      state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+      contract_version = "1"
+    }
+    error_message = "引き渡しの値が期待と違います。"
+  }
+
+  assert {
+    condition     = aws_ssm_parameter.service_contract[0].name == "/tabp/deployment-identity/service-contract" && aws_ssm_parameter.service_contract[0].type == "String" && aws_ssm_parameter.service_contract[0].tier == "Standard"
+    error_message = "契約の parameter の名前・型・tier が期待と違います。"
   }
 }

@@ -233,7 +233,7 @@ variable "provision_service" {
 }
 
 variable "service" {
-  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、state_key_arn は state-backend の出力 service_state_key_arn、contract_version は払い出しの契約の版（正の整数の文字列）。provision_service が true なら必ず渡し、false なら渡さない。"
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、state_key_arn は state-backend の出力 service_state_key_arn、contract_version は払い出しの契約の版（正の整数の文字列）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
   type = object({
     github = object({
       owner         = string
@@ -252,6 +252,7 @@ variable "service" {
     })
     state_key_arn    = string
     contract_version = string
+    state_keys       = set(string)
   })
   default = null
 

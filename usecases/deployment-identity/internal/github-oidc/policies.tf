@@ -2451,8 +2451,9 @@ locals {
     { Effect = "Deny", Action = local.state_key_administration_actions, Resource = [var.state_key_arn, var.output_key_arn] },
     { Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
     ],
-    # サービス基盤のリポジトリへ払い出した3つの Bucket とその object（repository-wide/ADR-0604 決定16）。払い出す env でだけ置く。
-    [for a in [flatten([for b in local.service_bucket_arns : [b, "${b}/*"]])] : { Effect = "Deny", Action = "*", Resource = a } if local.service_provisioned],
+    # サービス基盤のリポジトリへ払い出した3つの Bucket とその object（repository-wide/ADR-0604 決定16）と、払い出しの契約の parameter
+    # （書くのは apply-identity の role だけ。deployment-identity/ADR-0003 決定6）。払い出す env でだけ置く。
+    [for a in [concat(flatten([for b in local.service_bucket_arns : [b, "${b}/*"]]), [local.service_contract_parameter_arn])] : { Effect = "Deny", Action = "*", Resource = a } if local.service_provisioned],
   )
 
   statements = {

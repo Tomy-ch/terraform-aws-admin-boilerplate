@@ -417,6 +417,17 @@ test_violation_service_read_policy_undeclared if {
 	not env_only_well_formed(object.union(object.remove(data.policy_plan.deployment_identity, ["service_read_policy"]), {"env_only_policies": {"dev": [service_read]}}))
 }
 
+# 払い出しの CI の boundary も、deployment_identity.service_boundary_policy に宣言したときだけ env に限れる。
+service_boundary := sprintf("%saws_iam_policy.service_boundary[0]", [g])
+
+test_pass_service_boundary_policy_limited_to_env if {
+	env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [service_boundary]}, "service_boundary_policy": service_boundary}))
+}
+
+test_violation_service_boundary_policy_undeclared if {
+	not env_only_well_formed(object.union(object.remove(data.policy_plan.deployment_identity, ["service_boundary_policy"]), {"env_only_policies": {"dev": [service_boundary]}}))
+}
+
 test_violation_service_read_policy_other_address if {
 	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [sprintf("%saws_iam_policy.manage", [g])]}, "service_read_policy": service_read}))
 }

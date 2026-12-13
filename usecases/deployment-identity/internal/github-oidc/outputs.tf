@@ -79,3 +79,14 @@ output "workload_policies" {
     "boundary-ops-notification" = aws_iam_policy.boundary["ops-notification"].policy
   }
 }
+
+output "service_handoff" {
+  description = "払い出しの引き渡しの値（repository-wide/ADR-0605 決定7。契約の parameter と共通の5項目）。role の ARN は role の resource から読む。provision_service が false なら null。"
+  value = local.service_provisioned ? {
+    account_id       = data.aws_caller_identity.current.account_id
+    role_arns        = local.service_handoff_role_arns
+    state_bucket     = var.service.bucket_names.state
+    state_key_arn    = var.service.state_key_arn
+    contract_version = var.service.contract_version
+  } : null
+}
