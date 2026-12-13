@@ -945,7 +945,7 @@ page_expected("audit-evidence", 1, prefix) := ({
 page_expected("audit-evidence", 2, prefix) := {
 	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(request_tag_condition("audit-evidence", prefix), {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])}})),
 	statement(["cloudwatch:DeleteAlarms"], alarms, resource_tag_condition("audit-evidence", prefix)),
-	statement(["cloudwatch:ListTagsForResource"], alarms, read_tag_condition("audit-evidence", prefix)),
+	statement(["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], alarms, read_tag_condition("audit-evidence", prefix)),
 	statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {}),
 	statement(["logs:CreateLogGroup", "logs:TagResource"], log_groups, request_tag_condition("audit-evidence", prefix)),
 	statement(["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], log_groups, resource_tag_condition("audit-evidence", prefix)),
@@ -1005,7 +1005,7 @@ page_expected("image-registry", 0, prefix) := {
 		],
 		[repositories], resource_tag_condition("image-registry", prefix),
 	),
-	statement(["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
+	statement(["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
 	statement(["ecr:DescribeRepositories"], [repository_listing_arn], {}),
 	statement(["ecr:BatchDeleteImage", "ecr:PutImage"], [repositories], {}),
 	statement(["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles], {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
@@ -1115,8 +1115,8 @@ page_expected("security-tooling", 0, prefix) := {
 	),
 	statement(
 		[
-			"cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource",
-			"sqs:GetQueueAttributes", "sqs:ListQueueTags",
+			"cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
+			"sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
 		],
 		array.concat([rule, queue, topic], alarms), read_tag_condition("security-tooling", prefix),
 	),

@@ -216,7 +216,7 @@ audit_page_3 := [
 	{"Sid": "CloudwatchDescribeAlarms", "Effect": "Allow", "Action": "cloudwatch:DescribeAlarms", "Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"},
 	{"Sid": "CreateAuditReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], "Resource": audit_alarms, "Condition": audit_alarm_request},
 	{"Sid": "ManageAuditReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:DeleteAlarms", "Resource": audit_alarms, "Condition": resource_tags},
-	{"Sid": "ReadAuditReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:ListTagsForResource", "Resource": audit_alarms, "Condition": read_tags},
+	{"Sid": "ReadAuditReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": audit_alarms, "Condition": read_tags},
 	{"Sid": "CreateAuditReplicaLogGroups", "Effect": "Allow", "Action": ["logs:CreateLogGroup", "logs:TagResource"], "Resource": audit_log_groups, "Condition": delivery_tag_condition},
 	{"Sid": "ManageAuditReplicaLogGroups", "Effect": "Allow", "Action": ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], "Resource": audit_log_groups, "Condition": resource_tags},
 	{"Sid": "ReadAuditReplicaLogGroups", "Effect": "Allow", "Action": "logs:ListTagsForResource", "Resource": audit_log_groups, "Condition": read_tags},
@@ -340,7 +340,7 @@ manage_repositories := {
 	"Condition": ir_resource_tags,
 }
 
-read_repositories := {"Sid": "ReadImageReplicaRepositories", "Effect": "Allow", "Action": ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], "Resource": registry_repositories, "Condition": ir_read_tags}
+read_repositories := {"Sid": "ReadImageReplicaRepositories", "Effect": "Allow", "Action": ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], "Resource": registry_repositories, "Condition": ir_read_tags}
 
 list_repositories := {"Sid": "ListRepositories", "Effect": "Allow", "Action": "ecr:DescribeRepositories", "Resource": registry_listing}
 
@@ -522,7 +522,7 @@ st_page_1 := [
 	{"Sid": "ManageFindingReplicaKeyAliases", "Effect": "Allow", "Action": ["kms:CreateAlias", "kms:DeleteAlias"], "Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-ops-notification", "arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-sec-guardduty-dlq", replica_key]},
 	st_create_alarms,
 	{"Sid": "ManageFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"], "Resource": st_resources, "Condition": st_resource_tags},
-	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": st_resources, "Condition": st_read_tags},
+	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": st_resources, "Condition": st_read_tags},
 ]
 
 st_resources := array.concat([st_rule, st_queue, st_topic], st_alarms)
@@ -2922,9 +2922,9 @@ test_violation_st_change_without_resource_tags if {
 # 読み取りの文の、資源の tag の対の条件を崩すか、別の usecase の対にするか、変更と削除の Action を足す。
 test_violation_st_read_statement_differs if {
 	every c in [
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "cloudwatch:DeleteAlarms"]}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "cloudwatch:DeleteAlarms"]}],
 		["ReadFindingReplicaResources", {"Condition": {}}],
 		["ReadFindingReplicaResources", {"Condition": st_resource_tags}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
@@ -2934,6 +2934,8 @@ test_violation_st_read_statement_differs if {
 		["ReadFindingReplicaResources", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]}],
+		["ReadFindingReplicaResources", {"Resource": array.concat(st_resources, ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"])}],
 	] {
 		st_statement_differs(c[0], c[1])
 	}

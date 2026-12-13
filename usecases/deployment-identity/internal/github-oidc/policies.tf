@@ -1626,7 +1626,7 @@ locals {
         },
         # 変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
         { Sid = "ManageAuditReplicaAlarms", Effect = "Allow", Action = "cloudwatch:DeleteAlarms", Resource = local.audit_evidence_replica_alarm_arns, Condition = local.replica_key_tag_condition["audit-evidence"] },
-        { Sid = "ReadAuditReplicaAlarms", Effect = "Allow", Action = "cloudwatch:ListTagsForResource", Resource = local.audit_evidence_replica_alarm_arns, Condition = local.replica_read_tag_condition["audit-evidence"] },
+        { Sid = "ReadAuditReplicaAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.audit_evidence_replica_alarm_arns, Condition = local.replica_read_tag_condition["audit-evidence"] },
       ],
       [
         { Sid = "CreateAuditReplicaLogGroups", Effect = "Allow", Action = ["logs:CreateLogGroup", "logs:TagResource"], Resource = local.audit_evidence_replica_log_group_arns, Condition = local.replica_request_tag_condition["audit-evidence"] },
@@ -1913,7 +1913,7 @@ locals {
     {
       Sid       = "ReadImageReplicaRepositories"
       Effect    = "Allow"
-      Action    = ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
+      Action    = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
       Resource  = local.image_registry_replica_repository_arn
       Condition = local.replica_read_tag_condition["image-registry"]
     },
@@ -2012,8 +2012,8 @@ locals {
       Sid    = "ReadFindingReplicaResources"
       Effect = "Allow"
       Action = [
-        "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource",
-        "sqs:GetQueueAttributes", "sqs:ListQueueTags",
+        "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
+        "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
       ]
       Resource  = local.security_tooling_replica_resource_arns
       Condition = local.replica_read_tag_condition["security-tooling"]

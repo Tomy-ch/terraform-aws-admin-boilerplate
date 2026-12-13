@@ -358,7 +358,7 @@ run "replica_policies_in_sandbox" {
         {
           Sid       = "ReadFindingReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
+          Action    = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
           Resource  = concat(["arn:aws:events:ap-northeast-1:111111111111:rule/itst*-security-sec-guardduty", "arn:aws:sqs:ap-northeast-1:111111111111:itst*-security-sec-guardduty-dlq", "arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-${n}"])
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itst*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" } }
         },
@@ -412,7 +412,7 @@ run "replica_policies_in_sandbox" {
         {
           Sid       = "ReadImageReplicaRepositories"
           Effect    = "Allow"
-          Action    = ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
+          Action    = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
           Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
         },
@@ -664,7 +664,7 @@ run "replica_policies_in_sandbox" {
         {
           Sid       = "ReadAuditReplicaAlarms"
           Effect    = "Allow"
-          Action    = "cloudwatch:ListTagsForResource"
+          Action    = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]
           Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
@@ -933,10 +933,10 @@ run "replica_policies_in_sandbox" {
       for a in flatten([for s in jsondecode(aws_iam_policy.replica["integration-security-tooling"].policy).Statement : s.Action]) : a
       if length(regexall("^(guardduty|iam):", a)) > 0 || contains([
         "sns:Subscribe", "sns:Publish", "sns:ListSubscriptionsByTopic", "sqs:SendMessage", "sqs:ReceiveMessage", "sqs:DeleteMessage", "sqs:PurgeQueue", "sqs:GetQueueUrl", "sqs:AddPermission", "sqs:RemovePermission",
-        "sqs:UntagQueue", "events:EnableRule", "events:DisableRule", "events:UntagResource", "cloudwatch:DescribeAlarms", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey",
+        "sqs:UntagQueue", "events:EnableRule", "events:DisableRule", "events:UntagResource", "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey",
       ], a)
     ] == []
-    error_message = "security-tooling の器が、GuardDuty・IAM・購読・配信・message の送受信・rule の有効と無効・tag の削除・alarm の読み（列挙の文が与える）・暗号の操作のどれかを与えています。"
+    error_message = "security-tooling の器が、GuardDuty・IAM・購読・配信・message の送受信・rule の有効と無効・tag の削除・暗号の操作のどれかを与えています。"
   }
 
   assert {
