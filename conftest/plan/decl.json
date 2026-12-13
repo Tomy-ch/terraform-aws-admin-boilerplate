@@ -459,7 +459,8 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-state-backend\"]"
         ]
       },
       "integration_role": {
@@ -482,7 +483,12 @@
       },
       "replica_tags": { "run": "tabp:run", "usecase": "tabp:usecase" },
       "replica_usecases": {
-        "state-backend": { "prefix": "itsb" },
+        "state-backend": {
+          "prefix": "itsb",
+          "integration_policies": [
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-state-backend\"]"
+          ]
+        },
         "audit-evidence": {
           "prefix": "itae",
           "integration_policies": [
@@ -641,6 +647,10 @@
         "audit_evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
         "image_registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
         "image_registry_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
+      },
+      "organization_trail": {
+        "region": "ap-northeast-1",
+        "name": "tabp-organization"
       }
     },
     "security_group_ingress": {

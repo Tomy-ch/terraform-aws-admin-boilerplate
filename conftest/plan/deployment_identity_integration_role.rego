@@ -14,8 +14,9 @@ usecases := object.get(di, "replica_usecases", null)
 
 tags := object.get(di, "replica_tags", null)
 
-# 検証の role の文を customer managed policy に置く usecase と、その頁の数（決定7・21）。ほかの usecase の文は inline policy に置く。
-managed_pages := {"audit-evidence": 3, "private-aws-access": 2, "image-registry": 1, "ops-notification": 2, "security-tooling": 1}
+# 検証の role の文を customer managed policy に置く usecase と、その頁の数（決定7・21）。検証の role の複製の文は、どの usecase のものも
+# customer managed policy に置く。
+managed_pages := {"state-backend": 1, "audit-evidence": 3, "private-aws-access": 2, "image-registry": 1, "ops-notification": 2, "security-tooling": 1}
 
 # 検証の role に文を置かない usecase。文は専用の role に在る（決定25。plan.deployment_identity_integration_config_role が見る）。
 dedicated := {"account-baseline"}
@@ -875,8 +876,8 @@ state_backend_bucket_actions := [
 	"s3:TagResource",
 ]
 
-# state-backend の複製の文（決定23 の S3・KMS の alias・IAM の項）。
-usecase_expected("state-backend", prefix) := {
+# state-backend の複製の頁（決定23 の S3・KMS の alias・IAM の項）。
+page_expected("state-backend", 0, prefix) := {
 	statement(["s3:CreateBucket"], buckets, {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}),
 	statement(state_backend_bucket_actions, buckets, {}),
 	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [b]) | some b in buckets], {}),
@@ -1130,15 +1131,9 @@ page_expected("security-tooling", 0, prefix) := {
 	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s-%s", [partition, region, account, name, n]) | some n in ["failed", "dlq-sent", "dlq-failed", "success-rate"]]
 }
 
-# inline policy の Allow は、usecase に依らない文と、inline に置く usecase の文とちょうど同じ。頁の文は頁ごとに比べる。全体の和で
-# 比べると、文を inline policy と頁の間、頁と頁の間で移しても通る。
-expected := common_expected | {s | some u, c in usecases; not u in object.keys(managed_pages); not u in dedicated; some s in usecase_expected(u, c.prefix)}
-
-# not の中に関数の呼び出しを直に書くと、呼び出しが未定義のときに規則ごと未定義になる。
-has_expected(u, prefix) if {
-	not u in object.keys(managed_pages)
-	count(usecase_expected(u, prefix)) > 0
-}
+# inline policy の Allow は、usecase に依らない文とちょうど同じ。頁の文は頁ごとに比べる。全体の和で比べると、文を inline policy と
+# 頁の間、頁と頁の間で移しても通る。
+expected := common_expected
 
 has_expected(u, _) if u in dedicated
 
