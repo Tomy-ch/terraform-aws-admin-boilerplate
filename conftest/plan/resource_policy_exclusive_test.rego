@@ -842,11 +842,17 @@ test_pass_provisioned_policies_created_with_buckets if {
 	count(svc_messages(rcs)) == 0
 }
 
+unknown_ref_msg := sprintf("[PLAN-RPE-01] p.json: %smodule.s3.aws_s3_bucket_policy.this がどの resource を指すかを plan で読めません。宣言した resource の policy は宣言した1つだけに置いてください", [svc_pre])
+
+unknown_ref_msgs(provisioned) := {m |
+	some m in gate.deny with input as fixture.plan([svc_parent, svc_bucket("s3", "", true), svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), "", true)])
+		with data.policy_plan as fixture.policy_plan_provisioning(provisioned)
+}
+
 test_violation_provisioned_policies_without_declaration if {
-	# 宣言が無ければ組を作らず、指す先の決まらない policy は宣言の外として落ちる。
-	rcs := [svc_bucket("s3", "", true), svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), "", true)]
-	msgs := {m | some m in gate.deny with input as fixture.plan(rcs) with data.policy_plan as fixture.policy_plan_provisioning({})}
-	sprintf("[PLAN-RPE-01] p.json: %smodule.s3.aws_s3_bucket_policy.this がどの resource を指すかを plan で読めません。宣言した resource の policy は宣言した1つだけに置いてください", [svc_pre]) in msgs
+	# 同じ plan で、払い出しの宣言だけを切り替える。宣言が無ければ組を作らず、指す先の決まらない policy は宣言の外として落ちる。
+	not unknown_ref_msg in unknown_ref_msgs(svc_provisioned)
+	unknown_ref_msg in unknown_ref_msgs({})
 }
 
 svc_root_file(path, suffix) := {"path": path, "contents": {"plan_format_version": data.policy_plan.plan_format_version, "resource_changes": [

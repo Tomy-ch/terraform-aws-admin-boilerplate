@@ -149,10 +149,13 @@ test_violation_state_writers_missing_action if {
 }
 
 test_violation_output_writer_exception_other_role if {
-	o := output_statements(plan_name, sprintf("arn:aws:iam::%s:role/tabp-dev-ci-plan", [acct]), ["branch/", "pr/"])
-	msgs := messages(world(state_statements, o, apply_out))
-	some m in msgs
-	contains(m, "サービス基盤の role でない arn:aws:iam::111111111111:role/tabp-dev-ci-plan があります")
+	# 書き手の例外の主体だけを変える（接頭辞の閉じ込めの文は変えない）。
+	w := json.patch(plan_out[0], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": [sprintf("arn:aws:iam::%s:role/tabp-dev-ci-plan", [acct])]}])
+	msgs := messages(world(state_statements, [w, plan_out[1], plan_out[2]], apply_out))
+	msgs == {
+		sprintf("[PLAN-SVB-01] p.json: 払い出しの Bucket Policy %smodule.plan_output.aws_s3_bucket_policy.this の書き込みの拒否の例外に、サービス基盤の role でない arn:aws:iam::111111111111:role/tabp-dev-ci-plan があります", [pre_decl]),
+		sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.plan_output.aws_s3_bucket_policy.this に、object の書き込みをサービス基盤の plan の role の外に拒否する文が 0 件です（1件を期待）", [pre_decl]),
+	}
 }
 
 # --- 02 ---
@@ -200,10 +203,9 @@ test_violation_output_deletion_with_condition if {
 }
 
 test_violation_output_writer_other_service_role if {
-	o := output_statements(apply_name, role("plan"), ["apply/"])
-	msgs := messages(world(state_statements, plan_out, o))
-	some m in msgs
-	contains(m, "サービス基盤の apply の role の外に拒否する文が 0 件")
+	w := json.patch(apply_out[0], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": [role("plan")]}])
+	msgs := messages(world(state_statements, plan_out, [w, apply_out[1], apply_out[2]]))
+	msgs == {sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.apply_output.aws_s3_bucket_policy.this に、object の書き込みをサービス基盤の apply の role の外に拒否する文が 0 件です（1件を期待）", [pre_decl])}
 }
 
 test_violation_bucket_policy_with_allow if {
@@ -215,27 +217,25 @@ test_violation_bucket_policy_with_allow if {
 test_violation_output_writer_condition_extra_key if {
 	w := json.patch(plan_out[0], [{"op": "add", "path": "/Condition/ArnNotEquals/aws:SourceVpce", "value": "vpce-1"}])
 	msgs := messages(world(state_statements, [w, plan_out[1], plan_out[2]], apply_out))
-	some m in msgs
-	contains(m, "サービス基盤の plan の role の外に拒否する文が 0 件")
+	msgs == {sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.plan_output.aws_s3_bucket_policy.this に、object の書き込みをサービス基盤の plan の role の外に拒否する文が 0 件です（1件を期待）", [pre_decl])}
 }
+
+prefix_msg(kind, role, want) := sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.%s.aws_s3_bucket_policy.this に、サービス基盤の %s の role の %v の外への書き込みを拒否する文が 0 件です（1件を期待）", [pre_decl, kind, role, want])
 
 test_violation_output_prefix_confinement_absent if {
 	msgs := messages(world(state_statements, [plan_out[0], plan_out[1]], apply_out))
-	some m in msgs
-	contains(m, "サービス基盤の plan の role の")
-	contains(m, "の外への書き込みを拒否する文が 0 件")
+	msgs == {prefix_msg("plan_output", "plan", sort([sprintf("%s/branch/*", [arn(plan_name)]), sprintf("%s/pr/*", [arn(plan_name)])]))}
 }
 
 test_violation_output_prefix_confinement_wide if {
 	wide := json.patch(apply_out[2], [{"op": "replace", "path": "/NotResource", "value": [sprintf("%s/*", [arn(apply_name)])]}])
 	msgs := messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], wide]))
-	some m in msgs
-	contains(m, "サービス基盤の apply の role の")
+	msgs == {prefix_msg("apply_output", "apply", [sprintf("%s/apply/*", [arn(apply_name)])])}
 }
 
 test_violation_output_deletion_without_replicate_delete if {
 	d := json.patch(plan_out[1], [{"op": "replace", "path": "/Action", "value": ["s3:DeleteObject", "s3:DeleteObjectVersion"]}])
-	"[PLAN-SVB-04]" in ids(world(state_statements, [plan_out[0], d, plan_out[2]], apply_out))
+	messages(world(state_statements, [plan_out[0], d, plan_out[2]], apply_out)) == {sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.plan_output.aws_s3_bucket_policy.this が、すべての主体の object の削除（s3:DeleteObject・s3:DeleteObjectVersion・s3:ReplicateDelete）を条件なしで拒否していません", [pre_decl])}
 }
 
 creating(rcs) := [rc |
@@ -251,12 +251,36 @@ test_pass_policies_unknown_while_creating_buckets if {
 	not fixture.has("[PLAN-SVB-00]", messages(creating(good)))
 }
 
-test_violation_policy_unknown_without_creating_bucket if {
-	rcs := [y | some x in creating(good); y := updating_bucket(x)]
-	some m in messages(rcs)
-	startswith(m, "[PLAN-SVB-00]")
-	contains(m, "aws_s3_bucket_policy.this が入力に無いか")
+bucket_updating(rcs, mod) := [y | some x in rcs; y := bucket_updating_one(x, mod)]
+
+bucket_updating_one(x, mod) := json.patch(x, [{"op": "replace", "path": "/change/actions", "value": ["update"]}]) if x.address == sprintf("%smodule.%s.aws_s3_bucket.this", [pre, mod])
+
+bucket_updating_one(x, mod) := x if x.address != sprintf("%smodule.%s.aws_s3_bucket.this", [pre, mod])
+
+test_violation_policy_unknown_without_creating_its_bucket if {
+	# 1つの Bucket だけを作らない plan では、その Bucket の Bucket Policy の文書が決まらないことだけが落ちる。
+	every mod in ["s3", "plan_output", "apply_output"] {
+		messages(bucket_updating(creating(good), mod)) == {sprintf("[PLAN-SVB-00] p.json: 払い出しの %smodule.%s.aws_s3_bucket_policy.this が入力に無いか、文書として読めません", [pre_decl, mod])}
+	}
 }
+
+test_violation_policy_broken_json if {
+	rcs := [y | some x in good; y := broken_one(x)]
+	sprintf("[PLAN-SVB-00] p.json: 払い出しの %smodule.s3.aws_s3_bucket_policy.this が入力に無いか、文書として読めません", [pre_decl]) in messages(rcs)
+}
+
+broken_one(x) := json.patch(x, [{"op": "replace", "path": "/change/after/policy", "value": "{"}]) if x.address == sprintf("%smodule.s3.aws_s3_bucket_policy.this", [pre])
+
+broken_one(x) := x if x.address != sprintf("%smodule.s3.aws_s3_bucket_policy.this", [pre])
+
+test_violation_bucket_name_unknown_only if {
+	rcs := [y | some x in good; y := nameless_one(x)]
+	sprintf("[PLAN-SVB-00] p.json: 払い出しの Bucket %smodule.apply_output.aws_s3_bucket.this の名前か partition を入力から読めません", [pre_decl]) in messages(rcs)
+}
+
+nameless_one(x) := json.patch(x, [{"op": "replace", "path": "/change/after/bucket", "value": null}, {"op": "add", "path": "/change/after_unknown/bucket", "value": true}]) if x.address == sprintf("%smodule.apply_output.aws_s3_bucket.this", [pre])
+
+nameless_one(x) := x if x.address != sprintf("%smodule.apply_output.aws_s3_bucket.this", [pre])
 
 updating_bucket(x) := json.patch(x, [{"op": "replace", "path": "/change/actions", "value": ["update"]}]) if x.type == "aws_s3_bucket"
 
@@ -269,6 +293,5 @@ test_pass_output_prefix_confinement_with_principal_array if {
 
 test_violation_output_prefix_confinement_extra_condition if {
 	extra := json.patch(apply_out[2], [{"op": "add", "path": "/Condition/StringEquals", "value": {"aws:SourceVpce": "vpce-1"}}])
-	some m in messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], extra]))
-	contains(m, "サービス基盤の apply の role の")
+	messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], extra])) == {prefix_msg("apply_output", "apply", [sprintf("%s/apply/*", [arn(apply_name)])])}
 }

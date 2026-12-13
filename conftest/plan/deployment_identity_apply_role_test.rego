@@ -1926,8 +1926,15 @@ test_pass_provisioned_child_absent_without_module if {
 }
 
 test_violation_provisioned_child_absent_with_module if {
+	# 存在の印は宣言した子（s3 の Bucket）とその Deny を持つ正常な形にし、宣言した plan_output の子だけを欠かせる。
+	d := with_bootstrap({"children": object.union(bootstrap.children, {
+		"module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this": {"suffixes": ["/*"]},
+		svc_child: {"suffixes": ["/*"]},
+	})})
 	other := res("aws_s3_bucket", "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", {"arn": "arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an", "id": "svc-id"})
-	count(missing_child(array.concat(world(valid_statements), [other]))) == 1
+	s := array.concat(valid_statements, [{"Effect": "Deny", "Action": "*", "Resource": ["arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an/*"]}])
+	msgs := {m | some m in messages_for(array.concat(world(s), [other]), d); contains(m, "service_backend")}
+	msgs == {sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [svc_child])}
 }
 
 test_violation_unprovisioned_child_absent if {

@@ -573,3 +573,19 @@ test_violation_provisioned_module_with_parent_only_in_another_file if {
 	got := {u.prefix | some u in lib.undeclared_instances with input as inp with data.policy_plan as fixture.policy_plan_provisioning(provisioned_one); u.path == "p.json"}
 	"module.state_backend.module.service_backend[0]." in got
 }
+
+member_marker_file(path) := {"path": path, "contents": {"plan_format_version": data.policy_plan.plan_format_version, "resource_changes": [marker_rc("module.state_backend_dev.module.service_backend[0].")]}}
+
+member_undeclared(path) := {[u.path, u.kind, u.prefix] |
+	some u in lib.undeclared_instances with input as [member_marker_file(path)]
+	u.prefix == "module.state_backend_dev.module.service_backend[0]."
+}
+
+test_pass_provisioned_module_under_declared_member if {
+	# 宣言の dev の instance（module.state_backend_dev.）は state-backend の root にだけ在る。
+	member_undeclared("state-backend.json") == set()
+}
+
+test_violation_provisioned_module_under_member_of_other_root if {
+	member_undeclared("other.json") == {["other.json", "state_backend", "module.state_backend_dev.module.service_backend[0]."]}
+}
