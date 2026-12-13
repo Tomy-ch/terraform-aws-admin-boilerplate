@@ -632,6 +632,7 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		r := gdVaultResponses(t)
 		r[accountIDsParam] = accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`","sec2":"`+other+`"}`)
 		r[gdRetry(getReplication)] = gdRules(t, auditAdmin, auditLA, other, auditSecurity)
+		r[gdListPrefixes] = prefixesOf(other)
 		delete(r, gdDescribeAlarms)
 		r[gdDescribeAlarmsFor(auditAdmin, auditLA, other, auditSecurity)] = replicationAlarmsOf(t, gdAlarmNamesFor(auditAdmin, auditLA, other, auditSecurity), auditTopicARN)
 
@@ -2775,6 +2776,27 @@ func gdRetryWorld(t *testing.T) *fakeAWS {
 func Test_retryReplication(t *testing.T) {
 	t.Parallel()
 
+	for name, rules := range map[string]func(t *testing.T) awsResult{
+		"0件": func(t *testing.T) awsResult {
+			return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []any{}}}))
+		},
+		"1メンバーの分が欠ける": func(t *testing.T) awsResult { return gdRules(t, auditAdmin, auditSecurity) },
+	} {
+		t.Run("GuardDuty の複製のルールが"+name+"なら、role を読まず job を作らずに errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			f := gdRetryWorld(t)
+			f.responses[gdRetry(getReplication)] = rules(t)
+			term, _ := tty("tabp\n")
+			o := testOptions()
+			o.now = func() time.Time { return testNow }
+			err := retryReplication(o, testClient(f, "s3control create-job"), term, guarddutyLanding)
+			require.ErrorIs(t, err, errPrecondition)
+			assert.NotContains(t, f.ops(), "iam get-role")
+			assert.Empty(t, f.writes())
+		})
+	}
+
 	run := func(t *testing.T, f *fakeAWS, input string) (string, error) {
 		t.Helper()
 
@@ -3983,62 +4005,115 @@ func Test_checkGuardDutyPrefixes(t *testing.T) {
 		var out bytes.Buffer
 
 		rep := newReport(&out, "x")
-		err := checkGuardDutyPrefixes(testClient(newFakeAWS(t, r)), rep, v)
+		if err := checkGuardDutyPrefixes(testClient(newFakeAWS(t, r)), rep, v, auditSecurity); err != nil {
+			return out.String(), err
+		}
 
-		return out.String(), err
+		return out.String(), rep.result()
 	}
 	world := func(t *testing.T, prefixes awsResult) map[string]awsResult {
 		t.Helper()
 
 		return map[string]awsResult{gdRetry(getReplication): gdRules(t), gdListPrefixes: prefixes}
 	}
+	only := func(t *testing.T, status, sse string) awsResult {
+		t.Helper()
+
+		return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{{
+			"ID": "guardduty-to-vault-" + auditSecurity, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + auditSecurity + "/GuardDuty/"},
+			"Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}, "SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Enabled"}},
+		}, {
+			"ID": "guardduty-to-vault-" + auditLA, "Status": status, "Filter": map[string]string{"Prefix": "AWSLogs/" + auditLA + "/GuardDuty/"},
+			"Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}, "SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": sse}},
+		}}}}))
+	}
+	const okLine = "✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）"
 
 	t.Run("prefix がどれも Enabled のルールに運ばれれば通す", func(t *testing.T) {
 		t.Parallel()
 
 		out, err := run(t, world(t, prefixesOf(auditSecurity, auditLA)))
 		require.NoError(t, err)
-		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）")
+		assert.Contains(t, out, okLine)
 	})
 
-	t.Run("prefix が無くても通す", func(t *testing.T) {
-		t.Parallel()
-
-		out, err := run(t, world(t, ok(`{"IsTruncated":false}`)))
-		require.NoError(t, err)
-		assert.Contains(t, out, "（ルールの無いもの 0 件）")
-	})
-
-	t.Run("ルールの無い prefix を数え、ID を出さない", func(t *testing.T) {
+	t.Run("ルールの無い prefix を数え、ID を出さずに errNG", func(t *testing.T) {
 		t.Parallel()
 
 		out, err := run(t, world(t, prefixesOf(auditSecurity, "999999999999", "888888888888")))
-		require.NoError(t, err)
+		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 2 件）")
 		assert.NotContains(t, out, "999999999999")
 	})
 
-	t.Run("SSE-KMS の object を運ばないルールは、運ぶと数えない", func(t *testing.T) {
+	t.Run("ルールが0件なら、見えた prefix をすべて数える", func(t *testing.T) {
 		t.Parallel()
 
-		r := world(t, prefixesOf(auditLA))
-		r[gdRetry(getReplication)] = ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{{
-			"ID": "guardduty-to-vault-" + auditLA, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + auditLA + "/GuardDuty/"},
-			"Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}, "SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Disabled"}},
-		}}}}))
+		r := world(t, prefixesOf(auditSecurity, auditLA))
+		r[gdRetry(getReplication)] = ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []any{}}}))
 		out, err := run(t, r)
-		require.NoError(t, err)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 2 件）")
+	})
+
+	t.Run("複製の設定が無ければ、見えた prefix をすべて数える", func(t *testing.T) {
+		t.Parallel()
+
+		r := world(t, prefixesOf(auditSecurity))
+		r[gdRetry(getReplication)] = fail(t, "An error occurred (ReplicationConfigurationNotFoundError) when calling the GetBucketReplication operation")
+		out, err := run(t, r)
+		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "（ルールの無いもの 1 件）")
 	})
 
-	t.Run("対応表のアカウントでも、そのルールが Disabled なら数える", func(t *testing.T) {
+	for name, c := range map[string]struct{ status, sse string }{
+		"SSE-KMS の object を運ばない": {"Enabled", "Disabled"},
+		"Disabled":               {"Disabled", "Enabled"},
+	} {
+		t.Run("ルールが"+name+"なら、そのアカウントを数えて errNG", func(t *testing.T) {
+			t.Parallel()
+
+			r := world(t, prefixesOf(auditSecurity, auditLA))
+			r[gdRetry(getReplication)] = only(t, c.status, c.sse)
+			out, err := run(t, r)
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 1 件）")
+		})
+	}
+
+	t.Run("区別のための対: 同じルールが Enabled で SSE-KMS を運べば通す", func(t *testing.T) {
 		t.Parallel()
 
-		r := world(t, prefixesOf(auditLA))
-		r[gdRetry(getReplication)] = replicationOf(t, [3]string{"guardduty-to-vault-" + auditLA, "Disabled", "arn:aws:s3:::" + auditBucket})
+		r := world(t, prefixesOf(auditSecurity, auditLA))
+		r[gdRetry(getReplication)] = only(t, "Enabled", "Enabled")
 		out, err := run(t, r)
 		require.NoError(t, err)
-		assert.Contains(t, out, "（ルールの無いもの 1 件）")
+		assert.Contains(t, out, okLine)
+	})
+
+	for name, body := range map[string]string{
+		"CommonPrefixes が無い": `{"IsTruncated":false}`,
+		"CommonPrefixes が空":  `{"IsTruncated":false,"CommonPrefixes":[]}`,
+		"委任管理者の prefix が無い":  `{"IsTruncated":false,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditLA + `/"}]}`,
+		"IsTruncated が無い":    `{"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`,
+		"1回で読み切れない":          `{"IsTruncated":true,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`,
+	} {
+		t.Run("一覧が"+name+"なら、folder と矛盾するので errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := run(t, world(t, ok(body)))
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+
+	t.Run("複製の設定の読み取りが落ちれば errAWSFailed で、一覧を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{gdRetry(getReplication): fail(t, "An error occurred (AccessDenied) when calling the GetBucketReplication operation: denied on "+gdRetry(auditLanding))})
+		err := checkGuardDutyPrefixes(testClient(f), newReport(&bytes.Buffer{}, "x"), v, auditSecurity)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Contains(t, err.Error(), "GetBucketReplication")
+		assert.NotContains(t, f.ops(), "s3api list-objects-v2")
 	})
 
 	t.Run("prefix の読み取りが落ちれば errAWSFailed で、Bucket の名前を載せない", func(t *testing.T) {

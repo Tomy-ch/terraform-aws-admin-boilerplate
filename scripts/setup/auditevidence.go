@@ -622,7 +622,7 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 			func() error { return checkLandingReplication(c, r, vg) },
 			func() error { return checkReplicationAlarms(c, r, vg) },
 			func() error { return checkGuardDutyFolders(c, r, vg, ids, g) },
-			func() error { return checkGuardDutyPrefixes(c, r, vg) },
+			func() error { return checkGuardDutyPrefixes(c, r, vg, ids[g.env]) },
 		)
 	} else {
 		steps = append(steps, func() error {
@@ -1046,8 +1046,9 @@ func checkGuardDutyFolders(c *client, r *report, v auditVault, ids map[string]st
 // checkGuardDutyPrefixes は、GuardDuty の受けの Bucket の AWSLogs/ の直下のアカウントの prefix のうち、その
 // `AWSLogs/<アカウント>/GuardDuty/` を運ぶ Enabled の複製のルール（保管庫へ送るもの）が無いものを数える。そのアカウントの
 // finding は、どの複製のルールにも当たらず、保管庫に入らないまま受けの Bucket の失効で消えうる（audit-evidence/ADR-0106 の
-// 検証方法）。この件数から、既に消えた版は分からない。外れた prefix は数だけを出し、ID を載せない。
-func checkGuardDutyPrefixes(c *client, r *report, v auditVault) error {
+// 検証方法）。この件数から、既に消えた版は分からない。外れた prefix は数だけを出し、ID を載せない。委任管理者 admin の
+// prefix は folder（決定9）が在るので一覧に必ず現れる。現れなければ一覧を読めていないとして errAWSResponse。
+func checkGuardDutyPrefixes(c *client, r *report, v auditVault, admin string) error {
 	rules, err := readLandingReplication(c, v)
 	if err != nil {
 		return quietAWS("s3api get-bucket-replication", err)
@@ -1074,6 +1075,14 @@ func checkGuardDutyPrefixes(c *client, r *report, v auditVault) error {
 
 	if resp.IsTruncated == nil || *resp.IsTruncated {
 		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix を1回で読めません（IsTruncated）")
+	}
+
+	if !slices.ContainsFunc(resp.CommonPrefixes, func(p struct {
+		Prefix string `json:"Prefix"`
+	}) bool {
+		return p.Prefix == "AWSLogs/"+admin+"/"
+	}) {
+		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix に、folder の在る委任管理者の prefix がありません")
 	}
 
 	outside := 0
