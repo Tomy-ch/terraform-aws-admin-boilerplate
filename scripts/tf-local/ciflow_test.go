@@ -84,7 +84,7 @@ echo "$step $(basename "$PWD") profile=${AWS_PROFILE:-} region=${AWS_REGION:-} i
 case "$step" in
 s3api-put-object) cat input.json >> "$k/upload.log"; echo >> "$k/upload.log"; cp body.txt "$k/body.txt" ;;
 s3api-get-bucket-encryption) cat input.json >> "$k/encryption.log" ;;
-ci-terraform-plan*) out="${TF_CLI_ARGS_plan#-out=}"; pn=$(( $(cat "$k/plan.count" 2>/dev/null || echo 0) + 1 )); echo "$pn" > "$k/plan.count"; echo "tfplan-$pn" > "$out" ;;
+ci-terraform-plan*) out="${TF_CLI_ARGS_plan#-out=}"; plan_n=$(( $(cat "$k/plan.count" 2>/dev/null || echo 0) + 1 )); echo "$plan_n" > "$k/plan.count"; echo "tfplan-$plan_n" > "$out" ;;
 ci-conftest) ls -R > "$k/conftest.ls"; cat input/*.json >> "$k/conftest.inputs"; echo >> "$k/conftest.inputs" ;;
 bootstrap-check-plan-permissions) shift; echo "$*" > "$k/permissions.args"; cp plan.json "$k/permissions.plan"; cp decl.json "$k/permissions.decl"; pwd > "$k/permissions.pwd"; env > "$k/permissions.env"; if [ -e "$k/permissions.detail" ]; then cp "$k/permissions.detail" detail.txt; fi ;;
 ci-terraform-apply) cat "${TF_CLI_ARGS_apply##* }" >> "$k/apply.plans" 2>/dev/null; if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
