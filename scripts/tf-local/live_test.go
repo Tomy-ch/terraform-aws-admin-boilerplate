@@ -172,7 +172,8 @@ func Test_liveToolCommand(t *testing.T) {
 		t.Run(name+"なら起動しない", func(t *testing.T) {
 			t.Parallel()
 
-			require.Error(t, liveToolCommand(ctx, tc.dir, tc.step, tc.operands).Err)
+			_, err := toolrun.Exec(liveToolCommand(ctx, tc.dir, tc.step, tc.operands))
+			require.ErrorIs(t, err, toolrun.ErrTool)
 		})
 	}
 }
@@ -186,7 +187,8 @@ func Test_liveDriftCommand(t *testing.T) {
 	assert.Equal(t, []string{filepath.Join(root, bootstrapCheckBin), "live-drift", "-plan", "live.json", "-project=tabp", "-region=ap-northeast-1"}, c.Args,
 		"実行先は Pull Request の木（root）の tmp/bin")
 
-	require.Error(t, liveDriftCommand(context.Background(), root, []string{"tabp"}).Err)
+	_, err := toolrun.Exec(liveDriftCommand(context.Background(), root, []string{"tabp"}))
+	require.ErrorIs(t, err, toolrun.ErrTool, "operand が2つでなければ起動しない")
 }
 
 func Test_errorCommand(t *testing.T) {
@@ -328,8 +330,12 @@ func treeKnobs(t *testing.T, kind int) map[string]string {
 		entries = append(entries, [2]string{"conftest/plan/decl.json", declared})
 	}
 
-	return map[string]string{stepGitRevParse + ".out": liveSHA + "\n", stepGitArchive + ".out": tarOf(t, entries...)}
+	return map[string]string{stepGitRevParse + ".out": liveSHA + "\n", stepGitArchive + ".out": tarOf(t, entries...),
+		stepCILivePermissions + ".out": liveResult, stepCILiveLegacy + ".out": liveResult}
 }
+
+// liveResult は、評価器が全行を評価して NG が0件のときの出力。
+const liveResult = "# S3 と IAM: ok 3 件、NG 0 件\n# 結果: 3 件のうち NG 0 件\n"
 
 func Test_liveGit(t *testing.T) {
 	t.Parallel()
@@ -446,6 +452,8 @@ func Test_ciRunLive(t *testing.T) {
 		assert.Equal(t, []string{stepGitFetch, stepGitRevParse, stepGitArchive, stepCIInit, stepCIPlanNoLock, stepCIShow, stepLiveGoBuild, stepCILivePermissions}, stepsOf(t, k),
 			"fetch した commit を確かめてから取り出し、plan の後に版の木で build して評価する")
 		assert.Contains(t, readKnob(t, k, "build.env"), "GOWORK=off\n", "版の木の go.mod で build する")
+		assert.Equal(t, "scripts\n", readKnob(t, k, "build.pwd"), "版の木の scripts で build する")
+		assert.Equal(t, "built-from-tree\n", readKnob(t, k, "live.bin"), "版の木から build した評価器を起動する")
 		assert.Contains(t, out.String(), "# 管理アカウントへの昇格（mode normal）。先行する apply: run 42 の試行 1（版 "+liveSHA+"）\n")
 	})
 
@@ -482,6 +490,7 @@ func Test_ciRunLive(t *testing.T) {
 		assert.JSONEq(t, `{"policy_plan":{"deployment_identity":{}}}`, readKnob(t, k, "legacy.decl"), "宣言は版の木のもの")
 		assert.Equal(t, readKnob(t, k, "drift.plan"), readKnob(t, k, "legacy.plan"), "変更を確かめた plan と同じ plan を評価する")
 		assert.Empty(t, readKnob(t, k, "live.args"), "live-permissions を起動しない")
+		assert.Equal(t, "built-from-tree\n", readKnob(t, k, "legacy.bin"), "版の木から build した評価器を起動する")
 		assert.Contains(t, out.String(), "# 導入前の版: ")
 	})
 
@@ -505,6 +514,29 @@ func Test_ciRunLive(t *testing.T) {
 
 		require.ErrorIs(t, ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live"), errCILiveRun)
 	})
+
+	for name, tc := range map[string]struct {
+		kind int
+		step string
+		out  string
+	}{
+		"導入前の版の評価器が何も出さない":    {treePre, stepCILiveLegacy, ""},
+		"導入前の版の評価器が0件の結果を出す":  {treePre, stepCILiveLegacy, "# 結果: 0 件のうち NG 0 件\n"},
+		"導入後の版の評価器が結果の行を出さない": {treePost, stepCILivePermissions, "# 版の plan に、CI の policy と付与の変更は無い\n"},
+	} {
+		t.Run(name+"なら、終了コードが 0 でも評価できないとする", func(t *testing.T) {
+			t.Parallel()
+
+			knobs := treeKnobs(t, tc.kind)
+			knobs[tc.step+".out"] = tc.out
+			if tc.out == "" {
+				knobs[tc.step+".out"] = "\x00"
+			}
+			d, dir, _ := liveDeps(t, knobs)
+
+			require.ErrorIs(t, ciRunLive(liveState(dir), d, io.Discard, "tmp/ci-live"), errCILiveRun)
+		})
+	}
 
 	t.Run("評価器が無いのに構造の宣言が在る版は、導入前の版として扱わずに落ちる", func(t *testing.T) {
 		t.Parallel()
@@ -607,7 +639,7 @@ func Test_runLegacy(t *testing.T) {
 	t.Run("変更が無く、版の評価が通れば通す", func(t *testing.T) {
 		t.Parallel()
 
-		d, work, k := setup(t, `{"policy_plan":{"deployment_identity":{}}}`, nil)
+		d, work, k := setup(t, `{"policy_plan":{"deployment_identity":{}}}`, map[string]string{stepCILiveLegacy + ".out": liveResult})
 
 		require.NoError(t, runLegacy(liveState(work), d, io.Discard, work))
 		assert.Equal(t, []string{stepCILiveDrift, stepCILiveLegacy}, stepsOf(t, k))
@@ -795,6 +827,62 @@ func Test_ciLivePermissionsStep(t *testing.T) {
 	})
 }
 
+// Test_ciLivePermissions_finish は、昇格の plan で必須の段が走らなかったときと、回復・非昇格の権限の段の起動引数を、
+// make の入口と同じ順の段で確かめる（deployment-identity/ADR-0201 決定26 の6）。
+func Test_ciLivePermissions_finish(t *testing.T) {
+	t.Parallel()
+
+	lockArgs := func(mode string) []string {
+		return []string{"-lock-run-id", "42", "-lock-run-attempt", "1", "-lock-head-sha", liveSHA, "-lock-mode", mode, "-pr-base-sha", liveSHA}
+	}
+	steps := func(t *testing.T, f *flow, base string, live bool, extra ...string) error {
+		t.Helper()
+
+		require.NoError(t, f.step("ci-prepare", append([]string{"-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+			"-profile", "tabp-admin-ci-plan", "-base", f.base, "-header", f.header, "-state", f.state, "-promotion-route", "-pr-base-ref", base}, extra...)...))
+		require.NoError(t, f.step("ci-init", "-state", f.state))
+		_ = f.step("ci-plan", "-state", f.state)
+		_ = f.step("ci-policy", "-state", f.state, "-work", "tmp/ci-policy", "-policy", f.policy, "-decl", fileWith(t, "{}"), "-layer", fileWith(t, "{}"), "-namespace", "plan.p")
+		if live {
+			_ = f.step("ci-live-permissions", "-state", f.state, "-work", "tmp/ci-live")
+		}
+		_ = f.step("ci-permissions", "-state", f.state, "-work", "tmp/ci-permissions", "-decl", fileWith(t, `{}`))
+		_ = f.step("ci-bootstrap-close", "-state", f.state)
+		_ = f.step("ci-upload", "-state", f.state)
+
+		return f.step("ci-finish", "-state", f.state)
+	}
+
+	t.Run("通常の昇格で先行する版の評価の段が走らなければ、権限の段が延期なしで通っても finish が落とす", func(t *testing.T) {
+		t.Parallel()
+		f := newFlow(t, nil)
+
+		err := steps(t, f, "admin", false, lockArgs(lockModeNormal)...)
+
+		require.ErrorIs(t, err, errCINotEstablished)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "失敗の段: "+stageLivePermissions)
+		assert.Equal(t, "tabp ap-northeast-1\n", readKnob(t, f.k, "permissions.args"), "延期を許さずに権限の段を起動する")
+	})
+
+	t.Run("回復の昇格は、先行する版の評価を免除して finish まで通り、権限の段に延期を許さない", func(t *testing.T) {
+		t.Parallel()
+		f := newFlow(t, nil)
+
+		require.NoError(t, steps(t, f, "admin", true, lockArgs(lockModeRecovery)...))
+		assert.Equal(t, "tabp ap-northeast-1\n", readKnob(t, f.k, "permissions.args"))
+		assert.NotContains(t, f.calls(), stepGitFetch, "版の木を取り出さない")
+	})
+
+	t.Run("昇格でない plan は、先行する版の評価の段を要らず、権限の段に延期を許さない", func(t *testing.T) {
+		t.Parallel()
+		f := newFlow(t, nil)
+
+		require.NoError(t, steps(t, f, "release/v0.2.0", true))
+		assert.Equal(t, "tabp ap-northeast-1\n", readKnob(t, f.k, "permissions.args"))
+	})
+}
+
 func Test_ciPrepareStep_lock(t *testing.T) {
 	t.Parallel()
 
@@ -860,4 +948,25 @@ func Test_ciPrepareStep_lock(t *testing.T) {
 		require.NoError(t, f.step("ci-permissions", "-state", f.state, "-work", "tmp/ci-permissions", "-decl", fileWith(t, `{}`)))
 		assert.Equal(t, "tabp ap-northeast-1 "+permissionsAllowDeferral+"\n", readKnob(t, f.k, "permissions.args"))
 	})
+}
+
+func Test_evaluatedAll(t *testing.T) {
+	t.Parallel()
+
+	require.NoError(t, evaluatedAll(liveResult))
+	require.NoError(t, evaluatedAll("# 結果: 1 件のうち NG 0 件\n"), "1件ちょうどは評価した")
+
+	for name, out := range map[string]string{
+		"空の出力":       "",
+		"0件の結果":      "# 結果: 0 件のうち NG 0 件\n",
+		"NG のある結果":   "# 結果: 3 件のうち NG 1 件\n",
+		"行の途中の結果の文":  "x # 結果: 3 件のうち NG 0 件\n",
+		"結果の行の後ろに続き": "# 結果: 3 件のうち NG 0 件 x\n",
+	} {
+		t.Run(name+"なら評価できない", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, evaluatedAll(out), errCILiveRun)
+		})
+	}
 }

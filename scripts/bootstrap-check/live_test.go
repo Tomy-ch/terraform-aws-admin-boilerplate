@@ -394,6 +394,84 @@ func Test_checkLivePermissions(t *testing.T) {
 		assert.NotContains(t, out.String(), "SKIP")
 	})
 
+	t.Run("ある role の managed policy の本文を途中で読めなければ、その role を部分的な本文で評価しない", func(t *testing.T) {
+		t.Parallel()
+
+		role := ""
+		for _, r := range n.ciRoles() {
+			if len(managed[r]) > 0 {
+				role = r
+
+				break
+			}
+		}
+
+		require.NotEmpty(t, role, "managed policy を持つ role がある")
+
+		// 同じ managed policy を付けている role は、どれもその本文を読めない。
+		name := managed[role][0]
+		failing := "arn:aws:iam::" + testAccount + ":policy/" + name
+		live := orElse(func(args []string) (awsResult, bool) {
+			if slices.Contains(args, "get-policy-version") && slices.Contains(args, failing) {
+				return failed("AccessDenied"), true
+			}
+
+			return awsResult{}, false
+		}, liveHandler(n, docs, managed))
+		policies, err := liveDocuments(newQuery((&fakeAWS{t: t, handler: live}).fn, testRegion), n)
+		require.NoError(t, err)
+		require.NotEmpty(t, policies[role].unresolved, "その role は決められない")
+
+		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, planSimHandlerOf(t, n, policies, nil))}
+
+		var out bytes.Buffer
+
+		err = checkLivePermissions(opts, &out, verifyDeps(f, planFiles(planOf(identityPlanChanges()))))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out.String(), "NG  "+role+": ")
+
+		unaffected := 0
+		for _, other := range n.ciRoles() {
+			if !slices.Contains(managed[other], name) {
+				unaffected++
+				assert.NotContains(t, out.String(), "NG  "+other+": ", "その policy を付けていない role は評価して通る")
+			}
+		}
+
+		assert.Positive(t, unaffected, "評価して通る role がある")
+	})
+
+	t.Run("ある行の評価の結果が空なら、その行を NG にする", func(t *testing.T) {
+		t.Parallel()
+
+		live := liveHandler(n, docs, managed)
+		policies, err := liveDocuments(newQuery((&fakeAWS{t: t, handler: live}).fn, testRegion), n)
+		require.NoError(t, err)
+
+		// 最初の simulate は評価器の確認（canary）なので、2つめ（表の最初の行）の結果を空にする。
+		sim := planSimHandlerOf(t, n, policies, nil)
+		simulated := 0
+		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, func(args []string) (awsResult, bool) {
+			r, ok := sim(args)
+			if ok && slices.Contains(args, "simulate-custom-policy") {
+				if simulated++; simulated == 2 {
+					return okResult(`{"EvaluationResults":[]}`), true
+				}
+			}
+
+			return r, ok
+		})}
+
+		var out bytes.Buffer
+
+		err = checkLivePermissions(opts, &out, verifyDeps(f, planFiles(planOf(identityPlanChanges()))))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out.String(), "返った action が要求と一致しない（返った件数 0 /")
+		assert.Contains(t, out.String(), "# 結果: "+strconv.Itoa(planPermTotal)+" 件のうち NG 1 件\n", "空の結果の1行だけが NG")
+	})
+
 	t.Run("版の plan を読めなければ errLiveInput", func(t *testing.T) {
 		t.Parallel()
 
@@ -506,7 +584,7 @@ func Test_checkLiveDrift(t *testing.T) {
 		assert.Empty(t, f.calls)
 	})
 
-	t.Run("版の plan に CI の付与の変更があれば落とす", func(t *testing.T) {
+	t.Run("版の plan に CI の policy の置き換えがあれば落とす", func(t *testing.T) {
 		t.Parallel()
 
 		changes := withChange(identityPlanChanges(), "aws_iam_policy.governance_read_2[0]", func(c map[string]any) map[string]any {
@@ -519,6 +597,26 @@ func Test_checkLiveDrift(t *testing.T) {
 
 		require.ErrorIs(t, err, errLiveDrift)
 		assert.Equal(t, 1, exitCode(err), "変更は判定（終了コード 1）")
+	})
+
+	t.Run("版の plan に CI の role の排他の付与の更新があれば、AWS を呼ばずに落とす", func(t *testing.T) {
+		t.Parallel()
+
+		address := `aws_iam_role_policy_attachments_exclusive.this["plan"]`
+		changes := withChange(identityPlanChanges(), address, func(c map[string]any) map[string]any {
+			c["change"].(map[string]any)["actions"] = json.RawMessage(`["update"]`)
+
+			return c
+		})
+		f := &fakeAWS{t: t}
+
+		var out bytes.Buffer
+
+		err := checkLiveDrift(opts, &out, verifyDeps(f, planFiles(planOf(changes))))
+
+		require.ErrorIs(t, err, errLiveDrift)
+		assert.Equal(t, "NG  "+oidcPrefix+address+" update\n", out.String())
+		assert.Empty(t, f.calls)
 	})
 
 	t.Run("CI の role の排他の付与を plan で識別できなければ、変更が無いとは言わない", func(t *testing.T) {
@@ -560,15 +658,55 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 	denyWith := func(resource ...any) map[string]any {
 		return map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{"Sid": "workloadread", "Effect": "Deny", "Action": "s3:GetObject", "Resource": resource}}}
 	}
-	// 本文のどれかが確定した ARN を含めば、その role の行を拒む。含まなければ表の期待のとおり。
-	denyDetermined := func(sim func([]string) (awsResult, bool)) func([]string) (awsResult, bool) {
+	// 対象の行は、plan の role の、allowed を期待する表の最初の行。
+	var target simRow
+
+	for _, g := range planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance) {
+		if i := slices.IndexFunc(g.items, func(it planItem) bool { return it.row != nil && it.row.role == n.plan && it.row.want == allowed }); i >= 0 {
+			target = *g.items[i].row
+
+			break
+		}
+	}
+
+	require.NotEmpty(t, target.actions, "対象の行がある")
+	// 行の鍵は、本文（--policy-input-list の値）を除いた引数。本文は候補と確定で違う。
+	keyOf := func(args []string) string {
+		out := slices.Clone(args)
+		if i := slices.Index(out, "--policy-input-list"); i >= 0 && i+1 < len(out) {
+			out[i+1] = ""
+		}
+
+		return strings.Join(out, " ")
+	}
+	targetKey := keyOf(target.args(n))
+	// 対象の行だけを見て、本文に確定した ARN があれば拒む。ほかの行は表の期待のとおり。calls は対象の行に渡した本文。
+	denyDetermined := func(sim func([]string) (awsResult, bool), calls *[]string) func([]string) (awsResult, bool) {
 		return func(args []string) (awsResult, bool) {
-			if i := slices.Index(args, "--policy-input-list"); i >= 0 && i+1 < len(args) && strings.Contains(args[i+1], determined) {
+			if len(args) < 4 || keyOf(args[:len(args)-4]) != targetKey {
+				return sim(args)
+			}
+
+			i := slices.Index(args, "--policy-input-list")
+			require.GreaterOrEqual(t, i, 0)
+			*calls = append(*calls, args[i+1])
+
+			if strings.Contains(args[i+1], determined) {
 				return simResult(simActions(args), explicitDeny), true
 			}
 
 			return sim(args)
 		}
+	}
+	ngLines := func(out string) []string {
+		var lines []string
+		for _, l := range strings.Split(out, "\n") {
+			if strings.HasPrefix(l, "NG  ") {
+				lines = append(lines, l)
+			}
+		}
+
+		return lines
 	}
 	base := func() map[string]awsResult {
 		return map[string]awsResult{stsAccountKey: okResult(testAccount), jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)}
@@ -584,7 +722,9 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", setAfter(`{"name":"tabp-admin-ci-apply-workload-read"}`, `{"policy":true}`)), structure, createdOU)
 		declText := `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"},"deployment_identity":{"policy_structures":{"structure":"` + structureAddress +
 			`","policies":{"workload_read":{"address":"` + oidcPrefix + `aws_iam_policy.workload_read","roles":["plan"]}}}}}}`
-		f := &fakeAWS{t: t, responses: base(), handler: denyDetermined(planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, false, decl), nil))}
+		var calls []string
+
+		f := &fakeAWS{t: t, responses: base(), handler: denyDetermined(planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, false, decl), nil), &calls)}
 
 		var out bytes.Buffer
 
@@ -593,6 +733,9 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Contains(t, out.String(), "# 作る組織の資源の ARN の要素 2 個を")
+		require.Len(t, calls, 1, "対象の行を1回評価する")
+		assert.Contains(t, calls[0], "arn:aws:s3:::other", "対象の行に、構造の既知部分を渡す")
+		assert.NotContains(t, calls[0], determined)
 	})
 
 	t.Run("通常昇格の評価では、確定した本文で同じ行が拒まれ、昇格を止める", func(t *testing.T) {
@@ -610,7 +753,9 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 		policies, err := liveDocuments(newQuery((&fakeAWS{t: t, handler: live}).fn, testRegion), n)
 		require.NoError(t, err)
 
-		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, denyDetermined(planSimHandlerOf(t, n, policies, nil)))}
+		var calls []string
+
+		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, denyDetermined(planSimHandlerOf(t, n, policies, nil), &calls))}
 
 		var out bytes.Buffer
 
@@ -620,6 +765,10 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 		require.ErrorIs(t, err, errMismatch)
 		assert.NotErrorIs(t, err, errLiveDrift, "本文と付与は版の宣言どおり（版の plan に変更は無い）")
 		assert.Contains(t, out.String(), "# 版の plan に、CI の policy と付与の変更は無い\n")
-		assert.Contains(t, out.String(), "NG  "+n.plan+": ")
+		require.Len(t, calls, 1, "対象の行を1回評価する")
+		assert.Contains(t, calls[0], determined, "対象の行に、確定した本文を渡す")
+		ng := ngLines(out.String())
+		require.Len(t, ng, 1, "拒まれるのは対象の行だけ")
+		assert.True(t, strings.HasPrefix(ng[0], "NG  "+n.plan+": "+strings.Join(target.actions, " ")+" が "+allowed), ng[0])
 	})
 }

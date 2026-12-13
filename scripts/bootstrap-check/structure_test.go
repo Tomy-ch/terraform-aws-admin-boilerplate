@@ -463,7 +463,7 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 
 		require.ErrorIs(t, err, errMismatch)
 		assert.Contains(t, out.String(), "この入口は延期を許さない")
-		assert.NotContains(t, out.String(), "延期した", "延期を許さない入口は延期を出さない")
+		assert.NotContains(t, out.String(), "# 作る組織の資源の ARN の要素 ", "延期を許さない入口は延期を出さない")
 	})
 
 	t.Run("作る OU の ARN だけが決まらない本文は、決まる部分で評価し、延期した数を出す", func(t *testing.T) {

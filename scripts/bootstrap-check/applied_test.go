@@ -260,14 +260,22 @@ func Test_checkAppliedPermissions(t *testing.T) {
 		t.Parallel()
 
 		f := &fakeAWS{t: t}
-		empty := `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{}}}}}`
+		empty := `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"` + structureAddress + `","policies":{}}}}}`
+		var rest []map[string]any
+		for _, r := range appliedResources() {
+			if r["address"] != structureAddress {
+				rest = append(rest, r)
+			}
+		}
+
+		require.Len(t, rest, len(appliedResources())-1, "構造だけを state から除く")
 
 		var out bytes.Buffer
 
-		err := checkAppliedPermissions(opts, &out, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: empty}))
+		err := checkAppliedPermissions(opts, &out, verifyDeps(f, map[string]string{appliedStatePath: appliedState(rest...), appliedDeclPath: empty}))
 
 		require.NoError(t, err)
-		assert.Contains(t, out.String(), "ok  構造を持つ policy の宣言が無く、構造（s）も state に無い\n")
+		assert.Contains(t, out.String(), "ok  構造を持つ policy の宣言が無く、構造（"+structureAddress+"）も state に無い\n")
 		assert.Contains(t, out.String(), "# 結果: 1 件のうち NG 0 件\n")
 		assert.Empty(t, f.calls)
 	})
