@@ -149,6 +149,12 @@ type ciState struct {
 	PlanSHA string `json:"plan_sha"`
 	// BPARegions は、VPC BPA を取り込み直す入口で、local-bpa-check が確かめた region。 v1.0.0 で削除: #141
 	BPARegions []string `json:"bpa_regions"`
+	// 以下は apply の入口のやり直し（ci-apply-retry）が使う。Started は prepare の時刻、ApplyFrom は初回の apply の stream が
+	// 全文の中で始まる位置、ApplyEnded は初回の apply が終わった時刻。Retry は判定の結果（retrySkipped・retryRefused・retryDone）。
+	Started    int64  `json:"started"`
+	ApplyFrom  int    `json:"apply_from"`
+	ApplyEnded int64  `json:"apply_ended"`
+	Retry      string `json:"retry"`
 }
 
 var ciModes = []string{ciModePlan, ciModeApply, ciModeHold, ciModeDrift,
@@ -306,7 +312,7 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile, base, header, statePath string) (ciState, error) {
 	out, jsonPath, tfplan := ciStatePaths(statePath)
 	s := ciState{Mode: mode, Project: project, Root: env + "-" + root, Profile: profile, Out: out, JSON: jsonPath, TFPlan: tfplan,
-		Permissions: permissionsRequired(mode, env, root)}
+		Permissions: permissionsRequired(mode, env, root), Started: unixNow(d)}
 	if mode == ciModeApply && root == string(cientry.RootIdentity) {
 		decl, err := readCloseDecl(d.root)
 		if err != nil {
@@ -1176,10 +1182,12 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", xerrors.Wrap(err, "全文")
 	}
+	s.ApplyFrom = len(before)
 	code, err := ciRunApply(s, d, limit)
 	if err != nil {
 		return "", err
 	}
+	s.ApplyEnded = unixNow(d)
 	if _, err := fmt.Fprintf(stdout, "apply の終了コード: %d\n", code); err != nil {
 		return "", err
 	}

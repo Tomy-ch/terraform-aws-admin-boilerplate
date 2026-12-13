@@ -97,7 +97,7 @@ if [ -e "$k/$step.$n.out" ]; then cat "$k/$step.$n.out"; elif [ -e "$k/$step.out
 if [ -e "$k/$step.stderr" ]; then cat "$k/$step.stderr" >&2; fi
 if [ "$step" = ci-terraform-plan-hold ] && [ -e "$k/hold.sleep" ]; then while :; do sleep 0.05; done; fi
 if [ -e "$k/$step.signal" ]; then kill -KILL $$; fi
-rc=0; if [ -e "$k/$step.rc" ]; then rc=$(cat "$k/$step.rc"); fi
+rc=0; if [ -e "$k/$step.$n.rc" ]; then rc=$(cat "$k/$step.$n.rc"); elif [ -e "$k/$step.rc" ]; then rc=$(cat "$k/$step.rc"); fi
 exit "$rc"
 `
 	require.NoError(t, os.WriteFile(script, []byte(body), 0o600))
