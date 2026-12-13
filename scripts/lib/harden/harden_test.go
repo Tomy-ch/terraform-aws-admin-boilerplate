@@ -204,8 +204,8 @@ func TestRecoveryScript(t *testing.T) {
 	}
 	const awsList = "http://us-east-1.ec2.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\n"
 	const azureList = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:1\nhttps://archive.ubuntu.com/ubuntu/\tpriority:2\n"
-	const addAzure = "http://azure.archive.ubuntu.com/ubuntu/\tpriority:0\n"
-	const addEC2 = "http://us-east-1.ec2.archive.ubuntu.com/ubuntu/\tpriority:0\n"
+	const addAzure = "https://azure.archive.ubuntu.com/ubuntu/\tpriority:0\n"
+	const addEC2 = "https://us-east-1.ec2.archive.ubuntu.com/ubuntu/\tpriority:0\n"
 	ok := env{sudo: true, apt: true, list: awsList, names: true, curlOK: 1}
 
 	t.Run("sudo が無ければ何も呼ばずに 0 で終える", func(t *testing.T) {
@@ -340,7 +340,7 @@ func TestRecoveryScript(t *testing.T) {
 	t.Run("確認の curl の引数は、pin した版の agent の URL と、HTTP の誤りで非ゼロになるフラグ", func(t *testing.T) {
 		t.Parallel()
 		r := runScript(t, ok)
-		assert.Equal(t, []string{"curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz"}, filterPrefix(r.log, "curl"))
+		assert.Equal(t, []string{"curl --fail --silent --show-error --proto =https --proto-redir =https --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz"}, filterPrefix(r.log, "curl"))
 	})
 }
 
