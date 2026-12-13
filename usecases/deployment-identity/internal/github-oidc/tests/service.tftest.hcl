@@ -116,24 +116,8 @@ run "service_in_dev" {
       "plan|tabp-dev-ci-service-read|ReadServiceBuckets",
       "plan|tabp-dev-ci-service-read|ReadServiceContract",
       "plan|tabp-dev-ci-service-read|ReadServiceRoles",
-      "apply|tabp-dev-ci-apply-workload|ListWorkloadRoleInstanceProfiles",
-      "apply|tabp-dev-ci-apply-workload-read|ReadWorkloadRoles",
-      "plan|tabp-dev-ci-apply-workload-read|ReadWorkloadRoles",
     ])
     error_message = "dev で、払い出しの構成物に当たる Allow の role・policy・Sid の組が、固定した一覧と一致しません。"
-  }
-
-  # 上の一覧の workload の2文は、この変更の前から在る workload の role の読み取りで、`role/<project>-<env>-*` が本リポジトリの CI の
-  # role と同じく払い出しの role にも当たる。IAM の読み取りだけであることを固定する（変更は決定5 の CI の名前の Deny が拒む）。
-  assert {
-    condition = [
-      one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : [st.Action, st.Resource] if st.Sid == "ReadWorkloadRoles"]),
-      one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : [st.Action, st.Resource] if st.Sid == "ListWorkloadRoleInstanceProfiles"]),
-      ] == [
-      [["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], "arn:aws:iam::111111111111:role/tabp-dev-*"],
-      ["iam:ListInstanceProfilesForRole", "arn:aws:iam::111111111111:role/tabp-dev-*"],
-    ]
-    error_message = "dev の workload の role の読み取りの2文が、IAM の読み取りと `role/tabp-dev-*` から変わっています。"
   }
 
   # plan と apply-identity の role で、Resource が "*" の Allow のうち、Action（IAM の wildcard を含む）が KMS か SSM に当たる文は、
