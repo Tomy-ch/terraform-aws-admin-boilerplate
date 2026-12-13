@@ -189,6 +189,53 @@ variable "identity_center_member_account_ids" {
   }
 }
 
+variable "organization" {
+  description = "組織 ID と、Root・管理アカウント・メンバーアカウント・OU・policy の ARN と、policy の型の集合（`organization-baseline` の `organization`）。管理アカウント（`admin`）では必須で、ほかでは渡さない。統制の権限の Resource を、これらの完全な ARN と、作った直後の要求に限った pattern で組む。"
+  type = object({
+    id                       = string
+    root_arn                 = string
+    management_account_arn   = string
+    member_account_arns      = map(string)
+    organizational_unit_arns = map(string)
+    policy_arns              = map(string)
+    policy_types             = set(string)
+  })
+  default = null
+
+  validation {
+    condition     = (var.env == "admin") == (var.organization != null)
+    error_message = "organization は管理アカウント（env が admin）でだけ、必ず渡してください。"
+  }
+
+  validation {
+    condition = var.organization == null || (
+      can(regex("^o-[a-z0-9]{10,32}$", try(var.organization.id, "")))
+      && can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:root/${try(var.organization.id, "")}/r-[0-9a-z]{4,32}$", try(var.organization.root_arn, "")))
+      && can(regex("^arn:aws[a-z-]*:organizations::([0-9]{12}):account/${try(var.organization.id, "")}/([0-9]{12})$", try(var.organization.management_account_arn, "")))
+      && alltrue([for a in values(try(var.organization.member_account_arns, {})) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:account/${try(var.organization.id, "")}/[0-9]{12}$", a))])
+      && alltrue([for a in values(try(var.organization.organizational_unit_arns, {})) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:ou/${try(var.organization.id, "")}/ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}$", a))])
+      && alltrue([for a in values(try(var.organization.policy_arns, {})) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:policy/${try(var.organization.id, "")}/[a-z0-9_]+/p-[0-9a-z_]{8,128}$", a))])
+      && alltrue([for t in try(var.organization.policy_types, []) : can(regex("^[A-Z0-9_]+$", t))])
+    )
+    error_message = "organization の ARN は、それぞれ同じ組織 ID の Organizations の root・account・ou・policy の ARN にし、policy の型は大文字の型名にしてください。"
+  }
+
+  validation {
+    condition = var.organization == null || length(distinct([
+      for a in concat(
+        [try(var.organization.root_arn, ""), try(var.organization.management_account_arn, "")],
+        values(try(var.organization.member_account_arns, {})), values(try(var.organization.organizational_unit_arns, {})), values(try(var.organization.policy_arns, {})),
+      ) : join(":", slice(split(":", a), 0, 5))
+    ])) == 1
+    error_message = "organization の ARN は、すべて同じ partition と管理アカウントのものにしてください。"
+  }
+
+  validation {
+    condition     = var.organization == null || try(regex("^arn:[^:]+:organizations::([0-9]{12}):account/[^/]+/([0-9]{12})$", var.organization.management_account_arn)[0] == regex("^arn:[^:]+:organizations::([0-9]{12}):account/[^/]+/([0-9]{12})$", var.organization.management_account_arn)[1], false)
+    error_message = "organization の management_account_arn の末尾は、ARN の管理アカウントの ID にしてください。"
+  }
+}
+
 variable "management_account_id" {
   description = "管理アカウントの ID。メンバーアカウント（env が `admin` でない）の identity root が、組織の data source（DescribeOrganization）で読んで渡す。workload の plan と apply の role と apply-identity の role に、管理アカウントが RAM で共有するアカウントの ID の一覧の parameter の、完全な ARN の `ssm:GetParameter` を与える（repository-wide/ADR-0605 決定5）。null なら与えない。管理アカウントでは渡さない。 env が `security` のときは必ず渡す。security の apply の role の組織の trail の StartLogging・UpdateTrail・GetTrailStatus・ListTags の Resource を、この ID の完全な ARN にする（CreateTrail と DescribeTrails は別の文。deployment-identity/ADR-0201 決定13）。"
   type        = string

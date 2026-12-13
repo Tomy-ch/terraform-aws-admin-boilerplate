@@ -163,7 +163,11 @@ locals {
   org_ou_arns    = ["${local.org_arn_prefix}:ou/o-*/ou-*"]
   org_policy_arn = "${local.org_arn_prefix}:policy/o-*/*/p-*"
   # メンバーアカウントの ID は作るまで決まらない。
-  org_account_arns                         = ["${local.org_arn_prefix}:account/o-*/*"]
+  org_account_arns = ["${local.org_arn_prefix}:account/o-*/*"]
+  # 既存の OU・アカウント・policy は、organization-baseline の出力の完全な ARN で読む（決定4）。
+  org_existing_ous                         = sort(values(try(var.organization.organizational_unit_arns, {})))
+  org_existing_account                     = concat(compact([try(var.organization.management_account_arn, null)]), sort(values(try(var.organization.member_account_arns, {}))))
+  org_existing_policy                      = sort(values(try(var.organization.policy_arns, {})))
   member_account_emails_parameter_arn      = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/member-account-emails"
   identity_center_principals_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/identity-center-principals"
   # アカウントの ID の一覧は、organization-baseline が parameter に書き、RAM で組織へ共有する（repository-wide/ADR-0605）。
@@ -1263,6 +1267,23 @@ locals {
     [for s in [{ Sid = "ReadGuardDutyServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = [local.guardduty_slr_arn, "${local.iam_arn_prefix}:role/AWSServiceRoleForAmazonGuardDuty"] }] : s if local.baseline_supported],
   ) : s if local.management]
   # 使うリージョンの外の拒否を policy の中にも置き、付けた時点から、inline policy と -governance-2 の Deny を待たずに効かせる。
+  # 既存の OU・アカウント・policy の読み取り。完全な ARN だけを、plan と apply-identity の role が共有する policy に置く（決定4）。
+  # 対象が無い文は置かない。
+  organization_read_statements = [for s in [
+    {
+      Sid      = "ReadOrganizationalUnitsByArn"
+      Effect   = "Allow"
+      Action   = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
+      Resource = local.org_existing_ous
+    },
+    {
+      Sid      = "ReadOrganizationPoliciesByArn"
+      Effect   = "Allow"
+      Action   = ["organizations:DescribePolicy", "organizations:ListTagsForResource", "organizations:ListTargetsForPolicy"]
+      Resource = local.org_existing_policy
+    },
+    { Sid = "ReadMemberAccountsByArn", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = local.org_existing_account },
+  ] : s if local.management && length(s.Resource) > 0]
   delegated_admin_read_3_statements = concat(
     local.delegated_admin_read_statements,
     [for a in local.macie_read_actions : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" } if local.baseline_supported && local.management],

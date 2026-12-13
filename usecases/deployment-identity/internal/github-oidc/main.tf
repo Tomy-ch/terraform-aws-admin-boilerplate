@@ -140,14 +140,15 @@ resource "aws_iam_policy" "governance_read" {
   })
 }
 
-# 委任管理者の指定の読み取り。管理アカウントの plan と apply-identity の role に付ける（deployment-identity/ADR-0201 決定7・21）。
+# 委任管理者の指定と、既存の組織の構成物の読み取り。管理アカウントの plan と apply-identity の role に付ける
+# （deployment-identity/ADR-0201 決定4・7・21）。
 resource "aws_iam_policy" "governance_read_3" {
   count = local.management ? 1 : 0
 
   name = local.governance_read_3_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.delegated_admin_read_3_statements
+    Statement = concat(local.delegated_admin_read_3_statements, local.organization_read_statements)
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
