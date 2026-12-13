@@ -25,6 +25,7 @@ decl := {
 	"deployment_identity": {
 		"apply_identity_role": {"policy": ai_inline, "managed_policies": [gov, gov2, gov5, gov6, read3]},
 		"plan_role": {"policy": plan_inline, "managed_policies": [read3]},
+		"module": "module.deployment_identity.",
 		"organization_policies": {"structure": gov5, "policies": gov6, "delegated_admin": gov2, "policy_types": ["service_control_policy"]},
 		"policy_structures": {"structure": structures, "policies": {"governance_5": {"address": gov5}, "governance_6": {"address": gov6}}},
 	},
@@ -268,8 +269,57 @@ test_violation_attached_with_path if {
 	not has(p.deny, "[PLAN-DIORG-04]") with input as with_exclusive(["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5"], "/governance/") with data.policy_plan as plan_role_decl
 }
 
+# ほかの usecase の排他の attachment の不確定は、CI の role の付与ではないので見ない。
+test_pass_other_module_exclusive_unknown if {
+	other := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(ok_world[0].contents.resource_changes, [{"address": "module.security_tooling.module.audit_reader.aws_iam_role_policy_attachments_exclusive.this", "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": "reader", "policy_arns": [null]}, "after_unknown": {}}}])}}]
+	count(p.deny) == 0 with input as other with data.policy_plan as decl
+}
+
 test_violation_exclusive_unknown if {
 	has(p.deny, "[PLAN-DIORG-00]") with input as with_exclusive(["arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3", null], "/") with data.policy_plan as plan_role_decl
+}
+
+# reference の plan は結合して読む。別の plan のファイルの組織の Root は、基準にも照合にも使わない。
+test_pass_org_in_other_file if {
+	other := {"path": "organization-baseline.json", "contents": {"resource_changes": [org_rc("arn:aws:organizations::111111111111:root/o-exampleorg1/r-exam")]}}
+	count(p.deny) == 0 with input as array.concat(ok_world, [other]) with data.policy_plan as org_decl
+}
+
+# after の roots が配列でも ARN が決まらなければ、変更前の Root を使う。
+test_pass_org_root_from_before if {
+	root := concat("", [pre, "root/o-exampleorg1/r-ab12"])
+	pending := {"address": org_addr, "type": "aws_organizations_organization", "mode": "managed", "change": {"actions": ["update"], "before": {"roots": [{"arn": root}]}, "after": {"roots": [{}]}, "after_unknown": {"roots": [{"arn": true}]}}}
+	w := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(ok_world[0].contents.resource_changes, [pending])}}]
+	count(p.deny) == 0 with input as w with data.policy_plan as org_decl
+}
+
+# Root の ARN だけを組織の Root と違えると、Root の照合で落とす。
+test_violation_root_arn_not_org_root if {
+	shifted := array.concat([stmt("ManagePolicyTypes", ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], [concat("", [pre, "root/o-exampleorg1/r-zz99"])])], array.slice(ok_structure, 1, count(ok_structure)))
+	msgs := p.deny with input as with_org(world(shifted, ok_policies, ok_delegated, ok_read, []), concat("", [pre, "root/o-exampleorg1/r-ab12"])) with data.policy_plan as org_decl
+	some msg in msgs
+	startswith(msg, "[PLAN-DIORG-03]")
+	contains(msg, "の Root ではありません")
+}
+
+# 構造の宣言のどの key でも、本文が決まらないのに構造の key が読めなければ落とす。
+test_violation_structure_key_unknown if {
+	read3_decl := json.patch(decl, [{"op": "add", "path": "/deployment_identity/policy_structures/policies/governance_read_3", "value": {"address": read3}}])
+	unknown_read3 := {"address": read3, "type": "aws_iam_policy", "mode": "managed", "change": {"actions": ["update"], "after": {}, "after_unknown": {"policy": true}}}
+	others := [rc | some rc in ok_world[0].contents.resource_changes; rc.address != read3]
+	structure := {"address": structures, "type": "terraform_data", "mode": "managed", "change": {"actions": ["update"], "after": {"input": {"governance_5": {"Statement": ok_structure}}}, "after_unknown": {"input": {"governance_read_3": true}}}}
+	w := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(others, [unknown_read3, structure])}}]
+	has(p.deny, "[PLAN-DIORG-00]") with input as w with data.policy_plan as read3_decl
+}
+
+unlock_exclusive(role_name) := {"address": concat("", [m, "aws_iam_role_policy_attachments_exclusive.this[\"unlock\"]"]), "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": role_name, "policy_arns": [null]}, "after_unknown": {}}}
+
+with_unlock(role_name) := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(ok_world[0].contents.resource_changes, [plan_role_rc, unlock_exclusive(role_name)])}}]
+
+# 検査対象でない role の付与の一覧が決まらなくても落とさない。role の名前が決まらなければ落とす。
+test_exclusive_unknown_other_role if {
+	count(p.deny) == 0 with input as with_unlock("tabp-admin-ci-unlock") with data.policy_plan as plan_role_decl
+	has(p.deny, "[PLAN-DIORG-00]") with input as with_unlock(null) with data.policy_plan as plan_role_decl
 }
 
 test_violation_declaration_missing if {

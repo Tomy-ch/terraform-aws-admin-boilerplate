@@ -32,25 +32,27 @@ structure_decl := object.get(di, "policy_structures", {})
 
 structure_address := object.get(structure_decl, "structure", "")
 
-structure_rc := c.rc if {
+# reference の plan は結合して読むので、組織・構造・付与は検査する文書と同じ plan のファイルの中で引く。
+rc_in(path, address) := c.rc if {
 	some c in lib.changes
-	c.rc.address == structure_address
+	c.path == path
+	c.rc.address == address
 }
 
-structure_input := structure_rc.change.after.input if is_object(structure_rc.change.after.input)
+structure_input(path) := rc_in(path, structure_address).change.after.input if is_object(rc_in(path, structure_address).change.after.input)
 
-structure_unknown := object.get(object.get(structure_rc.change, "after_unknown", {}), "input", {})
+structure_unknown(path) := object.get(object.get(rc_in(path, structure_address).change, "after_unknown", {}), "input", {})
 
 # 本文が plan で決まらない policy は、構造の確定した部分を読む。決まらない Resource の要素は null で、照合から落ちる。
-bodies contains {"address": r.document.address, "body": r.body, "key": null} if some r in lib.readable
+bodies contains {"path": r.document.path, "address": r.document.address, "body": r.body, "key": null} if some r in lib.readable
 
-bodies contains {"address": address, "body": structure_input[k], "key": k} if {
+bodies contains {"path": d.path, "address": address, "body": structure_input(d.path)[k], "key": k} if {
 	some k, cfg in object.get(structure_decl, "policies", {})
 	address := object.get(cfg, "address", "")
 	some d in lib.documents
 	d.address == address
 	lib.unknown(d)
-	is_object(structure_input[k])
+	is_object(structure_input(d.path)[k])
 }
 
 # 構造の中で plan で決まらないのは、文の Resource の配列の要素だけを許す。それ以外の位置（Statement 全体、文、Action、
@@ -63,8 +65,8 @@ deferrable(path) if {
 	is_number(path[3])
 }
 
-structure_unknown_paths(k) := {path |
-	u := object.get(structure_unknown, k, false)
+structure_unknown_paths(file, k) := {path |
+	u := object.get(structure_unknown(file), k, false)
 	walk(u, [path, v])
 	v == true
 }
@@ -72,91 +74,97 @@ structure_unknown_paths(k) := {path |
 # 管理アカウントの plan では、組織の resource の Root の ARN を基準にする（organization-baseline の宣言の address）。
 org_address := object.get(object.get(data.policy_plan, "organization_baseline", {}), "organization", "")
 
-org_values := v if {
-	v := rc_of(org_address).change.after
-	is_array(object.get(v, "roots", null))
+valid_root_arns(values) := {r.arn |
+	some r in object.get(values, "roots", [])
+	is_object(r)
+	is_string(r.arn)
+	regex.match(root_arn_pattern, r.arn)
 }
 
-org_values := v if {
-	not is_array(object.get(rc_of(org_address).change.after, "roots", null))
-	v := rc_of(org_address).change.before
-	is_array(object.get(v, "roots", null))
+root_arn_pattern := `^(arn:[a-z-]+:organizations::[0-9]{12}:)root/(o-[a-z0-9]{10,32})/r-([0-9a-z]{4,32})$`
+
+# after で Root の ARN が1つに決まればそれを、決まらなければ変更前の Root を使う。
+org_root_arns(path) := valid_root_arns(rc_in(path, org_address).change.after) if count(valid_root_arns(rc_in(path, org_address).change.after)) == 1
+
+org_root_arns(path) := valid_root_arns(object.get(rc_in(path, org_address).change, "before", {})) if {
+	count(valid_root_arns(rc_in(path, org_address).change.after)) != 1
+	is_object(rc_in(path, org_address).change.before)
 }
 
-org_root_arns := {r.arn | some r in org_values.roots; is_string(r.arn)}
+org_root_determined(path) if count(org_root_arns(path)) == 1
 
-rc_of(address) := c.rc if {
-	some c in lib.changes
-	c.rc.address == address
-}
+role_name(path, role) := rc_in(path, object.get(object.get(di, role, {}), "role", "")).change.after.name
 
-role_name(role) := rc_of(object.get(object.get(di, role, {}), "role", "")).change.after.name
+target_role_names(path) := {n | some role in roles; n := role_name(path, role)}
 
-# 宣言とは独立に、plan の付与から role を引く。managed policy は排他の attachment の ARN の末尾の名前で、inline policy は
-# role の名前で照らす。宣言を更新せずに別の role へ付けた policy も、その role の文書として見る。
-attached(address, role) if {
-	rc := rc_of(address)
+# 宣言とは独立に、plan の付与から role を引く。managed policy は排他の attachment の ARN の、path と名前の完全な末尾で、
+# inline policy は role の名前で照らす。宣言を更新せずに別の role へ付けた policy も、その role の文書として見る。
+attached(path, address, role) if {
+	rc := rc_in(path, address)
 	rc.type == "aws_iam_policy"
 	name := rc.change.after.name
 	is_string(name)
-	path := object.get(rc.change.after, "path", "/")
-	is_string(path)
+	ppath := object.get(rc.change.after, "path", "/")
+	is_string(ppath)
 	some c in exclusives
-	c.rc.change.after.role_name == role_name(role)
+	c.path == path
+	c.rc.change.after.role_name == role_name(path, role)
 	some a in object.get(c.rc.change.after, "policy_arns", [])
 	is_string(a)
-	endswith(a, concat("", [":policy", path, name]))
+	endswith(a, concat("", [":policy", ppath, name]))
 }
+
+attached(path, address, role) if {
+	rc := rc_in(path, address)
+	rc.type == "aws_iam_role_policy"
+	rc.change.after.role == role_name(path, role)
+}
+
+# deployment-identity の module の排他の attachment（CI の role の付与）。ほかの usecase の role の付与を対象にしない。
+di_module := object.get(di, "module", "")
 
 exclusives contains c if {
+	di_module != ""
 	some c in lib.changes
 	c.rc.type == "aws_iam_role_policy_attachments_exclusive"
+	startswith(c.rc.address, di_module)
 }
 
-attached(address, role) if {
-	rc := rc_of(address)
-	rc.type == "aws_iam_role_policy"
-	rc.change.after.role == role_name(role)
-}
-
-doc_roles(address) := {role | some role in roles; address in role_docs(role)} | {role | some role in roles; attached(address, role)}
+doc_roles(path, address) := {role | some role in roles; address in role_docs(role)} | {role | some role in roles; attached(path, address, role)}
 
 # role ごとの、読める文書（本文か構造）の Allow。
-allows contains {"role": role, "address": b.address, "statement": s} if {
+allows contains {"path": b.path, "role": role, "address": b.address, "statement": s} if {
 	some b in bodies
-	some role in doc_roles(b.address)
+	some role in doc_roles(b.path, b.address)
 	some s in lib.statements(b.body)
 	s.Effect == "Allow"
 }
 
-# 例外の pattern の基準。組織の構成の policy の、型の有効化と無効化の文の Root の完全な ARN から、partition・管理
-# アカウント・組織 ID・Root ID を取る。
-root_anchors contains m if {
+# 例外の pattern の基準。組織の resource が同じ plan に在ればその Root、無ければ（deployment-identity の reference の
+# plan）組織の構成の policy の型の有効化と無効化の文の Root の完全な ARN から、partition・管理アカウント・組織 ID・
+# Root ID を取る。
+root_anchors(path) := {m |
 	some b in bodies
+	b.path == path
 	b.address == structure_policy
 	some s in lib.statements(b.body)
 	s.Effect == "Allow"
 	org_actions(s) == {"organizations:disablepolicytype", "organizations:enablepolicytype"}
 	some r in lib.as_array(object.get(s, "Resource", []))
 	is_string(r)
-	m := regex.find_all_string_submatch_n(`^(arn:[a-z-]+:organizations::[0-9]{12}:)root/(o-[a-z0-9]{10,32})/r-([0-9a-z]{4,32})$`, r, 1)[0]
+	m := regex.find_all_string_submatch_n(root_arn_pattern, r, 1)[0]
 }
 
-org_anchors contains m if {
-	some r in org_root_arns
-	m := regex.find_all_string_submatch_n(`^(arn:[a-z-]+:organizations::[0-9]{12}:)root/(o-[a-z0-9]{10,32})/r-([0-9a-z]{4,32})$`, r, 1)[0]
+anchor(path) := regex.find_all_string_submatch_n(root_arn_pattern, r, 1)[0] if {
+	arns := org_root_arns(path)
+	count(arns) == 1
+	some r in arns
 }
 
-# 組織の resource が plan に在れば、その Root を基準にする。無い入力（reference の plan）だけ、-5 の文の Root を使う。
-anchor := a if {
-	count(org_anchors) == 1
-	some a in org_anchors
-}
-
-anchor := a if {
-	not rc_of(org_address)
-	count(root_anchors) == 1
-	some a in root_anchors
+anchor(path) := a if {
+	not rc_in(path, org_address)
+	count(root_anchors(path)) == 1
+	some a in root_anchors(path)
 }
 
 org_action(a) if startswith(a, "organizations:")
@@ -182,14 +190,14 @@ delegated_admin_actions := {"organizations:registerdelegatedadministrator", "org
 # pattern の Resource が許される組。ARN は基準の partition・管理アカウント・組織 ID・Root ID と、宣言した型で完全に
 # 決まり、可変は作った直後の ID だけ。
 allowed_pattern(a, r) if {
-	r == concat("", [anchor[1], "ou/", anchor[2], "/ou-", anchor[3], "-*"])
+	r == concat("", [anchor(a.path)[1], "ou/", anchor(a.path)[2], "/ou-", anchor(a.path)[3], "-*"])
 	a.role == "apply_identity_role"
 	a.address == structure_policy
 	org_actions(a.statement) == g1_actions
 }
 
 allowed_pattern(a, r) if {
-	r == concat("", [anchor[1], "account/", anchor[2], "/*"])
+	r == concat("", [anchor(a.path)[1], "account/", anchor(a.path)[2], "/*"])
 	a.role == "apply_identity_role"
 	a.address == structure_policy
 	org_actions(a.statement) in {{"organizations:moveaccount"}, g3_actions}
@@ -197,7 +205,7 @@ allowed_pattern(a, r) if {
 
 allowed_pattern(a, r) if {
 	some t in policy_types
-	r == concat("", [anchor[1], "policy/", anchor[2], "/", t, "/p-*"])
+	r == concat("", [anchor(a.path)[1], "policy/", anchor(a.path)[2], "/", t, "/p-*"])
 	a.role == "apply_identity_role"
 	a.address == policies_policy
 	org_actions(a.statement) == g4_read_actions
@@ -282,31 +290,32 @@ deny contains msg if {
 	some r in org_resources(a.statement)
 	regex.match(`[*?]`, r)
 	a.address != delegated_admin_policy
-	not anchor
+	not anchor(a.path)
 	msg := sprintf("[PLAN-DIORG-00] %s（%s）: 例外の pattern %q の基準になる、%s の型の有効化と無効化の文の Root の完全な ARN が1つに決まりません", [a.address, a.role, r, structure_policy])
 }
 
 # 組織の resource の Root と違う Root の ARN を、組織の policy が名指す。
 deny contains msg if {
-	count(org_root_arns) > 0
 	some a in allows
+	count(org_root_arns(a.path)) > 0
 	count(org_actions(a.statement)) > 0
 	some r in org_resources(a.statement)
 	contains(r, ":root/")
-	not r in org_root_arns
+	not r in org_root_arns(a.path)
 	msg := sprintf("[PLAN-DIORG-03] %s（%s）: Root の ARN %q が、組織（%s）の Root ではありません", [a.address, a.role, r, org_address])
 }
 
 deny contains msg if {
-	rc_of(org_address)
-	count(org_anchors) != 1
-	msg := sprintf("[PLAN-DIORG-00] 組織（%s）の Root の ARN が plan から1つに決まりません", [org_address])
+	some c in lib.changes
+	c.rc.address == org_address
+	not org_root_determined(c.path)
+	msg := sprintf("[PLAN-DIORG-00] %s: 組織（%s）の Root の ARN が plan から1つに決まりません", [c.path, org_address])
 }
 
 deny contains msg if {
 	some b in bodies
 	is_string(b.key)
-	some path in structure_unknown_paths(b.key)
+	some path in structure_unknown_paths(b.path, b.key)
 	not deferrable(path)
 	msg := sprintf("[PLAN-DIORG-00] %s の本文の代わりに読む構造の %s の %v が plan で決まりません。決まらなくてよいのは文の Resource の要素だけです", [b.address, b.key, path])
 }
@@ -337,9 +346,15 @@ well_formed_statement(s) if {
 # 排他の attachment の付与先か一覧が plan で決まらなければ、どの role に付くかを照らせないので落とす。
 deny contains msg if {
 	some c in exclusives
+	may_target(c)
 	not exclusive_known(c.rc)
 	msg := sprintf("[PLAN-DIORG-00] %s の role か policy の ARN の一覧が plan で決まらず、組織の policy の付与先を照らせません", [c.rc.address])
 }
+
+# 付与先が検査対象の role か、role の名前が決まらず対象でないと言えない attachment。
+may_target(c) if not is_string(c.rc.change.after.role_name)
+
+may_target(c) if c.rc.change.after.role_name in target_role_names(c.path)
 
 exclusive_known(rc) if {
 	is_string(rc.change.after.role_name)
@@ -356,12 +371,13 @@ deny contains msg if {
 
 # 本文が plan で決まらない組織の policy は、構造の確定した部分を読む。構造も読めなければ、検査を飛ばさずに落とす。
 deny contains msg if {
-	some address in [structure_policy, policies_policy]
+	some _, cfg in object.get(structure_decl, "policies", {})
+	address := object.get(cfg, "address", "")
 	some d in lib.documents
 	d.address == address
 	lib.unknown(d)
-	not address in {b.address | some b in bodies}
-	msg := sprintf("[PLAN-DIORG-00] %s の本文が plan で決まらず、構造（%s）の対応する key も読めません", [address, structure_address])
+	not address in {b.address | some b in bodies; b.path == d.path}
+	msg := sprintf("[PLAN-DIORG-00] %s: %s の本文が plan で決まらず、構造（%s）の対応する key も読めません", [d.path, address, structure_address])
 }
 
 deny contains msg if {
