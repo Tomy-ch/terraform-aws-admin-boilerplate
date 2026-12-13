@@ -27,6 +27,15 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  organization = {
+    id                       = "o-exampleorg1"
+    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+    member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+    policy_types             = ["SERVICE_CONTROL_POLICY"]
+  }
 }
 
 run "outputs" {
@@ -128,13 +137,29 @@ run "ec2_report_wiring" {
   }
 
   assert {
-    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:role/ec2-report/tabp-ec2-report", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition)])))) == 0
+    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:role/ec2-report/tabp-ec2-report", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition) && contains(flatten([s.Resource]), "arn:aws:iam::123456789012:role/break-glass/*")])))) == 0
     error_message = "ec2_report が内部の module の apply の role の Deny へ渡っていません。"
   }
 
   assert {
     condition     = output.ec2_report_manage_role_arn == "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity" && output.ec2_report_manage_role_arn == output.apply_identity_role_arn
     error_message = "ec2_report_manage_role_arn が、apply-identity の role の ARN を返していません。"
+  }
+}
+
+run "organization_wiring" {
+  command = apply
+
+  assert {
+    condition = {
+      for st in jsondecode(module.github_oidc.governance_read_3_policy).Statement : st.Sid => st.Resource
+      if endswith(st.Sid, "ByArn")
+      } == {
+      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
+      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"]
+      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111"]
+    }
+    error_message = "organization の OU・管理アカウントとメンバー・policy の ARN が、内部の module の read-3 へ渡っていません。"
   }
 }
 
@@ -168,6 +193,7 @@ run "wiring" {
   variables {
     project                      = "t4bp"
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::t4bp-dev-tfstate-123456789012-ap-northeast-1-an"
@@ -230,7 +256,7 @@ run "wiring" {
   }
 
   assert {
-    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:group/break-glass/*", "arn:aws:iam::123456789012:role/break-glass/*", "arn:aws:iam::123456789012:user/break-glass/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition)])))) == 0
+    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:group/break-glass/*", "arn:aws:iam::123456789012:role/break-glass/*", "arn:aws:iam::123456789012:user/break-glass/*"]), toset(one([for s in jsondecode(module.github_oidc.role_policies["apply"]).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition) && contains(flatten([s.Resource]), "arn:aws:iam::123456789012:role/break-glass/*")])))) == 0
     error_message = "apply の role の break-glass の Deny が、path が /break-glass/ の user・group・role の pattern になっていません。"
   }
 
@@ -252,6 +278,7 @@ run "object_lock_wiring" {
   variables {
     env                          = "log-archive"
     audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -293,6 +320,7 @@ run "management_account_id_wiring" {
   variables {
     env                          = "log-archive"
     audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -320,6 +348,7 @@ run "security_tooling_boundary_wiring" {
 
   variables {
     env                          = "security"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-security-tfstate-111111111111-ap-northeast-1-an"
@@ -352,6 +381,7 @@ run "audit_evidence_boundary_wiring" {
   variables {
     env                          = "log-archive"
     audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -378,6 +408,7 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   variables {
     env                          = "sandbox"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
@@ -407,6 +438,7 @@ run "image_registry_boundary_in_stg" {
 
   variables {
     env                          = "stg"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-stg-tfstate-111111111111-ap-northeast-1-an"
@@ -436,6 +468,7 @@ run "image_registry_boundary_in_prd" {
 
   variables {
     env                          = "prd"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"

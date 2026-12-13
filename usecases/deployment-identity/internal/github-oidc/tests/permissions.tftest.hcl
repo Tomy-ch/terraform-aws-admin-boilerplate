@@ -27,6 +27,48 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  # 組織の構成物の ARN（organization-baseline の出力）。policy の長さを実際の件数で測るため、OU・アカウント・policy をそろえる。
+  organization = {
+    id                     = "o-exampleorg1"
+    root_arn               = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+    management_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+    member_account_arns = {
+      "security"    = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"
+      "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222"
+      "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/333333333333"
+      "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/444444444444"
+      "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/555555555555"
+      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg1/666666666666"
+    }
+    organizational_unit_arns = {
+      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sec00001"
+      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-wrk00001"
+      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sbx00001"
+      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-stg00001"
+      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-prd00001"
+      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-npd00001"
+    }
+    policy_arns = {
+      "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000001"
+      "data-perimeter-prod-principals" = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000002"
+      "data-perimeter-prod-resources"  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000003"
+      "deny-baseline-stop"             = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000004"
+      "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000005"
+      "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000006"
+      "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000007"
+      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000008"
+      "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000009"
+      "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000010"
+      "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000011"
+      "deny-state-write"               = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000012"
+      "ec2-defaults"                   = "arn:aws:organizations::123456789012:policy/o-exampleorg1/declarative_policy_ec2/p-00000013"
+      "guardduty-enablement"           = "arn:aws:organizations::123456789012:policy/o-exampleorg1/guardduty_policy/p-00000014"
+      "inspector-scans"                = "arn:aws:organizations::123456789012:policy/o-exampleorg1/inspector_policy/p-00000015"
+      "protect-governance-roles"       = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000016"
+      "protect-log-vault"              = "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000017"
+    }
+    policy_types = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+  }
   # 決定5 の共有の Deny の期待値のうち、state の鍵と出力の鍵の管理の Action と、管理アカウントの外の統制の Deny の Action の写し。
   expected_state_key_admin_actions = [
     "kms:CancelKeyDeletion",
@@ -1407,14 +1449,78 @@ run "policies" {
     error_message = "統制の読み取りの policy の文が、統制の構成物とアカウントの ID の一覧の読み取りになっていません（委任管理者の指定の読み取りは -ci-governance-read-3 に置く）。"
   }
 
+  # 決定4。既存の OU・アカウント・policy の読み取りは、plan と apply-identity が共有する policy の完全な ARN。
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
+      {
+        Sid    = "ReadOrganizationalUnitsByArn"
+        Effect = "Allow"
+        Action = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
+        Resource = [
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-npd00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-stg00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-prd00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sbx00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sec00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-wrk00001",
+        ]
+      },
+      {
+        Sid    = "ReadOrganizationPoliciesByArn"
+        Effect = "Allow"
+        Action = ["organizations:DescribePolicy", "organizations:ListTagsForResource", "organizations:ListTargetsForPolicy"]
+        Resource = [
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000001",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000002",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000003",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000004",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000005",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000006",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000007",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000008",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000009",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000010",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000011",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000012",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/declarative_policy_ec2/p-00000013",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/guardduty_policy/p-00000014",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/inspector_policy/p-00000015",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000016",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000017",
+        ]
+      },
+      {
+        Sid    = "ReadMemberAccountsByArn"
+        Effect = "Allow"
+        Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"]
+        Resource = [
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/333333333333",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/555555555555",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/666666666666",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111",
+          "arn:aws:organizations::123456789012:account/o-exampleorg1/444444444444",
+        ]
+      },
+    ]
+    error_message = "既存の OU・アカウント・policy の読み取りが、organization の完全な ARN になっていません。"
+  }
+
   # 決定7・21。委任管理者の指定の読み取りは、plan と apply-identity の role が共有する3つ目の読み取りの policy に置く。
   assert {
     condition     = aws_iam_policy.governance_read_3[0].name == "tabp-admin-ci-governance-read-3"
     error_message = "委任管理者の指定の読み取りの customer managed policy の名前が <name_prefix>-ci-governance-read-3 になっていません。"
   }
 
+  # CI の権限の確かめが、本文が plan で決まらないときに構造を代わりに読む。
   assert {
-    condition = jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement == [
+    condition     = length(terraform_data.policy_structures) == 1 && aws_iam_policy.governance_read_3[0].policy == jsonencode(terraform_data.policy_structures[0].input.governance_read_3) && keys(terraform_data.policy_structures[0].input) == ["governance_read_3"]
+    error_message = "policy_structures が管理アカウントで1つではないか、governance-read-3 の本文が構造を jsonencode したものと違うか、構造の key が governance_read_3 だけではありません。"
+  }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if !endswith(st.Sid, "ByArn")] == [
       { Sid = "OrganizationsListDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
       {
         Sid      = "ReadCloudTrailServiceLinkedRoles"
@@ -1447,7 +1553,7 @@ run "policies" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "admin: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -1462,7 +1568,7 @@ run "policies" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -1870,6 +1976,15 @@ run "key_arn_follows_input" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     state_key_arn  = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
     break_glass_arns = [
@@ -2046,6 +2161,16 @@ run "policy_length" {
   state_key = "policy_length"
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2220,6 +2345,7 @@ run "policy_length" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -2243,6 +2369,16 @@ run "policy_length_governance_read" {
   state_key = "policy_length_governance_read"
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2308,6 +2444,16 @@ run "policy_length_governance_read_aws" {
   state_key = "policy_length_governance_read_aws"
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2366,6 +2512,11 @@ run "policy_length_governance_read_aws" {
     condition     = alltrue([for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : length(p.policy) <= 6144])
     error_message = "統制の customer managed policy が 6,144 文字を超えています: ${join(", ", [for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : "${p.name}=${length(p.policy)}"])}"
   }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : length(st.Resource) if endswith(st.Sid, "ByArn")] == [6, 24, 7]
+    error_message = "aws の長さの境界で、完全な ARN の読み取りの OU・policy・アカウントの件数が入力と違います。"
+  }
 }
 
 run "policy_length_outside_admin" {
@@ -2378,6 +2529,16 @@ run "policy_length_outside_admin" {
   }
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
     audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
@@ -2503,6 +2664,7 @@ run "policy_length_outside_admin" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -2719,6 +2881,7 @@ run "policy_length_aws" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -2903,6 +3066,7 @@ run "policy_length_outside_admin_aws" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -2979,6 +3143,16 @@ run "policy_length_security" {
   }
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
     management_account_id        = "444444444444"
@@ -3104,6 +3278,7 @@ run "policy_length_security" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -3185,6 +3360,15 @@ run "policy_length_security_aws" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
     management_account_id        = "444444444444"
@@ -3326,6 +3510,7 @@ run "policy_length_security_aws" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -3381,6 +3566,16 @@ run "policy_length_image_registry" {
   }
 
   variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "sandbox"
     bootstrap_read_role          = null
@@ -3505,6 +3700,7 @@ run "policy_length_image_registry" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -3527,6 +3723,15 @@ run "policy_length_image_registry_aws" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "sandbox"
     bootstrap_read_role          = null
@@ -3667,6 +3872,7 @@ run "policy_length_image_registry_aws" {
         audit_evidence_read   = aws_iam_policy.audit_evidence_read
         image_registry        = aws_iam_policy.image_registry
         image_registry_read   = aws_iam_policy.image_registry_read
+        service_read          = aws_iam_policy.service_read
         boundary              = values(aws_iam_policy.boundary)
         integration_boundary  = aws_iam_policy.integration_boundary
         replica               = values(aws_iam_policy.replica)
@@ -3693,6 +3899,15 @@ run "role_arns_follow_data_sources" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix    = "t4bp-dev"
     state_key_arn  = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
@@ -3872,6 +4087,15 @@ run "chatbot_slr_absent_outside_aws" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix    = "t4bp-dev"
     state_key_arn  = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
@@ -4028,6 +4252,11 @@ run "no_governance_in_dev" {
 
   # access-analyzer の Action（wildcard を含む）を許す Allow の文の全体を、どの policy に在るかを数えて比べる。
   assert {
+    condition     = length(terraform_data.policy_structures) == 0
+    error_message = "管理アカウントの外に policy_structures があります。"
+  }
+
+  assert {
     condition = sort(flatten([for d in concat(
       [for p in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_3, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2] : p.policy],
       aws_iam_policy.governance[*].policy, aws_iam_policy.governance_2[*].policy, aws_iam_policy.governance_3[*].policy, aws_iam_policy.governance_4[*].policy,
@@ -4089,9 +4318,11 @@ run "no_governance_in_dev" {
           { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
           { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
           { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+          # 払い出した3つの Bucket とその object（払い出す env だけ）。
+          { Effect = "Deny", Action = "*", Resource = flatten([for k in ["tfstate", "tfplan", "tfapply"] : ["arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an/*"]]) },
       ] : jsonencode(st)])
     ])
-    error_message = "dev の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+    error_message = "dev の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（7文、Sid なし、重複なし）と一致しません。"
   }
 
   # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
@@ -4165,8 +4396,8 @@ run "no_governance_in_dev" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization"]
-    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した8の一覧と一致しません。"
+    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServiceRoles", "ManageServiceRoles", "WriteServiceContract"]
+    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した15の一覧（払い出しの7を含む）と一致しません。"
   }
 
   # メンバーの identity root は管理アカウントの ID を data source で読む（deployment-identity/ADR-0201 の data.aws_organizations_organization の行）。
@@ -4188,7 +4419,7 @@ run "no_governance_in_dev" {
       "DenyBootstrapAnomalyDetectionChange",
       "DenyBaselineOutsideRegions",
       "DenyBaselineOutsideUsedRegions",
-    ] && length([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if !contains(keys(s), "Sid")]) == 6
+    ] && length([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if !contains(keys(s), "Sid")]) == 7
     error_message = "dev の apply の role の文が、統制の構成物と break-glass の変更の Deny を含む一覧になっていません。"
   }
 
@@ -4209,18 +4440,18 @@ run "no_governance_in_dev" {
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
       ] == ["arn:aws:iam::123456789012:policy/tabp-dev-ci-*", "arn:aws:iam::123456789012:policy/tabp-dev-ci-*", "arn:aws:iam::123456789012:policy/tabp-dev-ci-*",
-      { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry-read"] } },
+      { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry-read", "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read"] } },
     ]
     error_message = "dev の CI の policy の読み取りと管理が name_prefix の CI の policy の pattern に、plan の role へ付けてよい policy が workload と image-registry の読み取りの policy になっていません。"
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyIdentityPolicies"]) == { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-manage"] } }
-    error_message = "dev で apply-identity が自分の role に付けてよい policy が、manage の policy に限られていません。"
+    condition     = one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyIdentityPolicies"]) == { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-manage", "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read"] } }
+    error_message = "dev で apply-identity が自分の role に付けてよい policy が、manage と払い出しの読み取りの policy に限られていません。"
   }
 
   assert {
-    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:group/break-glass/*", "arn:aws:iam::123456789012:role/break-glass/*", "arn:aws:iam::123456789012:user/break-glass/*"]), toset(one([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition)])))) == 0
+    condition     = length(setsubtract(toset(["arn:aws:iam::123456789012:group/break-glass/*", "arn:aws:iam::123456789012:role/break-glass/*", "arn:aws:iam::123456789012:user/break-glass/*"]), toset(one([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !strcontains(jsonencode(s), ":s3:::tabp-svc-") && !can(s.Condition)])))) == 0
     error_message = "dev の apply の role の break-glass の Deny が、path が /break-glass/ の user・group・role の pattern になっていません。"
   }
 
@@ -4235,8 +4466,8 @@ run "no_governance_in_dev" {
   }
 
   assert {
-    condition     = jsonencode(tolist(aws_iam_role_policy_attachments_exclusive.this["apply_identity"].policy_arns)) == jsonencode(["arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-identity-manage"]) && jsonencode(tolist(aws_iam_role_policy_attachments_exclusive.this["apply"].policy_arns)) == jsonencode(["arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-image-registry", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-image-registry-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-2", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-3", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read-2"])
-    error_message = "dev の apply-identity の role の managed policy が manage の policy だけでないか、apply の role の managed policy が workload と image-registry の policy だけになっていません。"
+    condition     = jsonencode(tolist(aws_iam_role_policy_attachments_exclusive.this["apply_identity"].policy_arns)) == jsonencode(["arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-identity-manage", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-service-read"]) && jsonencode(tolist(aws_iam_role_policy_attachments_exclusive.this["apply"].policy_arns)) == jsonencode(["arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-image-registry", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-image-registry-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-2", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-3", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read-2"])
+    error_message = "dev の apply-identity の role の managed policy が manage と払い出しの読み取りの policy だけでないか、apply の role の managed policy が workload と image-registry の policy だけになっていません。"
   }
 
   # メンバーの password policy は account-baseline が apply の role で置く（deployment-identity/ADR-0201 決定5）。
@@ -4253,7 +4484,7 @@ run "no_governance_in_dev" {
     condition = [
       jsonencode(tolist(aws_iam_role_policy_attachments_exclusive.this["plan"].policy_arns)),
       [aws_iam_role_policy_attachment.plan_workload_read.role, aws_iam_role_policy_attachment.plan_workload_read.policy_arn],
-    ] == [jsonencode(["arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-image-registry-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read-2"]), [aws_iam_role.this["plan"].name, aws_iam_policy.workload_read.arn]]
+    ] == [jsonencode(["arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-image-registry-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-service-read"]), [aws_iam_role.this["plan"].name, aws_iam_policy.workload_read.arn]]
     error_message = "dev の plan の role の managed policy が、workload と image-registry の読み取りの policy だけになっていません。"
   }
 
@@ -4276,7 +4507,7 @@ run "no_governance_in_dev" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "no_governance_in_dev: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -4291,7 +4522,7 @@ run "no_governance_in_dev" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -4500,6 +4731,15 @@ run "security_tooling_in_aws_cn" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-security"
     env                          = "security"
     management_account_id        = "444444444444"
@@ -4652,7 +4892,8 @@ run "security_tooling_in_security" {
   }
 
   assert {
-    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => jsondecode(replace(d, "tabp-dev", "tabp-security")) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if try(st.Sid, "") != "ReadAccountIdsParameterForWorkload"] }) }
+    # dev の払い出しの Bucket の Deny（払い出す env だけの1文）は、security には無い。
+    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if !strcontains(jsonencode(st), ":s3:::tabp-svc-")] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if try(st.Sid, "") != "ReadAccountIdsParameterForWorkload"] }) }
     error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のもの（management_account_id を渡さない）と、name_prefix と共有の account-ids の parameter の読みのほかで違います。"
   }
 
@@ -4972,7 +5213,7 @@ run "security_tooling_in_security" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "security_tooling_in_security: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -4987,7 +5228,7 @@ run "security_tooling_in_security" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -5024,6 +5265,15 @@ run "security_tooling_other_account" {
   }
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-security"
     env                          = "security"
     management_account_id        = "444444444444"
@@ -5327,7 +5577,7 @@ run "no_governance_in_log_archive" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "no_governance_in_log_archive: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -5342,7 +5592,7 @@ run "no_governance_in_log_archive" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -6055,7 +6305,7 @@ run "image_registry_in_dev" {
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
       ] == [
       { ArnEquals = { "iam:PolicyARN" = [for n in ["workload", "workload-read", "workload-2", "workload-read-2", "workload-3", "image-registry", "image-registry-read"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"] } },
-      { ArnEquals = { "iam:PolicyARN" = [for n in ["workload-read", "workload-read-2", "image-registry-read"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"] } },
+      { ArnEquals = { "iam:PolicyARN" = concat([for n in ["workload-read", "workload-read-2", "image-registry-read"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"], ["arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read"]) } },
     ]
     error_message = "dev で apply-identity が付けてよい policy に、image-registry の管理（apply だけ）と読み取り（apply と plan）が足されていないか、ほかの policy が変わっています。"
   }
@@ -6075,9 +6325,9 @@ run "image_registry_in_dev" {
 
   assert {
     condition = [for r in ["apply_identity", "apply", "plan"] : jsonencode(sort(tolist(aws_iam_role_policy_attachments_exclusive.this[r].policy_arns)))] == [
-      jsonencode(["arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-manage"]),
+      jsonencode(["arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-manage", "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read"]),
       jsonencode([for n in ["image-registry", "image-registry-read", "workload", "workload-2", "workload-3", "workload-read", "workload-read-2"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"]),
-      jsonencode([for n in ["image-registry-read", "workload-read", "workload-read-2"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"]),
+      jsonencode(concat([for n in ["image-registry-read", "workload-read", "workload-read-2"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"], ["arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read"])),
     ]
     error_message = "dev の role の managed policy の排他の一覧に、image-registry の管理（apply）と読み取り（apply と plan）が入っていないか、apply-identity の一覧に混ざっています。"
   }
@@ -6123,9 +6373,11 @@ run "image_registry_in_stg" {
           { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
           { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
           { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+          # 払い出した3つの Bucket とその object（払い出す env だけ）。
+          { Effect = "Deny", Action = "*", Resource = flatten([for k in ["tfstate", "tfplan", "tfapply"] : ["arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an/*"]]) },
       ] : jsonencode(st)])
     ])
-    error_message = "stg の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+    error_message = "stg の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（7文、Sid なし、重複なし）と一致しません。"
   }
 
   # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
@@ -6217,7 +6469,7 @@ run "image_registry_in_stg" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "image_registry_in_stg: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -6232,7 +6484,7 @@ run "image_registry_in_stg" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -6283,9 +6535,11 @@ run "image_registry_in_prd" {
           { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
           { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
           { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+          # 払い出した3つの Bucket とその object（払い出す env だけ）。
+          { Effect = "Deny", Action = "*", Resource = flatten([for k in ["tfstate", "tfplan", "tfapply"] : ["arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an/*"]]) },
       ] : jsonencode(st)])
     ])
-    error_message = "prd の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+    error_message = "prd の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（7文、Sid なし、重複なし）と一致しません。"
   }
 
   # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
@@ -6360,7 +6614,7 @@ run "image_registry_in_prd" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "image_registry_in_prd: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -6375,7 +6629,7 @@ run "image_registry_in_prd" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -6435,9 +6689,11 @@ run "image_registry_in_sandbox" {
           { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
           { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
           { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+          # 払い出した3つの Bucket とその object（払い出す env だけ）。
+          { Effect = "Deny", Action = "*", Resource = flatten([for k in ["tfstate", "tfplan", "tfapply"] : ["arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-svc-${var.env}-${k}-123456789012-ap-northeast-1-an/*"]]) },
       ] : jsonencode(st)])
     ])
-    error_message = "sandbox の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+    error_message = "sandbox の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（7文、Sid なし、重複なし）と一致しません。"
   }
 
   # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
@@ -6474,7 +6730,7 @@ run "image_registry_in_sandbox" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "image_registry_in_sandbox: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -6489,7 +6745,7 @@ run "image_registry_in_sandbox" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -6506,6 +6762,15 @@ run "storage_permissions_in_log_archive" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
     audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
@@ -6609,6 +6874,15 @@ run "storage_permissions_in_dev" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
     state_bucket_arn             = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
@@ -6667,6 +6941,15 @@ run "storage_permissions_in_sandbox" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
     state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
@@ -6691,7 +6974,7 @@ run "storage_permissions_in_sandbox" {
         aws_iam_policy.governance[*].policy, aws_iam_policy.governance_2[*].policy, aws_iam_policy.governance_3[*].policy, aws_iam_policy.governance_4[*].policy,
         aws_iam_policy.governance_read[*].policy, aws_iam_policy.governance_read_2[*].policy, aws_iam_policy.governance_read_3[*].policy, aws_iam_policy.members[*].policy,
         aws_iam_policy.audit_evidence[*].policy, aws_iam_policy.audit_evidence_read[*].policy, aws_iam_policy.image_registry[*].policy, aws_iam_policy.image_registry_read[*].policy, aws_iam_policy.integration_boundary[*].policy,
-        [for k, p in aws_iam_policy.replica : p.policy if k != "integration-security-tooling"], [for p in values(aws_iam_policy.boundary) : p.policy],
+        [for k, p in aws_iam_policy.replica : p.policy if !contains(["integration-security-tooling", "integration-security-tooling-2"], k)], [for p in values(aws_iam_policy.boundary) : p.policy],
         [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
       ) : alltrue([for st in jsondecode(d).Statement : alltrue([for a in flatten([try(st.Action, []), try(st.NotAction, [])]) : !startswith(lower(a), "events:") && !startswith(lower(a), "sqs:")]) && alltrue([for a in flatten([try(st.Action, []), try(st.NotAction, [])]) : !strcontains(lower(a), "aggregat")]) && alltrue([for r in flatten([try(st.Resource, []), try(st.NotResource, [])]) : !strcontains(lower(r), ":config-aggregator/") && !strcontains(lower(r), "-sec-config-org")])])
     ]) && length(aws_iam_policy.security_tooling) + length(aws_iam_policy.security_tooling_read) == 0
@@ -6777,6 +7060,15 @@ run "storage_permissions_in_prd" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-prd"
     env                          = "prd"
     state_bucket_arn             = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
@@ -6929,6 +7221,15 @@ run "governance_follows_data_sources" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix = "t4bp-admin"
     break_glass_arns = [
       "arn:aws-us-gov:iam::210987654321:user/break-glass/break-glass-1",
@@ -7030,7 +7331,7 @@ run "governance_follows_data_sources" {
   }
 
   assert {
-    condition = jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement == [
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if !endswith(st.Sid, "ByArn")] == [
       { Sid = "OrganizationsListDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
       {
         Sid      = "ReadCloudTrailServiceLinkedRoles"
@@ -7150,7 +7451,7 @@ run "governance_follows_data_sources" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "governance_follows_data_sources: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -7165,7 +7466,7 @@ run "governance_follows_data_sources" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -7173,6 +7474,13 @@ run "governance_follows_data_sources" {
       ]))
     }) == jsonencode({ for r in keys(aws_iam_role_policy_attachments_exclusive.this) : r => lookup(tomap({}), r, []) })
     error_message = "governance_follows_data_sources: GuardDuty の SLR を名指す文が、role ごとの期待と違います。"
+  }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
+      { Sid = "ReadMemberAccountsByArn", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = ["arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"] },
+    ]
+    error_message = "完全な ARN の読み取りが、この run の partition とアカウントの管理アカウントの ARN だけになっていません。"
   }
 }
 
@@ -7210,6 +7518,15 @@ run "workload_regions_in_aws_cn" {
   state_key = "workload_regions_in_aws_cn"
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     state_bucket_arn        = "arn:aws-cn:s3:::tabp-admin-tfstate-123456789012-cn-north-1-an"
     state_key_arn           = "arn:aws-cn:kms:cn-north-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-cn:kms:cn-north-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -7273,7 +7590,7 @@ run "workload_regions_in_aws_cn" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "workload_regions_in_aws_cn: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -7288,7 +7605,7 @@ run "workload_regions_in_aws_cn" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -7304,6 +7621,15 @@ run "workload_regions_in_aws_iso_b" {
   state_key = "workload_regions_in_aws_iso_b"
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-iso-b:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-iso-b:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     state_bucket_arn        = "arn:aws-iso-b:s3:::tabp-admin-tfstate-123456789012-us-isob-east-1-an"
     state_key_arn           = "arn:aws-iso-b:kms:us-isob-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws-iso-b:kms:us-isob-east-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -7357,7 +7683,7 @@ run "workload_regions_in_aws_iso_b" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica),
+        values(aws_iam_policy.replica), aws_iam_policy.service_read,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "workload_regions_in_aws_iso_b: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -7372,7 +7698,7 @@ run "workload_regions_in_aws_iso_b" {
           aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
           [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
           aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-          values(aws_iam_policy.replica),
+          values(aws_iam_policy.replica), aws_iam_policy.service_read,
           ]) : p.policy if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [
           for st in jsondecode(d).Statement : "${try(st.Sid, "")}=${join(",", flatten([try(st.Action, [])]))}"
           if anytrue([for x in flatten([try(st.Resource, [])]) : strcontains(x, "AWSServiceRoleForAmazonGuardDuty")])
@@ -7427,6 +7753,15 @@ run "baseline_arns_follow_data_sources" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix    = "t4bp-dev"
     state_key_arn  = "arn:aws:kms:eu-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
     output_key_arn = "arn:aws:kms:eu-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
@@ -7498,6 +7833,15 @@ run "baseline_partition_unsupported_member" {
   command = apply
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "t4bp-dev"
     env                          = "dev"
     bootstrap_read_role          = null
@@ -7755,7 +8099,7 @@ run "identity_center_policies" {
 
   # 委任管理者の指定の読み取りの policy は、Identity Center の入力によらず同じ文を持つ（決定7・21）。
   assert {
-    condition = jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement == [
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if !endswith(st.Sid, "ByArn")] == [
       { Sid = "OrganizationsListDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
       {
         Sid      = "ReadCloudTrailServiceLinkedRoles"
@@ -7959,6 +8303,11 @@ run "identity_center_policies" {
     }])
     error_message = "Identity Center のインスタンスを受けたとき、-governance-2 の GuardDuty の SLR の文が、作成の文ちょうど1つになっていません。"
   }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid if endswith(st.Sid, "ByArn")] == ["ReadOrganizationalUnitsByArn", "ReadOrganizationPoliciesByArn", "ReadMemberAccountsByArn"]
+    error_message = "Identity Center があるとき、完全な ARN の読み取りの文が欠けています。"
+  }
 }
 
 # 管理アカウントへの割当の role の path は、identity source が us-east-1 のとき region を持たない（IAM Identity Center User Guide）。
@@ -8114,6 +8463,15 @@ run "account_alias_permissions_in_sandbox" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
     state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
@@ -8164,6 +8522,15 @@ run "no_account_alias_permissions_in_dev" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
     state_bucket_arn             = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
@@ -8579,4 +8946,165 @@ run "rejects_boundary_over_policy_size" {
   }
 
   expect_failures = [aws_iam_policy.boundary["audit-evidence-config"]]
+}
+
+# 決定4。OU・policy の ARN が無ければ、その読み取りの文を置かない。アカウントの文は管理アカウントだけを置く。
+run "organization_read_without_ous_and_policies" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
+      {
+        Sid      = "ReadMemberAccountsByArn"
+        Effect   = "Allow"
+        Action   = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"]
+        Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
+      },
+    ]
+    error_message = "OU・policy の ARN が無いのに、その読み取りの文があるか、アカウントの文が管理アカウントだけではありません。"
+  }
+}
+
+# 入力の ARN が、この role の partition の管理アカウントのものでなければ、本文を書かない。
+run "rejects_organization_of_other_account" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [aws_iam_policy.governance_read_3]
+}
+
+# 本文が customer managed policy の上限を超える入力では、本文を書かない。
+run "rejects_organization_over_policy_size" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = { for i in range(100) : format("p%03d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-%08d", i) }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [aws_iam_policy.governance_read_3]
+}
+
+# 入力の ARN の partition が role と違えば、アカウントが同じでも本文を書かない。
+run "rejects_organization_of_other_partition" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [aws_iam_policy.governance_read_3]
+}
+
+# 決定4。種類ごとに、空の種類の文だけを省く。
+run "organization_read_without_ous" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = {}
+      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid if endswith(st.Sid, "ByArn")] == ["ReadOrganizationPoliciesByArn", "ReadMemberAccountsByArn"]
+    error_message = "OU が空のとき、OU の読み取りの文だけが省かれていません。"
+  }
+}
+
+run "organization_read_without_policies" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  assert {
+    condition = {
+      for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid => st.Resource if endswith(st.Sid, "ByArn")
+      } == {
+      ReadOrganizationalUnitsByArn = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
+      ReadMemberAccountsByArn      = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"]
+    }
+    error_message = "policy が空のとき、policy の読み取りの文だけが省かれていないか、OU とアカウントの Resource が欠けています。"
+  }
+}
+
+run "organization_read_without_members" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_types             = ["SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  assert {
+    condition = {
+      for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid => st.Resource if endswith(st.Sid, "ByArn")
+      } == {
+      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
+      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111"]
+      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
+    }
+    error_message = "メンバーが空のとき、アカウントの文が管理アカウントだけではないか、ほかの文が欠けています。"
+  }
 }

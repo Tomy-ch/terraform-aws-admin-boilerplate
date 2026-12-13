@@ -1,6 +1,9 @@
 module "state_backend" {
   source = "../../../usecases/state-backend"
 
+  # 払い出しは置かない（state-backend/ADR-0002 決定10）。
+  provision_service = false
+
   project                                 = "tabp"
   env                                     = "admin"
   state_noncurrent_version_retention_days = 90
@@ -45,6 +48,8 @@ module "deployment_identity" {
   }
 
   log_archive_account_id = lookup(module.organization_baseline.account_ids, "log-archive", null)
+
+  organization = module.organization_baseline.organization
 
   ec2_report = {
     bucket_arn     = module.organization_baseline.ec2_report.bucket_arn

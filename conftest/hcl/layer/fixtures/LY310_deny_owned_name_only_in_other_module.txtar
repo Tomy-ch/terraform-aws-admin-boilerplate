@@ -1,0 +1,6 @@
+-- modules/m/main.tf --
+resource "aws_route_table" "t" {}
+-- modules/n/main.tf --
+resource "aws_route_table" "t" {
+  route = []
+}

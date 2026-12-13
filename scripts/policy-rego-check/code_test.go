@@ -26,6 +26,16 @@ func Test_checkCode(t *testing.T) {
 		assert.Equal(t, 4, files, "main.go・tool.go・policy-rego-check/main.go・helper.go")
 	})
 
+	t.Run("tool.go が opa parse を output に直接渡し、output が cmd.Stdin に代入しても違反にしない", func(t *testing.T) {
+		t.Parallel()
+		withStdin := strings.Replace(fixtureTool, "\tcmd.Dir = dir\n", "\tcmd.Dir = dir\n\tcmd.Stdin = nil\n", 1)
+		require.NotEqual(t, fixtureTool, withStdin, "output に cmd.Stdin の代入を足せていない")
+		src := withStdin + "\nfunc p(ctx context.Context, dir string) ([]byte, error) {\n\treturn output(exec.CommandContext(ctx, \"opa\", \"parse\", \"--format\", \"json\"), dir)\n}\n"
+		violations, _, err := checkCode(fixture(t, map[string]string{"scripts/policy-rego/tool.go": src}))
+		require.NoError(t, err)
+		assert.Empty(t, violations)
+	})
+
 	for name, c := range map[string]struct {
 		path, src, want string
 	}{
@@ -133,7 +143,7 @@ func Test_checkCode(t *testing.T) {
 			"exec.Command の戻り値は output の第1引数に直接渡してください"},
 		"output が cmd を別の関数に渡す": {"scripts/policy-rego/tool.go",
 			strings.Replace(fixtureTool, "\tcmd.Dir = dir\n", "\tcmd.Dir = dir\n\tdecode(cmd)\n", 1) + "\nfunc decode(any) {}\n",
-			"output の中で cmd を使えるのは Dir・Stdout・Stderr・Run だけです"},
+			"output の中で cmd を使えるのは Dir・Stdin・Stdout・Stderr・Run だけです"},
 		"tool.go が output という名前をローカルに宣言し直す": {"scripts/policy-rego/tool.go",
 			fixtureTool + "\nfunc c() { output := func(c *exec.Cmd, d string) ([]byte, error) { return nil, nil }; _, _ = output(exec.Command(\"opa\", \"version\"), \"\") }\n",
 			"output という名前は tool.go のパッケージの関数のほかに宣言できません"},
@@ -284,7 +294,7 @@ func Test_checkFile(t *testing.T) {
 		t.Parallel()
 		fset, f := parse(t, "package main\n\nimport x \"os/exec\"\n\nfunc f() { _ = x.Command(\"terraform\", \"init\") }\n")
 		violations, _ := checkFile(toolFile, fset, f, "example.com/m")
-		assert.Contains(t, violations, "scripts/policy-rego/tool.go:5: terraform init は起動してよい道具ではありません（opa version・opa test・conftest --version だけ）")
+		assert.Contains(t, violations, "scripts/policy-rego/tool.go:5: terraform init は起動してよい道具ではありません（opa version・opa test・opa parse・conftest --version だけ）")
 	})
 }
 
@@ -302,7 +312,7 @@ func Test_checkExec(t *testing.T) {
 	t.Run("tool では、決めた欄のほかへの代入を落とす", func(t *testing.T) {
 		t.Parallel()
 		_, f := parse(t, "package p\n\ntype s struct{ Env []string }\n\nfunc g(v *s) { v.Env = nil }\n")
-		assert.Contains(t, checkExec(f, at, "", "", true), "x: Env への代入は使えません（Dir・Stdout・Stderr だけ）")
+		assert.Contains(t, checkExec(f, at, "", "", true), "x: Env への代入は使えません（Dir・Stdin・Stdout・Stderr だけ）")
 	})
 }
 
@@ -450,7 +460,7 @@ func Test_checkCmdFlow(t *testing.T) {
 	t.Run("cmd を変数に代入し直すのも違反", func(t *testing.T) {
 		t.Parallel()
 		_, f := parse(t, "package p\n\nimport \"os/exec\"\n\nfunc output(cmd *exec.Cmd) error { c := cmd; return c.Run() }\n")
-		assert.Equal(t, []string{"x: output の中で cmd を使えるのは Dir・Stdout・Stderr・Run だけです"}, checkCmdFlow(f, at, "exec"))
+		assert.Equal(t, []string{"x: output の中で cmd を使えるのは Dir・Stdin・Stdout・Stderr・Run だけです"}, checkCmdFlow(f, at, "exec"))
 	})
 }
 

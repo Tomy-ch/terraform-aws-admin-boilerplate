@@ -7,6 +7,8 @@ locals {
 module "state_backend" {
   source = "../../../usecases/state-backend"
 
+  provision_service = false
+
   project                                 = "tabp"
   env                                     = "dev"
   state_noncurrent_version_retention_days = 90

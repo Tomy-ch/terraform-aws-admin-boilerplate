@@ -150,10 +150,17 @@ in_scope(address) if {
 	startswith(address, m)
 }
 
+# terraform_data（provider は Terraform の組み込み）は AWS の resource を作らず、apply の role が変えうる構成物を持たない。
 resources contains c.rc if {
 	well_formed_bootstrap
 	some c in lib.changes
 	in_scope(c.rc.address)
+	not state_only(c.rc)
+}
+
+state_only(rc) if {
+	rc.type == "terraform_data"
+	object.get(rc, "provider_name", "") == "terraform.io/builtin/terraform"
 }
 
 class_of(type) := types[type].class
@@ -210,6 +217,16 @@ strict_targets contains arn if {
 	arn_shaped(r.change.after.arn)
 	r.address in object.keys(children)
 	some arn in root_arns(r.address, r.change.after.arn)
+}
+
+# 払い出した Bucket とその object は、読み取りを含むすべての Action を拒む（repository-wide/ADR-0604 決定16 は、本リポジトリの CI に
+# 払い出した Bucket の object の読み書きを与えない）。読み取りを除く NotAction の Deny を受けない。
+strict_targets contains arn if {
+	some r in resources
+	class_of(r.type) == "target"
+	arn_shaped(r.change.after.arn)
+	provisioned_child(r.address)
+	some arn in {r.change.after.arn, sprintf("%s/*", [r.change.after.arn])}
 }
 
 version_deletion_targets contains sprintf("%s/*", [r.change.after.arn]) if {
@@ -319,12 +336,32 @@ key_policies contains r if {
 	in_scope(r.document.address)
 }
 
+# 作成時から最終の Key Policy を持つ鍵（state-backend/ADR-0002 決定7）は、鍵の policy そのものが Key Policy である。
+key_policies contains r if {
+	some r in lib.readable
+	r.document.type == "aws_kms_key"
+	r.document.attr == "policy"
+	in_scope(r.document.address)
+}
+
 policy_module(r) := substring(r.document.address, 0, indexof(r.document.address, "aws_kms_key_policy."))
+
+owned_key(k) if lib.owned_document("aws_kms_key", "policy", k.address)
 
 pairs contains {"key": k, "policy": r} if {
 	some k in keys
+	not owned_key(k)
 	some r in key_policies
+	r.document.type == "aws_kms_key_policy"
 	policy_module(r) == module_of(k)
+}
+
+pairs contains {"key": k, "policy": r} if {
+	some k in keys
+	owned_key(k)
+	some r in key_policies
+	r.document.type == "aws_kms_key"
+	r.document.address == k.address
 }
 
 delegated(body) := {a |
@@ -473,7 +510,7 @@ role_shape(a) if {
 deny contains msg if {
 	some k in keys
 	count({p | some p in pairs; p.key == k}) != 1
-	msg := sprintf("[PLAN-APPLY-00] 鍵 %s と同じ module の下の Key Policy（aws_kms_key_policy）が %d 件です（1件を期待）", [k.address, count({p | some p in pairs; p.key == k})])
+	msg := sprintf("[PLAN-APPLY-00] 鍵 %s の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が %d 件です（1件を期待）", [k.address, count({p | some p in pairs; p.key == k})])
 }
 
 deny contains msg if {
@@ -522,9 +559,32 @@ deny contains msg if {
 	msg := sprintf("[PLAN-APPLY-00] bootstrap の構成物 %s の ARN が plan で決まっていないか、ARN の形ではありません。tests/policy-input.tftest.hcl の override_resource で与えてください", [r.address])
 }
 
+# 払い出しの module（kms_key_policy.provisioned から導く）の下の子は、その module を置く instance でだけ求める（state-backend/
+# ADR-0002 決定9・10）。module を置く instance で子が欠ければ落とす。
+provisioned_child(address) if {
+	some prefix in lib.provisioned_module_prefixes
+	startswith(lib.strip_index(address), prefix)
+}
+
+provisioned_module_present(address) if {
+	some prefix in lib.provisioned_module_prefixes
+	startswith(lib.strip_index(address), prefix)
+	some r in resources
+	startswith(lib.strip_index(r.address), prefix)
+}
+
 deny contains msg if {
 	well_formed_bootstrap
 	some address, _ in children
+	not provisioned_child(address)
+	count({r | some r in resources; r.address == address}) == 0
+	msg := sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [address])
+}
+
+deny contains msg if {
+	well_formed_bootstrap
+	some address, _ in children
+	provisioned_module_present(address)
 	count({r | some r in resources; r.address == address}) == 0
 	msg := sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [address])
 }
@@ -582,8 +642,11 @@ deny contains msg if {
 
 # --- PLAN-APPLY-01: 鍵 ---
 
+# 鍵の policy を Key Policy に持つ鍵は除く。その委任は break-glass の role 1つを aws:PrincipalArn の条件に持つ回復の1文に限り
+# （PLAN-KMS-16）、apply の role には届かない。
 deny contains msg if {
 	some p in pairs
+	p.policy.document.type == "aws_kms_key_policy"
 	arn := p.key.change.after.arn
 	denied := denied_on(arn)
 	missing := {a | some a in delegated(p.policy.body); not key_covered(a, denied)}
@@ -625,8 +688,10 @@ deny contains msg if {
 	msg := sprintf("[PLAN-APPLY-02] %s の子の ARN（object・log stream など）が data.policy_plan.deployment_identity.apply_role.bootstrap.children に宣言されていません", [r.address])
 }
 
+# 鍵の policy を Key Policy に持つ鍵は、文書が鍵そのものにあるので指す先を持たない。
 deny contains msg if {
 	some p in pairs
+	p.policy.document.type == "aws_kms_key_policy"
 	object.get(p.policy.document.change.after, "key_id", null) != object.get(p.key.change.after, "id", null)
 	msg := sprintf("[PLAN-APPLY-02] %s: %s の key_id が、同じ module の鍵 %s を指していません", [p.policy.document.path, p.policy.document.address, p.key.address])
 }

@@ -73,7 +73,7 @@ run "integration_role_in_sandbox" {
       sort(tolist(aws_iam_role_policies_exclusive.this["integration"].policy_names)),
       aws_iam_role_policy_attachments_exclusive.this["integration"].role_name,
       sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns)),
-    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
+    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
     error_message = "検証の role が、inline policy の integration と、usecase ごとの customer managed policy だけを持つ排他になっていません。"
   }
 
@@ -95,6 +95,7 @@ run "integration_role_in_sandbox" {
           }
         },
         { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" },
+        { Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:us-east-1:111111111111:key/*" },
         { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
         { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
         {
@@ -171,13 +172,24 @@ run "integration_role_in_sandbox" {
         {
           Sid      = "ManageReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itsb*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itsb*" }
+          }
+        },
+        {
+          Sid      = "TagReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "state-backend", "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itsb*", "aws:ResourceTag/tabp:run" = "itsb*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
         },
         {
@@ -186,10 +198,9 @@ run "integration_role_in_sandbox" {
           Action   = "kms:UntagResource"
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "state-backend" }
             Bool                        = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itsb*" }
-            StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
+            StringLike                  = { "aws:ResourceTag/tabp:run" = "itsb*" }
             "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:replica-test-probe"] }
             Null                        = { "aws:TagKeys" = "false" }
           }
@@ -221,11 +232,9 @@ run "integration_role_in_sandbox" {
           Action   = "iam:TagRole"
           Resource = "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"
           Condition = {
-            StringLike                  = { "aws:RequestTag/tabp:run" = "itsb*" }
-            StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itsb*", "aws:ResourceTag/tabp:run" = "itsb*" }
+            StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend", "aws:ResourceTag/tabp:usecase" = "state-backend" }
             "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-            StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itsb*" }
-            StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
           }
         },
       ]
@@ -234,7 +243,7 @@ run "integration_role_in_sandbox" {
   }
 
   # 常駐の名前（tabp-）は Deny で守り、Allow は複製の名前（itsb）か、resource 型を持たない Action の "*" か、provider の
-  # region の鍵の pattern にだけ届く。
+  # region の鍵の pattern にだけ届く。us-east-1 の鍵の pattern に届くのは、us-east-1 の鍵の読み取り（ReadEastKeys）だけ。
   assert {
     condition = alltrue(flatten([
       for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
@@ -242,9 +251,9 @@ run "integration_role_in_sandbox" {
           !strcontains(r, ":::tabp-") && !strcontains(r, ":role/tabp-") && !strcontains(r, ":policy/tabp-") && !strcontains(r, ":alias/tabp-") &&
           (r == "*" || r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || can(regex("^arn:aws:(s3:::|iam::111111111111:role/|kms:ap-northeast-1:111111111111:alias/)itsb\\*-sandbox-", r)))
         )
-      ] if st.Effect == "Allow"
+      ] if st.Effect == "Allow" && st.Sid != "ReadEastKeys"
     ]))
-    error_message = "検証の role の Allow の Resource が、複製の名前と provider の region の鍵の pattern と \"*\" の外に届いています。"
+    error_message = "検証の role の Allow の Resource（ReadEastKeys を除く）が、複製の名前と provider の region の鍵の pattern と \"*\" の外に届いています。"
   }
 
   assert {
@@ -323,12 +332,13 @@ run "integration_role_in_sandbox" {
 
   # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。
   assert {
-    condition     = length(setsubtract(toset(["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]), toset(one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*" && !can(st.Condition)])))) == 0
+    condition     = length(setsubtract(toset(["arn:aws:iam::111111111111:role/tabp-sandbox-ci-*", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*", aws_iam_openid_connect_provider.github.arn]), toset(one([for st in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*" && !can(st.Condition) && !strcontains(jsonencode(st), ":s3:::tabp-svc-")])))) == 0
     error_message = "apply の role の Deny が、検証の role と boundary を覆う CI の名前の pattern を持っていません。"
   }
 }
 
-# provider の region が us-east-1 でない限り、鍵の Allow は us-east-1 の鍵に届かない。
+# 鍵の Allow は provider の region の鍵と alias に届く。us-east-1 の鍵に届くのは、us-east-1 の鍵の読み取り（ReadEastKeys）だけ
+# （決定13 の R1）。
 run "integration_keys_follow_region" {
   command = plan
 
@@ -344,11 +354,16 @@ run "integration_keys_follow_region" {
 
   assert {
     condition = alltrue(flatten([
-      for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
+      for st in concat([for x in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : x if x.Sid != "ReadEastKeys"], jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
         for r in flatten([st.Resource]) : !startswith(r, "arn:aws:kms:") || startswith(r, "arn:aws:kms:eu-west-1:111111111111:") if st.Effect == "Allow"
       ]
     ]))
-    error_message = "検証の role の KMS の Allow が、provider の region の外の鍵か alias に届いています。"
+    error_message = "検証の role の KMS の Allow（ReadEastKeys を除く）が、provider の region の外の鍵か alias に届いています。"
+  }
+
+  assert {
+    condition     = [for st in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : st if st.Sid == "ReadEastKeys"] == [{ Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:us-east-1:111111111111:key/*" }]
+    error_message = "検証の role の us-east-1 の鍵の読み取りが、us-east-1 の key/* の組ではありません。"
   }
 
   assert {
@@ -477,6 +492,11 @@ run "policy_length_sandbox" {
   }
 
   assert {
+    condition     = !strcontains(aws_iam_role_policy.this["integration"].policy, "ReadEastKeys")
+    error_message = "aws の partition の外の instance で、検証の role が us-east-1 の鍵の読み取りを持っています。"
+  }
+
+  assert {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 10240
     error_message = "境界の入力で、sandbox の apply-identity の role の inline policy が 10,240 文字を超えています。"
   }
@@ -484,6 +504,80 @@ run "policy_length_sandbox" {
   assert {
     condition     = length(aws_iam_policy.integration_boundary[0].policy) <= 6144
     error_message = "境界の入力で、複製の role の boundary が 6,144 文字を超えています。"
+  }
+}
+
+# 決定13 の R1: 鍵の metadata と tag を条件なしで読む Allow は、検証の role では inline と全頁を通じて provider の region と
+# us-east-1 の key/* の2文だけ、掃除の role と Config の検証の role では provider の region の1文だけ。
+run "unconditioned_key_reads_are_the_r1_sets" {
+  command = plan
+
+  variables {
+    # IAM の Action の wildcard を、大小文字を問わず、2つの Action に当てる。
+    key_read_actions = ["kms:describekey", "kms:listresourcetags"]
+  }
+
+  assert {
+    condition     = length([for k in keys(aws_iam_policy.replica) : k if startswith(k, "integration-")]) == length(local.replica_policy_arns.integration) && length(local.replica_policy_arns.integration) > 0
+    error_message = "R1 の走査が、検証の role の頁のすべてを見ていません。"
+  }
+
+  assert {
+    condition = flatten([
+      for d in concat([aws_iam_role_policy.this["integration"].policy], [for k, p in aws_iam_policy.replica : p.policy if startswith(k, "integration-")]) : [
+        for st in jsondecode(d).Statement : jsonencode(st)
+        if st.Effect == "Allow" && length(try(st.Condition, {})) == 0 && (can(st.NotAction) || anytrue([
+          for a in flatten([try(st.Action, [])]) : anytrue([for t in var.key_read_actions : can(regex("^${replace(replace(replace(lower(a), ".", "\\."), "*", ".*"), "?", ".")}$", t))])
+        ]))
+      ]
+      ]) == [
+      jsonencode({ Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" }),
+      jsonencode({ Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:us-east-1:111111111111:key/*" }),
+    ]
+    error_message = "検証の role の、鍵の metadata か tag を条件なしで読む Allow（wildcard と NotAction を含む）が、provider の region と us-east-1 の key/* の2文ではありません。"
+  }
+
+  assert {
+    condition = alltrue([for k in ["cleanup", "integration_config"] : [
+      for st in jsondecode(aws_iam_role_policy.this[k].policy).Statement : jsonencode(st)
+      if st.Effect == "Allow" && length(try(st.Condition, {})) == 0 && (can(st.NotAction) || anytrue([
+        for a in flatten([try(st.Action, [])]) : anytrue([for t in var.key_read_actions : can(regex("^${replace(replace(replace(lower(a), ".", "\\."), "*", ".*"), "?", ".")}$", t))])
+      ]))
+    ] == [jsonencode({ Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" })]])
+    error_message = "掃除の role か Config の検証の role の、鍵の metadata か tag を条件なしで読む Allow が、provider の region の key/* の ReadKeys の1文ではありません（us-east-1 の組は検証の role だけが持つ）。"
+  }
+}
+
+# aws の partition の境界の入力（33文字の project、長い region）で、us-east-1 の鍵の読み取りを含む inline policy が上限に収まる。
+run "policy_length_sandbox_aws" {
+  command = apply
+
+  variables {
+    name_prefix             = "abcdefghijklmnopqrstuvwxyz0123456-sandbox"
+    state_bucket_arn        = format("arn:aws:s3:::%063d", 1)
+    state_key_arn           = "arn:aws:kms:ap-southeast-7:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn          = "arn:aws:kms:ap-southeast-7:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn  = format("arn:aws:s3:::%063d", 2)
+    apply_output_bucket_arn = format("arn:aws:s3:::%063d", 3)
+    break_glass_arns        = [for i in range(4) : format("arn:aws:iam::123456789012:group/break-glass/%0128d", i)]
+  }
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "123456789012" }
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "ap-southeast-7" }
+  }
+  override_resource {
+    target = aws_iam_openid_connect_provider.github
+    values = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+
+  assert {
+    condition     = strcontains(aws_iam_role_policy.this["integration"].policy, "\"ReadEastKeys\"") && length(aws_iam_role_policy.this["integration"].policy) <= 10240
+    error_message = "aws の partition の境界の入力で、検証の role の inline policy が us-east-1 の鍵の読み取りを持たないか、10,240 文字を超えています。"
   }
 }
 
@@ -555,11 +649,9 @@ run "replica_prefix_follows_input" {
         ManageReplicaRoles = ["iam:DeleteRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLike = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
         ReadReplicaRoles   = [["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"], "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
         TagReplicaRoles = ["iam:TagRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", {
-          StringLike                  = { "aws:RequestTag/tabp:run" = "itzz*" }
-          StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend" }
+          StringLike                  = { "aws:RequestTag/tabp:run" = "itzz*", "aws:ResourceTag/tabp:run" = "itzz*" }
+          StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend", "aws:ResourceTag/tabp:usecase" = "state-backend" }
           "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-          StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itzz*" }
-          StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
         }]
       },
       {

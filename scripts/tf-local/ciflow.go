@@ -122,6 +122,12 @@ type ciState struct {
 	Done        []string `json:"done"`
 	Permissions bool     `json:"permissions"`
 	Close       bool     `json:"close"`
+	// AppliedCheck は、入口が apply の後の権限の段（applied.go）を要ること。
+	AppliedCheck bool `json:"applied_check"`
+	// Promotion は、入口が管理アカウントへの昇格の plan で、先行する apply の版の評価の段（live.go）を要ること。Lock は
+	// その promotion-lock の値。
+	Promotion bool       `json:"promotion"`
+	Lock      lockValues `json:"lock"`
 	// Stage は失敗した段の種類。空なら失敗していない。
 	Stage string `json:"stage"`
 	// Established は、Stage の失敗が対象について否と言えた判定であることです。無ければ成り立たない側に倒します。
@@ -149,6 +155,23 @@ type ciState struct {
 	PlanSHA string `json:"plan_sha"`
 	// BPARegions は、VPC BPA を取り込み直す入口で、local-bpa-check が確かめた region。 v1.0.0 で削除: #141
 	BPARegions []string `json:"bpa_regions"`
+	// 以下は apply の入口のやり直し（ciretry.go）が使う。Started は prepare の時刻、ApplyFrom は直前の apply の stream が
+	// 全文の中で始まる位置、ApplyEnded は直前の apply が終わった時刻。Retry はやり直しの状態（retrySkipped・retryWaited・
+	// retryArmed・retryRefused・retryFailed・retryDone）、RetryTargets は初回の apply で拒まれた付与。
+	Started      int64         `json:"started"`
+	ApplyFrom    int           `json:"apply_from"`
+	ApplyEnded   int64         `json:"apply_ended"`
+	Retry        string        `json:"retry"`
+	RetryTargets []retryTarget `json:"retry_targets"`
+}
+
+// firstJSON は、やり直しの間、初回の plan の JSON を残す置き場です。
+func (s ciState) firstJSON() string {
+	if s.JSON == "" {
+		return ""
+	}
+
+	return s.JSON + ".first"
 }
 
 var ciModes = []string{ciModePlan, ciModeApply, ciModeHold, ciModeDrift,
@@ -223,6 +246,13 @@ func (s ciState) remove() {
 			_ = os.Remove(p)
 		}
 	}
+	// 初回の plan の写しは、plan の JSON と同じディレクトリの外へ出ない形で消す。
+	if first := s.firstJSON(); first != "" {
+		if r, err := os.OpenRoot(filepath.Dir(first)); err == nil {
+			_ = r.Remove(filepath.Base(first))
+			_ = r.Close()
+		}
+	}
 }
 
 // writeFailure は、apply の入口の失敗の種類を GITHUB_OUTPUT の failure に書きます。GITHUB_OUTPUT が無ければ書きません。
@@ -276,6 +306,10 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 	base := fs.String("base", "", "")
 	header := fs.String("header", "", "")
 	statePath := fs.String("state", "", "")
+	var lock lockValues
+	lockFlags(fs, &lock)
+	prBaseRef := fs.String("pr-base-ref", "", "")
+	byRoute := fs.Bool("promotion-route", false, "")
 	if err := fs.Parse(args); err != nil {
 		return "", xerrors.Wrap(errUsage, err.Error())
 	}
@@ -288,6 +322,24 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", xerrors.Wrap(errCIState, err.Error())
 	}
+	// 権限の段を要る入口（管理アカウントの identity root の plan）は、-promotion-route を必ず受け、Pull Request の base が
+	// その env のデプロイブランチかで昇格かを決める。昇格なら先行する apply の版の評価の段を要る。引数がまとめて欠けた
+	// 入口を、昇格でないものとして通さない。state を書く前に決める。
+	promotion := false
+	switch {
+	case !*byRoute && (lock.present() || *prBaseRef != ""):
+		return "", xerrors.Wrap(errUsage, "promotion-lock の値と -pr-base-ref は、-promotion-route を渡す入口にだけ渡せます")
+	case *byRoute != permissionsRequired(*mode, *env, *root):
+		return "", xerrors.Wrap(errUsage, "-promotion-route は、権限の段を要る入口（管理アカウントの identity root の plan）にだけ、必ず渡します")
+	case *byRoute:
+		ref, err := deployBranch(d.root, *env)
+		if err != nil {
+			return "", errors.Join(errRoute, err)
+		}
+		if promotion, err = promotionRoute(*prBaseRef, ref, lock); err != nil {
+			return "", err
+		}
+	}
 	s, err := ciPrepareState(d, stdout, *mode, *project, *env, *root, *profile, *base, *header, abs)
 	if err != nil {
 		s.remove()
@@ -299,6 +351,12 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 
 		return "", err
 	}
+	if promotion {
+		s.Promotion, s.Lock = true, lock
+		if err := s.save(abs); err != nil {
+			return "", err
+		}
+	}
 
 	return "✅ " + s.Root + " の init の値と全文の置き場を決めました", nil
 }
@@ -306,7 +364,8 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 func ciPrepareState(d deps, stdout io.Writer, mode, project, env, root, profile, base, header, statePath string) (ciState, error) {
 	out, jsonPath, tfplan := ciStatePaths(statePath)
 	s := ciState{Mode: mode, Project: project, Root: env + "-" + root, Profile: profile, Out: out, JSON: jsonPath, TFPlan: tfplan,
-		Permissions: permissionsRequired(mode, env, root)}
+		Permissions: permissionsRequired(mode, env, root), AppliedCheck: appliedCheckRequired(mode, env, root),
+		Started: unixNow(d)}
 	if mode == ciModeApply && root == string(cientry.RootIdentity) {
 		decl, err := readCloseDecl(d.root)
 		if err != nil {
@@ -532,7 +591,10 @@ func failureKind(step string, code int, out []byte) string {
 // ciPlanStep は ci-plan です。lock の扱いは登録簿の種別が持つ。apply の入口の plan は lock を取る —— ADR-0604
 // 決定8 の plan は plan の job の plan である。plan が失敗しても show を試し、判定は planSummary が持つ。
 func ciPlanStep(args []string, d deps, stdout io.Writer) (string, error) {
-	statePath, err := ciStepArgs("ci-plan", args, d, nil)
+	var retry bool
+	statePath, err := ciStepArgs("ci-plan", args, d, func(fs *flag.FlagSet) {
+		fs.BoolVar(&retry, "retry", false, "")
+	})
 	if err != nil {
 		return "", err
 	}
@@ -540,10 +602,29 @@ func ciPlanStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if retry && s.Retry != retryArmed {
+		return "やり直しの対象ではないので plan しません", nil
+	}
+	if !retry && s.retryInProgress() {
+		return "やり直しの間は -retry の段だけが plan します", nil
+	}
 	if s.Stage != "" || !slices.Contains(s.Done, stageInit) {
 		return "前の段が終わっていないので plan しません", nil
 	}
+	var firstDiag []string
+	if retry {
+		if reason := retryLeft(s, d.now, retryMinimum); reason != "" {
+			return "", s.refuseRetry(statePath, reason, nil)
+		}
+		firstDiag = append(slices.Clone(s.Diag), retryRecordPrefix+"以下の plan の要約と変わる resource の一覧は2回目の plan のもの")
+	}
 	summary, err := ciRunPlan(&s, d, stdout)
+	if retry {
+		s.Diag = append(firstDiag, s.Diag...)
+	}
+	if err != nil && retry {
+		return "", s.refuseRetry(statePath, "2回目の plan が失敗しました", err)
+	}
 	if err != nil {
 		s.Established = isVerdict(err)
 		if serr := s.save(statePath); serr != nil {
@@ -669,7 +750,9 @@ func changeList(changes []string) string {
 func ciPolicyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	var policy, decl, layer, work string
 	var namespaces stringList
+	var retry bool
 	statePath, err := ciStepArgs("ci-policy", args, d, func(fs *flag.FlagSet) {
+		fs.BoolVar(&retry, "retry", false, "")
 		fs.StringVar(&work, "work", "", "")
 		fs.StringVar(&policy, "policy", "", "")
 		fs.StringVar(&decl, "decl", "", "")
@@ -686,10 +769,24 @@ func ciPolicyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if retry && s.Retry != retryArmed {
+		return "やり直しの対象ではないので Policy を掛けません", nil
+	}
+	if !retry && s.retryInProgress() {
+		return "やり直しの間は -retry の段だけが Policy を掛けます", nil
+	}
 	if s.Stage != "" || !slices.Contains(s.Done, stagePlan) {
 		return "前の段が終わっていないので Policy を掛けません", nil
 	}
+	if retry {
+		if reason := retryLeft(s, d.now, retryStepMinimum); reason != "" {
+			return "", s.refuseRetry(statePath, reason, nil)
+		}
+	}
 	if err := ciRunPolicy(s, d, stdout, work, policy, decl, layer, namespaces); err != nil {
+		if retry {
+			return "", s.refuseRetry(statePath, "2回目の plan が Policy を通りません", err)
+		}
 		s.fail(stagePolicy)
 		s.Established = isVerdict(err)
 		if serr := s.save(statePath); serr != nil {
@@ -830,10 +927,15 @@ func writeInRoot(path string, data []byte) error {
 	return f.Close()
 }
 
+// copyTree は、src の木を下の階層ごと dst へ写します。テストの rego（*_test.rego）は写しません —— reference の
+// tf-policy の写しと揃え、テストの規則を Conftest の評価に入れない。
 func copyTree(src, dst string) error {
 	return filepath.WalkDir(src, func(path string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
+		}
+		if !e.IsDir() && strings.HasSuffix(e.Name(), "_test.rego") {
+			return nil
 		}
 		rel, err := filepath.Rel(src, path)
 		if err != nil {
@@ -915,7 +1017,16 @@ func ciRunPermissions(s ciState, d deps, stdout io.Writer, parent, decl string) 
 		}
 	}
 	var out, errOut bytes.Buffer
-	cmd := d.tool(context.Background(), work, localEnv(d.environ, s.Profile), stepCIPermissions, s.Project, s.Region)
+	operands := []string{s.Project, s.Region}
+	if s.Promotion {
+		if _, werr := fmt.Fprintln(stdout, "# "+liveNote(s)); werr != nil {
+			return werr
+		}
+	}
+	if deferralAllowed(s) {
+		operands = append(operands, permissionsAllowDeferral)
+	}
+	cmd := d.tool(context.Background(), work, localEnv(d.environ, s.Profile), stepCIPermissions, operands...)
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	code, err := toolrun.Exec(cmd)
 	if _, werr := io.WriteString(stdout, maskDigits(out.String())); werr != nil {
@@ -982,7 +1093,10 @@ func readCloseDecl(root string) (bootstrapclose.Decl, error) {
 // ciBootstrapCloseStep は ci-bootstrap-close です。前の段が終わっていなければ何もしません。順序の判定の失敗は判定、
 // 入力を読めない失敗は判定に届いていないとして段の失敗に残します。木はリポジトリ直下（d.root）から読む。
 func ciBootstrapCloseStep(args []string, d deps, stdout io.Writer) (string, error) {
-	statePath, err := ciStepArgs("ci-bootstrap-close", args, d, nil)
+	var retry bool
+	statePath, err := ciStepArgs("ci-bootstrap-close", args, d, func(fs *flag.FlagSet) {
+		fs.BoolVar(&retry, "retry", false, "")
+	})
 	if err != nil {
 		return "", err
 	}
@@ -993,10 +1107,24 @@ func ciBootstrapCloseStep(args []string, d deps, stdout io.Writer) (string, erro
 	if !s.Close {
 		return "", xerrors.Wrap(errUsage, "立ち上げを閉じる順序の段を要らない入口では、判定しません")
 	}
+	if retry && s.Retry != retryArmed {
+		return "やり直しの対象ではないので立ち上げを閉じる順序を判定しません", nil
+	}
+	if !retry && s.retryInProgress() {
+		return "やり直しの間は -retry の段だけが立ち上げを閉じる順序を判定します", nil
+	}
 	if s.Stage != "" || !slices.Contains(s.Done, stagePolicy) || (s.Permissions && !slices.Contains(s.Done, stagePermissions)) {
 		return "前の段が終わっていないので立ち上げを閉じる順序を判定しません", nil
 	}
+	if retry {
+		if reason := retryLeft(s, d.now, retryStepMinimum); reason != "" {
+			return "", s.refuseRetry(statePath, reason, nil)
+		}
+	}
 	msg, err := ciRunBootstrapClose(s, d, stdout)
+	if err != nil && retry {
+		return "", s.refuseRetry(statePath, "2回目の plan が立ち上げを閉じる順序を通りません", err)
+	}
 	if err != nil {
 		s.fail(stageClose)
 		s.Established = isVerdict(err)
@@ -1147,8 +1275,10 @@ func managementContexts(root string, decl bootstrapclose.Decl, targets []bootstr
 // 過ぎれば SIGINT を送って打ち切る。SIGINT を受けた terraform は state を書いて lock を外してから止まる。
 func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	var limit time.Duration
+	var retry bool
 	statePath, err := ciStepArgs("ci-apply", args, d, func(fs *flag.FlagSet) {
 		fs.DurationVar(&limit, "timeout", applyTimeout, "")
+		fs.BoolVar(&retry, "retry", false, "")
 	})
 	if err != nil {
 		return "", err
@@ -1163,9 +1293,22 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if s.Mode != ciModeApply {
 		return "", xerrors.Wrap(errUsage, "plan の入口は apply しません")
 	}
+	if retry && s.Retry != retryArmed {
+		return "やり直しの対象ではないので apply しません", nil
+	}
+	// やり直しの間の state に、部分集合の検査を通らない apply を当てない。
+	if !retry && s.retryInProgress() {
+		return "", s.refuseRetry(statePath, "やり直しの state に、やり直しでない apply を当てません", nil)
+	}
 	// 立ち上げを閉じる順序の段を要る入口は、その判定を通った plan だけを当てる（ADR-0604 決定6）。
 	if s.Stage != "" || !slices.Contains(s.Done, stagePolicy) || (s.Close && !slices.Contains(s.Done, stageClose)) {
 		return "前の段が終わっていないので apply しません", nil
+	}
+	if retry {
+		var reason string
+		if limit, reason = retryApplyGate(s, d.now, limit); reason != "" {
+			return "", s.refuseRetry(statePath, reason, nil)
+		}
 	}
 	s.fail(stageApply)
 	if err := s.save(statePath); err != nil {
@@ -1176,9 +1319,23 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", xerrors.Wrap(err, "全文")
 	}
+	s.ApplyFrom = len(before)
 	code, err := ciRunApply(s, d, limit)
 	if err != nil {
 		return "", err
+	}
+	s.ApplyEnded = unixNow(d)
+	// 終了コード 0 の後に記録や出力で落ちても、適用は終わっている。失敗の種類を applied にして先に残す（revert しない）。
+	if code == 0 {
+		s.Applied = true
+		s.Stage = ""
+		s.fail("applied")
+		if retry {
+			s.Retry = retryDone
+		}
+		if err := s.save(statePath); err != nil {
+			return "", err
+		}
 	}
 	if _, err := fmt.Fprintf(stdout, "apply の終了コード: %d\n", code); err != nil {
 		return "", err
@@ -1188,18 +1345,32 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 		return "", xerrors.Wrap(errCIState, "全文")
 	}
 	stream := readStream(out[len(before):])
-	s.Diag = diagReport(stream, code)
+	diag := diagReport(stream, code)
 	if env, _, ok := cientry.SplitEnvRoot(s.Root); ok { // v1.0.0 で削除: #141
-		s.Diag = append(s.Diag, bpaRecovery(stream, env)...)
+		diag = append(diag, bpaRecovery(stream, env)...)
 	}
-	if err := writeLines(stdout, s.Diag); err != nil {
+	// やり直しの apply は、初回と2回目の plan の記録の後に足す（job summary に両方を残す）。
+	if retry {
+		s.Diag = append(s.Diag, diag...)
+	} else {
+		s.Diag = diag
+	}
+	if err := writeLines(stdout, diag); err != nil {
 		return "", err
 	}
 	s.Stage = ""
 	kind := failureKind(stageApply, code, out)
 	if kind != "applied" {
+		// やり直しの apply は初回の apply の後なので、lock で落ちても初回の apply の失敗として残す（打ち切りはそのまま）。
+		if retry && kind != "timeout" {
+			kind = stageApply
+		}
 		s.fail(kind)
 		s.Established = true
+		if retry {
+			s.Retry = retryFailed
+			s.Diag = append(s.Diag, retryRecordPrefix+"2回目の apply も失敗しました")
+		}
 		if serr := s.save(statePath); serr != nil {
 			return "", serr
 		}
@@ -1211,6 +1382,10 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 	s.Applied = true
 	s.done(stageApply)
+	if retry {
+		s.Retry = retryDone
+		s.Diag = append(s.Diag, retryRecordPrefix+"2回目の apply が終わりました（初回の apply の失敗から回復）")
+	}
 
 	return "✅ apply が終わりました", s.save(statePath)
 }
@@ -1339,6 +1514,9 @@ func ciRunUpload(s *ciState, d deps, stdout io.Writer) error {
 // 段を要る入口（Close）は、その段も要る。
 func ciRequired(s ciState) []string {
 	steps := []string{stagePrepare, stageInit, stagePlan, stagePolicy}
+	if s.Promotion {
+		steps = append(steps, stageLivePermissions)
+	}
 	if s.Permissions {
 		steps = append(steps, stagePermissions)
 	}
@@ -1347,6 +1525,9 @@ func ciRequired(s ciState) []string {
 	}
 	if s.Mode == ciModeApply {
 		steps = append(steps, stageApply)
+	}
+	if s.Mode == ciModeApply && s.AppliedCheck {
+		steps = append(steps, stageAppliedPermissions)
 	}
 
 	return append(steps, stageUpload)
@@ -1368,6 +1549,15 @@ func ciFinishStep(args []string, d deps) (string, error) {
 	if s.Mode == ciModeDrift {
 		return ciFinishDrift(s, d)
 	}
+	// やり直しを開いたまま適用に届かずに終わっていれば、後の段の失敗（全文の upload を含む）に関わらず、初回の apply の
+	// 失敗として渡す。初回に適用された変更が実環境に残るので、revert の判定はそれを読む。
+	if s.retryInProgress() && !s.Applied {
+		if s.Stage != "" && s.Stage != stageApply {
+			s.Diag = append(s.Diag, retryRecordPrefix+"やり直しの途中で "+s.Stage+" の段が落ちました")
+		}
+		s.Stage = stageApply
+		s.Established = true
+	}
 	for _, step := range ciRequired(s) {
 		if !slices.Contains(s.Done, step) {
 			s.fail(step)
@@ -1383,7 +1573,7 @@ func ciFinishStep(args []string, d deps) (string, error) {
 			err = xerrors.Wrapf(errCINotEstablished, "%v", err)
 		}
 		if s.Mode == ciModeApply {
-			if werr := writeFailure(d.environ, s.Stage); werr != nil {
+			if werr := writeFailure(d.environ, failureOutput(s.Stage)); werr != nil {
 				return "", errors.Join(err, werr)
 			}
 		}

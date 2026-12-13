@@ -5,6 +5,8 @@ provider "aws" {
 module "state_backend" {
   source = "../"
 
+  provision_service = false
+
   project                                 = "tabp"
   env                                     = "admin"
   state_noncurrent_version_retention_days = 90
@@ -25,6 +27,8 @@ provider "aws" {
 
 module "state_backend_security" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.security
   }
@@ -49,6 +53,8 @@ provider "aws" {
 
 module "state_backend_log_archive" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.log_archive
   }
@@ -73,6 +79,17 @@ provider "aws" {
 
 module "state_backend_sandbox" {
   source = "../"
+
+  provision_service = true
+  service = {
+    role_arns = {
+      plan   = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-plan"
+      apply  = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-apply"
+      unlock = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-unlock"
+    }
+    state_keys           = ["service/terraform.tfstate"]
+    break_glass_role_arn = "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"
+  }
   providers = {
     aws = aws.sandbox
   }
@@ -97,6 +114,17 @@ provider "aws" {
 
 module "state_backend_dev" {
   source = "../"
+
+  provision_service = true
+  service = {
+    role_arns = {
+      plan   = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-plan"
+      apply  = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-apply"
+      unlock = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-unlock"
+    }
+    state_keys           = ["service/terraform.tfstate"]
+    break_glass_role_arn = "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass"
+  }
   providers = {
     aws = aws.dev
   }
@@ -121,6 +149,8 @@ provider "aws" {
 
 module "state_backend_stg" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.stg
   }
@@ -145,6 +175,8 @@ provider "aws" {
 
 module "state_backend_prd" {
   source = "../"
+
+  provision_service = false
   providers = {
     aws = aws.prd
   }

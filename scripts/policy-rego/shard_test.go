@@ -161,6 +161,46 @@ func Test_runShard(t *testing.T) {
 		assert.NoFileExists(t, log)
 	})
 
+	t.Run("テストの rego に Conftest の判定の名前の規則があれば、名指して opa test を起動せずに ErrFailed", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		t.Setenv("FAKE_OPA_PARSE", `{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_only"}],"location":{"row":5}}}]}`)
+		var w bytes.Buffer
+		require.ErrorIs(t, runShard([]string{"-shard", "1/1"}, &w, repo(t, nil), ciEnv{}), regotest.ErrFailed)
+		assert.Contains(t, w.String(), "❌ テストの rego に、Conftest が判定の規則として評価する名前（deny|violation|warn）の規則があります（名前を変える）: p_test.rego:5")
+		assert.NoFileExists(t, log)
+	})
+
+	t.Run("テストの rego の構文の誤りは、ファイルと行を名指して opa test を起動せずに ErrRead", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		t.Setenv("FAKE_OPA_PARSE", `{"errors":[{"message":"unexpected assign token","location":{"row":4}}]}`)
+		t.Setenv("FAKE_OPA_PARSE_EXIT", "1")
+		err := runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, repo(t, nil), ciEnv{})
+		require.ErrorIs(t, err, regotest.ErrRead)
+		assert.ErrorContains(t, err, "p_test.rego")
+		assert.ErrorContains(t, err, "4 行: unexpected assign token")
+		assert.NoFileExists(t, log)
+	})
+
+	t.Run("opa parse の出力が空なら、ファイルを名指して opa test を起動せずに ErrRead", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		t.Setenv("FAKE_OPA_PARSE", "")
+		err := runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, repo(t, nil), ciEnv{})
+		require.ErrorIs(t, err, regotest.ErrRead)
+		assert.ErrorContains(t, err, "p_test.rego")
+		assert.FileExists(t, log+".parse", "opa parse を起動している")
+		assert.NoFileExists(t, log)
+	})
+
+	t.Run("テストの rego が0件なら、構文木も opa test も起動せずに ErrNoInput", func(t *testing.T) {
+		log := fakeTools(t, "[]")
+		root := tree(t, map[string]string{"conftest/plan/lib/l.rego": "package plan.lib\n\nx := 1\n", timeoutDecl: "# 上限\n\nPOLICY_TEST_TIMEOUT = 60s\n"})
+		err := runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, root, ciEnv{})
+		require.ErrorIs(t, err, regotest.ErrNoInput)
+		assert.ErrorContains(t, err, "テストの rego が0件です")
+		assert.NoFileExists(t, log+".parse")
+		assert.NoFileExists(t, log)
+	})
+
 	t.Run("上限の宣言が読めなければ、opa test を起動せずに ErrRead", func(t *testing.T) {
 		log := fakeTools(t, "[]")
 		require.ErrorIs(t, runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, repo(t, map[string]string{timeoutDecl: "X = 1\n"}), ciEnv{}), regotest.ErrRead)

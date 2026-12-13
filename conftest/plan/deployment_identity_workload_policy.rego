@@ -909,6 +909,27 @@ pair_allowed("plan", a, r) if {
 	r in ci_role_arns
 }
 
+# サービス基盤のリポジトリの CI の3つの role の refresh の読み取り（plan と apply-identity が共有する払い出しの読み取りの policy。
+# deployment-identity/ADR-0003、ADR-0201 決定7・21）。払い出しを持つ env の plan の role だけに、完全な ARN の3本を許す。
+pair_allowed("plan", a, r) if {
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	a in role_read_actions
+	some x in ["plan", "apply", "unlock"]
+	r == iam_arn("role", sprintf("%s-ci-service-%s", [name_prefix, x]))
+}
+
+# 払い出しの3つの Bucket の refresh の読み取り（同じ払い出しの読み取りの policy）。名前は `<project>-svc-<env>-<kind>-<account>-<region>-an`。
+# project は英小文字と数字だけなので（usecases/deployment-identity の variables.tf）、name_prefix の最初の - の前が project、後ろが env
+# である（`project` はこのファイルでは管理アカウントにだけ定まるので使わない）。
+service_bucket_prefix := sprintf("%s-svc-%s", [split(name_prefix, "-")[0], substring(name_prefix, count(split(name_prefix, "-")[0]) + 1, -1)])
+
+pair_allowed("plan", a, r) if {
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	a in bucket_config_reads
+	some kind in ["tfstate", "tfplan", "tfapply"]
+	r == sprintf("arn:%s:s3:::%s-%s-%s-%s-an", [partition, service_bucket_prefix, kind, account, provider_region])
+}
+
 slr_arn(service, name) := iam_arn("role", sprintf("aws-service-role/%s/%s", [service, name]))
 
 # service-linked role への iam:GetRole（Provider は tag を GetRole の応答から読む）。Chatbot と Config の SLR は共有の読み取りの

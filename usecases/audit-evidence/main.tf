@@ -41,7 +41,7 @@ module "archive_key" {
       ]]),
       flatten([for arn in local.guardduty == null ? [] : [module.guardduty_landing[0].replication_role_arn] : [
         { arn = arn, via = "s3-replication", access = "read", object_prefixes = ["${local.guardduty_landing_arn}/AWSLogs/"] },
-        { arn = arn, via = "s3-replication", access = "read-write", object_prefixes = ["${module.archive.bucket_arn}/AWSLogs/${local.guardduty.account_id}/GuardDuty/"] },
+        { arn = arn, via = "s3-replication", access = "read-write", object_prefixes = [for a in sort(local.guardduty.finding_account_ids) : "${module.archive.bucket_arn}/AWSLogs/${a}/GuardDuty/"] },
       ]]),
       [for arn in local.guardduty == null ? [] : [local.folder_writer_role_arn] : { arn = arn, via = "s3", access = "read-write", objects = local.folder_arns }],
     )
@@ -115,6 +115,7 @@ module "guardduty_landing" {
   guardduty = {
     account_id             = local.guardduty.account_id
     detectors              = local.guardduty.detectors
+    finding_account_ids    = local.guardduty.finding_account_ids
     folder_writer_role_arn = local.folder_writer_role_arn
   }
   force_destroy              = var.env == "sandbox"

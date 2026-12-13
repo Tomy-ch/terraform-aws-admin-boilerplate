@@ -45,7 +45,8 @@
 //   - plan の job は、workflow の起動が workflow_call だけか、deploy-gate-<env>.yaml（<env> は資格情報の CI_ENV）の、
 //     印 `# branch-set: deploy-env:<env>` の branches を持つ pull_request だけで、id が refuse-untrusted で if: と continue-on-error: を持たない step を
 //     資格情報の取得より前に置き（ADR-0602 決定14）、terraform を `make ci-plan-*` でだけ、ちょうど1回走らせる
-//     （lock を取らない経路。ADR-0604 決定8）。資格情報を取った後で plan の入口より前に
+//     （lock を取らない経路。ADR-0604 決定8）。deploy-gate-<env>.yaml の plan の job は受付の job を待てる（ADR-0603 の
+//     admin の受付の決定）。資格情報を取った後で plan の入口より前に
 //     `make ci-assume-denied CI_ENV=<env> RUNNER_MODE=host` だけの run: をちょうど1回持ち、その CI_ENV は資格情報と
 //     同じである —— この job の token で apply 系の role の assume が拒否されることを確かめる。この step は
 //     plan と drift の job のほかに置かない
@@ -228,6 +229,8 @@ var (
 	layerCheck  = makeRun(`layer-check`)
 	rootCheck   = makeRun(`root-check`)
 	sourceCheck = makeRun(`deploy-source-check`)
+	lockRun     = makeRun(`promotion-lock-gate`)
+	lockCheck   = regexp.MustCompile(sourceCheck.String() + `|` + lockRun.String())
 	// 論理和と否定は、status の関数（workflow.StatusFunc）と同じく、検出の失敗を越えて job を走らせうる。!= は比較なので除く。
 	orNot     = regexp.MustCompile(`\|\||!(?:[^=]|$)`)
 	pushPaths = regexp.MustCompile(`^\s+["']?paths(?:-ignore)?["']?[ \t]*:`)
@@ -325,6 +328,8 @@ var stepEnvKeys = []string{"GH_TOKEN", "REPO", "REF", "SHA", "ACCOUNT_ID", "HEAD
 
 // sourceEnvKeys は、make deploy-source-check を走らせる job の step が env: に置ける名前。入口が読む値に限る。
 var sourceEnvKeys = []string{"BASE_REF", "BASE_SHA", "HEAD_SHA", "DEFAULT_BRANCH"}
+
+var lockEnvKeys = append(slices.Clone(sourceEnvKeys), "GH_TOKEN", "PR_NUMBER", "PROMOTION_LOCK_FILE")
 
 var (
 	errNoTarget    = xerrors.New("OIDC で role を assume する job が1つもありません")
@@ -802,7 +807,14 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 	sandbox := kind == cientry.Apply && named && pullRequests
 	findings = append(findings, checkRole(job, cred, role, kind, finding)...)
 	findings = append(findings, checkSteps(job, cred, finding)...)
-	findings = append(findings, checkDetection(job, w.jobs, sandbox, envs.download, finding)...)
+	gateEnv := ""
+	if m := deployGateEnvFile.FindStringSubmatch(filepath.Base(w.file)); kind == cientry.Plan && m != nil {
+		gateEnv = m[1]
+	}
+	findings = append(findings, checkDetection(job, w.jobs, sandbox, gateEnv, envs.download, finding)...)
+	if gateEnv != "" && lockHandoffEnv(w) == gateEnv {
+		findings = append(findings, checkLockHandoff(job, gateEnv, finding)...)
+	}
 	refusal := refuseStale
 	switch kind {
 	case cientry.Plan:
@@ -2248,6 +2260,10 @@ var (
 	// sourceGate は、sandbox の apply の job が待つ、Pull Request の head が線から来たことの検査（ADR-0603 決定31）。
 	// base の commit の検査のコードと宣言で走らせる。
 	sourceGate = gate{noun: "Pull Request の出所の検査", label: "出所の検査の job", check: "make deploy-source-check", marks: sourceCheck, env: sourceEnvKeys}
+	// lockGate は base の commit のコードと宣言で走らせる。Pull Request 自身に受付の判定を変えさせないため。
+	// lockJobPrefix は、受付の job の id の頭。後ろに deploy-gate-<env>.yaml の env が付く（required の context の名前）。
+	lockJobPrefix = "deploy-source-check-"
+	lockGate      = gate{noun: "出所の検査と昇格の受付", label: "受付の job", check: "make deploy-source-check と make promotion-lock-gate", marks: lockCheck, env: lockEnvKeys}
 )
 
 // checkDetection は、job が同じ workflow の検出の job の成功を待つことを検査します（ADR-0601 決定9）。
@@ -2257,7 +2273,7 @@ var (
 // status の関数で失敗を越えないよう、検出の成功と、needs のすべての検査と identity root の apply の成功を含むときだけ
 // 認めます。掃除の job の if: は、検証の失敗を越えて走るので、ちょうど `${{ always() && needs.<検出の job>.result ==
 // 'success' }}` に限り、欠けても違反にする。if: は [ifCondition] で読む。
-func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, gateEnv string, download gomodules.Download, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	type gated struct {
 		job  workflow.Job
 		gate gate
@@ -2293,12 +2309,21 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, downloa
 			checks = append(checks, gated{jobs[i], g})
 			continue
 		}
+		if i >= 0 && gateEnv != "" && jobs[i].ID == lockJobPrefix+gateEnv && runsGate(jobs[i], gate{marks: lockRun}) && runsGate(jobs[i], sourceGate) {
+			g := lockGate
+			g.inline = download
+			checks = append(checks, gated{jobs[i], g})
+			continue
+		}
 		k := slices.IndexFunc(applyGates, func(g gate) bool { return i >= 0 && runsGate(jobs[i], g) })
 		if k < 0 {
 			findings = append(findings, finding(job.Number, "needs の %s は、%s ではありません。資格情報を取る job が待つ job は、これらの形に限ります", n, allowedNeeds()))
 			continue
 		}
 		checks = append(checks, gated{jobs[i], applyGates[k]})
+	}
+	if gateEnv != "" && slices.ContainsFunc(jobs, mentionsLock) && !slices.Contains(needs(job), lockJobPrefix+gateEnv) {
+		findings = append(findings, finding(job.Number, "plan の job の needs に、受付の job %s%s を置いてください。受付の前に plan を始めます", lockJobPrefix, gateEnv))
 	}
 	if len(detectors) == 0 {
 		return append(findings, finding(job.Number, "needs に、make infra-code-gate を走らせる job を同じ workflow の中に置いてください。資格情報を取る job は検出より先にコードを実行しません（ADR-0601 決定9）"))
@@ -2370,6 +2395,100 @@ func checkUpstream(job workflow.Job, jobs []workflow.Job, finding func(int, stri
 	return findings
 }
 
+// mentionsLock は、job が受付（promotion-lock-gate）に触れうるかを返します。コメントの行の外の字面と、YAML として読んだ
+// step の run: の値（引用符とエスケープの書き方に依らない）の、どちらかに在れば真。触れうるものは受付とみなし、plan の
+// job に待つことを求める向きに倒す。形そのものは、plan の job が待てば checkGateJob が見る。
+func mentionsLock(job workflow.Job) bool {
+	if slices.ContainsFunc(job.Lines, func(l workflow.Line) bool {
+		return !commentLine.MatchString(l.Text) && strings.Contains(l.Text, "promotion-lock-gate")
+	}) {
+		return true
+	}
+	for _, step := range workflow.SplitSteps(job) {
+		read, err := readStep(step)
+		if err != nil {
+			continue
+		}
+		if slices.ContainsFunc(read.values("run"), func(v *yaml.Node) bool {
+			return v.Kind == yaml.ScalarNode && strings.Contains(v.Value, "promotion-lock-gate")
+		}) {
+			return true
+		}
+	}
+	return false
+}
+
+// lockHandoff は、identity root の昇格の plan の入口へ、受付の job の出力と Pull Request の base を渡す step の env: の
+// 名前と値です。入口は昇格でこの値を必須にするので、渡し漏れは plan の失敗として現れるが、ここでは workflow の字面で先に落とす。
+func lockHandoff(env string) [][2]string {
+	out := "${{ needs." + lockJobPrefix + env + ".outputs."
+	return [][2]string{
+		{"CI_LOCK_RUN_ID", out + "apply-run-id }}"},
+		{"CI_LOCK_RUN_ATTEMPT", out + "apply-run-attempt }}"},
+		{"CI_LOCK_HEAD_SHA", out + "apply-head-sha }}"},
+		{"CI_LOCK_MODE", out + "mode }}"},
+		{"CI_PR_BASE_SHA", "${{ github.event.pull_request.base.sha }}"},
+	}
+}
+
+// lockHandoffEnv は、w が受付（[mentionsLock]）を持つ deploy-gate-<env>.yaml なら env を、そうでなければ空を返します。
+func lockHandoffEnv(w workflowInfo) string {
+	m := deployGateEnvFile.FindStringSubmatch(filepath.Base(w.file))
+	if m == nil || !slices.ContainsFunc(w.jobs, mentionsLock) {
+		return ""
+	}
+	return m[1]
+}
+
+// handoffEntries は、lines のうち、identity root の plan の入口（make ci-plan-<env>-identity）の run: の行を返します。
+// 入口の見分け方は、入口の数と資格情報との一致を決める [isKindEntry] と同じにする。
+func handoffEntries(lines []workflow.Line, env string) []workflow.Line {
+	var found []workflow.Line
+	for _, l := range lines {
+		if !isKindEntry(cientry.Plan, l.Text) {
+			continue
+		}
+		if m := entryRuns[cientry.Plan].FindStringSubmatch(l.Text); m[1] == env+"-identity" {
+			found = append(found, l)
+		}
+	}
+	return found
+}
+
+// checkLockHandoff は、受付を持つ deploy-gate の workflow で、identity root の plan の入口を走らせる step が、
+// lockHandoff の名前を1つずつ、決めた値で持つことを検査します。入口の行を step に帰属できなければ、渡し先を
+// 読めないとして落とす。
+func checkLockHandoff(job workflow.Job, env string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	inSteps := map[int]bool{}
+	for _, step := range workflow.SplitSteps(job) {
+		entries := handoffEntries(step.Lines, env)
+		if len(entries) == 0 {
+			continue
+		}
+		for _, l := range entries {
+			inSteps[l.Number] = true
+		}
+		got := map[string][]string{}
+		for _, e := range stepEnvLines(step) {
+			if e.kind == envEntry {
+				got[e.key] = append(got[e.key], e.value)
+			}
+		}
+		for _, kv := range lockHandoff(env) {
+			if vs := got[kv[0]]; len(vs) != 1 || vs[0] != kv[1] {
+				findings = append(findings, finding(step.Lines[0].Number, "identity root の plan の入口の step の env: に、%s: %s をちょうど1つ置いてください。昇格の plan は受付が決めた先行する apply を評価します", kv[0], kv[1]))
+			}
+		}
+	}
+	for _, l := range handoffEntries(job.Lines, env) {
+		if !inSteps[l.Number] {
+			findings = append(findings, finding(l.Number, "identity root の plan の入口の行を step に帰属できません。受付の値の渡し先を読めません"))
+		}
+	}
+	return findings
+}
+
 // allowedNeeds は、資格情報を取る job の needs に置ける job の形を、違反の文のために並べます。
 func allowedNeeds() string {
 	parts := make([]string, 0, 6+len(applyGates))
@@ -2381,6 +2500,7 @@ func allowedNeeds() string {
 	parts = append(parts, fmt.Sprintf("drift の job に限り %s（%s）", targetGate.label, targetGate.check))
 	parts = append(parts, fmt.Sprintf("sandbox の apply の job に限り%s（%s）", sourceGate.label, sourceGate.check))
 	parts = append(parts, "sandbox の apply の job に限り照合の job（make ci-sandbox-reuse）")
+	parts = append(parts, fmt.Sprintf("deploy-gate-<env>.yaml の plan の job に限り%s（%s）", lockGate.label, lockGate.check))
 	parts = append(parts, "掃除の job に限り同じ workflow の検証の job（make ci-test-*）")
 	return strings.Join(parts, "・")
 }
@@ -2477,8 +2597,12 @@ func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflo
 	generated := harden.GeneratedLines(job)
 	named, pullRequests := sandboxEnv(job, cred, w.envs)
 	sandbox := refusal == refuseStale && named && pullRequests
+	handoff := ""
+	if refusal == refuseUntrusted {
+		handoff = lockHandoffEnv(w)
+	}
 	for _, step := range workflow.SplitSteps(job) {
-		findings = append(findings, checkStepEnv(step, finding)...)
+		findings = append(findings, checkStepEnv(step, handoff, finding)...)
 		runs, ok := stepRunLine(step)
 		if !ok || generated[runs.Number] {
 			continue
@@ -2524,8 +2648,16 @@ func checkIndirect(l workflow.Line, finding func(int, string, ...any) lintreport
 }
 
 // checkStepEnv は、step の env: が stepEnvKeys の名前だけを、ブロック形式で持つことを検査します（[stepEnvFindings]）。
-func checkStepEnv(step workflow.Step, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	return stepEnvFindings(step, stepEnvKeys, finding)
+// handoff が空でなければ、その env の identity root の plan の入口の step に限り、lockHandoff の名前も認める。
+func checkStepEnv(step workflow.Step, handoff string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	allowed := stepEnvKeys
+	if handoff != "" && len(handoffEntries(step.Lines, handoff)) > 0 {
+		allowed = slices.Clone(stepEnvKeys)
+		for _, kv := range lockHandoff(handoff) {
+			allowed = append(allowed, kv[0])
+		}
+	}
+	return stepEnvFindings(step, allowed, finding)
 }
 
 // stepEnvFindings は、step の env: が allowed の名前だけを、ブロック形式で持つことを検査します。名前の桁は

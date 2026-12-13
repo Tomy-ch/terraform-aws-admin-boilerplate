@@ -29,7 +29,8 @@ output_bucket_policy := declared("output_bucket_policy")
 # apply-identity の role に付けてよい customer managed policy の address（deployment-identity/ADR-0201 決定7）。
 raw_managed := object.get(cfg, "managed_policies", null)
 
-managed_declared := {m | some m in raw_managed} if is_array(raw_managed)
+# 評価している instance の env でない env に限った policy（lib.env_excluded）は除く。
+managed_declared := {m | some m in raw_managed; not m in lib.env_excluded} if is_array(raw_managed)
 
 managed_declared := set() if not is_array(raw_managed)
 
