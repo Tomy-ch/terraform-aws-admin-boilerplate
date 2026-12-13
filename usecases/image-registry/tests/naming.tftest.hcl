@@ -101,9 +101,31 @@ run "key_uses_shared_key_provider" {
   # 鍵の ARN は apply で決まる。provider は mock なので、実資源は作らない。
   command = apply
 
+  variables {
+    project_repositories = {
+      svc = {
+        api = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
   assert {
     condition     = module.kms.key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/11111111-1111-1111-1111-111111111111"
     error_message = "鍵が provider の別名 shared_key で作られていません。"
+  }
+
+  assert {
+    condition     = module.repository["api"].kms_key_arn == module.kms.key_arn && module.repository["svc/api"].kms_key_arn == module.kms.key_arn
+    error_message = "project の repository とほかの token の repository が、同じ1本の鍵で暗号化されていません。"
   }
 }
 
