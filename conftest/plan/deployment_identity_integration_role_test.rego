@@ -839,12 +839,16 @@ test_violation_allow_not_arn if {
 
 test_violation_allow_not_resource if {
 	x := {"Sid": "ManageReplicaBuckets", "Effect": "Allow", "Action": "s3:ListBucket", "NotResource": "arn:aws:s3:::tabp-*"}
-	sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotResource を使っています。届く範囲を Resource の pattern で読めません", [policy_address]) in messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x)))
+	m := sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotResource を使っています。届く範囲を Resource の pattern で読めません", [policy_address])
+	m in messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x)))
+	m in messages_for(input_with(array.concat(valid, [object.union(x, {"Sid": "Extra"})])))
 }
 
 test_violation_allow_not_action if {
 	x := {"Sid": "ManageReplicaBuckets", "Effect": "Allow", "NotAction": "iam:*", "Resource": replica_buckets}
-	sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotAction を使っています。届く範囲を Resource の pattern で読めません", [policy_address]) in messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x)))
+	m := sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotAction を使っています。届く範囲を Resource の pattern で読めません", [policy_address])
+	m in messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x)))
+	m in messages_for(input_with(array.concat(valid, [object.union(x, {"Sid": "Extra"})])))
 }
 
 test_violation_allow_reaches_resident_policy if {
@@ -880,6 +884,7 @@ test_violation_boundary_conditioned if {
 test_violation_create_role_unbounded if {
 	x := object.remove(create_role, ["Condition"])
 	fixture.has(create_role_message, messages_for(sb_input_with(replaced(sb_page_1, "CreateReplicaRoles", x))))
+	fixture.has(create_role_message, messages_for(input_with(array.concat(valid, [object.union(x, {"Sid": "Extra"})]))))
 }
 
 # boundary の ARN が plan で決まらなければ、iam:CreateRole の Allow を限る値を確かめられない。
@@ -1066,9 +1071,9 @@ test_violation_policy_in_other_region_than_state if {
 	fixture.has(missing_message_08, msgs)
 
 	# 頁の Bucket の region が state と違えば、頁の一覧の外と読み、頁の欠けと読む。
-	page_msgs := messages_for(sb_input_with(to_region(sb_page_1, "us-east-1")))
+	page_msgs := messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", to_region(s3_allow, "us-east-1"))))
 	fixture.has(sprintf("%sの Allow の文（Sid ManageReplicaBuckets）が", [sb_page_message("07")]), page_msgs)
-	fixture.has(sb_page_message("08"), page_msgs)
+	fixture.has(sprintf("%sに、決定23 の文（Action %v、Resource %v）がありません", [sb_page_message("08"), sort([lower(a) | some a in s3_allow.Action]), sort(replica_buckets)]), page_msgs)
 }
 
 # aws の partition の外の instance の ops-notification の頁は、us-east-1 の文と Resource を持たない（repository-wide/ADR-0208 決定5）。
