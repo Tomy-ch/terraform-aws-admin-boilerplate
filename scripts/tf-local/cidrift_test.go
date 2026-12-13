@@ -421,7 +421,7 @@ func Test_ciDriftLockStep(t *testing.T) {
 		t.Run("plan の入口の state では lock を見ない", func(t *testing.T) {
 			t.Parallel()
 			f := newDriftFlow(t, nil)
-			require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+			require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 				"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
 			require.NoError(t, f.step("ci-init", "-state", f.state))
 			require.ErrorIs(t, f.step("ci-drift-lock", "-at", "before", "-state", f.state), errUsage)
@@ -564,7 +564,7 @@ func Test_ciDriftStep(t *testing.T) {
 		t.Run("plan の入口の state では判定しない", func(t *testing.T) {
 			t.Parallel()
 			f := newDriftFlow(t, nil)
-			require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+			require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 				"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
 			require.ErrorIs(t, f.step("ci-drift", "-state", f.state), errUsage)
 		})

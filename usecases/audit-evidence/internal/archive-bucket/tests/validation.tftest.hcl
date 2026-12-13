@@ -218,7 +218,7 @@ run "accepts_guardduty_writer" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = { "ap-northeast-1" = "0123456789abcdef0123456789abcdef" } }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = { "ap-northeast-1" = "0123456789abcdef0123456789abcdef" } }
     }
   }
 }
@@ -228,7 +228,7 @@ run "rejects_bad_guardduty_account" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "*", detectors = { "ap-northeast-1" = "aaaa" } }
+      guardduty                     = { account_id = "*", finding_account_ids = ["*"], detectors = { "ap-northeast-1" = "aaaa" } }
     }
   }
   expect_failures = [var.writers]
@@ -239,7 +239,7 @@ run "rejects_guardduty_without_detectors" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = {} }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = {} }
     }
   }
   expect_failures = [var.writers]
@@ -250,7 +250,7 @@ run "rejects_guardduty_wildcard_detector" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = { "ap-northeast-1" = "*" } }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = { "ap-northeast-1" = "*" } }
     }
   }
   expect_failures = [var.writers]
@@ -261,7 +261,7 @@ run "rejects_guardduty_bad_region" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = { "*" = "aaaa" } }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = { "*" = "aaaa" } }
     }
   }
   expect_failures = [var.writers]
@@ -272,7 +272,7 @@ run "rejects_guardduty_301_character_detector" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = { "ap-northeast-1" = join("", [for i in range(301) : "a"]) } }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = { "ap-northeast-1" = join("", [for i in range(301) : "a"]) } }
     }
   }
   expect_failures = [var.writers]
@@ -284,7 +284,7 @@ run "rejects_guardduty_null_detectors" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = null }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = null }
     }
   }
   expect_failures = [var.writers]
@@ -295,7 +295,7 @@ run "accepts_guardduty_300_character_detector" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = { "ap-northeast-1" = join("", [for i in range(300) : "a"]) } }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = { "ap-northeast-1" = join("", [for i in range(300) : "a"]) } }
     }
   }
 }
@@ -305,7 +305,7 @@ run "rejects_guardduty_empty_detector" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = { "ap-northeast-1" = "" } }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = { "ap-northeast-1" = "" } }
     }
   }
   expect_failures = [var.writers]
@@ -316,7 +316,51 @@ run "accepts_guardduty_one_character_detector" {
   variables {
     writers = {
       cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
-      guardduty                     = { account_id = "444444444444", detectors = { "ap-northeast-1" = "a" } }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444"], detectors = { "ap-northeast-1" = "a" } }
     }
   }
+}
+
+run "rejects_guardduty_finding_accounts_without_admin" {
+  command = plan
+  variables {
+    writers = {
+      cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["555555555555"], detectors = { "ap-northeast-1" = "aaaa" } }
+    }
+  }
+  expect_failures = [var.writers]
+}
+
+run "rejects_guardduty_null_finding_accounts" {
+  command = plan
+  variables {
+    writers = {
+      cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = null, detectors = { "ap-northeast-1" = "aaaa" } }
+    }
+  }
+  expect_failures = [var.writers]
+}
+
+run "rejects_guardduty_empty_finding_accounts" {
+  command = plan
+  variables {
+    writers = {
+      cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = [], detectors = { "ap-northeast-1" = "aaaa" } }
+    }
+  }
+  expect_failures = [var.writers]
+}
+
+run "rejects_guardduty_bad_member_finding_account" {
+  command = plan
+  variables {
+    writers = {
+      cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }
+      guardduty                     = { account_id = "444444444444", finding_account_ids = ["444444444444", "55555555555"], detectors = { "ap-northeast-1" = "aaaa" } }
+    }
+  }
+  expect_failures = [var.writers]
 }

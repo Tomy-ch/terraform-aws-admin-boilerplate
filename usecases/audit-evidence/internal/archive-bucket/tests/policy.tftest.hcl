@@ -246,8 +246,9 @@ run "with_guardduty" {
         region           = "ap-northeast-1"
       }
       guardduty = {
-        account_id = "444444444444"
-        detectors  = { "us-east-1" = "bbbb", "ap-northeast-1" = "aaaa" }
+        account_id          = "444444444444"
+        finding_account_ids = ["666666666666", "444444444444"]
+        detectors           = { "us-east-1" = "bbbb", "ap-northeast-1" = "aaaa" }
       }
     }
   }
@@ -261,10 +262,10 @@ run "with_guardduty" {
         Effect      = "Deny"
         Principal   = "*"
         Action      = ["s3:ReplicateDelete", "s3:ReplicateObject", "s3:ReplicateTags"]
-        NotResource = ["${var.bucket}/AWSLogs/444444444444/GuardDuty/*"]
+        NotResource = ["${var.bucket}/AWSLogs/444444444444/GuardDuty/*", "${var.bucket}/AWSLogs/666666666666/GuardDuty/*"]
       }], var.cloudtrail_statements)
     }
-    error_message = "detector を渡したときの Bucket Policy が、GuardDuty の prefix の外の複製を拒む Deny を持ち、GuardDuty の Allow と Deny を持たない形になっていません。"
+    error_message = "detector を渡したときの Bucket Policy が、finding のアカウントごとの GuardDuty の prefix の外の複製を拒む Deny を持ち、GuardDuty の Allow と Deny を持たない形になっていません。"
   }
 }
 
@@ -281,8 +282,9 @@ run "with_config_and_guardduty" {
       }
       config_source_accounts = ["333333333333", "111111111111"]
       guardduty = {
-        account_id = "444444444444"
-        detectors  = { "ap-northeast-1" = "aaaa" }
+        account_id          = "444444444444"
+        finding_account_ids = ["444444444444"]
+        detectors           = { "ap-northeast-1" = "aaaa" }
       }
     }
   }

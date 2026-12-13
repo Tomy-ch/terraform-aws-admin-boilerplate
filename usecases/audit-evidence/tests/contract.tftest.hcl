@@ -162,8 +162,9 @@ run "outputs_with_guardduty" {
         region             = "ap-northeast-1"
       }
       guardduty = {
-        account_id = "444444444444"
-        detectors  = { "ap-northeast-1" = "aaaa" }
+        account_id          = "444444444444"
+        finding_account_ids = ["444444444444"]
+        detectors           = { "ap-northeast-1" = "aaaa" }
       }
     }
   }

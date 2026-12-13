@@ -36,9 +36,13 @@ dev・stg・prd・sandbox のアカウントには、本リポジトリの ident
 
 ### 同一アカウントのリポジトリの間
 
-6. 決定1-5 はアカウントの間に、決定6-8 は同じアカウントへ apply する2つのリポジトリの間に当てる。送り側はその env の identity root、受け側はサービス基盤のリポジトリとする。受け側の CI の role に、本リポジトリの state の読み取りを与えない（決定3、ADR-0604 (state-split-by-apply-role) 決定16）。
-7. 人が、送り側の出力から、対象のアカウントの ID、各 CI の role の ARN、払い出した state Bucket の名前と鍵の ARN、払い出しの契約の版を、受け側の対応する保護された environment に設定し、確認の手順で出力と照合する。本リポジトリの CI に、受け側のリポジトリの設定を書く資格情報を持たせない。受け側の CI は、認証の後、backend の初期化の前に、STS が返すアカウントの ID が期待した値と異なれば止まる。STS で確かめられるのはアカウントの ID の一致までで、同じアカウントの中の Bucket・鍵・role の取り違えは、人の照合が見る。
-8. 認証の後の識別子は、送り側が名前を固定する同じアカウントの standard tier の String の parameter に、送り側の出力から組んだ版つきの JSON として置く。値は、OIDC provider の ARN、push の role の boundary の ARN、出力を置く Bucket の識別子を含む。RAM の共有を作らず、受け側の plan と apply の role に、その ARN に限った `ssm:GetParameter` を与える。
+6. 決定1-5 はアカウントの間に、決定6-9 は同じアカウントへ apply する2つのリポジトリの間に当てる。送り側はその env の identity root、受け側はサービス基盤のリポジトリとする。受け側の CI の role に、本リポジトリの state の読み取りを与えない（決定3、ADR-0604 (state-split-by-apply-role) 決定16）。
+7. 人が送り側の設定の入口を実行する。入口は、対象のアカウントの ID、当該役割の CI の role の ARN、払い出した state Bucket の名前、state の鍵の ARN、払い出しの契約の版を、送り側の出力（またはそれから組んだ決定8 の parameter）から受け側の対応する保護された environment の secret に設定する。人は実値を手で写さない。確認の入口は、送り側が管理する secret の名前が各 environment にそろい、今回の書き込みに対応する更新が各項目について確認できることを見る。名前と更新の記録から値の一致は判定しない。本リポジトリの CI に、受け側のリポジトリの設定を書く資格情報を持たせない。
+8. 送り側は、名前を固定した同じアカウントの standard tier の String の parameter に、送り側の出力から組んだ版つきの JSON を置く。値は、OIDC provider の ARN、push の role の boundary の ARN、出力を置く Bucket の識別子、対象のアカウントの ID、plan・apply・lock の解除の役割別の role ARN、払い出した state Bucket の名前、state の鍵の ARN、払い出しの契約の版を含む。決定7と共通する項目は同じ出力から組む。実値を公開リポジトリの追跡ファイルや公開される実行記録に書かない。RAM の共有を作らない。受け側の CI では plan と apply の role にだけ、その parameter の ARN に限った `ssm:GetParameter` を与える。
+9. 受け側の CI は、各役割に対応する保護された environment から認証する。別の役割の environment からの引き受けは、ADR-0602 (bootstrap-and-ci-authentication) 決定21 の信頼条件で拒む。認証後の照合は次のとおりとする。
+   - plan は backend の初期化前に、STS が返すアカウント ID を `AWS_ACCOUNT_ID` と比べる。決定8の固定名の parameter を読み、`AWS_ACCOUNT_ID`、`AWS_ROLE_ARN`、`TF_STATE_BUCKET`、`TF_STATE_KEY_ARN`、`SERVICE_CONTRACT_VERSION` を、それぞれ parameter のアカウント ID、plan の role ARN、state Bucket の名前、state の鍵の ARN、契約の版と比べる。契約の版が受け側で扱えることも確かめる。必要な値を取得できない場合、不一致の場合、版を扱えない場合は backend を初期化せず、plan に進まない。
+   - apply は backend の初期化前に、plan と同じ項目を同じ経路で照合し、`AWS_ROLE_ARN` の期待値には parameter の apply の role ARN を使う。停止条件は plan と同じとし、backend の初期化と apply に進まない。
+   - lock の解除は、backend の初期化および lock の object の一覧・読み取り・削除に先立ち、STS が返すアカウント ID を `AWS_ACCOUNT_ID` と比べる。取得できない場合または不一致の場合は、これらの操作に進まない。この role は parameter を読まない。role ARN、state Bucket の名前、state の鍵の ARN、契約の版について、送り側の出力との一致は照合しない。操作を許す範囲は deployment-identity/ADR-0003 (service-ci-roles) 決定3・5 と state-backend/ADR-0002 (service-state-backend) 決定4 が定める。
 
 ## 検討した代替案
 
@@ -75,7 +79,7 @@ dev・stg・prd・sandbox のアカウントには、本リポジトリの ident
 - 管理アカウントの apply の前に、メンバーアカウントが新しいアカウントの ID を読めること。parameter は管理アカウントの apply が書く。
 - RAM の組織との共有を Terraform で持つこと。
 - 1つの parameter を advanced tier に置く費用（parameter ごとに月額がかかり、受け側の API の呼び出しも課金される）。
-- 同じアカウントのリポジトリの間で、認証の前の値を受け側の plan で正本と突き合わせること。environment の値は人が置く写しで、受け側の CI が決定7 の STS の照合で確認するのは、認証先のアカウントの ID が期待した値と一致することだけである。
+- 同じアカウントのリポジトリの間で、認証前に受け側の environment の値を AWS 上の正本と照合すること。認証後に照合する項目と停止する操作は決定9が役割ごとに定める。照合は、送り側の出力自体が意図した払い出し先を表すことまでは確かめない。
 
 ## 保証範囲
 
@@ -85,16 +89,16 @@ dev・stg・prd・sandbox のアカウントには、本リポジトリの ident
 - 保証しないこと
   - RAM の組織との共有が有効であること。人の手順と、その確認の入口が見る
   - 受け側が読んだ値と、管理アカウントの state の現在の値が一致すること。parameter は管理アカウントの apply が書くので、その apply の前の値を読むことがある
-  - 決定6-8 の払い出しの値と読み取りの権限。その検査は未配線で、払い出しを置く変更が作る（検証方法）。受け側の environment の値が送り側の出力と一致すること（人の照合が見る。決定7）
+  - 決定6-9 の払い出し値、読み取り権限、受け側の environment の実値と送り側の出力との一致。払い出しの検査と受け側の CI の照合は未配線である。決定7の確認の入口が見るのは項目の配置と更新までとする。決定9の照合が確かめるのは、受け側の設定が決定8 の parameter の公表する役割ごとの値と一致することまでである。parameter の値が送り側の出力と一致することは、送り側の Unit Test（検証方法）が持つ。決定9の配線後も、lock の解除で照合するのはアカウント ID だけである。権限が操作対象を限定することから、誤った設定値を lock の変更前に必ず検出できるとは保証しない。
 
 ## 検証方法
 
 - Policy Test: `plan.ram_resource_share`（`PLAN-RAM-01`）が、入力のすべての共有の `allow_external_principals` が plan で `false` に決まることを見る
 - Unit Test: `organization-baseline` の `internal/account-ids` が、parameter の名前・型・tier・値と、共有と宛先を固定する。`deployment-identity` の Unit Test が、管理アカウントの CI の role の parameter と共有の権限を固定する
 - 人の手順: RAM の組織との共有の有効化と確認（`docs/setup/organization-baseline.md` 3.11）
-- Unit Test（`deployment-identity`。未配線）: 同じアカウントの parameter の名前・型・tier と、公開の出力・JSON・契約の版の対応、受け側の role の `ssm:GetParameter` の Resource がその ARN だけであること（決定8）
-- 受け側の CI（サービス基盤のリポジトリが持つ。未配線）: 契約の版の適合と、STS のアカウントの ID が期待した値と異なるときに止まること（決定7・8）
-- 人の手順（未配線）: 受け側の environment に値を設定する入口と、出力と照合する確認の入口（決定7）
+- Unit Test（`deployment-identity`。未配線）は、決定8の parameter の名前・型・tier、JSON の全項目と役割別 ARN の対応、契約の版、決定7に渡す公開出力と共通する各項目の一致を確かめる。この一致が、決定9の照合が前提にする「parameter の値が送り側の出力と一致すること」を持つ。受け側の plan・apply の role に与える `ssm:GetParameter` の Resource が当該 ARN に限られ、lock の解除の role にその許可がないことを確かめる。lock 操作の権限範囲は deployment-identity/ADR-0003 (service-ci-roles) と state-backend/ADR-0002 (service-state-backend) の Policy Test が扱う。
+- 受け側の CI の検査（サービス基盤のリポジトリが持つ。未配線）は、plan・apply のそれぞれについて、対応する値なら初期化に進み、決定9の比較項目を一つずつ違えた場合、必要な値を取得できない場合、値が一致しても契約の版を扱えない場合には backend の初期化に進まないことを確かめる。lock の解除では、STS のアカウント ID の取得失敗または不一致で、backend の初期化にも lock の一覧・読み取り・削除にも進まないことを確かめる。
+- 人の手順（未配線）は、設定の入口が送り側の出力（またはそれから組んだ決定8 の parameter）を対応する environment と役割の secret に渡すこと、確認の入口が各項目の配置と今回の書き込みに対応する更新を確認することを扱う。実行記録には実値を出さない。
 
 ## 影響
 

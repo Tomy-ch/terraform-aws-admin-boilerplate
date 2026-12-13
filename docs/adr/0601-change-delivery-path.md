@@ -68,7 +68,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 8. Pull Request 契機で実行するレイヤーは ADR-0401 決定8 に従う。本 ADR はそこへ `terraform plan` と Infracost（ADR-0501 決定24）を加える。
 9. AWS credentials を要する検証を、要さない検証より先に実行しない。credentials の取得失敗によって ADR-0401 決定6 のレイヤーが巻き添えで失敗する順序を採らない。`terraform` を AWS credentials 付きで実行する job（`terraform plan` を含む）は、ADR-0103 のコード実行の検出の成功に依存させる。
-10. 検証が失敗した Pull Request を merge しない。デプロイブランチへの merge は apply を起動するので、その merge の可否は実環境への適用の可否と同義である。リリース線へ merge した commit は、昇格でそのままデプロイブランチへ入る（決定4）ので、リリース線への merge にも同じ検証を課す。昇格の Pull Request は、線の検証（ADR-0603 決定37）の成功が付いた commit だけを運び、コードの検査を走らせ直さない。昇格の Pull Request は、その CI の plan の行と変わる resource の一覧が、本文に書いた見込みと一致することを確かめて merge する。見込みに無い変更（destroy を含む）と、取り消せない変更を含むときは、merge の前に人が止める。
+10. 検証が失敗した Pull Request を merge しない。デプロイブランチへの merge は apply を起動するので、その merge の可否は実環境への適用の可否と同義である。リリース線へ merge した commit は、昇格でそのままデプロイブランチへ入る（決定4）ので、リリース線への merge にも同じ検証を課す。昇格の Pull Request は、線の検証（ADR-0603 決定37）の成功が付いた commit だけを運び、コードの検査を走らせ直さない。昇格の Pull Request は、その CI の plan の行と変わる resource の一覧が、本文に書いた見込みと一致することを確かめて merge する。見込みに無い変更（destroy を含む）と、取り消せない変更を含むときは、merge の前に人が止める。env が admin のデプロイブランチへの昇格には、ADR-0603 決定40・41 の受付を加える。
 
 ### Drift
 
@@ -93,9 +93,11 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 ### apply の失敗
 
-17. merge の後の apply が、commit の宣言を AWS に対して評価した後に失敗した場合も、その状態からの回復は Git の経路で行う。CI は最後に成功した apply の commit を apply し直さない（決定6）。CI が用意するのは、最後に成功した apply の commit へ宣言を戻す revert のブランチまでとし、Pull Request を開いて merge するのは人である（決定10）。revert のブランチは、失敗した apply の merge が運んだリリース線の commit から切り、リリース線へ向ける。デプロイブランチの上では revert しない。そこでだけ戻すと、次にリリース線から運ぶ merge が戻した変更を運び直さず、2本の木が分かれる。リリース線へ merge した revert は、決定4 の経路でデプロイブランチへ運ぶ。
+17. identity root の apply で、apply を行う role 自身の inline policy の更新が終わり、その更新で許した role と管理 policy の組への付与だけが、identity-based policy の Allow が無いことを理由に拒まれたときは、CI は同じ job の同じ attempt で1回に限り、plan からやり直してよい。初回の plan と apply の記録から、許可の追加、更新の完了、拒まれた付与とその順を確かめる。待機の後、同じ env の同じ root について、決定6 の同じ commit が対象の線の先頭にあることを確かめ、現在の state から plan を取り直す。その入口が要する検査を新しい plan に掛け、その変更が初回に拒まれた付与の残りに限られ、付与先と付ける policy が同じであることを確かめてから、その plan を apply する。各 apply は決定16 の排他のもとで行う。条件を確かめられないとき、またはやり直しが失敗したときは、その job を失敗とする。決定4 の sandbox では、その失敗を昇格の Pull Request の検査に返す。
+
+    デプロイブランチへの merge の後の apply が、commit の宣言を AWS に対して評価した後に失敗した場合は、前段の判定とやり直しを終えた結果で revert の要否を決める。その状態からの回復は Git の経路で行う。CI は最後に成功した apply の commit を apply し直さない（決定6）。CI が用意するのは、最後に成功した apply の commit へ宣言を戻す revert のブランチまでとし、Pull Request を開いて merge するのは人である（決定10）。revert のブランチは、失敗した apply の merge が運んだリリース線の commit から切り、リリース線へ向ける。デプロイブランチの上では revert しない。そこでだけ戻すと、次にリリース線から運ぶ merge が戻した変更を運び直さず、2本の木が分かれる。リリース線へ merge した revert は、決定4 の経路でデプロイブランチへ運ぶ。この経路でコードの修正を admin へ運ぶとき、先行する apply が失敗したままなら、その回復の昇格の受付に ADR-0603 決定41 の所有者の承認を要する。
 18. revert のブランチを用意するために CI が持つリポジトリへの書き込みの資格情報は、その run の間だけ有効な `GITHUB_TOKEN` の `contents: write` に限る。それを持つ job は判定を持たず、道具を導入せず、決まった commit の revert と push だけを行う。戻すかどうかと戻す範囲は、読み取りの権限だけを持つ job が決める。
-19. apply の失敗は、revert が merge されるまで後続の apply を止めない。apply は常にデプロイブランチの先頭の木全体を適用するので、後続の apply が成功すれば実環境は Git と一致する。後続の apply はそのブランチへの merge でだけ起きるので、止める必要があるときは、人がそこへの merge を止める。
+19. apply の失敗は、revert が merge されるまで後続の apply を止めない。apply は常にデプロイブランチの先頭の木全体を適用するので、後続の apply が成功すれば実環境は Git と一致する。後続の apply はそのブランチへの merge でだけ起きるので、止める必要があるときは、人がそこへの merge を止める。ただし env が admin のデプロイブランチでは、先頭の apply の失敗後、同じ先頭の最新の試行が成功するまで、新しい昇格の受付を失敗させる。例外は ADR-0603 決定41 で所有者が名指した1回の回復の昇格に限る。承認の workflow は所有者が起動し、エージェントは起動しない。
 
 ### 発火側が所有する状態
 
@@ -111,6 +113,10 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 21. 除いた属性が指す先の中身は、Terraform が宣言する。発火側が登録する revision は、Terraform が最後に登録した revision から、成果物の版（コンテナイメージの digest）だけを差し替えたものとする。決定20 の一覧を使う use-case は、元にする revision の識別子を出力として発火側へ渡し、Terraform の宣言の変更が実行中の Service へ届く経路（発火側の次の更新）を、公開契約として README に持つ。
 22. 発火側の資格情報は、決定20 の操作と、成果物の push と、デプロイの前のスキャン結果の読み取りに要るものに限る。Task 定義へ渡せる Role を当該 use-case の Task Role と Execution Role に限り、渡し先を ECS のタスクに限る。Service の更新を当該 use-case の Service に限る。
 23. 発火側が登録した revision の中身と Terraform の宣言との差は、plan に現れない。これを、当該 use-case の `check` block と、AWS Config の評価による Security Hub の ECS のコントロールで、事後に検出する。Config を常駐させない環境では `check` block だけが残る。
+
+### 管理アカウントへの昇格の受理
+
+24. 管理アカウントへの通常昇格は、promotion-lock が指定した先行 identity apply について、deployment-identity/ADR-0201 決定26の5と候補自身の plan の権限検査が必須の `plan-admin-identity` で成功した場合に限り受理する。先行 apply 直後の照合の失敗・未実行・中断は、対象を変更する理由にも、5を免除する理由にもならない。先行 apply 失敗後に所有者が1回に限り解除する回復の昇格は、決定26の6に従う。排他と merge 直前の照合は promotion-lock の決定が所有する。これらの受理条件を機械的に強制してから構造による延期を有効にする。
 
 ## 検討した代替案
 
@@ -201,6 +207,8 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - Contract Test: 決定20 の一覧を使う use-case が、発火側が元にする revision の識別子を出力すること（決定21）
 - 実環境（sandbox）: 決定20 の一覧を使う use-case で、Terraform が Task 定義を変えた後、発火側の更新を経て、その変更が実行中のタスクへ届くこと（決定21）
 - Unit Test（scripts/tf-local・scripts/lib/ownedattrs）: 外す組が決定20 の表から読まれ、表の外の属性と、同じ resource のほかの属性を外さないこと
+- Unit Test（scripts/tf-local）で、決定17 の許可の追加・更新の完了・拒否の順と対象が一致した場合だけ、待機を経て同じ commit で1回やり直すことを確かめる。別の拒否の混在、診断の欠落、更新の未完了、先頭の変更、期限切れ、同じ address で付与先か policy が変わる場合、比較できない値、2回目の失敗を含める。新しい plan の検査が欠けた場合と部分集合を外れた場合は apply に届かず、初回と最終の結果が記録に残ることを確かめる。
+- Unit Test（scripts/tf-local）で、決定17 のやり直しが apply の入口の identity root に限られ、workload root では何もしないこと、やり直しを終えた後の finish が apply の job の outputs の `failure` を最終の結果で書くことを確かめる。workload の開始と sandbox の成功の照合は上の Static Analysis が確かめる identity root の apply の job の成功を、デプロイブランチの revert の判定はその outputs を読む。
 
 ## 影響
 
@@ -209,6 +217,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - state backend を決める ADR が別途必要になる（決定15）。
 - 実環境へ当てるたびに、リリース線からデプロイブランチへの Pull Request が要る。apply の失敗の回復は、リリース線への revert とその昇格の2つの merge になる。
 - アプリケーションの成果物の版の更新は、Pull Request を要さない。その代わり、発火側の資格情報が本番で動くコードを決める資格情報になる。その範囲を決定22 が限る。
+- 決定17 の拒否に当たると、identity root の apply の job が待機と再計画の間も workflow の排他を持つ。その間、同じ排他を取る後続の run は待つ。待機を経ても IAM が付与を拒むことがある。その場合も初回に成功した変更は実環境に残り、デプロイブランチでは最終失敗の後に revert の要否を判定する。
 
 ## 見直し条件
 

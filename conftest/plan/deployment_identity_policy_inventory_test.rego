@@ -401,3 +401,22 @@ test_violation_image_registry_env_only_without_workload_key if {
 	d := json.patch(image_decl, [{"op": "remove", "path": "/workload/image_registry_read"}])
 	fixture.has("[PLAN-CMP-00] data.policy_plan.deployment_identity.env_only_policies が", env_messages(image_rcs, d, "dev"))
 }
+
+# 払い出しの読み取りの policy は、deployment_identity.service_read_policy に宣言したときだけ env に限れる。
+service_read := sprintf("%saws_iam_policy.service_read[0]", [g])
+
+env_only_well_formed(di) if {
+	p.well_formed_env_only with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity"]), {"deployment_identity": di})
+}
+
+test_pass_service_read_policy_limited_to_env if {
+	env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [service_read]}, "service_read_policy": service_read}))
+}
+
+test_violation_service_read_policy_undeclared if {
+	not env_only_well_formed(object.union(object.remove(data.policy_plan.deployment_identity, ["service_read_policy"]), {"env_only_policies": {"dev": [service_read]}}))
+}
+
+test_violation_service_read_policy_other_address if {
+	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [sprintf("%saws_iam_policy.manage", [g])]}, "service_read_policy": service_read}))
+}

@@ -38,10 +38,10 @@ func Head() []string {
 // recoveryScript は回復の step の run: の本文（字下げ無し）。
 //   - sudo が無いのは、本体が agent を起動した後で落ちた場合で、何もせずに再試行へ進む。
 //   - bullfrog は apt の索引を update せずに install するので、先に更新する。応答しないミラーで止まらないよう上限を置く。
-//   - runner の一覧のミラーがそろって .deb を返さない障害に備え、一覧に無い別のクラウドの公式のミラーを
+//   - runner の一覧のミラーがそろって .deb を返さない障害に備え、一覧に無い別のクラウドの公式のミラーを、https で
 //     最優先で加える。取った .deb は apt が索引の hash と照合する。
-//   - agent の取得元（bullfrog の download_agent.sh が名指す版）が応答するまで、間を広げて確かめる。取ったものは
-//     gzip --test に渡すだけで、書きも実行もしない。
+//   - agent の取得元（bullfrog の download_agent.sh が名指す版）が応答するまで、間を広げて確かめる。https のほかへの
+//     要求と redirect を拒む。取ったものは gzip --test に渡すだけで、書きも実行もしない。
 //
 // 最悪の時間は update 25 秒 + 待ち 45 秒 + 確認 4 × 8 秒 = 102 秒で、Recovery の timeout-minutes: 2 に収まる。
 var recoveryScript = []string{
@@ -51,15 +51,15 @@ var recoveryScript = []string{
 	`sources=/etc/apt/sources.list.d/ubuntu.sources`,
 	`grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"`,
 	`if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then`,
-	`  fallback=http://us-east-1.ec2.archive.ubuntu.com/ubuntu/`,
+	`  fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/`,
 	`else`,
-	`  fallback=http://azure.archive.ubuntu.com/ubuntu/`,
+	`  fallback=https://azure.archive.ubuntu.com/ubuntu/`,
 	`fi`,
 	`if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi`,
 	`printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"`,
 	`for wait in 0 10 15 20; do`,
 	`  sleep "$wait"`,
-	`  if curl --fail --silent --show-error --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then`,
+	`  if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then`,
 	`    exit 0`,
 	`  fi`,
 	`done`,

@@ -27,7 +27,7 @@ var (
 	// commandDirs は、CI の Rego のテストの job がビルドして起動する2つのコマンドです。この検査自身も入れる。
 	commandDirs = []string{"scripts/policy-rego", "scripts/policy-rego-check"}
 	// allowedTools は、tool.go が起動してよい道具と、その最初の引数です。
-	allowedTools = map[string][]string{"opa": {"version", "test"}, "conftest": {"--version"}}
+	allowedTools = map[string][]string{"opa": {"version", "test", "parse"}, "conftest": {"--version"}}
 	// allowedExternal は、届くコードが import してよい、標準でもこのリポジトリでもない module です。その中までは読まない。
 	allowedExternal = []string{"github.com/cockroachdb/errors", "gopkg.in/yaml.v3", "golang.org/x/mod"}
 	// forbiddenImports は、os/exec を通らずに子プロセスを起動できるか、検査が読めないコードを持ち込むパッケージです。
@@ -35,7 +35,7 @@ var (
 	// execSelectors は、tool.go が exec.Command・exec.CommandContext の呼び出しのほかに使ってよい os/exec の名前です。
 	execSelectors = []string{"Cmd", "ExitError", "ErrNotFound"}
 	// cmdFields は、tool.go が代入してよい exec.Cmd の欄です。Path・Args を書き換えると、許した道具と別のものを起動する。
-	cmdFields = []string{"Dir", "Stdout", "Stderr"}
+	cmdFields = []string{"Dir", "Stdin", "Stdout", "Stderr"}
 	// buildInputs は、Go のパッケージのうち、この検査が読まないビルドの入力です。
 	buildInputs = []string{".s", ".S", ".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".m", ".f", ".F", ".for", ".f90", ".syso", ".swig", ".swigcxx"}
 	// cmdFieldsBanned は、tool.go が参照もしてはならない exec.Cmd の欄です。参照を持ち出せば、要素の書き換えでも起動する
@@ -363,7 +363,7 @@ func isCmdPtr(e ast.Expr, execName string) bool {
 }
 
 // cmdUses は、output の中で exec.Cmd の引数に使ってよい欄とメソッドです。
-var cmdUses = []string{"Dir", "Stdout", "Stderr", "Run"}
+var cmdUses = []string{"Dir", "Stdin", "Stdout", "Stderr", "Run"}
 
 // checkCmdFlow は、tool.go の exec.Cmd の流れを見ます。exec.Command(Context) の戻り値は output の第1引数に直接渡す形
 // だけで、output の中で引数の cmd を使えるのは cmdUses の欄とメソッドだけです。別の関数に渡せば、型も欄の名前も
@@ -510,7 +510,7 @@ func checkToolCall(call *ast.CallExpr, withContext bool) string {
 		return "道具と最初の引数を、それぞれ文字列で書いてください"
 	}
 	if !slices.Contains(allowedTools[prog], first) {
-		return fmt.Sprintf("%s %s は起動してよい道具ではありません（opa version・opa test・conftest --version だけ）", prog, first)
+		return fmt.Sprintf("%s %s は起動してよい道具ではありません（opa version・opa test・opa parse・conftest --version だけ）", prog, first)
 	}
 
 	return ""

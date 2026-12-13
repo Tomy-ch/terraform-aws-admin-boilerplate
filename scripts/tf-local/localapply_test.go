@@ -618,8 +618,12 @@ func Test_localTreeStep(t *testing.T) {
 
 	prepare := func(f *flow, mode string) {
 		f.t.Helper()
-		require.NoError(f.t, f.step("ci-prepare", "-mode", mode, "-project", "tabp", "-env", "admin", "-root", "identity",
-			"-profile", "tabp-admin-breakglass", "-base", f.base, "-header", f.header, "-state", f.state))
+		args := []string{"-mode", mode, "-project", "tabp", "-env", "admin", "-root", "identity",
+			"-profile", "tabp-admin-breakglass", "-base", f.base, "-header", f.header, "-state", f.state}
+		if mode == ciModePlan {
+			args = append(args, "-promotion-route", "-pr-base-ref", "release/v0.2.0")
+		}
+		require.NoError(f.t, f.step("ci-prepare", args...))
 	}
 
 	t.Run("正常系", func(t *testing.T) {

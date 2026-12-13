@@ -8,6 +8,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 )
 
 // tree は files（`/` 区切りの相対パスから中身）を一時ディレクトリに置き、そのパスを返す。
@@ -41,28 +43,34 @@ func took(name string, ns int64) string {
 
 func report(entries ...string) string { return "[" + strings.Join(entries, ",") + "]" }
 
+// parseOK は、Conftest の判定の名前の規則を持たないテストの rego の、`opa parse` の出力です。
+const parseOK = `{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"test_pass_a"}],"location":{"row":3}}}]}`
+
 // fakeTools は、PATH の先頭に偽の opa と conftest を置く。opa version と conftest --version は環境変数の値を出し、opa test
-// は引数を FAKE_OPA_LOG に書いて FAKE_OPA_REPORT の中身を出し、FAKE_OPA_EXIT で終わる。t.Setenv を使うので、呼ぶテストは
-// 並行にしない。
+// は引数を FAKE_OPA_LOG に書いて FAKE_OPA_REPORT の中身を出し、FAKE_OPA_EXIT で終わる。opa parse は引数を
+// FAKE_OPA_LOG.parse に、stdin を FAKE_OPA_LOG.stdin に書いて FAKE_OPA_PARSE を出し、FAKE_OPA_PARSE_EXIT で終わる。
+// t.Setenv を使うので、呼ぶテストは並行にしない。
 func fakeTools(t *testing.T, opaReport string) string {
 	t.Helper()
 	dir := t.TempDir()
 	log := filepath.Join(dir, "opa.log")
 	reportFile := filepath.Join(dir, "report.json")
 	require.NoError(t, os.WriteFile(reportFile, []byte(opaReport), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "opa"), []byte(`#!/bin/sh
+	fakeexec.Write(t, filepath.Join(dir, "opa"), `#!/bin/sh
 case "$1" in
 version) printf '%s' "$FAKE_OPA_VERSION" ;;
 test) echo "$@" > "$FAKE_OPA_LOG"; cat "$FAKE_OPA_REPORT"; exit "${FAKE_OPA_EXIT:-0}" ;;
+parse) echo "$@" > "$FAKE_OPA_LOG.parse"; cat >> "$FAKE_OPA_LOG.stdin"; printf '%s' "$FAKE_OPA_PARSE"; exit "${FAKE_OPA_PARSE_EXIT:-0}" ;;
 *) exit 9 ;;
 esac
-`), 0o700))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "conftest"), []byte("#!/bin/sh\nprintf '%s' \"$FAKE_CONFTEST_VERSION\"\n"), 0o700))
+`, 0o700)
+	fakeexec.Write(t, filepath.Join(dir, "conftest"), "#!/bin/sh\nprintf '%s' \"$FAKE_CONFTEST_VERSION\"\n", 0o700)
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv("FAKE_OPA_VERSION", opaOut)
 	t.Setenv("FAKE_CONFTEST_VERSION", conftestOut)
 	t.Setenv("FAKE_OPA_LOG", log)
 	t.Setenv("FAKE_OPA_REPORT", reportFile)
 	t.Setenv("FAKE_OPA_EXIT", "0")
+	t.Setenv("FAKE_OPA_PARSE", parseOK)
 	return log
 }

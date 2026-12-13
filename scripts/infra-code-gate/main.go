@@ -51,7 +51,7 @@ func run(args []string, repo string, out io.Writer) error {
 	case "count":
 		return runCount(args[1:], repo, out)
 	case "rego-tests":
-		return runRegoTests(args[1:], repo, out)
+		return runRegoTests(args[1:], repo, out, opaParse)
 	default:
 		return xerrors.Wrapf(errUsage, "%q", args[0])
 	}
