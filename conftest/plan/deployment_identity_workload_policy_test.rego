@@ -33,6 +33,8 @@ sec_boundary_address := sprintf("%saws_iam_policy.boundary[\"security-tooling\"]
 
 audit_evidence_address := sprintf("%saws_iam_policy.audit_evidence[0]", [g])
 
+audit_evidence_read_address := sprintf("%saws_iam_policy.audit_evidence_read[0]", [g])
+
 audit_boundary_address := sprintf("%saws_iam_policy.boundary[\"audit-evidence\"]", [g])
 
 image_registry_address := sprintf("%saws_iam_policy.image_registry[0]", [g])
@@ -56,7 +58,7 @@ valid_workload := [
 	{"Effect": "Allow", "Action": ["iam:CreatePolicy", "iam:ListPolicyVersions"], "Resource": [ops_policies]},
 	{"Effect": "Allow", "Action": "iam:PassRole", "Resource": [ops_roles], "Condition": {"StringEquals": {"iam:PassedToService": ["scheduler.amazonaws.com"]}}},
 	{"Effect": "Allow", "Action": "iam:CreateServiceLinkedRole", "Resource": slr, "Condition": slr_condition},
-	{"Effect": "Allow", "Action": "sns:CreateTopic", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-*"},
+	{"Effect": "Allow", "Action": "sns:CreateTopic", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"},
 ]
 
 config_slr := sprintf("%s:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig", [iam])
@@ -69,13 +71,13 @@ valid_policy_2 := [
 ]
 
 valid_policy_3 := [
-	{"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": "arn:aws:s3:::tabp-admin-*", "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}},
+	{"Effect": "Allow", "Action": "logs:CreateLogGroup", "Resource": "arn:aws:logs:ap-northeast-1:123456789012:log-group:tabp-admin-*"},
 	{"Effect": "Allow", "Action": "logs:PutResourcePolicy", "Resource": "*"},
 ]
 
 valid_read_2 := [{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/account-baseline/security-contact"}]
 
-valid_read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-*", "arn:aws:sns:us-east-1:123456789012:tabp-admin-*"]}]
+valid_read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"]}]
 
 bootstrap_denies := [
 	{"Sid": "DenyIdentityChange", "Effect": "Deny", "Action": "*", "Resource": [sprintf("%s:role/tabp-admin-ci-*", [iam])]},
@@ -158,7 +160,10 @@ replication_role := sprintf("%s:role/tabp-admin-audit-cfg-replication", [iam])
 to_s3 := {"StringEquals": {"iam:PassedToService": ["s3.amazonaws.com"]}}
 
 valid_audit_evidence := [
-	{"Effect": "Allow", "Action": "s3:PutReplicationConfiguration", "Resource": "arn:aws:s3:::tabp-admin-audit-cfg-*"},
+	{"Effect": "Allow", "Action": "s3:PutReplicationConfiguration", "Resource": "arn:aws:s3:::tabp-admin-audit-cfg-123456789012-ap-northeast-1-an"},
+	{"Effect": "Allow", "Action": "s3:PutBucketObjectLockConfiguration", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"},
+	{"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an", "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}},
+	{"Effect": "Allow", "Action": "iam:ListInstanceProfilesForRole", "Resource": [sprintf("%s:role/tabp-admin-audit-cfg-replication", [iam])]},
 	{"Effect": "Allow", "Action": ["iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRole"], "Resource": [audit_roles], "Condition": audit_pb},
 	{"Effect": "Allow", "Action": "iam:PassRole", "Resource": [replication_role], "Condition": to_s3},
 ]
@@ -169,7 +174,11 @@ audit_evidence_rc(statements) := res("aws_iam_policy", audit_evidence_address, {
 
 audit_boundary_rc(boundary) := res("aws_iam_policy", audit_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence", "arn": audit_boundary_arn, "policy": json.marshal({"Statement": boundary})})
 
-audit_world(audit_evidence) := array.concat(valid_world, [audit_evidence_rc(audit_evidence), audit_boundary_rc(array.concat(audit_boundary_allow, bootstrap_denies))])
+audit_evidence_read_rc(statements) := res("aws_iam_policy", audit_evidence_read_address, {"name": "tabp-admin-ci-apply-audit-evidence-read", "arn": sprintf("%s:policy/tabp-admin-ci-apply-audit-evidence-read", [iam]), "policy": json.marshal({"Statement": statements})})
+
+valid_audit_evidence_read := [{"Effect": "Allow", "Action": ["s3:GetBucketPolicy", "s3:ListBucket"], "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"}]
+
+audit_world(audit_evidence) := array.concat(valid_world, [audit_evidence_rc(audit_evidence), audit_evidence_read_rc(valid_audit_evidence_read), audit_boundary_rc(array.concat(audit_boundary_allow, bootstrap_denies))])
 
 valid_audit_world := audit_world(valid_audit_evidence)
 
@@ -215,6 +224,7 @@ decl := {
 		"security_tooling": security_tooling_address,
 		"security_tooling_read": security_tooling_read_address,
 		"audit_evidence": audit_evidence_address,
+		"audit_evidence_read": audit_evidence_read_address,
 		"image_registry": image_registry_address,
 		"image_registry_read": image_registry_read_address,
 		"boundaries": {"ops-notification": boundary_address, "security-tooling": sec_boundary_address, "audit-evidence": audit_boundary_address, "image-registry": ecr_boundary_address},
@@ -233,7 +243,7 @@ decl := {
 	},
 	"env_only_policies": {
 		"security": [sec_boundary_address, security_tooling_address, security_tooling_read_address],
-		"log-archive": [audit_boundary_address, audit_evidence_address],
+		"log-archive": [audit_boundary_address, audit_evidence_address, audit_evidence_read_address],
 		"dev": [ecr_boundary_address, image_registry_address, image_registry_read_address],
 		"stg": [ecr_boundary_address, image_registry_address, image_registry_read_address],
 		"prd": [ecr_boundary_address, image_registry_address, image_registry_read_address],
@@ -399,7 +409,7 @@ test_violation_input_missing if {
 	every address in [workload_address, security_tooling_address, security_tooling_read_address, sec_boundary_address, boundary_address] {
 		fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [address]), security_messages_for(without(valid_security_world, address), decl))
 	}
-	every address in [workload_address, audit_evidence_address, audit_boundary_address, boundary_address] {
+	every address in [workload_address, audit_evidence_address, audit_evidence_read_address, audit_boundary_address, boundary_address] {
 		fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [address]), audit_messages_for(without(valid_audit_world, address), decl))
 	}
 	every address in [workload_address, image_registry_address, image_registry_read_address, ecr_boundary_address, boundary_address] {
@@ -1084,7 +1094,7 @@ test_pass_member_instance_of_other_env if {
 test_violation_env_only_policies_absent_requires_everything if {
 	every d in [object.remove(decl, ["env_only_policies"]), object.union(object.remove(decl, ["env_only_policies"]), {"env_only_policies": {}})] {
 		msgs := messages_for(valid_world, d)
-		every address in [security_tooling_address, security_tooling_read_address, sec_boundary_address, audit_evidence_address, audit_boundary_address] {
+		every address in [security_tooling_address, security_tooling_read_address, sec_boundary_address, audit_evidence_address, audit_evidence_read_address, audit_boundary_address] {
 			fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [address]), msgs)
 		}
 	}
@@ -1244,4 +1254,84 @@ ecr_awp05 := sprintf("[PLAN-AWP-05] p.json: %s の Deny が、apply の role %s 
 test_violation_image_registry_boundary_deny_differs if {
 	msgs := image_messages_for(array.concat(without(valid_image_world, ecr_boundary_address), [ecr_boundary_rc(array.concat(ecr_boundary_allow, [bootstrap_denies[0]]))]), decl)
 	fixture.has(ecr_awp05, msgs)
+}
+
+# --- PLAN-AWP-06 ---
+
+test_violation_named_arn_pattern if {
+	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "sns:SetTopicAttributes", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-*"}])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が sns:settopicattributes を arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-* に許しています", [workload_address]), messages(workload))
+}
+
+# 同じ Action を別の頁の Allow で広げる迂回も落とす。
+test_violation_named_arn_bypass_in_other_page if {
+	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "sns:GetTopicAttributes", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-*"}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が sns:gettopicattributes を", [read_2_address]), messages_for(rcs, decl))
+}
+
+test_violation_named_arn_region_and_env if {
+	every r in [
+		"arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification-us-east-1",
+		"arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification",
+		"arn:aws:sns:ap-northeast-1:210987654321:tabp-admin-ops-notification",
+	] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "sns:CreateTopic", "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が sns:createtopic を %s に許しています", [workload_address, r]), messages(workload))
+	}
+	every r in [
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-heartbeat",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
+	] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:CreateSchedule", "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:createschedule を %s に許しています", [workload_address, r]), messages(workload))
+	}
+}
+
+test_pass_named_arns if {
+	workload := array.concat(valid_workload, [
+		{"Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup"], "Resource": [
+			"arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-admin-ops-heartbeat",
+			"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat",
+			"arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-admin-ops-us-east-1",
+			"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
+		]},
+		{"Effect": "Allow", "Action": "chatbot:UpdateSlackChannelConfiguration", "Resource": "arn:aws:chatbot::123456789012:chat-configuration/slack-channel/tabp-admin-ops-chat"},
+		{"Effect": "Allow", "Action": "budgets:ModifyBudget", "Resource": "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"},
+		{"Effect": "Allow", "Action": "sns:CreateTopic", "Resource": "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification"},
+	])
+	count(messages(workload)) == 0
+}
+
+test_violation_bucket_outside_log_archive if {
+	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を", [policy_3_address]), messages_for(rcs, decl))
+}
+
+# 3つの Bucket の間で Object Lock と複製の対象を入れ替えると落ちる。
+test_violation_bucket_roles_swapped if {
+	swapped := array.concat(valid_audit_evidence, [
+		{"Effect": "Allow", "Action": "s3:PutBucketObjectLockConfiguration", "Resource": "arn:aws:s3:::tabp-admin-audit-cfg-123456789012-ap-northeast-1-an"},
+		{"Effect": "Allow", "Action": "s3:PutReplicationConfiguration", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"},
+	])
+	msgs := audit_messages(swapped)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を arn:aws:s3:::tabp-admin-audit-cfg-", [audit_evidence_address]), msgs)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putreplicationconfiguration を arn:aws:s3:::tabp-admin-audit-123456789012-", [audit_evidence_address]), msgs)
+}
+
+# instance profile の一覧を plan の role に付く共有の頁へ移すと落ちる。
+test_violation_list_instance_profiles_on_plan if {
+	plan_decl := object.union(decl, {"plan_role": {"policy": "module.x.aws_iam_role_policy.this[\"plan\"]", "managed_policies": [read_address, read_2_address]}})
+	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:ListInstanceProfilesForRole", "Resource": [sprintf("%s:role/tabp-admin-ops-chat", [iam])]}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:ListInstanceProfilesForRole を許しています", [read_2_address]), messages_for(rcs, plan_decl))
+	count([m | some m in messages_for(valid_world, plan_decl); contains(m, "PLAN-AWP-06")]) == 0
+}
+
+# 作成の条件が落ちるか違う値なら落ちる。完全な ARN の Bucket でも同じ。
+test_violation_create_bucket_condition if {
+	bucket := "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"
+	every c in [{}, {"StringEquals": {"s3:x-amz-bucket-namespace": "global"}}, {"StringLike": {"s3:x-amz-bucket-namespace": "account-regional"}}] {
+		msgs := audit_messages(array.concat(valid_audit_evidence, [object.union({"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": bucket}, {"Condition": c})]))
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:CreateBucket を、条件 StringEquals の s3:x-amz-bucket-namespace を account-regional に限らずに", [audit_evidence_address]), msgs)
+	}
 }
