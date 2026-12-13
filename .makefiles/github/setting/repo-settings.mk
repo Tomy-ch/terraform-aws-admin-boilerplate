@@ -49,12 +49,11 @@ apply-vulnerability-reporting:
 deploy-source-check:
 	@$(call RUN_SCRIPT_HOST,repo-settings,source -base "$${BASE_REF:-}" -base-sha "$${BASE_SHA:-}" -head-sha "$${HEAD_SHA:-}" -default "$${DEFAULT_BRANCH:-}")
 
-# GH_TOKEN・GITHUB_REPOSITORY・BASE_REF・BASE_SHA・HEAD_SHA・PR_NUMBER・GITHUB_OUTPUT・PROMOTION_LOCK_FILE は promotion-lock が
-# 環境変数から読む。
+# 入力と出力先は scripts/promotion-lock/main.go の gate の説明が持つ。
 promotion-lock-gate:
 	@$(call RUN_SCRIPT_HOST,promotion-lock,gate)
 
-# admin 宛の Pull Request を merge する入口が、merge の直前に打つ。終了コードの意味は scripts/promotion-lock/main.go の doc。
+# 終了コードの意味は scripts/promotion-lock/main.go の説明が持つ。
 promotion-lock-merge-check:
 	@GH_TOKEN="$${GH_TOKEN:-$$(gh auth token 2>/dev/null || true)}" GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST,promotion-lock,merge-check --pr "$${PR:-}" --head "$${HEAD:-}")
 

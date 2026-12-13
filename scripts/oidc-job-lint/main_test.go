@@ -2123,7 +2123,6 @@ func Test_checkDetection(t *testing.T) {
 		assert.Empty(t, checkDetection(j, aw.jobs, false, false, gomodules.Download{}, formatted))
 	})
 
-	// lockPlan は、planWorkflow の plan の job に、出所の検査と昇格の受付の job（deploy-source-check-admin）を待たせた形。
 	lockPlan := func(lockSteps ...string) string {
 		job := append([]string{
 			"  deploy-source-check-admin:",

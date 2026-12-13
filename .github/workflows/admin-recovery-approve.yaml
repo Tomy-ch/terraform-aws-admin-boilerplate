@@ -1,9 +1,8 @@
 name: Admin Recovery Approval
 
-# admin の apply の失敗の後に、コードの直しを運ぶ回復の昇格を、所有者が1回だけ承認する記録（ADR-0601 決定19、ADR-0603 の
-# admin の受付の決定）。run-name が名指す5つ（失敗した admin の sha、失敗した apply の run と attempt、回復の Pull Request と
-# その head）と、起動した人（triggering_actor）を、admin の受付（scripts/promotion-lock）が照らす。エージェントはこの
-# workflow を起動しない（ADR-0601 決定19）。job は判定を持たず、何も書かない。入力の形だけを確かめる。
+# admin の apply の失敗から回復する昇格を、所有者が1回だけ承認する（ADR-0601 決定19、ADR-0603 の admin の受付の決定）。
+# 受付（scripts/promotion-lock）は、この run の run-name と triggering_actor を照らす。起動は所有者が行い、エージェントは
+# 起動しない。
 run-name: admin-recovery base=${{ inputs.base }} run=${{ inputs.run }} attempt=${{ inputs.attempt }} pr=${{ inputs.pr }} head=${{ inputs.head }}
 
 on:

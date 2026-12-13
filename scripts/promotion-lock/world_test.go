@@ -110,7 +110,6 @@ func openPull(n int, draft bool) pull {
 	return p
 }
 
-// withArtifact は、受付の組 v を artifact として置きます。
 func (w *world) withArtifact(t *testing.T, v verdict) *world {
 	t.Helper()
 	data, err := json.Marshal(v)

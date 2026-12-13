@@ -19,8 +19,7 @@ const (
 )
 
 var (
-	errAPI = xerrors.New("GitHub の REST を読めません")
-	// nextLink は、Link の header のうち次の頁を指す項。
+	errAPI   = xerrors.New("GitHub の REST を読めません")
 	nextLink = regexp.MustCompile(`<([^>]+)>;\s*rel="next"`)
 )
 
@@ -62,7 +61,6 @@ func (h httpGetter) get(u string) ([]byte, string, error) {
 	return body, parseNext(resp.Header.Get("Link")), nil
 }
 
-// parseNext は、Link の header から次の頁の URL を返します。無ければ空。
 func parseNext(link string) string {
 	m := nextLink.FindStringSubmatch(link)
 	if m == nil {

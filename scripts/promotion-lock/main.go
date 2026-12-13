@@ -2,10 +2,8 @@
 // 決定19）。
 //
 //	promotion-lock gate
-//	    admin 宛の Pull Request の出所の検査の job（deploy-source-check-admin）で、Pull Request の base の commit のコードで
-//	    走らせる。base が今の admin の先頭で、その先頭の apply の最新の attempt が identity と workload とも成功（または
-//	    所有者の回復の承認）、admin 宛の open な Pull Request がこの1つだけ、のときだけ成功する。評価した組を GITHUB_OUTPUT
-//	    と PROMOTION_LOCK_FILE（artifact に上げる）へ書く。
+//	    deploy-source-check-admin で、Pull Request の base の commit のコードを使って走らせる。受付が通ると、評価した組を
+//	    GITHUB_OUTPUT と PROMOTION_LOCK_FILE に書く。後者は workflow が artifact として保存する。
 //	    入力: GH_TOKEN・GITHUB_REPOSITORY・BASE_REF・BASE_SHA・HEAD_SHA・PR_NUMBER・GITHUB_OUTPUT・PROMOTION_LOCK_FILE・
 //	    GITHUB_STEP_SUMMARY（任意）
 //
@@ -54,7 +52,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", os.Stdout))
 }
 
-// run は、subcommand を実行し、終了コードを返します。
 func run(args []string, getenv func(string) string, g getter, root, dir string, out io.Writer) int {
 	err := dispatch(args, getenv, g, root, dir, out)
 	switch {
@@ -208,7 +205,6 @@ func runMergeCheck(a api, args []string, branch, owner string, out io.Writer) er
 	return nil
 }
 
-// outputLines は、受付の組を GITHUB_OUTPUT の行にします。
 func outputLines(v verdict) []string {
 	return []string{
 		fmt.Sprintf("pr=%d", v.PR),

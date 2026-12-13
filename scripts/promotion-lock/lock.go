@@ -8,22 +8,20 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// admin の昇格の受付の形（ADR-0603 の admin の受付の決定、ADR-0601 決定19）。workflow の形は oidc-job-lint が見る。
+// admin の昇格の受付の形（ADR-0603 の admin の受付の決定、ADR-0601 決定19）。
 const (
 	// applyWorkflow は、admin への push で apply を走らせる workflow。
 	applyWorkflow = "terraform-apply.yaml"
 	// gateWorkflow は、admin 宛の Pull Request の出所の検査と plan の workflow。
 	gateWorkflow = "deploy-gate-admin.yaml"
 	// gateJob は、この道具の gate を走らせる required の job。
-	gateJob = "deploy-source-check-admin"
-	// recoveryWorkflow は、apply の失敗の後の回復の昇格を、所有者が1回だけ承認する workflow。
+	gateJob          = "deploy-source-check-admin"
 	recoveryWorkflow = "admin-recovery-approve.yaml"
 	// artifactPrefix は、gate の run が上げる、判定の組の artifact の名前の頭。後ろに run の attempt を付ける。
 	artifactPrefix = "promotion-lock-"
 	// lockFile は、artifact の中の判定の組のファイル。
 	lockFile = "promotion-lock.json"
-	// lockEnv は、受付を直列にする env。
-	lockEnv = "admin"
+	lockEnv  = "admin"
 )
 
 // applyJobs は、apply の run が成功とみなされるのに、最新の attempt で success であるべき job。
@@ -133,8 +131,7 @@ func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 	return p.Runs, nil
 }
 
-// latestApply は、branch の sha の push の apply の run の最新の attempt を返します。run がちょうど1つでなければ失敗にする
-// （過去の成功を選び直さない。0件は「apply が無い」で、受付を止める）。
+// latestApply は、branch の sha に対応する唯一の push の apply の run の、最新の attempt を返します。
 func latestApply(a api, branch, sha string) (applyAttempt, error) {
 	rs, err := runs(a, applyWorkflow, url.Values{"event": {"push"}, "branch": {branch}, "head_sha": {sha}})
 	if err != nil {
@@ -176,7 +173,7 @@ func openPulls(a api, branch string) ([]pull, error) {
 	return ps, nil
 }
 
-// soleOpen は、branch を宛先にする open で draft でない Pull Request が pr ただ1つかを確かめます（L3・M5）。
+// soleOpen は、branch を宛先にする open な Pull Request が pr の1件だけで、その pr が draft でないことを確かめます（L3・M5）。
 func soleOpen(a api, branch string, pr int) error {
 	ps, err := openPulls(a, branch)
 	if err != nil {
@@ -203,8 +200,8 @@ func soleOpen(a api, branch string, pr int) error {
 	return nil
 }
 
-// recoveryApproved は、所有者が承認の workflow で、失敗した base と試行、回復の Pull Request とその head を名指して承認したかを
-// 返します。名指しの5つがちょうど合い、成功し、起動した人が所有者である run が、ちょうど1つ在るときだけ真。
+// recoveryApproved は、base・run・attempt・Pull Request・head が一致する成功した承認の run を、所有者がちょうど1件起動した
+// ときだけ真を返します。
 func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr int, head string) (bool, error) {
 	rs, err := runs(a, recoveryWorkflow, url.Values{"event": {"workflow_dispatch"}, "status": {"success"}})
 	if err != nil {

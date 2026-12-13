@@ -19,7 +19,6 @@ func Test_main(t *testing.T) {
 	t.Skip("main は実の GitHub の REST と os.Exit を使うので、単体では検証できない。判定は run と各関数のテストが見る")
 }
 
-// gateEnv は、gate の入力の環境変数。dir に出力のファイルを置く。
 func gateEnv(dir string) map[string]string {
 	return map[string]string{
 		"GH_TOKEN": "t", "GITHUB_REPOSITORY": testRepo, "BASE_REF": "admin", "BASE_SHA": baseSHA, "HEAD_SHA": headSHA,

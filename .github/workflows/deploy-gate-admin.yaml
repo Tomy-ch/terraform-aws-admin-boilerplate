@@ -28,7 +28,6 @@ jobs:
       contents: read
       actions: read
       pull-requests: read
-    # 受付で評価した組。plan と、merge の直前の照合が読む（ADR-0603 の admin の受付の決定）。
     outputs:
       base-sha: ${{ steps.promotion-lock.outputs.base_sha }}
       apply-run-id: ${{ steps.promotion-lock.outputs.apply_run_id }}
