@@ -43,8 +43,13 @@ output "workload_read_2_policy" {
 }
 
 output "workload_3_policy" {
-  description = "apply の role に付ける、S3 の Bucket・CloudWatch Logs・metric alarm の管理の customer managed policy の文書（JSON）。"
+  description = "apply の role に付ける、CloudWatch Logs・metric alarm の管理の customer managed policy の文書（JSON）。"
   value       = aws_iam_policy.workload_3.policy
+}
+
+output "audit_evidence_policy" {
+  description = "log-archive の apply の role に付ける、audit-evidence の管理（Bucket の作成と設定、Object Lock、複製のルールを含む）の customer managed policy の文書（JSON）。env が log-archive でないときは null。"
+  value       = one(aws_iam_policy.audit_evidence[*].policy)
 }
 
 output "identity_center_manage_role_arn" {

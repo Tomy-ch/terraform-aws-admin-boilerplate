@@ -190,7 +190,7 @@ variable "identity_center_member_account_ids" {
 }
 
 variable "management_account_id" {
-  description = "管理アカウントの ID。メンバーアカウント（env が `admin` でない）の identity root が、組織の data source（DescribeOrganization）で読んで渡す。workload の plan と apply の role と apply-identity の role に、管理アカウントが RAM で共有するアカウントの ID の一覧の parameter の、完全な ARN の `ssm:GetParameter` を与える（repository-wide/ADR-0605 決定5）。null なら与えない。管理アカウントでは渡さない。"
+  description = "管理アカウントの ID。メンバーアカウント（env が `admin` でない）の identity root が、組織の data source（DescribeOrganization）で読んで渡す。workload の plan と apply の role と apply-identity の role に、管理アカウントが RAM で共有するアカウントの ID の一覧の parameter の、完全な ARN の `ssm:GetParameter` を与える（repository-wide/ADR-0605 決定5）。null なら与えない。管理アカウントでは渡さない。 env が `security` のときは必ず渡す。security の apply の role の組織の trail の StartLogging・UpdateTrail・GetTrailStatus・ListTags の Resource を、この ID の完全な ARN にする（CreateTrail と DescribeTrails は別の文。deployment-identity/ADR-0201 決定13）。"
   type        = string
   default     = null
 
@@ -202,6 +202,11 @@ variable "management_account_id" {
   validation {
     condition     = var.env != "admin" || var.management_account_id == null
     error_message = "management_account_id は管理アカウント（env が admin）では渡さないでください。"
+  }
+
+  validation {
+    condition     = var.env != "security" || var.management_account_id != null
+    error_message = "management_account_id は、env が security のとき必ず渡してください（組織の trail の ARN を組む）。"
   }
 }
 

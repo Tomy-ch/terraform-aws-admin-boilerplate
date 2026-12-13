@@ -42,6 +42,7 @@ policy_suffixes := {
 	"security_tooling": "-ci-apply-security-tooling",
 	"security_tooling_read": "-ci-apply-security-tooling-read",
 	"audit_evidence": "-ci-apply-audit-evidence",
+	"audit_evidence_read": "-ci-apply-audit-evidence-read",
 	"image_registry": "-ci-apply-image-registry",
 	"image_registry_read": "-ci-apply-image-registry-read",
 }
@@ -250,7 +251,7 @@ boundary_instances := {c.rc.address |
 
 deny contains msg if {
 	not well_formed
-	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・boundary_usecases（省ける。組の boundary の key から、usecase と、英小文字か数字で始まる英小文字・数字・ハイフンの重複の無い role の名前の空でない配列 roles への object）・usecases（usecase を key にし、usecase の名前の boundary か boundary_usecases の組の boundary のどちらかを持つ、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
+	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・boundary_usecases（省ける。組の boundary の key から、usecase と、英小文字か数字で始まる英小文字・数字・ハイフンの重複の無い role の名前の空でない配列 roles への object）・usecases（usecase を key にし、usecase の名前の boundary か boundary_usecases の組の boundary のどちらかを持つ、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
 }
 
 deny contains msg if {
@@ -698,3 +699,362 @@ deny contains msg if {
 	not boundary_removal_denied
 	msg := sprintf("[PLAN-AWP-05] apply の role の %s が、iam:DeleteRolePermissionsBoundary を Resource \"*\" の条件なしの Deny で拒んでいません（deployment-identity/ADR-0201 決定14）", [apply_policy])
 }
+
+# --- PLAN-AWP-06: 公開名から組んだ完全な ARN の文（deployment-identity/ADR-0201 決定13・14・17） ---
+# apply と plan の role に付く文書（inline と managed policy）の、同じ Action を許すすべての Allow を見る。別の Sid・別の頁・inline に
+# 足した Allow で、公開名の外を許す迂回も落とす。provider の region に置く名前の region の一致は terraform test が見る。
+
+plan_policy := object.get(object.get(di, "plan_role", {}), "policy", "")
+
+role_documents := {"apply": array.concat([apply_policy], [a | some _, a in expected_policies]), "plan": array.concat([plan_policy], [a | some a in lib.as_array(object.get(object.get(di, "plan_role", {}), "managed_policies", [])); not a in lib.env_excluded])}
+
+role_allows contains {"role": role, "path": r.document.path, "address": address, "s": s} if {
+	well_formed
+	some role, addresses in role_documents
+	some address in addresses
+	r := doc(address)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+}
+
+named_families := {
+	"sns": {"sns:createtopic", "sns:settopicattributes", "sns:gettopicattributes", "sns:listtagsforresource"},
+	"scheduler": {"scheduler:createschedule", "scheduler:updateschedule", "scheduler:deleteschedule", "scheduler:getschedule", "scheduler:createschedulegroup", "scheduler:deleteschedulegroup", "scheduler:getschedulegroup", "scheduler:listtagsforresource"},
+	"chatbot": {"chatbot:updateslackchannelconfiguration", "chatbot:deleteslackchannelconfiguration"},
+	"budgets": {"budgets:modifybudget", "budgets:viewbudget", "budgets:listtagsforresource"},
+	"bucket": {"s3:createbucket", "s3:allowvendedlogdeliveryforresource", "s3:deletebucketpolicy", "s3:putbucketownershipcontrols", "s3:putbucketpolicy", "s3:putbucketpublicaccessblock", "s3:putbucketversioning", "s3:putencryptionconfiguration", "s3:putlifecycleconfiguration", "s3:putmetricsconfiguration"},
+	"object_lock": {"s3:putbucketobjectlockconfiguration"},
+	"replication": {"s3:putreplicationconfiguration"},
+}
+
+# 読み取りと IAM の族は、同じ Action を別の用途にも与えるので、主体・Action・Resource の組で見る（pair_allowed）。
+pair_families := {
+	"role_read": {"iam:getrole", "iam:getrolepolicy", "iam:listattachedrolepolicies", "iam:listrolepolicies"},
+	"instance_profiles": {"iam:listinstanceprofilesforrole"},
+	"policy_read": {"iam:getpolicy", "iam:getpolicyversion", "iam:listpolicyversions"},
+	"policy_write": {"iam:createpolicy", "iam:createpolicyversion", "iam:deletepolicy", "iam:deletepolicyversion", "iam:setdefaultpolicyversion"},
+	"bucket_read": {
+		"s3:getaccelerateconfiguration", "s3:getbucketacl", "s3:getbucketcors", "s3:getbucketlogging", "s3:getbucketobjectlockconfiguration",
+		"s3:getbucketownershipcontrols", "s3:getbucketpolicy", "s3:getbucketpublicaccessblock", "s3:getbucketrequestpayment", "s3:getbuckettagging",
+		"s3:getbucketversioning", "s3:getbucketwebsite", "s3:getencryptionconfiguration", "s3:getlifecycleconfiguration", "s3:getmetricsconfiguration",
+		"s3:getreplicationconfiguration", "s3:listbucket", "s3:listtagsforresource",
+	},
+}
+
+named_arn("sns", r) if {
+	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification(-us-east-1)?$`, [partition, account, name_prefix]), r, 1)
+	count(parts) == 1
+	us_east_1_named(parts[0][1], parts[0][2] != "")
+}
+
+named_arn("scheduler", r) if {
+	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(-group/%s-ops-(heartbeat|us-east-1)|/%s-ops-(heartbeat|us-east-1)/%s-ops-(heartbeat|us-east-1))$`, [partition, account, name_prefix, name_prefix, name_prefix]), r, 1)
+	count(parts) == 1
+	names := {n | some i in [3, 4, 5]; n := parts[0][i]; n != ""}
+	count(names) == 1
+	us_east_1_named(parts[0][1], names == {"us-east-1"})
+}
+
+named_arn("chatbot", r) if r == sprintf("arn:%s:chatbot::%s:chat-configuration/slack-channel/%s-ops-chat", [partition, account, name_prefix])
+
+named_arn("budgets", r) if r == sprintf("arn:%s:budgets::%s:budget/%s-monthly-cost", [partition, account, name_prefix])
+
+named_arn("bucket", r) if audit_bucket(r, `(cfg-|gd-)?`)
+
+named_arn("object_lock", r) if audit_bucket(r, "")
+
+named_arn("replication", r) if audit_bucket(r, `(cfg-|gd-)`)
+
+# us-east-1 の名前は us-east-1 にだけ置く。
+us_east_1_named(region, true) if {
+	region == "us-east-1"
+	partition == "aws"
+}
+
+us_east_1_named(_, false)
+
+# audit-evidence の Bucket は log-archive の instance にだけ在る。
+audit_bucket(r, kind) if {
+	sprintf("%v", [lib.instance_env]) == "log-archive"
+	regex.match(sprintf(`^arn:%s:s3:::%s-audit-%s%s-%s-an$`, [partition, name_prefix, kind, account, provider_region]), r)
+}
+
+# Action の * と ? は対象の Action にも当たる（lib.iam_match）。
+covers(a, member) if lib.iam_match(a, member)
+
+deny contains msg if {
+	some x in role_allows
+	some a in actions(x.s)
+	some family, members in named_families
+	some m in members
+	covers(a, m)
+	some r in resources(x.s)
+	not named_arn(family, r)
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。公開名から組んだ完全な ARN に限ってください（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, a, r])
+}
+
+# instance profile の一覧は apply の role だけに与える。
+deny contains msg if {
+	some x in role_allows
+	x.role == "plan"
+	some a in actions(x.s)
+	covers(a, "iam:listinstanceprofilesforrole")
+	msg := sprintf("[PLAN-AWP-06] %s: %s（plan の role）の Allow が iam:ListInstanceProfilesForRole を許しています。apply の role だけに与えてください（deployment-identity/ADR-0201 決定14・17）", [x.path, x.address])
+}
+
+# Bucket の ARN は region とアカウントを持たないので、作成は account regional namespace の条件で限る（決定13）。
+deny contains msg if {
+	some x in role_allows
+	some a in actions(x.s)
+	covers(a, "s3:createbucket")
+	condition_values(x.s, "StringEquals", "s3:x-amz-bucket-namespace") != ["account-regional"]
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が s3:CreateBucket を、条件 StringEquals の s3:x-amz-bucket-namespace を account-regional に限らずに許しています（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role])
+}
+
+# instance の provider の region。plan に region を持つ resource が無いので、同じ instance の plan と apply の role の inline policy
+# が名指す state の鍵の ARN から取る（plan.deployment_identity_integration_role と同じ出どころ）。1つに決まらなければ、region を
+# 持つ公開名と Bucket の名前の照合はどれも成り立たず、落ちる側に倒れる。
+state_key_regions contains m[1] if {
+	some address in [apply_policy, plan_policy]
+	r := doc(address)
+	some s in lib.statements(r.body)
+	object.get(s, "Sid", "") in {"ReadStateKey", "DenyStateAndOutputKeyChange"}
+	some x in resources(s)
+	is_string(x)
+	some m in regex.find_all_string_submatch_n(sprintf(`^arn:%s:kms:([a-z]{2}(?:-[a-z]+)+-[0-9]+):%s:key/[^*?/]+$`, [partition, account]), x, 1)
+}
+
+provider_region := r if {
+	count(state_key_regions) == 1
+	some r in state_key_regions
+}
+
+deny contains msg if {
+	well_formed
+	doc(apply_policy)
+	count(state_key_regions) != 1
+	msg := sprintf("[PLAN-AWP-06] apply と plan の role の inline policy の state の鍵（ReadStateKey・DenyStateAndOutputKeyChange）から、provider の region が1つに決まりません（候補 %v）。region を持つ公開名と Bucket の名前を照合できません", [sort(state_key_regions)])
+}
+
+# 通常の Topic と心拍の schedule は provider の region に置く。audit-evidence の Bucket の名前の region も provider の region で
+# ある。Action によらず、どの Allow の Resource でも見る。
+deny contains msg if {
+	some x in role_allows
+	some r in resources(x.s)
+	some pattern in [
+		sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification$`, [partition, account, name_prefix]),
+		sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(?:-group)?/%s-ops-heartbeat(?:/%s-ops-heartbeat)?$`, [partition, account, name_prefix, name_prefix]),
+		sprintf(`^arn:%s:s3:::[a-z0-9-]+-audit-(?:cfg-|gd-)?[0-9]{12}-([^/]+)-an(?:/.*)?$`, [partition]),
+	]
+	parts := regex.find_all_string_submatch_n(pattern, r, 1)
+	count(parts) == 1
+	parts[0][1] != provider_region
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が、provider の region（%s）の外の %s を許しています（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, provider_region, r])
+}
+
+management := endswith(name_prefix, "-admin")
+
+project := trim_suffix(name_prefix, "-admin") if management
+
+iam_arn(kind, name) := sprintf("arn:%s:iam::%s:%s/%s", [partition, account, kind, name])
+
+# workload の role（README の公開名。usecase の接頭辞の後ろ）。image-registry の push の role は名前が workload root の入力で決まる
+# ので、接頭辞の pattern を認める（決定13）。
+workload_role_arn(r) if {
+	some n in ["chat", "heartbeat"]
+	r == iam_arn("role", sprintf("%s-ops-%s", [name_prefix, n]))
+}
+
+workload_role_arn(r) if {
+	sprintf("%v", [lib.instance_env]) == "security"
+	some n in ["audit-reader", "cloudtrail-logs", "config-org"]
+	r == iam_arn("role", sprintf("%s-sec-%s", [name_prefix, n]))
+}
+
+workload_role_arn(r) if {
+	sprintf("%v", [lib.instance_env]) == "log-archive"
+	some n in ["cfg-batch-replication", "cfg-replication", "gd-batch-replication", "gd-replication"]
+	r == iam_arn("role", sprintf("%s-audit-%s", [name_prefix, n]))
+}
+
+workload_role_arn(r) if {
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	r == iam_arn("role", sprintf("%s-ecr-*", [name_prefix]))
+}
+
+# この instance の CI の role（plan の入力に在る、名前が <name_prefix>-ci- で始まる role）。
+ci_role_arns contains iam_arn("role", c.rc.change.after.name) if {
+	some c in lib.changes
+	c.rc.type == "aws_iam_role"
+	lib.strip_index(c.rc.address) in lib.as_array(object.get(di, "roles", []))
+	n := object.get(c.rc.change.after, "name", "")
+	is_string(n)
+	startswith(n, sprintf("%s-ci-", [name_prefix]))
+}
+
+role_read_actions := pair_families.role_read
+
+bucket_config_reads := pair_families.bucket_read - {"s3:getmetricsconfiguration"}
+
+state_bucket(kind) := sprintf("arn:%s:s3:::%s-%s-%s-%s-an", [partition, name_prefix, kind, account, provider_region])
+
+# 用途ごとの、主体（plan・apply）と Action と Resource の組。
+pair_allowed(_, a, r) if {
+	a in role_read_actions
+	workload_role_arn(r)
+}
+
+pair_allowed("plan", a, r) if {
+	a in role_read_actions
+	r in ci_role_arns
+}
+
+slr_arn(service, name) := iam_arn("role", sprintf("aws-service-role/%s/%s", [service, name]))
+
+# service-linked role への iam:GetRole（Provider は tag を GetRole の応答から読む）。Chatbot と Config の SLR は共有の読み取りの
+# policy、CloudTrail の SLR は security の security-tooling の policy と、管理アカウントの plan の統制の読み取り（使うリージョンの
+# 集合を持つ partition）が持つ。
+pair_allowed(_, "iam:getrole", r) if r == slr_arn("config.amazonaws.com", "AWSServiceRoleForConfig")
+
+# Chatbot の service-linked role は aws の partition だけに在る。
+pair_allowed(_, "iam:getrole", r) if {
+	partition == "aws"
+	r == slr_arn("management.chatbot.amazonaws.com", "AWSServiceRoleForAWSChatbot")
+}
+
+pair_allowed("apply", "iam:getrole", r) if {
+	sprintf("%v", [lib.instance_env]) == "security"
+	r == slr_arn("cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrail")
+}
+
+# 管理アカウントの統制の読み取り（plan の role だけ。決定3・7）。
+pair_allowed("plan", "iam:getrole", r) if {
+	management
+	r in {slr_arn("cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrail"), slr_arn("context.cloudtrail.amazonaws.com", "AWSServiceRoleForCloudTrailEventContext")}
+}
+
+# GuardDuty の委任管理者の指定は、使うリージョンの集合を持つ partition にだけ在る。
+pair_allowed("plan", "iam:getrole", r) if {
+	management
+	not without_region_set
+	r in {slr_arn("guardduty.amazonaws.com", "AWSServiceRoleForAmazonGuardDuty"), iam_arn("role", "AWSServiceRoleForAmazonGuardDuty")}
+}
+
+# break-glass の role は、統制の policy の ManageBreakGlassRole が名指す完全な ARN だけ。
+break_glass_role_arns contains x if {
+	governance := object.get(object.get(object.get(di, "apply_role", {}), "governance", {}), "management_policy", "")
+	some s in lib.statements(doc(governance).body)
+	s.Effect == "Allow"
+	object.get(s, "Sid", "") == "ManageBreakGlassRole"
+	some x in resources(s)
+	regex.match(sprintf(`^arn:%s:iam::%s:role/break-glass/[^*?]+$`, [partition, account]), x)
+}
+
+pair_allowed("plan", a, r) if {
+	management
+	a in role_read_actions
+	r in break_glass_role_arns
+}
+
+# account status report の role と Bucket は、apply の role の共有の Deny（Action が "*" で条件なしの文）が名指す ARN だけ（ec2_report を受けたときに在る。deployment-identity/ADR-0201 決定5）。
+ec2_report_arns contains x if {
+	some s in denies(apply_policy)
+	lib.as_array(object.get(s, "Action", [])) == ["*"]
+	count(object.get(s, "Condition", {})) == 0
+	some x in resources(s)
+}
+
+pair_allowed("plan", a, r) if {
+	management
+	a in role_read_actions
+	r in ec2_report_arns
+	r == iam_arn("role", sprintf("ec2-report/%s-ec2-report", [project]))
+}
+
+pair_allowed("plan", a, r) if {
+	management
+	a in bucket_config_reads
+	r in ec2_report_arns
+	r == sprintf("arn:%s:s3:::%s-ec2-report-%s-%s-an", [partition, project, account, provider_region])
+}
+
+pair_allowed("apply", "iam:listinstanceprofilesforrole", r) if workload_role_arn(r)
+
+pair_allowed(_, a, r) if {
+	a in {"iam:getpolicy", "iam:getpolicyversion"}
+	r == iam_arn("policy", sprintf("%s-ops-chat-read", [name_prefix]))
+}
+
+pair_allowed("apply", a, r) if {
+	a in (pair_families.policy_write | {"iam:listpolicyversions"})
+	r == iam_arn("policy", sprintf("%s-ops-chat-read", [name_prefix]))
+}
+
+pair_allowed("plan", a, r) if {
+	a in pair_families.policy_read
+	r == iam_arn("policy", sprintf("%s-ci-*", [name_prefix]))
+}
+
+pair_allowed(_, a, r) if {
+	a in pair_families.bucket_read
+	audit_bucket(r, `(cfg-|gd-)?`)
+}
+
+pair_allowed("plan", a, r) if {
+	a in bucket_config_reads
+	some kind in ["tfstate", "tfplan", "tfapply"]
+	r == state_bucket(kind)
+}
+
+pair_allowed("apply", a, r) if {
+	a in {"s3:listbucket", "s3:getencryptionconfiguration"}
+	r == state_bucket("tfstate")
+}
+
+deny contains msg if {
+	some x in role_allows
+	some a in actions(x.s)
+	some _, members in pair_families
+	some m in members
+	covers(a, m)
+	some r in resources(x.s)
+	not pair_allowed(x.role, m, r)
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。用途ごとの主体・Action・Resource の組に限ってください（deployment-identity/ADR-0201 決定13・17）", [x.path, x.address, x.role, m, r])
+}
+
+# GuardDuty の受けの Bucket の folder の object（audit-evidence/ADR-0106 決定9）は、どの頁の Allow でも、主体ごとの Action と、
+# Bucket のアカウントを自分に限る条件 s3:ResourceAccount の組に限る（決定13）。
+guardduty_folder(r) := r == sprintf("arn:%s:s3:::%s-audit-gd-%s-%s-an/AWSLogs/*/GuardDuty/*/", [partition, name_prefix, account, provider_region])
+
+folder_actions := {"plan": {"s3:getobject", "s3:getobjecttagging"}, "apply": {"s3:getobject", "s3:getobjecttagging", "s3:putobject"}}
+
+deny contains msg if {
+	some x in role_allows
+	some r in resources(x.s)
+
+	# 自分の Bucket の folder の object に当たりうる Resource（wildcard を含む）を見る。security が書き出す log-archive の Bucket の
+	# folder は、別のアカウントの Bucket である。
+	reaches_guardduty_folder(r)
+	some a in actions(x.s)
+	some m in {"s3:getobject", "s3:getobjecttagging", "s3:putobject", "s3:deleteobject"}
+	covers(a, m)
+	not folder_allowed(x, m, r)
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。GuardDuty の受けの Bucket の folder は、主体ごとの Action と条件 StringEquals の s3:ResourceAccount（自分のアカウント）の組に限ってください（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, m, r])
+}
+
+folder_allowed(x, m, r) if {
+	sprintf("%v", [lib.instance_env]) == "log-archive"
+	m in folder_actions[x.role]
+	guardduty_folder(r)
+	condition_values(x.s, "StringEquals", "s3:ResourceAccount") == [account]
+}
+
+# folder の object の代表。IAM の pattern がこれに当たれば、folder に届きうる。
+guardduty_folder_object := sprintf("arn:%s:s3:::%s-audit-gd-%s-%s-an/AWSLogs/%s/GuardDuty/%s/x", [partition, name_prefix, account, provider_region, account, provider_region])
+
+reaches_guardduty_folder(r) if {
+	startswith(r, sprintf("arn:%s:s3:::%s-audit-gd-%s-", [partition, name_prefix, account]))
+	contains(r, "-an/")
+}
+
+reaches_guardduty_folder(r) if lib.iam_match(r, guardduty_folder_object)

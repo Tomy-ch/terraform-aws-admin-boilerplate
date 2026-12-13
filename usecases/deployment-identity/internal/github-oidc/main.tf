@@ -298,6 +298,19 @@ resource "aws_iam_policy" "audit_evidence" {
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
+# audit-evidence の読み取り。log-archive の plan と apply の role に付ける（deployment-identity/ADR-0201 決定13・17）。
+resource "aws_iam_policy" "audit_evidence_read" {
+  count = local.object_lock_configurable ? 1 : 0
+
+  name = local.audit_evidence_read_policy_name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.audit_evidence_read_statements
+  })
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+}
+
 # image-registry の管理と読み取り。dev・stg・prd・sandbox の apply の role と、読み取りは plan の role にも付ける（deployment-identity/ADR-0201 決定13・17）。
 resource "aws_iam_policy" "image_registry" {
   count = local.image_registry ? 1 : 0
@@ -455,6 +468,13 @@ resource "aws_iam_role_policy_attachment" "audit_evidence" {
   policy_arn = aws_iam_policy.audit_evidence[0].arn
 }
 
+resource "aws_iam_role_policy_attachment" "audit_evidence_read" {
+  count = local.object_lock_configurable ? 1 : 0
+
+  role       = aws_iam_role.this["apply"].name
+  policy_arn = aws_iam_policy.audit_evidence_read[0].arn
+}
+
 resource "aws_iam_role_policy_attachment" "image_registry" {
   count = local.image_registry ? 1 : 0
 
@@ -485,6 +505,13 @@ resource "aws_iam_role_policy_attachment" "plan_security_tooling_read" {
 
   role       = aws_iam_role.this["plan"].name
   policy_arn = aws_iam_policy.security_tooling_read[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "plan_audit_evidence_read" {
+  count = local.object_lock_configurable ? 1 : 0
+
+  role       = aws_iam_role.this["plan"].name
+  policy_arn = aws_iam_policy.audit_evidence_read[0].arn
 }
 
 resource "aws_iam_role_policy_attachment" "plan_image_registry_read" {
@@ -548,11 +575,13 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.security_tooling,
     aws_iam_role_policy_attachment.security_tooling_read,
     aws_iam_role_policy_attachment.audit_evidence,
+    aws_iam_role_policy_attachment.audit_evidence_read,
     aws_iam_role_policy_attachment.image_registry,
     aws_iam_role_policy_attachment.image_registry_read,
     aws_iam_role_policy_attachment.plan_workload_read,
     aws_iam_role_policy_attachment.plan_workload_read_2,
     aws_iam_role_policy_attachment.plan_security_tooling_read,
+    aws_iam_role_policy_attachment.plan_audit_evidence_read,
     aws_iam_role_policy_attachment.plan_image_registry_read,
     aws_iam_role_policy_attachment.plan_governance_read,
     aws_iam_role_policy_attachment.plan_governance_read_3,
