@@ -146,6 +146,66 @@ func liveDocuments(q *query, n names) (map[string]rolePolicies, error) {
 	return out, nil
 }
 
+// reportDrift は、版の plan の CI の policy と付与の変更を NG の行に出し、1件でもあれば errMismatch と errLiveDrift。
+func reportDrift(out io.Writer, changes []planChange, n names) error {
+	if drift := ciPolicyDrift(changes, n); len(drift) > 0 {
+		for _, l := range drift {
+			fmt.Fprintln(out, "NG  "+l)
+		}
+
+		return errors.Join(errMismatch, xerrors.Wrapf(errLiveDrift, "%d 件", len(drift)))
+	}
+
+	fmt.Fprintln(out, "# 版の plan に、CI の policy と付与の変更は無い")
+
+	return nil
+}
+
+// liveDriftOptions は live-drift の引数。
+type liveDriftOptions struct {
+	plan    string
+	project string
+	region  string
+}
+
+func parseLiveDriftArgs(args []string) (liveDriftOptions, error) {
+	fs := flag.NewFlagSet("live-drift", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+
+	var o liveDriftOptions
+
+	fs.StringVar(&o.plan, "plan", "", "")
+	fs.StringVar(&o.project, "project", "", "")
+	fs.StringVar(&o.region, "region", "", "")
+
+	if err := fs.Parse(args); err != nil {
+		return liveDriftOptions{}, xerrors.Wrap(errUsage, err.Error())
+	}
+
+	if fs.NArg() != 0 || o.plan == "" || o.project == "" || o.region == "" {
+		return liveDriftOptions{}, errUsage
+	}
+
+	return o, nil
+}
+
+// checkLiveDrift は live-drift です。導入前の版（評価器も構造の宣言も持たない版）を、その版自身の plan-permissions で
+// 評価する前に、版の plan に CI の policy と付与の変更が無いことだけを確かめる（deployment-identity/ADR-0201 決定26 の5）。
+// AWS は呼ばない。
+func checkLiveDrift(o liveDriftOptions, out io.Writer, d deps) error {
+	raw, err := d.readFile(o.plan)
+	if err != nil {
+		return xerrors.Wrap(errLiveInput, o.plan)
+	}
+
+	changes, err := readPlanChanges(raw)
+	if err != nil {
+		return err
+	}
+
+	return reportDrift(out, changes, newNames(verifyOptions{project: o.project, region: o.region}, ""))
+}
+
 func checkLivePermissions(o liveOptions, out io.Writer, d deps) (err error) {
 	profile, err := awsProfile(d.getenv)
 	if err != nil {
@@ -195,15 +255,9 @@ func checkLivePermissions(o liveOptions, out io.Writer, d deps) (err error) {
 	fmt.Fprintf(out, "# live-permissions（profile: %s、region: %s）\n", profile, o.region)
 	fmt.Fprintf(out, "# 先行する apply: run %s の試行 %s（版 %s）\n", o.runID, o.runAttempt, o.headSHA)
 
-	if drift := ciPolicyDrift(changes, n); len(drift) > 0 {
-		for _, l := range drift {
-			fmt.Fprintln(out, "NG  "+l)
-		}
-
-		return errors.Join(errMismatch, xerrors.Wrapf(errLiveDrift, "%d 件", len(drift)))
+	if err := reportDrift(out, changes, n); err != nil {
+		return err
 	}
-
-	fmt.Fprintln(out, "# 版の plan に、CI の policy と付与の変更は無い")
 
 	policies, err := liveDocuments(q, n)
 	if err != nil {

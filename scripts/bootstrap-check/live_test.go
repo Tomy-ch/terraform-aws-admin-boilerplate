@@ -307,6 +307,32 @@ func Test_checkLivePermissions(t *testing.T) {
 		assert.NotErrorIs(t, err, errMismatch, "判定に届かない（終了コード 2）")
 	})
 
+	t.Run("1つの role の本文を読めなければ、その role の行を NG にし、SKIP にも成功にもしない", func(t *testing.T) {
+		t.Parallel()
+
+		partialDocs, partialManaged := map[string][]string{}, map[string][]string{}
+		for _, role := range n.ciRoles() {
+			if role != n.apply {
+				partialDocs[role], partialManaged[role] = docs[role], managed[role]
+			}
+		}
+
+		live := liveHandler(n, partialDocs, partialManaged)
+		policies, err := liveDocuments(newQuery((&fakeAWS{t: t, handler: live}).fn, testRegion), n)
+		require.NoError(t, err)
+
+		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, planSimHandlerOf(t, n, policies, nil))}
+
+		var out bytes.Buffer
+
+		err = checkLivePermissions(opts, &out, verifyDeps(f, planFiles(planOf(identityPlanChanges()))))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out.String(), "NG  "+n.apply+": ")
+		assert.Contains(t, out.String(), "（実際の本文が1つも無い）")
+		assert.NotContains(t, out.String(), "SKIP")
+	})
+
 	t.Run("版の plan を読めなければ errLiveInput", func(t *testing.T) {
 		t.Parallel()
 
@@ -334,5 +360,194 @@ func Test_checkLivePermissions(t *testing.T) {
 
 		assert.Equal(t, 1, exitCode(errors.Join(errMismatch, errLiveDrift)))
 		assert.Equal(t, 2, exitCode(errPlanPermNoDocs))
+	})
+}
+
+func Test_reportDrift(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+
+	t.Run("CI の policy と付与に変更が無ければ、その行を出して通す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		require.NoError(t, reportDrift(&out, mustChanges(t, identityPlanChanges()), n))
+		assert.Equal(t, "# 版の plan に、CI の policy と付与の変更は無い\n", out.String())
+	})
+
+	t.Run("変更があれば、address と actions を NG の行に出して落とす", func(t *testing.T) {
+		t.Parallel()
+
+		changes := withChange(identityPlanChanges(), "aws_iam_policy.governance_read_2[0]", func(c map[string]any) map[string]any {
+			c["change"].(map[string]any)["actions"] = json.RawMessage(`["update"]`)
+
+			return c
+		})
+
+		var out bytes.Buffer
+
+		err := reportDrift(&out, mustChanges(t, changes), n)
+
+		require.ErrorIs(t, err, errMismatch)
+		require.ErrorIs(t, err, errLiveDrift)
+		assert.Equal(t, "NG  "+oidcPrefix+"aws_iam_policy.governance_read_2[0] update\n", out.String())
+	})
+}
+
+func Test_parseLiveDriftArgs(t *testing.T) {
+	t.Parallel()
+
+	args := []string{"-plan", planPath, "-project", testProject, "-region", testRegion}
+
+	t.Run("plan・project・region が揃えば読む", func(t *testing.T) {
+		t.Parallel()
+
+		o, err := parseLiveDriftArgs(args)
+
+		require.NoError(t, err)
+		assert.Equal(t, liveDriftOptions{plan: planPath, project: testProject, region: testRegion}, o)
+	})
+
+	for name, a := range map[string][]string{
+		"plan が空":   replaceArg(args, "-plan", ""),
+		"region が空": replaceArg(args, "-region", ""),
+		"余分な引数":     append(slices.Clone(args), "x"),
+		"知らない flag": append(slices.Clone(args), "-run-id", liveRunID),
+	} {
+		t.Run(name+"なら読まない", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseLiveDriftArgs(a)
+
+			require.ErrorIs(t, err, errUsage)
+		})
+	}
+}
+
+func Test_checkLiveDrift(t *testing.T) {
+	t.Parallel()
+
+	opts := liveDriftOptions{plan: planPath, project: testProject, region: testRegion}
+
+	t.Run("版の plan に CI の変更が無ければ、AWS を呼ばずに通す", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t}
+
+		var out bytes.Buffer
+
+		err := checkLiveDrift(opts, &out, verifyDeps(f, planFiles(planOf(identityPlanChanges()))))
+
+		require.NoError(t, err)
+		assert.Equal(t, "# 版の plan に、CI の policy と付与の変更は無い\n", out.String())
+		assert.Empty(t, f.calls)
+	})
+
+	t.Run("版の plan に CI の付与の変更があれば落とす", func(t *testing.T) {
+		t.Parallel()
+
+		changes := withChange(identityPlanChanges(), "aws_iam_policy.governance_read_2[0]", func(c map[string]any) map[string]any {
+			c["change"].(map[string]any)["actions"] = json.RawMessage(`["delete","create"]`)
+
+			return c
+		})
+
+		err := checkLiveDrift(opts, &bytes.Buffer{}, verifyDeps(&fakeAWS{t: t}, planFiles(planOf(changes))))
+
+		require.ErrorIs(t, err, errLiveDrift)
+		assert.Equal(t, 1, exitCode(err), "変更は判定（終了コード 1）")
+	})
+
+	t.Run("版の plan を読めなければ errLiveInput", func(t *testing.T) {
+		t.Parallel()
+
+		err := checkLiveDrift(opts, &bytes.Buffer{}, verifyDeps(&fakeAWS{t: t}, map[string]string{}))
+
+		require.ErrorIs(t, err, errLiveInput)
+		assert.Equal(t, 2, exitCode(err))
+	})
+
+	t.Run("版の plan が空なら、変更が無いとして通さない", func(t *testing.T) {
+		t.Parallel()
+
+		err := checkLiveDrift(opts, &bytes.Buffer{}, verifyDeps(&fakeAWS{t: t}, planFiles(`{"resource_changes":[]}`)))
+
+		require.ErrorIs(t, err, errPlanPermEmpty)
+	})
+}
+
+// Test_checkLivePermissions_deferred は、候補の plan で既知部分が通った行が、確定した本文では拒まれることを、同じ評価器の
+// 2つの入口で確かめる（deployment-identity/ADR-0201 決定26 の3・5）。
+func Test_checkLivePermissions_deferred(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	determined := "arn:aws:organizations::" + testAccount + ":ou/o-example/ou-determined"
+	denyWith := func(resource ...any) map[string]any {
+		return map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{"Sid": "workloadread", "Effect": "Deny", "Action": "s3:GetObject", "Resource": resource}}}
+	}
+	// 本文のどれかが確定した ARN を含めば、その role の行を拒む。含まなければ表の期待のとおり。
+	denyDetermined := func(sim func([]string) (awsResult, bool)) func([]string) (awsResult, bool) {
+		return func(args []string) (awsResult, bool) {
+			if i := slices.Index(args, "--policy-input-list"); i >= 0 && i+1 < len(args) && strings.Contains(args[i+1], determined) {
+				return simResult(simActions(args), explicitDeny), true
+			}
+
+			return sim(args)
+		}
+	}
+	base := func() map[string]awsResult {
+		return map[string]awsResult{stsAccountKey: okResult(testAccount), jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)}
+	}
+
+	t.Run("候補の plan では、決まらない要素を除いた本文で行が通る", func(t *testing.T) {
+		t.Parallel()
+
+		decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}, allowDeferral: true}
+		structure := planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`,
+			jsonOf(map[string]any{"input": map[string]any{"workload_read": denyWith("arn:aws:s3:::other", nil)}}), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`)
+		createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
+		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", setAfter(`{"name":"tabp-admin-ci-apply-workload-read"}`, `{"policy":true}`)), structure, createdOU)
+		declText := `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"},"deployment_identity":{"policy_structures":{"structure":"` + structureAddress +
+			`","policies":{"workload_read":{"address":"` + oidcPrefix + `aws_iam_policy.workload_read","roles":["plan"]}}}}}}`
+		f := &fakeAWS{t: t, responses: base(), handler: denyDetermined(planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, false, decl), nil))}
+
+		var out bytes.Buffer
+
+		err := checkPlanPermissions(planPermOptions{plan: planPath, decl: declPath, project: testProject, region: testRegion, allowDeferral: true}, &out,
+			verifyDeps(f, map[string]string{planPath: planOf(changes), declPath: declText}))
+
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), "# 作る組織の資源の ARN の要素 2 個を")
+	})
+
+	t.Run("通常昇格の評価では、確定した本文で同じ行が拒まれ、昇格を止める", func(t *testing.T) {
+		t.Parallel()
+
+		docs, managed := liveSource(t, n)
+		determinedDoc := jsonOf(map[string]any{"PolicyVersion": map[string]any{"Document": denyWith("arn:aws:s3:::other", determined)}})
+		live := orElse(func(args []string) (awsResult, bool) {
+			if slices.Contains(args, "get-policy-version") {
+				return okResult(determinedDoc), true
+			}
+
+			return awsResult{}, false
+		}, liveHandler(n, docs, managed))
+		policies, err := liveDocuments(newQuery((&fakeAWS{t: t, handler: live}).fn, testRegion), n)
+		require.NoError(t, err)
+
+		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, denyDetermined(planSimHandlerOf(t, n, policies, nil)))}
+
+		var out bytes.Buffer
+
+		err = checkLivePermissions(liveOptions{plan: planPath, project: testProject, region: testRegion, runID: liveRunID, runAttempt: liveAttempt, headSHA: liveHead}, &out,
+			verifyDeps(f, planFiles(planOf(identityPlanChanges()))))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.NotErrorIs(t, err, errLiveDrift, "本文と付与は版の宣言どおり（版の plan に変更は無い）")
+		assert.Contains(t, out.String(), "# 版の plan に、CI の policy と付与の変更は無い\n")
+		assert.Contains(t, out.String(), "NG  "+n.plan+": ")
 	})
 }
