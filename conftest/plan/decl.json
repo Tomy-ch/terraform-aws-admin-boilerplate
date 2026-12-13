@@ -638,18 +638,6 @@
           "security": [
             "DenyFindingExportOutsideUsedRegions",
             "DenyMacieOutsideUsedRegions"
-          ],
-          "dev": [
-            "DenyServiceKeyUse"
-          ],
-          "stg": [
-            "DenyServiceKeyUse"
-          ],
-          "prd": [
-            "DenyServiceKeyUse"
-          ],
-          "sandbox": [
-            "DenyServiceKeyUse"
           ]
         },
         "regional_denies": [

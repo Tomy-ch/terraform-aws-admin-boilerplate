@@ -14,17 +14,12 @@ locals {
   # 受け側が名前で引く、払い出しの契約（repository-wide/ADR-0605 決定8）。
   service_contract_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${local.project}/deployment-identity/service-contract"
 
-  # 鍵は作るまで ARN が決まらない。作成から Key Policy を置くまでの読み取りと回転の設定は、鍵の性質の条件で限る
-  # （organization-baseline の report の鍵と同じ形）。Key Policy の書き込みは alias を付けた後に行い、alias で限る。
-  service_key_arn = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:key/*"
-
   # identity root の plan と apply-identity の refresh が読む。apply-identity の inline policy（決定21 の核）は入力の境界で
   # 上限を超えるので、plan と apply-identity が共有する policy に置く（管理アカウントの governance-read と同じ形）。
   service_read_policy_name = "${var.name_prefix}-ci-service-read"
   service_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.service_read_policy_name}"] : a if local.service_provisioned]
   service_read_statements = [for s in [
     { Sid = "ReadServiceBuckets", Effect = "Allow", Action = concat(["s3:ListBucket"], local.bucket_read_actions), Resource = local.service_bucket_arns },
-    { Sid = "ReadServiceKeys", Effect = "Allow", Action = local.state_key_read_actions, Resource = local.service_key_arn, Condition = local.workload_key_conditions },
     {
       Sid      = "ReadServiceRoles"
       Effect   = "Allow"
@@ -35,17 +30,6 @@ locals {
     # DescribeParameters は resource-level 権限を持たない（Service Authorization Reference）。契約を置く provider の region に限る。
     { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } },
   ] : s if local.service_provisioned]
-
-  # 本リポジトリの apply の role の workload の鍵の文（ManageWorkloadKeys など）は、鍵の性質の条件で `key/*` を許すので、
-  # 払い出した鍵にも届く。払い出しの alias を持つ鍵への KMS の操作を、apply の role の inline policy の Deny として拒む
-  # （repository-wide/ADR-0604 決定16）。boundary へ写さない。alias を付ける前の鍵には当たらない。
-  service_deny_statements = [for s in [{
-    Sid       = "DenyServiceKeyUse"
-    Effect    = "Deny"
-    Action    = "kms:*"
-    Resource  = local.service_key_arn
-    Condition = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = [for a in local.service_alias_arns : regex("alias/.+$", a)] } }
-  }] : s if local.service_provisioned]
 
   # Bucket・鍵・alias の削除と、role の boundary の解除は与えない（deployment-identity/ADR-0201 決定3、ADR-0003 決定5）。
   service_manage_statements = [for s in [
@@ -62,15 +46,9 @@ locals {
         BoolIfExists         = { "kms:MultiRegion" = "false" }
       }
     },
-    { Sid = "SetUpServiceKeys", Effect = "Allow", Action = ["kms:CreateAlias", "kms:EnableKeyRotation"], Resource = local.service_key_arn, Condition = local.workload_key_conditions },
+    # 鍵は最終の Key Policy を CreateKey の要求に載せて作り、鍵の側の管理（alias の付与・回転・Key Policy の更新）と読み取りは
+    # その Key Policy が role を名指して許す。IAM では既存の鍵に届く `key/*` の文を置かず、alias の側だけを2本の ARN に限る。
     { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = local.service_alias_arns },
-    {
-      Sid       = "PutServiceKeyPolicies"
-      Effect    = "Allow"
-      Action    = "kms:PutKeyPolicy"
-      Resource  = local.service_key_arn
-      Condition = { "ForAnyValue:StringEquals" = { "kms:ResourceAliases" = [for a in local.service_alias_arns : regex("alias/.+$", a)] } }
-    },
     # 3つの role は CI の boundary を付けて作り、付け替えを許さない（deployment-identity/ADR-0003 決定5）。
     {
       Sid       = "CreateServiceRoles"

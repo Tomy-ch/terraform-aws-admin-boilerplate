@@ -4028,8 +4028,8 @@ run "no_governance_in_dev" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "SetUpServiceKeys", "CreateServiceKeyAliases", "PutServiceKeyPolicies", "CreateServiceRoles", "ManageServiceRoles", "WriteServiceContract"]
-    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した17の一覧（払い出しの9を含む）と一致しません。"
+    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServiceRoles", "ManageServiceRoles", "WriteServiceContract"]
+    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した15の一覧（払い出しの7を含む）と一致しません。"
   }
 
   # メンバーの identity root は管理アカウントの ID を data source で読む（deployment-identity/ADR-0201 の data.aws_organizations_organization の行）。
@@ -4059,11 +4059,10 @@ run "no_governance_in_dev" {
       "DenyBoundaryRemoval",
       "DenyLockoutSafetyBypass",
       "DenyBootstrapAnomalyDetectionChange",
-      "DenyServiceKeyUse",
       "DenyBaselineOutsideRegions",
       "DenyBaselineOutsideUsedRegions",
     ]
-    error_message = "dev の apply の role の文が、統制の構成物と break-glass の変更と払い出した鍵の Deny を含む一覧になっていません。"
+    error_message = "dev の apply の role の文が、統制の構成物と break-glass の変更の Deny を含む一覧になっていません。"
   }
 
   assert {

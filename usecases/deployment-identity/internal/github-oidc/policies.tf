@@ -2426,7 +2426,7 @@ locals {
         Resource  = local.anomaly_detection_arns
         Condition = { Null = { "aws:ResourceTag/${local.bootstrap_tag_key}" = "false" } }
       },
-    ], local.service_deny_statements, local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply)
+    ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply)
 
     apply_identity = concat(
       local.bucket_read_statements,
