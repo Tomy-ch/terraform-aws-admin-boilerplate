@@ -636,7 +636,10 @@ named_arn("object_lock", r) if audit_bucket(r, "")
 named_arn("replication", r) if audit_bucket(r, `(cfg-|gd-)`)
 
 # us-east-1 の名前は us-east-1 にだけ置く。
-us_east_1_named(region, true) if region == "us-east-1"
+us_east_1_named(region, true) if {
+	region == "us-east-1"
+	partition == "aws"
+}
 
 us_east_1_named(_, false)
 
@@ -646,11 +649,15 @@ audit_bucket(r, kind) if {
 	regex.match(sprintf(`^arn:%s:s3:::%s-audit-%s%s-[a-z0-9-]+-an$`, [partition, name_prefix, kind, account]), r)
 }
 
+# Action の * と ? は対象の Action にも当たる（lib.iam_match）。
+covers(a, member) if lib.iam_match(a, member)
+
 deny contains msg if {
 	some x in role_allows
 	some a in actions(x.s)
 	some family, members in named_families
-	a in members
+	some m in members
+	covers(a, m)
 	some r in resources(x.s)
 	not named_arn(family, r)
 	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。公開名から組んだ完全な ARN に限ってください（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, a, r])
@@ -660,14 +667,36 @@ deny contains msg if {
 deny contains msg if {
 	some x in role_allows
 	x.role == "plan"
-	"iam:listinstanceprofilesforrole" in actions(x.s)
+	some a in actions(x.s)
+	covers(a, "iam:listinstanceprofilesforrole")
 	msg := sprintf("[PLAN-AWP-06] %s: %s（plan の role）の Allow が iam:ListInstanceProfilesForRole を許しています。apply の role だけに与えてください（deployment-identity/ADR-0201 決定14・17）", [x.path, x.address])
 }
 
 # Bucket の ARN は region とアカウントを持たないので、作成は account regional namespace の条件で限る（決定13）。
 deny contains msg if {
 	some x in role_allows
-	"s3:createbucket" in actions(x.s)
+	some a in actions(x.s)
+	covers(a, "s3:createbucket")
 	condition_values(x.s, "StringEquals", "s3:x-amz-bucket-namespace") != ["account-regional"]
 	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が s3:CreateBucket を、条件 StringEquals の s3:x-amz-bucket-namespace を account-regional に限らずに許しています（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role])
+}
+
+# provider の region に置く名前（通常の Topic と心拍の schedule）と Bucket の名前の region は、どの Allow でも同じ1つである。
+# 別の頁に同じ名前の別の region の Allow を足すと落ちる。
+provider_named_regions contains region if {
+	some x in role_allows
+	some r in resources(x.s)
+	some pattern in [
+		sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification$`, [partition, account, name_prefix]),
+		sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(-group)?/%s-ops-heartbeat(/%s-ops-heartbeat)?$`, [partition, account, name_prefix, name_prefix]),
+		sprintf(`^arn:%s:s3:::%s-audit-(?:cfg-|gd-)?%s-([a-z0-9-]+)-an$`, [partition, name_prefix, account]),
+	]
+	parts := regex.find_all_string_submatch_n(pattern, r, 1)
+	count(parts) == 1
+	region := parts[0][1]
+}
+
+deny contains msg if {
+	count(provider_named_regions) > 1
+	msg := sprintf("[PLAN-AWP-06] provider の region に置く公開名の ARN が、複数の region %v で許されています。provider の region の1つに限ってください（deployment-identity/ADR-0201 決定13）", [sort(provider_named_regions)])
 }
