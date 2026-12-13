@@ -1444,7 +1444,7 @@ test_violation_named_reads_cross_use if {
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getpolicy を %s:policy/tabp-admin-ci-* に許しています", [apply_address, iam]), messages_for(rcs, decl))
 }
 
-# account status report の読み取りは、apply の role の DenyEc2ReportChange が名指すとき（ec2_report を受けたとき）だけ通る。
+# account status report の読み取りは、apply の role の Action が "*" で条件なしの Deny が名指すとき（ec2_report を受けたとき）だけ通る。
 test_pass_ec2_report_reads_with_deny if {
 	report_role := sprintf("%s:role/ec2-report/tabp-ec2-report", [iam])
 	report_bucket := "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an"
@@ -1461,6 +1461,40 @@ test_pass_ec2_report_reads_with_deny if {
 		[apply_rc(apply)],
 	)
 	count([m | some m in messages_for(rcs, d); contains(m, "PLAN-AWP-06")]) == 0
+}
+
+# 共有の Deny は Sid を持たない（deployment-identity/ADR-0201 決定5）。Sid の無い、Action が "*" で条件なしの Deny が
+# report の role と Bucket を名指せば、宣言を変えずに読み取りが通る。Sid に依る拾い方に戻ると落ちる。
+test_pass_ec2_report_reads_with_sidless_shared_deny if {
+	report_role := sprintf("%s:role/ec2-report/tabp-ec2-report", [iam])
+	report_bucket := "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an"
+	apply := array.concat(valid_apply, [{"Effect": "Deny", "Action": "*", "Resource": [report_role, report_bucket]}])
+	rcs := array.concat(
+		without(
+			plan_world([
+				{"Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy"], "Resource": report_role},
+				{"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy"], "Resource": report_bucket},
+			]),
+			apply_address,
+		),
+		[apply_rc(apply)],
+	)
+	count([m | some m in messages_for(rcs, plan_decl); contains(m, "PLAN-AWP-06")]) == 0
+}
+
+# report の ARN を名指す Deny が、条件付きか、Action を限ったものなら、根拠にならず読み取りは落ちる。
+test_violation_ec2_report_reads_with_ineligible_deny if {
+	report_role := sprintf("%s:role/ec2-report/tabp-ec2-report", [iam])
+	every s in [
+		{"Effect": "Deny", "Action": "*", "Resource": [report_role], "Condition": {"Bool": {"aws:SecureTransport": "false"}}},
+		{"Effect": "Deny", "Action": "iam:DeleteRole", "Resource": [report_role]},
+	] {
+		rcs := array.concat(
+			without(plan_world([{"Effect": "Allow", "Action": "iam:GetRole", "Resource": report_role}]), apply_address),
+			[apply_rc(array.concat(valid_apply, [s]))],
+		)
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:getrole を %s に許しています", [plan_inline_address, report_role]), messages_for(rcs, plan_decl))
+	}
 }
 
 # security の apply の CloudTrail の SLR の読み取りは通り、dev の apply では落ちる。
