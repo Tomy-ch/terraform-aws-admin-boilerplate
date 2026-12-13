@@ -1944,3 +1944,183 @@ test_violation_declared_cross_account_reader_bucket_wide_prefix if {
 test_violation_reader_prefix_outside_declaration if {
 	"[PLAN-KMS-12]" in cross_ids([root, reader_statement], {})
 }
+
+# --- 払い出す鍵（kms_key_policy.provisioned。state-backend/ADR-0002 決定7） ---
+# 作成時から最終の Key Policy を aws_kms_key の policy に持つ。管理は名指しの role、委任は break-glass に限った回復の1文。
+
+prov_state := "module.state_backend.module.service_backend.aws_kms_key.state"
+
+prov_output := "module.state_backend.module.service_backend.aws_kms_key.output"
+
+prov_owned := {"aws_kms_key": {"policy": [prov_state, prov_output]}}
+
+prov_decl := {prov_state: "state", prov_output: "output"}
+
+prov_admin := {
+	"Sid": "ApplyIdentityKeyAdministration",
+	"Effect": "Allow",
+	"Principal": {"AWS": ["arn:aws:iam::111111111111:role/tabp-dev-ci-apply-identity"]},
+	"Action": ["kms:CreateAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy"],
+	"Resource": "*",
+}
+
+prov_read := {
+	"Sid": "PlanRoleRead",
+	"Effect": "Allow",
+	"Principal": {"AWS": ["arn:aws:iam::111111111111:role/tabp-dev-ci-plan"]},
+	"Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"],
+	"Resource": "*",
+}
+
+prov_recovery := {
+	"Sid": "BreakGlassKeyRecovery",
+	"Effect": "Allow",
+	"Principal": {"AWS": "arn:aws:iam::111111111111:root"},
+	"Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy"],
+	"Resource": "*",
+	"Condition": {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"}},
+}
+
+prov_crypto := {
+	"Sid": "ServiceApplyViaS3",
+	"Effect": "Allow",
+	"Principal": {"AWS": ["arn:aws:iam::111111111111:role/tabp-dev-ci-service-apply"]},
+	"Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+	"Resource": "*",
+	"Condition": object.union(via_s3_service, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"]}}),
+}
+
+prov_reader := {
+	"Sid": "PermissionSetsViaS3Read0",
+	"Effect": "Allow",
+	"Principal": {"AWS": "*"},
+	"Action": "kms:Decrypt",
+	"Resource": "*",
+	"Condition": {
+		"StringEquals": {"kms:CallerAccount": "111111111111", "kms:ViaService": "s3.ap-northeast-1.amazonaws.com"},
+		"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-terraform-plan_*"},
+		"StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/*"]},
+	},
+}
+
+good_prov := [prov_admin, prov_read, prov_recovery, prov_crypto]
+
+prov_key(address, statements) := fixture.doc("aws_kms_key", address, "policy", {"Version": "2012-10-17", "Statement": statements})
+
+prov_indexed(address) := replace(address, ".module.service_backend.", ".module.service_backend[0].")
+
+prov_deny_with(docs, owned, decl) := found if {
+	found := p.deny with input as fixture.plan(array.concat([key_policy([root, via_s3])], docs))
+		with data.policy_plan.inline_owned_documents as owned
+		with data.policy_plan.kms_key_policy.provisioned as decl
+}
+
+prov_deny(docs) := prov_deny_with(docs, prov_owned, prov_decl)
+
+prov_ids(statements) := {substring(m, 0, 13) | some m in prov_deny([prov_key(prov_indexed(prov_state), statements)])}
+
+test_pass_provisioned_state_key if {
+	count(prov_deny([prov_key(prov_indexed(prov_state), good_prov)])) == 0
+}
+
+test_pass_provisioned_output_key if {
+	count(prov_deny([prov_key(prov_indexed(prov_output), array.concat(good_prov, [prov_reader]))])) == 0
+}
+
+test_violation_provisioned_recovery_without_condition if {
+	ids := prov_ids([prov_admin, prov_read, without(prov_recovery, "/Condition"), prov_crypto])
+	ids == {"[PLAN-KMS-16]"}
+}
+
+test_violation_provisioned_recovery_with_decrypt if {
+	r := json.patch(prov_recovery, [{"op": "add", "path": "/Action/-", "value": "kms:Decrypt"}])
+	ids := prov_ids([prov_admin, prov_read, r, prov_crypto])
+	ids == {"[PLAN-KMS-08]", "[PLAN-KMS-16]"}
+}
+
+test_violation_provisioned_recovery_missing_action if {
+	r := json.patch(prov_recovery, [{"op": "remove", "path": "/Action/2"}])
+	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
+}
+
+test_violation_provisioned_recovery_wildcard_principal_arn if {
+	r := with_condition(prov_recovery, {"ArnLike": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/*"}})
+	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
+}
+
+test_violation_provisioned_recovery_two_principal_arns if {
+	r := with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": ["arn:aws:iam::111111111111:role/a", "arn:aws:iam::111111111111:role/b"]}})
+	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
+}
+
+test_violation_provisioned_recovery_other_account_role if {
+	r := with_condition(prov_recovery, {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"}})
+	prov_ids([prov_admin, prov_read, r, prov_crypto]) == {"[PLAN-KMS-16]"}
+}
+
+test_violation_provisioned_admin_schedules_deletion if {
+	a := json.patch(prov_admin, [{"op": "add", "path": "/Action/-", "value": "kms:ScheduleKeyDeletion"}])
+	some m in prov_deny([prov_key(prov_indexed(prov_state), [a, prov_read, prov_recovery, prov_crypto])])
+	startswith(m, "[PLAN-KMS-16]")
+	contains(m, "kms:schedulekeydeletion")
+}
+
+test_violation_provisioned_two_delegations if {
+	# 委任が1件でないとアカウントが決まらず、12 も object を限っていないと読んで落とす。
+	"[PLAN-KMS-02]" in prov_ids([prov_admin, prov_read, prov_recovery, json.patch(prov_recovery, [{"op": "replace", "path": "/Sid", "value": "Second"}]), prov_crypto])
+}
+
+test_violation_provisioned_no_delegation if {
+	"[PLAN-KMS-02]" in prov_ids([prov_admin, prov_read, prov_crypto])
+}
+
+test_violation_provisioned_state_key_with_reader if {
+	"[PLAN-KMS-01]" in prov_ids(array.concat(good_prov, [prov_reader]))
+}
+
+test_violation_provisioned_output_key_without_reader if {
+	some m in prov_deny([prov_key(prov_indexed(prov_output), good_prov)])
+	startswith(m, "[PLAN-KMS-15]")
+	contains(m, "払い出す出力の鍵")
+}
+
+test_violation_owned_key_not_provisioned if {
+	msgs := prov_deny_with([prov_key(prov_indexed(prov_state), good_prov)], prov_owned, {prov_output: "output"})
+	some m in msgs
+	startswith(m, "[PLAN-KMS-16]")
+	contains(m, "kms_key_policy.provisioned に宣言していません")
+}
+
+test_violation_provisioned_decl_shape if {
+	every bad in [
+		[],
+		{prov_state: "other"},
+		{"module.x.aws_kms_key_policy.this": "state"},
+		{"module.state_backend.module.service_backend.aws_kms_key.extra": "state"},
+	] {
+		some m in prov_deny_with([], prov_owned, bad)
+		startswith(m, "[PLAN-KMS-16] 宣言 kms_key_policy.provisioned が")
+	}
+}
+
+test_pass_provisioned_decl_empty if {
+	not fixture.has("[PLAN-KMS-16]", prov_deny_with([], {}, {}))
+}
+
+test_violation_provisioned_key_unchanged_for_created_role if {
+	key := unchanged(prov_key(prov_indexed(prov_state), good_prov))
+	role := {"address": "module.x.aws_iam_role.this[\"apply\"]", "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-service-apply", "path": "/"}, "after_unknown": {"arn": true}}}
+	some m in prov_deny([key, role])
+	startswith(m, "[PLAN-KMS-10]")
+	contains(m, prov_indexed(prov_state))
+}
+
+test_pass_provisioned_key_rewritten_for_created_role if {
+	role := {"address": "module.x.aws_iam_role.this[\"apply\"]", "type": "aws_iam_role", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-service-apply", "path": "/"}, "after_unknown": {"arn": true}}}
+	not fixture.has("[PLAN-KMS-10]", prov_deny([prov_key(prov_indexed(prov_state), good_prov), role]))
+}
+
+test_violation_provisioned_policy_unknown if {
+	k := object.union(prov_key(prov_indexed(prov_state), good_prov), {"change": {"after": {"policy": null}, "after_unknown": {"policy": true}}})
+	"[PLAN-KMS-09]" in {substring(m, 0, 13) | some m in prov_deny([k])}
+}

@@ -1028,6 +1028,7 @@
         "aws_service_access_principals": null
       }
     },
+    "inline_owned_documents": {},
     "organization_baseline": {
       "organization": "module.organization_baseline.module.organization.aws_organizations_organization.this",
       "organizational_units": {
@@ -1475,7 +1476,8 @@
       "cross_account_describers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
       "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
       "named_administrators": ["module.organization_baseline.module.ec2_report.aws_kms_key_policy.this"],
-      "named_user_statement_sids": ["BootstrapExecutorKeyAdministration"]
+      "named_user_statement_sids": ["BootstrapExecutorKeyAdministration"],
+      "provisioned": {}
     },
     "workload_roots": {
       "log-archive-workload": {
