@@ -212,6 +212,16 @@ strict_targets contains arn if {
 	some arn in root_arns(r.address, r.change.after.arn)
 }
 
+# 払い出した Bucket とその object は、読み取りを含むすべての Action を拒む（repository-wide/ADR-0604 決定16 は、本リポジトリの CI に
+# 払い出した Bucket の object の読み書きを与えない）。読み取りを除く NotAction の Deny を受けない。
+strict_targets contains arn if {
+	some r in resources
+	class_of(r.type) == "target"
+	arn_shaped(r.change.after.arn)
+	provisioned_child(r.address)
+	some arn in {r.change.after.arn, sprintf("%s/*", [r.change.after.arn])}
+}
+
 version_deletion_targets contains sprintf("%s/*", [r.change.after.arn]) if {
 	some r in resources
 	object.get(object.get(children, r.address, {}), "version_deletion", false) == true

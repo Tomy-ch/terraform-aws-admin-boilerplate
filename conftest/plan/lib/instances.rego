@@ -263,7 +263,20 @@ provisioned_module_prefixes := {regex.replace(a, `aws_kms_key\.[a-z0-9_]+$`, "")
 	some a, _ in object.get(object.get(data.policy_plan, "kms_key_policy", {}), "provisioned", {})
 }
 
-known_prefix("state_backend", prefix, _) if strip_index(prefix) in provisioned_module_prefixes
+# 払い出しの module の親（state-backend の instance の接頭辞）が、そのファイルの root の instance であるときだけ外す。
+known_prefix("state_backend", prefix, root) if {
+	strip_index(prefix) in provisioned_module_prefixes
+	parent := regex.replace(prefix, `module\.[a-z0-9_]+(\[[^\]]*\])?\.$`, "")
+	provisioned_parent(parent, root)
+}
+
+provisioned_parent(parent, _) if parent == sb_module
+
+provisioned_parent(parent, root) if {
+	some m in declared_members
+	m.root == root
+	m.state_backend == parent
+}
 
 known_prefix("deployment_identity", prefix, _) if prefix == di_module
 

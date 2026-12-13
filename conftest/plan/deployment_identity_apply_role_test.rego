@@ -1935,3 +1935,25 @@ test_violation_unprovisioned_child_absent if {
 	d := with_child("module.state_backend.module.extra.aws_s3_bucket.this", {"suffixes": ["/*"]})
 	fixture.has("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の module.state_backend.module.extra.aws_s3_bucket.this が入力にありません", messages_for(world(valid_statements), d))
 }
+
+svc_bucket_arn := "arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an"
+
+svc_bucket_rc := res("aws_s3_bucket", "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", {"arn": svc_bucket_arn, "id": "svc-id"})
+
+svc_child_decl := with_child("module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", {"suffixes": ["/*"]})
+
+strict_msg(arn) := sprintf("[PLAN-APPLY-03] apply の role %q が、%s へのすべての Action（*）を条件なしの Deny で拒んでいません", [apply_policy_address, arn])
+
+test_violation_provisioned_bucket_read_not_denied if {
+	s := array.concat(valid_statements, [{"Effect": "Deny", "NotAction": ["s3:GetObject", "s3:ListBucket"], "Resource": [svc_bucket_arn, sprintf("%s/*", [svc_bucket_arn])]}])
+	msgs := messages_for(array.concat(world(s), [svc_bucket_rc]), svc_child_decl)
+	strict_msg(svc_bucket_arn) in msgs
+	strict_msg(sprintf("%s/*", [svc_bucket_arn])) in msgs
+}
+
+test_pass_provisioned_bucket_all_denied if {
+	s := array.concat(valid_statements, [{"Effect": "Deny", "Action": "*", "Resource": [svc_bucket_arn, sprintf("%s/*", [svc_bucket_arn])]}])
+	msgs := messages_for(array.concat(world(s), [svc_bucket_rc]), svc_child_decl)
+	not strict_msg(svc_bucket_arn) in msgs
+	not strict_msg(sprintf("%s/*", [svc_bucket_arn])) in msgs
+}

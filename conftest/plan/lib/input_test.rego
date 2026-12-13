@@ -554,3 +554,9 @@ test_violation_undeclared_module_with_the_same_marker if {
 test_violation_provisioned_module_without_declaration if {
 	"module.state_backend.module.service_backend[0]." in undeclared_prefixes("module.state_backend.module.service_backend[0].", {})
 }
+
+test_violation_provisioned_module_under_unknown_parent if {
+	# 親の接頭辞が、そのファイルの root の state-backend の instance でなければ外さない。
+	other := {"module.state_backend_other.module.service_backend.aws_kms_key.state": "state"}
+	"module.state_backend_other.module.service_backend[0]." in undeclared_prefixes("module.state_backend_other.module.service_backend[0].", other)
+}

@@ -133,6 +133,13 @@ resource "aws_kms_key" "state" {
   bypass_policy_lockout_safety_check = false
   policy                             = local.state_key_policy
 
+  lifecycle {
+    # 回復の委任は鍵のアカウントの root に置くので、別のアカウントの role では回復の経路が成り立たない（state-backend/ADR-0002 決定7）。
+    precondition {
+      condition     = startswith(var.break_glass_role_arn, "arn:${local.partition}:iam::${local.account}:role/")
+      error_message = "break_glass_role_arn が、鍵と同じ partition とアカウントの role ではありません。"
+    }
+  }
 }
 
 resource "aws_kms_key" "output" {

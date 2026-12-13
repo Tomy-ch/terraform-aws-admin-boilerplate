@@ -46,10 +46,15 @@ state_statements := [
 ]
 
 # internal/plan-output の Bucket Policy と同じ形の書き込みと削除の文。
-output_statements(name, writer) := [
+output_statements(name, writer, prefixes) := [
 	{"Sid": "DenyObjectWriteByOthers", "Effect": "Deny", "Principal": "*", "Action": ["s3:PutObject", "s3:ReplicateObject"], "Resource": sprintf("%s/*", [arn(name)]), "Condition": {"ArnNotEquals": {"aws:PrincipalArn": [writer]}}},
 	{"Sid": "DenyObjectDeletion", "Effect": "Deny", "Principal": "*", "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:ReplicateDelete"], "Resource": sprintf("%s/*", [arn(name)])},
+	{"Sid": "DenyObjectWriteOutsidePrefixes0", "Effect": "Deny", "Principal": "*", "Action": ["s3:PutObject", "s3:ReplicateObject"], "NotResource": [sprintf("%s/%s*", [arn(name), x]) | some x in prefixes], "Condition": {"ArnEquals": {"aws:PrincipalArn": writer}}},
 ]
+
+plan_out := output_statements(plan_name, role("plan"), ["branch/", "pr/"])
+
+apply_out := output_statements(apply_name, role("apply"), ["apply/"])
 
 bucket(mod, name) := {"address": sprintf("%smodule.%s.aws_s3_bucket.this", [pre, mod]), "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {"bucket": name}, "after_unknown": {"arn": true, "id": true}}}
 
@@ -63,7 +68,7 @@ world(state, plan_out, apply_out) := [
 	bucket_policy("s3", state), bucket_policy("plan_output", plan_out), bucket_policy("apply_output", apply_out),
 ]
 
-good := world(state_statements, output_statements(plan_name, role("plan")), output_statements(apply_name, role("apply")))
+good := world(state_statements, plan_out, apply_out)
 
 owned := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [concat("", [pre_decl, "aws_kms_key.state"]), concat("", [pre_decl, "aws_kms_key.output"])]}}}}
 
@@ -81,9 +86,9 @@ replace_at(xs, i, x) := array.concat(array.concat(array.slice(xs, 0, i), [x]), a
 
 remove_at(xs, i) := array.concat(array.slice(xs, 0, i), array.slice(xs, i + 1, count(xs)))
 
-state_with(i, s) := world(replace_at(state_statements, i, s), output_statements(plan_name, role("plan")), output_statements(apply_name, role("apply")))
+state_with(i, s) := world(replace_at(state_statements, i, s), plan_out, apply_out)
 
-state_without(i) := world(remove_at(state_statements, i), output_statements(plan_name, role("plan")), output_statements(apply_name, role("apply")))
+state_without(i) := world(remove_at(state_statements, i), plan_out, apply_out)
 
 test_pass_provisioned_buckets if {
 	count(messages(good)) == 0
@@ -144,8 +149,8 @@ test_violation_state_writers_missing_action if {
 }
 
 test_violation_output_writer_exception_other_role if {
-	o := output_statements(plan_name, sprintf("arn:aws:iam::%s:role/tabp-dev-ci-plan", [acct]))
-	msgs := messages(world(state_statements, o, output_statements(apply_name, role("apply"))))
+	o := output_statements(plan_name, sprintf("arn:aws:iam::%s:role/tabp-dev-ci-plan", [acct]), ["branch/", "pr/"])
+	msgs := messages(world(state_statements, o, apply_out))
 	some m in msgs
 	contains(m, "サービス基盤の role でない arn:aws:iam::111111111111:role/tabp-dev-ci-plan があります")
 }
@@ -181,34 +186,78 @@ test_violation_apply_outside_contract if {
 # --- 04 ---
 
 test_violation_output_deletion_not_denied if {
-	o := [output_statements(plan_name, role("plan"))[0]]
-	msgs := messages(world(state_statements, o, output_statements(apply_name, role("apply"))))
-	sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.plan_output.aws_s3_bucket_policy.this が、すべての主体の object の削除（s3:DeleteObject・s3:DeleteObjectVersion）を条件なしで拒否していません", [pre_decl]) in msgs
+	o := [plan_out[0], plan_out[2]]
+	msgs := messages(world(state_statements, o, apply_out))
+	sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.plan_output.aws_s3_bucket_policy.this が、すべての主体の object の削除（s3:DeleteObject・s3:DeleteObjectVersion・s3:ReplicateDelete）を条件なしで拒否していません", [pre_decl]) in msgs
 }
 
 test_violation_output_deletion_with_condition if {
-	d := json.patch(output_statements(apply_name, role("apply"))[1], [{"op": "add", "path": "/Condition", "value": {"ArnNotEquals": {"aws:PrincipalArn": [role("apply")]}}}])
-	o := [output_statements(apply_name, role("apply"))[0], d]
-	msgs := messages(world(state_statements, output_statements(plan_name, role("plan")), o))
+	d := json.patch(apply_out[1], [{"op": "add", "path": "/Condition", "value": {"ArnNotEquals": {"aws:PrincipalArn": [role("apply")]}}}])
+	o := [apply_out[0], d, apply_out[2]]
+	msgs := messages(world(state_statements, plan_out, o))
 	some m in msgs
 	contains(m, "apply_output.aws_s3_bucket_policy.this が、すべての主体の object の削除")
 }
 
 test_violation_output_writer_other_service_role if {
-	o := output_statements(apply_name, role("plan"))
-	msgs := messages(world(state_statements, output_statements(plan_name, role("plan")), o))
+	o := output_statements(apply_name, role("plan"), ["apply/"])
+	msgs := messages(world(state_statements, plan_out, o))
 	some m in msgs
 	contains(m, "サービス基盤の apply の role の外に拒否する文が 0 件")
 }
 
-# --- 05 ---
-
-stray_policy(name) := {"address": "module.x.aws_s3_bucket_policy.stray", "type": "aws_s3_bucket_policy", "change": {"actions": ["create"], "after": {"bucket": name, "policy": json.marshal({"Version": "2012-10-17", "Statement": []})}, "after_unknown": {}}}
-
-test_violation_stray_policy_on_provisioned_bucket if {
-	"[PLAN-SVB-05] p.json: module.x.aws_s3_bucket_policy.stray が、払い出しの Bucket を指しています。払い出しの Bucket の Bucket Policy は、その Bucket を作る module のものだけにします" in messages(array.concat(good, [stray_policy(apply_name)]))
+test_violation_bucket_policy_with_allow if {
+	allow := {"Sid": "AllowRead", "Effect": "Allow", "Principal": {"AWS": sprintf("arn:aws:iam::%s:role/tabp-dev-ci-plan", [acct])}, "Action": "s3:GetObject", "Resource": sprintf("%s/*", [arn(state_name)])}
+	msgs := messages(world(array.concat(state_statements, [allow]), plan_out, apply_out))
+	sprintf("[PLAN-SVB-01] p.json: 払い出しの Bucket Policy %smodule.s3.aws_s3_bucket_policy.this が Deny でない文 AllowRead を持ちます", [pre_decl]) in msgs
 }
 
-test_pass_stray_policy_on_other_bucket if {
-	not fixture.has("[PLAN-SVB-05]", messages(array.concat(good, [stray_policy("other-bucket")])))
+test_violation_output_writer_condition_extra_key if {
+	w := json.patch(plan_out[0], [{"op": "add", "path": "/Condition/ArnNotEquals/aws:SourceVpce", "value": "vpce-1"}])
+	msgs := messages(world(state_statements, [w, plan_out[1], plan_out[2]], apply_out))
+	some m in msgs
+	contains(m, "サービス基盤の plan の role の外に拒否する文が 0 件")
 }
+
+test_violation_output_prefix_confinement_absent if {
+	msgs := messages(world(state_statements, [plan_out[0], plan_out[1]], apply_out))
+	some m in msgs
+	contains(m, "サービス基盤の plan の role の")
+	contains(m, "の外への書き込みを拒否する文が 0 件")
+}
+
+test_violation_output_prefix_confinement_wide if {
+	wide := json.patch(apply_out[2], [{"op": "replace", "path": "/NotResource", "value": [sprintf("%s/*", [arn(apply_name)])]}])
+	msgs := messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], wide]))
+	some m in msgs
+	contains(m, "サービス基盤の apply の role の")
+}
+
+test_violation_output_deletion_without_replicate_delete if {
+	d := json.patch(plan_out[1], [{"op": "replace", "path": "/Action", "value": ["s3:DeleteObject", "s3:DeleteObjectVersion"]}])
+	"[PLAN-SVB-04]" in ids(world(state_statements, [plan_out[0], d, plan_out[2]], apply_out))
+}
+
+creating(rcs) := [rc |
+	some x in rcs
+	rc := creating_one(x)
+]
+
+creating_one(x) := json.patch(x, [{"op": "replace", "path": "/change/after/policy", "value": null}, {"op": "replace", "path": "/change/after_unknown", "value": {"policy": true}}]) if x.type == "aws_s3_bucket_policy"
+
+creating_one(x) := x if x.type != "aws_s3_bucket_policy"
+
+test_pass_policies_unknown_while_creating_buckets if {
+	not fixture.has("[PLAN-SVB-00]", messages(creating(good)))
+}
+
+test_violation_policy_unknown_without_creating_bucket if {
+	rcs := [y | some x in creating(good); y := updating_bucket(x)]
+	some m in messages(rcs)
+	startswith(m, "[PLAN-SVB-00]")
+	contains(m, "aws_s3_bucket_policy.this が入力に無いか")
+}
+
+updating_bucket(x) := json.patch(x, [{"op": "replace", "path": "/change/actions", "value": ["update"]}]) if x.type == "aws_s3_bucket"
+
+updating_bucket(x) := x if x.type != "aws_s3_bucket"

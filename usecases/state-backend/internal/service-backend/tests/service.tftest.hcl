@@ -349,3 +349,27 @@ run "break_glass_role_arn_rejects_user" {
 
   expect_failures = [var.break_glass_role_arn]
 }
+
+run "service_role_arns_not_ci_roles" {
+  command = plan
+
+  variables {
+    service_role_arns = {
+      plan   = "arn:aws:iam::123456789012:role/tabp-dev-ci-plan"
+      apply  = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply"
+      unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock"
+    }
+  }
+
+  expect_failures = [var.service_role_arns]
+}
+
+run "break_glass_role_in_other_account" {
+  command = plan
+
+  variables {
+    break_glass_role_arn = "arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"
+  }
+
+  expect_failures = [aws_kms_key.state]
+}

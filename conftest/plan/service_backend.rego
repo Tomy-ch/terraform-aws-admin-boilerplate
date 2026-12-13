@@ -90,11 +90,40 @@ denies(body) := [s | some s in lib.statements(body); s.Effect == "Deny"; s.Princ
 
 # --- 00: 入力 ---
 
+policy_bucket := {"s3": "module.s3", "plan_output": "module.plan_output", "apply_output": "module.apply_output"}
+
+# 払い出しの Bucket を作る plan では、Bucket Policy は Bucket の ARN を持つので plan で決まらない（resource_policy_exclusive の 02
+# と同じ扱い）。その plan では、Bucket を作り Bucket Policy が決まらないときだけ、文書を読まずに通す。
+creating_policy(m, kind) if {
+	pol := change_at(m.path, concat("", [m.prefix, policy_bucket[kind], ".aws_s3_bucket_policy.this"]))
+	object.get(object.get(pol.change, "after_unknown", {}), "policy", false) == true
+	"create" in change_at(m.path, concat("", [m.prefix, policy_bucket[kind], ".aws_s3_bucket.this"])).change.actions
+}
+
 deny contains msg if {
 	some m in modules
-	some a in [state_policy(m), output_policy(m, "plan_output"), output_policy(m, "apply_output"), state_key(m)]
+	some kind, mod in policy_bucket
+	a := concat("", [m.prefix, mod, ".aws_s3_bucket_policy.this"])
 	not doc_at(m.path, a)
+	not creating_policy(m, kind)
 	msg := sprintf("[PLAN-SVB-00] %s: 払い出しの %s が入力に無いか、文書として読めません", [m.path, a])
+}
+
+deny contains msg if {
+	some m in modules
+	not doc_at(m.path, state_key(m))
+	msg := sprintf("[PLAN-SVB-00] %s: 払い出しの %s が入力に無いか、文書として読めません", [m.path, state_key(m)])
+}
+
+# 同じ アカウントの主体には Bucket Policy の Allow だけで権限が付く。払い出しの Bucket Policy は Deny だけを持つ。
+deny contains msg if {
+	some m in modules
+	some _, mod in policy_bucket
+	a := concat("", [m.prefix, mod, ".aws_s3_bucket_policy.this"])
+	body := doc_at(m.path, a)
+	some s in lib.statements(body)
+	s.Effect != "Deny"
+	msg := sprintf("[PLAN-SVB-01] %s: 払い出しの Bucket Policy %s が Deny でない文 %v を持ちます", [m.path, a, object.get(s, "Sid", "(Sid なし)")])
 }
 
 deny contains msg if {
@@ -186,10 +215,10 @@ deny contains msg if {
 	count([s |
 		some s in denies(body)
 		not s.Condition
-		{"s3:deleteobject", "s3:deleteobjectversion"} - actions(s) == set()
+		{"s3:deleteobject", "s3:deleteobjectversion", "s3:replicatedelete"} - actions(s) == set()
 		s.Resource == sprintf("%s/*", [arn])
 	]) == 0
-	msg := sprintf("[PLAN-SVB-04] %s: 払い出しの出力の Bucket の Bucket Policy %s が、すべての主体の object の削除（s3:DeleteObject・s3:DeleteObjectVersion）を条件なしで拒否していません", [m.path, output_policy(m, kind)])
+	msg := sprintf("[PLAN-SVB-04] %s: 払い出しの出力の Bucket の Bucket Policy %s が、すべての主体の object の削除（s3:DeleteObject・s3:DeleteObjectVersion・s3:ReplicateDelete）を条件なしで拒否していません", [m.path, output_policy(m, kind)])
 }
 
 output_writer := {"plan_output": "plan", "apply_output": "apply"}
@@ -204,32 +233,28 @@ deny contains msg if {
 		{"s3:putobject", "s3:replicateobject"} - actions(s) == set()
 		s.Resource == sprintf("%s/*", [arn])
 		object.keys(s.Condition) == {"ArnNotEquals"}
+		object.keys(s.Condition.ArnNotEquals) == {"aws:PrincipalArn"}
 		principal_condition(s, "ArnNotEquals") == {service_role(m, role)}
 	])
 	n != 1
 	msg := sprintf("[PLAN-SVB-04] %s: 払い出しの出力の Bucket の Bucket Policy %s に、object の書き込みをサービス基盤の %s の role の外に拒否する文が %d 件です（1件を期待）", [m.path, output_policy(m, kind), role, n])
 }
 
-# --- 05: Bucket Policy の排他 ---
-
-expected_policies(path) := {a |
-	some m in modules
-	m.path == path
-	some a in [state_policy(m), output_policy(m, "plan_output"), output_policy(m, "apply_output")]
-}
-
-provisioned_bucket_names(path) := {n |
-	some m in modules
-	m.path == path
-	some a in [state_bucket(m), output_bucket(m, "plan_output"), output_bucket(m, "apply_output")]
-	n := change_at(path, a).change.after.bucket
-	is_string(n)
-}
+# 書き手を自分の接頭辞の外への書き込みで閉じ込める（state-backend/ADR-0201 決定8 の形。plan は pr/・branch/、apply は apply/）。
+output_prefixes := {"plan_output": ["pr/", "branch/"], "apply_output": ["apply/"]}
 
 deny contains msg if {
-	some c in lib.changes
-	c.rc.type == "aws_s3_bucket_policy"
-	not lib.strip_index(c.rc.address) in expected_policies(c.path)
-	object.get(c.rc.change.after, "bucket", null) in provisioned_bucket_names(c.path)
-	msg := sprintf("[PLAN-SVB-05] %s: %s が、払い出しの Bucket を指しています。払い出しの Bucket の Bucket Policy は、その Bucket を作る module のものだけにします", [c.path, c.rc.address])
+	some m in modules
+	some kind, role in output_writer
+	body := doc_at(m.path, output_policy(m, kind))
+	arn := bucket_arn(m, output_bucket(m, kind))
+	want := {sprintf("%s/%s*", [arn, p]) | some p in output_prefixes[kind]}
+	n := count([s |
+		some s in denies(body)
+		s.Condition == {"ArnEquals": {"aws:PrincipalArn": service_role(m, role)}}
+		{"s3:putobject", "s3:replicateobject"} - actions(s) == set()
+		{o | some o in lib.as_array(s.NotResource)} == want
+	])
+	n != 1
+	msg := sprintf("[PLAN-SVB-04] %s: 払い出しの出力の Bucket の Bucket Policy %s に、サービス基盤の %s の role の %v の外への書き込みを拒否する文が %d 件です（1件を期待）", [m.path, output_policy(m, kind), role, sort(want), n])
 }

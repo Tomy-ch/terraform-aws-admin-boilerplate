@@ -592,4 +592,11 @@ override_resource {
 
 run "policy_input" {
   command = plan
+
+  # 払い出す鍵と Bucket の検査（plan.kms_key_policy の 16、plan.service_backend）が何も見ずに通らないよう、dev と sandbox の
+  # instance が払い出すことを固定する。
+  assert {
+    condition     = module.state_backend_dev.service_bucket_names != null && module.state_backend_sandbox.service_bucket_names != null
+    error_message = "reference の dev か sandbox の instance が払い出していません（provision_service = true を外すと、払い出しの検査が入力を失います）。"
+  }
 }

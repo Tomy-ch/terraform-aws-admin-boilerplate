@@ -46,8 +46,8 @@ state Bucket の完全な名前は `<project>-<env>-tfstate-<account_id>-<region
 | `plan_output_bucket_name` | 人が確かめるときの参照。CI の plan と apply の job は、同じ名前を `scripts/tf-local` の `bucket -kind tfplan` で組む（規則の一致は `tf-local` のテストが見る） |
 | `plan_output_bucket_arn` | [`deployment-identity`](../deployment-identity/README.md)。plan の role の書き込みと、Bucket の設定の Resource を絞る |
 | `apply_output_bucket_arn` | [`deployment-identity`](../deployment-identity/README.md)。workload root の apply の出力の Bucket の作成と設定と、apply の role の書き込みの Resource を絞る。Bucket の resource の属性を返す |
-| `service_bucket_names` | [`deployment-identity`](../deployment-identity/README.md)。払い出しの3つの Bucket の権限の Resource を、この名前から組む。Bucket を作る module の名前の定義をそのまま返し、role と鍵に依らずに plan で決まる。`provision_service` が `false` なら `null` |
-| `service_key_alias_names` | [`deployment-identity`](../deployment-identity/README.md)。払い出す鍵の alias の作成の Resource を、この名前から組む。`provision_service` が `false` なら `null` |
+| `service_bucket_names` | 払い出しの3つの Bucket の権限の Resource を、この名前から組むための出力（[`deployment-identity`](../deployment-identity/README.md) の払い出しの CI の role の配線が使う。その配線は未作成）。Bucket を作る module の名前の定義をそのまま返し、role と鍵に依らずに plan で決まる。`provision_service` が `false` なら `null` |
+| `service_key_alias_names` | 払い出す鍵の alias の作成の Resource を、この名前から組むための出力（同じく未作成の配線が使う）。`provision_service` が `false` なら `null` |
 | `service_state_key_arn` | 払い出しの引き渡し（repository-wide/ADR-0605 決定7・8）。`provision_service` が `false` なら `null` |
 | `service_output_key_arn` | 人が確かめるときの参照。`provision_service` が `false` なら `null` |
 
