@@ -28,6 +28,15 @@ variables {
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
   provision_service            = false
+  organization = {
+    id                       = "o-exampleorg1"
+    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+    member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+    policy_types             = ["SERVICE_CONTROL_POLICY"]
+  }
 }
 
 run "outputs" {
@@ -139,6 +148,22 @@ run "ec2_report_wiring" {
   }
 }
 
+run "organization_wiring" {
+  command = apply
+
+  assert {
+    condition = {
+      for st in jsondecode(module.github_oidc.governance_read_3_policy).Statement : st.Sid => st.Resource
+      if endswith(st.Sid, "ByArn")
+      } == {
+      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
+      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"]
+      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111"]
+    }
+    error_message = "organization の OU・管理アカウントとメンバー・policy の ARN が、内部の module の read-3 へ渡っていません。"
+  }
+}
+
 run "ec2_report_manage_role_arn_null_without_input" {
   command = plan
 
@@ -169,6 +194,7 @@ run "wiring" {
   variables {
     project                      = "t4bp"
     env                          = "dev"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::t4bp-dev-tfstate-123456789012-ap-northeast-1-an"
@@ -252,6 +278,7 @@ run "object_lock_wiring" {
 
   variables {
     env                          = "log-archive"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -292,6 +319,7 @@ run "management_account_id_wiring" {
 
   variables {
     env                          = "log-archive"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -319,6 +347,7 @@ run "security_tooling_boundary_wiring" {
 
   variables {
     env                          = "security"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-security-tfstate-111111111111-ap-northeast-1-an"
@@ -350,6 +379,7 @@ run "audit_evidence_boundary_wiring" {
 
   variables {
     env                          = "log-archive"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
@@ -379,6 +409,7 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   variables {
     env                          = "sandbox"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
@@ -408,6 +439,7 @@ run "image_registry_boundary_in_stg" {
 
   variables {
     env                          = "stg"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-stg-tfstate-111111111111-ap-northeast-1-an"
@@ -437,6 +469,7 @@ run "image_registry_boundary_in_prd" {
 
   variables {
     env                          = "prd"
+    organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     state_bucket_arn             = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"

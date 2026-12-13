@@ -140,7 +140,8 @@ resource "aws_iam_policy" "governance_read" {
   })
 }
 
-# 委任管理者の指定の読み取り。管理アカウントの plan と apply-identity の role に付ける（deployment-identity/ADR-0201 決定7・21）。
+# 委任管理者の指定と、既存の組織の構成物の読み取り。管理アカウントの plan と apply-identity の role に付ける
+# （deployment-identity/ADR-0201 決定4・7・21）。
 resource "aws_iam_policy" "governance_read_3" {
   count = local.management ? 1 : 0
 
@@ -148,6 +149,19 @@ resource "aws_iam_policy" "governance_read_3" {
   policy = jsonencode(local.governance_read_3_document)
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = var.organization == null || startswith(var.organization.management_account_arn, "${local.org_arn_prefix}:")
+      error_message = "organization の ARN が、この role と同じ partition の管理アカウントのものではありません。organization-baseline の organization を渡してください。"
+    }
+
+    # customer managed policy の上限（空白を除いて 6,144 文字）。
+    precondition {
+      condition     = length(jsonencode(local.governance_read_3_document)) <= 6144
+      error_message = "governance-read-3 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
 }
 
 # 統制の policy の本文を jsonencode する前の構造。本文は1要素でも plan で決まらないと全体が決まらないが、構造は要素ごとに

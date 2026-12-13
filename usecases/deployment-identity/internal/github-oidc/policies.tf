@@ -157,13 +157,18 @@ locals {
   # 統制の構成物（organization-baseline）は管理アカウントの identity root だけが持つ（deployment-identity/ADR-0201 決定3）。
   management = var.env == "admin"
 
-  # 組織の ID は作る前に決まらないので、Organizations の ARN は pattern で書く（deployment-identity/ADR-0201 決定4）。
+  # 作る前の構成物は組織の ID が決まらないので、その Organizations の ARN は pattern で書く（deployment-identity/ADR-0201 決定4）。
   org_arn_prefix = "arn:${data.aws_partition.current.partition}:organizations::${data.aws_caller_identity.current.account_id}"
   org_root_arns  = ["${local.org_arn_prefix}:root/o-*/r-*"]
   org_ou_arns    = ["${local.org_arn_prefix}:ou/o-*/ou-*"]
   org_policy_arn = "${local.org_arn_prefix}:policy/o-*/*/p-*"
   # メンバーアカウントの ID は作るまで決まらない。
-  org_account_arns                         = ["${local.org_arn_prefix}:account/o-*/*"]
+  org_account_arns = ["${local.org_arn_prefix}:account/o-*/*"]
+  # 既存の OU・アカウント・policy は、organization-baseline の出力の完全な ARN で読む（決定4）。
+  # 並びは key の順（values）。sort と try は、1要素でも plan で決まらないと全体を決めないので使わない。
+  org_existing_ous                         = var.organization == null ? [] : values(var.organization.organizational_unit_arns)
+  org_existing_account                     = var.organization == null ? [] : concat([var.organization.management_account_arn], values(var.organization.member_account_arns))
+  org_existing_policy                      = var.organization == null ? [] : values(var.organization.policy_arns)
   member_account_emails_parameter_arn      = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/member-account-emails"
   identity_center_principals_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/identity-center-principals"
   # アカウントの ID の一覧は、organization-baseline が parameter に書き、RAM で組織へ共有する（repository-wide/ADR-0605）。
@@ -232,7 +237,7 @@ locals {
   governance_read_2_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_2_policy_name}"] : a if local.management]
   # 委任管理者の指定の読み取りは、plan と apply-identity の role が共有する3つ目の読み取りの policy に置く（決定7・21）。
   governance_read_3_policy_name = "${var.name_prefix}-ci-governance-read-3"
-  governance_read_3_document    = { Version = "2012-10-17", Statement = local.delegated_admin_read_3_statements }
+  governance_read_3_document    = { Version = "2012-10-17", Statement = concat(local.delegated_admin_read_3_statements, local.organization_read_statements) }
   governance_read_3_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_3_policy_name}"] : a if local.management]
   shared_read_policy_arns       = concat(local.governance_read_policy_arns, local.governance_read_2_policy_arns, local.governance_read_3_policy_arns, local.service_read_policy_arns)
   # IAM Identity Center の permission set と割当の作成と設定と読み取り（決定7・21）。
@@ -1262,6 +1267,22 @@ locals {
     # 評価されるので、作成の直後の Read と、消えた role の refresh のために両方の ARN を与える。
     [for s in [{ Sid = "ReadGuardDutyServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = [local.guardduty_slr_arn, "${local.iam_arn_prefix}:role/AWSServiceRoleForAmazonGuardDuty"] }] : s if local.baseline_supported],
   ) : s if local.management]
+  # 既存の OU・アカウント・policy の完全な ARN の読み取り（決定4・21）。
+  organization_read_statements = [for s in [
+    {
+      Sid      = "ReadOrganizationalUnitsByArn"
+      Effect   = "Allow"
+      Action   = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
+      Resource = local.org_existing_ous
+    },
+    {
+      Sid      = "ReadOrganizationPoliciesByArn"
+      Effect   = "Allow"
+      Action   = ["organizations:DescribePolicy", "organizations:ListTagsForResource", "organizations:ListTargetsForPolicy"]
+      Resource = local.org_existing_policy
+    },
+    { Sid = "ReadMemberAccountsByArn", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = local.org_existing_account },
+  ] : s if local.management && length(s.Resource) > 0]
   # 使うリージョンの外の拒否を policy の中にも置き、付けた時点から、inline policy と -governance-2 の Deny を待たずに効かせる。
   delegated_admin_read_3_statements = concat(
     local.delegated_admin_read_statements,
@@ -2271,6 +2292,11 @@ locals {
   ]
   # 検証の role にだけ置く Deny。複製の rule の Resource（rule/<接頭辞>*-…）の * は / にも当たり、custom event bus の rule
   # （rule/<bus>/<rule>）に届く。掃除の role は events の Allow を持たないので、置かない。
+  # ops-notification の期待残存の宣言は us-east-1 でも鍵を走査するので、検証の role だけに us-east-1 の鍵の読み取りを条件なしで与える
+  # （決定13 の R1）。掃除の role と Config の検証の role には置かない。
+  integration_only_allow_statements = local.ops_notification_replica_east ? [
+    { Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.ops_notification_replica_east_key_arn },
+  ] : []
   integration_only_deny_statements = [
     { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:events:*:${data.aws_caller_identity.current.account_id}:rule/*/*" },
   ]
@@ -2309,9 +2335,10 @@ locals {
   ])
 
   # inline policy の中の文の並び。表と文の Sid の集合の一致は、aws_iam_role_policy.this の precondition が見る。
-  integration_sid_order = [
+  integration_sid_order = [for sid in local.integration_sid_order_all : sid if sid != "ReadEastKeys" || local.ops_notification_replica_east]
+  integration_sid_order_all = [
     "ListAllMyBuckets", "DenyResidentBuckets",
-    "CreateReplicaKeys", "ReadKeys", "ListKeys", "ListKeyAliases",
+    "CreateReplicaKeys", "ReadKeys", "ReadEastKeys", "ListKeys", "ListKeyAliases",
     "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass",
     "IamListRoles", "DenyResidentIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
@@ -2345,7 +2372,7 @@ locals {
     for k in sort(keys(local.replica_policies)) : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-${k}" if local.replica_policies[k].role == role && local.integration
   ] }
   # 同じ Sid の文は1つに畳む（複数の usecase が同じ service の常駐を守る Deny を持つ）。字面が違えば precondition が落とす。
-  integration_statement_json_by_sid = { for s in concat(local.integration_common_statements, flatten([for u in local.replica_inline_usecases.integration : local.replica_usecases[u].integration]), flatten([for u, c in local.replica_usecases : c.deny]), local.integration_only_deny_statements) : s.Sid => jsonencode(s)... }
+  integration_statement_json_by_sid = { for s in concat(local.integration_common_statements, flatten([for u in local.replica_inline_usecases.integration : local.replica_usecases[u].integration]), flatten([for u, c in local.replica_usecases : c.deny]), local.integration_only_allow_statements, local.integration_only_deny_statements) : s.Sid => jsonencode(s)... }
   cleanup_statement_json_by_sid     = { for s in concat(local.cleanup_common_statements, flatten([for u in local.replica_inline_usecases.cleanup : local.replica_usecases[u].cleanup]), flatten([for u, c in local.replica_usecases : c.deny])) : s.Sid => jsonencode(s)... }
   integration_statement_by_sid      = { for sid, js in local.integration_statement_json_by_sid : sid => jsondecode(js[0]) }
   cleanup_statement_by_sid          = { for sid, js in local.cleanup_statement_json_by_sid : sid => jsondecode(js[0]) }

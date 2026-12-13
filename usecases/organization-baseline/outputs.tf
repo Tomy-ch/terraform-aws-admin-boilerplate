@@ -55,3 +55,8 @@ output "ec2_report" {
     key_alias_name = module.ec2_report.key_alias_name
   }
 }
+
+output "organization" {
+  description = "組織 ID、Root と管理アカウントの ARN、メンバーアカウント（env から）・OU（名前から）・policy（key から）の ARN、policy の型の集合。`deployment-identity` が統制の権限の Resource を組む。"
+  value       = module.organization.governance_arns
+}
