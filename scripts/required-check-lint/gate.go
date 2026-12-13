@@ -41,9 +41,9 @@ const (
 	// sandboxHeadEnv は、sandbox への apply の判定の step の env の HEAD_SHA。省いた形の成功元の SHA と比べる。
 	sandboxHeadEnv = "${{ github.event.pull_request.head.sha }}"
 	needsEnv       = "${{ toJSON(needs) }}"
-	// sourceContext・sourceRun・sourceBaseRef は、出所の検査の context の名前（と、その接頭辞）、その job の判定の
-	// step の run:、checkout する commit（ADR-0603 決定31）。
-	sourceContext = "deploy-source-check"
+	// sourcePrefix・sourceRun・sourceBaseRef は、宛先ごとの出所の検査の context の接頭辞、その job の判定の step の
+	// run:、checkout する commit（ADR-0603 決定31・35）。
+	sourcePrefix  = "deploy-source-check-"
 	sourceRun     = "make deploy-source-check RUNNER_MODE=host"
 	sourceBaseRef = "${{ github.event.pull_request.base.sha }}"
 
@@ -1270,14 +1270,14 @@ func planEntries(j wfJob) []string {
 	return out
 }
 
-// sourceJobFindings は、出所の検査の context（deploy-source-check と deploy-source-check-<env>）を報告する job が、
+// sourceJobFindings は、出所の検査の context（deploy-source-check-<env>）を報告する job が、
 // skip も失敗の無視もせずに、Pull Request の base の commit で make deploy-source-check を走らせる形であることを
 // 検査します（ADR-0603 決定31）。needs や if: を持つと、先行の job の失敗や条件で skip された job が、出所を調べない
 // まま required を成功として満たす。
 func sourceJobFindings(contexts []requiredchecks.Context, docs []wfDoc) []lintreport.Finding {
 	names := map[string]bool{}
 	for _, c := range contexts {
-		if c.Name == sourceContext || strings.HasPrefix(c.Name, sourceContext+"-") {
+		if strings.HasPrefix(c.Name, sourcePrefix) {
 			names[c.Name] = true
 		}
 	}

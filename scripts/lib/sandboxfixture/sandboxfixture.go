@@ -640,34 +640,6 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: make ci-line-gate RUNNER_MODE=host
 `,
-	".github/workflows/deploy-gate.yaml": `name: Deploy Gate
-
-on:
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-    branches: # branch-set: deploy-env
-      - 'admin'
-
-permissions:
-  contents: read
-
-jobs:
-  deploy-source-check:
-    runs-on: ubuntu-24.04
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@0000000000000000000000000000000000000000
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-      - name: Check the source of the deploy branch
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: make deploy-source-check RUNNER_MODE=host
-`,
 	".github/workflows/deploy-gate-admin.yaml": `name: Deploy Gate (admin)
 
 on:

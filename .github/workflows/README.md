@@ -12,7 +12,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | --- | --- | --- |
 | Pull Request の gate | 線と env を持たないデプロイブランチ宛の Pull Request | `pr-gate.yaml` が、その Pull Request で走るべき検査を呼び、lint / テスト / 宣言と実体のずれで merge を止める |
 | 線の検証 | 線への push | `line-verify.yaml` が、木だけで決まる検査を path で絞らずにすべて走らせる。デプロイブランチへの昇格はその成功を待つ |
-| デプロイブランチへの経路 | env を持つデプロイブランチ宛の Pull Request | `deploy-gate.yaml` が、デプロイブランチへ入る commit の出所を、宛先ごとの `deploy-gate-<env>.yaml` が、その宛先の env の plan を報告する |
+| デプロイブランチへの経路 | env を持つデプロイブランチ宛の Pull Request | 宛先ごとの `deploy-gate-<env>.yaml` が、デプロイブランチへ入る commit の出所と、その宛先の env の plan を報告する。`deploy-gate.yaml` は、すべての宛先に共通の検査（`call-trivy-release-gate`）を持つ |
 | 供給網のクールダウン | Pull Request（gate が呼ぶ）と週次 | 公開直後のバージョンの採用を窓で止め、バイパスの期限を回収する |
 | 走査 | Pull Request（gate が呼ぶ）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
 | リポジトリの衛生 | Pull Request（gate が呼ぶ） | 綴りと `.editorconfig` の宣言とのずれで merge を止める |
@@ -96,7 +96,6 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
 | workflow | job | 報告するもの |
 | --- | --- | --- |
 | `deploy-gate-<env>.yaml` | `deploy-source-check-<env>` | その宛先へ入る commit の出所（ADR-0603 決定31。判定の内容は「apply の job」） |
-| `deploy-gate.yaml` | `deploy-source-check` | 同じ判定を、すべての宛先で同じ名前で報告する。ruleset の宣言の required には入れない。base が env を持つデプロイブランチでなければ「対象外」と出力して成功する |
 | `deploy-gate-admin.yaml` | `plan-admin-identity`・`plan-admin-workload` | env `admin` の plan の判定（「plan の job」） |
 | `deploy-gate-<env>.yaml`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`） | `plan-<env>-identity`・`plan-<env>-workload` | メンバーアカウントの env の plan の判定（「plan の job」） |
 
@@ -108,17 +107,12 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
   ことは `make required-check-lint` が、plan の job を置く `pull_request` の workflow が資格情報の env の
   `deploy-gate-<env>.yaml` で印が `deploy-env:<env>` であることは `make oidc-job-lint` が見る
 
-- **共通の `deploy-source-check` の job の外し方。** ruleset の宣言の required は `deploy-source-check-<env>` だけである。
-  共通の名前の job は、所有者が `make apply-branch-protection` で宣言を適用し、`make repo-settings-drift` で実態の
-  required からも共通の名前が消えたことを確かめてから外す。先に job を外すと、適用までの間、実態の ruleset が
-  required とする名前を誰も報告せず、昇格の Pull Request が止まる
 - 出所の検査の job は Pull Request の base の commit を checkout し（`ref: github.event.pull_request.base.sha`、
   `fetch-depth: 0`）、そこにある宣言と `scripts/repo-settings` で判定する。Pull Request は検査のコードと宣言を
-  書き換えられない。job の定義そのものは Pull Request の側のもので、書き換えうる。`deploy-gate.yaml` と
+  書き換えられない。job の定義そのものは Pull Request の側のもので、書き換えうる。`deploy-gate-<env>.yaml` と
   `scripts/repo-settings/` は code owner の対象に置く（ADR-0603 の保証しないこと）
-- 判定は base に依るので、`deploy-gate.yaml` は `pull_request` の `edited`（base の付け替えを含む）でも起動する。
-  env を持つデプロイブランチへ base を付け替えた Pull Request で、付け替えた後の base で判定する。`deploy-gate-<env>.yaml`
-  も同じ `types` で起動し、付け替えた後の base の宛先の plan が走る。`types` が
+- 判定は base に依るので、`deploy-gate-<env>.yaml` は `pull_request` の `edited`（base の付け替えを含む）でも起動する。
+  env を持つデプロイブランチへ base を付け替えた Pull Request で、付け替えた後の base の宛先の出所の検査と plan が走る。`types` が
   `opened`・`synchronize`・`reopened`・`edited` を含むことは `make required-check-lint` が見る
 - `call-trivy-release-gate` は `trivy-release-gate.yaml` を条件なしで呼ぶ。起動の `branches:` が base を env を持つ
   デプロイブランチに限るためである。env を持たないデプロイブランチ宛の Pull Request では、gate が `checks.json` の
@@ -905,7 +899,7 @@ apply）で戻す。CI は Pull Request を
   向ける**（ADR-0601 決定17）。`admin` の先頭 `H` は昇格の merge で、その第2親 `H^2` が運んだリリース線の
   commit である。`revert-plan` は、デフォルトブランチが `admin` の `from` の線であること、`H^2` が
   `origin/<デフォルトブランチ>` の祖先であること、`H^2` の木が `H` の木と一致することを確かめる
-  （`deploy-source-check` と同じ判定）。そのうえで範囲の merge を `H^2` の上で新しい順に `-m 1` で revert し、
+  （`deploy-source-check-admin` と同じ判定）。そのうえで範囲の merge を `H^2` の上で新しい順に `-m 1` で revert し、
   木が最後に成功した commit の木と一致することを見る。どれかが成り立たなければ用意せず、理由を通知する ——
   hotfix の間に失敗した apply もこれに当たり、hotfix を閉じた後に人が用意する。通知の URL が開く Pull Request の
   宛先はデフォルトブランチで、merge した revert は昇格で `admin` へ運ぶ。リリース線の先頭が `H^2` より進んで
@@ -1040,7 +1034,7 @@ truthy 側へ置く。
 | `checkov.yaml:checkov`、`kics.yaml:kics`、`semgrep.yaml:semgrep`、`trivy-secret.yaml:trivy-secret` | 15 | 実測できる完了 run が無い（新設） |
 | `secret-scan.yaml` | 15 | 実測は Pull Request のみ。週次（`secret-scan-schedule.yaml` が呼ぶ）は履歴全体を走査し、完了 run が無い |
 | `hygiene.yaml` の2 job、`scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
-| `repo-settings.yaml:repo-settings-check`、`deploy-gate.yaml:deploy-source-check`、`deploy-gate-<env>.yaml:deploy-source-check-<env>` | 15 | 同上（新設） |
+| `repo-settings.yaml:repo-settings-check`、`deploy-gate-<env>.yaml:deploy-source-check-<env>` | 15 | 同上（新設） |
 | `api-budget.yaml:api-budget` | 15 | 同上（新設） |
 
 限界に触れ始めた job は実測を追い越している。数字を小突かず、測り直して式を当て直す。
@@ -1202,7 +1196,7 @@ job の先頭に並んでいないこと、本体と再試行の間が生成し�
 | クラス | 宛先 | 当たるもの |
 | --- | --- | --- |
 | `base` | GitHub API / web / codeload、`objects` / `raw` / `release-assets.githubusercontent.com`、`*.actions.githubusercontent.com`、結果と cache の置き場のうち bullfrog の agent が既定で許さない番号の `productionresultssa<N>.blob.core.windows.net`（足し方は宣言のコメント）。IP は `127.0.0.100`（理由と外す条件は宣言のコメント。IP はドメインの判定を経ずに通すので、宣言の検査が `127.0.0.0/8` の外を拒む） | **すべての job に暗黙に適用される。** `classes` に書かない |
-| `mise` | mise 自身の配布元と、`mise.toml` が解決するすべての backend —— aqua / GitHub releases、Go の toolchain と module proxy、node の配布元、npm レジストリ（npm の道具を lockfile から入れる pnpm と、`npm:` の宣言の公開時刻を引く tool-cooldown が使う）、Terraform Registry（provider の公開時刻と一覧を引く tool-cooldown の job が `extra` で足す）、および Sigstore（mise が artifact attestation を検証する） | 道具を導入するすべての job。`setup-go` で Go を入れて `scripts/` の道具を建てる gate・線の検証・`deploy-source-check` の job も、このクラスを宣言する |
+| `mise` | mise 自身の配布元と、`mise.toml` が解決するすべての backend —— aqua / GitHub releases、Go の toolchain と module proxy、node の配布元、npm レジストリ（npm の道具を lockfile から入れる pnpm と、`npm:` の宣言の公開時刻を引く tool-cooldown が使う）、Terraform Registry（provider の公開時刻と一覧を引く tool-cooldown の job が `extra` で足す）、および Sigstore（mise が artifact attestation を検証する） | 道具を導入するすべての job。`setup-go` で Go を入れて `scripts/` の道具を建てる gate・線の検証・出所の検査の job も、このクラスを宣言する |
 | `go` | mise が Go の版の一覧を引く先、Go の toolchain の配布元、module proxy（`mise` の部分集合） | Go だけを入れて `scripts/` の道具をビルドし、他の道具を入れない job（Checkov / KICS / Semgrep） |
 | `terraform` | Terraform Registry と provider の配布元 | Terraform を実行する job（[ADR-0205](../../docs/adr/0205-module-dependency-policy.md) により外部 module は引かない） |
 | `trivy` | 脆弱性 DB と checks バンドルの OCI の配布元 | Trivy を実行する job |
@@ -1315,7 +1309,7 @@ action は次の順に進む。
    verify は `go.sum` を読まないので、2 の後でなければ連鎖が閉じない
 4. 復元が外れたときだけ保存する。保存は make より前に行い、job のコードが触れた後の内容を保存しない
 
-base の commit を checkout する job（`deploy-gate.yaml` の `deploy-source-check` と、sandbox の apply の出所の検査の
+base の commit を checkout する job（`deploy-gate-<env>.yaml` の `deploy-source-check-<env>` と、sandbox の apply の出所の検査の
 job と判定の job）は、その木に action が在るとは限らない。これらの job だけは 2 と同じ再試行を inline の `run:` で
 持つ。env の名前と値と本文が action と同じであることは検査が見る。出所の検査の job と判定の job の `run:` を閉じた
 集合に限る検査も、この step だけはちょうど同じときに認める（`scripts/lib/gomodules`）。`make go-modules-lint` が、action の順と
