@@ -1497,6 +1497,7 @@ locals {
     StringEquals                = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }
     "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
   }
+  audit_evidence_replica_monitor_arns = concat(local.audit_evidence_replica_alarm_arns, local.audit_evidence_replica_log_group_arns, [local.audit_evidence_replica_trail_arn])
   audit_evidence_replica_alarm_arns = [for n in [
     "${local.audit_evidence_replica_name}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled",
     "${local.audit_evidence_replica_name}-cfg-replication-failed",
@@ -1664,26 +1665,29 @@ locals {
           Resource  = local.audit_evidence_replica_alarm_arns
           Condition = merge(local.audit_evidence_replica_request_condition, { "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = local.audit_evidence_replica_notify_topic_arn } })
         },
-        # 変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
-        { Sid = "ManageAuditReplicaAlarms", Effect = "Allow", Action = "cloudwatch:DeleteAlarms", Resource = local.audit_evidence_replica_alarm_arns, Condition = local.replica_key_tag_condition["audit-evidence"] },
-        { Sid = "ReadAuditReplicaAlarms", Effect = "Allow", Action = "cloudwatch:ListTagsForResource", Resource = local.audit_evidence_replica_alarm_arns, Condition = local.replica_read_tag_condition["audit-evidence"] },
       ],
       [
         { Sid = "CreateAuditReplicaLogGroups", Effect = "Allow", Action = ["logs:CreateLogGroup", "logs:TagResource"], Resource = local.audit_evidence_replica_log_group_arns, Condition = local.replica_request_tag_condition["audit-evidence"] },
-        {
-          Sid       = "ManageAuditReplicaLogGroups"
-          Effect    = "Allow"
-          Action    = ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
-          Resource  = local.audit_evidence_replica_log_group_arns
-          Condition = local.replica_key_tag_condition["audit-evidence"]
-        },
-        { Sid = "ReadAuditReplicaLogGroups", Effect = "Allow", Action = "logs:ListTagsForResource", Resource = local.audit_evidence_replica_log_group_arns, Condition = local.replica_read_tag_condition["audit-evidence"] },
         { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
         # fixture の書き手の trail（決定23 の audit-evidence の項）。
         { Sid = "CreateAuditReplicaTrail", Effect = "Allow", Action = ["cloudtrail:AddTags", "cloudtrail:CreateTrail"], Resource = local.audit_evidence_replica_trail_arn, Condition = local.replica_request_tag_condition["audit-evidence"] },
-        { Sid = "ManageAuditReplicaTrail", Effect = "Allow", Action = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"], Resource = local.audit_evidence_replica_trail_arn, Condition = local.replica_key_tag_condition["audit-evidence"] },
-        { Sid = "ReadAuditReplicaTrail", Effect = "Allow", Action = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], Resource = local.audit_evidence_replica_trail_arn, Condition = local.replica_read_tag_condition["audit-evidence"] },
         { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
+        # 頁の長さのため、alarm・Log Group・trail の変更と削除を1つの文に、読み取りを1つの文にまとめる。Action と Resource は service
+        # ごとに組み、別の service の ARN には当たらない。変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
+        {
+          Sid       = "ManageAuditReplicaResources"
+          Effect    = "Allow"
+          Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
+          Resource  = local.audit_evidence_replica_monitor_arns
+          Condition = local.replica_key_tag_condition["audit-evidence"]
+        },
+        {
+          Sid       = "ReadAuditReplicaResources"
+          Effect    = "Allow"
+          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
+          Resource  = local.audit_evidence_replica_monitor_arns
+          Condition = local.replica_read_tag_condition["audit-evidence"]
+        },
         # 頁の長さのため、鍵の管理の文はこの頁に置く。
         { Sid = "ManageAuditReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["audit-evidence"] },
       ],

@@ -227,22 +227,24 @@ page_2 := array.concat(
 
 audit_page_3 := [
 	{"Sid": "CreateAuditReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], "Resource": audit_alarms, "Condition": audit_alarm_request},
-	{"Sid": "ManageAuditReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:DeleteAlarms", "Resource": audit_alarms, "Condition": resource_tags},
-	{"Sid": "ReadAuditReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:ListTagsForResource", "Resource": audit_alarms, "Condition": read_tags},
 	{"Sid": "CreateAuditReplicaLogGroups", "Effect": "Allow", "Action": ["logs:CreateLogGroup", "logs:TagResource"], "Resource": audit_log_groups, "Condition": delivery_tag_condition},
-	{"Sid": "ManageAuditReplicaLogGroups", "Effect": "Allow", "Action": ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], "Resource": audit_log_groups, "Condition": resource_tags},
-	{"Sid": "ReadAuditReplicaLogGroups", "Effect": "Allow", "Action": "logs:ListTagsForResource", "Resource": audit_log_groups, "Condition": read_tags},
 	{"Sid": "LogsDescribeLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*"},
 	{"Sid": "CreateAuditReplicaTrail", "Effect": "Allow", "Action": ["cloudtrail:AddTags", "cloudtrail:CreateTrail"], "Resource": audit_trail, "Condition": delivery_tag_condition},
-	{"Sid": "ManageAuditReplicaTrail", "Effect": "Allow", "Action": ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"], "Resource": audit_trail, "Condition": resource_tags},
-	{"Sid": "ReadAuditReplicaTrail", "Effect": "Allow", "Action": ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], "Resource": audit_trail, "Condition": read_tags},
 	{"Sid": "CloudtrailDescribeTrails", "Effect": "Allow", "Action": "cloudtrail:DescribeTrails", "Resource": "*"},
+	{"Sid": "ManageAuditReplicaResources", "Effect": "Allow", "Action": audit_monitor_manage_actions, "Resource": audit_monitors, "Condition": resource_tags},
+	{"Sid": "ReadAuditReplicaResources", "Effect": "Allow", "Action": audit_monitor_read_actions, "Resource": audit_monitors, "Condition": read_tags},
 	{"Sid": "ManageAuditReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("itae", "audit-evidence")},
 ]
 
 audit_log_groups := [log_group, concat("", [log_group, ":*"])]
 
 audit_trail := "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+
+audit_monitors := array.concat(array.concat(audit_alarms, audit_log_groups), [audit_trail])
+
+audit_monitor_manage_actions := ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
+
+audit_monitor_read_actions := ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
 
 # private-aws-access の複製の頁（同じ tftest の文）。
 ec2_arn(t) := sprintf("arn:aws:ec2:ap-northeast-1:111111111111:%s/*", [t])
@@ -1197,7 +1199,7 @@ test_violation_page_2_statement_missing if {
 audit_pages := {0: page_1, 1: page_2, 5: audit_page_3}
 
 test_violation_page_3_statement_missing if {
-	count(audit_page_3) == 12
+	count(audit_page_3) == 8
 	every s in audit_page_3 {
 		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, without(audit_page_3, s.Sid))], attachments_ok)))
 		only_missing(msgs, 5, s)
@@ -1207,22 +1209,22 @@ test_violation_page_3_statement_missing if {
 # alarm の削除を資源の tag の対から外す、別の usecase の対にする、読み取りの文へ移す。読み取りの文の IfExists の対を外す、厳しくする、広げる。
 test_violation_audit_alarm_change_without_resource_tags if {
 	every c in [
-		["ManageAuditReplicaAlarms", {"Condition": {}}],
-		["ManageAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
-		["ManageAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
-		["ManageAuditReplicaAlarms", {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
-		["ManageAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
-		["ManageAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
-		["ReadAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource"]}],
-		["ReadAuditReplicaAlarms", {"Condition": {}}],
-		["ReadAuditReplicaAlarms", {"Condition": resource_tags}],
-		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
-		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
-		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}}}],
-		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
-		["ReadAuditReplicaAlarms", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
-		["ReadAuditReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
-		["ReadAuditReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ManageAuditReplicaResources", {"Condition": {}}],
+		["ManageAuditReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ManageAuditReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageAuditReplicaResources", {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ManageAuditReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ManageAuditReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaResources", {"Action": array.concat(audit_monitor_read_actions, ["cloudwatch:DeleteAlarms"])}],
+		["ReadAuditReplicaResources", {"Condition": {}}],
+		["ReadAuditReplicaResources", {"Condition": resource_tags}],
+		["ReadAuditReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadAuditReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}}}],
+		["ReadAuditReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadAuditReplicaResources", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ReadAuditReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
 	] {
 		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, replaced(audit_page_3, c[0], set(by_sid(audit_page_3, c[0]), c[1])))], attachments_ok)))
 		fixture.has(page_message("07", 5), msgs)
@@ -1326,8 +1328,11 @@ test_violation_page_2_statement_differs if {
 
 test_violation_page_3_statement_differs if {
 	every c in [
-		["ManageAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]}],
-		["ManageAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]}],
+		["ManageAuditReplicaResources", {"Action": array.concat(audit_monitor_manage_actions, ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"])}],
+		["ManageAuditReplicaResources", {"Action": array.concat(audit_monitor_manage_actions, ["logs:CreateLogGroup"])}],
+		["ManageAuditReplicaResources", {"Resource": array.concat(audit_monitors, ["arn:aws:logs:ap-northeast-1:111111111111:delivery:*"])}],
+		["ReadAuditReplicaResources", {"Action": array.concat(audit_monitor_read_actions, ["logs:GetDelivery"])}],
+		["ManageAuditReplicaResources", {"Action": array.concat(audit_monitor_manage_actions, ["cloudwatch:ListTagsForResource", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"])}],
 		["CreateAuditReplicaAlarms", {"Condition": {}}],
 		["CreateAuditReplicaAlarms", {"Condition": delivery_tag_condition}],
 		["CreateAuditReplicaAlarms", {"Condition": object.union(request_tags, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": audit_topic}})}],
@@ -1337,7 +1342,7 @@ test_violation_page_3_statement_differs if {
 		["CreateAuditReplicaAlarms", {"Condition": object.union(delivery_tag_condition, {"ForAnyValue:StringLike": {"cloudwatch:AlarmActions": audit_topic}})}],
 		["CreateAuditReplicaAlarms", {"Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-*"}],
 		["CreateAuditReplicaAlarms", {"Action": ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]}],
-		["ManageAuditReplicaAlarms", {"Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-*"}],
+		["ManageAuditReplicaResources", {"Resource": array.concat(["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-*"], array.concat(audit_log_groups, [audit_trail]))}],
 		["CreateAuditReplicaAlarms", {"Condition": object.remove(audit_alarm_request, ["StringLike"])}],
 		["CreateAuditReplicaAlarms", {"Condition": object.remove(audit_alarm_request, ["StringEquals"])}],
 		["CreateAuditReplicaAlarms", {"Condition": object.union(audit_alarm_request, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
@@ -3325,9 +3330,9 @@ test_violation_audit_role_tag_condition_differs if {
 test_violation_audit_log_group_and_trail_tag_condition_differs if {
 	every c in [
 		["CreateAuditReplicaLogGroups", {"Condition": request_tags}],
-		["ManageAuditReplicaLogGroups", {"Condition": read_tags}],
-		["ManageAuditReplicaTrail", {"Resource": "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/*"}],
-		["ReadAuditReplicaTrail", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
+		["ManageAuditReplicaResources", {"Condition": read_tags}],
+		["ManageAuditReplicaResources", {"Resource": array.concat(array.concat(audit_alarms, audit_log_groups), ["arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/*"])}],
+		["ReadAuditReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}],
 	] {
 		page_statement_differs(5, c[0], c[1])
 	}

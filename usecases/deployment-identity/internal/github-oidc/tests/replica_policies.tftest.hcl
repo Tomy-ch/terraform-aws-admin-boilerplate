@@ -720,39 +720,11 @@ run "replica_policies_in_sandbox" {
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = "arn:aws:sns:ap-northeast-1:111111111111:itae*-sandbox-audit-notify" } }
         },
         {
-          Sid       = "ManageAuditReplicaAlarms"
-          Effect    = "Allow"
-          Action    = "cloudwatch:DeleteAlarms"
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
-          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
-        },
-        {
-          Sid       = "ReadAuditReplicaAlarms"
-          Effect    = "Allow"
-          Action    = "cloudwatch:ListTagsForResource"
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
-          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
-        },
-        {
           Sid       = "CreateAuditReplicaLogGroups"
           Effect    = "Allow"
           Action    = ["logs:CreateLogGroup", "logs:TagResource"]
           Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-        },
-        {
-          Sid       = "ManageAuditReplicaLogGroups"
-          Effect    = "Allow"
-          Action    = ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
-          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
-          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
-        },
-        {
-          Sid       = "ReadAuditReplicaLogGroups"
-          Effect    = "Allow"
-          Action    = "logs:ListTagsForResource"
-          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
-          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
         {
@@ -762,21 +734,21 @@ run "replica_policies_in_sandbox" {
           Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
         },
+        { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
         {
-          Sid       = "ManageAuditReplicaTrail"
+          Sid       = "ManageAuditReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"]
-          Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+          Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         {
-          Sid       = "ReadAuditReplicaTrail"
+          Sid       = "ReadAuditReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"]
-          Resource  = "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
+          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
-        { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
         {
           Sid      = "ManageAuditReplicaKeys"
           Effect   = "Allow"
@@ -1231,32 +1203,28 @@ run "audit_evidence_prefix_follows_input" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence-3"].policy).Statement : s.Condition if contains(["CreateAuditReplicaAlarms", "ManageAuditReplicaAlarms", "ReadAuditReplicaAlarms"], s.Sid)] == [
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence-3"].policy).Statement : s.Condition if contains(["CreateAuditReplicaAlarms", "ManageAuditReplicaResources", "ReadAuditReplicaResources"], s.Sid)] == [
       { StringLike = { "aws:RequestTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }, "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = "arn:aws:sns:ap-northeast-1:111111111111:zzauditz*-sandbox-audit-notify" } },
       { StringLike = { "aws:ResourceTag/tabp:run" = "zzauditz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
       { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzauditz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
     ]
-    error_message = "alarm の作成の文の要求の tag と通知先の条件か、削除の文の資源の tag の条件か、読み取りの文の IfExists の資源の tag の条件が、入力の接頭辞になっていません。"
+    error_message = "alarm の作成の文の要求の tag と通知先の条件か、alarm・Log Group・trail の変更と削除の文の資源の tag の条件か、読み取りの文の IfExists の資源の tag の条件が、入力の接頭辞になっていません。"
   }
 
   assert {
     condition = {
       for s in flatten([for k in ["integration-audit-evidence", "integration-audit-evidence-2", "integration-audit-evidence-3"] : jsondecode(aws_iam_policy.replica[k].policy).Statement]) :
-      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["ReadAuditReplicaRoles", "TagAuditReplicaRoles", "CreateAuditReplicaTrail", "ManageAuditReplicaTrail", "ReadAuditReplicaTrail", "CreateAuditReplicaLogGroups", "ManageAuditReplicaLogGroups", "ReadAuditReplicaLogGroups", "TagAuditReplicaDeliveryEnds", "ManageAuditReplicaDeliveryEnds", "ReadAuditReplicaDeliveryEnds"], s.Sid)
+      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["ReadAuditReplicaRoles", "TagAuditReplicaRoles", "CreateAuditReplicaTrail", "CreateAuditReplicaLogGroups", "TagAuditReplicaDeliveryEnds", "ManageAuditReplicaDeliveryEnds", "ReadAuditReplicaDeliveryEnds"], s.Sid)
       } == {
       ReadAuditReplicaRoles          = ["zzauditz*"]
       TagAuditReplicaRoles           = ["zzauditz*", "zzauditz*"]
       CreateAuditReplicaTrail        = ["zzauditz*"]
-      ManageAuditReplicaTrail        = ["zzauditz*"]
-      ReadAuditReplicaTrail          = ["zzauditz*"]
       CreateAuditReplicaLogGroups    = ["zzauditz*"]
-      ManageAuditReplicaLogGroups    = ["zzauditz*"]
-      ReadAuditReplicaLogGroups      = ["zzauditz*"]
       TagAuditReplicaDeliveryEnds    = ["zzauditz*"]
       ManageAuditReplicaDeliveryEnds = ["zzauditz*"]
       ReadAuditReplicaDeliveryEnds   = ["zzauditz*"]
     }
-    error_message = "接頭辞の入力を変えたとき、audit-evidence の複製の role・trail・Log Group・delivery の端点の tag の条件の文（11 文）の run の値が、入力の接頭辞 zzauditz* になっていません。"
+    error_message = "接頭辞の入力を変えたとき、audit-evidence の複製の role・trail・Log Group・delivery の端点の tag の条件の文（7 文）の run の値が、入力の接頭辞 zzauditz* になっていません。"
   }
 
 }

@@ -954,17 +954,13 @@ page_expected("audit-evidence", 1, prefix) := ({
 
 page_expected("audit-evidence", 2, prefix) := {
 	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(request_tag_condition("audit-evidence", prefix), {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])}})),
-	statement(["cloudwatch:DeleteAlarms"], alarms, resource_tag_condition("audit-evidence", prefix)),
-	statement(["cloudwatch:ListTagsForResource"], alarms, read_tag_condition("audit-evidence", prefix)),
 	statement(key_manage_actions, [key_arn], owned_key_condition("audit-evidence", prefix)),
 	statement(["logs:CreateLogGroup", "logs:TagResource"], log_groups, request_tag_condition("audit-evidence", prefix)),
-	statement(["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], log_groups, resource_tag_condition("audit-evidence", prefix)),
-	statement(["logs:ListTagsForResource"], log_groups, read_tag_condition("audit-evidence", prefix)),
 	statement(["logs:DescribeLogGroups"], ["*"], {}),
 	statement(["cloudtrail:AddTags", "cloudtrail:CreateTrail"], [trail], request_tag_condition("audit-evidence", prefix)),
-	statement(["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"], [trail], resource_tag_condition("audit-evidence", prefix)),
-	statement(["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], [trail], read_tag_condition("audit-evidence", prefix)),
 	statement(["cloudtrail:DescribeTrails"], ["*"], {}),
+	statement(["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], monitors, resource_tag_condition("audit-evidence", prefix)),
+	statement(["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"], monitors, read_tag_condition("audit-evidence", prefix)),
 } if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	log_group := sprintf("arn:%s:logs:%s:%s:log-group:%s-access-log", [partition, region, account, name])
@@ -975,6 +971,7 @@ page_expected("audit-evidence", 2, prefix) := {
 		sprintf("%s-cfg-replication-failed", [name]),
 		sprintf("%s-cfg-replication-delayed", [name]),
 	]]
+	monitors := array.concat(array.concat(alarms, log_groups), [trail])
 }
 
 # private-aws-access の複製の頁（決定23 の private-aws-access の項。頁の割り方は policies.tf の private_access_integration_pages）。
