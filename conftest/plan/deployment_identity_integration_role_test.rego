@@ -3652,10 +3652,10 @@ test_violation_key_statement_conditions if {
 			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [sb_page_message("07"), sid]), msgs)
 		}
 	}
-	count(degraded_owned_keys("audit-evidence", by_sid(audit_page_3, "ManageAuditReplicaKeys").Condition)) == 4
-	every cond in degraded_owned_keys("audit-evidence", by_sid(audit_page_3, "ManageAuditReplicaKeys").Condition) {
-		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, replaced(audit_page_3, "ManageAuditReplicaKeys", narrowed(by_sid(audit_page_3, "ManageAuditReplicaKeys"), "Condition", cond)))], attachments_ok)))
-		fixture.has(sprintf("%sの Allow の文（Sid ManageAuditReplicaKeys）が", [page_message("07", 5)]), msgs)
+	count(degraded_owned_keys("audit-evidence", by_sid(audit_page_4, "ManageAuditReplicaKeys").Condition)) == 4
+	every cond in degraded_owned_keys("audit-evidence", by_sid(audit_page_4, "ManageAuditReplicaKeys").Condition) {
+		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(6, replaced(audit_page_4, "ManageAuditReplicaKeys", narrowed(by_sid(audit_page_4, "ManageAuditReplicaKeys"), "Condition", cond)))], attachments_ok)))
+		fixture.has(sprintf("%sの Allow の文（Sid ManageAuditReplicaKeys）が", [page_message("07", 6)]), msgs)
 	}
 	every sid in ["ManageImageReplicaKeys", "ListKeyGrants"] {
 		count(degraded_owned_keys("image-registry", by_sid(page_3, sid).Condition)) == 4
@@ -3665,10 +3665,10 @@ test_violation_key_statement_conditions if {
 		}
 	}
 	every sid in ["ManageOpsReplicaKeys", "ManageOpsReplicaEastKeys"] {
-		count(degraded_owned_keys("ops-notification", by_sid(ops_page_1, sid).Condition)) == 4
-		every cond in degraded_owned_keys("ops-notification", by_sid(ops_page_1, sid).Condition) {
-			msgs := messages_for(ops_input(replaced(ops_page_1, sid, narrowed(by_sid(ops_page_1, sid), "Condition", cond)), ops_page_2))
-			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ops_page_message("07", 0), sid]), msgs)
+		count(degraded_owned_keys("ops-notification", by_sid(ops_page_3, sid).Condition)) == 4
+		every cond in degraded_owned_keys("ops-notification", by_sid(ops_page_3, sid).Condition) {
+			msgs := messages_for(ops_input_3(ops_page_1, ops_page_2, replaced(ops_page_3, sid, narrowed(by_sid(ops_page_3, sid), "Condition", cond))))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ops_page_message("07", 2), sid]), msgs)
 		}
 	}
 	count(degraded_owned_keys("security-tooling", by_sid(st_page_2, "ManageFindingReplicaKeys").Condition)) == 4
@@ -3796,5 +3796,40 @@ test_violation_tag_action_back_in_create_statement if {
 		x := object.union(st, {"Action": array.concat(lib_array(st.Action), [c[1]])})
 		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, replaced(audit_page_3, c[0], x))], attachments_ok)))
 		fixture.has(tag_message(page_message("07", 5), c[0]), msgs)
+	}
+}
+
+# iam:TagRole を role の作成の文へ戻すと、boundary の条件だけで tag を書ける。
+test_violation_tag_role_back_in_create_statement if {
+	sb := object.union(create_role, {"Action": ["iam:CreateRole", "iam:TagRole"]})
+	fixture.has(tag_message(sb_page_message("07"), "CreateReplicaRoles"), messages_for(sb_input_with(replaced(sb_page_1, "CreateReplicaRoles", sb))))
+
+	audit := by_sid(page_1, "WriteAuditReplicaRoles")
+	audit_x := object.union(audit, {"Action": array.concat(lib_array(audit.Action), ["iam:TagRole"])})
+	fixture.has(tag_message(page_message("07", 0), "WriteAuditReplicaRoles"), messages_for(with_pages(array.concat([page(0, replaced(page_1, "WriteAuditReplicaRoles", audit_x)), page(1, page_2)], attachments_ok))))
+
+	registry_x := object.union(write_registry_roles, {"Action": array.concat(lib_array(write_registry_roles.Action), ["iam:TagRole"])})
+	fixture.has(tag_message(registry_page_message("07"), "WriteImageReplicaRoles"), messages_for(input_with_registry(replaced(page_3, "WriteImageReplicaRoles", registry_x))))
+
+	ops := by_sid(ops_page_2, "WriteOpsReplicaRoles")
+	ops_x := object.union(ops, {"Action": array.concat(lib_array(ops.Action), ["iam:TagRole"])})
+	fixture.has(tag_message(ops_page_message("07", 1), "WriteOpsReplicaRoles"), messages_for(ops_input(ops_page_1, replaced(ops_page_2, "WriteOpsReplicaRoles", ops_x))))
+}
+
+# ops-notification の3枚目の付与だけを欠くと、その頁だけを名指す。
+test_violation_ops_page_3_attachment_missing if {
+	msgs := messages_for(raw_input(array.concat([a | some a in raw_attachments; a != ops_attachment(2)], [raw_exclusive(all_arns)])))
+	fixture.has(any_attach_missing_message(9), msgs)
+	every k in [n | some n in numbers.range(0, 12); n != 9] {
+		not fixture.has(any_attach_missing_message(k), msgs)
+	}
+}
+
+# audit-evidence の4枚目の付与だけを欠くと、その頁だけを名指す。
+test_violation_audit_page_4_attachment_missing if {
+	msgs := messages_for(raw_input(array.concat([a | some a in raw_attachments; a != attachment(6, integration_name)], [raw_exclusive(all_arns)])))
+	fixture.has(any_attach_missing_message(6), msgs)
+	every k in [n | some n in numbers.range(0, 12); n != 6] {
+		not fixture.has(any_attach_missing_message(k), msgs)
 	}
 }
