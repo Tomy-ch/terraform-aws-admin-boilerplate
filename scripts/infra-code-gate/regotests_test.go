@@ -70,8 +70,9 @@ func Test_runRegoTests(t *testing.T) {
 
 	t.Run("テストの rego の Conftest の判定の名前の規則を、ファイルごとに行と理由で違反に出す", func(t *testing.T) {
 		t.Parallel()
-		repo, p := setup(t, policyOK, policyTestOK, reportOK)
-		const other = "package infra_code\n# sub\n"
+		report := strings.TrimSuffix(reportOK, "]") + `,{"package":"data.infra_code","name":"test_x","duration":1}]`
+		repo, p := setup(t, policyOK, policyTestOK, report)
+		const other = "package infra_code\nwarn if true\n\ntest_x if { true }\n"
 		writeFile(t, filepath.Join(repo, "conftest/hcl/sub/b_test.rego"), other)
 		parsed := map[string]string{
 			policyTestOK: `{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_only"}],"location":{"row":5}}}]}`,

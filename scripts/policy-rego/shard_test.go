@@ -187,6 +187,7 @@ func Test_runShard(t *testing.T) {
 		err := runShard([]string{"-shard", "1/1"}, &bytes.Buffer{}, repo(t, nil), ciEnv{})
 		require.ErrorIs(t, err, regotest.ErrRead)
 		assert.ErrorContains(t, err, "p_test.rego")
+		assert.FileExists(t, log+".parse", "opa parse を起動している")
 		assert.NoFileExists(t, log)
 	})
 
