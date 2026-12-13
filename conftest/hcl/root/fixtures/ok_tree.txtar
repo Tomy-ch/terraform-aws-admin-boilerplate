@@ -20,9 +20,17 @@ terraform {
 module "b" {
   source = "../../../usecases/b"
 }
+
+locals {
+  config_source_envs = ["admin", "mem"]
+}
 -- env/mem/main.tf --
 module "w" {
   source = "../../usecases/w"
+}
+
+locals {
+  config_source_envs = ["admin", "mem"]
 }
 -- env/mgmt/identity/backend.tf --
 terraform {

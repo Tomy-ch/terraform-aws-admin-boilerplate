@@ -79,6 +79,7 @@ supported:
 unsupported:
 
 - 同一アカウント構成（1つのアカウントに複数の環境の役割を持たせる構成と、組織を作らない構成。#99）
+- 管理・security・log-archive・sandbox・dev・stg・prd の7アカウント構成に、8つ目のアカウントを追加すること（[scope.md 第10.1節](../../docs/v1.0-plan/scope.md)）
 - 既に組織を持つ管理アカウント。組織を `import` で取り込む手順は持たない
 - IAM Identity Center を provider のリージョン（`ap-northeast-1`）のほかで有効にした組織
 - Identity Center の管理、root の資格情報の中央管理の委任（[organization-baseline/ADR-0001](docs/adr/0001-governance-in-management-identity-root.md)）
