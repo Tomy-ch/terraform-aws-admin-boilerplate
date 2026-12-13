@@ -11,6 +11,9 @@ mock_provider "aws" {
   mock_resource "aws_kms_key" {
     defaults = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/00000000-0000-0000-0000-000000000000" }
   }
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "default-provider.example" }
+  }
 }
 
 mock_provider "aws" {
@@ -27,6 +30,9 @@ mock_provider "aws" {
   }
   mock_resource "aws_kms_key" {
     defaults = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+  }
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "shared-key-provider.example" }
   }
 }
 
@@ -127,6 +133,12 @@ run "key_uses_shared_key_provider" {
     condition     = module.repository["api"].kms_key_arn == module.kms.key_arn && module.repository["svc/api"].kms_key_arn == module.kms.key_arn
     error_message = "project の repository とほかの token の repository が、同じ1本の鍵で暗号化されていません。"
   }
+
+  # repository と push の role は同じ module で、通常の provider で作る。所有の tag は付かない。
+  assert {
+    condition     = output.repositories["api"].url == "default-provider.example" && output.project_repositories["svc"]["api"].url == "default-provider.example"
+    error_message = "repository が通常の provider で作られていません。"
+  }
 }
 
 # ほかの project の token の repository は token から名前を導き、鍵と alias は project から導く1本のままにする（決定2・5）。
@@ -199,7 +211,7 @@ run "longest_project_repository_names_fit" {
   }
 
   assert {
-    condition     = length(output.project_publisher_role_arns["abcdefghijklmnopqrst"]["abcdefghijklmnopqrst"]) > 0
-    error_message = "上限の長さの token と論理名で plan が通りません。"
+    condition     = output.project_publisher_role_arns["abcdefghijklmnopqrst"]["abcdefghijklmnopqrst"] == "arn:aws:iam::123456789012:role/abcdefghijklmnopqrst-sandbox-ecr-publish-abcdefghijklmnopqrst"
+    error_message = "上限の長さの token と論理名で、push の role の名前が <token>-<env>-ecr-publish-<論理名> になっていません。"
   }
 }
