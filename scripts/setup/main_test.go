@@ -82,6 +82,8 @@ func Test_entries(t *testing.T) {
 			"bootstrap-anomaly-tag":                      {"ce tag-resource"},
 			"bootstrap-env-secrets":                      {"gh secret set"},
 			"member-env-secrets":                         {"gh secret set"},
+			"service-handoff-set":                        {"gh secret set"},
+			"service-handoff-check":                      nil,
 			"ops-chatbot-role-check":                     nil,
 			"ops-workspace-check":                        nil,
 			"ops-subscriptions-check":                    nil,
@@ -144,7 +146,7 @@ func Test_entries(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, 39, checks)
+		assert.Equal(t, 40, checks)
 	})
 
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {
@@ -280,6 +282,12 @@ func Test_entries(t *testing.T) {
 
 			return newFakeAWS(t, m)
 		}, "tabp\n", listAccountsCall},
+		"service-handoff-set": {[]string{"-env", "dev", "-repo", testRepo}, func(t *testing.T) *fakeAWS {
+			return hoWorld(t, hoParamResult(t, "String", hoValue(t, nil)))
+		}, "tabp\n", hoParam},
+		"service-handoff-check": {[]string{"-env", "dev", "-repo", testRepo, "-since", hoOld.Format(time.RFC3339)}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, map[string]awsResult{"sts get-caller-identity": ok(callerUser)})
+		}, "", ""},
 		"audit-vault-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, vaultResponses(t))
 		}, "", describeDeliv},
@@ -501,6 +509,27 @@ func Test_entries(t *testing.T) {
 
 			g := ghWorld(t)
 			d.gh = g.fn()
+
+			if strings.HasPrefix(name, "service-handoff-") {
+				hg := newHandoffGH(t).filled("dev", hoOld)
+				d.gh = hg.fn()
+
+				defer func() {
+					if name == "service-handoff-set" {
+						assert.Len(t, hg.sets(), 15)
+
+						return
+					}
+
+					var lists []string
+					for _, r := range handoffRoles {
+						lists = append(lists, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
+					}
+
+					assert.Equal(t, lists, hg.calls)
+				}()
+			}
+
 			require.NoError(t, run(args, &bytes.Buffer{}, d))
 
 			switch name {
@@ -513,7 +542,9 @@ func Test_entries(t *testing.T) {
 			default:
 				assert.Empty(t, g.calls)
 			}
-			assert.Contains(t, append(f.joined(), f.writes()...), tc.want)
+			if tc.want != "" {
+				assert.Contains(t, append(f.joined(), f.writes()...), tc.want)
+			}
 
 			switch {
 			case name == "ec2-impact" || name == "ec2-defaults-check":
@@ -836,7 +867,7 @@ func Test_parseArgs(t *testing.T) {
 		"ec2-defaults-check に -org-profile が無い":     {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-org-profile は"},
 		"ec2-defaults-check に -ou":                  {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-org-profile", "o", "-ou", "Sandbox"}, "-ou は"},
 		"output-read-check に -deny-profiles が無い":    {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-deny-profiles は"},
-		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check の入口"},
+		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff- の入口"},
 		"output-read-check に -usecase が無い":          {[]string{"output-read-check", "-project", "p", "-region", "r", "-env", "dev", "-deny-profiles", "x"}, "-usecase は"},
 		"output-read-check に -ids":                  {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-deny-profiles", "x", "-ids"}, "-ids は"},
 		"ほかの入口に -deny-profiles":                     {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "-deny-profiles は"},
