@@ -224,14 +224,18 @@ func Test_commandAt(t *testing.T) {
 
 	t.Run("先行する apply の版の評価の段の operand が崩れていれば起動しない", func(t *testing.T) {
 		t.Parallel()
-		_, err := toolrun.Exec(commandAt(t.TempDir())(context.Background(), "/x", nil, stepCILivePermissions, "tabp"))
+		c := commandAt(t.TempDir())(context.Background(), "/x", nil, stepCILivePermissions, "tabp")
+		require.Error(t, c.Err, "組み立ての時点で拒む")
+		_, err := toolrun.Exec(c)
 		require.ErrorIs(t, err, toolrun.ErrTool)
 	})
 
 	t.Run("root を知らない command は、bootstrap-check の段を起動しない", func(t *testing.T) {
 		t.Parallel()
 		for _, step := range []string{stepCIPermissions, stepCIAppliedPermissions, stepCILiveDrift, stepCILivePermissions, stepCILiveLegacy} {
-			_, err := toolrun.Exec(command(context.Background(), "/x", nil, step))
+			c := command(context.Background(), "/x", nil, step)
+			require.Error(t, c.Err, step)
+			_, err := toolrun.Exec(c)
 			require.ErrorIs(t, err, toolrun.ErrTool, step)
 		}
 	})

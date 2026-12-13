@@ -422,7 +422,20 @@ func Test_checkLivePermissions(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, policies[role].unresolved, "その role は決められない")
 
-		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, planSimHandlerOf(t, n, policies, nil))}
+		// 評価に渡した本文を、role の文書の Sid（testDoc の名前）で role ごとに数える。
+		sim := planSimHandlerOf(t, n, policies, nil)
+		simulated := map[string]int{}
+		f := &fakeAWS{t: t, responses: base(), handler: orElse(live, func(args []string) (awsResult, bool) {
+			if i := slices.Index(args, "--policy-input-list"); i >= 0 && i+1 < len(args) {
+				for _, r := range n.ciRoles() {
+					if strings.Contains(args[i+1], `\"Sid\":\"`+strings.NewReplacer("-", "", "_", "").Replace(r)+`\"`) {
+						simulated[r]++
+					}
+				}
+			}
+
+			return sim(args)
+		})}
 
 		var out bytes.Buffer
 
@@ -430,16 +443,22 @@ func Test_checkLivePermissions(t *testing.T) {
 
 		require.ErrorIs(t, err, errMismatch)
 		assert.Contains(t, out.String(), "NG  "+role+": ")
+		assert.Contains(t, out.String(), "（実際の本文を読めない: ", "NG の理由は本文の読み取りの失敗")
 
 		unaffected := 0
 		for _, other := range n.ciRoles() {
-			if !slices.Contains(managed[other], name) {
-				unaffected++
-				assert.NotContains(t, out.String(), "NG  "+other+": ", "その policy を付けていない role は評価して通る")
+			if slices.Contains(managed[other], name) {
+				assert.Zero(t, simulated[other], "%s を部分的な本文で評価しない", other)
+
+				continue
 			}
+
+			unaffected++
+			assert.NotContains(t, out.String(), "NG  "+other+": ", "その policy を付けていない role は評価して通る")
 		}
 
 		assert.Positive(t, unaffected, "評価して通る role がある")
+		assert.Positive(t, simulated[n.unlock]+simulated[n.unlockIdentity], "その policy を付けていない role の行を評価する")
 	})
 
 	t.Run("ある行の評価の結果が空なら、その行を NG にする", func(t *testing.T) {

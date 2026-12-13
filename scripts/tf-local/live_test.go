@@ -172,7 +172,9 @@ func Test_liveToolCommand(t *testing.T) {
 		t.Run(name+"なら起動しない", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := toolrun.Exec(liveToolCommand(ctx, tc.dir, tc.step, tc.operands))
+			c := liveToolCommand(ctx, tc.dir, tc.step, tc.operands)
+			require.Error(t, c.Err, "組み立ての時点で拒む")
+			_, err := toolrun.Exec(c)
 			require.ErrorIs(t, err, toolrun.ErrTool)
 		})
 	}
@@ -187,8 +189,10 @@ func Test_liveDriftCommand(t *testing.T) {
 	assert.Equal(t, []string{filepath.Join(root, bootstrapCheckBin), "live-drift", "-plan", "live.json", "-project=tabp", "-region=ap-northeast-1"}, c.Args,
 		"実行先は Pull Request の木（root）の tmp/bin")
 
-	_, err := toolrun.Exec(liveDriftCommand(context.Background(), root, []string{"tabp"}))
-	require.ErrorIs(t, err, toolrun.ErrTool, "operand が2つでなければ起動しない")
+	bad := liveDriftCommand(context.Background(), root, []string{"tabp"})
+	require.Error(t, bad.Err, "operand が2つでなければ組み立ての時点で拒む")
+	_, err := toolrun.Exec(bad)
+	require.ErrorIs(t, err, toolrun.ErrTool)
 }
 
 func Test_errorCommand(t *testing.T) {
@@ -955,13 +959,20 @@ func Test_evaluatedAll(t *testing.T) {
 
 	require.NoError(t, evaluatedAll(liveResult))
 	require.NoError(t, evaluatedAll("# 結果: 1 件のうち NG 0 件\n"), "1件ちょうどは評価した")
+	require.NoError(t, evaluatedAll("# 評価器の確認: 落ちるべき文書が NG になった\n# S3 と IAM: ok 3 件、NG 0 件\n# 結果: 3 件のうち NG 0 件\n"),
+		"見出しと区分の行の NG の文字は通す")
 
 	for name, out := range map[string]string{
-		"空の出力":       "",
-		"0件の結果":      "# 結果: 0 件のうち NG 0 件\n",
-		"NG のある結果":   "# 結果: 3 件のうち NG 1 件\n",
-		"行の途中の結果の文":  "x # 結果: 3 件のうち NG 0 件\n",
-		"結果の行の後ろに続き": "# 結果: 3 件のうち NG 0 件 x\n",
+		"空の出力":            "",
+		"0件の結果":           "# 結果: 0 件のうち NG 0 件\n",
+		"NG のある結果":        "# 結果: 3 件のうち NG 1 件\n",
+		"行の途中の結果の文":       "x # 結果: 3 件のうち NG 0 件\n",
+		"結果の行の後ろに続き":      "# 結果: 3 件のうち NG 0 件 x\n",
+		"成功の結果の後に NG の結果": "# 結果: 3 件のうち NG 0 件\n# 結果: 3 件のうち NG 1 件\n",
+		"結果の行が最後でない":      "# 結果: 3 件のうち NG 0 件\n# S3 と IAM: ok 3 件、NG 0 件\n",
+		"結果の行が2つ":         "# 結果: 3 件のうち NG 0 件\n# 結果: 3 件のうち NG 0 件\n",
+		"NG の明細と成功の結果":    "NG  plan: s3:GetObject が allowed\n# 結果: 3 件のうち NG 0 件\n",
+		"SKIP の行と成功の結果":   "SKIP  plan: 3 行を確かめない\n# 結果: 3 件のうち NG 0 件\n",
 	} {
 		t.Run(name+"なら評価できない", func(t *testing.T) {
 			t.Parallel()
