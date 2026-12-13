@@ -356,8 +356,8 @@ run "integration_keys_follow_region" {
 
   assert {
     condition = alltrue(flatten([
-      for st in concat(jsondecode(aws_iam_role_policy.this["integration"].policy).Statement, jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
-        for r in flatten([st.Resource]) : !startswith(r, "arn:aws:kms:") || startswith(r, "arn:aws:kms:eu-west-1:111111111111:") if st.Effect == "Allow" && st.Sid != "ReadEastKeys"
+      for st in concat([for x in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : x if x.Sid != "ReadEastKeys"], jsondecode(aws_iam_policy.replica["integration-state-backend"].policy).Statement) : [
+        for r in flatten([st.Resource]) : !startswith(r, "arn:aws:kms:") || startswith(r, "arn:aws:kms:eu-west-1:111111111111:") if st.Effect == "Allow"
       ]
     ]))
     error_message = "検証の role の KMS の Allow（ReadEastKeys を除く）が、provider の region の外の鍵か alias に届いています。"
@@ -514,25 +514,39 @@ run "policy_length_sandbox" {
 run "unconditioned_key_reads_are_the_r1_sets" {
   command = plan
 
+  variables {
+    # IAM の Action の wildcard を、大小文字を問わず、2つの Action に当てる。
+    key_read_actions = ["kms:describekey", "kms:listresourcetags"]
+  }
+
+  assert {
+    condition     = length([for k in keys(aws_iam_policy.replica) : k if startswith(k, "integration-")]) == length(local.replica_policy_arns.integration) && length(local.replica_policy_arns.integration) > 0
+    error_message = "R1 の走査が、検証の role の頁のすべてを見ていません。"
+  }
+
   assert {
     condition = flatten([
       for d in concat([aws_iam_role_policy.this["integration"].policy], [for k, p in aws_iam_policy.replica : p.policy if startswith(k, "integration-")]) : [
         for st in jsondecode(d).Statement : jsonencode(st)
-        if st.Effect == "Allow" && try(st.Condition, null) == null && length(setintersection(toset(flatten([try(st.Action, [])])), ["kms:DescribeKey", "kms:ListResourceTags"])) > 0
+        if st.Effect == "Allow" && length(try(st.Condition, {})) == 0 && (can(st.NotAction) || anytrue([
+          for a in flatten([try(st.Action, [])]) : anytrue([for t in var.key_read_actions : can(regex("^${replace(replace(replace(lower(a), ".", "\\."), "*", ".*"), "?", ".")}$", t))])
+        ]))
       ]
       ]) == [
       jsonencode({ Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" }),
       jsonencode({ Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:us-east-1:111111111111:key/*" }),
     ]
-    error_message = "検証の role の、鍵の metadata か tag を条件なしで読む Allow が、provider の region と us-east-1 の key/* の2文ではありません。"
+    error_message = "検証の role の、鍵の metadata か tag を条件なしで読む Allow（wildcard と NotAction を含む）が、provider の region と us-east-1 の key/* の2文ではありません。"
   }
 
   assert {
     condition = alltrue([for k in ["cleanup", "integration_config"] : [
-      for st in jsondecode(aws_iam_role_policy.this[k].policy).Statement : st.Resource
-      if st.Effect == "Allow" && try(st.Condition, null) == null && length(setintersection(toset(flatten([try(st.Action, [])])), ["kms:DescribeKey", "kms:ListResourceTags"])) > 0
-    ] == ["arn:aws:kms:ap-northeast-1:111111111111:key/*"]])
-    error_message = "掃除の role か Config の検証の role の、鍵の metadata か tag を条件なしで読む Allow が、provider の region の key/* の1文ではありません（us-east-1 の組は検証の role だけが持つ）。"
+      for st in jsondecode(aws_iam_role_policy.this[k].policy).Statement : jsonencode(st)
+      if st.Effect == "Allow" && length(try(st.Condition, {})) == 0 && (can(st.NotAction) || anytrue([
+        for a in flatten([try(st.Action, [])]) : anytrue([for t in var.key_read_actions : can(regex("^${replace(replace(replace(lower(a), ".", "\\."), "*", ".*"), "?", ".")}$", t))])
+      ]))
+    ] == [jsonencode({ Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" })]])
+    error_message = "掃除の role か Config の検証の role の、鍵の metadata か tag を条件なしで読む Allow が、provider の region の key/* の ReadKeys の1文ではありません（us-east-1 の組は検証の role だけが持つ）。"
   }
 }
 

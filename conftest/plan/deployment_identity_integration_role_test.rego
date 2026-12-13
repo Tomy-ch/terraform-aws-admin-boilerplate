@@ -3698,3 +3698,15 @@ test_violation_east_key_read_outside_aws if {
 		fixture.has(sprintf("%s %s: 鍵の metadata か tag の読み取りを条件なしで与える Allow の文（Sid ReadEastKeys）が", [key_read_message, policy_address]), msgs)
 	}
 }
+
+# provider の region が us-east-1 の instance では、2つの組が同じ字面になる。片方を消しても、文の数で落ちる。
+test_pass_east_key_read_in_us_east_1_instance if {
+	count([m | some m in messages_for(to_region(input_with(valid), "us-east-1")); contains(m, key_read_message)]) == 0
+}
+
+test_violation_key_read_dropped_in_us_east_1_instance if {
+	every sid in ["ReadKeys", "ReadEastKeys"] {
+		msgs := messages_for(to_region(input_with(without(valid, sid)), "us-east-1"))
+		fixture.has(sprintf("%s %s: 鍵の metadata か tag を条件なしで読む Allow の文が 1 文あります", [key_read_message, policy_address]), msgs)
+	}
+}

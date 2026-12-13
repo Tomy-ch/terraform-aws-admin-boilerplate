@@ -1452,6 +1452,13 @@ deny contains msg if {
 	msg := sprintf("[PLAN-INTEG-11] %s: 鍵の metadata か tag の読み取りを条件なしで与える Allow の文（Sid %v）が、provider の region と（aws の partition では）us-east-1 の key/* の組ではありません", [h.address, object.get(h.statement, "Sid", "")])
 }
 
+# provider の region が us-east-1 の instance では2つの組が同じになるので、組の集合のほかに文の数を見る（Sid は見ない）。
+deny contains msg if {
+	expected_known
+	count(unconditioned_key_reads) != 1 + count(ops_east_regions)
+	msg := sprintf("[PLAN-INTEG-11] %s: 鍵の metadata か tag を条件なしで読む Allow の文が %d 文あります。provider の region の1文と、aws の partition では us-east-1 の1文が要ります", [cfg.policy, count(unconditioned_key_reads)])
+}
+
 deny contains msg if {
 	expected_known
 	some e in key_read_expected
