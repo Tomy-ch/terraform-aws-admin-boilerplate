@@ -112,6 +112,10 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 22. 発火側の資格情報は、決定20 の操作と、成果物の push と、デプロイの前のスキャン結果の読み取りに要るものに限る。Task 定義へ渡せる Role を当該 use-case の Task Role と Execution Role に限り、渡し先を ECS のタスクに限る。Service の更新を当該 use-case の Service に限る。
 23. 発火側が登録した revision の中身と Terraform の宣言との差は、plan に現れない。これを、当該 use-case の `check` block と、AWS Config の評価による Security Hub の ECS のコントロールで、事後に検出する。Config を常駐させない環境では `check` block だけが残る。
 
+### 管理アカウントへの昇格の受理
+
+24. 管理アカウントへの通常昇格は、promotion-lock が指定した先行 identity apply について、deployment-identity/ADR-0201 決定26の5と候補自身の plan の権限検査が必須の `plan-admin-identity` で成功した場合に限り受理する。先行 apply 直後の照合の失敗・未実行・中断は、対象を変更する理由にも、5を免除する理由にもならない。先行 apply 失敗後に所有者が1回に限り解除する回復の昇格は、決定26の6に従う。排他と merge 直前の照合は promotion-lock の決定が所有する。これらの受理条件を機械的に強制してから構造による延期を有効にする。
+
 ## 検討した代替案
 
 ### 案A: ローカルからの apply を許容する

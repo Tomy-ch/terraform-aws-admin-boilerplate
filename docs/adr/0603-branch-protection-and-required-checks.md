@@ -386,6 +386,7 @@ path の skip で報告を埋める形が残る。
   結果を直接受け、先行 job の失敗・取消し・skip の場合にも判定を実行する配線を検査する。判定器の単体テストで、
   決定33 の2通りだけが成功することを確かめる（決定16・33）。
 - 宣言と workflow の整合検査で、各宛先の ruleset がその宛先の出所の検査と plan を直接 required とし、各 context を対応する宛先の job だけが報告することを確かめる。`make repo-settings-check` で、required の各 context が GitHub Actions の `integration_id` を持つことを確かめる（決定34・35）。
+- 必須の `plan-admin-identity` は、PR の昇格経路から必須段を決める。管理アカウントへの昇格で lock を受け取れなければ失敗とする。通常昇格では先行版の全行評価と候補の権限検査、回復の昇格では有効な解除の照合と延期なしの候補の権限検査を要する。`ci-finish` は各経路の必須段が成功したことを照合し、未実行を失敗とする。`oidc-job-lint` は lock を受け渡す workflow step の欠落を検出する。実行時の値と段の成否は `plan-admin-identity` が検査する。
 
 ## 影響
 
