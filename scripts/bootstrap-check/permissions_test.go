@@ -321,6 +321,7 @@ var (
 		"plan $monitor: 2 件が allowed",
 		"plan $subscription: 2 件が allowed",
 		"plan $budget: 1 件が implicitDeny",
+		"plan $otherbudget: 2 件が implicitDeny",
 		"plan *: 2 件が implicitDeny",
 		"plan $monitor: 2 件が implicitDeny",
 		"plan $subscription: 2 件が implicitDeny",
@@ -329,6 +330,7 @@ var (
 	}
 	permBudgetsGatedDescs = []string{
 		"apply $budget: 1 件が allowed",
+		"apply $otherbudget: 1 件が implicitDeny",
 		"apply *: 2 件が allowed",
 		"apply $monitor: 2 件が allowed",
 		"apply $subscription: 2 件が allowed",
@@ -370,7 +372,7 @@ var (
 
 const (
 	// permissions の件数。条件つきの確認の有無で変わる。
-	permissionsBase     = 179
+	permissionsBase     = 180
 	identityCenterGated = 21
 	// governance-4 が付いていないときだけ評価する行の数と、付き方を決められないときの注記。
 	keyPropertyRows      = 2
@@ -383,7 +385,7 @@ const (
 	delegatedAbsent      = "  委任管理者の policy がまだ付いていないので、指定と解除の権限は確かめない（委任管理者の policy を作って付ける apply の後にもう一度走らせる）"
 	delegatedUnknown     = "  apply-identity の role の managed policy を確かめられないので（上の NG）、委任管理者の指定と解除の権限は確かめない"
 	workloadGatedCount   = 30
-	budgetsGatedCount    = 4
+	budgetsGatedCount    = 5
 	outputPolicyCount    = 14
 	governanceAbsent     = "  統制の policy とメンバーの role の policy がまだ付いていないので、作成と設定の権限は確かめない（2つの policy を作って付ける apply の後にもう一度走らせる）"
 	workloadAbsent       = "  workload の5つの policy がまだ付いていないので、apply の role の workload の権限は確かめない（5つの policy を作って付ける apply の後にもう一度走らせる）"
@@ -416,7 +418,8 @@ var permExpand = strings.NewReplacer(
 	"$manage", "iam:CreatePolicy iam:CreatePolicyVersion iam:DeletePolicyVersion iam:SetDefaultPolicyVersion iam:GetPolicy iam:GetPolicyVersion iam:ListPolicyVersions",
 	"$bg", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass",
 	"$principals", "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/organization-baseline/identity-center-principals",
-	"$budget", "arn:aws:budgets::123456789012:budget/tabp-admin-x",
+	"$budget", "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost",
+	"$otherbudget", "arn:aws:budgets::123456789012:budget/tabp-admin-x",
 	"$b", "arn:aws:s3:::"+testBucket,
 	"$key", "arn:aws:s3:::"+testBucket+"/identity/terraform.tfstate",
 	"$wkey", "arn:aws:s3:::"+testBucket+"/workload/terraform.tfstate",
@@ -734,11 +737,13 @@ var permRowActions = []string{
 	"ce:GetAnomalyMonitors ce:ListTagsForResource",
 	"ce:GetAnomalySubscriptions ce:ListTagsForResource",
 	"budgets:ModifyBudget",
+	"budgets:ViewBudget budgets:ListTagsForResource",
 	"ce:CreateAnomalyMonitor ce:CreateAnomalySubscription",
 	"ce:UpdateAnomalyMonitor ce:DeleteAnomalyMonitor",
 	"ce:UpdateAnomalySubscription ce:DeleteAnomalySubscription",
 	"ce:UpdateAnomalyMonitor ce:DeleteAnomalyMonitor ce:UntagResource ; aws:ResourceTag/tabp:bootstrap = true (string)",
 	"ce:UpdateAnomalySubscription ce:DeleteAnomalySubscription ce:UntagResource ; aws:ResourceTag/tabp:bootstrap = true (string)",
+	"budgets:ModifyBudget",
 	"budgets:ModifyBudget",
 	"ce:CreateAnomalyMonitor ce:CreateAnomalySubscription",
 	"ce:UpdateAnomalyMonitor ce:DeleteAnomalyMonitor",

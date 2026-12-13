@@ -563,7 +563,7 @@ test_violation_second_element if {
 }
 
 test_pass_other_service_wildcard if {
-	count(messages(array.concat(valid_workload, [{"Effect": "Allow", "Action": "s?s:CreateTopic", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-*"}]))) == 0
+	count(messages(array.concat(valid_workload, [{"Effect": "Allow", "Action": "s?s:CreateTopic", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"}]))) == 0
 }
 
 test_violation_service_linked_role_outside_declaration if {
@@ -1298,7 +1298,6 @@ test_pass_named_arns if {
 		]},
 		{"Effect": "Allow", "Action": "chatbot:UpdateSlackChannelConfiguration", "Resource": "arn:aws:chatbot::123456789012:chat-configuration/slack-channel/tabp-admin-ops-chat"},
 		{"Effect": "Allow", "Action": "budgets:ModifyBudget", "Resource": "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"},
-		{"Effect": "Allow", "Action": "sns:CreateTopic", "Resource": "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification"},
 	])
 	count(messages(workload)) == 0
 }
@@ -1334,4 +1333,20 @@ test_violation_create_bucket_condition if {
 		msgs := audit_messages(array.concat(valid_audit_evidence, [object.union({"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": bucket}, {"Condition": c})]))
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:CreateBucket を、条件 StringEquals の s3:x-amz-bucket-namespace を account-regional に限らずに", [audit_evidence_address]), msgs)
 	}
+}
+
+# 対象の Action に当たる * と ? も見る。
+test_violation_named_arn_wildcard_action if {
+	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "sns:*Topic*", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-*"}])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が sns:*topic* を arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-* に許しています", [workload_address]), messages(workload))
+	plan_decl := object.union(decl, {"plan_role": {"policy": "module.x.aws_iam_role_policy.this[\"plan\"]", "managed_policies": [read_address, read_2_address]}})
+	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:ListInstanceProfilesFor*", "Resource": "*"}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:ListInstanceProfilesForRole を許しています", [read_2_address]), messages_for(rcs, plan_decl))
+}
+
+# provider の region に置く名前を、別の頁で別の region に許すと落ちる。
+test_violation_provider_named_regions if {
+	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "sns:GetTopicAttributes", "Resource": "arn:aws:sns:eu-west-1:123456789012:tabp-admin-ops-notification"}]))])
+	fixture.has("[PLAN-AWP-06] provider の region に置く公開名の ARN が、複数の region [\"ap-northeast-1\", \"eu-west-1\"] で許されています", messages_for(rcs, decl))
+	count([m | some m in messages(valid_workload); contains(m, "複数の region")]) == 0
 }
