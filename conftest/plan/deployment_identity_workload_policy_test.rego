@@ -1266,6 +1266,221 @@ test_violation_image_registry_boundary_deny_differs if {
 	fixture.has(ecr_awp05, msgs)
 }
 
+# --- 1つの usecase が2つ以上の boundary を持つとき（boundary_usecases。deployment-identity/ADR-0201 決定14・15） ---
+
+audit_cfg_boundary_address := sprintf("%saws_iam_policy.boundary[\"audit-evidence-config\"]", [g])
+
+audit_gd_boundary_address := sprintf("%saws_iam_policy.boundary[\"audit-evidence-guardduty\"]", [g])
+
+audit_cfg_boundary_arn := sprintf("%s:policy/tabp-admin-ci-boundary-audit-evidence-config", [iam])
+
+audit_gd_boundary_arn := sprintf("%s:policy/tabp-admin-ci-boundary-audit-evidence-guardduty", [iam])
+
+cfg_roles := [sprintf("%s:role/tabp-admin-audit-cfg-replication", [iam]), sprintf("%s:role/tabp-admin-audit-cfg-batch-replication", [iam])]
+
+gd_roles := [sprintf("%s:role/tabp-admin-audit-gd-replication", [iam]), sprintf("%s:role/tabp-admin-audit-gd-batch-replication", [iam])]
+
+pairs_patch := [
+	{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address},
+	{"op": "add", "path": "/workload/boundaries/audit-evidence-guardduty", "value": audit_gd_boundary_address},
+	{"op": "add", "path": "/workload/boundary_usecases", "value": {
+		"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-replication", "cfg-batch-replication"]},
+		"audit-evidence-guardduty": {"usecase": "audit-evidence", "roles": ["gd-replication", "gd-batch-replication"]},
+	}},
+	{"op": "add", "path": "/env_only_policies/log-archive/-", "value": audit_cfg_boundary_address},
+	{"op": "add", "path": "/env_only_policies/log-archive/-", "value": audit_gd_boundary_address},
+]
+
+split_decl := json.patch(decl, pairs_patch)
+
+split_boundary_rc(address, name, arn) := res("aws_iam_policy", address, {"name": name, "arn": arn, "policy": json.marshal({"Statement": array.concat(audit_boundary_allow, bootstrap_denies)})})
+
+split_boundaries := [
+	split_boundary_rc(audit_cfg_boundary_address, "tabp-admin-ci-boundary-audit-evidence-config", audit_cfg_boundary_arn),
+	split_boundary_rc(audit_gd_boundary_address, "tabp-admin-ci-boundary-audit-evidence-guardduty", audit_gd_boundary_arn),
+]
+
+pair_manage_actions := ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+
+pair_write(roles, arns) := {"Effect": "Allow", "Action": pair_manage_actions, "Resource": roles, "Condition": {"StringEquals": {"iam:PermissionsBoundary": arns}}}
+
+# 段1: 組ごとの文で、[旧, その組の新] を条件にする。
+split_audit_evidence := array.concat(
+	[valid_audit_evidence[0], pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), pair_write(gd_roles, [audit_boundary_arn, audit_gd_boundary_arn])],
+	[valid_audit_evidence[2]],
+)
+
+split_messages(audit_evidence) := audit_messages_for(array.concat(audit_world(audit_evidence), split_boundaries), split_decl)
+
+test_pass_audit_pairs_with_old_and_new_boundary if {
+	count(split_messages(split_audit_evidence)) == 0
+}
+
+# Config の role に GuardDuty の boundary を指定すると落ちる。
+test_violation_audit_pair_with_other_pair_boundary if {
+	s := pair_write(cfg_roles, [audit_boundary_arn, audit_gd_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	startswith(m, sprintf("[PLAN-AWP-02] p.json: %s の Allow が組 audit-evidence-config の role", [audit_evidence_address]))
+}
+
+# 組を持つ usecase の role を、接頭辞の pattern で許すと落ちる。
+test_violation_audit_pair_role_pattern if {
+	s := pair_write([audit_roles], [audit_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase audit-evidence の role への", [audit_evidence_address]), msgs)
+}
+
+# 組の外の audit- の role は、完全な ARN でも落ちる。
+test_violation_audit_role_outside_pairs if {
+	s := pair_write([sprintf("%s:role/tabp-admin-audit-other", [iam])], [audit_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase audit-evidence の role への", [audit_evidence_address]), msgs)
+}
+
+# ほかの usecase の boundary を混ぜても落ちる。
+test_violation_audit_pair_with_other_usecase_boundary if {
+	s := pair_write(cfg_roles, [audit_cfg_boundary_arn, boundary_arn])
+	fixture.has(awp02_usecase(audit_evidence_address, "audit-evidence", cfg_roles[0]), split_messages(replace(split_audit_evidence, 1, s)))
+}
+
+# 段3: usecase の名前の boundary を外しても、組の boundary だけで宣言が成り立ち、組の新だけの条件が通る。旧い ARN を残すと落ちる。
+stage3_decl := json.patch(split_decl, [
+	{"op": "remove", "path": "/workload/boundaries/audit-evidence"},
+	{"op": "replace", "path": "/env_only_policies/log-archive", "value": [audit_evidence_address, audit_cfg_boundary_address, audit_gd_boundary_address]},
+])
+
+stage3_world(audit_evidence) := array.concat(without(audit_world(audit_evidence), audit_boundary_address), split_boundaries)
+
+stage3_audit_evidence := array.concat(
+	[valid_audit_evidence[0], pair_write(cfg_roles, [audit_cfg_boundary_arn]), pair_write(gd_roles, [audit_gd_boundary_arn])],
+	[valid_audit_evidence[2]],
+)
+
+test_pass_audit_pairs_after_old_boundary_removed if {
+	count(audit_messages_for(stage3_world(stage3_audit_evidence), stage3_decl)) == 0
+}
+
+test_violation_audit_pairs_keep_old_boundary_after_removal if {
+	msgs := audit_messages_for(stage3_world(split_audit_evidence), stage3_decl)
+	some m in msgs
+	startswith(m, "[PLAN-AWP-02]")
+}
+
+test_violation_boundary_usecases_malformed if {
+	every patch in [
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": []}],
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-replication"]}}}],
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "no-such-usecase", "roles": ["cfg-replication"]}}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": "audit-evidence"}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": []}}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-replication", "cfg-replication"]}}}]),
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence": {"usecase": "audit-evidence", "roles": ["x"]}}}],
+		# usecase の名前の boundary も組の boundary も無い usecase。
+		[{"op": "remove", "path": "/workload/boundaries/audit-evidence"}],
+		# 組の role の名前に wildcard を書くと、完全な ARN の制約を宣言の側から外せる。
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-*"]}}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["Cfg-replication"]}}}]),
+	] {
+		fixture.has(malformed, messages_for(valid_world, json.patch(decl, patch)))
+	}
+}
+
+# 段1 で、組の role の条件が旧い boundary だけに退くと、段2 の差し替えに要る許可が欠ける。
+test_violation_audit_pair_missing_new_boundary if {
+	s := pair_write(cfg_roles, [audit_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	startswith(m, sprintf("[PLAN-AWP-02] 組 audit-evidence-config の role %s への", [cfg_roles[0]]))
+}
+
+# 作成だけを許し、boundary の差し替えを許さないと落ちる。
+test_violation_audit_pair_without_put_boundary if {
+	s := object.union(pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), {"Action": "iam:CreateRole"})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "への iam:putrolepermissionsboundary を許す boundary が []")
+}
+
+# 条件に別のキーが加わった文は、その条件を満たさない要求を許さないので、組の boundary の許可に数えない。
+test_violation_audit_pair_with_extra_condition if {
+	base := pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn])
+	s := object.union(base, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, audit_cfg_boundary_arn], "aws:PrincipalAccount": "999999999999"}}})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "を許す boundary が []")
+}
+
+# 削除を落とすと、旧い boundary の role も新しい boundary の role も消せなくなる。
+test_violation_audit_pair_without_delete if {
+	s := object.union(pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), {"Action": [a | some a in pair_manage_actions; a != "iam:DeleteRole"]})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "への iam:deleterole を許す boundary が []")
+}
+
+# 4つの role を1つずつ対象に、ほかの許可を保ったまま iam:PutRolePermissionsBoundary から組の新しい boundary だけを欠かすと、
+# その組・role・Action と、実際と期待の boundary の集合を名指して落ちる。
+role_pair_cases := [
+	{"pair": "audit-evidence-config", "role": cfg_roles[0], "new": audit_cfg_boundary_arn},
+	{"pair": "audit-evidence-config", "role": cfg_roles[1], "new": audit_cfg_boundary_arn},
+	{"pair": "audit-evidence-guardduty", "role": gd_roles[0], "new": audit_gd_boundary_arn},
+	{"pair": "audit-evidence-guardduty", "role": gd_roles[1], "new": audit_gd_boundary_arn},
+]
+
+all_roles_new := {r: n | some c in role_pair_cases; r := c.role; n := c.new}
+
+per_role_writes(target) := array.concat(
+	[{"Effect": "Allow", "Action": [a | some a in pair_manage_actions; a != "iam:PutRolePermissionsBoundary"], "Resource": [r], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, n]}}} | some r, n in all_roles_new],
+	[{"Effect": "Allow", "Action": "iam:PutRolePermissionsBoundary", "Resource": [r], "Condition": {"StringEquals": {"iam:PermissionsBoundary": put_boundaries(r, n, target)}}} | some r, n in all_roles_new],
+)
+
+put_boundaries(r, _, target) := [audit_boundary_arn] if r == target
+
+put_boundaries(r, n, target) := [audit_boundary_arn, n] if r != target
+
+test_pass_audit_per_role_writes if {
+	count(split_messages(array.concat(array.concat([valid_audit_evidence[0]], per_role_writes("")), [valid_audit_evidence[2]]))) == 0
+}
+
+test_violation_audit_pair_role_missing_new_put_boundary if {
+	every c in role_pair_cases {
+		msgs := split_messages(array.concat(array.concat([valid_audit_evidence[0]], per_role_writes(c.role)), [valid_audit_evidence[2]]))
+		want := sprintf("[PLAN-AWP-02] 組 %s の role %s への iam:putrolepermissionsboundary を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [c.pair, c.role, [audit_boundary_arn], sort([audit_boundary_arn, c.new])])
+		want in msgs
+		count({m | some m in msgs; startswith(m, "[PLAN-AWP-02]")}) == 1
+	}
+}
+
+# boundary_usecases だけを外し、新しい boundary の address を残すと、組に属さない key になって宣言が崩れる。
+test_violation_split_boundaries_without_pairs if {
+	d := json.patch(split_decl, [{"op": "remove", "path": "/workload/boundary_usecases"}])
+	fixture.has(malformed, split_messages_for(split_audit_evidence, d))
+}
+
+split_messages_for(audit_evidence, d) := audit_messages_for(array.concat(audit_world(audit_evidence), split_boundaries), d)
+
+# 宣言した新しい boundary の片方が plan に無いと、その address を名指して落ちる。
+test_violation_split_boundary_missing_in_plan if {
+	msgs := audit_messages_for(array.concat(audit_world(split_audit_evidence), [split_boundaries[0]]), split_decl)
+	fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [audit_gd_boundary_address]), msgs)
+}
+
+# 段1 で、ある role の boundary の差し替えから旧い boundary が欠けると、旧い boundary の role を管理できなくなる。
+test_violation_audit_pair_role_missing_old_put_boundary if {
+	target := gd_roles[1]
+	writes := [w | some w in per_role_writes(""); not old_dropped(w, target)]
+	msgs := split_messages(array.concat(array.concat([valid_audit_evidence[0]], array.concat(writes, [{"Effect": "Allow", "Action": "iam:PutRolePermissionsBoundary", "Resource": [target], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_gd_boundary_arn]}}}])), [valid_audit_evidence[2]]))
+	want := sprintf("[PLAN-AWP-02] 組 audit-evidence-guardduty の role %s への iam:putrolepermissionsboundary を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [target, [audit_gd_boundary_arn], sort([audit_boundary_arn, audit_gd_boundary_arn])])
+	want in msgs
+	count({m | some m in msgs; startswith(m, "[PLAN-AWP-02]")}) == 1
+}
+
+old_dropped(w, target) if {
+	w.Action == "iam:PutRolePermissionsBoundary"
+	w.Resource == [target]
+}
+
 # --- PLAN-AWP-06 ---
 
 test_violation_named_arn_pattern if {
