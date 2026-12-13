@@ -92,6 +92,8 @@ func Test_command(t *testing.T) {
 		stepGitFetch:       {"git", "-c", "core.hooksPath=/dev/null", "fetch", "--depth=1", "--no-tags", "--no-recurse-submodules", "--quiet", "--stdin", "origin"},
 		stepGitRevParse:    {"git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "FETCH_HEAD^{commit}"},
 		stepGitCatFile:     {"git", "-c", "core.hooksPath=/dev/null", "cat-file", "--batch"},
+		stepRetryHead:      {"git", "-c", "core.hooksPath=/dev/null", "rev-parse", "--verify", "--end-of-options", "HEAD^{commit}"},
+		stepRetryRemote:    {"git", "-c", "core.hooksPath=/dev/null", "ls-remote", "--heads", "origin"},
 		stepCIInit:         {"terraform", "init", "-input=false", "-no-color", "-json", "-lockfile=readonly"},
 		stepCIPlanNoLock:   {"terraform", "plan", "-lock=false", "-input=false", "-no-color", "-json", "-detailed-exitcode"},
 		stepCIPlanLock:     {"terraform", "plan", "-input=false", "-no-color", "-json", "-detailed-exitcode"},
