@@ -240,9 +240,24 @@ test_violation_boundary_of_other_project_than_key_owner if {
 # 鍵の alias が無いか、2つ以上か、形が合わなければ、boundary の name_prefix を決めない。
 test_violation_boundary_key_alias_undecided if {
 	count(pub05_of(fixture.plan([rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}), publisher(valid_publisher)]))) == 1
-	second := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.kms.aws_kms_alias.second"})
-	count(pub05_of(fixture.plan([rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}), publisher(valid_publisher), key_alias("alias/tabp-dev-ecr"), second]))) == 1
+	first := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.kms[0].aws_kms_alias.this"})
+	second := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.kms[1].aws_kms_alias.this"})
+	count(pub05_of(fixture.plan([rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}), publisher(valid_publisher), first, second]))) == 1
 	every alias in ["alias/tabp-dev-other", "alias/tabp-admin-ecr", "tabp-dev-ecr"] {
 		count(pub05_of(named_with("tabp-dev/api", alias, valid_publisher))) == 1
 	}
+}
+
+# 別の子 module の alias は、鍵の alias の代わりにならない。並んでも鍵の alias だけを読む。
+test_violation_boundary_alias_of_other_module if {
+	other := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.other.aws_kms_alias.this"})
+	count(pub05_of(fixture.plan([rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}), publisher(valid_publisher), other]))) == 1
+	wrong := object.union(key_alias("alias/svc-dev-ecr"), {"address": "module.image_registry.module.other.aws_kms_alias.this"})
+	count(pub05_of(fixture.plan([rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}), publisher(valid_publisher), key_alias("alias/tabp-dev-ecr"), wrong]))) == 0
+}
+
+# ほかの token の repository と role が、鍵と別の env の名前を持てば落とす。
+test_violation_other_project_of_other_env if {
+	after := {"name": "svc-stg-ecr-publish-api", "permissions_boundary": boundary}
+	count(pub05_of(named("svc-stg/api", after))) == 1
 }

@@ -25,14 +25,16 @@ declared := [a | some k in declared_keys; a := cfg.publisher[k]]
 # 鍵は usecase の instance（module.image_registry）に1つで、repository はその下の module の instance ごとに在る。
 usecase_instance(address) := regex.replace(address, `\.module\.[a-z0-9_]+(\[[^\]]*\])?\.[a-z0-9_]+\.[a-z0-9_]+$`, "")
 
-# 鍵の alias（alias/<name_prefix>-ecr）は project から導く（image-registry/ADR-0201 決定5）。同じ usecase の instance の alias から
-# 読み、2つ以上か、形が合わなければ決めない。
+# 鍵の alias（alias/<name_prefix>-ecr）は project から導く（image-registry/ADR-0201 決定5）。同じ usecase の instance の、宣言した
+# Key Policy と同じ module の alias から読み、2つ以上か、形が合わなければ決めない。
 key_prefix(path, usecase) := m[1] if {
+	alias_address := sprintf("%s.aws_kms_alias.this", [instance(cfg.key_policy)])
 	names := [object.get(c.rc.change.after, "name", null) |
 		some c in lib.changes
 		c.path == path
 		c.rc.type == "aws_kms_alias"
 		is_object(c.rc.change.after)
+		lib.strip_index(c.rc.address) == alias_address
 		usecase_instance(c.rc.address) == usecase
 	]
 	count(names) == 1
@@ -142,6 +144,8 @@ bounded(c) if {
 	count(name) == 2
 	prefix := name[0]
 	owner := key_prefix(c.path, usecase_instance(c.rc.address))
+	# token は違っても、env は鍵と同じである（名前は同じ env から導く）。
+	endswith(prefix, sprintf("-%s", [regex.replace(owner, `^.*-`, "")]))
 	parts := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):iam::([0-9]{12}):policy/(.+)$`, after.permissions_boundary, 1)
 	count(parts) == 1
 	parts[0][3] == sprintf("%s-ci-boundary-image-registry", [owner])

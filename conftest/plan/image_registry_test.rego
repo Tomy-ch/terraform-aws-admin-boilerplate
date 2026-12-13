@@ -516,6 +516,8 @@ test_violation_key_policy_name_prefix_undecided if {
 	unknown := json.patch(key_alias("alias/tabp-dev-ecr"), [{"op": "remove", "path": "/change/after/name"}, {"op": "replace", "path": "/change/after_unknown", "value": {"name": true}}])
 	fixture.has(ecr13, p.deny) with input as registry(replace(5, unknown))
 	fixture.has(ecr13, p.deny) with input as registry(replace(5, key_alias("alias/svc-dev-ecr")))
+	other := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.other.aws_kms_alias.this"})
+	fixture.has(ecr13, p.deny) with input as registry(replace(5, other))
 }
 
 test_violation_federated if {
