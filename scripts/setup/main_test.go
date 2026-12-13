@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"maps"
 	"os"
 	"path/filepath"
@@ -1427,70 +1428,111 @@ func Test_newHiddenReader(t *testing.T) {
 
 // t.Chdir は t.Parallel と両立しないので、この関数のケースは並べない。
 func Test_writeSetupRecord(t *testing.T) {
-	t.Run("tmp/setup を作り、その下へ本人だけが読み書きできる file を書く", func(t *testing.T) {
+	read := func(t *testing.T) (string, os.FileMode) {
+		t.Helper()
+
+		b, err := os.ReadFile(filepath.Join("tmp", "setup", "x.json"))
+		require.NoError(t, err)
+
+		info, err := os.Stat(filepath.Join("tmp", "setup", "x.json"))
+		require.NoError(t, err)
+
+		return string(b), info.Mode().Perm()
+	}
+	partials := func(t *testing.T) []string {
+		t.Helper()
+
+		found, err := filepath.Glob(filepath.Join("tmp", "setup", "*.partial"))
+		require.NoError(t, err)
+
+		return found
+	}
+
+	t.Run("tmp/setup を作り、その下へ本人だけが読み書きできる file を書き、一時 file を残さない", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
 		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
 
-		b, err := os.ReadFile(filepath.Join("tmp", "setup", "x.json"))
-		require.NoError(t, err)
-		assert.Equal(t, `{}`, string(b))
-
-		info, err := os.Stat(filepath.Join("tmp", "setup", "x.json"))
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		body, mode := read(t)
+		assert.Equal(t, `{}`, body)
+		assert.Equal(t, os.FileMode(0o600), mode)
+		assert.Empty(t, partials(t))
 	})
 
-	t.Run("既に在る file を上書きしても、本人だけが読み書きできる形にする", func(t *testing.T) {
+	t.Run("既に在る広い権限の file を、0600 の新しい file で置き換える", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
 		require.NoError(t, os.MkdirAll(filepath.Join("tmp", "setup"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join("tmp", "setup", "x.json"), []byte(`old`), 0o644))
 		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
 
-		info, err := os.Stat(filepath.Join("tmp", "setup", "x.json"))
-		require.NoError(t, err)
-		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+		body, mode := read(t)
+		assert.Equal(t, `{}`, body)
+		assert.Equal(t, os.FileMode(0o600), mode)
 	})
 
-	t.Run("tmp が symlink なら、その先に directory を作らずに書かない", func(t *testing.T) {
+	t.Run("前の起動の一時 file が残っていても書ける", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
-		outside := t.TempDir()
-		require.NoError(t, os.Symlink(outside, "tmp"))
-		require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
-
-		_, err := os.Stat(filepath.Join(outside, "setup"))
-		assert.ErrorIs(t, err, os.ErrNotExist)
-	})
-
-	t.Run("書いた後に一時 file を残さない", func(t *testing.T) {
-		t.Chdir(t.TempDir())
-
+		require.NoError(t, os.MkdirAll(filepath.Join("tmp", "setup"), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join("tmp", "setup", "x.json.1.1.partial"), []byte(`stale`), 0o600))
 		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
 
-		_, err := os.Stat(filepath.Join("tmp", "setup", "x.json.partial"))
-		assert.ErrorIs(t, err, os.ErrNotExist)
+		body, _ := read(t)
+		assert.Equal(t, `{}`, body)
 	})
 
-	t.Run("tmp/setup が symlink なら、その先へ書かない", func(t *testing.T) {
+	t.Run("付け替えが落ちれば、一時 file を消してエラー", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
-		outside := t.TempDir()
-		require.NoError(t, os.MkdirAll("tmp", 0o700))
-		require.NoError(t, os.Symlink(outside, filepath.Join("tmp", "setup")))
+		require.NoError(t, os.MkdirAll(filepath.Join("tmp", "setup", "x.json", "d"), 0o700))
 		require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
-
-		_, err := os.Stat(filepath.Join(outside, "x.json"))
-		assert.ErrorIs(t, err, os.ErrNotExist)
+		assert.Empty(t, partials(t))
 	})
 
-	t.Run("tmp/setup の外へ出る名前は書かない", func(t *testing.T) {
+	for name, link := range map[string]string{"tmp": "tmp", "tmp/setup": filepath.Join("tmp", "setup")} {
+		t.Run(name+" が作業ディレクトリの外を指す symlink なら、その先へ書かない", func(t *testing.T) {
+			t.Chdir(t.TempDir())
+
+			outside := t.TempDir()
+			require.NoError(t, os.MkdirAll(filepath.Dir(link), 0o700))
+			require.NoError(t, os.Symlink(outside, link))
+			require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+			found, err := filepath.Glob(filepath.Join(outside, "*"))
+			require.NoError(t, err)
+			assert.Empty(t, found)
+		})
+	}
+
+	t.Run("作業ディレクトリの外へ出る名前は書かない", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
-		require.Error(t, writeSetupRecord("../escape.json", []byte(`{}`)))
-
-		_, err := os.Stat(filepath.Join("tmp", "escape.json"))
-		assert.ErrorIs(t, err, os.ErrNotExist)
+		require.Error(t, writeSetupRecord("../../../escape.json", []byte(`{}`)))
 	})
 }
+
+func Test_writeAll(t *testing.T) {
+	t.Parallel()
+
+	t.Run("b をすべて書く", func(t *testing.T) {
+		t.Parallel()
+
+		var buf bytes.Buffer
+
+		require.NoError(t, writeAll(&buf, []byte(`{}`)))
+		assert.Equal(t, `{}`, buf.String())
+	})
+
+	t.Run("書けなければそのエラーを返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, writeAll(recordFailingWriter{}, []byte(`{}`)), errWriteFailed)
+	})
+}
+
+var errWriteFailed = errors.New("書けません")
+
+type recordFailingWriter struct{}
+
+func (recordFailingWriter) Write([]byte) (int, error) { return 0, errWriteFailed }

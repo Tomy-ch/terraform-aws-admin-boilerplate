@@ -186,6 +186,7 @@ import (
 	"io"
 	"os"
 	"regexp"
+	"strconv"
 	"sync"
 	"time"
 
@@ -1017,55 +1018,47 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 // setupRecordDir は、入口が後の確認のために残す記録を置く、リポジトリの tmp/ の下の directory（git が追わない）。
 const setupRecordDir = "tmp/setup"
 
-// writeSetupRecord は、setupRecordDir の下の name（directory を含まない名前）へ、本人だけが読み書きできる file として
-// b を書く。tmp が symlink か directory でなければ書かない。tmp の下は os.Root でたどり、外へ出る symlink を拒む。
-// 同じ directory に 0600 の一時 file を排他的に作って書き、閉じてから名前を付け替える。
+// writeSetupRecord は、作業ディレクトリ（リポジトリの直下）を os.Root として開き、その中だけで setupRecordDir を作り、
+// その下の name（directory を含まない名前）へ、本人だけが読み書きできる file として b を書く。os.Root は作業
+// ディレクトリの外へ出る symlink をたどらない。起動ごとに別の一時 file を排他的に作って書き、閉じてから名前を付け替え、
+// どのエラーでも一時 file を消す。
 func writeSetupRecord(name string, b []byte) (err error) {
-	switch info, err := os.Lstat("tmp"); {
-	case errors.Is(err, os.ErrNotExist):
-		if err := os.Mkdir("tmp", 0o700); err != nil {
-			return err
-		}
-	case err != nil:
-		return err
-	case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
-		return xerrors.New("tmp が symlink か directory でないので、記録を書きません")
-	}
-
-	tmp, err := os.OpenRoot("tmp")
+	root, err := os.OpenRoot(".")
 	if err != nil {
 		return err
 	}
-	defer func() { err = errors.Join(err, tmp.Close()) }()
+	defer func() { err = errors.Join(err, root.Close()) }()
 
-	if err := tmp.Mkdir("setup", 0o700); err != nil && !errors.Is(err, os.ErrExist) {
+	if err := root.MkdirAll(setupRecordDir, 0o700); err != nil {
 		return err
 	}
 
-	if info, err := tmp.Lstat("setup"); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-		return xerrors.New(setupRecordDir + " が symlink か directory でないので、記録を書きません")
-	}
+	partial := setupRecordDir + "/" + name + "." + strconv.FormatInt(time.Now().UnixNano(), 10) + "." + strconv.Itoa(os.Getpid()) + ".partial"
 
-	dir, err := tmp.OpenRoot("setup")
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, dir.Close()) }()
-
-	partial := name + ".partial"
-
-	f, err := dir.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	f, err := root.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 
-	if _, err := f.Write(b); err != nil {
-		return errors.Join(err, f.Close(), dir.Remove(partial))
+	// umask に寄らず、付け替える前に 0600 にする。
+	if err := errors.Join(f.Chmod(0o600), writeAll(f, b)); err != nil {
+		return errors.Join(err, f.Close(), root.Remove(partial))
 	}
 
 	if err := f.Close(); err != nil {
-		return errors.Join(err, dir.Remove(partial))
+		return errors.Join(err, root.Remove(partial))
 	}
 
-	return dir.Rename(partial, name)
+	if err := root.Rename(partial, setupRecordDir+"/"+name); err != nil {
+		return errors.Join(err, root.Remove(partial))
+	}
+
+	return nil
+}
+
+// writeAll は、b を w へ書く。
+func writeAll(w io.Writer, b []byte) error {
+	_, err := w.Write(b)
+
+	return err
 }
