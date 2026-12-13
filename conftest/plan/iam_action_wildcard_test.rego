@@ -421,3 +421,10 @@ test_violation_crypto_in_service_boundary_with_other_index if {
 	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
 	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
 }
+
+# 末尾が同じでも、github-oidc の外の module の address は例外にならない。
+test_violation_crypto_in_service_boundary_outside_github_oidc if {
+	other := "module.state_backend.aws_iam_policy.service_boundary[\"plan\"]"
+	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
+}

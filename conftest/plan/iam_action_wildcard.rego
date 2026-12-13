@@ -99,7 +99,7 @@ boundary_addresses := {lib.rebase(a, i) | some _, a in object.get(object.get(obj
 service_boundary_addresses := {lib.rebase(a, i) |
 	some a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "service_boundary_policies", [])
 	is_string(a)
-	regex.match(`\.aws_iam_policy\.service_boundary\["(plan|apply|unlock)"\]$`, a)
+	regex.match(`^module\.deployment_identity\.module\.github_oidc\.aws_iam_policy\.service_boundary\["(plan|apply|unlock)"\]$`, a)
 	some i in lib.instances
 }
 

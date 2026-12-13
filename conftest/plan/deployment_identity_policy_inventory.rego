@@ -59,7 +59,7 @@ service_read_pages := {a |
 } | {a |
 	some a in object.get(di_decl, "service_boundary_policies", [])
 	is_string(a)
-	regex.match(`\.aws_iam_policy\.service_boundary\["(plan|apply|unlock)"\]$`, a)
+	regex.match(`^module\.deployment_identity\.module\.github_oidc\.aws_iam_policy\.service_boundary\["(plan|apply|unlock)"\]$`, a)
 }
 
 replica_pages := {a |
