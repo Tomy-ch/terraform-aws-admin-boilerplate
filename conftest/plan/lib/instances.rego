@@ -277,6 +277,8 @@ provisioned_parent(parent, root) if {
 	root_name(f.path) == root
 	some rc in f.contents.resource_changes
 	is_string(rc.address)
+	object.get(rc, "mode", "managed") == "managed"
+	is_object(object.get(object.get(rc, "change", {}), "after", null))
 	startswith(rc.address, parent)
 	not provisioned_address(rc.address)
 }

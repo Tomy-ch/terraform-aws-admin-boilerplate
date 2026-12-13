@@ -589,3 +589,10 @@ test_pass_provisioned_module_under_declared_member if {
 test_violation_provisioned_module_under_member_of_other_root if {
 	member_undeclared("other.json") == {["other.json", "state_backend", "module.state_backend_dev.module.service_backend[0]."]}
 }
+
+test_violation_provisioned_module_with_deleted_parent if {
+	# 正規の親が削除（after を持たない）だけなら、払い出しの module の親と読まない。
+	deleted := object.union(parent_rc, {"change": {"actions": ["delete"], "after": null}})
+	got := {u.prefix | some u in lib.undeclared_instances with input as fixture.plan([deleted, marker_rc("module.state_backend.module.service_backend[0].")]) with data.policy_plan as fixture.policy_plan_provisioning(provisioned_one)}
+	"module.state_backend.module.service_backend[0]." in got
+}
