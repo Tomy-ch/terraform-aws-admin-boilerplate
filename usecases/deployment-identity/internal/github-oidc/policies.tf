@@ -2495,7 +2495,7 @@ locals {
 
   # apply の role と boundary が共有する Deny（deployment-identity/ADR-0201 決定5・15）。boundary を決定21 の 90% に収めるため、
   # Sid を付けず、Action が "*" で条件の無い拒否は Resource を1つの文に連ねる。
-  bootstrap_deny_statements = [
+  bootstrap_deny_statements = concat([
     {
       Effect = "Deny"
       Action = "*"
@@ -2515,7 +2515,10 @@ locals {
     # kms:* にすると、Key Policy が role を名指して許す暗号操作まで塞ぐ。
     { Effect = "Deny", Action = local.state_key_administration_actions, Resource = [var.state_key_arn, var.output_key_arn] },
     { Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
-  ]
+    ],
+    # サービス基盤のリポジトリへ払い出した3つの Bucket とその object（repository-wide/ADR-0604 決定16）。払い出す env でだけ置く。
+    [for a in [flatten([for b in local.service_bucket_arns : [b, "${b}/*"]])] : { Effect = "Deny", Action = "*", Resource = a } if local.service_provisioned],
+  )
 
   statements = {
     plan = concat(

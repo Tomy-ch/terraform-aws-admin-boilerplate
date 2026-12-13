@@ -33,6 +33,8 @@ repository-wide/ADR-0604 (state-split-by-apply-role) 決定14-16 は、dev・stg
 
     条件のないアカウント委任は置かない。払い出した鍵について、本リポジトリの CI role に暗号操作を、いずれの CI role にも `kms:ScheduleKeyDeletion` を許さない。本リポジトリの workload の apply role と、その usecase の boundary が付く role に、払い出した鍵の管理を許さない。
 8. 決定7 を公式推奨からの逸脱として下に記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
+9. 本 usecase の呼び出し元は、サービス基盤のリポジトリへ backend 一式を払い出すかを、既定値を持たず null を許さない真偽値の入力 `provision_service` で明示する。`true` は `env` が dev・stg・prd・sandbox のいずれかで、`service` が払い出し先を指定する場合に限る。`false` のとき `service` は null に限る。決定2の専用 internal module は `true` のときに1つだけ置く。その個数は `service` の属性および role の ARN に依存させない。払い出す名前に固有の制約は払い出す呼び出しに適用する。
+10. 決定1の4つの identity root は `provision_service` に `true` を、管理・security・log-archive の identity root と、本リポジトリ用の backend の作成と破棄を確かめる複製は `false` を指定する。複製は `env` に sandbox を使う。
 
 ## 検討した代替案
 
@@ -53,6 +55,8 @@ Bucket と鍵が増えない。ただし本リポジトリの state の鍵の Ke
 
 - Policy Test（未配線）: 払い出した state Bucket の bucket policy が、書き手・対象・操作の組を決定4 のとおりに限り、lock の解除の role の state の本体への書き込みと版の削除を拒むこと。払い出した出力の Bucket の object の削除を拒むこと。本リポジトリの CI の role に払い出した Bucket の object の読み書きが無く、払い出した state の鍵と出力の鍵の Key Policy の暗号の操作の許可先に、本リポジトリの CI の role が無いこと（決定4、repository-wide/ADR-0604 (state-split-by-apply-role) 決定16）
 - Unit Test（未配線）: 払い出しの資源を dev・stg・prd・sandbox の identity root だけが持つこと、Bucket の名前と鍵の alias が本リポジトリのものと交わらないこと、暗号化・版の保持・保持日数（決定1・3・5）
+- Contract Test で決定9の入力の型・必須性と `env`・`provision_service`・`service` の許される組を検査する。Unit Test で決定10の4つの identity root に払い出しの3 Bucket・2鍵があり、ほかの3つの identity root と複製には払い出しの資源がないことを検査する。
+- 本リポジトリ用の backend の複製は、払い出した鍵の実環境試験を担わない。払い出した鍵の作成、許可と拒否、role の再作成後の挙動および break-glass role による Key Policy の回復は、常設の sandbox の払い出しを使う受け入れで確かめる。受け入れが済むまで、これらの実環境での成立は保証しない。
 
 ## 公式推奨からの逸脱
 
