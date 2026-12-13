@@ -435,21 +435,17 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
     （頁・欠落・同時刻・step の記録の欠け・null の応答）ときは照合を失敗にする。照合全体は3分で打ち切る
   - apply の step の名前は `Apply the <root> root for pull request <番号> from <head> to <base> at <commit>` で、値は
     GitHub が event から入れる。番号の前に `#` を置かない（YAML のコメントになる）
-  - 照合の結果は `decision`（apply の job が読む指示）と `observed`（`reuse`・`none`・`unreadable`・`old-base`）と、
-    成功元の run・attempt・SHA・Pull Request である。apply の job は `decision == 'apply'` のときだけ走る
-  - **いまは観察だけである。** `scripts/sandbox-reuse` の `reuseEnabled` が偽の間、`decision` は常に `apply` で、
-    読み切れなくても照合の job は失敗しない（`observed=unreadable`）。省くことを許すのは、env を持つデプロイブランチの
-    すべてにこの照合器が届き、観察の記録から成功元を一意に復元でき、宛先ごとの出所の検査が required になった後である
-  - base の木の照合器（`scripts/sandbox-reuse/main.go`）・判定器（`scripts/ci-gate/sandbox.go`）・入口（`ci-sandbox-reuse:`）・
-    base の workflow の照合の job が4つとも無いときだけ、照合せずに `decision=apply` を書く。一部だけ在る base は壊れているので
-    照合の job を失敗にする
+  - 照合の結果は `decision`（apply の job が読む指示）と、省くときの成功元の run・attempt・SHA・Pull Request である。
+    成功元を特定したときだけ `decision=reuse`、成功が無ければ `decision=apply` で、apply の job は `decision == 'apply'`
+    のときだけ走る。記録を読み切れなければ照合の job を失敗にし、apply も判定も通らない。照合器は Pull Request の
+    base の木のものが走るので、この動作は base のデプロイブランチにこの照合器が入った後の昇格から効く。base の木に
+    入口（`ci-sandbox-reuse:`・`ci-sandbox-judge:`）が無ければ、照合の job か判定の job が失敗し、昇格は止まる
 - **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は照合の job と
   同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
   合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
   出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。apply の job を直接 required に
-  すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。判定の job は Pull Request の base の
-  commit を checkout して走るので、base の木の照合器・判定器・入口（`ci-sandbox-judge:`）・照合の job が4つとも無いときだけ、
-  `make ci-needs-judge` で needs のすべての成功を判定し、一部だけ在るときは失敗にする
+  すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。照合の job と判定の job は Pull Request の
+  base の commit を checkout して照合器と判定器を走らせるので、Pull Request の側で照合器や判定器を書き換えても効かない
 - **revert・Pull Request の plan・drift・lock を残す job を置かない。** sandbox には戻す先のデプロイブランチも、
   比べるデプロイブランチの木も無い。apply の role は Pull Request の起動でだけ引き受けるので、手動の起動で lock を
   取る job も作れない（ADR-0604 決定8）。sandbox の state は最後に当てた Pull Request の木である。plan の
@@ -483,13 +479,8 @@ drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-e
   `sandbox-apply` の結果が、同じ commit のほかの Pull Request の required を満たす。共有してよいのはその commit の木の
   sandbox への実 apply の実績だけで、出所の検査は各宛先の required が持つ（ADR-0603 決定33）。照合は、別の Pull
   Request の run の成功を受け取る前に、その run の出所の検査と拒否と実 apply の順を記録で確かめる
-- **構成一式を失った base。** base の木から照合器・判定器・`ci-sandbox-reuse:` と base の workflow の照合の job が
-  すべて消えると、照合の job は古い base と読み、実際に apply する。判定が needs のすべての成功に戻るのは、さらに
-  `ci-sandbox-judge:` も消えたときで、残っていれば判定は失敗する。どちらも省くことはないので、閉じる向きである
 - **照合の前の準備の時間。** 照合の上限（3分）は照合器の起動から数える。拒否・checkout・Go の準備・ビルドが長引いて
   job の上限（20分）に達すると、照合の job は失敗し、apply も判定も通らない（閉じる向き。走り直す）
-- **観察の成功元の Pull Request。** `observed=reuse` の `source-pr` は apply の step の名前の記録で、run を起動した
-  Pull Request であることを記録の外から確かめていない。段2に進む判断では、この値を起動元の復元の証拠として数えない
 - **記録を消せる主体。** 書き込みの権限を持つ主体は、終わった deployment を API で消せる。後からの apply の記録を
   消すと、照合は古い成功を最新と読む。照合が見るのは CI の記録の範囲である
 - **CI の外からの sandbox の変更。** 所有者の手元からの apply は deployment を残さないので、照合に見えない

@@ -3,14 +3,13 @@
 // 探す。読むのは Actions の記録だけである（deployment の status が指す job、その run の attempt と job の一覧、apply の
 // step の名前が持つ Pull Request の番号の Pull Request）。check の名前は読まない。
 //
-// 結果は GITHUB_OUTPUT へ書く。decision は apply の job が読む指示で、observed は照合の結果（reuse・none・unreadable）。
-// reuseEnabled が偽の間は観察だけで、decision は常に apply である。そのとき記録を読み切れなくても失敗にせず、observed に
-// unreadable と書く。reuseEnabled が真なら、成功元を特定したときだけ decision を reuse にし、読み切れなければ失敗する。
+// 結果は GITHUB_OUTPUT へ書く。decision は apply の job が読む指示で、成功元を特定したときだけ reuse にし、成功元の値を
+// 添える。成功が無ければ apply にする。記録を読み切れなければ何も書かずに失敗する。
 //
 // 入力は環境変数で受ける: GH_TOKEN・GITHUB_REPOSITORY・GITHUB_REPOSITORY_ID・HEAD_SHA・GITHUB_OUTPUT・GITHUB_STEP_SUMMARY。
 // 宣言（branches.json）は作業ディレクトリ（Pull Request の base の commit）から読む。
 //
-// 終了コードは、照合を終えたときが 0、入力が誤っているか読み切れない（reuseEnabled が真のとき）ときが 1。
+// 終了コードは、照合を終えたときが 0、入力が誤っているか読み切れないときが 1。
 package main
 
 import (
@@ -28,10 +27,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// reuseEnabled は、照合の結果で apply を省くか。偽の間は観察だけで、常に apply する（.github/workflows/README.md の
-// 「sandbox の apply の job」の移行）。
-const reuseEnabled = false
-
 const apiRoot = "https://api.github.com"
 
 var (
@@ -42,28 +37,28 @@ var (
 func main() {
 	log.SetFlags(0)
 	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
-	if err := run(os.Getenv, g, apiRoot, ".", reuseEnabled, os.Stdout); err != nil {
+	if err := run(os.Getenv, g, apiRoot, ".", os.Stdout); err != nil {
 		log.Printf("❌ sandbox-reuse: %v", err)
 		os.Exit(1)
 	}
 }
 
-func run(getenv func(string) string, g getter, root, dir string, enabled bool, out io.Writer) error {
+func run(getenv func(string) string, g getter, root, dir string, out io.Writer) error {
 	in, output, summary, err := readInput(getenv, dir)
 	if err != nil {
 		return err
 	}
 	a := api{g: g, base: root + "/repos/" + in.repo}
 	res, verr := verify(a, in)
-	lines := decide(res, verr, enabled)
-	if verr != nil && enabled {
-		_ = write(summary, render(lines, res.reason, verr), out)
+	if verr != nil {
+		_ = write(summary, render(nil, "", verr), out)
 		return verr
 	}
+	lines := decide(res)
 	if err := writeOutput(output, lines); err != nil {
 		return err
 	}
-	return write(summary, render(lines, res.reason, verr), out)
+	return write(summary, render(lines, res.reason, nil), out)
 }
 
 // readInput は、環境変数と宣言から照合の入力を読みます。
@@ -94,21 +89,13 @@ func readInput(getenv func(string) string, dir string) (input, string, string, e
 }
 
 // decide は、照合の結果を GITHUB_OUTPUT の行にします。
-func decide(res outcome, verr error, enabled bool) []string {
-	switch {
-	case verr != nil:
-		return []string{"decision=apply", "observed=unreadable"}
-	case !res.found:
-		return []string{"decision=apply", "observed=none"}
-	}
-	decision := "apply"
-	if enabled {
-		decision = "reuse"
+func decide(res outcome) []string {
+	if !res.found {
+		return []string{"decision=apply"}
 	}
 	s := res.src
 	return []string{
-		"decision=" + decision,
-		"observed=reuse",
+		"decision=reuse",
 		fmt.Sprintf("source-run=%d", s.runID),
 		fmt.Sprintf("source-attempt=%d", s.attempt),
 		"source-sha=" + s.sha,
