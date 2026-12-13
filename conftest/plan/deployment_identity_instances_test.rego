@@ -43,12 +43,13 @@ direct(inp) := msgs if {
 	unlock := data.plan.deployment_identity_unlock_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	assume := data.plan.deployment_identity_bootstrap_assume.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	awp := data.plan.deployment_identity_workload_policy.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
+	wlkeyalias := data.plan.deployment_identity_workload_key_aliases.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	region := data.plan.deployment_identity_region_deny.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	inventory := data.plan.deployment_identity_policy_inventory.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	integration := data.plan.deployment_identity_integration_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	cleanup := data.plan.deployment_identity_cleanup_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	integration_config := data.plan.deployment_identity_integration_config_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
-	all := ((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | region) | inventory) | integration) | cleanup) | integration_config
+	all := (((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | wlkeyalias) | region) | inventory) | integration) | cleanup) | integration_config
 	msgs := {sprintf("[PLAN-DIM-01] instance m: %s", [m]) | some m in all}
 }
 
@@ -241,4 +242,25 @@ test_violation_member_env_differs_from_names if {
 test_violation_env_instance_root_absent_from_input if {
 	d := json.patch(decl, [{"op": "add", "path": "/state_backend/instances/other", "value": [object.union(security_member, {"deployment_identity_root": "other-di"})]}])
 	fixture.has("[PLAN-DIM-00] 宣言 deployment_identity.env_only_policies の env security の、メンバーの形の instance が入力にありません", p.deny) with input as member_input([]) with data.policy_plan as d
+}
+
+# workload の鍵の alias 操作の形も、メンバーの instance で正規の address に付け替えて評価する。
+member_policy(kind, statements) := {
+	"address": member_address(sprintf("module.github_oidc.aws_iam_policy.%s", [kind])),
+	"type": "aws_iam_policy",
+	"change": {"actions": ["create"], "after": {"name": sprintf("tabp-log-archive-ci-apply-%s", [replace(kind, "_", "-")]), "policy": json.marshal({"Statement": statements})}, "after_unknown": {}},
+}
+
+test_violation_member_workload_key_aliases if {
+	aliases := [sprintf("arn:aws:kms:%s:111111111111:alias/tabp-log-archive-%s", x) | some x in [["ap-northeast-1", "ops-notification"], ["ap-northeast-1", "audit"], ["ap-northeast-1", "audit-access-log"], ["us-east-1", "ops-notification-us-east-1"]]]
+	actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+	keys := ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*"]
+	conditions := {"Bool": {"kms:MultiRegion": "false"}, "StringEquals": {"kms:KeyOrigin": "AWS_KMS", "kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT"}}
+	contact := {"Sid": "ReadSecurityContactParameter", "Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/account-baseline/security-contact"}
+	valid := [{"Sid": "ManageWorkloadKeyAliases", "Effect": "Allow", "Action": actions, "Resource": aliases}, {"Sid": "ManageWorkloadKeyAliasTargets", "Effect": "Allow", "Action": actions, "Resource": keys, "Condition": conditions}]
+	extra := {"Sid": "Extra", "Effect": "Allow", "Action": actions, "Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-log-archive-ecr"]}
+	ok := messages(member_input([member_policy("workload", valid), member_policy("workload_read_2", [contact])]))
+	not fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-", ok)
+	bad := messages(member_input([member_policy("workload", array.concat(valid, [extra])), member_policy("workload_read_2", [contact])]))
+	fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-01] di.json: module.deployment_identity.module.github_oidc.aws_iam_policy.workload の Allow の文（Sid Extra）", bad)
 }

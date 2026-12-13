@@ -242,3 +242,16 @@ deny contains msg if {
 	not log_archive_shape(f.statement, f.policy, f.workload)
 	msg := sprintf("[PLAN-WLKEYALIAS-03] %s: %s の Allow の文（Sid %v）が自アカウントの外の鍵に kms:DescribeKey を許しますが、2つ目の読み取りの policy の、Action が kms:DescribeKey だけで、Resource が provider の partition・region の別のアカウントの key/* の1つで、Condition が %v の形ではありません", [f.policy.document.path, f.policy.document.address, object.get(f.statement, "Sid", ""), log_archive_condition(f.workload)])
 }
+
+# 許可先は入力 log_archive_account_id の1アカウントなので、自アカウントの外の鍵に届く DescribeKey の文は instance に1つだけ。
+# 形の合う文を残したまま、アカウントだけを変えた文を足すと、ここで落ちる。
+describe_count(w) := count({[f.policy.document.address, f.statement] |
+	some f in describe_found
+	f.workload == w
+})
+
+deny contains msg if {
+	some w in workload_policies
+	describe_count(w) > 1
+	msg := sprintf("[PLAN-WLKEYALIAS-04] %s: %s と同じ instance の apply の role の policy に、自アカウントの外の鍵に kms:DescribeKey を許す文が %d 個あります。2つ目の読み取りの policy の DescribeLogArchiveKeys の1つに限ります", [w.document.path, w.document.address, describe_count(w)])
+}

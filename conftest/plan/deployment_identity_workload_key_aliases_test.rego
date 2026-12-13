@@ -262,3 +262,11 @@ test_pass_undeclared_module_policy if {
 	msgs := p.deny with input as fixture.plan([stray])
 	count(msgs) == 0
 }
+
+# 形の合う文を残したまま、形の合う2つ目の文を足す（アカウントだけを変えた文も同じ形で通る）。許可先は1アカウントに限る。
+test_violation_describe_second_statement_added if {
+	other := object.union(describe, {"Sid": "Other"})
+	msgs := messages_for([alias_side(dev), key_side], [describe, other])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-04] p.json: %s と同じ instance の apply の role の policy に、自アカウントの外の鍵に kms:DescribeKey を許す文が 2 個あります", [address("workload")]), msgs)
+	not fixture.has("[PLAN-WLKEYALIAS-04]", messages_for([alias_side(dev), key_side], [describe]))
+}
