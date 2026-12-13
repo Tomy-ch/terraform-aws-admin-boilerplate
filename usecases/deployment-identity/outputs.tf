@@ -47,3 +47,8 @@ output "ec2_report_manage_role_arn" {
   description = "EC2 の account status report の Bucket と role を作る role（apply-identity）の ARN。その作成と読み取りの policy を role に付けた後に決まる。`ec2_report` が null なら null。`organization-baseline` の `ec2_report_manage_role_arn` に渡す。"
   value       = module.github_oidc.ec2_report_manage_role_arn
 }
+
+output "organization_policy_attach_role_arn" {
+  description = "組織の policy を付け外す role（apply-identity）の ARN。その権限を持つ統制の policy の本文の更新と role への付与の後に決まる。`organization` が null なら null。`organization-baseline` の `organization_policy_attach_role_arn` に渡す。"
+  value       = module.github_oidc.organization_policy_attach_role_arn
+}

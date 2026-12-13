@@ -73,7 +73,9 @@ module "organization_baseline" {
   identity_center_manage_role_arn = module.deployment_identity.identity_center_manage_role_arn
   ec2_report_manage_role_arn      = module.deployment_identity.ec2_report_manage_role_arn
   ec2_report_plan_role_arn        = module.deployment_identity.plan_role_arn
-  bootstrap_executor_user_name    = local.bootstrap_executor_user_name
+
+  organization_policy_attach_role_arn = module.deployment_identity.organization_policy_attach_role_arn
+  bootstrap_executor_user_name        = local.bootstrap_executor_user_name
 }
 
 locals {

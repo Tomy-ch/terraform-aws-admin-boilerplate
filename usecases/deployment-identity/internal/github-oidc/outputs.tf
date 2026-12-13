@@ -84,3 +84,11 @@ output "workload_policies" {
     "boundary-ops-notification" = aws_iam_policy.boundary["ops-notification"].policy
   }
 }
+
+output "organization_policy_attach_role_arn" {
+  description = "組織の policy を付け外す role（apply-identity）の ARN。その権限を持つ統制の policy の本文の更新と role への付与の後に決まる。organization を受けないときは null。"
+  value       = var.organization == null ? null : local.role_arns["apply_identity"]
+
+  # 受け手の policy の付けを、統制の policy の本文の更新と付与の後に置く（deployment-identity/ADR-0201 決定4）。
+  depends_on = [aws_iam_policy.governance_6, aws_iam_role_policy_attachment.governance_6]
+}

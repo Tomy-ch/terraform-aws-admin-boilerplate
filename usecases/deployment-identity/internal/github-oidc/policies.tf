@@ -157,18 +157,20 @@ locals {
   # 統制の構成物（organization-baseline）は管理アカウントの identity root だけが持つ（deployment-identity/ADR-0201 決定3）。
   management = var.env == "admin"
 
-  # 作る前の構成物は組織の ID が決まらないので、その Organizations の ARN は pattern で書く（deployment-identity/ADR-0201 決定4）。
   org_arn_prefix = "arn:${data.aws_partition.current.partition}:organizations::${data.aws_caller_identity.current.account_id}"
-  org_root_arns  = ["${local.org_arn_prefix}:root/o-*/r-*"]
-  org_ou_arns    = ["${local.org_arn_prefix}:ou/o-*/ou-*"]
-  org_policy_arn = "${local.org_arn_prefix}:policy/o-*/*/p-*"
-  # メンバーアカウントの ID は作るまで決まらない。
+  # 委任管理者の指定先のアカウント（決定3）。
   org_account_arns = ["${local.org_arn_prefix}:account/o-*/*"]
   # 既存の OU・アカウント・policy は、organization-baseline の出力の完全な ARN で読む（決定4）。
   # 並びは key の順（values）。sort と try は、1要素でも plan で決まらないと全体を決めないので使わない。
-  org_existing_ous                         = var.organization == null ? [] : values(var.organization.organizational_unit_arns)
-  org_existing_account                     = var.organization == null ? [] : concat([var.organization.management_account_arn], values(var.organization.member_account_arns))
-  org_existing_policy                      = var.organization == null ? [] : values(var.organization.policy_arns)
+  org_existing_ous     = var.organization == null ? [] : values(var.organization.organizational_unit_arns)
+  org_existing_account = var.organization == null ? [] : concat([var.organization.management_account_arn], values(var.organization.member_account_arns))
+  org_existing_policy  = var.organization == null ? [] : values(var.organization.policy_arns)
+  org_root_arns        = var.organization == null ? [] : [var.organization.root_arn]
+  org_existing_parents = concat(local.org_root_arns, local.org_existing_ous)
+  # 作った直後の OU・アカウントと、使う型の policy の読み戻しは、組織 ID と Root ID を固定した pattern にする（決定13 の例外表）。
+  org_new_ou_arns                          = var.organization == null ? [] : ["${local.org_arn_prefix}:ou/${var.organization.id}/ou-${trimprefix(element(split("/", var.organization.root_arn), 2), "r-")}-*"]
+  org_new_account_arns                     = var.organization == null ? [] : ["${local.org_arn_prefix}:account/${var.organization.id}/*"]
+  org_new_policy_arns                      = var.organization == null ? [] : [for t in var.organization.policy_types : "${local.org_arn_prefix}:policy/${var.organization.id}/${lower(t)}/p-*"]
   member_account_emails_parameter_arn      = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/member-account-emails"
   identity_center_principals_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/identity-center-principals"
   # アカウントの ID の一覧は、organization-baseline が parameter に書き、RAM で組織へ共有する（repository-wide/ADR-0605）。
@@ -219,9 +221,12 @@ locals {
   governance_policy_name = "${var.name_prefix}-ci-apply-identity-governance"
   governance_policy_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${local.governance_policy_name}"
   # 委任管理者の指定と解除は2つ目の policy に置く（決定21）。
-  governance_2_policy_name   = "${var.name_prefix}-ci-apply-identity-governance-2"
-  governance_2_policy_arn    = "${local.iam_arn_prefix}:policy/${local.governance_2_policy_name}"
-  governance_policy_arns     = [for a in [local.governance_policy_arn, local.governance_2_policy_arn] : a if local.management]
+  governance_2_policy_name = "${var.name_prefix}-ci-apply-identity-governance-2"
+  governance_2_policy_arn  = "${local.iam_arn_prefix}:policy/${local.governance_2_policy_name}"
+  # 組織の型・OU・アカウントの構成は5つ目、Organizations policy の更新・削除・付け外しは6つ目の policy に置く（決定4・7・21）。
+  governance_5_policy_name   = "${var.name_prefix}-ci-apply-identity-governance-5"
+  governance_6_policy_name   = "${var.name_prefix}-ci-apply-identity-governance-6"
+  governance_policy_arns     = [for a in concat([local.governance_policy_arn, local.governance_2_policy_arn], [for n in [local.governance_5_policy_name, local.governance_6_policy_name] : "${local.iam_arn_prefix}:policy/${n}"]) : a if local.management]
   manage_policy_name         = "${var.name_prefix}-ci-apply-identity-manage"
   manage_policy_arn          = "${local.iam_arn_prefix}:policy/${local.manage_policy_name}"
   members_policy_name        = "${var.name_prefix}-ci-apply-identity-members"
@@ -238,6 +243,8 @@ locals {
   # 委任管理者の指定の読み取りは、plan と apply-identity の role が共有する3つ目の読み取りの policy に置く（決定7・21）。
   governance_read_3_policy_name = "${var.name_prefix}-ci-governance-read-3"
   governance_read_3_document    = { Version = "2012-10-17", Statement = concat(local.delegated_admin_read_3_statements, local.organization_read_statements) }
+  governance_5_document         = { Version = "2012-10-17", Statement = local.organization_structure_statements }
+  governance_6_document         = { Version = "2012-10-17", Statement = local.organization_policy_statements }
   governance_read_3_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_3_policy_name}"] : a if local.management]
   shared_read_policy_arns       = concat(local.governance_read_policy_arns, local.governance_read_2_policy_arns, local.governance_read_3_policy_arns, local.service_read_policy_arns)
   # IAM Identity Center の permission set と割当の作成と設定と読み取り（決定7・21）。
@@ -920,19 +927,6 @@ locals {
   governance_read_statements = [for s in concat(
     [for a in local.governance_wildcard_read_actions : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" }],
     [
-      {
-        Sid      = "ReadOrganizationalUnits"
-        Effect   = "Allow"
-        Action   = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
-        Resource = local.org_ou_arns
-      },
-      {
-        Sid      = "ReadOrganizationPolicies"
-        Effect   = "Allow"
-        Action   = ["organizations:DescribePolicy", "organizations:ListTagsForResource", "organizations:ListTargetsForPolicy"]
-        Resource = local.org_policy_arn
-      },
-      { Sid = "ReadMemberAccounts", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = local.org_account_arns },
       { Sid = "ReadMemberAccountEmails", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.member_account_emails_parameter_arn },
       { Sid = "ReadIdentityCenterPrincipals", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.identity_center_principals_parameter_arn },
       { Sid = "ReadBreakGlassUsers", Effect = "Allow", Action = ["iam:GetUser", "iam:ListUserTags"], Resource = local.break_glass_user_arns },
@@ -1136,24 +1130,6 @@ locals {
         Resource  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/aws-service-role/organizations.amazonaws.com/AWSServiceRoleForOrganizations"
         Condition = { StringEquals = { "iam:AWSServiceName" = "organizations.amazonaws.com" } }
       },
-      { Sid = "ManagePolicyTypes", Effect = "Allow", Action = ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], Resource = local.org_root_arns },
-      { Sid = "CreateOrganizationalUnits", Effect = "Allow", Action = "organizations:CreateOrganizationalUnit", Resource = concat(local.org_root_arns, local.org_ou_arns) },
-      { Sid = "UpdateOrganizationalUnits", Effect = "Allow", Action = "organizations:UpdateOrganizationalUnit", Resource = local.org_ou_arns },
-      # 作ったアカウントを Root から対応表の OU へ移す（Provider の Create が呼ぶ）。
-      { Sid = "MoveMemberAccounts", Effect = "Allow", Action = "organizations:MoveAccount", Resource = concat(local.org_account_arns, local.org_root_arns, local.org_ou_arns) },
-      {
-        Sid      = "ManageOrganizationPolicies"
-        Effect   = "Allow"
-        Action   = ["organizations:CreatePolicy", "organizations:DeletePolicy", "organizations:UpdatePolicy"]
-        Resource = local.org_policy_arn
-      },
-      # 付け先は Root・OU と、アカウントを名指す policy（deny-bootstrap-role は立ち上げを閉じたアカウントに付ける）の account。
-      {
-        Sid      = "AttachOrganizationPolicies"
-        Effect   = "Allow"
-        Action   = ["organizations:AttachPolicy", "organizations:DetachPolicy"]
-        Resource = concat(local.org_root_arns, local.org_ou_arns, local.org_account_arns, [local.org_policy_arn])
-      },
       { Sid = "ManageBreakGlassUsers", Effect = "Allow", Action = ["iam:CreateUser", "iam:UpdateUser"], Resource = local.break_glass_user_arns },
       {
         Sid    = "ManageBreakGlassGroup"
@@ -1266,6 +1242,41 @@ locals {
     # 評価されるので、作成の直後の Read と、消えた role の refresh のために両方の ARN を与える。
     [for s in [{ Sid = "ReadGuardDutyServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = [local.guardduty_slr_arn, "${local.iam_arn_prefix}:role/AWSServiceRoleForAmazonGuardDuty"] }] : s if local.baseline_supported],
   ) : s if local.management]
+  # 組織の型・OU・アカウントの構成と、作った OU・アカウントの読み戻し（決定4、決定13 の例外表の G1〜G3）。
+  organization_structure_statements = [for s in [
+    { Sid = "ManagePolicyTypes", Effect = "Allow", Action = ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], Resource = local.org_root_arns },
+    { Sid = "CreateOrganizationalUnits", Effect = "Allow", Action = "organizations:CreateOrganizationalUnit", Resource = local.org_existing_parents },
+    { Sid = "UpdateOrganizationalUnits", Effect = "Allow", Action = "organizations:UpdateOrganizationalUnit", Resource = local.org_existing_ous },
+    # Provider の Create は、作った OU を同じ操作の中で読む（G1）。
+    {
+      Sid      = "ReadCreatedOrganizationalUnits"
+      Effect   = "Allow"
+      Action   = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
+      Resource = local.org_new_ou_arns
+    },
+    # 作ったアカウントを Root から対応表の OU へ移す。移動元と移動先は完全な ARN にする。
+    { Sid = "MoveMemberAccountParents", Effect = "Allow", Action = "organizations:MoveAccount", Resource = local.org_existing_parents },
+    # Provider の Create は、作ったアカウントを同じ操作の中で移し（G2）、読む（G3）。
+    { Sid = "MoveMemberAccounts", Effect = "Allow", Action = "organizations:MoveAccount", Resource = local.org_new_account_arns },
+    { Sid = "ReadCreatedMemberAccounts", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = local.org_new_account_arns },
+  ] : s if local.management && length(s.Resource) > 0]
+  # Organizations policy の更新・削除・付け外しと、作った policy の読み戻し（決定4、決定13 の例外表の G4）。作成は与えない（決定4）。
+  organization_policy_statements = [for s in [
+    { Sid = "ReadCreatedOrganizationPolicies", Effect = "Allow", Action = ["organizations:DescribePolicy", "organizations:ListTagsForResource"], Resource = local.org_new_policy_arns },
+    {
+      Sid      = "ManageOrganizationPolicies"
+      Effect   = "Allow"
+      Action   = ["organizations:AttachPolicy", "organizations:DeletePolicy", "organizations:DetachPolicy", "organizations:UpdatePolicy"]
+      Resource = local.org_existing_policy
+    },
+    # 付け先は Root・OU と、アカウントを名指す policy（deny-bootstrap-role）のメンバーと、GuardDuty の policy の管理アカウント。
+    {
+      Sid      = "AttachOrganizationPolicies"
+      Effect   = "Allow"
+      Action   = ["organizations:AttachPolicy", "organizations:DetachPolicy"]
+      Resource = concat(local.org_existing_parents, local.org_existing_account)
+    },
+  ] : s if local.management && length(s.Resource) > 0]
   # 既存の OU・アカウント・policy の完全な ARN の読み取り（決定4・21）。
   organization_read_statements = [for s in [
     {
@@ -1306,7 +1317,7 @@ locals {
       Condition = { StringEquals = { "organizations:ServicePrincipal" = p } }
     }],
     [
-      # GuardDuty・Inspector・Security Hub・Macie の指定は、呼び手の権限で信頼アクセスを有効にする（各サービスの文書）。指定先のアカウントの読み取りは ReadMemberAccounts。
+      # GuardDuty・Inspector・Security Hub・Macie の指定は、呼び手の権限で信頼アクセスを有効にする（各サービスの文書）。指定先のアカウントの読み取りは ReadMemberAccountsByArn。
       {
         Sid       = "EnableSecurityServiceAccess"
         Effect    = "Allow"

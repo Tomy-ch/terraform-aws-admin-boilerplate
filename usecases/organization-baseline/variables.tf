@@ -126,6 +126,17 @@ variable "ec2_report_manage_role_arn" {
   }
 }
 
+variable "organization_policy_attach_role_arn" {
+  description = "組織の policy を付け外す管理アカウントの CI の role の ARN（`deployment-identity` の `organization_policy_attach_role_arn`）。policy の付けの作成を、この値が決まった後に行う。"
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", var.organization_policy_attach_role_arn))
+    error_message = "organization_policy_attach_role_arn は IAM の role の ARN にしてください。"
+  }
+}
+
 variable "ec2_report_plan_role_arn" {
   description = "管理アカウントの CI の plan の role の ARN（`deployment-identity` の `plan_role_arn`）。EC2 の account status report の鍵の Key Policy が、この role に鍵の読み取りだけを許す。"
   type        = string
