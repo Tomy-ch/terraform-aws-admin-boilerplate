@@ -59,6 +59,7 @@ func Test_readStructureDecl(t *testing.T) {
 		"address が無い":           `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"roles":["plan"]}}}}}}`,
 		"roles が空":              `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[]}}}}}}`,
 		"roles に文字列でない値":        `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[1]}}}}}}`,
+		"2つの key が同じ address":   `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":["plan"]},"j":{"address":"a","roles":["plan"]}}}}}}`,
 	} {
 		t.Run(name+"なら errPlanPermDecl", func(t *testing.T) {
 			t.Parallel()
@@ -307,6 +308,43 @@ func Test_roleDocuments_structure(t *testing.T) {
 			got := roleDocuments(mustChanges(t, tc.changes), n, role, false, decl)
 
 			assert.Equal(t, tc.want, got.unresolved)
+		})
+	}
+}
+
+func Test_structurePlanReason(t *testing.T) {
+	t.Parallel()
+
+	policy := oidcPrefix + "aws_iam_policy.governance_read_3[0]"
+	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"governance_read_3": {address: policy, roles: []string{"plan"}}}}
+	structure := func(after map[string]any, unknown any) planChange {
+		return planChange{address: structureAddress, typ: typeTerraformData, after: after, unknown: unknown}
+	}
+	ok := structure(map[string]any{"input": map[string]any{"governance_read_3": map[string]any{}}}, nil)
+	present := planChange{address: policy, typ: typeManagedPolicy, after: map[string]any{}}
+
+	assert.Empty(t, structurePlanReason([]planChange{ok, present}, decl), "宣言の key と構造の key が同じで、policy が在れば合う")
+	assert.Empty(t, structurePlanReason(nil, structureDecl{structure: structureAddress}), "宣言も構造も無ければ合う")
+
+	for name, tc := range map[string]struct {
+		changes []planChange
+		decl    structureDecl
+		want    string
+	}{
+		"宣言が無いのに構造が在る": {[]planChange{ok}, structureDecl{structure: structureAddress},
+			"構造（" + structureAddress + "）が plan に在るのに、構造を持つ policy の宣言が無い"},
+		"構造が無い":    {[]planChange{present}, decl, "構造（" + structureAddress + "）が plan に無いか、削除される"},
+		"構造が削除される": {[]planChange{structure(nil, nil), present}, decl, "構造（" + structureAddress + "）が plan に無いか、削除される"},
+		"input が決まらない": {[]planChange{structure(map[string]any{"input": map[string]any{}}, map[string]any{"input": true}), present}, decl,
+			"構造（" + structureAddress + "）の input が plan で決まる object ではない"},
+		"宣言から key が落ちた（構造に余分な key）": {[]planChange{structure(map[string]any{"input": map[string]any{"governance_read_3": map[string]any{}, "extra": map[string]any{}}}, nil), present}, decl,
+			"構造の input の key [extra governance_read_3] が、宣言の policy [governance_read_3] と合わない"},
+		"宣言の policy が plan に無い": {[]planChange{ok}, decl, "宣言の policy governance_read_3（" + policy + "）が plan に無いか、削除される"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, structurePlanReason(tc.changes, tc.decl))
 		})
 	}
 }

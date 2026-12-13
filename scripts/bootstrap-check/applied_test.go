@@ -213,6 +213,16 @@ func Test_checkAppliedPermissions(t *testing.T) {
 		assert.Contains(t, out, "NG  role tabp-admin-ci-apply の policy "+appliedPolicyName+": 種類=宣言に無い role の state の付与先")
 	})
 
+	t.Run("宣言に無い role への個別の attachment が state に在れば落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		r := append(appliedResources(), stateRes("aws_iam_role_policy_attachment.extra", typeRoleAttachment, map[string]any{"role": "tabp-admin-ci-apply", "policy_arn": appliedPolicyARN}))
+		out, err := run(t, r, appliedResponses(appliedDoc))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out, "NG  role tabp-admin-ci-apply の policy "+appliedPolicyName+": 種類=宣言に無い role の state の付与先（個別の attachment）")
+	})
+
 	t.Run("名前が同じでも別の ARN の policy が付いていれば、実際の付与が無いとして落ちる", func(t *testing.T) {
 		t.Parallel()
 

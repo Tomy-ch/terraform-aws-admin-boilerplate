@@ -15,6 +15,9 @@ import (
 // 作る組織の資源の ARN が決まらず、PR の確かめが本文の一部だけを見た分を、apply の後に照らす（deployment-identity/
 // ADR-0201 決定4）。apply は済んでいるので、不一致は「権限が実際とずれている」として出す。
 
+// typeRoleAttachment は、role への個別の managed policy の付与。
+const typeRoleAttachment = "aws_iam_role_policy_attachment"
+
 var (
 	errAppliedInput = xerrors.New("apply の後の state の JSON を読めません")
 	errAppliedEmpty = xerrors.New("apply の後の state に、統制の policy の構造が1つもありません")
@@ -265,6 +268,14 @@ func appliedPolicy(q *query, resources []stateResource, key string, p structureP
 
 		if r.typ == typeRoleAttachments && slices.Contains(arns, any(arn)) && !slices.Contains(expected, role) {
 			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=宣言に無い role の state の付与先", ng: true})
+		}
+
+		// 個別の attachment も付与先として数える。
+		single, _ := r.values["policy_arn"].(string)
+		singleRole, _ := r.values["role"].(string)
+
+		if r.typ == typeRoleAttachment && single == arn && !slices.Contains(expected, singleRole) {
+			findings = append(findings, appliedFinding{line: "role " + singleRole + " の policy " + name + ": 種類=宣言に無い role の state の付与先（個別の attachment）", ng: true})
 		}
 	}
 

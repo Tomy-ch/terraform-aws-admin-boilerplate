@@ -79,7 +79,67 @@ func readStructureDecl(decl []byte) (structureDecl, error) {
 		out.policies[key] = structurePolicy{address: address, roles: roles}
 	}
 
+	seen := map[string]string{}
+	for key, p := range out.policies {
+		if other, dup := seen[p.address]; dup {
+			a, b := min(key, other), max(key, other)
+
+			return structureDecl{}, xerrors.Wrapf(errPlanPermDecl, "policy_structures の policies の %s と %s が同じ address を持つ", a, b)
+		}
+
+		seen[p.address] = key
+	}
+
 	return out, nil
+}
+
+// structurePlanReason は、宣言を起点に、plan の構造の resource と input の key の集合、宣言の policy の在りかを照らし、
+// 合わなければ理由を返す。宣言の policy が無いのに構造の resource が plan に在る場合も合わない。
+func structurePlanReason(changes []planChange, d structureDecl) string {
+	s, found := findChange(changes, d.structure)
+
+	if len(d.policies) == 0 {
+		if found && s.after != nil {
+			return "構造（" + d.structure + "）が plan に在るのに、構造を持つ policy の宣言が無い"
+		}
+
+		return ""
+	}
+
+	if !found || s.after == nil {
+		return "構造（" + d.structure + "）が plan に無いか、削除される"
+	}
+
+	input, ok := at(s.after, "input").(map[string]any)
+	if !ok || at(s.unknown, "input") == true {
+		return "構造（" + d.structure + "）の input が plan で決まる object ではない"
+	}
+
+	keys := make([]string, 0, len(input))
+	for k := range input {
+		keys = append(keys, k)
+	}
+
+	slices.Sort(keys)
+
+	declared := make([]string, 0, len(d.policies))
+	for k := range d.policies {
+		declared = append(declared, k)
+	}
+
+	slices.Sort(declared)
+
+	if !slices.Equal(keys, declared) {
+		return fmt.Sprintf("構造の input の key %v が、宣言の policy %v と合わない", keys, declared)
+	}
+
+	for _, key := range declared {
+		if c, ok := findChange(changes, d.policies[key].address); !ok || c.after == nil {
+			return "宣言の policy " + key + "（" + d.policies[key].address + "）が plan に無いか、削除される"
+		}
+	}
+
+	return ""
 }
 
 func stringList(v any) ([]string, bool) {
