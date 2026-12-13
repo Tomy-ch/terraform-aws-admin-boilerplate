@@ -969,8 +969,11 @@ run "replica_policies_in_sandbox" {
   }
 
   assert {
-    condition     = flatten([for k, p in aws_iam_policy.replica : [for s in jsondecode(p.policy).Statement : "${k}/${s.Sid}" if contains(flatten([s.Resource]), "arn:aws:ecr:ap-northeast-1:111111111111:repository/*")]]) == ["integration-image-registry/ListRepositories"]
-    error_message = "region のすべての repository（repository/*）を Resource に持つ文が、すべての器を通して、image-registry の頁の一覧の1文だけではありません。"
+    condition = flatten([
+      for k, d in merge({ inline = aws_iam_role_policy.this["integration"].policy }, { for k, p in aws_iam_policy.replica : k => p.policy }) :
+      [for s in jsondecode(d).Statement : "${k} ${jsonencode(s)}" if contains(flatten([try(s.Resource, [])]), "arn:aws:ecr:ap-northeast-1:111111111111:repository/*")]
+    ]) == ["integration-image-registry ${jsonencode({ Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" })}"]
+    error_message = "検証の role の inline policy と頁を通して、region のすべての repository（repository/*）を Resource に持つ文が、image-registry の頁の ListRepositories（Effect・Action・Resource が決定13 の行のとおりで、条件の無い文）の1文だけではありません。"
   }
 
   assert {

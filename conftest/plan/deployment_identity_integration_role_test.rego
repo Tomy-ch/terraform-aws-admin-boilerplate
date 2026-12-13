@@ -1813,7 +1813,7 @@ test_violation_other_deny_covers_listing if {
 	}
 }
 
-# 一覧を拒まないほかの Deny は、一覧の診断を出さず、Deny の一覧の外としてだけ落ちる。
+# 一覧を拒まないほかの Deny は、一覧の診断を出さず、Deny の一覧の外と、repository/* を Resource に持つ文の数としてだけ落ちる。
 test_violation_other_deny_spares_listing_but_outside_list if {
 	every x in [
 		{"Sid": "Extra", "Effect": "Deny", "Action": "ecr:DeleteRepository", "Resource": registry_listing},
@@ -1821,8 +1821,9 @@ test_violation_other_deny_spares_listing_but_outside_list if {
 		{"Sid": "Extra", "Effect": "Deny", "NotAction": ["ecr:ListTagsForResource", "ECR:DescribeRepositories"], "Resource": registry_listing},
 	] {
 		msgs := messages_for(input_with(array.concat(valid, [x])))
-		count(msgs) == 1
+		count(msgs) == 2
 		fixture.has(closed_set_message("Sid Extra"), msgs)
+		fixture.has(listing_holder_message, msgs)
 	}
 
 	# 一覧の文と中身が同じ Deny は、Sid が違っても一覧の内。
@@ -1878,6 +1879,29 @@ test_violation_registry_read_without_describe if {
 	msgs := messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", x)))
 	fixture.has(registry_page_message("07"), msgs)
 	fixture.has(registry_page_message("08"), msgs)
+}
+
+listing_holder_message := sprintf("[PLAN-INTEG-04] %s: region の repository/* を Resource に持つ文が、image-registry の頁の ListRepositories の1文だけではありません", [policy_address])
+
+test_pass_listing_holder_is_the_registry_listing if {
+	not fixture.has(listing_holder_message, messages_for(input_with_registry(page_3)))
+}
+
+# 同じ頁の2文目、別の頁、inline policy に repository/* を置くか、一覧の文の Sid・Effect・条件を変える。
+test_violation_listing_holder_not_single if {
+	second := object.union(list_repositories, {"Sid": "ListRepositoriesAgain"})
+	other := object.union(list_repositories, {"Sid": "ListRepositoriesElsewhere"})
+	every msgs in [
+		messages_for(input_with_registry(array.concat(page_3, [second]))),
+		messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Sid": "ListEcr"})))),
+		messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}})))),
+		messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", object.union(read_repositories, {"Resource": [registry_repositories, registry_listing]})))),
+		messages_for(input_with_registry(without(page_3, "ListRepositories"))),
+		messages_for(fixture.plan(array.concat(base(array.concat(valid, [other])), pages_with_registry(page_3)))),
+		messages_for(fixture.plan(array.concat(base(valid), array.concat([page(0, array.concat(page_1, [other])), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(array.concat(access_part, registry_part(page_3)), ops_changes))))),
+	] {
+		fixture.has(listing_holder_message, msgs)
+	}
 }
 
 test_violation_repository_probe_reaches_resident if {
