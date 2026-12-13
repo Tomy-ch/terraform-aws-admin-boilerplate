@@ -133,10 +133,9 @@ run "config_role_in_sandbox" {
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itab*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itab*" }
           }
         },
         {
@@ -270,7 +269,7 @@ run "config_role_follows_inputs" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : [s.Condition.StringLikeIfExists, s.Condition.StringEqualsIfExists] if s.Sid == "ManageReplicaKeys"] == [[{ "aws:ResourceTag/tabp:run" = "zzcfg*" }, { "aws:ResourceTag/tabp:usecase" = "account-baseline" }]]
+    condition     = [for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : [s.Condition.StringLike, s.Condition.StringEquals["aws:ResourceTag/tabp:usecase"]] if s.Sid == "ManageReplicaKeys"] == [[{ "aws:ResourceTag/tabp:run" = "zzcfg*" }, "account-baseline"]]
     error_message = "Config の検証の role の鍵の文の tag の対が、入力の接頭辞（zzcfg*）と account-baseline になっていません。"
   }
 
