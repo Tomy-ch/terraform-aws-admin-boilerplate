@@ -160,6 +160,10 @@
 //	                         job が Complete で、失敗した task が無く、運んだ版が在る
 //	audit-guardduty-replication-retry GuardDuty の受けの Bucket の複製の失敗の後: audit-config-replication-retry と同じ
 //	audit-guardduty-replication-retry-check audit-guardduty-replication-retry の後: audit-config-replication-retry-check と同じ
+//	audit-guardduty-replication-backfill GuardDuty の複製のルールが無い間に届いた版の後: log-archive の資格情報で、複製の状態を
+//	  持たない版を版ごとに出してから、保管庫へ運ぶ S3 Batch Replication の job を作る
+//	audit-guardduty-replication-backfill-check audit-guardduty-replication-backfill の後: 最新の job と、版ごとの複製の状態と
+//	  保管庫の replica の保持
 //
 // env の一覧、OU の階層、メールの形、break-glass の user と role と password policy、委任管理者のサービスの主体、
 // ops-notification の Topic と Chatbot の構成の名前と Chatbot の region、dns-zone の env の一覧と zone の名前と
@@ -575,24 +579,36 @@ var entries = map[string]entry{
 	},
 	"audit-config-replication-retry-check": {
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return checkReplicationRetry(o, c, t.out, configLanding)
+			return checkReplicationRetry(o, c, t.out, configLanding, failedRetry)
 		},
 	},
 	"audit-config-replication-retry": {
 		writes: []string{"s3control create-job"}, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return retryReplication(o, c, t, configLanding)
+			return retryReplication(o, c, t, configLanding, failedRetry)
 		},
 	},
 	"audit-guardduty-replication-retry-check": {
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return checkReplicationRetry(o, c, t.out, guarddutyLanding)
+			return checkReplicationRetry(o, c, t.out, guarddutyLanding, failedRetry)
 		},
 	},
 	"audit-guardduty-replication-retry": {
 		writes: []string{"s3control create-job"}, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return retryReplication(o, c, t, guarddutyLanding)
+			return retryReplication(o, c, t, guarddutyLanding, failedRetry)
+		},
+	},
+	"audit-guardduty-replication-backfill-check": {
+		namedReads: []string{headObjectRead},
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return checkGuardDutyBackfill(o, c, t.out)
+		},
+	},
+	"audit-guardduty-replication-backfill": {
+		writes: []string{"s3control create-job"}, namedReads: []string{headObjectRead}, account: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return retryReplication(o, c, t, guarddutyLanding, noneBackfill)
 		},
 	},
 	"staging-placement-check": {

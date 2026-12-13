@@ -112,3 +112,23 @@ GuardDuty の受けの Bucket の複製の失敗（alarm `<project>-log-archive-
 make setup-audit-evidence-guardduty-replication-retry PROFILE=<log-archive の break-glass の role の profile>
 make setup-audit-evidence-guardduty-replication-retry-check PROFILE=<log-archive の read-only の profile>
 ```
+
+## 5. 複製のルールが無い間に届いた GuardDuty の版を保管庫へ運ぶ
+
+GuardDuty の受けの Bucket に、その prefix を運ぶ複製のルールが無い間に届いた finding の版は、複製の状態を持たない。複製の状態が `PENDING`・`FAILED` の版と違い、受けの Bucket の lifecycle の失効・削除が保留されないので、運ぶ前に消えうる（[audit-evidence/ADR-0106](../../usecases/audit-evidence/docs/adr/0106-config-landing-bucket-and-replication.md) 決定5・8）。2 の確認がルールの無い prefix を数えたとき、そのアカウントのルールを足す変更を log-archive に昇格してから行う。権限と profile は 4 と同じである。
+
+1. そのアカウントの複製のルールを足す変更が log-archive に昇格していることを、2 の確認（ルールの無い prefix が0件）で確かめる。ルールに当たらない版は、job の manifest に入らない
+2. log-archive の break-glass の role の profile で job を作る。入口は、4 の 2 と同じ確かめの後、finding のアカウントの prefix の下の版ごとに、key（アカウントは env に替える）・version ID・現行か非現行か・複製の状態を出す。複製の状態を持たない版が無ければ、job を作らずに終わる。在れば、作る job を示し、project の名前の打ち込みを受けて作る
+
+   ```sh
+   make setup-audit-evidence-guardduty-replication-backfill PROFILE=<log-archive の break-glass の role の profile>
+   ```
+
+   job は、複製の状態を持たない版（`NONE`）を対象に S3 が生成した manifest で、複製のルールに従って版を運ぶ。FAILED の版の再試行（4）の job とは Description で分ける
+3. log-archive の read-only の profile で、この入口が作った最新の job が `Complete` で失敗した task が無いことと、受けの Bucket の版ごとに、複製の状態が `COMPLETED` で、保管庫の同じ key と version ID の replica が Object Lock の保持を持つことを確かめる。版ごとの mode と期限も出す
+
+   ```sh
+   make setup-audit-evidence-guardduty-replication-backfill-check PROFILE=<log-archive の read-only の profile>
+   ```
+
+4. 2 で出した版の一覧と、3 の `✅`・`❌` の行を issue か Pull Request に記録する。受けの Bucket から既に消えた版は、どちらの入口にも出ない。2 の前に消えたことが分かった版は、その旨を記録する
