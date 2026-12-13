@@ -108,6 +108,23 @@ func Test_deny(t *testing.T) {
 		assert.Equal(t, []string{lifecycleCall(residentRepo)}, h.aws.Calls)
 	})
 
+	t.Run("最後の名前指定 describe で判定できなければ段を成功にしない", func(t *testing.T) {
+		t.Parallel()
+
+		for name, res := range map[string]struct {
+			res  replicatest.Result
+			want error
+		}{
+			"理由を識別できない応答": {cliError("ThrottlingException", "DescribeRepositories"), replica.ErrResponse},
+			"aws の起動の失敗":  {replicatest.Result{Err: replica.ErrAWS}, replica.ErrAWS},
+		} {
+			h := denyHarness(t, map[string]replicatest.Result{residentDescribeCall: res.res})
+
+			_, err, _ := runStage(t, h, denyArgs(), deny)
+			require.ErrorIs(t, err, res.want, name)
+		}
+	})
+
 	t.Run("記録が無ければ、要求を打たずに前提の欠けにする", func(t *testing.T) {
 		t.Parallel()
 
@@ -179,20 +196,25 @@ func Test_expectNamedNotAllowed(t *testing.T) {
 	}
 
 	for name, res := range map[string]replicatest.Result{
-		"理由の無い AccessDenied":             cliError("AccessDenied", "DescribeRepositories"),
-		"permissions boundary に許す文が無い拒否": implicitDenyBy("permissions boundary", "ecr:DescribeRepositories"),
-		"SCP に許す文が無い拒否":                  implicitDenyBy("service control", "ecr:DescribeRepositories"),
-		"別の Action の許す文が無い拒否":            implicitDenyBy("identity-based", "ecr:DescribeImages"),
-		"別の Action の明示の Deny":            replicatest.CLIFailure(replicatest.ExplicitDenyStderr("AccessDeniedException", "DescribeRepositories", "ecr:DescribeImages", "identity-based")),
-		"ほかの code":                       cliError("ThrottlingException", "DescribeRepositories"),
-		"CLI の形でない失敗":                    replicatest.CLIFailure("x"),
+		"理由の無い AccessDenied":              cliError("AccessDenied", "DescribeRepositories"),
+		"対象 Action の AccessDenied で理由が無い": replicatest.CLIFailure("\nAn error occurred (AccessDeniedException) when calling the DescribeRepositories operation: User: x is not authorized to perform: ecr:DescribeRepositories on resource: x\n"),
+		"対象 Action と暗黙拒否の理由があっても別の code":  implicitDeny("ThrottlingException", "DescribeRepositories", "ecr:DescribeRepositories"),
+		"permissions boundary に許す文が無い拒否":  implicitDenyBy("permissions boundary", "ecr:DescribeRepositories"),
+		"SCP に許す文が無い拒否":                   implicitDenyBy("service control", "ecr:DescribeRepositories"),
+		"別の Action の許す文が無い拒否":             implicitDenyBy("identity-based", "ecr:DescribeImages"),
+		"別の Action の明示の Deny":             replicatest.CLIFailure(replicatest.ExplicitDenyStderr("AccessDeniedException", "DescribeRepositories", "ecr:DescribeImages", "identity-based")),
+		"ほかの code":                        cliError("ThrottlingException", "DescribeRepositories"),
+		"CLI の形でない失敗":                     replicatest.CLIFailure("x"),
 	} {
 		t.Run(name+"なら、判定できない", func(t *testing.T) {
 			t.Parallel()
 
-			out, err, _ := run(t, res)
+			out, err, result := run(t, res)
 			require.ErrorIs(t, err, replica.ErrResponse)
+			require.NoError(t, result)
 			assert.NotContains(t, out, "✅")
+			assert.NotContains(t, out, "❌")
+			assert.Contains(t, out, "常駐の名前の形を指定した repository の describe-repositories の要求の失敗の理由を識別できない")
 		})
 	}
 }

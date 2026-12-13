@@ -1766,6 +1766,23 @@ test_violation_repository_listing_differs if {
 	}
 }
 
+# 一覧の文の Resource を複製名の範囲の内へ狭めても、決定23 の文とちょうど同じでなくなる（常駐には届かない）。
+test_violation_repository_listing_resource_differs if {
+	r := "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/app"
+	msgs := messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Resource": r}))))
+	not fixture.has(registry_resource_message(r), msgs)
+	fixture.has(registry_page_message("07"), msgs)
+	fixture.has(registry_page_message("08"), msgs)
+}
+
+# 名前の読み取りの文から DescribeRepositories を落とした形（段A の前の形）は、決定23 の文とちょうど同じでない。
+test_violation_registry_read_without_describe if {
+	x := object.union(read_repositories, {"Action": ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]})
+	msgs := messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", x)))
+	fixture.has(registry_page_message("07"), msgs)
+	fixture.has(registry_page_message("08"), msgs)
+}
+
 # 一覧の文を region のすべての repository へ広げると、常駐の名前に届く。repository/* の例外は無い。
 test_violation_repository_listing_widened if {
 	every r in [registry_listing, "arn:aws:ecr:us-east-1:111111111111:repository/*", "arn:aws:ecr:*:111111111111:repository/*", "arn:aws:ecr:ap-northeast-1:111111111111:*"] {
@@ -3253,6 +3270,11 @@ test_violation_audit_delivery_end_tag_condition_differs if {
 	] {
 		page_statement_differs(1, c[0], c[1])
 	}
+}
+
+# alarm の名前の読み取りの文から DescribeAlarms を落とした形（段A の前の形）は、決定23 の文とちょうど同じでない。
+test_violation_audit_alarm_read_without_describe if {
+	page_statement_differs(5, "ReadAuditReplicaAlarms", {"Action": "cloudwatch:ListTagsForResource"})
 }
 
 test_violation_registry_tag_condition_differs if {
