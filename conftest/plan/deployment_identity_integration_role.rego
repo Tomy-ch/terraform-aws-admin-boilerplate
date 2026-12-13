@@ -1049,17 +1049,10 @@ ops_arns(regional, east) := array.concat([regional], [east | some _ in ops_east_
 
 page_expected("ops-notification", 0, prefix) := ({
 	statement(["sns:CreateTopic", "sns:TagResource"], topics, request_tag_condition("ops-notification", prefix)),
-	statement(["sns:DeleteTopic", "sns:SetTopicAttributes"], topics, resource_tag_condition("ops-notification", prefix)),
-	statement(["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], topics, read_tag_condition("ops-notification", prefix)),
-	statement(
-		["kms:CreateAlias", "kms:DeleteAlias"],
-		ops_arns(sprintf("arn:%s:kms:%s:%s:alias/%s-notification", [partition, region, account, name]), sprintf("arn:%s:kms:%s:%s:alias/%s-notification-us-east-1", [partition, ops_east, account, name])),
-		{},
-	),
+	statement(["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"], array.concat(topics, groups), resource_tag_condition("ops-notification", prefix)),
+	statement(["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], array.concat(topics, groups), read_tag_condition("ops-notification", prefix)),
 	statement(key_manage_actions, [key_arn], owned_key_condition("ops-notification", prefix)),
 	statement(["scheduler:CreateScheduleGroup", "scheduler:TagResource"], groups, request_tag_condition("ops-notification", prefix)),
-	statement(["scheduler:DeleteScheduleGroup"], groups, resource_tag_condition("ops-notification", prefix)),
-	statement(["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], groups, read_tag_condition("ops-notification", prefix)),
 	statement(
 		["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"],
 		ops_arns(
@@ -1081,6 +1074,11 @@ page_expected("ops-notification", 0, prefix) := ({
 # 検証の role が managed policy の付与を持つのは、3つ目の文の1組だけ: 付ける先は複製の channel role、付ける policy は複製の読み取りの
 # policy、role は全拒否の boundary を持つ。
 page_expected("ops-notification", 1, prefix) := {
+	statement(
+		["kms:CreateAlias", "kms:DeleteAlias"],
+		ops_arns(sprintf("arn:%s:kms:%s:%s:alias/%s-notification", [partition, region, account, name]), sprintf("arn:%s:kms:%s:%s:alias/%s-notification-us-east-1", [partition, ops_east, account, name])),
+		{},
+	),
 	statement(["iam:CreateRole", "iam:DeleteRole"], roles, bounded),
 	statement(["iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles[0]], bounded),
 	statement(role_read_actions, roles, read_tag_condition("ops-notification", prefix)),

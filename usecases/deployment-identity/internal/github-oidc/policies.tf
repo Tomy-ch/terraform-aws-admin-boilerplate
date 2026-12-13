@@ -1733,18 +1733,25 @@ locals {
   ops_notification_integration_pages = [for page in local.ops_notification_replica_pages : [
     for st in page : st if local.ops_notification_replica_east || st.Sid != "ManageOpsReplicaEastKeys"
   ]]
-  # 1枚の policy に入らないので、頁を手で割る。1枚目は SNS・KMS・Scheduler、2枚目は IAM・Chatbot。
+  # 1枚の policy に入らないので、頁を手で割る。1枚目は SNS・KMS の鍵・Scheduler、2枚目は KMS の alias・IAM・Chatbot。
   # resource type を持たない Action は、1つの Action を1つの文にして "*" で与える（決定1）。
   ops_notification_replica_pages = [
     [
       { Sid = "CreateOpsReplicaTopics", Effect = "Allow", Action = ["sns:CreateTopic", "sns:TagResource"], Resource = local.ops_notification_replica_topic_arns, Condition = local.ops_notification_replica_request_condition },
-      # 変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
-      { Sid = "ManageOpsReplicaTopics", Effect = "Allow", Action = ["sns:DeleteTopic", "sns:SetTopicAttributes"], Resource = local.ops_notification_replica_topic_arns, Condition = local.replica_key_tag_condition["ops-notification"] },
+      # 頁の長さのため、Topic と schedule group の変更と削除を1つの文に、読み取りを1つの文にまとめる。Action と Resource は service
+      # ごとに組み、別の service の ARN には当たらない。変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
       {
-        Sid       = "ReadOpsReplicaTopics"
+        Sid       = "ManageOpsReplicaResources"
         Effect    = "Allow"
-        Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = local.ops_notification_replica_topic_arns
+        Action    = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+        Resource  = concat(local.ops_notification_replica_topic_arns, local.ops_notification_replica_group_arns)
+        Condition = local.replica_key_tag_condition["ops-notification"]
+      },
+      {
+        Sid       = "ReadOpsReplicaResources"
+        Effect    = "Allow"
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+        Resource  = concat(local.ops_notification_replica_topic_arns, local.ops_notification_replica_group_arns)
         Condition = local.replica_read_tag_condition["ops-notification"]
       },
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.ops_notification_replica_list_regions },
@@ -1759,10 +1766,7 @@ locals {
         Resource  = local.ops_notification_replica_east_key_arn
         Condition = local.replica_owned_key_condition["ops-notification"]
       },
-      { Sid = "ManageOpsReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.ops_notification_replica_alias_arns },
       { Sid = "CreateOpsReplicaScheduleGroups", Effect = "Allow", Action = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"], Resource = local.ops_notification_replica_group_arns, Condition = local.replica_request_tag_condition["ops-notification"] },
-      { Sid = "ManageOpsReplicaScheduleGroups", Effect = "Allow", Action = "scheduler:DeleteScheduleGroup", Resource = local.ops_notification_replica_group_arns, Condition = local.replica_key_tag_condition["ops-notification"] },
-      { Sid = "ReadOpsReplicaScheduleGroups", Effect = "Allow", Action = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], Resource = local.ops_notification_replica_group_arns, Condition = local.replica_read_tag_condition["ops-notification"] },
       {
         Sid      = "ManageOpsReplicaSchedules"
         Effect   = "Allow"
@@ -1773,6 +1777,8 @@ locals {
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
     ],
     [
+      # 頁の長さのため、鍵の alias の文はこの頁に置く。
+      { Sid = "ManageOpsReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.ops_notification_replica_alias_arns },
       { Sid = "WriteOpsReplicaRoles", Effect = "Allow", Action = ["iam:CreateRole", "iam:DeleteRole"], Resource = local.ops_notification_replica_role_arns, Condition = local.ops_notification_replica_boundary_condition },
       # inline policy を持つのは心拍の role だけ。
       { Sid = "WriteOpsReplicaHeartbeatPolicy", Effect = "Allow", Action = ["iam:DeleteRolePolicy", "iam:PutRolePolicy"], Resource = local.ops_notification_replica_heartbeat_arn, Condition = local.ops_notification_replica_boundary_condition },

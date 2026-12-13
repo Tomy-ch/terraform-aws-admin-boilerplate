@@ -122,20 +122,20 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageOpsReplicaTopics"
+          Sid      = "ManageOpsReplicaResources"
           Effect   = "Allow"
-          Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-          Resource = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1"]
+          Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+          Resource = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
           Condition = {
             StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
             StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
           }
         },
         {
-          Sid       = "ReadOpsReplicaTopics"
+          Sid       = "ReadOpsReplicaResources"
           Effect    = "Allow"
-          Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-          Resource  = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1"]
+          Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+          Resource  = ["arn:aws:sns:ap-northeast-1:111111111111:iton*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:iton*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
@@ -165,31 +165,11 @@ run "replica_policies_in_sandbox" {
           }
         },
         {
-          Sid      = "ManageOpsReplicaKeyAliases"
-          Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/iton*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/iton*-sandbox-ops-notification-us-east-1"]
-        },
-        {
           Sid       = "CreateOpsReplicaScheduleGroups"
           Effect    = "Allow"
           Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
           Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-        },
-        {
-          Sid       = "ManageOpsReplicaScheduleGroups"
-          Effect    = "Allow"
-          Action    = "scheduler:DeleteScheduleGroup"
-          Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
-          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
-        },
-        {
-          Sid       = "ReadOpsReplicaScheduleGroups"
-          Effect    = "Allow"
-          Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
-          Resource  = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/iton*-sandbox-ops-us-east-1"]
-          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         {
           Sid    = "ManageOpsReplicaSchedules"
@@ -211,6 +191,12 @@ run "replica_policies_in_sandbox" {
     condition = jsondecode(aws_iam_policy.replica["integration-ops-notification-2"].policy) == {
       Version = "2012-10-17"
       Statement = [
+        {
+          Sid      = "ManageOpsReplicaKeyAliases"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/iton*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/iton*-sandbox-ops-notification-us-east-1"]
+        },
         {
           Sid       = "WriteOpsReplicaRoles"
           Effect    = "Allow"
@@ -1356,20 +1342,20 @@ run "ops_notification_follows_inputs" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaTopics"
+        Sid      = "ManageOpsReplicaResources"
         Effect   = "Allow"
-        Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-        Resource = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1"]
+        Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+        Resource = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
         Condition = {
           StringLike   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
           StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
         }
       },
       {
-        Sid       = "ReadOpsReplicaTopics"
+        Sid       = "ReadOpsReplicaResources"
         Effect    = "Allow"
-        Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1"]
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+        Resource  = ["arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification", "arn:aws:sns:us-east-1:111111111111:zzopszz*-sandbox-ops-notification-us-east-1", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
         Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
@@ -1399,31 +1385,11 @@ run "ops_notification_follows_inputs" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaKeyAliases"
-        Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = ["arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification-us-east-1"]
-      },
-      {
         Sid       = "CreateOpsReplicaScheduleGroups"
         Effect    = "Allow"
         Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
         Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-      },
-      {
-        Sid       = "ManageOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = "scheduler:DeleteScheduleGroup"
-        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
-        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
-      },
-      {
-        Sid       = "ReadOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
-        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule-group/zzopszz*-sandbox-ops-us-east-1"]
-        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       {
         Sid      = "ManageOpsReplicaSchedules"
@@ -1439,6 +1405,12 @@ run "ops_notification_follows_inputs" {
 
   assert {
     condition = jsondecode(aws_iam_policy.replica["integration-ops-notification-2"].policy).Statement == [
+      {
+        Sid      = "ManageOpsReplicaKeyAliases"
+        Effect   = "Allow"
+        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
+        Resource = ["arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification", "arn:aws:kms:us-east-1:111111111111:alias/zzopszz*-sandbox-ops-notification-us-east-1"]
+      },
       {
         Sid       = "WriteOpsReplicaRoles"
         Effect    = "Allow"
@@ -1766,20 +1738,20 @@ run "replica_policy_length" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaTopics"
+        Sid      = "ManageOpsReplicaResources"
         Effect   = "Allow"
-        Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-        Resource = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification"]
+        Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+        Resource = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification", "arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = {
           StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
           StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
         }
       },
       {
-        Sid       = "ReadOpsReplicaTopics"
+        Sid       = "ReadOpsReplicaResources"
         Effect    = "Allow"
-        Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification"]
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+        Resource  = ["arn:aws-us-gov:sns:us-isof-south-1:123456789012:iton*-sandbox-ops-notification", "arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
@@ -1797,31 +1769,11 @@ run "replica_policy_length" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaKeyAliases"
-        Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = ["arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/iton*-sandbox-ops-notification"]
-      },
-      {
         Sid       = "CreateOpsReplicaScheduleGroups"
         Effect    = "Allow"
         Action    = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"]
         Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
-      },
-      {
-        Sid       = "ManageOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = "scheduler:DeleteScheduleGroup"
-        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
-        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
-      },
-      {
-        Sid       = "ReadOpsReplicaScheduleGroups"
-        Effect    = "Allow"
-        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"]
-        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule-group/iton*-sandbox-ops-heartbeat"]
-        Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       {
         Sid      = "ManageOpsReplicaSchedules"
@@ -1844,6 +1796,7 @@ run "replica_policy_length" {
 
   assert {
     condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification-2"].policy).Statement : [s.Sid, try(s.Condition, null)]] == [
+      ["ManageOpsReplicaKeyAliases", null],
       ["WriteOpsReplicaRoles", { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-boundary" } }],
       ["WriteOpsReplicaHeartbeatPolicy", { StringEquals = { "iam:PermissionsBoundary" = "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-boundary" } }],
       ["ReadOpsReplicaRoles", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
@@ -1927,16 +1880,16 @@ run "ops_notification_in_aws_cn" {
       length(aws_iam_policy.replica) == 11 &&
       alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "us-east-1")]) &&
       [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s.Sid] == [
-        "CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeys", "ManageOpsReplicaKeyAliases", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaScheduleGroups", "ReadOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
+        "CreateOpsReplicaTopics", "ManageOpsReplicaResources", "ReadOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeys", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
       ]
     )
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : [s.Resource, try(s.Condition, null)] if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "SchedulerListScheduleGroups", "SchedulerListSchedules"], s.Sid)] == [
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : [s.Resource, try(s.Condition, null)] if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "SchedulerListScheduleGroups", "SchedulerListSchedules"], s.Sid)] == [
       [["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"], { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }],
-      [["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"], { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
+      [["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification", "arn:aws-cn:scheduler:cn-north-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat"], { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }],
       ["*", { StringEquals = { "aws:RequestedRegion" = ["cn-north-1"] } }],
       ["*", { StringEquals = { "aws:RequestedRegion" = ["cn-north-1"] } }],
       ["*", { StringEquals = { "aws:RequestedRegion" = ["cn-north-1"] } }],
@@ -1946,7 +1899,7 @@ run "ops_notification_in_aws_cn" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics"], s.Sid)] == [
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaResources", "ReadOpsReplicaResources"], s.Sid)] == [
       {
         Sid      = "CreateOpsReplicaTopics"
         Effect   = "Allow"
@@ -1959,20 +1912,20 @@ run "ops_notification_in_aws_cn" {
         }
       },
       {
-        Sid      = "ManageOpsReplicaTopics"
+        Sid      = "ManageOpsReplicaResources"
         Effect   = "Allow"
-        Action   = ["sns:DeleteTopic", "sns:SetTopicAttributes"]
-        Resource = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"]
+        Action   = ["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"]
+        Resource = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification", "arn:aws-cn:scheduler:cn-north-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = {
           StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
           StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
         }
       },
       {
-        Sid       = "ReadOpsReplicaTopics"
+        Sid       = "ReadOpsReplicaResources"
         Effect    = "Allow"
-        Action    = ["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
-        Resource  = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"]
+        Action    = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"]
+        Resource  = ["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification", "arn:aws-cn:scheduler:cn-north-1:111111111111:schedule-group/iton*-sandbox-ops-heartbeat"]
         Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
     ]
