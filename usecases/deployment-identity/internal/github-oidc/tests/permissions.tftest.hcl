@@ -27,6 +27,76 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  # 決定5 の共有の Deny の期待値のうち、state の鍵と出力の鍵の管理の Action と、管理アカウントの外の統制の Deny の Action の写し。
+  expected_state_key_admin_actions = [
+    "kms:CancelKeyDeletion",
+    "kms:CreateAlias",
+    "kms:DeleteAlias",
+    "kms:DescribeKey",
+    "kms:DisableKey",
+    "kms:DisableKeyRotation",
+    "kms:EnableKey",
+    "kms:EnableKeyRotation",
+    "kms:GetKeyPolicy",
+    "kms:GetKeyRotationStatus",
+    "kms:ListGrants",
+    "kms:ListKeyPolicies",
+    "kms:ListResourceTags",
+    "kms:PutKeyPolicy",
+    "kms:RevokeGrant",
+    "kms:RotateKeyOnDemand",
+    "kms:ScheduleKeyDeletion",
+    "kms:TagResource",
+    "kms:UntagResource",
+    "kms:UpdateAlias",
+    "kms:UpdateKeyDescription",
+  ]
+  expected_member_governance_actions = [
+    "organizations:Accept*",
+    "organizations:Attach*",
+    "organizations:Cancel*",
+    "organizations:Close*",
+    "organizations:Create*",
+    "organizations:Decline*",
+    "organizations:Delete*",
+    "organizations:Deregister*",
+    "organizations:Detach*",
+    "organizations:Disable*",
+    "organizations:Enable*",
+    "organizations:Invite*",
+    "organizations:Leave*",
+    "organizations:Move*",
+    "organizations:Put*",
+    "organizations:Register*",
+    "organizations:Remove*",
+    "organizations:Tag*",
+    "organizations:Terminate*",
+    "organizations:Untag*",
+    "organizations:Update*",
+    "account:CloseAccount",
+    "iam:DeleteAccountPasswordPolicy",
+    "iam:DisableOrganizationsRoot*",
+    "iam:EnableOrganizationsRoot*",
+    "sso:*AccountAssignment",
+    "sso:*FromPermissionSet",
+    "sso:*ToPermissionSet",
+    "sso:CreatePermissionSet",
+    "sso:DeletePermissionSet",
+    "sso:ProvisionPermissionSet",
+    "sso:PutPermissionsPolicy",
+    "sso:UpdatePermissionSet",
+    "cloudformation:ActivateOrganizationsAccess",
+    "cloudformation:CreateStackInstances",
+    "cloudformation:CreateStackSet",
+    "cloudformation:DeactivateOrganizationsAccess",
+    "cloudformation:DeleteStackInstances",
+    "cloudformation:DeleteStackSet",
+    "cloudformation:ImportStacksToStackSet",
+    "cloudformation:StopStackSetOperation",
+    "cloudformation:UpdateStackInstances",
+    "cloudformation:UpdateStackSet",
+    "sts:AssumeRoot",
+  ]
   # policy_length の境界が選ぶ partition と region の候補。provider が partition を解決する一覧（aws-sdk-go-base の
   # endpoints）の写しである。module は宣言しない。上流とのずれは `make partitions-drift` が報告する。
   aws_partitions = {
@@ -3946,6 +4016,38 @@ run "no_governance_in_dev" {
     log_archive_account_id       = "333333333333"
   }
 
+  # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
+  assert {
+    condition = alltrue([
+      for d in concat([aws_iam_role_policy.this["apply"].policy], [for b in values(aws_iam_policy.boundary) : b.policy]) :
+      toset([for st in jsondecode(d).Statement : jsonencode(st) if st.Effect == "Deny" && !contains(keys(st), "Sid")]) == toset([for st in [
+        {
+          Effect = "Deny"
+          Action = "*"
+          Resource = [
+            "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
+            "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
+            aws_iam_openid_connect_provider.github.arn,
+            "${var.state_bucket_arn}/identity/terraform.tfstate",
+            "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
+            var.plan_output_bucket_arn,
+            "${var.plan_output_bucket_arn}/*",
+            var.apply_output_bucket_arn,
+            "arn:aws:iam::123456789012:group/break-glass/*",
+            "arn:aws:iam::123456789012:role/break-glass/*",
+            "arn:aws:iam::123456789012:user/break-glass/*",
+          ]
+        },
+        { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
+        { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
+        { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
+        { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
+        { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+      ] : jsonencode(st)])
+    ])
+    error_message = "dev の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし）と一致しません。"
+  }
+
   assert {
     condition = alltrue([
       for d in concat(
@@ -4370,6 +4472,38 @@ run "security_tooling_in_security" {
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
     log_archive_account_id       = "333333333333"
+  }
+
+  # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
+  assert {
+    condition = alltrue([
+      for d in concat([aws_iam_role_policy.this["apply"].policy], [for b in values(aws_iam_policy.boundary) : b.policy]) :
+      toset([for st in jsondecode(d).Statement : jsonencode(st) if st.Effect == "Deny" && !contains(keys(st), "Sid")]) == toset([for st in [
+        {
+          Effect = "Deny"
+          Action = "*"
+          Resource = [
+            "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
+            "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
+            aws_iam_openid_connect_provider.github.arn,
+            "${var.state_bucket_arn}/identity/terraform.tfstate",
+            "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
+            var.plan_output_bucket_arn,
+            "${var.plan_output_bucket_arn}/*",
+            var.apply_output_bucket_arn,
+            "arn:aws:iam::123456789012:group/break-glass/*",
+            "arn:aws:iam::123456789012:role/break-glass/*",
+            "arn:aws:iam::123456789012:user/break-glass/*",
+          ]
+        },
+        { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
+        { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
+        { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
+        { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
+        { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+      ] : jsonencode(st)])
+    ])
+    error_message = "security の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし）と一致しません。"
   }
 
   assert {
@@ -4798,6 +4932,38 @@ run "no_governance_in_log_archive" {
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
     management_account_id        = "444444444444"
+  }
+
+  # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
+  assert {
+    condition = alltrue([
+      for d in concat([aws_iam_role_policy.this["apply"].policy], [for b in values(aws_iam_policy.boundary) : b.policy]) :
+      toset([for st in jsondecode(d).Statement : jsonencode(st) if st.Effect == "Deny" && !contains(keys(st), "Sid")]) == toset([for st in [
+        {
+          Effect = "Deny"
+          Action = "*"
+          Resource = [
+            "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
+            "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
+            aws_iam_openid_connect_provider.github.arn,
+            "${var.state_bucket_arn}/identity/terraform.tfstate",
+            "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
+            var.plan_output_bucket_arn,
+            "${var.plan_output_bucket_arn}/*",
+            var.apply_output_bucket_arn,
+            "arn:aws:iam::123456789012:group/break-glass/*",
+            "arn:aws:iam::123456789012:role/break-glass/*",
+            "arn:aws:iam::123456789012:user/break-glass/*",
+          ]
+        },
+        { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
+        { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
+        { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
+        { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
+        { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+      ] : jsonencode(st)])
+    ])
+    error_message = "log-archive の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし）と一致しません。"
   }
 
   assert {
@@ -5422,6 +5588,38 @@ run "image_registry_in_sandbox" {
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
     log_archive_account_id       = "333333333333"
+  }
+
+  # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
+  assert {
+    condition = alltrue([
+      for d in concat([aws_iam_role_policy.this["apply"].policy], [for b in values(aws_iam_policy.boundary) : b.policy]) :
+      toset([for st in jsondecode(d).Statement : jsonencode(st) if st.Effect == "Deny" && !contains(keys(st), "Sid")]) == toset([for st in [
+        {
+          Effect = "Deny"
+          Action = "*"
+          Resource = [
+            "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
+            "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
+            aws_iam_openid_connect_provider.github.arn,
+            "${var.state_bucket_arn}/identity/terraform.tfstate",
+            "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
+            var.plan_output_bucket_arn,
+            "${var.plan_output_bucket_arn}/*",
+            var.apply_output_bucket_arn,
+            "arn:aws:iam::123456789012:group/break-glass/*",
+            "arn:aws:iam::123456789012:role/break-glass/*",
+            "arn:aws:iam::123456789012:user/break-glass/*",
+          ]
+        },
+        { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
+        { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
+        { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
+        { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
+        { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
+      ] : jsonencode(st)])
+    ])
+    error_message = "sandbox の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし）と一致しません。"
   }
 
   assert {
