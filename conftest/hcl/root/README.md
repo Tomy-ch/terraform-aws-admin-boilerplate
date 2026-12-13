@@ -34,6 +34,8 @@ Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tal
 | `RT104` | root の module の `source` が、走査の root の中を指す相対パスのリテラルでない。呼ぶ先を判定できない | リポジトリ内の相対パスにする（層の検査の `LY201`・`LY202` も同じ入力で落ちる） |
 | `RT105` | workload root が、`workload_bound` で別の env に縛った usecase を呼ぶ | 宣言した env の workload root（`env/<env>/`）から呼ぶ |
 | `RT301` | 宣言 `shared_locals` の root のトップレベルの locals に、名前がちょうど1つでない（無い、2つ以上ある）。値が種類のリテラルでない（`env` は env の名前の文字列、`env_list` は重複の無い env の名前の空でない配列。参照・関数の呼び出しを含む値はリテラルでない）。値の字面が root の間で違う（配列は順序も見る） | 宣言の root の locals を同じ字面にそろえる |
+| `RT401` | 払い出しの2つの usecase（宣言 `service_provisioning` の `backend`・`identity`）を呼ぶ identity root の `provision_service` が、真偽値のリテラルでないか、宣言の `envs` の env で `true`、ほかで `false` になっていない（deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定10） | 宣言の env の identity root では `provision_service = true`、ほかでは `false` を書く |
+| `RT402` | 宣言の `envs` の identity root が、払い出しの2つの usecase をそれぞれちょうど1回呼ばない。`identity` の usecase の `service` の `bucket_names`・`key_alias_names` が、同じ root の `backend` の usecase の出力 `service_bucket_names`・`service_key_alias_names` の参照でない（deployment-identity/ADR-0003 決定9） | 同じ root の state-backend の出力を参照する |
 | `RT201` | root の backend が1つでない、`backend.tf` に無い、`s3` でない、`cloud` block が在る | root の `backend.tf` に `backend "s3"` を1つ置く |
 | `RT202` | backend の `key` が決定7 の値（identity root は `identity/terraform.tfstate`、workload root は `workload/terraform.tfstate`）のリテラルでない | 決定7 の値を書く |
 | `RT203` | `use_lockfile` が真偽値のリテラル `true` でない（無い、`false`、文字列、式）（決定8） | `use_lockfile = true` を書く |
@@ -70,6 +72,10 @@ apply の job と Pull Request の必須検査が両方の検査を走らせる�
   （`env` か `env_list`）へ。log-archive の workload root と identity root が、audit-evidence の送信元の env
   （`config_source_envs`）を同じ字面で持つことを `RT301` が見る（deployment-identity/ADR-0201 決定15）。
   env の下に共有の module を置けない（ADR-0102 決定17）ので、2つの root に同じ一覧を書き、その一致をここで見る
+
+- `service_provisioning`: サービス基盤のリポジトリへ払い出す env（`envs`）と、払い出しの真偽値と名前を渡し合う2つの bootstrap の
+  usecase（`backend` は state-backend、`identity` は deployment-identity）。`RT401`・`RT402` が見る。在れば形を `RT001` が、`envs` の
+  identity root の実在を `RT004` が見る。宣言から消したときの払い出しの有無の誤りは、各 identity root の Unit Test（`env/<env>/identity/tests/`）が落とす
 
 この宣言は Rego のほかに、CI の identity root の plan の入口と apply の入口の段 `ci-bootstrap-close`（`scripts/lib/bootstrapclose`）も読む。
 管理アカウントの env と `bootstrap` の usecase から、立ち上げを閉じる `removed` block の `from` を解く。`bootstrap` と
