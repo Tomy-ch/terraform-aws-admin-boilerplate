@@ -22,8 +22,15 @@ locals {
   }
 }
 
+# 複製の metrics は規則ごとに出るので、規則ごとに置く。GuardDuty の規則は finding のアカウントごと（audit-evidence/ADR-0106 決定3・7）。
+locals {
+  rule_alarms = merge([for r in local.replication_rules : {
+    for kind, a in local.replication_alarms : (local.guardduty == null ? kind : "${trimprefix(r.id, "guardduty-to-vault-")}-${kind}") => merge(a, { rule_id = r.id })
+  }]...)
+}
+
 resource "aws_cloudwatch_metric_alarm" "replication" {
-  for_each = local.replication_alarms
+  for_each = local.rule_alarms
 
   alarm_name          = "${var.name}-replication-${each.key}"
   alarm_description   = each.value.description
@@ -40,7 +47,7 @@ resource "aws_cloudwatch_metric_alarm" "replication" {
   dimensions = {
     SourceBucket      = aws_s3_bucket.this.id
     DestinationBucket = var.vault_bucket_name
-    RuleId            = local.rule_id
+    RuleId            = each.value.rule_id
   }
 
   alarm_actions             = [var.notify_topic_arn]
