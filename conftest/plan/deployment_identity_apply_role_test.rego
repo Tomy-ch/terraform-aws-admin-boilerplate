@@ -1854,7 +1854,7 @@ replace_index(address) := regex.replace(address, `\.module\.service_backend\.`, 
 
 owned_modules := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [owned_key_address]}}}}
 
-owned_messages_with(rcs, owned) := {m | some m in messages_for(rcs, decl) with data.layer_decl.inline_owned_modules as owned; contains(m, "service_backend")}
+owned_messages_with(rcs, owned) := {m | some m in messages_for(rcs, decl) with data.layer_decl as fixture.layer_decl_owning(owned); contains(m, "service_backend")}
 
 owned_messages(owned) := owned_messages_with(array.concat(world(valid_statements), [owned_key_rc]), owned)
 
@@ -1883,4 +1883,33 @@ test_violation_owned_key_unknown_policy if {
 	k := json.patch(owned_key_rc, [{"op": "replace", "path": "/change/after/policy", "value": "not json"}])
 	some m in owned_messages_with(array.concat(world(valid_statements), [k]), owned_modules)
 	startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend[0].aws_kms_key.state の Key Policy")
+}
+
+test_violation_owned_key_policy_without_delegation if {
+	# 読める文書で委任が0件なら、組は保ったまま、委任が無いことで落ちる。
+	k := json.patch(owned_key_rc, [{"op": "replace", "path": "/change/after/policy", "value": json.marshal({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::111111111111:role/x"}, "Action": "kms:DescribeKey", "Resource": "*"}]})}])
+	msgs := owned_messages_with(array.concat(world(valid_statements), [k]), owned_modules)
+	count({m | some m in msgs; startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend")}) == 0
+	sprintf("[PLAN-APPLY-00] p.json: %s に、アカウントへの委任の Allow（Principal の AWS が :root の ARN）がありません", [replace_index(owned_key_address)]) in msgs
+}
+
+owned_second_address := "module.state_backend.module.service_backend.aws_kms_key.output"
+
+owned_second_rc := json.patch(owned_key_rc, [
+	{"op": "replace", "path": "/address", "value": replace_index(owned_second_address)},
+	{"op": "replace", "path": "/change/after/arn", "value": "arn:aws:kms:ap-northeast-1:111111111111:key/0000aaaa-0000-0000-0000-000000000004"},
+	{"op": "replace", "path": "/change/after/id", "value": "owned2-id"},
+	{"op": "replace", "path": "/change/after/key_id", "value": "owned2-kid"},
+])
+
+owned_two := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [owned_key_address, owned_second_address]}}}}
+
+test_pass_two_owned_keys_in_one_module if {
+	count(owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, owned_second_rc]), owned_two)) == 0
+}
+
+test_violation_one_of_two_owned_keys_unreadable if {
+	broken := json.patch(owned_second_rc, [{"op": "replace", "path": "/change/after/policy", "value": "not json"}])
+	msgs := {m | some m in owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, broken]), owned_two); startswith(m, "[PLAN-APPLY-00] 鍵 ")}
+	msgs == {sprintf("[PLAN-APPLY-00] 鍵 %s の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 0 件です（1件を期待）", [replace_index(owned_second_address)])}
 }

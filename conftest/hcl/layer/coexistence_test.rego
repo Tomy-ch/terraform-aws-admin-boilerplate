@@ -654,7 +654,26 @@ test_LY310_deny_address_naming_other_resource if {
 }
 
 test_LY310_deny_address_naming_resource_in_other_module if {
-	# modules/n の aws_route_table.t も route を書くが、宣言した modules/m の中の resource だけを数える。
-	d := with_module_owned({"aws_route_table": {"route": {"modules/m": {"reason": "理由", "addresses": ["module.m.aws_route_table.t"]}}}})
-	count(with_id(cox_denies_with(fx("LY310_deny_module_without_owned_argument"), d, cox_schema), "LY310")) == 2
+	# 引数を書く同じ名前の親は modules/n に在るが、宣言した modules/m の中の resource だけを数える。
+	msgs := with_id(module_owned_denies("LY310_deny_owned_name_only_in_other_module"), "LY310")
+	msgs == {
+		"LY310 [当たらない排他の module の宣言] inline_owned_modules.aws_route_table.route が名指す modules/m に、route を書く aws_route_table がありません → 宣言を消すか、ディレクトリを直す",
+		"LY310 [当たらない排他の module の宣言] inline_owned_modules.aws_route_table.route の modules/m の address module.m.aws_route_table.t が、route を書く aws_route_table.t を指していません → address を直す",
+	}
+}
+
+test_LY307_deny_attachment_only_in_declared_module if {
+	# 両方の module の親が route を書き、両方に attachment が在る。宣言した modules/m の attachment だけが LY307、modules/n の親は LY304。
+	msgs := module_owned_denies("LY307_deny_attachment_only_in_declared_module")
+	l307 := with_id(msgs, "LY307")
+	count(l307) == 1
+	some m in l307
+	contains(m, "modules/m/main.tf の aws_route.r が")
+	count({x | some x in with_id(msgs, "LY304"); contains(x, "modules/n/main.tf")}) == 1
+}
+
+test_LY001_allow_inline_owned_modules_valid_and_empty if {
+	every d in [module_owned_decl, with_module_owned({})] {
+		count({m | some m in with_id(cox_denies_with(fx("LY304_allow_inline_owned_module"), d, cox_schema), "LY001")}) == 0
+	}
 }
