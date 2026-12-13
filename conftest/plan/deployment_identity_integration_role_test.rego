@@ -194,6 +194,8 @@ request_tags := {"StringLike": {"aws:RequestTag/tabp:run": "itae*"}, "StringEqua
 
 delivery_tag_condition := object.union(request_tags, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})
 
+delivery_create_condition := object.union(delivery_tag_condition, resource_tags)
+
 audit_alarms := ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed"]
 
 audit_topic := "arn:aws:sns:ap-northeast-1:111111111111:itae*-sandbox-audit-notify"
@@ -212,13 +214,12 @@ page_2 := array.concat(
 		{"Sid": "ManageAuditReplicaDeliveryEnds", "Effect": "Allow", "Action": ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource"], "Resource": array.concat(sources, [destination]), "Condition": resource_tags},
 		{"Sid": "ReadAuditReplicaDeliveryEnds", "Effect": "Allow", "Action": ["logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"], "Resource": array.concat(sources, [destination]), "Condition": read_tags},
 		{"Sid": "CreateAuditReplicaDeliveries", "Effect": "Allow", "Action": "logs:CreateDelivery", "Resource": deliveries, "Condition": request_tags},
-		{"Sid": "TagAuditReplicaDeliveries", "Effect": "Allow", "Action": "logs:TagResource", "Resource": "arn:aws:logs:ap-northeast-1:111111111111:delivery:*", "Condition": delivery_tag_condition},
+		{"Sid": "TagAuditReplicaDeliveries", "Effect": "Allow", "Action": "logs:TagResource", "Resource": "arn:aws:logs:ap-northeast-1:111111111111:delivery:*", "Condition": delivery_create_condition},
 		{"Sid": "ManageAuditReplicaDeliveries", "Effect": "Allow", "Action": ["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"], "Resource": deliveries, "Condition": resource_tags},
 		{"Sid": "LogsPutResourcePolicy", "Effect": "Allow", "Action": "logs:PutResourcePolicy", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
 		{"Sid": "LogsDeleteResourcePolicy", "Effect": "Allow", "Action": "logs:DeleteResourcePolicy", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
 		{"Sid": "LogsDescribeDeliverySources", "Effect": "Allow", "Action": "logs:DescribeDeliverySources", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
 		{"Sid": "LogsDescribeDeliveryDestinations", "Effect": "Allow", "Action": "logs:DescribeDeliveryDestinations", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}},
-		{"Sid": "CloudwatchDescribeAlarms", "Effect": "Allow", "Action": "cloudwatch:DescribeAlarms", "Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"},
 	],
 	[{"Sid": sprintf("Unscoped%d", [i]), "Effect": "Allow", "Action": a, "Resource": "*"} |
 		some i, a in ["logs:DescribeResourcePolicies"]
@@ -231,6 +232,7 @@ audit_page_3 := [
 	{"Sid": "LogsDescribeLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*"},
 	{"Sid": "CreateAuditReplicaTrail", "Effect": "Allow", "Action": ["cloudtrail:AddTags", "cloudtrail:CreateTrail"], "Resource": audit_trail, "Condition": delivery_tag_condition},
 	{"Sid": "CloudtrailDescribeTrails", "Effect": "Allow", "Action": "cloudtrail:DescribeTrails", "Resource": "*"},
+	{"Sid": "CloudwatchDescribeAlarms", "Effect": "Allow", "Action": "cloudwatch:DescribeAlarms", "Resource": "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"},
 	{"Sid": "ManageAuditReplicaResources", "Effect": "Allow", "Action": audit_monitor_manage_actions, "Resource": audit_monitors, "Condition": resource_tags},
 	{"Sid": "ReadAuditReplicaResources", "Effect": "Allow", "Action": audit_monitor_read_actions, "Resource": audit_monitors, "Condition": read_tags},
 	{"Sid": "ManageAuditReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("itae", "audit-evidence")},
@@ -1190,7 +1192,7 @@ test_violation_page_1_statement_missing if {
 }
 
 test_violation_page_2_statement_missing if {
-	count(page_2) == 14
+	count(page_2) == 13
 	every sid in [s.Sid | some s in page_2] {
 		fixture.has(page_message("08", 1), messages_for(with_pages(array.concat([page(0, page_1), page(1, without(page_2, sid))], attachments_ok))))
 	}
@@ -1199,7 +1201,7 @@ test_violation_page_2_statement_missing if {
 audit_pages := {0: page_1, 1: page_2, 5: audit_page_3}
 
 test_violation_page_3_statement_missing if {
-	count(audit_page_3) == 8
+	count(audit_page_3) == 9
 	every s in audit_page_3 {
 		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, without(audit_page_3, s.Sid))], attachments_ok)))
 		only_missing(msgs, 5, s)
@@ -1313,6 +1315,12 @@ test_violation_page_2_statement_differs if {
 		["CreateAuditReplicaDeliveries", {"Condition": {"StringLike": {"aws:RequestTag/tabp:run": "itae*"}}}],
 		["TagAuditReplicaDeliveries", {"Condition": {}}],
 		["TagAuditReplicaDeliveries", {"Condition": request_tags}],
+		["TagAuditReplicaDeliveries", {"Condition": delivery_tag_condition}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, read_tags)}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"StringLike": {"aws:ResourceTag/tabp:run": "itae*"}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_create_condition, {"StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_create_condition, {"StringLike": {"aws:ResourceTag/tabp:run": "*"}})}],
 		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"StringLike": {"aws:RequestTag/tabp:run": "it*"}})}],
 		["TagAuditReplicaDeliveries", {"Condition": object.remove(delivery_tag_condition, ["StringEquals"])}],
 		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
@@ -1354,7 +1362,7 @@ test_violation_page_3_statement_differs if {
 		["CloudwatchDescribeAlarms", {"Resource": "*"}],
 		["CloudwatchDescribeAlarms", {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}],
 	] {
-		page_statement_differs(1, c[0], c[1])
+		page_statement_differs(5, c[0], c[1])
 	}
 }
 
@@ -1650,8 +1658,8 @@ test_violation_alarm_listing_widened if {
 		[{"Resource": "arn:aws-cn:cloudwatch:ap-northeast-1:111111111111:alarm:*"}, "arn:aws-cn:cloudwatch:ap-northeast-1:111111111111:alarm:*"],
 		[{"Resource": [listing, listing]}, listing],
 	] {
-		changed := [x | some s in page_2; x := set(s, [{}, c[0]][to_number(s.Sid == "CloudwatchDescribeAlarms")])]
-		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, changed), page(5, audit_page_3)], attachments_ok)))
+		changed := [x | some s in audit_page_3; x := set(s, [{}, c[0]][to_number(s.Sid == "CloudwatchDescribeAlarms")])]
+		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, changed)], attachments_ok)))
 		fixture.has(sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が", [policy_address, c[1]]), msgs)
 	}
 }

@@ -661,6 +661,9 @@ read_tag_condition(u, prefix) := {
 # iam:TagRole の条件。要求の tag の対に、付ける先の role の資源の tag の対の IfExists を重ねる。
 tag_role_condition(u, prefix) := object.union(request_tag_condition(u, prefix), read_tag_condition(u, prefix))
 
+# 作成に伴う tag 付けの候補の条件（決定13 の改定候補）。要求の tag の対と key の閉じに、資源の tag の対の必須を重ねる。
+create_tag_condition(u, prefix) := object.union(request_tag_condition(u, prefix), resource_tag_condition(u, prefix))
+
 # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件は必須、run と usecase の tag の対はその usecase の値の IfExists。
 owned_key_condition(u, prefix) := object.union(
 	{"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}},
@@ -936,12 +939,12 @@ page_expected("audit-evidence", 1, prefix) := ({
 		"StringLike": {sprintf("aws:RequestTag/%s", [tags.run]): sprintf("%s*", [prefix])},
 		"StringEquals": {sprintf("aws:RequestTag/%s", [tags.usecase]): "audit-evidence"},
 	}),
-	statement(["logs:TagResource"], [sprintf("%s:delivery:*", [logs])], request_tag_condition("audit-evidence", prefix)),
+	statement(["logs:TagResource"], [sprintf("%s:delivery:*", [logs])], create_tag_condition("audit-evidence", prefix)),
 	statement(["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"], deliveries, {
 		"StringLike": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
 		"StringEquals": {sprintf("aws:ResourceTag/%s", [tags.usecase]): "audit-evidence"},
 	}),
-} | {statement(["logs:DescribeResourcePolicies"], ["*"], {}), statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {})}) | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeDeliverySources", "logs:DescribeDeliveryDestinations"]} if {
+} | {statement(["logs:DescribeResourcePolicies"], ["*"], {})}) | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeDeliverySources", "logs:DescribeDeliveryDestinations"]} if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	buckets := [sprintf("arn:%s:s3:::%s%s-%s-%s-an", [partition, name, n, account, region]) | some n in ["", "-cfg"]]
 	logs := sprintf("arn:%s:logs:%s:%s", [partition, region, account])
@@ -959,6 +962,7 @@ page_expected("audit-evidence", 2, prefix) := {
 	statement(["logs:DescribeLogGroups"], ["*"], {}),
 	statement(["cloudtrail:AddTags", "cloudtrail:CreateTrail"], [trail], request_tag_condition("audit-evidence", prefix)),
 	statement(["cloudtrail:DescribeTrails"], ["*"], {}),
+	statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {}),
 	statement(["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], monitors, resource_tag_condition("audit-evidence", prefix)),
 	statement(["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"], monitors, read_tag_condition("audit-evidence", prefix)),
 } if {
