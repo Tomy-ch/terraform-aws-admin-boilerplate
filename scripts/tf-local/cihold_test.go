@@ -286,7 +286,7 @@ func Test_ciHoldAbsentStep(t *testing.T) {
 	t.Run("plan や apply の入口の state では起動しない", func(t *testing.T) {
 		t.Parallel()
 		f := newFlow(t, nil)
-		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity",
+		require.NoError(t, f.step("ci-prepare", "-mode", ciModePlan, "-project", "tabp", "-env", "admin", "-root", "identity", "-promotion-route", "-pr-base-ref", "release/v0.2.0",
 			"-profile", "p", "-base", f.base, "-header", f.header, "-state", f.state))
 		require.NoError(t, f.step("ci-init", "-state", f.state))
 		require.ErrorIs(t, f.step("ci-hold-absent", "-state", f.state), errCIState)

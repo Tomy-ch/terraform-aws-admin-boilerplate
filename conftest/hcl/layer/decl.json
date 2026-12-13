@@ -2370,7 +2370,8 @@
       "aws_vpc": "親になる resource（自前の identity と lifecycle を持ち、他の resource の設定を書き換えない）",
       "aws_vpc_block_public_access_options": "親を持たない（アカウントかリージョンの単位で設定する）",
       "aws_vpc_endpoint": "子 resource（自前の identity と lifecycle を持ち、親の設定を書き換えない。ADR-0102 決定18 の attachment に当たらない）",
-      "aws_wafv2_web_acl": "親になる resource（自前の identity と lifecycle を持ち、他の resource の設定を書き換えない）"
+      "aws_wafv2_web_acl": "親になる resource（自前の identity と lifecycle を持ち、他の resource の設定を書き換えない）",
+      "terraform_data": "AWS の resource を作らない（値を state に持つだけで、他の resource の設定を書き換えない）"
     },
     "fixture_internals": {
       "account-baseline": ["config-recorder"],
