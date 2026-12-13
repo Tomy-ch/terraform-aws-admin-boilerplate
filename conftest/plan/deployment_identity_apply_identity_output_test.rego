@@ -510,3 +510,17 @@ test_pass_attachment_on_other_role if {
 	msgs := messages_for(fixture.plan(array.concat([role, policies_exclusive, attached_governance, governance_attachment(governance_arn), other, policy([write_apply]), governance([create_org])], state_side)), gdecl)
 	count([m | some m in msgs; startswith(m, "[PLAN-AIO-05]")]) == 0
 }
+
+# 払い出しの読み取りの policy のように、env を限った policy は、ほかの env の instance で入力に無くてよい（lib.env_excluded）。
+sdecl := object.union(gdecl, {
+	"apply_identity_role": object.union(decl.apply_identity_role, {"managed_policies": ["module.x.aws_iam_policy.service_read[0]"]}),
+	"env_only_policies": {"dev": ["module.x.aws_iam_policy.service_read[0]"]},
+})
+
+test_pass_env_only_managed_policy_absent_in_other_env if {
+	not fixture.has("[PLAN-AIO-00] data.policy_plan.deployment_identity.apply_identity_role.managed_policies の \"module.x.aws_iam_policy.service_read[0]\"", messages_for(with_policy([write_apply], []), sdecl)) with data.plan.lib.instance_env as "security"
+}
+
+test_violation_env_only_managed_policy_absent_in_its_env if {
+	fixture.has("[PLAN-AIO-00] data.policy_plan.deployment_identity.apply_identity_role.managed_policies の \"module.x.aws_iam_policy.service_read[0]\" が、aws_iam_policy として入力にありません", messages_for(with_policy([write_apply], []), sdecl)) with data.plan.lib.instance_env as "dev"
+}

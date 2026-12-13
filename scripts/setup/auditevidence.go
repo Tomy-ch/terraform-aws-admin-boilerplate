@@ -96,6 +96,30 @@ func (w landingWriter) retryDescription(landing string) string {
 	return w.rule + " FAILED retry " + landing
 }
 
+// backfillDescription は、その書き手の受けの Bucket landing の、複製の状態を持たない版を運ぶ job の Description。
+func (w landingWriter) backfillDescription(landing string) string {
+	return w.rule + " NONE backfill " + landing
+}
+
+// replicationJobKind は、受けの Bucket の版を運ぶ S3 Batch Replication の job の種類（audit-evidence/ADR-0106 決定8）。
+// statuses は生成する manifest が選ぶ複製の状態、target は確認の文で運ぶ版を言う句。
+type replicationJobKind struct {
+	statuses    []string
+	description func(w landingWriter, landing string) string
+	token       string
+	target      string
+	title       string
+	// perRun は、job の Description に起動ごとの識別子を足し、確認の入口がその起動の記録と job を対にすること。
+	perRun bool
+}
+
+var (
+	// failedRetry は、複製に失敗した版（FAILED）を運ぶ。
+	failedRetry = replicationJobKind{statuses: []string{"FAILED"}, description: landingWriter.retryDescription, token: "retry", target: "複製の状態が FAILED の版", title: "%s の複製に失敗した版を運ぶ job"}
+	// noneBackfill は、複製のルールが無い間に届き、複製の状態を持たない版（NONE）を運ぶ。
+	noneBackfill = replicationJobKind{statuses: []string{"NONE"}, description: landingWriter.backfillDescription, token: "backfill", target: "複製の状態を持たない版", title: "%s の受けの Bucket の、複製の状態を持たない版を運ぶ job", perRun: true}
+)
+
 func readCaller(c *client) (auditCaller, error) {
 	var resp struct {
 		Account string `json:"Account"`
@@ -1192,7 +1216,7 @@ func checkAuditDescribeKey(o options, c *client, w io.Writer) error {
 // 完了の report を保存しない。名前は資格情報のアカウントから組むので、受けの Bucket（アカウント ID を名前に持つ）と
 // 保管庫への複製のルールが読めることを、資格情報が log-archive のアカウントであることの確かめにする。FAILED の版が
 // 在るかは読まないので、確認を受ければ毎回 job を作る。
-func retryReplication(o options, c *client, t *terminal, w landingWriter) error {
+func retryReplication(o options, c *client, t *terminal, w landingWriter, kind replicationJobKind) error {
 	la, err := readCaller(c)
 	if err != nil {
 		return err
@@ -1200,14 +1224,15 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter) error 
 
 	v := auditNamesFor(o.project, o.region, la, w)
 
+	var ids map[string]string
+
 	if w == guarddutyLanding {
 		org, err := readOrgIdentity(c)
 		if err != nil {
 			return err
 		}
 
-		ids, err := auditAccountIDs(c, la, o.project, org)
-		if err != nil {
+		if ids, err = auditAccountIDs(c, la, o.project, org); err != nil {
 			return err
 		}
 
@@ -1248,14 +1273,63 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter) error 
 		return xerrors.Wrap(errAWSResponse, "iam get-role: Batch Replication の role の Arn を読めません")
 	}
 
-	fmt.Fprintf(t.out, "受けの Bucket %s の、複製の状態が FAILED の版を保管庫へ運ぶ S3 Batch Replication の job を作ります（role %s、"+
-		"manifest は S3 が生成して保存せず、完了の report も保存しません。job は確認を待たずに始まります）\n", v.landing, role)
+	run := o.now().UTC().Format("20060102T150405.000000000Z")
+
+	// 状態を持たない版は、運ぶ前に現行・非現行の版ごとに出し、候補として残して後の確認（checkGuardDutyBackfill）が
+	// 照らす（audit-evidence/ADR-0106 決定8）。列挙か状態の読み取りが落ちるか、候補が0件なら job を作らない。
+	var candidates []backfillCandidate
+
+	if kind.perRun {
+		// job は所有者が break-glass の role の profile で作る（決定8）。role の名前は organization-baseline の公開契約。
+		var who struct {
+			Arn string `json:"Arn"`
+		}
+
+		if err := c.read(&who, "sts", "get-caller-identity"); err != nil {
+			return err
+		}
+
+		if !strings.HasPrefix(who.Arn, "arn:"+la.partition+":sts::"+la.account+":assumed-role/"+o.project+"-break-glass/") {
+			return xerrors.Wrap(errPrecondition, "資格情報が log-archive の "+o.project+"-break-glass の role のセッションではありません")
+		}
+
+		versions, err := listLandingVersions(c, v, ids)
+		if err != nil {
+			return err
+		}
+
+		printLandingVersions(t.out, versions, ids)
+
+		for _, ver := range versions {
+			if ver.status == "NONE" {
+				candidates = append(candidates, backfillCandidate{Key: ver.key, VersionID: ver.versionID})
+			}
+		}
+
+		if len(candidates) == 0 {
+			fmt.Fprintf(t.out, "受けの Bucket %s に、複製の状態を持たない版はありません。job は作りません\n", v.landing)
+
+			return nil
+		}
+	}
+
+	fmt.Fprintf(t.out, "受けの Bucket %s の、%sを保管庫へ運ぶ S3 Batch Replication の job を作ります（role %s、"+
+		"manifest は S3 が生成して保存せず、完了の report も保存しません。job は確認を待たずに始まります）\n", v.landing, kind.target, role)
 
 	if err := t.confirm(o.project); err != nil {
 		return err
 	}
 
-	id, err := createReplicationJob(o, c, v, la, w)
+	// 候補を残せなければ、後で照らせないので job を作らない。
+	if len(candidates) > 0 {
+		if err := writeBackfillCandidates(o, v, run, candidates); err != nil {
+			return err
+		}
+
+		fmt.Fprintf(t.out, "候補 %d 件を %s に残しました（確認の入口が照らします）\n", len(candidates), backfillCandidatesPath(v))
+	}
+
+	id, err := createReplicationJob(c, v, la, w, kind, run)
 	if err != nil {
 		return err
 	}
@@ -1292,26 +1366,26 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter) error 
 
 // createReplicationJob は、create-job を起動して job の ID を返す。ClientRequestToken は起動の時刻から組み、
 // 起動ごとに別の job にする。
-func createReplicationJob(o options, c *client, v auditVault, la auditCaller, w landingWriter) (string, error) {
+func createReplicationJob(c *client, v auditVault, la auditCaller, w landingWriter, kind replicationJobKind, run string) (string, error) {
 	generator, err := json.Marshal(map[string]any{"S3JobManifestGenerator": map[string]any{
 		"ExpectedBucketOwner":  la.account,
 		"SourceBucket":         v.landingARN,
 		"EnableManifestOutput": false,
 		"Filter": map[string]any{
 			"EligibleForReplication":    true,
-			"ObjectReplicationStatuses": []string{"FAILED"},
+			"ObjectReplicationStatuses": kind.statuses,
 		},
 	}})
 	if err != nil {
 		return "", err
 	}
 
-	token := strings.ToLower(w.label) + "-replication-retry-" + o.now().UTC().Format("20060102T150405.000000000Z")
+	token := strings.ToLower(w.label) + "-replication-" + kind.token + "-" + run
 
 	res, err := c.call("", "s3control", "create-job", "--account-id", la.account, "--no-confirmation-required",
 		"--operation", `{"S3ReplicateObject":{}}`, "--report", `{"Enabled":false}`, "--manifest-generator", string(generator),
 		"--priority", "10", "--role-arn", v.batchRoleARN, "--client-request-token", token,
-		"--description", w.retryDescription(v.landing))
+		"--description", jobDescription(w, v, kind, run))
 	if err != nil {
 		return "", err
 	}
@@ -1330,14 +1404,28 @@ func createReplicationJob(o options, c *client, v auditVault, la auditCaller, w 
 // checkReplicationRetry は、log-archive のアカウントの資格情報で、retryReplication が書き手 lw について作った job のうち
 // 最も新しいもの（list-jobs が返す90日以内）が Complete で、失敗した task が無いことを確かめる。job は完了の report を
 // 保存しないので、版ごとの失敗の理由は読めない（audit-evidence/ADR-0106 の保証範囲）。
-func checkReplicationRetry(o options, c *client, w io.Writer, lw landingWriter) error {
+func checkReplicationRetry(o options, c *client, w io.Writer, lw landingWriter, kind replicationJobKind) error {
 	la, err := readCaller(c)
 	if err != nil {
 		return err
 	}
 
-	description := lw.retryDescription(auditNamesFor(o.project, o.region, la, lw).landing)
+	return checkLatestJob(c, w, la, fmt.Sprintf(kind.title, lw.label), kind.description(lw, auditNamesFor(o.project, o.region, la, lw).landing))
+}
 
+// jobDescription は、作る job の Description。起動ごとの種類は、起動の識別子 run を足す。
+func jobDescription(w landingWriter, v auditVault, kind replicationJobKind, run string) string {
+	if kind.perRun {
+		return kind.description(w, v.landing) + " " + run
+	}
+
+	return kind.description(w, v.landing)
+}
+
+// checkLatestJob は、Description が description の S3ReplicateObject の job のうち最も新しいもの（list-jobs が返す
+// 90日以内）が Complete で、失敗した task が無く、成功した task が1件以上在ることを確かめる（audit-evidence/ADR-0106
+// 決定8）。
+func checkLatestJob(c *client, w io.Writer, la auditCaller, title, description string) error {
 	var resp struct {
 		Jobs []struct {
 			JobID       string `json:"JobId"`
@@ -1357,7 +1445,7 @@ func checkReplicationRetry(o options, c *client, w io.Writer, lw landingWriter) 
 		return err
 	}
 
-	r := newReport(w, lw.label+" の複製に失敗した版を運ぶ job")
+	r := newReport(w, title)
 
 	latest := -1
 
@@ -1402,6 +1490,7 @@ func checkReplicationRetry(o options, c *client, w io.Writer, lw landingWriter) 
 	r.check(j.Status == "Complete", "最新の job の状態が Complete（"+j.Status+"）")
 	r.check(*j.Progress.Failed == 0, fmt.Sprintf("最新の job の失敗した task が無い（%d 件）", *j.Progress.Failed))
 	r.check(*j.Progress.Total > 0, fmt.Sprintf("最新の job の task が1件以上在る（task 全 %d 件）", *j.Progress.Total))
+	r.check(*j.Progress.Succeeded > 0, fmt.Sprintf("最新の job の成功した task が1件以上在る（%d 件）", *j.Progress.Succeeded))
 
 	return r.result()
 }
@@ -1561,3 +1650,301 @@ func checkAuditObjectRetention(c *client, r *report, v auditVault, prefix string
 // auditLandingPrefix は、受けの Bucket の複製のルールが保管庫へ送る key の接頭辞。Config はこの下の、アカウントの ID の段に
 // 配信する。
 const auditLandingPrefix = "AWSLogs/"
+
+// headObjectRead は、版の複製の状態と保持を読む操作。既定の読み取りの動詞に当たらないので、使う入口の namedReads に
+// 完全一致で名指す（repository-wide/ADR-0702 決定26）。
+const headObjectRead = "s3api head-object"
+
+// landingVersion は、受けの Bucket の、GuardDuty の複製のルールの prefix の下の 0 byte を超える版と、その複製の状態
+// （状態を持たなければ NONE）。
+type landingVersion struct {
+	key, versionID, status string
+	latest                 bool
+}
+
+// listLandingVersions は、GuardDuty の受けの Bucket の AWSLogs/ の下の版のうち、宣言の finding のアカウント ids の
+// 複製のルールの prefix の下にある 0 byte を超える版を、head-object で複製の状態を読んで返す。folder（0 byte）と
+// delete marker は返さない。一覧が1回で読み切れなければ errAWSResponse。
+func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]landingVersion, error) {
+	var out []landingVersion
+
+	for _, env := range slices.Sorted(maps.Keys(ids)) {
+		prefix := "AWSLogs/" + ids[env] + "/GuardDuty/"
+		keyMarker, versionMarker := "", ""
+		seen := map[[2]string]bool{}
+
+		for {
+			var list struct {
+				IsTruncated *bool  `json:"IsTruncated"`
+				NextKey     string `json:"NextKeyMarker"`
+				NextVersion string `json:"NextVersionIdMarker"`
+				Versions    []struct {
+					Key       string `json:"Key"`
+					VersionID string `json:"VersionId"`
+					Size      *int64 `json:"Size"`
+					IsLatest  bool   `json:"IsLatest"`
+				} `json:"Versions"`
+			}
+
+			args := []string{"s3api", "list-object-versions", "--bucket", v.landing, "--prefix", prefix, "--no-paginate"}
+			if keyMarker != "" {
+				args = append(args, "--key-marker", keyMarker, "--version-id-marker", versionMarker)
+			}
+
+			if err := c.read(&list, args...); err != nil {
+				return nil, quietAWS("s3api list-object-versions", err)
+			}
+
+			if list.IsTruncated == nil {
+				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: IsTruncated を読めません")
+			}
+
+			for _, ver := range list.Versions {
+				if ver.Key == "" || ver.VersionID == "" || ver.Size == nil || !strings.HasPrefix(ver.Key, prefix) {
+					return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
+				}
+
+				if *ver.Size == 0 {
+					continue
+				}
+
+				status, err := readReplicationStatus(c, v.landing, ver.Key, ver.VersionID)
+				if err != nil {
+					return nil, err
+				}
+
+				out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, latest: ver.IsLatest})
+			}
+
+			if !*list.IsTruncated {
+				break
+			}
+
+			// 続きの印が欠けるか、既に読んだ組に戻れば、全部を読めたと言えないので止める。
+			next := [2]string{list.NextKey, list.NextVersion}
+			if list.NextKey == "" || list.NextVersion == "" || seen[next] {
+				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、既に読んだ印に戻ります")
+			}
+
+			seen[next] = true
+
+			keyMarker, versionMarker = list.NextKey, list.NextVersion
+		}
+	}
+
+	return out, nil
+}
+
+// readReplicationStatus は、受けの Bucket の版の複製の状態。状態を持たなければ NONE。
+func readReplicationStatus(c *client, bucket, key, versionID string) (string, error) {
+	var head struct {
+		ReplicationStatus string `json:"ReplicationStatus"`
+	}
+
+	if err := c.read(&head, "s3api", "head-object", "--bucket", bucket, "--key", key, "--version-id", versionID); err != nil {
+		return "", quietAWS("s3api head-object", err)
+	}
+
+	if head.ReplicationStatus == "" {
+		return "NONE", nil
+	}
+
+	return head.ReplicationStatus, nil
+}
+
+// underFindingPrefix は、key が finding のアカウント ids のどれかの AWSLogs/<アカウント>/GuardDuty/ の下にあること。
+func underFindingPrefix(key string, ids map[string]string) bool {
+	for _, id := range ids {
+		if strings.HasPrefix(key, "AWSLogs/"+id+"/GuardDuty/") {
+			return true
+		}
+	}
+
+	return false
+}
+
+// maskedKey は、key の AWSLogs/<アカウント>/ を AWSLogs/<env>/ に替える。行にアカウントの ID を載せない。
+func maskedKey(key string, ids map[string]string) string {
+	for env, id := range ids {
+		if rest, ok := strings.CutPrefix(key, "AWSLogs/"+id+"/"); ok {
+			return "AWSLogs/<" + env + ">/" + rest
+		}
+	}
+
+	return key
+}
+
+// printLandingVersions は、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・複製の状態を出し、
+// 複製の状態を持たない版の数を返す。
+func printLandingVersions(w io.Writer, versions []landingVersion, ids map[string]string) int {
+	pending := 0
+
+	fmt.Fprintf(w, "GuardDuty の受けの Bucket の、finding のアカウントの prefix の下の版（%d 件）\n", len(versions))
+
+	for _, ver := range versions {
+		state := "非現行"
+		if ver.latest {
+			state = "現行"
+		}
+
+		fmt.Fprintf(w, "  %s（version %s、%s）: 複製の状態 %s\n", maskedKey(ver.key, ids), ver.versionID, state, ver.status)
+
+		if ver.status == "NONE" {
+			pending++
+		}
+	}
+
+	return pending
+}
+
+// backfillCandidate は、状態を持たない版を運ぶ job を作る前に出した、回収の候補の版。
+type backfillCandidate struct {
+	Key       string `json:"key"`
+	VersionID string `json:"versionId"`
+}
+
+// backfillRecord は、job を作る前に残す候補の記録。landing は受けの Bucket の名前、run は job の Description に足す
+// 起動の識別子。
+type backfillRecord struct {
+	Landing    string              `json:"landing"`
+	Run        string              `json:"run"`
+	Candidates []backfillCandidate `json:"candidates"`
+}
+
+// backfillCandidatesName は、候補の記録の file の名前（setupRecordDir の下）。
+func backfillCandidatesName(v auditVault) string {
+	return v.landing + "-backfill-candidates.json"
+}
+
+// backfillCandidatesPath は、候補の記録の、リポジトリの直下からのパス。
+func backfillCandidatesPath(v auditVault) string {
+	return setupRecordDir + "/" + backfillCandidatesName(v)
+}
+
+func writeBackfillCandidates(o options, v auditVault, run string, candidates []backfillCandidate) error {
+	b, err := json.MarshalIndent(backfillRecord{Landing: v.landing, Run: run, Candidates: candidates}, "", "  ")
+	if err != nil {
+		return err
+	}
+
+	if o.writeFile == nil {
+		return xerrors.Wrap(errPrecondition, "候補の記録を書けません")
+	}
+
+	if err := o.writeFile(backfillCandidatesName(v), b); err != nil {
+		return xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" を書けません: "+err.Error())
+	}
+
+	return nil
+}
+
+// readBackfillCandidates は、job を作る前に残した候補の記録を読む。無いか、別の受けの Bucket の記録か、候補が0件なら
+// errPrecondition。
+func readBackfillCandidates(o options, v auditVault) (backfillRecord, error) {
+	b, err := o.readFile(backfillCandidatesPath(v))
+	if err != nil {
+		return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" を読めません。guardduty-replication-backfill を走らせた checkout で確かめてください")
+	}
+
+	var rec backfillRecord
+	if err := json.Unmarshal(b, &rec); err != nil || rec.Landing != v.landing || rec.Run == "" || len(rec.Candidates) == 0 {
+		return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" が、この受けの Bucket の、起動の識別子と1件以上の候補を持つ記録ではありません")
+	}
+
+	for _, cand := range rec.Candidates {
+		if cand.Key == "" || cand.VersionID == "" {
+			return backfillRecord{}, xerrors.Wrap(errPrecondition, "候補の記録に、key か version ID の無い候補があります")
+		}
+	}
+
+	return rec, nil
+}
+
+// checkGuardDutyBackfill は、log-archive のアカウントの資格情報で、状態を持たない版を運ぶ job の後に、最新の job を確かめ
+// （checkReplicationRetry）、job を作る前に残した候補の key と version ID の組をすべて照らす（audit-evidence/ADR-0106
+// 決定8）。組ごとに、受けの Bucket のその版の複製の状態が COMPLETED で、保管庫の同じ key と version ID の版が replica で
+// Object Lock の保持を持つことを確かめる。版を読めない組を含め、確かめられなかった組を NG の行として出す。
+func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
+	la, err := readCaller(c)
+	if err != nil {
+		return err
+	}
+
+	org, err := readOrgIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	ids, err := auditAccountIDs(c, la, o.project, org)
+	if err != nil {
+		return err
+	}
+
+	v := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), ids)
+
+	rec, err := readBackfillCandidates(o, v)
+	if err != nil {
+		return err
+	}
+
+	// 候補の記録と同じ起動の job を見る。別の起動の job の完了で、この記録の候補を確かめたことにしない。
+	jobErr := checkLatestJob(c, w, la, fmt.Sprintf(noneBackfill.title, guarddutyLanding.label), jobDescription(guarddutyLanding, v, noneBackfill, rec.Run))
+	if jobErr != nil && !xerrors.Is(jobErr, errNG) {
+		return jobErr
+	}
+
+	r := newReport(w, fmt.Sprintf("job を作る前の候補 %d 件の、受けの Bucket の複製の状態と保管庫の replica", len(rec.Candidates)))
+	unconfirmed := 0
+
+	for _, cand := range rec.Candidates {
+		label := maskedKey(cand.Key, ids) + "（version " + cand.VersionID + "）"
+
+		var src struct {
+			ReplicationStatus string `json:"ReplicationStatus"`
+		}
+
+		var status string
+
+		found, err := c.readOptional("Not Found", &src, "s3api", "head-object", "--bucket", v.landing, "--key", cand.Key, "--version-id", cand.VersionID)
+
+		switch {
+		case err != nil:
+			status = "受けの Bucket で読めない: " + quietAWS("s3api head-object", err).Error()
+		case !found:
+			status = "受けの Bucket で読めない"
+		default:
+			status = src.ReplicationStatus
+		}
+
+		var replica struct {
+			ReplicationStatus string `json:"ReplicationStatus"`
+			Mode              string `json:"ObjectLockMode"`
+			Until             string `json:"ObjectLockRetainUntilDate"`
+		}
+
+		inVault, vaultErr := c.readOptional("Not Found", &replica, "s3api", "head-object", "--bucket", v.bucket, "--key", cand.Key, "--version-id", cand.VersionID)
+		vaultNote := ""
+
+		if vaultErr != nil {
+			inVault = false
+			vaultNote = "、保管庫で読めない: " + quietAWS("s3api head-object", vaultErr).Error()
+		}
+
+		completed := err == nil && found && src.ReplicationStatus == "COMPLETED"
+		held := inVault && replica.ReplicationStatus == "REPLICA" && replica.Mode != "" && replica.Until != ""
+		r.check(completed, label+"の、受けの Bucket の複製の状態が COMPLETED（"+status+"）")
+		r.check(held, fmt.Sprintf("%sの replica が保管庫に在り、Object Lock の保持を持つ（在る %t、mode %s、期限 %s%s）", label, inVault, replica.Mode, replica.Until, vaultNote))
+
+		if !completed || !held {
+			unconfirmed++
+		}
+	}
+
+	fmt.Fprintf(w, "  候補 %d 件のうち、確かめられなかった組 %d 件\n", len(rec.Candidates), unconfirmed)
+
+	if err := r.result(); err != nil {
+		return err
+	}
+
+	return jobErr
+}

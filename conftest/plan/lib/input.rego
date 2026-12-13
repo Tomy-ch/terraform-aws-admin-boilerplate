@@ -66,7 +66,36 @@ deny contains msg if {
 inline_writes contains {"path": c.path, "address": c.rc.address, "arg": arg} if {
 	some c in lib.changes
 	some arg, empty in lib.inline_arguments[c.rc.type]
+	not lib.owned_document(c.rc.type, arg, c.rc.address)
 	inline_written(c.rc.change, arg, empty)
+}
+
+well_formed_owned_modules(x) if {
+	is_object(x)
+	every t, args in x {
+		is_object(args)
+		count(args) > 0
+		every arg, dirs in args {
+			is_object(dirs)
+			count(dirs) > 0
+			# 親の引数として宣言した（禁止を導く）引数に限る。そうでない引数は外す禁止が無い。
+			arg in object.keys(object.get(lib.parent_arguments_by_type, t, {}))
+			every _, e in dirs {
+				is_object(e)
+				is_array(object.get(e, "addresses", null))
+				count(e.addresses) > 0
+				every a in e.addresses {
+					is_string(a)
+					regex.match(sprintf(`^(module\.[a-z0-9_]+\.)+%s\.[a-z0-9_]+$`, [t]), a)
+				}
+			}
+		}
+	}
+}
+
+deny contains msg if {
+	not well_formed_owned_modules(lib.inline_owned_modules)
+	msg := "[PLAN-INPUT-13] 層の宣言 inline_owned_modules が、親の型から、parent_arguments に在る引数と、module のディレクトリから addresses（その型の、index key を除いた resource の address の空でない配列）を持つオブジェクトへのオブジェクトではありません"
 }
 
 inline_written(change, arg, _) if lib.unknown_value(object.get(object.get(change, "after_unknown", {}), arg, false))
