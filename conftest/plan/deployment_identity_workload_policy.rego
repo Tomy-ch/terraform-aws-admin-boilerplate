@@ -906,3 +906,30 @@ deny contains msg if {
 	not pair_allowed(x.role, m, r)
 	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。用途ごとの主体・Action・Resource の組に限ってください（deployment-identity/ADR-0201 決定13・17）", [x.path, x.address, x.role, m, r])
 }
+
+# GuardDuty の受けの Bucket の folder の object（audit-evidence/ADR-0106 決定9）は、どの頁の Allow でも、主体ごとの Action と、
+# Bucket のアカウントを自分に限る条件 s3:ResourceAccount の組に限る（決定13）。
+guardduty_folder(r) := r == sprintf("arn:%s:s3:::%s-audit-gd-%s-%s-an/AWSLogs/*/GuardDuty/*/", [partition, name_prefix, account, provider_region])
+
+folder_actions := {"plan": {"s3:getobject", "s3:getobjecttagging"}, "apply": {"s3:getobject", "s3:getobjecttagging", "s3:putobject"}}
+
+deny contains msg if {
+	some x in role_allows
+	some r in resources(x.s)
+
+	# 自分の Bucket の folder に限る。security が書き出す log-archive の Bucket の folder は、別のアカウントの Bucket である。
+	startswith(r, sprintf("arn:%s:s3:::%s-audit-gd-%s-", [partition, name_prefix, account]))
+	contains(r, "-an/")
+	some a in actions(x.s)
+	some m in {"s3:getobject", "s3:getobjecttagging", "s3:putobject", "s3:deleteobject"}
+	covers(a, m)
+	not folder_allowed(x, m, r)
+	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。GuardDuty の受けの Bucket の folder は、主体ごとの Action と条件 StringEquals の s3:ResourceAccount（自分のアカウント）の組に限ってください（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, m, r])
+}
+
+folder_allowed(x, m, r) if {
+	sprintf("%v", [lib.instance_env]) == "log-archive"
+	m in folder_actions[x.role]
+	guardduty_folder(r)
+	condition_values(x.s, "StringEquals", "s3:ResourceAccount") == [account]
+}
