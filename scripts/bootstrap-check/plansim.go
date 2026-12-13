@@ -294,11 +294,11 @@ type rolePolicies struct {
 // role（deployment-identity/ADR-0201 決定3・5）の、plan で決まらない文書を決められない理由にせず deferred に残す
 // （roleDocuments）。plan は決まらない理由を持たないので、ほかの role の決まらない文書は今までどおり決められない。同じ role の
 // 集合を conftest/plan/state_backend_write_deny.rego の output_key_roles が持つ。
-func planDocuments(changes []planChange, n names, outputKey bool) map[string]rolePolicies {
+func planDocuments(changes []planChange, n names, outputKey bool, structures structureDecl) map[string]rolePolicies {
 	out := map[string]rolePolicies{}
 	for _, role := range n.ciRoles() {
 		holdsKey := role == n.plan || role == n.apply || role == n.applyIdentity
-		out[role] = roleDocuments(changes, n, n.roleName(role), outputKey && holdsKey)
+		out[role] = roleDocuments(changes, n, n.roleName(role), outputKey && holdsKey, structures)
 	}
 
 	return out
@@ -321,7 +321,7 @@ func only(changes []planChange, typ, key, roleName string) []planChange {
 // aws_iam_role_policies_exclusive の policy_names の数と、managed の数は policy_arns の数と突き合わせ、合わなければ
 // 決められない（ADR-0702 決定15）。outputKey が真なら、plan で決まらない文書は数に入れて deferred に残し、managed の名前も
 // 残す。削除・空・JSON として読めない文書は、outputKey によらず決められない。
-func roleDocuments(changes []planChange, n names, roleName string, outputKey bool) rolePolicies {
+func roleDocuments(changes []planChange, n names, roleName string, outputKey bool, structures structureDecl) rolePolicies {
 	exclusive := only(changes, typeRolePolicies, "role_name", roleName)
 	attachments := only(changes, typeRoleAttachments, "role_name", roleName)
 	inline := only(changes, typeRolePolicy, "role", roleName)
@@ -354,14 +354,20 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 
 		doc, reason := planDocument(c)
 
-		s, key, ok := policyStructure(changes, c)
-		if !ok || (s.after != nil && at(s.after, "input", key) == nil) {
+		key, declared := structures.declaredStructure(c)
+		if !declared {
 			return doc, reason
+		}
+
+		// 構造を持つと宣言した policy は、本文が決まるかどうかによらず、構造の resource と key を要る。
+		s, found := findChange(changes, structures.structure)
+		if !found {
+			return "", c.address + " の構造（" + structures.structure + "）が plan に無い"
 		}
 
 		input, unknown, ok := structureInput(s, key)
 		if !ok {
-			return "", c.address + " の構造（" + s.address + "）の input を読めない"
+			return "", c.address + " の構造（" + s.address + "）の input の " + key + " を読めない"
 		}
 
 		if reason == "" {
@@ -379,6 +385,11 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 		d, n, r := structuredDocument(input, unknown, created, c.address)
 		if r != "" {
 			return "", r
+		}
+
+		// 本文が決まらないのに構造がすべて決まるなら、本文が構造とは別の値から作られている。
+		if n == 0 {
+			return "", c.address + " の文書が plan で決まらないのに、構造（" + s.address + "）はすべて決まる（本文と構造が別の値から作られている）"
 		}
 
 		pending += n
@@ -767,7 +778,12 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 	}
 
 	n := newNames(verifyOptions{project: o.project, region: o.region}, account)
-	policies := planDocuments(changes, n, outputKey)
+	structures, err := readStructureDecl(declRaw)
+	if err != nil {
+		return err
+	}
+
+	policies := planDocuments(changes, n, outputKey, structures)
 
 	// 構造から本文を組んだ policy の、除いた要素は、apply の後と次の plan で確かめる（structure.go）。
 	if pending := pendingElements(policies, n); pending > 0 {

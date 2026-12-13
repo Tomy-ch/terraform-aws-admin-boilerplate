@@ -84,7 +84,7 @@ endef
 define CI_APPLIED_PERMISSIONS
 
 -@$(call BUILD_SCRIPT_HOST,bootstrap-check)
--@$(call TF_LOCAL,ci-applied-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions)
+-@$(call TF_LOCAL,ci-applied-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-permissions -decl $(POLICY_PLAN_DECL))
 endef
 
 define CI_STEPS_FINISH

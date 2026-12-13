@@ -32,7 +32,7 @@ func Test_appliedCommand(t *testing.T) {
 	bin, args, err := appliedCommand("/repo", []string{"tabp", "ap-northeast-1"})
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join("/repo", bootstrapCheckBin), bin)
-	assert.Equal(t, []string{"applied-permissions", "-state", appliedStateFile, "-project=tabp", "-region=ap-northeast-1"}, args)
+	assert.Equal(t, []string{"applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project=tabp", "-region=ap-northeast-1"}, args)
 
 	_, _, err = appliedCommand("/repo", []string{"tabp"})
 	require.Error(t, err, "operand が2つでなければ起動しない")
@@ -58,7 +58,9 @@ func Test_ciAppliedPermissionsStep(t *testing.T) {
 
 		return f
 	}
-	args := func(f *flow) []string { return []string{"-state", f.state, "-work", "tmp/ci-permissions"} }
+	args := func(f *flow) []string {
+		return []string{"-state", f.state, "-work", "tmp/ci-permissions", "-decl", fileWith(t, `{"policy_plan":{}}`)}
+	}
 
 	t.Run("apply の後の state を書いて bootstrap-check を1回起動し、一致なら段を終える", func(t *testing.T) {
 		t.Parallel()
@@ -69,6 +71,7 @@ func Test_ciAppliedPermissionsStep(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "✅ apply の後の CI の role の権限が、apply した構造と一致しました", got)
 		assert.Equal(t, `{"values":{"root_module":{}}}`, readKnob(t, f.k, "applied.state"))
+		assert.Equal(t, `{"policy_plan":{}}`, readKnob(t, f.k, "applied.decl"), "宣言を作業ディレクトリへ写して渡す")
 		assert.Equal(t, "tabp ap-northeast-1\n", readKnob(t, f.k, "applied.args"), "operand は project と region の2つ")
 		s, lerr := loadCIState(f.state)
 		require.NoError(t, lerr)
@@ -122,11 +125,11 @@ func Test_ciAppliedPermissionsStep(t *testing.T) {
 		require.ErrorIs(t, err, errUsage)
 	})
 
-	t.Run("-work が無ければ使えない", func(t *testing.T) {
+	t.Run("-work か -decl が無ければ使えない", func(t *testing.T) {
 		t.Parallel()
 		f := applied(t, nil, nil)
 
-		_, err := ciAppliedPermissionsStep([]string{"-state", f.state}, f.d, &f.stdout)
+		_, err := ciAppliedPermissionsStep([]string{"-state", f.state, "-work", "tmp/ci-permissions"}, f.d, &f.stdout)
 
 		require.ErrorIs(t, err, errUsage)
 	})
@@ -138,9 +141,9 @@ func Test_ciRunApplied(t *testing.T) {
 	tool, _ := fakeFlow(t, nil)
 	d := deps{tool: tool, stderr: os.Stderr, root: t.TempDir()}
 
-	err := ciRunApplied(ciState{Project: "Bad Project", Region: "ap-northeast-1"}, d, os.Stdout, "tmp/ci-permissions")
+	err := ciRunApplied(ciState{Project: "Bad Project", Region: "ap-northeast-1"}, d, os.Stdout, "tmp/ci-permissions", "decl.json")
 	require.ErrorIs(t, err, errToken, "project の形を確かめてから起動する")
 
-	err = ciRunApplied(ciState{Project: "tabp", Region: "x"}, d, os.Stdout, "tmp/ci-permissions")
+	err = ciRunApplied(ciState{Project: "tabp", Region: "x"}, d, os.Stdout, "tmp/ci-permissions", "decl.json")
 	require.ErrorIs(t, err, errRegionMalformed)
 }

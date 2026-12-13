@@ -54,15 +54,16 @@ func failureOutput(stage string) string {
 // 判定の失敗（終了コード 1）は判定、ほかは確かめられなかったとして段の失敗に残します。どちらも、apply が済んでいる
 // ことと、env と root を出します。
 func ciAppliedPermissionsStep(args []string, d deps, stdout io.Writer) (string, error) {
-	var work string
+	var work, decl string
 	statePath, err := ciStepArgs("ci-applied-permissions", args, d, func(fs *flag.FlagSet) {
 		fs.StringVar(&work, "work", "", "")
+		fs.StringVar(&decl, "decl", "", "")
 	})
 	if err != nil {
 		return "", err
 	}
-	if work == "" {
-		return "", xerrors.Wrap(errUsage, "ci-applied-permissions は -work が要ります")
+	if work == "" || decl == "" {
+		return "", xerrors.Wrap(errUsage, "ci-applied-permissions は -work と -decl が要ります")
 	}
 	s, err := loadCIState(statePath)
 	if err != nil {
@@ -74,7 +75,7 @@ func ciAppliedPermissionsStep(args []string, d deps, stdout io.Writer) (string, 
 	if s.Stage != "" || !s.Applied {
 		return "apply が終わっていないので、apply の後の権限を確かめません", nil
 	}
-	if err := ciRunApplied(s, d, stdout, work); err != nil {
+	if err := ciRunApplied(s, d, stdout, work, decl); err != nil {
 		s.fail(stageAppliedPermissions)
 		s.Established = isVerdict(err)
 		if _, werr := fmt.Fprintf(stdout, "❌ %s: apply は済みました。CI の role の権限を apply した構造と照らせないか、ずれています（行の種類は上の NG の行）\n", s.Root); werr != nil {
@@ -93,7 +94,7 @@ func ciAppliedPermissionsStep(args []string, d deps, stdout io.Writer) (string, 
 
 // ciRunApplied は、apply の後の state を `terraform show -json` で作業ディレクトリへ書き、bootstrap-check を project と
 // region の operand で1回だけ起動します。出力は12桁の数字を伏せてから出します。
-func ciRunApplied(s ciState, d deps, stdout io.Writer, parent string) error {
+func ciRunApplied(s ciState, d deps, stdout io.Writer, parent, decl string) error {
 	if !tokenPattern.MatchString(s.Project) {
 		return xerrors.Wrapf(errToken, "project %q", s.Project)
 	}
@@ -114,6 +115,9 @@ func ciRunApplied(s ciState, d deps, stdout io.Writer, parent string) error {
 		return xerrors.Wrapf(errCIAppliedRun, "terraform show -json の終了コード %d", code)
 	}
 	if err := os.WriteFile(filepath.Join(work, appliedStateFile), state.Bytes(), 0o600); err != nil {
+		return xerrors.Wrap(errCIAppliedRun, err.Error())
+	}
+	if err := copyFile(decl, filepath.Join(work, "decl.json")); err != nil {
 		return xerrors.Wrap(errCIAppliedRun, err.Error())
 	}
 
@@ -150,5 +154,5 @@ func appliedCommand(root string, operands []string) (string, []string, error) {
 		return "", nil, err
 	}
 
-	return bin, []string{"applied-permissions", "-state", appliedStateFile, "-project=" + operands[0], "-region=" + operands[1]}, nil
+	return bin, []string{"applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project=" + operands[0], "-region=" + operands[1]}, nil
 }

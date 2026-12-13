@@ -90,7 +90,7 @@ ci-terraform-plan*) out="${TF_CLI_ARGS_plan#-out=}"; echo tfplan > "$out" ;;
 ci-conftest) ls -R > "$k/conftest.ls" ;;
 bootstrap-check-plan-permissions) shift; echo "$*" > "$k/permissions.args"; cp plan.json "$k/permissions.plan"; cp decl.json "$k/permissions.decl"; pwd > "$k/permissions.pwd"; env > "$k/permissions.env"; if [ -e "$k/permissions.detail" ]; then cp "$k/permissions.detail" detail.txt; fi ;;
 ci-terraform-apply) if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
-bootstrap-check-applied-permissions) shift; echo "$*" > "$k/applied.args"; cp state.json "$k/applied.state"; pwd > "$k/applied.pwd" ;;
+bootstrap-check-applied-permissions) shift; echo "$*" > "$k/applied.args"; cp state.json "$k/applied.state"; cp decl.json "$k/applied.decl"; pwd > "$k/applied.pwd" ;;
 s3api-get-object) shift; printf '%s\n' "$@" >> "$k/get.args"; if [ -e "$k/lock.body" ]; then cp "$k/lock.body" lock.json; fi ;;
 s3api-delete-object) cat input.json >> "$k/delete.log"; echo >> "$k/delete.log" ;;
 git-*) cat > "$k/$step.stdin" ;;
@@ -243,7 +243,7 @@ func (f *flow) allSteps(mode, root string, permissions bool) error {
 		_ = f.step("ci-apply", "-state", f.state, "-timeout", "5s")
 	}
 	if appliedCheckRequired(mode, "admin", root) {
-		_ = f.step("ci-applied-permissions", "-state", f.state, "-work", "tmp/ci-permissions")
+		_ = f.step("ci-applied-permissions", "-state", f.state, "-work", "tmp/ci-permissions", "-decl", fileWith(f.t, `{}`))
 	}
 	_ = f.step("ci-upload", "-state", f.state)
 

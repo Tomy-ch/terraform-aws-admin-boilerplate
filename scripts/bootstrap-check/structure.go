@@ -5,17 +5,15 @@ import (
 	"fmt"
 	"reflect"
 	"slices"
-	"strings"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 // 統制の policy の本文を jsonencode する前の構造（deployment-identity の terraform_data.policy_structures）。本文は1要素でも
 // plan で決まらないと全体が決まらないが、構造は要素ごとに決まらない位置が plan に残る。本文が決まらない policy は、
 // 決まらないのが Statement の Resource の要素だけで、その数が同じ plan で作る組織の資源の数を超えないときに限り、
 // 決まらない要素を除いた構造を本文の代わりに使う（deployment-identity/ADR-0201 決定4）。
-const (
-	typeTerraformData = "terraform_data"
-	structuresName    = "terraform_data.policy_structures[0]"
-)
+const typeTerraformData = "terraform_data"
 
 // createdOrganizationTypes は、作ると ARN が plan で決まらない組織の資源の型。
 var createdOrganizationTypes = []string{"aws_organizations_organizational_unit", "aws_organizations_account", "aws_organizations_policy"}
@@ -33,25 +31,97 @@ func createdOrganizationResources(changes []planChange) int {
 	return n
 }
 
-// policyStructure は、managed policy の変更 c の構造の変更と、構造の input の key。構造は c と同じ module の
-// terraform_data.policy_structures[0] で、key は c の resource の名前（aws_iam_policy.<名前>[0] の <名前>）。
-// 無ければ ok が偽。構造の input にその key が無い policy は、構造を持たない（呼び手が見る）。
-func policyStructure(changes []planChange, c planChange) (planChange, string, bool) {
-	i := strings.LastIndex(c.address, typeManagedPolicy+".")
-	if c.typ != typeManagedPolicy || i < 0 {
-		return planChange{}, "", false
+// structurePolicy は、構造を持つと宣言した policy の address と、その policy を付ける CI の role（names の role の
+// 接尾辞。plan・apply_identity など）。
+type structurePolicy struct {
+	address string
+	roles   []string
+}
+
+// structureDecl は、宣言 policy_plan.deployment_identity.policy_structures。structure は構造の resource の address、
+// policies は構造の input の key から policy への対応。plan と state から構造の対象を推さず、この宣言で決める。
+type structureDecl struct {
+	structure string
+	policies  map[string]structurePolicy
+}
+
+// readStructureDecl は、decl の policy_plan.deployment_identity.policy_structures を読みます。宣言が無い、形が違う
+// ときは errPlanPermDecl。policies は空でもよい（構造を持つ policy が無い）。
+func readStructureDecl(decl []byte) (structureDecl, error) {
+	top, ok := decodeObject(decl)
+	if !ok {
+		return structureDecl{}, xerrors.Wrap(errPlanPermDecl, "JSON の object ではない")
 	}
 
-	prefix := c.address[:i]
-	key := strings.TrimSuffix(c.address[i+len(typeManagedPolicy)+1:], "[0]")
+	raw, ok := at(top, "policy_plan", "deployment_identity", "policy_structures").(map[string]any)
+	if !ok {
+		return structureDecl{}, xerrors.Wrap(errPlanPermDecl, "policy_plan.deployment_identity.policy_structures が object ではない")
+	}
 
-	for _, s := range changes {
-		if s.typ == typeTerraformData && s.address == prefix+structuresName {
-			return s, key, true
+	structure, _ := raw["structure"].(string)
+	policies, ok := raw["policies"].(map[string]any)
+
+	if structure == "" || !ok {
+		return structureDecl{}, xerrors.Wrap(errPlanPermDecl, "policy_structures の structure が文字列でないか、policies が object ではない")
+	}
+
+	out := structureDecl{structure: structure, policies: map[string]structurePolicy{}}
+
+	for key, v := range policies {
+		m, _ := v.(map[string]any)
+		address, _ := m["address"].(string)
+		roles, rolesOK := stringList(m["roles"])
+
+		if address == "" || !rolesOK || len(roles) == 0 {
+			return structureDecl{}, xerrors.Wrapf(errPlanPermDecl, "policy_structures の policies の %s に address か空でない roles が無い", key)
+		}
+
+		out.policies[key] = structurePolicy{address: address, roles: roles}
+	}
+
+	return out, nil
+}
+
+func stringList(v any) ([]string, bool) {
+	list, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+
+	out := make([]string, 0, len(list))
+
+	for _, e := range list {
+		s, ok := e.(string)
+		if !ok || s == "" {
+			return nil, false
+		}
+
+		out = append(out, s)
+	}
+
+	return out, true
+}
+
+// declaredStructure は、managed policy の変更 c が構造を持つと宣言されていれば、その構造の input の key を返す。
+func (d structureDecl) declaredStructure(c planChange) (string, bool) {
+	for key, p := range d.policies {
+		if p.address == c.address {
+			return key, true
 		}
 	}
 
-	return planChange{}, "", false
+	return "", false
+}
+
+// findChange は、changes のうち address の変更。
+func findChange(changes []planChange, address string) (planChange, bool) {
+	for _, c := range changes {
+		if c.address == address {
+			return c, true
+		}
+	}
+
+	return planChange{}, false
 }
 
 // structureInput は、構造の変更 s の input の key の値と、その決まらない位置。input が object でなければ ok が偽。

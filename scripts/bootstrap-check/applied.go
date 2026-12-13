@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"slices"
-	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -23,6 +22,7 @@ var (
 
 type appliedOptions struct {
 	state   string
+	decl    string
 	project string
 	region  string
 }
@@ -34,6 +34,7 @@ func parseAppliedArgs(args []string) (appliedOptions, error) {
 	var o appliedOptions
 
 	fs.StringVar(&o.state, "state", "", "")
+	fs.StringVar(&o.decl, "decl", "", "")
 	fs.StringVar(&o.project, "project", "", "")
 	fs.StringVar(&o.region, "region", "", "")
 
@@ -41,7 +42,7 @@ func parseAppliedArgs(args []string) (appliedOptions, error) {
 		return appliedOptions{}, xerrors.Wrap(errUsage, err.Error())
 	}
 
-	if fs.NArg() != 0 || o.state == "" || o.project == "" || o.region == "" {
+	if fs.NArg() != 0 || o.state == "" || o.decl == "" || o.project == "" || o.region == "" {
 		return appliedOptions{}, errUsage
 	}
 
@@ -118,10 +119,22 @@ func checkAppliedPermissions(o appliedOptions, out io.Writer, d deps) error {
 		return err
 	}
 
+	declRaw, err := d.readFile(o.decl)
+	if err != nil {
+		return xerrors.Wrap(errPlanPermDecl, o.decl)
+	}
+
+	structures, err := readStructureDecl(declRaw)
+	if err != nil {
+		return err
+	}
+
 	q := newQuery(d.aws, o.region)
 	q.terse = true
 
-	findings, err := appliedFindings(q, resources)
+	n := newNames(verifyOptions{project: o.project, region: o.region}, "")
+
+	findings, err := appliedFindings(q, resources, structures, n)
 	if err != nil {
 		return err
 	}
@@ -141,7 +154,7 @@ func checkAppliedPermissions(o appliedOptions, out io.Writer, d deps) error {
 	fmt.Fprintf(out, "# 結果: %d 件のうち NG %d 件\n", len(findings), ng)
 
 	if ng > 0 {
-		fmt.Fprintln(out, "# apply は済みました。CI の role の権限が、apply した構造とずれています。次の昇格の plan の権限の確かめも落ちます")
+		fmt.Fprintln(out, "# apply は済みました。CI の role の実際の権限が、apply した構造とずれています（種類は上の NG の行）")
 
 		return errMismatch
 	}
@@ -149,57 +162,63 @@ func checkAppliedPermissions(o appliedOptions, out io.Writer, d deps) error {
 	return nil
 }
 
-// appliedFindings は、構造の policy ごとに、実際の本文と付与を照らす。構造が1つも無ければ errAppliedEmpty（何も見ずに
-// 通さない）。
-func appliedFindings(q *query, resources []stateResource) ([]appliedFinding, error) {
+// appliedFindings は、宣言（policy_structures）の policy ごとに、実際の本文と付与を照らす。宣言の policy が1つも無ければ
+// errAppliedEmpty（何も見ずに通さない）。構造の resource・key の欠落と、宣言に無い key も NG にする。
+func appliedFindings(q *query, resources []stateResource, structures structureDecl, n names) ([]appliedFinding, error) {
+	if len(structures.policies) == 0 {
+		return nil, errAppliedEmpty
+	}
+
+	idx := slices.IndexFunc(resources, func(r stateResource) bool { return r.address == structures.structure })
+	if idx < 0 {
+		return []appliedFinding{{line: "構造の resource が state に無い", ng: true}}, nil
+	}
+
+	input, ok := resources[idx].values["input"].(map[string]any)
+	if !ok {
+		return []appliedFinding{{line: "構造の input が object ではない", ng: true}}, nil
+	}
+
 	var findings []appliedFinding
 
-	structures := 0
+	keys := make([]string, 0, len(structures.policies))
+	for k := range structures.policies {
+		keys = append(keys, k)
+	}
 
-	for _, s := range resources {
-		if s.typ != typeTerraformData || !strings.HasSuffix(s.address, "."+structuresName) && s.address != structuresName {
+	slices.Sort(keys)
+
+	for _, key := range keys {
+		doc, ok := input[key].(map[string]any)
+		if !ok {
+			findings = append(findings, appliedFinding{line: "構造に、宣言した policy " + key + " が無い", ng: true})
+
 			continue
 		}
 
-		structures++
-
-		prefix := strings.TrimSuffix(s.address, structuresName)
-
-		input, _ := s.values["input"].(map[string]any)
-		keys := make([]string, 0, len(input))
-
-		for k := range input {
-			keys = append(keys, k)
+		f, err := appliedPolicy(q, resources, key, structures.policies[key], doc, n)
+		if err != nil {
+			return nil, err
 		}
 
-		slices.Sort(keys)
-
-		for _, key := range keys {
-			doc, _ := input[key].(map[string]any)
-
-			f, err := appliedPolicy(q, resources, prefix, key, doc)
-			if err != nil {
-				return nil, err
-			}
-
-			findings = append(findings, f...)
-		}
+		findings = append(findings, f...)
 	}
 
-	if structures == 0 {
-		return nil, errAppliedEmpty
+	for key := range input {
+		if _, declared := structures.policies[key]; !declared {
+			findings = append(findings, appliedFinding{line: "構造に、宣言に無い policy " + key + " がある", ng: true})
+		}
 	}
 
 	return findings, nil
 }
 
-// appliedPolicy は、構造の key の policy の、実際の既定の版の本文と、state の付与先の role への付与を照らす。
-func appliedPolicy(q *query, resources []stateResource, prefix, key string, doc map[string]any) ([]appliedFinding, error) {
-	address := prefix + typeManagedPolicy + "." + key + "[0]"
-
-	idx := slices.IndexFunc(resources, func(r stateResource) bool { return r.address == address })
+// appliedPolicy は、宣言の policy の、実際の既定の版の本文と、宣言の role への付与（state の付与先と、実際の付与の
+// 完全な ARN）を照らす。
+func appliedPolicy(q *query, resources []stateResource, key string, p structurePolicy, doc map[string]any, n names) ([]appliedFinding, error) {
+	idx := slices.IndexFunc(resources, func(r stateResource) bool { return r.address == p.address })
 	if idx < 0 {
-		return []appliedFinding{{line: "policy " + key + ": 構造に在るのに state に policy が無い", ng: true}}, nil
+		return []appliedFinding{{line: "policy " + key + ": 宣言に在るのに state に policy が無い", ng: true}}, nil
 	}
 
 	arn, _ := resources[idx].values["arn"].(string)
@@ -230,21 +249,39 @@ func appliedPolicy(q *query, resources []stateResource, prefix, key string, doc 
 		return nil, xerrors.Wrap(errAppliedInput, "実際の本文を JSON にできない")
 	}
 
+	findings := []appliedFinding{{line: "policy " + name + ": 実際の既定の版の本文が構造と同じ"}}
 	if !sameDocument(string(live), doc) {
-		return []appliedFinding{{line: "policy " + name + ": 種類=本文が構造と違う（実際の既定の版）", ng: true}}, nil
+		findings = []appliedFinding{{line: "policy " + name + ": 種類=本文が構造と違う（実際の既定の版）", ng: true}}
 	}
 
-	findings := []appliedFinding{{line: "policy " + name + ": 実際の既定の版の本文が構造と同じ"}}
+	expected := make([]string, 0, len(p.roles))
+	for _, r := range p.roles {
+		expected = append(expected, n.roleName(r))
+	}
 
 	for _, r := range resources {
 		arns, _ := r.values["policy_arns"].([]any)
-		if r.typ != typeRoleAttachments || !slices.Contains(arns, any(arn)) {
+		role, _ := r.values["role_name"].(string)
+
+		if r.typ == typeRoleAttachments && slices.Contains(arns, any(arn)) && !slices.Contains(expected, role) {
+			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=宣言に無い role の state の付与先", ng: true})
+		}
+	}
+
+	for _, role := range expected {
+		inState := slices.ContainsFunc(resources, func(r stateResource) bool {
+			arns, _ := r.values["policy_arns"].([]any)
+			rn, _ := r.values["role_name"].(string)
+
+			return r.typ == typeRoleAttachments && rn == role && slices.Contains(arns, any(arn))
+		})
+		if !inState {
+			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=state の付与先に無い", ng: true})
+
 			continue
 		}
 
-		role, _ := r.values["role_name"].(string)
-
-		names, reason, err := attachedNames(q, role)
+		attached, reason, err := attachedARNs(q, role)
 		if err != nil {
 			return nil, err
 		}
@@ -252,12 +289,38 @@ func appliedPolicy(q *query, resources []stateResource, prefix, key string, doc 
 		switch {
 		case reason != "":
 			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 付与を読めない（" + reason + "）", ng: true})
-		case !slices.Contains(names, name):
-			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=付与が無い", ng: true})
+		case !slices.Contains(attached, arn):
+			findings = append(findings, appliedFinding{line: "role " + role + " の policy " + name + ": 種類=実際の付与が無い", ng: true})
 		default:
 			findings = append(findings, appliedFinding{line: "role " + role + " に policy " + name + " が付いている"})
 		}
 	}
 
 	return findings, nil
+}
+
+// attachedARNs は、role に実際に付く managed policy の完全な ARN。読めなければ理由を返す。
+func attachedARNs(q *query, roleName string) ([]string, string, error) {
+	v, reason, err := q.object("iam", "list-attached-role-policies", "--role-name", roleName)
+	if err != nil || reason != "" {
+		return nil, reason, err
+	}
+
+	list, ok := items(get(v, "AttachedPolicies"))
+	if !ok {
+		return nil, "応答を読めない", nil
+	}
+
+	out := make([]string, 0, len(list))
+
+	for _, e := range list {
+		arn, _ := at(e, "PolicyArn").(string)
+		if arn == "" {
+			return nil, "応答を読めない", nil
+		}
+
+		out = append(out, arn)
+	}
+
+	return out, "", nil
 }

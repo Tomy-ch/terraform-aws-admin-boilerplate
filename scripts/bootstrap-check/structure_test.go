@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const structureAddress = oidcPrefix + structuresName
+const structureAddress = oidcPrefix + "terraform_data.policy_structures[0]"
 
 // structureDoc は、構造の input の1つの policy（Resource は配列）。
 func structureDoc(resources ...any) map[string]any {
@@ -40,37 +40,72 @@ func Test_createdOrganizationResources(t *testing.T) {
 	assert.Equal(t, 0, createdOrganizationResources(nil))
 }
 
-func Test_policyStructure(t *testing.T) {
+func Test_readStructureDecl(t *testing.T) {
 	t.Parallel()
 
-	policy := planChange{address: oidcPrefix + "aws_iam_policy.governance_read_3[0]", typ: typeManagedPolicy}
-	structure := planChange{address: structureAddress, typ: typeTerraformData}
+	got, err := readStructureDecl([]byte(`{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":["plan","apply-identity"]}}}}}}`))
+	require.NoError(t, err)
+	assert.Equal(t, structureDecl{structure: "s", policies: map[string]structurePolicy{"k": {address: "a", roles: []string{"plan", "apply-identity"}}}}, got)
 
-	t.Run("同じ module の構造と、resource の名前の key を返す", func(t *testing.T) {
-		t.Parallel()
+	got, err = readStructureDecl([]byte(`{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{}}}}}`))
+	require.NoError(t, err)
+	assert.Empty(t, got.policies, "構造を持つ policy が無い宣言は読める")
 
-		got, key, ok := policyStructure([]planChange{structure}, policy)
+	for name, decl := range map[string]string{
+		"JSON でない":              `x`,
+		"宣言が無い":                 `{"policy_plan":{"deployment_identity":{}}}`,
+		"structure が無い":         `{"policy_plan":{"deployment_identity":{"policy_structures":{"policies":{}}}}}`,
+		"policies が object でない": `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":[]}}}}`,
+		"address が無い":           `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"roles":["plan"]}}}}}}`,
+		"roles が空":              `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[]}}}}}}`,
+		"roles に文字列でない値":        `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[1]}}}}}}`,
+	} {
+		t.Run(name+"なら errPlanPermDecl", func(t *testing.T) {
+			t.Parallel()
 
-		require.True(t, ok)
-		assert.Equal(t, structureAddress, got.address)
-		assert.Equal(t, "governance_read_3", key)
-	})
+			_, err := readStructureDecl([]byte(decl))
 
-	t.Run("別の module の構造は使わない", func(t *testing.T) {
-		t.Parallel()
+			require.ErrorIs(t, err, errPlanPermDecl)
+		})
+	}
+}
 
-		_, _, ok := policyStructure([]planChange{{address: "module.other." + structuresName, typ: typeTerraformData}}, policy)
+func Test_stringList(t *testing.T) {
+	t.Parallel()
 
-		assert.False(t, ok)
-	})
+	got, ok := stringList([]any{"a", "b"})
+	assert.True(t, ok)
+	assert.Equal(t, []string{"a", "b"}, got)
 
-	t.Run("managed policy でなければ構造を探さない", func(t *testing.T) {
-		t.Parallel()
+	_, ok = stringList([]any{"a", ""})
+	assert.False(t, ok, "空の文字列を受けない")
 
-		_, _, ok := policyStructure([]planChange{structure}, planChange{address: oidcPrefix + `aws_iam_role_policy.this["plan"]`, typ: typeRolePolicy})
+	_, ok = stringList("a")
+	assert.False(t, ok, "配列でなければ受けない")
+}
 
-		assert.False(t, ok)
-	})
+func Test_structureDecl_declaredStructure(t *testing.T) {
+	t.Parallel()
+
+	d := structureDecl{structure: "s", policies: map[string]structurePolicy{"governance_read_3": {address: oidcPrefix + "aws_iam_policy.governance_read_3[0]", roles: []string{"plan"}}}}
+
+	key, ok := d.declaredStructure(planChange{address: oidcPrefix + "aws_iam_policy.governance_read_3[0]"})
+	assert.True(t, ok)
+	assert.Equal(t, "governance_read_3", key)
+
+	_, ok = d.declaredStructure(planChange{address: oidcPrefix + "aws_iam_policy.governance[0]"})
+	assert.False(t, ok, "宣言に無い policy は構造を持たない")
+}
+
+func Test_findChange(t *testing.T) {
+	t.Parallel()
+
+	got, ok := findChange([]planChange{{address: "a"}, {address: "b", typ: "t"}}, "b")
+	assert.True(t, ok)
+	assert.Equal(t, "t", got.typ)
+
+	_, ok = findChange(nil, "b")
+	assert.False(t, ok)
 }
 
 func Test_structureInput(t *testing.T) {
@@ -222,17 +257,18 @@ func Test_roleDocuments_structure(t *testing.T) {
 	role := n.roleName(n.plan)
 	unknownBody := setAfter(`{"name":"tabp-admin-ci-apply-workload-read"}`, `{"policy":true}`)
 	structure := func(input map[string]any, unknown string) map[string]any {
-		return planRC(structuresName, typeTerraformData, `["update"]`, jsonOf(map[string]any{"input": map[string]any{"workload_read": input}}), unknown)
+		return planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, jsonOf(map[string]any{"input": map[string]any{"workload_read": input}}), unknown)
 	}
 	createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
 	createdOU["address"] = "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"New\"]"
 	oneUnknown := `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`
+	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}}
 
 	t.Run("本文が決まらず、決まらないのが作る OU の ARN の要素だけなら、決まる部分を文書にする", func(t *testing.T) {
 		t.Parallel()
 
 		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), structure(structureDoc("a", nil), oneUnknown), createdOU)
-		got := roleDocuments(mustChanges(t, changes), n, role, false)
+		got := roleDocuments(mustChanges(t, changes), n, role, false, decl)
 
 		require.Empty(t, got.unresolved)
 		assert.Equal(t, 1, got.pending)
@@ -250,19 +286,25 @@ func Test_roleDocuments_structure(t *testing.T) {
 			oidcPrefix + "aws_iam_policy.workload_read の構造の文 0 の Action が plan で決まらない"},
 		"本文が決まり、構造と違う": {append(identityPlanChanges(), structure(structureDoc("b"), `{}`)),
 			oidcPrefix + "aws_iam_policy.workload_read の本文と構造（" + structureAddress + "）が同じ値ではない"},
-		"構造の input に policy の key が無ければ、構造を持たない policy として今までどおり決められない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
-			planRC(structuresName, typeTerraformData, `["update"]`, `{"input":{"other":{}}}`, `{}`), createdOU),
-			oidcPrefix + "aws_iam_policy.workload_read の文書が plan で決まらない"},
+		"構造の input に宣言した key が無い": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, `{"input":{"other":{}}}`, `{}`), createdOU),
+			oidcPrefix + "aws_iam_policy.workload_read の構造（" + structureAddress + "）の input の workload_read を読めない"},
+		"本文が決まっても、構造の input に宣言した key が無ければ決められない": {append(identityPlanChanges(),
+			planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, `{"input":{"other":{}}}`, `{}`)),
+			oidcPrefix + "aws_iam_policy.workload_read の構造（" + structureAddress + "）の input の workload_read を読めない"},
+		"本文が決まらないのに構造がすべて決まる（本文と構造が別の値）": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			structure(structureDoc("a"), `{}`), createdOU),
+			oidcPrefix + "aws_iam_policy.workload_read の文書が plan で決まらないのに、構造（" + structureAddress + "）はすべて決まる（本文と構造が別の値から作られている）"},
 		"構造が削除され、本文が決まらない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
-			planRC(structuresName, typeTerraformData, `["delete"]`, `null`, `{}`), createdOU),
-			oidcPrefix + "aws_iam_policy.workload_read の構造（" + structureAddress + "）の input を読めない"},
-		"構造が無ければ、今までどおり決められない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), createdOU),
-			oidcPrefix + "aws_iam_policy.workload_read の文書が plan で決まらない"},
+			planRC("terraform_data.policy_structures[0]", typeTerraformData, `["delete"]`, `null`, `{}`), createdOU),
+			oidcPrefix + "aws_iam_policy.workload_read の構造（" + structureAddress + "）の input の workload_read を読めない"},
+		"宣言した policy の構造が plan に無ければ、本文が決まっても決められない": {identityPlanChanges(),
+			oidcPrefix + "aws_iam_policy.workload_read の構造（" + structureAddress + "）が plan に無い"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got := roleDocuments(mustChanges(t, tc.changes), n, role, false)
+			got := roleDocuments(mustChanges(t, tc.changes), n, role, false, decl)
 
 			assert.Equal(t, tc.want, got.unresolved)
 		})

@@ -23,7 +23,7 @@ const (
 	planPath   = "tmp/ci-permissions/plan.json"
 	declPath   = "tmp/ci-permissions/decl.json"
 	// testDecl は、出力の鍵の作成の宣言を持たない Policy Test の宣言。
-	testDecl = `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"}}}`
+	testDecl = `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"},"deployment_identity":{"policy_structures":{"structure":"module.deployment_identity.module.github_oidc.terraform_data.policy_structures[0]","policies":{}}}}}`
 	// planPermTotal は、前提の policy がすべて付いた plan の確認の件数。表と独立の定数から数える。
 	planPermTotal = permissionsBase + governanceGated + delegatedGated + identityCenterGated + workloadGatedCount + budgetsGatedCount
 )
@@ -419,7 +419,7 @@ func Test_planDocuments(t *testing.T) {
 	t.Run("変更の無い plan の no-op の resource の after から、5つの role の inline と managed の文書を導く", func(t *testing.T) {
 		t.Parallel()
 
-		got := planDocuments(mustChanges(t, identityPlanChanges()), n, false)
+		got := planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{})
 
 		assert.Equal(t, map[string]rolePolicies{
 			"plan": {docs: []string{testDoc("plan"), testDoc("tabp-admin-ci-apply-workload-read"), testDoc("tabp-admin-ci-apply-workload-read-2"), testDoc("tabp-admin-ci-governance-read-2")},
@@ -443,7 +443,7 @@ func Test_planDocuments(t *testing.T) {
 			changes = withChange(changes, `aws_iam_role_policy.this["`+k+`"]`, setAfter(jsonOf(map[string]any{"name": k, "role": "tabp-admin-ci-" + strings.ReplaceAll(k, "_", "-")}), `{"policy":true}`))
 		}
 
-		got := planDocuments(mustChanges(t, changes), n, true)
+		got := planDocuments(mustChanges(t, changes), n, true, structureDecl{})
 
 		for _, role := range []string{n.unlockIdentity, n.unlock} {
 			assert.Empty(t, got[role].deferred, role)
@@ -465,7 +465,7 @@ func Test_planDocuments(t *testing.T) {
 			return c
 		})
 
-		got := planDocuments(mustChanges(t, changes), n, false)
+		got := planDocuments(mustChanges(t, changes), n, false, structureDecl{})
 
 		assert.Equal(t, `module.deployment_identity.module.github_oidc.aws_iam_role_policy.this["plan"] が削除される`, got["plan"].unresolved)
 		assert.Empty(t, got["unlock"].unresolved)
@@ -542,7 +542,7 @@ func Test_roleDocuments(t *testing.T) {
 		t.Run(name+"なら、文書を決められない", func(t *testing.T) {
 			t.Parallel()
 
-			got := roleDocuments(mustChanges(t, tc.changes), testNames(""), role, false)
+			got := roleDocuments(mustChanges(t, tc.changes), testNames(""), role, false, structureDecl{})
 
 			assert.Equal(t, rolePolicies{unresolved: tc.want}, got)
 			assert.NotContains(t, got.unresolved, "arn:", "理由は address を名指し、ARN を出さない")
@@ -638,7 +638,7 @@ func Test_planGates(t *testing.T) {
 	t.Parallel()
 
 	n := testNames("")
-	resolved := planDocuments(mustChanges(t, identityPlanChanges()), n, false)
+	resolved := planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{})
 
 	gateNames := map[gate]string{gateNone: "条件の無い区分", gateGovernance: "統制", gateDelegatedAdmin: "委任管理者", gateIdentityCenter: "IAM Identity Center ", gateWorkload: "workload"}
 
@@ -709,7 +709,7 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Parallel()
 
 	n := testNames("")
-	resolved := planDocuments(mustChanges(t, identityPlanChanges()), n, false)
+	resolved := planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{})
 
 	t.Run("前提の policy がすべて付けば、permissions の表のすべての行を role の文書で評価する", func(t *testing.T) {
 		t.Parallel()
@@ -1211,7 +1211,7 @@ func Test_runCanary(t *testing.T) {
 func planSimHandler(t *testing.T, n names, changes []map[string]any, override func(simRow) string) func(args []string) (awsResult, bool) {
 	t.Helper()
 
-	return planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, false), override)
+	return planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, false, structureDecl{}), override)
 }
 
 // planSimHandlerOf は、policies の文書で評価する行に期待どおりの判定を返す simulate。
@@ -2109,7 +2109,7 @@ func Test_wildcardMatch(t *testing.T) {
 const outputKeyAddress = "module.state_backend.module.output_kms.aws_kms_key.this"
 
 // outputKeyDecl は、出力の鍵の作成を宣言した Policy Test の宣言。
-const outputKeyDecl = `{"policy_plan":{"state_backend":{"output_key":"` + outputKeyAddress + `","output_key_creating":{"reason":"出力の鍵を足す plan","expires":"2026-12-31"}}}}`
+const outputKeyDecl = `{"policy_plan":{"state_backend":{"output_key":"` + outputKeyAddress + `","output_key_creating":{"reason":"出力の鍵を足す plan","expires":"2026-12-31"}},"deployment_identity":{"policy_structures":{"structure":"x","policies":{}}}}}`
 
 // outputKeyRC は、出力の鍵の resource_changes の1件。
 func outputKeyRC(actions string) map[string]any {
@@ -2252,7 +2252,7 @@ func Test_roleDocuments_outputKey(t *testing.T) {
 	t.Run("出力の鍵を作る plan では、決まらない inline と managed の文書を deferred に残し、決まる文書と managed の名前を導く", func(t *testing.T) {
 		t.Parallel()
 
-		got := roleDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, "tabp-admin-ci-apply-identity", true)
+		got := roleDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, "tabp-admin-ci-apply-identity", true, structureDecl{})
 
 		assert.Equal(t, rolePolicies{
 			docs: []string{testDoc("tabp-admin-ci-apply-identity-governance"), testDoc("tabp-admin-ci-apply-identity-governance-2"),
@@ -2266,7 +2266,7 @@ func Test_roleDocuments_outputKey(t *testing.T) {
 	t.Run("決まる role は、宣言があっても今までどおり導く", func(t *testing.T) {
 		t.Parallel()
 
-		got := roleDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, "tabp-admin-ci-unlock", true)
+		got := roleDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, "tabp-admin-ci-unlock", true, structureDecl{})
 
 		assert.Equal(t, rolePolicies{docs: []string{testDoc("unlock")}}, got)
 	})
@@ -2283,7 +2283,7 @@ func Test_roleDocuments_outputKey(t *testing.T) {
 			t.Parallel()
 
 			changes := withChange(outputKeyChanges(`["create"]`), `aws_iam_role_policy.this["plan"]`, setAfter(tc.after, tc.unknown))
-			got := roleDocuments(mustChanges(t, changes), n, "tabp-admin-ci-plan", true)
+			got := roleDocuments(mustChanges(t, changes), n, "tabp-admin-ci-plan", true, structureDecl{})
 
 			assert.Equal(t, rolePolicies{unresolved: tc.want}, got)
 		})
@@ -2294,7 +2294,7 @@ func Test_roleDocuments_outputKey(t *testing.T) {
 
 		changes := withChange(outputKeyChanges(`["create"]`), "aws_iam_policy.governance[0]",
 			setAfter(`{"name":"tabp-admin-ci-apply-identity-governance","path":"/","arn":"arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance"}`, `{"policy":true}`))
-		got := roleDocuments(mustChanges(t, changes), n, "tabp-admin-ci-apply-identity", true)
+		got := roleDocuments(mustChanges(t, changes), n, "tabp-admin-ci-apply-identity", true, structureDecl{})
 
 		assert.Equal(t, rolePolicies{unresolved: oidcPrefix + "aws_iam_policy.governance[0] の文書が plan で決まらない"}, got)
 	})
@@ -2304,7 +2304,7 @@ func Test_roleDocuments_outputKey(t *testing.T) {
 
 		changes := withChange(outputKeyChanges(`["create"]`), "aws_iam_policy.manage",
 			setAfter(`{"name":"tabp-admin-ci-apply-identity-manage","path":"/","arn":"arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-manage","policy":"x"}`, `{}`))
-		got := roleDocuments(mustChanges(t, changes), n, "tabp-admin-ci-apply-identity", true)
+		got := roleDocuments(mustChanges(t, changes), n, "tabp-admin-ci-apply-identity", true, structureDecl{})
 
 		assert.Equal(t, rolePolicies{unresolved: oidcPrefix + "aws_iam_policy.manage の文書を JSON の object として読めない"}, got)
 	})
@@ -2312,7 +2312,7 @@ func Test_roleDocuments_outputKey(t *testing.T) {
 	t.Run("出力の鍵を作る plan でなければ、決まらない文書は今までどおり決められない", func(t *testing.T) {
 		t.Parallel()
 
-		got := roleDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, "tabp-admin-ci-plan", false)
+		got := roleDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, "tabp-admin-ci-plan", false, structureDecl{})
 
 		assert.Equal(t, rolePolicies{unresolved: oidcPrefix + `aws_iam_role_policy.this["plan"] の文書が plan で決まらない`}, got)
 	})
@@ -2322,9 +2322,9 @@ func Test_planPermissionGroups_outputKey(t *testing.T) {
 	t.Parallel()
 
 	n := testNames("")
-	policies := planDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, true)
+	policies := planDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, true, structureDecl{})
 	groups := planPermissionGroups(n, policies, true, testKeyARN, "", testInstance)
-	all := planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false), true, testKeyARN, "", testInstance)
+	all := planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance)
 
 	t.Run("deferred の role の行は評価せず、区分ごとに確かめない行の数を注記し、ほかの role の行は評価する", func(t *testing.T) {
 		t.Parallel()
@@ -2402,7 +2402,7 @@ func Test_checkPlanPermissions_outputKey(t *testing.T) {
 		t.Helper()
 
 		f := &fakeAWS{t: t, responses: map[string]awsResult{stsAccountKey: okResult(testAccount), keyKey: okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)},
-			handler: planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, true), nil)}
+			handler: planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, true, structureDecl{}), nil)}
 
 		var out bytes.Buffer
 
@@ -2448,7 +2448,7 @@ func Test_checkPlanPermissions_outputKey(t *testing.T) {
 		t.Parallel()
 
 		f := &fakeAWS{t: t, responses: map[string]awsResult{stsAccountKey: okResult(testAccount), keyKey: okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)},
-			handler: planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, true), func(r simRow) string {
+			handler: planSimHandlerOf(t, n, planDocuments(mustChanges(t, changes), n, true, structureDecl{}), func(r simRow) string {
 				if r.role == n.unlock && r.want == allowed {
 					return implicitDeny
 				}
