@@ -702,7 +702,6 @@ jobs:
       pull-requests: read
     outputs:
       decision: ${{ steps.reuse.outputs.decision }}
-      observed: ${{ steps.reuse.outputs.observed }}
       source-run: ${{ steps.reuse.outputs.source-run }}
       source-attempt: ${{ steps.reuse.outputs.source-attempt }}
       source-sha: ${{ steps.reuse.outputs.source-sha }}
@@ -878,25 +877,13 @@ jobs:
           echo "::error::go mod download failed ${ATTEMPTS} times"
           exit 1
 
-      # base の木に照合器・判定器・入口・照合の job のどれも無い（この workflow が入った後の最初の昇格）ときだけ、照合せずに
-      # apply を指示する。一部だけ在る base は壊れているので失敗にする。
       - name: Check for a trusted success of the same commit
         id: reuse
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          present=0
-          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
-            if [ -e "$f" ]; then present=$((present + 1)); fi
-          done
-          if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
-          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi
-          case "$present" in
-            4) make ci-sandbox-reuse RUNNER_MODE=host ;;
-            0) echo "decision=apply" >> "$GITHUB_OUTPUT"; echo "observed=old-base" >> "$GITHUB_OUTPUT" ;;
-            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）"; exit 1 ;;
-          esac
+          make ci-sandbox-reuse RUNNER_MODE=host
 
   apply-sandbox-identity:
     needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse]
@@ -1602,24 +1589,11 @@ jobs:
           echo "::error::go mod download failed ${ATTEMPTS} times"
           exit 1
 
-      # base の木に照合器・判定器・入口・照合の job のどれも無い（この workflow が入った後の最初の昇格）ときだけ、needs の
-      # すべての成功で判定する。一部だけ在る base は壊れているので失敗にする。
       - name: Judge the sandbox apply
         env:
           NEEDS: ${{ toJSON(needs) }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          present=0
-          for f in scripts/sandbox-reuse/main.go scripts/ci-gate/sandbox.go; do
-            if [ -e "$f" ]; then present=$((present + 1)); fi
-          done
-          if grep -q '^ci-sandbox-judge:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi
-          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi
-          case "$present" in
-            4) make ci-sandbox-judge RUNNER_MODE=host ;;
-            0) make ci-needs-judge RUNNER_MODE=host ;;
-            *) echo "::error::base の木に照合器と判定器の一部だけが在ります（${present}/4）"; exit 1 ;;
-          esac
+        run: make ci-sandbox-judge RUNNER_MODE=host
 
   notify-failure:
     needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
