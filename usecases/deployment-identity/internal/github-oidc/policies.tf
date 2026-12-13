@@ -2584,13 +2584,15 @@ resource "aws_iam_role_policy" "this" {
     precondition {
       condition = (
         toset(keys(local.replica_usecases)) == toset(keys(var.replica_prefixes)) &&
+        length(setsubtract(toset(concat(keys(local.replica_managed_pages), flatten(values(local.replica_inline_usecases)))), toset(keys(local.replica_usecases)))) == 0 &&
+        length(setintersection(toset(keys(local.replica_managed_pages)), toset(local.replica_dedicated_usecases))) == 0 &&
         alltrue([for role in ["integration", "cleanup"] : alltrue([for u, c in local.replica_usecases :
           (contains(local.replica_inline_usecases[role], u) ? 1 : 0) + (length(try(local.replica_managed_pages[u][role], [])) > 0 ? 1 : 0) == (length(c[role]) > 0 ? 1 : 0) &&
           (contains(local.replica_inline_usecases[role], u) ? true : jsonencode(flatten(try(local.replica_managed_pages[u][role], []))) == jsonencode(c[role]))
         ])]) &&
         alltrue([for u in local.replica_dedicated_usecases : length(concat(local.replica_usecases[u].integration, local.replica_usecases[u].cleanup, local.replica_usecases[u].deny)) == 0])
       )
-      error_message = "複製を作る usecase の塊（replica_usecases）と接頭辞の入力（replica_prefixes）が一致しないか、role ごとに、usecase の Allow が inline policy と customer managed policy のちょうど一方に置かれていないか、頁の文が塊の文と同じでないか、専用の role に置く usecase が検証の role か掃除の role の文を持っています。"
+      error_message = "複製を作る usecase の塊（replica_usecases）と接頭辞の入力（replica_prefixes）が一致しないか、role ごとに、usecase の Allow が inline policy と customer managed policy のちょうど一方に置かれていないか、頁の文が塊の文と同じでないか、塊に無い usecase か専用の role に置く usecase の頁が在るか、専用の role に置く usecase が検証の role か掃除の role の文を持っています。"
     }
   }
 }

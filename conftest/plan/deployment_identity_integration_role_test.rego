@@ -814,37 +814,37 @@ test_violation_key_deny_without_condition if {
 
 test_violation_allow_reaches_resident_bucket if {
 	x := object.union(s3_allow, {"Resource": ["arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"]})
-	fixture.has(resource_message("arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"), messages_for(input_with(replaced(valid, "ManageReplicaBuckets", x))))
+	fixture.has(resource_message("arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"), messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x))))
 }
 
 test_violation_allow_wildcard_reaches_resident_bucket if {
 	x := object.union(s3_allow, {"Resource": ["arn:aws:s3:::*-sandbox-tfstate-*"]})
-	fixture.has(resource_message("arn:aws:s3:::*-sandbox-tfstate-*"), messages_for(input_with(replaced(valid, "ManageReplicaBuckets", x))))
+	fixture.has(resource_message("arn:aws:s3:::*-sandbox-tfstate-*"), messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x))))
 }
 
 test_violation_allow_reaches_resident_alias if {
 	x := object.union(alias_allow, {"Resource": ["arn:aws:kms:*:111111111111:alias/*"]})
-	fixture.has(resource_message("arn:aws:kms:*:111111111111:alias/*"), messages_for(input_with(replaced(valid, "ManageReplicaKeyAliases", x))))
+	fixture.has(resource_message("arn:aws:kms:*:111111111111:alias/*"), messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaKeyAliases", x))))
 }
 
 test_violation_allow_reaches_resident_role if {
 	x := object.union(create_role, {"Resource": "arn:aws:iam::111111111111:role/t*"})
-	fixture.has(resource_message("arn:aws:iam::111111111111:role/t*"), messages_for(input_with(replaced(valid, "CreateReplicaRoles", x))))
+	fixture.has(resource_message("arn:aws:iam::111111111111:role/t*"), messages_for(sb_input_with(replaced(sb_page_1, "CreateReplicaRoles", x))))
 }
 
 test_violation_allow_not_arn if {
 	x := object.union(s3_allow, {"Resource": "tabp-*"})
-	fixture.has(resource_message("tabp-*"), messages_for(input_with(replaced(valid, "ManageReplicaBuckets", x))))
+	fixture.has(resource_message("tabp-*"), messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x))))
 }
 
 test_violation_allow_not_resource if {
 	x := {"Sid": "ManageReplicaBuckets", "Effect": "Allow", "Action": "s3:ListBucket", "NotResource": "arn:aws:s3:::tabp-*"}
-	sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotResource を使っています。届く範囲を Resource の pattern で読めません", [policy_address]) in messages_for(input_with(replaced(valid, "ManageReplicaBuckets", x)))
+	sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotResource を使っています。届く範囲を Resource の pattern で読めません", [policy_address]) in messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x)))
 }
 
 test_violation_allow_not_action if {
 	x := {"Sid": "ManageReplicaBuckets", "Effect": "Allow", "NotAction": "iam:*", "Resource": replica_buckets}
-	sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotAction を使っています。届く範囲を Resource の pattern で読めません", [policy_address]) in messages_for(input_with(replaced(valid, "ManageReplicaBuckets", x)))
+	sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow が NotAction を使っています。届く範囲を Resource の pattern で読めません", [policy_address]) in messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x)))
 }
 
 test_violation_allow_reaches_resident_policy if {
@@ -855,7 +855,7 @@ test_violation_allow_reaches_resident_policy if {
 # ? は * と違って1文字だけに当たるので、* を持たない pattern の側（may_start_with の2つめ）で読む。
 test_violation_allow_question_mark_reaches_resident_bucket if {
 	x := object.union(s3_allow, {"Resource": ["arn:aws:s3:::t?bp-sandbox-tfstate-111111111111-ap-northeast-1-an"]})
-	fixture.has(resource_message("arn:aws:s3:::t?bp-sandbox-tfstate-111111111111-ap-northeast-1-an"), messages_for(input_with(replaced(valid, "ManageReplicaBuckets", x))))
+	fixture.has(resource_message("arn:aws:s3:::t?bp-sandbox-tfstate-111111111111-ap-northeast-1-an"), messages_for(sb_input_with(replaced(sb_page_1, "ManageReplicaBuckets", x))))
 }
 
 test_violation_boundary_allows if {
@@ -879,7 +879,7 @@ test_violation_boundary_conditioned if {
 
 test_violation_create_role_unbounded if {
 	x := object.remove(create_role, ["Condition"])
-	fixture.has(create_role_message, messages_for(input_with(replaced(valid, "CreateReplicaRoles", x))))
+	fixture.has(create_role_message, messages_for(sb_input_with(replaced(sb_page_1, "CreateReplicaRoles", x))))
 }
 
 # boundary の ARN が plan で決まらなければ、iam:CreateRole の Allow を限る値を確かめられない。
@@ -890,9 +890,9 @@ test_violation_create_role_boundary_arn_unknown if {
 
 test_violation_create_role_other_boundary if {
 	x := object.union(create_role, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-ops-notification"}}})
-	msgs := messages_for(input_with(replaced(valid, "CreateReplicaRoles", x)))
+	msgs := messages_for(sb_input_with(replaced(sb_page_1, "CreateReplicaRoles", x)))
 	fixture.has(create_role_message, msgs)
-	fixture.has(sprintf("[PLAN-INTEG-07] %s: 検証の role の Allow の文（Sid CreateReplicaRoles）が", [policy_address]), msgs)
+	fixture.has(sprintf("%sの Allow の文（Sid CreateReplicaRoles）が", [sb_page_message("07")]), msgs)
 }
 
 # --- 07・08 ---
@@ -905,7 +905,7 @@ narrowed(s, key, values) := object.union(object.remove(s, [key]), {key: values})
 
 # 一覧に無い文（Action を足す、Resource を広げる、条件を外す、一覧に無い service）は 07 で落ちる。同じ Sid の一覧の文は
 # 文書から消えるので、08 でも落ちる。
-# state-backend の頁の i 番目の文を差し替えた入力。
+# 文の配列 statements を state-backend の頁に置いた入力。
 sb_input_with(statements) := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_attachment(0), ops_attachment(1), st_page(st_page_1), st_attachment, sb_page(statements), sb_attachment])))
 
 sb_page_message(n) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase state-backend の 1 枚目", [n, sb_addresses[0]])
@@ -955,7 +955,6 @@ test_violation_listed_statement_missing if {
 	}
 	fixture.has(missing_message_08, messages_for(input_with(replaced(valid, "ReadKeys", narrowed(read_keys, "Action", ["kms:DescribeKey", "kms:GetKeyPolicy"])))))
 
-	# state-backend の頁の文の欠け。
 	count(sb_page_1) == 8
 	every s in sb_page_1 {
 		msgs := messages_for(sb_input_with(without(sb_page_1, s.Sid)))
@@ -1065,6 +1064,11 @@ test_violation_policy_in_other_region_than_state if {
 	msgs := messages_for(input_with(to_region(valid, "us-east-1")))
 	fixture.has(listed_message("ReadKeys"), msgs)
 	fixture.has(missing_message_08, msgs)
+
+	# 頁の Bucket の region が state と違えば、頁の一覧の外と読み、頁の欠けと読む。
+	page_msgs := messages_for(sb_input_with(to_region(sb_page_1, "us-east-1")))
+	fixture.has(sprintf("%sの Allow の文（Sid ManageReplicaBuckets）が", [sb_page_message("07")]), page_msgs)
+	fixture.has(sb_page_message("08"), page_msgs)
 }
 
 # aws の partition の外の instance の ops-notification の頁は、us-east-1 の文と Resource を持たない（repository-wide/ADR-0208 決定5）。
