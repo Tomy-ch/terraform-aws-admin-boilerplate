@@ -542,9 +542,32 @@ deny contains msg if {
 	msg := sprintf("[PLAN-APPLY-00] bootstrap の構成物 %s の ARN が plan で決まっていないか、ARN の形ではありません。tests/policy-input.tftest.hcl の override_resource で与えてください", [r.address])
 }
 
+# 払い出しの module（kms_key_policy.provisioned から導く）の下の子は、その module を置く instance でだけ求める（state-backend/
+# ADR-0002 決定9・10）。module を置く instance で子が欠ければ落とす。
+provisioned_child(address) if {
+	some prefix in lib.provisioned_module_prefixes
+	startswith(lib.strip_index(address), prefix)
+}
+
+provisioned_module_present(address) if {
+	some prefix in lib.provisioned_module_prefixes
+	startswith(lib.strip_index(address), prefix)
+	some r in resources
+	startswith(lib.strip_index(r.address), prefix)
+}
+
 deny contains msg if {
 	well_formed_bootstrap
 	some address, _ in children
+	not provisioned_child(address)
+	count({r | some r in resources; r.address == address}) == 0
+	msg := sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [address])
+}
+
+deny contains msg if {
+	well_formed_bootstrap
+	some address, _ in children
+	provisioned_module_present(address)
 	count({r | some r in resources; r.address == address}) == 0
 	msg := sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [address])
 }

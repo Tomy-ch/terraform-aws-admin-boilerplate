@@ -1913,3 +1913,25 @@ test_violation_one_of_two_owned_keys_unreadable if {
 	msgs := {m | some m in owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, broken]), owned_two); startswith(m, "[PLAN-APPLY-00] 鍵 ")}
 	msgs == {sprintf("[PLAN-APPLY-00] 鍵 %s の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 0 件です（1件を期待）", [replace_index(owned_second_address)])}
 }
+
+# 払い出しの module の下の子は、その module を置く instance でだけ求める（kms_key_policy.provisioned から導く）。
+svc_child := "module.state_backend.module.service_backend[0].module.plan_output.aws_s3_bucket.this"
+
+svc_decl := with_child(svc_child, {"suffixes": ["/*"]})
+
+missing_child(rcs) := {m | some m in messages_for(rcs, svc_decl); m == sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [svc_child])}
+
+test_pass_provisioned_child_absent_without_module if {
+	count(missing_child(world(valid_statements))) == 0
+}
+
+test_violation_provisioned_child_absent_with_module if {
+	other := res("aws_s3_bucket", "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", {"arn": "arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an", "id": "svc-id"})
+	count(missing_child(array.concat(world(valid_statements), [other]))) == 1
+}
+
+test_violation_unprovisioned_child_absent if {
+	# 払い出しの module の外の子は、従来どおり入力に無ければ落ちる。
+	d := with_child("module.state_backend.module.extra.aws_s3_bucket.this", {"suffixes": ["/*"]})
+	fixture.has("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の module.state_backend.module.extra.aws_s3_bucket.this が入力にありません", messages_for(world(valid_statements), d))
+}
