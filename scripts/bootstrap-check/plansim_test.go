@@ -1289,6 +1289,24 @@ func Test_checkPlanPermissions(t *testing.T) {
 		return strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	}
 
+	t.Run("組織の ARN を読めなければ、それを Resource にする行を simulate せずに NG にして落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		f, d := setup(t, identityPlanChanges(), nil)
+		f.responses[jsonKey("organizations", "list-parents", "--child-id", "111111111111")] = okResult(`{"Parents":[]}`)
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkPlanPermissions(opts, &out, d), errMismatch)
+		assert.Contains(t, out.String(), "組織の ARN を読めない: アカウント "+testProject+"-security の親の応答を読めない")
+		assert.Contains(t, out.String(), "件のうち NG 8 件\n")
+
+		for _, c := range f.calls {
+			assert.NotContains(t, c, unreadOrg.account, "読めなかった組織の行を simulate しない")
+			assert.NotContains(t, c, unreadOrg.ou, "読めなかった組織の行を simulate しない")
+		}
+	})
+
 	t.Run("すべて期待どおりなら、区分ごとの件数と結果の行だけを出し、resource の ARN と context の値を出さない", func(t *testing.T) {
 		t.Parallel()
 

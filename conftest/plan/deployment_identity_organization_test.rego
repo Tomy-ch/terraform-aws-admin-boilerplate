@@ -351,8 +351,29 @@ other_account_world(account, policy_arn) := [{"path": ok_world[0].path, "content
 # 読む。policy の ARN がアカウントの欄を持たない mock の値でも、名前と path と role の ARN で照らす。
 test_same_name_role_account if {
 	count(p.deny) == 0 with input as other_account_world("111111111111", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5") with data.policy_plan as plan_role_decl
+	count(p.deny) == 0 with input as other_account_world("111111111111", "mockarn") with data.policy_plan as plan_role_decl
 	has(p.deny, "[PLAN-DIORG-04]") with input as other_account_world("123456789012", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5") with data.policy_plan as plan_role_decl
 	has(p.deny, "[PLAN-DIORG-04]") with input as other_account_world("123456789012", "mockarn") with data.policy_plan as plan_role_decl
+}
+
+has_reason(msgs, id, reason) if {
+	some msg in msgs
+	startswith(msg, id)
+	contains(msg, reason)
+}
+
+# 管理アカウントの plan で組織の構成と Organizations policy の文書が無ければ、検査する文書が0件のまま通さない。
+test_violation_target_documents_missing if {
+	none := [{"path": ok_world[0].path, "contents": {"resource_changes": [rc | some rc in ok_world[0].contents.resource_changes; not rc.address in {gov5, gov6}]}}]
+	msgs := p.deny with input as none with data.policy_plan as decl
+	has_reason(msgs, "[PLAN-DIORG-00]", concat("", [gov5, " の読める本文がありません"]))
+	has_reason(msgs, "[PLAN-DIORG-00]", concat("", [gov6, " の読める本文がありません"]))
+}
+
+# 本文の代わりに読む構造に Statement が無ければ、決まらない位置が無くても落とす。
+test_violation_structure_without_statement if {
+	msgs := p.deny with input as world6({"Version": "2012-10-17"}, {}) with data.policy_plan as decl
+	has_reason(msgs, "[PLAN-DIORG-00]", "空でない Statement の配列がありません")
 }
 
 test_violation_declaration_missing if {

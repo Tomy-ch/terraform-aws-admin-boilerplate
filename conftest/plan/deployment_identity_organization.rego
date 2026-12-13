@@ -401,6 +401,37 @@ deny contains msg if {
 	msg := sprintf("[PLAN-DIORG-00] %s: %s の本文が plan で決まらず、構造（%s）の対応する key も読めません", [d.path, address, structure_address])
 }
 
+# 管理アカウントの plan（委任管理者の policy が在る plan のファイル）に、組織の構成と Organizations policy の文書が
+# 読めなければ、検査する文書が0件のまま通さない。
+deny contains msg if {
+	some c in lib.changes
+	c.rc.address == delegated_admin_policy
+	some address in [structure_policy, policies_policy]
+	not address in {b.address | some b in bodies; b.path == c.path}
+	not unknown_in(c.path, address)
+	msg := sprintf("[PLAN-DIORG-00] %s: 管理アカウントの plan に、%s の読める本文がありません", [c.path, address])
+}
+
+unknown_in(path, address) if {
+	some d in lib.documents
+	d.path == path
+	d.address == address
+	lib.unknown(d)
+}
+
+# 本文の代わりに読む構造は、空でない Statement の配列を持つ。
+deny contains msg if {
+	some b in bodies
+	is_string(b.key)
+	not nonempty_statements(b.body)
+	msg := sprintf("[PLAN-DIORG-00] %s の本文の代わりに読む構造の %s に、空でない Statement の配列がありません", [b.address, b.key])
+}
+
+nonempty_statements(body) if {
+	is_array(body.Statement)
+	count(body.Statement) > 0
+}
+
 deny contains msg if {
 	structure_policy != ""
 	structure_policy == policies_policy

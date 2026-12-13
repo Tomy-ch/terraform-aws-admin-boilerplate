@@ -2333,6 +2333,8 @@ run "policy_length" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4
@@ -2651,6 +2653,8 @@ run "policy_length_outside_admin" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4
@@ -2868,6 +2872,8 @@ run "policy_length_aws" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4
@@ -3052,6 +3058,8 @@ run "policy_length_outside_admin_aws" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4
@@ -3264,6 +3272,8 @@ run "policy_length_security" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4
@@ -3496,6 +3506,8 @@ run "policy_length_security_aws" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4
@@ -3686,6 +3698,8 @@ run "policy_length_image_registry" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4
@@ -3858,6 +3872,8 @@ run "policy_length_image_registry_aws" {
       for m in [{
         governance            = aws_iam_policy.governance
         governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
         governance_read       = aws_iam_policy.governance_read
         governance_3          = aws_iam_policy.governance_3
         governance_4          = aws_iam_policy.governance_4

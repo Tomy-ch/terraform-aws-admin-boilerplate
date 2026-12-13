@@ -79,6 +79,24 @@ files contains f if {
 	prior_org(f)
 }
 
+# 組織の変更が変更前の値を持つのに、変更前の state から組織を読めなければ、親の検査の対象を失うので落とす。
+deny contains msg if {
+	some f in input
+	some rc in object.get(f.contents, "resource_changes", [])
+	is_object(rc)
+	rc.address == organization
+	is_object(object.get(rc.change, "before", null))
+	not prior_org(f)
+	msg := sprintf("[PLAN-OBP-00] %s: 組織 %s は既に在りますが、変更前の state（prior_state.values）から読めません", [f.path, organization])
+}
+
+# 変更前の組織が在るのに、変更の一覧を読めなければ、親の検査の対象を列挙できないので落とす。
+deny contains msg if {
+	some f in files
+	not is_array(object.get(f.contents, "resource_changes", null))
+	msg := sprintf("[PLAN-OBP-00] %s: 変更前の組織が在りますが、resource_changes が配列ではありません", [f.path])
+}
+
 creating(rc) if "create" in rc.change.actions
 
 targets contains {"path": f.path, "rc": rc, "action": "organizations:createorganizationalunit"} if {

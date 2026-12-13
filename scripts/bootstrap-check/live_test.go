@@ -305,6 +305,30 @@ func Test_checkLivePermissions(t *testing.T) {
 		return out.String(), f, err
 	}
 
+	t.Run("組織の ARN を読めなければ、それを Resource にする行を simulate せずに NG にして落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		changes := identityPlanChanges()
+		live := liveHandler(n, docs, managed)
+		policies, err := liveDocuments(newQuery((&fakeAWS{t: t, handler: live}).fn, testRegion), n)
+		require.NoError(t, err)
+
+		responses := base()
+		responses[jsonKey("organizations", "list-parents", "--child-id", "111111111111")] = okResult(`{"Parents":[]}`)
+		f := &fakeAWS{t: t, responses: responses, handler: orElse(live, planSimHandlerOf(t, n, policies, nil))}
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkLivePermissions(opts, &out, verifyDeps(f, planFiles(planOf(changes)))), errMismatch)
+		assert.Contains(t, out.String(), "組織の ARN を読めない: アカウント "+testProject+"-security の親の応答を読めない")
+		assert.Contains(t, out.String(), "件のうち NG 8 件\n")
+
+		for _, c := range f.calls {
+			assert.NotContains(t, c, unreadOrg.account, "読めなかった組織の行を simulate しない")
+			assert.NotContains(t, c, unreadOrg.ou, "読めなかった組織の行を simulate しない")
+		}
+	})
+
 	t.Run("版の plan に CI の変更が無く、実際の本文で表の全行が期待どおりなら通る", func(t *testing.T) {
 		t.Parallel()
 

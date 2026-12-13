@@ -145,7 +145,8 @@ test_violation_organization_address_moved if {
 # 帯域外で許されていない OU へ移されたアカウントを、許されている OU へ戻す。移動元が policy に無いので apply は拒まれる。
 test_violation_account_moved_from_unallowed_parent if {
 	moved := change(acct_addr, "aws_organizations_account", ["update"], {"parent_id": "ou-ab12-zzz00001"}, {"parent_id": "ou-ab12-npd00001"}, {})
-	has(p.deny, "[PLAN-OBP-03]") with input as file([moved], ok_prior) with data.policy_plan as decl
+	msgs := p.deny with input as file([moved], ok_prior) with data.policy_plan as decl
+	has_reason(msgs, "[PLAN-OBP-03]", "の移動元 ou-ab12-zzz00001 の完全な ARN は")
 }
 
 # 作ったアカウントは Root から移すので、Root が移動の親の Resource に無ければ落とす。
@@ -155,7 +156,7 @@ test_violation_new_account_root_not_move_parent if {
 		{"Sid": "MoveMemberAccounts", "Effect": "Allow", "Action": "organizations:MoveAccount", "Resource": [concat("", [prefix, "account/o-exampleorg1/*"])]},
 	]}
 	msgs := p.deny with input as file([new_account("ou-ab12-npd00001")], prior(json.marshal(no_root))) with data.policy_plan as decl
-	has(msgs, "[PLAN-OBP-03]")
+	has_reason(msgs, "[PLAN-OBP-03]", "の移動元 r-ab12 の完全な ARN は")
 	not has(msgs, "[PLAN-OBP-02]")
 }
 
@@ -165,5 +166,26 @@ test_violation_move_source_without_single_root if {
 		{"resources": [{"address": org, "mode": "managed", "type": "aws_organizations_organization", "values": object.union(org_values, {"roots": []})}]},
 		{"child_modules": [{"resources": [{"address": gov, "mode": "managed", "type": "aws_iam_policy", "values": {"policy": json.marshal(body)}}]}]},
 	]}}}
-	has(p.deny, "[PLAN-OBP-03]") with input as file([new_account("ou-ab12-npd00001")], no_roots) with data.policy_plan as decl
+	msgs := p.deny with input as file([new_account("ou-ab12-npd00001")], no_roots) with data.policy_plan as decl
+	has_reason(msgs, "[PLAN-OBP-03]", "の移動元（変更前の親か、組織のただ1つの Root）を決められません")
+}
+
+has_reason(msgs, id, reason) if {
+	some m in msgs
+	startswith(m, id)
+	contains(m, reason)
+}
+
+# 組織が既に在る（変更が変更前の値を持つ）のに、変更前の state から組織を読めなければ落とす。
+test_violation_prior_state_unreadable if {
+	existing := change(org, "aws_organizations_organization", ["no-op"], org_values, org_values, {})
+	msgs := p.deny with input as file([existing, new_ou("ou-ab12-wrk00001")], {}) with data.policy_plan as decl
+	has_reason(msgs, "[PLAN-OBP-00]", "変更前の state（prior_state.values）から読めません")
+}
+
+# 変更前の組織が在るのに、変更の一覧を読めなければ落とす。
+test_violation_resource_changes_unreadable if {
+	broken := [{"path": "admin-identity.json", "contents": {"resource_changes": {}, "prior_state": ok_prior}}]
+	msgs := p.deny with input as broken with data.policy_plan as decl
+	has_reason(msgs, "[PLAN-OBP-00]", "resource_changes が配列ではありません")
 }
