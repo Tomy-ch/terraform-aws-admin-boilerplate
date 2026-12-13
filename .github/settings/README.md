@@ -48,7 +48,7 @@
 | `from` | そのデプロイブランチが変更を受け取る線の接頭辞の一覧。各要素は `lines` のどれかで、重複できません。`env` を持つ要素だけが持ち、持つときは1つ以上が必須です |
 | `release_base` | タグを打ち、新しい線を切る基点のブランチの印。宣言にちょうど1つ置きます。`env` を持つなら初期化はそれを作らず（初期のデフォルトブランチは最初のリリース線）、`make create-deploy-branch` で作るまで `make tag-*`・`make branch-*` は落ちます |
 
-- デプロイブランチへ入る Pull Request は、デフォルトブランチがその `from` の線のどれかであり、head の commit がデフォルトブランチから到達でき、merge の結果の木が head の木と一致するときだけ merge できます（ADR-0603 決定31）。これを見るのが required の `deploy-source-check` です（[`.github/workflows/README.md`](../workflows/README.md) の「apply の job」）。
+- デプロイブランチへ入る Pull Request は、デフォルトブランチがその `from` の線のどれかであり、head の commit がデフォルトブランチから到達でき、merge の結果の木が head の木と一致するときだけ merge できます（ADR-0603 決定31）。これを見るのが required の `deploy-source-check-<env>` です（[`.github/workflows/README.md`](../workflows/README.md) の「apply の job」）。
 - `env` を持つ要素は、`env/` の root が `deployment-identity` へ渡す `env` とちょうど対応します。`env` ごとにデプロイブランチが1つ在り、`env` を持つ要素がどれも `deployment-identity` の `env` を指すことを `repo-settings-check` が見ます。例外は `validation.env` が名指す env だけで、デプロイブランチを持たず、env を持つデプロイブランチへ線から入る Pull Request の時点でその head の木を当てます（[`.github/workflows/README.md`](../workflows/README.md) の「sandbox の apply の job」）。例外はデプロイブランチが無いことからは決めず、名指しの無い env にデプロイブランチが無ければ落ちます。
 - `validation.env` の env の root（`env/<env>/identity/` の `.tf`）が在るとき、env を持つデプロイブランチの ruleset に context `sandbox-apply` を生成し、その env の environment の宣言を求めます（「rulesets/」「environments.json」）。root が無い間は、管理アカウントの root がその env の `deployment-identity` を呼んでいても（立ち上げの間）、何も生成せず、何も要求せず、その env の environment を宣言すると落ちます。
 - `branch` の重複、`env` の重複、`lines` に無いか重複する `from`、`env` を持つ要素の空の `from`、`env` を持たない要素の `from`、`lines` の役割の欠けと役割どうしの接頭辞の重複、`v<major>.<minor>.<patch>` でない `line_version`、`release_base` が0件か2件以上であることは、`repo-settings-check` が落とします。
@@ -88,7 +88,7 @@
 | --- | --- | --- | --- |
 | `common.json` | 人。include の区間だけを `make repo-settings-apply` が生成する | 保護対象の全集合 | `deletion`・`non_fast_forward`・`pull_request`・`code_quality` |
 | `lines.json` | 人。include の区間だけを生成する | `env` を持たないデプロイブランチと各線（ADR-0603 決定36） | `required_status_checks`（`gate`） |
-| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check`、`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`branches.json` の `validation.env` の env の root が在るときの `sandbox-apply`、`line-gate` の順） |
+| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`branches.json` の `validation.env` の env の root が在るときの `sandbox-apply`、`line-gate` の順） |
 
 生成する区間と `deploy-<branch>.json` を手で書き換えると `repo-settings-check` が落ちます。それ以外の値は手で書きます。`repo-settings-check` はあわせて次を落とします。
 
@@ -136,7 +136,7 @@ required とする context は、その赤が変更そのものについての�
 | ruleset | required の context | 例外 |
 | --- | --- | --- |
 | `lines` | `gate`。gate が `checks.json` の検査を呼んで判定する（[`.github/workflows/README.md`](../workflows/README.md) の「Pull Request の gate」） | 無し |
-| `deploy-<branch>` | `deploy-source-check-<env>`（`<env>` はそのデプロイブランチの `env`）と、すべての宛先に共通の `deploy-source-check` | ADR-0603 決定32。デフォルトブランチの名前と到達性、デプロイブランチの今の木に依り、変更に誤りが無くても赤になりうる。検査のコードと宣言は Pull Request の base の commit のものを使う。`deploy-source-check-<env>` はその宛先宛の Pull Request でだけ報告されるので、同じ head の commit のほかの宛先の結果がその宛先の required を満たさない。共通の `deploy-source-check` は宛先を区別しないので、`deploy-source-check-<env>` の required の適用を突き合わせた後に退役させる（[`.github/workflows/README.md`](../workflows/README.md) の「デプロイブランチへの経路」） |
+| `deploy-<branch>` | `deploy-source-check-<env>`（`<env>` はそのデプロイブランチの `env`） | ADR-0603 決定32。デフォルトブランチの名前と到達性、デプロイブランチの今の木に依り、変更に誤りが無くても赤になりうる。検査のコードと宣言は Pull Request の base の commit のものを使う。`deploy-source-check-<env>` はその宛先宛の Pull Request でだけ報告されるので、同じ head の commit のほかの宛先の結果がその宛先の required を満たさない。宛先を区別しない共通の `deploy-source-check` は required にしない（[`.github/workflows/README.md`](../workflows/README.md) の「デプロイブランチへの経路」） |
 | `deploy-<branch>` | その env の root ごとの plan の判定（`plan-<env>-identity`・`plan-<env>-workload`） | ADR-0603 決定12-14。AWS の状態と資格情報の取得に依存し、変更に誤りが無くても赤になりうる。fork と Dependabot の Pull Request では拒否の step で失敗するので、それらは merge できない |
 | `deploy-<branch>` | `line-gate` | ADR-0603 決定39。線への push ごとに、その commit の木で木だけで決まる検査をすべて走らせた結果で、変更の外の理由で赤になると昇格が止まる |
 

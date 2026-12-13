@@ -2,7 +2,7 @@ name: Deploy Gate
 
 # env を持つデプロイブランチへ入る Pull Request の、すべての宛先に共通の検査。宛先に依る出所の検査（ADR-0603 決定31）と
 # その env の plan は、宛先ごとの deploy-gate-<env>.yaml が持つ。ここの deploy-source-check は宛先を区別しない名前で
-# 報告する。外す条件は README.md の「デプロイブランチへの経路」。
+# 報告し、ruleset の宣言の required には入れない。外す条件は README.md の「デプロイブランチへの経路」。
 
 on:
   # edited は base の付け替えを含む。deploy-source-check の判定は base に依るので、付け替えで走り直す。
