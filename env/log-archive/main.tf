@@ -36,7 +36,8 @@ data "aws_ssm_parameter" "account_ids" {
 
 locals {
   account_ids = merge(jsondecode(data.aws_ssm_parameter.account_ids.insecure_value), { admin = data.aws_organizations_organization.this.master_account_id })
-  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。
+  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。identity root の同じ local と、
+  # conftest/hcl/root の検査が字面の一致を見る。
   config_source_envs = ["admin", "security", "log-archive", "dev", "stg", "prd"]
   # GuardDuty の書き出しの key は finding のアカウントの prefix を持つ。組織のすべてのアカウントがメンバー（security-tooling/ADR-0402 決定5）。
   guardduty_finding_account_ids = toset(values(local.account_ids))
