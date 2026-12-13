@@ -286,6 +286,55 @@ const (
 `
 )
 
+// gdFindingAccounts は、対応表の env の名前の順の finding のアカウント（admin・log-archive・security）。
+var gdFindingAccounts = []string{auditAdmin, auditLA, auditSecurity}
+
+// gdAlarmNamesFor は、env の名前の順の finding のアカウントごとの、複製の失敗と滞りの alarm の名前。
+func gdAlarmNamesFor(accounts ...string) []string {
+	var names []string
+	for _, a := range accounts {
+		names = append(names, "tabp-log-archive-audit-gd-replication-"+a+"-failed", "tabp-log-archive-audit-gd-replication-"+a+"-delayed")
+	}
+
+	return names
+}
+
+func gdDescribeAlarmsFor(accounts ...string) string {
+	return "cloudwatch describe-alarms --alarm-names " + strings.Join(gdAlarmNamesFor(accounts...), " ") + " --alarm-types MetricAlarm"
+}
+
+var (
+	gdAlarmNames     = gdAlarmNamesFor(gdFindingAccounts...)
+	gdDescribeAlarms = gdDescribeAlarmsFor(gdFindingAccounts...)
+	gdListPrefixes   = "s3api list-objects-v2 --bucket " + gdRetry(auditLanding) + " --prefix AWSLogs/ --delimiter / --no-paginate"
+)
+
+// gdRules は、finding のアカウントごとの、Enabled で保管庫へ送る複製のルール。
+func gdRules(t *testing.T, accounts ...string) awsResult {
+	t.Helper()
+
+	if len(accounts) == 0 {
+		accounts = gdFindingAccounts
+	}
+
+	var rules [][3]string
+	for _, a := range accounts {
+		rules = append(rules, [3]string{"guardduty-to-vault-" + a, "Enabled", "arn:aws:s3:::" + auditBucket})
+	}
+
+	return replicationOf(t, rules...)
+}
+
+// prefixesOf は、AWSLogs/ の直下の accounts の prefix を返す list-objects-v2 の応答。
+func prefixesOf(accounts ...string) awsResult {
+	var ps []string
+	for _, a := range accounts {
+		ps = append(ps, `{"Prefix":"AWSLogs/`+a+`/"}`)
+	}
+
+	return ok(`{"IsTruncated":false,"CommonPrefixes":[` + strings.Join(ps, ",") + `]}`)
+}
+
 func gdFolderKey(region string) string {
 	return "AWSLogs/" + auditSecurity + "/GuardDuty/" + region + "/"
 }
@@ -305,10 +354,11 @@ func gdVaultResponses(t *testing.T) map[string]awsResult {
 	r := vaultResponses(t)
 	r[gdRetry(getLandingLock)] = fail(t, "An error occurred (ObjectLockConfigurationNotFoundError) when calling the GetObjectLockConfiguration operation")
 	r[gdRetry(getLandingPolicy)] = policyWith(t, map[string]string{"LandDeny": "Deny", "FolderDeny": "Deny", "GDDenyPlain": "Deny", "GDDenyKey": "Deny", "GDLocation": "Allow", "GDWrite": "Allow"})
-	r[gdRetry(getReplication)] = replicationOf(t, [3]string{"guardduty-to-vault", "Enabled", "arn:aws:s3:::" + auditBucket})
-	r[gdRetry(describeReplAlarms)] = replicationAlarmsOf(t, []string{"tabp-log-archive-audit-gd-replication-failed", "tabp-log-archive-audit-gd-replication-delayed"}, auditTopicARN)
+	r[gdRetry(getReplication)] = gdRules(t)
+	r[gdDescribeAlarms] = replicationAlarmsOf(t, gdAlarmNames, auditTopicARN)
 	r[describeOrg] = orgOf(auditOrgID)
 	r[accountIDsParam] = accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`"}`)
+	r[gdListPrefixes] = prefixesOf(auditSecurity)
 	r[gdFolder("ap-northeast-1")] = folderOf(gdFolderKey("ap-northeast-1"), 0)
 	r[gdFolder("us-east-1")] = folderOf(gdFolderKey("us-east-1"), 0)
 
@@ -382,23 +432,35 @@ var configLandingLines = []string{
 	"✅ 複製の滞りの alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
 }
 
-// gdLandingLines は、GuardDuty の受けの Bucket の12行。env は folder の行に出す書き手の env。
-func gdLandingLines(env string) []string {
-	return []string{
+// gdLandingLines は、GuardDuty の受けの Bucket の行。env は folder の行に出す書き手の env、envs は finding のアカウントの
+// env（名前の順）。
+func gdLandingLines(env string, envs ...string) []string {
+	lines := []string{
 		"✅ GuardDuty の受けの Bucket の Object Lock が有効でない",
 		"✅ GuardDuty の受けの Bucket の Bucket Policy の文の Sid が空でなく重ならない",
 		"✅ GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）",
 		"✅ GuardDuty の受けの Bucket の Bucket Policy に宣言に無い文が無い",
-		"✅ GuardDuty の受けの Bucket の複製のルールがただ1つの guardduty-to-vault（1 件）",
-		"✅ GuardDuty の複製のルールが Enabled で、送り先が保管庫",
-		"✅ GuardDuty の複製の失敗の alarm がただ1つ在る（1 件）",
-		"✅ GuardDuty の複製の失敗の alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
-		"✅ GuardDuty の複製の滞りの alarm がただ1つ在る（1 件）",
-		"✅ GuardDuty の複製の滞りの alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
-		"✅ GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<" + env + ">/GuardDuty/ap-northeast-1/）が 0 byte で在る",
-		"✅ GuardDuty の受けの Bucket に us-east-1 の folder（AWSLogs/<" + env + ">/GuardDuty/us-east-1/）が 0 byte で在る",
+		fmt.Sprintf("✅ GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの %d 件とちょうど一致する（%d 件）", len(envs), len(envs)),
+		"✅ GuardDuty の複製のルールがどれも Enabled で、送り先が保管庫",
 	}
+
+	for _, e := range envs {
+		for _, kind := range []string{"失敗", "滞り"} {
+			lines = append(lines,
+				"✅ GuardDuty の "+e+" の複製の"+kind+"の alarm がただ1つ在る（1 件）",
+				"✅ GuardDuty の "+e+" の複製の"+kind+"の alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
+			)
+		}
+	}
+
+	return append(lines,
+		"✅ GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<"+env+">/GuardDuty/ap-northeast-1/）が 0 byte で在る",
+		"✅ GuardDuty の受けの Bucket に us-east-1 の folder（AWSLogs/<"+env+">/GuardDuty/us-east-1/）が 0 byte で在る",
+		"✅ GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 0 件）",
+	)
 }
+
+var gdEnvs = []string{"admin", "log-archive", "security"}
 
 func Test_checkAuditVault_guardduty(t *testing.T) {
 	t.Parallel()
@@ -409,9 +471,9 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		out, f, err := runGDVault(t, gdVaultResponses(t))
 		require.NoError(t, err)
 		assert.NotContains(t, out, "❌")
-		assert.Equal(t, 22+12, strings.Count(out, "✅"))
+		assert.Equal(t, 22+21, strings.Count(out, "✅"))
 		assertLinesOnce(t, out, configLandingLines)
-		assertLinesOnce(t, out, gdLandingLines("security"))
+		assertLinesOnce(t, out, gdLandingLines("security", gdEnvs...))
 
 		for _, region := range []string{"ap-northeast-1", "us-east-1"} {
 			assert.Contains(t, rawCalls(f), []string{"s3api", "list-objects-v2", "--bucket", gdRetry(auditLanding), "--prefix", gdFolderKey(region), "--max-keys", "1", "--no-paginate"})
@@ -421,10 +483,10 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 			"GuardDuty の受けの Bucket の Object Lock が有効でない",
 			"GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）",
 			"GuardDuty の受けの Bucket の Bucket Policy に宣言に無い文が無い",
-			"GuardDuty の受けの Bucket の複製のルールがただ1つの guardduty-to-vault（1 件）",
-			"GuardDuty の複製のルールが Enabled で、送り先が保管庫",
-			"GuardDuty の複製の失敗の alarm がただ1つ在る（1 件）",
-			"GuardDuty の複製の滞りの alarm の action が有効",
+			"GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（3 件）",
+			"GuardDuty の複製のルールがどれも Enabled で、送り先が保管庫",
+			"GuardDuty の admin の複製の失敗の alarm がただ1つ在る（1 件）",
+			"GuardDuty の security の複製の滞りの alarm の action が有効",
 			"GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<security>/GuardDuty/ap-northeast-1/）が 0 byte で在る",
 			"GuardDuty の受けの Bucket に us-east-1 の folder（AWSLogs/<security>/GuardDuty/us-east-1/）が 0 byte で在る",
 		} {
@@ -458,9 +520,14 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		"GuardDuty の文の先頭の Deny が欠ける": {gdRetry(getLandingPolicy), func(t *testing.T) awsResult {
 			return policyWith(t, map[string]string{"LandDeny": "Deny", "FolderDeny": "Deny", "GDDenyKey": "Deny", "GDLocation": "Allow", "GDWrite": "Allow"})
 		}, "GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）（GDDenyPlain）"},
-		"複製のルールが Config のもの": {gdRetry(getReplication), func(t *testing.T) awsResult { return replicationOf(t, goodRule) }, "GuardDuty の受けの Bucket の複製のルールがただ1つの guardduty-to-vault（1 件）"},
-		"複製の alarm が無い":      {gdRetry(describeReplAlarms), func(t *testing.T) awsResult { return replicationAlarmsOf(t, nil) }, "GuardDuty の複製の失敗の alarm がただ1つ在る（0 件）"},
-		"folder が無い":         {gdFolder("us-east-1"), func(*testing.T) awsResult { return ok(`{"KeyCount":0}`) }, "GuardDuty の受けの Bucket に us-east-1 の folder"},
+		"複製のルールが Config のもの": {gdRetry(getReplication), func(t *testing.T) awsResult { return replicationOf(t, goodRule) }, "GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（1 件）"},
+		"複製のルールが委任管理者の分だけ":   {gdRetry(getReplication), func(t *testing.T) awsResult { return gdRules(t, auditSecurity) }, "GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（1 件）"},
+		"複製のルールの1つが Disabled": {gdRetry(getReplication), func(t *testing.T) awsResult {
+			return replicationOf(t, [3]string{"guardduty-to-vault-" + auditAdmin, "Enabled", "arn:aws:s3:::" + auditBucket}, [3]string{"guardduty-to-vault-" + auditLA, "Disabled", "arn:aws:s3:::" + auditBucket}, [3]string{"guardduty-to-vault-" + auditSecurity, "Enabled", "arn:aws:s3:::" + auditBucket})
+		}, "GuardDuty の複製のルールがどれも Enabled で、送り先が保管庫"},
+		"複製の alarm が無い":           {gdDescribeAlarms, func(t *testing.T) awsResult { return replicationAlarmsOf(t, nil) }, "GuardDuty の admin の複製の失敗の alarm がただ1つ在る（0 件）"},
+		"対応表の外のアカウントの prefix が在る": {gdListPrefixes, func(*testing.T) awsResult { return prefixesOf(auditSecurity, "999999999999") }, "GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 1 件）"},
+		"folder が無い":              {gdFolder("us-east-1"), func(*testing.T) awsResult { return ok(`{"KeyCount":0}`) }, "GuardDuty の受けの Bucket に us-east-1 の folder"},
 		"folder でなく finding の object だけが在る": {gdFolder("us-east-1"), func(*testing.T) awsResult {
 			return folderOf(gdFolderKey("us-east-1")+"2026/12/10/x.jsonl.gz", 0)
 		}, "GuardDuty の受けの Bucket に us-east-1 の folder"},
@@ -487,6 +554,18 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 			t.Parallel()
 
 			_, _, err := runGDVault(t, with(gdVaultResponses(t), gdFolder("ap-northeast-1"), ok(body)))
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+
+	for name, body := range map[string]string{
+		"IsTruncated が無い": `{"CommonPrefixes":[]}`,
+		"1回で読み切れない":       `{"IsTruncated":true,"CommonPrefixes":[]}`,
+	} {
+		t.Run("AWSLogs/ の下の prefix の応答の "+name+"なら errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := runGDVault(t, with(gdVaultResponses(t), gdListPrefixes, ok(body)))
 			require.ErrorIs(t, err, errAWSResponse)
 		})
 	}
@@ -530,6 +609,9 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		root = strings.Replace(root, `local.account_ids["security"]`, `local.account_ids["sec2"]`, 1)
 		r := gdVaultResponses(t)
 		r[accountIDsParam] = accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`","sec2":"`+other+`"}`)
+		r[gdRetry(getReplication)] = gdRules(t, auditAdmin, auditLA, other, auditSecurity)
+		delete(r, gdDescribeAlarms)
+		r[gdDescribeAlarmsFor(auditAdmin, auditLA, other, auditSecurity)] = replicationAlarmsOf(t, gdAlarmNamesFor(auditAdmin, auditLA, other, auditSecurity), auditTopicARN)
 
 		for _, region := range []string{"ap-northeast-1", "us-east-1"} {
 			key := "AWSLogs/" + other + "/GuardDuty/" + region + "/"
@@ -538,8 +620,8 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 
 		out, f, err := runGDVaultWith(t, root, auditGDLandingPolicyTF, r)
 		require.NoError(t, err)
-		assert.Equal(t, 11+12, strings.Count(out, "✅"))
-		assertLinesOnce(t, out, gdLandingLines("sec2"))
+		assert.Equal(t, 11+25, strings.Count(out, "✅"))
+		assertLinesOnce(t, out, gdLandingLines("sec2", "admin", "log-archive", "sec2", "security"))
 
 		for _, call := range f.joined() {
 			assert.NotContains(t, call, auditLanding, "Config の受けの Bucket を読まない")
@@ -1188,8 +1270,10 @@ func Test_auditNames(t *testing.T) {
 
 			landing:           auditLanding,
 			landingARN:        "arn:aws:s3:::" + auditLanding,
-			landingRule:       "config-to-vault",
+			landingBase:       "tabp-log-archive-audit-cfg",
+			landingRules:      []string{"config-to-vault"},
 			replicationAlarms: replicationAlarmNames,
+			alarmLabels:       []string{"複製の失敗", "複製の滞り"},
 			batchRoleARN:      auditBatchARN,
 		}, auditNames(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}))
 	})
@@ -1206,7 +1290,7 @@ func Test_auditNamesFor(t *testing.T) {
 		gd := "tabp-log-archive-audit-gd"
 		assert.Equal(t, gd+"-"+auditLA+"-"+testRegion+"-an", got.landing)
 		assert.Equal(t, "arn:aws:s3:::"+gd+"-"+auditLA+"-"+testRegion+"-an", got.landingARN)
-		assert.Equal(t, "guardduty-to-vault", got.landingRule)
+		assert.Equal(t, []string{"guardduty-to-vault"}, got.landingRules)
 		assert.Equal(t, []string{gd + "-replication-failed", gd + "-replication-delayed"}, got.replicationAlarms)
 		assert.Equal(t, "arn:aws:iam::"+auditLA+":role/"+gd+"-batch-replication", got.batchRoleARN)
 		assert.Equal(t, auditNames(testProject, testRegion, la).bucketARN, got.bucketARN)
@@ -1217,6 +1301,25 @@ func Test_auditNamesFor(t *testing.T) {
 
 		la := auditCaller{account: auditLA, partition: "aws"}
 		assert.Equal(t, auditNames(testProject, testRegion, la), auditNamesFor(testProject, testRegion, la, configLanding))
+	})
+}
+
+func Test_withFindingAccounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("対応表のアカウントごとに複製のルールと2つの alarm を組み、行の頭に ID を載せない", func(t *testing.T) {
+		t.Parallel()
+
+		la := auditCaller{account: auditLA, partition: "aws"}
+		gd := "tabp-log-archive-audit-gd"
+		got := withFindingAccounts(auditNamesFor(testProject, testRegion, la, guarddutyLanding), map[string]string{"security": "333333333333", "dev": "111111111111"})
+		assert.Equal(t, []string{"guardduty-to-vault-111111111111", "guardduty-to-vault-333333333333"}, got.landingRules)
+		assert.Equal(t, []string{
+			gd + "-replication-111111111111-failed", gd + "-replication-111111111111-delayed",
+			gd + "-replication-333333333333-failed", gd + "-replication-333333333333-delayed",
+		}, got.replicationAlarms)
+		assert.Equal(t, []string{"GuardDuty の dev の複製の失敗", "GuardDuty の dev の複製の滞り", "GuardDuty の security の複製の失敗", "GuardDuty の security の複製の滞り"}, got.alarmLabels)
+		assert.Equal(t, auditNamesFor(testProject, testRegion, la, guarddutyLanding).landing, got.landing)
 	})
 }
 
@@ -2627,7 +2730,9 @@ func gdRetryWorld(t *testing.T) *fakeAWS {
 	create := gdRetry(createJob)
 	f := newFakeAWS(t, map[string]awsResult{
 		callerIdentity:          callerOf(auditLA),
-		gdRetry(getReplication): replicationOf(t, [3]string{"guardduty-to-vault", "Enabled", "arn:aws:s3:::" + auditBucket}),
+		describeOrg:             orgOf(auditOrgID),
+		accountIDsParam:         accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`"}`),
+		gdRetry(getReplication): gdRules(t),
 		gdRetry(getBatchRole):   ok(`{"Role":{"RoleName":"` + gdRetry(auditBatch) + `","Arn":"` + gdRetry(auditBatchARN) + `"}}`),
 		create:                  ok(`{"JobId":"job-1"}`),
 	})
@@ -2688,7 +2793,9 @@ func Test_retryReplication(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{
-			callerIdentity: callerOf(auditLA),
+			callerIdentity:  callerOf(auditLA),
+			describeOrg:     orgOf(auditOrgID),
+			accountIDsParam: accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`"}`),
 			"s3api get-bucket-replication --bucket tabp-log-archive-audit-gd-" + auditLA + "-" + testRegion + "-an": fail(t, "An error occurred (NoSuchBucket)"),
 		})
 		term, _ := tty("tabp\n")

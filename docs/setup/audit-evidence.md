@@ -32,8 +32,9 @@ log-archive のアカウントの証跡の保管庫と Config の受けの Bucke
    - `env/log-archive/main.tf` の `audit_evidence_writers` が `guardduty` を持てば、GuardDuty の受けの Bucket（`<project>-log-archive-audit-gd-<アカウント ID>-<region>-an`）について、行の頭に `GuardDuty の` を付けて次も出す（持たなければ、確かめていないと1行出す）
      - Object Lock が有効でないこと
      - Bucket Policy の文の Sid と Effect が、`usecases/audit-evidence/internal/landing/policy.tf` の TLS・書き込み・削除の Deny、folder を書く role の Deny、GuardDuty の文とちょうど一致すること
-     - 複製のルールがただ1つの `guardduty-to-vault` で、Enabled で、送り先が保管庫であること
-     - 複製の失敗と滞りの alarm（`<project>-log-archive-audit-gd-replication-failed`・`-delayed`）が、Config の受けの Bucket と同じ形であること
+     - 複製のルールが、管理アカウントが共有するアカウントの ID の一覧の全アカウント（finding のアカウント）ごとの `guardduty-to-vault-<アカウント>` とちょうど一致し、どれも Enabled で、送り先が保管庫であること
+     - finding のアカウントごとの複製の失敗と滞りの alarm（`<project>-log-archive-audit-gd-replication-<アカウント>-failed`・`-delayed`）が、Config の受けの Bucket と同じ形であること
+     - 受けの Bucket の `AWSLogs/` の直下の prefix が、どれも finding のアカウントであること（一覧の外のアカウントの finding は、どの複製のルールにも当たらず、保管庫に入らないまま受けの Bucket の失効で消える）
      - `guardduty` の `detectors` のリージョンごとに、folder（`AWSLogs/<委任管理者のアカウント>/GuardDuty/<リージョン>/`）が 0 byte で在ること。委任管理者のアカウントは、`account_id` が引く env を、管理アカウントが共有するアカウントの ID の一覧で引く（組織の読み取りと、その一覧の読み取りを使う）
 
    ```sh
@@ -105,7 +106,7 @@ job を作るには、log-archive のアカウントで `s3:CreateJob` と、Bat
 
 job は完了の report を保存しないので、版ごとの失敗の理由は残らない。失敗した task が在れば、原因を CloudTrail と複製の metrics から探し、直してから 2 からやり直す。job の ID の12桁の数字の並びは出力で伏せられうる。
 
-GuardDuty の受けの Bucket の複製の失敗（alarm `<project>-log-archive-audit-gd-replication-failed`）も、同じ手順で行う。Batch Replication の role は `<project>-log-archive-audit-gd-batch-replication`、複製のルールは `guardduty-to-vault` で、入口は次の2つである。
+GuardDuty の受けの Bucket の複製の失敗（alarm `<project>-log-archive-audit-gd-replication-<アカウント>-failed`）も、同じ手順で行う。Batch Replication の role は `<project>-log-archive-audit-gd-batch-replication`、複製のルールは finding のアカウントごとの `guardduty-to-vault-<アカウント>` で、入口は次の2つである。
 
 ```sh
 make setup-audit-evidence-guardduty-replication-retry PROFILE=<log-archive の break-glass の role の profile>
