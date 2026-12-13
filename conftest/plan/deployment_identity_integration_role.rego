@@ -558,6 +558,36 @@ repository_listing(s) if {
 	unconditioned(s)
 }
 
+# repository/* を Resource に持つ文は、inline policy と頁を通して、image-registry の頁の ListRepositories の1文だけ（決定13）。
+# Sid や Action で拾うと、別の文が repository/* を持つ形を数え漏らすので、Resource で拾う。
+listing_holders := array.concat(
+	[{"address": cfg.policy, "statement": s} | some s in statements; repository_listing_arn in resources(s)],
+	[{"address": pg.address, "statement": s} | some pg in pages; some s in page_statements(pg.address); repository_listing_arn in resources(s)],
+)
+
+registry_listing_page := [pg.address | some pg in pages; pg.usecase == "image-registry"; pg.index == 0]
+
+listing_holders_ok if {
+	count(registry_listing_page) == 0
+	count(listing_holders) == 0
+}
+
+listing_holders_ok if {
+	count(listing_holders) == 1
+	some h in listing_holders
+	[h.address] == registry_listing_page
+	h.statement.Sid == "ListRepositories"
+	h.statement.Effect == "Allow"
+	repository_listing(h.statement)
+}
+
+deny contains msg if {
+	is_string(project)
+	is_string(repository_listing_arn)
+	not listing_holders_ok
+	msg := sprintf("[PLAN-INTEG-04] %s: region の repository/* を Resource に持つ文が、image-registry の頁の ListRepositories の1文だけではありません（%d 文）", [cfg.policy, count(listing_holders)])
+}
+
 deny contains msg if {
 	is_string(project)
 	some s in allows
@@ -1127,13 +1157,8 @@ page_expected("security-tooling", 0, prefix) := {
 		["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"],
 		array.concat([rule, queue, topic], alarms), resource_tag_condition("security-tooling", prefix),
 	),
-	statement(
-		[
-			"cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
-			"sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
-		],
-		array.concat([rule, queue, topic], alarms), read_tag_condition("security-tooling", prefix),
-	),
+	statement(["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], [rule, queue, topic], read_tag_condition("security-tooling", prefix)),
+	statement(["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], alarms, read_tag_condition("security-tooling", prefix)),
 } | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["events:ListRules", "sqs:ListQueues"]} if {
 	req := request_tag_condition("security-tooling", prefix)
 	name := sprintf("%s*-security-sec-guardduty", [prefix])

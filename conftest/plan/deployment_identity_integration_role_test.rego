@@ -557,7 +557,8 @@ st_page_1 := [
 	{"Sid": "CreateFindingReplicaTopic", "Effect": "Allow", "Action": ["sns:CreateTopic", "sns:TagResource"], "Resource": st_topic, "Condition": st_request_tags},
 	st_create_alarms,
 	{"Sid": "ManageFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"], "Resource": st_resources, "Condition": st_resource_tags},
-	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": st_resources, "Condition": st_read_tags},
+	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": [st_rule, st_queue, st_topic], "Condition": st_read_tags},
+	{"Sid": "ReadFindingReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": st_alarms, "Condition": st_read_tags},
 ]
 
 st_resources := array.concat([st_rule, st_queue, st_topic], st_alarms)
@@ -1830,7 +1831,7 @@ test_violation_other_deny_covers_listing if {
 	}
 }
 
-# 一覧を拒まないほかの Deny は、一覧の診断を出さず、Deny の一覧の外としてだけ落ちる。
+# 一覧を拒まないほかの Deny は、一覧の診断を出さず、Deny の一覧の外と、repository/* を Resource に持つ文の数としてだけ落ちる。
 test_violation_other_deny_spares_listing_but_outside_list if {
 	every x in [
 		{"Sid": "Extra", "Effect": "Deny", "Action": "ecr:DeleteRepository", "Resource": registry_listing},
@@ -1838,8 +1839,9 @@ test_violation_other_deny_spares_listing_but_outside_list if {
 		{"Sid": "Extra", "Effect": "Deny", "NotAction": ["ecr:ListTagsForResource", "ECR:DescribeRepositories"], "Resource": registry_listing},
 	] {
 		msgs := messages_for(input_with(array.concat(valid, [x])))
-		count(msgs) == 1
+		count(msgs) == 2
 		fixture.has(closed_set_message("Sid Extra"), msgs)
+		fixture.has(listing_holder_message, msgs)
 	}
 
 	# 一覧の文と中身が同じ Deny は、Sid が違っても一覧の内。
@@ -1895,6 +1897,47 @@ test_violation_registry_read_without_describe if {
 	msgs := messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", x)))
 	fixture.has(registry_page_message("07"), msgs)
 	fixture.has(registry_page_message("08"), msgs)
+}
+
+listing_holder_message := sprintf("[PLAN-INTEG-04] %s: region の repository/* を Resource に持つ文が、image-registry の頁の ListRepositories の1文だけではありません", [policy_address])
+
+test_pass_listing_holder_is_the_registry_listing if {
+	not fixture.has(listing_holder_message, messages_for(input_with_registry(page_3)))
+}
+
+# 同じ頁の2文目、別の頁、inline policy に repository/* を置くか、一覧の文の Sid・Effect・条件を変える。
+test_violation_listing_holder_not_single if {
+	second := object.union(list_repositories, {"Sid": "ListRepositoriesAgain"})
+	other := object.union(list_repositories, {"Sid": "ListRepositoriesElsewhere"})
+	every msgs in [
+		messages_for(input_with_registry(array.concat(page_3, [second]))),
+		messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Sid": "ListEcr"})))),
+		messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}})))),
+		messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", object.union(read_repositories, {"Resource": [registry_repositories, registry_listing]})))),
+		messages_for(input_with_registry(without(page_3, "ListRepositories"))),
+		messages_for(fixture.plan(array.concat(base(array.concat(valid, [other])), pages_with_registry(page_3)))),
+		messages_for(fixture.plan(array.concat(base(valid), array.concat([page(0, array.concat(page_1, [other])), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(array.concat(access_part, registry_part(page_3)), ops_changes))))),
+	] {
+		fixture.has(listing_holder_message, msgs)
+	}
+}
+
+listing_holder_count_message(n) := sprintf("%s（%d 文）", [listing_holder_message, n])
+
+# 宣言に image-registry の頁が残ったまま、plan から頁だけが無いと、一覧の文は0文と読む。
+test_violation_listing_holder_page_missing if {
+	pages_without_registry := array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(array.concat(access_part, [attachment(4, integration_name)]), ops_changes))
+	fixture.has(listing_holder_count_message(0), messages_for(fixture.plan(array.concat(base(valid), pages_without_registry))))
+}
+
+# 唯一の一覧の文の Effect か Action だけを変えると、1文のまま一覧の文と読まない。
+test_violation_listing_holder_effect_or_action_differs if {
+	every x in [
+		object.union(list_repositories, {"Effect": "Deny"}),
+		object.union(list_repositories, {"Action": "ecr:ListTagsForResource"}),
+	] {
+		fixture.has(listing_holder_count_message(1), messages_for(input_with_registry(replaced(page_3, "ListRepositories", x))))
+	}
 }
 
 test_violation_repository_probe_reaches_resident if {
@@ -3077,9 +3120,9 @@ test_violation_st_change_without_resource_tags if {
 # 読み取りの文の、資源の tag の対の条件を崩すか、別の usecase の対にするか、変更と削除の Action を足す。
 test_violation_st_read_statement_differs if {
 	every c in [
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "cloudwatch:DeleteAlarms"]}],
+		["ReadFindingReplicaResources", {"Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
+		["ReadFindingReplicaResources", {"Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
+		["ReadFindingReplicaAlarms", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:DeleteAlarms"]}],
 		["ReadFindingReplicaResources", {"Condition": {}}],
 		["ReadFindingReplicaResources", {"Condition": st_resource_tags}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
@@ -3089,8 +3132,19 @@ test_violation_st_read_statement_differs if {
 		["ReadFindingReplicaResources", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]}],
-		["ReadFindingReplicaResources", {"Resource": array.concat(st_resources, ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"])}],
+		["ReadFindingReplicaAlarms", {"Action": "cloudwatch:ListTagsForResource"}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]}],
+		["ReadFindingReplicaAlarms", {"Resource": array.concat(st_alarms, ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"])}],
+		["ReadFindingReplicaResources", {"Resource": st_resources}],
+		["ReadFindingReplicaAlarms", {"Condition": {}}],
+		["ReadFindingReplicaAlarms", {"Condition": st_resource_tags}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 	] {
 		st_statement_differs(c[0], c[1])
 	}
@@ -3141,7 +3195,7 @@ test_violation_st_page_reaches_resident if {
 		["ManageFindingReplicaResources", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
 		["ManageFindingReplicaResources", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
 		["ReadFindingReplicaResources", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
-		["ReadFindingReplicaResources", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
+		["ReadFindingReplicaAlarms", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
 	] {
 		st := [x | some x in st_page_1; x.Sid == c[0]][0]
 		x := object.union(st, {"Resource": c[1]})
