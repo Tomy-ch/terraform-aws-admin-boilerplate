@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -34,11 +35,12 @@ func testDeps(f *fakeAWS, input string, read *[]string) deps {
 
 			return files(name)
 		},
-		stdin:  strings.NewReader(input),
-		isTTY:  true,
-		hidden: hiddenLines(testPassword, testPassword, testPassword, testPassword),
-		now:    func() time.Time { return testNow },
-		sleep:  func(time.Duration) {},
+		writeFile: func(string, []byte) error { return nil },
+		stdin:     strings.NewReader(input),
+		isTTY:     true,
+		hidden:    hiddenLines(testPassword, testPassword, testPassword, testPassword),
+		now:       func() time.Time { return testNow },
+		sleep:     func(time.Duration) {},
 	}
 }
 
@@ -432,7 +434,8 @@ func Test_entries(t *testing.T) {
 	}
 
 	runFiles := map[string]map[string]string{
-		"ops-workspace-check": opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
+		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON},
+		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
 		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
@@ -1419,5 +1422,31 @@ func Test_newHiddenReader(t *testing.T) {
 		require.ErrorIs(t, err, errTerminalState)
 		require.ErrorIs(t, err, os.ErrInvalid)
 		assert.Nil(t, restore)
+	})
+}
+
+// t.Chdir は t.Parallel と両立しないので、この関数のケースは並べない。
+func Test_writeSetupRecord(t *testing.T) {
+	t.Run("tmp/setup を作り、その下へ本人だけが読み書きできる file を書く", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		b, err := os.ReadFile(filepath.Join("tmp", "setup", "x.json"))
+		require.NoError(t, err)
+		assert.Equal(t, `{}`, string(b))
+
+		info, err := os.Stat(filepath.Join("tmp", "setup", "x.json"))
+		require.NoError(t, err)
+		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
+	})
+
+	t.Run("tmp/setup の外へ出る名前は書かない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.Error(t, writeSetupRecord("../escape.json", []byte(`{}`)))
+
+		_, err := os.Stat(filepath.Join("tmp", "escape.json"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
 	})
 }

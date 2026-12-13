@@ -1739,9 +1739,14 @@ type backfillRecord struct {
 	Candidates []backfillCandidate `json:"candidates"`
 }
 
-// backfillCandidatesPath は、候補の記録を残す、リポジトリの tmp/ の下の file（git が追わない）。
+// backfillCandidatesName は、候補の記録の file の名前（setupRecordDir の下）。
+func backfillCandidatesName(v auditVault) string {
+	return v.landing + "-backfill-candidates.json"
+}
+
+// backfillCandidatesPath は、候補の記録の、リポジトリの直下からのパス。
 func backfillCandidatesPath(v auditVault) string {
-	return "tmp/setup/" + v.landing + "-backfill-candidates.json"
+	return setupRecordDir + "/" + backfillCandidatesName(v)
 }
 
 func writeBackfillCandidates(o options, v auditVault, candidates []backfillCandidate) error {
@@ -1754,7 +1759,7 @@ func writeBackfillCandidates(o options, v auditVault, candidates []backfillCandi
 		return xerrors.Wrap(errPrecondition, "候補の記録を書けません")
 	}
 
-	if err := o.writeFile(backfillCandidatesPath(v), b); err != nil {
+	if err := o.writeFile(backfillCandidatesName(v), b); err != nil {
 		return xerrors.Wrap(errPrecondition, "候補の記録 "+backfillCandidatesPath(v)+" を書けません: "+err.Error())
 	}
 

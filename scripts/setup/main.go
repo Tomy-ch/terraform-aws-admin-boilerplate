@@ -181,10 +181,10 @@
 package main
 
 import (
+	"errors"
 	"flag"
 	"io"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sync"
 	"time"
@@ -204,7 +204,7 @@ type deps struct {
 	aws      awsFunc
 	getenv   func(string) string
 	readFile func(string) ([]byte, error)
-	// writeFile は、入口が後の確認のために残す記録を、リポジトリの tmp/ の下へ書く。
+	// writeFile は、入口が後の確認のために残す記録を、setupRecordDir の下の名前へ書く。
 	writeFile func(string, []byte) error
 	stdin     io.Reader
 	isTTY     bool
@@ -722,7 +722,7 @@ func main() {
 	begin, hidden := passwordReader(os.Stdin)
 
 	os.Exit(execute(os.Args[1:], os.Stdout, deps{
-		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeLocalFile, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
+		aws: hostAWS("aws"), getenv: os.Getenv, readFile: os.ReadFile, writeFile: writeSetupRecord, stdin: os.Stdin, isTTY: isTerminal(os.Stdin),
 		hidden: hidden, begin: begin, now: time.Now, sleep: time.Sleep, gh: hostGH("gh"),
 	}))
 }
@@ -1014,11 +1014,20 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	return e.run(o, c, t, org)
 }
 
-// writeLocalFile は、path の親の directory を作り、本人だけが読み書きできる file として b を書く。
-func writeLocalFile(path string, b []byte) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+// setupRecordDir は、入口が後の確認のために残す記録を置く、リポジトリの tmp/ の下の directory（git が追わない）。
+const setupRecordDir = "tmp/setup"
+
+// writeSetupRecord は、setupRecordDir を作り、その下の name（directory を含まない名前）へ、本人だけが読み書きできる
+// file として b を書く。os.Root が setupRecordDir の外への書き込みを拒む。
+func writeSetupRecord(name string, b []byte) error {
+	if err := os.MkdirAll(setupRecordDir, 0o700); err != nil {
 		return err
 	}
 
-	return os.WriteFile(path, b, 0o600)
+	root, err := os.OpenRoot(setupRecordDir)
+	if err != nil {
+		return err
+	}
+
+	return errors.Join(root.WriteFile(name, b, 0o600), root.Close())
 }
