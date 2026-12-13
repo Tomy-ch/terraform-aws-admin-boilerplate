@@ -53,7 +53,8 @@ func TestRows(t *testing.T) {
 		"名前の無い規則":     {`{"package":{},"rules":[{"head":{"ref":[],"location":{"row":1}}}]}`, "1 番目の規則の名前か位置がありません"},
 		"位置の無い規則":     {`{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_x"}]}}]}`, "1 番目の規則の名前か位置がありません"},
 		"行が0の規則":      {`{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":"deny_x"}],"location":{"row":0}}}]}`, "1 番目の規則の名前か位置がありません"},
-		"頭が変数でない規則":   {`{"package":{},"rules":[{"head":{"ref":[{"type":"string","value":"deny_x"}],"location":{"row":1}}}]}`, "1 番目の規則の名前が変数ではありません"},
+		"名前が空の規則":     {`{"package":{},"rules":[{"head":{"ref":[{"type":"var","value":""}],"location":{"row":1}}}]}`, "1 番目の規則の名前（参照の頭）が空でない変数ではありません"},
+		"頭が変数でない規則":   {`{"package":{},"rules":[{"head":{"ref":[{"type":"string","value":"deny_x"}],"location":{"row":1}}}]}`, "1 番目の規則の名前（参照の頭）が空でない変数ではありません"},
 	} {
 		t.Run(name+"なら ErrParse", func(t *testing.T) {
 			t.Parallel()

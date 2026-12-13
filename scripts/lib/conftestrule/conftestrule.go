@@ -43,7 +43,7 @@ type module struct {
 
 // Rows は、`opa parse --format json --json-include locations` の出力から、トップレベルの規則のうち、名前（参照の頭）が Conftest の判定の
 // 規則の名前に当たるものの行（1始まり）を返します。構文の誤り、package の無い出力、規則が1つも無い出力、位置や名前を
-// 欠く規則は ErrParse です —— どれも、規則を読まないまま0件と答える形になる。
+// 欠く（空の名前を含む）規則は ErrParse です —— どれも、規則を読まないまま0件と答える形になる。
 func Rows(parsed []byte) ([]int, error) {
 	var m module
 	if err := json.Unmarshal(parsed, &m); err != nil {
@@ -73,8 +73,8 @@ func Rows(parsed []byte) ([]int, error) {
 			return nil, xerrors.Wrapf(ErrParse, "%d 番目の規則の名前か位置がありません", i+1)
 		}
 		head, ok := r.Head.Ref[0].Value.(string)
-		if r.Head.Ref[0].Type != "var" || !ok {
-			return nil, xerrors.Wrapf(ErrParse, "%d 番目の規則の名前が変数ではありません", i+1)
+		if r.Head.Ref[0].Type != "var" || !ok || head == "" {
+			return nil, xerrors.Wrapf(ErrParse, "%d 番目の規則の名前（参照の頭）が空でない変数ではありません", i+1)
 		}
 		if name.MatchString(head) {
 			rows = append(rows, r.Head.Location.Row)
