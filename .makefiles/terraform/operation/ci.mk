@@ -79,8 +79,7 @@ define CI_BOOTSTRAP_CLOSE
 endef
 
 # $(1)=env $(2)=root。apply の後に、統制の policy の実際の本文と付与を、apply した構造と照らす段（tf-local の
-# ci-applied-permissions。deployment-identity/ADR-0201 決定4）。段が要るかは prepare が入口の値から決めて state に残し、
-# finish がそれで落とす。apply は済んでいるので、失敗の種類は applied で、revert の対象にしない。
+# ci-applied-permissions。.makefiles/README.md）。
 define CI_APPLIED_PERMISSIONS
 
 -@$(call BUILD_SCRIPT_HOST,bootstrap-check)

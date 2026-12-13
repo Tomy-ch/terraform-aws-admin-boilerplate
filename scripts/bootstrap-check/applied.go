@@ -12,15 +12,14 @@ import (
 
 // applied-permissions は、identity root の apply の後に、統制の policy の構造（terraform_data.policy_structures）の
 // policy ごとに、実際の既定の版の本文が構造と同じ値で、state の付与先の role に付いていることを確かめる。plan の時点で
-// 作る組織の資源の ARN が決まらず、PR の確かめが本文の一部だけを見た分を、apply の後に照らす（deployment-identity/
-// ADR-0201 決定4）。apply は済んでいるので、不一致は「権限が実際とずれている」として出す。
+// 作る組織の資源の ARN が決まらず、PR の確かめが本文の一部だけを見た分を、apply の後に照らす。apply は済んでいるので、不一致は「権限が実際とずれている」として出す。
 
 // typeRoleAttachment は、role への個別の managed policy の付与。
 const typeRoleAttachment = "aws_iam_role_policy_attachment"
 
 var (
 	errAppliedInput = xerrors.New("apply の後の state の JSON を読めません")
-	errAppliedEmpty = xerrors.New("apply の後の state に、統制の policy の構造が1つもありません")
+	errAppliedEmpty = xerrors.New("宣言（policy_structures）に、構造を持つ policy が1つもありません")
 )
 
 type appliedOptions struct {
@@ -101,7 +100,7 @@ func readStateResources(data []byte) ([]stateResource, error) {
 	return out, nil
 }
 
-// appliedFinding は、照らした1件の結果。ng が空なら ok。
+// appliedFinding は、照らした1件の結果。
 type appliedFinding struct {
 	line string
 	ng   bool

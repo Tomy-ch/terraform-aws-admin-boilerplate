@@ -17,8 +17,7 @@ import (
 
 // ci-applied-permissions は、管理アカウントの identity root の apply の後に、統制の policy の実際の本文と付与を、apply
 // した構造と照らす段（bootstrap-check の applied-permissions）。plan の時点で作る組織の資源の ARN が決まらず、
-// ci-permissions が本文の一部だけを見た分を、apply の後に照らす（deployment-identity/ADR-0201 決定4）。apply は済んで
-// いるので、失敗の種類は applied として revert の対象にしない（scripts/apply-revert の skipKinds）。
+// ci-permissions が本文の一部だけを見た分を、apply の後に照らす。apply は済んでいるので、失敗の種類は applied として revert の対象にしない（scripts/apply-revert の skipKinds）。
 
 const (
 	stageAppliedPermissions = "applied-permissions"

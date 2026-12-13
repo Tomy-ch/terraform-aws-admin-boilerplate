@@ -151,8 +151,8 @@ resource "aws_iam_policy" "governance_read_3" {
 }
 
 # 統制の policy の本文を jsonencode する前の構造。本文は1要素でも plan で決まらないと全体が決まらないが、構造は要素ごとに
-# 決まらない位置が plan に残るので、CI の権限の確かめが、決まらないのが Resource の要素だけであることを照らせる
-# （deployment-identity/ADR-0201 決定4）。本文はこの構造から作る。
+# 決まらない位置が plan に残るので、CI の権限の確かめが、決まらないのが Resource の要素だけであることを照らせる。
+# 本文はこの構造から作る。
 resource "terraform_data" "policy_structures" {
   count = local.management ? 1 : 0
 

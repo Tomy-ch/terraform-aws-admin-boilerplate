@@ -285,8 +285,7 @@ type rolePolicies struct {
 	managed    []string
 	unresolved string
 	deferred   string
-	// pending は、構造（structure.go）から本文を組んだときに除いた、作る組織の資源の ARN の要素の数。apply の後の確かめと、
-	// 次の plan の確かめが見る。
+	// pending は、構造（structure.go）から本文を組んだときに除いた、作る組織の資源の ARN の要素の数。
 	pending int
 }
 
@@ -793,7 +792,6 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 
 	policies := planDocuments(changes, n, outputKey, structures)
 
-	// 構造から本文を組んだ policy の、除いた要素は、apply の後と次の plan で確かめる（structure.go）。
 	if pending := pendingElements(policies, n); pending > 0 {
 		fmt.Fprintf(out, "# 作る組織の資源の ARN の要素 %d 個を、apply の後と次の plan の確かめへ送った（本文の決まる部分は、この plan で確かめる）\n", pending)
 	}

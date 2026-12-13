@@ -13,8 +13,9 @@ import (
 
 // 統制の policy の本文を jsonencode する前の構造（deployment-identity の terraform_data.policy_structures）。本文は1要素でも
 // plan で決まらないと全体が決まらないが、構造は要素ごとに決まらない位置が plan に残る。本文が決まらない policy は、
-// 決まらないのが Statement の Resource の要素だけで、その数が同じ plan で作る組織の資源の数を超えないときに限り、
-// 決まらない要素を除いた構造を本文の代わりに使う（deployment-identity/ADR-0201 決定4）。
+// 決まらないのが Statement の Resource の要素だけで、文ごとのその数が同じ plan で作る組織の資源の数を超えないときに限り、
+// 決まらない要素を除いた構造を本文の代わりに使う。
+
 const typeTerraformData = "terraform_data"
 
 // createdOrganizationTypes は、作ると ARN が plan で決まらない組織の資源の型。
@@ -230,7 +231,6 @@ func (d structureDecl) declaredStructure(c planChange) (string, bool) {
 	return "", false
 }
 
-// findChange は、changes のうち address の変更。
 func findChange(changes []planChange, address string) (planChange, bool) {
 	for _, c := range changes {
 		if c.address == address {
