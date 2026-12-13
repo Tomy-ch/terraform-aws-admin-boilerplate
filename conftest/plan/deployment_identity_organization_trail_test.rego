@@ -55,7 +55,7 @@ describe_statement := {"Sid": "CloudtrailDescribeTrails", "Effect": "Allow", "Ac
 
 other := {"Effect": "Allow", "Action": "sns:Publish", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-*"}
 
-deny_only := [{"Sid": "DenyBoundaryRemoval", "Effect": "Deny", "Action": "iam:DeleteRolePermissionsBoundary", "Resource": "*"}]
+apply_deny_statements := [{"Sid": "DenyBoundaryRemoval", "Effect": "Deny", "Action": "iam:DeleteRolePermissionsBoundary", "Resource": "*"}]
 
 valid := {
 	"security_tooling": [create_statement, manage_statement],
@@ -66,7 +66,7 @@ world_with(policies, trails) := array.concat(
 	array.concat(
 		[policy_rc(k, object.get(policies, k, [other])) | some k in keys],
 		[
-			inline_rc(apply_address, object.get(policies, "apply_inline", deny_only)),
+			inline_rc(apply_address, object.get(policies, "apply_inline", apply_deny_statements)),
 			inline_rc(plan_address, object.get(policies, "plan_inline", [other])),
 			res("aws_iam_policy", plan_managed_address, {"name": "governance-read", "arn": sprintf("%s:policy/governance-read", [iam]), "policy": json.marshal({"Statement": object.get(policies, "plan_managed", [other])})}),
 		],
@@ -253,7 +253,7 @@ test_violation_write_in_read_policy if {
 }
 
 test_violation_update_in_apply_inline_policy if {
-	has(security_messages(object.union(valid, {"apply_inline": array.concat(deny_only, [object.union(manage_statement, {"Action": "cloudtrail:UpdateTrail"})])})), "[PLAN-DIOT-02]")
+	has(security_messages(object.union(valid, {"apply_inline": array.concat(apply_deny_statements, [object.union(manage_statement, {"Action": "cloudtrail:UpdateTrail"})])})), "[PLAN-DIOT-02]")
 }
 
 test_violation_read_in_plan_inline_policy if {
@@ -377,7 +377,7 @@ test_violation_each_denied_action if {
 }
 
 test_pass_denied_actions_in_deny if {
-	count(security_messages(object.union(valid, {"apply_inline": array.concat(deny_only, [{"Effect": "Deny", "Action": ["cloudtrail:DeleteTrail", "cloudtrail:StopLogging"], "Resource": "*"}])}))) == 0
+	count(security_messages(object.union(valid, {"apply_inline": array.concat(apply_deny_statements, [{"Effect": "Deny", "Action": ["cloudtrail:DeleteTrail", "cloudtrail:StopLogging"], "Resource": "*"}])}))) == 0
 }
 
 test_pass_not_action_excluding_cloudtrail if {
