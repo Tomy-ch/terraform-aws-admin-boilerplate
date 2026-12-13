@@ -2165,6 +2165,14 @@ func Test_sourceJobFindings(t *testing.T) {
 		d := doc(t, "    steps:\n", "    needs: other\n    steps:\n")
 		assert.Empty(t, sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check-prd", File: "r/deploy-production.json"}, {Name: "line-gate", File: "r/deploy-develop.json"}}, []wfDoc{d}))
 	})
+
+	// 宛先を区別しない共通の名前は出所の検査の context ではない。ruleset に戻されたときは、報告元の数の検査と
+	// repo-settings-check の生成との差が落とす。
+	t.Run("接頭辞の無い deploy-source-check は出所の検査として照らさない", func(t *testing.T) {
+		t.Parallel()
+		d := doc(t, "  deploy-source-check-dev:\n    runs-on: x\n", "  deploy-source-check:\n    needs: other\n    runs-on: x\n")
+		assert.Empty(t, sourceJobFindings([]requiredchecks.Context{{Name: "deploy-source-check", File: "r/deploy-develop.json"}}, []wfDoc{d}))
+	})
 }
 
 func Test_planEntries(t *testing.T) {
