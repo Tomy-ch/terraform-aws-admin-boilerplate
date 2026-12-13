@@ -392,6 +392,8 @@ func Test_jobSucceeded(t *testing.T) {
 		"job の run_attempt が無い":     `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "conclusion": "success"}]}`,
 		"job の name が無い":            `{"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
 		"job の status が無い":          `{"total_count": 1, "jobs": [{"name": "x", "conclusion": "success", "run_attempt": 1}]}`,
+		"同じ名前の job が2つ":             `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}, {"name": "x", "status": "completed", "conclusion": "failure", "run_attempt": 1}]}`,
+		"対象の job の attempt が問いと違う":  `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 2}]}`,
 	} {
 		t.Run(name+"なら読めない誤り", func(t *testing.T) {
 			t.Parallel()

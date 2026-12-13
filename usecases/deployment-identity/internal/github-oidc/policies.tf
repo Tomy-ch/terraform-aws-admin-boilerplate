@@ -1461,13 +1461,16 @@ locals {
     StringEquals                = { "aws:RequestTag/tabp:usecase" = u, "aws:ResourceTag/tabp:usecase" = u }
     "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
   } }
-  # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件は必須にし、run と usecase の tag の対は、その usecase の値で
-  # IfExists で照らす。対は usecase ごとの文に置き、別の usecase の接頭辞と名前の組に一致させない。
+  # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件と、run と usecase の tag の対を、その usecase の値で必須にする。
+  # 対は usecase ごとの文に置き、別の usecase の接頭辞と名前の組に一致させない。
   replica_key_property_condition = {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
   }
-  replica_owned_key_condition = { for u, c in local.replica_read_tag_condition : u => merge(local.replica_key_property_condition, c) }
+  replica_owned_key_condition = { for u, c in local.replica_key_tag_condition : u => merge(c, {
+    StringEquals = merge(local.replica_key_property_condition.StringEquals, c.StringEquals)
+    Bool         = local.replica_key_property_condition.Bool
+  }) }
   # 既存の鍵の管理と、alias 操作の鍵の側。
   replica_key_manage_actions = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
   # CreateKey の Tags が要する kms:TagResource の条件（決定13 の改定候補）。鍵の4条件と、要求の tag の対と key の閉じと、資源の
@@ -1998,8 +2001,8 @@ locals {
       Resource  = local.image_registry_replica_repository_arn
       Condition = local.replica_read_tag_condition["image-registry"]
     },
-    # destroy の後の残存の照合は、region のすべての repository の名前を読んでから接頭辞で絞る。常駐の repository の Deny も、
-    # この一覧は拒まない。
+    # destroy 後の残存照合は、名前を指定せずに repository を一覧し、応答を複製名の接頭辞で絞る。
+    # 常駐の repository を保護する Deny は、NotAction で ecr:DescribeRepositories を除く（決定23）。
     { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/*" },
     # 複数の種類の policy が拒むとき、AWS が報せる理由は1つで、どれかは決まっていない。許可が無いと、複製の repository policy の
     # 明示の Deny が拒んだことを見分けられない。
@@ -2091,15 +2094,13 @@ locals {
       Condition = local.replica_key_tag_condition["security-tooling"]
     },
     {
-      Sid    = "ReadFindingReplicaResources"
-      Effect = "Allow"
-      Action = [
-        "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
-        "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
-      ]
-      Resource  = local.security_tooling_replica_resource_arns
+      Sid       = "ReadFindingReplicaResources"
+      Effect    = "Allow"
+      Action    = ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
+      Resource  = [local.security_tooling_replica_rule_arn, local.security_tooling_replica_queue_arn, local.security_tooling_replica_topic_arn]
       Condition = local.replica_read_tag_condition["security-tooling"]
     },
+    { Sid = "ReadFindingReplicaAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.security_tooling_replica_alarm_arns, Condition = local.replica_read_tag_condition["security-tooling"] },
     ], [
     { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.security_tooling_replica_alias_arns },
     { Sid = "ManageFindingReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["security-tooling"] },

@@ -73,8 +73,15 @@ create_keys := {
 	},
 }
 
-# 既存の鍵の管理と alias 操作の鍵の側（決定23）。鍵の4条件と、その usecase の run と usecase の tag の対の IfExists。
+# 既存の鍵の管理と alias 操作の鍵の側（決定23）。鍵の4条件と、その usecase の run と usecase の tag の対の必須。
 owned_key(prefix, u) := {
+	"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": u},
+	"Bool": {"kms:MultiRegion": "false"},
+	"StringLike": {"aws:ResourceTag/tabp:run": sprintf("%s*", [prefix])},
+}
+
+# 退化の形: 鍵の4条件と、tag の対の IfExists（tag の対を持たない既存の鍵にも当たる）。
+owned_key_if_exists(prefix, u) := {
 	"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"},
 	"Bool": {"kms:MultiRegion": "false"},
 	"StringLikeIfExists": {"aws:ResourceTag/tabp:run": sprintf("%s*", [prefix])},
@@ -573,7 +580,8 @@ st_page_1 := [
 	{"Sid": "CreateFindingReplicaTopic", "Effect": "Allow", "Action": "sns:CreateTopic", "Resource": st_topic, "Condition": st_request_tags},
 	st_create_alarms,
 	{"Sid": "ManageFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"], "Resource": st_resources, "Condition": st_resource_tags},
-	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": st_resources, "Condition": st_read_tags},
+	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": [st_rule, st_queue, st_topic], "Condition": st_read_tags},
+	{"Sid": "ReadFindingReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": st_alarms, "Condition": st_read_tags},
 ]
 
 st_resources := array.concat([st_rule, st_queue, st_topic], st_alarms)
@@ -1856,7 +1864,7 @@ test_violation_other_deny_covers_listing if {
 	}
 }
 
-# 一覧を拒まないほかの Deny は、一覧の診断を出さず、Deny の一覧の外としてだけ落ちる。
+# 一覧を拒まないほかの Deny は、一覧の診断を出さず、Deny の一覧の外と、repository/* を Resource に持つ文の数としてだけ落ちる。
 test_violation_other_deny_spares_listing_but_outside_list if {
 	every x in [
 		{"Sid": "Extra", "Effect": "Deny", "Action": "ecr:DeleteRepository", "Resource": registry_listing},
@@ -1864,8 +1872,9 @@ test_violation_other_deny_spares_listing_but_outside_list if {
 		{"Sid": "Extra", "Effect": "Deny", "NotAction": ["ecr:ListTagsForResource", "ECR:DescribeRepositories"], "Resource": registry_listing},
 	] {
 		msgs := messages_for(input_with(array.concat(valid, [x])))
-		count(msgs) == 1
+		count(msgs) == 2
 		fixture.has(closed_set_message("Sid Extra"), msgs)
+		fixture.has(listing_holder_message, msgs)
 	}
 
 	# 一覧の文と中身が同じ Deny は、Sid が違っても一覧の内。
@@ -1921,6 +1930,47 @@ test_violation_registry_read_without_describe if {
 	msgs := messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", x)))
 	fixture.has(registry_page_message("07"), msgs)
 	fixture.has(registry_page_message("08"), msgs)
+}
+
+listing_holder_message := sprintf("[PLAN-INTEG-04] %s: region の repository/* を Resource に持つ文が、image-registry の頁の ListRepositories の1文だけではありません", [policy_address])
+
+test_pass_listing_holder_is_the_registry_listing if {
+	not fixture.has(listing_holder_message, messages_for(input_with_registry(page_3)))
+}
+
+# 同じ頁の2文目、別の頁、inline policy に repository/* を置くか、一覧の文の Sid・Effect・条件を変える。
+test_violation_listing_holder_not_single if {
+	second := object.union(list_repositories, {"Sid": "ListRepositoriesAgain"})
+	other := object.union(list_repositories, {"Sid": "ListRepositoriesElsewhere"})
+	every msgs in [
+		messages_for(input_with_registry(array.concat(page_3, [second]))),
+		messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Sid": "ListEcr"})))),
+		messages_for(input_with_registry(replaced(page_3, "ListRepositories", object.union(list_repositories, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}})))),
+		messages_for(input_with_registry(replaced(page_3, "ReadImageReplicaRepositories", object.union(read_repositories, {"Resource": [registry_repositories, registry_listing]})))),
+		messages_for(input_with_registry(without(page_3, "ListRepositories"))),
+		messages_for(fixture.plan(array.concat(base(array.concat(valid, [other])), pages_with_registry(page_3)))),
+		messages_for(fixture.plan(array.concat(base(valid), array.concat([page(0, array.concat(page_1, [other])), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(array.concat(access_part, registry_part(page_3)), ops_changes))))),
+	] {
+		fixture.has(listing_holder_message, msgs)
+	}
+}
+
+listing_holder_count_message(n) := sprintf("%s（%d 文）", [listing_holder_message, n])
+
+# 宣言に image-registry の頁が残ったまま、plan から頁だけが無いと、一覧の文は0文と読む。
+test_violation_listing_holder_page_missing if {
+	pages_without_registry := array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(array.concat(access_part, [attachment(4, integration_name)]), ops_changes))
+	fixture.has(listing_holder_count_message(0), messages_for(fixture.plan(array.concat(base(valid), pages_without_registry))))
+}
+
+# 唯一の一覧の文の Effect か Action だけを変えると、1文のまま一覧の文と読まない。
+test_violation_listing_holder_effect_or_action_differs if {
+	every x in [
+		object.union(list_repositories, {"Effect": "Deny"}),
+		object.union(list_repositories, {"Action": "ecr:ListTagsForResource"}),
+	] {
+		fixture.has(listing_holder_count_message(1), messages_for(input_with_registry(replaced(page_3, "ListRepositories", x))))
+	}
 }
 
 test_violation_repository_probe_reaches_resident if {
@@ -3109,9 +3159,9 @@ test_violation_st_change_without_resource_tags if {
 # 読み取りの文の、資源の tag の対の条件を崩すか、別の usecase の対にするか、変更と削除の Action を足す。
 test_violation_st_read_statement_differs if {
 	every c in [
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "cloudwatch:DeleteAlarms"]}],
+		["ReadFindingReplicaResources", {"Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
+		["ReadFindingReplicaResources", {"Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
+		["ReadFindingReplicaAlarms", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:DeleteAlarms"]}],
 		["ReadFindingReplicaResources", {"Condition": {}}],
 		["ReadFindingReplicaResources", {"Condition": st_resource_tags}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
@@ -3121,8 +3171,19 @@ test_violation_st_read_statement_differs if {
 		["ReadFindingReplicaResources", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]}],
-		["ReadFindingReplicaResources", {"Resource": array.concat(st_resources, ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"])}],
+		["ReadFindingReplicaAlarms", {"Action": "cloudwatch:ListTagsForResource"}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]}],
+		["ReadFindingReplicaAlarms", {"Resource": array.concat(st_alarms, ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"])}],
+		["ReadFindingReplicaResources", {"Resource": st_resources}],
+		["ReadFindingReplicaAlarms", {"Condition": {}}],
+		["ReadFindingReplicaAlarms", {"Condition": st_resource_tags}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 	] {
 		st_statement_differs(c[0], c[1])
 	}
@@ -3173,7 +3234,7 @@ test_violation_st_page_reaches_resident if {
 		["ManageFindingReplicaResources", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
 		["ManageFindingReplicaResources", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
 		["ReadFindingReplicaResources", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
-		["ReadFindingReplicaResources", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
+		["ReadFindingReplicaAlarms", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
 	] {
 		st := [x | some x in st_page_1; x.Sid == c[0]][0]
 		x := object.union(st, {"Resource": c[1]})
@@ -3537,6 +3598,19 @@ test_violation_tag_role_request_condition_differs_in_other_usecases if {
 	fixture.has(sb_page_message("08"), sb_msgs)
 }
 
+# 鍵の側の文の条件 c の、tag の対の退化。IfExists に戻す、run を落とす、usecase を落とす、別の usecase にする。
+degraded_owned_keys(u, c) := {d |
+	se := object.remove(c.StringEquals, ["aws:ResourceTag/tabp:usecase"])
+	base := object.union(object.remove(c, ["StringLike", "StringEquals"]), {"StringEquals": se})
+	other := {true: "image-registry", false: "state-backend"}[u == "state-backend"]
+	some d in [
+		object.union(base, {"StringLikeIfExists": c.StringLike, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": u}}),
+		object.remove(c, ["StringLike"]),
+		object.union(base, {"StringLike": c.StringLike}),
+		object.union(object.remove(c, ["StringEquals"]), {"StringEquals": object.union(se, {"aws:ResourceTag/tabp:usecase": other})}),
+	]
+}
+
 # 鍵の側の文は、鍵の4条件とその usecase の tag の対を欠くか、別の usecase の対を持てば一覧の外。alias の文は鍵を含めない。
 # kms:TagResource は管理の文に戻さず、作成の tag 付けの文は資源の tag の対を IfExists でなく必須で持つ。
 test_violation_key_statement_conditions if {
@@ -3544,11 +3618,15 @@ test_violation_key_statement_conditions if {
 		["ManageReplicaKeys", object.remove(key_allow, ["Condition"])],
 		["ManageReplicaKeys", narrowed(key_allow, "Condition", owned_key("itsb", "image-registry"))],
 		["ManageReplicaKeys", narrowed(key_allow, "Condition", object.remove(owned_key("itsb", "state-backend"), ["Bool"]))],
+		["ManageReplicaKeys", narrowed(key_allow, "Condition", owned_key_if_exists("itsb", "state-backend"))],
+		["ManageReplicaKeys", narrowed(key_allow, "Condition", object.remove(owned_key("itsb", "state-backend"), ["StringLike"]))],
+		["ManageReplicaKeys", narrowed(key_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}}))],
+		["UntagReplicaKeys", narrowed(untag_allow, "Condition", object.union(owned_key_if_exists("itsb", "state-backend"), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:replica-test-probe"]}, "Null": {"aws:TagKeys": "false"}}))],
 		["UntagReplicaKeys", narrowed(untag_allow, "Condition", owned_key("itsb", "state-backend"))],
 		["UntagReplicaKeys", narrowed(untag_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:replica-test-probe", "tabp:run"]}, "Null": {"aws:TagKeys": "false"}}))],
 		["ManageReplicaKeyAliases", narrowed(alias_allow, "Resource", array.concat(alias_allow.Resource, [replica_key]))],
 		["ManageReplicaKeys", narrowed(key_allow, "Action", array.concat(key_manage_actions, ["kms:TagResource"]))],
-		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(owned_key("itsb", "state-backend"), {"StringLike": {"aws:RequestTag/tabp:run": "itsb*"}, "StringEquals": {"aws:RequestTag/tabp:usecase": "state-backend"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}}))],
+		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", object.union(owned_key_if_exists("itsb", "state-backend"), {"StringLike": {"aws:RequestTag/tabp:run": "itsb*"}, "StringEquals": {"aws:RequestTag/tabp:usecase": "state-backend"}, "ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}}))],
 		["TagReplicaKeys", narrowed(tag_key_allow, "Condition", {
 			"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:RequestTag/tabp:usecase": "state-backend"},
 			"Bool": {"kms:MultiRegion": "false"},
@@ -3564,6 +3642,39 @@ test_violation_key_statement_conditions if {
 	] {
 		msgs := messages_for(sb_input_with(replaced(sb_page_1, c[0], c[1])))
 		fixture.has(sprintf("%sの Allow の文（Sid %s）が", [sb_page_message("07"), c[0]]), msgs)
+	}
+
+	# 各 usecase の鍵の側の文も、tag の対を IfExists に戻す、片方を落とす、別の usecase にすると、その Sid が一覧の外。
+	every sid in ["ManageReplicaKeys", "UntagReplicaKeys"] {
+		count(degraded_owned_keys("state-backend", by_sid(sb_page_1, sid).Condition)) == 4
+		every cond in degraded_owned_keys("state-backend", by_sid(sb_page_1, sid).Condition) {
+			msgs := messages_for(sb_input_with(replaced(sb_page_1, sid, narrowed(by_sid(sb_page_1, sid), "Condition", cond))))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [sb_page_message("07"), sid]), msgs)
+		}
+	}
+	count(degraded_owned_keys("audit-evidence", by_sid(audit_page_3, "ManageAuditReplicaKeys").Condition)) == 4
+	every cond in degraded_owned_keys("audit-evidence", by_sid(audit_page_3, "ManageAuditReplicaKeys").Condition) {
+		msgs := messages_for(with_pages(array.concat([page(0, page_1), page(1, page_2), page(5, replaced(audit_page_3, "ManageAuditReplicaKeys", narrowed(by_sid(audit_page_3, "ManageAuditReplicaKeys"), "Condition", cond)))], attachments_ok)))
+		fixture.has(sprintf("%sの Allow の文（Sid ManageAuditReplicaKeys）が", [page_message("07", 5)]), msgs)
+	}
+	every sid in ["ManageImageReplicaKeys", "ListKeyGrants"] {
+		count(degraded_owned_keys("image-registry", by_sid(page_3, sid).Condition)) == 4
+		every cond in degraded_owned_keys("image-registry", by_sid(page_3, sid).Condition) {
+			msgs := messages_for(input_with_registry(replaced(page_3, sid, narrowed(by_sid(page_3, sid), "Condition", cond))))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [registry_page_message("07"), sid]), msgs)
+		}
+	}
+	every sid in ["ManageOpsReplicaKeys", "ManageOpsReplicaEastKeys"] {
+		count(degraded_owned_keys("ops-notification", by_sid(ops_page_1, sid).Condition)) == 4
+		every cond in degraded_owned_keys("ops-notification", by_sid(ops_page_1, sid).Condition) {
+			msgs := messages_for(ops_input(replaced(ops_page_1, sid, narrowed(by_sid(ops_page_1, sid), "Condition", cond)), ops_page_2))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ops_page_message("07", 0), sid]), msgs)
+		}
+	}
+	count(degraded_owned_keys("security-tooling", by_sid(st_page_2, "ManageFindingReplicaKeys").Condition)) == 4
+	every cond in degraded_owned_keys("security-tooling", by_sid(st_page_2, "ManageFindingReplicaKeys").Condition) {
+		msgs := messages_for(st_input_both(st_page_1, replaced(st_page_2, "ManageFindingReplicaKeys", narrowed(by_sid(st_page_2, "ManageFindingReplicaKeys"), "Condition", cond))))
+		fixture.has(sprintf("[PLAN-INTEG-07] %s: 検証の role の usecase security-tooling の 2 枚目の Allow の文（Sid ManageFindingReplicaKeys）が", [st_addresses[1]]), msgs)
 	}
 
 	crossed := replaced(st_page_2, "ManageFindingReplicaKeys", narrowed(st_page_2[1], "Condition", owned_key("itsb", "security-tooling")))
