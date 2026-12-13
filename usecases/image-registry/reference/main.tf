@@ -13,6 +13,11 @@ locals {
 
 module "image_registry" {
   source = "../"
+  # 所有の tag を払い出された受け側は、shared_key に、所有の tag の対を既定の tag に足した provider を渡す（image-registry/ADR-0201 決定4）。
+  providers = {
+    aws            = aws
+    aws.shared_key = aws
+  }
 
   project                   = "tabp"
   env                       = "dev"
@@ -28,6 +33,20 @@ module "image_registry" {
         repository    = "go-boilerplate"
         repository_id = "2000001"
         environment   = "dev-publish"
+      }
+    }
+  }
+  project_repositories = {
+    svc = {
+      api = {
+        retained_images = 30
+        publisher = {
+          owner         = "example"
+          owner_id      = "1000001"
+          repository    = "service-boilerplate"
+          repository_id = "2000002"
+          environment   = "dev-publish"
+        }
       }
     }
   }

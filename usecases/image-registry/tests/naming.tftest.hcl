@@ -8,6 +8,26 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_resource "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/00000000-0000-0000-0000-000000000000" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "shared_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-northeast-1" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_resource "aws_kms_key" {
+    defaults = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/11111111-1111-1111-1111-111111111111" }
+  }
 }
 
 variables {
@@ -73,5 +93,91 @@ run "longest_names_fit" {
   assert {
     condition     = length(output.publisher_role_arns["abcdefghijklmnopqrst"]) > 0
     error_message = "上限の長さの project と論理名で plan が通りません。"
+  }
+}
+
+# 鍵は provider の別名 shared_key だけで作る（image-registry/ADR-0201 決定4）。mock の鍵の ID は provider ごとに違い、shared_key の側は 1 が並ぶ。
+run "key_uses_shared_key_provider" {
+  # 鍵の ARN は apply で決まる。provider は mock なので、実資源は作らない。
+  command = apply
+
+  assert {
+    condition     = module.kms.key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/11111111-1111-1111-1111-111111111111"
+    error_message = "鍵が provider の別名 shared_key で作られていません。"
+  }
+}
+
+# ほかの project の token の repository は token から名前を導き、鍵と alias は project から導く1本のままにする（決定2・5）。
+run "project_repositories_names" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      svc = {
+        api = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = output.project_repositories["svc"]["api"].arn == "arn:aws:ecr:ap-northeast-1:123456789012:repository/svc-dev/api"
+    error_message = "ほかの project の token の repository の名前が <token>-<env>/<論理名> になっていません。"
+  }
+
+  assert {
+    condition     = output.project_publisher_role_arns["svc"]["api"] == "arn:aws:iam::123456789012:role/svc-dev-ecr-publish-api"
+    error_message = "ほかの project の token の push の role の名前が <token>-<env>-ecr-publish-<論理名> になっていません。"
+  }
+
+  assert {
+    condition     = output.repositories["api"].arn == "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/api" && output.publisher_role_arns["api"] == "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-api"
+    error_message = "project_repositories を渡すと、project の repository か push の role の名前が変わります。"
+  }
+
+  assert {
+    condition     = module.kms.alias_name == "alias/tabp-dev-ecr"
+    error_message = "project_repositories を渡すと、鍵の alias が project から導かれなくなります。"
+  }
+
+  assert {
+    condition     = toset(keys(module.repository)) == toset(["api", "svc/api"])
+    error_message = "repository の instance のキーが、project の分の論理名と、ほかの token の分の <token>/<論理名> になっていません。"
+  }
+}
+
+# 上限の長さの token と論理名でも、role の名前の上限（64 文字）に収まる。
+run "longest_project_repository_names_fit" {
+  command = plan
+
+  variables {
+    env = "sandbox"
+    project_repositories = {
+      abcdefghijklmnopqrst = {
+        abcdefghijklmnopqrst = {
+          retained_images = 2
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "sandbox-publish"
+          }
+        }
+      }
+    }
+  }
+
+  assert {
+    condition     = length(output.project_publisher_role_arns["abcdefghijklmnopqrst"]["abcdefghijklmnopqrst"]) > 0
+    error_message = "上限の長さの token と論理名で plan が通りません。"
   }
 }

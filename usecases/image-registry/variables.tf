@@ -44,6 +44,43 @@ variable "repositories" {
   }
 }
 
+variable "project_repositories" {
+  description = "共有鍵で暗号化する、ほかの project の token の repository。外のキーは token、内のキーは論理名、値は repositories と同じ形。repository は `<token>-<env>/<論理名>`、push の role は `<token>-<env>-ecr-publish-<論理名>` になる。鍵と alias は project から導く1本で、ここの repository もそれを使う。"
+  type = map(map(object({
+    retained_images = number
+    publisher = object({
+      owner         = string
+      owner_id      = string
+      repository    = string
+      repository_id = string
+      environment   = string
+    })
+  })))
+  default  = {}
+  nullable = false
+
+  validation {
+    condition     = alltrue([for t, _ in var.project_repositories : length(t) <= 20 && can(regex("^[a-z0-9]+$", t))])
+    error_message = "project_repositories のキー（token）は、project と同じく小文字と数字だけの20文字以内にしてください。"
+  }
+
+  # 同じ token は project の repository と名前が重なる。
+  validation {
+    condition     = !contains(keys(var.project_repositories), var.project)
+    error_message = "project_repositories のキー（token）に project と同じ値を使わないでください。project の repository は repositories に渡してください。"
+  }
+
+  validation {
+    condition     = alltrue([for _, rs in var.project_repositories : length(rs) > 0])
+    error_message = "project_repositories の token ごとに、repository を1件以上渡してください。"
+  }
+
+  validation {
+    condition     = alltrue(flatten([for _, rs in var.project_repositories : [for k, _ in rs : length(k) <= 20 && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", k))]]))
+    error_message = "project_repositories の論理名は、repositories と同じく小文字・数字・ハイフンだけの20文字以内で、先頭と末尾を小文字か数字にしてください。"
+  }
+}
+
 variable "github_oidc_provider_arn" {
   description = "このアカウントの GitHub Actions の OIDC provider の ARN（`deployment-identity` の `github_oidc_provider_arn`）。push の role の信頼条件の Principal になる。"
   type        = string

@@ -10,6 +10,20 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "shared_key"
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-northeast-1" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+}
+
 variables {
   project                   = "tabp"
   env                       = "dev"
@@ -119,4 +133,160 @@ run "rejects_role_arn_as_boundary" {
   }
 
   expect_failures = [var.permissions_boundary_arn]
+}
+
+run "rejects_project_repositories_uppercase_token" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      Svc = {
+        api = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+
+  expect_failures = [var.project_repositories]
+}
+
+# token は project と同じ20文字まで。境界の20文字は通り、21文字は拒む。
+run "accepts_project_repositories_token_of_20" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      abcdefghijklmnopqrst = {
+        api = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+}
+
+run "rejects_project_repositories_token_of_21" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      abcdefghijklmnopqrstu = {
+        api = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+
+  expect_failures = [var.project_repositories]
+}
+
+run "rejects_project_repositories_token_equal_to_project" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      tabp = {
+        api = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+
+  expect_failures = [var.project_repositories]
+}
+
+run "rejects_project_repositories_empty_token" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      svc = {}
+    }
+  }
+
+
+  expect_failures = [var.project_repositories]
+}
+
+run "rejects_project_repositories_name_with_slash" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      svc = {
+        "a/b" = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+
+  expect_failures = [var.project_repositories]
+}
+
+run "rejects_project_repositories_name_of_21" {
+  command = plan
+
+  variables {
+    project_repositories = {
+      svc = {
+        abcdefghijklmnopqrstu = {
+          retained_images = 30
+          publisher = {
+            owner         = "example"
+            owner_id      = "1000001"
+            repository    = "go-boilerplate"
+            repository_id = "2000001"
+            environment   = "dev-publish"
+          }
+        }
+      }
+    }
+  }
+
+
+  expect_failures = [var.project_repositories]
 }
