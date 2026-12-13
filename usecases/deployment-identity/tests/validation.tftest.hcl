@@ -1219,3 +1219,17 @@ run "accepts_log_archive_without_any_audit_evidence_source" {
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   }
 }
+
+run "rejects_null_guardduty_finding_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = null }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}

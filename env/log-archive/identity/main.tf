@@ -41,10 +41,7 @@ module "deployment_identity" {
   break_glass_arns        = [local.break_glass_arn]
   management_account_id   = data.aws_organizations_organization.this.master_account_id
   # audit-evidence の Config 用と GuardDuty 用の boundary の送信元（deployment-identity/ADR-0201 決定15）。
-  audit_evidence_sources = {
-    config_account_ids            = [for e in local.config_source_envs : local.account_ids[e]]
-    guardduty_finding_account_ids = local.guardduty_finding_account_ids
-  }
+  audit_evidence_sources = local.audit_evidence_sources
 }
 
 # 送信元の ID は、管理アカウントが RAM で組織へ共有するアカウントの ID の一覧から、完全な ARN で読む（repository-wide/ADR-0605 決定2）。
@@ -59,6 +56,11 @@ locals {
   # GuardDuty の finding の所属アカウント（共有の一覧の全部と管理アカウント）。workload root が audit-evidence の
   # writers.guardduty.finding_account_ids に渡す集合（段2 で渡す）と同じ式にする。
   guardduty_finding_account_ids = toset(values(local.account_ids))
+  # deployment-identity へそのまま渡す。tests/imports.tftest.hcl がこの値の全体を見る。
+  audit_evidence_sources = {
+    config_account_ids            = toset([for e in local.config_source_envs : local.account_ids[e]])
+    guardduty_finding_account_ids = local.guardduty_finding_account_ids
+  }
 }
 
 # repository-wide/ADR-0605 決定1。

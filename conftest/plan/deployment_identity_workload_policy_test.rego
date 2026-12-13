@@ -1398,3 +1398,50 @@ test_violation_audit_pair_without_delete if {
 	some m in msgs
 	contains(m, "への iam:deleterole を許す boundary が []")
 }
+
+# 4つの role を1つずつ対象に、ほかの許可を保ったまま iam:PutRolePermissionsBoundary から組の新しい boundary だけを欠かすと、
+# その組・role・Action と、実際と期待の boundary の集合を名指して落ちる。
+role_pair_cases := [
+	{"pair": "audit-evidence-config", "role": cfg_roles[0], "new": audit_cfg_boundary_arn},
+	{"pair": "audit-evidence-config", "role": cfg_roles[1], "new": audit_cfg_boundary_arn},
+	{"pair": "audit-evidence-guardduty", "role": gd_roles[0], "new": audit_gd_boundary_arn},
+	{"pair": "audit-evidence-guardduty", "role": gd_roles[1], "new": audit_gd_boundary_arn},
+]
+
+all_roles_new := {r: n | some c in role_pair_cases; r := c.role; n := c.new}
+
+per_role_writes(target) := array.concat(
+	[{"Effect": "Allow", "Action": [a | some a in pair_manage_actions; a != "iam:PutRolePermissionsBoundary"], "Resource": [r], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, n]}}} | some r, n in all_roles_new],
+	[{"Effect": "Allow", "Action": "iam:PutRolePermissionsBoundary", "Resource": [r], "Condition": {"StringEquals": {"iam:PermissionsBoundary": put_boundaries(r, n, target)}}} | some r, n in all_roles_new],
+)
+
+put_boundaries(r, _, target) := [audit_boundary_arn] if r == target
+
+put_boundaries(r, n, target) := [audit_boundary_arn, n] if r != target
+
+test_pass_audit_per_role_writes if {
+	count(split_messages(array.concat(array.concat([valid_audit_evidence[0]], per_role_writes("")), [valid_audit_evidence[2]]))) == 0
+}
+
+test_violation_audit_pair_role_missing_new_put_boundary if {
+	every c in role_pair_cases {
+		msgs := split_messages(array.concat(array.concat([valid_audit_evidence[0]], per_role_writes(c.role)), [valid_audit_evidence[2]]))
+		want := sprintf("[PLAN-AWP-02] 組 %s の role %s への iam:putrolepermissionsboundary を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [c.pair, c.role, [audit_boundary_arn], sort([audit_boundary_arn, c.new])])
+		want in msgs
+		count({m | some m in msgs; startswith(m, "[PLAN-AWP-02]")}) == 1
+	}
+}
+
+# boundary_usecases だけを外し、新しい boundary の address を残すと、組に属さない key になって宣言が崩れる。
+test_violation_split_boundaries_without_pairs if {
+	d := json.patch(split_decl, [{"op": "remove", "path": "/workload/boundary_usecases"}])
+	fixture.has(malformed, split_messages_for(split_audit_evidence, d))
+}
+
+split_messages_for(audit_evidence, d) := audit_messages_for(array.concat(audit_world(audit_evidence), split_boundaries), d)
+
+# 宣言した新しい boundary の片方が plan に無いと、その address を名指して落ちる。
+test_violation_split_boundary_missing_in_plan if {
+	msgs := audit_messages_for(array.concat(audit_world(split_audit_evidence), [split_boundaries[0]]), split_decl)
+	fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [audit_gd_boundary_address]), msgs)
+}

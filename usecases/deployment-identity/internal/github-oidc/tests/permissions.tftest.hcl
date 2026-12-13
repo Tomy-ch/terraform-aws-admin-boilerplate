@@ -5417,6 +5417,43 @@ run "audit_evidence_in_log_archive" {
     error_message = "Config 用か GuardDuty 用の boundary の Allow が、別の Bucket、隣の接頭辞、区切りの直前までの key、別の送信元、対象外の Action のどれかに当たります。"
   }
 
+  # 負例の照合式の正例: 許す key は、期待する文の1つにだけ当たる。照合式が常に不一致なら、ここで落ちる。
+  assert {
+    condition = alltrue(flatten([
+      for k, good in {
+        "audit-evidence-config" = [
+          ["LandingBuckets", "s3:ListBucket", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an"],
+          ["LandingObjects", "s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an/AWSLogs/111111111111/Config/x"],
+          ["LandingObjects", "s3:InitiateReplication", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an/AWSLogs/"],
+          ["ReplicateToVault", "s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/111111111111/Config/x"],
+          ["ReplicateToVault", "s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/123456789012/Config/x"],
+          ["ReplicateToVault", "s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/Config/x"],
+          ["ReplicateToVault", "s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/333333333333/Config/x"],
+          ["ReplicateToVault", "s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/444444444444/Config/x"],
+          ["ReplicateToVault", "s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/555555555555/Config/x"],
+        ]
+        "audit-evidence-guardduty" = [
+          ["LandingBuckets", "s3:ListBucket", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an"],
+          ["LandingObjects", "s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/666666666666/GuardDuty/ap-northeast-1/x"],
+          ["LandingObjects", "s3:InitiateReplication", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/x"],
+          ["ReplicateToVault", "s3:ReplicateTags", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/111111111111/GuardDuty/x"],
+          ["ReplicateToVault", "s3:ReplicateTags", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/123456789012/GuardDuty/x"],
+          ["ReplicateToVault", "s3:ReplicateTags", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/x"],
+          ["ReplicateToVault", "s3:ReplicateTags", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/333333333333/GuardDuty/x"],
+          ["ReplicateToVault", "s3:ReplicateTags", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/444444444444/GuardDuty/x"],
+          ["ReplicateToVault", "s3:ReplicateTags", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/555555555555/GuardDuty/x"],
+          ["ReplicateToVault", "s3:ReplicateTags", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/666666666666/GuardDuty/x"],
+        ]
+        } : [
+        for g in good : [
+          for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Sid
+          if st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), g[1]) && anytrue([for r in flatten([st.Resource]) : can(regex("^${replace(replace(replace(r, "/([.+^$()\\[\\]{}|\\\\])/", "\\$1"), "*", ".*"), "?", ".")}$", g[2]))])
+        ] == [g[0]]
+      ]
+    ]))
+    error_message = "Config 用か GuardDuty 用の boundary で、許すべき key が期待する文の1つにだけ当たっていません（負例の照合式が働いていない）。"
+  }
+
   assert {
     condition = [
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]),
@@ -5462,10 +5499,35 @@ run "audit_evidence_config_sources_only" {
   assert {
     condition = (
       keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
-      [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Sid if contains(keys(st), "Sid")]] == [["LandingBuckets", "LandingObjects", "ReplicateToVault", "UseKeysViaS3"], ["UseKeysViaS3"]] &&
-      alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st if st.Effect == "Deny"]) == 6])
+      jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement == concat(
+        [
+          { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an"] },
+          { Sid = "LandingObjects", Effect = "Allow", Action = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an/AWSLogs/*"] },
+          { Sid = "ReplicateToVault", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/111111111111/Config/*"] },
+          {
+            Sid       = "UseKeysViaS3"
+            Effect    = "Allow"
+            Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+            Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+            Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
+          },
+        ],
+        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
+      ) &&
+      jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
+        [
+          {
+            Sid       = "UseKeysViaS3"
+            Effect    = "Allow"
+            Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+            Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+            Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
+          },
+        ],
+        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
+      )
     )
-    error_message = "送信元がConfig だけの入力で、2つの boundary が無いか、3文が送信元のある組だけに置かれていないか、共有の Deny がありません。"
+    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用と、共有の Deny になっていません。"
   }
 }
 
@@ -5485,10 +5547,35 @@ run "audit_evidence_guardduty_source_only" {
   assert {
     condition = (
       keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
-      [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Sid if contains(keys(st), "Sid")]] == [["UseKeysViaS3"], ["LandingBuckets", "LandingObjects", "ReplicateToVault", "UseKeysViaS3"]] &&
-      alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st if st.Effect == "Deny"]) == 6])
+      jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement == concat(
+        [
+          {
+            Sid       = "UseKeysViaS3"
+            Effect    = "Allow"
+            Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+            Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+            Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
+          },
+        ],
+        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
+      ) &&
+      jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
+        [
+          { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an"] },
+          { Sid = "LandingObjects", Effect = "Allow", Action = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/*"] },
+          { Sid = "ReplicateToVault", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/111111111111/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/123456789012/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/333333333333/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/444444444444/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/555555555555/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/666666666666/GuardDuty/*"] },
+          {
+            Sid       = "UseKeysViaS3"
+            Effect    = "Allow"
+            Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+            Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+            Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
+          },
+        ],
+        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
+      )
     )
-    error_message = "送信元がGuardDuty だけの入力で、2つの boundary が無いか、3文が送信元のある組だけに置かれていないか、共有の Deny がありません。"
+    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用と、共有の Deny になっていません。"
   }
 }
 
@@ -5508,10 +5595,32 @@ run "audit_evidence_without_sources" {
   assert {
     condition = (
       keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
-      [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Sid if contains(keys(st), "Sid")]] == [["UseKeysViaS3"], ["UseKeysViaS3"]] &&
-      alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st if st.Effect == "Deny"]) == 6])
+      jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement == concat(
+        [
+          {
+            Sid       = "UseKeysViaS3"
+            Effect    = "Allow"
+            Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+            Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+            Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
+          },
+        ],
+        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
+      ) &&
+      jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
+        [
+          {
+            Sid       = "UseKeysViaS3"
+            Effect    = "Allow"
+            Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
+            Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+            Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
+          },
+        ],
+        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
+      )
     )
-    error_message = "送信元が両方とも無い入力で、2つの boundary が無いか、3文が送信元のある組だけに置かれていないか、共有の Deny がありません。"
+    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用と、共有の Deny になっていません。"
   }
 }
 

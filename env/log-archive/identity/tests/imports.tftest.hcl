@@ -353,10 +353,18 @@ run "audit_evidence_sources_from_shared_ids" {
   command = plan
 
   assert {
-    condition = (
-      [for e in local.config_source_envs : local.account_ids[e]] == ["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"] &&
-      local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
-    )
+    condition = local.audit_evidence_sources == {
+      config_account_ids            = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
+      guardduty_finding_account_ids = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
+    }
     error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は sandbox を含む全部になっていません。"
   }
+
+  # Config の送信元の env の一覧は workload root と同じ字面にし、conftest/hcl/root の RT301 が一致を見る。その宣言が、この root と
+  # workload root の config_source_envs を名指していること（Rego のテストは実際の宣言を読まない）。
+  assert {
+    condition     = length(local.config_source_envs) > 0 && jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals == { dirs = ["env/log-archive", "env/log-archive/identity"], names = { config_source_envs = "env_list" } }
+    error_message = "conftest/hcl/root/decl.json の shared_locals が、log-archive の2つの root の config_source_envs（env_list）を名指していません。"
+  }
 }
+
