@@ -156,8 +156,9 @@ run "guardduty_key_policy_wiring" {
         region             = "ap-northeast-1"
       }
       guardduty = {
-        account_id = "444444444444"
-        detectors  = { "us-east-1" = "bbbb", "ap-northeast-1" = "aaaa" }
+        account_id          = "444444444444"
+        finding_account_ids = ["666666666666", "444444444444"]
+        detectors           = { "us-east-1" = "bbbb", "ap-northeast-1" = "aaaa" }
       }
     }
   }
@@ -189,10 +190,13 @@ run "guardduty_key_policy_wiring" {
       }]
       RolesViaS3ReplicationWrite0 = [["arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication"], {
         StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
-        StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/444444444444/GuardDuty/*"] }
+        StringLike = { "kms:EncryptionContext:aws:s3:arn" = [
+          "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/444444444444/GuardDuty/*",
+          "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/666666666666/GuardDuty/*",
+        ] }
       }]
     }
-    error_message = "証跡の鍵が、GuardDuty の受けの Bucket の複製の role に受けの Bucket の読みと保管庫の GuardDuty の prefix への書き込みを、folder を書く role に folder の key だけを許していません。"
+    error_message = "証跡の鍵が、GuardDuty の受けの Bucket の複製の role に受けの Bucket の読みと保管庫の finding のアカウントごとの GuardDuty の prefix への書き込みを、folder を書く role に委任管理者の folder の key だけを許していません。"
   }
 
   assert {
@@ -303,8 +307,9 @@ run "both_landings_key_policy_wiring" {
       }
       config_source_accounts = ["222222222222"]
       guardduty = {
-        account_id = "444444444444"
-        detectors  = { "ap-northeast-1" = "aaaa" }
+        account_id          = "444444444444"
+        finding_account_ids = ["444444444444"]
+        detectors           = { "ap-northeast-1" = "aaaa" }
       }
     }
   }

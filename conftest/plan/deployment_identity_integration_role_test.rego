@@ -373,7 +373,7 @@ read_repositories := {"Sid": "ReadImageReplicaRepositories", "Effect": "Allow", 
 
 list_repositories := {"Sid": "ListRepositories", "Effect": "Allow", "Action": "ecr:DescribeRepositories", "Resource": registry_listing}
 
-probe_repositories := {"Sid": "ProbeImageReplicaRepositoryDeny", "Effect": "Allow", "Action": ["ecr:BatchDeleteImage", "ecr:PutImage"], "Resource": registry_repositories}
+probe_repositories := {"Sid": "ProbeImageReplicaRepositoryDeny", "Effect": "Allow", "Action": ["ecr:BatchDeleteImage", "ecr:PutImage"], "Resource": registry_repositories, "Condition": ir_resource_tags}
 
 write_registry_roles := {
 	"Sid": "WriteImageReplicaRoles",
@@ -1339,13 +1339,16 @@ test_violation_page_2_statement_differs if {
 		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}})}],
 		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_create_condition, {"StringEquals": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}})}],
 		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_create_condition, {"StringLike": {"aws:ResourceTag/tabp:run": "*"}})}],
-		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"StringLike": {"aws:RequestTag/tabp:run": "it*"}})}],
-		["TagAuditReplicaDeliveries", {"Condition": object.remove(delivery_tag_condition, ["StringEquals"])}],
-		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_tag_condition, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_create_condition, {"StringLike": {"aws:RequestTag/tabp:run": "it*"}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(object.remove(delivery_create_condition, ["StringEquals"]), {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(delivery_create_condition, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(object.remove(delivery_create_condition, ["StringLike"]), {"StringLike": {"aws:RequestTag/tabp:run": "itae*"}, "StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itae*"}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(object.remove(delivery_create_condition, ["StringEquals"]), {"StringEquals": {"aws:RequestTag/tabp:usecase": "audit-evidence"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}})}],
 		["TagAuditReplicaDeliveries", {"Resource": deliveries}],
 		["TagAuditReplicaDeliveries", {"Resource": "*"}],
 		["TagAuditReplicaDeliveries", {"Resource": "arn:aws:logs:*:111111111111:delivery:*"}],
 		["TagAuditReplicaDeliveries", {"Condition": object.union(request_tags, {"ForAnyValue:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})}],
+		["TagAuditReplicaDeliveries", {"Condition": object.union(object.remove(delivery_create_condition, ["ForAllValues:StringEquals"]), {"ForAnyValue:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})}],
 		["PutAuditReplicaDeliverySources", {"Condition": {"ForAllValues:ArnLike": {"logs:LogGeneratingResourceArns": [vault, landing]}}}],
 	] {
 		page_statement_differs(1, c[0], c[1])
@@ -1890,6 +1893,24 @@ test_violation_repository_probe_reaches_resident if {
 	every r in [registry_listing, "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:111111111111:repository/*-sandbox/*"] {
 		x := object.union(probe_repositories, {"Resource": r})
 		fixture.has(registry_resource_message(r), messages_for(input_with_registry(replaced(page_3, "ProbeImageReplicaRepositoryDeny", x))))
+	}
+}
+
+# 拒否を確かめる文は、資源の tag の対で限る。条件を外す、両方か片方を IfExists にする、片方の key を外す、別の usecase や広い run の値に
+# すると一覧の外。
+test_violation_repository_probe_without_resource_tags if {
+	every c in [
+		{},
+		{"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itir*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
+		{"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itir*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
+		{"StringLike": {"aws:ResourceTag/tabp:run": "itir*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
+		{"StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
+		{"StringLike": {"aws:ResourceTag/tabp:run": "itir*"}},
+		{"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
+		{"StringLike": {"aws:ResourceTag/tabp:run": "itir*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}},
+	] {
+		x := object.union(object.remove(probe_repositories, ["Condition"]), {"Condition": c})
+		fixture.has(registry_page_message("07"), messages_for(input_with_registry(replaced(page_3, "ProbeImageReplicaRepositoryDeny", x))))
 	}
 }
 

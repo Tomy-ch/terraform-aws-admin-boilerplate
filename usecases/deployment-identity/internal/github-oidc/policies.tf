@@ -1099,9 +1099,7 @@ locals {
     },
   ] : s if local.ec2_report]
   # deployment-identity/ADR-0201 決定5。
-  ec2_report_deny_statements = [for s in [
-    { Sid = "DenyEc2ReportChange", Effect = "Deny", Action = "*", Resource = [local.ec2_report_input.role_arn, local.ec2_report_input.bucket_arn, "${local.ec2_report_input.bucket_arn}/*"] },
-  ] : s if local.ec2_report]
+  ec2_report_protected_arns = local.ec2_report ? [local.ec2_report_input.role_arn, local.ec2_report_input.bucket_arn, "${local.ec2_report_input.bucket_arn}/*"] : []
 
   governance_wildcard_write_actions = [
     "iam:DeleteAccountPasswordPolicy",
@@ -1976,7 +1974,7 @@ locals {
     { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/*" },
     # 複数の種類の policy が拒むとき、AWS が報せる理由は1つで、どれかは決まっていない。許可が無いと、複製の repository policy の
     # 明示の Deny が拒んだことを見分けられない。
-    { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = local.image_registry_replica_repository_arn },
+    { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = local.image_registry_replica_repository_arn, Condition = local.replica_key_tag_condition["image-registry"] },
     {
       Sid       = "WriteImageReplicaRoles"
       Effect    = "Allow"
@@ -2319,16 +2317,17 @@ locals {
 
   # Config の検証の role（deployment-identity/ADR-0201 決定25）。account-baseline の検証の fixture が、Config の recorder・delivery channel・
   # retention configuration・service-linked role と、配信先の Bucket・鍵・alias を作り、消す。
-  config_replica_name         = trimsuffix(local.replica_name_prefix["account-baseline"], "-")
-  config_replica_recorder_arn = "arn:${data.aws_partition.current.partition}:config:${local.baseline_arn_suffix}:configuration-recorder/${local.config_replica_name}/*"
-  config_replica_bucket_arn   = "arn:${data.aws_partition.current.partition}:s3:::${local.config_replica_name}-config-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
-  config_replica_alias_arn    = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.config_replica_name}-config"
-  # リージョンごとの文。ARN の region は `*` にして、DenyConfigOutsideRegions で repository-wide/ADR-0209 決定8 の使うリージョンに限る。
+  config_replica_name          = trimsuffix(local.replica_name_prefix["account-baseline"], "-")
+  config_replica_recorder_arns = [for r in local.used_regions : "arn:${data.aws_partition.current.partition}:config:${r}:${data.aws_caller_identity.current.account_id}:configuration-recorder/${local.config_replica_name}/*"]
+  config_replica_bucket_arn    = "arn:${data.aws_partition.current.partition}:s3:::${local.config_replica_name}-config-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
+  config_replica_alias_arn     = "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.config_replica_name}-config"
+  # リージョンごとの文。recorder の ARN は repository-wide/ADR-0209 決定8 の使うリージョンを並べる。Resource が `"*"` の文は、
+  # DenyConfigOutsideRegions で使うリージョンに限る。
   # delivery channel と retention configuration の Action と ListConfigurationRecorders は resource type を持たない
   # （Service Authorization Reference）ので、1つの Action を1つの文にして `"*"` で与える（決定1）。
   config_replica_regional_statements = [
-    { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_replica_recorder_arn },
-    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"], Resource = local.config_replica_recorder_arn },
+    { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_replica_recorder_arns },
+    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"], Resource = local.config_replica_recorder_arns },
     # 作る前の確かめは、名前に依らずに recorder の有無を読む。
     { Sid = "ListConfigRecorders", Effect = "Allow", Action = "config:ListConfigurationRecorders", Resource = "*" },
     { Sid = "ReadDeliveryChannels", Effect = "Allow", Action = "config:DescribeDeliveryChannels", Resource = "*" },
@@ -2427,29 +2426,29 @@ locals {
     ["sts:AssumeRoot"],
   )
 
-  # apply の role の Deny（deployment-identity/ADR-0201 決定5）。
-  bootstrap_deny_statements = concat([
-    { Sid = "DenyIdentityChange", Effect = "Deny", Action = "*", Resource = concat(local.ci_arn_patterns, [aws_iam_openid_connect_provider.github.arn]) },
-    { Sid = "DenyIdentityStateChange", Effect = "Deny", Action = "*", Resource = [local.identity_state_key, "${local.identity_state_key}.tflock"] },
-    { Sid = "DenyStateBucketChange", Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-    { Sid = "DenyStateVersionDeletion", Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-    { Sid = "DenyPlanOutputChange", Effect = "Deny", Action = "*", Resource = [var.plan_output_bucket_arn, "${var.plan_output_bucket_arn}/*"] },
-    { Sid = "DenyApplyOutputBucketChange", Effect = "Deny", Action = "*", Resource = var.apply_output_bucket_arn },
-    { Sid = "DenyApplyOutputChange", Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
+  # apply の role と boundary が共有する Deny（deployment-identity/ADR-0201 決定5・15）。boundary を決定21 の 90% に収めるため、
+  # Sid を付けず、Action が "*" で条件の無い拒否は Resource を1つの文に連ねる。
+  bootstrap_deny_statements = [
+    {
+      Effect = "Deny"
+      Action = "*"
+      Resource = concat(
+        local.ci_arn_patterns, [aws_iam_openid_connect_provider.github.arn],
+        [local.identity_state_key, "${local.identity_state_key}.tflock"],
+        [var.plan_output_bucket_arn, "${var.plan_output_bucket_arn}/*", var.apply_output_bucket_arn],
+        [for p in local.break_glass_arn_prefixes : "${p}*"],
+        # Identity Center が管理アカウントに作る role と SAML provider。path と名前の接頭辞は Identity Center が固定で付ける。
+        local.management ? [local.identity_center_principals_parameter_arn, "${local.iam_arn_prefix}:role/aws-reserved/sso.amazonaws.com/*", "${local.iam_arn_prefix}:saml-provider/AWSSSO_*"] : [],
+        local.ec2_report_protected_arns,
+      )
+    },
+    { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
+    { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
+    { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
     # kms:* にすると、Key Policy が role を名指して許す暗号操作まで塞ぐ。
-    { Sid = "DenyStateAndOutputKeyChange", Effect = "Deny", Action = local.state_key_administration_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-    { Sid = "DenyGovernanceChange", Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
-    { Sid = "DenyBreakGlassChange", Effect = "Deny", Action = "*", Resource = [for p in local.break_glass_arn_prefixes : "${p}*"] },
-    ], [for s in [
-      { Sid = "DenyIdentityCenterPrincipalsChange", Effect = "Deny", Action = "*", Resource = local.identity_center_principals_parameter_arn },
-      # Identity Center が管理アカウントに作る role と SAML provider。path と名前の接頭辞は Identity Center が固定で付ける。
-      {
-        Sid      = "DenyIdentityCenterRoleChange"
-        Effect   = "Deny"
-        Action   = "*"
-        Resource = ["${local.iam_arn_prefix}:role/aws-reserved/sso.amazonaws.com/*", "${local.iam_arn_prefix}:saml-provider/AWSSSO_*"]
-      },
-  ] : s if local.management], local.ec2_report_deny_statements)
+    { Effect = "Deny", Action = local.state_key_administration_actions, Resource = [var.state_key_arn, var.output_key_arn] },
+    { Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
+  ]
 
   statements = {
     plan = concat(
@@ -2565,7 +2564,7 @@ resource "aws_iam_role_policy" "apply_identity" {
       error_message = "output_key_arn が、role と同じ partition・リージョン・アカウントの鍵ではありません。"
     }
 
-    # apply の role の DenyBreakGlassChange は path の pattern なので、その外の ARN には効かない。
+    # apply の role の break-glass の Deny は path の pattern なので、その外の ARN には効かない。
     precondition {
       condition     = length(var.break_glass_arns) > 0 && alltrue([for a in var.break_glass_arns : anytrue([for p in local.break_glass_arn_prefixes : startswith(a, p)])])
       error_message = "break_glass_arns が空か、role と同じ partition・アカウントの、path が /break-glass/ の IAM user・group・role の ARN ではありません。"

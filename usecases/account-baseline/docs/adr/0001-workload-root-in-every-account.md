@@ -76,7 +76,7 @@ AWS SRA は、Config と Access Analyzer をアカウントの onboarding と ba
 
 各アカウントの workload root と、その apply の role の権限が要る。管理アカウントの password policy の持ち主は `organization-baseline` のままである。
 
-メンバーの apply の role は password policy を書ける。deployment-identity/ADR-0201 (enumerated-permissions) 決定5 の `DenyGovernanceChange` は、password policy の更新を管理アカウントでだけ拒む。
+メンバーの apply の role は password policy を書ける。deployment-identity/ADR-0201 (enumerated-permissions) 決定5 の統制の Deny は、password policy の更新を管理アカウントでだけ拒む。
 
 ## 見直し条件
 
