@@ -82,13 +82,16 @@ properties_with(trusts, reads) := {
 	"Policies": [{"PolicyName": "bootstrap-read", "PolicyDocument": {"Version": "2012-10-17", "Statement": reads}}],
 }
 
-stack_set_with(attrs, props) := change("module.b.aws_cloudformation_stack_set.this", "aws_cloudformation_stack_set", object.union({
-	"name": "tabp-bootstrap-read",
-	"description": "Read-only role for bootstrapping member accounts",
-	"permission_model": "SERVICE_MANAGED",
-	"auto_deployment": [{"enabled": true, "retain_stacks_on_account_removal": false}],
-	"template_body": json.marshal({"AWSTemplateFormatVersion": "2010-09-09", "Resources": {"BootstrapReadRole": {"Type": "AWS::IAM::Role", "Properties": props}}}),
-}, attrs))
+stack_set_with(attrs, props) := change("module.b.aws_cloudformation_stack_set.this", "aws_cloudformation_stack_set", object.union(
+	{
+		"name": "tabp-bootstrap-read",
+		"description": "Read-only role for bootstrapping member accounts",
+		"permission_model": "SERVICE_MANAGED",
+		"auto_deployment": [{"enabled": true, "retain_stacks_on_account_removal": false}],
+		"template_body": json.marshal({"AWSTemplateFormatVersion": "2010-09-09", "Resources": {"BootstrapReadRole": {"Type": "AWS::IAM::Role", "Properties": props}}}),
+	},
+	attrs,
+))
 
 instances_with(target) := instances_in(target, ["ap-northeast-1"])
 
@@ -462,6 +465,57 @@ test_violation_role_managed_policy if {
 
 read_violation(s, prefix) if {
 	fixture.has(prefix, messages(rcs(stack_set_with({}, properties([trust], [read, s])), instances_with(root_target), valid_bootstrap_scp, protect(pattern), valid_plan_role)))
+}
+
+# 払い出しの契約の parameter の読み（organization-baseline/ADR-0203 決定4）。
+contract_read := {"Sid": "ReadServiceContract", "Effect": "Allow", "Action": ["ssm:GetParameter", "ssm:ListTagsForResource"], "Resource": {"Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tabp/deployment-identity/service-contract"}}
+
+contract_describe := {"Sid": "DescribeServiceContract", "Effect": "Allow", "Action": "ssm:DescribeParameters", "Resource": "*", "Condition": {"StringEquals": {"aws:RequestedRegion": {"Ref": "AWS::Region"}}}}
+
+contract_messages(reads) := messages(rcs(stack_set_with({}, properties([trust], array.concat([read], reads))), instances_with(root_target), valid_bootstrap_scp, protect(pattern), valid_plan_role))
+
+test_no_violation_contract_reads if {
+	msgs := contract_messages([contract_read, contract_describe])
+	not fixture.has("[PLAN-BR-03]", msgs)
+}
+
+test_violation_contract_other_parameter if {
+	every arn in [
+		"arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tabp/deployment-identity/*",
+		"arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/tabp/organization-baseline/account-ids",
+		"arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/other/deployment-identity/service-contract",
+		"arn:${AWS::Partition}:ssm:${AWS::Region}:111111111111:parameter/tabp/deployment-identity/service-contract",
+	] {
+		s := json.patch(contract_read, [{"op": "replace", "path": "/Resource", "value": {"Fn::Sub": arn}}])
+		fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role の文 ReadServiceContract", contract_messages([s, contract_describe]))
+	}
+}
+
+test_violation_contract_read_wildcard_resource if {
+	s := json.patch(contract_read, [{"op": "replace", "path": "/Resource", "value": "*"}])
+	fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role の文 ReadServiceContract", contract_messages([s, contract_describe]))
+}
+
+test_violation_contract_write if {
+	every action in ["ssm:PutParameter", "ssm:DeleteParameter", "ssm:AddTagsToResource", "ssm:GetParameters", "ssm:*"] {
+		s := json.patch(contract_read, [{"op": "replace", "path": "/Action", "value": ["ssm:GetParameter", action]}])
+		fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role の文 ReadServiceContract", contract_messages([s, contract_describe]))
+	}
+}
+
+test_violation_describe_without_region if {
+	every s in [
+		object.remove(contract_describe, ["Condition"]),
+		json.patch(contract_describe, [{"op": "replace", "path": "/Condition", "value": {"StringEquals": {"aws:RequestedRegion": "us-east-1"}}}]),
+		json.patch(contract_describe, [{"op": "replace", "path": "/Condition", "value": {"StringLike": {"aws:RequestedRegion": {"Ref": "AWS::Region"}}}}]),
+		json.patch(contract_describe, [{"op": "replace", "path": "/Action", "value": ["ssm:DescribeParameters", "ssm:GetParameter"]}]),
+	] {
+		fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role の文 DescribeServiceContract", contract_messages([contract_read, s]))
+	}
+}
+
+test_violation_contract_read_without_describe if {
+	fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role が払い出しの契約の parameter を読むのに", contract_messages([contract_read]))
 }
 
 test_violation_statement_deny_effect if {

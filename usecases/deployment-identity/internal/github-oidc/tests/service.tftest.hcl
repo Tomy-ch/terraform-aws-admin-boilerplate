@@ -625,6 +625,25 @@ run "service_ci_roles" {
     error_message = "boundary が本リポジトリの state と CI の構成物か、boundary の解除を拒んでいません。"
   }
 
+  # boundary の Allow は、3つの role の inline policy の Allow をそれぞれ、条件の無い1文か同じ文で包む（包まれた文を落としても上限が
+  # 役割の権限を削らない）。
+  assert {
+    condition = alltrue(flatten([for _, rp in aws_iam_role_policy.service : [for st in jsondecode(rp.policy).Statement : anytrue([
+      for b in jsondecode(aws_iam_policy.service_boundary[0].policy).Statement : b.Effect == "Allow" && (
+        jsonencode(b) == jsonencode({ for k, v in st : k => v if k != "Sid" }) ||
+        !contains(keys(b), "Condition") && length(setsubtract(toset(flatten([st.Action])), toset(flatten([b.Action])))) == 0 && length(setsubtract(toset(flatten([st.Resource])), toset(flatten([b.Resource])))) == 0
+      )
+    ])]]))
+    error_message = "boundary の Allow が、サービス基盤の CI の role の inline policy の Allow を包んでいません。"
+  }
+
+  # 包まれた文（plan の state の読み取りと lock の一覧）は boundary に重ねない。
+  assert {
+    condition     = length([for b in jsondecode(aws_iam_policy.service_boundary[0].policy).Statement : b if b.Effect == "Allow" && contains(flatten([b.Action]), "s3:ListBucket")]) == 1
+    error_message = "boundary に、条件の無い state の一覧の文に包まれる lock の一覧の文が残っています。"
+  }
+
+
   # 契約の parameter の共通の5項目は、引き渡しの出力と同じ値（repository-wide/ADR-0605 決定7・8）。
   assert {
     condition     = { for k, v in jsondecode(aws_ssm_parameter.service_contract[0].value) : k => v if contains(["account_id", "role_arns", "state_bucket", "state_key_arn", "contract_version"], k) } == output.service_handoff

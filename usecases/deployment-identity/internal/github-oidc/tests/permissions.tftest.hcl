@@ -3532,6 +3532,13 @@ run "policy_length_image_registry" {
     ])
     error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
+
+  # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と CI の boundary（6,144 文字）を、入力の境界で
+  # 上限の 90% に収める（deployment-identity/ADR-0201 決定21、ADR-0003 決定3-5）。
+  assert {
+    condition     = length(aws_iam_role_policy.service) == 3 && alltrue([for p in values(aws_iam_role_policy.service) : length(p.policy) <= 9216]) && length(aws_iam_policy.service_boundary) == 1 && alltrue([for p in aws_iam_policy.service_boundary : length(p.policy) <= 5529])
+    error_message = "サービス基盤の CI の inline policy か boundary が無いか、上限の 90% を超えています: partition=${data.aws_partition.current.partition} ${join(", ", concat([for k, p in aws_iam_role_policy.service : "${k}=${length(p.policy)}"], [for p in aws_iam_policy.service_boundary : "boundary=${length(p.policy)}"]))}"
+  }
 }
 
 run "policy_length_image_registry_aws" {
@@ -3707,6 +3714,13 @@ run "policy_length_image_registry_aws" {
       ] : [for s in jsondecode(p).Statement : s.Sid if contains(["ReadChatbotServiceLinkedRole", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole"], s.Sid)]
     ] == [["ReadChatbotServiceLinkedRole"], ["CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole"], ["ReadChatbotServiceLinkedRole"]]
     error_message = "aws の partition の境界の入力で、長さを測る plan・apply-identity の inline policy、manage、workload の読み取りの policy に、aws でだけ置く Chatbot の service-linked role の文が入っていません。"
+  }
+
+  # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と CI の boundary（6,144 文字）を、入力の境界で
+  # 上限の 90% に収める（deployment-identity/ADR-0201 決定21、ADR-0003 決定3-5）。
+  assert {
+    condition     = length(aws_iam_role_policy.service) == 3 && alltrue([for p in values(aws_iam_role_policy.service) : length(p.policy) <= 9216]) && length(aws_iam_policy.service_boundary) == 1 && alltrue([for p in aws_iam_policy.service_boundary : length(p.policy) <= 5529])
+    error_message = "サービス基盤の CI の inline policy か boundary が無いか、上限の 90% を超えています: partition=${data.aws_partition.current.partition} ${join(", ", concat([for k, p in aws_iam_role_policy.service : "${k}=${length(p.policy)}"], [for p in aws_iam_policy.service_boundary : "boundary=${length(p.policy)}"]))}"
   }
 }
 

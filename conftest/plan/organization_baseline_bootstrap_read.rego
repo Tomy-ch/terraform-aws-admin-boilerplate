@@ -195,7 +195,64 @@ read_verbs := ["get", "list", "describe"]
 deny contains msg if {
 	some s in read_statements
 	not read_only_statement(s)
-	msg := sprintf("[PLAN-BR-03] 立ち上げの読み取りの role の文 %v が、S3・KMS・IAM の wildcard の無い読み取りの Action を、置き先のアカウントの Resource に許す Allow だけの形ではありません", [object.get(s, "Sid", "")])
+	msg := sprintf("[PLAN-BR-03] 立ち上げの読み取りの role の文 %v が、S3・KMS・IAM の wildcard の無い読み取りの Action を置き先のアカウントの Resource に許す Allow か、払い出しの契約の parameter の読みの2つの文の形ではありません", [object.get(s, "Sid", "")])
+}
+
+# 払い出しの契約（organization-baseline/ADR-0203 決定4）。GetParameter と ListTagsForResource は置き先の parameter の完全な ARN に、
+# DescribeParameters は resource-level の権限を持たないので Resource "*" に置き、region を stack instance の region に限る。
+contract_arn := `^arn:\$\{AWS::Partition\}:ssm:\$\{AWS::Region\}:\$\{AWS::AccountId\}:parameter/([a-z0-9][a-z0-9-]*)/deployment-identity/service-contract$`
+
+contract_actions := {"ssm:getparameter", "ssm:listtagsforresource"}
+
+describe_condition := {"StringEquals": {"aws:RequestedRegion": {"Ref": "AWS::Region"}}}
+
+# CI の role の pattern（<project>-*-ci-*）の project。契約の parameter の path の project と照らす。
+projects := {m[1] |
+	some s in read_statements
+	some r in lib.as_array(object.get(s, "Resource", []))
+	is_object(r)
+	is_string(r["Fn::Sub"])
+	m := regex.find_all_string_submatch_n(`:role/([a-z0-9][a-z0-9-]*)-\*-ci-\*$`, r["Fn::Sub"], 1)[0]
+}
+
+read_only_statement(s) if {
+	object.keys(s) == {"Sid", "Effect", "Action", "Resource"}
+	s.Effect == "Allow"
+	count(lib.as_array(s.Action)) > 0
+	every a in lib.as_array(s.Action) {
+		is_string(a)
+		lower(a) in contract_actions
+	}
+	every r in lib.as_array(s.Resource) {
+		is_object(r)
+		object.keys(r) == {"Fn::Sub"}
+		is_string(r["Fn::Sub"])
+		m := regex.find_all_string_submatch_n(contract_arn, r["Fn::Sub"], 1)
+		count(m) == 1
+		m[0][1] in projects
+	}
+}
+
+read_only_statement(s) if {
+	object.keys(s) == {"Sid", "Effect", "Action", "Resource", "Condition"}
+	s.Effect == "Allow"
+	lib.lower_all(s.Action) == ["ssm:describeparameters"]
+	s.Resource == "*"
+	s.Condition == describe_condition
+}
+
+# DescribeParameters は構成物の ARN ごとの照合（PLAN-BR-07）に現れないので、契約の読みがあるのに region を限った文が無い形を落とす。
+deny contains msg if {
+	some a in read_actions
+	a in contract_actions
+	not describe_statement_present
+	msg := "[PLAN-BR-03] 立ち上げの読み取りの role が払い出しの契約の parameter を読むのに、aws:RequestedRegion を stack instance の region に限った ssm:DescribeParameters の文がありません"
+}
+
+describe_statement_present if {
+	some s in read_statements
+	read_only_statement(s)
+	lib.lower_all(s.Action) == ["ssm:describeparameters"]
 }
 
 read_only_statement(s) if {

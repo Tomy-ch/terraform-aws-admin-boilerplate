@@ -67,8 +67,18 @@ locals {
   # CI の boundary（deployment-identity/ADR-0003 決定5）。Allow の上限は3つの role の inline policy の Allow の和。Deny は、本リポジトリの
   # 3つの Bucket とその object と2本の鍵（読み取りと復号を含む）、bootstrap・統制・前提の構成物と本リポジトリの CI の role の変更、
   # この boundary の policy の変更と boundary の解除。
-  # 文の形が役割ごとに違うので、Sid を外した JSON の文字列で重なりを除く。
-  service_boundary_allow = distinct(flatten([for _, sts in local.service_ci_statements : [for st in sts : jsonencode({ for k, v in st : k => v if k != "Sid" })]]))
+  # 文の形が役割ごとに違うので、Sid を外した JSON の文字列で重なりを除く。条件の無い別の文が Action と Resource の両方で包む文は、
+  # 上限として足すものが無いので落とす（boundary の上限の 90%。deployment-identity/ADR-0201 決定21）。
+  service_boundary_candidates = distinct(flatten([for _, sts in local.service_ci_statements : [for st in sts : jsonencode({ for k, v in st : k => v if k != "Sid" })]]))
+  service_boundary_sets = [for j in local.service_boundary_candidates : {
+    json      = j
+    actions   = toset(flatten([jsondecode(j).Action]))
+    resources = toset(flatten([jsondecode(j).Resource]))
+    open      = !contains(keys(jsondecode(j)), "Condition")
+  }]
+  service_boundary_allow = [for a in local.service_boundary_sets : a.json if !anytrue([
+    for b in local.service_boundary_sets : b.open && b.json != a.json && length(setsubtract(a.actions, b.actions)) == 0 && length(setsubtract(a.resources, b.resources)) == 0
+  ])]
   service_boundary_deny = [
     {
       Effect = "Deny"
