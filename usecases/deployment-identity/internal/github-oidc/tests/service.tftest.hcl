@@ -14,6 +14,21 @@ mock_provider "aws" {
   }
 }
 
+override_resource {
+  target = aws_iam_policy.service_boundary["plan"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target = aws_iam_policy.service_boundary["apply"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-apply-boundary" }
+}
+
+override_resource {
+  target = aws_iam_policy.service_boundary["unlock"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-unlock-boundary" }
+}
+
 variables {
   replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
   name_prefix                  = "tabp-dev"
@@ -36,7 +51,7 @@ variables {
   }
   provision_service     = true
   service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
-  service_state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+  service_state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
 }
 
 run "service_in_dev" {
@@ -615,7 +630,7 @@ run "service_ci_roles" {
 
   assert {
     condition = { for k, r in aws_iam_role.service : k => [r.name, r.permissions_boundary, r.max_session_duration] } == {
-      for k in ["plan", "apply", "unlock"] : k => ["tabp-dev-ci-service-${k}", "arn:aws:iam::111111111111:policy/mock", 3600]
+      for k in ["plan", "apply", "unlock"] : k => ["tabp-dev-ci-service-${k}", "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-${k}-boundary", 3600]
     }
     error_message = "3つの role の名前・boundary・セッションの上限が期待と違います。"
   }
@@ -665,7 +680,7 @@ run "service_ci_roles" {
 
   # 3つの role に役割ごとの boundary を1つずつ付ける（deployment-identity/ADR-0003 決定5）。
   assert {
-    condition = { for k, r in aws_iam_role.service : k => r.permissions_boundary } == { for k in ["plan", "apply", "unlock"] : k => aws_iam_policy.service_boundary[k].arn } && {
+    condition = { for k, r in aws_iam_role.service : k => r.permissions_boundary } == { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-${k}-boundary" } && {
     for k, b in aws_iam_policy.service_boundary : k => b.name } == { for k in ["plan", "apply", "unlock"] : k => "tabp-dev-ci-service-${k}-boundary" }
     error_message = "サービス基盤の CI の role に、その役割の boundary が付いていません。"
   }
@@ -713,6 +728,20 @@ run "service_ci_roles" {
 
   # 契約の parameter の共通の5項目は、引き渡しの出力と同じ値（repository-wide/ADR-0605 決定7・8）。
   assert {
+    condition = jsondecode(aws_ssm_parameter.service_contract[0].value) == {
+      account_id             = "111111111111"
+      role_arns              = { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${k}" }
+      state_bucket           = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
+      state_key_arn          = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
+      contract_version       = "1"
+      oidc_provider_arn      = aws_iam_openid_connect_provider.github.arn
+      push_role_boundary_arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry"
+      output_buckets         = { plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }
+    }
+    error_message = "契約の parameter の値が期待と違います。"
+  }
+
+  assert {
     condition     = { for k, v in jsondecode(aws_ssm_parameter.service_contract[0].value) : k => v if contains(["account_id", "role_arns", "state_bucket", "state_key_arn", "contract_version"], k) } == output.service_handoff
     error_message = "契約の parameter の共通の5項目が、引き渡しの出力と違います。"
   }
@@ -722,7 +751,7 @@ run "service_ci_roles" {
       account_id       = "111111111111"
       role_arns        = { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${k}" }
       state_bucket     = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
-      state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+      state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
       contract_version = "1"
     }
     error_message = "引き渡しの値が期待と違います。"

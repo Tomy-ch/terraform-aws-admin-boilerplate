@@ -132,6 +132,13 @@ test_violation_crypto_in_service_boundary_other_shapes if {
 		json.patch(via_s3_service, [{"op": "remove", "path": "/Condition/StringLike"}]),
 		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["*"]}]),
 		json.patch(via_s3_service, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:Encrypt"]}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Resource", "value": "*"}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Resource", "value": ["arn:aws:kms:ap-northeast-1:123456789012:key/*"]}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": ["s3.ap-northeast-1.amazonaws.com"]}]),
+		json.patch(via_s3_service, [{"op": "add", "path": "/Condition/StringEquals/kms:CallerAccount", "value": "123456789012"}]),
+		json.patch(via_s3_service, [{"op": "add", "path": "/Condition/Bool", "value": {"aws:SecureTransport": "true"}}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": []}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::svc-tfstate/*", "*"]}]),
 	] {
 		rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [s]})
 		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
@@ -406,4 +413,11 @@ test_violation_malformed_element_does_not_exempt if {
 	msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.cross_account_key_readers as [{"address": reader_address, "sid": "DecryptArchiveViaS3", "x": 1}]
 	fixture.has("[PLAN-IAM-04] data.policy_plan.cross_account_key_readers[0]", msgs)
 	count([m | some m in msgs; contains(m, "KMS の暗号操作 kms:decrypt")]) == 1
+}
+
+# 役割の key を持たない boundary の address（index の誤り）を宣言しても、例外にならない。
+test_violation_crypto_in_service_boundary_with_other_index if {
+	other := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"read\"]"
+	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
 }

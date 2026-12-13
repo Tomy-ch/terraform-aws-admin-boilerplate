@@ -2010,3 +2010,9 @@ test_pass_provisioned_bucket_all_denied if {
 	not strict_msg(svc_bucket_arn) in msgs
 	not strict_msg(sprintf("%s/*", [svc_bucket_arn])) in msgs
 }
+
+# 宣言の契約の parameter の型は、払い出しの4つの env に限った strict の target（deployment-identity/ADR-0003 決定6・9）。env を1つ落とすか
+# strict を外すと、その env の parameter の欠落か読み取りの Deny の抜けが黙って通る。
+test_declared_contract_parameter_type if {
+	data.policy_plan.deployment_identity.apply_role.bootstrap.types.aws_ssm_parameter == {"class": "target", "envs": ["dev", "prd", "sandbox", "stg"], "strict": true}
+}

@@ -810,3 +810,18 @@ test_violation_member_accounts_none if {
 }
 
 member_slr_policy_only := member_managed_policy([member_slr_statement])
+
+# 契約の parameter の project は、bootstrap-read の role の名前の project に限る。role の名前を別の project にすると、その project の
+# parameter だけを許す。
+test_contract_project_from_role_name if {
+	props := json.patch(properties([trust], [read, json.patch(contract_read, [{"op": "replace", "path": "/Resource", "value": {"Fn::Sub": "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/acme/deployment-identity/service-contract"}}]), contract_describe]), [{"op": "replace", "path": "/RoleName", "value": "acme-bootstrap-read"}])
+	not fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role の文 ReadServiceContract", messages(rcs(stack_set_with({}, props), instances_with(root_target), valid_bootstrap_scp, protect(pattern), valid_plan_role)))
+	tabp := json.patch(properties([trust], [read, contract_read, contract_describe]), [{"op": "replace", "path": "/RoleName", "value": "acme-bootstrap-read"}])
+	fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role の文 ReadServiceContract", messages(rcs(stack_set_with({}, tabp), instances_with(root_target), valid_bootstrap_scp, protect(pattern), valid_plan_role)))
+}
+
+# role の名前が <project>-bootstrap-read の形でなければ、契約の parameter の読みを許さない。
+test_violation_contract_role_name_without_project if {
+	props := json.patch(properties([trust], [read, contract_read, contract_describe]), [{"op": "replace", "path": "/RoleName", "value": "bootstrap-reader"}])
+	fixture.has("[PLAN-BR-03] 立ち上げの読み取りの role の文 ReadServiceContract", messages(rcs(stack_set_with({}, props), instances_with(root_target), valid_bootstrap_scp, protect(pattern), valid_plan_role)))
+}
