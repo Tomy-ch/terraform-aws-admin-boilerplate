@@ -17,10 +17,7 @@ import (
 // typeRoleAttachment は、role への個別の managed policy の付与。
 const typeRoleAttachment = "aws_iam_role_policy_attachment"
 
-var (
-	errAppliedInput = xerrors.New("apply の後の state の JSON を読めません")
-	errAppliedEmpty = xerrors.New("宣言（policy_structures）に、構造を持つ policy が1つもありません")
-)
+var errAppliedInput = xerrors.New("apply の後の state の JSON を読めません")
 
 type appliedOptions struct {
 	state   string
@@ -164,14 +161,19 @@ func checkAppliedPermissions(o appliedOptions, out io.Writer, d deps) error {
 	return nil
 }
 
-// appliedFindings は、宣言（policy_structures）の policy ごとに、実際の本文と付与を照らす。宣言の policy が1つも無ければ
-// errAppliedEmpty（何も見ずに通さない）。構造の resource・key の欠落と、宣言に無い key も NG にする。
+// appliedFindings は、宣言（policy_structures）の policy ごとに、実際の本文と付与を照らす。宣言の policy が1つも無ければ、
+// 構造の resource が state に無いことを照らす。構造の resource・key の欠落と、宣言に無い key も NG にする。
 func appliedFindings(q *query, resources []stateResource, structures structureDecl, n names) ([]appliedFinding, error) {
+	idx := slices.IndexFunc(resources, func(r stateResource) bool { return r.address == structures.structure })
+
 	if len(structures.policies) == 0 {
-		return nil, errAppliedEmpty
+		if idx >= 0 {
+			return []appliedFinding{{line: "構造を持つ policy の宣言が無いのに、構造（" + structures.structure + "）が state に在る", ng: true}}, nil
+		}
+
+		return []appliedFinding{{line: "構造を持つ policy の宣言が無く、構造（" + structures.structure + "）も state に無い"}}, nil
 	}
 
-	idx := slices.IndexFunc(resources, func(r stateResource) bool { return r.address == structures.structure })
 	if idx < 0 {
 		return []appliedFinding{{line: "構造の resource が state に無い", ng: true}}, nil
 	}

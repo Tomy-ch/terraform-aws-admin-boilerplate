@@ -235,15 +235,34 @@ func Test_checkAppliedPermissions(t *testing.T) {
 		assert.Contains(t, out, "NG  role tabp-admin-ci-plan の policy "+appliedPolicyName+": 種類=実際の付与が無い")
 	})
 
-	t.Run("宣言の policy が1つも無ければ、何も見ずに通さない", func(t *testing.T) {
+	t.Run("宣言の policy が1つも無く、構造も state に無ければ、IAM を読まずに通る", func(t *testing.T) {
 		t.Parallel()
 
 		f := &fakeAWS{t: t}
 		empty := `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{}}}}}`
 
-		err := checkAppliedPermissions(opts, &bytes.Buffer{}, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: empty}))
+		var out bytes.Buffer
 
-		require.ErrorIs(t, err, errAppliedEmpty)
+		err := checkAppliedPermissions(opts, &out, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: empty}))
+
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), "ok  構造を持つ policy の宣言が無く、構造（s）も state に無い\n")
+		assert.Contains(t, out.String(), "# 結果: 1 件のうち NG 0 件\n")
+		assert.Empty(t, f.calls)
+	})
+
+	t.Run("宣言の policy が1つも無いのに、構造が state に在れば落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t}
+		empty := `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"` + structureAddress + `","policies":{}}}}}`
+
+		var out bytes.Buffer
+
+		err := checkAppliedPermissions(opts, &out, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: empty}))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out.String(), "NG  構造を持つ policy の宣言が無いのに、構造（"+structureAddress+"）が state に在る\n")
 	})
 
 	t.Run("読める宣言のファイルに policy_structures が無ければ errPlanPermDecl", func(t *testing.T) {
@@ -343,8 +362,9 @@ func Test_appliedFindings(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, got, 3, "本文の1件と、2つの role への付与の2件")
 
-	_, err = appliedFindings(newQuery(f.fn, testRegion), resources, structureDecl{}, n)
-	require.ErrorIs(t, err, errAppliedEmpty)
+	got, err = appliedFindings(newQuery(f.fn, testRegion), resources, structureDecl{structure: decl.structure}, n)
+	require.NoError(t, err)
+	assert.Equal(t, []appliedFinding{{line: "構造を持つ policy の宣言が無いのに、構造（" + decl.structure + "）が state に在る", ng: true}}, got)
 }
 
 func Test_appliedPolicy(t *testing.T) {
