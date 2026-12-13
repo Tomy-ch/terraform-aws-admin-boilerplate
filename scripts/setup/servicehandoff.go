@@ -190,7 +190,8 @@ func secretsUpdated(gh ghFunc, repo, env string) (map[string]time.Time, error) {
 
 // setServiceHandoff は、h を env の3つの environment に置く。値は gh の標準入力で渡し、出力にも引数にも出さない。書き込みの
 // 失敗と、書いた後に更新の時刻が進まないことは、environment と secret の名前と成否だけを出す（gh の出力は出さない）。全件を
-// 試してから、失敗の数で落とす。check に渡す時刻（書き込みの前に読んだ時刻）を出す。
+// 試してから、失敗の数で落とす。15 件すべてを確かめられたときだけ、check に渡す基準の時刻（書いた後に読み直した更新の
+// 時刻のうち最も早いもの）を出す。
 func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env string) error {
 	if err := handoffTarget(o); err != nil {
 		return err
@@ -263,7 +264,7 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 		}
 	}
 
-	if !baseline.IsZero() {
+	if len(failed) == 0 {
 		fmt.Fprintf(t.out, "確認の基準の時刻: %s（置いた secret の更新の時刻のうち最も早いもの。service-handoff-check の SINCE に渡します）\n",
 			baseline.UTC().Format(time.RFC3339))
 	}
@@ -328,7 +329,7 @@ func setServiceHandoffEntry(o options, c *client, t *terminal) error {
 	}
 
 	if err := c.read(&caller, "sts", "get-caller-identity"); err != nil {
-		return quietAWS("sts get-caller-identity", err)
+		return quietHandoffAWS("sts get-caller-identity", err)
 	}
 
 	if !accountID.MatchString(caller.Account) {
@@ -343,7 +344,7 @@ func setServiceHandoffEntry(o options, c *client, t *terminal) error {
 	}
 
 	if err := c.read(&p, "ssm", "get-parameter", "--name", handoffParameterName(o.project)); err != nil {
-		return quietAWS("ssm get-parameter", err)
+		return quietHandoffAWS("ssm get-parameter", err)
 	}
 
 	if p.Parameter.Type != "String" {
@@ -385,6 +386,21 @@ func handoffTarget(o options) error {
 	}
 
 	return nil
+}
+
+// quietHandoffAWS は、aws の失敗・起動の失敗・読めない応答を、センチネルと操作の名前（失敗なら code）だけにする。
+// 読めない応答の文は応答の字面を含みうる。
+func quietHandoffAWS(op string, err error) error {
+	switch {
+	case xerrors.Is(err, errAWSFailed):
+		return quietAWS(op, err)
+	case xerrors.Is(err, errAWSResponse):
+		return xerrors.Wrap(errAWSResponse, "aws "+op)
+	case xerrors.Is(err, errAWSStart):
+		return xerrors.Wrap(errAWSStart, "aws "+op)
+	}
+
+	return err
 }
 
 // quietGH は、gh の失敗を操作の名前だけにする。runGH のエラーは gh の stderr の1行目を含み、宛先や値の手がかりを

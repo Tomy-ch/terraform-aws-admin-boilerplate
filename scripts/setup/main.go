@@ -76,7 +76,7 @@
 //	                       state を読めないことを確かめる。資格情報のアカウントは、Bucket の名前（env とアカウントを含む）が
 //	                       在ることでだけ確かめる（-usecase・-env・-deny-profiles。-region はその identity root の region）
 //	service-handoff-set    サービス基盤への引き渡し: 払い出しの契約の parameter から、受け側の3つの environment に secret を gh で置く（-env・-repo）
-//	service-handoff-check  サービス基盤への引き渡しの確認: 受け側の3つの environment に、管理する5つの secret がそろう（-env・-repo、-since は省ける）
+//	service-handoff-check  サービス基盤への引き渡しの確認: 受け側の3つの environment に、管理する5つの secret がそろう（-env・-repo、-since は必須で set が出した基準の時刻）
 //	member-env-secrets     メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID）を gh で置く（-environments・-repo。在れば -replace のときだけ置き直す）
 //
 // 入口（bootstrap の手順書。資格情報は bootstrap の一時 IAM user）:
@@ -274,6 +274,8 @@ type entry struct {
 	needsEnvironments bool
 	// needsRepo は、-environments を受けずに -repo を必ず受けるか（service-handoff- の入口）。
 	needsRepo bool
+	// quietCaller は、書き込みの前提の確認の aws の失敗を、センチネルと操作の名前だけにするか。
+	quietCaller bool
 	// needsTarget は、-env か -ou のちょうど1つを受けるか（-env は needsEnv の代わりにここで受ける）。
 	needsTarget   bool
 	needsReportID bool
@@ -474,7 +476,7 @@ var entries = map[string]entry{
 		},
 	},
 	"service-handoff-set": {
-		writes: []string{"gh secret set"}, account: true, needsEnv: true, needsRepo: true,
+		writes: []string{"gh secret set"}, account: true, needsEnv: true, needsRepo: true, quietCaller: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return setServiceHandoffEntry(o, c, t)
 		},
@@ -1024,6 +1026,10 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 		}
 
 		if err := check(c, profile, out); err != nil {
+			if e.quietCaller {
+				return quietHandoffAWS("sts get-caller-identity", err)
+			}
+
 			return err
 		}
 	}

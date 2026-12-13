@@ -566,7 +566,7 @@ func Test_setServiceHandoff(t *testing.T) {
 		assert.Equal(t, 14, strings.Count(out, "✅"))
 	})
 
-	t.Run("set が出した基準の時刻を check に渡せば成功し、置けなかった1件があれば check がそれを挙げる", func(t *testing.T) {
+	t.Run("set が出した基準の時刻を check に渡せば成功し、1件でも置けなければ基準の時刻を出さない", func(t *testing.T) {
 		t.Parallel()
 
 		baseline := func(out string) time.Time {
@@ -587,16 +587,14 @@ func Test_setServiceHandoff(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, checkServiceHandoff(hoOptions(), &bytes.Buffer{}, g.fn(), "dev", baseline(out)))
 
+		// 置けなかった項目の前の時刻が、最初に置けた項目の更新と同じ秒でも、基準の時刻を出さない。
 		g2 := newHandoffGH(t).filled("dev", hoOld)
+		g2.secrets["dev-service-unlock"]["SERVICE_CONTRACT_VERSION"] = testNow.Add(time.Second)
 		g2.failSet["dev-service-unlock SERVICE_CONTRACT_VERSION"] = true
 
 		out2, err := run(t, hoOptions(), g2, "tabp\n")
 		require.ErrorIs(t, err, errHandoffWrite)
-
-		err = checkServiceHandoff(hoOptions(), &bytes.Buffer{}, g2.fn(), "dev", baseline(out2))
-		require.ErrorIs(t, err, errHandoffMissing)
-		assert.Contains(t, err.Error(), "dev-service-unlock SERVICE_CONTRACT_VERSION の更新が")
-		assert.Equal(t, 1, strings.Count(err.Error(), "より前のまま"))
+		assert.NotContains(t, out2, "確認の基準の時刻")
 	})
 
 	t.Run("1つの set が落ちても残りを置き、errHandoffWrite で名前と成否だけを出して gh の出力を出さない", func(t *testing.T) {
@@ -963,5 +961,70 @@ func Test_quietGH(t *testing.T) {
 
 		err := quietGH("op", errNotAllowed)
 		assert.Equal(t, errNotAllowed, err)
+	})
+}
+
+func Test_quietHandoffAWS(t *testing.T) {
+	t.Parallel()
+
+	for name, sentinel := range map[string]error{"読めない応答": errAWSResponse, "起動の失敗": errAWSStart} {
+		t.Run(name+"は、センチネルと操作の名前だけにして字面を落とす", func(t *testing.T) {
+			t.Parallel()
+
+			err := quietHandoffAWS("ssm get-parameter", xerrors.Wrap(sentinel, hoLeak))
+			require.ErrorIs(t, err, sentinel)
+			assert.Contains(t, err.Error(), "aws ssm get-parameter")
+			assert.NotContains(t, err.Error(), "LEAK-MARKER")
+		})
+	}
+
+	t.Run("aws の失敗は、code と操作の名前だけにする", func(t *testing.T) {
+		t.Parallel()
+
+		err := quietHandoffAWS("ssm get-parameter", xerrors.Wrap(errAWSFailed, "An error occurred (AccessDenied) when calling the GetParameter operation: "+hoLeak))
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.NotContains(t, err.Error(), "LEAK-MARKER")
+	})
+
+	t.Run("ほかのエラーはそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, errHandoff, quietHandoffAWS("op", errHandoff))
+	})
+}
+
+func Test_serviceHandoffEntryDiagnostics(t *testing.T) {
+	t.Parallel()
+
+	args := []string{"service-handoff-set", "-project", testProject, "-region", testRegion, "-env", "dev", "-repo", testRepo}
+
+	t.Run("run から起動して前提の確認の STS が落ちても、aws の診断の文を出さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{"sts get-caller-identity": fail(t, "An error occurred (ExpiredToken) when calling the GetCallerIdentity operation: "+hoLeak)})
+		g := newHandoffGH(t)
+		d := testDeps(f, "tabp\n", nil)
+		d.gh = g.fn()
+
+		var out bytes.Buffer
+
+		err := run(args, &out, d)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.NotContains(t, err.Error(), "LEAK-MARKER")
+		assert.NotContains(t, out.String(), "LEAK-MARKER")
+		assert.Empty(t, g.calls)
+	})
+
+	t.Run("parameter の応答が JSON として壊れていれば errAWSResponse で、応答の字面を出さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := hoWorld(t, ok(`{"Parameter":{"Value":LEAK-MARKER}}`))
+		g := newHandoffGH(t)
+		d := testDeps(f, "tabp\n", nil)
+		d.gh = g.fn()
+
+		err := run(args, &bytes.Buffer{}, d)
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, err.Error(), "LEAK-MARKER")
+		assert.Empty(t, g.calls)
 	})
 }
