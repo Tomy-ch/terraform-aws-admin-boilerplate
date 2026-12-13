@@ -8,6 +8,11 @@
     },
     "workload_bound": {
       "security-tooling": "security"
+    },
+    "service_provisioning": {
+      "envs": ["dev", "prd", "sandbox", "stg"],
+      "backend": "state-backend",
+      "identity": "deployment-identity"
     }
   }
 }

@@ -294,6 +294,11 @@ test_RT005_deny_count_mismatch if {
 # fixture_cases は fixtures の txtar のケース名すべて。ケースが欠けるか空なら、それを使うテストが空振りしないよう、ここで落とす。
 fixture_cases := {
 	"RT002_allow_reads_every_module_and_backend",
+	"RT301_deny_provision_values",
+	"RT302_deny_names_not_from_backend",
+	"RT302_deny_no_service",
+	"RT302_deny_two_backends",
+	"svc_tree",
 	"RT002_deny_no_root",
 	"RT003_allow_override_outside_root",
 	"RT003_deny_override",
