@@ -1,0 +1,270 @@
+package main
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+const structureAddress = oidcPrefix + structuresName
+
+// structureDoc は、構造の input の1つの policy（Resource は配列）。
+func structureDoc(resources ...any) map[string]any {
+	return map[string]any{"Version": "2012-10-17", "Statement": []any{
+		map[string]any{"Sid": "Read", "Effect": "Allow", "Action": "organizations:DescribeOrganizationalUnit", "Resource": resources},
+	}}
+}
+
+func decodeAny(t *testing.T, s string) any {
+	t.Helper()
+
+	var v any
+	require.NoError(t, json.Unmarshal([]byte(s), &v))
+
+	return v
+}
+
+func Test_createdOrganizationResources(t *testing.T) {
+	t.Parallel()
+
+	changes := []planChange{
+		{typ: "aws_organizations_organizational_unit", actions: []string{"create"}},
+		{typ: "aws_organizations_account", actions: []string{"delete", "create"}},
+		{typ: "aws_organizations_policy", actions: []string{"update"}},
+		{typ: "aws_iam_policy", actions: []string{"create"}},
+	}
+
+	assert.Equal(t, 2, createdOrganizationResources(changes), "作る OU と置換で作るアカウントだけを数え、更新と組織の外の型は数えない")
+	assert.Equal(t, 0, createdOrganizationResources(nil))
+}
+
+func Test_policyStructure(t *testing.T) {
+	t.Parallel()
+
+	policy := planChange{address: oidcPrefix + "aws_iam_policy.governance_read_3[0]", typ: typeManagedPolicy}
+	structure := planChange{address: structureAddress, typ: typeTerraformData}
+
+	t.Run("同じ module の構造と、resource の名前の key を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, key, ok := policyStructure([]planChange{structure}, policy)
+
+		require.True(t, ok)
+		assert.Equal(t, structureAddress, got.address)
+		assert.Equal(t, "governance_read_3", key)
+	})
+
+	t.Run("別の module の構造は使わない", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, ok := policyStructure([]planChange{{address: "module.other." + structuresName, typ: typeTerraformData}}, policy)
+
+		assert.False(t, ok)
+	})
+
+	t.Run("managed policy でなければ構造を探さない", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, ok := policyStructure([]planChange{structure}, planChange{address: oidcPrefix + `aws_iam_role_policy.this["plan"]`, typ: typeRolePolicy})
+
+		assert.False(t, ok)
+	})
+}
+
+func Test_structureInput(t *testing.T) {
+	t.Parallel()
+
+	doc := structureDoc("a")
+	s := planChange{after: map[string]any{"input": map[string]any{"governance_read_3": doc}}, unknown: map[string]any{"input": map[string]any{"governance_read_3": map[string]any{"x": true}}}}
+
+	input, unknown, ok := structureInput(s, "governance_read_3")
+	require.True(t, ok)
+	assert.Equal(t, doc, input)
+	assert.Equal(t, map[string]any{"x": true}, unknown)
+
+	_, _, ok = structureInput(s, "other")
+	assert.False(t, ok, "key が無ければ読めない")
+
+	_, _, ok = structureInput(planChange{}, "governance_read_3")
+	assert.False(t, ok, "削除される構造は読めない")
+}
+
+func Test_sameDocument(t *testing.T) {
+	t.Parallel()
+
+	doc := structureDoc("a")
+
+	assert.True(t, sameDocument(`{"Statement":[{"Action":"organizations:DescribeOrganizationalUnit","Effect":"Allow","Resource":["a"],"Sid":"Read"}],"Version":"2012-10-17"}`, doc), "key の順によらず同じ値なら同じ")
+	assert.False(t, sameDocument(`{"Statement":[{"Action":"organizations:DescribeOrganizationalUnit","Effect":"Allow","Resource":["b"],"Sid":"Read"}],"Version":"2012-10-17"}`, doc), "Resource が違えば違う")
+	assert.False(t, sameDocument(`x`, doc), "JSON でなければ違う")
+}
+
+func Test_structuredDocument(t *testing.T) {
+	t.Parallel()
+
+	addr := oidcPrefix + "aws_iam_policy.governance_read_3[0]"
+
+	t.Run("決まらない Resource の要素を除き、除いた数を返す", func(t *testing.T) {
+		t.Parallel()
+
+		doc, pending, reason := structuredDocument(structureDoc("a", nil), map[string]any{"Statement": []any{map[string]any{"Resource": []any{false, true}}}}, 1, addr)
+
+		require.Empty(t, reason)
+		assert.Equal(t, 1, pending)
+		assert.Equal(t, decodeAny(t, `{"Version":"2012-10-17","Statement":[{"Sid":"Read","Effect":"Allow","Action":"organizations:DescribeOrganizationalUnit","Resource":["a"]}]}`), decodeAny(t, doc))
+	})
+
+	t.Run("Resource がすべて決まらない文は除く", func(t *testing.T) {
+		t.Parallel()
+
+		doc, pending, reason := structuredDocument(structureDoc(nil), map[string]any{"Statement": []any{map[string]any{"Resource": []any{true}}}}, 1, addr)
+
+		require.Empty(t, reason)
+		assert.Equal(t, 1, pending)
+		assert.Equal(t, decodeAny(t, `{"Version":"2012-10-17","Statement":[]}`), decodeAny(t, doc))
+	})
+
+	for name, tc := range map[string]struct {
+		input   map[string]any
+		unknown any
+		created int
+		want    string
+	}{
+		"構造の全体が決まらない":      {structureDoc("a"), true, 1, addr + " の構造が plan で決まらない"},
+		"Version が決まらない":   {structureDoc("a"), map[string]any{"Version": true}, 1, addr + " の構造の Version が plan で決まらない"},
+		"Statement が決まらない": {structureDoc("a"), map[string]any{"Statement": true}, 1, addr + " の構造の Statement が plan で決まらない"},
+		"文が決まらない":          {structureDoc("a"), map[string]any{"Statement": []any{true}}, 1, addr + " の構造の文 0 が plan で決まらない"},
+		"Action が決まらない": {structureDoc("a"), map[string]any{"Statement": []any{map[string]any{"Action": true}}}, 1,
+			addr + " の構造の文 0 の Action が plan で決まらない"},
+		"Condition が決まらない": {structureDoc("a"), map[string]any{"Statement": []any{map[string]any{"Condition": map[string]any{"x": true}}}}, 1,
+			addr + " の構造の文 0 の Condition が plan で決まらない"},
+		"Resource が配列でないのに決まらない": {map[string]any{"Statement": []any{map[string]any{"Resource": nil}}}, map[string]any{"Statement": []any{map[string]any{"Resource": true}}}, 1,
+			addr + " の構造の文 0 の Resource が、要素ごとに決まる配列ではない"},
+		"決まらない要素の数が作る資源の数を超える": {structureDoc(nil, nil), map[string]any{"Statement": []any{map[string]any{"Resource": []any{true, true}}}}, 1,
+			addr + " の構造の文 0 の決まらない Resource が 2 個で、この plan で作る組織の資源の 1 個を超える"},
+		"作る資源が無いのに決まらない": {structureDoc(nil), map[string]any{"Statement": []any{map[string]any{"Resource": []any{true}}}}, 0,
+			addr + " の構造の文 0 の決まらない Resource が 1 個で、この plan で作る組織の資源の 0 個を超える"},
+		"Statement が配列でない": {map[string]any{"Statement": "x"}, nil, 1, addr + " の構造の Statement が配列ではない"},
+		"文が object でない":    {map[string]any{"Statement": []any{"x"}}, nil, 1, addr + " の構造の文 0 が object ではない"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, _, reason := structuredDocument(tc.input, tc.unknown, tc.created, addr)
+
+			assert.Equal(t, tc.want, reason)
+		})
+	}
+}
+
+func Test_knownResources(t *testing.T) {
+	t.Parallel()
+
+	st := map[string]any{"Resource": []any{"a", nil, "c"}}
+
+	known, dropped, reason := knownResources(st, map[string]any{"Resource": []any{false, true, false}}, "p", 0)
+	require.Empty(t, reason)
+	assert.Equal(t, []any{"a", "c"}, known)
+	assert.Equal(t, 1, dropped)
+
+	known, dropped, reason = knownResources(st, nil, "p", 0)
+	require.Empty(t, reason)
+	assert.Equal(t, []any{"a", nil, "c"}, known, "決まらない位置が無ければ、そのまま返す")
+	assert.Zero(t, dropped)
+
+	_, _, reason = knownResources(st, map[string]any{"Resource": []any{true}}, "p", 0)
+	assert.Equal(t, "p の構造の文 0 の Resource が、要素ごとに決まる配列ではない", reason, "数が合わなければ読めない")
+
+	_, _, reason = knownResources(st, map[string]any{"Resource": []any{false, "x", true}}, "p", 0)
+	assert.Equal(t, "p の構造の文 0 の Resource の要素 1 が、要素ごとに決まる値ではない", reason)
+}
+
+func Test_asMap(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, map[string]any{"a": true}, asMap(map[string]any{"a": true}))
+	assert.Nil(t, asMap(true))
+}
+
+func Test_elementAt(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, true, elementAt([]any{false, true}, 1))
+	assert.Nil(t, elementAt([]any{false}, 1), "範囲の外は nil")
+	assert.Nil(t, elementAt(true, 0), "配列でなければ nil")
+}
+
+func Test_cloneWith(t *testing.T) {
+	t.Parallel()
+
+	m := map[string]any{"a": 1, "b": 2}
+	got := cloneWith(m, "b", 3)
+
+	assert.Equal(t, map[string]any{"a": 1, "b": 3}, got)
+	assert.Equal(t, 2, m["b"], "元の map を変えない")
+}
+
+func Test_pendingElements(t *testing.T) {
+	t.Parallel()
+
+	n := newNames(verifyOptions{project: testProject, region: testRegion}, testAccount)
+	policies := map[string]rolePolicies{n.plan: {pending: 2}, n.applyIdentity: {pending: 3}, "other": {pending: 9}}
+
+	assert.Equal(t, 5, pendingElements(policies, n), "CI の role の分だけを足す")
+}
+
+func Test_roleDocuments_structure(t *testing.T) {
+	t.Parallel()
+
+	n := newNames(verifyOptions{project: testProject, region: testRegion}, testAccount)
+	role := n.roleName(n.plan)
+	unknownBody := setAfter(`{"name":"tabp-admin-ci-apply-workload-read"}`, `{"policy":true}`)
+	structure := func(input map[string]any, unknown string) map[string]any {
+		return planRC(structuresName, typeTerraformData, `["update"]`, jsonOf(map[string]any{"input": map[string]any{"workload_read": input}}), unknown)
+	}
+	createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
+	createdOU["address"] = "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"New\"]"
+	oneUnknown := `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`
+
+	t.Run("本文が決まらず、決まらないのが作る OU の ARN の要素だけなら、決まる部分を文書にする", func(t *testing.T) {
+		t.Parallel()
+
+		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), structure(structureDoc("a", nil), oneUnknown), createdOU)
+		got := roleDocuments(mustChanges(t, changes), n, role, false)
+
+		require.Empty(t, got.unresolved)
+		assert.Equal(t, 1, got.pending)
+		assert.Contains(t, got.docs, `{"Statement":[{"Action":"organizations:DescribeOrganizationalUnit","Effect":"Allow","Resource":["a"],"Sid":"Read"}],"Version":"2012-10-17"}`)
+	})
+
+	for name, tc := range map[string]struct {
+		changes []map[string]any
+		want    string
+	}{
+		"作る資源が無いのに Resource が決まらない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), structure(structureDoc("a", nil), oneUnknown)),
+			oidcPrefix + "aws_iam_policy.workload_read の構造の文 0 の決まらない Resource が 1 個で、この plan で作る組織の資源の 0 個を超える"},
+		"Action が決まらない（由来の分からない unknown）": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			structure(structureDoc("a"), `{"input":{"workload_read":{"Statement":[{"Action":true}]}}}`), createdOU),
+			oidcPrefix + "aws_iam_policy.workload_read の構造の文 0 の Action が plan で決まらない"},
+		"本文が決まり、構造と違う": {append(identityPlanChanges(), structure(structureDoc("b"), `{}`)),
+			oidcPrefix + "aws_iam_policy.workload_read の本文と構造（" + structureAddress + "）が同じ値ではない"},
+		"構造の input に policy の key が無ければ、構造を持たない policy として今までどおり決められない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			planRC(structuresName, typeTerraformData, `["update"]`, `{"input":{"other":{}}}`, `{}`), createdOU),
+			oidcPrefix + "aws_iam_policy.workload_read の文書が plan で決まらない"},
+		"構造が削除され、本文が決まらない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			planRC(structuresName, typeTerraformData, `["delete"]`, `null`, `{}`), createdOU),
+			oidcPrefix + "aws_iam_policy.workload_read の構造（" + structureAddress + "）の input を読めない"},
+		"構造が無ければ、今までどおり決められない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), createdOU),
+			oidcPrefix + "aws_iam_policy.workload_read の文書が plan で決まらない"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := roleDocuments(mustChanges(t, tc.changes), n, role, false)
+
+			assert.Equal(t, tc.want, got.unresolved)
+		})
+	}
+}

@@ -285,6 +285,9 @@ type rolePolicies struct {
 	managed    []string
 	unresolved string
 	deferred   string
+	// pending は、構造（structure.go）から本文を組んだときに除いた、作る組織の資源の ARN の要素の数。apply の後の確かめと、
+	// 次の plan の確かめが見る。
+	pending int
 }
 
 // planDocuments は、CI の role ごとの文書。outputKey が真なら、出力の鍵の ARN を policy に持つ plan・apply・apply-identity の
@@ -339,6 +342,9 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 		return c.typ == typeRolePolicy || (c.typ == typeManagedPolicy && c.owner("name") == n.roleName(n.applyIdentity+"-manage"))
 	}
 
+	created := createdOrganizationResources(changes)
+	pending := 0
+
 	document := func(c planChange) (string, string) {
 		if outputKey && c.after != nil && c.unknownAt("policy") && holdsKey(c) {
 			deferred = append(deferred, c.address)
@@ -346,7 +352,38 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 			return "", ""
 		}
 
-		return planDocument(c)
+		doc, reason := planDocument(c)
+
+		s, key, ok := policyStructure(changes, c)
+		if !ok || (s.after != nil && at(s.after, "input", key) == nil) {
+			return doc, reason
+		}
+
+		input, unknown, ok := structureInput(s, key)
+		if !ok {
+			return "", c.address + " の構造（" + s.address + "）の input を読めない"
+		}
+
+		if reason == "" {
+			if !sameDocument(doc, input) {
+				return "", c.address + " の本文と構造（" + s.address + "）が同じ値ではない"
+			}
+
+			return doc, ""
+		}
+
+		if c.after == nil || !c.unknownAt("policy") {
+			return "", reason
+		}
+
+		d, n, r := structuredDocument(input, unknown, created, c.address)
+		if r != "" {
+			return "", r
+		}
+
+		pending += n
+
+		return d, ""
 	}
 
 	for _, c := range []planChange{exclusive[0], attachments[0]} {
@@ -421,10 +458,10 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 	slices.Sort(managed)
 
 	if len(deferred) > 0 {
-		return rolePolicies{docs: docs, managed: managed, deferred: strings.Join(deferred, "、") + " の文書が plan で決まらない"}
+		return rolePolicies{docs: docs, managed: managed, deferred: strings.Join(deferred, "、") + " の文書が plan で決まらない", pending: pending}
 	}
 
-	return rolePolicies{docs: docs, managed: managed}
+	return rolePolicies{docs: docs, managed: managed, pending: pending}
 }
 
 // identityCenterPlanned は、plan の後に IAM Identity Center の permission set か割当の resource（mode が managed）が
@@ -731,6 +768,11 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 
 	n := newNames(verifyOptions{project: o.project, region: o.region}, account)
 	policies := planDocuments(changes, n, outputKey)
+
+	// 構造から本文を組んだ policy の、除いた要素は、apply の後と次の plan で確かめる（structure.go）。
+	if pending := pendingElements(policies, n); pending > 0 {
+		fmt.Fprintf(out, "# 作る組織の資源の ARN の要素 %d 個を、apply の後と次の plan の確かめへ送った（本文の決まる部分は、この plan で確かめる）\n", pending)
+	}
 
 	if !slices.ContainsFunc(n.ciRoles(), func(role string) bool { return policies[role].unresolved == "" && policies[role].deferred == "" }) {
 		var reasons []string
