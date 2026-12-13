@@ -1464,13 +1464,16 @@ locals {
   # iam:TagRole の条件。iam:TagRole は iam:PermissionsBoundary を受けず、tag を伴う CreateRole が要する。名前の合う既存の role の、
   # ほかの値の tag を上書きさせない。
   replica_tag_role_condition = { for u, c in local.replica_request_tag_condition : u => merge(c, local.replica_read_tag_condition[u]) }
-  # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件は必須にし、run と usecase の tag の対は、その usecase の値で
-  # IfExists で照らす。対は usecase ごとの文に置き、別の usecase の接頭辞と名前の組に一致させない。
+  # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件と、run と usecase の tag の対を、その usecase の値で必須にする。
+  # 対は usecase ごとの文に置き、別の usecase の接頭辞と名前の組に一致させない。
   replica_key_property_condition = {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
   }
-  replica_owned_key_condition = { for u, c in local.replica_read_tag_condition : u => merge(local.replica_key_property_condition, c) }
+  replica_owned_key_condition = { for u, c in local.replica_key_tag_condition : u => merge(c, {
+    StringEquals = merge(local.replica_key_property_condition.StringEquals, c.StringEquals)
+    Bool         = local.replica_key_property_condition.Bool
+  }) }
   # 既存の鍵の管理と、alias 操作の鍵の側。
   replica_key_manage_actions = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
   # CreateKey の Tags が要する kms:TagResource の条件（決定13 の改定候補）。鍵の4条件と、要求の tag の対と key の閉じと、資源の

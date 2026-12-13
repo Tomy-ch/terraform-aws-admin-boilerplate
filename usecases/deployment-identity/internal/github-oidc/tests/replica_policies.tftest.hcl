@@ -146,10 +146,9 @@ run "replica_policies_in_sandbox" {
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "iton*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
           }
         },
         {
@@ -170,10 +169,9 @@ run "replica_policies_in_sandbox" {
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "iton*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
           }
         },
         {
@@ -403,10 +401,9 @@ run "replica_policies_in_sandbox" {
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itst*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itst*" }
           }
         },
         {
@@ -511,10 +508,9 @@ run "replica_policies_in_sandbox" {
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itir*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "image-registry" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itir*" }
           }
         },
         {
@@ -535,10 +531,9 @@ run "replica_policies_in_sandbox" {
           Action   = "kms:ListGrants"
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itir*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "image-registry" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itir*" }
           }
         },
         {
@@ -790,10 +785,9 @@ run "replica_policies_in_sandbox" {
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itae*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itae*" }
           }
         },
         {
@@ -1432,10 +1426,9 @@ run "ops_notification_follows_inputs" {
         Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
         Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
         Condition = {
-          StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-          Bool                 = { "kms:MultiRegion" = "false" }
-          StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
-          StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          Bool         = { "kms:MultiRegion" = "false" }
+          StringLike   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
         }
       },
       {
@@ -1456,10 +1449,9 @@ run "ops_notification_follows_inputs" {
         Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:DescribeKey", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
         Resource = "arn:aws:kms:us-east-1:111111111111:key/*"
         Condition = {
-          StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-          Bool                 = { "kms:MultiRegion" = "false" }
-          StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
-          StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          Bool         = { "kms:MultiRegion" = "false" }
+          StringLike   = { "aws:ResourceTag/tabp:run" = "zzopszz*" }
         }
       },
       {
@@ -1887,10 +1879,9 @@ run "replica_policy_length" {
         Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
         Resource = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*"
         Condition = {
-          StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-          Bool                 = { "kms:MultiRegion" = "false" }
-          StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "iton*" }
-          StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "ops-notification" }
+          Bool         = { "kms:MultiRegion" = "false" }
+          StringLike   = { "aws:ResourceTag/tabp:run" = "iton*" }
         }
       },
       {
@@ -1976,10 +1967,9 @@ run "replica_policy_length" {
         "arn:aws-us-gov:kms:us-isof-south-1:123456789012:alias/itstitst*-security-sec-guardduty-dlq",
       ], null],
       ["ManageFindingReplicaKeys", "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*", {
-        StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-        Bool                 = { "kms:MultiRegion" = "false" }
-        StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
-        StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+        StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+        Bool         = { "kms:MultiRegion" = "false" }
+        StringLike   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
       }],
       ["TagFindingReplicaKeys", "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/*", {
         StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "security-tooling", "aws:ResourceTag/tabp:usecase" = "security-tooling" }
