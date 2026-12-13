@@ -13,9 +13,11 @@ test_RT301_allow_same_locals if {
 	count(with_id(denies_with(fx("RT301_allow_same_locals"), listed_of(fx("RT301_allow_same_locals")), counts_of(fx("RT301_allow_same_locals")), shared_decl), "RT001")) == 0
 }
 
-# 宣言が shared_locals を持たなければ、locals を読まない。
-test_RT301_allow_without_declaration if {
-	count(with_id(denies(fx("RT301_deny_order_mismatch")), "RT301")) == 0
+# 宣言から shared_locals を消すと、RT301 が何も比べないまま通らないよう、RT001 で落とす。
+test_RT001_deny_missing_shared_locals if {
+	d := object.remove(fixture_decl, ["shared_locals"])
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "shared_locals が無いか")
 }
 
 test_RT301_deny_order_mismatch if {
@@ -56,10 +58,10 @@ test_RT301_deny_wrong_type if {
 	contains(m, "local.guardduty_source_env が、env のリテラル")
 }
 
-# 退化した入力: 両方の root から local を消すと、両方を名指して落ちる。
+# 退化した入力: どちらの root にも無い local を名指すと、両方の root を名指して落ちる。
 test_RT301_deny_absent_in_every_root if {
 	msgs := with_id(denies_with(ok_tree, listed_of(ok_tree), counts_of(ok_tree), shared_decl), "RT301")
-	count(msgs) == 4
+	count({m | some m in msgs; contains(m, "guardduty_source_env がちょうど1つではありません（0 個）")}) == 2
 }
 
 test_RT001_deny_shared_locals_single_dir if {

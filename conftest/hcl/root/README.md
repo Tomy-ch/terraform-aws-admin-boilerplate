@@ -23,7 +23,7 @@ Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tal
 
 | ID | 意味 | 直し方 |
 | --- | --- | --- |
-| `RT001` | 宣言（`decl.json`）の形が違う。`management_env` が env の名前でない、`usecases` がオブジェクトでない、値が `bootstrap` と `control` のどちらでもない、`bootstrap` の usecase が無い、`workload_bound` がオブジェクトでないか空か値が env の名前でない、同じ usecase を `usecases` と `workload_bound` の両方に置く、`shared_locals` が `dirs`（2つ以上の重複の無い root のディレクトリ）と `names`（local の名前から `env` か `env_list` への空でない対応）だけを持つオブジェクトでない、未知の鍵を持つ | 宣言を直す |
+| `RT001` | 宣言（`decl.json`）の形が違う。`management_env` が env の名前でない、`usecases` がオブジェクトでない、値が `bootstrap` と `control` のどちらでもない、`bootstrap` の usecase が無い、`workload_bound` がオブジェクトでないか空か値が env の名前でない、同じ usecase を `usecases` と `workload_bound` の両方に置く、`shared_locals` が無いか、`dirs`（2つ以上の重複の無い root のディレクトリ）と `names`（local の名前から `env` か `env_list` への空でない対応）だけを持つオブジェクトでない、未知の鍵を持つ | 宣言を直す |
 | `RT002` | 構成ファイルか root が0件。入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う。ファイルの `module` block の数が独立の数え方と違う | 差のファイルを実体のファイルにするか、行頭に `module "` が来ないように書く。symlink は hcl-input が先に落とす |
 | `RT003` | JSON の構成（`.tf.json`）か、root の中の override のファイル（`override.tf`、`*_override.tf`）が在る。検査はどちらも解釈しない | HCL（`.tf`）の元のファイルに書く |
 | `RT004` | 宣言の usecase の `usecases/<名前>/` に `.tf` が無い。`management_env` の identity root に `.tf` が無い。`workload_bound` の env の workload root（`env/<env>/`）に `.tf` が無い | 宣言を直す |
@@ -66,7 +66,7 @@ apply の job と Pull Request の必須検査が両方の検査を走らせる�
 - `workload_bound`: usecase のディレクトリ名から、それを呼べる唯一の workload root の env の名前へ。usecase の ADR が呼び出し元を
   1つの env の workload root に限ると決めたものを置く。ほかの workload root からの呼び出しは `RT105` が、identity root からの
   呼び出しは `RT101` が落とす（ここに置く usecase は `usecases` に置けないので、identity root は呼べない）
-- `shared_locals`: 同じ字面を持つべき locals の組。`dirs` は root のディレクトリ（2つ以上）、`names` は local の名前から値の種類
+- `shared_locals`（必須）: 同じ字面を持つべき locals の組。宣言から消すと、`RT301` が何も比べないまま通らないよう `RT001` で落とす。`dirs` は root のディレクトリ（2つ以上）、`names` は local の名前から値の種類
   （`env` か `env_list`）へ。log-archive の workload root と identity root が、audit-evidence の送信元の env
   （`config_source_envs`）を同じ字面で持つことを `RT301` が見る（deployment-identity/ADR-0201 決定15）。
   env の下に共有の module を置けない（ADR-0102 決定17）ので、2つの root に同じ一覧を書き、その一致をここで見る

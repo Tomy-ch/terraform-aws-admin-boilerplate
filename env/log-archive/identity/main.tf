@@ -56,7 +56,8 @@ locals {
   account_ids = merge(jsondecode(data.aws_ssm_parameter.account_ids.insecure_value), { admin = data.aws_organizations_organization.this.master_account_id })
   # workload root（env/log-archive/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が一致を見る。
   config_source_envs = ["admin", "security", "log-archive", "dev", "stg", "prd"]
-  # GuardDuty の finding の所属アカウント。workload root の writers.guardduty.finding_account_ids と同じ式（共有の一覧の全部）。
+  # GuardDuty の finding の所属アカウント（共有の一覧の全部と管理アカウント）。workload root が audit-evidence の
+  # writers.guardduty.finding_account_ids に渡す集合と同じ式にする。
   guardduty_finding_account_ids = toset(values(local.account_ids))
 }
 

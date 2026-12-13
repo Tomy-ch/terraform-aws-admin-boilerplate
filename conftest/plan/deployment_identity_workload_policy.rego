@@ -50,9 +50,34 @@ policy_suffixes := {
 # 2つ以上の boundary を持つとき（audit-evidence の Config 用と GuardDuty 用。deployment-identity/ADR-0201 決定15）は、追加の boundary の
 # key から usecase の名前への対応を boundary_usecases（省ける）が持つ。
 
+# 値は、その boundary を付ける role の組（usecase と、usecase の接頭辞の後ろの role の名前）。組の role の書き込みは、その組の boundary
+# と、usecase の名前の boundary（移行の間だけ在る）にだけ許す（PLAN-AWP-02）。
 default boundary_usecases := {}
 
 boundary_usecases := wl.boundary_usecases if "boundary_usecases" in object.keys(wl)
+
+well_formed_boundary_pair(k, u) if {
+	k in object.keys(wl.boundaries)
+	not k in object.keys(wl.usecases)
+	is_object(u)
+	object.keys(u) == {"usecase", "roles"}
+	u.usecase in object.keys(wl.usecases)
+	nonempty_strings(u.roles)
+	count(u.roles) > 0
+	count({r | some r in u.roles}) == count(u.roles)
+}
+
+# usecase は、名前の key か、組の key のどちらかで boundary を持つ。
+usecase_has_boundary(k) if k in object.keys(wl.boundaries)
+
+usecase_has_boundary(k) if {
+	some _, u in boundary_usecases
+	u.usecase == k
+}
+
+boundary_usecase(b) := boundary_usecases[b].usecase if b in object.keys(boundary_usecases)
+
+boundary_usecase(b) := b if not b in object.keys(boundary_usecases)
 
 # どのサービスにも role を渡さない usecase は passed_to_services を空にする。その接頭辞の role の PassRole は、渡し先が
 # その usecase の一覧に無いので PLAN-AWP-03 が落とす。passed_roles（省ける）は、渡し先のサービスごとに、渡してよい role を
@@ -103,11 +128,12 @@ well_formed if {
 	}
 	is_object(wl.usecases)
 	is_object(boundary_usecases)
-	object.keys(wl.usecases) == object.keys(wl.boundaries) - object.keys(boundary_usecases)
+	count((object.keys(wl.boundaries) - object.keys(boundary_usecases)) - object.keys(wl.usecases)) == 0
 	every k, u in boundary_usecases {
-		k in object.keys(wl.boundaries)
-		not k in object.keys(wl.usecases)
-		u in object.keys(wl.usecases)
+		well_formed_boundary_pair(k, u)
+	}
+	every k, _ in wl.usecases {
+		usecase_has_boundary(k)
 	}
 	every _, u in wl.usecases {
 		well_formed_usecase(u)
@@ -184,12 +210,25 @@ partition := parts[0][1] if {
 
 # boundary が在るべき usecase だけが、IAM の書き込みの接頭辞を持つ。
 usecases[k] := {"prefix": sprintf("%s-%s", [name_prefix, u.prefix]), "boundaries": usecase_boundary_arns(k), "passed_to_services": u.passed_to_services, "passed_roles": object.get(u, "passed_roles", {})} if {
-	some k, _ in expected_boundaries
-	u := wl.usecases[k]
+	some k, u in wl.usecases
+	count(usecase_boundary_arns(k)) > 0
 }
 
 # usecase k の、この instance に在る boundary の ARN（usecase の名前の key と、boundary_usecases で k に対応する key）。
-usecase_boundary_arns(k) := {after(a).arn | some b, a in expected_boundaries; object.get(boundary_usecases, b, b) == k}
+usecase_boundary_arns(k) := {after(a).arn | some b, a in expected_boundaries; boundary_usecase(b) == k}
+
+# この instance に在る組: 組の role の完全な ARN と、許す boundary の ARN（組の boundary と、在れば usecase の名前の boundary）。
+boundary_pairs[b] := {
+	"usecase": u.usecase,
+	"roles": {sprintf("arn:%s:iam::%s:role/%s%s", [partition, account, usecases[u.usecase].prefix, r]) | some r in u.roles},
+	"allowed": ({after(expected_boundaries[b]).arn} | {after(expected_boundaries[u.usecase]).arn | expected_boundaries[u.usecase]}),
+} if {
+	some b, u in boundary_usecases
+	expected_boundaries[b]
+	usecases[u.usecase]
+}
+
+paired_usecases := {p.usecase | some _, p in boundary_pairs}
 
 usecase_prefixes := {u.prefix | some _, u in usecases}
 
@@ -391,6 +430,36 @@ deny contains msg if {
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
 	not v in usecases[k].boundaries
 	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role %s への %s を、その usecase の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, r, a, sort(usecases[k].boundaries), v])
+}
+
+# 組を持つ usecase の role の書き込みは、組の role の完全な ARN にだけ、その組の boundary（と移行の間の usecase の名前の boundary）
+# を条件に許す（deployment-identity/ADR-0201 決定14）。接頭辞の pattern や、別の組の boundary を通さない。
+deny contains msg if {
+	some x in workload_allows
+	some a in actions(x.s)
+	role_write(a)
+	some r in resources(x.s)
+	k := usecase_of(r)
+	k in paired_usecases
+	not paired_role(r)
+	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role への %s を、組の role の完全な ARN でない %s に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, a, r])
+}
+
+deny contains msg if {
+	some x in workload_allows
+	some a in actions(x.s)
+	role_write(a)
+	some r in resources(x.s)
+	some b, p in boundary_pairs
+	r in p.roles
+	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
+	not v in p.allowed
+	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が組 %s の role %s への %s を、その組の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, b, r, a, sort(p.allowed), v])
+}
+
+paired_role(r) if {
+	some _, p in boundary_pairs
+	r in p.roles
 }
 
 # --- PLAN-AWP-03: PassRole の渡し先 ---

@@ -136,9 +136,8 @@ shared_locals_ok if {
 
 deny contains msg if {
 	is_object(raw_decl)
-	"shared_locals" in object.keys(decl)
 	not shared_locals_ok
-	msg := "RT001 [宣言の形] data.root_decl.shared_locals が、dirs（2つ以上の重複の無い root のディレクトリ）と names（local の名前から env か env_list への空でない対応）だけを持つオブジェクトではありません"
+	msg := "RT001 [宣言の形] data.root_decl.shared_locals が無いか、dirs（2つ以上の重複の無い root のディレクトリ）と names（local の名前から env か env_list への空でない対応）だけを持つオブジェクトではありません"
 }
 
 deny contains msg if {

@@ -8078,3 +8078,19 @@ run "ec2_report_with_identity_center" {
     error_message = "apply-identity の role に付く policy に、NotAction で書いた Allow の文があります。"
   }
 }
+
+# 送信元の集合が上限を超える文書を生むと、boundary の作成の前の precondition が止める（deployment-identity/ADR-0201 決定21）。
+run "rejects_boundary_over_policy_size" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = [for i in range(60) : format("%012d", 100000000000 + i)], guardduty_finding_account_ids = [] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [aws_iam_policy.boundary["audit-evidence-config"]]
+}

@@ -814,6 +814,11 @@ locals {
     Condition = { StringEquals = { "kms:ViaService" = [for r in local.workload_regions : "s3.${r}.amazonaws.com"] } }
   }
 
+  boundary_documents = { for k in keys(local.boundary_policy_names) : k => jsonencode({
+    Version   = "2012-10-17"
+    Statement = concat(local.boundary_allow_statements[k], local.bootstrap_deny_statements)
+  }) }
+
   # role を作る usecase ごとの boundary の Allow（決定15・16）。Deny は bootstrap_deny_statements を足す。
   boundary_allow_statements = {
     "ops-notification" = concat(

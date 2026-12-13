@@ -581,8 +581,20 @@
           "image-registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]"
         },
         "boundary_usecases": {
-          "audit-evidence-config": "audit-evidence",
-          "audit-evidence-guardduty": "audit-evidence"
+          "audit-evidence-config": {
+            "usecase": "audit-evidence",
+            "roles": [
+              "cfg-replication",
+              "cfg-batch-replication"
+            ]
+          },
+          "audit-evidence-guardduty": {
+            "usecase": "audit-evidence",
+            "roles": [
+              "gd-replication",
+              "gd-batch-replication"
+            ]
+          }
         },
         "usecases": {
           "ops-notification": {
