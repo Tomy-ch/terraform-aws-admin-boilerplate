@@ -1461,9 +1461,6 @@ locals {
     StringEquals                = { "aws:RequestTag/tabp:usecase" = u, "aws:ResourceTag/tabp:usecase" = u }
     "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
   } }
-  # iam:TagRole の条件。iam:TagRole は iam:PermissionsBoundary を受けず、tag を伴う CreateRole が要する。名前の合う既存の role の、
-  # ほかの値の tag を上書きさせない。
-  replica_tag_role_condition = { for u, c in local.replica_request_tag_condition : u => merge(c, local.replica_read_tag_condition[u]) }
   # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件は必須にし、run と usecase の tag の対は、その usecase の値で
   # IfExists で照らす。対は usecase ごとの文に置き、別の usecase の接頭辞と名前の組に一致させない。
   replica_key_property_condition = {
@@ -1518,7 +1515,8 @@ locals {
   # object の Resource は Bucket の名前の接頭辞に * を含み、ほかの Bucket の同じ形の key にも当たるので、アカウントで限る。
   audit_evidence_replica_account_condition = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id } }
 
-  # 1枚の policy に入らないので、頁を手で割る。1枚目は S3・KMS の alias・IAM、2枚目は CloudWatch Logs の配送、3枚目は CloudWatch・Log Group・CloudTrail。
+  # 1枚の policy に入らないので、頁を手で割る。1枚目は S3・KMS の alias・IAM、2枚目は CloudWatch Logs の配送、3枚目は CloudWatch・Log Group・CloudTrail、
+  # 4枚目は KMS の鍵。
   audit_evidence_integration_pages = [
     [
       {
@@ -1580,7 +1578,7 @@ locals {
         Resource  = local.audit_evidence_replica_role_arns
         Condition = local.replica_read_tag_condition["audit-evidence"]
       },
-      { Sid = "TagAuditReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.audit_evidence_replica_role_arns, Condition = local.replica_tag_role_condition["audit-evidence"] },
+      { Sid = "TagAuditReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.audit_evidence_replica_role_arns, Condition = local.replica_create_tag_condition["audit-evidence"] },
       # 受けの Bucket の複製の設定の書き込みが、複製の role を S3 へ渡す。Batch Replication の role は渡さない。
       {
         Sid       = "PassAuditReplicaReplicationRole"
@@ -1660,7 +1658,7 @@ locals {
         {
           Sid       = "CreateAuditReplicaAlarms"
           Effect    = "Allow"
-          Action    = ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]
+          Action    = "cloudwatch:PutMetricAlarm"
           Resource  = local.audit_evidence_replica_alarm_arns
           Condition = merge(local.audit_evidence_replica_request_condition, { "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = local.audit_evidence_replica_notify_topic_arn } })
         },
@@ -1669,7 +1667,16 @@ locals {
         { Sid = "CloudwatchDescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:*" },
       ],
       [
-        { Sid = "CreateAuditReplicaLogGroups", Effect = "Allow", Action = ["logs:CreateLogGroup", "logs:TagResource"], Resource = local.audit_evidence_replica_log_group_arns, Condition = local.replica_request_tag_condition["audit-evidence"] },
+        { Sid = "CreateAuditReplicaLogGroups", Effect = "Allow", Action = "logs:CreateLogGroup", Resource = local.audit_evidence_replica_log_group_arns, Condition = local.replica_request_tag_condition["audit-evidence"] },
+        # tag を伴う PutMetricAlarm と CreateLogGroup が要する tag 付けは、資源の tag の対も必須にし、名前の合う既存の alarm と Log Group の
+        # 取り込みを拒む。Action と Resource は service ごとに組み、別の service の ARN には当たらない。
+        {
+          Sid       = "TagAuditReplicaMonitors"
+          Effect    = "Allow"
+          Action    = ["cloudwatch:TagResource", "logs:TagResource"]
+          Resource  = concat(local.audit_evidence_replica_alarm_arns, local.audit_evidence_replica_log_group_arns)
+          Condition = local.replica_create_tag_condition["audit-evidence"]
+        },
         { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
         # fixture の書き手の trail（決定23 の audit-evidence の項）。
         { Sid = "CreateAuditReplicaTrail", Effect = "Allow", Action = ["cloudtrail:AddTags", "cloudtrail:CreateTrail"], Resource = local.audit_evidence_replica_trail_arn, Condition = local.replica_request_tag_condition["audit-evidence"] },
@@ -1690,11 +1697,12 @@ locals {
           Resource  = local.audit_evidence_replica_monitor_arns
           Condition = local.replica_read_tag_condition["audit-evidence"]
         },
-        # 頁の長さのため、鍵の管理の文はこの頁に置く。
-        { Sid = "ManageAuditReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["audit-evidence"] },
-        { Sid = "TagAuditReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["audit-evidence"] },
       ],
     ),
+    [
+      { Sid = "ManageAuditReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["audit-evidence"] },
+      { Sid = "TagAuditReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["audit-evidence"] },
+    ],
   ]
 
   # ops-notification の複製（決定23 の ops-notification の項）。名前は usecases/ops-notification の導出（<project>-<env>-ops-…）に合わせる。
@@ -1739,11 +1747,19 @@ locals {
   ops_notification_integration_pages = [for page in local.ops_notification_replica_pages : [
     for st in page : st if local.ops_notification_replica_east || st.Sid != "ManageOpsReplicaEastKeys"
   ]]
-  # 1枚の policy に入らないので、頁を手で割る。1枚目は SNS・KMS の鍵・Scheduler、2枚目は KMS の alias・IAM・Chatbot。
+  # 1枚の policy に入らないので、頁を手で割る。1枚目は SNS・Scheduler、2枚目は IAM、3枚目は KMS の鍵と alias・Chatbot。
   # resource type を持たない Action は、1つの Action を1つの文にして "*" で与える（決定1）。
   ops_notification_replica_pages = [
     [
-      { Sid = "CreateOpsReplicaTopics", Effect = "Allow", Action = ["sns:CreateTopic", "sns:TagResource"], Resource = local.ops_notification_replica_topic_arns, Condition = local.ops_notification_replica_request_condition },
+      { Sid = "CreateOpsReplicaTopics", Effect = "Allow", Action = "sns:CreateTopic", Resource = local.ops_notification_replica_topic_arns, Condition = local.ops_notification_replica_request_condition },
+      # tag を伴う作成が要する tag 付けは、資源の tag の対も必須にする。Action と Resource は service ごとに組む。
+      {
+        Sid       = "TagOpsReplicaResources"
+        Effect    = "Allow"
+        Action    = ["scheduler:TagResource", "sns:TagResource"]
+        Resource  = concat(local.ops_notification_replica_topic_arns, local.ops_notification_replica_group_arns)
+        Condition = local.replica_create_tag_condition["ops-notification"]
+      },
       # 頁の長さのため、Topic と schedule group の変更と削除を1つの文に、読み取りを1つの文にまとめる。Action と Resource は service
       # ごとに組み、別の service の ARN には当たらない。変更と削除の限り方は private_access_integration_pages の SNS の文と同じ。
       {
@@ -1762,19 +1778,7 @@ locals {
       },
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = local.ops_notification_replica_list_regions },
-      { Sid = "ManageOpsReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["ops-notification"] },
-      # 頁の長さのため、provider のリージョンと us-east-1 の鍵への kms:TagResource を1つの文にする。
-      { Sid = "TagOpsReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = distinct(concat([local.replica_key_arn], local.ops_notification_replica_east ? [local.ops_notification_replica_east_key_arn] : [])), Condition = local.replica_create_key_condition["ops-notification"] },
-      # us-east-1 の鍵の管理と読み取り。us-east-1 で鍵を走査する照合は無いので、読み取りも同じ条件で限る。否定の確認の対照を持たないので
-      # kms:UntagResource は与えない。
-      {
-        Sid       = "ManageOpsReplicaEastKeys"
-        Effect    = "Allow"
-        Action    = sort(concat(local.replica_key_manage_actions, ["kms:DescribeKey", "kms:ListResourceTags"]))
-        Resource  = local.ops_notification_replica_east_key_arn
-        Condition = local.replica_owned_key_condition["ops-notification"]
-      },
-      { Sid = "CreateOpsReplicaScheduleGroups", Effect = "Allow", Action = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"], Resource = local.ops_notification_replica_group_arns, Condition = local.replica_request_tag_condition["ops-notification"] },
+      { Sid = "CreateOpsReplicaScheduleGroups", Effect = "Allow", Action = "scheduler:CreateScheduleGroup", Resource = local.ops_notification_replica_group_arns, Condition = local.replica_request_tag_condition["ops-notification"] },
       {
         Sid      = "ManageOpsReplicaSchedules"
         Effect   = "Allow"
@@ -1785,8 +1789,6 @@ locals {
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
     ],
     [
-      # 頁の長さのため、鍵の alias の文はこの頁に置く。
-      { Sid = "ManageOpsReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.ops_notification_replica_alias_arns },
       { Sid = "WriteOpsReplicaRoles", Effect = "Allow", Action = ["iam:CreateRole", "iam:DeleteRole"], Resource = local.ops_notification_replica_role_arns, Condition = local.ops_notification_replica_boundary_condition },
       # inline policy を持つのは心拍の role だけ。
       { Sid = "WriteOpsReplicaHeartbeatPolicy", Effect = "Allow", Action = ["iam:DeleteRolePolicy", "iam:PutRolePolicy"], Resource = local.ops_notification_replica_heartbeat_arn, Condition = local.ops_notification_replica_boundary_condition },
@@ -1797,7 +1799,7 @@ locals {
         Resource  = local.ops_notification_replica_role_arns
         Condition = local.replica_read_tag_condition["ops-notification"]
       },
-      { Sid = "TagOpsReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.ops_notification_replica_role_arns, Condition = local.replica_tag_role_condition["ops-notification"] },
+      { Sid = "TagOpsReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.ops_notification_replica_role_arns, Condition = local.replica_create_tag_condition["ops-notification"] },
       # 検証の role が managed policy の付与を持つのは、この1組だけ: 付ける先は複製の channel role、付ける policy は複製の読み取りの
       # policy、role は全拒否の boundary を持つ。
       {
@@ -1810,12 +1812,28 @@ locals {
           StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn }
         }
       },
-      { Sid = "CreateOpsReplicaChatPolicy", Effect = "Allow", Action = ["iam:CreatePolicy", "iam:TagPolicy"], Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_request_tag_condition["ops-notification"] },
+      { Sid = "CreateOpsReplicaChatPolicy", Effect = "Allow", Action = "iam:CreatePolicy", Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_request_tag_condition["ops-notification"] },
+      { Sid = "TagOpsReplicaChatPolicy", Effect = "Allow", Action = "iam:TagPolicy", Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_create_tag_condition["ops-notification"] },
       { Sid = "ManageOpsReplicaChatPolicy", Effect = "Allow", Action = "iam:DeletePolicy", Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_key_tag_condition["ops-notification"] },
       { Sid = "ReadOpsReplicaChatPolicy", Effect = "Allow", Action = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"], Resource = local.ops_notification_replica_policy_arn, Condition = local.replica_read_tag_condition["ops-notification"] },
       { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
       { Sid = "PassOpsReplicaHeartbeatRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.ops_notification_replica_heartbeat_arn, Condition = { StringEquals = { "iam:PassedToService" = "scheduler.amazonaws.com" } } },
       { Sid = "PassOpsReplicaChatRole", Effect = "Allow", Action = "iam:PassRole", Resource = local.ops_notification_replica_chat_role_arn, Condition = { StringEquals = { "iam:PassedToService" = "chatbot.amazonaws.com" } } },
+    ],
+    [
+      { Sid = "ManageOpsReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["ops-notification"] },
+      # 頁の長さのため、provider のリージョンと us-east-1 の鍵への kms:TagResource を1つの文にする。
+      { Sid = "TagOpsReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = distinct(concat([local.replica_key_arn], local.ops_notification_replica_east ? [local.ops_notification_replica_east_key_arn] : [])), Condition = local.replica_create_key_condition["ops-notification"] },
+      # us-east-1 の鍵の管理と読み取り。us-east-1 で鍵を走査する照合は無いので、読み取りも同じ条件で限る。否定の確認の対照を持たないので
+      # kms:UntagResource は与えない。
+      {
+        Sid       = "ManageOpsReplicaEastKeys"
+        Effect    = "Allow"
+        Action    = sort(concat(local.replica_key_manage_actions, ["kms:DescribeKey", "kms:ListResourceTags"]))
+        Resource  = local.ops_notification_replica_east_key_arn
+        Condition = local.replica_owned_key_condition["ops-notification"]
+      },
+      { Sid = "ManageOpsReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.ops_notification_replica_alias_arns },
       # usecase が data source で読む。
       { Sid = "ReadChatbotServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = "${local.iam_arn_prefix}:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" },
       # 作成は resource type を持たないので、要求の tag の対で限る。
@@ -1919,6 +1937,15 @@ locals {
             StringEquals = { "aws:RequestTag/tabp:usecase" = "private-aws-access", "ec2:CreateAction" = sort(keys(local.private_access_replica_ec2_creates)) }
           })
         },
+        # 2枚目の Topic と alarm の作成が要する tag 付け。資源の tag の対も必須にする。Action と Resource は service ごとに組む。
+        # 頁の長さのため、この頁に置く。
+        {
+          Sid       = "TagPrivateAccessReplicaResources"
+          Effect    = "Allow"
+          Action    = ["cloudwatch:TagResource", "sns:TagResource"]
+          Resource  = concat([local.private_access_replica_topic_arn], local.private_access_replica_alarm_arns)
+          Condition = local.replica_create_tag_condition["private-aws-access"]
+        },
       ],
     ),
     concat(
@@ -1931,14 +1958,14 @@ locals {
         { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.private_access_replica_region_condition },
         # 作成と tag 付けは要求の tag の対で、変更と削除は資源の tag の対で限る。読み取りは資源の tag の対を IfExists で限る。
         # IfExists でない条件は、無い対象への要求を不在の応答でなく拒否にするので、破棄の後の読み直しが不在を見分けられない。
-        { Sid = "CreatePrivateAccessReplicaTopic", Effect = "Allow", Action = ["sns:CreateTopic", "sns:TagResource"], Resource = local.private_access_replica_topic_arn, Condition = local.private_access_replica_request_condition },
+        { Sid = "CreatePrivateAccessReplicaTopic", Effect = "Allow", Action = "sns:CreateTopic", Resource = local.private_access_replica_topic_arn, Condition = local.private_access_replica_request_condition },
         { Sid = "ManagePrivateAccessReplicaTopic", Effect = "Allow", Action = ["sns:DeleteTopic", "sns:SetTopicAttributes"], Resource = local.private_access_replica_topic_arn, Condition = local.replica_key_tag_condition["private-aws-access"] },
         { Sid = "ReadPrivateAccessReplicaTopic", Effect = "Allow", Action = ["sns:GetTopicAttributes", "sns:ListTagsForResource"], Resource = local.private_access_replica_topic_arn, Condition = local.replica_read_tag_condition["private-aws-access"] },
         # alarm の通知先を複製の Topic に限る。PutMetricAlarm は既に在る alarm の設定を上書きでき、そのとき Tags は無視される。
         {
           Sid       = "CreatePrivateAccessReplicaAlarms"
           Effect    = "Allow"
-          Action    = ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]
+          Action    = "cloudwatch:PutMetricAlarm"
           Resource  = local.private_access_replica_alarm_arns
           Condition = merge(local.private_access_replica_request_condition, { "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = local.private_access_replica_topic_arn } })
         },
@@ -1952,7 +1979,8 @@ locals {
   resident_topic_deny_statement = { Sid = "DenyResidentTopics", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:sns:*:${data.aws_caller_identity.current.account_id}:${local.project}-*" }
 
   image_registry_integration_pages = [[
-    { Sid = "CreateImageReplicaRepositories", Effect = "Allow", Action = ["ecr:CreateRepository", "ecr:TagResource"], Resource = local.image_registry_replica_repository_arn, Condition = local.replica_request_tag_condition["image-registry"] },
+    { Sid = "CreateImageReplicaRepositories", Effect = "Allow", Action = "ecr:CreateRepository", Resource = local.image_registry_replica_repository_arn, Condition = local.replica_request_tag_condition["image-registry"] },
+    { Sid = "TagImageReplicaRepositories", Effect = "Allow", Action = "ecr:TagResource", Resource = local.image_registry_replica_repository_arn, Condition = local.replica_create_tag_condition["image-registry"] },
     {
       Sid    = "ManageImageReplicaRepositories"
       Effect = "Allow"
@@ -1990,7 +2018,7 @@ locals {
       Resource  = local.image_registry_replica_role_arn
       Condition = local.replica_read_tag_condition["image-registry"]
     },
-    { Sid = "TagImageReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.image_registry_replica_role_arn, Condition = local.replica_tag_role_condition["image-registry"] },
+    { Sid = "TagImageReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.image_registry_replica_role_arn, Condition = local.replica_create_tag_condition["image-registry"] },
     { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.image_registry_replica_alias_arn] },
     { Sid = "ManageImageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["image-registry"] },
     { Sid = "TagImageReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["image-registry"] },
@@ -2027,7 +2055,7 @@ locals {
 
   # 一覧権限は、alarm が `audit_evidence_integration_pages`、Topic が `private_access_integration_pages` に依存する。この頁には重ねて足さない。
   security_tooling_integration_pages = [[
-    { Sid = "CreateFindingReplicaRule", Effect = "Allow", Action = ["events:PutRule", "events:TagResource"], Resource = local.security_tooling_replica_rule_arn, Condition = local.security_tooling_replica_request_condition },
+    { Sid = "CreateFindingReplicaRule", Effect = "Allow", Action = "events:PutRule", Resource = local.security_tooling_replica_rule_arn, Condition = local.security_tooling_replica_request_condition },
     # events:TargetArn は target の ARN の配列で、dead-letter queue の ARN を含まない（Service Authorization Reference）。
     # IAM は dead-letter queue の宛先を限らない。ForAllValues は空の一覧にも成り立つので、Null を外さない。
     {
@@ -2040,16 +2068,16 @@ locals {
         Null                   = { "events:TargetArn" = "false" }
       }
     },
-    { Sid = "CreateFindingReplicaQueue", Effect = "Allow", Action = ["sqs:CreateQueue", "sqs:TagQueue"], Resource = local.security_tooling_replica_queue_arn, Condition = local.security_tooling_replica_request_condition },
+    { Sid = "CreateFindingReplicaQueue", Effect = "Allow", Action = "sqs:CreateQueue", Resource = local.security_tooling_replica_queue_arn, Condition = local.security_tooling_replica_request_condition },
     # この2つの一覧権限が必要な理由は deployment-identity/ADR-0201 決定23の Events・SQS の項を参照。
     { Sid = "EventsListRules", Effect = "Allow", Action = "events:ListRules", Resource = "*", Condition = local.security_tooling_replica_region_condition },
     { Sid = "SqsListQueues", Effect = "Allow", Action = "sqs:ListQueues", Resource = "*", Condition = local.security_tooling_replica_region_condition },
-    { Sid = "CreateFindingReplicaTopic", Effect = "Allow", Action = ["sns:CreateTopic", "sns:TagResource"], Resource = local.security_tooling_replica_topic_arn, Condition = local.security_tooling_replica_request_condition },
+    { Sid = "CreateFindingReplicaTopic", Effect = "Allow", Action = "sns:CreateTopic", Resource = local.security_tooling_replica_topic_arn, Condition = local.security_tooling_replica_request_condition },
     # PutMetricAlarm は既存 alarm を上書きでき、その場合は Tags が無視される。
     {
       Sid       = "CreateFindingReplicaAlarms"
       Effect    = "Allow"
-      Action    = ["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"]
+      Action    = "cloudwatch:PutMetricAlarm"
       Resource  = local.security_tooling_replica_alarm_arns
       Condition = merge(local.security_tooling_replica_request_condition, { "ForAllValues:StringLike" = { "cloudwatch:AlarmActions" = local.security_tooling_replica_topic_arn } })
     },
@@ -2076,6 +2104,15 @@ locals {
     { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.security_tooling_replica_alias_arns },
     { Sid = "ManageFindingReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["security-tooling"] },
     { Sid = "TagFindingReplicaKeys", Effect = "Allow", Action = "kms:TagResource", Resource = local.replica_key_arn, Condition = local.replica_create_key_condition["security-tooling"] },
+    # 1枚目の rule・queue・Topic・alarm の作成が要する tag 付け。資源の tag の対も必須にし、Action と Resource は service ごとに組む。
+    # 頁の長さのため、この頁に置く。
+    {
+      Sid       = "TagFindingReplicaResources"
+      Effect    = "Allow"
+      Action    = ["cloudwatch:TagResource", "events:TagResource", "sns:TagResource", "sqs:TagQueue"]
+      Resource  = local.security_tooling_replica_resource_arns
+      Condition = local.replica_create_tag_condition["security-tooling"]
+    },
   ]]
 
   # 複製を作る usecase ごとの塊。integration は検証の role の Allow、cleanup は掃除の role の Allow、deny は、その usecase が
@@ -2134,7 +2171,7 @@ locals {
           Resource  = local.state_backend_replica_role_arn
           Condition = local.replica_read_tag_condition["state-backend"]
         },
-        { Sid = "TagReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.state_backend_replica_role_arn, Condition = local.replica_tag_role_condition["state-backend"] },
+        { Sid = "TagReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.state_backend_replica_role_arn, Condition = local.replica_create_tag_condition["state-backend"] },
       ]
       cleanup = [
         {
