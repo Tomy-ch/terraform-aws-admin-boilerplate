@@ -2701,6 +2701,51 @@ var handoffLines = []string{
 	"          CI_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}",
 }
 
+func Test_lockHandoffEnv(t *testing.T) {
+	t.Parallel()
+
+	lock := strings.Join([]string{"jobs:", "  deploy-source-check-admin:", "    runs-on: ubuntu-24.04", "    steps:", "      - run: make promotion-lock-gate RUNNER_MODE=host", ""}, "\n")
+	cases := map[string]struct {
+		file, src, want string
+	}{
+		"受付を持つ deploy-gate-<env>.yaml なら env": {".github/workflows/deploy-gate-admin.yaml", lock, "admin"},
+		"受付を持たない deploy-gate-<env>.yaml なら空":  {".github/workflows/deploy-gate-admin.yaml", planWorkflow, ""},
+		"deploy-gate でない workflow なら受付を持っても空": {".github/workflows/terraform-plan.yaml", lock, ""},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := infoOf(c.src)
+			w.file = c.file
+			assert.Equal(t, c.want, lockHandoffEnv(w))
+		})
+	}
+}
+
+func Test_handoffEntries(t *testing.T) {
+	t.Parallel()
+
+	line := func(text string) []workflow.Line { return []workflow.Line{{Number: 1, Text: text}} }
+	t.Run("env の identity root の plan の入口の行を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Len(t, handoffEntries(line("      - run: make ci-plan-admin-identity RUNNER_MODE=host"), "admin"), 1)
+		assert.Len(t, handoffEntries(line("        run: make RUNNER_MODE=host ci-plan-admin-identity"), "admin"), 1)
+	})
+	for name, text := range map[string]string{
+		"workload root の入口": "      - run: make ci-plan-admin-workload RUNNER_MODE=host",
+		"別の env の入口":        "      - run: make ci-plan-stg-identity RUNNER_MODE=host",
+		"名前の続く別のターゲット":      "      - run: make ci-plan-admin-identity-x RUNNER_MODE=host",
+		"apply の入口":         "      - run: make ci-apply-admin-identity RUNNER_MODE=host",
+		"コメントの行":            "      # - run: make ci-plan-admin-identity RUNNER_MODE=host",
+		"name: の行":          "      - name: make ci-plan-admin-identity RUNNER_MODE=host",
+	} {
+		t.Run(name+"は返さない", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, handoffEntries(line(text), "admin"))
+		})
+	}
+}
+
 func Test_checkLockHandoff(t *testing.T) {
 	t.Parallel()
 
@@ -2770,9 +2815,27 @@ func Test_checkLockHandoff(t *testing.T) {
 		assert.Contains(t, got[0].Message, "CI_LOCK_HEAD_SHA: ")
 	})
 
-	t.Run("run: をブロックスカラーで書いても入口を見つける", func(t *testing.T) {
+	for name, run := range map[string]string{
+		"RUNNER_MODE=host を前に置いた入口": "        run: make RUNNER_MODE=host ci-plan-admin-identity\n",
+		"-k を置いた入口":                 "        run: make -k ci-plan-admin-identity RUNNER_MODE=host\n",
+	} {
+		t.Run(name+"も見つけ、欠けた5つを落とす", func(t *testing.T) {
+			t.Parallel()
+			assert.Len(t, checkLockHandoff(planJob(t, run), "admin", formatted), 5)
+			assert.Empty(t, checkLockHandoff(planJob(t, run, handoffLines...), "admin", formatted))
+		})
+	}
+
+	t.Run("入口の行を step に帰属できなければ違反", func(t *testing.T) {
 		t.Parallel()
-		assert.Len(t, checkLockHandoff(planJob(t, "        run: |\n          make ci-plan-admin-identity RUNNER_MODE=host\n"), "admin", formatted), 5)
+		src := replaced(t, planWorkflow, "    environment: admin-plan\n", "    environment: admin-plan\n    services:\n      - run: make ci-plan-admin-identity RUNNER_MODE=host\n")
+		job := jobOf(t, src, "plan-admin-identity")
+		inSteps := 0
+		for _, step := range workflow.SplitSteps(job) {
+			inSteps += len(handoffEntries(step.Lines, "admin"))
+		}
+		require.Equal(t, []int{2, 1}, []int{len(handoffEntries(job.Lines, "admin")), inSteps}, "前提: 足した行は step の外に在る")
+		assert.Contains(t, messages(checkLockHandoff(job, "admin", formatted)), "step に帰属できません")
 	})
 
 	t.Run("workload root の plan の入口には求めない", func(t *testing.T) {
@@ -4448,21 +4511,35 @@ func Test_checkStepEnv(t *testing.T) {
 		t.Parallel()
 
 		step := stepOf(t, "      - env:", "          CI_ACCOUNT_ID: x", "          # TF_BIN: y", "          CI_PR: |", "            1", "        run: make ci-apply-admin-identity RUNNER_MODE=host")
-		assert.Empty(t, checkStepEnv(step, formatted))
+		assert.Empty(t, checkStepEnv(step, "", formatted))
 	})
 
 	t.Run("git の設定を替える GIT_CONFIG_ の名前は違反", func(t *testing.T) {
 		t.Parallel()
 
 		step := stepOf(t, "      - env:", "          GIT_CONFIG_COUNT: \"1\"", "        run: make ci-apply-admin-identity RUNNER_MODE=host")
-		assert.Contains(t, messages(checkStepEnv(step, formatted)), "env: に置けるのは")
+		assert.Contains(t, messages(checkStepEnv(step, "", formatted)), "env: に置けるのは")
 	})
 
 	t.Run("env: の後の step のキーは名前と読まない", func(t *testing.T) {
 		t.Parallel()
 
 		step := stepOf(t, "      - run: make ci-apply-admin-identity RUNNER_MODE=host", "        env:", "          CI_PR: \"1\"", "        timeout-minutes: 5")
-		assert.Empty(t, checkStepEnv(step, formatted))
+		assert.Empty(t, checkStepEnv(step, "", formatted))
+	})
+
+	t.Run("受付の値の名前は、渡す env の identity root の plan の入口の step にだけ置ける", func(t *testing.T) {
+		t.Parallel()
+
+		planStep := func(run string) workflow.Step {
+			src := replaced(t, planWorkflow, "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n", "      - env:\n"+strings.Join(handoffLines, "\n")+"\n        run: "+run+"\n")
+			steps := workflow.SplitSteps(jobOf(t, src, "plan-admin-identity"))
+			return steps[len(steps)-1]
+		}
+		assert.Empty(t, checkStepEnv(planStep("make ci-plan-admin-identity RUNNER_MODE=host"), "admin", formatted))
+		assert.Contains(t, messages(checkStepEnv(planStep("make ci-plan-admin-identity RUNNER_MODE=host"), "", formatted)), "env: に置けるのは", "受付を持たない workflow では置けない")
+		assert.Contains(t, messages(checkStepEnv(planStep("make ci-plan-admin-workload RUNNER_MODE=host"), "admin", formatted)), "env: に置けるのは", "workload root の入口には置けない")
+		assert.Contains(t, messages(checkStepEnv(planStep("make ci-plan-admin-identity RUNNER_MODE=host"), "stg", formatted)), "env: に置けるのは", "別の env の入口には置けない")
 	})
 
 	cases := map[string]struct {
@@ -4484,7 +4561,7 @@ func Test_checkStepEnv(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Contains(t, messages(checkStepEnv(stepOf(t, c.lines...), formatted)), c.want)
+			assert.Contains(t, messages(checkStepEnv(stepOf(t, c.lines...), "", formatted)), c.want)
 		})
 	}
 }
