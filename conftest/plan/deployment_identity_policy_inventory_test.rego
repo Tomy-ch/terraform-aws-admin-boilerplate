@@ -457,3 +457,9 @@ test_violation_service_boundary_missing_in_its_env if {
 test_violation_service_boundary_outside_its_env if {
 	fixture.has(sprintf("[PLAN-CMP-02] p.json: %s は env [\"dev\"] に限った policy です", [service_boundaries[0]]), env_messages(service_boundary_rcs, service_boundary_decl, "security"))
 }
+
+# github-oidc の外の module の boundary は、末尾が同じでも env に限れる policy の宣言にならない。
+test_violation_service_boundary_from_other_module if {
+	other := "module.deployment_identity.module.other.aws_iam_policy.service_boundary[\"plan\"]"
+	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [other]}, "service_boundary_policies": [other]}))
+}

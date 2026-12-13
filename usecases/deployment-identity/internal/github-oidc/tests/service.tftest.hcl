@@ -635,6 +635,34 @@ run "service_ci_roles" {
     error_message = "3つの role の名前・boundary・セッションの上限が期待と違います。"
   }
 
+  assert {
+    condition     = length(aws_iam_role.service) == 3 && length(aws_iam_role_policy.service) == 3 && length(aws_iam_policy.service_boundary) == 3 && length(aws_ssm_parameter.service_contract) == 1
+    error_message = "サービス基盤の CI の role・inline policy・boundary が3つずつと、契約の parameter が1つ、そろっていません。"
+  }
+
+  # plan の role の inline policy は、state の一覧と契約の state の object の読み取り、plan の出力の書き込み、契約の parameter の読み取りだけ
+  # （deployment-identity/ADR-0003 決定3）。boundary の期待は inline から組むので、inline は独立した値で固定する。
+  assert {
+    condition = jsondecode(aws_iam_role_policy.service["plan"].policy).Statement == [
+      { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an" },
+      { Sid = "ReadServiceState", Effect = "Allow", Action = "s3:GetObject", Resource = ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"] },
+      { Sid = "WriteServicePlanOutput", Effect = "Allow", Action = "s3:PutObject", Resource = ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"] },
+      { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
+    ]
+    error_message = "plan の role の inline policy が期待と違います。"
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_role_policy.service["apply"].policy).Statement == [
+      { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an" },
+      { Sid = "WriteServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"] },
+      { Sid = "DeleteServiceLock", Effect = "Allow", Action = "s3:DeleteObject", Resource = ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"] },
+      { Sid = "WriteServiceApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*" },
+      { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
+    ]
+    error_message = "apply の role の inline policy が期待と違います。"
+  }
+
   # 信頼条件は immutable 形式の sub と ID の完全一致で、ワイルドカードを含まない（deployment-identity/ADR-0101 決定2、ADR-0003 決定2）。
   assert {
     condition = { for k, r in aws_iam_role.service : k => jsondecode(r.assume_role_policy).Statement } == {
@@ -760,5 +788,21 @@ run "service_ci_roles" {
   assert {
     condition     = aws_ssm_parameter.service_contract[0].name == "/tabp/deployment-identity/service-contract" && aws_ssm_parameter.service_contract[0].type == "String" && aws_ssm_parameter.service_contract[0].tier == "Standard"
     error_message = "契約の parameter の名前・型・tier が期待と違います。"
+  }
+}
+
+# 契約の state の key が2つなら、両方の state の object と lock の object が役割ごとの権限と暗号操作の上限に入る。
+run "service_two_state_keys" {
+  command = plan
+
+  variables {
+    service = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["a/terraform.tfstate", "b/terraform.tfstate"] }
+  }
+
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.service["unlock"].policy).Statement : st.Resource if st.Sid == "UnlockServiceState"] == [["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate.tflock", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate.tflock"]] && [
+      for st in jsondecode(aws_iam_policy.service_boundary["apply"].policy).Statement : st.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"] if st.Effect == "Allow" && contains(flatten([st.Action]), "kms:Decrypt")
+    ] == [["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/a/terraform.tfstate.tflock", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/b/terraform.tfstate.tflock"]]
+    error_message = "2つの state の key の object と lock の object が、unlock の権限か apply の暗号操作の上限に入っていません。"
   }
 }
