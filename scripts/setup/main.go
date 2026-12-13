@@ -75,6 +75,8 @@
 //	                       管理アカウントでは organization_admin も）が AccessDenied で読めず、読み手が identity root の
 //	                       state を読めないことを確かめる。資格情報のアカウントは、Bucket の名前（env とアカウントを含む）が
 //	                       在ることでだけ確かめる（-usecase・-env・-deny-profiles。-region はその identity root の region）
+//	service-handoff-set    サービス基盤への引き渡し: 払い出しの契約の parameter から、受け側の3つの environment に secret を gh で置く（-env・-repo）
+//	service-handoff-check  サービス基盤への引き渡しの確認: 受け側の3つの environment に、管理する5つの secret がそろう（-env・-repo、-since は省ける）
 //	member-env-secrets     メンバーの立ち上げ: メンバーの environment に secret AWS_ACCOUNT_ID（組織の <project>-<env> のアカウントの ID）を gh で置く（-environments・-repo。在れば -replace のときだけ置き直す）
 //
 // 入口（bootstrap の手順書。資格情報は bootstrap の一時 IAM user）:
@@ -270,6 +272,8 @@ type entry struct {
 	needsPrincipals   bool
 	needsZone         bool
 	needsEnvironments bool
+	// needsRepo は、-environments を受けずに -repo を必ず受けるか（service-handoff- の入口）。
+	needsRepo bool
 	// needsTarget は、-env か -ou のちょうど1つを受けるか（-env は needsEnv の代わりにここで受ける）。
 	needsTarget   bool
 	needsReportID bool
@@ -467,6 +471,18 @@ var entries = map[string]entry{
 		writes: []string{"gh secret set"}, needsEnvironments: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return setEnvSecrets(o, c, t, o.gh, true)
+		},
+	},
+	"service-handoff-set": {
+		writes: []string{"gh secret set"}, account: true, needsEnv: true, needsRepo: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return setServiceHandoffEntry(o, c, t)
+		},
+	},
+	"service-handoff-check": {
+		needsEnv: true, needsRepo: true, since: true,
+		run: func(o options, _ *client, t *terminal, _ organization) error {
+			return checkServiceHandoffEntry(o, t.out)
 		},
 	},
 	"break-glass-usage-check": {
@@ -900,7 +916,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case e.needsTarget && (o.env == "") == (o.ou == ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "ec2-report と ec2-report-check には -env か -ou のちょうど1つを渡します")
 	case !e.needsTarget && e.needsEnv != (o.env != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check の入口にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff- の入口にだけ渡します")
 	case !e.needsTarget && o.ou != "":
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ou は ec2-report と ec2-report-check にだけ渡します")
 	case e.needsReportID != (o.reportID != ""):
@@ -915,12 +931,12 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-users は identity-center-principals にだけ必ず渡し、-groups もそこにだけ渡します")
 	case e.needsZone != (o.zone != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-zone は dns- の入口にだけ渡します")
-	case e.needsEnvironments != (o.environments != ""), e.needsEnvironments != (o.repo != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets と member-env-secrets にだけ、両方を渡します")
+	case e.needsEnvironments != (o.environments != ""), (e.needsEnvironments || e.needsRepo) != (o.repo != ""):
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets と member-env-secrets にだけ、両方を渡します（-repo は service-handoff- の入口にも、-environments なしで渡します）")
 	case o.replace && !e.needsEnvironments:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets と member-env-secrets にだけ渡します")
 	case o.since != "" && !e.since:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
 	case o.showIDs && !e.ids:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}
