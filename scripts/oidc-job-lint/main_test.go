@@ -2677,6 +2677,50 @@ func Test_checkUpstream(t *testing.T) {
 	})
 }
 
+// handoffMissing は、findings のうち受け渡しの違反が求める名前を、出た順に返します。
+func handoffMissing(findings []lintreport.Finding) []string {
+	var names []string
+	for _, f := range findings {
+		if m := handoffMessage.FindStringSubmatch(f.Message); m != nil {
+			names = append(names, m[1])
+		}
+	}
+	return names
+}
+
+var handoffMessage = regexp.MustCompile(`identity root の plan の入口の step の env: に、([A-Z_]+): `)
+
+// handoffNames は、lockHandoff の名前を順に返します。
+func handoffNames(env string) []string {
+	var names []string
+	for _, kv := range lockHandoff(env) {
+		names = append(names, kv[0])
+	}
+	return names
+}
+
+// findingLines は、findings のうちメッセージが substr を含むものの行を、出た順に返します。
+func findingLines(findings []lintreport.Finding, substr string) []int {
+	var lines []int
+	for _, f := range findings {
+		if strings.Contains(f.Message, substr) {
+			lines = append(lines, f.Line)
+		}
+	}
+	return lines
+}
+
+// lineNumbers は、src の中で texts のいずれかに一致する行の番号を、after より後ろから順に返します。
+func lineNumbers(src string, after int, texts []string) []int {
+	var numbers []int
+	for i, l := range strings.Split(src, "\n") {
+		if i+1 > after && slices.Contains(texts, l) {
+			numbers = append(numbers, i+1)
+		}
+	}
+	return numbers
+}
+
 func Test_lockHandoff(t *testing.T) {
 	t.Parallel()
 
@@ -2726,10 +2770,15 @@ func Test_handoffEntries(t *testing.T) {
 	t.Parallel()
 
 	line := func(text string) []workflow.Line { return []workflow.Line{{Number: 1, Text: text}} }
-	t.Run("env の identity root の plan の入口の行を返す", func(t *testing.T) {
+	t.Run("入口と対象外の行が混在しても、入口の行だけを返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Len(t, handoffEntries(line("      - run: make ci-plan-admin-identity RUNNER_MODE=host"), "admin"), 1)
-		assert.Len(t, handoffEntries(line("        run: make RUNNER_MODE=host ci-plan-admin-identity"), "admin"), 1)
+		lines := []workflow.Line{
+			{Number: 1, Text: "      - run: make ci-plan-admin-workload RUNNER_MODE=host"},
+			{Number: 2, Text: "      - run: make ci-plan-admin-identity RUNNER_MODE=host"},
+			{Number: 3, Text: "      # - run: make ci-plan-admin-identity RUNNER_MODE=host"},
+			{Number: 4, Text: "        run: make RUNNER_MODE=host ci-plan-admin-identity"},
+		}
+		assert.Equal(t, []workflow.Line{lines[1], lines[3]}, handoffEntries(lines, "admin"))
 	})
 	for name, text := range map[string]string{
 		"workload root の入口": "      - run: make ci-plan-admin-workload RUNNER_MODE=host",
@@ -2777,9 +2826,9 @@ func Test_checkLockHandoff(t *testing.T) {
 		})
 	}
 
-	t.Run("env: を持たなければ5件の違反", func(t *testing.T) {
+	t.Run("env: を持たなければ5つの名前すべての違反", func(t *testing.T) {
 		t.Parallel()
-		assert.Len(t, checkLockHandoff(planJob(t, identityRun), "admin", formatted), 5)
+		assert.Equal(t, handoffNames("admin"), handoffMissing(checkLockHandoff(planJob(t, identityRun), "admin", formatted)))
 	})
 
 	t.Run("別の env の受付の出力を渡せば違反", func(t *testing.T) {
@@ -2804,7 +2853,11 @@ func Test_checkLockHandoff(t *testing.T) {
 		t.Parallel()
 		lines := slices.Clone(handoffLines)
 		lines[3] = `          CI_LOCK_MODE: "${{ needs.deploy-source-check-admin.outputs.mode }}"`
-		assert.Len(t, checkLockHandoff(planJob(t, identityRun, lines...), "admin", formatted), 1)
+		job := planJob(t, identityRun, lines...)
+		got := checkLockHandoff(job, "admin", formatted)
+		assert.Equal(t, []string{"CI_LOCK_MODE"}, handoffMissing(got))
+		steps := workflow.SplitSteps(job)
+		assert.Equal(t, []int{steps[len(steps)-1].Lines[0].Number}, findingLines(got, "CI_LOCK_MODE: ${{ needs.deploy-source-check-admin.outputs.mode }}"), "入口の step の先頭の行を指す")
 	})
 
 	t.Run("同じ名前を2つ置けば違反", func(t *testing.T) {
@@ -2821,7 +2874,7 @@ func Test_checkLockHandoff(t *testing.T) {
 	} {
 		t.Run(name+"も見つけ、欠けた5つを落とす", func(t *testing.T) {
 			t.Parallel()
-			assert.Len(t, checkLockHandoff(planJob(t, run), "admin", formatted), 5)
+			assert.Equal(t, handoffNames("admin"), handoffMissing(checkLockHandoff(planJob(t, run), "admin", formatted)))
 			assert.Empty(t, checkLockHandoff(planJob(t, run, handoffLines...), "admin", formatted))
 		})
 	}
@@ -2869,45 +2922,70 @@ func Test_checkLockHandoff(t *testing.T) {
 			"    permissions:",
 			"      contents: read",
 			"    steps:",
+			"      - name: Check the source of the deploy branch",
+			"        env:",
+			"          BASE_SHA: x",
+			"        run: make deploy-source-check RUNNER_MODE=host",
 			"      - name: Admit the promotion",
 			"        env:",
 			"          GH_TOKEN: x",
+			"          PR_NUMBER: x",
+			"          PROMOTION_LOCK_FILE: x",
 			"        run: make promotion-lock-gate RUNNER_MODE=host",
+			"      - name: Upload the admitted promotion",
+			"        uses: actions/upload-artifact@0000000000000000000000000000000000000000",
+			"        with:",
+			"          name: promotion-lock",
 			"",
 		}, "\n")
 		src := replaced(t, planWorkflow, "  plan-admin-identity:\n    needs: infra-code-gate\n",
-			lock+"\n  plan-admin-identity:\n    needs: [infra-code-gate, deploy-source-check-admin]\n")
+			lock+"\n  plan-admin-identity:\n    needs: [infra-code-gate, deploy-source-check-admin]\n"+
+				"    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n")
 		step := "      - name: Plan the identity root\n"
 		if len(lines) > 0 {
 			step += "        env:\n" + strings.Join(lines, "\n") + "\n"
 		}
 		return replaced(t, src, entry, step+identityRun)
 	}
-	const want = "identity root の plan の入口の step の env: に"
+	const rejected = "この step の env: に置けるのは"
 
-	t.Run("入口（check）は、受付を持つ deploy-gate-<env>.yaml の plan の job に受け渡しを求める", func(t *testing.T) {
+	t.Run("入口（check）は、受付の値を identity root の plan の入口へ渡せば対象1件・違反0件", func(t *testing.T) {
 		t.Parallel()
-		_, missing := check(deployGateAdminFile, gateSource(t), testEnvs)
-		assert.Equal(t, 5, strings.Count(messages(missing), want))
-		_, wired := check(deployGateAdminFile, gateSource(t, handoffLines...), testEnvs)
-		assert.NotContains(t, messages(wired), want)
+		n, got := check(deployGateAdminFile, gateSource(t, handoffLines...), envs)
+		assert.Equal(t, 1, n)
+		assert.Empty(t, got)
 	})
 
-	t.Run("入口（check）は、資格情報を取る step に受付の値の名前を置けば、名前の行ごとに落とす", func(t *testing.T) {
+	t.Run("入口（check）は、受付を持つ deploy-gate-<env>.yaml の plan の job で、渡さない5つの名前を落とす", func(t *testing.T) {
 		t.Parallel()
-		src := replaced(t, gateSource(t, handoffLines...), "        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n",
-			"        env:\n"+strings.Join(handoffLines, "\n")+"\n        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n")
-		_, got := check(deployGateAdminFile, src, testEnvs)
-		assert.Equal(t, 5, strings.Count(messages(got), "この step の env: に置けるのは"))
-		assert.NotContains(t, messages(got), want, "入口の step の受け渡しは足りている")
+		_, got := check(deployGateAdminFile, gateSource(t), envs)
+		assert.Equal(t, handoffNames("admin"), handoffMissing(got))
 	})
 
-	t.Run("入口（check）は、deploy-gate でない workflow と、受付を持たない deploy-gate には求めない", func(t *testing.T) {
+	t.Run("入口（check）は、資格情報を取る step に受付の値の名前を置けば、その5行を落とす", func(t *testing.T) {
 		t.Parallel()
-		_, other := check("terraform-plan.yaml", gateSource(t), testEnvs)
-		assert.NotContains(t, messages(other), want)
-		_, noLock := check(deployGateAdminFile, planWorkflow, testEnvs)
-		assert.NotContains(t, messages(noLock), want)
+		cred := "        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n"
+		src := replaced(t, gateSource(t, handoffLines...), cred, "        env:\n"+strings.Join(handoffLines, "\n")+"\n"+cred)
+		_, got := check(deployGateAdminFile, src, envs)
+		assert.Equal(t, lineNumbers(src, 0, handoffLines)[:5], findingLines(got, rejected), "資格情報の step の5行だけを落とす")
+		assert.Empty(t, handoffMissing(got), "入口の step の受け渡しは足りている")
+	})
+
+	t.Run("入口（check）は、受付を持たない deploy-gate の identity root の plan の入口では、受付の値の名前を拒む", func(t *testing.T) {
+		t.Parallel()
+		src := replaced(t, planWorkflow, entry, "      - name: Plan the identity root\n        env:\n"+strings.Join(handoffLines, "\n")+"\n"+identityRun)
+		n, got := check(deployGateAdminFile, src, envs)
+		assert.Equal(t, 1, n)
+		assert.Equal(t, lineNumbers(src, 0, handoffLines), findingLines(got, rejected))
+		assert.Empty(t, handoffMissing(got), "受付を持たない workflow には受け渡しを求めない")
+	})
+
+	t.Run("入口（check）は、deploy-gate でない workflow の identity root の plan の入口では、受付の値の名前を拒む", func(t *testing.T) {
+		t.Parallel()
+		src := gateSource(t, handoffLines...)
+		_, got := check("terraform-plan.yaml", src, envs)
+		assert.Equal(t, lineNumbers(src, 0, handoffLines), findingLines(got, rejected))
+		assert.Empty(t, handoffMissing(got), "deploy-gate でない workflow には受け渡しを求めない")
 	})
 }
 
@@ -4544,19 +4622,41 @@ func Test_checkStepEnv(t *testing.T) {
 		assert.Empty(t, checkStepEnv(step, "", formatted))
 	})
 
-	t.Run("受付の値の名前は、渡す env の identity root の plan の入口の step にだけ置ける", func(t *testing.T) {
-		t.Parallel()
-
-		planStep := func(run string) workflow.Step {
-			src := replaced(t, planWorkflow, "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n", "      - env:\n"+strings.Join(handoffLines, "\n")+"\n        run: "+run+"\n")
-			steps := workflow.SplitSteps(jobOf(t, src, "plan-admin-identity"))
-			return steps[len(steps)-1]
+	// planStep は、planWorkflow の入口の step を、env: に lines を持ち run に run を持つ step に替えたものです。
+	planStep := func(t *testing.T, run string, lines ...string) workflow.Step {
+		t.Helper()
+		src := replaced(t, planWorkflow, "      - run: make ci-plan-admin-identity RUNNER_MODE=host\n", "      - env:\n"+strings.Join(lines, "\n")+"\n        run: "+run+"\n")
+		steps := workflow.SplitSteps(jobOf(t, src, "plan-admin-identity"))
+		return steps[len(steps)-1]
+	}
+	// handoffLineNumbers は、step の中の受け渡しの名前の行の番号を返します。
+	handoffLineNumbers := func(step workflow.Step) []int {
+		var numbers []int
+		for _, l := range step.Lines {
+			if slices.Contains(handoffLines, l.Text) {
+				numbers = append(numbers, l.Number)
+			}
 		}
-		assert.Empty(t, checkStepEnv(planStep("make ci-plan-admin-identity RUNNER_MODE=host"), "admin", formatted))
-		assert.Contains(t, messages(checkStepEnv(planStep("make ci-plan-admin-identity RUNNER_MODE=host"), "", formatted)), "env: に置けるのは", "受付を持たない workflow では置けない")
-		assert.Contains(t, messages(checkStepEnv(planStep("make ci-plan-admin-workload RUNNER_MODE=host"), "admin", formatted)), "env: に置けるのは", "workload root の入口には置けない")
-		assert.Contains(t, messages(checkStepEnv(planStep("make ci-plan-admin-identity RUNNER_MODE=host"), "stg", formatted)), "env: に置けるのは", "別の env の入口には置けない")
+		return numbers
+	}
+	const identity = "make ci-plan-admin-identity RUNNER_MODE=host"
+
+	t.Run("受付の値の名前は、渡す env の identity root の plan の入口の step に、ほかの許した名前と並べて置ける", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, checkStepEnv(planStep(t, identity, append([]string{"          CI_ACCOUNT_ID: x"}, handoffLines...)...), "admin", formatted))
 	})
+
+	for name, c := range map[string]struct{ run, handoff string }{
+		"受付を持たない workflow（handoff が空）": {identity, ""},
+		"workload root の入口":            {"make ci-plan-admin-workload RUNNER_MODE=host", "admin"},
+		"別の env の入口":                   {identity, "stg"},
+	} {
+		t.Run(name+"では、受付の値の名前の5行を落とす", func(t *testing.T) {
+			t.Parallel()
+			step := planStep(t, c.run, handoffLines...)
+			assert.Equal(t, handoffLineNumbers(step), findingLines(checkStepEnv(step, c.handoff, formatted), "env: に置けるのは"))
+		})
+	}
 
 	cases := map[string]struct {
 		lines []string
