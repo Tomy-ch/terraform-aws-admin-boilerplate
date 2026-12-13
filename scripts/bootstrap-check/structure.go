@@ -176,6 +176,10 @@ func declaredAttachment(changes []planChange, c planChange, key string, p struct
 	arn := managedPolicyARN(c, n.account)
 
 	for _, role := range p.roles {
+		if !slices.Contains(n.ciRoles(), role) {
+			return "宣言の policy " + key + " の role " + role + " が CI の role ではない"
+		}
+
 		roleName := n.roleName(role)
 		attachments := only(changes, typeRoleAttachments, "role_name", roleName)
 

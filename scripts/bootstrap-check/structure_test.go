@@ -378,6 +378,9 @@ func Test_declaredAttachment(t *testing.T) {
 	assert.Empty(t, declaredAttachment([]planChange{attach("tabp-admin-ci-plan", arn), attach("tabp-admin-ci-apply-identity", arn)}, c, "k", structurePolicy{roles: []string{"plan", "apply-identity"}}, n))
 	assert.Empty(t, declaredAttachment([]planChange{attach("tabp-admin-ci-plan", nil), attach("tabp-admin-ci-apply-identity", arn)}, c, "k", structurePolicy{roles: []string{"plan", "apply-identity"}}, n),
 		"policy_arns が plan で決まらない role は飛ばし、role の文書を組む段に残す")
+	assert.Equal(t, "宣言の policy k の role other が CI の role ではない",
+		declaredAttachment([]planChange{attach("tabp-admin-ci-other", nil)}, c, "k", structurePolicy{roles: []string{"other"}}, n),
+		"CI の role の外の role は、付与が決まらなくても飛ばさない")
 	assert.Equal(t, "宣言の policy k が、role tabp-admin-ci-apply-identity の付与（policy_arns）に無い",
 		declaredAttachment([]planChange{attach("tabp-admin-ci-plan", arn), attach("tabp-admin-ci-apply-identity")}, c, "k", structurePolicy{roles: []string{"plan", "apply-identity"}}, n),
 		"宣言のどの role も照らす")
