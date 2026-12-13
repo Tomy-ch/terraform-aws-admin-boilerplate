@@ -200,6 +200,78 @@ test_violation_policy_types_missing if {
 	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as d
 }
 
+org_addr := "module.organization_baseline.module.organization.aws_organizations_organization.this"
+
+org_rc(root) := {"address": org_addr, "type": "aws_organizations_organization", "mode": "managed", "change": {"actions": ["no-op"], "before": {"roots": [{"arn": root}]}, "after": {"roots": [{"arn": root}]}, "after_unknown": {}}}
+
+with_org(w, root) := [{"path": w[0].path, "contents": {"resource_changes": array.concat(w[0].contents.resource_changes, [org_rc(root)])}}]
+
+org_decl := json.patch(decl, [{"op": "add", "path": "/organization_baseline", "value": {"organization": org_addr}}])
+
+# 組織の resource が在れば、その Root を基準にする。-5 の Root と G1 を揃えて別の Root にしても通さない。
+test_pass_org_anchor if {
+	count(p.deny) == 0 with input as with_org(ok_world, concat("", [pre, "root/o-exampleorg1/r-ab12"])) with data.policy_plan as org_decl
+}
+
+test_violation_self_consistent_other_root if {
+	shifted := [
+		stmt("ManagePolicyTypes", ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], [concat("", [pre, "root/o-exampleorg1/r-zz99"])]),
+		stmt("ReadCreatedOrganizationalUnits", ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"], [concat("", [pre, "ou/o-exampleorg1/ou-zz99-*"])]),
+	]
+	msgs := p.deny with input as with_org(world(shifted, ok_policies, ok_delegated, ok_read, []), concat("", [pre, "root/o-exampleorg1/r-ab12"])) with data.policy_plan as org_decl
+	has(msgs, "[PLAN-DIORG-03]")
+}
+
+test_violation_org_root_undetermined if {
+	unknown_org := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(ok_world[0].contents.resource_changes, [{"address": org_addr, "type": "aws_organizations_organization", "mode": "managed", "change": {"actions": ["create"], "before": null, "after": {}, "after_unknown": {"roots": true}}}])}}]
+	has(p.deny, "[PLAN-DIORG-00]") with input as unknown_org with data.policy_plan as org_decl
+}
+
+unknown6 := {"address": gov6, "type": "aws_iam_policy", "mode": "managed", "change": {"actions": ["update"], "after": {}, "after_unknown": {"policy": true}}}
+
+structure6(input6, unknown) := {"address": structures, "type": "terraform_data", "mode": "managed", "change": {"actions": ["update"], "after": {"input": {"governance_6": input6}}, "after_unknown": {"input": {"governance_6": unknown}}}}
+
+base6 := [rc | some rc in ok_world[0].contents.resource_changes; rc.address != gov6]
+
+world6(input6, unknown) := [{"path": "deployment-identity.json", "contents": {"resource_changes": array.concat(base6, [unknown6, structure6(input6, unknown)])}}]
+
+# 構造で決まらなくてよいのは文の Resource の要素だけで、Statement・文・Action が決まらなければ落とす。
+test_structure_unknown_positions if {
+	resource_only := {"Statement": [{}, {}, {"Resource": [false, true]}]}
+	with_null := {"Version": "2012-10-17", "Statement": array.concat(array.slice(ok_policies, 0, 2), [stmt("ManageOrganizationPolicies", ["organizations:DeletePolicy", "organizations:UpdatePolicy"], [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-00000001"]), null])])}
+	count(p.deny) == 0 with input as world6(with_null, resource_only) with data.policy_plan as decl
+	every c in [
+		[{"Version": "2012-10-17"}, {"Statement": true}],
+		[{"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Resource": ["*"]}]}, {"Statement": [{"Action": true}]}],
+		[{"Version": "2012-10-17", "Statement": [null]}, {"Statement": [true]}],
+	] {
+		has(p.deny, "[PLAN-DIORG-00]") with input as world6(c[0], c[1]) with data.policy_plan as decl
+	}
+}
+
+plan_role_rc := {"address": concat("", [m, "aws_iam_role.this[\"plan\"]"]), "type": "aws_iam_role", "mode": "managed", "change": {"actions": ["create"], "after": {"name": "tabp-admin-ci-plan"}, "after_unknown": {}}}
+
+plan_role_decl := json.patch(decl, [{"op": "add", "path": "/deployment_identity/plan_role/role", "value": concat("", [m, "aws_iam_role.this[\"plan\"]"])}])
+
+with_exclusive(arns, path) := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(
+	[pathed_rc(rc, path) | some rc in ok_world[0].contents.resource_changes],
+	[plan_role_rc, {"address": concat("", [m, "aws_iam_role_policy_attachments_exclusive.this[\"plan\"]"]), "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": "tabp-admin-ci-plan", "policy_arns": arns}, "after_unknown": {}}}],
+)}}]
+
+pathed_rc(rc, path) := json.patch(rc, [{"op": "add", "path": "/change/after/name", "value": "tabp-admin-ci-apply-identity-governance-5"}, {"op": "add", "path": "/change/after/path", "value": path}]) if rc.address == gov5
+
+pathed_rc(rc, _) := rc if rc.address != gov5
+
+# path を持つ policy も、完全な path で plan の role の付与を照らす。付与の一覧が決まらなければ落とす。
+test_violation_attached_with_path if {
+	has(p.deny, "[PLAN-DIORG-04]") with input as with_exclusive(["arn:aws:iam::123456789012:policy/governance/tabp-admin-ci-apply-identity-governance-5"], "/governance/") with data.policy_plan as plan_role_decl
+	not has(p.deny, "[PLAN-DIORG-04]") with input as with_exclusive(["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5"], "/governance/") with data.policy_plan as plan_role_decl
+}
+
+test_violation_exclusive_unknown if {
+	has(p.deny, "[PLAN-DIORG-00]") with input as with_exclusive(["arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3", null], "/") with data.policy_plan as plan_role_decl
+}
+
 test_violation_declaration_missing if {
 	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as {"documents": decl.documents, "deployment_identity": {"apply_identity_role": decl.deployment_identity.apply_identity_role}}
 }
