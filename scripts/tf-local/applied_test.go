@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,14 +30,12 @@ func Test_failureOutput(t *testing.T) {
 func Test_appliedCommand(t *testing.T) {
 	t.Parallel()
 
-	bin, args, err := appliedCommand("/repo", []string{"tabp", "ap-northeast-1"})
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join("/repo", bootstrapCheckBin), bin)
-	assert.Equal(t, []string{"applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project=tabp", "-region=ap-northeast-1"}, args)
+	c := appliedCommand(context.Background(), "/repo", []string{"tabp", "ap-northeast-1"})
+	require.NoError(t, c.Err)
+	assert.Equal(t, []string{filepath.Join("/repo", bootstrapCheckBin), "applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project=tabp", "-region=ap-northeast-1"}, c.Args)
 
 	for _, ops := range [][]string{{"tabp"}, {"tabp", "ap-northeast-1", "x"}} {
-		_, _, err = appliedCommand("/repo", ops)
-		require.ErrorIs(t, err, errUsage, "operand が2つでなければ起動しない（%d 個）", len(ops))
+		require.ErrorIs(t, appliedCommand(context.Background(), "/repo", ops).Err, errUsage, "operand が2つでなければ起動しない（%d 個）", len(ops))
 	}
 }
 

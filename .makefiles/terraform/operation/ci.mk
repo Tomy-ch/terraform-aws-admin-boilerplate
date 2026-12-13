@@ -49,14 +49,25 @@ CI_STATE = $(CI_PLAN_DIR)/$(1)-$(2).json
 # 前の段の失敗を state で知って何もしない。upload は必ず走り、finish が state の判定で落とす。
 # CI_AFTER_POLICY は、Policy の後に足す段の macro の名前の並び（入口の target が与える。空なら足さない）。
 # CI_AFTER_APPLY は、apply の入口の apply の後に足す段の macro の名前の並び（入口の target が与える。空なら足さない）。
+# CI_PREPARE_EXTRA は、prepare に足す flag（入口の target が与える。空なら足さない）。
 # $(1)=plan|apply $(2)=env $(3)=root
 define CI_STEPS_PLAN
 @mkdir -p "$(CI_PLAN_DIR)"
 -@$(call TF_LOCAL,plan-header) > "$(CI_PLAN_DIR)/$(2)-$(3).header"
-@$(call TF_LOCAL,ci-prepare -mode $(1) -project $(TF_LOCAL_PROJECT) -env $(2) -root $(3) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(2)-$(3).header" -state "$(call CI_STATE,$(2),$(3))")
+@$(call TF_LOCAL,ci-prepare -mode $(1) -project $(TF_LOCAL_PROJECT) -env $(2) -root $(3) -profile $(TF_LOCAL_PROFILE) -base $(TF_BASE) -header "$(CI_PLAN_DIR)/$(2)-$(3).header" -state "$(call CI_STATE,$(2),$(3))" $(CI_PREPARE_EXTRA))
 @$(call TF_LOCAL,ci-init -state "$(call CI_STATE,$(2),$(3))")
 -@$(call TF_LOCAL,ci-plan -state "$(call CI_STATE,$(2),$(3))")
 -@$(call TF_LOCAL,ci-policy -state "$(call CI_STATE,$(2),$(3))" -work tmp/ci-policy -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -layer $(POLICY_LAYER_DECL) $(foreach ns,$(CI_POLICY_NAMESPACES),-namespace $(ns)))$(foreach m,$(CI_AFTER_POLICY),$(call $(m),$(2),$(3)))
+endef
+
+# $(1)=env $(2)=root。管理アカウントへの昇格の plan で、先行する apply の版の表を CI の role の実際の本文で評価する段
+# （tf-local の ci-live-permissions。deployment-identity/ADR-0201 決定26）。段が要るかは prepare が Pull Request の base
+# から決めて state に残し、finish がそれで落とす。導入前の版の plan に CI の変更が無いことを確かめる bootstrap-check を
+# build する。先頭の空行は、Policy の段の行の後に改行を置くためのもの。
+define CI_LIVE_PERMISSIONS
+
+-@$(call BUILD_SCRIPT_HOST,bootstrap-check)
+-@$(call TF_LOCAL,ci-live-permissions -state "$(call CI_STATE,$(1),$(2))" -work tmp/ci-live)
 endef
 
 # $(1)=env $(2)=root。CI の role の権限を評価する段（tf-local の ci-permissions）。段が要るかは prepare が入口の値から
@@ -198,7 +209,17 @@ ci-report-drift:
 .PHONY: ci-plan-admin-identity ## [CI] 管理アカウントの identity root を plan し、全文を plan の出力の Bucket に置く
 ci-plan-admin-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_IDENTITY)
 ci-plan-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,plan)
-ci-plan-admin-identity: CI_AFTER_POLICY := CI_PERMISSIONS CI_BOOTSTRAP_CLOSE
+ci-plan-admin-identity: CI_AFTER_POLICY := CI_LIVE_PERMISSIONS CI_PERMISSIONS CI_BOOTSTRAP_CLOSE
+# prepare は、runner が付ける Pull Request の base（GITHUB_BASE_REF）が admin のデプロイブランチ（分岐の宣言）かで昇格かを決め、
+# 昇格なら直列化の promotion-lock の値（deploy-gate-admin が CI_LOCK_* で渡す）を要る。値はレシピに埋めず、字面のまま
+# 環境変数にして渡す。
+ci-plan-admin-identity: export CI_PREPARE_PR_BASE_REF = $(call literal_value,GITHUB_BASE_REF)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_RUN_ID = $(call literal_value,CI_LOCK_RUN_ID)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_RUN_ATTEMPT = $(call literal_value,CI_LOCK_RUN_ATTEMPT)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_HEAD_SHA = $(call literal_value,CI_LOCK_HEAD_SHA)
+ci-plan-admin-identity: export CI_PREPARE_LOCK_MODE = $(call literal_value,CI_LOCK_MODE)
+ci-plan-admin-identity: export CI_PREPARE_PR_BASE_SHA = $(call literal_value,CI_PR_BASE_SHA)
+ci-plan-admin-identity: CI_PREPARE_EXTRA = -promotion-route -pr-base-ref "$$CI_PREPARE_PR_BASE_REF" -lock-run-id "$$CI_PREPARE_LOCK_RUN_ID" -lock-run-attempt "$$CI_PREPARE_LOCK_RUN_ATTEMPT" -lock-head-sha "$$CI_PREPARE_LOCK_HEAD_SHA" -lock-mode "$$CI_PREPARE_LOCK_MODE" -pr-base-sha "$$CI_PREPARE_PR_BASE_SHA"
 ci-plan-admin-identity:
 	@$(call CI_PLAN,admin,identity)
 

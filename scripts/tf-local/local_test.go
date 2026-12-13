@@ -98,6 +98,7 @@ func Test_command(t *testing.T) {
 		stepCIShow:         {"terraform", "show"},
 		stepCIShowText:     {"terraform", "show"},
 		stepCIStateJSON:    {"terraform", "show", "-json", "-no-color"},
+		stepGitArchive:     {"git", "-c", "core.hooksPath=/dev/null", "archive", "--format=tar", "FETCH_HEAD"},
 		stepCIApply:        {"terraform", "apply"},
 		// 手元の apply の入口の git の段。 v1.0.0 で削除: #141
 		stepLocalFetch:    {"git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-recurse-submodules", "--prune", "--quiet", "--stdin", "origin"},
@@ -193,6 +194,54 @@ func Test_commandAt(t *testing.T) {
 		require.ErrorIs(t, c.Err, errUsage)
 	})
 
+	t.Run("先行する apply の版の評価の段は、作業ディレクトリの固定名の bootstrap-check を live-permissions で起動する", func(t *testing.T) {
+		t.Parallel()
+		c := commandAt(t.TempDir())(context.Background(), "/x", []string{"A=1"}, stepCILivePermissions, "tabp", "ap-northeast-1", "42", "1", strings.Repeat("a", 40))
+		require.NoError(t, c.Err)
+		assert.Equal(t, "/x/bootstrap-check", c.Path)
+		assert.Equal(t, "live-permissions", c.Args[1])
+		assert.Equal(t, "/x", c.Dir)
+		assert.Equal(t, []string{"A=1"}, c.Env)
+	})
+
+	t.Run("導入前の版の評価の段は、作業ディレクトリの固定名の bootstrap-check を plan-permissions で起動する", func(t *testing.T) {
+		t.Parallel()
+		c := commandAt(t.TempDir())(context.Background(), "/x", nil, stepCILiveLegacy, "tabp", "ap-northeast-1")
+		require.NoError(t, c.Err)
+		assert.Equal(t, "/x/bootstrap-check", c.Path)
+		assert.Equal(t, "plan-permissions", c.Args[1])
+	})
+
+	t.Run("変更の確かめの段は、root の tmp/bin の bootstrap-check を live-drift で起動する", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		c := commandAt(root)(context.Background(), "/x", nil, stepCILiveDrift, "tabp", "ap-northeast-1")
+		require.NoError(t, c.Err)
+		assert.Equal(t, filepath.Join(root, "tmp", "bin", "bootstrap-check"), c.Path)
+		assert.Equal(t, "live-drift", c.Args[1])
+		assert.Equal(t, "/x", c.Dir)
+	})
+
+	t.Run("先行する apply の版の評価の段の operand が崩れていれば起動しない", func(t *testing.T) {
+		t.Parallel()
+		c := commandAt(t.TempDir())(context.Background(), "/x", nil, stepCILivePermissions, "tabp")
+		require.Error(t, c.Err)
+	})
+
+	t.Run("root を知らない command は、bootstrap-check の段を起動しない", func(t *testing.T) {
+		t.Parallel()
+		for _, step := range []string{stepCIPermissions, stepCIAppliedPermissions, stepCILiveDrift, stepCILivePermissions, stepCILiveLegacy} {
+			require.Error(t, command(context.Background(), "/x", nil, step).Err, step)
+		}
+	})
+
+	t.Run("版の木の build は、木の親の bootstrap-check へ書く", func(t *testing.T) {
+		t.Parallel()
+		c := commandAt(t.TempDir())(context.Background(), "/t/scripts", nil, stepLiveGoBuild)
+		assert.Equal(t, []string{"go", "build", "-trimpath", "-o", "../../bootstrap-check", "./bootstrap-check"}, c.Args)
+		assert.Equal(t, "/t/scripts", c.Dir)
+	})
+
 	t.Run("ほかの段は command と同じ", func(t *testing.T) {
 		t.Parallel()
 		c := commandAt(t.TempDir())(context.Background(), "/x", []string{"A=1"}, stepListAliases)
@@ -209,6 +258,17 @@ func Test_permissionsCommand(t *testing.T) {
 		c := permissionsCommand(context.Background(), root, []string{"tabp", "ap-northeast-1"})
 		require.NoError(t, c.Err)
 		assert.Equal(t, []string{filepath.Join(root, "tmp", "bin", "bootstrap-check"), "plan-permissions", "-plan", "plan.json", "-decl", "decl.json", "-detail", "detail.txt", "-project=tabp", "-region=ap-northeast-1"}, c.Args)
+	})
+
+	t.Run("3つ目の operand が allow-deferral なら -allow-deferral を足し、ほかの値なら起動しない", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		c := permissionsCommand(context.Background(), root, []string{"tabp", "ap-northeast-1", permissionsAllowDeferral})
+		require.NoError(t, c.Err)
+		assert.Equal(t, "-allow-deferral", c.Args[len(c.Args)-1])
+
+		c = permissionsCommand(context.Background(), root, []string{"tabp", "ap-northeast-1", "x"})
+		require.Error(t, c.Err)
 	})
 
 	t.Run("root が相対パスでも、絶対パスの bootstrap-check を起動する", func(t *testing.T) {

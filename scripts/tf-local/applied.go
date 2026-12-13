@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
@@ -143,15 +144,17 @@ func ciRunApplied(s ciState, d deps, stdout io.Writer, parent, decl string) erro
 	}
 }
 
-// appliedCommand は、bootstrap-check の applied-permissions を起動する。置き場は commandAt の root から決める。
-func appliedCommand(root string, operands []string) (string, []string, error) {
+// appliedCommand は、bootstrap-check の applied-permissions を起動するコマンドです。bootstrap-check は make が build した
+// root の tmp/bin の下のもの。operand は project と region で、option の値として `-<名前>=<値>` の1つの引数にする。
+// 組み立てられなければ、起動せずに道具を起動できないとするコマンドを返す。
+func appliedCommand(ctx context.Context, root string, operands []string) *exec.Cmd {
 	bin, err := filepath.Abs(filepath.Join(root, bootstrapCheckBin))
 	if err == nil && len(operands) != 2 {
 		err = xerrors.Wrapf(errUsage, "bootstrap-check の operand は project と region の2つです（%d 個）", len(operands))
 	}
 	if err != nil {
-		return "", nil, err
+		return errorCommand(ctx, err)
 	}
 
-	return bin, []string{"applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project=" + operands[0], "-region=" + operands[1]}, nil
+	return exec.CommandContext(ctx, bin, "applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project="+operands[0], "-region="+operands[1]) //nolint:gosec // G204: 道具は root の tmp/bin の bootstrap-check、option はリテラルで、値は option の値にだけ置く。実行先・サブコマンド・option 名を入力から選ぶようになれば撤回する
 }

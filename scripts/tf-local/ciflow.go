@@ -124,6 +124,10 @@ type ciState struct {
 	Close       bool     `json:"close"`
 	// AppliedCheck は、入口が apply の後の権限の段（applied.go）を要ること。
 	AppliedCheck bool `json:"applied_check"`
+	// Promotion は、入口が管理アカウントへの昇格の plan で、先行する apply の版の評価の段（live.go）を要ること。Lock は
+	// その promotion-lock の値。
+	Promotion bool       `json:"promotion"`
+	Lock      lockValues `json:"lock"`
 	// Stage は失敗した段の種類。空なら失敗していない。
 	Stage string `json:"stage"`
 	// Established は、Stage の失敗が対象について否と言えた判定であることです。無ければ成り立たない側に倒します。
@@ -278,6 +282,10 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 	base := fs.String("base", "", "")
 	header := fs.String("header", "", "")
 	statePath := fs.String("state", "", "")
+	var lock lockValues
+	lockFlags(fs, &lock)
+	prBaseRef := fs.String("pr-base-ref", "", "")
+	byRoute := fs.Bool("promotion-route", false, "")
 	if err := fs.Parse(args); err != nil {
 		return "", xerrors.Wrap(errUsage, err.Error())
 	}
@@ -290,6 +298,23 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if err != nil {
 		return "", xerrors.Wrap(errCIState, err.Error())
 	}
+	// -promotion-route の入口は、Pull Request の base がその env のデプロイブランチかで昇格かを決め、昇格なら先行する apply
+	// の版の評価の段を要る。権限の段を要る入口（管理アカウントの identity root の plan）にだけ渡せる。state を書く前に決める。
+	promotion := false
+	switch {
+	case !*byRoute && (lock.present() || *prBaseRef != ""):
+		return "", xerrors.Wrap(errUsage, "promotion-lock の値と -pr-base-ref は、-promotion-route を渡す入口にだけ渡せます")
+	case *byRoute && !permissionsRequired(*mode, *env, *root):
+		return "", xerrors.Wrap(errUsage, "-promotion-route は、権限の段を要る入口（管理アカウントの identity root の plan）にだけ渡せます")
+	case *byRoute:
+		ref, err := deployBranch(d.root, *env)
+		if err != nil {
+			return "", errors.Join(errRoute, err)
+		}
+		if promotion, err = promotionRoute(*prBaseRef, ref, lock); err != nil {
+			return "", err
+		}
+	}
 	s, err := ciPrepareState(d, stdout, *mode, *project, *env, *root, *profile, *base, *header, abs)
 	if err != nil {
 		s.remove()
@@ -300,6 +325,12 @@ func ciPrepareStep(args []string, d deps, stdout io.Writer) (string, error) {
 		}
 
 		return "", err
+	}
+	if promotion {
+		s.Promotion, s.Lock = true, lock
+		if err := s.save(abs); err != nil {
+			return "", err
+		}
 	}
 
 	return "✅ " + s.Root + " の init の値と全文の置き場を決めました", nil
@@ -917,7 +948,16 @@ func ciRunPermissions(s ciState, d deps, stdout io.Writer, parent, decl string) 
 		}
 	}
 	var out, errOut bytes.Buffer
-	cmd := d.tool(context.Background(), work, localEnv(d.environ, s.Profile), stepCIPermissions, s.Project, s.Region)
+	operands := []string{s.Project, s.Region}
+	if s.Promotion {
+		if _, werr := fmt.Fprintln(stdout, "# "+liveNote(s)); werr != nil {
+			return werr
+		}
+	}
+	if deferralAllowed(s) {
+		operands = append(operands, permissionsAllowDeferral)
+	}
+	cmd := d.tool(context.Background(), work, localEnv(d.environ, s.Profile), stepCIPermissions, operands...)
 	cmd.Stdout, cmd.Stderr = &out, &errOut
 	code, err := toolrun.Exec(cmd)
 	if _, werr := io.WriteString(stdout, maskDigits(out.String())); werr != nil {
@@ -1341,6 +1381,9 @@ func ciRunUpload(s *ciState, d deps, stdout io.Writer) error {
 // 段を要る入口（Close）は、その段も要る。
 func ciRequired(s ciState) []string {
 	steps := []string{stagePrepare, stageInit, stagePlan, stagePolicy}
+	if s.Promotion {
+		steps = append(steps, stageLivePermissions)
+	}
 	if s.Permissions {
 		steps = append(steps, stagePermissions)
 	}

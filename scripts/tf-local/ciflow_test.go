@@ -91,6 +91,9 @@ ci-conftest) ls -R > "$k/conftest.ls" ;;
 bootstrap-check-plan-permissions) shift; echo "$*" > "$k/permissions.args"; cp plan.json "$k/permissions.plan"; cp decl.json "$k/permissions.decl"; pwd > "$k/permissions.pwd"; env > "$k/permissions.env"; if [ -e "$k/permissions.detail" ]; then cp "$k/permissions.detail" detail.txt; fi ;;
 ci-terraform-apply) if [ -e "$k/apply.sleep" ]; then while :; do sleep 0.05; done; fi ;;
 bootstrap-check-applied-permissions) shift; echo "$*" > "$k/applied.args"; cp state.json "$k/applied.state"; cp decl.json "$k/applied.decl"; pwd > "$k/applied.pwd" ;;
+bootstrap-check-live-permissions) shift; echo "$*" > "$k/live.args"; cp live.json "$k/live.plan"; pwd > "$k/live.pwd" ;;
+bootstrap-check-live-drift) shift; echo "$*" > "$k/drift.args"; cp live.json "$k/drift.plan" ;;
+bootstrap-check-live-legacy) shift; echo "$*" > "$k/legacy.args"; cp live.json "$k/legacy.plan"; cp tree/conftest/plan/decl.json "$k/legacy.decl" ;;
 s3api-get-object) shift; printf '%s\n' "$@" >> "$k/get.args"; if [ -e "$k/lock.body" ]; then cp "$k/lock.body" lock.json; fi ;;
 s3api-delete-object) cat input.json >> "$k/delete.log"; echo >> "$k/delete.log" ;;
 git-*) cat > "$k/$step.stdin" ;;
@@ -2506,6 +2509,7 @@ func Test_ciRequired(t *testing.T) {
 		"立ち上げを閉じる順序の段が要る入口は、権限の段の後にその段を要る":            {ciState{Mode: ciModePlan, Permissions: true, Close: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stagePermissions, stageClose, stageUpload}},
 		"apply の後の権限の段が要る apply の入口は、apply の後にその段を要る": {ciState{Mode: ciModeApply, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageApply, stageAppliedPermissions, stageUpload}},
 		"plan の入口は、apply の後の権限の段を要らない":                {ciState{Mode: ciModePlan, AppliedCheck: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageUpload}},
+		"昇格の plan は、権限の段の前に先行する apply の版の評価の段を要る":     {ciState{Mode: ciModePlan, Permissions: true, Promotion: true}, []string{stagePrepare, stageInit, stagePlan, stagePolicy, stageLivePermissions, stagePermissions, stageUpload}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
