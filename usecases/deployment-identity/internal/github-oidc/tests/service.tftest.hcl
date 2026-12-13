@@ -934,7 +934,6 @@ run "service_governance_deny" {
   }
 }
 
-# 新設の image-registry の token は、本リポジトリの project と、実環境テストの複製の接頭辞と重ならない（deployment-identity/ADR-0003 決定7）。
 run "service_registry_project_same_as_project" {
   command = plan
 
@@ -945,7 +944,6 @@ run "service_registry_project_same_as_project" {
   expect_failures = [aws_ssm_parameter.service_contract]
 }
 
-# 新設の image-registry の token は、本リポジトリの project と、実環境テストの複製の接頭辞と重ならない（deployment-identity/ADR-0003 決定7）。
 run "service_registry_project_replica_prefix" {
   command = plan
 

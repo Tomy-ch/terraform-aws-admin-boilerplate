@@ -6,7 +6,6 @@
 # 置くかは provision_service だけで決める（同 決定8）。
 
 locals {
-  # apply の backend の role と資源の role は、同じ apply の environment を信頼する（deployment-identity/ADR-0003 決定2）。
   service_ci_roles = local.service_provisioned ? {
     for r, e in { plan = "plan", backend = "apply", resource = "apply", unlock = "unlock" } : r => { name = "${var.name_prefix}-ci-service-${r}", environment = "${var.env}-service-${e}" }
   } : {}
@@ -295,7 +294,6 @@ resource "aws_ssm_parameter" "service_contract" {
   })
 
   lifecycle {
-    # 新設の image-registry の token は、本リポジトリの project と、実環境テストの複製の接頭辞と重ならない（deployment-identity/ADR-0003 決定7）。
     precondition {
       condition     = var.service.registry_project != local.project && !anytrue([for _, p in var.replica_prefixes : startswith(var.service.registry_project, p)])
       error_message = "service.registry_project が、本リポジトリの project と同じか、実環境テストの複製の接頭辞で始まります。"

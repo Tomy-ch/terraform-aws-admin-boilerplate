@@ -43,8 +43,7 @@ var (
 	// handoffNames は、送り側が管理する secret の名前のすべて。受け側のほかの secret には触れない。
 	handoffNames = []string{handoffAccountID, handoffRoleARN, handoffResourceRoleARN, handoffBucket, handoffKeyARN, handoffVersion}
 	// handoffRoles は、受け側の CI の role の役割。role の名前の末尾はこの役割から固定で決まる。
-	handoffRoles = []string{"plan", "backend", "resource", "unlock"}
-	// handoffEnvironments は、受け側の environment と、そこに置く role の secret。
+	handoffRoles        = []string{"plan", "backend", "resource", "unlock"}
 	handoffEnvironments = []handoffEnvSpec{
 		{name: "plan", roles: []handoffRoleSecret{{handoffRoleARN, "plan"}}},
 		{name: "apply", roles: []handoffRoleSecret{{handoffRoleARN, "backend"}, {handoffResourceRoleARN, "resource"}}},

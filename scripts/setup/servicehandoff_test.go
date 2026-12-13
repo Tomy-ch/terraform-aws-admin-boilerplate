@@ -88,7 +88,6 @@ func newHandoffGH(t *testing.T) *handoffGH {
 		staleOne: map[string]bool{}, failList: map[int]bool{}}
 }
 
-// filled は、env の3つの environment に、その environment で管理する secret と OTHER を at の時刻で置く。
 func (g *handoffGH) filled(env string, at time.Time) *handoffGH {
 	for _, ev := range handoffEnvironments {
 		m := map[string]time.Time{"OTHER": at}

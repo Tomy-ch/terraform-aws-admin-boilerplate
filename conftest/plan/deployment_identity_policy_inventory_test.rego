@@ -434,7 +434,6 @@ test_violation_service_read_policy_other_address if {
 	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [sprintf("%saws_iam_policy.manage", [g])]}, "service_read_policy": service_read}))
 }
 
-# 欠落は4役割を1つずつ外して確認し、別 env への混入は plan の診断を確認する。
 service_boundary_decl := object.union(env_decl({"dev": service_boundaries}), {
 	"customer_managed_policies": array.concat(declared, [sprintf("%saws_iam_policy.service_boundary", [g])]),
 	"service_boundary_policies": service_boundaries,

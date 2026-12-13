@@ -1047,9 +1047,7 @@ recovery_statement(s, r) if {
 	s.Condition == {"ArnEquals": {"aws:PrincipalArn": expected_break_glass(r)}}
 }
 
-# サービス基盤の CI の role の S3 経由の暗号操作。鍵の種類と role ごとに、操作と object を state-backend/ADR-0002 決定7 の組に限る。
-# state の鍵: plan は state の復号、backend は state と lock の復号と生成、unlock は lock の復号。出力の鍵: plan は plan の Bucket の
-# pr/・branch/、backend は apply の Bucket の apply/ の復号と生成。条件は S3 の kms:ViaService と object の暗号化コンテキストだけ。
+# サービス基盤の CI の role の S3 経由の暗号操作を、state-backend/ADR-0002 決定7 の組に限る。
 prov_service_rules := {
 	"state": {
 		"plan": {"actions": {"kms:decrypt"}, "object": `^tfstate/(.+\.tfstate)$`},
@@ -1115,8 +1113,7 @@ prov_role_objects(r, role) := {o |
 
 prov_bucket_arn(r, kind) := sprintf("arn:%s:s3:::%s-svc-%s-%s-%s-%s-an", [partition(r.body), split(prov_name(r), "-")[0], substring(prov_name(r), count(split(prov_name(r), "-")[0]) + 1, -1), kind, account(r.body), prov_region(r)])
 
-# role ごとの object の集合（state-backend/ADR-0002 決定4・7）。state の鍵: apply は plan が読む state とその lock、unlock はその lock
-# だけ。出力の鍵: plan は plan の Bucket の pr/* と branch/*、apply は apply の Bucket の apply/*。
+# role ごとの object の集合（state-backend/ADR-0002 決定4・7）。
 prov_expected_objects(r, "backend") := prov_role_objects(r, "plan") | {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
 
 prov_expected_objects(r, "unlock") := {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
