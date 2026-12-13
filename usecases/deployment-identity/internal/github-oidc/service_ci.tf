@@ -40,7 +40,8 @@ locals {
 
   service_contract_read = { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.service_contract_parameter_arn }
 
-  # 役割ごとの inline policy（deployment-identity/ADR-0003 決定3・4）。暗号操作は IAM で与えず、払い出した鍵の Key Policy が
+  # 役割ごとの inline policy（deployment-identity/ADR-0003 決定3）。サービス資源（決定4 の image-registry）の権限は、新規の名前の範囲と
+  # 同じ契約の版で足す。暗号操作は IAM で与えず、払い出した鍵の Key Policy が
   # 契約の object に限って許す（state-backend/ADR-0002 決定7）。
   service_ci_statements = { for k, v in {
     plan = concat([
@@ -48,14 +49,14 @@ locals {
       { Sid = "ReadServiceState", Effect = "Allow", Action = "s3:GetObject", Resource = local.service_state_objects },
       { Sid = "WriteServicePlanOutput", Effect = "Allow", Action = "s3:PutObject", Resource = ["${local.service_plan_bucket_arn}/branch/*", "${local.service_plan_bucket_arn}/pr/*"] },
       local.service_contract_read,
-    ], local.image_registry_read_statements)
+    ])
     apply = concat([
       { Sid = "ListServiceState", Effect = "Allow", Action = "s3:ListBucket", Resource = local.service_state_bucket_arn },
       { Sid = "WriteServiceState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = sort(concat(local.service_state_objects, local.service_lock_objects)) },
       { Sid = "DeleteServiceLock", Effect = "Allow", Action = "s3:DeleteObject", Resource = local.service_lock_objects },
       { Sid = "WriteServiceApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${local.service_apply_bucket_arn}/apply/*" },
       local.service_contract_read,
-    ], local.image_registry_read_statements, local.image_registry_manage_statements)
+    ])
     unlock = [
       {
         Sid       = "ListServiceLock"
