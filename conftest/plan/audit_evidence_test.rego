@@ -2054,6 +2054,14 @@ test_findings_records_root_scope if {
 	ids := findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})})
 	org := findings_org_record({"master_account_id": "444444444444"})
 	count(findings_msgs([{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}}])) == 0
+
+	# 同じ basename の別のパスに、別の値の同じ address の記録が在っても、照らすファイルの記録で読む。
+	other_ids := findings_shared_record({"insecure_value": json.marshal({"security": "999999999999"})})
+	other_org := findings_org_record({"master_account_id": "888888888888"})
+	count(findings_msgs([
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}},
+		{"path": "other/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": [], "prior_state": {"values": {"root_module": {"resources": [other_ids, other_org]}}}}},
+	])) == 0
 	outside := [m |
 		some m in p.deny with input as [{"path": "env/other-root.json", "contents": {"plan_format_version": "1.2", "resource_changes": valid_full, "prior_state": {"values": {"root_module": {"resources": [ids, org]}}}}}] with data.policy_plan as policy_data
 		contains(m, "[PLAN-AUDIT-07] root other-root の期待の finding のアカウント")

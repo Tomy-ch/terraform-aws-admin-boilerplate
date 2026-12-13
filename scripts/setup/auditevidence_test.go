@@ -2792,6 +2792,8 @@ func Test_retryReplication(t *testing.T) {
 			o.now = func() time.Time { return testNow }
 			err := retryReplication(o, testClient(f, "s3control create-job"), term, guarddutyLanding)
 			require.ErrorIs(t, err, errPrecondition)
+			assert.Contains(t, err.Error(), "の複製のルールが、宣言のルール")
+			assert.Contains(t, f.ops(), "s3api get-bucket-replication")
 			assert.NotContains(t, f.ops(), "iam get-role")
 			assert.Empty(t, f.writes())
 		})
@@ -4091,18 +4093,21 @@ func Test_checkGuardDutyPrefixes(t *testing.T) {
 		assert.Contains(t, out, okLine)
 	})
 
-	for name, body := range map[string]string{
-		"CommonPrefixes が無い": `{"IsTruncated":false}`,
-		"CommonPrefixes が空":  `{"IsTruncated":false,"CommonPrefixes":[]}`,
-		"委任管理者の prefix が無い":  `{"IsTruncated":false,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditLA + `/"}]}`,
-		"IsTruncated が無い":    `{"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`,
-		"1回で読み切れない":          `{"IsTruncated":true,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`,
+	const noAdmin, truncated = "folder の在る委任管理者の prefix がありません", "IsTruncated"
+
+	for name, c := range map[string]struct{ body, want string }{
+		"CommonPrefixes が無い": {`{"IsTruncated":false}`, noAdmin},
+		"CommonPrefixes が空":  {`{"IsTruncated":false,"CommonPrefixes":[]}`, noAdmin},
+		"委任管理者の prefix が無い":  {`{"IsTruncated":false,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditLA + `/"}]}`, noAdmin},
+		"IsTruncated が無い":    {`{"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`, truncated},
+		"1回で読み切れない":          {`{"IsTruncated":true,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`, truncated},
 	} {
-		t.Run("一覧が"+name+"なら、folder と矛盾するので errAWSResponse", func(t *testing.T) {
+		t.Run("一覧が"+name+"なら、その診断を添えて errAWSResponse", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := run(t, world(t, ok(body)))
+			_, err := run(t, world(t, ok(c.body)))
 			require.ErrorIs(t, err, errAWSResponse)
+			assert.Contains(t, err.Error(), c.want)
 		})
 	}
 
