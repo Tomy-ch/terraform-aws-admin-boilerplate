@@ -2683,7 +2683,10 @@ run "policy_length_aws" {
     condition = (
       length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
       length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
-      length(one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Condition.StringEquals["kms:ViaService"] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))])) == 2
+      one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
+        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+      ]
     )
     error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
   }
@@ -2865,7 +2868,10 @@ run "policy_length_outside_admin_aws" {
     condition = (
       length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
       length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
-      length(one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Condition.StringEquals["kms:ViaService"] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))])) == 2
+      one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
+        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+      ]
     )
     error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
   }
@@ -3281,7 +3287,10 @@ run "policy_length_security_aws" {
     condition = (
       length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
       length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
-      length(one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Condition.StringEquals["kms:ViaService"] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))])) == 2
+      one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
+        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+      ]
     )
     error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
   }
@@ -3617,7 +3626,10 @@ run "policy_length_image_registry_aws" {
     condition = (
       length(one([for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if st.Sid == "ReadWorkloadTopics"])) == 2 &&
       length(one([for st in jsondecode(aws_iam_policy.workload.policy).Statement : st.Resource if st.Sid == "ManageWorkloadSchedules"])) == 4 &&
-      length(one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Condition.StringEquals["kms:ViaService"] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))])) == 2
+      one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, st.Condition.StringEquals["kms:ViaService"]] if(st.Effect == "Allow" && can(st.Condition.StringEquals["kms:ViaService"]) && try(st.Action, null) == ["kms:Decrypt", "kms:GenerateDataKey"] && alltrue([for v in st.Condition.StringEquals["kms:ViaService"] : startswith(v, "sns.")]))]) == [
+        [for r in [data.aws_region.current.region, "us-east-1"] : "arn:${data.aws_partition.current.partition}:kms:${r}:${data.aws_caller_identity.current.account_id}:key/*"],
+        ["sns.${data.aws_region.current.region}.amazonaws.com", "sns.us-east-1.amazonaws.com"],
+      ]
     )
     error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
   }
@@ -3828,9 +3840,9 @@ run "role_arns_follow_data_sources" {
   assert {
     condition = alltrue([for p in [aws_iam_role_policy.this["plan"].policy, aws_iam_role_policy.this["apply"].policy] : length([
       for st in jsondecode(p).Statement : st
-      if st.Effect == "Deny" && can(st.Condition.StringNotEquals["aws:RequestedRegion"]) && length([for a in flatten([try(st.Action, [])]) : a if startswith(a, "config:") || startswith(a, "access-analyzer:") || startswith(a, "ssm:") || startswith(a, "ec2:") || startswith(a, "elasticmapreduce:") || startswith(a, "ecr:")]) > 0
+      if st.Effect == "Deny" && anytrue([for op, kv in try(st.Condition, {}) : contains(keys(kv), "aws:RequestedRegion")]) && length([for a in flatten([try(st.Action, [])]) : a if startswith(a, "config:") || startswith(a, "access-analyzer:") || startswith(a, "ssm:") || startswith(a, "ec2:") || startswith(a, "elasticmapreduce:") || startswith(a, "ecr:")]) > 0
     ]) == 0])
-    error_message = "集合を持たない partition の plan か apply の role に、account-baseline の Action をリージョンで拒む Deny が（Sid の有無によらず）あります。"
+    error_message = "集合を持たない partition の plan か apply の role に、account-baseline の Action をリージョンで拒む Deny が（Sid の有無と条件の演算子によらず）あります。"
   }
 
   assert {
@@ -4064,6 +4076,18 @@ run "no_governance_in_dev" {
       ] : jsonencode(st)])
     ])
     error_message = "dev の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+  }
+
+  # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
+  assert {
+    condition = (
+      length([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid]) == length(distinct([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid])) &&
+      [for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["DenyBoundaryRemoval", "DenyLockoutSafetyBypass"], st.Sid)] == [
+        { Sid = "DenyBoundaryRemoval", Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+      ]
+    )
+    error_message = "dev の apply の role の Sid が重複しているか、boundary の削除か lockout の迂回の Deny が期待値と違います。"
   }
 
   assert {
@@ -4532,6 +4556,18 @@ run "security_tooling_in_security" {
       ] : jsonencode(st)])
     ])
     error_message = "security の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+  }
+
+  # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
+  assert {
+    condition = (
+      length([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid]) == length(distinct([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid])) &&
+      [for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["DenyBoundaryRemoval", "DenyLockoutSafetyBypass"], st.Sid)] == [
+        { Sid = "DenyBoundaryRemoval", Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+      ]
+    )
+    error_message = "security の apply の role の Sid が重複しているか、boundary の削除か lockout の迂回の Deny が期待値と違います。"
   }
 
   assert {
@@ -5004,6 +5040,18 @@ run "no_governance_in_log_archive" {
     error_message = "log-archive の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
   }
 
+  # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
+  assert {
+    condition = (
+      length([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid]) == length(distinct([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid])) &&
+      [for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["DenyBoundaryRemoval", "DenyLockoutSafetyBypass"], st.Sid)] == [
+        { Sid = "DenyBoundaryRemoval", Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+      ]
+    )
+    error_message = "log-archive の apply の role の Sid が重複しているか、boundary の削除か lockout の迂回の Deny が期待値と違います。"
+  }
+
   assert {
     condition = alltrue([
       for d in concat(
@@ -5466,6 +5514,18 @@ run "image_registry_in_stg" {
     error_message = "stg の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
   }
 
+  # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
+  assert {
+    condition = (
+      length([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid]) == length(distinct([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid])) &&
+      [for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["DenyBoundaryRemoval", "DenyLockoutSafetyBypass"], st.Sid)] == [
+        { Sid = "DenyBoundaryRemoval", Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+      ]
+    )
+    error_message = "stg の apply の role の Sid が重複しているか、boundary の削除か lockout の迂回の Deny が期待値と違います。"
+  }
+
   # access-analyzer の Action（wildcard を含む）を許す Allow の文の全体を、どの policy に在るかを数えて比べる。
   assert {
     condition = sort(flatten([for d in concat(
@@ -5614,6 +5674,18 @@ run "image_registry_in_prd" {
     error_message = "prd の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
   }
 
+  # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
+  assert {
+    condition = (
+      length([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid]) == length(distinct([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid])) &&
+      [for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["DenyBoundaryRemoval", "DenyLockoutSafetyBypass"], st.Sid)] == [
+        { Sid = "DenyBoundaryRemoval", Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+      ]
+    )
+    error_message = "prd の apply の role の Sid が重複しているか、boundary の削除か lockout の迂回の Deny が期待値と違います。"
+  }
+
   variables {
     name_prefix                  = "tabp-prd"
     env                          = "prd"
@@ -5752,6 +5824,18 @@ run "image_registry_in_sandbox" {
       ] : jsonencode(st)])
     ])
     error_message = "sandbox の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+  }
+
+  # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
+  assert {
+    condition = (
+      length([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid]) == length(distinct([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Sid])) &&
+      [for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st if contains(["DenyBoundaryRemoval", "DenyLockoutSafetyBypass"], st.Sid)] == [
+        { Sid = "DenyBoundaryRemoval", Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+        { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+      ]
+    )
+    error_message = "sandbox の apply の role の Sid が重複しているか、boundary の削除か lockout の迂回の Deny が期待値と違います。"
   }
 
   assert {
