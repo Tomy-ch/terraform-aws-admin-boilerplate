@@ -2835,7 +2835,14 @@ func Test_checkLockHandoff(t *testing.T) {
 			inSteps += len(handoffEntries(step.Lines, "admin"))
 		}
 		require.Equal(t, []int{2, 1}, []int{len(handoffEntries(job.Lines, "admin")), inSteps}, "前提: 足した行は step の外に在る")
-		assert.Contains(t, messages(checkLockHandoff(job, "admin", formatted)), "step に帰属できません")
+		outside := handoffEntries(job.Lines, "admin")[0]
+		var lines []int
+		for _, f := range checkLockHandoff(job, "admin", formatted) {
+			if strings.Contains(f.Message, "step に帰属できません") {
+				lines = append(lines, f.Line)
+			}
+		}
+		assert.Equal(t, []int{outside.Number}, lines, "帰属できない行だけを指す")
 	})
 
 	t.Run("workload root の plan の入口には求めない", func(t *testing.T) {
@@ -2884,6 +2891,15 @@ func Test_checkLockHandoff(t *testing.T) {
 		assert.Equal(t, 5, strings.Count(messages(missing), want))
 		_, wired := check(deployGateAdminFile, gateSource(t, handoffLines...), testEnvs)
 		assert.NotContains(t, messages(wired), want)
+	})
+
+	t.Run("入口（check）は、資格情報を取る step に受付の値の名前を置けば、名前の行ごとに落とす", func(t *testing.T) {
+		t.Parallel()
+		src := replaced(t, gateSource(t, handoffLines...), "        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n",
+			"        env:\n"+strings.Join(handoffLines, "\n")+"\n        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n")
+		_, got := check(deployGateAdminFile, src, testEnvs)
+		assert.Equal(t, 5, strings.Count(messages(got), "この step の env: に置けるのは"))
+		assert.NotContains(t, messages(got), want, "入口の step の受け渡しは足りている")
 	})
 
 	t.Run("入口（check）は、deploy-gate でない workflow と、受付を持たない deploy-gate には求めない", func(t *testing.T) {

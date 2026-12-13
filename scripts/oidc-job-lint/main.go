@@ -2460,12 +2460,15 @@ func handoffEntries(lines []workflow.Line, env string) []workflow.Line {
 // 読めないとして落とす。
 func checkLockHandoff(job workflow.Job, env string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
-	inSteps := 0
+	inSteps := map[int]bool{}
 	for _, step := range workflow.SplitSteps(job) {
-		if len(handoffEntries(step.Lines, env)) == 0 {
+		entries := handoffEntries(step.Lines, env)
+		if len(entries) == 0 {
 			continue
 		}
-		inSteps += len(handoffEntries(step.Lines, env))
+		for _, l := range entries {
+			inSteps[l.Number] = true
+		}
 		got := map[string][]string{}
 		for _, e := range stepEnvLines(step) {
 			if e.kind == envEntry {
@@ -2478,8 +2481,10 @@ func checkLockHandoff(job workflow.Job, env string, finding func(int, string, ..
 			}
 		}
 	}
-	if all := handoffEntries(job.Lines, env); len(all) != inSteps {
-		findings = append(findings, finding(all[0].Number, "identity root の plan の入口の行を step に帰属できません。受付の値の渡し先を読めません"))
+	for _, l := range handoffEntries(job.Lines, env) {
+		if !inSteps[l.Number] {
+			findings = append(findings, finding(l.Number, "identity root の plan の入口の行を step に帰属できません。受付の値の渡し先を読めません"))
+		}
 	}
 	return findings
 }
