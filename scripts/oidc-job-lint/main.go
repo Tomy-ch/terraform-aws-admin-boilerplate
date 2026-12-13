@@ -812,6 +812,9 @@ func checkJob(file string, job workflow.Job, permissions []string, envs environm
 		gateEnv = m[1]
 	}
 	findings = append(findings, checkDetection(job, w.jobs, sandbox, gateEnv, envs.download, finding)...)
+	if gateEnv != "" && lockHandoffEnv(w) == gateEnv {
+		findings = append(findings, checkLockHandoff(job, gateEnv, finding)...)
+	}
 	refusal := refuseStale
 	switch kind {
 	case cientry.Plan:
@@ -2415,6 +2418,77 @@ func mentionsLock(job workflow.Job) bool {
 	return false
 }
 
+// lockHandoff は、identity root の昇格の plan の入口へ、受付の job の出力と Pull Request の base を渡す step の env: の
+// 名前と値です。入口は昇格でこの値を必須にするので、渡し漏れは plan の失敗として現れるが、ここでは workflow の字面で先に落とす。
+func lockHandoff(env string) [][2]string {
+	out := "${{ needs." + lockJobPrefix + env + ".outputs."
+	return [][2]string{
+		{"CI_LOCK_RUN_ID", out + "apply-run-id }}"},
+		{"CI_LOCK_RUN_ATTEMPT", out + "apply-run-attempt }}"},
+		{"CI_LOCK_HEAD_SHA", out + "apply-head-sha }}"},
+		{"CI_LOCK_MODE", out + "mode }}"},
+		{"CI_PR_BASE_SHA", "${{ github.event.pull_request.base.sha }}"},
+	}
+}
+
+// lockHandoffEnv は、w が受付（[mentionsLock]）を持つ deploy-gate-<env>.yaml なら env を、そうでなければ空を返します。
+func lockHandoffEnv(w workflowInfo) string {
+	m := deployGateEnvFile.FindStringSubmatch(filepath.Base(w.file))
+	if m == nil || !slices.ContainsFunc(w.jobs, mentionsLock) {
+		return ""
+	}
+	return m[1]
+}
+
+// handoffEntries は、lines のうち、identity root の plan の入口（make ci-plan-<env>-identity）の run: の行を返します。
+// 入口の見分け方は、入口の数と資格情報との一致を決める [isKindEntry] と同じにする。
+func handoffEntries(lines []workflow.Line, env string) []workflow.Line {
+	var found []workflow.Line
+	for _, l := range lines {
+		if !isKindEntry(cientry.Plan, l.Text) {
+			continue
+		}
+		if m := entryRuns[cientry.Plan].FindStringSubmatch(l.Text); m[1] == env+"-identity" {
+			found = append(found, l)
+		}
+	}
+	return found
+}
+
+// checkLockHandoff は、受付を持つ deploy-gate の workflow で、identity root の plan の入口を走らせる step が、
+// lockHandoff の名前を1つずつ、決めた値で持つことを検査します。入口の行を step に帰属できなければ、渡し先を
+// 読めないとして落とす。
+func checkLockHandoff(job workflow.Job, env string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	var findings []lintreport.Finding
+	inSteps := map[int]bool{}
+	for _, step := range workflow.SplitSteps(job) {
+		entries := handoffEntries(step.Lines, env)
+		if len(entries) == 0 {
+			continue
+		}
+		for _, l := range entries {
+			inSteps[l.Number] = true
+		}
+		got := map[string][]string{}
+		for _, e := range stepEnvLines(step) {
+			if e.kind == envEntry {
+				got[e.key] = append(got[e.key], e.value)
+			}
+		}
+		for _, kv := range lockHandoff(env) {
+			if vs := got[kv[0]]; len(vs) != 1 || vs[0] != kv[1] {
+				findings = append(findings, finding(step.Lines[0].Number, "identity root の plan の入口の step の env: に、%s: %s をちょうど1つ置いてください。昇格の plan は受付が決めた先行する apply を評価します", kv[0], kv[1]))
+			}
+		}
+	}
+	for _, l := range handoffEntries(job.Lines, env) {
+		if !inSteps[l.Number] {
+			findings = append(findings, finding(l.Number, "identity root の plan の入口の行を step に帰属できません。受付の値の渡し先を読めません"))
+		}
+	}
+	return findings
+}
+
 // allowedNeeds は、資格情報を取る job の needs に置ける job の形を、違反の文のために並べます。
 func allowedNeeds() string {
 	parts := make([]string, 0, 6+len(applyGates))
@@ -2523,8 +2597,12 @@ func checkHidden(job workflow.Job, cred workflow.Line, refusal string, w workflo
 	generated := harden.GeneratedLines(job)
 	named, pullRequests := sandboxEnv(job, cred, w.envs)
 	sandbox := refusal == refuseStale && named && pullRequests
+	handoff := ""
+	if refusal == refuseUntrusted {
+		handoff = lockHandoffEnv(w)
+	}
 	for _, step := range workflow.SplitSteps(job) {
-		findings = append(findings, checkStepEnv(step, finding)...)
+		findings = append(findings, checkStepEnv(step, handoff, finding)...)
 		runs, ok := stepRunLine(step)
 		if !ok || generated[runs.Number] {
 			continue
@@ -2570,8 +2648,16 @@ func checkIndirect(l workflow.Line, finding func(int, string, ...any) lintreport
 }
 
 // checkStepEnv は、step の env: が stepEnvKeys の名前だけを、ブロック形式で持つことを検査します（[stepEnvFindings]）。
-func checkStepEnv(step workflow.Step, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
-	return stepEnvFindings(step, stepEnvKeys, finding)
+// handoff が空でなければ、その env の identity root の plan の入口の step に限り、lockHandoff の名前も認める。
+func checkStepEnv(step workflow.Step, handoff string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	allowed := stepEnvKeys
+	if handoff != "" && len(handoffEntries(step.Lines, handoff)) > 0 {
+		allowed = slices.Clone(stepEnvKeys)
+		for _, kv := range lockHandoff(handoff) {
+			allowed = append(allowed, kv[0])
+		}
+	}
+	return stepEnvFindings(step, allowed, finding)
 }
 
 // stepEnvFindings は、step の env: が allowed の名前だけを、ブロック形式で持つことを検査します。名前の桁は
