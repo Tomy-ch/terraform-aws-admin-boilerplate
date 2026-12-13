@@ -225,6 +225,7 @@ inline_writes contains {"path": f.path, "address": rc.address, "arg": arg} if {
 	object.get(rc, "mode", "managed") == "managed"
 	rc.type in decl.protected_types
 	some arg, empty in inline_decl[rc.type]
+	not lib.owned_document(rc.type, arg, rc.address)
 	is_object(rc.change.after)
 	object.get(rc.change.after, arg, empty) != baseline(rc.change, arg, empty)
 }
@@ -235,6 +236,7 @@ inline_writes contains {"path": f.path, "address": rc.address, "arg": arg} if {
 	object.get(rc, "mode", "managed") == "managed"
 	rc.type in decl.protected_types
 	some arg, _ in inline_decl[rc.type]
+	not lib.owned_document(rc.type, arg, rc.address)
 	not "delete" in rc.change.actions
 	is_object(rc.change.before)
 	lib.unknown_value(object.get(object.get(rc.change, "after_unknown", {}), arg, false))
