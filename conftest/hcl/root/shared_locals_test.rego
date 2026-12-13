@@ -12,11 +12,6 @@ test_RT301_allow_same_locals if {
 	count(denies_with(fx("RT301_allow_same_locals"), listed_of(fx("RT301_allow_same_locals")), counts_of(fx("RT301_allow_same_locals")), shared_decl)) == 0
 }
 
-# ok_tree は fixture の宣言（config_source_envs）どおりの locals を持ち、違反が無い。
-test_RT301_allow_ok_tree if {
-	count(denies(ok_tree)) == 0
-}
-
 # 宣言から shared_locals を消すと、RT301 が何も比べないまま通らないよう、RT001 で落とす。
 test_RT001_deny_missing_shared_locals if {
 	d := object.remove(fixture_decl, ["shared_locals"])
@@ -95,6 +90,9 @@ test_RT001_deny_shared_locals_empty_names if {
 # 空の配列は env_list のリテラルではない。両方の root を名指して落ち、入力は崩れていない（RT005 が無い）。
 test_RT301_deny_empty_list if {
 	msgs := denies(fx("RT301_deny_empty_list"))
-	count({m | some m in with_id(msgs, "RT301"); contains(m, "local.config_source_envs が、env_list のリテラル")}) == 2
+	{m | some m in with_id(msgs, "RT301"); contains(m, "local.config_source_envs が、env_list のリテラル")} == {
+		"RT301 [root の間の locals] env/mem の local.config_source_envs が、env_list のリテラル（env は env の名前の文字列、env_list は重複の無い env の名前の空でない配列）ではありません",
+		"RT301 [root の間の locals] env/mem/identity の local.config_source_envs が、env_list のリテラル（env は env の名前の文字列、env_list は重複の無い env の名前の空でない配列）ではありません",
+	}
 	count(with_id(msgs, "RT005")) == 0
 }

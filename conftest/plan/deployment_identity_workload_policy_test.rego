@@ -1445,3 +1445,18 @@ test_violation_split_boundary_missing_in_plan if {
 	msgs := audit_messages_for(array.concat(audit_world(split_audit_evidence), [split_boundaries[0]]), split_decl)
 	fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [audit_gd_boundary_address]), msgs)
 }
+
+# 段1 で、ある role の boundary の差し替えから旧い boundary が欠けると、旧い boundary の role を管理できなくなる。
+test_violation_audit_pair_role_missing_old_put_boundary if {
+	target := gd_roles[1]
+	writes := [w | some w in per_role_writes(""); not old_dropped(w, target)]
+	msgs := split_messages(array.concat(array.concat([valid_audit_evidence[0]], array.concat(writes, [{"Effect": "Allow", "Action": "iam:PutRolePermissionsBoundary", "Resource": [target], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_gd_boundary_arn]}}}])), [valid_audit_evidence[2]]))
+	want := sprintf("[PLAN-AWP-02] 組 audit-evidence-guardduty の role %s への iam:putrolepermissionsboundary を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [target, [audit_gd_boundary_arn], sort([audit_boundary_arn, audit_gd_boundary_arn])])
+	want in msgs
+	count({m | some m in msgs; startswith(m, "[PLAN-AWP-02]")}) == 1
+}
+
+old_dropped(w, target) if {
+	w.Action == "iam:PutRolePermissionsBoundary"
+	w.Resource == [target]
+}

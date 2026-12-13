@@ -360,6 +360,12 @@ run "audit_evidence_sources_from_shared_ids" {
     error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は sandbox を含む全部になっていません。"
   }
 
+  # module の呼び出しは、送信元の local をそのまま渡す（terraform test は子 module の resource を読めないので、渡し方を字面で見る）。
+  assert {
+    condition     = length(local.config_source_envs) > 0 && length(regexall("(?m)^\\s*audit_evidence_sources\\s*=\\s*local\\.audit_evidence_sources\\s*$", file("main.tf"))) == 1
+    error_message = "env/log-archive/identity/main.tf の deployment_identity の呼び出しが、audit_evidence_sources に local.audit_evidence_sources をそのまま渡していません。"
+  }
+
   # Config の送信元の env の一覧は workload root と同じ字面にし、conftest/hcl/root の RT301 が一致を見る。その宣言が、この root と
   # workload root の config_source_envs を名指していること（Rego のテストは実際の宣言を読まない）。
   assert {
