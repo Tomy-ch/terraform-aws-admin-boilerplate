@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"regexp"
 	"slices"
@@ -60,10 +61,17 @@ type auditVault struct {
 	aliasARN     string
 	keyARNPrefix string
 
-	landing           string
-	landingARN        string
-	landingRule       string
+	landing     string
+	landingARN  string
+	landingBase string
+	// landingRules は、受けの Bucket の複製のルールの ID。GuardDuty の受けの Bucket では finding のアカウントごとに1つ
+	// （withFindingAccounts が組む。audit-evidence/ADR-0106 決定3）。
+	landingRules []string
+	// landingPrefixes は、複製のルールの ID から、そのルールの filter の prefix へ（audit-evidence/ADR-0106 決定3）。
+	landingPrefixes map[string]string
+	// replicationAlarms は複製の失敗と滞りの alarm の名前、alarmLabels はその行の頭（同じ順）。
 	replicationAlarms []string
+	alarmLabels       []string
 	batchRoleARN      string
 	// rowPrefix は、受けの Bucket の行の頭（landingRowPrefix）。
 	rowPrefix string
@@ -494,6 +502,26 @@ func landingRowPrefix(w landingWriter) string {
 	return w.label + " の"
 }
 
+// withFindingAccounts は、GuardDuty の受けの Bucket の複製のルールと alarm を、アカウントの ID の対応表 ids のすべての
+// アカウント（finding のアカウント。security-tooling/ADR-0402 決定5）ごとに組む。行の頭は env の名前で、ID を載せない。
+func withFindingAccounts(v auditVault, ids map[string]string) auditVault {
+	envs := slices.Sorted(maps.Keys(ids))
+	v.landingRules, v.replicationAlarms, v.alarmLabels = nil, nil, nil
+	v.landingPrefixes = map[string]string{}
+
+	for _, env := range envs {
+		id := ids[env]
+		v.landingRules = append(v.landingRules, guarddutyLanding.rule+"-"+id)
+		v.landingPrefixes[guarddutyLanding.rule+"-"+id] = "AWSLogs/" + id + "/GuardDuty/"
+		v.replicationAlarms = append(v.replicationAlarms, v.landingBase+"-replication-"+id+"-failed", v.landingBase+"-replication-"+id+"-delayed")
+		v.alarmLabels = append(v.alarmLabels, v.rowPrefix+" "+env+" の複製の失敗", v.rowPrefix+" "+env+" の複製の滞り")
+	}
+
+	slices.Sort(v.landingRules)
+
+	return v
+}
+
 // auditNames は、log-archive のアカウント la の保管庫と Config の受けの Bucket の名前を組む。
 func auditNames(project, region string, la auditCaller) auditVault {
 	return auditNamesFor(project, region, la, configLanding)
@@ -523,8 +551,11 @@ func auditNamesFor(project, region string, la auditCaller, w landingWriter) audi
 
 		landing:           landing + suffix,
 		landingARN:        s3ARN + landing + suffix,
-		landingRule:       w.rule,
+		landingBase:       landing,
+		landingRules:      []string{w.rule},
+		landingPrefixes:   map[string]string{w.rule: "AWSLogs/"},
 		replicationAlarms: []string{landing + "-replication-failed", landing + "-replication-delayed"},
+		alarmLabels:       []string{landingRowPrefix(w) + "複製の失敗", landingRowPrefix(w) + "複製の滞り"},
 		rowPrefix:         landingRowPrefix(w),
 		batchRoleARN:      "arn:" + la.partition + ":iam::" + la.account + ":role/" + landing + "-batch-replication",
 	}
@@ -568,7 +599,21 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 
 	// GuardDuty の受けの Bucket は、GuardDuty の書き手を渡すときだけ在る。
 	if g := d.guardduty; g != nil {
-		vg := auditNamesFor(o.project, o.region, la, guarddutyLanding)
+		org, err := readOrgIdentity(c)
+		if err != nil {
+			return err
+		}
+
+		ids, err := auditAccountIDs(c, la, o.project, org)
+		if err != nil {
+			return err
+		}
+
+		if ids[g.env] == "" {
+			return xerrors.Wrap(errPrecondition, "アカウントの ID の対応表に、GuardDuty の書き手の env "+g.env+" がありません")
+		}
+
+		vg := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), ids)
 		steps = append(steps,
 			func() error { return checkLandingObjectLock(c, r, vg) },
 			func() error {
@@ -576,7 +621,8 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 			},
 			func() error { return checkLandingReplication(c, r, vg) },
 			func() error { return checkReplicationAlarms(c, r, vg) },
-			func() error { return checkGuardDutyFolders(c, r, vg, la, o.project, g) },
+			func() error { return checkGuardDutyFolders(c, r, vg, ids, g) },
+			func() error { return checkGuardDutyPrefixes(c, r, vg, ids[g.env]) },
 		)
 	} else {
 		steps = append(steps, func() error {
@@ -830,8 +876,16 @@ func checkLandingObjectLock(c *client, r *report, v auditVault) error {
 
 // replicationRule は、get-bucket-replication の Rules の1つ。
 type replicationRule struct {
-	ID          string `json:"ID"`
-	Status      string `json:"Status"`
+	ID     string `json:"ID"`
+	Status string `json:"Status"`
+	Filter struct {
+		Prefix string `json:"Prefix"`
+	} `json:"Filter"`
+	Source struct {
+		SSEKMS struct {
+			Status string `json:"Status"`
+		} `json:"SseKmsEncryptedObjects"`
+	} `json:"SourceSelectionCriteria"`
 	Destination struct {
 		Bucket string `json:"Bucket"`
 	} `json:"Destination"`
@@ -858,9 +912,29 @@ func readLandingReplication(c *client, v auditVault) ([]replicationRule, error) 
 	return resp.Config.Rules, nil
 }
 
-// replicatesToVault は、複製のルールがただ1つの受けの Bucket のルールで、Enabled で保管庫へ送ること。
+// ruleIDsMatch は、複製のルールの ID の集合が、宣言から組んだ v.landingRules とちょうど一致すること。
+func ruleIDsMatch(rules []replicationRule, v auditVault) bool {
+	ids := make([]string, 0, len(rules))
+	for _, rule := range rules {
+		ids = append(ids, rule.ID)
+	}
+
+	slices.Sort(ids)
+
+	return slices.Equal(ids, v.landingRules)
+}
+
+// carries は、ルールが Enabled で、SSE-KMS の object を、保管庫へ送ること（audit-evidence/ADR-0106 決定3）。
+func (rule replicationRule) carries(v auditVault) bool {
+	return rule.Status == "Enabled" && rule.Source.SSEKMS.Status == "Enabled" && rule.Destination.Bucket == v.bucketARN
+}
+
+// replicatesToVault は、複製のルールが宣言の受けの Bucket のルールとちょうど一致し、どれも Enabled で、その ID の filter の
+// prefix の SSE-KMS の object を保管庫へ送ること。
 func replicatesToVault(rules []replicationRule, v auditVault) bool {
-	return len(rules) == 1 && rules[0].ID == v.landingRule && rules[0].Status == "Enabled" && rules[0].Destination.Bucket == v.bucketARN
+	return ruleIDsMatch(rules, v) && !slices.ContainsFunc(rules, func(rule replicationRule) bool {
+		return !rule.carries(v) || rule.Filter.Prefix != v.landingPrefixes[rule.ID]
+	})
 }
 
 func checkLandingReplication(c *client, r *report, v auditVault) error {
@@ -869,11 +943,19 @@ func checkLandingReplication(c *client, r *report, v auditVault) error {
 		return quietAWS("s3api get-bucket-replication", err)
 	}
 
-	one := len(rules) == 1 && rules[0].ID == v.landingRule
-	r.check(one, fmt.Sprintf("%s受けの Bucket の複製のルールがただ1つの %s（%d 件）", v.rowPrefix, v.landingRule, len(rules)))
+	match := ruleIDsMatch(rules, v)
+	// GuardDuty のルールの ID はアカウントの ID を持つので、行には件数だけを出す。
+	single := len(v.landingRules) == 1 && v.rowPrefix == ""
+	if single {
+		r.check(match, fmt.Sprintf("%s受けの Bucket の複製のルールがただ1つの %s（%d 件）", v.rowPrefix, v.landingRules[0], len(rules)))
+	} else {
+		r.check(match, fmt.Sprintf("%s受けの Bucket の複製のルールが、finding のアカウントごとの %d 件とちょうど一致する（%d 件）", v.rowPrefix, len(v.landingRules), len(rules)))
+	}
 
-	if one {
+	if match && single {
 		r.check(replicatesToVault(rules, v), v.rowPrefix+"複製のルールが Enabled で、送り先が保管庫")
+	} else if match {
+		r.check(replicatesToVault(rules, v), v.rowPrefix+"複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る")
 	}
 
 	return nil
@@ -904,7 +986,7 @@ func eachReplicationAlarm(c *client, r *report, v auditVault, each func(label st
 		return err
 	}
 
-	labels := []string{v.rowPrefix + "複製の失敗", v.rowPrefix + "複製の滞り"}
+	labels := v.alarmLabels
 
 	for i, name := range v.replicationAlarms {
 		var got []metricAlarm
@@ -928,17 +1010,7 @@ func eachReplicationAlarm(c *client, r *report, v auditVault, each func(label st
 // checkGuardDutyFolders は、GuardDuty の受けの Bucket に、detector のリージョンごとの folder
 // （AWSLogs/<委任管理者のアカウント>/GuardDuty/<リージョン>/）が 0 byte で在ることを確かめる（audit-evidence/ADR-0106
 // 決定9）。委任管理者のアカウントの ID は、アカウントの ID の対応表から宣言の env で引く。行にアカウントの ID は載せない。
-func checkGuardDutyFolders(c *client, r *report, v auditVault, la auditCaller, project string, g *auditGuardDutyDecl) error {
-	org, err := readOrgIdentity(c)
-	if err != nil {
-		return err
-	}
-
-	ids, err := auditAccountIDs(c, la, project, org)
-	if err != nil {
-		return err
-	}
-
+func checkGuardDutyFolders(c *client, r *report, v auditVault, ids map[string]string, g *auditGuardDutyDecl) error {
 	account := ids[g.env]
 	if account == "" {
 		return xerrors.Wrap(errPrecondition, "アカウントの ID の対応表に、GuardDuty の書き手の env "+g.env+" がありません")
@@ -967,6 +1039,61 @@ func checkGuardDutyFolders(c *client, r *report, v auditVault, la auditCaller, p
 		found := len(resp.Contents) == 1 && resp.Contents[0].Key == key
 		r.check(found && *resp.Contents[0].Size == 0, fmt.Sprintf("GuardDuty の受けの Bucket に %s の folder（AWSLogs/<%s>/GuardDuty/%s/）が 0 byte で在る", region, g.env, region))
 	}
+
+	return nil
+}
+
+// checkGuardDutyPrefixes は、GuardDuty の受けの Bucket の AWSLogs/ の直下のアカウントの prefix のうち、その
+// `AWSLogs/<アカウント>/GuardDuty/` を運ぶ Enabled の複製のルール（保管庫へ送るもの）が無いものを数える。そのアカウントの
+// finding は、どの複製のルールにも当たらず、保管庫に入らないまま受けの Bucket の失効で消えうる（audit-evidence/ADR-0106 の
+// 検証方法）。この件数から、既に消えた版は分からない。外れた prefix は数だけを出し、ID を載せない。委任管理者 admin の
+// prefix は folder（決定9）が在るので一覧に必ず現れる。現れなければ一覧を読めていないとして errAWSResponse。
+func checkGuardDutyPrefixes(c *client, r *report, v auditVault, admin string) error {
+	rules, err := readLandingReplication(c, v)
+	if err != nil {
+		return quietAWS("s3api get-bucket-replication", err)
+	}
+
+	carried := map[string]bool{}
+
+	for _, rule := range rules {
+		if rule.carries(v) {
+			carried[rule.Filter.Prefix] = true
+		}
+	}
+
+	var resp struct {
+		IsTruncated    *bool `json:"IsTruncated"`
+		CommonPrefixes []struct {
+			Prefix string `json:"Prefix"`
+		} `json:"CommonPrefixes"`
+	}
+
+	if err := c.read(&resp, "s3api", "list-objects-v2", "--bucket", v.landing, "--prefix", "AWSLogs/", "--delimiter", "/", "--no-paginate"); err != nil {
+		return quietAWS("s3api list-objects-v2", err)
+	}
+
+	if resp.IsTruncated == nil || *resp.IsTruncated {
+		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix を1回で読めません（IsTruncated）")
+	}
+
+	if !slices.ContainsFunc(resp.CommonPrefixes, func(p struct {
+		Prefix string `json:"Prefix"`
+	}) bool {
+		return p.Prefix == "AWSLogs/"+admin+"/"
+	}) {
+		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix に、folder の在る委任管理者の prefix がありません")
+	}
+
+	outside := 0
+
+	for _, p := range resp.CommonPrefixes {
+		if !carried[p.Prefix+"GuardDuty/"] {
+			outside++
+		}
+	}
+
+	r.check(outside == 0, fmt.Sprintf("GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの %d 件）", outside))
 
 	return nil
 }
@@ -1073,6 +1200,20 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter) error 
 
 	v := auditNamesFor(o.project, o.region, la, w)
 
+	if w == guarddutyLanding {
+		org, err := readOrgIdentity(c)
+		if err != nil {
+			return err
+		}
+
+		ids, err := auditAccountIDs(c, la, o.project, org)
+		if err != nil {
+			return err
+		}
+
+		v = withFindingAccounts(v, ids)
+	}
+
 	rules, err := readLandingReplication(c, v)
 	if xerrors.Is(err, errAWSFailed) && strings.Contains(err.Error(), "NoSuchBucket") {
 		return xerrors.Wrap(errPrecondition, w.label+" の受けの Bucket "+v.landing+" がありません。資格情報が log-archive のアカウントのものか、env/log-archive がその書き手を渡しているかを確かめてください")
@@ -1083,7 +1224,7 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter) error 
 	}
 
 	if !replicatesToVault(rules, v) {
-		return xerrors.Wrap(errPrecondition, "受けの Bucket "+v.landing+" に、保管庫へ送る Enabled の複製のルール "+w.rule+" がただ1つ在る形ではありません。apply の状態を確かめてください")
+		return xerrors.Wrap(errPrecondition, "受けの Bucket "+v.landing+" の複製のルールが、宣言のルール "+strings.Join(v.landingRules, "・")+" とちょうど一致し、どれも Enabled で保管庫へ送る形ではありません。apply の状態を確かめてください")
 	}
 
 	role := v.batchRoleARN[strings.LastIndex(v.batchRoleARN, "/")+1:]
