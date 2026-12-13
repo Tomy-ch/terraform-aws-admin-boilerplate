@@ -1281,6 +1281,8 @@ test_violation_guardduty_replica_key_missing if {
 		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["update"], {"key_id": true})),
 		replace(replace(valid_full, gd_replication_unknown(replica_unknown_marks)), key_without_id(["create"], {})),
 		replace(replace(valid_full, gd_replication_unknown([])), key_without_id(["create"], {"key_id": true})),
+		# 別のルールの未確定の印は、対象のルールの鍵の省略に使わない（2件目のルールに印が無い）。
+		replace(replace(valid_full, gd_replication_unknown([replica_unknown_marks[0], {}])), key_without_id(["create"], {"key_id": true})),
 	] {
 		rules_said(rcs)
 	}
