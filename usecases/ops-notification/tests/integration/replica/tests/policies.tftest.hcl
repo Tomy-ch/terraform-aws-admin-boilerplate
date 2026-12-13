@@ -16,8 +16,9 @@ mock_provider "aws" {
       arn  = "arn:aws:iam::123456789012:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot"
     }
   }
+  # 心拍の role は runs で上書きし、channel role と違う ARN にする（Key Policy の principal の取り違えを拾う）。
   mock_resource "aws_iam_role" {
-    defaults = { arn = "arn:aws:iam::123456789012:role/itonab-sandbox-ops-heartbeat" }
+    defaults = { arn = "arn:aws:iam::123456789012:role/itonab-sandbox-ops-chat" }
   }
   mock_resource "aws_iam_policy" {
     defaults = { arn = "arn:aws:iam::123456789012:policy/itonab-sandbox-ops-chat-read" }
@@ -39,10 +40,18 @@ variables {
   group_arn      = "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/itonab-sandbox-ops-heartbeat"
   east_group_arn = "arn:aws:scheduler:us-east-1:123456789012:schedule-group/itonab-sandbox-ops-us-east-1"
   heartbeat_arn  = "arn:aws:iam::123456789012:role/itonab-sandbox-ops-heartbeat"
+
+  # 本体の module に渡す入力。root の値と同じことは run "root_composes_like_the_fixture" が見る。
+  publishers = ["budgets", "cloudwatch", "costalerts", "events"]
 }
 
 run "fixture" {
   command = apply
+
+  override_resource {
+    target = aws_iam_role.heartbeat
+    values = { arn = "arn:aws:iam::123456789012:role/itonab-sandbox-ops-heartbeat" }
+  }
 
   override_resource {
     target = aws_sns_topic.home
@@ -77,7 +86,7 @@ run "home_key_matches_modules_kms" {
     name = trimprefix(run.fixture.alias_name, "alias/")
     users = {
       roles    = [{ arn = var.heartbeat_arn, via = "sns", access = "read-write", topics = [run.fixture.topic_name] }]
-      services = { sns = [{ topic = run.fixture.topic_name, publishers = ["budgets", "cloudwatch", "costalerts", "events"] }] }
+      services = { sns = [{ topic = run.fixture.topic_name, publishers = var.publishers }] }
     }
   }
 
@@ -111,7 +120,7 @@ run "home_topic_matches_modules_sns" {
   variables {
     name                  = run.fixture.topic_name
     kms_key_arn           = run.fixture.key_arn
-    publishers            = ["budgets", "cloudwatch", "costalerts", "events"]
+    publishers            = var.publishers
     publisher_name_prefix = "${var.project}-"
   }
 
@@ -178,6 +187,11 @@ run "heartbeat_matches_internal_heartbeat" {
 
   module {
     source = "../../../../../usecases/ops-notification/internal/heartbeat"
+  }
+
+  override_resource {
+    target = aws_iam_role.this
+    values = { arn = "arn:aws:iam::123456789012:role/itonab-sandbox-ops-heartbeat" }
   }
 
   override_resource {
@@ -252,5 +266,45 @@ run "chat_iam_matches_internal_chat_slack" {
   assert {
     condition     = aws_iam_role.this.max_session_duration == run.fixture.copied_roles.chat
     error_message = "fixture の channel role の上限が、internal/chat-slack の role と違います。"
+  }
+}
+
+# 上の runs が本体の module に渡した名前と入力が、root の組み立て（usecases/ops-notification/main.tf）と同じこと。root の
+# Key Policy と us-east-1 の文書も、fixture の写しと比べる。
+run "root_composes_like_the_fixture" {
+  command = plan
+
+  module {
+    source = "../../.."
+  }
+
+  variables {
+    env  = "sandbox"
+    chat = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
+  }
+
+  assert {
+    condition = [local.topic_name, local.us_east_1_topic_name, local.heartbeat_args.name, local.heartbeat_args.us_east_1_name, local.chat_args.name] == [
+      run.fixture.topic_name, run.fixture.east_topic_name, run.fixture.heartbeat_role_name, run.fixture.east_group_name, run.fixture.chat_role_name,
+    ]
+    error_message = "root の Topic・心拍・channel role の名前が、fixture の名前と違います。"
+  }
+
+  assert {
+    condition     = local.publishers == toset(var.publishers) && local.sns_args.publishers == toset(var.publishers) && local.publisher_name_prefix == "${var.project}-"
+    error_message = "root の送り手か送り手の名前の接頭辞が、上の runs が本体の module に渡した値と違います。"
+  }
+
+  assert {
+    condition = local.key_users == {
+      roles    = [{ arn = var.heartbeat_arn, via = "sns", access = "read-write", topics = [run.fixture.topic_name] }]
+      services = { sns = [{ topic = run.fixture.topic_name, publishers = toset(var.publishers) }] }
+    }
+    error_message = "root の鍵の利用者が、上の run が modules/kms に渡した値と違います。"
+  }
+
+  assert {
+    condition     = jsondecode(module.us_east_1_topic.key_policy) == jsondecode(run.fixture.copied_policies.east_key) && jsondecode(module.us_east_1_topic.topic_policy) == jsondecode(run.fixture.copied_policies.east_topic)
+    error_message = "root の us-east-1 の Key Policy か Topic Policy が、fixture の写しと違います。"
   }
 }

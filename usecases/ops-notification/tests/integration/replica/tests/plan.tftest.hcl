@@ -113,6 +113,18 @@ run "wires_like_the_usecase" {
   }
 
   assert {
+    condition     = [aws_sns_topic_policy.home.arn, aws_sns_topic_policy.east.arn] == [aws_sns_topic.home.arn, aws_sns_topic.east.arn]
+    error_message = "2つの Topic Policy が、それぞれ同じ region の Topic に付いていません。"
+  }
+
+  assert {
+    condition = alltrue([for d in [aws_kms_key_policy.home.policy, aws_kms_key_policy.east.policy] : [
+      for st in jsondecode(d).Statement : st.Principal.AWS if st.Sid == "RolesViaSns0"
+    ] == [[aws_iam_role.heartbeat.arn]]])
+    error_message = "2つの Key Policy の SNS 経由の文の principal が、心拍の role だけではありません。"
+  }
+
+  assert {
     condition     = [aws_sns_topic.home.kms_master_key_id, aws_sns_topic.east.kms_master_key_id] == [aws_kms_key.home.arn, aws_kms_key.east.arn]
     error_message = "2つの Topic が、それぞれ同じ region の鍵で暗号化されていません。"
   }
@@ -272,7 +284,7 @@ run "layer_declaration_gives_no_internals" {
   }
 
   assert {
-    condition     = !contains(keys(try(var.layer.fixture_internals, {})), "ops-notification")
+    condition     = !contains(keys(var.layer.fixture_internals), "ops-notification")
     error_message = "層の宣言の fixture_internals が ops-notification を名指しています。fixture が本体の internal を呼べるなら、この fixture の写しをやめて呼ぶ形へ直してください。"
   }
 }

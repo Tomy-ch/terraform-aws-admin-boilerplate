@@ -325,6 +325,9 @@ resource "aws_iam_role_policy" "heartbeat" {
       Resource = [aws_sns_topic.home.arn, aws_sns_topic.east.arn]
     }]
   })
+
+  # 本体は Topic の ARN の出力が Topic Policy を待ち、その ARN を受けた心拍の資源が後に作られる。schedule はこの policy を待つ。
+  depends_on = [aws_sns_topic_policy.home, aws_sns_topic_policy.east]
 }
 
 resource "aws_iam_role_policies_exclusive" "heartbeat" {
