@@ -150,8 +150,8 @@ type ciState struct {
 	// BPARegions は、VPC BPA を取り込み直す入口で、local-bpa-check が確かめた region。 v1.0.0 で削除: #141
 	BPARegions []string `json:"bpa_regions"`
 	// 以下は apply の入口のやり直し（ciretry.go）が使う。Started は prepare の時刻、ApplyFrom は直前の apply の stream が
-	// 全文の中で始まる位置、ApplyEnded は直前の apply が終わった時刻。Retry はやり直しの状態（retrySkipped・retryArmed・
-	// retryRefused・retryFailed・retryDone）、RetryTargets は初回の apply で拒まれた付与。
+	// 全文の中で始まる位置、ApplyEnded は直前の apply が終わった時刻。Retry はやり直しの状態（retrySkipped・retryWaited・
+	// retryArmed・retryRefused・retryFailed・retryDone）、RetryTargets は初回の apply で拒まれた付与。
 	Started      int64         `json:"started"`
 	ApplyFrom    int           `json:"apply_from"`
 	ApplyEnded   int64         `json:"apply_ended"`
@@ -575,8 +575,8 @@ func ciPlanStep(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 	var firstDiag []string
 	if retry {
-		if d.now == nil || retryDeadline(s).Sub(d.now()) < retryMinimum {
-			return "", s.refuseRetry(statePath, "job の残りの時間が足りません", nil)
+		if reason := retryLeft(s, d.now, retryMinimum); reason != "" {
+			return "", s.refuseRetry(statePath, reason, nil)
 		}
 		firstDiag = append(slices.Clone(s.Diag), retryRecordPrefix+"以下の plan の要約と変わる resource の一覧は2回目の plan のもの")
 	}
@@ -736,6 +736,11 @@ func ciPolicyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 	if s.Stage != "" || !slices.Contains(s.Done, stagePlan) {
 		return "前の段が終わっていないので Policy を掛けません", nil
+	}
+	if retry {
+		if reason := retryLeft(s, d.now, retryStepMinimum); reason != "" {
+			return "", s.refuseRetry(statePath, reason, nil)
+		}
 	}
 	if err := ciRunPolicy(s, d, stdout, work, policy, decl, layer, namespaces); err != nil {
 		if retry {
@@ -1053,6 +1058,11 @@ func ciBootstrapCloseStep(args []string, d deps, stdout io.Writer) (string, erro
 	if s.Stage != "" || !slices.Contains(s.Done, stagePolicy) || (s.Permissions && !slices.Contains(s.Done, stagePermissions)) {
 		return "前の段が終わっていないので立ち上げを閉じる順序を判定しません", nil
 	}
+	if retry {
+		if reason := retryLeft(s, d.now, retryStepMinimum); reason != "" {
+			return "", s.refuseRetry(statePath, reason, nil)
+		}
+	}
 	msg, err := ciRunBootstrapClose(s, d, stdout)
 	if err != nil && retry {
 		return "", s.refuseRetry(statePath, "2回目の plan が立ち上げを閉じる順序を通りません", err)
@@ -1228,13 +1238,17 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if retry && s.Retry != retryArmed {
 		return "やり直しの対象ではないので apply しません", nil
 	}
+	// やり直しの間の state に、部分集合の検査を通らない apply を当てない。
+	if !retry && (s.Retry == retryWaited || s.Retry == retryArmed) {
+		return "", s.refuseRetry(statePath, "やり直しの state に、やり直しでない apply を当てません", nil)
+	}
 	// 立ち上げを閉じる順序の段を要る入口は、その判定を通った plan だけを当てる（ADR-0604 決定6）。
 	if s.Stage != "" || !slices.Contains(s.Done, stagePolicy) || (s.Close && !slices.Contains(s.Done, stageClose)) {
 		return "前の段が終わっていないので apply しません", nil
 	}
 	if retry {
 		var reason string
-		if limit, reason = retryApplyGate(s, d.now(), limit); reason != "" {
+		if limit, reason = retryApplyGate(s, d.now, limit); reason != "" {
 			return "", s.refuseRetry(statePath, reason, nil)
 		}
 	}
@@ -1273,11 +1287,17 @@ func ciApplyStep(args []string, d deps, stdout io.Writer) (string, error) {
 		return "", xerrors.Wrap(errCIState, "全文")
 	}
 	stream := readStream(out[len(before):])
-	s.Diag = diagReport(stream, code)
+	diag := diagReport(stream, code)
 	if env, _, ok := cientry.SplitEnvRoot(s.Root); ok { // v1.0.0 で削除: #141
-		s.Diag = append(s.Diag, bpaRecovery(stream, env)...)
+		diag = append(diag, bpaRecovery(stream, env)...)
 	}
-	if err := writeLines(stdout, s.Diag); err != nil {
+	// やり直しの apply は、初回と2回目の plan の記録の後に足す（job summary に両方を残す）。
+	if retry {
+		s.Diag = append(s.Diag, diag...)
+	} else {
+		s.Diag = diag
+	}
+	if err := writeLines(stdout, diag); err != nil {
 		return "", err
 	}
 	s.Stage = ""
@@ -1465,9 +1485,13 @@ func ciFinishStep(args []string, d deps) (string, error) {
 	if s.Mode == ciModeDrift {
 		return ciFinishDrift(s, d)
 	}
-	// やり直しを開いたまま終わっていなければ、初回の apply の失敗のままにする（初回に適用された変更が実環境に残る）。
-	if s.Retry == retryArmed {
-		s.fail(stageApply)
+	// やり直しを開いたまま適用に届かずに終わっていれば、後の段の失敗（全文の upload を含む）に関わらず、初回の apply の
+	// 失敗として渡す。初回に適用された変更が実環境に残るので、revert の判定はそれを読む。
+	if (s.Retry == retryWaited || s.Retry == retryArmed) && !s.Applied {
+		if s.Stage != "" && s.Stage != stageApply {
+			s.Diag = append(s.Diag, retryRecordPrefix+"やり直しの途中で "+s.Stage+" の段が落ちました")
+		}
+		s.Stage = stageApply
 		s.Established = true
 	}
 	for _, step := range ciRequired(s) {

@@ -23,7 +23,8 @@ import (
 // 許した付与だけを identity-based policy の Allow が無いことで拒まれたとき、待ってから同じ commit で plan からやり直す。
 // IAM の変更は結果整合で、反映までの時間の上限は公表されていない。段は ADR-0702 決定24 に従って分ける —— ci-retry-arm
 // （判定と待ち。道具を起動しない）、ci-retry-head（git）、`-retry` を付けた ci-plan・ci-policy・ci-bootstrap-close・
-// ci-apply。`-retry` の段はやり直しの印（retryArmed）があるときだけ動く。2回目の apply は1回に限り、2回目の plan の変更が
+// ci-apply。ci-retry-arm は待ち終えた印（retryWaited）を、ci-retry-head は先頭を照らし終えた印（retryArmed）を残し、
+// `-retry` の段は retryArmed があるときだけ動く。2回目の apply は1回に限り、2回目の plan の変更が
 // 初回に拒まれた付与の残りに限られることを ci-apply が確かめてから行う。
 
 const (
@@ -38,8 +39,11 @@ const (
 	retryFinishReserve = 3 * time.Minute
 	// retryMinimum は、待った後の plan・Policy・apply に最低限要る時間。足りなければやり直さない。
 	retryMinimum = 5 * time.Minute
+	// retryStepMinimum は、2回目の Policy・立ち上げを閉じる順序・apply を始めるのに残っているべき時間。
+	retryStepMinimum = 2 * time.Minute
 
 	retrySkipped = "skipped"
+	retryWaited  = "waited"
 	retryArmed   = "armed"
 	retryRefused = "refused"
 	retryFailed  = "failed"
@@ -136,6 +140,8 @@ type applyEvents struct {
 	// Started と Completed は、apply_start と apply_complete の address と、その最初の行の順。
 	Started   map[string]int
 	Completed map[string]int
+	// CompletedID は、apply_complete の address と、hook の id_value（aws_iam_policy では ARN）。
+	CompletedID map[string]string
 	// Errored は、apply_errored の address と行の順。
 	Errored []indexedAddress
 	// Denies は、error の診断の address と、文法に当たった欄と行の順。
@@ -163,11 +169,12 @@ type applyHookLine struct {
 		Resource struct {
 			Addr string `json:"addr"`
 		} `json:"resource"`
+		IDValue string `json:"id_value"`
 	} `json:"hook"`
 }
 
 // ciRetryArmStep は ci-retry-arm です。道具を起動しない。初回の apply の失敗がやり直しの条件に当たれば、初回の plan の
-// JSON を残し、初回の apply の終わりから retryWait まで待って、plan からの段をやり直しの印（retryArmed）で開く。当たらなければ
+// JSON を残し、初回の apply の終わりから retryWait まで待って、待ち終えた印（retryWaited）を残す。当たらなければ
 // 理由を記録に残して何もしない。
 func ciRetryArmStep(args []string, d deps, stdout io.Writer) (string, error) {
 	statePath, err := ciStepArgs("ci-retry-arm", args, d, nil)
@@ -211,7 +218,7 @@ func ciRetryArmStep(args []string, d deps, stdout io.Writer) (string, error) {
 	if wait := time.Unix(s.ApplyEnded, 0).Add(retryWait).Sub(d.now()); wait > 0 {
 		d.sleep(wait)
 	}
-	s.Retry = retryArmed
+	s.Retry = retryWaited
 	s.Stage = ""
 	s.Done = []string{stagePrepare, stageInit}
 
@@ -229,14 +236,16 @@ func ciRetryHeadStep(args []string, d deps) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if s.Retry != retryArmed {
+	if s.Retry != retryWaited {
 		return "やり直しの対象ではありません", nil
 	}
 	if reason := retryHeadCurrent(s, d); reason != "" {
 		return "", s.refuseRetry(statePath, reason, nil)
 	}
+	// 照合を通ったことを残せたときだけ、`-retry` の段が開く。
+	s.Retry = retryArmed
 
-	return "✅ 起動した commit はブランチの先頭のままです", nil
+	return "✅ 起動した commit はブランチの先頭のままです", s.save(statePath)
 }
 
 // refuseRetry は、やり直しを apply の前で止めます。初回に適用された変更が実環境に残るので、失敗の種類は初回の apply の
@@ -259,7 +268,7 @@ func (s *ciState) refuseRetry(statePath, reason string, cause error) error {
 
 // retryApplyGate は、ci-apply -retry が apply の前に行う判定です。2回目の plan を初回に照らし、job の残りから apply の
 // 打ち切りを決める。外れれば理由を返す。
-func retryApplyGate(s ciState, now time.Time, limit time.Duration) (time.Duration, string) {
+func retryApplyGate(s ciState, now func() time.Time, limit time.Duration) (time.Duration, string) {
 	first, err := readInRoot(s.firstJSON())
 	if err != nil {
 		return 0, "初回の plan を読めません"
@@ -271,8 +280,11 @@ func retryApplyGate(s ciState, now time.Time, limit time.Duration) (time.Duratio
 	if reason := retryPlanCheck(first, second, s.RetryTargets); reason != "" {
 		return 0, reason
 	}
-	left := retryDeadline(s).Sub(now)
-	if left < time.Minute {
+	if now == nil {
+		return 0, "時計がありません"
+	}
+	left := retryDeadline(s).Sub(now())
+	if left < retryStepMinimum {
 		return 0, "job の残りの時間が足りません"
 	}
 
@@ -317,7 +329,9 @@ func retryEligible(s ciState, first, stream []byte) ([]retryTarget, string) {
 		if !retryDenyMatches(deny.Fields) {
 			return nil, "付与の identity-based の拒否でない error があります"
 		}
-		if started, ok := ev.Started[deny.Address]; deny.Address == "" || seen[deny.Address] || !errored[deny.Address] || !ok || started < updated {
+		started, ok := ev.Started[deny.Address]
+		if deny.Address == "" || seen[deny.Address] || !errored[deny.Address] || !ok || started < updated || deny.Index < updated ||
+			started > deny.Index || started > retryErroredIndex(ev, deny.Address) {
 			return nil, "拒否の対象か順を確かめられません"
 		}
 		seen[deny.Address] = true
@@ -326,9 +340,12 @@ func retryEligible(s ciState, first, stream []byte) ([]retryTarget, string) {
 			return nil, reason
 		}
 		if target.PolicyARN == "" {
-			if _, ok := ev.Completed[target.PolicyRef]; !ok {
+			// 初回の plan で決まらない ARN は、初回の apply が記録した、参照先の管理 policy の作成の id（ARN）から取る。
+			arn := ev.CompletedID[target.PolicyRef]
+			if _, ok := ev.Completed[target.PolicyRef]; !ok || !strings.HasPrefix(arn, "arn:") {
 				return nil, "付ける管理 policy の作成が終わっていません"
 			}
+			target.PolicyARN = arn
 		}
 		targets = append(targets, target)
 	}
@@ -344,14 +361,25 @@ func retryEligible(s ciState, first, stream []byte) ([]retryTarget, string) {
 	return targets, ""
 }
 
-// retryAllowPrecheck は、待つ前に、初回の plan だけで決まる付与について、inline policy の更新がその付与への Allow を足した
-// ものかを確かめます。付ける policy の ARN が初回の plan で決まらない付与は、2回目の plan の state で retryPlanCheck が
-// 確かめる。更新後の文書が初回の plan で決まらなければ、ここでは判定しない。
+// retryErroredIndex は、address の apply_errored の行の順を返します。無ければ -1。
+func retryErroredIndex(ev applyEvents, address string) int {
+	for _, e := range ev.Errored {
+		if e.Address == address {
+			return e.Index
+		}
+	}
+
+	return -1
+}
+
+// retryAllowPrecheck は、待つ前に、拒まれた付与のすべてについて、初回の plan の inline policy の更新がその付与への
+// Allow を足したものかを確かめます。更新後の文書が初回の plan で決まらなければ、初回の更新との対応を確かめられないので
+// 対象外とする。
 func retryAllowPrecheck(plan retryPlan, inline retryChange, targets []retryTarget) string {
 	before, _ := inline.Change.Before["policy"].(string)
 	after, ok := inline.Change.After["policy"].(string)
 	if !ok {
-		return ""
+		return "更新後の inline policy の文書が初回の plan で決まっていません"
 	}
 	if canonicalJSON(before) == canonicalJSON(after) {
 		return "初回の plan が自分の inline policy の文書を変えていません"
@@ -361,9 +389,6 @@ func retryAllowPrecheck(plan retryPlan, inline retryChange, targets []retryTarge
 		collectState(plan.PriorState.Values.RootModule, state)
 	}
 	for _, t := range targets {
-		if t.PolicyARN == "" {
-			continue
-		}
 		roleARN, reason := retryRoleARN(state, t.Role)
 		if reason != "" {
 			return reason
@@ -592,7 +617,7 @@ func stripKey(segment string) string {
 
 // parseApplyEvents は、apply の stream から apply_complete・apply_errored・error の診断を読みます。
 func parseApplyEvents(stream []byte) applyEvents {
-	ev := applyEvents{Started: map[string]int{}, Completed: map[string]int{}}
+	ev := applyEvents{Started: map[string]int{}, Completed: map[string]int{}, CompletedID: map[string]string{}}
 	index := 0
 	for raw := range bytes.SplitSeq(stream, []byte("\n")) {
 		raw = bytes.TrimSpace(raw)
@@ -617,6 +642,7 @@ func parseApplyEvents(stream []byte) applyEvents {
 		case l.Type == "apply_complete" && l.Hook != nil:
 			if _, ok := ev.Completed[l.Hook.Resource.Addr]; !ok {
 				ev.Completed[l.Hook.Resource.Addr] = index
+				ev.CompletedID[l.Hook.Resource.Addr] = l.Hook.IDValue
 			}
 		case l.Type == "apply_errored" && l.Hook != nil:
 			ev.Errored = append(ev.Errored, indexedAddress{Address: l.Hook.Resource.Addr, Index: index})
@@ -643,6 +669,15 @@ func unixNow(d deps) int64 {
 	}
 
 	return d.now().Unix()
+}
+
+// retryLeft は、2回目の段を始めるのに残りの時間が足りるかを返します。足りなければ理由を返す。
+func retryLeft(s ciState, now func() time.Time, need time.Duration) string {
+	if now == nil || retryDeadline(s).Sub(now()) < need {
+		return "job の残りの時間が足りません"
+	}
+
+	return ""
 }
 
 // retryBudget は、job の残りの時間で、待ってからやり直せるかを返します。足りなければ理由を返す。
@@ -755,15 +790,17 @@ func retryPlanCheck(first, second []byte, targets []retryTarget) string {
 	state := map[string]retryStateResource{}
 	collectState(p2.PriorState.Values.RootModule, state)
 	byAddress := map[string]retryTarget{}
-	for i, t := range targets {
+	for _, t := range targets {
 		if t.PolicyARN == "" {
-			arn, ok := state[t.PolicyRef].Values["arn"].(string)
-			if !ok || arn == "" || state[t.PolicyRef].Type != managedPolicyType {
-				return "付ける管理 policy の ARN を state から決められません"
-			}
-			targets[i].PolicyARN = arn
+			return "付ける管理 policy の ARN が決まっていません"
 		}
-		byAddress[t.Address] = targets[i]
+		if t.PolicyRef != "" {
+			arn, _ := state[t.PolicyRef].Values["arn"].(string)
+			if state[t.PolicyRef].Type != managedPolicyType || arn != t.PolicyARN {
+				return "付ける管理 policy の ARN が state と初回の apply の記録で違います"
+			}
+		}
+		byAddress[t.Address] = t
 	}
 	for _, rc := range p2.ResourceChanges {
 		if !rawNull(rc.Change.Importing) || (rc.PreviousAddress != "" && rc.PreviousAddress != rc.Address) {
@@ -791,8 +828,7 @@ func retryPlanCheck(first, second []byte, targets []retryTarget) string {
 }
 
 // retryAllowAdded は、初回に拒まれた付与のすべてについて、初回の plan の更新前の inline policy が付与を許さず、更新後が
-// 許すことを確かめます。更新後の文書は、初回の plan で決まっていればそれを使い、2回目の plan の state の文書がそれと
-// 同じであることも確かめる。決まっていなければ state の文書を使う。
+// 許すことを確かめます。2回目の plan の state の文書が、初回の plan の更新後の文書と同じであることも確かめる。
 func retryAllowAdded(first retryPlan, state map[string]retryStateResource, targets []retryTarget) string {
 	inline, reason := retryInline(first)
 	if reason != "" {
@@ -803,7 +839,8 @@ func retryAllowAdded(first retryPlan, state map[string]retryStateResource, targe
 	if !ok || state[inline.Address].Type != inlinePolicyType {
 		return "自分の inline policy を state から読めません"
 	}
-	if planned, ok := inline.Change.After["policy"].(string); ok && canonicalJSON(planned) != canonicalJSON(current) {
+	planned, ok := inline.Change.After["policy"].(string)
+	if !ok || canonicalJSON(planned) != canonicalJSON(current) {
 		return "自分の inline policy が初回の plan の更新後の文書と違います"
 	}
 	if len(targets) == 0 {
