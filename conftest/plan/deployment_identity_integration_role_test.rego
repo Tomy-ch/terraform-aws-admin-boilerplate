@@ -540,7 +540,8 @@ st_page_1 := [
 	{"Sid": "CreateFindingReplicaTopic", "Effect": "Allow", "Action": ["sns:CreateTopic", "sns:TagResource"], "Resource": st_topic, "Condition": st_request_tags},
 	st_create_alarms,
 	{"Sid": "ManageFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"], "Resource": st_resources, "Condition": st_resource_tags},
-	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": st_resources, "Condition": st_read_tags},
+	{"Sid": "ReadFindingReplicaResources", "Effect": "Allow", "Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], "Resource": [st_rule, st_queue, st_topic], "Condition": st_read_tags},
+	{"Sid": "ReadFindingReplicaAlarms", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": st_alarms, "Condition": st_read_tags},
 ]
 
 st_resources := array.concat([st_rule, st_queue, st_topic], st_alarms)
@@ -3045,9 +3046,9 @@ test_violation_st_change_without_resource_tags if {
 # 読み取りの文の、資源の tag の対の条件を崩すか、別の usecase の対にするか、変更と削除の Action を足す。
 test_violation_st_read_statement_differs if {
 	every c in [
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "cloudwatch:DeleteAlarms"]}],
+		["ReadFindingReplicaResources", {"Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:DeleteTopic"]}],
+		["ReadFindingReplicaResources", {"Action": ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags", "sns:SetTopicAttributes"]}],
+		["ReadFindingReplicaAlarms", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "cloudwatch:DeleteAlarms"]}],
 		["ReadFindingReplicaResources", {"Condition": {}}],
 		["ReadFindingReplicaResources", {"Condition": st_resource_tags}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
@@ -3057,8 +3058,19 @@ test_violation_st_read_statement_differs if {
 		["ReadFindingReplicaResources", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 		["ReadFindingReplicaResources", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
-		["ReadFindingReplicaResources", {"Action": ["cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]}],
-		["ReadFindingReplicaResources", {"Resource": array.concat(st_resources, ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"])}],
+		["ReadFindingReplicaAlarms", {"Action": "cloudwatch:ListTagsForResource"}],
+		["ReadFindingReplicaResources", {"Action": ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]}],
+		["ReadFindingReplicaAlarms", {"Resource": array.concat(st_alarms, ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"])}],
+		["ReadFindingReplicaResources", {"Resource": st_resources}],
+		["ReadFindingReplicaAlarms", {"Condition": {}}],
+		["ReadFindingReplicaAlarms", {"Condition": st_resource_tags}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itpa*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "private-aws-access"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
+		["ReadFindingReplicaAlarms", {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itst*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}}],
 	] {
 		st_statement_differs(c[0], c[1])
 	}
@@ -3109,7 +3121,7 @@ test_violation_st_page_reaches_resident if {
 		["ManageFindingReplicaResources", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
 		["ManageFindingReplicaResources", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
 		["ReadFindingReplicaResources", "arn:aws:sns:ap-northeast-1:111111111111:tabp-security-ops-notification"],
-		["ReadFindingReplicaResources", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
+		["ReadFindingReplicaAlarms", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-security-sec-guardduty-failed"],
 	] {
 		st := [x | some x in st_page_1; x.Sid == c[0]][0]
 		x := object.union(st, {"Resource": c[1]})

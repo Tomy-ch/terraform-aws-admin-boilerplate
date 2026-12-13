@@ -2047,15 +2047,13 @@ locals {
       Condition = local.replica_key_tag_condition["security-tooling"]
     },
     {
-      Sid    = "ReadFindingReplicaResources"
-      Effect = "Allow"
-      Action = [
-        "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
-        "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
-      ]
-      Resource  = local.security_tooling_replica_resource_arns
+      Sid       = "ReadFindingReplicaResources"
+      Effect    = "Allow"
+      Action    = ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
+      Resource  = [local.security_tooling_replica_rule_arn, local.security_tooling_replica_queue_arn, local.security_tooling_replica_topic_arn]
       Condition = local.replica_read_tag_condition["security-tooling"]
     },
+    { Sid = "ReadFindingReplicaAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.security_tooling_replica_alarm_arns, Condition = local.replica_read_tag_condition["security-tooling"] },
     ], [
     { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.security_tooling_replica_alias_arns },
     { Sid = "ManageFindingReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["security-tooling"] },

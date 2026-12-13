@@ -1119,13 +1119,8 @@ page_expected("security-tooling", 0, prefix) := {
 		["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"],
 		array.concat([rule, queue, topic], alarms), resource_tag_condition("security-tooling", prefix),
 	),
-	statement(
-		[
-			"cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
-			"sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
-		],
-		array.concat([rule, queue, topic], alarms), read_tag_condition("security-tooling", prefix),
-	),
+	statement(["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], [rule, queue, topic], read_tag_condition("security-tooling", prefix)),
+	statement(["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], alarms, read_tag_condition("security-tooling", prefix)),
 } | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["events:ListRules", "sqs:ListQueues"]} if {
 	req := request_tag_condition("security-tooling", prefix)
 	name := sprintf("%s*-security-sec-guardduty", [prefix])

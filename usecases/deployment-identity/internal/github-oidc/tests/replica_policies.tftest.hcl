@@ -378,8 +378,15 @@ run "replica_policies_in_sandbox" {
         {
           Sid       = "ReadFindingReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
-          Resource  = concat(["arn:aws:events:ap-northeast-1:111111111111:rule/itst*-security-sec-guardduty", "arn:aws:sqs:ap-northeast-1:111111111111:itst*-security-sec-guardduty-dlq", "arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-${n}"])
+          Action    = ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"]
+          Resource  = ["arn:aws:events:ap-northeast-1:111111111111:rule/itst*-security-sec-guardduty", "arn:aws:sqs:ap-northeast-1:111111111111:itst*-security-sec-guardduty-dlq", "arn:aws:sns:ap-northeast-1:111111111111:itst*-security-ops-notification"]
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itst*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" } }
+        },
+        {
+          Sid       = "ReadFindingReplicaAlarms"
+          Effect    = "Allow"
+          Action    = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]
+          Resource  = [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itst*-security-sec-guardduty-${n}"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itst*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" } }
         },
       ]
@@ -1616,7 +1623,7 @@ run "replica_policy_length" {
     condition = [
       for c in [
         ["integration-audit-evidence-3", "ReadAuditReplicaResources"],
-        ["integration-security-tooling", "ReadFindingReplicaResources"],
+        ["integration-security-tooling", "ReadFindingReplicaAlarms"],
         ["integration-image-registry", "ReadImageReplicaRepositories"],
         ["integration-image-registry", "ListRepositories"],
       ] : [for s in jsondecode(aws_iam_policy.replica[c[0]].policy).Statement : [s.Effect, s.Action, s.Resource, try(s.Condition, null)] if s.Sid == c[1]]
@@ -1633,8 +1640,8 @@ run "replica_policy_length" {
       ]],
       [[
         "Allow",
-        ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"],
-        concat(["arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"]),
+        ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"],
+        [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"],
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itstitst*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" } },
       ]],
       [[
@@ -1750,7 +1757,11 @@ run "replica_policy_length" {
         StringLike   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
         StringEquals = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
       }],
-      ["ReadFindingReplicaResources", concat(["arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"]), {
+      ["ReadFindingReplicaResources", ["arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"], {
+        StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
+        StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
+      }],
+      ["ReadFindingReplicaAlarms", [for n in ["failed", "dlq-sent", "dlq-failed", "success-rate"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itstitst*-security-sec-guardduty-${n}"], {
         StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itstitst*" }
         StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" }
       }],
