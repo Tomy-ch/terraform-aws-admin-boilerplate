@@ -141,3 +141,29 @@ test_violation_organization_not_declared if {
 test_violation_organization_address_moved if {
 	has(p.deny, "[PLAN-OBP-00]") with input as file([], ok_prior) with data.policy_plan as {"organization_baseline": {"organization": "module.other.aws_organizations_organization.this", "governance_policy": gov}}
 }
+
+# 帯域外で許されていない OU へ移されたアカウントを、許されている OU へ戻す。移動元が policy に無いので apply は拒まれる。
+test_violation_account_moved_from_unallowed_parent if {
+	moved := change(acct_addr, "aws_organizations_account", ["update"], {"parent_id": "ou-ab12-zzz00001"}, {"parent_id": "ou-ab12-npd00001"}, {})
+	has(p.deny, "[PLAN-OBP-03]") with input as file([moved], ok_prior) with data.policy_plan as decl
+}
+
+# 作ったアカウントは Root から移すので、Root が移動の親の Resource に無ければ落とす。
+test_violation_new_account_root_not_move_parent if {
+	no_root := {"Version": "2012-10-17", "Statement": [
+		{"Sid": "MoveMemberAccountParents", "Effect": "Allow", "Action": "organizations:MoveAccount", "Resource": [concat("", [prefix, "ou/o-exampleorg1/ou-ab12-npd00001"])]},
+		{"Sid": "MoveMemberAccounts", "Effect": "Allow", "Action": "organizations:MoveAccount", "Resource": [concat("", [prefix, "account/o-exampleorg1/*"])]},
+	]}
+	msgs := p.deny with input as file([new_account("ou-ab12-npd00001")], prior(json.marshal(no_root))) with data.policy_plan as decl
+	has(msgs, "[PLAN-OBP-03]")
+	not has(msgs, "[PLAN-OBP-02]")
+}
+
+# Root が1つに決まらなければ、作ったアカウントの移動元を決められないので落とす。
+test_violation_move_source_without_single_root if {
+	no_roots := {"values": {"root_module": {"child_modules": [
+		{"resources": [{"address": org, "mode": "managed", "type": "aws_organizations_organization", "values": object.union(org_values, {"roots": []})}]},
+		{"child_modules": [{"resources": [{"address": gov, "mode": "managed", "type": "aws_iam_policy", "values": {"policy": json.marshal(body)}}]}]},
+	]}}}
+	has(p.deny, "[PLAN-OBP-03]") with input as file([new_account("ou-ab12-npd00001")], no_roots) with data.policy_plan as decl
+}

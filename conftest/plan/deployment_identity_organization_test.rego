@@ -18,12 +18,15 @@ read3 := concat("", [m, "aws_iam_policy.governance_read_3[0]"])
 
 gov2 := concat("", [m, "aws_iam_policy.governance_2[0]"])
 
+structures := concat("", [m, "terraform_data.policy_structures[0]"])
+
 decl := {
 	"documents": {"aws_iam_policy": ["policy"], "aws_iam_role_policy": ["policy"]},
 	"deployment_identity": {
 		"apply_identity_role": {"policy": ai_inline, "managed_policies": [gov, gov2, gov5, gov6, read3]},
 		"plan_role": {"policy": plan_inline, "managed_policies": [read3]},
-		"organization_policies": {"structure": gov5, "policies": gov6, "delegated_admin": gov2},
+		"organization_policies": {"structure": gov5, "policies": gov6, "delegated_admin": gov2, "policy_types": ["service_control_policy"]},
+		"policy_structures": {"structure": structures, "policies": {"governance_5": {"address": gov5}, "governance_6": {"address": gov6}}},
 	},
 }
 
@@ -141,6 +144,60 @@ test_violation_create_policy_in_read_pair if {
 	paired := world(ok_structure, [stmt("ReadCreatedOrganizationPolicies", ["organizations:CreatePolicy", "organizations:DescribePolicy", "organizations:ListTagsForResource"], [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"])])], ok_delegated, ok_read, [])
 	has(p.deny, "[PLAN-DIORG-03]") with input as paired with data.policy_plan as decl
 	has(p.deny, "[PLAN-DIORG-05]") with input as paired with data.policy_plan as decl
+}
+
+# 基準の Root と違う管理アカウント・Root ID・宣言に無い型の pattern は、末尾の形が合っても通さない。
+test_violation_pattern_off_anchor if {
+	every c in [
+		[[stmt("ManagePolicyTypes", ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], [concat("", [pre, "root/o-exampleorg1/r-ab12"])]), stmt("MoveMemberAccounts", "organizations:MoveAccount", ["arn:aws:organizations::*:account/o-exampleorg1/*"])], ok_policies],
+		[[stmt("ManagePolicyTypes", ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], [concat("", [pre, "root/o-exampleorg1/r-ab12"])]), stmt("ReadCreatedOrganizationalUnits", ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"], [concat("", [pre, "ou/o-exampleorg1/ou-zz99-*"])])], ok_policies],
+		[ok_structure, [stmt("ReadCreatedOrganizationPolicies", ["organizations:DescribePolicy", "organizations:ListTagsForResource"], [concat("", [pre, "policy/o-exampleorg1/backup_policy/p-*"])])]],
+	] {
+		has(p.deny, "[PLAN-DIORG-03]") with input as world(c[0], c[1], ok_delegated, ok_read, []) with data.policy_plan as decl
+	}
+}
+
+# 基準の Root の文が無いと、例外の pattern を照らせないので落とす。
+test_violation_anchor_missing if {
+	bare := world(array.slice(ok_structure, 1, count(ok_structure)), ok_policies, ok_delegated, ok_read, [])
+	has(p.deny, "[PLAN-DIORG-00]") with input as bare with data.policy_plan as decl
+}
+
+# 宣言を更新せずに、組織の構成の policy を plan の role の排他の attachment に載せると、plan の role の文書として落とす。
+test_violation_attached_to_plan_role if {
+	extra := [
+		{"address": concat("", [m, "aws_iam_role.this[\"plan\"]"]), "type": "aws_iam_role", "mode": "managed", "change": {"actions": ["create"], "after": {"name": "tabp-admin-ci-plan"}, "after_unknown": {}}},
+		{"address": concat("", [m, "aws_iam_role_policy_attachments_exclusive.this[\"plan\"]"]), "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": "tabp-admin-ci-plan", "policy_arns": ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5"]}, "after_unknown": {}}},
+	]
+	w := world(ok_structure, ok_policies, ok_delegated, ok_read, [])
+	named := [named_rc(rc) | some rc in w[0].contents.resource_changes]
+	attached := [{"path": w[0].path, "contents": {"resource_changes": array.concat(named, extra)}}]
+	d := json.patch(decl, [{"op": "add", "path": "/deployment_identity/plan_role/role", "value": concat("", [m, "aws_iam_role.this[\"plan\"]"])}])
+	has(p.deny, "[PLAN-DIORG-04]") with input as attached with data.policy_plan as d
+}
+
+named_rc(rc) := json.patch(rc, [{"op": "add", "path": "/change/after/name", "value": "tabp-admin-ci-apply-identity-governance-5"}]) if rc.address == gov5
+
+named_rc(rc) := rc if rc.address != gov5
+
+structure_rc(input5) := {"address": structures, "type": "terraform_data", "mode": "managed", "change": {"actions": ["update"], "after": {"input": {"governance_5": input5}}, "after_unknown": {}}}
+
+# 本文が plan で決まらないと、構造の確定した部分を検査する。構造の逸脱も落とし、構造も読めなければ落とす。
+test_unknown_body_reads_structure if {
+	unknown5 := {"address": gov5, "type": "aws_iam_policy", "mode": "managed", "change": {"actions": ["update"], "after": {}, "after_unknown": {"policy": true}}}
+	bad := array.concat(ok_structure, [stmt("MoveMemberAccounts", "organizations:MoveAccount", [concat("", [pre, "account/o-*/*"])])])
+	base := [rc | some rc in world(ok_structure, ok_policies, ok_delegated, ok_read, [])[0].contents.resource_changes; rc.address != gov5]
+	ok := [{"path": "deployment-identity.json", "contents": {"resource_changes": array.concat(base, [unknown5, structure_rc({"Version": "2012-10-17", "Statement": array.concat(ok_structure, [stmt("X", "organizations:MoveAccount", [null])])})])}}]
+	count(p.deny) == 0 with input as ok with data.policy_plan as decl
+	widened := [{"path": "deployment-identity.json", "contents": {"resource_changes": array.concat(base, [unknown5, structure_rc({"Version": "2012-10-17", "Statement": bad})])}}]
+	has(p.deny, "[PLAN-DIORG-03]") with input as widened with data.policy_plan as decl
+	missing := [{"path": "deployment-identity.json", "contents": {"resource_changes": array.concat(base, [unknown5])}}]
+	has(p.deny, "[PLAN-DIORG-00]") with input as missing with data.policy_plan as decl
+}
+
+test_violation_policy_types_missing if {
+	d := json.patch(decl, [{"op": "remove", "path": "/deployment_identity/organization_policies/policy_types"}])
+	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as d
 }
 
 test_violation_declaration_missing if {

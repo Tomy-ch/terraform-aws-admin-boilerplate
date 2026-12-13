@@ -428,7 +428,8 @@
       "organization_policies": {
         "structure": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
         "policies": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]",
-        "delegated_admin": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2[0]"
+        "delegated_admin": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2[0]",
+        "policy_types": ["declarative_policy_ec2", "guardduty_policy", "inspector_policy", "resource_control_policy", "service_control_policy"]
       },
       "management_only_policies": [
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0]",

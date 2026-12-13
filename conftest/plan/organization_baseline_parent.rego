@@ -1,5 +1,5 @@
-# 既に在る組織への変更で、作る OU の親と、作るか移すメンバーアカウントの置き先が plan で決まり、変更前の組織の構成の
-# policy がその親の完全な ARN への作成・移動を許すこと（deployment-identity/ADR-0201 決定4）。親と、その下の OU やそこへ置くアカウントは、
+# 既に在る組織への変更で、作る OU の親と、作るか移すメンバーアカウントの置き先と移動元が plan で決まり、変更前の組織の
+# 構成の policy がその完全な ARN への作成・移動を許すこと（deployment-identity/ADR-0201 決定4）。親と、その下の OU やそこへ置くアカウントは、
 # 別の昇格で足す。組織を作る変更（段4 の手元の apply）は、変更前の state に組織が無いので見ない。
 package plan.organization_baseline_parent
 
@@ -147,3 +147,39 @@ deny contains msg if {
 }
 
 allowed_parent(f, action, parent) if parent_arn(f, parent) in allowed(f, action)
+
+# 移動元。既存のアカウントの移動は変更前の親、作ったアカウントは組織の Root から置き先へ移す。-governance-5 は移動元も
+# 完全な ARN に限るので、移動元が変更前の policy に無ければ apply が拒まれる。
+move_source(t) := object.get(object.get(t.rc.change, "before", {}), "parent_id", null) if {
+	t.action == "organizations:moveaccount"
+	"update" in t.rc.change.actions
+}
+
+move_source(t) := root.id if {
+	t.action == "organizations:moveaccount"
+	creating(t.rc)
+	roots := object.get(prior_org(file_of(t.path)).values, "roots", [])
+	count(roots) == 1
+	some root in roots
+}
+
+has_move_source(t) if is_string(move_source(t))
+
+deny contains msg if {
+	some t in targets
+	t.action == "organizations:moveaccount"
+	f := file_of(t.path)
+	prior_body(f)
+	not has_move_source(t)
+	msg := sprintf("[PLAN-OBP-03] %s: %s の移動元（変更前の親か、組織のただ1つの Root）を決められません", [t.path, t.rc.address])
+}
+
+deny contains msg if {
+	some t in targets
+	src := move_source(t)
+	is_string(src)
+	f := file_of(t.path)
+	prior_body(f)
+	not allowed_parent(f, t.action, src)
+	msg := sprintf("[PLAN-OBP-03] %s: %s の移動元 %s の完全な ARN は、変更前の組織の構成の policy の %s の Resource にありません", [t.path, t.rc.address, src, t.action])
+}
