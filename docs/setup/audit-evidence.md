@@ -34,7 +34,7 @@ log-archive のアカウントの証跡の保管庫と Config の受けの Bucke
      - Bucket Policy の文の Sid と Effect が、`usecases/audit-evidence/internal/landing/policy.tf` の TLS・書き込み・削除の Deny、folder を書く role の Deny、GuardDuty の文とちょうど一致すること
      - 複製のルールが、管理アカウントが共有するアカウントの ID の一覧の全アカウント（finding のアカウント）ごとの `guardduty-to-vault-<アカウント>` とちょうど一致し、どれも Enabled で、送り先が保管庫であること
      - finding のアカウントごとの複製の失敗と滞りの alarm（`<project>-log-archive-audit-gd-replication-<アカウント>-failed`・`-delayed`）が、Config の受けの Bucket と同じ形であること
-     - 受けの Bucket の `AWSLogs/` の直下の prefix が、どれも finding のアカウントであること（一覧の外のアカウントの finding は、どの複製のルールにも当たらず、保管庫に入らないまま受けの Bucket の失効で消える）
+     - 受けの Bucket の `AWSLogs/` の直下のアカウントの prefix が、どれも Enabled で保管庫へ送る複製のルールに運ばれること（ルールの無いアカウントの finding は、保管庫に入らないまま受けの Bucket の失効で消えうる。この件数から、既に消えた版は分からない）
      - `guardduty` の `detectors` のリージョンごとに、folder（`AWSLogs/<委任管理者のアカウント>/GuardDuty/<リージョン>/`）が 0 byte で在ること。委任管理者のアカウントは、`account_id` が引く env を、管理アカウントが共有するアカウントの ID の一覧で引く（組織の読み取りと、その一覧の読み取りを使う）
 
    ```sh
