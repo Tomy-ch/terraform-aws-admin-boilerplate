@@ -1671,6 +1671,7 @@ func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]land
 	for _, env := range slices.Sorted(maps.Keys(ids)) {
 		prefix := "AWSLogs/" + ids[env] + "/GuardDuty/"
 		keyMarker, versionMarker := "", ""
+		seen := map[[2]string]bool{}
 
 		for {
 			var list struct {
@@ -1719,10 +1720,13 @@ func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]land
 				break
 			}
 
-			// 続きの印が無いか進まなければ、全部を読めたと言えないので止める。
-			if list.NextKey == "" || (list.NextKey == keyMarker && list.NextVersion == versionMarker) {
-				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、進みません")
+			// 続きの印が欠けるか、既に読んだ組に戻れば、全部を読めたと言えないので止める。
+			next := [2]string{list.NextKey, list.NextVersion}
+			if list.NextKey == "" || list.NextVersion == "" || seen[next] {
+				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、既に読んだ印に戻ります")
 			}
+
+			seen[next] = true
 
 			keyMarker, versionMarker = list.NextKey, list.NextVersion
 		}

@@ -4363,6 +4363,24 @@ func Test_listLandingVersions(t *testing.T) {
 		assert.Contains(t, f.joined(), page2)
 	})
 
+	t.Run("続きの印が既に読んだ組に戻れば errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		page3 := gdListVersionsFor(auditLA) + " --key-marker b --version-id-marker vb"
+		first := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`)
+		toB := ok(`{"IsTruncated":true,"NextKeyMarker":"b","NextVersionIdMarker":"vb","Versions":[]}`)
+		backToA := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`)
+		_, _, err := run(t, world(first, map[string]awsResult{page2: toB, page3: backToA}))
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+
+	t.Run("続きの version ID の印が欠ければ errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := run(t, world(ok(`{"IsTruncated":true,"NextKeyMarker":"`+gdFindingKey+`","Versions":[]}`), nil))
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+
 	for name, page := range map[string]string{
 		"続きの印が無い":   `{"IsTruncated":true,"Versions":[]}`,
 		"続きの印が進まない": `{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`,

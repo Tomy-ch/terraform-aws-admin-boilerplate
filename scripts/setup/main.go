@@ -1017,30 +1017,55 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 // setupRecordDir は、入口が後の確認のために残す記録を置く、リポジトリの tmp/ の下の directory（git が追わない）。
 const setupRecordDir = "tmp/setup"
 
-// writeSetupRecord は、setupRecordDir を作り、その下の name（directory を含まない名前）へ、本人だけが読み書きできる
-// file として b を書く。os.Root が setupRecordDir の外への書き込みを拒む。
-func writeSetupRecord(name string, b []byte) error {
-	if err := os.MkdirAll(setupRecordDir, 0o700); err != nil {
+// writeSetupRecord は、setupRecordDir の下の name（directory を含まない名前）へ、本人だけが読み書きできる file として
+// b を書く。tmp が symlink か directory でなければ書かない。tmp の下は os.Root でたどり、外へ出る symlink を拒む。
+// 同じ directory に 0600 の一時 file を排他的に作って書き、閉じてから名前を付け替える。
+func writeSetupRecord(name string, b []byte) (err error) {
+	switch info, err := os.Lstat("tmp"); {
+	case errors.Is(err, os.ErrNotExist):
+		if err := os.Mkdir("tmp", 0o700); err != nil {
+			return err
+		}
+	case err != nil:
+		return err
+	case info.Mode()&os.ModeSymlink != 0 || !info.IsDir():
+		return xerrors.New("tmp が symlink か directory でないので、記録を書きません")
+	}
+
+	tmp, err := os.OpenRoot("tmp")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, tmp.Close()) }()
+
+	if err := tmp.Mkdir("setup", 0o700); err != nil && !errors.Is(err, os.ErrExist) {
 		return err
 	}
 
-	// 記録の directory の要素が symlink なら、その先へ書かない。
-	for _, dir := range []string{"tmp", setupRecordDir} {
-		info, err := os.Lstat(dir)
-		if err != nil {
-			return err
-		}
-
-		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
-			return xerrors.New(dir + " が symlink か directory でないので、記録を書きません")
-		}
+	if info, err := tmp.Lstat("setup"); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+		return xerrors.New(setupRecordDir + " が symlink か directory でないので、記録を書きません")
 	}
 
-	root, err := os.OpenRoot(setupRecordDir)
+	dir, err := tmp.OpenRoot("setup")
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+
+	partial := name + ".partial"
+
+	f, err := dir.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
 	if err != nil {
 		return err
 	}
 
-	// 既に在る file を上書きしても、本人だけが読み書きできる形にする。
-	return errors.Join(root.WriteFile(name, b, 0o600), root.Chmod(name, 0o600), root.Close())
+	if _, err := f.Write(b); err != nil {
+		return errors.Join(err, f.Close(), dir.Remove(partial))
+	}
+
+	if err := f.Close(); err != nil {
+		return errors.Join(err, dir.Remove(partial))
+	}
+
+	return dir.Rename(partial, name)
 }

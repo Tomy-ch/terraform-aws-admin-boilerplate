@@ -1453,6 +1453,26 @@ func Test_writeSetupRecord(t *testing.T) {
 		assert.Equal(t, os.FileMode(0o600), info.Mode().Perm())
 	})
 
+	t.Run("tmp が symlink なら、その先に directory を作らずに書かない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		outside := t.TempDir()
+		require.NoError(t, os.Symlink(outside, "tmp"))
+		require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		_, err := os.Stat(filepath.Join(outside, "setup"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	t.Run("書いた後に一時 file を残さない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		_, err := os.Stat(filepath.Join("tmp", "setup", "x.json.partial"))
+		assert.ErrorIs(t, err, os.ErrNotExist)
+	})
+
 	t.Run("tmp/setup が symlink なら、その先へ書かない", func(t *testing.T) {
 		t.Chdir(t.TempDir())
 
