@@ -991,7 +991,7 @@ prov_objects(s) := [o |
 	some o in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), op, {}), "kms:EncryptionContext:aws:s3:arn", []))
 ]
 
-prov_bucket_parts(o, r) := [m[1], m[2], m[3], m[4]] if {
+prov_bucket_parts(o, r) := [m[1], m[2], m[3], m[4], m[5]] if {
 	is_string(o)
 	some m in regex.find_all_string_submatch_n(sprintf(`^arn:%s:s3:::([a-z0-9]+)-svc-([a-z][a-z0-9-]*)-(tfstate|tfplan|tfapply)-%s-([a-z0-9-]+)-an/(.+)$`, [partition(r.body), account(r.body)]), o, 1)
 }
@@ -1076,7 +1076,7 @@ prov_service_condition(s, r) if {
 	every op in ops {
 		object.keys(s.Condition[op]) - {"kms:ViaService", "kms:EncryptionContext:aws:s3:arn"} == set()
 	}
-	s.Condition.StringEquals["kms:ViaService"] == sprintf("s3.%s.amazonaws.com", [prov_region(r)])
+	lib.as_array(s.Condition.StringEquals["kms:ViaService"]) == [sprintf("s3.%s.amazonaws.com", [prov_region(r)])]
 	count([op | some op in ops; "kms:ViaService" in object.keys(s.Condition[op])]) == 1
 }
 
@@ -1101,8 +1101,39 @@ provisioned_service(s, r) if {
 	count(objects) > 0
 	every o in objects {
 		parts := prov_bucket_parts(o, r)
-		regex.match(rule.object, sprintf("%s/%s", [parts[2], split(o, "-an/")[count(split(o, "-an/")) - 1]]))
+		regex.match(rule.object, sprintf("%s/%s", [parts[2], parts[4]]))
 	}
+}
+
+prov_role_objects(r, role) := {o |
+	some s in allows(r.body)
+	provisioned_service(s, r)
+	prov_service_role(s, r) == role
+	some o in prov_objects(s)
+}
+
+prov_bucket_arn(r, kind) := sprintf("arn:%s:s3:::%s-svc-%s-%s-%s-%s-an", [partition(r.body), split(prov_name(r), "-")[0], substring(prov_name(r), count(split(prov_name(r), "-")[0]) + 1, -1), kind, account(r.body), prov_region(r)])
+
+# role ごとの object の集合（state-backend/ADR-0002 決定4・7）。state の鍵: apply は plan が読む state とその lock、unlock はその lock
+# だけ。出力の鍵: plan は plan の Bucket の pr/* と branch/*、apply は apply の Bucket の apply/*。
+prov_expected_objects(r, "apply") := prov_role_objects(r, "plan") | {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
+
+prov_expected_objects(r, "unlock") := {sprintf("%s.tflock", [o]) | some o in prov_role_objects(r, "plan")} if provisioned_kind(r.document.address) == "state"
+
+prov_expected_objects(r, "plan") := {sprintf("%s/pr/*", [prov_bucket_arn(r, "tfplan")]), sprintf("%s/branch/*", [prov_bucket_arn(r, "tfplan")])} if provisioned_kind(r.document.address) == "output"
+
+prov_expected_objects(r, "apply") := {sprintf("%s/apply/*", [prov_bucket_arn(r, "tfapply")])} if provisioned_kind(r.document.address) == "output"
+
+deny contains msg if {
+	some r in key_policies
+	provisioned_kind(r.document.address)
+	account(r.body)
+	prov_name(r)
+	some role in ["plan", "apply", "unlock"]
+	want := prov_expected_objects(r, role)
+	got := prov_role_objects(r, role)
+	got != want
+	msg := sprintf("[PLAN-KMS-16] %s: 払い出す鍵 %s のサービス基盤の %s の role の object %v が、決定7 の組 %v と違います", [r.document.path, r.document.address, role, sort(got), sort(want)])
 }
 
 provisioned_classified(s, r) if provisioned_admin(s, r)

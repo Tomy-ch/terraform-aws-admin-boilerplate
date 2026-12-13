@@ -2338,3 +2338,36 @@ test_pass_provisioned_key_unchanged_role_in_other_file if {
 		with data.policy_plan.kms_key_policy.provisioned as prov_decl
 	not fixture.has("[PLAN-KMS-10]", msgs)
 }
+
+test_violation_provisioned_output_plan_missing_branch if {
+	pl := json.patch(prov_out_plan, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]}])
+	has16_output(array.concat([x | some x in good_out; x != prov_out_plan], [pl]), "のサービス基盤の plan の role の object")
+}
+
+test_violation_provisioned_output_plan_nested_bucket_like_prefix if {
+	pl := json.patch(prov_out_plan, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": [
+		"arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/archive-an/pr/*",
+		"arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*",
+	]}])
+	has16_output(array.concat([x | some x in good_out; x != prov_out_plan], [pl]), "のどれにも当たりません")
+}
+
+test_violation_provisioned_unlock_other_lock if {
+	u := prov_svc_read("unlock", [sprintf("%s/other/terraform.tfstate.tflock", [prov_state_bucket])])
+	has16(prov_with(5, u), "のサービス基盤の unlock の role の object")
+}
+
+test_violation_provisioned_apply_missing_lock if {
+	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": [sprintf("%s/service/terraform.tfstate", [prov_state_bucket])]}])
+	has16(prov_with(3, c), "のサービス基盤の apply の role の object")
+}
+
+test_pass_provisioned_via_service_as_array if {
+	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": ["s3.ap-northeast-1.amazonaws.com"]}])
+	count(prov_msgs(prov_with(3, c))) == 0
+}
+
+test_violation_provisioned_via_service_two_values if {
+	c := json.patch(prov_crypto, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": ["s3.ap-northeast-1.amazonaws.com", "sqs.ap-northeast-1.amazonaws.com"]}])
+	has16(prov_with(3, c), "のどれにも当たりません")
+}
