@@ -95,7 +95,7 @@ func readStructureDecl(decl []byte) (structureDecl, error) {
 
 // structurePlanReason は、宣言を起点に、plan の構造の resource と input の key の集合、宣言の policy の在りかを照らし、
 // 合わなければ理由を返す。宣言の policy が無いのに構造の resource が plan に在る場合も合わない。
-func structurePlanReason(changes []planChange, d structureDecl) string {
+func structurePlanReason(changes []planChange, d structureDecl, n names) string {
 	s, found := findChange(changes, d.structure)
 
 	if len(d.policies) == 0 {
@@ -115,8 +115,18 @@ func structurePlanReason(changes []planChange, d structureDecl) string {
 		return "構造（" + d.structure + "）の input が plan で決まる object ではない"
 	}
 
-	keys := make([]string, 0, len(input))
+	// 決まらない値だけを持つ key も数える。
+	keySet := map[string]bool{}
 	for k := range input {
+		keySet[k] = true
+	}
+
+	for k := range asMap(at(s.unknown, "input")) {
+		keySet[k] = true
+	}
+
+	keys := make([]string, 0, len(keySet))
+	for k := range keySet {
 		keys = append(keys, k)
 	}
 
@@ -134,8 +144,41 @@ func structurePlanReason(changes []planChange, d structureDecl) string {
 	}
 
 	for _, key := range declared {
-		if c, ok := findChange(changes, d.policies[key].address); !ok || c.after == nil {
-			return "宣言の policy " + key + "（" + d.policies[key].address + "）が plan に無いか、削除される"
+		p := d.policies[key]
+
+		c, ok := findChange(changes, p.address)
+		if !ok || c.after == nil {
+			return "宣言の policy " + key + "（" + p.address + "）が plan に無いか、削除される"
+		}
+
+		if c.typ != typeManagedPolicy {
+			return "宣言の policy " + key + "（" + p.address + "）が " + typeManagedPolicy + " ではない"
+		}
+
+		if reason := declaredAttachment(changes, c, key, p, n); reason != "" {
+			return reason
+		}
+	}
+
+	return ""
+}
+
+// declaredAttachment は、宣言の role ごとに、その role の排他の付与の policy_arns が、宣言の policy の ARN を持つことを
+// 照らす。持たなければ理由を返す（role の文書を組むとき、宣言と別の policy を選ばないように）。
+func declaredAttachment(changes []planChange, c planChange, key string, p structurePolicy, n names) string {
+	arn := managedPolicyARN(c, n.account)
+
+	for _, role := range p.roles {
+		roleName := n.roleName(role)
+		attachments := only(changes, typeRoleAttachments, "role_name", roleName)
+
+		if len(attachments) != 1 {
+			return fmt.Sprintf("宣言の policy %s の role %s の %s が %d 個（1個を期待）", key, roleName, typeRoleAttachments, len(attachments))
+		}
+
+		arns, ok := attachments[0].stringsOf("policy_arns")
+		if !ok || arn == "" || !slices.Contains(arns, arn) {
+			return "宣言の policy " + key + " が、role " + roleName + " の付与（policy_arns）に無いか、plan で決まらない"
 		}
 	}
 

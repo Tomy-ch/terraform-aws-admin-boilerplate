@@ -785,7 +785,7 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 
 	// 宣言を起点に、構造の resource・input の key の集合・宣言の policy を plan と照らす。role の文書から引けた policy
 	// だけを見ると、宣言から落ちた policy の構造の照合が黙って抜ける。
-	if reason := structurePlanReason(changes, structures); reason != "" {
+	if reason := structurePlanReason(changes, structures, n); reason != "" {
 		fmt.Fprintln(out, "NG  構造の宣言と plan が合わない: "+reason)
 
 		return xerrors.Wrap(errMismatch, reason)
