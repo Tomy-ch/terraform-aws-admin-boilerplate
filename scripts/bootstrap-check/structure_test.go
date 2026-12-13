@@ -408,18 +408,28 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 	}
 	createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
 	createdOU["address"] = "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"New\"]"
-	run := func(t *testing.T, changes []map[string]any, declText string) (string, []string, error) {
+	run := func(t *testing.T, changes []map[string]any, declText string) (string, [][]string, error) {
 		t.Helper()
 
 		policies := planDocuments(mustChanges(t, changes), n, false, decl)
 		f := &fakeAWS{t: t, responses: map[string]awsResult{stsAccountKey: okResult(testAccount), jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)},
-			handler: planSimHandlerOf(t, n, policies, nil)}
+			handler: nil}
+
+		sim := planSimHandlerOf(t, n, policies, nil)
+
+		var calls [][]string
+
+		f.handler = func(args []string) (awsResult, bool) {
+			calls = append(calls, slices.Clone(args))
+
+			return sim(args)
+		}
 
 		var out bytes.Buffer
 
 		err := checkPlanPermissions(opts, &out, verifyDeps(f, map[string]string{planPath: planOf(changes), declPath: declText}))
 
-		return out.String(), f.calls, err
+		return out.String(), calls, err
 	}
 
 	t.Run("作る OU の ARN だけが決まらない本文は、決まる部分で評価し、延期した数を出す", func(t *testing.T) {
@@ -432,11 +442,30 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, "# 作る組織の資源の ARN の要素 2 個を、apply の後と次の plan の確かめへ送った")
 
-		// 評価器へ渡す本文は、決まる Resource を残し、決まらない要素だけを除いたもの（期待は planDocuments から作らない）。
-		want := `{"Statement":[{"Action":"s3:GetObject","Effect":"Allow","Resource":["*"],"Sid":"workloadread"}],"Version":"2012-10-17"}`
-		assert.True(t, slices.ContainsFunc(calls, func(c string) bool {
-			return strings.Contains(c, "simulate-custom-policy") && strings.Contains(c, strings.Trim(jsonOf(want), `"`))
-		}), "決まる部分の本文が --policy-input-list に載る")
+		// plan の role の評価に渡す本文は、決まる Resource を残し、決まらない要素だけを除いたもの（期待は planDocuments から
+		// 作らない）。plan の role の文書は、先頭の Sid が plan の文書で見分ける。
+		want := map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{"Sid": "workloadread", "Effect": "Allow", "Action": "s3:GetObject", "Resource": []any{"*"}}}}
+		planCalls := 0
+
+		for _, args := range calls {
+			i := slices.Index(args, "--policy-input-list")
+			if i < 0 || i+1 >= len(args) {
+				continue
+			}
+
+			var docs []string
+			require.NoError(t, json.Unmarshal([]byte(args[i+1]), &docs))
+
+			if len(docs) == 0 || !strings.Contains(docs[0], `"Sid":"plan"`) {
+				continue
+			}
+
+			planCalls++
+
+			assert.True(t, slices.ContainsFunc(docs, func(d string) bool { return sameDocument(d, want) }), "plan の role の評価に、決まる部分の本文が載る")
+		}
+
+		assert.Positive(t, planCalls, "plan の role の評価が走る")
 	})
 
 	for name, tc := range map[string]struct {
@@ -463,6 +492,15 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 			out, _, err := run(t, tc.changes, tc.decl)
 
 			require.ErrorIs(t, err, tc.want)
+			if strings.HasPrefix(tc.reason, "の") {
+				// 宣言の role（plan）の行で落ちる。apply の role の同じ理由の行では足りない。
+				assert.True(t, slices.ContainsFunc(strings.Split(out, "\n"), func(l string) bool {
+					return strings.HasPrefix(l, "NG  plan:") && strings.Contains(l, tc.reason)
+				}), "plan の role の NG の行に理由がある")
+
+				return
+			}
+
 			assert.Contains(t, out+err.Error(), tc.reason, "意図した理由で落ちる")
 		})
 	}
