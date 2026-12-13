@@ -3710,3 +3710,10 @@ test_violation_key_read_dropped_in_us_east_1_instance if {
 		fixture.has(sprintf("%s %s: 鍵の metadata か tag を条件なしで読む Allow の文が 1 文あります", [key_read_message, policy_address]), msgs)
 	}
 }
+
+# 組が許された形でも、同じ組の文を足せば数で落ちる。
+test_violation_key_read_duplicated if {
+	dup := object.union(read_east_keys, {"Sid": "ReadEastKeysAgain"})
+	msgs := messages_for(input_with(array.concat(valid, [dup])))
+	fixture.has(sprintf("%s %s: 鍵の metadata か tag を条件なしで読む Allow の文が 3 文あります", [key_read_message, policy_address]), msgs)
+}
