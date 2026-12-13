@@ -1377,7 +1377,11 @@ test_violation_named_reads if {
 
 plan_inline_address := "module.x.aws_iam_role_policy.this[\"plan\"]"
 
-plan_decl := object.union(decl, {"plan_role": {"policy": plan_inline_address, "managed_policies": [read_address, read_2_address]}, "roles": ["module.x.aws_iam_role.this"]})
+plan_decl := object.union(decl, {
+	"plan_role": {"policy": plan_inline_address, "managed_policies": [read_address, read_2_address]},
+	"roles": ["module.x.aws_iam_role.this"],
+	"apply_role": {"governance": {"management_policy": "module.x.aws_iam_policy.governance[0]"}},
+})
 
 plan_role_rc := res("aws_iam_role", "module.x.aws_iam_role.this[\"plan\"]", {"name": "tabp-admin-ci-plan"})
 
@@ -1471,4 +1475,32 @@ test_violation_provider_region_undetermined if {
 	fixture.has("[PLAN-AWP-06] apply と plan の role の inline policy の state の鍵（ReadStateKey・DenyStateAndOutputKeyChange）から、provider の region が1つに決まりません（候補 []）", messages_for(rcs, decl))
 	two := array.concat(valid_apply, [{"Sid": "DenyStateAndOutputKeyChange", "Effect": "Allow", "Action": "kms:DescribeKey", "Resource": "arn:aws:kms:eu-west-1:123456789012:key/output"}])
 	fixture.has("[PLAN-AWP-06] apply と plan の role の inline policy の state の鍵（ReadStateKey・DenyStateAndOutputKeyChange）から、provider の region が1つに決まりません（候補 [\"ap-northeast-1\", \"eu-west-1\"]）", messages_for(array.concat(without(valid_world, apply_address), [apply_rc(two)]), decl))
+}
+
+# break-glass の ARN は統制の policy からだけ取る。plan の文が ManageBreakGlassRole と名乗っても、根拠にならない。
+test_violation_break_glass_self_declared if {
+	other := sprintf("%s:role/break-glass/other", [iam])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:getrolepolicy を %s に許しています", [plan_inline_address, other]), messages_for(plan_world([{"Sid": "ManageBreakGlassRole", "Effect": "Allow", "Action": "iam:GetRolePolicy", "Resource": other}]), plan_decl))
+}
+
+# account status report の根拠は無条件の Deny * だけ。同じ Sid の Allow は根拠にならない。
+test_violation_ec2_report_allow_named_deny if {
+	report_bucket := "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an"
+	apply := array.concat(valid_apply, [{"Sid": "DenyEc2ReportChange", "Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": report_bucket}])
+	rcs := array.concat(without(plan_world([{"Effect": "Allow", "Action": "s3:ListBucket", "Resource": report_bucket}]), apply_address), [apply_rc(apply)])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が s3:listbucket を %s に許しています", [plan_inline_address, report_bucket]), messages_for(rcs, plan_decl))
+}
+
+# 管理アカウントの plan の CloudTrail の SLR の読み取りは通る。
+test_pass_management_cloudtrail_slr_read if {
+	slrs := [sprintf("%s:role/aws-service-role/cloudtrail.amazonaws.com/AWSServiceRoleForCloudTrail", [iam]), sprintf("%s:role/aws-service-role/context.cloudtrail.amazonaws.com/AWSServiceRoleForCloudTrailEventContext", [iam])]
+	count([m | some m in messages_for(plan_world([{"Effect": "Allow", "Action": "iam:GetRole", "Resource": slrs}]), plan_decl); contains(m, "PLAN-AWP-06")]) == 0
+}
+
+# 別のアカウントの監査の Bucket（security が参照する log-archive の Bucket）の region も、provider の region と比べる。
+test_violation_foreign_audit_bucket_region if {
+	every b in ["arn:aws:s3:::tabp-log-archive-audit-gd-999999999999-us-east-1-an", "arn:aws:s3:::tabp-log-archive-audit-gd-999999999999-*-an/AWSLogs/*"] {
+		rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "s3:GetBucketLocation", "Resource": b}]))])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が、provider の region（ap-northeast-1）の外の %s を許しています", [read_2_address, b]), messages_for(rcs, decl))
+	}
 }
