@@ -31,6 +31,7 @@ variables {
   guardduty = {
     account_id             = "444444444444"
     detectors              = { "us-east-1" = "bbbb", "ap-northeast-1" = "aaaa" }
+    finding_account_ids    = ["666666666666", "444444444444"]
     folder_writer_role_arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-apply"
   }
   force_destroy              = false
@@ -95,17 +96,20 @@ run "replication" {
   command = apply
 
   assert {
-    condition     = [for r in aws_s3_bucket_replication_configuration.this.rule : [r.id, one(r.filter).prefix, one(r.destination).bucket, one(one(r.destination).encryption_configuration).replica_kms_key_id]] == [["guardduty-to-vault", "AWSLogs/444444444444/GuardDuty/", var.vault, var.kms_key_arn]]
-    error_message = "GuardDuty の受けの Bucket の複製のルールが、AWSLogs/<委任管理者>/GuardDuty/ を証跡の鍵で保管庫へ運ぶ guardduty-to-vault の1ルールになっていません（key AWSLogs/ を運ばない。audit-evidence/ADR-0106 決定3）。"
+    condition = [for r in aws_s3_bucket_replication_configuration.this.rule : [r.id, r.priority, r.status, one(r.filter).prefix, one(r.destination).bucket, one(one(r.destination).encryption_configuration).replica_kms_key_id, one(r.delete_marker_replication).status, one(one(r.source_selection_criteria).sse_kms_encrypted_objects).status, one(one(r.destination).metrics).status]] == [
+      ["guardduty-to-vault-444444444444", 0, "Enabled", "AWSLogs/444444444444/GuardDuty/", var.vault, var.kms_key_arn, "Disabled", "Enabled", "Enabled"],
+      ["guardduty-to-vault-666666666666", 1, "Enabled", "AWSLogs/666666666666/GuardDuty/", var.vault, var.kms_key_arn, "Disabled", "Enabled", "Enabled"],
+    ]
+    error_message = "GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとに AWSLogs/<アカウント>/GuardDuty/ を証跡の鍵で保管庫へ運ぶ1ルールずつになっていません（key AWSLogs/ を運ばない。audit-evidence/ADR-0106 決定3）。"
   }
 
   assert {
     condition = jsondecode(aws_iam_role_policy.replication.policy).Statement == [
       { Sid = "ReadSourceBucket", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket"], Resource = var.landing },
       { Sid = "ReadSourceObjects", Effect = "Allow", Action = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging"], Resource = "${var.landing}/*" },
-      { Sid = "ReplicateGuardDuty", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = ["${var.vault}/AWSLogs/444444444444/GuardDuty/*"] },
+      { Sid = "ReplicateGuardDuty", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = ["${var.vault}/AWSLogs/444444444444/GuardDuty/*", "${var.vault}/AWSLogs/666666666666/GuardDuty/*"] },
     ]
-    error_message = "GuardDuty の複製の role の権限が、受けの Bucket の読み取りと、保管庫の GuardDuty の prefix への複製だけになっていません（audit-evidence/ADR-0106 決定4）。"
+    error_message = "GuardDuty の複製の role の権限が、受けの Bucket の読み取りと、保管庫の finding のアカウントごとの GuardDuty の prefix への複製だけになっていません（audit-evidence/ADR-0106 決定4）。"
   }
 
   assert {
@@ -114,21 +118,37 @@ run "replication" {
   }
 }
 
-# 複製の prefix は委任管理者のアカウントに追従する。
-run "replication_follows_admin" {
+# 複製の prefix は finding のアカウントの集合に追従し、folder は委任管理者のアカウントに追従する。
+run "replication_follows_finding_accounts" {
   command = apply
 
   variables {
     guardduty = {
       account_id             = "555555555555"
       detectors              = { "ap-northeast-1" = "cccc" }
+      finding_account_ids    = ["555555555555", "777777777777", "111111111111"]
       folder_writer_role_arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-apply"
     }
   }
 
   assert {
-    condition     = [for r in aws_s3_bucket_replication_configuration.this.rule : one(r.filter).prefix] == ["AWSLogs/555555555555/GuardDuty/"]
-    error_message = "GuardDuty の受けの Bucket の複製のルールの prefix が、委任管理者のアカウントの AWSLogs/<委任管理者>/GuardDuty/ に追従していません。"
+    condition     = [for r in aws_s3_bucket_replication_configuration.this.rule : [r.id, r.priority, one(r.filter).prefix]] == [["guardduty-to-vault-111111111111", 0, "AWSLogs/111111111111/GuardDuty/"], ["guardduty-to-vault-555555555555", 1, "AWSLogs/555555555555/GuardDuty/"], ["guardduty-to-vault-777777777777", 2, "AWSLogs/777777777777/GuardDuty/"]]
+    error_message = "GuardDuty の受けの Bucket の複製のルールが、finding のアカウントの集合の AWSLogs/<アカウント>/GuardDuty/ に、重ならない priority で追従していません。"
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.replication.policy).Statement[2].Resource == ["${var.vault}/AWSLogs/111111111111/GuardDuty/*", "${var.vault}/AWSLogs/555555555555/GuardDuty/*", "${var.vault}/AWSLogs/777777777777/GuardDuty/*"]
+    error_message = "GuardDuty の複製の role の宛先が、finding のアカウントの集合に追従していません。"
+  }
+
+  assert {
+    condition     = [for o in aws_s3_object.folder : o.key] == ["AWSLogs/555555555555/GuardDuty/ap-northeast-1/"]
+    error_message = "folder が、finding のアカウントに広がらず委任管理者のアカウントだけに置かれていません（audit-evidence/ADR-0106 決定9）。"
+  }
+
+  assert {
+    condition     = jsonencode(sort(keys(aws_cloudwatch_metric_alarm.replication))) == jsonencode(["111111111111-delayed", "111111111111-failed", "555555555555-delayed", "555555555555-failed", "777777777777-delayed", "777777777777-failed"])
+    error_message = "複製の alarm が、finding のアカウントの規則ごとに失敗と滞りの2つずつになっていません。"
   }
 }
 
@@ -136,11 +156,13 @@ run "alarms" {
   command = apply
 
   assert {
-    condition = { for k, a in aws_cloudwatch_metric_alarm.replication : k => [a.alarm_name, a.alarm_description, a.dimensions.RuleId] } == {
-      failed  = ["tabp-log-archive-audit-gd-replication-failed", "GuardDuty の受けの Bucket から保管庫への複製に失敗した版があります。", "guardduty-to-vault"]
-      delayed = ["tabp-log-archive-audit-gd-replication-delayed", "GuardDuty の受けの Bucket から保管庫への複製が1時間を超えて滞っています。", "guardduty-to-vault"]
+    condition = { for k, a in aws_cloudwatch_metric_alarm.replication : k => [a.alarm_name, a.alarm_description, a.metric_name, a.dimensions.RuleId] } == {
+      "444444444444-failed"  = ["tabp-log-archive-audit-gd-replication-444444444444-failed", "GuardDuty の受けの Bucket から保管庫への複製に失敗した版があります。", "OperationsFailedReplication", "guardduty-to-vault-444444444444"]
+      "444444444444-delayed" = ["tabp-log-archive-audit-gd-replication-444444444444-delayed", "GuardDuty の受けの Bucket から保管庫への複製が1時間を超えて滞っています。", "ReplicationLatency", "guardduty-to-vault-444444444444"]
+      "666666666666-failed"  = ["tabp-log-archive-audit-gd-replication-666666666666-failed", "GuardDuty の受けの Bucket から保管庫への複製に失敗した版があります。", "OperationsFailedReplication", "guardduty-to-vault-666666666666"]
+      "666666666666-delayed" = ["tabp-log-archive-audit-gd-replication-666666666666-delayed", "GuardDuty の受けの Bucket から保管庫への複製が1時間を超えて滞っています。", "ReplicationLatency", "guardduty-to-vault-666666666666"]
     }
-    error_message = "GuardDuty の受けの Bucket の複製の alarm の名前・説明・複製のルールが違います。"
+    error_message = "GuardDuty の受けの Bucket の複製の alarm が、finding のアカウントの規則ごとに、その規則を見る失敗と滞りの2つずつになっていません（audit-evidence/ADR-0106 決定7）。"
   }
 
   assert {
