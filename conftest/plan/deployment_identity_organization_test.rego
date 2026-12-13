@@ -336,13 +336,23 @@ test_exclusive_unknown_other_role if {
 }
 
 # 同じ plan の別のアカウントの同名の role への付与は、管理アカウントの plan の role への付与と読まない。
-test_pass_same_name_role_other_account if {
-	role_with_arn := json.patch(plan_role_rc, [{"op": "add", "path": "/change/after/arn", "value": "arn:aws:iam::123456789012:role/tabp-admin-ci-plan"}])
-	other := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(
-		[pathed_rc(rc, "/") | some rc in ok_world[0].contents.resource_changes],
-		[role_with_arn, {"address": "module.member.aws_iam_role_policy_attachments_exclusive.plan", "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": "tabp-admin-ci-plan", "policy_arns": ["arn:aws:iam::111111111111:policy/tabp-admin-ci-apply-identity-governance-5"]}, "after_unknown": {}}}],
-	)}}]
-	not has(p.deny, "[PLAN-DIORG-04]") with input as other with data.policy_plan as plan_role_decl
+other_account_world(account, policy_arn) := [{"path": ok_world[0].path, "contents": {"resource_changes": array.concat(
+	[json.patch(pathed_rc(rc, "/"), [{"op": "add", "path": "/change/after/arn", "value": policy_arn}]) | some rc in ok_world[0].contents.resource_changes; rc.address == gov5],
+	array.concat(
+		[rc | some rc in ok_world[0].contents.resource_changes; rc.address != gov5],
+		[
+			json.patch(plan_role_rc, [{"op": "add", "path": "/change/after/arn", "value": "arn:aws:iam::123456789012:role/tabp-admin-ci-plan"}]),
+			{"address": "module.member.aws_iam_role_policy_attachments_exclusive.plan", "type": "aws_iam_role_policy_attachments_exclusive", "mode": "managed", "change": {"actions": ["create"], "after": {"role_name": "tabp-admin-ci-plan", "policy_arns": [concat("", ["arn:aws:iam::", account, ":policy/tabp-admin-ci-apply-identity-governance-5"])]}, "after_unknown": {}}},
+		],
+	),
+)}}]
+
+# 同じ plan の別のアカウントの同名の role への付与は、管理アカウントの plan の role への付与と読まない。同じアカウントなら
+# 読む。policy の ARN がアカウントの欄を持たない mock の値でも、名前と path と role の ARN で照らす。
+test_same_name_role_account if {
+	count(p.deny) == 0 with input as other_account_world("111111111111", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5") with data.policy_plan as plan_role_decl
+	has(p.deny, "[PLAN-DIORG-04]") with input as other_account_world("123456789012", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5") with data.policy_plan as plan_role_decl
+	has(p.deny, "[PLAN-DIORG-04]") with input as other_account_world("123456789012", "mockarn") with data.policy_plan as plan_role_decl
 }
 
 test_violation_declaration_missing if {

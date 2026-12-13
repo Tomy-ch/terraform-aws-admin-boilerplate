@@ -117,12 +117,15 @@ attached(path, address, role) if {
 }
 
 # reference の mock の plan は1つのファイルに複数のアカウントを持つので、名前のほかに ARN のアカウントの欄も照らす。
-# 照らす側の ARN が plan で決まらなければ、名前だけで照らす。
-same_account(_, other) if not is_string(other)
+# 照らす側の ARN が plan で決まらないか、アカウントの欄を読めなければ、名前だけで照らす。
+same_account(_, other) if not arn_account(other)
 
-same_account(a, other) if {
-	is_string(other)
-	split(a, ":")[4] == split(other, ":")[4]
+same_account(a, other) if arn_account(a) == arn_account(other)
+
+arn_account(x) := split(x, ":")[4] if {
+	is_string(x)
+	count(split(x, ":")) >= 6
+	regex.match(`^[0-9]{12}$`, split(x, ":")[4])
 }
 
 attached(path, address, role) if {
