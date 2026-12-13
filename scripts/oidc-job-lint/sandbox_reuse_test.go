@@ -261,13 +261,11 @@ func Test_checkReuseStep(t *testing.T) {
 	for name, c := range map[string]struct{ from, to, want string }{
 		"if: を置く":                      {"        id: reuse\n", "        id: reuse\n        if: false\n", "照合の step に置けるキーは"},
 		"continue-on-error を置く":        {"        id: reuse\n", "        id: reuse\n        continue-on-error: true\n", "照合の step に置けるキーは"},
-		"env に BASH_ENV を足す":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASH_ENV: /tmp/x\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "env: は"},
-		"HEAD_SHA を base の commit にする": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: |\n          present=0\n          for f in scripts/sandbox-reuse", "env: は"},
-		"照合の後に後続のコマンドを置く":              {"            4) make ci-sandbox-reuse RUNNER_MODE=host ;;\n", "            4) make ci-sandbox-reuse RUNNER_MODE=host || true ;;\n", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"古い base の分岐で reuse を書く":       {"            0) echo \"decision=apply\"", "            0) echo \"decision=reuse\"", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"一部だけ在る base を古い base と読む":     {"            *) echo \"::error::", "            1|2|3) echo \"decision=apply\" >> \"$GITHUB_OUTPUT\" ;;\n            *) echo \"::error::", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"入口の有無を数えない":                   {"          if grep -q '^ci-sandbox-reuse:' .makefiles/github/setting/repo-settings.mk; then present=$((present + 1)); fi\n", "", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
-		"照合の job の有無を数えない":             {"          if grep -q '^  sandbox-apply-reuse:$' .github/workflows/terraform-apply-sandbox.yaml; then present=$((present + 1)); fi\n", "", "run: は、base の木の照合器・判定器・入口・照合の job の数で"},
+		"env に BASH_ENV を足す":           {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          make ci-sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          BASH_ENV: /tmp/x\n        run: |\n          make ci-sandbox-reuse", "env: は"},
+		"HEAD_SHA を base の commit にする": {"          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n        run: |\n          make ci-sandbox-reuse", "          HEAD_SHA: ${{ github.event.pull_request.base.sha }}\n        run: |\n          make ci-sandbox-reuse", "env: は"},
+		"照合の後に後続のコマンドを置く":              {"          make ci-sandbox-reuse RUNNER_MODE=host\n", "          make ci-sandbox-reuse RUNNER_MODE=host || true\n", "run: は make ci-sandbox-reuse RUNNER_MODE=host の1行だけ"},
+		"照合の前に apply の指示を書く":           {"          make ci-sandbox-reuse RUNNER_MODE=host\n", "          echo decision=apply >> \"$GITHUB_OUTPUT\"\n          make ci-sandbox-reuse RUNNER_MODE=host\n", "run: は make ci-sandbox-reuse RUNNER_MODE=host の1行だけ"},
+		"照合せずに apply を指示する":            {"          make ci-sandbox-reuse RUNNER_MODE=host\n", "          echo decision=apply >> \"$GITHUB_OUTPUT\"\n", "run: は make ci-sandbox-reuse RUNNER_MODE=host の1行だけ"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
@@ -292,10 +290,14 @@ func Test_checkReuseOutputs(t *testing.T) {
 		assert.Empty(t, check(t, sandboxTree()))
 	})
 	for name, c := range map[string]struct{ from, to, want string }{
-		"decision を外す":      {"      decision: ${{ steps.reuse.outputs.decision }}\n", "", "outputs に decision:"},
-		"decision に固定の値を置く": {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: reuse\n", "同じ名前の出力だけ"},
-		"別の名前の出力を写す":        {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.reuse.outputs.observed }}\n", "同じ名前の出力だけ"},
-		"別の step の出力を写す":    {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.other.outputs.decision }}\n", "同じ名前の出力だけ"},
+		"decision を外す":       {"      decision: ${{ steps.reuse.outputs.decision }}\n", "", "outputs に decision: ${{ steps.reuse.outputs.decision }} を置いてください。apply の job と判定がそれを読みます"},
+		"source-run を外す":     {"      source-run: ${{ steps.reuse.outputs.source-run }}\n", "", "outputs に source-run: ${{ steps.reuse.outputs.source-run }} を置いてください。判定がそれを読みます"},
+		"source-attempt を外す": {"      source-attempt: ${{ steps.reuse.outputs.source-attempt }}\n", "", "outputs に source-attempt:"},
+		"source-sha を外す":     {"      source-sha: ${{ steps.reuse.outputs.source-sha }}\n", "", "outputs に source-sha:"},
+		"source-pr を外す":      {"      source-pr: ${{ steps.reuse.outputs.source-pr }}\n", "", "outputs に source-pr:"},
+		"decision に固定の値を置く":  {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: reuse\n", "同じ名前の出力だけ"},
+		"別の名前の出力を写す":         {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.reuse.outputs.observed }}\n", "同じ名前の出力だけ"},
+		"別の step の出力を写す":     {"      decision: ${{ steps.reuse.outputs.decision }}\n", "      decision: ${{ steps.other.outputs.decision }}\n", "同じ名前の出力だけ"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
