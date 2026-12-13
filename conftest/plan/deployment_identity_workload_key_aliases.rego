@@ -3,6 +3,7 @@
 # env の usecase の公開名の完全な alias ARN への文と、鍵の4条件を持つ鍵への文の、2つの形のどれかでなければならない。
 # 自アカウントの外の鍵に届く kms:DescribeKey の Allow の文は、2つ目の読み取りの policy の、kms:RequestAlias で
 # audit-evidence の公開名に限った形でなければならない。同じ Action を別の文で許して条件を迂回する形は落ちる。
+# その文の有無と Resource の ID は、decl.json の instance の宣言の log_archive_account_id と照合する。
 package plan.deployment_identity_workload_key_aliases
 
 import data.plan.lib
@@ -266,4 +267,106 @@ deny contains msg if {
 	some w in workload_policies
 	describe_count(w) > 1
 	msg := sprintf("[PLAN-WLKEYALIAS-04] %s: %s と同じ instance の apply の role の policy に、自アカウントの外の鍵に kms:DescribeKey を許す文が %d 個あります。2つ目の読み取りの policy の DescribeLogArchiveKeys の1つに限ります", [w.document.path, w.document.address, describe_count(w)])
+}
+
+# 入力 log_archive_account_id の期待値は、decl.json の instance の宣言（正規の instance は deployment_identity、メンバーは
+# state_backend.instances の各項）が持つ。mock の test_plan は configuration を持たないので、module の引数は plan から読まない
+# （ADR-0402 決定11）。検出できるのは、宣言した期待値と生成した権限の差までである。
+declared_log_archive := lib.instance_log_archive if lib.member_form
+
+declared_log_archive := lib.log_archive_decl(lib.instance_di_cfg) if not lib.member_form
+
+read_2_readable(w) if {
+	some r in lib.readable
+	kind(r.document) == "workload_read_2"
+	module_of(r.document.address) == module_of(w.document.address)
+}
+
+expected_describe_resource(w, id) := sprintf("arn:%s:kms:%s:%s:key/*", [partition, region, id]) if {
+	[partition, region, _] := place(w)
+}
+
+# 中身の組（Effect・Action・Resource・Condition と置き場）で照合し、Sid は見ない。
+has_expected_describe(w, id) if {
+	some f in describe_found
+	f.workload == w
+	log_archive_shape(f.statement, f.policy, w)
+	lib.as_array(f.statement.Resource) == [expected_describe_resource(w, id)]
+}
+
+deny contains msg if {
+	some w in workload_policies
+	declared_log_archive[0] == "missing"
+	msg := sprintf("[PLAN-WLKEYALIAS-05] %s: %s の instance の宣言に log_archive_account_id がありません。12桁のアカウント ID か null を明示します（キーの欠落を null と扱いません）", [w.document.path, w.document.address])
+}
+
+deny contains msg if {
+	some w in workload_policies
+	declared_log_archive[0] == "declared"
+	v := declared_log_archive[1]
+	not v == null
+	not valid_account_id(v)
+	msg := sprintf("[PLAN-WLKEYALIAS-05] %s: %s の instance の宣言の log_archive_account_id（%v）が、12桁のアカウント ID でも null でもありません", [w.document.path, w.document.address, v])
+}
+
+valid_account_id(v) if {
+	is_string(v)
+	regex.match(`^[0-9]{12}$`, v)
+}
+
+deny contains msg if {
+	some w in workload_policies
+	declared_log_archive[0] == "declared"
+	not read_2_readable(w)
+	msg := sprintf("[PLAN-WLKEYALIAS-05] %s: %s と同じ instance の2つ目の読み取りの policy（-ci-apply-workload-read-2）が plan に無いか、文を読めません。読めない policy を0文と数えません", [w.document.path, w.document.address])
+}
+
+deny contains msg if {
+	some w in workload_policies
+	["declared", id] = declared_log_archive
+	valid_account_id(id)
+	read_2_readable(w)
+	expected_describe_resource(w, id)
+	not single_expected_describe(w, id)
+	msg := sprintf("[PLAN-WLKEYALIAS-05] %s: %s の instance の宣言は log_archive_account_id が %s なので、自アカウントの外の鍵への kms:DescribeKey の文は、-ci-apply-workload-read-2 の、Effect が Allow・Action が kms:DescribeKey だけ・Resource が %s だけの1文でなければなりません（今は %d 文）", [w.document.path, w.document.address, id, expected_describe_resource(w, id), describe_count(w)])
+}
+
+single_expected_describe(w, id) if {
+	describe_count(w) == 1
+	has_expected_describe(w, id)
+}
+
+deny contains msg if {
+	some w in workload_policies
+	declared_log_archive == ["declared", null]
+	read_2_readable(w)
+	place(w)
+	describe_count(w) > 0
+	msg := sprintf("[PLAN-WLKEYALIAS-05] %s: %s の instance の宣言は log_archive_account_id が null なので、自アカウントの外の鍵への kms:DescribeKey の文を置きません（今は %d 文）", [w.document.path, w.document.address, describe_count(w)])
+}
+
+# 宣言の instance（正規の instance と state_backend.instances）に、固定の ID と null が1件ずつ以上在ること。片方が無いと、その場合の
+# 検査（05）が一度も働かないまま通る。正規の instance の評価でだけ見る。
+declared_log_archive_values := array.concat(
+	[lib.log_archive_decl(lib.instance_di_cfg)],
+	[lib.log_archive_decl(e) | some list in lib.raw_instances; some e in list; is_object(e)],
+)
+
+deny contains msg if {
+	not lib.member_form
+	some w in workload_policies
+	some want in ["fixed", "null"]
+	not log_archive_kind_declared(want)
+	msg := sprintf("[PLAN-WLKEYALIAS-06] %s: 宣言の instance（deployment_identity と state_backend.instances）に、log_archive_account_id が %s のものがありません。両方の場合の検査（PLAN-WLKEYALIAS-05）を働かせるため、両方を宣言し、reference に同じ入力を置きます", [w.document.path, {"fixed": "12桁のアカウント ID", "null": "null"}[want]])
+}
+
+log_archive_kind_declared("fixed") if {
+	some d in declared_log_archive_values
+	d[0] == "declared"
+	valid_account_id(d[1])
+}
+
+log_archive_kind_declared("null") if {
+	some d in declared_log_archive_values
+	d == ["declared", null]
 }

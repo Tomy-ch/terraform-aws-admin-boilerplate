@@ -130,7 +130,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some i in members
-	some m in data.plan.deployment_identity_workload_key_aliases.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env
+	some m in data.plan.deployment_identity_workload_key_aliases.deny with input as lib.member_view(i) with data.policy_plan as lib.member_decl with data.plan.lib.member_form as true with data.plan.lib.instance_env as i.env with data.plan.lib.instance_log_archive as lib.member_log_archive(i)
 	msg := sprintf("[PLAN-DIM-01] instance %s: %s", [i.name, m])
 }
 

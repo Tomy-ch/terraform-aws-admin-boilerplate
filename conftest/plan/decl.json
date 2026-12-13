@@ -171,6 +171,7 @@
     ],
     "deployment_identity": {
       "module": "module.deployment_identity.",
+      "log_archive_account_id": null,
       "organization_analyzer": {
         "name_suffix": "-organization-external",
         "policy_suffix": "-security-ci-apply-security-tooling",
@@ -709,42 +710,48 @@
             "env": "security",
             "state_backend": "module.state_backend_security.",
             "deployment_identity": "module.deployment_identity_security.",
-            "deployment_identity_root": "deployment-identity"
+            "deployment_identity_root": "deployment-identity",
+            "log_archive_account_id": null
           },
           {
             "name": "log-archive",
             "env": "log-archive",
             "state_backend": "module.state_backend_log_archive.",
             "deployment_identity": "module.deployment_identity_log_archive.",
-            "deployment_identity_root": "deployment-identity"
+            "deployment_identity_root": "deployment-identity",
+            "log_archive_account_id": null
           },
           {
             "name": "sandbox",
             "env": "sandbox",
             "state_backend": "module.state_backend_sandbox.",
             "deployment_identity": "module.deployment_identity_sandbox.",
-            "deployment_identity_root": "deployment-identity"
+            "deployment_identity_root": "deployment-identity",
+            "log_archive_account_id": null
           },
           {
             "name": "dev",
             "env": "dev",
             "state_backend": "module.state_backend_dev.",
             "deployment_identity": "module.deployment_identity_dev.",
-            "deployment_identity_root": "deployment-identity"
+            "deployment_identity_root": "deployment-identity",
+            "log_archive_account_id": "222222222222"
           },
           {
             "name": "stg",
             "env": "stg",
             "state_backend": "module.state_backend_stg.",
             "deployment_identity": "module.deployment_identity_stg.",
-            "deployment_identity_root": "deployment-identity"
+            "deployment_identity_root": "deployment-identity",
+            "log_archive_account_id": null
           },
           {
             "name": "prd",
             "env": "prd",
             "state_backend": "module.state_backend_prd.",
             "deployment_identity": "module.deployment_identity_prd.",
-            "deployment_identity_root": "deployment-identity"
+            "deployment_identity_root": "deployment-identity",
+            "log_archive_account_id": null
           }
         ]
       }

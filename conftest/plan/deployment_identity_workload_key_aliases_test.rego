@@ -42,9 +42,17 @@ policy_of(np, kind, statements) := {
 	"change": {"actions": ["create"], "after": {"name": sprintf("%s-ci-apply-%s", [np, replace(kind, "_", "-")]), "policy": json.marshal({"Statement": statements})}, "after_unknown": {}},
 }
 
+# 正規の instance の宣言の log_archive_account_id を替えた宣言。メンバーの宣言（固定の ID と null の両方を持つ）はそのまま。
+decl_with(v) := object.union(data.policy_plan, {"deployment_identity": object.union(data.policy_plan.deployment_identity, {"log_archive_account_id": v})})
+
+# 所定の log-archive の文（describe）を置く入力は、固定の ID を宣言した instance として評価する。
+declared_for(read_2) := "222222222222" if describe in read_2
+
+declared_for(read_2) := null if not describe in read_2
+
 messages_of(np, workload, read_2, others) := msgs if {
 	project := split(np, "-")[0]
-	msgs := p.deny with input as fixture.plan(array.concat(
+	msgs := p.deny with data.policy_plan as decl_with(declared_for(read_2)) with input as fixture.plan(array.concat(
 		[
 			policy_of(np, "workload", workload),
 			policy_of(np, "workload_read_2", array.concat([contact(project)], read_2)),
@@ -94,7 +102,7 @@ test_pass_provider_in_us_east_1 if {
 	east_key := with_field(key_side, "Resource", ["arn:aws:kms:us-east-1:111111111111:key/*"])
 	east_contact := with_field(contact("tabp"), "Resource", "arn:aws:ssm:us-east-1:111111111111:parameter/tabp/account-baseline/security-contact")
 	east_describe := with_field(describe, "Resource", "arn:aws:kms:us-east-1:222222222222:key/*")
-	msgs := p.deny with input as fixture.plan([
+	msgs := p.deny with data.policy_plan as decl_with("222222222222") with input as fixture.plan([
 		policy_of("tabp-dev", "workload", [alias_side(east_aliases), east_key]),
 		{"address": address("workload_read_2"), "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-apply-workload-read-2", "policy": json.marshal({"Statement": [east_contact, east_describe]})}, "after_unknown": {}}},
 	])
@@ -104,7 +112,7 @@ test_pass_provider_in_us_east_1 if {
 # aws 以外の partition には us-east-1 の alias も鍵も無い。
 test_pass_other_partition if {
 	cn := "arn:aws-cn:kms:cn-north-1:111111111111"
-	msgs := p.deny with input as fixture.plan([
+	msgs := p.deny with data.policy_plan as decl_with("222222222222") with input as fixture.plan([
 		policy_of("tabp-dev", "workload", [
 			alias_side([sprintf("%s:alias/tabp-dev-ops-notification", [cn]), sprintf("%s:alias/tabp-dev-ecr", [cn])]),
 			with_field(key_side, "Resource", [sprintf("%s:key/*", [cn])]),
@@ -290,4 +298,72 @@ test_violation_describe_duplicate_without_sid if {
 test_violation_describe_not_resource if {
 	extra := {"Sid": "Extra", "Effect": "Allow", "Action": "kms:DescribeKey", "NotResource": keys}
 	fixture.has(describe_message("workload_read_2", "Extra"), messages_for([alias_side(dev), key_side], [describe, extra]))
+}
+
+# 宣言の log_archive_account_id と、生成した文の組を照合する。
+declared_messages(v, read_2) := msgs if {
+	msgs := p.deny with data.policy_plan as decl_with(v) with input as fixture.plan([
+		policy_of("tabp-dev", "workload", [alias_side(dev), key_side]),
+		policy_of("tabp-dev", "workload_read_2", array.concat([contact("tabp")], read_2)),
+	])
+}
+
+fixed_message := sprintf("[PLAN-WLKEYALIAS-05] p.json: %s の instance の宣言は log_archive_account_id が 222222222222 なので", [address("workload")])
+
+null_message := sprintf("[PLAN-WLKEYALIAS-05] p.json: %s の instance の宣言は log_archive_account_id が null なので", [address("workload")])
+
+test_violation_fixed_declaration_without_statement if {
+	fixture.has(fixed_message, declared_messages("222222222222", []))
+}
+
+# 入力の ID と違う region の文は、所定の1文にならない。
+test_violation_fixed_declaration_with_other_resource if {
+	fixture.has(fixed_message, declared_messages("222222222222", [with_field(describe, "Resource", "arn:aws:kms:us-east-1:222222222222:key/*")]))
+}
+
+# Sid を替えても、中身の組が所定の1文なら通る（Sid の改名で検査から外れない）。
+test_pass_fixed_declaration_with_renamed_sid if {
+	count(declared_messages("222222222222", [object.union(describe, {"Sid": "Renamed"})])) == 0
+	fixture.has(fixed_message, declared_messages("222222222222", [object.union(without(describe, "Condition"), {"Sid": "Renamed"})]))
+}
+
+test_violation_null_declaration_with_statement if {
+	fixture.has(null_message, declared_messages(null, [describe]))
+	fixture.has(null_message, declared_messages(null, [object.union(describe, {"Sid": "Renamed"})]))
+	count(declared_messages(null, [])) == 0
+}
+
+test_violation_declaration_missing_or_malformed if {
+	missing := p.deny with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity"]), {"deployment_identity": object.remove(data.policy_plan.deployment_identity, ["log_archive_account_id"])}) with input as fixture.plan([
+		policy_of("tabp-dev", "workload", [alias_side(dev), key_side]),
+		policy_of("tabp-dev", "workload_read_2", [contact("tabp")]),
+	])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] p.json: %s の instance の宣言に log_archive_account_id がありません", [address("workload")]), missing)
+	every v in ["12345", "", 222222222222, "22222222222a"] {
+		fixture.has(sprintf("[PLAN-WLKEYALIAS-05] p.json: %s の instance の宣言の log_archive_account_id", [address("workload")]), declared_messages(v, []))
+	}
+}
+
+# 読めない2つ目の読み取りの policy を0文と数えない。
+test_violation_read_2_unreadable if {
+	unreadable := {"address": address("workload_read_2"), "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-apply-workload-read-2"}, "after_unknown": {"policy": true}}}
+	msgs := p.deny with data.policy_plan as decl_with(null) with input as fixture.plan([policy_of("tabp-dev", "workload", [alias_side(dev), key_side]), unreadable])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] p.json: %s と同じ instance の2つ目の読み取りの policy（-ci-apply-workload-read-2）が plan に無いか、文を読めません", [address("workload")]), msgs)
+}
+
+# 宣言に固定の ID と null の両方が無いと、その場合の検査が働かない。
+test_violation_declaration_kind_absent if {
+	all_null := object.union(decl_with(null), {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"state-backend": [object.union(e, {"log_archive_account_id": null}) | some e in data.policy_plan.state_backend.instances["state-backend"]]}})})
+	msgs_null := p.deny with data.policy_plan as all_null with input as fixture.plan([policy_of("tabp-dev", "workload", [alias_side(dev), key_side]), policy_of("tabp-dev", "workload_read_2", [contact("tabp")])])
+	fixture.has("[PLAN-WLKEYALIAS-06] p.json: 宣言の instance（deployment_identity と state_backend.instances）に、log_archive_account_id が 12桁のアカウント ID のものがありません", msgs_null)
+	all_fixed := object.union(decl_with("222222222222"), {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"state-backend": [object.union(e, {"log_archive_account_id": "222222222222"}) | some e in data.policy_plan.state_backend.instances["state-backend"]]}})})
+	msgs_fixed := p.deny with data.policy_plan as all_fixed with input as fixture.plan([policy_of("tabp-dev", "workload", [alias_side(dev), key_side]), policy_of("tabp-dev", "workload_read_2", [contact("tabp"), describe])])
+	fixture.has("[PLAN-WLKEYALIAS-06] p.json: 宣言の instance（deployment_identity と state_backend.instances）に、log_archive_account_id が null のものがありません", msgs_fixed)
+	not fixture.has("[PLAN-WLKEYALIAS-06]", declared_messages(null, []))
+}
+
+# 文の形が合っても、Resource のアカウントが宣言の ID と違えば所定の1文にならない（使えるリテラルが2つなので、宣言を
+# 111111111111 にし、222222222222 の文を置く）。
+test_violation_fixed_declaration_other_account if {
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] p.json: %s の instance の宣言は log_archive_account_id が 111111111111 なので", [address("workload")]), declared_messages("111111111111", [describe]))
 }

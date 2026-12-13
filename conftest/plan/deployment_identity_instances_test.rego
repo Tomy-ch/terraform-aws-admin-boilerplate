@@ -5,7 +5,7 @@ import data.plan.deployment_identity_instances as p
 import data.plan.fixture
 import data.plan.lib
 
-member := {"name": "m", "env": "log-archive", "state_backend": "module.state_backend_m.", "deployment_identity": "module.deployment_identity_m.", "deployment_identity_root": "di"}
+member := {"name": "m", "env": "log-archive", "state_backend": "module.state_backend_m.", "deployment_identity": "module.deployment_identity_m.", "deployment_identity_root": "di", "log_archive_account_id": null}
 
 decl := object.union(data.policy_plan, {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"sb": [member]}})})
 
@@ -262,5 +262,13 @@ test_violation_member_workload_key_aliases if {
 	ok := messages(member_input([member_policy("workload", valid), member_policy("workload_read_2", [contact])]))
 	not fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-", ok)
 	bad := messages(member_input([member_policy("workload", array.concat(valid, [extra])), member_policy("workload_read_2", [contact])]))
+	fixed_member := object.union(member, {"log_archive_account_id": "222222222222"})
+	fixed_decl := object.union(data.policy_plan, {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"sb": [fixed_member]}})})
+	fixed := p.deny with input as member_input([member_policy("workload", valid), member_policy("workload_read_2", [contact])]) with data.policy_plan as fixed_decl
+	fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-05] di.json: module.deployment_identity.module.github_oidc.aws_iam_policy.workload の instance の宣言は log_archive_account_id が 222222222222 なので", fixed)
+	missing_member := object.remove(member, ["log_archive_account_id"])
+	missing_decl := object.union(data.policy_plan, {"state_backend": object.union(data.policy_plan.state_backend, {"instances": {"sb": [missing_member]}})})
+	missing := p.deny with input as member_input([member_policy("workload", valid), member_policy("workload_read_2", [contact])]) with data.policy_plan as missing_decl
+	fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-05] di.json: module.deployment_identity.module.github_oidc.aws_iam_policy.workload の instance の宣言に log_archive_account_id がありません", missing)
 	fixture.has("[PLAN-DIM-01] instance m: [PLAN-WLKEYALIAS-01] di.json: module.deployment_identity.module.github_oidc.aws_iam_policy.workload の Allow の文（Sid Extra）", bad)
 }
