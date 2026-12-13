@@ -208,25 +208,27 @@ variable "organization" {
   }
 
   validation {
-    condition = var.organization == null || (
-      can(regex("^o-[a-z0-9]{10,32}$", try(var.organization.id, "")))
-      && can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:root/${try(var.organization.id, "")}/r-[0-9a-z]{4,32}$", try(var.organization.root_arn, "")))
-      && can(regex("^arn:aws[a-z-]*:organizations::([0-9]{12}):account/${try(var.organization.id, "")}/([0-9]{12})$", try(var.organization.management_account_arn, "")))
-      && alltrue([for a in values(try(var.organization.member_account_arns, {})) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:account/${try(var.organization.id, "")}/[0-9]{12}$", a))])
-      && alltrue([for a in values(try(var.organization.organizational_unit_arns, {})) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:ou/${try(var.organization.id, "")}/ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}$", a))])
-      && alltrue([for a in values(try(var.organization.policy_arns, {})) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:policy/${try(var.organization.id, "")}/[a-z0-9_]+/p-[0-9a-z_]{8,128}$", a))])
-      && alltrue([for t in try(var.organization.policy_types, []) : can(regex("^[A-Z0-9_]+$", t))])
+    # 欠けた集合や崩れた ARN で式が失敗しても、拒否として扱う。
+    condition = var.organization == null || try(
+      can(regex("^o-[a-z0-9]{10,32}$", var.organization.id))
+      && can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:root/${var.organization.id}/r-[0-9a-z]{4,32}$", var.organization.root_arn))
+      && can(regex("^arn:aws[a-z-]*:organizations::([0-9]{12}):account/${var.organization.id}/([0-9]{12})$", var.organization.management_account_arn))
+      && alltrue([for a in values(var.organization.member_account_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:account/${var.organization.id}/[0-9]{12}$", a))])
+      && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:ou/${var.organization.id}/ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}$", a))])
+      && alltrue([for a in values(var.organization.policy_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:policy/${var.organization.id}/[a-z0-9_]+/p-[0-9a-z_]{8,128}$", a))])
+      && alltrue([for t in var.organization.policy_types : can(regex("^[A-Z0-9_]+$", t))]),
+      false,
     )
     error_message = "organization の ARN は、それぞれ同じ組織 ID の Organizations の root・account・ou・policy の ARN にし、policy の型は大文字の型名にしてください。"
   }
 
   validation {
-    condition = var.organization == null || length(distinct([
+    condition = var.organization == null || try(length(distinct([
       for a in concat(
-        [try(var.organization.root_arn, ""), try(var.organization.management_account_arn, "")],
-        values(try(var.organization.member_account_arns, {})), values(try(var.organization.organizational_unit_arns, {})), values(try(var.organization.policy_arns, {})),
-      ) : join(":", slice(split(":", a), 0, 5))
-    ])) == 1
+        [var.organization.root_arn, var.organization.management_account_arn],
+        values(var.organization.member_account_arns), values(var.organization.organizational_unit_arns), values(var.organization.policy_arns),
+      ) : regex("^(arn:[^:]+:organizations::[0-9]{12}):", a)[0]
+    ])) == 1, false)
     error_message = "organization の ARN は、すべて同じ partition と管理アカウントのものにしてください。"
   }
 

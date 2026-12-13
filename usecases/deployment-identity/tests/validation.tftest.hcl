@@ -758,6 +758,15 @@ run "accepts_key_arn_in_other_partition" {
   command = plan
 
   variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
     break_glass_arns = [
       "arn:aws-us-gov:iam::123456789012:user/break-glass/break-glass-1",
       "arn:aws-us-gov:iam::123456789012:group/break-glass/break-glass",
@@ -1286,4 +1295,41 @@ run "rejects_multi_region_output_key" {
   }
 
   expect_failures = [var.output_key_arn]
+}
+
+# 欠けた集合や崩れた ARN で validation の式が失敗しても、拒否として扱う。
+run "rejects_organization_with_null_map" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = null
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_with_malformed_root_arn" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "bad"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+  }
+
+  expect_failures = [var.organization]
 }

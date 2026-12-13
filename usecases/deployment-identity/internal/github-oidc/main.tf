@@ -152,6 +152,19 @@ resource "aws_iam_policy" "governance_read_3" {
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = var.organization == null || startswith(var.organization.management_account_arn, "${local.org_arn_prefix}:")
+      error_message = "organization の ARN が、この role と同じ partition の管理アカウントのものではありません。organization-baseline の organization を渡してください。"
+    }
+
+    # customer managed policy の上限（空白を除いて 6,144 文字）。
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = concat(local.delegated_admin_read_3_statements, local.organization_read_statements) })) <= 6144
+      error_message = "governance-read-3 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
 }
 
 # IAM Identity Center の permission set・付与・割当の読み取り。管理アカウントの plan の role に付ける
