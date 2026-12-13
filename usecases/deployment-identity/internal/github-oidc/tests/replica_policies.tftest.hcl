@@ -423,7 +423,13 @@ run "replica_policies_in_sandbox" {
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
         },
         { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" },
-        { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*" },
+        {
+          Sid       = "ProbeImageReplicaRepositoryDeny"
+          Effect    = "Allow"
+          Action    = ["ecr:BatchDeleteImage", "ecr:PutImage"]
+          Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
+        },
         {
           Sid       = "WriteImageReplicaRoles"
           Effect    = "Allow"
@@ -1231,15 +1237,16 @@ run "image_registry_prefix_follows_input" {
   assert {
     condition = {
       for s in flatten([for k in ["integration-image-registry"] : jsondecode(aws_iam_policy.replica[k].policy).Statement]) :
-      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["CreateImageReplicaRepositories", "ManageImageReplicaRepositories", "ReadImageReplicaRepositories", "ReadImageReplicaRoles", "TagImageReplicaRoles"], s.Sid)
+      s.Sid => flatten([for op, m in s.Condition : [for key, v in m : v if endswith(key, "/tabp:run")]]) if contains(["CreateImageReplicaRepositories", "ManageImageReplicaRepositories", "ReadImageReplicaRepositories", "ProbeImageReplicaRepositoryDeny", "ReadImageReplicaRoles", "TagImageReplicaRoles"], s.Sid)
       } == {
-      CreateImageReplicaRepositories = ["zzimagez*"]
-      ManageImageReplicaRepositories = ["zzimagez*"]
-      ReadImageReplicaRepositories   = ["zzimagez*"]
-      ReadImageReplicaRoles          = ["zzimagez*"]
-      TagImageReplicaRoles           = ["zzimagez*", "zzimagez*"]
+      CreateImageReplicaRepositories  = ["zzimagez*"]
+      ManageImageReplicaRepositories  = ["zzimagez*"]
+      ReadImageReplicaRepositories    = ["zzimagez*"]
+      ProbeImageReplicaRepositoryDeny = ["zzimagez*"]
+      ReadImageReplicaRoles           = ["zzimagez*"]
+      TagImageReplicaRoles            = ["zzimagez*", "zzimagez*"]
     }
-    error_message = "接頭辞の入力を変えたとき、image-registry の repository と push の role の tag の条件の文（5 文）の run の値が、入力の接頭辞 zzimagez* になっていません。"
+    error_message = "接頭辞の入力を変えたとき、image-registry の repository と push の role の tag の条件の文（6 文）の run の値が、入力の接頭辞 zzimagez* になっていません。"
   }
 
 }

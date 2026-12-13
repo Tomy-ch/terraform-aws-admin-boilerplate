@@ -168,8 +168,8 @@ run "config_role_in_sandbox" {
           Condition = { "ForAnyValue:StringNotLike" = { "kms:ResourceAliases" = "alias/itab*-sandbox-config" } }
         },
         { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
-        { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*" },
-        { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"], Resource = "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*" },
+        { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*", "arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"] },
+        { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"], Resource = ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*", "arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"] },
         { Sid = "ListConfigRecorders", Effect = "Allow", Action = "config:ListConfigurationRecorders", Resource = "*" },
         { Sid = "ReadDeliveryChannels", Effect = "Allow", Action = "config:DescribeDeliveryChannels", Resource = "*" },
         { Sid = "PutDeliveryChannels", Effect = "Allow", Action = "config:PutDeliveryChannel", Resource = "*" },
@@ -241,7 +241,7 @@ run "config_role_follows_inputs" {
     condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
       CreateReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
       DenyResidentIam                   = ["arn:aws:iam::222222222222:role/other-*", "arn:aws:iam::222222222222:policy/other-*"]
-      ManageConfigRecorders             = "arn:aws:config:*:222222222222:configuration-recorder/zzcfg*-sandbox/*"
+      ManageConfigRecorders             = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
       ManageReplicaKeyAliases           = ["arn:aws:kms:us-west-2:222222222222:alias/zzcfg*-sandbox-config", "arn:aws:kms:us-west-2:222222222222:key/*"]
       ReadConfigServiceLinkedRole       = "arn:aws:iam::222222222222:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
       ReadAbsentConfigServiceLinkedRole = "arn:aws:iam::222222222222:role/AWSServiceRoleForConfig"

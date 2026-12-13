@@ -491,8 +491,8 @@ name := sprintf("%s*-%s", [prefix, cfg.env])
 
 regional_allows := {s |
 	regional
-	recorder := sprintf("arn:%s:config:*:%s:configuration-recorder/%s/*", [partition, account, name])
-	some s in ({statement(recorder_actions.read, [recorder], {}), statement(recorder_actions.manage, [recorder], {})} | {statement([a], ["*"], {}) | some a in config_wildcard_actions})
+	recorders := [sprintf("arn:%s:config:%s:%s:configuration-recorder/%s/*", [partition, r, account, name]) | some r in used_region_list]
+	some s in ({statement(recorder_actions.read, recorders, {}), statement(recorder_actions.manage, recorders, {})} | {statement([a], ["*"], {}) | some a in config_wildcard_actions})
 }
 
 present := {normalized(s) | some s in allows}
@@ -555,8 +555,8 @@ deny contains msg if {
 
 # --- 09: Config の Action を、使うリージョンの外で拒むこと ---
 
-# delivery channel と retention configuration の Action は Resource "*" で、recorder の ARN は region を * にする。どちらも
-# aws:RequestedRegion の Deny だけが使うリージョンに限る（repository-wide/ADR-0209 決定4・8）。
+# delivery channel と retention configuration の Action は Resource "*" で、aws:RequestedRegion の Deny だけが使うリージョンに
+# 限る（repository-wide/ADR-0209 決定4・8）。recorder の ARN は使うリージョンを並べるが、同じ Deny を recorder の Action にも置く。
 region_denied(action) if {
 	some s in denials
 	resources(s) == ["*"]

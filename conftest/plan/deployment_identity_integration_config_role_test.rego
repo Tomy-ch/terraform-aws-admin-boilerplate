@@ -34,7 +34,7 @@ key := "arn:aws:kms:ap-northeast-1:111111111111:key/*"
 
 slr := "arn:aws:iam::111111111111:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
 
-recorder := "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*"
+recorder := ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*", "arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"]
 
 config_actions := ["config:DeleteConfigurationRecorder", "config:DeleteDeliveryChannel", "config:DeleteRetentionConfiguration", "config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders", "config:DescribeDeliveryChannels", "config:DescribeRetentionConfigurations", "config:ListConfigurationRecorders", "config:PutConfigurationRecorder", "config:PutDeliveryChannel", "config:PutRetentionConfiguration", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"]
 
@@ -388,6 +388,11 @@ test_violation_statement_outside_list if {
 		["ManageConfigRecorders", {"Action": ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder", "config:PutConfigRule"]}],
 		["ManageConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itab*/*"}],
 		["ManageConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itsb*-sandbox/*"}],
+		# recorder の ARN の region は使うリージョンを並べる。region の * と、使うリージョンの外と、片方の欠けは一覧の文と違う。
+		["ManageConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*"}],
+		["ReadConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*"}],
+		["ManageConfigRecorders", {"Resource": array.concat(recorder, ["arn:aws:config:ap-east-1:111111111111:configuration-recorder/itab*-sandbox/*"])}],
+		["ReadConfigRecorders", {"Resource": ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*"]}],
 		["ReadConfigServiceLinkedRole", {"Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus", "iam:ListRoleTags"]}],
 		["ReadConfigServiceLinkedRole", {"Resource": "arn:aws:iam::111111111111:role/aws-service-role/*"}],
 		["ReadAbsentConfigServiceLinkedRole", {"Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"]}],
@@ -457,13 +462,20 @@ test_violation_prefix_and_region_follow_inputs if {
 	other_region := messages_for(fixture.plan([role, policy(valid), exclusive(role_name, []), inline_exclusive, plan_policy_with(["arn:aws:kms:us-west-2:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"])]))
 	fixture.has(outside_message("CreateReplicaBuckets"), other_region)
 	fixture.has(outside_message("ManageReplicaKeys"), other_region)
-	not fixture.has(outside_message("ManageConfigRecorders"), other_region)
+	fixture.has(outside_message("ManageConfigRecorders"), other_region)
 }
 
-# valid の region に依る部分（Bucket・鍵・鍵の作成の Deny）を、ほかの region の instance の形にする。Config の Deny は deny_regions。
+# valid の region に依る部分（Bucket・鍵・鍵の作成の Deny）を、ほかの region の instance の形にする。recorder の ARN と Config の
+# Deny は deny_regions。
 in_region(r, deny_regions) := array.concat(
-	[s | some s in json.unmarshal(replace(json.marshal(valid), "ap-northeast-1", r)); s.Sid != "DenyConfigOutsideRegions"],
-	[object.union(region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": deny_regions}}})],
+	[s |
+		some s in json.unmarshal(replace(json.marshal(valid), "ap-northeast-1", r))
+		not s.Sid in {"DenyConfigOutsideRegions", "ReadConfigRecorders", "ManageConfigRecorders"}
+	],
+	array.concat(
+		[object.union(statement(sid), {"Resource": [sprintf("arn:aws:config:%s:111111111111:configuration-recorder/itab*-sandbox/*", [d]) | some d in deny_regions]}) | some sid in ["ReadConfigRecorders", "ManageConfigRecorders"]],
+		[object.union(region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": deny_regions}}})],
+	),
 )
 
 region_plan(r) := plan_policy_with([sprintf("arn:aws:kms:%s:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", [r])])
