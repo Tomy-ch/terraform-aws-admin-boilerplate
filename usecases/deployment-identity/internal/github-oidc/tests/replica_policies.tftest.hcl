@@ -1686,8 +1686,16 @@ run "replica_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns) == 11
-    error_message = "検証の role の managed policy が、器の11枚ではありません（決定21 の sandbox の検証の role の上限は 11 枚）。"
+    condition = jsonencode(sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns))) == jsonencode([
+      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
+      "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
+    ])
+    error_message = "境界の入力で、検証の role の managed policy の付与が、security-tooling-2 を含む11枚の期待の集合とちょうど同じではありません（決定21 の sandbox の検証の role の上限は 11 枚）。"
+  }
+
+  assert {
+    condition     = alltrue([for k, e in aws_iam_role_policy_attachments_exclusive.this : length(e.policy_arns) <= 10 if k != "integration"])
+    error_message = "境界の入力で、検証の role のほかの role の managed policy の付与が 10 枚を超えています（決定21）。"
   }
 
   assert {
