@@ -1024,7 +1024,7 @@ func Test_serviceHandoffEntryDiagnostics(t *testing.T) {
 
 		err := run(args, &bytes.Buffer{}, d)
 		require.ErrorIs(t, err, errAWSResponse)
-		assert.NotContains(t, err.Error(), "LEAK-MARKER")
+		assert.Equal(t, xerrors.Wrap(errAWSResponse, "aws ssm get-parameter").Error(), err.Error())
 		assert.Empty(t, g.calls)
 	})
 }
