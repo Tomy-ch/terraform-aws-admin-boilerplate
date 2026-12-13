@@ -465,7 +465,7 @@ func gdLandingLines(env string, envs ...string) []string {
 	return append(lines,
 		"✅ GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<"+env+">/GuardDuty/ap-northeast-1/）が 0 byte で在る",
 		"✅ GuardDuty の受けの Bucket に us-east-1 の folder（AWSLogs/<"+env+">/GuardDuty/us-east-1/）が 0 byte で在る",
-		"✅ GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 0 件）",
+		"✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）",
 	)
 }
 
@@ -542,7 +542,7 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 			return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{rule(auditAdmin, auditAdmin), rule(auditLA, auditSecurity), rule(auditSecurity, auditSecurity)}}}))
 		}, "GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る"},
 		"複製の alarm が無い":           {gdDescribeAlarms, func(t *testing.T) awsResult { return replicationAlarmsOf(t, nil) }, "GuardDuty の admin の複製の失敗の alarm がただ1つ在る（0 件）"},
-		"対応表の外のアカウントの prefix が在る": {gdListPrefixes, func(*testing.T) awsResult { return prefixesOf(auditSecurity, "999999999999") }, "GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 1 件）"},
+		"対応表の外のアカウントの prefix が在る": {gdListPrefixes, func(*testing.T) awsResult { return prefixesOf(auditSecurity, "999999999999") }, "GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 1 件）"},
 		"folder が無い":              {gdFolder("us-east-1"), func(*testing.T) awsResult { return ok(`{"KeyCount":0}`) }, "GuardDuty の受けの Bucket に us-east-1 の folder"},
 		"folder でなく finding の object だけが在る": {gdFolder("us-east-1"), func(*testing.T) awsResult {
 			return folderOf(gdFolderKey("us-east-1")+"2026/12/10/x.jsonl.gz", 0)
@@ -3966,48 +3966,62 @@ func Test_ruleIDsMatch(t *testing.T) {
 func Test_checkGuardDutyPrefixes(t *testing.T) {
 	t.Parallel()
 
-	v := auditVault{landing: gdRetry(auditLanding)}
-	ids := map[string]string{"log-archive": auditLA, "security": auditSecurity}
-	run := func(t *testing.T, r awsResult) (string, error) {
+	v := withFindingAccounts(auditNamesFor(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}, guarddutyLanding), map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity})
+	run := func(t *testing.T, r map[string]awsResult) (string, error) {
 		t.Helper()
 
 		var out bytes.Buffer
 
 		rep := newReport(&out, "x")
-		err := checkGuardDutyPrefixes(testClient(newFakeAWS(t, map[string]awsResult{gdListPrefixes: r})), rep, v, ids)
+		err := checkGuardDutyPrefixes(testClient(newFakeAWS(t, r)), rep, v)
 
 		return out.String(), err
 	}
+	world := func(t *testing.T, prefixes awsResult) map[string]awsResult {
+		t.Helper()
 
-	t.Run("prefix がどれも対応表のアカウントなら通す", func(t *testing.T) {
+		return map[string]awsResult{gdRetry(getReplication): gdRules(t), gdListPrefixes: prefixes}
+	}
+
+	t.Run("prefix がどれも Enabled のルールに運ばれれば通す", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := run(t, prefixesOf(auditSecurity, auditLA))
+		out, err := run(t, world(t, prefixesOf(auditSecurity, auditLA)))
 		require.NoError(t, err)
-		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 0 件）")
+		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）")
 	})
 
 	t.Run("prefix が無くても通す", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := run(t, ok(`{"IsTruncated":false}`))
+		out, err := run(t, world(t, ok(`{"IsTruncated":false}`)))
 		require.NoError(t, err)
-		assert.Contains(t, out, "（対応表の外 0 件）")
+		assert.Contains(t, out, "（ルールの無いもの 0 件）")
 	})
 
-	t.Run("対応表の外の prefix を数え、ID を出さない", func(t *testing.T) {
+	t.Run("ルールの無い prefix を数え、ID を出さない", func(t *testing.T) {
 		t.Parallel()
 
-		out, err := run(t, prefixesOf(auditSecurity, "999999999999", "888888888888"))
+		out, err := run(t, world(t, prefixesOf(auditSecurity, "999999999999", "888888888888")))
 		require.NoError(t, err)
-		assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 2 件）")
+		assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 2 件）")
 		assert.NotContains(t, out, "999999999999")
 	})
 
-	t.Run("読み取りが落ちれば errAWSFailed で、Bucket の名前を載せない", func(t *testing.T) {
+	t.Run("対応表のアカウントでも、そのルールが Disabled なら数える", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := run(t, fail(t, "An error occurred (AccessDenied) when calling the ListObjectsV2 operation: denied on "+gdRetry(auditLanding)))
+		r := world(t, prefixesOf(auditLA))
+		r[gdRetry(getReplication)] = replicationOf(t, [3]string{"guardduty-to-vault-" + auditLA, "Disabled", "arn:aws:s3:::" + auditBucket})
+		out, err := run(t, r)
+		require.NoError(t, err)
+		assert.Contains(t, out, "（ルールの無いもの 1 件）")
+	})
+
+	t.Run("prefix の読み取りが落ちれば errAWSFailed で、Bucket の名前を載せない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, world(t, fail(t, "An error occurred (AccessDenied) when calling the ListObjectsV2 operation: denied on "+gdRetry(auditLanding))))
 		require.ErrorIs(t, err, errAWSFailed)
 		assert.NotContains(t, err.Error(), gdRetry(auditLanding))
 	})

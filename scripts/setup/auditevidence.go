@@ -622,7 +622,7 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 			func() error { return checkLandingReplication(c, r, vg) },
 			func() error { return checkReplicationAlarms(c, r, vg) },
 			func() error { return checkGuardDutyFolders(c, r, vg, ids, g) },
-			func() error { return checkGuardDutyPrefixes(c, r, vg, ids) },
+			func() error { return checkGuardDutyPrefixes(c, r, vg) },
 		)
 	} else {
 		steps = append(steps, func() error {
@@ -1033,11 +1033,24 @@ func checkGuardDutyFolders(c *client, r *report, v auditVault, ids map[string]st
 	return nil
 }
 
-// checkGuardDutyPrefixes は、GuardDuty の受けの Bucket の AWSLogs/ の直下の prefix が、どれもアカウントの ID の対応表の
-// アカウント（複製のルールを持つ finding のアカウント）であることを確かめる。対応表の外のアカウントの finding は、どの複製の
-// ルールにも当たらず、保管庫に入らないまま受けの Bucket の失効で消える（audit-evidence/ADR-0106 の保証しないこと）。
-// 外れた prefix は数だけを出し、ID を載せない。
-func checkGuardDutyPrefixes(c *client, r *report, v auditVault, ids map[string]string) error {
+// checkGuardDutyPrefixes は、GuardDuty の受けの Bucket の AWSLogs/ の直下のアカウントの prefix のうち、その
+// `AWSLogs/<アカウント>/GuardDuty/` を運ぶ Enabled の複製のルール（保管庫へ送るもの）が無いものを数える。そのアカウントの
+// finding は、どの複製のルールにも当たらず、保管庫に入らないまま受けの Bucket の失効で消えうる（audit-evidence/ADR-0106 の
+// 検証方法）。この件数から、既に消えた版は分からない。外れた prefix は数だけを出し、ID を載せない。
+func checkGuardDutyPrefixes(c *client, r *report, v auditVault) error {
+	rules, err := readLandingReplication(c, v)
+	if err != nil {
+		return quietAWS("s3api get-bucket-replication", err)
+	}
+
+	carried := map[string]bool{}
+
+	for _, rule := range rules {
+		if rule.Status == "Enabled" && rule.Destination.Bucket == v.bucketARN {
+			carried[rule.Filter.Prefix] = true
+		}
+	}
+
 	var resp struct {
 		IsTruncated    *bool `json:"IsTruncated"`
 		CommonPrefixes []struct {
@@ -1053,17 +1066,15 @@ func checkGuardDutyPrefixes(c *client, r *report, v auditVault, ids map[string]s
 		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix を1回で読めません（IsTruncated）")
 	}
 
-	known := slices.Collect(maps.Values(ids))
 	outside := 0
 
 	for _, p := range resp.CommonPrefixes {
-		account := strings.TrimSuffix(strings.TrimPrefix(p.Prefix, "AWSLogs/"), "/")
-		if !slices.Contains(known, account) {
+		if !carried[p.Prefix+"GuardDuty/"] {
 			outside++
 		}
 	}
 
-	r.check(outside == 0, fmt.Sprintf("GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 %d 件）", outside))
+	r.check(outside == 0, fmt.Sprintf("GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの %d 件）", outside))
 
 	return nil
 }
