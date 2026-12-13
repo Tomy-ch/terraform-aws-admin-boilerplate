@@ -181,12 +181,12 @@
 package main
 
 import (
+	"crypto/rand"
 	"errors"
 	"flag"
 	"io"
 	"os"
 	"regexp"
-	"strconv"
 	"sync"
 	"time"
 
@@ -1019,9 +1019,9 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 const setupRecordDir = "tmp/setup"
 
 // writeSetupRecord は、作業ディレクトリ（リポジトリの直下）を os.Root として開き、その中だけで setupRecordDir を作り、
-// その下の name（directory を含まない名前）へ、本人だけが読み書きできる file として b を書く。os.Root は作業
-// ディレクトリの外へ出る symlink をたどらない。起動ごとに別の一時 file を排他的に作って書き、閉じてから名前を付け替え、
-// どのエラーでも一時 file を消す。
+// その下の name（directory を含まない名前）へ、本人だけが読み書きできる file として b を書く。tmp と tmp/setup が
+// symlink なら書かない（git が追う場所へ記録を書かない）。記録の directory を一度開き、作成・付け替え・削除をその
+// handle に対して行う。一時 file は名前の衝突を避けて排他的に作り、閉じてから付け替え、どのエラーでも消す。
 func writeSetupRecord(name string, b []byte) (err error) {
 	root, err := os.OpenRoot(".")
 	if err != nil {
@@ -1033,27 +1033,65 @@ func writeSetupRecord(name string, b []byte) (err error) {
 		return err
 	}
 
-	partial := setupRecordDir + "/" + name + "." + strconv.FormatInt(time.Now().UnixNano(), 10) + "." + strconv.Itoa(os.Getpid()) + ".partial"
+	for _, d := range []string{"tmp", setupRecordDir} {
+		info, err := root.Lstat(d)
+		if err != nil {
+			return xerrors.Wrap(err, d)
+		}
 
-	f, err := root.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if info.Mode()&os.ModeSymlink != 0 || !info.IsDir() {
+			return xerrors.New(d + " が symlink か directory でないので、記録を書きません")
+		}
+	}
+
+	dir, err := root.OpenRoot(setupRecordDir)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, dir.Close()) }()
+
+	f, partial, err := createPartial(dir, name)
 	if err != nil {
 		return err
 	}
 
 	// umask に寄らず、付け替える前に 0600 にする。
 	if err := errors.Join(f.Chmod(0o600), writeAll(f, b)); err != nil {
-		return errors.Join(err, f.Close(), root.Remove(partial))
+		return errors.Join(err, f.Close(), dir.Remove(partial))
 	}
 
 	if err := f.Close(); err != nil {
-		return errors.Join(err, root.Remove(partial))
+		return errors.Join(err, dir.Remove(partial))
 	}
 
-	if err := root.Rename(partial, setupRecordDir+"/"+name); err != nil {
-		return errors.Join(err, root.Remove(partial))
+	if err := dir.Rename(partial, name); err != nil {
+		return errors.Join(err, dir.Remove(partial))
 	}
 
 	return nil
+}
+
+// createPartial は、dir の中に name の一時 file を、乱数の接尾辞で排他的に作る。名前が衝突すれば別の接尾辞で数回まで
+// 作り直す。
+func createPartial(dir *os.Root, name string) (*os.File, string, error) {
+	var err error
+
+	for range 5 {
+		partial := name + "." + rand.Text() + ".partial"
+
+		var f *os.File
+
+		f, err = dir.OpenFile(partial, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if err == nil {
+			return f, partial, nil
+		}
+
+		if !errors.Is(err, os.ErrExist) {
+			return nil, "", err
+		}
+	}
+
+	return nil, "", err
 }
 
 // writeAll は、b を w へ書く。

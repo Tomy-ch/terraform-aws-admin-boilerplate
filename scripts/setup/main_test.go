@@ -1490,6 +1490,19 @@ func Test_writeSetupRecord(t *testing.T) {
 		assert.Empty(t, partials(t))
 	})
 
+	t.Run("tmp/setup が作業ディレクトリの中を指す symlink でも、その先へ書かない", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		require.NoError(t, os.MkdirAll("tracked", 0o700))
+		require.NoError(t, os.MkdirAll("tmp", 0o700))
+		require.NoError(t, os.Symlink(filepath.Join("..", "tracked"), filepath.Join("tmp", "setup")))
+		require.Error(t, writeSetupRecord("x.json", []byte(`{}`)))
+
+		found, err := filepath.Glob(filepath.Join("tracked", "*"))
+		require.NoError(t, err)
+		assert.Empty(t, found)
+	})
+
 	for name, link := range map[string]string{"tmp": "tmp", "tmp/setup": filepath.Join("tmp", "setup")} {
 		t.Run(name+" が作業ディレクトリの外を指す symlink なら、その先へ書かない", func(t *testing.T) {
 			t.Chdir(t.TempDir())
@@ -1536,3 +1549,37 @@ var errWriteFailed = errors.New("書けません")
 type recordFailingWriter struct{}
 
 func (recordFailingWriter) Write([]byte) (int, error) { return 0, errWriteFailed }
+
+// t.Chdir は t.Parallel と両立しないので、この関数のケースは並べない。
+func Test_createPartial(t *testing.T) {
+	t.Run("名前の後ろに乱数の接尾辞を付けた 0600 の一時 file を排他的に作る", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		root, err := os.OpenRoot(".")
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
+		f, a, err := createPartial(root, "x.json")
+		require.NoError(t, err)
+		require.NoError(t, f.Close())
+
+		g, b, err := createPartial(root, "x.json")
+		require.NoError(t, err)
+		require.NoError(t, g.Close())
+
+		assert.NotEqual(t, a, b)
+		assert.True(t, strings.HasPrefix(a, "x.json.") && strings.HasSuffix(a, ".partial"), a)
+	})
+
+	t.Run("作れないエラーは、作り直さずに返す", func(t *testing.T) {
+		t.Chdir(t.TempDir())
+
+		root, err := os.OpenRoot(".")
+		require.NoError(t, err)
+		t.Cleanup(func() { assert.NoError(t, root.Close()) })
+
+		_, _, err = createPartial(root, filepath.Join("missing", "x.json"))
+		require.Error(t, err)
+		assert.NotErrorIs(t, err, os.ErrExist)
+	})
+}
