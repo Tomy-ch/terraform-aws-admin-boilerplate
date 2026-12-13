@@ -12,9 +12,9 @@ import (
 )
 
 const (
-	residentRepo = residentName + "-sandbox/replica-probe"
-	residentRole = residentName + "-sandbox-replica-probe"
-	listCall     = "ecr describe-repositories --repository-names " + residentRepo + tail
+	residentRepo         = residentName + "-sandbox/replica-probe"
+	residentRole         = residentName + "-sandbox-replica-probe"
+	residentDescribeCall = "ecr describe-repositories --repository-names " + residentRepo + tail
 )
 
 func denyHarness(t *testing.T, edit map[string]replicatest.Result) *harness {
@@ -25,7 +25,7 @@ func denyHarness(t *testing.T, edit map[string]replicatest.Result) *harness {
 		lifecycleCall(apiRepo):         {Out: "{}"},
 		"iam get-role " + residentRole: identityDeny("AccessDenied", "GetRole", "iam:GetRole"),
 		"iam get-role " + apiRole:      {Out: "{}"},
-		listCall:                       cliError("RepositoryNotFoundException", "DescribeRepositories"),
+		residentDescribeCall:           implicitDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories"),
 	}
 
 	for k, v := range edit {
@@ -45,7 +45,7 @@ func denyArgs() replica.Args {
 func Test_deny(t *testing.T) {
 	t.Parallel()
 
-	t.Run("常駐の名前の形への要求が明示の Deny で拒まれ、対照が通り、一覧が拒まれなければ OK", func(t *testing.T) {
+	t.Run("常駐の名前の形への要求が明示の Deny で拒まれ、対照が通り、名前を指定した describe が許す文の無いことで拒まれれば OK", func(t *testing.T) {
 		t.Parallel()
 
 		h := denyHarness(t, nil)
@@ -57,7 +57,7 @@ func Test_deny(t *testing.T) {
 		assert.Equal(t, []string{
 			lifecycleCall(residentRepo), lifecycleCall(apiRepo),
 			"iam get-role --role-name " + residentRole + " --output json", "iam get-role --role-name " + apiRole + " --output json",
-			listCall,
+			residentDescribeCall,
 		}, h.aws.Calls)
 	})
 
@@ -81,8 +81,11 @@ func Test_deny(t *testing.T) {
 		"常駐の名前の形の role の読み取りが、Deny が無く role が無いことで失敗する": {
 			map[string]replicatest.Result{"iam get-role " + residentRole: cliError("NoSuchEntity", "GetRole")}, "認可を通った",
 		},
-		"常駐の名前の形の一覧が拒まれる": {
-			map[string]replicatest.Result{listCall: identityDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories")}, "一覧の要求が、拒まれた",
+		"常駐の名前の形を指定した describe が明示の Deny で拒まれる": {
+			map[string]replicatest.Result{residentDescribeCall: identityDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories")}, "許す文が無いことを立証できない",
+		},
+		"常駐の名前の形を指定した describe が認可を通る": {
+			map[string]replicatest.Result{residentDescribeCall: cliError("RepositoryNotFoundException", "DescribeRepositories")}, "認可を通った（拒まれなかった）",
 		},
 	} {
 		t.Run(name+"なら NG", func(t *testing.T) {
@@ -116,7 +119,13 @@ func Test_deny(t *testing.T) {
 	})
 }
 
-func Test_expectListed(t *testing.T) {
+// implicitDenyBy は、phrase（AccessDenied の文の policy の型の語）の policy に許す文が無いことによる拒否の応答。
+func implicitDenyBy(phrase, action string) replicatest.Result {
+	return replicatest.CLIFailure("\nAn error occurred (AccessDeniedException) when calling the DescribeRepositories operation: User: x is not authorized to perform: " +
+		action + " on resource: x because no " + phrase + " policy allows the " + action + " action\n")
+}
+
+func Test_expectNamedNotAllowed(t *testing.T) {
 	t.Parallel()
 
 	r, err := readReplica(testRecord())
@@ -125,45 +134,57 @@ func Test_expectListed(t *testing.T) {
 	run := func(t *testing.T, res replicatest.Result) (string, error, error) {
 		t.Helper()
 
-		h := newHarness(t, map[string]replicatest.Result{listCall: res})
+		h := newHarness(t, map[string]replicatest.Result{residentDescribeCall: res})
 		s, buf := newStage(t, h, denyArgs())
-		err := expectListed(s, r, residentRepo)
+		err := expectNamedNotAllowed(s, r, residentRepo)
 		assertPublic(t, buf.String())
 
 		return buf.String(), err, s.Report.Result()
 	}
 
 	for name, res := range map[string]replicatest.Result{
-		"成功":                          {Out: `{"repositories":[]}`},
-		"RepositoryNotFoundException": cliError("RepositoryNotFoundException", "DescribeRepositories"),
+		"AccessDeniedException": implicitDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories"),
+		"AccessDenied":          implicitDeny("AccessDenied", "DescribeRepositories", "ecr:DescribeRepositories"),
 	} {
-		t.Run(name+"なら、拒まれなかったので OK", func(t *testing.T) {
+		t.Run("code が "+name+" で identity-based policy に許す文が無い拒否なら OK", func(t *testing.T) {
 			t.Parallel()
 
 			out, err, res := run(t, res)
 			require.NoError(t, err)
 			require.NoError(t, res)
-			assert.Equal(t, 1, strings.Count(out, "✅ 常駐の名前の形の repository の一覧の要求が、拒まれなかった"))
+			assert.Equal(t, 1, strings.Count(out, "✅ 常駐の名前の形を指定した repository の describe-repositories の要求が、identity-based policy に許す文が無いことで拒まれた"))
 		})
 	}
 
-	for name, res := range map[string]replicatest.Result{
-		"明示の Deny":            identityDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories"),
-		"許す文が無い拒否":            implicitDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories"),
-		"code が AccessDenied": cliError("AccessDenied", "DescribeRepositories"),
+	for name, c := range map[string]struct {
+		res  replicatest.Result
+		want string
+	}{
+		"成功":                          {replicatest.Result{Out: `{"repositories":[]}`}, "拒まれなかった"},
+		"RepositoryNotFoundException": {cliError("RepositoryNotFoundException", "DescribeRepositories"), "認可を通った（拒まれなかった）"},
+		"identity-based の明示の Deny":    {identityDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories"), "許す文が無いことを立証できない"},
+		"resource-based の明示の Deny": {
+			replicatest.CLIFailure(replicatest.ExplicitDenyStderr("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories", "resource-based")), "許す文が無いことを立証できない",
+		},
 	} {
 		t.Run(name+"なら NG", func(t *testing.T) {
 			t.Parallel()
 
-			_, err, res := run(t, res)
+			out, err, res := run(t, c.res)
 			require.NoError(t, err)
 			require.ErrorIs(t, res, replica.ErrNG)
+			assert.Contains(t, out, c.want)
+			assert.NotContains(t, out, "✅")
 		})
 	}
 
 	for name, res := range map[string]replicatest.Result{
-		"ほかの code":    cliError("ThrottlingException", "DescribeRepositories"),
-		"CLI の形でない失敗": replicatest.CLIFailure("x"),
+		"理由の無い AccessDenied":             cliError("AccessDenied", "DescribeRepositories"),
+		"permissions boundary に許す文が無い拒否": implicitDenyBy("permissions boundary", "ecr:DescribeRepositories"),
+		"SCP に許す文が無い拒否":                  implicitDenyBy("service control", "ecr:DescribeRepositories"),
+		"別の Action の許す文が無い拒否":            implicitDenyBy("identity-based", "ecr:DescribeImages"),
+		"ほかの code":                       cliError("ThrottlingException", "DescribeRepositories"),
+		"CLI の形でない失敗":                    replicatest.CLIFailure("x"),
 	} {
 		t.Run(name+"なら、判定できない", func(t *testing.T) {
 			t.Parallel()
@@ -173,11 +194,4 @@ func Test_expectListed(t *testing.T) {
 			assert.NotContains(t, out, "✅")
 		})
 	}
-
-	t.Run("aws を起動できなければ、その error を返す", func(t *testing.T) {
-		t.Parallel()
-
-		_, err, _ := run(t, replicatest.Result{Err: replica.ErrPrecondition})
-		require.ErrorIs(t, err, replica.ErrPrecondition)
-	})
 }
