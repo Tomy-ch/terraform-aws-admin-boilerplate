@@ -714,8 +714,9 @@ environment `admin-unlock` の下で unlock の role を assume して、workloa
   公開のログに出さない
 - **自動では起動しない。** 残った lock は apply が途中で止まった信号であり、外す前に人が止まった run の
   ログを見る。push でも起動しない —— merge のたびに lock を消す経路になる
-- **外した後、lock で落ちた apply の run を「Re-run failed jobs」で再実行する。** `admin` の先頭の
-  commit のままなら `refuse-stale` を通る
+- **外した後、lock で落ちた apply の run を「Re-run all jobs」で再実行する。** `admin` の先頭の
+  commit のままなら `refuse-stale` を通る。「Re-run failed jobs」では成功した identity root の job が新しい attempt に
+  入らず、次の昇格の受付（ADR-0603 決定40）が、最新の attempt で identity と workload の両方の成功を見つけられない
 - **`admin` から起動する**（`gh workflow run terraform-unlock.yaml --ref admin`）。hotfix の間も同じである。
   古い commit の拒否（`refuse-stale`）と検出への依存（`unlock-infra-code-gate`）は、apply の job と同じで
   ある。job の `if:` は ref で絞らず、起動できるブランチは environment `admin-unlock-identity` と `admin-unlock` が `admin` だけに
