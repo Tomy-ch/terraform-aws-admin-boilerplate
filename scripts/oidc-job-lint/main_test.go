@@ -2690,7 +2690,6 @@ func handoffMissing(findings []lintreport.Finding) []string {
 
 var handoffMessage = regexp.MustCompile(`identity root の plan の入口の step の env: に、([A-Z_]+): `)
 
-// handoffNames は、lockHandoff の名前を順に返します。
 func handoffNames(env string) []string {
 	var names []string
 	for _, kv := range lockHandoff(env) {
@@ -2710,11 +2709,11 @@ func findingLines(findings []lintreport.Finding, substr string) []int {
 	return lines
 }
 
-// lineNumbers は、src の中で texts のいずれかに一致する行の番号を、after より後ろから順に返します。
-func lineNumbers(src string, after int, texts []string) []int {
+// lineNumbers は、src の中で texts のいずれかに一致する行の番号を、順に返します。
+func lineNumbers(src string, texts []string) []int {
 	var numbers []int
 	for i, l := range strings.Split(src, "\n") {
-		if i+1 > after && slices.Contains(texts, l) {
+		if slices.Contains(texts, l) {
 			numbers = append(numbers, i+1)
 		}
 	}
@@ -2967,7 +2966,9 @@ func Test_checkLockHandoff(t *testing.T) {
 		cred := "        run: make ci-aws-credentials CI_ENV=admin CI_ROLE=plan RUNNER_MODE=host\n"
 		src := replaced(t, gateSource(t, handoffLines...), cred, "        env:\n"+strings.Join(handoffLines, "\n")+"\n"+cred)
 		_, got := check(deployGateAdminFile, src, envs)
-		assert.Equal(t, lineNumbers(src, 0, handoffLines)[:5], findingLines(got, rejected), "資格情報の step の5行だけを落とす")
+		all := lineNumbers(src, handoffLines)
+		require.Len(t, all, 10, "前提: 資格情報の step と入口の step に5行ずつ")
+		assert.Equal(t, all[:5], findingLines(got, rejected), "資格情報の step の5行だけを落とす")
 		assert.Empty(t, handoffMissing(got), "入口の step の受け渡しは足りている")
 	})
 
@@ -2976,7 +2977,7 @@ func Test_checkLockHandoff(t *testing.T) {
 		src := replaced(t, planWorkflow, entry, "      - name: Plan the identity root\n        env:\n"+strings.Join(handoffLines, "\n")+"\n"+identityRun)
 		n, got := check(deployGateAdminFile, src, envs)
 		assert.Equal(t, 1, n)
-		assert.Equal(t, lineNumbers(src, 0, handoffLines), findingLines(got, rejected))
+		assert.Equal(t, lineNumbers(src, handoffLines), findingLines(got, rejected))
 		assert.Empty(t, handoffMissing(got), "受付を持たない workflow には受け渡しを求めない")
 	})
 
@@ -2984,8 +2985,10 @@ func Test_checkLockHandoff(t *testing.T) {
 		t.Parallel()
 		src := gateSource(t, handoffLines...)
 		_, got := check("terraform-plan.yaml", src, envs)
-		assert.Equal(t, lineNumbers(src, 0, handoffLines), findingLines(got, rejected))
+		assert.Equal(t, lineNumbers(src, handoffLines), findingLines(got, rejected))
 		assert.Empty(t, handoffMissing(got), "deploy-gate でない workflow には受け渡しを求めない")
+		_, bare := check("terraform-plan.yaml", gateSource(t), envs)
+		assert.Empty(t, handoffMissing(bare), "受付を持っても、deploy-gate でない workflow は値を置かなくても受け渡しの違反を出さない")
 	})
 }
 
@@ -4629,7 +4632,6 @@ func Test_checkStepEnv(t *testing.T) {
 		steps := workflow.SplitSteps(jobOf(t, src, "plan-admin-identity"))
 		return steps[len(steps)-1]
 	}
-	// handoffLineNumbers は、step の中の受け渡しの名前の行の番号を返します。
 	handoffLineNumbers := func(step workflow.Step) []int {
 		var numbers []int
 		for _, l := range step.Lines {
@@ -4646,6 +4648,14 @@ func Test_checkStepEnv(t *testing.T) {
 		assert.Empty(t, checkStepEnv(planStep(t, identity, append([]string{"          CI_ACCOUNT_ID: x"}, handoffLines...)...), "admin", formatted))
 	})
 
+	t.Run("受付の値の名前を置ける step でも、許していない名前の行は落とす", func(t *testing.T) {
+		t.Parallel()
+		step := planStep(t, identity, append(slices.Clone(handoffLines), "          GOFLAGS: -toolexec=x")...)
+		goflags := slices.IndexFunc(step.Lines, func(l workflow.Line) bool { return strings.Contains(l.Text, "GOFLAGS") })
+		require.GreaterOrEqual(t, goflags, 0)
+		assert.Equal(t, []int{step.Lines[goflags].Number}, findingLines(checkStepEnv(step, "admin", formatted), "env: に置けるのは"))
+	})
+
 	for name, c := range map[string]struct{ run, handoff string }{
 		"受付を持たない workflow（handoff が空）": {identity, ""},
 		"workload root の入口":            {"make ci-plan-admin-workload RUNNER_MODE=host", "admin"},
@@ -4654,7 +4664,9 @@ func Test_checkStepEnv(t *testing.T) {
 		t.Run(name+"では、受付の値の名前の5行を落とす", func(t *testing.T) {
 			t.Parallel()
 			step := planStep(t, c.run, handoffLines...)
-			assert.Equal(t, handoffLineNumbers(step), findingLines(checkStepEnv(step, c.handoff, formatted), "env: に置けるのは"))
+			want := handoffLineNumbers(step)
+			require.Len(t, want, 5)
+			assert.Equal(t, want, findingLines(checkStepEnv(step, c.handoff, formatted), "env: に置けるのは"))
 		})
 	}
 
