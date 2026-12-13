@@ -144,13 +144,21 @@ resource "aws_iam_policy" "governance_read" {
 resource "aws_iam_policy" "governance_read_3" {
   count = local.management ? 1 : 0
 
-  name = local.governance_read_3_policy_name
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = local.delegated_admin_read_3_statements
-  })
+  name   = local.governance_read_3_policy_name
+  policy = jsonencode(local.governance_read_3_document)
 
   depends_on = [aws_iam_role_policy.apply_identity]
+}
+
+# 統制の policy の本文を jsonencode する前の構造。本文は1要素でも plan で決まらないと全体が決まらないが、構造は要素ごとに
+# 決まらない位置が plan に残るので、CI の権限の確かめが、決まらないのが Resource の要素だけであることを照らせる
+# （deployment-identity/ADR-0201 決定4）。本文はこの構造から作る。
+resource "terraform_data" "policy_structures" {
+  count = local.management ? 1 : 0
+
+  input = {
+    governance_read_3 = local.governance_read_3_document
+  }
 }
 
 # IAM Identity Center の permission set・付与・割当の読み取り。管理アカウントの plan の role に付ける
