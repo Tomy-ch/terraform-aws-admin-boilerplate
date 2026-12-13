@@ -1245,3 +1245,53 @@ test_violation_image_registry_boundary_deny_differs if {
 	msgs := image_messages_for(array.concat(without(valid_image_world, ecr_boundary_address), [ecr_boundary_rc(array.concat(ecr_boundary_allow, [bootstrap_denies[0]]))]), decl)
 	fixture.has(ecr_awp05, msgs)
 }
+
+# --- 1つの usecase が2つ以上の boundary を持つとき（boundary_usecases。deployment-identity/ADR-0201 決定15） ---
+
+audit_cfg_boundary_address := sprintf("%saws_iam_policy.boundary[\"audit-evidence-config\"]", [g])
+
+audit_cfg_boundary_arn := sprintf("%s:policy/tabp-admin-ci-boundary-audit-evidence-config", [iam])
+
+split_decl := json.patch(decl, [
+	{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address},
+	{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": "audit-evidence"}},
+	{"op": "add", "path": "/env_only_policies/log-archive/-", "value": audit_cfg_boundary_address},
+])
+
+audit_cfg_boundary_rc := res("aws_iam_policy", audit_cfg_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-config", "arn": audit_cfg_boundary_arn, "policy": json.marshal({"Statement": array.concat(audit_boundary_allow, bootstrap_denies)})})
+
+split_world(audit_evidence) := array.concat(audit_world(audit_evidence), [audit_cfg_boundary_rc])
+
+# 移行の間の [旧, 組の新] の条件は、どちらも usecase の boundary なので通る。
+test_pass_audit_role_write_with_old_and_split_boundary if {
+	s := {"Effect": "Allow", "Action": ["iam:CreateRole", "iam:PutRolePermissionsBoundary"], "Resource": [replication_role], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, audit_cfg_boundary_arn]}}}
+	count(audit_messages_for(split_world(replace(valid_audit_evidence, 1, s)), split_decl)) == 0
+}
+
+# 宣言に無い boundary を条件に混ぜると落ちる。
+test_violation_audit_role_write_with_undeclared_split_boundary if {
+	s := {"Effect": "Allow", "Action": "iam:CreateRole", "Resource": [replication_role], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, audit_cfg_boundary_arn]}}}
+	msgs := audit_messages_for(audit_world(replace(valid_audit_evidence, 1, s)), decl)
+	fixture.has(awp02_usecase(audit_evidence_address, "audit-evidence", replication_role), msgs)
+}
+
+# ほかの usecase の boundary を、追加の boundary として混ぜても落ちる。
+test_violation_audit_role_write_with_other_usecase_boundary if {
+	s := {"Effect": "Allow", "Action": "iam:CreateRole", "Resource": [replication_role], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_cfg_boundary_arn, boundary_arn]}}}
+	msgs := audit_messages_for(split_world(replace(valid_audit_evidence, 1, s)), split_decl)
+	fixture.has(awp02_usecase(audit_evidence_address, "audit-evidence", replication_role), msgs)
+}
+
+test_violation_boundary_usecases_malformed if {
+	every patch in [
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": []}],
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": "audit-evidence"}}],
+		[
+			{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address},
+			{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": "no-such-usecase"}},
+		],
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence": "audit-evidence"}}],
+	] {
+		fixture.has(malformed, messages_for(valid_world, json.patch(decl, patch)))
+	}
+}

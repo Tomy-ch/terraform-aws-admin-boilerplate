@@ -429,6 +429,8 @@
         ],
         "log-archive": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-config\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-guardduty\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]"
         ],
         "dev": [
@@ -574,7 +576,13 @@
           "ops-notification": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"ops-notification\"]",
           "security-tooling": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"security-tooling\"]",
           "audit-evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence\"]",
+          "audit-evidence-config": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-config\"]",
+          "audit-evidence-guardduty": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-guardduty\"]",
           "image-registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]"
+        },
+        "boundary_usecases": {
+          "audit-evidence-config": "audit-evidence",
+          "audit-evidence-guardduty": "audit-evidence"
         },
         "usecases": {
           "ops-notification": {

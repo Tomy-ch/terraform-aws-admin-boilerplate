@@ -46,7 +46,14 @@ policy_suffixes := {
 	"image_registry_read": "-ci-apply-image-registry-read",
 }
 
-# usecase ごとの組: IAM の名前の接頭辞と、その role を渡してよいサービス。boundary は boundaries の同じ key が持つ。
+# usecase ごとの組: IAM の名前の接頭辞と、その role を渡してよいサービス。boundary は boundaries の同じ key が持つ。1つの usecase が
+# 2つ以上の boundary を持つとき（audit-evidence の Config 用と GuardDuty 用。deployment-identity/ADR-0201 決定15）は、追加の boundary の
+# key から usecase の名前への対応を boundary_usecases（省ける）が持つ。
+
+default boundary_usecases := {}
+
+boundary_usecases := wl.boundary_usecases if "boundary_usecases" in object.keys(wl)
+
 # どのサービスにも role を渡さない usecase は passed_to_services を空にする。その接頭辞の role の PassRole は、渡し先が
 # その usecase の一覧に無いので PLAN-AWP-03 が落とす。passed_roles（省ける）は、渡し先のサービスごとに、渡してよい role を
 # 接頭辞の後ろの名前で名指す。名指したサービスへは、その role だけを、wildcard の無い ARN で渡せる。
@@ -84,7 +91,7 @@ overlapping_prefixes if {
 
 well_formed if {
 	is_object(wl)
-	object.keys(wl) == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies"}
+	object.keys(wl) - {"boundary_usecases"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies"}
 	every k, _ in policy_suffixes {
 		nonempty_string(wl[k])
 	}
@@ -95,7 +102,13 @@ well_formed if {
 		nonempty_string(a)
 	}
 	is_object(wl.usecases)
-	object.keys(wl.usecases) == object.keys(wl.boundaries)
+	is_object(boundary_usecases)
+	object.keys(wl.usecases) == object.keys(wl.boundaries) - object.keys(boundary_usecases)
+	every k, u in boundary_usecases {
+		k in object.keys(wl.boundaries)
+		not k in object.keys(wl.usecases)
+		u in object.keys(wl.usecases)
+	}
 	every _, u in wl.usecases {
 		well_formed_usecase(u)
 	}
@@ -170,14 +183,17 @@ partition := parts[0][1] if {
 }
 
 # boundary が在るべき usecase だけが、IAM の書き込みの接頭辞を持つ。
-usecases[k] := {"prefix": sprintf("%s-%s", [name_prefix, u.prefix]), "boundary": after(a).arn, "passed_to_services": u.passed_to_services, "passed_roles": object.get(u, "passed_roles", {})} if {
-	some k, a in expected_boundaries
+usecases[k] := {"prefix": sprintf("%s-%s", [name_prefix, u.prefix]), "boundaries": usecase_boundary_arns(k), "passed_to_services": u.passed_to_services, "passed_roles": object.get(u, "passed_roles", {})} if {
+	some k, _ in expected_boundaries
 	u := wl.usecases[k]
 }
 
+# usecase k の、この instance に在る boundary の ARN（usecase の名前の key と、boundary_usecases で k に対応する key）。
+usecase_boundary_arns(k) := {after(a).arn | some b, a in expected_boundaries; object.get(boundary_usecases, b, b) == k}
+
 usecase_prefixes := {u.prefix | some _, u in usecases}
 
-boundary_arns := {u.boundary | some _, u in usecases}
+boundary_arns := {b | some _, u in usecases; some b in u.boundaries}
 
 passed_to_services := {s | some _, u in usecases; some s in u.passed_to_services}
 
@@ -373,8 +389,8 @@ deny contains msg if {
 	some r in resources(x.s)
 	k := usecase_of(r)
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
-	v != usecases[k].boundary
-	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role %s への %s を、その usecase の boundary %s でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, r, a, usecases[k].boundary, v])
+	not v in usecases[k].boundaries
+	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role %s への %s を、その usecase の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, r, a, sort(usecases[k].boundaries), v])
 }
 
 # --- PLAN-AWP-03: PassRole の渡し先 ---
