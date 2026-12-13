@@ -16,6 +16,24 @@ documents contains {"path": c.path, "address": c.rc.address, "type": c.rc.type, 
 	some attr in data.policy_plan.documents[c.rc.type]
 }
 
+# 親の引数で設定の集合全体を排他に持つと宣言した address（ADR-0102 決定18 の但し書き、ADR-0402 決定17 の追記）。その引数を
+# 文書の読み元にし、親の引数の禁止（inline_arguments）からは外す。宣言の address は index key を除いた形で持つ。宣言から
+# 外れた address の同じ引数は、禁止のまま落ちる。
+inline_owned_documents := object.get(data.policy_plan, "inline_owned_documents", {})
+
+owned_document(type, arg, address) if {
+	addresses := inline_owned_documents[type][arg]
+	is_array(addresses)
+	strip_index(address) in addresses
+}
+
+documents contains {"path": c.path, "address": c.rc.address, "type": c.rc.type, "attr": arg, "change": c.rc.change} if {
+	some c in changes
+	is_object(inline_owned_documents)
+	some arg, _ in object.get(inline_owned_documents, c.rc.type, {})
+	owned_document(c.rc.type, arg, c.rc.address)
+}
+
 unknown(d) if d.change.after_unknown[d.attr] == true
 
 parsed(d) := json.unmarshal(d.change.after[d.attr]) if {

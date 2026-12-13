@@ -66,7 +66,31 @@ deny contains msg if {
 inline_writes contains {"path": c.path, "address": c.rc.address, "arg": arg} if {
 	some c in lib.changes
 	some arg, empty in lib.inline_arguments[c.rc.type]
+	not lib.owned_document(c.rc.type, arg, c.rc.address)
 	inline_written(c.rc.change, arg, empty)
+}
+
+well_formed_owned_documents(x) if {
+	is_object(x)
+	every t, args in x {
+		is_object(args)
+		count(args) > 0
+		every arg, addresses in args {
+			is_array(addresses)
+			count(addresses) > 0
+			every a in addresses {
+				is_string(a)
+				regex.match(`^(module\.[a-z0-9_]+\.)*[a-z0-9_]+\.[a-z0-9_]+$`, a)
+			}
+			# 親の引数として宣言した（禁止を導く）引数に限る。そうでない引数は外す禁止が無い。
+			arg in object.keys(object.get(lib.parent_arguments_by_type, t, {}))
+		}
+	}
+}
+
+deny contains msg if {
+	not well_formed_owned_documents(lib.inline_owned_documents)
+	msg := "[PLAN-INPUT-13] 宣言 inline_owned_documents が、親の型から、層の宣言の parent_arguments に在る引数と、index key を除いた resource の address の空でない配列へのオブジェクトではありません"
 }
 
 inline_written(change, arg, _) if lib.unknown_value(object.get(object.get(change, "after_unknown", {}), arg, false))
