@@ -285,7 +285,7 @@ func Test_entries(t *testing.T) {
 		"service-handoff-set": {[]string{"-env", "dev", "-repo", testRepo}, func(t *testing.T) *fakeAWS {
 			return hoWorld(t, hoParamResult(t, "String", hoValue(t, nil)))
 		}, "tabp\n", hoParam},
-		"service-handoff-check": {[]string{"-env", "dev", "-repo", testRepo}, func(t *testing.T) *fakeAWS {
+		"service-handoff-check": {[]string{"-env", "dev", "-repo", testRepo, "-since", hoOld.Format(time.RFC3339)}, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, map[string]awsResult{"sts get-caller-identity": ok(callerUser)})
 		}, "", ""},
 		"audit-vault-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
@@ -515,12 +515,18 @@ func Test_entries(t *testing.T) {
 				d.gh = hg.fn()
 
 				defer func() {
-					sets := 0
 					if name == "service-handoff-set" {
-						sets = 15
+						assert.Len(t, hg.sets(), 15)
+
+						return
 					}
 
-					assert.Len(t, hg.sets(), sets)
+					var lists []string
+					for _, r := range handoffRoles {
+						lists = append(lists, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
+					}
+
+					assert.Equal(t, lists, hg.calls)
 				}()
 			}
 

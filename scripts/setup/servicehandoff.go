@@ -71,12 +71,13 @@ func parseHandoff(b []byte, env string) (serviceHandoff, error) {
 	dec := json.NewDecoder(bytes.NewReader(b))
 	dec.DisallowUnknownFields()
 
+	// 読めない理由（知らない項目の名前など）は出さない。
 	if err := dec.Decode(&h); err != nil {
-		return h, xerrors.Join(errHandoff, err)
+		return h, xerrors.Wrap(errHandoff, "JSON の object として読めないか、知らない項目か型の違う項目があります")
 	}
 
-	if dec.More() {
-		return h, xerrors.Wrap(errHandoff, "値の後ろに余分な JSON があります")
+	if _, err := dec.Token(); err != io.EOF {
+		return h, xerrors.Wrap(errHandoff, "値の後ろに余分な文字があります")
 	}
 
 	if !accountID.MatchString(h.AccountID) {
@@ -153,7 +154,7 @@ func handoffSecrets(h serviceHandoff, env string) map[string]map[string]string {
 func secretsUpdated(gh ghFunc, repo, env string) (map[string]time.Time, error) {
 	out, err := runGH(gh, nil, "secret", "list", "--repo", repo, "--env", env, "--json", "name,updatedAt")
 	if err != nil {
-		return nil, err
+		return nil, quietGH("gh secret list --env "+env, err)
 	}
 
 	var secrets []struct {
@@ -166,7 +167,7 @@ func secretsUpdated(gh ghFunc, repo, env string) (map[string]time.Time, error) {
 	}
 
 	if err := json.Unmarshal(out, &secrets); err != nil {
-		return nil, xerrors.Join(errGHResponse, err)
+		return nil, xerrors.Wrap(errGHResponse, "gh secret list: JSON の配列として読めません")
 	}
 
 	got := map[string]time.Time{}
@@ -191,14 +192,8 @@ func secretsUpdated(gh ghFunc, repo, env string) (map[string]time.Time, error) {
 // 失敗と、書いた後に更新の時刻が進まないことは、environment と secret の名前と成否だけを出す（gh の出力は出さない）。全件を
 // 試してから、失敗の数で落とす。check に渡す時刻（書き込みの前に読んだ時刻）を出す。
 func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env string) error {
-	if !repoName.MatchString(o.repo) {
-		return xerrors.Wrap(errUsage, "-repo は <owner>/<リポジトリ> の形で渡します")
-	}
-
-	for _, k := range ghRepoEnv {
-		if o.getenv(k) != "" {
-			return xerrors.Wrap(errPrecondition, k+" が環境に在ります。gh の宛先が変わるので書き込みません")
-		}
+	if err := handoffTarget(o); err != nil {
+		return err
 	}
 
 	targets := handoffSecrets(h, env)
@@ -226,9 +221,10 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 		return err
 	}
 
-	start := o.now().UTC()
-
-	var failed []string
+	var (
+		failed   []string
+		baseline time.Time
+	)
 
 	for _, e := range envs {
 		for _, n := range handoffNames {
@@ -239,16 +235,19 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 				continue
 			}
 
+			var after time.Time
+
 			if err := reread(o, func() (bool, error) {
 				u, err := secretsUpdated(gh, o.repo, e)
 				if err != nil {
 					return false, err
 				}
 
-				after, ok := u[n]
+				got, ok := u[n]
 				prev, had := before[e][n]
+				after = got
 
-				return ok && (!had || after.After(prev)), nil
+				return ok && (!had || got.After(prev)), nil
 			}); err != nil {
 				failed = append(failed, e+" "+n)
 				fmt.Fprintf(t.out, "❌ %s の %s を置いた後に、更新の時刻を確かめられませんでした\n", e, n)
@@ -256,11 +255,18 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 				continue
 			}
 
+			if baseline.IsZero() || after.Before(baseline) {
+				baseline = after
+			}
+
 			fmt.Fprintf(t.out, "✅ %s に %s を置きました\n", e, n)
 		}
 	}
 
-	fmt.Fprintf(t.out, "書き込みの前の時刻: %s（service-handoff-check の -since に渡します）\n", start.Format(time.RFC3339))
+	if !baseline.IsZero() {
+		fmt.Fprintf(t.out, "確認の基準の時刻: %s（置いた secret の更新の時刻のうち最も早いもの。service-handoff-check の SINCE に渡します）\n",
+			baseline.UTC().Format(time.RFC3339))
+	}
 
 	if len(failed) > 0 {
 		return xerrors.Wrap(errHandoffWrite, fmt.Sprintf("%d 件（%s）", len(failed), strings.Join(failed, "、")))
@@ -269,12 +275,12 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 	return nil
 }
 
-// checkServiceHandoff は、env の3つの environment に、送り側が管理する5つの secret がそろうことを確かめる。since が
-// nil でなければ、どれもその時刻より後に更新されたことも確かめる。受け側のほかの secret は見ない。値は読めないので、
-// 値の一致は確かめない。
-func checkServiceHandoff(o options, w io.Writer, gh ghFunc, env string, since *time.Time) error {
-	if !repoName.MatchString(o.repo) {
-		return xerrors.Wrap(errUsage, "-repo は <owner>/<リポジトリ> の形で渡します")
+// checkServiceHandoff は、env の3つの environment に、送り側が管理する5つの secret がそろい、どれも since 以後に
+// 更新されたことを確かめる。since は set が出した基準の時刻（GitHub の更新の時刻）で、set の前の更新はそれより前に
+// なる。受け側のほかの secret は見ない。値は読めないので、値の一致は確かめない。
+func checkServiceHandoff(o options, w io.Writer, gh ghFunc, env string, since time.Time) error {
+	if err := handoffTarget(o); err != nil {
+		return err
 	}
 
 	if !handoffEnv.MatchString(env) {
@@ -297,8 +303,8 @@ func checkServiceHandoff(o options, w io.Writer, gh ghFunc, env string, since *t
 			switch {
 			case !ok:
 				problems = append(problems, e+" "+n+" が無い")
-			case since != nil && !at.After(*since):
-				problems = append(problems, e+" "+n+" が "+since.Format(time.RFC3339)+" より後に更新されていない")
+			case at.Before(since):
+				problems = append(problems, e+" "+n+" の更新が "+since.UTC().Format(time.RFC3339)+" より前のまま")
 			default:
 				fmt.Fprintf(w, "  %s: %s 在る（更新 %s）\n", e, n, at.UTC().Format(time.DateTime))
 			}
@@ -322,7 +328,7 @@ func setServiceHandoffEntry(o options, c *client, t *terminal) error {
 	}
 
 	if err := c.read(&caller, "sts", "get-caller-identity"); err != nil {
-		return err
+		return quietAWS("sts get-caller-identity", err)
 	}
 
 	if !accountID.MatchString(caller.Account) {
@@ -337,7 +343,7 @@ func setServiceHandoffEntry(o options, c *client, t *terminal) error {
 	}
 
 	if err := c.read(&p, "ssm", "get-parameter", "--name", handoffParameterName(o.project)); err != nil {
-		return err
+		return quietAWS("ssm get-parameter", err)
 	}
 
 	if p.Parameter.Type != "String" {
@@ -356,18 +362,40 @@ func setServiceHandoffEntry(o options, c *client, t *terminal) error {
 	return setServiceHandoff(o, t, o.gh, h, o.env)
 }
 
-// checkServiceHandoffEntry は、o.since（RFC 3339。空なら更新の時刻を見ない）を読んで checkServiceHandoff を呼ぶ。
+// checkServiceHandoffEntry は、o.since（RFC 3339。必須）を読んで checkServiceHandoff を呼ぶ。
 func checkServiceHandoffEntry(o options, w io.Writer) error {
-	var since *time.Time
-
-	if o.since != "" {
-		at, err := time.Parse(time.RFC3339, o.since)
-		if err != nil {
-			return xerrors.Wrap(errUsage, "-since は RFC 3339 の時刻で渡します（service-handoff-set が出した時刻）")
-		}
-
-		since = &at
+	since, err := time.Parse(time.RFC3339, o.since)
+	if err != nil {
+		return xerrors.Wrap(errUsage, "-since は必須で、service-handoff-set が出した基準の時刻（RFC 3339）を渡します")
 	}
 
 	return checkServiceHandoff(o, w, o.gh, o.env, since)
+}
+
+// handoffTarget は、gh の宛先を -repo に固定できることを確かめる。set と check が同じ宛先を見るよう、両方が呼ぶ。
+func handoffTarget(o options) error {
+	if !repoName.MatchString(o.repo) {
+		return xerrors.Wrap(errUsage, "-repo は <owner>/<リポジトリ> の形で渡します")
+	}
+
+	for _, k := range ghRepoEnv {
+		if o.getenv(k) != "" {
+			return xerrors.Wrap(errPrecondition, k+" が環境に在ります。gh の宛先が変わるので起動しません")
+		}
+	}
+
+	return nil
+}
+
+// quietGH は、gh の失敗を操作の名前だけにする。runGH のエラーは gh の stderr の1行目を含み、宛先や値の手がかりを
+// 持ちうる。
+func quietGH(op string, err error) error {
+	switch {
+	case xerrors.Is(err, errGHFailed):
+		return xerrors.Wrap(errGHFailed, op)
+	case xerrors.Is(err, errGHStart):
+		return xerrors.Wrap(errGHStart, op)
+	}
+
+	return err
 }

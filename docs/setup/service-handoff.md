@@ -43,15 +43,15 @@ dev・stg・prd・sandbox の identity root が払い出した値を、サービ
    - 入口は、資格情報のアカウントの契約の parameter を読み、値の形と互いの一致を検める。アカウント ID が12桁であること、3つの role の ARN が同じアカウントと partition の IAM role で、名前がそれぞれ `-<env>-ci-service-<役割>` で終わること、鍵の ARN が同じアカウントの KMS の鍵であること、Bucket の名前がその env の払い出しの state Bucket の名前（鍵と同じアカウントと region、63 字以内）であること、版が正の整数であること。parameter のアカウントが資格情報のアカウントと違えば、書かずに止まる
    - 書く前に、宛先のリポジトリと environment と secret の名前、アカウント ID の末尾4桁を出し、project の名前の入力を求める
    - 15 件を1件ずつ置き、置くたびに更新の時刻が進んだことを読み直して `✅`・`❌` で出す。1件が落ちても残りを試し、落ちた件数で失敗する。出すのは environment と secret の名前と成否だけで、値と gh の出力を出さない
-   - 最後に、書き込みの前の時刻を出す。3.2 で使う
+   - 最後に、確認の基準の時刻を出す。置いた secret の GitHub の側の更新の時刻のうち最も早いもので、手元の時計に依らない。3.2 で使う
 
 ### 3.2 置いたことを確かめる
 
-1. 次の入口を実行する。`SINCE` には 3.1 が出した時刻を渡す
+1. 次の入口を実行する。`SINCE` には 3.1 が出した基準の時刻を渡す（必須）
 
    ```sh
-   make setup-service-handoff-check PROFILE=<その env のアカウントの profile> ENV=<env> REPO=<owner>/<受け側のリポジトリ> SINCE=<3.1 が出した時刻>
+   make setup-service-handoff-check PROFILE=<その env のアカウントの profile> ENV=<env> REPO=<owner>/<受け側のリポジトリ> SINCE=<3.1 が出した基準の時刻>
    ```
 
-   - 3つの environment のそれぞれに5つの secret が在り、どれも `SINCE` より後に更新されていることを確かめる。`SINCE` を省けば、在ることだけを確かめる
-   - secret の値は GitHub から読めないので、値の一致は確かめない。値が払い出しと合うことは、受け側の CI が認証の後に照合する（repository-wide/ADR-0605 決定9）
+   - 3つの environment のそれぞれに5つの secret が在り、どれも `SINCE` 以後に更新されていることを確かめる。3.1 で置けなかった secret は、更新が基準の時刻より前のまま残るので NG になる
+   - secret の値は GitHub から読めないので、値の一致は確かめない。受け側の CI は認証の後に照合する（repository-wide/ADR-0605 決定9）。plan と apply は5つの値を契約の parameter の役割ごとの値と比べ、lock の解除はアカウント ID だけを比べる
