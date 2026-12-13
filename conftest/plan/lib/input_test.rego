@@ -455,51 +455,59 @@ test_derived_merges_parent_arguments_across_attachments if {
 
 # --- 層の宣言 inline_owned_modules の addresses から導く排他所有（ADR-0102 決定18 の但し書き） ---
 
-owned_kms := {"aws_kms_key": {"policy": {"modules/x": {"reason": "fixture", "addresses": ["module.x.aws_kms_key.this"]}}}}
+# fixture.clean の補助 resource（module.x の各型）と重ならない address に置く。
+owned_address := "module.o.aws_kms_key.this"
+
+owned_kms := {"aws_kms_key": {"policy": {"modules/o": {"reason": "fixture", "addresses": [owned_address]}}}}
 
 owned_key(address, value) := object.union(with_arg("aws_kms_key", "policy", value), {"address": address})
 
-test_pass_inline_owned_document_not_inline_write if {
-	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.x.aws_kms_key.this", written_value(null))])
-		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
-	not fixture.has("[PLAN-INPUT-09]", msgs)
+owned_msgs(address, value) := {m |
+	some m in gate.deny with input as fixture.clean([valid, owned_key(address, value)])
+		with data.layer_decl as fixture.layer_decl_owning(owned_kms) with data.provider_schema as fixture.provider_schema
+	contains(m, address)
+}
+
+test_pass_inline_owned_document_valid if {
+	owned_msgs(owned_address, written_value(null)) == set()
 }
 
 test_pass_inline_owned_document_with_index if {
-	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.x[0].aws_kms_key.this", written_value(null))])
-		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
-	not fixture.has("[PLAN-INPUT-09]", msgs)
+	owned_msgs("module.o[0].aws_kms_key.this", written_value(null)) == set()
 }
 
 test_violation_inline_owned_document_other_address if {
-	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.y.aws_kms_key.this", written_value(null))])
-		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
-	fixture.has("[PLAN-INPUT-09] p.json: module.y.aws_kms_key.this の policy ", msgs)
+	owned_msgs("module.y.aws_kms_key.this", written_value(null)) == {"[PLAN-INPUT-09] p.json: module.y.aws_kms_key.this の policy が書かれています。書かないなら tests/policy-input.tftest.hcl の override_resource で null を与え、書くなら同じ設定を書く別の resource で書いてください"}
 }
 
 test_pass_inline_owned_document_read_as_document if {
-	ds := lib.documents with input as fixture.plan([valid, owned_key("module.x.aws_kms_key.this", written_value(null))])
-		with data.layer_decl.inline_owned_modules as owned_kms
-	count({d | some d in ds; d.type == "aws_kms_key"; d.attr == "policy"; d.address == "module.x.aws_kms_key.this"}) == 1
+	ds := lib.documents with input as fixture.plan([valid, owned_key(owned_address, written_value(null))])
+		with data.layer_decl as fixture.layer_decl_owning(owned_kms)
+	count({d | some d in ds; d.type == "aws_kms_key"; d.attr == "policy"; d.address == owned_address}) == 1
 }
 
 test_pass_inline_owned_document_absent_is_not_document if {
 	ds := lib.documents with input as fixture.plan([valid, owned_key("module.y.aws_kms_key.this", written_value(null))])
-		with data.layer_decl.inline_owned_modules as owned_kms
+		with data.layer_decl as fixture.layer_decl_owning(owned_kms)
 	count({d | some d in ds; d.type == "aws_kms_key"}) == 0
 }
 
 test_violation_inline_owned_document_unknown if {
-	rc := object.union(owned_key("module.x.aws_kms_key.this", null), {"change": {"after_unknown": {"policy": true}}})
-	msgs := gate.deny with input as fixture.clean([valid, rc])
-		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
-	fixture.has("[PLAN-INPUT-04] p.json: module.x.aws_kms_key.this の policy ", msgs)
+	rc := object.union(owned_key(owned_address, null), {"change": {"after_unknown": {"policy": true}}})
+	msgs := {m |
+		some m in gate.deny with input as fixture.clean([valid, rc])
+			with data.layer_decl as fixture.layer_decl_owning(owned_kms) with data.provider_schema as fixture.provider_schema
+		contains(m, owned_address)
+	}
+	msgs == {sprintf("[PLAN-INPUT-04] p.json: %s の policy が plan で決まっていません。参照する ARN を tests/policy-input.tftest.hcl の override_resource で与えてください", [owned_address])}
 }
 
 test_violation_inline_owned_document_not_written if {
-	msgs := gate.deny with input as fixture.clean([valid, owned_key("module.x.aws_kms_key.this", null)])
-		with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
-	fixture.has("[PLAN-INPUT-05] p.json: module.x.aws_kms_key.this の policy ", msgs)
+	owned_msgs(owned_address, null) == {sprintf("[PLAN-INPUT-05] p.json: %s の policy が JSON の文書として読めません", [owned_address])}
+}
+
+test_violation_inline_owned_document_broken_json if {
+	owned_msgs(owned_address, "{") == {sprintf("[PLAN-INPUT-05] p.json: %s の policy が JSON の文書として読めません", [owned_address])}
 }
 
 test_violation_inline_owned_documents_shape if {
@@ -514,12 +522,12 @@ test_violation_inline_owned_documents_shape if {
 		{"aws_kms_key": {"policy": {"modules/x": {"reason": "r", "addresses": ["aws_kms_key.this"]}}}},
 		{"aws_kms_key": {"description": {"modules/x": {"reason": "r", "addresses": ["module.x.aws_kms_key.this"]}}}},
 	] {
-		msgs := gate.deny with input as fixture.clean([valid]) with data.layer_decl.inline_owned_modules as bad with data.provider_schema as fixture.provider_schema
+		msgs := gate.deny with input as fixture.clean([valid]) with data.layer_decl as fixture.layer_decl_owning(bad) with data.provider_schema as fixture.provider_schema
 		fixture.has("[PLAN-INPUT-13]", msgs)
 	}
 }
 
 test_pass_inline_owned_documents_shape if {
-	msgs := gate.deny with input as fixture.clean([valid]) with data.layer_decl.inline_owned_modules as owned_kms with data.provider_schema as fixture.provider_schema
+	msgs := gate.deny with input as fixture.clean([valid]) with data.layer_decl as fixture.layer_decl_owning(owned_kms) with data.provider_schema as fixture.provider_schema
 	not fixture.has("[PLAN-INPUT-13]", msgs)
 }
