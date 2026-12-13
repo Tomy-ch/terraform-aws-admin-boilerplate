@@ -46,6 +46,10 @@ type structurePolicy struct {
 type structureDecl struct {
 	structure string
 	policies  map[string]structurePolicy
+	// allowDeferral は、本文が決まらない policy を構造で代えて評価してよいこと。昇格を止める経路（直列化の
+	// promotion-lock と、先行する apply の版の全行の評価）が働く昇格の plan だけが渡す（deployment-identity/ADR-0201
+	// 決定26）。偽なら、本文が決まらない policy は決められない。
+	allowDeferral bool
 }
 
 // readStructureDecl は、decl の policy_plan.deployment_identity.policy_structures を読みます。宣言が無い、形が違う

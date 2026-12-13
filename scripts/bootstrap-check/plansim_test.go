@@ -182,6 +182,20 @@ func Test_parsePlanPermArgs(t *testing.T) {
 		assert.Equal(t, "detail.txt", got.detail)
 	})
 
+	t.Run("-allow-deferral は既定で偽、渡せば真", func(t *testing.T) {
+		t.Parallel()
+
+		base := []string{"-plan", "p.json", "-decl", "d.json", "-project", "tabp", "-region", "ap-northeast-1"}
+
+		got, err := parsePlanPermArgs(base)
+		require.NoError(t, err)
+		assert.False(t, got.allowDeferral, "渡さなければ延期を許さない")
+
+		got, err = parsePlanPermArgs(append(base, "-allow-deferral"))
+		require.NoError(t, err)
+		assert.True(t, got.allowDeferral)
+	})
+
 	for name, args := range map[string][]string{
 		"plan が無い":    {"-decl", "d", "-project", "tabp", "-region", "r"},
 		"decl が無い":    {"-plan", "p", "-project", "tabp", "-region", "r"},

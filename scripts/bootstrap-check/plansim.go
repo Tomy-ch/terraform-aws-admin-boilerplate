@@ -47,6 +47,8 @@ type planPermOptions struct {
 	project string
 	region  string
 	detail  string
+	// allowDeferral は -allow-deferral。structureDecl.allowDeferral へ渡す。
+	allowDeferral bool
 }
 
 func parsePlanPermArgs(args []string) (planPermOptions, error) {
@@ -60,6 +62,7 @@ func parsePlanPermArgs(args []string) (planPermOptions, error) {
 	fs.StringVar(&o.project, "project", "", "")
 	fs.StringVar(&o.region, "region", "", "")
 	fs.StringVar(&o.detail, "detail", "", "")
+	fs.BoolVar(&o.allowDeferral, "allow-deferral", false, "")
 
 	if err := fs.Parse(args); err != nil {
 		return planPermOptions{}, xerrors.Wrap(errUsage, err.Error())
@@ -379,6 +382,10 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 
 		if c.after == nil || !c.unknownAt("policy") {
 			return "", reason
+		}
+
+		if !structures.allowDeferral {
+			return "", c.address + " の文書が plan で決まらない（この入口は延期を許さない）"
 		}
 
 		d, n, r := structuredDocument(input, unknown, created, c.address)
@@ -781,6 +788,8 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 	if err != nil {
 		return err
 	}
+
+	structures.allowDeferral = o.allowDeferral
 
 	// 宣言を起点に、構造の resource・input の key の集合・宣言の policy を plan と照らす。role の文書から引けた policy
 	// だけを見ると、宣言から落ちた policy の構造の照合が黙って抜ける。

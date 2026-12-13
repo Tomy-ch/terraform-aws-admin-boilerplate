@@ -267,7 +267,19 @@ func Test_roleDocuments_structure(t *testing.T) {
 	createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
 	createdOU["address"] = "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"New\"]"
 	oneUnknown := `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`
-	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}}
+	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}, allowDeferral: true}
+
+	t.Run("延期を許さない入口では、本文が決まらない policy は、作る資源の要素だけでも決められない", func(t *testing.T) {
+		t.Parallel()
+
+		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody), structure(structureDoc("a", nil), oneUnknown), createdOU)
+		closed := decl
+		closed.allowDeferral = false
+		got := roleDocuments(mustChanges(t, changes), n, role, false, closed)
+
+		assert.Equal(t, oidcPrefix+"aws_iam_policy.workload_read の文書が plan で決まらない（この入口は延期を許さない）", got.unresolved)
+		assert.Zero(t, got.pending)
+	})
 
 	t.Run("本文が決まらず、決まらないのが作る OU の ARN の要素だけなら、決まる部分を文書にする", func(t *testing.T) {
 		t.Parallel()
@@ -393,12 +405,12 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 	t.Parallel()
 
 	n := testNames("")
-	opts := planPermOptions{plan: planPath, decl: declPath, project: testProject, region: testRegion}
+	opts := planPermOptions{plan: planPath, decl: declPath, project: testProject, region: testRegion, allowDeferral: true}
 	declOf := func(policies string) string {
 		return `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"},"deployment_identity":{"policy_structures":{"structure":"` + structureAddress + `","policies":` + policies + `}}}}`
 	}
 	declared := declOf(`{"workload_read":{"address":"` + oidcPrefix + `aws_iam_policy.workload_read","roles":["plan"]}}`)
-	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}}
+	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}, allowDeferral: true}
 	unknownBody := setAfter(`{"name":"tabp-admin-ci-apply-workload-read"}`, `{"policy":true}`)
 	structureDocWith := func(resource ...any) map[string]any {
 		return map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{"Sid": "workloadread", "Effect": "Allow", "Action": "s3:GetObject", "Resource": resource}}}
@@ -431,6 +443,28 @@ func Test_checkPlanPermissions_structure(t *testing.T) {
 
 		return out.String(), calls, err
 	}
+
+	t.Run("-allow-deferral が無ければ、作る OU の ARN だけが決まらない本文も評価できない", func(t *testing.T) {
+		t.Parallel()
+
+		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			structure(structureDocWith("*", nil), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`), createdOU)
+		closedDecl := decl
+		closedDecl.allowDeferral = false
+		policies := planDocuments(mustChanges(t, changes), n, false, closedDecl)
+		f := &fakeAWS{t: t, responses: map[string]awsResult{stsAccountKey: okResult(testAccount), jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)},
+			handler: planSimHandlerOf(t, n, policies, nil)}
+		closed := opts
+		closed.allowDeferral = false
+
+		var out bytes.Buffer
+
+		err := checkPlanPermissions(closed, &out, verifyDeps(f, map[string]string{planPath: planOf(changes), declPath: declared}))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out.String(), "この入口は延期を許さない")
+		assert.NotContains(t, out.String(), "延期した", "延期を許さない入口は延期を出さない")
+	})
 
 	t.Run("作る OU の ARN だけが決まらない本文は、決まる部分で評価し、延期した数を出す", func(t *testing.T) {
 		t.Parallel()
