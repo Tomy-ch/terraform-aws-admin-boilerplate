@@ -55,5 +55,5 @@ output "service_handoff" {
 
 output "service_role_arns" {
   description = "サービス基盤のリポジトリの CI の3つの role の ARN（plan・apply・unlock）。state-backend の service.role_arns に渡し、払い出す鍵の Key Policy が role の作成を待つ依存を残す。provision_service が false なら null。"
-  value       = one(module.github_oidc.service_handoff[*].role_arns)
+  value       = module.github_oidc.service_role_arns
 }

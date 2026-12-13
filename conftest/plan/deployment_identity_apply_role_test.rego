@@ -292,6 +292,9 @@ test_violation_type_envs_malformed if {
 		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": [""]}),
 		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": [1]}),
 		with_type("aws_iam_openid_connect_provider", {"class": "target", "env": ["dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dve"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "strict": "true"}),
+		with_type("aws_kms_key", {"class": "key", "strict": true}),
 	] {
 		fixture.has(malformed, messages_for(world(valid_statements), d))
 	}
@@ -369,6 +372,16 @@ test_violation_module_prefix_empty if {
 	fixture.has("[PLAN-APPLY-00] bootstrap の module \"module.renamed.\"", messages_for(world(valid_statements), d))
 }
 
+# strict を宣言した型の構成物は、読み取りを除く NotAction の Deny では足りず、すべての Action の Deny を求める（strict_targets）。
+strict_targets_for(d) := x if {
+	x := p.strict_targets with input as fixture.plan(world(valid_statements)) with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity", "state_backend"]), d)
+}
+
+test_strict_type_targets if {
+	provider_arn in strict_targets_for(with_type("aws_iam_openid_connect_provider", {"class": "target", "strict": true}))
+	not provider_arn in strict_targets_for(with_type("aws_iam_openid_connect_provider", {"class": "target"}))
+}
+
 test_violation_target_type_absent if {
 	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
 	fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", messages_for(rcs, decl))
@@ -377,14 +390,14 @@ test_violation_target_type_absent if {
 # env を限った型は、その env の instance では在ることを求め、ほかの env と正規の instance（instance_env が null）では求めない。
 test_violation_env_limited_type_absent if {
 	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
-	d := with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]})
+	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "sandbox": [], "security": []}}])
 	msgs_dev := messages_for(rcs, d) with data.plan.lib.instance_env as "dev"
 	fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_dev)
 }
 
 test_no_violation_env_limited_type_outside_envs if {
 	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
-	d := with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]})
+	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "sandbox": [], "security": []}}])
 	msgs_security := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
 	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", messages_for(rcs, d))
 	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_security)

@@ -103,6 +103,26 @@ test_pass_crypto_via_service_in_declared_boundary if {
 	count(p.deny) == 0 with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as boundary_decl
 }
 
+# サービス基盤の CI の役割ごとの boundary（service_boundary_policies）も、S3 を経た暗号操作の上限だけを外す。
+service_boundary_address := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]"
+
+via_s3_service := {"Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "arn:aws:kms:ap-northeast-1:123456789012:key/*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::svc-tfstate/*"]}}}
+
+test_pass_crypto_via_s3_in_service_boundary if {
+	rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [via_s3_service]})
+	count(p.deny) == 0 with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
+}
+
+test_violation_crypto_in_service_boundary_without_via_service if {
+	rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [object.remove(via_s3_service, ["Condition"])]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
+}
+
+test_violation_crypto_in_undeclared_service_boundary if {
+	rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": []}
+}
+
 test_violation_crypto_in_boundary_without_via_service if {
 	every s in [
 		object.remove(via_sns, ["Condition"]),
@@ -353,6 +373,7 @@ test_violation_cross_account_key_readers_not_array_or_duplicated if {
 	] {
 		fixture.has(pr[1], p.deny) with input as fixture.plan([fixture.role_policy([fixture.allow("s3:GetObject")])]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.cross_account_key_readers as pr[0]
 	}
+
 	# 配列でない宣言では、宣言と同じ文も外さない。
 	rc := fixture.doc("aws_iam_role_policy", reader_address, "policy", {"Statement": [key_reader]})
 	msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.cross_account_key_readers as reader_decl[0]

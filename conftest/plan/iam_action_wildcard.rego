@@ -90,7 +90,15 @@ deny contains msg if {
 # Resource は鍵の ARN だけ。SNS の組は SNS Developer Guide の例、logs の組は CloudWatch Logs User Guide の例、s3 の組は
 # Amazon S3 User Guide「Troubleshooting replication」の複製の role の組（audit-evidence/ADR-0201 決定1）を列挙したもの。
 # instance ごとの boundary は、宣言の address を instance の接頭辞へ付け替えて読む（lib/instances.rego）。
-boundary_addresses := {lib.rebase(a, i) | some _, a in object.get(object.get(object.get(data.policy_plan, "deployment_identity", {}), "workload", {}), "boundaries", {}); some i in lib.instances}
+boundary_addresses := {lib.rebase(a, i) | some _, a in object.get(object.get(object.get(data.policy_plan, "deployment_identity", {}), "workload", {}), "boundaries", {}); some i in lib.instances} | service_boundary_addresses
+
+# サービス基盤のリポジトリの CI の役割ごとの boundary（deployment_identity.service_boundary_policies。deployment-identity/ADR-0003
+# 決定5）。Key Policy が role の ARN を名指す復号も boundary に掛かるので、S3 を経た暗号操作の上限を置く。
+service_boundary_addresses := {lib.rebase(a, i) |
+	some a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "service_boundary_policies", [])
+	is_string(a)
+	some i in lib.instances
+}
 
 via_service_actions := {
 	"sns": {"kms:decrypt", "kms:generatedatakey"},

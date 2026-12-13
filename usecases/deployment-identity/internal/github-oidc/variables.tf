@@ -139,7 +139,7 @@ variable "provision_service" {
 }
 
 variable "service" {
-  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID、bucket_names と key_alias_names は state-backend が払い出した Bucket と鍵の alias の名前、state_key_arn は払い出した state の鍵の ARN、contract_version は払い出しの契約の版、state_keys は払い出しの契約の state の object の key（lock の key はそれぞれに `.tflock` を付けたもの）。provision_service が true のときだけ渡す。"
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID、bucket_names と key_alias_names は state-backend が払い出した Bucket と鍵の alias の名前、contract_version は払い出しの契約の版、state_keys は払い出しの契約の state の object の key（lock の key はそれぞれに `.tflock` を付けたもの）。provision_service が true のときだけ渡す。"
   type = object({
     github = object({
       owner         = string
@@ -156,9 +156,14 @@ variable "service" {
       state  = string
       output = string
     })
-    state_key_arn    = string
     contract_version = string
     state_keys       = set(string)
   })
   default = null
+}
+
+variable "service_state_key_arn" {
+  description = "払い出した state の鍵の ARN（契約の parameter と引き渡しの値に載せる）。鍵の Key Policy が CI の role を名指すので、role・boundary・inline policy はこの入力を参照しない。provision_service が true のときだけ渡す。"
+  type        = string
+  default     = null
 }

@@ -206,13 +206,10 @@ contract_actions := {"ssm:getparameter", "ssm:listtagsforresource"}
 
 describe_condition := {"StringEquals": {"aws:RequestedRegion": {"Ref": "AWS::Region"}}}
 
-# CI の role の pattern（<project>-*-ci-*）の project。契約の parameter の path の project と照らす。
+# role の名前（<project>-bootstrap-read。organization-baseline/ADR-0203 決定1）の project。契約の parameter の path の project と照らす。
 projects := {m[1] |
-	some s in read_statements
-	some r in lib.as_array(object.get(s, "Resource", []))
-	is_object(r)
-	is_string(r["Fn::Sub"])
-	m := regex.find_all_string_submatch_n(`:role/([a-z0-9][a-z0-9-]*)-\*-ci-\*$`, r["Fn::Sub"], 1)[0]
+	is_string(role_properties.RoleName)
+	m := regex.find_all_string_submatch_n(`^([a-z0-9][a-z0-9-]*)-bootstrap-read$`, role_properties.RoleName, 1)[0]
 }
 
 read_only_statement(s) if {

@@ -86,7 +86,12 @@ output "service_handoff" {
     account_id       = data.aws_caller_identity.current.account_id
     role_arns        = local.service_handoff_role_arns
     state_bucket     = var.service.bucket_names.state
-    state_key_arn    = var.service.state_key_arn
+    state_key_arn    = var.service_state_key_arn
     contract_version = var.service.contract_version
   } : null
+}
+
+output "service_role_arns" {
+  description = "サービス基盤のリポジトリの CI の3つの role の ARN（plan・apply・unlock）。role の resource だけに依存し、払い出す鍵の Key Policy の主体に渡せる。provision_service が false なら null。"
+  value       = local.service_provisioned ? local.service_handoff_role_arns : null
 }

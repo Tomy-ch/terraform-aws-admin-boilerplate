@@ -578,9 +578,21 @@ override_resource {
 }
 
 override_resource {
-  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary[0]
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary["plan"]
   override_during = plan
-  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-boundary" }
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary["apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-apply-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-unlock-boundary" }
 }
 
 override_resource {
@@ -794,9 +806,21 @@ override_resource {
 }
 
 override_resource {
-  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary[0]
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary["plan"]
   override_during = plan
-  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-boundary" }
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary["apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-apply-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-unlock-boundary" }
 }
 
 override_resource {
@@ -932,9 +956,21 @@ override_resource {
 }
 
 override_resource {
-  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary[0]
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary["plan"]
   override_during = plan
-  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-boundary" }
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary["apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-apply-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-unlock-boundary" }
 }
 
 override_resource {
@@ -1070,9 +1106,21 @@ override_resource {
 }
 
 override_resource {
-  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary[0]
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary["plan"]
   override_during = plan
-  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-boundary" }
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary["apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-apply-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-unlock-boundary" }
 }
 
 override_resource {

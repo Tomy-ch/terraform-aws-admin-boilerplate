@@ -8,8 +8,8 @@ locals {
   service_bucket_arns = local.service_provisioned ? [for k in ["state", "plan", "apply"] : "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names[k]}"] : []
   service_alias_arns  = local.service_provisioned ? [for k in ["state", "output"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:${var.service.key_alias_names[k]}"] : []
   service_role_arns   = [for r in ["plan", "apply", "unlock"] : "${local.iam_arn_prefix}:role/${var.name_prefix}-ci-service-${r}"]
-  # CI の3つの role に付ける boundary（deployment-identity/ADR-0003 決定5）。作成と版の更新は ManageCiPolicies が持つ。
-  service_boundary_arn = "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-service-boundary"
+  # CI の3つの role に1つずつ付ける boundary（deployment-identity/ADR-0003 決定5）。作成と版の更新は ManageCiPolicies が持つ。
+  service_boundary_arns = { for r in ["plan", "apply", "unlock"] : r => "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-service-${r}-boundary" }
   # 受け側が名前で引く、払い出しの契約（repository-wide/ADR-0605 決定8）。
   service_contract_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${local.project}/deployment-identity/service-contract"
 
@@ -48,12 +48,27 @@ locals {
     # その Key Policy が role を名指して許す。IAM では既存の鍵に届く `key/*` の文を置かず、alias の側だけを2本の ARN に限る。
     { Sid = "CreateServiceKeyAliases", Effect = "Allow", Action = "kms:CreateAlias", Resource = local.service_alias_arns },
     # 3つの role は CI の boundary を付けて作り、付け替えを許さない（deployment-identity/ADR-0003 決定5）。
+    # role ごとに、その役割の boundary だけを付けられる。
     {
-      Sid       = "CreateServiceRoles"
+      Sid       = "CreateServicePlanRole"
       Effect    = "Allow"
       Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
-      Resource  = local.service_role_arns
-      Condition = { StringEquals = { "iam:PermissionsBoundary" = local.service_boundary_arn } }
+      Resource  = "${local.iam_arn_prefix}:role/${var.name_prefix}-ci-service-plan"
+      Condition = { StringEquals = { "iam:PermissionsBoundary" = local.service_boundary_arns["plan"] } }
+    },
+    {
+      Sid       = "CreateServiceApplyRole"
+      Effect    = "Allow"
+      Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+      Resource  = "${local.iam_arn_prefix}:role/${var.name_prefix}-ci-service-apply"
+      Condition = { StringEquals = { "iam:PermissionsBoundary" = local.service_boundary_arns["apply"] } }
+    },
+    {
+      Sid       = "CreateServiceUnlockRole"
+      Effect    = "Allow"
+      Action    = ["iam:CreateRole", "iam:PutRolePermissionsBoundary"]
+      Resource  = "${local.iam_arn_prefix}:role/${var.name_prefix}-ci-service-unlock"
+      Condition = { StringEquals = { "iam:PermissionsBoundary" = local.service_boundary_arns["unlock"] } }
     },
     {
       Sid    = "ManageServiceRoles"

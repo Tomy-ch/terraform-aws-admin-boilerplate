@@ -52,10 +52,12 @@ env_limitable := ((({a |
 }) | replica_pages) | service_read_pages
 
 # サービス基盤のリポジトリへの払い出しの読み取りの policy と、払い出しの CI の boundary（deployment_identity.service_read_policy・
-# service_boundary_policy。deployment-identity/ADR-0201 決定7・21、ADR-0003 決定5・8）。払い出しを持つ env にだけ在る。
+# service_boundary_policies。deployment-identity/ADR-0201 決定7・21、ADR-0003 決定5・8）。払い出しを持つ env にだけ在る。
 service_read_pages := {a |
-	some k in ["service_read_policy", "service_boundary_policy"]
-	a := object.get(di_decl, k, null)
+	a := object.get(di_decl, "service_read_policy", null)
+	is_string(a)
+} | {a |
+	some a in object.get(di_decl, "service_boundary_policies", [])
 	is_string(a)
 }
 
@@ -117,7 +119,7 @@ deny contains msg if {
 deny contains msg if {
 	"env_only_policies" in object.keys(object.get(data.policy_plan, "deployment_identity", {}))
 	not well_formed_env_only
-	msg := "[PLAN-CMP-00] data.policy_plan.deployment_identity.env_only_policies が、小文字の env の token を key にした、deployment_identity.module の下の aws_iam_policy の address（workload の security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries の値か、integration_role の boundary か、replica_usecases の integration_policies か、service_read_policy・service_boundary_policy のどれかで、management_only_policies に無い）の重複のない空でない配列の、空でない object ではありません。env を限った policy が無いなら、キーごと外してください"
+	msg := "[PLAN-CMP-00] data.policy_plan.deployment_identity.env_only_policies が、小文字の env の token を key にした、deployment_identity.module の下の aws_iam_policy の address（workload の security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries の値か、integration_role の boundary か、replica_usecases の integration_policies か、service_read_policy・service_boundary_policies のどれかで、management_only_policies に無い）の重複のない空でない配列の、空でない object ではありません。env を限った policy が無いなら、キーごと外してください"
 }
 
 page_envs(a) := {env | is_object(raw_env_only); some env, list in raw_env_only; is_array(list); a in list}

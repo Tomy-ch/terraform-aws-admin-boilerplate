@@ -37,8 +37,9 @@ module "github_oidc" {
 
   replica_prefixes = local.replica_prefixes
 
-  provision_service = var.provision_service
-  service           = var.service
+  provision_service     = var.provision_service
+  service               = var.service
+  service_state_key_arn = var.service_state_key_arn
 }
 
 module "service_linked_roles" {

@@ -57,8 +57,9 @@ nonempty_string(x) if {
 well_formed_type(t) if {
 	is_object(t)
 	t.class == "target"
-	object.keys(t) - {"class", "children", "envs"} == set()
+	object.keys(t) - {"class", "children", "envs", "strict"} == set()
 	is_boolean(object.get(t, "children", false))
+	is_boolean(object.get(t, "strict", false))
 	well_formed_envs(object.get(t, "envs", null))
 }
 
@@ -72,8 +73,12 @@ well_formed_envs(envs) if {
 	every e in envs {
 		is_string(e)
 		regex.match(`^[a-z][a-z0-9-]*$`, e)
+		e in declared_envs
 	}
 }
+
+# 綴りを誤った env は、その env の instance を作らず、型の存在の要求を黙って消す。env を限った policy の宣言の env に限る。
+declared_envs := {e | some e, _ in object.get(object.get(data.policy_plan, "deployment_identity", {}), "env_only_policies", {})}
 
 well_formed_type(t) if {
 	is_object(t)
@@ -239,6 +244,14 @@ strict_targets contains arn if {
 	arn_shaped(r.change.after.arn)
 	provisioned_child(r.address)
 	some arn in {r.change.after.arn, sprintf("%s/*", [r.change.after.arn])}
+}
+
+# strict を宣言した型（払い出しの契約の parameter）は、読み取りを含むすべての Action を拒む（deployment-identity/ADR-0003 決定6）。
+strict_targets contains r.change.after.arn if {
+	some r in resources
+	class_of(r.type) == "target"
+	object.get(types[r.type], "strict", false) == true
+	arn_shaped(r.change.after.arn)
 }
 
 version_deletion_targets contains sprintf("%s/*", [r.change.after.arn]) if {
