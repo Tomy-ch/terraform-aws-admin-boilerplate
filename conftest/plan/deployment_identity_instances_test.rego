@@ -275,7 +275,7 @@ sec_input(account) := sec_input_from(rcs, account)
 # メンバーの identity と別の root の組織の trail を照合できるよう、trail は別の plan に置く。
 sec_input_from(canonical, account) := [
 	file("sb.json", []),
-	file("di.json", array.concat(canonical, array.concat([as_member(rc) | some rc in rcs], [moved_s(rc) | some rc in sec_policies(account)]))),
+	file("di.json", array.concat(canonical, array.concat([as_member(rc) | some rc in rcs], [json.unmarshal(replace(json.marshal(moved_s(rc)), "111111111111", member_account)) | some rc in sec_policies(account)]))),
 	file("st.json", [trail_fixture.trail_rc(trail_fixture.trail_address, trail_fixture.valid_trail)]),
 ]
 

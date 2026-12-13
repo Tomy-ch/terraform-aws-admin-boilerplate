@@ -39,7 +39,9 @@ policy_rc(k, statements) := res("aws_iam_policy", address(k), {"name": sprintf("
 inline_rc(addr, statements) := res("aws_iam_role_policy", addr, {"name": "inline", "role": "tabp-security-ci", "policy": json.marshal({"Statement": statements})})
 
 # Log Group の ARN による region の補完を検査できるよう、trail の region は reference の mock の plan と同じく未確定にする。
-trail_rc(addr, after) := {"address": addr, "type": "aws_cloudtrail", "change": {"actions": ["create"], "after": after, "after_unknown": {"region": true, "arn": true}}}
+trail_rc(addr, after) := {"address": addr, "type": "aws_cloudtrail", "change": {"actions": ["create"], "after": after, "after_unknown": {"region": true, "arn": true}}} if not "region" in object.keys(after)
+
+trail_rc(addr, after) := {"address": addr, "type": "aws_cloudtrail", "change": {"actions": ["create"], "after": after, "after_unknown": {"arn": true}}} if "region" in object.keys(after)
 
 valid_trail := {"name": "tabp-organization", "is_organization_trail": true, "cloud_watch_logs_group_arn": "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-security-sec-cloudtrail-logs:*"}
 
@@ -379,7 +381,7 @@ test_pass_denied_actions_in_deny if {
 }
 
 test_pass_not_action_excluding_cloudtrail if {
-	count(security_messages(with_statements("policy", [{"Effect": "Allow", "NotAction": ["cloudtrail:*", "iam:*"], "Resource": "*"}]))) == 0
+	count(security_messages(with_statements("policy", [{"Effect": "Allow", "NotAction": ["iam:*", "cloudtrail:*"], "Resource": "*"}]))) == 0
 }
 
 test_pass_other_instances_without_security_inputs if {
@@ -397,4 +399,12 @@ test_violation_trail_absent if {
 test_violation_organization_flag_on_other_type if {
 	rcs := array.concat(world_with(valid, []), [{"address": "module.x.aws_cloudtrail_event_data_store.this", "type": "aws_cloudtrail_event_data_store", "change": {"actions": ["create"], "after": {"name": "tabp-organization", "is_organization_trail": true}, "after_unknown": {}}}])
 	has(eval("security", rcs, decl, management), "[PLAN-DIOT-00] 入力に、組織の trail")
+}
+
+test_violation_trail_log_group_arn_other_service_only if {
+	has(eval("security", world_with(valid, [object.union(valid_trail, {"cloud_watch_logs_group_arn": replace(valid_trail.cloud_watch_logs_group_arn, ":logs:", ":sns:")})]), decl, management), "[PLAN-DIOT-00] 入力の組織の trail")
+}
+
+test_violation_not_action_array if {
+	has(security_messages(with_statements("policy", [{"Effect": "Allow", "NotAction": ["iam:*", "s3:*"], "Resource": "*"}])), sprintf("[PLAN-DIOT-01] %s の Allow が cloudtrail:", [address("policy")]))
 }
