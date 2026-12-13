@@ -196,13 +196,22 @@ func replicationOf(t *testing.T, rules ...[3]string) awsResult {
 
 	rs := []map[string]any{}
 	for _, r := range rules {
-		rs = append(rs, map[string]any{"ID": r[0], "Status": r[1], "Destination": map[string]string{"Bucket": r[2]}})
+		rs = append(rs, map[string]any{"ID": r[0], "Status": r[1], "Filter": map[string]string{"Prefix": rulePrefix(r[0])}, "Destination": map[string]string{"Bucket": r[2]}})
 	}
 
 	return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "arn:aws:iam::" + auditLA + ":role/r", "Rules": rs}}))
 }
 
 var goodRule = [3]string{"config-to-vault", "Enabled", "arn:aws:s3:::" + auditBucket}
+
+// rulePrefix は、env/log-archive が組むルールの ID の filter の prefix。GuardDuty のルールは ID のアカウントの prefix。
+func rulePrefix(id string) string {
+	if account, ok := strings.CutPrefix(id, "guardduty-to-vault-"); ok {
+		return "AWSLogs/" + account + "/GuardDuty/"
+	}
+
+	return "AWSLogs/"
+}
 
 func replicationAlarmsOf(t *testing.T, names []string, actions ...string) awsResult {
 	t.Helper()
@@ -441,7 +450,7 @@ func gdLandingLines(env string, envs ...string) []string {
 		"✅ GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）",
 		"✅ GuardDuty の受けの Bucket の Bucket Policy に宣言に無い文が無い",
 		fmt.Sprintf("✅ GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの %d 件とちょうど一致する（%d 件）", len(envs), len(envs)),
-		"✅ GuardDuty の複製のルールがどれも Enabled で、送り先が保管庫",
+		"✅ GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る",
 	}
 
 	for _, e := range envs {
@@ -484,7 +493,7 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 			"GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）",
 			"GuardDuty の受けの Bucket の Bucket Policy に宣言に無い文が無い",
 			"GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（3 件）",
-			"GuardDuty の複製のルールがどれも Enabled で、送り先が保管庫",
+			"GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る",
 			"GuardDuty の admin の複製の失敗の alarm がただ1つ在る（1 件）",
 			"GuardDuty の security の複製の滞りの alarm の action が有効",
 			"GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<security>/GuardDuty/ap-northeast-1/）が 0 byte で在る",
@@ -524,7 +533,14 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		"複製のルールが委任管理者の分だけ":   {gdRetry(getReplication), func(t *testing.T) awsResult { return gdRules(t, auditSecurity) }, "GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（1 件）"},
 		"複製のルールの1つが Disabled": {gdRetry(getReplication), func(t *testing.T) awsResult {
 			return replicationOf(t, [3]string{"guardduty-to-vault-" + auditAdmin, "Enabled", "arn:aws:s3:::" + auditBucket}, [3]string{"guardduty-to-vault-" + auditLA, "Disabled", "arn:aws:s3:::" + auditBucket}, [3]string{"guardduty-to-vault-" + auditSecurity, "Enabled", "arn:aws:s3:::" + auditBucket})
-		}, "GuardDuty の複製のルールがどれも Enabled で、送り先が保管庫"},
+		}, "GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る"},
+		"複製のルールの1つが別の prefix を運ぶ": {gdRetry(getReplication), func(t *testing.T) awsResult {
+			rule := func(id, prefixAccount string) map[string]any {
+				return map[string]any{"ID": "guardduty-to-vault-" + id, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + prefixAccount + "/GuardDuty/"}, "Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}}
+			}
+
+			return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{rule(auditAdmin, auditAdmin), rule(auditLA, auditSecurity), rule(auditSecurity, auditSecurity)}}}))
+		}, "GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る"},
 		"複製の alarm が無い":           {gdDescribeAlarms, func(t *testing.T) awsResult { return replicationAlarmsOf(t, nil) }, "GuardDuty の admin の複製の失敗の alarm がただ1つ在る（0 件）"},
 		"対応表の外のアカウントの prefix が在る": {gdListPrefixes, func(*testing.T) awsResult { return prefixesOf(auditSecurity, "999999999999") }, "GuardDuty の受けの Bucket の AWSLogs/ の下の prefix が、どれも複製のルールを持つアカウント（対応表の外 1 件）"},
 		"folder が無い":              {gdFolder("us-east-1"), func(*testing.T) awsResult { return ok(`{"KeyCount":0}`) }, "GuardDuty の受けの Bucket に us-east-1 の folder"},
@@ -1272,6 +1288,7 @@ func Test_auditNames(t *testing.T) {
 			landingARN:        "arn:aws:s3:::" + auditLanding,
 			landingBase:       "tabp-log-archive-audit-cfg",
 			landingRules:      []string{"config-to-vault"},
+			landingPrefixes:   map[string]string{"config-to-vault": "AWSLogs/"},
 			replicationAlarms: replicationAlarmNames,
 			alarmLabels:       []string{"複製の失敗", "複製の滞り"},
 			batchRoleARN:      auditBatchARN,
@@ -2345,10 +2362,13 @@ func Test_replicatesToVault(t *testing.T) {
 	rule := func(id, status, bucket string) replicationRule {
 		r := replicationRule{ID: id, Status: status}
 		r.Destination.Bucket = bucket
+		r.Filter.Prefix = rulePrefix(id)
 
 		return r
 	}
 	good := rule(goodRule[0], goodRule[1], goodRule[2])
+	otherPrefix := good
+	otherPrefix.Filter.Prefix = "AWSLogs/x/"
 
 	t.Run("ただ1つの config-to-vault が Enabled で保管庫へ送れば真", func(t *testing.T) {
 		t.Parallel()
@@ -2357,11 +2377,12 @@ func Test_replicatesToVault(t *testing.T) {
 	})
 
 	cases := map[string][]replicationRule{
-		"ルールが無い":         nil,
-		"ルールが2つ":         {good, rule("other", "Enabled", goodRule[2])},
-		"ID が違う":         {rule("other", "Enabled", goodRule[2])},
-		"Disabled":       {rule(goodRule[0], "Disabled", goodRule[2])},
-		"送り先が受けの Bucket": {rule(goodRule[0], "Enabled", v.landingARN)},
+		"ルールが無い":              nil,
+		"ルールが2つ":              {good, rule("other", "Enabled", goodRule[2])},
+		"ID が違う":              {rule("other", "Enabled", goodRule[2])},
+		"Disabled":            {rule(goodRule[0], "Disabled", goodRule[2])},
+		"送り先が受けの Bucket":      {rule(goodRule[0], "Enabled", v.landingARN)},
+		"filter の prefix が違う": {otherPrefix},
 	}
 
 	for name, rules := range cases {
