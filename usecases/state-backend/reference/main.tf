@@ -80,7 +80,16 @@ provider "aws" {
 module "state_backend_sandbox" {
   source = "../"
 
-  provision_service = false
+  provision_service = true
+  service = {
+    role_arns = {
+      plan   = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-plan"
+      apply  = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-apply"
+      unlock = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-unlock"
+    }
+    state_keys           = ["service/terraform.tfstate"]
+    break_glass_role_arn = "arn:aws:iam::333333333333:role/break-glass/tabp-break-glass"
+  }
   providers = {
     aws = aws.sandbox
   }
@@ -106,7 +115,16 @@ provider "aws" {
 module "state_backend_dev" {
   source = "../"
 
-  provision_service = false
+  provision_service = true
+  service = {
+    role_arns = {
+      plan   = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-plan"
+      apply  = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-apply"
+      unlock = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-unlock"
+    }
+    state_keys           = ["service/terraform.tfstate"]
+    break_glass_role_arn = "arn:aws:iam::444444444444:role/break-glass/tabp-break-glass"
+  }
   providers = {
     aws = aws.dev
   }

@@ -149,7 +149,7 @@ Policy Test（`make tf-policy`）は `reference/tests/policy-input.tftest.hcl` �
 
 ## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
 
-参照日: 2026-10-25（lifecycle と backup の項は 2026-11-08、state の暗号化の項は 2026-11-12、S3 サーバーアクセスログの項は 2026-11-14、出力の鍵の項は 2026-12-05）
+参照日: 2026-10-25（lifecycle と backup の項は 2026-11-08、state の暗号化の項は 2026-11-12、S3 サーバーアクセスログの項は 2026-11-14、出力の鍵の項は 2026-12-05、払い出す鍵の項は 2026-12-13）
 
 - AWS / HashiCorp が publisher の state backend の Registry module は見つからなかった（`https://registry.terraform.io/v1/modules/search` を `q` = `tfstate` / `backend` / `state-backend` / `s3-backend`、`provider=aws` で引いた結果に、namespace `aws-ia`・`hashicorp`・`aws`・`aws-samples` が無い）
 - 参照した一次資料: [S3 backend](https://developer.hashicorp.com/terraform/language/backend/s3)、[import block](https://developer.hashicorp.com/terraform/language/block/import)、AWS Provider 6.70.0 の `aws_s3_bucket` 系の文書と schema、AWS CLI 2.36.40 の `s3api` reference、[AWS Prescriptive Guidance の Backend best practices](https://docs.aws.amazon.com/prescriptive-guidance/latest/terraform-aws-provider-best-practices/backend.html)、[Security Hub の S3 の control](https://docs.aws.amazon.com/securityhub/latest/userguide/s3-controls.html)（S3.9・S3.10）、[S3 Lifecycle の設定例](https://docs.aws.amazon.com/AmazonS3/latest/userguide/lifecycle-configuration-examples.html)。state の暗号化の項は、Terraform v1.16.6 の S3 backend の source（`internal/backend/remote-state/s3/client.go`・`backend.go`・`validate.go`。`encrypt` と `kms_key_id` の扱い）と、Amazon S3 User Guide（[Using SSE-KMS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)、[Specifying SSE-KMS](https://docs.aws.amazon.com/AmazonS3/latest/userguide/specifying-kms-encryption.html)、[Setting default encryption](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-encryption.html)、[S3 Bucket Keys](https://docs.aws.amazon.com/AmazonS3/latest/userguide/bucket-key.html)）、Amazon S3 API Reference の [PutBucketEncryption](https://docs.aws.amazon.com/AmazonS3/latest/API/API_PutBucketEncryption.html)
@@ -163,6 +163,7 @@ Policy Test（`make tf-policy`）は `reference/tests/policy-input.tftest.hcl` �
 - backend の `bucket` を部分構成で渡す。名前にアカウント ID が入るので、派生したリポジトリが backend の block を書き換えずに済む
 - 版管理を持つ Bucket に lifecycle を置き、上書きされた版を保持日数で消す（Security Hub S3.10。[state-backend/ADR-0103](docs/adr/0103-expire-noncurrent-state-versions.md)）
 - backend は `encrypt = true` のまま `kms_key_id` に鍵の ARN を部分構成で渡す。`encrypt` が真で `kms_key_id` が無い backend は state と lock file の書き込みに SSE-S3 を明示し、S3 は要求の header を Bucket の既定より優先する。鍵は alias ではなく ARN で名指す（S3 の Setting default encryption）（[state-backend/ADR-0101](docs/adr/0101-sse-kms-with-state-key.md)）
+- 払い出す鍵は、最初の CreateKey の要求に最終の Key Policy を載せる（`aws_kms_key` の `policy`）。AWS Provider 6.73.0 の schema で、`aws_kms_key` の書ける引数に `policy`・`bypass_policy_lockout_safety_check`・`rotation_period_in_days`・`deletion_window_in_days` が在り、どれも非推奨でないことを確かめた（`make layer-check` が取る schema）。既定の Key Policy（KMS Developer Guide「Default key policy」）から外れる点は [state-backend/ADR-0002](docs/adr/0002-service-state-backend.md) の「公式推奨からの逸脱」が持つ
 
 採用しなかった知見と理由:
 

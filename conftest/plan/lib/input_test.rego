@@ -531,3 +531,26 @@ test_pass_inline_owned_documents_shape if {
 	msgs := gate.deny with input as fixture.clean([valid]) with data.layer_decl as fixture.layer_decl_owning(owned_kms) with data.provider_schema as fixture.provider_schema
 	not fixture.has("[PLAN-INPUT-13]", msgs)
 }
+
+# --- 払い出しの module は state-backend の instance の印に当たっても数えない（kms_key_policy.provisioned から導く） ---
+
+marker_rc(prefix) := {"address": concat("", [prefix, lib.instance_markers.state_backend]), "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {}, "after_unknown": {}}}
+
+undeclared_prefixes(prefix, provisioned) := {u.prefix |
+	some u in lib.undeclared_instances with input as fixture.plan([marker_rc(prefix)])
+		with data.policy_plan as fixture.policy_plan_provisioning(provisioned)
+}
+
+provisioned_one := {"module.state_backend.module.service_backend.aws_kms_key.state": "state"}
+
+test_pass_provisioned_module_not_an_instance if {
+	not "module.state_backend.module.service_backend[0]." in undeclared_prefixes("module.state_backend.module.service_backend[0].", provisioned_one)
+}
+
+test_violation_undeclared_module_with_the_same_marker if {
+	"module.state_backend.module.other[0]." in undeclared_prefixes("module.state_backend.module.other[0].", provisioned_one)
+}
+
+test_violation_provisioned_module_without_declaration if {
+	"module.state_backend.module.service_backend[0]." in undeclared_prefixes("module.state_backend.module.service_backend[0].", {})
+}
