@@ -1917,8 +1917,8 @@ locals {
       Resource  = local.image_registry_replica_repository_arn
       Condition = local.replica_read_tag_condition["image-registry"]
     },
-    # destroy の後の残存の照合は、名前を指定しない一覧を読んでから接頭辞で絞る。名前を指定しない要求を AWS がどの Resource で
-    # 評価するかは決まっていないので、常駐の repository の Deny も、この一覧は拒まない。
+    # destroy の後の残存の照合は、名前を指定しない一覧を読んでから接頭辞で絞る。名前を指定しない要求の評価対象はこの検査からは
+    # 特定できないので、常駐の repository の Deny も、この一覧は拒まない。
     { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = local.image_registry_replica_repository_arn },
     # 複数の種類の policy が拒むとき、AWS が報せる理由は1つで、どれかは決まっていない。許可が無いと、複製の repository policy の
     # 明示の Deny が拒んだことを見分けられない。
