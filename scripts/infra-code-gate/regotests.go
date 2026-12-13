@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -9,12 +10,14 @@ import (
 	"io/fs"
 	"maps"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/conftestrule"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -24,7 +27,7 @@ var (
 	// denyID は deny のメッセージの先頭に置く固定の ID です。英大文字2つは検査の木ごとの区分である。
 	denyID = regexp.MustCompile(`"([A-Z]{2}\d{3}) `)
 	// Conftest が規則として評価する名前。`deny[msg]` の書き方も同じ規則である。
-	ruleHead = regexp.MustCompile(`(?m)^(?:deny|warn|violation)(?:_[A-Za-z0-9]+)*\s*(?:contains\b|\[|if\b|:?=|\{)`)
+	ruleHead = regexp.MustCompile(`(?m)^(?:` + conftestrule.Names + `)(?:_[A-Za-z0-9]+)*\s*(?:contains\b|\[|if\b|:?=|\{)`)
 	testName = regexp.MustCompile(`(?m)^(test_[A-Za-z0-9_]+)\b`)
 	pairName = regexp.MustCompile(`^test_([A-Z]{2}\d{3})_(deny|allow)_`)
 	// forbiddenBuiltin は、判定を外界に依存させる組み込み関数です。字面で見るので、コメントや文字列の中の同じ並びにも
@@ -42,7 +45,8 @@ type regoSuite struct {
 	findings []lintreport.Finding
 }
 
-func runRegoTests(args []string, repo string, out io.Writer) error {
+// parse は、rego の本文から `opa parse` の出力を返す関数です（実物は opaParse）。
+func runRegoTests(args []string, repo string, out io.Writer, parse func(src string) ([]byte, error)) error {
 	fset := flag.NewFlagSet("rego-tests", flag.ContinueOnError)
 	fset.SetOutput(out)
 	policyDirs := fset.String("policy", "", "Rego の置き場所（, 区切り）。conftest verify の -p と同じもの")
@@ -59,7 +63,7 @@ func runRegoTests(args []string, repo string, out io.Writer) error {
 
 	suite := &regoSuite{ids: map[string]string{}, tests: map[string]string{}}
 	for _, dir := range strings.Split(*policyDirs, ",") {
-		s, err := scanRego(filepath.Join(repo, dir), strings.Split(*namespaces, ","))
+		s, err := scanRego(filepath.Join(repo, dir), strings.Split(*namespaces, ","), parse)
 		if err != nil {
 			return err
 		}
@@ -183,7 +187,25 @@ func checkStrayData(repo string, policyDirs []string) ([]lintreport.Finding, err
 	return findings, nil
 }
 
-func scanRego(dir string, namespaces []string) (*regoSuite, error) {
+// opaParse は、rego の本文 src を stdin で渡し、位置を持ちコメントを持たない構文木の JSON（`opa parse` の出力）を
+// 返します。構文の誤りは出力の errors にあり（読む側の conftestrule.Rows が落とす）、opa の終了コードは捨てる。opa を
+// 起動できないか、シグナルで終わればエラーです。
+func opaParse(src string) ([]byte, error) {
+	cmd := exec.CommandContext(context.Background(), "opa", "parse", "--format", "json", "--json-include", "locations,-comments", "/dev/stdin")
+	cmd.Stdin = strings.NewReader(src)
+	var stdout bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = os.Stderr
+	err := cmd.Run()
+	var exitErr *exec.ExitError
+	if err != nil && (!xerrors.As(err, &exitErr) || !exitErr.Exited()) {
+		return nil, xerrors.Wrapf(err, "opa parse")
+	}
+
+	return stdout.Bytes(), nil
+}
+
+func scanRego(dir string, namespaces []string, parse func(src string) ([]byte, error)) (*regoSuite, error) {
 	suite := &regoSuite{ids: map[string]string{}, tests: map[string]string{}}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
@@ -230,6 +252,19 @@ func scanRego(dir string, namespaces []string) (*regoSuite, error) {
 					Message: fmt.Sprintf("package %s の規則は、検出が評価する名前空間（%s）にありません", pkg[1], strings.Join(namespaces, ", "))})
 			}
 			return nil
+		}
+		// テストの rego は、検出と同じ package を名乗れる。その名前の規則は検出の判定に入る。
+		parsed, err := parse(src)
+		if err != nil {
+			return xerrors.Wrapf(err, "%s", rel)
+		}
+		rows, err := conftestrule.Rows(parsed)
+		if err != nil {
+			return xerrors.Wrapf(err, "%s", rel)
+		}
+		for _, n := range rows {
+			suite.findings = append(suite.findings, lintreport.Finding{File: rel, Line: n,
+				Message: "テストの rego に、Conftest が判定の規則として評価する名前（" + conftestrule.Names + "）の規則があります（名前を変える）"})
 		}
 		for _, m := range testName.FindAllStringSubmatch(src, -1) {
 			suite.tests["data."+pkg[1]+"."+m[1]] = rel

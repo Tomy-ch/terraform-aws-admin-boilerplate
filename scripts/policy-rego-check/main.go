@@ -3,7 +3,7 @@
 // を走らせないことにある。その根拠を2つの面で確かめる。
 //
 //   - コード: policy-rego とこの検査自身から import でたどれるリポジトリのコードが、policy-rego の tool.go のほかで
-//     os/exec を使わず、tool.go が起動するのが文字列で書いた opa version・opa test・conftest --version だけで、
+//     os/exec を使わず、tool.go が起動するのが文字列で書いた opa version・opa test・opa parse・conftest --version だけで、
 //     exec.Cmd を作り替えず、os.StartProcess・syscall・cgo・unsafe・//go:linkname・Go 以外のビルドの入力・決めて
 //     いない外部の module を持たないこと
 //   - workflow: 2つの job が決めた鍵・action・needs・if: だけを持ち、run: の step が条件を持たず、決めた env で、
