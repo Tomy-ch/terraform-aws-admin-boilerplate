@@ -1005,10 +1005,18 @@ expected_finding_accounts := {a | some a in fixed} if {
 	fixed := findings_decl.fixed[policy_root]
 }
 
+# 照らす複製の設定は、期待を読む plan のファイル（照らす Bucket Policy のファイル）に在るものに限る。
+guardduty_replication_in_policy_file if {
+	some c in lib.changes
+	c.rc.address == address("guardduty_replication_configuration")
+	c.path == policy_path
+}
+
 expected_finding_accounts := shared | {management} if {
 	findings_decl_ok
 	not findings_decl.fixed[policy_root]
 	policy_root in findings_decl.shared.roots
+	guardduty_replication_in_policy_file
 	shared_rs := prior_data(findings_decl.shared.address)
 	count(shared_rs) == 1
 	value := object.get(object.get(shared_rs[0], "values", {}), "insecure_value", null)
@@ -1090,18 +1098,28 @@ deny contains msg if {
 }
 
 # 証跡の鍵が複製の role に暗号化を許す宛先も、finding のアカウントの保管庫の prefix だけ（audit-evidence/ADR-0201 決定1）。
-# role は複製の設定が名指す ARN で、作成の plan で決まらなければ照らさない。
-guardduty_replication_role := r if {
-	r := object.get(after("guardduty_replication_configuration"), "role", null)
-	is_string(r)
+# role の ARN は、受けの Bucket の名前（`<name>-<account>-<region>-an`）の name とアカウントから、複製の role の名前の規則
+# （`<name>-replication`。audit-evidence/ADR-0106 決定4）で組む。role を作る plan でも、Key Policy を照らせる。
+guardduty_replication_role := sprintf("arn:%s:iam::%s:role/%s-replication", [split(bucket_arn, ":")[1], m[2], m[1]]) if {
+	m := regex.find_all_string_submatch_n(`^(.+)-([0-9]{12})-[a-z0-9-]+-an$`, object.get(after("guardduty_landing_bucket"), "bucket", ""), 1)[0]
 }
 
-guardduty_key_write_contexts := {c |
+# 複製の設定の role が決まるなら、名前の規則から組んだ ARN と一致する。
+deny contains msg if {
+	role := object.get(after("guardduty_replication_configuration"), "role", null)
+	is_string(role)
+	guardduty_replication_role
+	role != guardduty_replication_role
+	msg := sprintf("[PLAN-AUDIT-07] %s の role %s が、受けの Bucket の名前から組んだ複製の role %s ではありません", [address("guardduty_replication_configuration"), role, guardduty_replication_role])
+}
+
+# Action ごとに宛先を集める。一方の Action だけが宛先を持つ形を、もう一方で埋め合わせない。
+guardduty_key_write_contexts(action) := {c |
 	some st in lib.statements(key_policy)
 	st.Effect == "Allow"
 	guardduty_replication_role in lib.as_array(object.get(object.get(st, "Principal", {}), "AWS", []))
 	some act in lib.as_array(st.Action)
-	lower(act) in {"kms:encrypt", "kms:generatedatakey"}
+	lower(act) == action
 	some c in lib.as_array(object.get(object.get(object.get(st, "Condition", {}), "StringLike", {}), "kms:EncryptionContext:aws:s3:arn", []))
 }
 
@@ -1112,8 +1130,9 @@ deny contains msg if {
 	guardduty_replication_role
 	accounts := expected_finding_accounts
 	expected := {sprintf("%s/AWSLogs/%s/GuardDuty/*", [bucket_arn, a]) | some a in accounts}
-	guardduty_key_write_contexts != expected
-	msg := sprintf("[PLAN-AUDIT-07] %s が複製の role %s に暗号化を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません", [address("key_policy"), guardduty_replication_role, sort(guardduty_key_write_contexts), sort(expected)])
+	some action in ["kms:encrypt", "kms:generatedatakey"]
+	guardduty_key_write_contexts(action) != expected
+	msg := sprintf("[PLAN-AUDIT-07] %s が複製の role %s に %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません", [address("key_policy"), guardduty_replication_role, action, sort(guardduty_key_write_contexts(action)), sort(expected)])
 }
 
 # 外のアカウントが alias から鍵を知る DescribeKey の文（modules/kms の CrossAccountDescribeKey）は、Config が配信する
@@ -1254,6 +1273,13 @@ replica_key_ok(e) if e.replica_kms_key_id == vault_key_arn
 replica_key_ok(e) if {
 	not is_string(object.get(e, "replica_kms_key_id", null))
 	not vault_key_arn
+	key_policy_created
+}
+
+key_policy_created if {
+	some c in lib.changes
+	c.rc.address == address("key_policy")
+	"create" in c.rc.change.actions
 }
 
 deny contains msg if {

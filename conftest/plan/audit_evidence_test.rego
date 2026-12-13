@@ -849,7 +849,7 @@ guardduty_landing_policy(statements) := guardduty_landing_policy_raw(array.conca
 
 guardduty_landing_bucket(enabled) := change(decl.guardduty_landing_bucket, {"object_lock_enabled": enabled, "bucket": "tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an", "arn": guardduty_arn})
 
-guardduty_replication(rules) := change(decl.guardduty_replication_configuration, {"role": "arn:aws:iam::123456789012:role/g", "rule": rules})
+guardduty_replication(rules) := change(decl.guardduty_replication_configuration, {"role": "arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication", "rule": rules})
 
 guardduty_rule(account, priority) := json.patch(replication_rule, [
 	{"op": "replace", "path": "/id", "value": sprintf("guardduty-to-vault-%s", [account])},
@@ -1142,7 +1142,7 @@ test_violation_guardduty_allow_with_non_string_action if {
 key_gd_replication(accounts) := {
 	"Sid": "RolesViaS3ReplicationWrite0",
 	"Effect": "Allow",
-	"Principal": {"AWS": ["arn:aws:iam::123456789012:role/g"]},
+	"Principal": {"AWS": ["arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication"]},
 	"Action": ["kms:Encrypt", "kms:GenerateDataKey"],
 	"Resource": "*",
 	"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": gd_notresources(accounts)}},
@@ -1263,10 +1263,39 @@ test_violation_guardduty_replication_rule if {
 }
 
 # 鍵を作る plan で、鍵の ID と replica の鍵の ARN のどちらも決まらないときだけ、replica の鍵を照らさない。
+unknown_key_rules := [json.patch(r, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": null}]) | some r in guardduty_rules]
+
+key_without_id(actions) := object.union(change(decl.key_policy, object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"])), {"change": {"actions": actions, "after": object.remove(valid_full_key(["444444444444", "666666666666"]).change.after, ["key_id"]), "after_unknown": {"key_id": true}}})
+
 test_pass_guardduty_replica_key_unknown if {
-	unknown := [json.patch(r, [{"op": "replace", "path": "/destination/0/encryption_configuration/0/replica_kms_key_id", "value": null}]) | some r in guardduty_rules]
-	creating := replace(replace(valid_full, guardduty_replication(unknown)), change(decl.key_policy, object.remove(json.unmarshal(json.marshal(key_policy([key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]), key_gd_replication(["444444444444", "666666666666"])]).change.after)), ["key_id"])))
-	not rules_said(creating)
+	not rules_said(replace(replace(valid_full, guardduty_replication(unknown_key_rules)), key_without_id(["create"])))
+}
+
+# 区別のための対: 鍵を作らない plan で鍵の ID と replica の鍵が欠ければ落とす。
+test_violation_guardduty_replica_key_missing_without_create if {
+	rules_said(replace(replace(valid_full, guardduty_replication(unknown_key_rules)), key_without_id(["update"])))
+}
+
+test_violation_guardduty_key_one_action_only if {
+	key := valid_full_key(["444444444444", "666666666666"])
+	statements := json.unmarshal(key.change.after.policy).Statement
+	last := count(statements) - 1
+	every acts in [["kms:Encrypt"], ["kms:GenerateDataKey"]] {
+		broken := json.patch(statements[last], [{"op": "replace", "path": "/Action", "value": acts}])
+		rc := key_policy(array.concat([st | some i, st in statements; i != last], [broken]))
+		said07(replace(valid_full, rc), sprintf("%s が複製の role", [decl.key_policy]))
+	}
+}
+
+# Key Policy の宛先は、role を作る plan（複製の設定の role が決まらない）でも、受けの Bucket の名前から組んだ role で照らす。
+test_violation_guardduty_key_checked_when_role_unknown if {
+	unknown_role := change(decl.guardduty_replication_configuration, {"role": null, "rule": guardduty_rules})
+	said07(replace(replace(valid_full, unknown_role), valid_full_key(["444444444444"])), sprintf("%s が複製の role", [decl.key_policy]))
+}
+
+test_violation_guardduty_replication_role_name if {
+	other := change(decl.guardduty_replication_configuration, {"role": "arn:aws:iam::123456789012:role/other", "rule": guardduty_rules})
+	said07(replace(valid_full, other), sprintf("%s の role arn:aws:iam::123456789012:role/other が、受けの Bucket の名前から組んだ複製の role", [decl.guardduty_replication_configuration]))
 }
 
 test_violation_guardduty_role_one_action_only if {
@@ -1853,7 +1882,7 @@ test_violation_guardduty_findings_from_shared_account_ids if {
 
 test_violation_guardduty_key_destinations if {
 	every accounts in [["444444444444"], ["444444444444", "666666666666", "777777777777"], []] {
-		said07(replace(valid_full, valid_full_key(accounts)), sprintf("%s が複製の role arn:aws:iam::123456789012:role/g に暗号化を許す宛先", [decl.key_policy]))
+		said07(replace(valid_full, valid_full_key(accounts)), sprintf("%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に kms:encrypt を許す宛先", [decl.key_policy]))
 	}
 }
 
@@ -1923,4 +1952,20 @@ test_violation_findings_records if {
 # 区別のための対: 2つの記録がちょうど1件ずつで値が読めれば、期待の集合で通る。
 test_pass_findings_records if {
 	count(findings_msgs(findings_records([findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}), findings_org_record({"master_account_id": "666666666666"})]))) == 0
+}
+
+# 期待の集合は、照らす Bucket Policy と同じファイルの複製の設定についてだけ読む。複製の設定が別のファイルにあれば、期待を読まない。
+test_violation_findings_replication_in_other_file if {
+	in_policy := [rc | some rc in valid_full; rc.address != decl.guardduty_replication_configuration]
+	gd := [rc | some rc in valid_full; rc.address == decl.guardduty_replication_configuration]
+	records := [
+		findings_shared_record({"insecure_value": json.marshal({"security": "444444444444", "dev": "666666666666"})}),
+		findings_org_record({"master_account_id": "222222222222"}),
+	]
+	input_value := [
+		{"path": "env/log-archive-workload.json", "contents": {"plan_format_version": "1.2", "resource_changes": in_policy, "prior_state": {"values": {"root_module": {"resources": records}}}}},
+		{"path": "env/other.json", "contents": {"plan_format_version": "1.2", "resource_changes": gd}},
+	]
+	some m in p.deny with input as input_value with data.policy_plan as policy_data
+	contains(m, "期待の finding のアカウント")
 }
