@@ -33,6 +33,13 @@ kind(d) := regex.replace(lib.strip_index(d.address), `^.*\.aws_iam_policy\.`, ""
 # 宣言の customer managed policy の module の prefix（module.deployment_identity.module.github_oidc.）。
 module_of(address) := regex.replace(address, `aws_iam_(role_)?policy\..*$`, "")
 
+# 同じ instance の policy: 同じ入力ファイルの、同じ module の接頭辞の下。メンバーの評価で付け替えた入力では、別の root の
+# ファイルに同じ接頭辞の resource が在りうるので、ファイルでも区別する。
+same_instance(r, w) if {
+	r.document.path == w.document.path
+	module_of(r.document.address) == module_of(w.document.address)
+}
+
 apply_policies contains r if {
 	some r in lib.readable
 	kind(r.document) in apply_kinds
@@ -43,7 +50,7 @@ apply_policies contains r if {
 	r.document.type == "aws_iam_role_policy"
 	endswith(r.document.address, `aws_iam_role_policy.this["apply"]`)
 	some w in workload_policies
-	module_of(r.document.address) == module_of(w.document.address)
+	same_instance(r, w)
 }
 
 workload_policies contains r if {
@@ -63,7 +70,7 @@ anchors(w) := {a |
 	p := name_parts(w)[0]
 	some r in lib.readable
 	kind(r.document) == "workload_read_2"
-	module_of(r.document.address) == module_of(w.document.address)
+	same_instance(r, w)
 	some s in lib.statements(r.body)
 	some a in lib.as_array(object.get(s, "Resource", []))
 	regex.match(sprintf(`^arn:aws[a-z-]*:ssm:[a-z0-9-]+:[0-9]{12}:parameter/%s/account-baseline/security-contact$`, [p]), a)
@@ -139,7 +146,7 @@ alias_shape(s, w) := "key" if {
 
 instance_workload(r) := w if {
 	some w in workload_policies
-	module_of(w.document.address) == module_of(r.document.address)
+	same_instance(r, w)
 }
 
 alias_found contains {"policy": r, "statement": s} if {
@@ -258,7 +265,7 @@ deny contains msg if {
 
 # 許可先は入力 log_archive_account_id の1アカウントなので、自アカウントの外の鍵に届く DescribeKey の文は instance に1つだけ。
 # 形の合う文を残したまま、アカウントだけを変えた文を足すと、ここで落ちる。
-describe_count(w) := count({[f.policy.document.address, f.index] |
+describe_count(w) := count({[f.policy.document.path, f.policy.document.address, f.index] |
 	some f in describe_found
 	f.workload == w
 })
@@ -280,9 +287,10 @@ declared_log_archive := lib.log_archive_decl(lib.instance_di_cfg) if not lib.mem
 read_2_readable(w) if {
 	some r in lib.readable
 	kind(r.document) == "workload_read_2"
-	module_of(r.document.address) == module_of(w.document.address)
+	same_instance(r, w)
 	is_object(r.body)
-	sts := lib.statements(r.body)
+	is_array(r.body.Statement)
+	sts := r.body.Statement
 	count(sts) > 0
 	every st in sts {
 		is_object(st)
@@ -296,17 +304,17 @@ expected_describe_resource(w, id) := sprintf("arn:%s:kms:%s:%s:key/*", [partitio
 # log-archive の鍵の読み取りの文の候補: 自アカウントの外の鍵に届く DescribeKey の文と、2つ目の読み取りの policy で
 # kms:RequestAlias を条件に持つ DescribeKey の文（Resource が自アカウントの鍵でも数える）。policy の address と配列の位置で区別する。
 la_candidates(w) := object.union(
-	{[f.policy.document.address, f.index]: f |
+	{[f.policy.document.path, f.policy.document.address, f.index]: f |
 		some f in describe_found
 		f.workload == w
 	},
 	la_request_alias(w),
 )
 
-la_request_alias(w) := {[r.document.address, i]: {"policy": r, "statement": st, "index": i, "workload": w} |
+la_request_alias(w) := {[r.document.path, r.document.address, i]: {"policy": r, "statement": st, "index": i, "workload": w} |
 	some r in lib.readable
 	kind(r.document) == "workload_read_2"
-	module_of(r.document.address) == module_of(w.document.address)
+	same_instance(r, w)
 	some i, st in lib.statements(r.body)
 	touches(st, describe_actions)
 	request_alias_condition(st)

@@ -393,14 +393,17 @@ test_violation_fixed_declaration_other_account if {
 	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] p.json: %s の instance の宣言は log_archive_account_id が 111111111111 なので", [address("workload")]), declared_messages("111111111111", [describe]))
 }
 
-# 同じ deployment_identity の接頭辞を、別の root の項が使っても、instance の root と名前で項を1つに決める。
+# 宣言の項は instance の root と名前の両方で引く。別の root の同じ名前の項と、同じ root の別の名前の項を、値を変えて置く。
+entry(name, v) := {"name": name, "env": "dev", "state_backend": "module.s.", "deployment_identity": "module.d.", "log_archive_account_id": v}
+
 test_pass_member_log_archive_by_root_and_name if {
 	d := object.union(object.remove(data.policy_plan, ["state_backend"]), {"state_backend": object.union(object.remove(data.policy_plan.state_backend, ["instances"]), {"instances": {
-		"a": [{"name": "x", "env": "dev", "state_backend": "module.s.", "deployment_identity": "module.d.", "log_archive_account_id": "222222222222"}],
-		"b": [{"name": "y", "env": "dev", "state_backend": "module.s.", "deployment_identity": "module.d.", "log_archive_account_id": null}],
+		"a": [entry("x", "222222222222"), entry("y", "111111111111")],
+		"b": [entry("x", null)],
 	}})})
 	lib.member_log_archive({"root": "a", "name": "x", "deployment_identity": "module.d."}) == ["declared", "222222222222"] with data.policy_plan as d
-	lib.member_log_archive({"root": "b", "name": "y", "deployment_identity": "module.d."}) == ["declared", null] with data.policy_plan as d
+	lib.member_log_archive({"root": "a", "name": "y", "deployment_identity": "module.d."}) == ["declared", "111111111111"] with data.policy_plan as d
+	lib.member_log_archive({"root": "b", "name": "x", "deployment_identity": "module.d."}) == ["declared", null] with data.policy_plan as d
 }
 
 # kms:RequestAlias を条件に持つ DescribeKey の文は、Resource が自アカウントの鍵でも log-archive の鍵の読み取りとして数える。
@@ -425,4 +428,23 @@ test_violation_read_2_without_statements if {
 	empty := {"address": address("workload_read_2"), "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-apply-workload-read-2", "policy": "{}"}, "after_unknown": {}}}
 	msgs := p.deny with data.policy_plan as decl_with(null) with input as fixture.plan([policy_of("tabp-dev", "workload", [alias_side(dev), key_side]), empty])
 	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] p.json: %s と同じ instance の2つ目の読み取りの policy（-ci-apply-workload-read-2）が plan に無いか、文を読めません", [address("workload")]), msgs)
+}
+
+# Statement が配列でない（1つの文の object）policy は、読めたとみなさない。
+test_violation_read_2_single_statement_object if {
+	single := {"address": address("workload_read_2"), "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {"name": "tabp-dev-ci-apply-workload-read-2", "policy": json.marshal({"Statement": contact("tabp")})}, "after_unknown": {}}}
+	msgs := p.deny with data.policy_plan as decl_with(null) with input as fixture.plan([policy_of("tabp-dev", "workload", [alias_side(dev), key_side]), single])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] p.json: %s と同じ instance の2つ目の読み取りの policy（-ci-apply-workload-read-2）が plan に無いか、文を読めません", [address("workload")]), msgs)
+}
+
+# 同じ address の policy が2つの入力ファイルに在っても、文はファイルごとの instance に数え、互いに混ざらない。
+test_pass_same_address_in_two_files_counted_per_file if {
+	two := [
+		{"path": "a.json", "contents": {"plan_format_version": "1.2", "resource_changes": [policy_of("tabp-dev", "workload", [alias_side(dev), key_side]), policy_of("tabp-dev", "workload_read_2", [contact("tabp"), describe])]}},
+		{"path": "b.json", "contents": {"plan_format_version": "1.2", "resource_changes": [policy_of("tabp-dev", "workload", [alias_side(dev), key_side]), policy_of("tabp-dev", "workload_read_2", [contact("tabp")])]}},
+	]
+	msgs := p.deny with data.policy_plan as decl_with(null) with input as two
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] a.json: %s の instance の宣言は log_archive_account_id が null なので", [address("workload")]), msgs)
+	not fixture.has("[PLAN-WLKEYALIAS-05] b.json:", msgs)
+	not fixture.has("[PLAN-WLKEYALIAS-04]", msgs)
 }
