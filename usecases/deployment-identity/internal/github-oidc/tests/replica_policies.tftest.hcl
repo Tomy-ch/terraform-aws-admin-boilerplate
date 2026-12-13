@@ -1694,6 +1694,14 @@ run "replica_policy_length" {
   }
 
   assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : sort(s.Condition.ArnEquals["iam:PolicyARN"]) if s.Sid == "AttachIntegrationReplicaPolicies"]) == jsonencode([[
+      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
+      "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
+    ]])
+    error_message = "境界の入力で、apply-identity の role の検証の role への付与を許す iam:PolicyARN が、security-tooling-2 を含む11枚の期待の集合とちょうど同じではありません。"
+  }
+
+  assert {
     condition     = alltrue([for k, e in aws_iam_role_policy_attachments_exclusive.this : length(e.policy_arns) <= 10 if k != "integration"])
     error_message = "境界の入力で、検証の role のほかの role の managed policy の付与が 10 枚を超えています（決定21）。"
   }
