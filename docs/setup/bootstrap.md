@@ -428,7 +428,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
    3. 管理アカウントで Slack の workspace を認可し、team ID と channel ID を `env/admin/main.tf` に書いた変更をリリース線へ merge しておく。最初の run が workload root を apply するからである。手順は [`ops-notification.md`](ops-notification.md)
 
-2. リリース線から `admin` への最初の Pull Request を開き、`deploy-source-check`・plan・`line-gate` を含む必須検査が緑になってから merge する（[段5 の変更を適用する](#段5-の変更を適用する)の手順3 の 2 と同じ操作）。その merge の run を `admin` の最初の run とし、次をすべて確かめる。段4 の準備で `admin` を作った push の run（secret の不在で落ちたもの）はこれに当たらない。run の URL を issue に残す（アカウント ID を載せない）
+2. リリース線から `admin` への最初の Pull Request を開き、`deploy-source-check-admin`・plan・`line-gate` を含む必須検査が緑になってから merge する（[段5 の変更を適用する](#段5-の変更を適用する)の手順3 の 2 と同じ操作）。その merge の run を `admin` の最初の run とし、次をすべて確かめる。段4 の準備で `admin` を作った push の run（secret の不在で落ちたもの）はこれに当たらない。run の URL を issue に残す（アカウント ID を載せない）
    - `apply-infra-code-gate`・`apply-resource-order-check`・`apply-layer-check`・`apply-root-check`・`apply-admin-identity`・`apply-admin-workload` が緑
    - `apply-admin-identity` のログの plan の要約が `No changes.`。`apply-admin-workload` は workload root の resource を作る
    - Policy の違反が無い
@@ -440,7 +440,7 @@ Billing and Cost Management コンソール →「Cost Explorer」→「Launch C
 
 3. 変更を1つずつ当てる。1つごとに次を行う
    1. 変更の Pull Request をリリース線へ merge する
-   2. リリース線から `admin` への Pull Request を開く。`deploy-source-check`・plan・`line-gate` を含む必須検査が緑になってから merge し、`admin` の CI の apply が緑になるのを待つ
+   2. リリース線から `admin` への Pull Request を開く。`deploy-source-check-admin`・plan・`line-gate` を含む必須検査が緑になってから merge し、`admin` の CI の apply が緑になるのを待つ
 
       ```bash
       gh pr create --base admin --head release/vX.Y.Z --fill
@@ -588,7 +588,7 @@ IAM Identity Center を有効にした後（[organization-baseline.md](organizat
 | 段5 で lock が残った | [段5 で lock が残った](#段5-で-lock-が残った) |
 | 段5 の手順3 で再実行が `No changes.` にならない | 要約と run の URL を Pull Request に記録して止まる。再実行は差分を既に適用している |
 | 段5 の手順3 の再実行が古い commit を理由に落ちた | 次の昇格の Pull Request の CI の plan が、その変更だけを示すことで代える |
-| `admin` への昇格の Pull Request で `deploy-source-check` が落ちた | [段5 の CI の apply が失敗した](#段5-の-ci-の-apply-が失敗した) |
+| `admin` への昇格の Pull Request で `deploy-source-check-admin` が落ちた | [段5 の CI の apply が失敗した](#段5-の-ci-の-apply-が失敗した) |
 | `deploy-source-check` が `No rule to make target 'deploy-source-check'` で落ちた | この job は base の commit のコードで判定するので、base がまだこの検査を持たない。検査を足す変更を取り込む Pull Request でだけ起きる。ruleset の required にこの context が無ければ merge は止まらず、merge してよい。required にこの context が在るか、base に `make deploy-source-check` が在るのに出たなら止まる |
 
 ### 段1 で NG が出た
@@ -638,7 +638,7 @@ credential_process = aws configure export-credentials --profile tabp-bootstrap -
 | --- | --- |
 | 拒否の step が secret の不在で落ちた | secret を置き、「Re-run failed jobs」で再実行する。段4 の[適用前の準備](#適用前の準備)で `admin` を作った push の run は再実行しない |
 | `admin` の最初の apply が落ちた | 成功した apply が無いので、revert のブランチは用意されない。原因を直す変更をリリース線へ merge して昇格する。戻すなら、リリース線の先頭の上で `git revert -m 1 <失敗した admin の merge>` を行う Pull Request を merge してから昇格する |
-| 昇格の Pull Request で `deploy-source-check` が落ちた | ログの理由を見る。デフォルトブランチがリリース線でない（hotfix の間、最初のリリース線を切る前）なら、デフォルトブランチがリリース線に戻ってから昇格する。到達できない・木が一致しないなら、[`.github/workflows/README.md`](../../.github/workflows/README.md) の「apply の job」に従う |
+| 昇格の Pull Request で `deploy-source-check-<env>` が落ちた | ログの理由を見る。デフォルトブランチがリリース線でない（hotfix の間、最初のリリース線を切る前）なら、デフォルトブランチがリリース線に戻ってから昇格する。到達できない・木が一致しないなら、[`.github/workflows/README.md`](../../.github/workflows/README.md) の「apply の job」に従う |
 | `AccessDenied` で落ち、同じ apply が apply-identity の権限を変えている | `make ci-trail PROFILE=<読み取り専用の主体の profile> RUN=<run ID> ATTEMPT=<n>`（下の「CloudTrail で拒否を引く」）で、拒否の時刻が、同じ apply の権限の更新（`PutRolePolicy`・`CreatePolicyVersion`・`AttachRolePolicy`）の成功の直後であれば、IAM の反映の遅れである。「Re-run failed jobs」で走らせ直し、緑になったら、用意された revert のブランチを消す。走らせ直しも同じ `AccessDenied` で落ちるなら、権限の不足である。直す変更を昇格する |
 | 書き込みの拒否を入れる変更か、段3 の値を外す変更の apply が落ちた | 下の診断を行う |
 | 出力の鍵を足す apply が鍵の作成の後で落ち、次の plan が出力の鍵（`module.state_backend.module.output_kms.aws_kms_key.this`）の置換を示して `PLAN-STATE-01` で止まる（state に taint されて残った） | 所有者が [organization-baseline 手順書](organization-baseline.md) の 3.14 の手順1-5 を行う。手順5 は Policy の段で `PLAN-STATE-01` に落ちるが、その前の init が backend の設定を残す。`PLAN-STATE-01` の行が名指す置換がその鍵の address だけであることを確かめる。`env -u AWS_ACCESS_KEY_ID -u AWS_SECRET_ACCESS_KEY -u AWS_SESSION_TOKEN -u TF_DATA_DIR AWS_PROFILE=<project>-<env>-breakglass terraform -chdir=env/<env>/identity untaint 'module.state_backend.module.output_kms.aws_kms_key.this'` で taint を外し、CI の apply を「Re-run failed jobs」で走らせ直す。鍵を作り直さないので、残った鍵とその alias・Key Policy は次の apply が整える <!-- v1.0.0 で削除: #141 --> |

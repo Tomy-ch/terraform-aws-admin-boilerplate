@@ -463,7 +463,7 @@ func outputKeyPolicy(v map[string]any, n names) bool {
 	return accountDelegation(stmts, n) &&
 		write(n.plan, pb+"/branch/*", pb+"/pr/*") &&
 		write(n.applyIdentity, pb+"/apply/*") &&
-		write(n.apply, ab+"/*") &&
+		write(n.apply, ab+"/apply/*") &&
 		anyStatement(stmts,
 			fieldEq("Allow", "Effect"),
 			fieldEq("*", "Principal", "AWS"),

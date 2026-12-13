@@ -145,6 +145,38 @@ run "bucket_policy_whole_bucket_writer" {
   }
 }
 
+# state-backend の apply の出力の Bucket と同じ書き手（state-backend/ADR-0201 決定8）。
+run "bucket_policy_apply_output_writer" {
+  command = apply
+
+  variables {
+    name    = "tabp-admin-tfapply"
+    writers = [{ role_arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-apply", key_prefix = "apply/" }]
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_s3_bucket_policy.this.policy).Statement : s if contains(["DenyObjectWriteByOthers", "DenyObjectWriteOutsidePrefixes0"], s.Sid)] == [
+      {
+        Sid       = "DenyObjectWriteByOthers"
+        Effect    = "Deny"
+        Principal = "*"
+        Action    = ["s3:PutObject", "s3:ReplicateObject"]
+        Resource  = "${aws_s3_bucket.this.arn}/*"
+        Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::123456789012:role/tabp-admin-ci-apply"] } }
+      },
+      {
+        Sid         = "DenyObjectWriteOutsidePrefixes0"
+        Effect      = "Deny"
+        Principal   = "*"
+        Action      = ["s3:PutObject", "s3:ReplicateObject"]
+        NotResource = ["${aws_s3_bucket.this.arn}/apply/*"]
+        Condition   = { ArnEquals = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/tabp-admin-ci-apply" } }
+      },
+    ]
+    error_message = "apply の出力の Bucket の Bucket Policy が、apply の role の外の書き込みと、apply の role の apply/ の外への書き込みを拒んでいません。"
+  }
+}
+
 run "bucket_policy_mixed_whole_bucket_writer" {
   command = apply
 

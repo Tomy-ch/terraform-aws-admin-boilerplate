@@ -9,9 +9,11 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -38,10 +40,11 @@ const (
 // POLICY_TEST_TIMEOUT）との一致は要りません。値がずれても canary の判定は変わりません。
 const canaryTestTimeout = "60s"
 
-// policyInput は、reference の root が Policy の入力を出す terraform test のファイルです。
+// policyInput は、reference の root と宣言の env の root が Policy の入力を出す terraform test のファイルです。
 const policyInput = "tests/policy-input.tftest.hcl"
 
-// opa・Conftest と provider-schema の段は canary だけが使い、buildCase が建てた配置を読みます。Rego のテストは宣言そのもの
+// opa と provider-schema の段は canary だけが使い、buildCase が建てた配置を読みます。Conftest の段は canary と conftest
+// サブコマンド（runApply）が使い、どちらも同じ配置（rego・data.json・layer.json・out/）を建てます。Rego のテストは宣言そのもの
 // （rego/decl.json・layer-decl.json）に対して走り、canary が差し替えるのは適用の段の宣言（data.json・layer.json）だけです。
 // opa test は木の直下の decl.json を data の root に読むので、make の起動と同じ形になります。
 func command(ctx context.Context, dir string, env []string, step string, _ ...string) *exec.Cmd {
@@ -107,6 +110,89 @@ func listRoots(base string) ([]root, error) {
 	}
 
 	return roots, nil
+}
+
+// envMockRoot は、宣言（policy_plan.env_mock_roots）の env の root の1件です。dir は走査の基点からの相対パス、
+// namespaces は、結合した env の root の入力に掛ける package です。
+type envMockRoot struct {
+	Dir        string   `json:"dir"`
+	Namespaces []string `json:"namespaces"`
+}
+
+var envRootName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+
+// envNamespacePrefix は、env の root の入力にだけ掛ける package の名前の接頭辞です。この接頭辞の package は reference の
+// 入力に掛けず、ほかの package は env の root の入力に掛けません。
+const envNamespacePrefix = "plan.env_"
+
+// readEnvMockRoots は、Policy の宣言の policy_plan.env_mock_roots を返します。宣言が無いか空か、名前が小文字・数字・
+// ハイフンでないか、dir が基点の下の相対パスでないか、namespaces が空か envNamespacePrefix で始まらない要素があれば
+// errFailed です。env の root の入力は結合して掛けるので、root ごとの namespaces の集合が違っても errFailed です。宣言が
+// JSON でなければ errRead です。
+func readEnvMockRoots(decl []byte) (map[string]envMockRoot, error) {
+	var d struct {
+		PolicyPlan struct {
+			EnvMockRoots map[string]envMockRoot `json:"env_mock_roots"`
+		} `json:"policy_plan"`
+	}
+	if err := json.Unmarshal(decl, &d); err != nil {
+		return nil, xerrors.Wrapf(errRead, "Policy の宣言を解釈できません: %v", err)
+	}
+	roots := d.PolicyPlan.EnvMockRoots
+	if len(roots) == 0 {
+		return nil, xerrors.Wrap(errFailed, "宣言 policy_plan.env_mock_roots が無いか空です")
+	}
+	for _, name := range slices.Sorted(maps.Keys(roots)) {
+		r := roots[name]
+		if !envRootName.MatchString(name) || r.Dir == "" || !filepath.IsLocal(filepath.FromSlash(r.Dir)) ||
+			len(r.Namespaces) == 0 || slices.ContainsFunc(r.Namespaces, func(ns string) bool { return !strings.HasPrefix(ns, envNamespacePrefix) || ns == envNamespacePrefix }) {
+			return nil, xerrors.Wrapf(errFailed, "宣言 policy_plan.env_mock_roots[%q] は、小文字・数字・ハイフンの名前に、基点の下の相対パスの dir と、%s で始まる package の空でない namespaces を持ちません", name, envNamespacePrefix)
+		}
+	}
+	var first []string
+	for i, name := range slices.Sorted(maps.Keys(roots)) {
+		ns := slices.Sorted(slices.Values(roots[name].Namespaces))
+		if len(slices.Compact(slices.Clone(ns))) != len(ns) {
+			return nil, xerrors.Wrapf(errFailed, "宣言 policy_plan.env_mock_roots[%q] の namespaces が重なっています", name)
+		}
+		if i == 0 {
+			first = ns
+		} else if !slices.Equal(first, ns) {
+			return nil, xerrors.Wrap(errFailed, "宣言 policy_plan.env_mock_roots の root ごとの namespaces の集合がそろいません（入力を結合して掛けるため、すべての root に同じ package を並べます）")
+		}
+	}
+
+	return roots, nil
+}
+
+// listEnvRoots は、宣言の env の root を名前の辞書順で返します。reference の root と名前が重なるか、ディレクトリか
+// policy-input.tftest.hcl を持たない root があれば、すべて名指して errFailed です。
+func listEnvRoots(base string, decl map[string]envMockRoot, reference []root) ([]root, error) {
+	var roots []root
+	var bad []string
+	for _, name := range slices.Sorted(maps.Keys(decl)) {
+		rel := decl[name].Dir
+		p := filepath.Join(base, filepath.FromSlash(rel))
+		switch {
+		case slices.ContainsFunc(reference, func(r root) bool { return r.name == name }):
+			bad = append(bad, name+"（reference の root と名前が重なる）")
+		case !fileExists(filepath.Join(p, filepath.FromSlash(policyInput))):
+			bad = append(bad, name+"（"+p+" に "+policyInput+" が無い）")
+		default:
+			roots = append(roots, root{name: name, rel: rel, path: p})
+		}
+	}
+	if len(bad) > 0 {
+		return nil, xerrors.Wrapf(errFailed, "Policy の入力にできない env の root: %s", strings.Join(bad, " "))
+	}
+
+	return roots, nil
+}
+
+func fileExists(p string) bool {
+	info, err := os.Stat(p)
+
+	return err == nil && info.Mode().IsRegular()
 }
 
 func errorMessages(jsonl []byte) []string {
@@ -175,7 +261,9 @@ func planRoots(roots []root, data, out string, w io.Writer, tool toolFunc) error
 
 type canaryFunc func(args []string, w io.Writer, tool toolFunc) error
 
-// runPlan は、canary を走らせてから、-base の下の reference の root で planRoots を走らせます。root はリポジトリ直下です。
+// runPlan は、canary を走らせてから、-base の下の reference の root と、宣言（-decl の env_mock_roots）の env の root で
+// planRoots を走らせます。env の root の出力は <out>/env の下に置きます。片方の root が落ちても、もう片方を走らせてから
+// 両方を名指します。root はリポジトリ直下です。
 func runPlan(args []string, w io.Writer, tool toolFunc, canary canaryFunc, root string) error {
 	fset := flag.NewFlagSet("tf-policy plan", flag.ContinueOnError)
 	fset.SetOutput(w)
@@ -209,11 +297,31 @@ func runPlan(args []string, w io.Writer, tool toolFunc, canary canaryFunc, root 
 	if err != nil {
 		return err
 	}
+	decl, err := os.ReadFile(filepath.Clean(*planDecl))
+	if err != nil {
+		return xerrors.Wrapf(errRead, "%s: %v", *planDecl, err)
+	}
+	envDecl, err := readEnvMockRoots(decl)
+	if err != nil {
+		return err
+	}
+	envRoots, err := listEnvRoots(*base, envDecl, roots)
+	if err != nil {
+		return err
+	}
 	if _, err := workdir.Recreate(root, *out); err != nil {
 		return xerrors.Wrapf(err, "%s の作り直し", outDir)
 	}
+	refErr := planRoots(roots, *data, outDir, w, tool)
+	if xerrors.Is(refErr, errTool) {
+		return refErr
+	}
+	envErr := planRoots(envRoots, *data, filepath.Join(outDir, "env"), w, tool)
+	if xerrors.Is(envErr, errTool) {
+		return envErr
+	}
 
-	return planRoots(roots, *data, outDir, w, tool)
+	return xerrors.Join(refErr, envErr)
 }
 
 func joinLines(lines []string) string {

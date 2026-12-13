@@ -96,7 +96,7 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
 | workflow | job | 報告するもの |
 | --- | --- | --- |
 | `deploy-gate-<env>.yaml` | `deploy-source-check-<env>` | その宛先へ入る commit の出所（ADR-0603 決定31。判定の内容は「apply の job」） |
-| `deploy-gate.yaml` | `deploy-source-check` | 同じ判定を、すべての宛先で同じ名前で報告する。ruleset の required を `deploy-source-check-<env>` へ移す間だけ残す。base が env を持つデプロイブランチでなければ「対象外」と出力して成功する |
+| `deploy-gate.yaml` | `deploy-source-check` | 同じ判定を、すべての宛先で同じ名前で報告する。ruleset の宣言の required には入れない。base が env を持つデプロイブランチでなければ「対象外」と出力して成功する |
 | `deploy-gate-admin.yaml` | `plan-admin-identity`・`plan-admin-workload` | env `admin` の plan の判定（「plan の job」） |
 | `deploy-gate-<env>.yaml`（`<env>` は `security`・`log-archive`・`dev`・`stg`・`prd`） | `plan-<env>-identity`・`plan-<env>-workload` | メンバーアカウントの env の plan の判定（「plan の job」） |
 
@@ -108,11 +108,10 @@ Pull Request はコードの検査を走らせ直さず、線の検証の `line-
   ことは `make required-check-lint` が、plan の job を置く `pull_request` の workflow が資格情報の env の
   `deploy-gate-<env>.yaml` で印が `deploy-env:<env>` であることは `make oidc-job-lint` が見る
 
-- **出所の検査の required の移し方。** `deploy-source-check-<env>` を報告する job を先に配線し、ruleset の宣言は
-  共通の `deploy-source-check` と `deploy-source-check-<env>` の両方を required とする。merge の後に所有者が
-  `make apply-branch-protection` で適用し、`make repo-settings-drift` で実態が宣言と一致することを確かめてから、共通の
-  `deploy-source-check` の job と required を外す。先に共通の名前を外すと、適用までの間に出所の検査が required から
-  消える
+- **共通の `deploy-source-check` の job の外し方。** ruleset の宣言の required は `deploy-source-check-<env>` だけである。
+  共通の名前の job は、所有者が `make apply-branch-protection` で宣言を適用し、`make repo-settings-drift` で実態の
+  required からも共通の名前が消えたことを確かめてから外す。先に job を外すと、適用までの間、実態の ruleset が
+  required とする名前を誰も報告せず、昇格の Pull Request が止まる
 - 出所の検査の job は Pull Request の base の commit を checkout し（`ref: github.event.pull_request.base.sha`、
   `fetch-depth: 0`）、そこにある宣言と `scripts/repo-settings` で判定する。Pull Request は検査のコードと宣言を
   書き換えられない。job の定義そのものは Pull Request の側のもので、書き換えうる。`deploy-gate.yaml` と
@@ -285,10 +284,10 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   ブランチが apply すると、遅れたブランチの push が古い構成を apply し直す。environment `admin-apply-identity`
   と `admin-apply` の deployment branch policy は `admin` だけを許す
 - **変更は昇格で当てる。** 変更はまずリリース線へ merge し、そのリリース線から `admin` への Pull Request を
-  merge すると apply が走る。`admin` 宛の Pull Request では `deploy-gate.yaml` の出所の検査と `deploy-gate-admin.yaml` の plan が走る。`admin` は Pull Request の
+  merge すると apply が走る。`admin` 宛の Pull Request では `deploy-gate-admin.yaml` の出所の検査と plan が走る。`admin` は Pull Request の
   merge でだけ進む（ruleset）
 - **`admin` へ入れてよい commit は、ブランチ名ではなく到達性で決まる。** `deploy-admin` の ruleset が required とする
-  `deploy-source-check`（`deploy-gate.yaml`）が、次をすべて満たす Pull Request だけを通す（ADR-0603 決定31）。head のブランチ名は見ない —— 保護パターンに
+  `deploy-source-check-admin`（`deploy-gate-admin.yaml`）が、次をすべて満たす Pull Request だけを通す（ADR-0603 決定31）。head のブランチ名は見ない —— 保護パターンに
   当たるブランチは書き込み権限で作れるが、デフォルトブランチを変えられるのは管理者だけである
   - デフォルトブランチが `admin` の `from` の線（`release/`）のどれかであり、デプロイブランチ自身でない
   - head の commit が `origin/<デフォルトブランチ>` の祖先である
@@ -296,7 +295,7 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
 
   これにより `admin` の木は、常にリリース線でレビューされた commit の木と一致する。feature のブランチと
   hotfix の線からは `admin` へ入れられない
-- **昇格は、線の検証が成功した commit だけを運ぶ。** `deploy-admin` の ruleset は `deploy-source-check`・plan・
+- **昇格は、線の検証が成功した commit だけを運ぶ。** `deploy-admin` の ruleset は `deploy-source-check-admin`・plan・
   `line-gate` を required とし（検証の器の env の root が在れば `sandbox-apply` も。「sandbox の apply の job」）、
   `gate` を required としない。昇格の Pull Request はコードの検査を走らせ直さず、
   head の commit の `line-gate`（「線の検証」）を待つ（ADR-0601 決定10）
@@ -305,13 +304,13 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
 - **昇格は開くときに承認し、緑ならすぐ merge する。** どのデプロイブランチでも同じである。CI が緑で、plan の行と
   変わる resource の一覧が本文の見込みと一致すれば、すぐ merge する。merge の前に止めるのは ADR-0601 決定10 の
   場合だけである。リリース線への merge は止めない。昇格の Pull Request の CI の間に merge すると、head が進んで
-  その CI が走り直すだけで、確かめていない木は入らない（`deploy-source-check`、ADR-0603 決定31）。リリース線への
+  その CI が走り直すだけで、確かめていない木は入らない（`deploy-source-check-<env>`、ADR-0603 決定31）。リリース線への
   merge は次の昇格まで実環境に当たらず、apply の失敗は後続の apply で直る（ADR-0601 決定19）ので、apply の
   終わりも待たない
 - **hotfix の間は、どのデプロイブランチへも昇格できない。** `scripts/release` がデフォルトブランチを `hotfix/*` へ
-  移すと、デフォルトブランチが `from` の線でないので `deploy-source-check` が落ちる。hotfix を閉じたら、管理者が
+  移すと、デフォルトブランチが `from` の線でないので `deploy-source-check-<env>` が落ちる。hotfix を閉じたら、管理者が
   デフォルトブランチをリリース線へ戻し（`gh repo edit --default-branch release/vX.Y.Z`）、hotfix の修正を
-  リリース線へ merge してから昇格する。デフォルトブランチの戻し忘れは `deploy-source-check` が昇格の時点で
+  リリース線へ merge してから昇格する。デフォルトブランチの戻し忘れは `deploy-source-check-<env>` が昇格の時点で
   落とすが、修正をリリース線へ merge したことはどの検査も見ない
 - **タグは、`production` の apply の成功の後に人が打つ。** 成功は、`terraform-apply-prd.yaml` の run の
   `apply-prd-identity` と `apply-prd-workload` の両方の成功を言う。`make tag-*` は apply の成否を確かめない
@@ -380,10 +379,10 @@ env のデプロイブランチへの push で、それぞれ environment `<env>
   最後に plan された木と違いうる。apply の job の plan と Policy が最後の関門である
 - **新しいリリース線を、そのまま `admin` へ昇格できること。** 新しい線は `production` から切る。`admin` が
   新しい線に無い変更を持つと（古い線をリリースする前に新しい線を切った、など）、merge の結果の木が head の木と
-  一致せず、`deploy-source-check` が落ちる。回復は、古い線を新しい線へ merge する Pull Request（base merge）で
+  一致せず、`deploy-source-check-admin` が落ちる。回復は、古い線を新しい線へ merge する Pull Request（base merge）で
   その変更の履歴を新しい線へ入れることである。その変更が要らなければ、続けて新しい線の上で revert する。
   そのうえで昇格する
-- **GitHub の merge の結果が、`deploy-source-check` が `git merge-tree` で求めた木と一致すること。** 必須検査は
+- **GitHub の merge の結果が、`deploy-source-check-admin` が `git merge-tree` で求めた木と一致すること。** 必須検査は
   base の更新を要求しないので、検査の後に `admin` かデフォルトブランチが進むこともある。違えば、apply の失敗の
   revert の判定が `admin` の先頭とその第2親の木の不一致として検出し、revert を用意しない
 
@@ -435,21 +434,17 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
     （頁・欠落・同時刻・step の記録の欠け・null の応答）ときは照合を失敗にする。照合全体は3分で打ち切る
   - apply の step の名前は `Apply the <root> root for pull request <番号> from <head> to <base> at <commit>` で、値は
     GitHub が event から入れる。番号の前に `#` を置かない（YAML のコメントになる）
-  - 照合の結果は `decision`（apply の job が読む指示）と `observed`（`reuse`・`none`・`unreadable`・`old-base`）と、
-    成功元の run・attempt・SHA・Pull Request である。apply の job は `decision == 'apply'` のときだけ走る
-  - **いまは観察だけである。** `scripts/sandbox-reuse` の `reuseEnabled` が偽の間、`decision` は常に `apply` で、
-    読み切れなくても照合の job は失敗しない（`observed=unreadable`）。省くことを許すのは、env を持つデプロイブランチの
-    すべてにこの照合器が届き、観察の記録から成功元を一意に復元でき、宛先ごとの出所の検査が required になった後である
-  - base の木の照合器（`scripts/sandbox-reuse/main.go`）・判定器（`scripts/ci-gate/sandbox.go`）・入口（`ci-sandbox-reuse:`）・
-    base の workflow の照合の job が4つとも無いときだけ、照合せずに `decision=apply` を書く。一部だけ在る base は壊れているので
-    照合の job を失敗にする
+  - 照合の結果は `decision`（apply の job が読む指示）と、省くときの成功元の run・attempt・SHA・Pull Request である。
+    成功元を特定したときだけ `decision=reuse`、成功が無ければ `decision=apply` で、apply の job は `decision == 'apply'`
+    のときだけ走る。記録を読み切れなければ照合の job を失敗にし、apply も判定も通らない。照合器は Pull Request の
+    base の木のものが走るので、この動作は base のデプロイブランチにこの照合器が入った後の昇格から効く。base の木に
+    入口（`ci-sandbox-reuse:`・`ci-sandbox-judge:`）が無ければ、照合の job か判定の job が失敗し、昇格は止まる
 - **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は照合の job と
   同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
   合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
   出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。apply の job を直接 required に
-  すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。判定の job は Pull Request の base の
-  commit を checkout して走るので、base の木の照合器・判定器・入口（`ci-sandbox-judge:`）・照合の job が4つとも無いときだけ、
-  `make ci-needs-judge` で needs のすべての成功を判定し、一部だけ在るときは失敗にする
+  すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。照合の job と判定の job は Pull Request の
+  base の commit を checkout して照合器と判定器を走らせるので、Pull Request の側で照合器や判定器を書き換えても効かない
 - **revert・Pull Request の plan・drift・lock を残す job を置かない。** sandbox には戻す先のデプロイブランチも、
   比べるデプロイブランチの木も無い。apply の role は Pull Request の起動でだけ引き受けるので、手動の起動で lock を
   取る job も作れない（ADR-0604 決定8）。sandbox の state は最後に当てた Pull Request の木である。plan の
@@ -483,13 +478,8 @@ drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-e
   `sandbox-apply` の結果が、同じ commit のほかの Pull Request の required を満たす。共有してよいのはその commit の木の
   sandbox への実 apply の実績だけで、出所の検査は各宛先の required が持つ（ADR-0603 決定33）。照合は、別の Pull
   Request の run の成功を受け取る前に、その run の出所の検査と拒否と実 apply の順を記録で確かめる
-- **構成一式を失った base。** base の木から照合器・判定器・`ci-sandbox-reuse:` と base の workflow の照合の job が
-  すべて消えると、照合の job は古い base と読み、実際に apply する。判定が needs のすべての成功に戻るのは、さらに
-  `ci-sandbox-judge:` も消えたときで、残っていれば判定は失敗する。どちらも省くことはないので、閉じる向きである
 - **照合の前の準備の時間。** 照合の上限（3分）は照合器の起動から数える。拒否・checkout・Go の準備・ビルドが長引いて
   job の上限（20分）に達すると、照合の job は失敗し、apply も判定も通らない（閉じる向き。走り直す）
-- **観察の成功元の Pull Request。** `observed=reuse` の `source-pr` は apply の step の名前の記録で、run を起動した
-  Pull Request であることを記録の外から確かめていない。段2に進む判断では、この値を起動元の復元の証拠として数えない
 - **記録を消せる主体。** 書き込みの権限を持つ主体は、終わった deployment を API で消せる。後からの apply の記録を
   消すと、照合は古い成功を最新と読む。照合が見るのは CI の記録の範囲である
 - **CI の外からの sandbox の変更。** 所有者の手元からの apply は deployment を残さないので、照合に見えない

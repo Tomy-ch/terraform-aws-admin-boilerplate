@@ -354,7 +354,7 @@ run "policies" {
         Sid      = "WriteWorkloadApplyOutput"
         Effect   = "Allow"
         Action   = "s3:PutObject"
-        Resource = "arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*"
+        Resource = "arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/apply/*"
       },
       {
         Sid    = "DenyIdentityChange"
@@ -3952,7 +3952,7 @@ run "apply_output_bucket_arn_follows_input" {
       for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s.Resource
       if contains(["WriteWorkloadApplyOutput", "DenyApplyOutputBucketChange", "DenyApplyOutputChange"], s.Sid)
       ] == [
-      "arn:aws:s3:::other-tfapply-210987654321-us-west-2-an/*",
+      "arn:aws:s3:::other-tfapply-210987654321-us-west-2-an/apply/*",
       "arn:aws:s3:::other-tfapply-210987654321-us-west-2-an",
       "arn:aws:s3:::other-tfapply-210987654321-us-west-2-an/*",
     ]
