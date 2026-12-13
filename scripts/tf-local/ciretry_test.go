@@ -253,9 +253,16 @@ func Test_ciRetryArmStep(t *testing.T) {
 		t.Parallel()
 		replace := []any{retryRC(retryAttachAdr, attachmentType, []string{"delete", "create"}, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN},
 			map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil)}
-		f := newRetryFlow(t, map[string]string{stepCIShow + ".2.out": retrySecondPlan(t, retryDoc(t, retryOldARN, retryNewARN), replace)})
-		require.ErrorIs(t, f.retry(), errRetryRefused)
+		f := newRetryFlow(t, map[string]string{stepCIShow + ".2.out": retrySecondPlan(t, retryDoc(t, retryOldARN, retryNewARN), replace),
+			stepCIPlanLock + ".2.out": planLog + `{"@level":"info","type":"change_summary","changes":{"add":1,"change":0,"import":0,"remove":1,"operation":"plan"}}` + "\n"})
+		require.NoError(t, f.step("ci-retry-arm", "-state", f.state))
+		require.NoError(t, f.step("ci-retry-head", "-state", f.state))
+		require.NoError(t, f.step("ci-plan", "-state", f.state, "-retry"))
+		require.NoError(t, f.step("ci-policy", append(f.policyArgs(), "-retry")...))
+		require.NoError(t, f.step("ci-bootstrap-close", "-state", f.state, "-retry"))
+		require.ErrorIs(t, f.step("ci-apply", "-state", f.state, "-timeout", "5s", "-retry"), errRetryRefused)
 		assert.Equal(t, 1, strings.Count(f.calls(), stepCIApply+" "))
+		assert.Contains(t, strings.Join(f.loaded().Diag, "\n"), "2回目の plan の変更が初回に拒まれた付与の残りに限られません")
 	})
 
 	t.Run("2回目の plan が Policy を通らなければ、apply せず失敗の種類を apply に保つ", func(t *testing.T) {
@@ -460,8 +467,14 @@ func Test_retryLeft(t *testing.T) {
 	t.Parallel()
 	s := ciState{Started: 1_000}
 	assert.Empty(t, retryLeft(s, func() time.Time { return time.Unix(1_000, 0) }, retryStepMinimum))
-	assert.Empty(t, retryLeft(s, func() time.Time { return retryDeadline(s).Add(-retryStepMinimum) }, retryStepMinimum), "ちょうど足りれば始める")
-	assert.NotEmpty(t, retryLeft(s, func() time.Time { return retryDeadline(s).Add(-retryStepMinimum + time.Nanosecond) }, retryStepMinimum))
+	t.Run("ちょうど足りれば始める", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, retryLeft(s, func() time.Time { return retryDeadline(s).Add(-retryStepMinimum) }, retryStepMinimum))
+	})
+	t.Run("1ナノ秒足りなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "job の残りの時間が足りません", retryLeft(s, func() time.Time { return retryDeadline(s).Add(-retryStepMinimum + time.Nanosecond) }, retryStepMinimum))
+	})
 	assert.NotEmpty(t, retryLeft(s, func() time.Time { return retryDeadline(s).Add(-time.Minute) }, retryStepMinimum))
 	assert.NotEmpty(t, retryLeft(s, nil, retryStepMinimum))
 }
@@ -562,6 +575,7 @@ func Test_retryEligible(t *testing.T) {
 			"付与の identity-based の拒否でない error があります"},
 		"付ける管理 policy の作成の記録が無ければ対象外":         {join(0, 1, 3, 4, 5), "付ける管理 policy の作成が終わっていません"},
 		"付ける管理 policy の作成の記録に ARN が無ければ対象外":   {join(0, 1, 3, 4, 5) + retryHook("apply_complete", retryPolicyAdr) + "\n", "付ける管理 policy の作成が終わっていません"},
+		"診断に数えない error の行があれば対象外":             {good + `{"@level":"error","type":"log"}` + "\n", "初回の apply の error を全部は読めません"},
 		"error でない読めない行があれば対象外":               {good + `{"broken` + "\n", "初回の apply の error を全部は読めません"},
 		"error が無ければ対象外":                      {join(0, 1, 2), "初回の apply の error を全部は読めません"},
 		"付与の拒否でない error が混じれば対象外":             {good + retryHook("apply_errored", retryModule+"aws_iam_policy.x") + "\n" + retryDiag(t, retryModule+"aws_iam_policy.x", "boom") + "\n", "付与の identity-based の拒否でない error があります"},
@@ -857,8 +871,8 @@ func Test_retryBudget(t *testing.T) {
 
 	t.Run("時刻の記録のどちらかが無ければ理由を返す", func(t *testing.T) {
 		t.Parallel()
-		assert.NotEmpty(t, retryBudget(ciState{ApplyEnded: s.ApplyEnded}, start))
-		assert.NotEmpty(t, retryBudget(ciState{Started: s.Started}, start))
+		assert.Equal(t, "時刻の記録がありません", retryBudget(ciState{ApplyEnded: s.ApplyEnded}, start))
+		assert.Equal(t, "時刻の記録がありません", retryBudget(ciState{Started: s.Started}, start))
 	})
 
 	t.Run("待った後にちょうど足りれば空、1秒足りなければ理由を返す", func(t *testing.T) {
@@ -866,6 +880,13 @@ func Test_retryBudget(t *testing.T) {
 		ended := retryDeadline(s).Add(-retryMinimum - retryWait)
 		assert.Empty(t, retryBudget(ciState{Started: s.Started, ApplyEnded: ended.Unix()}, ended))
 		assert.NotEmpty(t, retryBudget(ciState{Started: s.Started, ApplyEnded: ended.Unix() + 1}, ended))
+	})
+
+	t.Run("待ちを過ぎた時刻では、いまから残りがちょうど足りれば空、1秒足りなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		now := retryDeadline(s).Add(-retryMinimum)
+		assert.Empty(t, retryBudget(s, now))
+		assert.Equal(t, "job の残りの時間が足りません", retryBudget(s, now.Add(time.Second)))
 	})
 }
 
@@ -911,13 +932,19 @@ func Test_retryHeadCurrent(t *testing.T) {
 		assert.NotEmpty(t, retryHeadCurrent(s, d))
 	})
 
-	for name, step := range map[string]string{"rev-parse が落ちれば、stdout が正しくても理由を返す": stepRetryHead, "ls-remote が落ちれば、stdout が正しくても理由を返す": stepRetryRemote} {
+	for name, c := range map[string]struct{ step, want string }{
+		"rev-parse が落ちれば、stdout が正しくても理由を返し、ls-remote を起動しない": {stepRetryHead, "checkout した commit が起動した commit と違います"},
+		"ls-remote が落ちれば、stdout が正しくても理由を返す":                  {stepRetryRemote, "ブランチの先頭を読めません"},
+	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			s, d := retryHeadDeps(t, push, commitSHA, retryRemote(commitSHA))
-			tool, _ := fakeFlow(t, map[string]string{stepRetryHead + ".out": commitSHA + "\n", stepRetryRemote + ".out": retryRemote(commitSHA), step + ".rc": "1"})
+			tool, k := fakeFlow(t, map[string]string{stepRetryHead + ".out": commitSHA + "\n", stepRetryRemote + ".out": retryRemote(commitSHA), c.step + ".rc": "1"})
 			d.tool = tool
-			assert.NotEmpty(t, retryHeadCurrent(s, d))
+			assert.Equal(t, c.want, retryHeadCurrent(s, d))
+			if c.step == stepRetryHead {
+				assert.NotContains(t, readKnob(t, k, "calls.log"), stepRetryRemote)
+			}
 		})
 	}
 
@@ -1029,6 +1056,7 @@ func Test_retryPlanCheck(t *testing.T) {
 	for name, rc := range map[string]any{
 		"拒まれた付与の更新は理由を返す":         retryRC(retryAttachAdr, attachmentType, []string{"update"}, nil, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil),
 		"拒まれた付与の置換は理由を返す":         retryRC(retryAttachAdr, attachmentType, []string{"delete", "create"}, nil, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil),
+		"拒まれた付与の作成が先の置換も理由を返す":    retryRC(retryAttachAdr, attachmentType, []string{"create", "delete"}, nil, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil),
 		"拒まれた address の別の型は理由を返す": retryRC(retryAttachAdr, managedPolicyType, []string{"create"}, nil, map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}, nil),
 	} {
 		t.Run(name, func(t *testing.T) {
