@@ -1189,7 +1189,7 @@ test_violation_ops_east_statements_outside_aws_partition if {
 }
 
 test_violation_ops_statement_inline_outside_aws_partition if {
-	inp := in_partition(fixture.plan(array.concat(base(array.concat(valid, [ops_attach])), array.concat(audit_pages_and_attachments, [ops_page(0, ops_without_east(ops_page_1)), ops_page(1, ops_without_east(ops_page_2)), ops_page(2, ops_without_east(ops_page_3)), ops_attachment(0), ops_attachment(1), ops_attachment(2)]))), "aws-us-gov")
+	inp := in_partition(fixture.plan(array.concat(base(array.concat(valid_regional, [ops_attach])), array.concat(audit_pages_and_attachments, [ops_page(0, ops_without_east(ops_page_1)), ops_page(1, ops_without_east(ops_page_2)), ops_page(2, ops_without_east(ops_page_3)), ops_attachment(0), ops_attachment(1), ops_attachment(2)]))), "aws-us-gov")
 	fixture.has(listed_message("AttachOpsReplicaChatPolicy"), messages_for(inp))
 }
 
