@@ -460,6 +460,7 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-state-backend\"]"
         ]
       },
@@ -521,7 +522,8 @@
         "security-tooling": {
           "prefix": "itst",
           "integration_policies": [
-            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]"
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling\"]",
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-security-tooling-2\"]"
           ]
         }
       },

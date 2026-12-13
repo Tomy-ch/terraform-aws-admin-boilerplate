@@ -1427,6 +1427,15 @@ locals {
   # iam:TagRole の条件。iam:TagRole は iam:PermissionsBoundary を受けず、tag を伴う CreateRole が要する。名前の合う既存の role の、
   # ほかの値の tag を上書きさせない。
   replica_tag_role_condition = { for u, c in local.replica_request_tag_condition : u => merge(c, local.replica_read_tag_condition[u]) }
+  # 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件は必須にし、run と usecase の tag の対は、その usecase の値で
+  # IfExists で照らす。対は usecase ごとの文に置き、別の usecase の接頭辞と名前の組に一致させない。
+  replica_key_property_condition = {
+    StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+    Bool         = { "kms:MultiRegion" = "false" }
+  }
+  replica_owned_key_condition = { for u, c in local.replica_read_tag_condition : u => merge(local.replica_key_property_condition, c) }
+  # 鍵の管理と、CreateKey の Tags が要する kms:TagResource と、alias 操作の鍵の側。
+  replica_key_manage_actions = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
 
   state_backend_replica_bucket_arns = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:${data.aws_partition.current.partition}:s3:::${local.replica_name_prefix["state-backend"]}${n}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"]
   state_backend_replica_alias_arns  = [for n in ["tfstate", "tfoutput"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.replica_name_prefix["state-backend"]}${n}"]
@@ -1511,7 +1520,7 @@ locals {
         Sid      = "ManageAuditReplicaKeyAliases"
         Effect   = "Allow"
         Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = concat([for n in ["", "-access-log"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.audit_evidence_replica_name}${n}"], [local.replica_key_arn])
+        Resource = [for n in ["", "-access-log"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.audit_evidence_replica_name}${n}"]
       },
       {
         Sid       = "WriteAuditReplicaRoles"
@@ -1610,11 +1619,11 @@ locals {
       [for a in ["PutResourcePolicy", "DeleteResourcePolicy"] : { Sid = "Logs${a}", Effect = "Allow", Action = "logs:${a}", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } }],
       # delivery source と delivery destination の一覧も resource type を持たない。残存の照合が、どの run の複製も残っていないことを数える。
       [for a in ["DescribeDeliverySources", "DescribeDeliveryDestinations"] : { Sid = "Logs${a}", Effect = "Allow", Action = "logs:${a}", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } }],
-    ),
-    concat(
       # alarm の接頭辞の列挙は、名前の ARN の Resource では通らない。残存の照合が、どの run の複製も残っていないことを数える。
       # このリージョンの常駐の alarm の名前と構成も読める。
       [{ Sid = "CloudwatchDescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:*" }],
+    ),
+    concat(
       [
         # alarm の通知先を、fixture が渡す複製の Topic の名前の形に限る。PutMetricAlarm は既存 alarm を上書きでき、その場合は Tags が無視される。
         {
@@ -1644,6 +1653,8 @@ locals {
         { Sid = "ManageAuditReplicaTrail", Effect = "Allow", Action = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"], Resource = local.audit_evidence_replica_trail_arn, Condition = local.replica_key_tag_condition["audit-evidence"] },
         { Sid = "ReadAuditReplicaTrail", Effect = "Allow", Action = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], Resource = local.audit_evidence_replica_trail_arn, Condition = local.replica_read_tag_condition["audit-evidence"] },
         { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
+        # 頁の長さのため、鍵の管理の文はこの頁に置く。
+        { Sid = "ManageAuditReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["audit-evidence"] },
       ],
     ),
   ]
@@ -1688,7 +1699,7 @@ locals {
   # us-east-1 は aws の partition の region なので、ほかの partition では、us-east-1 の文と Resource を置かない
   # （repository-wide/ADR-0208 決定5）。頁の集合は partition に依らず同じにする。
   ops_notification_integration_pages = [for page in local.ops_notification_replica_pages : [
-    for st in page : st if local.ops_notification_replica_east || !contains(["ManageOpsReplicaEastKeys", "ReadOpsReplicaEastKeys"], st.Sid)
+    for st in page : st if local.ops_notification_replica_east || st.Sid != "ManageOpsReplicaEastKeys"
   ]]
   # 1枚の policy に入らないので、頁を手で割る。1枚目は SNS・KMS・Scheduler、2枚目は IAM・Chatbot。
   # resource type を持たない Action は、1つの Action を1つの文にして "*" で与える（決定1）。
@@ -1706,21 +1717,17 @@ locals {
       },
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = local.ops_notification_replica_list_regions },
-      # provider のリージョンの鍵の管理と読み取り（ManageReplicaKeys・ReadKeys）と同じ形。否定の確認の対照を持たないので kms:UntagResource は
-      # 与えない。常駐の鍵は DenyResidentKeyChange（リージョンを限らない）が守る。
+      { Sid = "ManageOpsReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["ops-notification"] },
+      # us-east-1 の鍵の管理と読み取り。us-east-1 で鍵を走査する照合は無いので、読み取りも同じ条件で限る。否定の確認の対照を持たないので
+      # kms:UntagResource は与えない。
       {
-        Sid      = "ManageOpsReplicaEastKeys"
-        Effect   = "Allow"
-        Action   = ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
-        Resource = local.ops_notification_replica_east_key_arn
+        Sid       = "ManageOpsReplicaEastKeys"
+        Effect    = "Allow"
+        Action    = sort(concat(local.replica_key_manage_actions, ["kms:DescribeKey", "kms:ListResourceTags"]))
+        Resource  = local.ops_notification_replica_east_key_arn
+        Condition = local.replica_owned_key_condition["ops-notification"]
       },
-      { Sid = "ReadOpsReplicaEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.ops_notification_replica_east_key_arn },
-      {
-        Sid      = "ManageOpsReplicaKeyAliases"
-        Effect   = "Allow"
-        Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-        Resource = concat(local.ops_notification_replica_alias_arns, distinct(concat([local.replica_key_arn], local.ops_notification_replica_east ? [local.ops_notification_replica_east_key_arn] : [])))
-      },
+      { Sid = "ManageOpsReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.ops_notification_replica_alias_arns },
       { Sid = "CreateOpsReplicaScheduleGroups", Effect = "Allow", Action = ["scheduler:CreateScheduleGroup", "scheduler:TagResource"], Resource = local.ops_notification_replica_group_arns, Condition = local.replica_request_tag_condition["ops-notification"] },
       { Sid = "ManageOpsReplicaScheduleGroups", Effect = "Allow", Action = "scheduler:DeleteScheduleGroup", Resource = local.ops_notification_replica_group_arns, Condition = local.replica_key_tag_condition["ops-notification"] },
       { Sid = "ReadOpsReplicaScheduleGroups", Effect = "Allow", Action = ["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], Resource = local.ops_notification_replica_group_arns, Condition = local.replica_read_tag_condition["ops-notification"] },
@@ -1938,9 +1945,10 @@ locals {
       Condition = local.replica_read_tag_condition["image-registry"]
     },
     { Sid = "TagImageReplicaRoles", Effect = "Allow", Action = "iam:TagRole", Resource = local.image_registry_replica_role_arn, Condition = local.replica_tag_role_condition["image-registry"] },
-    { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.image_registry_replica_alias_arn, local.replica_key_arn] },
+    { Sid = "ManageImageReplicaKeyAlias", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.image_registry_replica_alias_arn] },
+    { Sid = "ManageImageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["image-registry"] },
     # repository の作成と削除で ECR が鍵の grant を作り、廃止することを読む。
-    { Sid = "ListKeyGrants", Effect = "Allow", Action = "kms:ListGrants", Resource = local.replica_key_arn },
+    { Sid = "ListKeyGrants", Effect = "Allow", Action = "kms:ListGrants", Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["image-registry"] },
     # ECR は repository を消した主体の資格で grant を廃止する。kms:RetireGrant は Key Policy では効かないので、IAM の側に置く
     # （Amazon ECR User Guide「Encryption at rest」、AWS KMS Developer Guide「Retiring and revoking grants」）。
     {
@@ -1990,7 +1998,6 @@ locals {
     { Sid = "EventsListRules", Effect = "Allow", Action = "events:ListRules", Resource = "*", Condition = local.security_tooling_replica_region_condition },
     { Sid = "SqsListQueues", Effect = "Allow", Action = "sqs:ListQueues", Resource = "*", Condition = local.security_tooling_replica_region_condition },
     { Sid = "CreateFindingReplicaTopic", Effect = "Allow", Action = ["sns:CreateTopic", "sns:TagResource"], Resource = local.security_tooling_replica_topic_arn, Condition = local.security_tooling_replica_request_condition },
-    { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = concat(local.security_tooling_replica_alias_arns, [local.replica_key_arn]) },
     # PutMetricAlarm は既存 alarm を上書きでき、その場合は Tags が無視される。
     {
       Sid       = "CreateFindingReplicaAlarms"
@@ -2018,6 +2025,9 @@ locals {
       Resource  = local.security_tooling_replica_resource_arns
       Condition = local.replica_read_tag_condition["security-tooling"]
     },
+    ], [
+    { Sid = "ManageFindingReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.security_tooling_replica_alias_arns },
+    { Sid = "ManageFindingReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["security-tooling"] },
   ]]
 
   # 複製を作る usecase ごとの塊。integration は検証の role の Allow、cleanup は掃除の role の Allow、deny は、その usecase が
@@ -2046,11 +2056,18 @@ locals {
           Action   = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
           Resource = [for a in local.state_backend_replica_bucket_arns : "${a}/*"]
         },
+        { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.state_backend_replica_alias_arns },
+        { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["state-backend"] },
+        # 検証の driver の否定の確認の対照（この run の鍵への、その鍵が持たない tag の key の要求）だけが要る。外せる tag の key を限る。
         {
-          Sid      = "ManageReplicaKeyAliases"
+          Sid      = "UntagReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
-          Resource = concat(local.state_backend_replica_alias_arns, [local.replica_key_arn])
+          Action   = "kms:UntagResource"
+          Resource = local.replica_key_arn
+          Condition = merge(local.replica_owned_key_condition["state-backend"], {
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:replica-test-probe"] }
+            Null                        = { "aws:TagKeys" = "false" }
+          })
         },
         {
           Sid       = "CreateReplicaRoles"
@@ -2183,15 +2200,8 @@ locals {
         BoolIfExists         = { "kms:MultiRegion" = "false" }
       }
     },
-    # kms:TagResource は tag を伴う CreateKey が、kms:UntagResource は検証の driver の否定の確認の対照が要する。常駐の鍵は
-    # DenyResidentKeyChange が守る。
-    {
-      Sid      = "ManageReplicaKeys"
-      Effect   = "Allow"
-      Action   = ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
-      Resource = local.replica_key_arn
-    },
-    # destroy の後の残存の照合は region のすべての鍵を読むので、読み取りに条件を付けない。
+    # destroy の後の残存の照合は region のすべての鍵を読むので、読み取りに条件を付けない（決定13 の例外表の行）。鍵の管理は
+    # usecase ごとの文に置く。
     { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.replica_key_arn },
     { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
     { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
@@ -2213,7 +2223,7 @@ locals {
   # inline policy の中の文の並び。表と文の Sid の集合の一致は、aws_iam_role_policy.this の precondition が見る。
   integration_sid_order = [
     "ListAllMyBuckets", "DenyResidentBuckets",
-    "CreateReplicaKeys", "ManageReplicaKeys", "ReadKeys", "ListKeys", "ListKeyAliases",
+    "CreateReplicaKeys", "ReadKeys", "ListKeys", "ListKeyAliases",
     "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass",
     "IamListRoles", "DenyResidentIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
@@ -2303,7 +2313,8 @@ locals {
         Resource  = "${local.config_replica_bucket_arn}/*"
         Condition = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id } }
       },
-      { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.config_replica_alias_arn, local.replica_key_arn] },
+      { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.config_replica_alias_arn] },
+      { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["account-baseline"] },
       { Sid = "CreateConfigServiceLinkedRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole", Resource = local.config_slr_arn, Condition = { StringEquals = { "iam:AWSServiceName" = "config.amazonaws.com" } } },
       { Sid = "ReadConfigServiceLinkedRole", Effect = "Allow", Action = ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], Resource = local.config_slr_arn },
       # service-linked role が無いとき名前で引く GetRole は、path を持たない ARN で評価される。作る前の確かめと destroy の後の段が、

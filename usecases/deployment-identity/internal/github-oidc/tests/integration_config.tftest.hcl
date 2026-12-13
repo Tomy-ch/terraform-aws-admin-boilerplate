@@ -102,12 +102,6 @@ run "config_role_in_sandbox" {
             BoolIfExists         = { "kms:MultiRegion" = "false" }
           }
         },
-        {
-          Sid      = "ManageReplicaKeys"
-          Effect   = "Allow"
-          Action   = ["kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]
-          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
-        },
         { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*" },
         { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
         { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
@@ -132,7 +126,19 @@ run "config_role_in_sandbox" {
           Resource  = "arn:aws:s3:::itab*-sandbox-config-111111111111-ap-northeast-1-an/*"
           Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
         },
-        { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itab*-sandbox-config", "arn:aws:kms:ap-northeast-1:111111111111:key/*"] },
+        { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itab*-sandbox-config"] },
+        {
+          Sid      = "ManageReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
+            Bool                 = { "kms:MultiRegion" = "false" }
+            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itab*" }
+            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+          }
+        },
         { Sid = "CreateConfigServiceLinkedRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole", Resource = "arn:aws:iam::111111111111:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig", Condition = { StringEquals = { "iam:AWSServiceName" = "config.amazonaws.com" } } },
         { Sid = "ReadConfigServiceLinkedRole", Effect = "Allow", Action = ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], Resource = "arn:aws:iam::111111111111:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig" },
         { Sid = "ReadAbsentConfigServiceLinkedRole", Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::111111111111:role/AWSServiceRoleForConfig" },
@@ -238,16 +244,23 @@ run "config_role_follows_inputs" {
   }
 
   assert {
-    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
+    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
       CreateReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
       DenyResidentIam                   = ["arn:aws:iam::222222222222:role/other-*", "arn:aws:iam::222222222222:policy/other-*"]
       ManageConfigRecorders             = "arn:aws:config:*:222222222222:configuration-recorder/zzcfg*-sandbox/*"
-      ManageReplicaKeyAliases           = ["arn:aws:kms:us-west-2:222222222222:alias/zzcfg*-sandbox-config", "arn:aws:kms:us-west-2:222222222222:key/*"]
+      ManageReplicaKeyAliases           = ["arn:aws:kms:us-west-2:222222222222:alias/zzcfg*-sandbox-config"]
+      ManageReplicaKeys                 = "arn:aws:kms:us-west-2:222222222222:key/*"
       ReadConfigServiceLinkedRole       = "arn:aws:iam::222222222222:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
       ReadAbsentConfigServiceLinkedRole = "arn:aws:iam::222222222222:role/AWSServiceRoleForConfig"
       ManageReplicaObjects              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an/*"
     })
     error_message = "Config の検証の role の Resource が、入力の接頭辞・project・アカウント・リージョンから組まれていません。"
+  }
+
+  # 鍵の文の run の tag の値は、入力の接頭辞に従い、usecase の値は account-baseline のまま。
+  assert {
+    condition     = [for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : [s.Condition.StringLikeIfExists, s.Condition.StringEqualsIfExists] if s.Sid == "ManageReplicaKeys"] == [[{ "aws:ResourceTag/tabp:run" = "zzcfg*" }, { "aws:ResourceTag/tabp:usecase" = "account-baseline" }]]
+    error_message = "Config の検証の role の鍵の文の tag の対が、入力の接頭辞（zzcfg*）と account-baseline になっていません。"
   }
 
   # 鍵の2つの Deny は、入力の接頭辞の alias と、provider の region に従う。
