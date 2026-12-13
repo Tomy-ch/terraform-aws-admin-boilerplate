@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"encoding/json"
 	"testing"
 
@@ -59,7 +60,6 @@ func Test_readStructureDecl(t *testing.T) {
 		"address が無い":           `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"roles":["plan"]}}}}}}`,
 		"roles が空":              `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[]}}}}}}`,
 		"roles に文字列でない値":        `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":[1]}}}}}}`,
-		"2つの key が同じ address":   `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"a","roles":["plan"]},"j":{"address":"a","roles":["plan"]}}}}}}`,
 		"address の名前が key と違う":  `{"policy_plan":{"deployment_identity":{"policy_structures":{"structure":"s","policies":{"k":{"address":"m.aws_iam_policy.other[0]","roles":["plan"]}}}}}}`,
 	} {
 		t.Run(name+"なら errPlanPermDecl", func(t *testing.T) {
@@ -384,4 +384,73 @@ func Test_declaredAttachment(t *testing.T) {
 	assert.Equal(t, "宣言の policy k が、role tabp-admin-ci-apply-identity の付与（policy_arns）に無い",
 		declaredAttachment([]planChange{attach("tabp-admin-ci-plan", arn), attach("tabp-admin-ci-apply-identity")}, c, "k", structurePolicy{roles: []string{"plan", "apply-identity"}}, n),
 		"宣言のどの role も照らす")
+}
+
+func Test_checkPlanPermissions_structure(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	opts := planPermOptions{plan: planPath, decl: declPath, project: testProject, region: testRegion}
+	declOf := func(policies string) string {
+		return `{"policy_plan":{"state_backend":{"output_key":"module.state_backend.module.output_kms.aws_kms_key.this"},"deployment_identity":{"policy_structures":{"structure":"` + structureAddress + `","policies":` + policies + `}}}}`
+	}
+	declared := declOf(`{"workload_read":{"address":"` + oidcPrefix + `aws_iam_policy.workload_read","roles":["plan"]}}`)
+	decl := structureDecl{structure: structureAddress, policies: map[string]structurePolicy{"workload_read": {address: oidcPrefix + "aws_iam_policy.workload_read", roles: []string{"plan"}}}}
+	unknownBody := setAfter(`{"name":"tabp-admin-ci-apply-workload-read"}`, `{"policy":true}`)
+	structureDocWith := func(resource ...any) map[string]any {
+		return map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{"Sid": "workloadread", "Effect": "Allow", "Action": "s3:GetObject", "Resource": resource}}}
+	}
+	structure := func(doc map[string]any, unknown string) map[string]any {
+		return planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, jsonOf(map[string]any{"input": map[string]any{"workload_read": doc}}), unknown)
+	}
+	createdOU := planRC("x", "aws_organizations_organizational_unit", `["create"]`, `{"name":"New"}`, `{"id":true,"arn":true}`)
+	createdOU["address"] = "module.organization_baseline.module.organization.aws_organizations_organizational_unit.top[\"New\"]"
+	run := func(t *testing.T, changes []map[string]any, declText string) (string, error) {
+		t.Helper()
+
+		policies := planDocuments(mustChanges(t, changes), n, false, decl)
+		f := &fakeAWS{t: t, responses: map[string]awsResult{stsAccountKey: okResult(testAccount), jsonKey("kms", "describe-key", "--key-id", testAlias): okResult(describeKeyBody), listInstancesKey: okResult(listInstancesBody)},
+			handler: planSimHandlerOf(t, n, policies, nil)}
+
+		var out bytes.Buffer
+
+		err := checkPlanPermissions(opts, &out, verifyDeps(f, map[string]string{planPath: planOf(changes), declPath: declText}))
+
+		return out.String(), err
+	}
+
+	t.Run("作る OU の ARN だけが決まらない本文は、決まる部分で評価し、延期した数を出す", func(t *testing.T) {
+		t.Parallel()
+
+		changes := append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			structure(structureDocWith("*", nil), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true]}]}}}`), createdOU)
+		out, err := run(t, changes, declared)
+
+		require.NoError(t, err)
+		assert.Contains(t, out, "# 作る組織の資源の ARN の要素 2 個を、apply の後と次の plan の確かめへ送った")
+	})
+
+	for name, tc := range map[string]struct {
+		changes []map[string]any
+		decl    string
+		want    error
+	}{
+		"宣言が無い": {identityPlanChanges(), `{"policy_plan":{"state_backend":{"output_key":"x"}}}`, errPlanPermDecl},
+		"宣言した policy の構造が plan に無い": {identityPlanChanges(), declared, errMismatch},
+		"構造の input が空":              {append(identityPlanChanges(), planRC("terraform_data.policy_structures[0]", typeTerraformData, `["update"]`, `{"input":{}}`, `{}`)), declared, errMismatch},
+		"構造が在るのに宣言の policy が0件":     {append(identityPlanChanges(), structure(structureDocWith("*"), `{}`)), declOf(`{}`), errMismatch},
+		"Resource のほかの位置が決まらない": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			structure(structureDocWith("*"), `{"input":{"workload_read":{"Statement":[{"Action":true}]}}}`), createdOU), declared, errMismatch},
+		"決まらない要素が作る資源の数を超える": {append(withChange(identityPlanChanges(), "aws_iam_policy.workload_read", unknownBody),
+			structure(structureDocWith("*", nil, nil), `{"input":{"workload_read":{"Statement":[{"Resource":[false,true,true]}]}}}`), createdOU), declared, errMismatch},
+		"本文が決まり、構造と違う": {append(identityPlanChanges(), structure(structureDocWith("other"), `{}`)), declared, errMismatch},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := run(t, tc.changes, tc.decl)
+
+			require.ErrorIs(t, err, tc.want)
+		})
+	}
 }

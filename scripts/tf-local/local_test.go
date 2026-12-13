@@ -97,6 +97,7 @@ func Test_command(t *testing.T) {
 		stepCIPlanLock:     {"terraform", "plan", "-input=false", "-no-color", "-json", "-detailed-exitcode"},
 		stepCIShow:         {"terraform", "show"},
 		stepCIShowText:     {"terraform", "show"},
+		stepCIStateJSON:    {"terraform", "show", "-json", "-no-color"},
 		stepCIApply:        {"terraform", "apply"},
 		// 手元の apply の入口の git の段。 v1.0.0 で削除: #141
 		stepLocalFetch:    {"git", "-c", "core.hooksPath=/dev/null", "fetch", "--no-tags", "--no-recurse-submodules", "--prune", "--quiet", "--stdin", "origin"},
@@ -173,6 +174,23 @@ func Test_commandAt(t *testing.T) {
 		assert.Equal(t, filepath.Join(root, "tmp", "bin", "bootstrap-check"), c.Path)
 		assert.Equal(t, "/x", c.Dir)
 		assert.Equal(t, []string{"A=1"}, c.Env)
+	})
+
+	t.Run("apply の後の権限の段は root の tmp/bin の bootstrap-check を applied-permissions で起動し、dir と env を渡す", func(t *testing.T) {
+		t.Parallel()
+		root := t.TempDir()
+		c := commandAt(root)(context.Background(), "/x", []string{"A=1"}, stepCIAppliedPermissions, "tabp", "ap-northeast-1")
+		require.NoError(t, c.Err)
+		assert.Equal(t, filepath.Join(root, "tmp", "bin", "bootstrap-check"), c.Path)
+		assert.Equal(t, []string{c.Path, "applied-permissions", "-state", "state.json", "-decl", "decl.json", "-project=tabp", "-region=ap-northeast-1"}, c.Args)
+		assert.Equal(t, "/x", c.Dir)
+		assert.Equal(t, []string{"A=1"}, c.Env)
+	})
+
+	t.Run("apply の後の権限の段の operand が2つでなければ、起動せずに道具を起動できない", func(t *testing.T) {
+		t.Parallel()
+		c := commandAt(t.TempDir())(context.Background(), "/x", []string{"A=1"}, stepCIAppliedPermissions, "tabp")
+		require.ErrorIs(t, c.Err, errUsage)
 	})
 
 	t.Run("ほかの段は command と同じ", func(t *testing.T) {

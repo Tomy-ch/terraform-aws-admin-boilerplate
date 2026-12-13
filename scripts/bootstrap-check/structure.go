@@ -86,17 +86,7 @@ func readStructureDecl(decl []byte) (structureDecl, error) {
 		out.policies[key] = structurePolicy{address: address, roles: roles}
 	}
 
-	seen := map[string]string{}
-	for key, p := range out.policies {
-		if other, dup := seen[p.address]; dup {
-			a, b := min(key, other), max(key, other)
-
-			return structureDecl{}, xerrors.Wrapf(errPlanPermDecl, "policy_structures の policies の %s と %s が同じ address を持つ", a, b)
-		}
-
-		seen[p.address] = key
-	}
-
+	// key と address の名前を結ぶので、2つの key が同じ address を持つことはない。
 	return out, nil
 }
 

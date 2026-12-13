@@ -148,7 +148,7 @@ func ciRunApplied(s ciState, d deps, stdout io.Writer, parent, decl string) erro
 func appliedCommand(root string, operands []string) (string, []string, error) {
 	bin, err := filepath.Abs(filepath.Join(root, bootstrapCheckBin))
 	if err == nil && len(operands) != 2 {
-		err = xerrors.Newf("bootstrap-check の operand は project と region の2つです（%d 個）", len(operands))
+		err = xerrors.Wrapf(errUsage, "bootstrap-check の operand は project と region の2つです（%d 個）", len(operands))
 	}
 	if err != nil {
 		return "", nil, err

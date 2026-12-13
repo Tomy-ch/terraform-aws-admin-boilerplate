@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"testing"
 
@@ -243,6 +244,59 @@ func Test_checkAppliedPermissions(t *testing.T) {
 		err := checkAppliedPermissions(opts, &bytes.Buffer{}, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: empty}))
 
 		require.ErrorIs(t, err, errAppliedEmpty)
+	})
+
+	t.Run("読める宣言のファイルに policy_structures が無ければ errPlanPermDecl", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t}
+
+		err := checkAppliedPermissions(opts, &bytes.Buffer{}, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: `{"policy_plan":{"deployment_identity":{}}}`}))
+
+		require.ErrorIs(t, err, errPlanPermDecl)
+	})
+
+	t.Run("構造の input が object でなければ落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		r := appliedResources()
+		r[0] = stateRes("terraform_data.policy_structures[0]", typeTerraformData, map[string]any{"input": []any{appliedDoc}})
+		out, err := run(t, r, appliedResponses(appliedDoc))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out, "NG  構造の input が object ではない")
+	})
+
+	t.Run("実際の本文と state の本文が同じでも、構造と違えば落ちる（照らすのは構造）", func(t *testing.T) {
+		t.Parallel()
+
+		other := map[string]any{"Version": "2012-10-17", "Statement": []any{}}
+		r := appliedResources()
+		r[1] = stateRes("aws_iam_policy.governance_read_3[0]", typeManagedPolicy, map[string]any{"arn": appliedPolicyARN, "name": appliedPolicyName, "policy": jsonOf(other)})
+		out, err := run(t, r, appliedResponses(other))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out, "NG  policy "+appliedPolicyName+": 種類=本文が構造と違う（実際の既定の版）")
+	})
+
+	t.Run("apply-identity にだけ実際の付与が無ければ落ち、各 role を1回ずつ照会する", func(t *testing.T) {
+		t.Parallel()
+
+		resp := appliedResponses(appliedDoc)
+		resp[jsonKey("iam", "list-attached-role-policies", "--role-name", "tabp-admin-ci-apply-identity")] = okResult(`{"AttachedPolicies":[]}`)
+		f := &fakeAWS{t: t, responses: resp}
+
+		var out bytes.Buffer
+
+		err := checkAppliedPermissions(opts, &out, verifyDeps(f, map[string]string{appliedStatePath: appliedState(appliedResources()...), appliedDeclPath: appliedDecl}))
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Contains(t, out.String(), "NG  role tabp-admin-ci-apply-identity の policy "+appliedPolicyName+": 種類=実際の付与が無い")
+		assert.Contains(t, out.String(), "ok  role tabp-admin-ci-plan に policy "+appliedPolicyName+" が付いている")
+
+		for _, role := range []string{"tabp-admin-ci-plan", "tabp-admin-ci-apply-identity"} {
+			assert.Len(t, slices.DeleteFunc(slices.Clone(f.calls), func(c string) bool { return c != jsonKey("iam", "list-attached-role-policies", "--role-name", role) }), 1, role+" の付与を1回だけ照会する")
+		}
 	})
 
 	t.Run("宣言を読めなければ errPlanPermDecl", func(t *testing.T) {

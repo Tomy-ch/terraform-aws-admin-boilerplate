@@ -35,7 +35,7 @@ func Test_appliedCommand(t *testing.T) {
 	assert.Equal(t, []string{"applied-permissions", "-state", appliedStateFile, "-decl", "decl.json", "-project=tabp", "-region=ap-northeast-1"}, args)
 
 	_, _, err = appliedCommand("/repo", []string{"tabp"})
-	require.Error(t, err, "operand が2つでなければ起動しない")
+	require.ErrorIs(t, err, errUsage, "operand が2つでなければ起動しない")
 }
 
 func Test_ciAppliedPermissionsStep(t *testing.T) {
@@ -146,4 +146,51 @@ func Test_ciRunApplied(t *testing.T) {
 
 	err = ciRunApplied(ciState{Project: "tabp", Region: "x"}, d, os.Stdout, "tmp/ci-permissions", "decl.json")
 	require.ErrorIs(t, err, errRegionMalformed)
+}
+
+func Test_ciAppliedPermissions_finish(t *testing.T) {
+	t.Parallel()
+
+	t.Run("apply と upload が済み、apply の後の権限の段だけが走らなければ、finish が段で落とし failure=applied を書く", func(t *testing.T) {
+		t.Parallel()
+		f := newFlow(t, nil)
+		f.state = filepath.Join(filepath.Dir(f.state), "admin-identity.json")
+		require.NoError(t, f.step("ci-prepare", "-mode", ciModeApply, "-project", "tabp", "-env", "admin", "-root", "identity",
+			"-profile", "tabp-admin-ci-apply", "-base", f.base, "-header", f.header, "-state", f.state))
+		require.NoError(t, f.step("ci-init", "-state", f.state))
+		_ = f.step("ci-plan", "-state", f.state)
+		_ = f.step("ci-policy", "-state", f.state, "-work", "tmp/ci-policy", "-policy", f.policy, "-decl", fileWith(t, "{}"), "-layer", fileWith(t, "{}"), "-namespace", "plan.p")
+		_ = f.step("ci-bootstrap-close", "-state", f.state)
+		require.NoError(t, f.step("ci-apply", "-state", f.state, "-timeout", "5s"))
+		require.NoError(t, f.step("ci-upload", "-state", f.state))
+
+		err := f.step("ci-finish", "-state", f.state)
+
+		require.ErrorIs(t, err, errCINotEstablished)
+		assert.Equal(t, 2, exitCode(err))
+		assert.Contains(t, err.Error(), "失敗の段: "+stageAppliedPermissions)
+		assert.Contains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure=applied\n")
+	})
+
+	for name, c := range map[string]struct {
+		rc       string
+		want     error
+		wantCode int
+	}{
+		"bootstrap-check が 1（権限がずれている）なら、判定として終了コード 1": {"1", errCIFailed, 1},
+		"bootstrap-check が 2（確かめられない）なら、判定に届かず終了コード 2": {"2", errCINotEstablished, 2},
+	} {
+		t.Run(name+"、failure=applied を書く", func(t *testing.T) {
+			t.Parallel()
+			f := newFlow(t, map[string]string{stepCIAppliedPermissions + ".rc": c.rc})
+
+			err := f.all(ciModeApply, "identity")
+
+			require.ErrorIs(t, err, c.want)
+			assert.Equal(t, c.wantCode, exitCode(err))
+			assert.Contains(t, err.Error(), "失敗の段: "+stageAppliedPermissions)
+			assert.Contains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure=applied\n")
+			assert.Contains(t, f.calls(), stepCIStateJSON, "apply の後に state を読む")
+		})
+	}
 }
