@@ -1955,8 +1955,8 @@ locals {
       Resource  = local.image_registry_replica_repository_arn
       Condition = local.replica_read_tag_condition["image-registry"]
     },
-    # destroy の後の残存の照合は、region のすべての repository の名前を読んでから接頭辞で絞る。常駐の repository の Deny も、
-    # この一覧は拒まない。
+    # destroy 後の残存照合は、名前を指定せずに repository を一覧し、応答を複製名の接頭辞で絞る。
+    # 常駐の repository を保護する Deny は、NotAction で ecr:DescribeRepositories を除く（決定23）。
     { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/*" },
     # 複数の種類の policy が拒むとき、AWS が報せる理由は1つで、どれかは決まっていない。許可が無いと、複製の repository policy の
     # 明示の Deny が拒んだことを見分けられない。

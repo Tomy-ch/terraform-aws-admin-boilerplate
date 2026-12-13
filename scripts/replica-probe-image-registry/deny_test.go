@@ -81,8 +81,8 @@ func Test_deny(t *testing.T) {
 		"常駐の名前の形の role の読み取りが、Deny が無く role が無いことで失敗する": {
 			map[string]replicatest.Result{"iam get-role " + residentRole: cliError("NoSuchEntity", "GetRole")}, "認可を通った",
 		},
-		"常駐の名前の形の一覧が拒まれる": {
-			map[string]replicatest.Result{listCall: identityDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories")}, "一覧の要求が、拒まれた",
+		"常駐の名前の形を指定した describe-repositories が拒まれる": {
+			map[string]replicatest.Result{listCall: identityDeny("AccessDeniedException", "DescribeRepositories", "ecr:DescribeRepositories")}, "describe-repositories の要求が、拒まれた",
 		},
 	} {
 		t.Run(name+"なら NG", func(t *testing.T) {
