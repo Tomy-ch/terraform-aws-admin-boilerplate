@@ -1280,7 +1280,9 @@ split_boundaries := [
 	split_boundary_rc(audit_gd_boundary_address, "tabp-admin-ci-boundary-audit-evidence-guardduty", audit_gd_boundary_arn),
 ]
 
-pair_write(roles, arns) := {"Effect": "Allow", "Action": ["iam:CreateRole", "iam:PutRolePermissionsBoundary"], "Resource": roles, "Condition": {"StringEquals": {"iam:PermissionsBoundary": arns}}}
+pair_manage_actions := ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+
+pair_write(roles, arns) := {"Effect": "Allow", "Action": pair_manage_actions, "Resource": roles, "Condition": {"StringEquals": {"iam:PermissionsBoundary": arns}}}
 
 # 段1: 組ごとの文で、[旧, その組の新] を条件にする。
 split_audit_evidence := array.concat(
@@ -1378,4 +1380,21 @@ test_violation_audit_pair_without_put_boundary if {
 	msgs := split_messages(replace(split_audit_evidence, 1, s))
 	some m in msgs
 	contains(m, "への iam:putrolepermissionsboundary を許す boundary が []")
+}
+
+# 条件に別のキーが加わった文は、その条件を満たさない要求を許さないので、組の boundary の許可に数えない。
+test_violation_audit_pair_with_extra_condition if {
+	base := pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn])
+	s := object.union(base, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, audit_cfg_boundary_arn], "aws:PrincipalAccount": "999999999999"}}})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "を許す boundary が []")
+}
+
+# 削除を落とすと、旧い boundary の role も新しい boundary の role も消せなくなる。
+test_violation_audit_pair_without_delete if {
+	s := object.union(pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), {"Action": [a | some a in pair_manage_actions; a != "iam:DeleteRole"]})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "への iam:deleterole を許す boundary が []")
 }
