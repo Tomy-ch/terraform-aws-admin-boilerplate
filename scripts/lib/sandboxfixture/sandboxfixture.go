@@ -279,10 +279,6 @@ updates:
         "do_not_enforce_on_create": false,
         "required_status_checks": [
           {
-            "context": "deploy-source-check",
-            "integration_id": 15368
-          },
-          {
             "context": "deploy-source-check-admin",
             "integration_id": 15368
           },
