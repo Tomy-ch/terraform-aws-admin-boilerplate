@@ -1680,7 +1680,7 @@ locals {
         {
           Sid       = "ReadAuditReplicaResources"
           Effect    = "Allow"
-          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
+          Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
           Resource  = local.audit_evidence_replica_monitor_arns
           Condition = local.replica_read_tag_condition["audit-evidence"]
         },
@@ -1951,13 +1951,13 @@ locals {
     {
       Sid       = "ReadImageReplicaRepositories"
       Effect    = "Allow"
-      Action    = ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
+      Action    = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
       Resource  = local.image_registry_replica_repository_arn
       Condition = local.replica_read_tag_condition["image-registry"]
     },
-    # destroy の後の残存の照合は、region のすべての repository の名前を読んでから接頭辞で絞る。常駐の repository の Deny も、
-    # この一覧は拒まない。
-    { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/*" },
+    # destroy の後の残存の照合は、名前を指定しない一覧を読んでから接頭辞で絞る。名前を指定しない要求の評価対象はこの検査からは
+    # 特定できないので、常駐の repository の Deny も、この一覧は拒まない。
+    { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = local.image_registry_replica_repository_arn },
     # 複数の種類の policy が拒むとき、AWS が報せる理由は1つで、どれかは決まっていない。許可が無いと、複製の repository policy の
     # 明示の Deny が拒んだことを見分けられない。
     { Sid = "ProbeImageReplicaRepositoryDeny", Effect = "Allow", Action = ["ecr:BatchDeleteImage", "ecr:PutImage"], Resource = local.image_registry_replica_repository_arn, Condition = local.replica_key_tag_condition["image-registry"] },
@@ -2050,8 +2050,8 @@ locals {
       Sid    = "ReadFindingReplicaResources"
       Effect = "Allow"
       Action = [
-        "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource",
-        "sqs:GetQueueAttributes", "sqs:ListQueueTags",
+        "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
+        "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
       ]
       Resource  = local.security_tooling_replica_resource_arns
       Condition = local.replica_read_tag_condition["security-tooling"]

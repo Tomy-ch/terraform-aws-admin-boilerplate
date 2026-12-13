@@ -549,20 +549,10 @@ alarm_listing(s) if {
 	resources(s) == [alarm_listing_arn]
 }
 
-# policies.tf の ListRepositories の文に限って、届くと読まない。
-repository_listing_arn := sprintf("arn:%s:ecr:%s:%s:repository/*", [partition, region, account])
-
-repository_listing(s) if {
-	only_listing(actions(s))
-	resources(s) == [repository_listing_arn]
-	unconditioned(s)
-}
-
 deny contains msg if {
 	is_string(project)
 	some s in allows
 	not alarm_listing(s)
-	not repository_listing(s)
 	some r in resources(s)
 	reaches_resident(r)
 	msg := sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が、常駐の名前（%s-）に届きます", [cfg.policy, r, project])
@@ -964,7 +954,7 @@ page_expected("audit-evidence", 2, prefix) := {
 	statement(["cloudtrail:DescribeTrails"], ["*"], {}),
 	statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {}),
 	statement(["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], monitors, resource_tag_condition("audit-evidence", prefix)),
-	statement(["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"], monitors, read_tag_condition("audit-evidence", prefix)),
+	statement(["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"], monitors, read_tag_condition("audit-evidence", prefix)),
 } if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	log_group := sprintf("arn:%s:logs:%s:%s:log-group:%s-access-log", [partition, region, account, name])
@@ -1016,8 +1006,8 @@ page_expected("image-registry", 0, prefix) := {
 		],
 		[repositories], resource_tag_condition("image-registry", prefix),
 	),
-	statement(["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
-	statement(["ecr:DescribeRepositories"], [repository_listing_arn], {}),
+	statement(["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
+	statement(["ecr:DescribeRepositories"], [repositories], {}),
 	statement(["ecr:BatchDeleteImage", "ecr:PutImage"], [repositories], resource_tag_condition("image-registry", prefix)),
 	statement(["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles], {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
 	statement(role_read_actions, [roles], read_tag_condition("image-registry", prefix)),
@@ -1121,8 +1111,8 @@ page_expected("security-tooling", 0, prefix) := {
 	),
 	statement(
 		[
-			"cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource",
-			"sqs:GetQueueAttributes", "sqs:ListQueueTags",
+			"cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes",
+			"sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags",
 		],
 		array.concat([rule, queue, topic], alarms), read_tag_condition("security-tooling", prefix),
 	),
