@@ -2797,6 +2797,59 @@ func Test_retryReplication(t *testing.T) {
 		assert.NotContains(t, out.String(), auditLA+"/GuardDuty")
 	})
 
+	t.Run("候補の記録は job を作る前にでき、状態を持たない版だけを入れる", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		secKey := "AWSLogs/" + auditSecurity + "/GuardDuty/us-east-1/2026/12/13/s.jsonl.gz"
+		f.responses[gdListVersionsFor(auditSecurity)] = ok(`{"IsTruncated":false,"Versions":[{"Key":"` + secKey + `","VersionId":"s1","Size":3,"IsLatest":true}]}`)
+		f.responses["s3api head-object --bucket "+gdRetry(auditLanding)+" --key "+secKey+" --version-id s1"] = ok(`{"ReplicationStatus":"COMPLETED"}`)
+		f.responses[gdHeadFinding0] = ok(`{"ReplicationStatus":"COMPLETED"}`)
+		term, out := tty("tabp\n")
+		written := map[string]string{}
+		c := backfillClient(f)
+		inner := c.aws
+		c.aws = func(args ...string) awsResult {
+			if slices.Contains(args, "create-job") {
+				assert.JSONEq(t, backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"`+gdFindingKey+`","versionId":"v1"}]`), written[strings.TrimPrefix(gdCandidates, "tmp/setup/")], "create-job の時点で候補の記録ができている")
+			}
+
+			return inner(args...)
+		}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), c, term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "AWSLogs/<security>/GuardDuty/us-east-1/2026/12/13/s.jsonl.gz（version s1、現行）: 複製の状態 COMPLETED")
+		assert.Contains(t, out.String(), "（version v0、非現行）: 複製の状態 COMPLETED")
+		assert.Equal(t, []string{backfillCreate}, f.writes())
+	})
+
+	t.Run("どの prefix にも版が無ければ、確認を求めず記録も job も作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = gdNoVersions()
+		term, out := tty("")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "の版（0 件）")
+		assert.Contains(t, out.String(), "複製の状態を持たない版はありません。job は作りません")
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("1ページ目に候補が在っても、続きのページを読めなければ記録も job も作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":3,"IsLatest":true}]}`)
+		f.responses[gdListVersionsFor(auditLA)+" --key-marker "+gdFindingKey+" --version-id-marker v1"] = fail(t, "An error occurred (InternalError) when calling the ListObjectVersions operation")
+		term, _ := tty("tabp\n")
+		written := map[string]string{}
+		err := retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
 	t.Run("break-glass の role のセッションでなければ、版を読まず job を作らずに errPrecondition", func(t *testing.T) {
 		t.Parallel()
 
@@ -4277,6 +4330,14 @@ const gdRun = "20261126T000000.000000000Z"
 
 var gdCandidatesJSON = `{"landing":"` + gdRetry(auditLanding) + `","run":"` + gdRun + `","candidates":[{"key":"` + gdFindingKey + `","versionId":"v1"},{"key":"` + gdFindingKey + `","versionId":"v0"}]}`
 
+// gdCandidateList は、gdCandidatesJSON の候補の列。
+var gdCandidateList = `[{"key":"` + gdFindingKey + `","versionId":"v1"},{"key":"` + gdFindingKey + `","versionId":"v0"}]`
+
+// backfillRecordJSON は、受けの Bucket・起動の識別子・候補の列（JSON）から組む候補の記録。
+func backfillRecordJSON(landing, run, candidates string) string {
+	return `{"landing":"` + landing + `","run":"` + run + `","candidates":` + candidates + `}`
+}
+
 // gdBackfillCheckWorld は、backfill の job が Complete で、候補の2版が COMPLETED になり保管庫に保持付きの replica が在る世界。
 func gdBackfillCheckWorld(t *testing.T) map[string]awsResult {
 	t.Helper()
@@ -4370,8 +4431,19 @@ func Test_listLandingVersions(t *testing.T) {
 		first := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`)
 		toB := ok(`{"IsTruncated":true,"NextKeyMarker":"b","NextVersionIdMarker":"vb","Versions":[]}`)
 		backToA := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`)
-		_, _, err := run(t, world(first, map[string]awsResult{page2: toB, page3: backToA}))
+		_, f, err := run(t, world(first, map[string]awsResult{page2: toB, page3: backToA}))
 		require.ErrorIs(t, err, errAWSResponse)
+		assert.Contains(t, f.joined(), page2)
+		assert.Contains(t, f.joined(), page3)
+		assert.Equal(t, 1, strings.Count(strings.Join(f.joined(), "\n"), page2), "戻った印で続きを再び要求しない")
+	})
+
+	t.Run("続きの key の印が欠ければ、続きを要求せずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		_, f, err := run(t, world(ok(`{"IsTruncated":true,"NextVersionIdMarker":"v1","Versions":[]}`), nil))
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, strings.Join(f.joined(), "\n"), "--key-marker")
 	})
 
 	t.Run("続きの version ID の印が欠ければ errAWSResponse", func(t *testing.T) {
@@ -4539,8 +4611,13 @@ func Test_checkGuardDutyBackfill(t *testing.T) {
 		"replica が無い":       {gdHeadReplica0, notFound, "（version v0）の replica が保管庫に在り、Object Lock の保持を持つ（在る false"},
 		"保管庫の版が replica でない": {gdHeadReplica, func(*testing.T) awsResult {
 			return ok(`{"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`)
-		}, "（version v1）の replica が保管庫に在り"},
-		"replica が保持を持たない": {gdHeadReplica, func(*testing.T) awsResult { return ok(`{"ReplicationStatus":"REPLICA"}`) }, "（version v1）の replica が保管庫に在り"},
+		}, "（version v1）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode COMPLIANCE、期限 2027-12-13T08:09:01+00:00）"},
+		"replica の mode が無い": {gdHeadReplica, func(*testing.T) awsResult {
+			return ok(`{"ReplicationStatus":"REPLICA","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`)
+		}, "（version v1）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode 、期限 2027-12-13T08:09:01+00:00）"},
+		"replica の期限が無い": {gdHeadReplica, func(*testing.T) awsResult {
+			return ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE"}`)
+		}, "（version v1）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode COMPLIANCE、期限 ）"},
 	}
 
 	for name, c := range ngs {
@@ -4573,9 +4650,11 @@ func Test_checkGuardDutyBackfill(t *testing.T) {
 	for name, files := range map[string]map[string]string{
 		"候補の記録が無い":         {},
 		"候補の記録が JSON でない":  {gdCandidates: "{"},
-		"候補が0件":            {gdCandidates: `{"landing":"` + gdRetry(auditLanding) + `","candidates":[]}`},
-		"別の受けの Bucket の記録": {gdCandidates: `{"landing":"other","candidates":[{"key":"k","versionId":"v"}]}`},
-		"version ID の無い候補": {gdCandidates: `{"landing":"` + gdRetry(auditLanding) + `","candidates":[{"key":"k"}]}`},
+		"候補が0件":            {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[]`)},
+		"別の受けの Bucket":     {gdCandidates: backfillRecordJSON("other", gdRun, gdCandidateList)},
+		"起動の識別子が無い":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), "", gdCandidateList)},
+		"key の無い候補":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"versionId":"v1"}]`)},
+		"version ID の無い候補": {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"k"}]`)},
 	} {
 		t.Run(name+"なら、版を読まずに errPrecondition", func(t *testing.T) {
 			t.Parallel()
@@ -4584,6 +4663,7 @@ func Test_checkGuardDutyBackfill(t *testing.T) {
 			err := checkGuardDutyBackfill(backfillOptions(files, nil), namedClient(f, headObjectRead), &bytes.Buffer{})
 			require.ErrorIs(t, err, errPrecondition)
 			assert.NotContains(t, f.ops(), "s3api head-object")
+			assert.NotContains(t, f.ops(), "s3control list-jobs")
 		})
 	}
 
@@ -4696,11 +4776,13 @@ func Test_readBackfillCandidates(t *testing.T) {
 	})
 
 	for name, files := range map[string]map[string]string{
-		"記録が無い":        {},
-		"JSON でない":     {gdCandidates: "{"},
-		"候補が0件":        {gdCandidates: `{"landing":"` + gdRetry(auditLanding) + `","candidates":[]}`},
-		"別の受けの Bucket": {gdCandidates: `{"landing":"other","candidates":[{"key":"k","versionId":"v"}]}`},
-		"key の無い候補":    {gdCandidates: `{"landing":"` + gdRetry(auditLanding) + `","candidates":[{"versionId":"v"}]}`},
+		"記録が無い":            {},
+		"JSON でない":         {gdCandidates: "{"},
+		"候補が0件":            {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[]`)},
+		"別の受けの Bucket":     {gdCandidates: backfillRecordJSON("other", gdRun, gdCandidateList)},
+		"起動の識別子が無い":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), "", gdCandidateList)},
+		"key の無い候補":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"versionId":"v1"}]`)},
+		"version ID の無い候補": {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"k"}]`)},
 	} {
 		t.Run(name+"なら errPrecondition", func(t *testing.T) {
 			t.Parallel()
