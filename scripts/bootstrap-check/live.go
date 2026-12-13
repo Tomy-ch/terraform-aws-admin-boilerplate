@@ -205,7 +205,6 @@ func reportDrift(out io.Writer, changes []planChange, n names) error {
 	return nil
 }
 
-// liveDriftOptions は live-drift の引数。
 type liveDriftOptions struct {
 	plan    string
 	project string

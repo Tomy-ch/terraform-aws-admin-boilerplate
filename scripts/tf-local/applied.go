@@ -144,9 +144,8 @@ func ciRunApplied(s ciState, d deps, stdout io.Writer, parent, decl string) erro
 	}
 }
 
-// appliedCommand は、bootstrap-check の applied-permissions を起動するコマンドです。bootstrap-check は make が build した
-// root の tmp/bin の下のもの。operand は project と region で、option の値として `-<名前>=<値>` の1つの引数にする。
-// 組み立てられなければ、起動せずに道具を起動できないとするコマンドを返す。
+// appliedCommand は、make が root の tmp/bin に build した bootstrap-check に、project と region の順で operand を渡します。
+// 組み立てられなければ、起動すると toolrun.ErrTool になるコマンドを返す。
 func appliedCommand(ctx context.Context, root string, operands []string) *exec.Cmd {
 	bin, err := filepath.Abs(filepath.Join(root, bootstrapCheckBin))
 	if err == nil && len(operands) != 2 {

@@ -171,8 +171,7 @@ func Test_missingExclusive(t *testing.T) {
 	assert.Contains(t, got, n.plan+" の "+typeRoleAttachments)
 }
 
-// liveFake は、role ごとに、inline に docs[role] の文書を、managed に managed[role] の名前（本文は文を持たない）を返す
-// IAM の読み取り。
+// liveHandler が返す managed policy の既定版には Statement の要素が無い。
 func liveHandler(n names, docs, managed map[string][]string) func(args []string) (awsResult, bool) {
 	roleOf := func(args []string) string {
 		i := slices.Index(args, "--role-name")
@@ -224,7 +223,6 @@ func liveHandler(n names, docs, managed map[string][]string) func(args []string)
 	}
 }
 
-// liveSource は、identityPlanChanges の plan の文書を、実際に付いている本文として返す材料。
 func liveSource(t *testing.T, n names) (map[string][]string, map[string][]string) {
 	t.Helper()
 
@@ -408,7 +406,6 @@ func Test_checkLivePermissions(t *testing.T) {
 
 		require.NotEmpty(t, role, "managed policy を持つ role がある")
 
-		// 同じ managed policy を付けている role は、どれもその本文を読めない。
 		name := managed[role][0]
 		failing := "arn:aws:iam::" + testAccount + ":policy/" + name
 		live := orElse(func(args []string) (awsResult, bool) {
@@ -677,7 +674,6 @@ func Test_checkLivePermissions_deferred(t *testing.T) {
 	denyWith := func(resource ...any) map[string]any {
 		return map[string]any{"Version": "2012-10-17", "Statement": []any{map[string]any{"Sid": "workloadread", "Effect": "Deny", "Action": "s3:GetObject", "Resource": resource}}}
 	}
-	// 対象の行は、plan の role の、allowed を期待する表の最初の行。
 	var target simRow
 
 	for _, g := range planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance) {

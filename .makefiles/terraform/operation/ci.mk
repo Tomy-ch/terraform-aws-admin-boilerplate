@@ -60,10 +60,8 @@ define CI_STEPS_PLAN
 -@$(call TF_LOCAL,ci-policy -state "$(call CI_STATE,$(2),$(3))" -work tmp/ci-policy -policy $(POLICY_PLAN_DIR) -decl $(POLICY_PLAN_DECL) -layer $(POLICY_LAYER_DECL) $(foreach ns,$(CI_POLICY_NAMESPACES),-namespace $(ns)))$(foreach m,$(CI_AFTER_POLICY),$(call $(m),$(2),$(3)))
 endef
 
-# $(1)=env $(2)=root。管理アカウントへの昇格の plan で、先行する apply の版の表を CI の role の実際の本文で評価する段
-# （tf-local の ci-live-permissions。deployment-identity/ADR-0201 決定26）。段が要るかは prepare が Pull Request の base
-# から決めて state に残し、finish がそれで落とす。導入前の版の plan に CI の変更が無いことを確かめる bootstrap-check を
-# build する。先頭の空行は、Policy の段の行の後に改行を置くためのもの。
+# $(1)=env $(2)=root。先頭の空行で Policy の段の行と分ける。段の契約は .makefiles/README.md の terraform/operation/ 節。
+# Pull Request の木の bootstrap-check は、導入前の版の plan に CI の policy と付与の変更が無いことを確かめるために build する。
 define CI_LIVE_PERMISSIONS
 
 -@$(call BUILD_SCRIPT_HOST,bootstrap-check)
@@ -210,9 +208,8 @@ ci-report-drift:
 ci-plan-admin-identity: CI_POLICY_NAMESPACES := $(POLICY_NAMESPACES_ADMIN_IDENTITY)
 ci-plan-admin-identity: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,plan)
 ci-plan-admin-identity: CI_AFTER_POLICY := CI_LIVE_PERMISSIONS CI_PERMISSIONS CI_BOOTSTRAP_CLOSE
-# prepare は、runner が付ける Pull Request の base（GITHUB_BASE_REF）が admin のデプロイブランチ（分岐の宣言）かで昇格かを決め、
-# 昇格なら直列化の promotion-lock の値（deploy-gate-admin が CI_LOCK_* で渡す）を要る。値はレシピに埋めず、字面のまま
-# 環境変数にして渡す。
+# 昇格の prepare には promotion-lock と Pull Request の base の値が要る。受け取った値はレシピに展開せず、字面のまま
+# 環境変数で渡す。
 ci-plan-admin-identity: export CI_PREPARE_PR_BASE_REF = $(call literal_value,GITHUB_BASE_REF)
 ci-plan-admin-identity: export CI_PREPARE_LOCK_RUN_ID = $(call literal_value,CI_LOCK_RUN_ID)
 ci-plan-admin-identity: export CI_PREPARE_LOCK_RUN_ATTEMPT = $(call literal_value,CI_LOCK_RUN_ATTEMPT)

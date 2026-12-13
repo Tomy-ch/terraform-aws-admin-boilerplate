@@ -21,18 +21,13 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// ci-live-permissions は、管理アカウントへの昇格の plan で、直列化の promotion-lock が名指した先行する apply の版の木を
-// 取り出し、その木の identity root を plan の role で plan して、その木の評価器で表の全行を CI の role の実際の本文に
-// 当てる段（deployment-identity/ADR-0201 決定26 の5・6）。昇格かどうかは Pull Request の base（ci-prepare の
-// -pr-base-ref）がその env のデプロイブランチかで決める。通常の昇格でこの段が通ったときだけ、権限の段は本文の決まらない policy の延期を許す。
+// ci-live-permissions は、管理アカウントへの通常の昇格で、promotion-lock が名指した先行する apply の版の表を、CI の role の
+// 実際の本文で評価する段。回復の扱いを含む契約は deployment-identity/ADR-0201 決定26 の5・6。
 
 const (
 	stageLivePermissions = "live-permissions"
 
-	// stepGitArchive は、FETCH_HEAD の木の tar を stdout へ書く。引数は固定。
-	stepGitArchive = "git-archive-fetch-head"
-	// stepLiveGoBuild は、取り出した木（作業ディレクトリの tree）の scripts で bootstrap-check を build し、作業ディレクトリの
-	// liveBin へ書く。引数は固定。
+	stepGitArchive  = "git-archive-fetch-head"
 	stepLiveGoBuild = "ci-live-go-build"
 	// stepCILivePermissions は、版の木から build した bootstrap-check の live-permissions。operand は project・region・
 	// run の ID・試行・版。
@@ -42,12 +37,9 @@ const (
 	// stepCILiveLegacy は、導入前の版の木から build した bootstrap-check の plan-permissions。operand は project と region。
 	stepCILiveLegacy = "bootstrap-check-live-legacy"
 
-	// liveBin は、版の木から build した bootstrap-check の、作業ディレクトリの中の名前。
-	liveBin = "bootstrap-check"
-	// liveDecl は、作業ディレクトリから見た、版の木の宣言。
+	liveBin  = "bootstrap-check"
 	liveDecl = "tree/conftest/plan/decl.json"
 
-	// permissionsAllowDeferral は、権限の段の bootstrap-check に -allow-deferral を渡す operand。
 	permissionsAllowDeferral = "allow-deferral"
 
 	lockModeNormal   = "normal"
@@ -75,7 +67,6 @@ type lockValues struct {
 	PRBaseSHA  string `json:"pr_base_sha"`
 }
 
-// present は、どれか1つでも値があること。
 func (l lockValues) present() bool {
 	return l != lockValues{}
 }
@@ -96,7 +87,6 @@ func (l lockValues) validate() error {
 	return nil
 }
 
-// lockFlags は、ci-prepare の promotion-lock の値の flag。
 func lockFlags(fs *flag.FlagSet, l *lockValues) {
 	fs.StringVar(&l.RunID, "lock-run-id", "", "")
 	fs.StringVar(&l.RunAttempt, "lock-run-attempt", "", "")
@@ -128,8 +118,8 @@ func deferralAllowed(s ciState) bool {
 	return s.Promotion && slices.Contains(s.Done, stageLivePermissions) && s.Lock.Mode == lockModeNormal
 }
 
-// ciLivePermissionsStep は ci-live-permissions です。昇格の plan でなければ何もしません。前の段が終わっていなければ
-// 何もしません。判定の失敗（期待と違う）と、評価できない失敗を分けて段の失敗に残します。
+// ciLivePermissionsStep は、昇格の plan で前の段が終わっているときだけ評価します。期待と違う失敗と、評価できない失敗を
+// 分けて段の失敗に残します。
 func ciLivePermissionsStep(args []string, d deps, stdout io.Writer) (string, error) {
 	var work string
 	statePath, err := ciStepArgs("ci-live-permissions", args, d, func(fs *flag.FlagSet) {
@@ -259,13 +249,12 @@ func runLegacy(s ciState, d deps, stdout io.Writer, work string) error {
 	return evaluatedAll(out)
 }
 
-// resultLine は、bootstrap-check の表の評価の結果の行（plan-permissions と live-permissions に共通）。評価器は区分と
-// NG の行の後に、この行を最後に1回だけ出す。
+// resultLine は成功の結果の行の形。出力全体の受け付けの条件は evaluatedAll が持つ。
 var resultLine = regexp.MustCompile(`^# 結果: ([1-9][0-9]*) 件のうち NG 0 件$`)
 
-// evaluatedAll は、評価器の出力の最後の行が、1件以上を評価して NG が0件の結果の行で、NG と SKIP の行が無いこと。
-// 終了コード 0 でも、結果の行が無い（空の出力、0件）か、結果の行と矛盾する行があれば、全行を評価して通ったとは
-// 言えないので評価できないとする。
+// evaluatedAll は、plan-permissions と live-permissions に共通する結果の出力を確かめます。終了コード 0 でも、区分の行に
+// 続く最後の行に「1件以上、NG 0 件」の結果の行が1つだけ要る。NG や SKIP の明細があれば、全行を評価して通ったとは
+// 扱わない。
 func evaluatedAll(out string) error {
 	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
 	for _, l := range lines {
@@ -434,7 +423,6 @@ func untar(data []byte, dir string) error {
 	return nil
 }
 
-// mkdirAllIn は、root の下に name のディレクトリを、親から順に作ります。
 func mkdirAllIn(root *os.Root, name string) error {
 	if name == "." {
 		return nil
@@ -506,10 +494,8 @@ func runQuiet(d deps, dir string, env []string, step string) error {
 	return nil
 }
 
-// liveToolCommand は、作業ディレクトリ dir（絶対パス）の liveBin を起動するコマンドです。liveBin は ciRunLive が、
-// promotion-lock の版の木から build したもの。step は stepCILivePermissions か stepCILiveLegacy で、option はリテラル、
-// 値は形を確かめた値を `-<名前>=<値>` の1つの引数にして option の値にだけ置く。組み立てられなければ、起動せずに道具を
-// 起動できないとするコマンドを返す。
+// liveToolCommand は、絶対パスの dir に ciRunLive が指定版の木から build した評価器を起動するコマンドです。operand の値は
+// 呼び出し側が確かめる。組み立てられなければ、起動すると toolrun.ErrTool になるコマンドを返す。
 func liveToolCommand(ctx context.Context, dir, step string, operands []string) *exec.Cmd {
 	if !filepath.IsAbs(dir) {
 		return errorCommand(ctx, xerrors.Newf("%s の作業ディレクトリ %q が絶対パスではない", step, dir))

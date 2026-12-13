@@ -311,8 +311,6 @@ func liveState(dir string) ciState {
 		Permissions: true, Promotion: true, Lock: goodLock(), Done: []string{stagePrepare, stageInit, stagePlan, stagePolicy}}
 }
 
-// 版の木の種類。treePost は評価器と構造の宣言を持つ導入後の版、treePre はどちらも持たない導入前の版、treeBroken は
-// 評価器だけを持たない版。
 const (
 	treePost = iota
 	treePre
@@ -338,7 +336,6 @@ func treeKnobs(t *testing.T, kind int) map[string]string {
 		stepCILivePermissions + ".out": liveResult, stepCILiveLegacy + ".out": liveResult}
 }
 
-// liveResult は、評価器が全行を評価して NG が0件のときの出力。
 const liveResult = "# S3 と IAM: ok 3 件、NG 0 件\n# 結果: 3 件のうち NG 0 件\n"
 
 func Test_liveGit(t *testing.T) {
@@ -426,7 +423,6 @@ func Test_livePlan(t *testing.T) {
 	}
 }
 
-// stepsOf は、calls.log の段の名前の並び。
 func stepsOf(t *testing.T, k string) []string {
 	t.Helper()
 
@@ -831,8 +827,7 @@ func Test_ciLivePermissionsStep(t *testing.T) {
 	})
 }
 
-// Test_ciLivePermissions_finish は、昇格の plan で必須の段が走らなかったときと、回復・非昇格の権限の段の起動引数を、
-// make の入口と同じ順の段で確かめる（deployment-identity/ADR-0201 決定26 の6）。
+// make の入口と同じ順で段を起動し、deployment-identity/ADR-0201 決定26 の6を確かめる。
 func Test_ciLivePermissions_finish(t *testing.T) {
 	t.Parallel()
 
