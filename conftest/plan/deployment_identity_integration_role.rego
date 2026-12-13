@@ -548,20 +548,10 @@ alarm_listing(s) if {
 	resources(s) == [alarm_listing_arn]
 }
 
-# policies.tf の ListRepositories の文に限って、届くと読まない。
-repository_listing_arn := sprintf("arn:%s:ecr:%s:%s:repository/*", [partition, region, account])
-
-repository_listing(s) if {
-	only_listing(actions(s))
-	resources(s) == [repository_listing_arn]
-	unconditioned(s)
-}
-
 deny contains msg if {
 	is_string(project)
 	some s in allows
 	not alarm_listing(s)
-	not repository_listing(s)
 	some r in resources(s)
 	reaches_resident(r)
 	msg := sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が、常駐の名前（%s-）に届きます", [cfg.policy, r, project])
@@ -1006,7 +996,7 @@ page_expected("image-registry", 0, prefix) := {
 		[repositories], resource_tag_condition("image-registry", prefix),
 	),
 	statement(["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
-	statement(["ecr:DescribeRepositories"], [repository_listing_arn], {}),
+	statement(["ecr:DescribeRepositories"], [repositories], {}),
 	statement(["ecr:BatchDeleteImage", "ecr:PutImage"], [repositories], {}),
 	statement(["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles], {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
 	statement(role_read_actions, [roles], read_tag_condition("image-registry", prefix)),
