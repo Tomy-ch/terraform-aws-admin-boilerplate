@@ -291,7 +291,7 @@ run "root_composes_like_the_fixture" {
   }
 
   assert {
-    condition     = local.publishers == toset(var.publishers) && local.sns_args.publishers == toset(var.publishers) && local.publisher_name_prefix == "${var.project}-"
+    condition     = local.sns_args.publishers == toset(var.publishers) && local.sns_args.publisher_name_prefix == "${var.project}-" && local.sns_args.name == run.fixture.topic_name
     error_message = "root の送り手か送り手の名前の接頭辞が、上の runs が本体の module に渡した値と違います。"
   }
 
@@ -301,6 +301,13 @@ run "root_composes_like_the_fixture" {
       services = { sns = [{ topic = run.fixture.topic_name, publishers = toset(var.publishers) }] }
     }
     error_message = "root の鍵の利用者が、上の run が modules/kms に渡した値と違います。"
+  }
+
+  # modules/sns は Topic Policy を出力しないので、root が渡す値（上の assert）と、それを渡した modules/sns の文書（run
+  # "home_topic_matches_modules_sns"）で照らす。
+  assert {
+    condition     = jsondecode(module.kms.key_policy) == jsondecode(run.fixture.copied_policies.home_key)
+    error_message = "root の provider の region の Key Policy が、fixture の写しと違います。"
   }
 
   assert {

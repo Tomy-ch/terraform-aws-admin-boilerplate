@@ -118,9 +118,9 @@ run "wires_like_the_usecase" {
   }
 
   assert {
-    condition = alltrue([for d in [aws_kms_key_policy.home.policy, aws_kms_key_policy.east.policy] : [
-      for st in jsondecode(d).Statement : st.Principal.AWS if st.Sid == "RolesViaSns0"
-    ] == [[aws_iam_role.heartbeat.arn]]])
+    condition = alltrue([for k, d in { "ap-northeast-1" = aws_kms_key_policy.home.policy, "us-east-1" = aws_kms_key_policy.east.policy } : distinct(flatten([
+      for st in jsondecode(d).Statement : st.Principal.AWS if st.Effect == "Allow" && try(st.Condition.StringEquals["kms:ViaService"], "") == "sns.${k}.amazonaws.com"
+    ])) == tolist([aws_iam_role.heartbeat.arn])])
     error_message = "2つの Key Policy の SNS 経由の文の principal が、心拍の role だけではありません。"
   }
 
