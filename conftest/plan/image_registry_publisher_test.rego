@@ -267,6 +267,14 @@ test_violation_boundary_alias_of_other_kms_instance if {
 	repo := rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"})
 	split := [key_policy_at(sprintf("%s[0]", [kms])), alias_at(sprintf("%s[1]", [kms]), "alias/tabp-dev-ecr")]
 	count(pub05_of(fixture.plan(array.concat([repo, publisher(valid_publisher)], split)))) == 1
+	count(pub05_of(fixture.plan([repo, publisher(valid_publisher), key_alias("alias/tabp-dev-ecr")]))) == 1
+}
+
+# 対照: 添字付きでも、Key Policy と alias が同じ instance に在れば読む。
+test_pass_boundary_alias_of_same_kms_instance if {
+	repo := rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"})
+	same := [key_policy_at(sprintf("%s[0]", [kms])), alias_at(sprintf("%s[0]", [kms]), "alias/tabp-dev-ecr")]
+	count(pub05_of(fixture.plan(array.concat([repo, publisher(valid_publisher)], same)))) == 0
 }
 
 # 別の子 module の alias は、鍵の alias の代わりにならない。並んでも鍵の alias だけを読む。
