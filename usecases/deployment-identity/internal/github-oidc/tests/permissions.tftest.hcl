@@ -2385,7 +2385,7 @@ run "policy_length_outside_admin" {
   variables {
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2762,7 +2762,7 @@ run "policy_length_outside_admin_aws" {
   variables {
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -4994,7 +4994,7 @@ run "no_governance_in_log_archive" {
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -5244,7 +5244,7 @@ run "audit_evidence_in_log_archive" {
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -5357,8 +5357,8 @@ run "audit_evidence_in_log_archive" {
       jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
         [
           { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an"] },
-          { Sid = "LandingObjects", Effect = "Allow", Action = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/*"] },
-          { Sid = "ReplicateToVault", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/*"] },
+          { Sid = "LandingObjects", Effect = "Allow", Action = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/*"] },
+          { Sid = "ReplicateToVault", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/111111111111/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/123456789012/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/333333333333/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/444444444444/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/555555555555/GuardDuty/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/666666666666/GuardDuty/*"] },
           {
             Sid       = "UseKeysViaS3"
             Effect    = "Allow"
@@ -5394,10 +5394,16 @@ run "audit_evidence_in_log_archive" {
         ]
         "audit-evidence-guardduty" = [
           ["s3:ListBucket", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an-x"],
-          ["s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/999999999999/GuardDuty/x"],
-          ["s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty"],
+          ["s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an-x/AWSLogs/222222222222/GuardDuty/x"],
+          ["s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs-other/x"],
+          ["s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs"],
           ["s3:GetObjectVersionForReplication", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an/AWSLogs/x"],
           ["s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty-other/x"],
+          ["s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/999999999999/GuardDuty/x"],
+          ["s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty"],
+          ["s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/CloudTrail/x"],
+          ["s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/x/222222222222/GuardDuty/y"],
+          ["s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/x"],
           ["s3:ReplicateObject", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/111111111111/Config/x"],
           ["s3:InitiateReplication", "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/222222222222/GuardDuty/x"],
         ]
@@ -5447,7 +5453,7 @@ run "audit_evidence_config_sources_only" {
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111"] }
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = [] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -5470,7 +5476,7 @@ run "audit_evidence_guardduty_source_only" {
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = [], guardduty_account_id = "222222222222" }
+    audit_evidence_sources       = { config_account_ids = [], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -5493,7 +5499,7 @@ run "audit_evidence_without_sources" {
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = [] }
+    audit_evidence_sources       = { config_account_ids = [], guardduty_finding_account_ids = [] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -6060,7 +6066,7 @@ run "storage_permissions_in_log_archive" {
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
     state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn               = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"

@@ -74,7 +74,7 @@ module "deployment_identity_log_archive" {
 
   project                = "tabp"
   env                    = "log-archive"
-  audit_evidence_sources = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_account_id = "222222222222" }
+  audit_evidence_sources = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
   github = {
     owner         = "Tomy-ch"
     owner_id      = "182787471"

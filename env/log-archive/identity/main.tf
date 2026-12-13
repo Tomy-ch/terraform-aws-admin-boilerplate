@@ -42,8 +42,8 @@ module "deployment_identity" {
   management_account_id   = data.aws_organizations_organization.this.master_account_id
   # audit-evidence の Config 用と GuardDuty 用の boundary の送信元（deployment-identity/ADR-0201 決定15）。
   audit_evidence_sources = {
-    config_account_ids   = [for e in local.config_source_envs : local.account_ids[e]]
-    guardduty_account_id = local.account_ids[local.guardduty_source_env]
+    config_account_ids            = [for e in local.config_source_envs : local.account_ids[e]]
+    guardduty_finding_account_ids = local.guardduty_finding_account_ids
   }
 }
 
@@ -55,8 +55,9 @@ data "aws_ssm_parameter" "account_ids" {
 locals {
   account_ids = merge(jsondecode(data.aws_ssm_parameter.account_ids.insecure_value), { admin = data.aws_organizations_organization.this.master_account_id })
   # workload root（env/log-archive/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が一致を見る。
-  config_source_envs   = ["admin", "security", "log-archive", "dev", "stg", "prd"]
-  guardduty_source_env = "security"
+  config_source_envs = ["admin", "security", "log-archive", "dev", "stg", "prd"]
+  # GuardDuty の finding の所属アカウント。workload root の writers.guardduty.finding_account_ids と同じ式（共有の一覧の全部）。
+  guardduty_finding_account_ids = toset(values(local.account_ids))
 }
 
 # repository-wide/ADR-0605 決定1。

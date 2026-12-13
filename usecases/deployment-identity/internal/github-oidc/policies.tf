@@ -677,7 +677,7 @@ locals {
   # Config 用と GuardDuty 用の boundary の Resource（決定15）。受けの Bucket と保管庫の名前は audit-evidence/ADR-0106 決定1 の規則から
   # 完全に組み、送信元の ID で保管庫の接頭辞を固定する。送信元が無い組は3文を置かない。apply の role の PutLandingReplication は
   # 上の pattern のまま使う。
-  audit_evidence_sources = coalesce(var.audit_evidence_sources, { config_account_ids = toset([]), guardduty_account_id = null })
+  audit_evidence_sources = coalesce(var.audit_evidence_sources, { config_account_ids = toset([]), guardduty_finding_account_ids = toset([]) })
   audit_evidence_bucket_arn = {
     for k in ["cfg", "gd", ""] : k => "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${k == "" ? "" : "${k}-"}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
   }
@@ -685,8 +685,8 @@ locals {
     config = length(local.audit_evidence_sources.config_account_ids) == 0 ? [] : [
       { landing = local.audit_evidence_bucket_arn["cfg"], objects = ["${local.audit_evidence_bucket_arn["cfg"]}/AWSLogs/*"], vault = [for a in sort(tolist(local.audit_evidence_sources.config_account_ids)) : "${local.audit_evidence_bucket_arn[""]}/AWSLogs/${a}/Config/*"] },
     ]
-    guardduty = local.audit_evidence_sources.guardduty_account_id == null ? [] : [
-      { landing = local.audit_evidence_bucket_arn["gd"], objects = ["${local.audit_evidence_bucket_arn["gd"]}/AWSLogs/${local.audit_evidence_sources.guardduty_account_id}/GuardDuty/*"], vault = ["${local.audit_evidence_bucket_arn[""]}/AWSLogs/${local.audit_evidence_sources.guardduty_account_id}/GuardDuty/*"] },
+    guardduty = length(local.audit_evidence_sources.guardduty_finding_account_ids) == 0 ? [] : [
+      { landing = local.audit_evidence_bucket_arn["gd"], objects = ["${local.audit_evidence_bucket_arn["gd"]}/AWSLogs/*"], vault = [for a in sort(tolist(local.audit_evidence_sources.guardduty_finding_account_ids)) : "${local.audit_evidence_bucket_arn[""]}/AWSLogs/${a}/GuardDuty/*"] },
     ]
   }
   # 組ごとの複製の role と Batch Replication の role（audit-evidence/ADR-0106 決定4・8）。

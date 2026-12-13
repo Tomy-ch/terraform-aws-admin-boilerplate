@@ -217,10 +217,10 @@ variable "log_archive_account_id" {
 }
 
 variable "audit_evidence_sources" {
-  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_account_id` は finding を書き出す GuardDuty の委任管理者の ID（null でよい）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合で、委任管理者を含む）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
   type = object({
-    config_account_ids   = set(string)
-    guardduty_account_id = optional(string)
+    config_account_ids            = set(string)
+    guardduty_finding_account_ids = set(string)
   })
   default = null
 
@@ -235,7 +235,7 @@ variable "audit_evidence_sources" {
   }
 
   validation {
-    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.guardduty_account_id == null || can(regex("^[0-9]{12}$", var.audit_evidence_sources.guardduty_account_id)), false)
-    error_message = "audit_evidence_sources.guardduty_account_id は、null か12桁のアカウント ID にしてください。"
+    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.guardduty_finding_account_ids != null && alltrue([for a in var.audit_evidence_sources.guardduty_finding_account_ids : can(regex("^[0-9]{12}$", a))]), false)
+    error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
   }
 }

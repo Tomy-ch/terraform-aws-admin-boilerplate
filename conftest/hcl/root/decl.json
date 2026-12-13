@@ -15,8 +15,7 @@
         "env/log-archive/identity"
       ],
       "names": {
-        "config_source_envs": "env_list",
-        "guardduty_source_env": "env"
+        "config_source_envs": "env_list"
       }
     }
   }

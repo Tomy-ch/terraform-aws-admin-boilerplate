@@ -68,7 +68,7 @@ apply の job と Pull Request の必須検査が両方の検査を走らせる�
   呼び出しは `RT101` が落とす（ここに置く usecase は `usecases` に置けないので、identity root は呼べない）
 - `shared_locals`: 同じ字面を持つべき locals の組。`dirs` は root のディレクトリ（2つ以上）、`names` は local の名前から値の種類
   （`env` か `env_list`）へ。log-archive の workload root と identity root が、audit-evidence の送信元の env
-  （`config_source_envs`・`guardduty_source_env`）を同じ字面で持つことを `RT301` が見る（deployment-identity/ADR-0201 決定15）。
+  （`config_source_envs`）を同じ字面で持つことを `RT301` が見る（deployment-identity/ADR-0201 決定15）。
   env の下に共有の module を置けない（ADR-0102 決定17）ので、2つの root に同じ一覧を書き、その一致をここで見る
 
 この宣言は Rego のほかに、CI の identity root の plan の入口と apply の入口の段 `ci-bootstrap-close`（`scripts/lib/bootstrapclose`）も読む。
