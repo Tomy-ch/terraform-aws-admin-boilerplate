@@ -42,3 +42,11 @@ setup-audit-evidence-guardduty-replication-retry:
 .PHONY: setup-audit-evidence-guardduty-replication-retry-check ## GuardDuty の受けの Bucket の複製の失敗の後: guardduty-replication-retry が作った最新の job が Complete で、失敗した task が無く、運んだ版が在る（PROFILE=<log-archive の read-only の profile>）
 setup-audit-evidence-guardduty-replication-retry-check:
 	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-retry-check,)
+
+.PHONY: setup-audit-evidence-guardduty-replication-backfill ## GuardDuty の複製のルールが無い間に届いた版の後: 受けの Bucket の、複製の状態を持たない版を版ごとに出してから、保管庫へ運ぶ S3 Batch Replication の job を作る（PROFILE=<log-archive の break-glass の role の profile>）
+setup-audit-evidence-guardduty-replication-backfill:
+	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-backfill,)
+
+.PHONY: setup-audit-evidence-guardduty-replication-backfill-check ## GuardDuty の複製のルールが無い間に届いた版の後: guardduty-replication-backfill が作った最新の job が Complete で、受けの Bucket の版ごとに複製の状態が COMPLETED で、保管庫の replica が Object Lock の保持を持つ（PROFILE=<log-archive の read-only の profile>）
+setup-audit-evidence-guardduty-replication-backfill-check:
+	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-backfill-check,)
