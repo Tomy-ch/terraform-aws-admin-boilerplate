@@ -78,8 +78,10 @@ run "receiver_matches_the_sender" {
   }
 
   # 照らした local をそのまま audit-evidence へ渡すこと（terraform test は module の引数を読めないので、字面で見る）。
+  # 引数の行はちょうど1つで、それが local をそのまま渡す行であること（コメントの中の写しや、組を組み直す object を落とす）。
+  # 組の取り違えは、apply の role の iam:PermissionsBoundary の条件（deployment-identity/ADR-0201 決定14・15）も拒む。
   assert {
-    condition     = length(regexall("(?m)^\\s*permissions_boundary_arns\\s*=\\s*local\\.audit_evidence_boundary_arns\\s*$", file("main.tf"))) == 1 && output.audit_evidence_permissions_boundary_arns != null
+    condition     = length(regexall("(?m)^\\s*permissions_boundary_arns\\s*=", file("main.tf"))) == 1 && length(regexall("(?m)^\\s*permissions_boundary_arns\\s*=\\s*local\\.audit_evidence_boundary_arns\\s*(#.*|//.*)?$", file("main.tf"))) == 1 && output.audit_evidence_permissions_boundary_arns != null
     error_message = "main.tf が、照らした local.audit_evidence_boundary_arns をそのまま audit-evidence の permissions_boundary_arns に渡していません。"
   }
 }

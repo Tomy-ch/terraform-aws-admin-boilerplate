@@ -150,6 +150,10 @@ run "guardduty_key_policy_wiring" {
   command = plan
 
   variables {
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::123456789012:policy/alt-config-boundary"
+      guardduty = "arn:aws:iam::123456789012:policy/alt-guardduty-boundary"
+    }
     writers = {
       cloudtrail_organization_trail = {
         trail_name         = "tabp-org"
@@ -208,7 +212,7 @@ run "guardduty_key_policy_wiring" {
   }
 
   assert {
-    condition     = module.guardduty_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"]
+    condition     = module.guardduty_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/alt-guardduty-boundary", "arn:aws:iam::123456789012:policy/alt-guardduty-boundary"]
     error_message = "GuardDuty の組だけを作るときに、その2つの role が permissions_boundary_arns.guardduty を持っていません。"
   }
 }
@@ -216,13 +220,21 @@ run "guardduty_key_policy_wiring" {
 run "guardduty_absent" {
   command = plan
 
+  # 既定の変数と違う ARN を渡し、各 role が入力に追従することを見る（固定値の直書きを落とす）。
+  variables {
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::123456789012:policy/alt-config-boundary"
+      guardduty = "arn:aws:iam::123456789012:policy/alt-guardduty-boundary"
+    }
+  }
+
   assert {
     condition     = length([for s in jsondecode(module.archive_key.key_policy).Statement : s if s.Sid == "GuardDutyEncrypt"]) == 0
     error_message = "writers.guardduty を渡さないのに、証跡の鍵に GuardDuty の文が出ています。"
   }
 
   assert {
-    condition     = module.config_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"] && length(module.guardduty_landing) == 0
+    condition     = module.config_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/alt-config-boundary", "arn:aws:iam::123456789012:policy/alt-config-boundary"] && length(module.guardduty_landing) == 0
     error_message = "Config の組だけを作るときに、その2つの role が permissions_boundary_arns.config を持っていないか、GuardDuty の組を置いています。"
   }
 }
