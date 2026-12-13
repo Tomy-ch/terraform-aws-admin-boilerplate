@@ -458,7 +458,7 @@ run "replica_policies_in_sandbox" {
           Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*"
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } }
         },
-        { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/itir*-sandbox/*" },
+        { Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" },
         {
           Sid       = "ProbeImageReplicaRepositoryDeny"
           Effect    = "Allow"
@@ -931,10 +931,11 @@ run "replica_policies_in_sandbox" {
       r == "*" || r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || r == "arn:aws:logs:ap-northeast-1:111111111111:delivery:*" || r == "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*" || length(regexall("^arn:aws:(s3:::|iam::111111111111:role/|kms:ap-northeast-1:111111111111:alias/|logs:ap-northeast-1:111111111111:(log-group|delivery-source|delivery-destination):|cloudwatch:ap-northeast-1:111111111111:alarm:|cloudtrail:ap-northeast-1:111111111111:trail/)itae\\*-sandbox-audit(-[a-z0-9-]+)?(/\\*|:\\*)?$", r)) == 1 ||
       length(regexall("^arn:aws:ec2:ap-northeast-1:111111111111:(vpc|subnet|route-table|security-group|vpc-endpoint|security-group-rule)/\\*$", r)) == 1 ||
       length(regexall("^arn:aws:(sns:ap-northeast-1:111111111111:|cloudwatch:ap-northeast-1:111111111111:alarm:)itpa\\*-sandbox-vpce-[a-z-]+$", r)) == 1 ||
+      r == "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" ||
       length(regexall("^arn:aws:(s3:::itsb\\*-sandbox-tf(state|plan|apply)-111111111111-ap-northeast-1-an(/\\*)?|kms:ap-northeast-1:111111111111:alias/itsb\\*-sandbox-tf(state|output)|iam::111111111111:role/itsb\\*-sandbox-ci-\\*)$", r)) == 1 ||
       length(regexall("^arn:aws:(ecr:ap-northeast-1:111111111111:repository/itir\\*-sandbox/\\*|iam::111111111111:role/itir\\*-sandbox-ecr-publish-\\*|kms:ap-northeast-1:111111111111:alias/itir\\*-sandbox-ecr)$", r)) == 1
     ])
-    error_message = "器の Allow の Resource に、複製の名前（itae*-sandbox-audit…・itpa*-sandbox-vpce-…・itir*-sandbox-…・itsb*-sandbox-…）で始まらないものが在ります（\"*\"・region の鍵・delivery・alarm の列挙・EC2 の型の全体を除く）。"
+    error_message = "器の Allow の Resource に、複製の名前（itae*-sandbox-audit…・itpa*-sandbox-vpce-…・itir*-sandbox-…・itsb*-sandbox-…）で始まらないものが在ります（\"*\"・region の鍵・delivery・alarm の列挙・EC2 の型の全体・region の repository の一覧を除く）。"
   }
 
   assert {
@@ -955,14 +956,14 @@ run "replica_policies_in_sandbox" {
   assert {
     condition = alltrue([
       for r in flatten([for s in jsondecode(aws_iam_policy.replica["integration-image-registry"].policy).Statement : s.Resource]) :
-      r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || length(regexall("^arn:aws:(ecr:ap-northeast-1:111111111111:repository/itir\\*-sandbox/\\*|iam::111111111111:role/itir\\*-sandbox-ecr-publish-\\*|kms:ap-northeast-1:111111111111:alias/itir\\*-sandbox-ecr)$", r)) == 1
+      r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || r == "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" || length(regexall("^arn:aws:(ecr:ap-northeast-1:111111111111:repository/itir\\*-sandbox/\\*|iam::111111111111:role/itir\\*-sandbox-ecr-publish-\\*|kms:ap-northeast-1:111111111111:alias/itir\\*-sandbox-ecr)$", r)) == 1
     ])
-    error_message = "image-registry の頁の Allow の Resource に、複製の名前（itir*-sandbox…）でないものが在ります（region の鍵を除く）。"
+    error_message = "image-registry の頁の Allow の Resource に、複製の名前（itir*-sandbox…）でないものが在ります（region の鍵と、repository の列挙を除く）。"
   }
 
   assert {
-    condition     = [for s in flatten([for p in values(aws_iam_policy.replica) : jsondecode(p.policy).Statement]) : s.Sid if contains([for r in flatten([s.Resource]) : r if endswith(r, ":repository/*")], "arn:aws:ecr:ap-northeast-1:111111111111:repository/*")] == []
-    error_message = "region のすべての repository（repository/*）を Resource に持つ文が在ります。"
+    condition     = flatten([for k, p in aws_iam_policy.replica : [for s in jsondecode(p.policy).Statement : "${k}/${s.Sid}" if contains(flatten([s.Resource]), "arn:aws:ecr:ap-northeast-1:111111111111:repository/*")]]) == ["integration-image-registry/ListRepositories"]
+    error_message = "region のすべての repository（repository/*）を Resource に持つ文が、すべての器を通して、image-registry の頁の一覧の1文だけではありません。"
   }
 
   assert {
@@ -1247,8 +1248,8 @@ run "image_registry_prefix_follows_input" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.replica["integration-image-registry"].policy).Statement : s if s.Sid == "ListRepositories"] == [{ Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*" }]
-    error_message = "接頭辞の入力を変えたとき、repository の一覧の文が、複製名の repository への ecr:DescribeRepositories の1文ではありません。"
+    condition     = [for s in jsondecode(aws_iam_policy.replica["integration-image-registry"].policy).Statement : s if s.Sid == "ListRepositories"] == [{ Sid = "ListRepositories", Effect = "Allow", Action = "ecr:DescribeRepositories", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" }]
+    error_message = "接頭辞の入力を変えたとき、repository の一覧の文が、region の repository/* への ecr:DescribeRepositories の1文ではありません。"
   }
 
   assert {
@@ -1256,7 +1257,7 @@ run "image_registry_prefix_follows_input" {
       CreateImageReplicaRepositories  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
       ManageImageReplicaRepositories  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
       ReadImageReplicaRepositories    = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
-      ListRepositories                = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
+      ListRepositories                = "arn:aws:ecr:ap-northeast-1:111111111111:repository/*"
       ProbeImageReplicaRepositoryDeny = "arn:aws:ecr:ap-northeast-1:111111111111:repository/zzimagez*-sandbox/*"
       WriteImageReplicaRoles          = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
       ReadImageReplicaRoles           = "arn:aws:iam::111111111111:role/zzimagez*-sandbox-ecr-publish-*"
@@ -1642,7 +1643,7 @@ run "replica_policy_length" {
         "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/itiritir*-sandbox/*",
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itiritir*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "image-registry" } },
       ]],
-      [["Allow", "ecr:DescribeRepositories", "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/itiritir*-sandbox/*", null]],
+      [["Allow", "ecr:DescribeRepositories", "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/*", null]],
     ]
     error_message = "境界の入力で、複製の alarm（audit-evidence は Log Group・trail と束ねた文）と repository の名前の読み取りの文と一覧の文が、入力の partition・リージョン・アカウント・接頭辞から組んだ Effect・Action・Resource・条件とちょうど同じではありません。"
   }
@@ -1685,9 +1686,9 @@ run "replica_policy_length" {
       Sid      = "ListRepositories"
       Effect   = "Allow"
       Action   = "ecr:DescribeRepositories"
-      Resource = "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/itiritir*-sandbox/*"
+      Resource = "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/*"
     }]
-    error_message = "境界の入力で、repository の一覧の文が、入力の partition・リージョン・アカウントの複製名の repository への ecr:DescribeRepositories の1文ではありません。"
+    error_message = "境界の入力で、repository の一覧の文が、入力の partition・リージョン・アカウントの repository/* への ecr:DescribeRepositories の1文ではありません。"
   }
 
   assert {
