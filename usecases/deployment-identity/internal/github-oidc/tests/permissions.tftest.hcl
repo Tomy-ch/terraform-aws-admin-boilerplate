@@ -1414,6 +1414,12 @@ run "policies" {
     error_message = "委任管理者の指定の読み取りの customer managed policy の名前が <name_prefix>-ci-governance-read-3 になっていません。"
   }
 
+  # CI の権限の確かめが、本文が plan で決まらないときに構造を代わりに読む。
+  assert {
+    condition     = length(terraform_data.policy_structures) == 1 && aws_iam_policy.governance_read_3[0].policy == jsonencode(terraform_data.policy_structures[0].input.governance_read_3) && keys(terraform_data.policy_structures[0].input) == ["governance_read_3"]
+    error_message = "policy_structures が管理アカウントで1つではないか、governance-read-3 の本文が構造を jsonencode したものと違うか、構造の key が governance_read_3 だけではありません。"
+  }
+
   assert {
     condition = jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement == [
       { Sid = "OrganizationsListDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
@@ -4065,6 +4071,11 @@ run "no_governance_in_dev" {
   command = apply
 
   # access-analyzer の Action（wildcard を含む）を許す Allow の文の全体を、どの policy に在るかを数えて比べる。
+  assert {
+    condition     = length(terraform_data.policy_structures) == 0
+    error_message = "管理アカウントの外に policy_structures があります。"
+  }
+
   assert {
     condition = sort(flatten([for d in concat(
       [for p in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_3, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2] : p.policy],

@@ -70,6 +70,7 @@ add module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment
 add module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.governance_read[0]
 add module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.governance_read_3[0]
 add module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.members[0]
+add module.deployment_identity.module.github_oidc.terraform_data.policy_structures[0]
 add module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.manage
 add module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.plan_workload_read
 add module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.plan_workload_read_2

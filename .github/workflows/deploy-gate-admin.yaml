@@ -529,6 +529,11 @@ jobs:
         env:
           CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
           CI_PR: ${{ github.event.pull_request.number }}
+          CI_LOCK_RUN_ID: ${{ needs.deploy-source-check-admin.outputs.apply-run-id }}
+          CI_LOCK_RUN_ATTEMPT: ${{ needs.deploy-source-check-admin.outputs.apply-run-attempt }}
+          CI_LOCK_HEAD_SHA: ${{ needs.deploy-source-check-admin.outputs.apply-head-sha }}
+          CI_LOCK_MODE: ${{ needs.deploy-source-check-admin.outputs.mode }}
+          CI_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: make ci-plan-admin-identity RUNNER_MODE=host
 
   # required の context。本体の failure・cancelled・skipped を成功として数えない（README.md の「plan の job」）。

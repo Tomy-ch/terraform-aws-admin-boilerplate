@@ -170,6 +170,12 @@
       "aws_vpc_endpoint"
     ],
     "deployment_identity": {
+      "policy_structures": {
+        "structure": "module.deployment_identity.module.github_oidc.terraform_data.policy_structures[0]",
+        "policies": {
+          "governance_read_3": {"address": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3[0]", "roles": ["plan", "apply-identity"]}
+        }
+      },
       "module": "module.deployment_identity.",
       "organization_analyzer": {
         "name_suffix": "-organization-external",
