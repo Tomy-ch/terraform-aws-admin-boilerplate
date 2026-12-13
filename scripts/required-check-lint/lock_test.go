@@ -86,11 +86,14 @@ func Test_lockFindings(t *testing.T) {
 		"plan の job が needs を持たない": {
 			from: "    needs: [deploy-source-check-admin, detect-infra-code]\n    steps:\n      - run: make ci-plan-admin-workload", to: "    steps:\n      - run: make ci-plan-admin-workload", want: "plan の job `run-plan-admin-workload` の needs に",
 		},
+		"make の引数の順を変えた plan の job が受付を待たない": {
+			from: "    needs: [deploy-source-check-admin, detect-infra-code]\n    steps:\n      - run: make ci-plan-admin-identity RUNNER_MODE=host", to: "    needs: detect-infra-code\n    steps:\n      - run: make RUNNER_MODE=host ci-plan-admin-identity", want: "plan の job `run-plan-admin-identity` の needs に",
+		},
 		"ready_for_review を外す": {
-			from: ", ready_for_review", to: "", want: "ready_for_review",
+			from: ", ready_for_review", to: "", want: "（無いもの: ready_for_review）",
 		},
 		"converted_to_draft を外す": {
-			from: ", converted_to_draft", to: "", want: "converted_to_draft",
+			from: ", converted_to_draft", to: "", want: "（無いもの: converted_to_draft）",
 		},
 	} {
 		t.Run(name+"と違反", func(t *testing.T) {
@@ -114,6 +117,7 @@ func Test_lockFindings(t *testing.T) {
 		got := messages(lockFindings([]wfDoc{parsed(t, "wf/deploy-gate-admin.yaml", src)}))
 		assert.Contains(t, got, "の step がありません")
 		assert.Contains(t, got, "plan の job `run-plan-admin-identity` の needs に")
+		assert.Contains(t, got, "plan の job `run-plan-admin-workload` の needs に")
 	})
 }
 
@@ -137,10 +141,34 @@ func Test_lockStepFindings(t *testing.T) {
 			from: "        id: promotion-lock\n", to: "        id: other\n", want: "の step の id を `promotion-lock` に",
 		},
 		"受付の step の出力先の env を外す": {
-			from: "          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n", to: "          OTHER: x\n", want: "の env に `PROMOTION_LOCK_FILE` を置いて",
+			from: "          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n", to: "          OTHER: x\n", want: "名前が `promotion-lock.json` のファイルを指す `PROMOTION_LOCK_FILE`",
 		},
 		"受付の step を外す": {
 			from: "        run: make promotion-lock-gate RUNNER_MODE=host\n", to: "        run: make other RUNNER_MODE=host\n", want: "`make promotion-lock-gate RUNNER_MODE=host` の step がありません",
+		},
+		"受付の出力先と artifact の path を、同じ別の名前にする": {
+			from: "          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n", to: "          PROMOTION_LOCK_FILE: other.json\n", want: "名前が `promotion-lock.json` のファイルを指す",
+		},
+		"受付の出力先を null にする": {
+			from: "          PROMOTION_LOCK_FILE: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n", to: "          PROMOTION_LOCK_FILE: null\n", want: "名前が `promotion-lock.json` のファイルを指す",
+		},
+		"artifact の with を外す": {
+			from: "        with:\n          name: promotion-lock-${{ github.run_attempt }}\n          path: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n          if-no-files-found: error\n", to: "", want: "受付の artifact の name は",
+		},
+		"受付の step が2つ": {
+			from: "        run: make promotion-lock-gate RUNNER_MODE=host\n", to: "        run: make promotion-lock-gate RUNNER_MODE=host\n      - run: make promotion-lock-gate RUNNER_MODE=host\n", want: "の step が2つあります",
+		},
+		"artifact の step に if を置く": {
+			from: "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n", to: "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n        if: false\n", want: "受付の artifact の step に if: を置けません",
+		},
+		"artifact の step に continue-on-error を置く": {
+			from: "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n", to: "        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7\n        continue-on-error: true\n", want: "受付の artifact の step に continue-on-error: を置けません",
+		},
+		"artifact の step が2つ": {
+			from: "          if-no-files-found: error\n", to: "          if-no-files-found: error\n      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n        with:\n          name: promotion-lock-${{ github.run_attempt }}\n          path: ${{ runner.temp }}/promotion-lock/promotion-lock.json\n          if-no-files-found: error\n", want: "ちょうど1つ要ります（実際: 2）",
+		},
+		"artifact の step を受付の step の前に置く": {
+			from: "      - run: make deploy-source-check RUNNER_MODE=host\n", to: "      - run: make deploy-source-check RUNNER_MODE=host\n      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9\n        with:\n          name: x\n", want: "受付の step の後に置いてください",
 		},
 		"受付の step に continue-on-error を置く": {
 			from: "        id: promotion-lock\n", to: "        id: promotion-lock\n        continue-on-error: true\n", want: "continue-on-error: を置けません",
@@ -173,17 +201,25 @@ func Test_lockOutputFindings(t *testing.T) {
 		assert.Empty(t, got)
 	})
 
-	for name, c := range map[string]struct{ from, to string }{
-		"output を1つ外す":        {from: "      mode: ${{ steps.promotion-lock.outputs.mode }}\n", to: ""},
-		"output が別の step を写す": {from: "steps.promotion-lock.outputs.apply_run_id", to: "steps.other.outputs.apply_run_id"},
-	} {
-		t.Run(name+"と違反", func(t *testing.T) {
+	for name, step := range lockOutputs {
+		t.Run("output の "+name+" を外すと、その名前の違反（集約の経路でも）", func(t *testing.T) {
 			t.Parallel()
+			line := "      " + name + ": ${{ steps.promotion-lock.outputs." + step + " }}\n"
+			d := lockDoc(t, line, "")
 			var got []string
-			lockOutputFindings(lockDoc(t, c.from, c.to).jobs[0], func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
-			assert.Len(t, got, 1)
+			lockOutputFindings(d.jobs[0], func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
+			require.Len(t, got, 1)
+			assert.Contains(t, got[0], "`"+name+"`")
+			assert.Contains(t, messages(lockFindings([]wfDoc{d})), "outputs の `"+name+"`")
 		})
 	}
+
+	t.Run("output が別の step を写せば違反", func(t *testing.T) {
+		t.Parallel()
+		var got []string
+		lockOutputFindings(lockDoc(t, "steps.promotion-lock.outputs.apply_run_id", "steps.other.outputs.apply_run_id").jobs[0], func(_ int, format string, args ...any) { got = append(got, fmt.Sprintf(format, args...)) })
+		assert.Len(t, got, 1)
+	})
 }
 
 func Test_runsPlan(t *testing.T) {

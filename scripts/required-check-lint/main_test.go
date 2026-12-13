@@ -97,12 +97,20 @@ jobs:
 `,
 		"wf/deploy-gate-admin.yaml": `on:
   pull_request:
-    types: [opened, synchronize, reopened, edited]
+    types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
     branches: # branch-set: deploy-env:admin
       - 'admin'
 jobs:
   deploy-source-check-admin:
     runs-on: x
+    outputs:
+      pr: ${{ steps.promotion-lock.outputs.pr }}
+      head-sha: ${{ steps.promotion-lock.outputs.head_sha }}
+      base-sha: ${{ steps.promotion-lock.outputs.base_sha }}
+      apply-run-id: ${{ steps.promotion-lock.outputs.apply_run_id }}
+      apply-run-attempt: ${{ steps.promotion-lock.outputs.apply_run_attempt }}
+      apply-head-sha: ${{ steps.promotion-lock.outputs.apply_head_sha }}
+      mode: ${{ steps.promotion-lock.outputs.mode }}
     steps:
       - uses: actions/checkout@0000000000000000000000000000000000000000
         with:
@@ -113,6 +121,15 @@ jobs:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: make deploy-source-check RUNNER_MODE=host
+      - id: promotion-lock
+        env:
+          PROMOTION_LOCK_FILE: out/promotion-lock.json
+        run: make promotion-lock-gate RUNNER_MODE=host
+      - uses: actions/upload-artifact@0000000000000000000000000000000000000000
+        with:
+          name: promotion-lock-${{ github.run_attempt }}
+          path: out/promotion-lock.json
+          if-no-files-found: error
 `,
 		"wf/a.yaml": "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n",
 		"wf/b.yaml": "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n",

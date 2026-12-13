@@ -20,7 +20,8 @@ const (
 	lockRun      = "make promotion-lock-gate RUNNER_MODE=host"
 	lockEnvFile  = "PROMOTION_LOCK_FILE"
 	lockArtifact = "promotion-lock-${{ github.run_attempt }}"
-	lockPlanRun  = "make ci-plan-admin-"
+	// lockJSON は、merge の直前の照合が artifact の中に求めるファイルの名前（scripts/promotion-lock の lockFile）。
+	lockJSON = "promotion-lock.json"
 )
 
 // lockTypes は、受付の判定が draft の状態にも依るので、admin の gate の pull_request の types に足すもの。
@@ -83,6 +84,9 @@ func lockStepFindings(job wfJob, add func(int, string, ...any)) {
 			if lockAt >= 0 {
 				add(r.Line, "`%s` の step が2つあります", lockRun)
 			}
+			if uploads > 0 {
+				add(r.Line, "受付の artifact を上げる step は、受付の step の後に置いてください")
+			}
 			lockAt = i
 			if _, id := lookup(st, "id"); id == nil || id.Value != lockStepID {
 				add(r.Line, "`%s` の step の id を `%s` にしてください。job の outputs がこの id を読みます", lockRun, lockStepID)
@@ -93,16 +97,21 @@ func lockStepFindings(job wfJob, add func(int, string, ...any)) {
 				}
 			}
 			_, env := lookup(st, "env")
-			if _, v := lookup(env, lockEnvFile); v != nil {
+			if _, v := lookup(env, lockEnvFile); v != nil && v.Kind == yaml.ScalarNode && v.Tag == "!!str" {
 				file = strings.TrimSpace(v.Value)
 			}
-			if file == "" {
-				add(r.Line, "`%s` の step の env に `%s` を置いてください", lockRun, lockEnvFile)
+			if file == "" || filepath.Base(file) != lockJSON {
+				add(r.Line, "`%s` の step の env に、名前が `%s` のファイルを指す `%s` を置いてください。merge の直前の照合がその名前で読みます", lockRun, lockJSON, lockEnvFile)
+				file = ""
 			}
 			continue
 		}
 		_, u := lookup(st, "uses")
-		if u == nil || !strings.HasPrefix(u.Value, "actions/upload-artifact@") || lockAt < 0 || i < lockAt {
+		if u == nil || !strings.HasPrefix(u.Value, "actions/upload-artifact@") {
+			continue
+		}
+		if lockAt < 0 || i < lockAt {
+			uploads++
 			continue
 		}
 		uploads++
@@ -110,7 +119,7 @@ func lockStepFindings(job wfJob, add func(int, string, ...any)) {
 		if _, name := lookup(with, "name"); name == nil || strings.TrimSpace(name.Value) != lockArtifact {
 			add(u.Line, "受付の artifact の name は `%s` にしてください。merge の直前の照合が attempt ごとの名前で引きます", lockArtifact)
 		}
-		if _, path := lookup(with, "path"); path == nil || file == "" || strings.TrimSpace(path.Value) != file {
+		if _, path := lookup(with, "path"); path == nil || path.Kind != yaml.ScalarNode || path.Tag != "!!str" || file == "" || strings.TrimSpace(path.Value) != file {
 			add(u.Line, "受付の artifact の path は、受付の step の `%s` と同じ値にしてください", lockEnvFile)
 		}
 		if _, nf := lookup(with, "if-no-files-found"); nf == nil || strings.TrimSpace(nf.Value) != "error" {
@@ -141,14 +150,8 @@ func lockOutputFindings(job wfJob, add func(int, string, ...any)) {
 	}
 }
 
-// runsPlan は、job の step が admin の plan の入口（make ci-plan-admin-*）を走らせるかを返します。
+// runsPlan は、job が admin の plan の入口（plan-admin-*）を走らせるかを、plan の判定の検査と同じ読み方（planEntries）で
+// 返します。
 func runsPlan(j wfJob) bool {
-	_, steps := j.get("steps")
-	if steps == nil {
-		return false
-	}
-	return slices.ContainsFunc(steps.Content, func(st *yaml.Node) bool {
-		_, r := lookup(st, "run")
-		return r != nil && strings.HasPrefix(strings.TrimSpace(r.Value), lockPlanRun)
-	})
+	return slices.ContainsFunc(planEntries(j), func(e string) bool { return strings.HasPrefix(e, "plan-admin-") })
 }
