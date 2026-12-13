@@ -2639,15 +2639,6 @@ run "policy_length_aws" {
   state_key = "policy_length_aws"
 
   variables {
-    organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = {}
-      organizational_unit_arns = {}
-      policy_arns              = {}
-      policy_types             = []
-    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2886,15 +2877,6 @@ run "policy_length_outside_admin_aws" {
   }
 
   variables {
-    organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = {}
-      organizational_unit_arns = {}
-      policy_arns              = {}
-      policy_types             = []
-    }
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
     bootstrap_read_role          = null

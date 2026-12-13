@@ -165,10 +165,10 @@ locals {
   # メンバーアカウントの ID は作るまで決まらない。
   org_account_arns = ["${local.org_arn_prefix}:account/o-*/*"]
   # 既存の OU・アカウント・policy は、organization-baseline の出力の完全な ARN で読む（決定4）。
-  # 並びは key の順（values）。sort は1要素でも plan で決まらないと列の全体を決めないので使わない。
-  org_existing_ous                         = values(try(var.organization.organizational_unit_arns, {}))
-  org_existing_account                     = concat(compact([try(var.organization.management_account_arn, null)]), values(try(var.organization.member_account_arns, {})))
-  org_existing_policy                      = values(try(var.organization.policy_arns, {}))
+  # 並びは key の順（values）。sort と try は、1要素でも plan で決まらないと全体を決めないので使わない。
+  org_existing_ous                         = var.organization == null ? [] : values(var.organization.organizational_unit_arns)
+  org_existing_account                     = var.organization == null ? [] : concat([var.organization.management_account_arn], values(var.organization.member_account_arns))
+  org_existing_policy                      = var.organization == null ? [] : values(var.organization.policy_arns)
   member_account_emails_parameter_arn      = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/member-account-emails"
   identity_center_principals_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/identity-center-principals"
   # アカウントの ID の一覧は、organization-baseline が parameter に書き、RAM で組織へ共有する（repository-wide/ADR-0605）。
