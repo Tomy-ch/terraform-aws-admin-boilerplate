@@ -51,9 +51,9 @@ func Test_runs(t *testing.T) {
 	t.Run("2頁目で total_count が変われば読み切れない", func(t *testing.T) {
 		t.Parallel()
 		g := &paged{pages: map[string]string{
-			testBase + "/actions/workflows/" + applyWorkflow + "/runs?per_page=100": `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
-			"https://api.test/next": `{"total_count": 3, "workflow_runs": [` + runRow(2) + `]}`,
-		}}
+			firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+			nextPage:  `{"total_count": 3, "workflow_runs": [` + runRow(2) + `]}`,
+		}, links: map[string]string{firstPage: nextPage}}
 		_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
 		require.ErrorIs(t, err, errAPI)
 	})
@@ -80,16 +80,32 @@ func Test_runs(t *testing.T) {
 
 	t.Run("Link が指す次の頁をたどって全件を読む", func(t *testing.T) {
 		t.Parallel()
-		first := testBase + "/actions/workflows/" + applyWorkflow + "/runs?per_page=100"
 		g := &paged{pages: map[string]string{
-			first:                   `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
-			"https://api.test/next": `{"total_count": 2, "workflow_runs": [` + runRow(2) + `]}`,
-		}}
+			firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+			nextPage:  `{"total_count": 2, "workflow_runs": [` + runRow(2) + `]}`,
+		}, links: map[string]string{firstPage: nextPage}}
 		rs, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
 		require.NoError(t, err)
 		assert.Equal(t, []int64{1, 2}, []int64{rs[0].ID, rs[1].ID})
-		assert.Equal(t, []string{first, "https://api.test/next"}, g.calls)
+		assert.Equal(t, []string{firstPage, nextPage}, g.calls)
 	})
+
+	for name, g := range map[string]*paged{
+		"次の頁が別の一覧の URL": {pages: map[string]string{firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`}, links: map[string]string{firstPage: "https://evil.test/x"}},
+		"次の頁が既に読んだ URL": {pages: map[string]string{firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`}, links: map[string]string{firstPage: firstPage}},
+		"行の無い頁が次の頁を示す":  {pages: map[string]string{firstPage: `{"total_count": 1, "workflow_runs": []}`, nextPage: `{"total_count": 1, "workflow_runs": [` + runRow(1) + `]}`}, links: map[string]string{firstPage: nextPage}},
+		"頁をまたいで同じ run が重なる": {pages: map[string]string{
+			firstPage: `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+			nextPage:  `{"total_count": 2, "workflow_runs": [` + runRow(1) + `]}`,
+		}, links: map[string]string{firstPage: nextPage}},
+	} {
+		t.Run(name+"なら読み切れない", func(t *testing.T) {
+			t.Parallel()
+			_, err := runs(api{g: g, base: testBase}, applyWorkflow, url.Values{})
+			require.ErrorIs(t, err, errAPI)
+			assert.NotContains(t, g.calls, "https://evil.test/x", "別の URL へ token を送らない")
+		})
+	}
 }
 
 func Test_latestApply(t *testing.T) {
@@ -257,6 +273,14 @@ func Test_recoveryApproved(t *testing.T) {
 		})
 	}
 
+	t.Run("run-name を読めない承認の run が在れば読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		w.approvals = []approval{{id: 1, title: "", actor: testOwner}}
+		_, err := recoveryApproved(w.api(), testOwner, failed, baseSHA, testPR, headSHA)
+		require.ErrorIs(t, err, errAPI)
+	})
+
 	t.Run("同じ5つの承認が2つなら受け付けない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
@@ -306,9 +330,15 @@ func Test_noActiveApply(t *testing.T) {
 	}
 }
 
-// paged は、URL ごとの頁を返す getter。最初の頁（next でない URL）だけが、次の頁 https://api.test/next を持つ。
+// firstPage と nextPage は、apply の run の一覧の1頁目と2頁目の URL。
+const firstPage = testBase + "/actions/workflows/" + applyWorkflow + "/runs?per_page=100"
+
+const nextPage = testBase + "/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100"
+
+// paged は、URL ごとの頁を返す getter。links に在る URL の頁は、その値を次の頁として返す。
 type paged struct {
 	pages map[string]string
+	links map[string]string
 	calls []string
 }
 
@@ -318,11 +348,7 @@ func (p *paged) get(u string) ([]byte, string, error) {
 	if !ok {
 		return nil, "", xerrors.Wrapf(errAPI, "想定外の URL %s", u)
 	}
-	next := ""
-	if u != "https://api.test/next" {
-		next = "https://api.test/next"
-	}
-	return []byte(body), next, nil
+	return []byte(body), p.links[u], nil
 }
 
 func runRow(id int) string {

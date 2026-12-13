@@ -2319,7 +2319,7 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, gateEnv
 		}
 		checks = append(checks, gated{jobs[i], applyGates[k]})
 	}
-	if gateEnv != "" && slices.ContainsFunc(jobs, func(j workflow.Job) bool { return runsGate(j, gate{marks: lockRun}) }) && !slices.Contains(needs(job), lockJobPrefix+gateEnv) {
+	if gateEnv != "" && slices.ContainsFunc(jobs, mentionsLock) && !slices.Contains(needs(job), lockJobPrefix+gateEnv) {
 		findings = append(findings, finding(job.Number, "plan の job の needs に、受付の job %s%s を置いてください。受付の前に plan を始めます", lockJobPrefix, gateEnv))
 	}
 	if len(detectors) == 0 {
@@ -2390,6 +2390,14 @@ func checkUpstream(job workflow.Job, jobs []workflow.Job, finding func(int, stri
 		}
 	}
 	return findings
+}
+
+// mentionsLock は、job がコメントの外で promotion-lock-gate に触れるかを返します。run: の値の書き方（引用符）に依らずに、
+// 受付の job が在ることを見つける。形そのものは、plan の job が待てば checkGateJob が見る。
+func mentionsLock(job workflow.Job) bool {
+	return slices.ContainsFunc(job.Lines, func(l workflow.Line) bool {
+		return !commentLine.MatchString(l.Text) && strings.Contains(l.Text, "promotion-lock-gate")
+	})
 }
 
 // allowedNeeds は、資格情報を取る job の needs に置ける job の形を、違反の文のために並べます。

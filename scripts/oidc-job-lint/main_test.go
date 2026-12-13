@@ -2182,6 +2182,15 @@ func Test_checkDetection(t *testing.T) {
 		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "needs の other-lock は")
 	})
 
+	t.Run("受付の job の run: を引用符で書いても、plan の job がそれを待たなければ違反", func(t *testing.T) {
+		t.Parallel()
+
+		quoted := slices.Clone(goodLock)
+		quoted[9] = "        run: 'make promotion-lock-gate RUNNER_MODE=host'"
+		src := strings.Replace(lockPlan(quoted...), "    needs: [infra-code-gate, deploy-source-check-admin]\n    if: ${{ needs.infra-code-gate.result == 'success' && needs.deploy-source-check-admin.result == 'success' }}\n", "    needs: infra-code-gate\n", 1)
+		assert.Contains(t, messages(checkDetection(jobOf(t, src, "plan-admin-identity"), infoOf(src).jobs, false, "admin", gomodules.Download{}, formatted)), "受付の job deploy-source-check-admin を置いてください")
+	})
+
 	t.Run("受付の job が在るのに plan の job がそれを待たなければ違反", func(t *testing.T) {
 		t.Parallel()
 

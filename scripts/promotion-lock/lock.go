@@ -4,6 +4,7 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -117,14 +118,22 @@ func tip(a api, branch string) (string, error) {
 	return ref.Object.SHA, nil
 }
 
-// runs は、workflow の run の一覧を、すべての頁を読んで返します。workflow_runs か total_count が無い応答、件数が
-// total_count と合わない応答、id・attempt・path の欠けた行は読み切れないとして失敗にする。
+// runs は、workflow の run の一覧を、すべての頁を読んで返します。次の読み切れない応答は失敗にする: workflow_runs か
+// total_count が無い、頁の間で total_count が変わる、同じ run が2回現れる、件数が total_count と合わない、次の頁の URL が
+// 同じ一覧の問いでない・既に読んだ URL である・行の無い頁や件数に達した後に次の頁がある、id・attempt・path・status の
+// 欠けた行。
 func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 	q.Set("per_page", "100")
 	path := "/actions/workflows/" + workflow + "/runs?" + q.Encode()
+	prefix := a.base + "/actions/workflows/" + workflow + "/runs?"
 	var all []workflowRun
+	seen, visited := map[int64]bool{}, map[string]bool{}
 	total := -1
 	for u := a.base + path; u != ""; {
+		if visited[u] || !strings.HasPrefix(u, prefix) {
+			return nil, xerrors.Wrapf(errAPI, "%s の次の頁の URL を使えません: %s", path, u)
+		}
+		visited[u] = true
 		var p runsPage
 		next, err := a.page(u, &p)
 		if err != nil {
@@ -134,16 +143,20 @@ func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 			return nil, xerrors.Wrapf(errAPI, "%s の run の一覧の形が違います", path)
 		}
 		total = *p.TotalCount
-		all = append(all, *p.Runs...)
+		for _, r := range *p.Runs {
+			if r.ID < 1 || r.RunAttempt < 1 || r.Path != ".github/workflows/"+workflow || r.Status == "" || seen[r.ID] {
+				return nil, xerrors.Wrapf(errAPI, "%s の run %d の記録が欠けているか重なっています", path, r.ID)
+			}
+			seen[r.ID] = true
+			all = append(all, r)
+		}
+		if next != "" && (len(*p.Runs) == 0 || len(all) >= total) {
+			return nil, xerrors.Wrapf(errAPI, "%s が、読み切った後か行の無い頁で次の頁を示します", path)
+		}
 		u = next
 	}
 	if total != len(all) {
 		return nil, xerrors.Wrapf(errAPI, "%s の run の一覧を読み切れません（%d 件のうち %d 件）", path, total, len(all))
-	}
-	for _, r := range all {
-		if r.ID < 1 || r.RunAttempt < 1 || r.Path != ".github/workflows/"+workflow || r.Status == "" {
-			return nil, xerrors.Wrapf(errAPI, "%s の run %d の記録が欠けています", path, r.ID)
-		}
 	}
 	return all, nil
 }
@@ -229,6 +242,9 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 	}
 	n := 0
 	for _, r := range rs {
+		if r.DisplayTitle == "" {
+			return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の run-name を読めません", r.ID)
+		}
 		m := recoveryTitle.FindStringSubmatch(r.DisplayTitle)
 		if m == nil || m[1] != base || m[2] != strconv.FormatInt(failed.RunID, 10) || m[3] != strconv.Itoa(failed.Attempt) ||
 			m[4] != strconv.Itoa(pr) || m[5] != head {
@@ -251,8 +267,8 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 }
 
 // noActiveApply は、apply の workflow に、完了していない run が無いことを確かめます（M4）。since 以降に作られた run を状態で
-// 絞らずに読み、各行の status を見る（状態ごとに分けて問うと、問いの間に状態を移った run を見落とす）。それより前に
-// 作られた run は、状態ごとの問いで拾う。
+// 絞らずに1つの一覧として読み、各行の status を見る（状態ごとに分けて問うと、問いの間に状態を移った run を見落とす）。
+// それより前に作られた run は、状態ごとの問いで、run が進む向きの順に拾う。
 func noActiveApply(a api, since string) error {
 	rs, err := runs(a, applyWorkflow, url.Values{"created": {">=" + since}})
 	if err != nil {
@@ -275,5 +291,6 @@ func noActiveApply(a api, since string) error {
 	return nil
 }
 
-// activeStatuses は、完了していない run の状態（GitHub の REST の status の値）。
-var activeStatuses = []string{"queued", "in_progress", "waiting", "requested", "pending"}
+// activeStatuses は、完了していない run の状態（GitHub の REST の status の値）を、run が進む向きの順に並べたもの。前から
+// 問えば、問いの間に先の状態へ進んだ run も後の問いで拾える。
+var activeStatuses = []string{"requested", "queued", "waiting", "pending", "in_progress"}

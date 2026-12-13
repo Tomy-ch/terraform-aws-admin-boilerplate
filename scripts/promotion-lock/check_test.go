@@ -371,10 +371,13 @@ func Test_jobSucceeded(t *testing.T) {
 	})
 
 	for name, body := range map[string]string{
-		"jobs が null":         `{"total_count": 0, "jobs": null}`,
-		"jobs が無い":            `{"total_count": 0}`,
-		"total_count が無い":     `{"jobs": []}`,
-		"件数が total_count と違う": `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
+		"jobs が null":               `{"total_count": 0, "jobs": null}`,
+		"jobs が無い":                  `{"total_count": 0}`,
+		"total_count が無い":           `{"jobs": []}`,
+		"件数が total_count と違う":       `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
+		"完了した job の conclusion が無い": `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "run_attempt": 1}]}`,
+		"job の run_attempt が無い":     `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "conclusion": "success"}]}`,
+		"job の name が無い":            `{"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
 	} {
 		t.Run(name+"なら読めない誤り", func(t *testing.T) {
 			t.Parallel()
@@ -427,12 +430,14 @@ func Test_readArtifact(t *testing.T) {
 	})
 
 	for name, body := range map[string]string{
-		"artifacts が null":    `{"total_count": 0, "artifacts": null}`,
-		"件数が total_count と違う": `{"total_count": 2, "artifacts": []}`,
-		"expired が無い":         `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "workflow_run": {"id": 700}}]}`,
-		"expired が null":      `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": null, "workflow_run": {"id": 700}}]}`,
-		"workflow_run が無い":    `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": false}]}`,
-		"id が無い":              `{"total_count": 1, "artifacts": [{"name": "promotion-lock-1", "expired": false, "workflow_run": {"id": 700}}]}`,
+		"artifacts が null":      `{"total_count": 0, "artifacts": null}`,
+		"件数が total_count と違う":   `{"total_count": 2, "artifacts": []}`,
+		"expired が無い":           `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "workflow_run": {"id": 700}}]}`,
+		"expired が null":        `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": null, "workflow_run": {"id": 700}}]}`,
+		"workflow_run が無い":      `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": false}]}`,
+		"id が無い":                `{"total_count": 1, "artifacts": [{"name": "promotion-lock-1", "expired": false, "workflow_run": {"id": 700}}]}`,
+		"name が無い":              `{"total_count": 1, "artifacts": [{"id": 9, "expired": false, "workflow_run": {"id": 700}}]}`,
+		"workflow_run の id が無い": `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": false, "workflow_run": {}}]}`,
 	} {
 		t.Run(name+"なら読めない誤り", func(t *testing.T) {
 			t.Parallel()

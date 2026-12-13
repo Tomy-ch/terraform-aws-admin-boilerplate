@@ -177,6 +177,9 @@ func jobSucceeded(a api, runID int64, attempt int, name string) (bool, error) {
 	}
 	n, ok := 0, false
 	for _, j := range *p.Jobs {
+		if j.Name == "" || j.RunAttempt < 1 || j.Status == "" || (j.Status == "completed" && j.Conclusion == "") {
+			return false, xerrors.Wrapf(errAPI, "%s の job の記録が欠けています", path)
+		}
 		if j.Name == name {
 			n++
 			ok = j.RunAttempt == attempt && j.Status == "completed" && j.Conclusion == "success"
@@ -209,7 +212,7 @@ func readArtifact(a api, runID int64, attempt int) (verdict, error) {
 		return verdict{}, xerrors.Wrapf(errLock, "M1: run %d の artifact %s がちょうど1つではありません（%d 件）", runID, name, len(*list.Artifacts))
 	}
 	art := (*list.Artifacts)[0]
-	if art.ID < 1 || art.Expired == nil || art.WorkflowRun == nil {
+	if art.ID < 1 || art.Name == "" || art.Expired == nil || art.WorkflowRun == nil || art.WorkflowRun.ID < 1 {
 		return verdict{}, xerrors.Wrapf(errAPI, "run %d の artifact %s の記録が欠けています", runID, name)
 	}
 	if art.Name != name || *art.Expired || art.WorkflowRun.ID != runID {

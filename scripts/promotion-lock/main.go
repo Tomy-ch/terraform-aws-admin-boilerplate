@@ -38,9 +38,9 @@ const (
 	codeownersRel = ".github/CODEOWNERS"
 )
 
-// activeWindow は、M4 で状態を絞らずに読む apply の run の作成の幅。GitHub は24時間を超えて待つ job を取り消し、1つの
-// job の実行を6時間までに限る。
-const activeWindow = 30 * time.Hour
+// activeWindow は、M4 で状態を絞らずに読む apply の run の作成の幅。GitHub は workflow の run の実行を35日までに限る。
+// 再実行がそれより前に作られた run に及ぶ場合は、状態ごとの問いだけが拾う（ADR-0603 の保証しないこと）。
+const activeWindow = 35 * 24 * time.Hour
 
 var (
 	errUsage = xerrors.New("入力が誤っています")
