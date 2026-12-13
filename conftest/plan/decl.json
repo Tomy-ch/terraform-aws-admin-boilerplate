@@ -647,6 +647,10 @@
         "audit_evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
         "image_registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
         "image_registry_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
+      },
+      "organization_trail": {
+        "region": "ap-northeast-1",
+        "name": "tabp-organization"
       }
     },
     "security_group_ingress": {
