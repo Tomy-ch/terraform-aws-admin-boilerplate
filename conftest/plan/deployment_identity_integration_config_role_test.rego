@@ -393,6 +393,8 @@ test_violation_statement_outside_list if {
 		["ReadConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*"}],
 		["ManageConfigRecorders", {"Resource": array.concat(recorder, ["arn:aws:config:ap-east-1:111111111111:configuration-recorder/itab*-sandbox/*"])}],
 		["ReadConfigRecorders", {"Resource": ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*"]}],
+		# 既定で有効だが使わないリージョンを、recorder にだけ足した形。
+		["ManageConfigRecorders", {"Resource": array.concat(recorder, ["arn:aws:config:eu-west-1:111111111111:configuration-recorder/itab*-sandbox/*"])}],
 		["ReadConfigServiceLinkedRole", {"Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus", "iam:ListRoleTags"]}],
 		["ReadConfigServiceLinkedRole", {"Resource": "arn:aws:iam::111111111111:role/aws-service-role/*"}],
 		["ReadAbsentConfigServiceLinkedRole", {"Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"]}],
@@ -495,6 +497,14 @@ test_region_deny_follows_instance_region if {
 # opt-in のリージョンの instance では、使うリージョンは us-east-1 だけになる。
 test_region_deny_excludes_opt_in_instance_region if {
 	count(messages_for(region_input("ap-southeast-5", ["us-east-1"]))) == 0
+
+	# Deny を使うリージョンのまま、recorder の ARN にだけ opt-in の instance の region を足した形。
+	recorder_wide := [object.union(s, {"Resource": array.concat(s.Resource, ["arn:aws:config:ap-southeast-5:111111111111:configuration-recorder/itab*-sandbox/*"])}) |
+		some s in in_region("ap-southeast-5", ["us-east-1"])
+		s.Sid == "ManageConfigRecorders"
+	]
+	only_recorder := array.concat([s | some s in in_region("ap-southeast-5", ["us-east-1"]); s.Sid != "ManageConfigRecorders"], recorder_wide)
+	fixture.has(outside_message("ManageConfigRecorders"), messages_for(fixture.plan([role, policy(only_recorder), exclusive(role_name, []), inline_exclusive, region_plan("ap-southeast-5")])))
 	wide := messages_for(region_input("ap-southeast-5", ["ap-southeast-5", "us-east-1"]))
 	fixture.has(region_message("config:PutDeliveryChannel"), wide)
 	fixture.has(config_deny_12, wide)

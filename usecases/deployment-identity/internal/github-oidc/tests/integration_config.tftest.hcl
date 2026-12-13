@@ -433,4 +433,12 @@ run "config_deny_excludes_opt_in_region" {
     condition     = jsonencode([for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Condition if s.Sid == "DenyConfigOutsideRegions"]) == jsonencode([{ StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }])
     error_message = "opt-in の provider の region（ap-southeast-5）が、Config の Deny の使うリージョンに入っています。"
   }
+
+  assert {
+    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["ReadConfigRecorders", "ManageConfigRecorders"], s.Sid) }) == jsonencode({
+      ManageConfigRecorders = ["arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"]
+      ReadConfigRecorders   = ["arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"]
+    })
+    error_message = "opt-in の provider の region（ap-southeast-5）が、recorder の Allow の ARN に入っています。"
+  }
 }

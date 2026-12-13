@@ -1835,11 +1835,14 @@ test_violation_repository_probe_reaches_resident if {
 	}
 }
 
-# 拒否を確かめる文は、資源の tag の対で限る。条件を外す、IfExists にする、片方の key を外す、別の usecase や広い run の値にすると一覧の外。
+# 拒否を確かめる文は、資源の tag の対で限る。条件を外す、両方か片方を IfExists にする、片方の key を外す、別の usecase や広い run の値に
+# すると一覧の外。
 test_violation_repository_probe_without_resource_tags if {
 	every c in [
 		{},
 		{"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itir*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
+		{"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itir*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
+		{"StringLike": {"aws:ResourceTag/tabp:run": "itir*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
 		{"StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
 		{"StringLike": {"aws:ResourceTag/tabp:run": "itir*"}},
 		{"StringLike": {"aws:ResourceTag/tabp:run": "*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "image-registry"}},
