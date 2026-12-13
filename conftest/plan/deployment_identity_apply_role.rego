@@ -155,7 +155,12 @@ resources contains c.rc if {
 	well_formed_bootstrap
 	some c in lib.changes
 	in_scope(c.rc.address)
-	object.get(c.rc, "provider_name", "") != "terraform.io/builtin/terraform"
+	not state_only(c.rc)
+}
+
+state_only(rc) if {
+	rc.type == "terraform_data"
+	object.get(rc, "provider_name", "") == "terraform.io/builtin/terraform"
 }
 
 class_of(type) := types[type].class
