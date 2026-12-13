@@ -73,7 +73,7 @@ run "integration_role_in_sandbox" {
       sort(tolist(aws_iam_role_policies_exclusive.this["integration"].policy_names)),
       aws_iam_role_policy_attachments_exclusive.this["integration"].role_name,
       sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns)),
-    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
+    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
     error_message = "検証の role が、inline policy の integration と、usecase ごとの customer managed policy だけを持つ排他になっていません。"
   }
 
@@ -232,11 +232,9 @@ run "integration_role_in_sandbox" {
           Action   = "iam:TagRole"
           Resource = "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"
           Condition = {
-            StringLike                  = { "aws:RequestTag/tabp:run" = "itsb*" }
-            StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itsb*", "aws:ResourceTag/tabp:run" = "itsb*" }
+            StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend", "aws:ResourceTag/tabp:usecase" = "state-backend" }
             "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-            StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itsb*" }
-            StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
           }
         },
       ]
@@ -651,11 +649,9 @@ run "replica_prefix_follows_input" {
         ManageReplicaRoles = ["iam:DeleteRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLike = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
         ReadReplicaRoles   = [["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"], "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itzz*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "state-backend" } }]
         TagReplicaRoles = ["iam:TagRole", "arn:aws:iam::111111111111:role/itzz*-sandbox-ci-*", {
-          StringLike                  = { "aws:RequestTag/tabp:run" = "itzz*" }
-          StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend" }
+          StringLike                  = { "aws:RequestTag/tabp:run" = "itzz*", "aws:ResourceTag/tabp:run" = "itzz*" }
+          StringEquals                = { "aws:RequestTag/tabp:usecase" = "state-backend", "aws:ResourceTag/tabp:usecase" = "state-backend" }
           "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
-          StringLikeIfExists          = { "aws:ResourceTag/tabp:run" = "itzz*" }
-          StringEqualsIfExists        = { "aws:ResourceTag/tabp:usecase" = "state-backend" }
         }]
       },
       {
