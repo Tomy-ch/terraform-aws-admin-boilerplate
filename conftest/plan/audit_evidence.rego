@@ -1287,10 +1287,12 @@ key_id_unknown_on_create if {
 	object.get(object.get(c.rc.change, "after_unknown", {}), "key_id", false) == true
 }
 
-# 照らす複製の設定（after(key) の変更）の、i 番目のルールの after_unknown。無ければ空の object。
+# 照らす複製の設定の、照らす Bucket Policy と同じ plan のファイルの変更（address はファイルの中で1つ）の、i 番目の
+# ルールの after_unknown。無ければ空の object で、鍵の照合を省かない。
 rule_unknown(key, i) := u if {
 	some c in lib.changes
 	c.rc.address == address(key)
+	c.path == policy_path
 	c.rc.change.after == after(key)
 	unknown := object.get(object.get(c.rc.change, "after_unknown", {}), "rule", [])
 	is_array(unknown)

@@ -1998,3 +1998,13 @@ test_violation_findings_replication_forgotten_in_policy_file if {
 	some m in p.deny with input as input_value with data.policy_plan as policy_data
 	contains(m, "期待の finding のアカウント")
 }
+
+# 未確定の印は、照らす Bucket Policy と同じファイルの複製の設定からだけ読む。別のファイルの同じ値の設定の印では省かない。
+test_violation_replica_key_mark_from_other_file if {
+	marked := gd_replication_unknown(replica_unknown_marks)
+	unmarked := gd_replication_unknown([])
+	rcs := replace(replace(valid_full, unmarked), key_without_id(["create"], {"key_id": true}))
+	found := p.deny with input as array.concat(fixture.plan(rcs), [{"path": "other.json", "contents": {"plan_format_version": "1.2", "resource_changes": [marked]}}]) with data.policy_plan as policy_data
+	some m in found
+	contains(m, sprintf("[PLAN-AUDIT-07] %s が、finding のアカウント", [decl.guardduty_replication_configuration]))
+}
