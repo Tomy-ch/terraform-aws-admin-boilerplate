@@ -42,6 +42,11 @@ override_resource {
 }
 
 override_resource {
+  target = aws_iam_policy.replica["integration-state-backend"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-state-backend" }
+}
+
+override_resource {
   target = aws_iam_policy.replica["integration-image-registry"]
   values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-image-registry" }
 }
@@ -90,8 +95,9 @@ run "replica_policies_in_sandbox" {
       "integration-ops-notification"     = "tabp-sandbox-ci-integration-ops-notification"
       "integration-ops-notification-2"   = "tabp-sandbox-ci-integration-ops-notification-2"
       "integration-security-tooling"     = "tabp-sandbox-ci-integration-security-tooling"
+      "integration-state-backend"        = "tabp-sandbox-ci-integration-state-backend"
     }
-    error_message = "usecase ごとの customer managed policy が、検証の role の audit-evidence の3枚（名前は tabp-sandbox-ci-integration-audit-evidence と -2 と -3）と private-aws-access と ops-notification の2枚ずつ（名前は tabp-sandbox-ci-integration-<usecase> と -2）と image-registry と security-tooling の1枚ずつ（tabp-sandbox-ci-integration-<usecase>）とちょうど同じではありません。掃除の role の器は作りません。"
+    error_message = "usecase ごとの customer managed policy が、検証の role の audit-evidence の3枚（名前は tabp-sandbox-ci-integration-audit-evidence と -2 と -3）と private-aws-access と ops-notification の2枚ずつ（名前は tabp-sandbox-ci-integration-<usecase> と -2）と image-registry と security-tooling と state-backend の1枚ずつ（tabp-sandbox-ci-integration-<usecase>）とちょうど同じではありません。掃除の role の器は作りません。"
   }
 
   assert {
@@ -822,11 +828,12 @@ run "replica_policies_in_sandbox" {
         "integration-ops-notification"     = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-notification"]
         "integration-ops-notification-2"   = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-notification-2"]
         "integration-security-tooling"     = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-security-tooling"]
+        "integration-state-backend"        = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-state-backend"]
       },
-      [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"],
+      [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"],
       [],
     ])
-    error_message = "器の9枚が検証の role にだけ付き、排他の付与の集合が検証の role で器の9枚、掃除の role で空になっていません。"
+    error_message = "器の10枚が検証の role にだけ付き、排他の付与の集合が検証の role で器の10枚、掃除の role で空になっていません。"
   }
 
   assert {
@@ -843,9 +850,9 @@ run "replica_policies_in_sandbox" {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-integration"
-      Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "image-registry", "ops-notification", "ops-notification-2", "private-aws-access", "private-aws-access-2", "security-tooling", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
     }]
-    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文が、検証の role に器の9枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
+    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文が、検証の role に器の10枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
   }
 
   assert {
@@ -875,9 +882,10 @@ run "replica_policies_in_sandbox" {
       length(regexall("^arn:aws:ec2:ap-northeast-1:111111111111:(vpc|subnet|route-table|security-group|vpc-endpoint|security-group-rule)/\\*$", r)) == 1 ||
       length(regexall("^arn:aws:(sns:ap-northeast-1:111111111111:|cloudwatch:ap-northeast-1:111111111111:alarm:)itpa\\*-sandbox-vpce-[a-z-]+$", r)) == 1 ||
       r == "arn:aws:ecr:ap-northeast-1:111111111111:repository/*" ||
+      length(regexall("^arn:aws:(s3:::itsb\\*-sandbox-tf(state|plan|apply)-111111111111-ap-northeast-1-an(/\\*)?|kms:ap-northeast-1:111111111111:alias/itsb\\*-sandbox-tf(state|output)|iam::111111111111:role/itsb\\*-sandbox-ci-\\*)$", r)) == 1 ||
       length(regexall("^arn:aws:(ecr:ap-northeast-1:111111111111:repository/itir\\*-sandbox/\\*|iam::111111111111:role/itir\\*-sandbox-ecr-publish-\\*|kms:ap-northeast-1:111111111111:alias/itir\\*-sandbox-ecr)$", r)) == 1
     ])
-    error_message = "器の Allow の Resource に、複製の名前（itae*-sandbox-audit…・itpa*-sandbox-vpce-…・itir*-sandbox-…）で始まらないものが在ります（\"*\"・region の鍵・delivery・alarm の列挙・EC2 の型の全体・region の repository の一覧を除く）。"
+    error_message = "器の Allow の Resource に、複製の名前（itae*-sandbox-audit…・itpa*-sandbox-vpce-…・itir*-sandbox-…・itsb*-sandbox-…）で始まらないものが在ります（\"*\"・region の鍵・delivery・alarm の列挙・EC2 の型の全体・region の repository の一覧を除く）。"
   }
 
   assert {
@@ -1085,7 +1093,7 @@ run "audit_evidence_prefix_follows_input" {
   }
 
   assert {
-    condition     = alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "itae") && !strcontains(p.policy, "itpa")]) && length(aws_iam_policy.replica) == 9
+    condition     = alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "itae") && !strcontains(p.policy, "itpa")]) && length(aws_iam_policy.replica) == 10
     error_message = "接頭辞の入力を変えても、器の文に itae か itpa が残っています。"
   }
 
@@ -1189,7 +1197,7 @@ run "image_registry_prefix_follows_input" {
   }
 
   assert {
-    condition     = !strcontains(aws_iam_policy.replica["integration-image-registry"].policy, "itir") && length(aws_iam_policy.replica) == 9
+    condition     = !strcontains(aws_iam_policy.replica["integration-image-registry"].policy, "itir") && length(aws_iam_policy.replica) == 10
     error_message = "接頭辞の入力を変えても、image-registry の頁の文に itir が残っています。"
   }
 
@@ -1540,8 +1548,8 @@ run "replica_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.replica) == 9 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
-    error_message = "境界の入力で、usecase ごとの器が9枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
+    condition     = length(aws_iam_policy.replica) == 10 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
+    error_message = "境界の入力で、usecase ごとの器が10枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
   }
 
   assert {
@@ -1588,8 +1596,8 @@ run "replica_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns) == 9
-    error_message = "検証の role の managed policy が、器の9枚ではありません（決定21 の上限は 10 枚）。"
+    condition     = length(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns) == 10
+    error_message = "検証の role の managed policy が、器の10枚ではありません（決定21 の上限は 10 枚）。"
   }
 
   assert {
@@ -1819,7 +1827,7 @@ run "ops_notification_in_aws_cn" {
 
   assert {
     condition = (
-      length(aws_iam_policy.replica) == 9 &&
+      length(aws_iam_policy.replica) == 10 &&
       alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "us-east-1")]) &&
       [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s.Sid] == [
         "CreateOpsReplicaTopics", "ManageOpsReplicaTopics", "ReadOpsReplicaTopics", "SnsListTopics", "SnsListSubscriptions", "ManageOpsReplicaKeyAliases", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaScheduleGroups", "ReadOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
@@ -1893,8 +1901,8 @@ run "ops_notification_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.replica) == 9 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
-    error_message = "境界の入力で、usecase ごとの器が9枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
+    condition     = length(aws_iam_policy.replica) == 10 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
+    error_message = "境界の入力で、usecase ごとの器が10枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
   }
 
   assert {

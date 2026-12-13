@@ -372,6 +372,7 @@ run "accepts_security" {
     env                          = "security"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
   }
 
   assert {
@@ -974,6 +975,18 @@ run "rejects_management_account_id_11_digits" {
     apply_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-tfapply-123456789012-ap-northeast-1-an"
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
     management_account_id        = "44444444444"
+  }
+
+  expect_failures = [var.management_account_id]
+}
+
+run "rejects_security_without_management_account_id" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
   }
 
   expect_failures = [var.management_account_id]
