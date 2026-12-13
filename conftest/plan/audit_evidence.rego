@@ -12,7 +12,7 @@ base_keys := ["bucket", "bucket_policy", "object_lock_configuration", "lifecycle
 landing_keys := ["landing_bucket", "landing_bucket_policy", "replication_configuration"]
 
 # GuardDuty の書き手が無い instance は、GuardDuty の受けの Bucket と複製を置かない（audit-evidence/ADR-0106 決定1）。
-guardduty_landing_keys := ["guardduty_landing_bucket", "guardduty_landing_bucket_policy", "guardduty_replication_configuration", "guardduty_lifecycle_configuration"]
+guardduty_landing_keys := ["guardduty_landing_bucket", "guardduty_landing_bucket_policy", "guardduty_replication_configuration", "guardduty_lifecycle_configuration", "guardduty_replication_role_policy"]
 
 declared_keys := array.concat(array.concat(base_keys, landing_keys), guardduty_landing_keys)
 
@@ -943,11 +943,12 @@ has_size_filter(rule) if {
 	object.get(term, k, 0) > 0
 }
 
-# GuardDuty の受けの Bucket は、委任管理者の GuardDuty の prefix だけを運ぶ（audit-evidence/ADR-0106 決定3）。委任管理者は、書き込みを
+# GuardDuty の書き出しの key は finding のアカウントの prefix を持つ。受けの Bucket は、finding のアカウントごとに
+# AWSLogs/<アカウント>/GuardDuty/ を1ルールで運び、ほかは運ばない（audit-evidence/ADR-0106 決定3）。委任管理者は、書き込みを
 # 許す detector の ARN のアカウントで、1つに決まらなければ複製のルールを確かめずに落とす。
 guardduty_writer_accounts := {split(d, ":")[4] | some d in guardduty_sources(guardduty_body, "s3:putobject")}
 
-guardduty_replication_prefix := sprintf("AWSLogs/%s/GuardDuty/", [account]) if {
+guardduty_admin := account if {
 	count(guardduty_writer_accounts) == 1
 	some account in guardduty_writer_accounts
 }
@@ -957,15 +958,133 @@ deny contains msg if {
 	after("guardduty_landing_bucket")
 	guardduty_policy
 	count(guardduty_writer_accounts) != 1
-	msg := sprintf("[PLAN-AUDIT-07] %s の prefix を決める委任管理者のアカウントが、GuardDuty の書き込みを許す detector から1つに決まりません（%v）", [address("guardduty_replication_configuration"), guardduty_writer_accounts])
+	msg := sprintf("[PLAN-AUDIT-07] %s の prefix を確かめる委任管理者のアカウントが、GuardDuty の書き込みを許す detector から1つに決まりません（%v）", [address("guardduty_replication_configuration"), guardduty_writer_accounts])
+}
+
+# 期待の finding のアカウントは、照らす policy と独立した値から取る。root ごとの固定の宣言（audit_evidence_guardduty_findings.fixed。
+# reference の root）か、同じ root の plan が読んだ共有のアカウントの一覧の data source のすべての値と、組織の data source の
+# 管理アカウント（audit_evidence_guardduty_findings.shared。env の root）。どちらも読めなければ落とす。
+findings_decl := object.get(data.policy_plan, "audit_evidence_guardduty_findings", null)
+
+findings_decl_ok if {
+	is_object(findings_decl)
+	object.keys(findings_decl) == {"fixed", "shared"}
+	is_object(findings_decl.fixed)
+	every _, v in findings_decl.fixed {
+		is_array(v)
+		count(v) > 0
+		every a in v {
+			is_string(a)
+			regex.match(`^[0-9]{12}$`, a)
+		}
+	}
+	is_object(findings_decl.shared)
+	object.keys(findings_decl.shared) == {"address", "organization_address", "roots"}
+	is_string(findings_decl.shared.address)
+	is_string(findings_decl.shared.organization_address)
+	is_array(findings_decl.shared.roots)
+	every r in findings_decl.shared.roots { is_string(r) }
+}
+
+deny contains msg if {
+	after("guardduty_replication_configuration")
+	not findings_decl_ok
+	msg := "[PLAN-AUDIT-07] 宣言 audit_evidence_guardduty_findings が無いか、root の名前から 12 桁のアカウントの ID の空でない配列への fixed と、address・organization_address・roots を持つ shared だけを持つ object ではありません"
+}
+
+prior_data(address) := [r |
+	some f in input
+	f.path == policy_path
+	some r in object.get(object.get(object.get(object.get(f.contents, "prior_state", {}), "values", {}), "root_module", {}), "resources", [])
+	r.address == address
+	object.get(r, "mode", "") == "data"
+]
+
+expected_finding_accounts := {a | some a in fixed} if {
+	findings_decl_ok
+	fixed := findings_decl.fixed[policy_root]
+}
+
+expected_finding_accounts := shared | {management} if {
+	findings_decl_ok
+	not findings_decl.fixed[policy_root]
+	policy_root in findings_decl.shared.roots
+	shared_rs := prior_data(findings_decl.shared.address)
+	count(shared_rs) == 1
+	value := object.get(object.get(shared_rs[0], "values", {}), "insecure_value", null)
+	is_string(value)
+	json.is_valid(value)
+	ids := json.unmarshal(value)
+	is_object(ids)
+	shared := {v | some _, v in ids}
+	every v in shared {
+		is_string(v)
+		regex.match(`^[0-9]{12}$`, v)
+	}
+	org_rs := prior_data(findings_decl.shared.organization_address)
+	count(org_rs) == 1
+	management := object.get(object.get(org_rs[0], "values", {}), "master_account_id", null)
+	is_string(management)
+	regex.match(`^[0-9]{12}$`, management)
+}
+
+deny contains msg if {
+	after("guardduty_replication_configuration")
+	findings_decl_ok
+	not expected_finding_accounts
+	msg := sprintf("[PLAN-AUDIT-07] root %s の期待の finding のアカウント（宣言 audit_evidence_guardduty_findings の固定値か、共有のアカウントの一覧と管理アカウントの値）を読めません", [policy_root])
+}
+
+deny contains msg if {
+	guardduty_admin
+	expected_finding_accounts
+	not guardduty_admin in expected_finding_accounts
+	msg := sprintf("[PLAN-AUDIT-07] 期待の finding のアカウント %v が、委任管理者のアカウント %s を含みません", [sort(expected_finding_accounts), guardduty_admin])
+}
+
+guardduty_rules := object.get(after("guardduty_replication_configuration"), "rule", [])
+
+guardduty_rule_ok(r, a) if {
+	r.id == sprintf("guardduty-to-vault-%s", [a])
+	replication_rule_matches(r, sprintf("AWSLogs/%s/GuardDuty/", [a]))
 }
 
 deny contains msg if {
 	after("guardduty_replication_configuration")
 	bucket_arn
-	prefix := guardduty_replication_prefix
-	not one_rule(object.get(after("guardduty_replication_configuration"), "rule", []), prefix)
-	msg := sprintf("[PLAN-AUDIT-07] %s が、%v の SSE-KMS の object を保管庫 %s へ運び、delete marker を運ばず、metrics を有効にして RTC を使わない1つのルールではありません", [address("guardduty_replication_configuration"), prefix, bucket_arn])
+	accounts := expected_finding_accounts
+	not guardduty_rules_match(accounts)
+	msg := sprintf("[PLAN-AUDIT-07] %s が、finding のアカウント %v のそれぞれについて、AWSLogs/<アカウント>/GuardDuty/ の SSE-KMS の object を保管庫 %s へ運び、delete marker を運ばず、metrics を有効にして RTC を使わない、id が guardduty-to-vault-<アカウント> の1ルールずつ（priority は重ならない）ではありません", [address("guardduty_replication_configuration"), sort(accounts), bucket_arn])
+}
+
+guardduty_rules_match(accounts) if {
+	count(guardduty_rules) == count(accounts)
+	every a in accounts {
+		count([r | some r in guardduty_rules; guardduty_rule_ok(r, a)]) == 1
+	}
+	count({r.priority | some r in guardduty_rules}) == count(guardduty_rules)
+}
+
+# 複製の role が保管庫へ書ける範囲は、finding のアカウントの GuardDuty の prefix だけ（audit-evidence/ADR-0106 決定4）。
+guardduty_role_statements := lib.statements(json.unmarshal(after("guardduty_replication_role_policy").policy)) if {
+	is_string(object.get(after("guardduty_replication_role_policy"), "policy", null))
+}
+
+guardduty_role_replicate_resources := {r |
+	some st in guardduty_role_statements
+	st.Effect == "Allow"
+	some act in lib.as_array(st.Action)
+	lower(act) in {"s3:replicateobject", "s3:replicatetags"}
+	some r in lib.as_array(st.Resource)
+}
+
+deny contains msg if {
+	after("guardduty_replication_configuration")
+	bucket_arn
+	accounts := expected_finding_accounts
+	expected := {sprintf("%s/AWSLogs/%s/GuardDuty/*", [bucket_arn, a]) | some a in accounts}
+	guardduty_role_replicate_resources != expected
+	msg := sprintf("[PLAN-AUDIT-07] %s が s3:ReplicateObject・s3:ReplicateTags を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません", [address("guardduty_replication_role_policy"), sort(guardduty_role_replicate_resources), sort(expected)])
 }
 
 # 外のアカウントが alias から鍵を知る DescribeKey の文（modules/kms の CrossAccountDescribeKey）は、Config が配信する
@@ -1052,7 +1171,11 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AUDIT-06] %s が、Config に書き込みを許していません", [address("landing_bucket_policy")])
 }
 
-expected_replication_notresources := {sprintf("%s/AWSLogs/%s/Config/*", [bucket_arn, a]) | some a in landing_config} | {sprintf("%s/AWSLogs/%s/GuardDuty/*", [bucket_arn, split(d, ":")[4]]) | some d in guardduty_sources(guardduty_body, "s3:putobject")}
+expected_replication_notresources := {sprintf("%s/AWSLogs/%s/Config/*", [bucket_arn, a]) | some a in landing_config} | expected_guardduty_notresources
+
+expected_guardduty_notresources := {sprintf("%s/AWSLogs/%s/GuardDuty/*", [bucket_arn, a]) | some a in expected_finding_accounts} if guardduty_landing_present
+
+expected_guardduty_notresources := set() if not guardduty_landing_present
 
 some_landing_present if landing_present
 
@@ -1092,6 +1215,15 @@ replication_rule_matches(r, prefix) if {
 	count(object.get(d, "replication_time", [])) == 0
 	[m.status | some m in d.metrics] == ["Enabled"]
 	count(d.encryption_configuration) == 1
+	replica_key_ok(d.encryption_configuration[0])
+}
+
+# replica の鍵は、保管庫と同じアカウントとリージョンの鍵の ARN（証跡の鍵。audit-evidence/ADR-0106 決定3）。作成の plan では
+# 鍵の ARN が決まらないので、値が在るときだけ照らす。
+replica_key_ok(e) if not is_string(object.get(e, "replica_kms_key_id", null))
+
+replica_key_ok(e) if {
+	regex.match(sprintf(`^arn:%s:kms:%s:%s:key/[0-9a-f-]+$`, [bucket_parts[1], bucket_parts[3], bucket_account]), e.replica_kms_key_id)
 }
 
 deny contains msg if {

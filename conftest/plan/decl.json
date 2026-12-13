@@ -1538,6 +1538,10 @@
       "shared": {"address": "data.aws_ssm_parameter.account_ids", "key": "security", "roots": ["log-archive-workload"]},
       "optional_roots": []
     },
+    "audit_evidence_guardduty_findings": {
+      "fixed": {"audit-evidence": ["444444444444", "666666666666"]},
+      "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"]}
+    },
     "audit_evidence": {
       "bucket": "module.audit_evidence.module.archive.aws_s3_bucket.this",
       "bucket_policy": "module.audit_evidence.module.archive.aws_s3_bucket_policy.this",
@@ -1551,7 +1555,8 @@
       "guardduty_landing_bucket": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket.this",
       "guardduty_landing_bucket_policy": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_policy.this",
       "guardduty_replication_configuration": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_replication_configuration.this",
-      "guardduty_lifecycle_configuration": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_lifecycle_configuration.this"
+      "guardduty_lifecycle_configuration": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_lifecycle_configuration.this",
+      "guardduty_replication_role_policy": "module.audit_evidence.module.guardduty_landing[0].aws_iam_role_policy.replication"
     },
     "security_tooling": {
       "trail": "module.security_tooling.module.organization_trail.aws_cloudtrail.this",
