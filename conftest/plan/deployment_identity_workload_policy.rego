@@ -609,6 +609,16 @@ named_families := {
 	"bucket": {"s3:createbucket", "s3:allowvendedlogdeliveryforresource", "s3:deletebucketpolicy", "s3:putbucketownershipcontrols", "s3:putbucketpolicy", "s3:putbucketpublicaccessblock", "s3:putbucketversioning", "s3:putencryptionconfiguration", "s3:putlifecycleconfiguration", "s3:putmetricsconfiguration"},
 	"object_lock": {"s3:putbucketobjectlockconfiguration"},
 	"replication": {"s3:putreplicationconfiguration"},
+	"role_read": {"iam:getrole", "iam:getrolepolicy", "iam:listattachedrolepolicies", "iam:listrolepolicies"},
+	"instance_profiles": {"iam:listinstanceprofilesforrole"},
+	"policy_read": {"iam:getpolicy", "iam:getpolicyversion", "iam:listpolicyversions"},
+	"policy_write": {"iam:createpolicy", "iam:createpolicyversion", "iam:deletepolicy", "iam:deletepolicyversion", "iam:setdefaultpolicyversion"},
+	"bucket_read": {
+		"s3:getaccelerateconfiguration", "s3:getbucketacl", "s3:getbucketcors", "s3:getbucketlogging", "s3:getbucketobjectlockconfiguration",
+		"s3:getbucketownershipcontrols", "s3:getbucketpolicy", "s3:getbucketpublicaccessblock", "s3:getbucketrequestpayment", "s3:getbuckettagging",
+		"s3:getbucketversioning", "s3:getbucketwebsite", "s3:getencryptionconfiguration", "s3:getlifecycleconfiguration", "s3:getmetricsconfiguration",
+		"s3:getreplicationconfiguration", "s3:listbucket", "s3:listtagsforresource",
+	},
 }
 
 named_arn("sns", r) if {
@@ -700,3 +710,49 @@ deny contains msg if {
 	count(provider_named_regions) > 1
 	msg := sprintf("[PLAN-AWP-06] provider の region に置く公開名の ARN が、複数の region %v で許されています。provider の region の1つに限ってください（deployment-identity/ADR-0201 決定13）", [sort(provider_named_regions)])
 }
+
+# workload の role の名前（README の公開名。usecase の接頭辞の後ろ）。image-registry の push の role は名前が workload root の入力で
+# 決まるので、接頭辞の pattern を認める（決定13）。
+workload_role_names := {"ops": ["chat", "heartbeat"]}
+
+workload_role_arn(r) if {
+	some n in workload_role_names.ops
+	r == sprintf("arn:%s:iam::%s:role/%s-ops-%s", [partition, account, name_prefix, n])
+}
+
+workload_role_arn(r) if {
+	sprintf("%v", [lib.instance_env]) == "security"
+	some n in ["audit-reader", "cloudtrail-logs", "config-org"]
+	r == sprintf("arn:%s:iam::%s:role/%s-sec-%s", [partition, account, name_prefix, n])
+}
+
+workload_role_arn(r) if {
+	sprintf("%v", [lib.instance_env]) == "log-archive"
+	some n in ["cfg-batch-replication", "cfg-replication", "gd-batch-replication", "gd-replication"]
+	r == sprintf("arn:%s:iam::%s:role/%s-audit-%s", [partition, account, name_prefix, n])
+}
+
+workload_role_arn(r) if {
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	r == sprintf("arn:%s:iam::%s:role/%s-ecr-*", [partition, account, name_prefix])
+}
+
+# 同じ Action を与える別の用途。CI の role の読み取り（名前を列挙した完全な ARN）、service-linked role と管理アカウントの統制の
+# 読み取りの role（break-glass）の完全な ARN、CI の policy の読み取り、state と出力の Bucket の読み取り。
+named_arn("role_read", r) if workload_role_arn(r)
+
+named_arn("role_read", r) if regex.match(sprintf(`^arn:%s:iam::%s:role/(%s-ci-[a-z0-9-]+|break-glass/[^*?]+)$`, [partition, account, name_prefix]), r)
+
+named_arn("role_read", r) if regex.match(sprintf(`^arn:%s:iam::%s:role/(aws-service-role/[^*?]+|AWSServiceRoleFor[^*?/]+)$`, [partition, account]), r)
+
+named_arn("instance_profiles", r) if workload_role_arn(r)
+
+named_arn("policy_read", r) if r == sprintf("arn:%s:iam::%s:policy/%s-ops-chat-read", [partition, account, name_prefix])
+
+named_arn("policy_read", r) if r == sprintf("arn:%s:iam::%s:policy/%s-ci-*", [partition, account, name_prefix])
+
+named_arn("policy_write", r) if r == sprintf("arn:%s:iam::%s:policy/%s-ops-chat-read", [partition, account, name_prefix])
+
+named_arn("bucket_read", r) if audit_bucket(r, `(cfg-|gd-)?`)
+
+named_arn("bucket_read", r) if regex.match(sprintf(`^arn:%s:s3:::%s-(tfstate|tfplan|tfapply)-%s-[a-z0-9-]+-an$`, [partition, name_prefix, account]), r)
