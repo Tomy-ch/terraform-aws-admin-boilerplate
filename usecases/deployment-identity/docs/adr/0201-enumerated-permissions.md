@@ -67,11 +67,11 @@ workload root の usecase（`ops-notification`）は、SNS の Topic、KMS の�
       - 資源の tag の対を必須にした `kms:TagResource` の条件で、tag 付きの `CreateKey` が通った。当該 usecase の tag の対を持たない既存の鍵への tag 付けは拒まれた。同じ tag 付けは、旧い条件（管理の文の `IfExists`）では通った。
       - 資源の tag の対を必須にした管理の文で、作成の直後の `kms:EnableKeyRotation`・`kms:GetKeyRotationStatus`・`kms:GetKeyPolicy`・`kms:PutKeyPolicy`・`kms:CreateAlias` が、いずれも1回目で通った。自分の鍵への `kms:ScheduleKeyDeletion` も通った。tag の対を持たない既存の鍵への `kms:EnableKeyRotation`・`kms:PutKeyPolicy` は拒まれた。旧い条件では、同じ `kms:EnableKeyRotation` が通った。
 
-      定時の実環境テストでも、次を確かめた。run 49126312801（2026-12-13、release の c52959f9）と run 49159908864（2026-12-14、release の 060f83ec）で、`state-backend`・`audit-evidence`・`image-registry`・`security-tooling` の複製と、`integration-config`（`account-baseline`）の複製について、作成・残存の照合・片付けが通った。これらの usecase の値と接頭辞で生成した、鍵の文（資源の tag の対の必須の管理の文と `kms:TagResource` の文）と `audit-evidence` の delivery への `logs:TagResource`（資源の tag の対の必須）を付けた検証の role で、各 usecase の検証の fixture が通った。どの Action が実際に呼ばれたかは、Action ごとには確かめていない。
+      定時の実環境テストでも、次を確かめた。run 49126312801（2026-12-13、release の c52959f9）と run 49159908864（2026-12-14、release の 060f83ec）で、`state-backend`・`audit-evidence`・`image-registry`・`security-tooling` の複製と、`integration-config`（`account-baseline`）の複製について、作成・残存の照合・片付けが通った。これらの usecase の値と接頭辞で生成した鍵の文（資源の tag の対の必須の管理の文と `kms:TagResource` の文）を付けた検証の role（`account-baseline` は Config の検証の role、ほかは検証の role）で、各 usecase の検証の fixture が通った。`audit-evidence` の fixture は、検証の role に付けた delivery への `logs:TagResource`（資源の tag の対の必須）のもとで、tag 付きの delivery を作った。どの Action が実際に呼ばれたかは、Action ごとには確かめていない。
 
       次の組は確かめていない。
 
-      - `ops-notification` の鍵の文と、us-east-1 の鍵（`TagOpsReplicaKeys` の us-east-1 の ARN と `ManageOpsReplicaEastKeys`）。`ops-notification` の複製のテストは、片付けまで通った定時の実行がまだ無い（run 49159908864 では、作成と tag 付けの段は通り、破棄の `DeleteScheduleGroup` が `scheduler:DeleteSchedule` の欠けで拒まれた）。
+      - `ops-notification` の鍵の文と、us-east-1 の鍵（`TagOpsReplicaKeys` の us-east-1 の ARN と `ManageOpsReplicaEastKeys`）。`ops-notification` の複製のテストは、片付けまで通った定時の実行がまだ無い（run 49159908864 では、tag 付きの複製の作成は通り、破棄の `DeleteScheduleGroup` が `scheduler:DeleteSchedule` の欠けで拒まれた）。
       - 個々の Action（管理の文の `kms:DeleteAlias`、`ListKeyGrants` の `kms:ListGrants`、`UntagReplicaKeys` の `kms:UntagResource`、`ManageOpsReplicaEastKeys` の `kms:DescribeKey`・`kms:ListResourceTags`）が、上の定時の実行で実際に呼ばれ、許されたこと。
     - KMS 以外の実測: 実際の AWS で確かめた組は、次に限る。2026-12-13 に、sandbox のアカウントの ap-northeast-1 で、生成した policy の tag 付けの文の形を写した使い捨ての role を使った。usecase の値は `g10-probe`、run の接頭辞は `zzpb` である。
 
@@ -82,7 +82,7 @@ workload root の usecase（`ops-notification`）は、SNS の Topic、KMS の�
 
       次の組は確かめていない。
 
-      - `ops-notification` の tag 付けの文（Topic・schedule group・role・読み取りの policy）。`ops-notification` の複製のテストは、片付けまで通った定時の実行がまだ無い（run 49159908864 では、作成と tag 付けの段は通り、破棄の `DeleteScheduleGroup` が `scheduler:DeleteSchedule` の欠けで拒まれた）。
+      - `ops-notification` の tag 付けの文（Topic・schedule group・role・読み取りの policy）。`ops-notification` の複製のテストは、片付けまで通った定時の実行がまだ無い（run 49159908864 では、tag 付きの複製の作成は通り、破棄の `DeleteScheduleGroup` が `scheduler:DeleteSchedule` の欠けで拒まれた）。
       - us-east-1 の資源（`ops-notification` の us-east-1 の Topic と schedule group）。
       - CloudTrail の trail（`cloudtrail:AddTags`）、Logs の delivery source・delivery destination、Chatbot の channel の構成、Config の service-linked role。これらの tag 付けは、資源の tag の対を必須にしていない。
     - 決定25の Config service-linked role: `AWSServiceRoleForConfig` の作成と tag 付けは別の要求である。現行の `iam:TagRole` は、固定 ARN 上の各保護キーが欠けているか、それぞれ所定の条件に合う場合に、要求の対を書ける。書き込み後に資源の対が削除文の条件に合えば、`iam:DeleteServiceLinkedRole` の Allow の対象になる。driver は作成前に当該 role の有無を確かめる。既存 role の取り込みを IAM で拒めるとの保証は置かない。この経路は改定候補に記録する。
