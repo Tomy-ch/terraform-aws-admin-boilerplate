@@ -552,6 +552,8 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.plan_governance_read,
     aws_iam_role_policy_attachment.plan_governance_read_3,
     aws_iam_role_policy_attachment.plan_governance_read_2,
+    aws_iam_role_policy_attachment.service_read,
+    aws_iam_role_policy_attachment.plan_service_read,
     aws_iam_role_policy_attachment.replica,
   ]
 }
