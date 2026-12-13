@@ -89,6 +89,22 @@ run "audit_evidence_writers" {
   }
 }
 
+# GuardDuty の finding のアカウントは、共有のアカウントの ID の一覧のすべての値と管理アカウント（security-tooling/ADR-0402 決定5。
+# Config と違い sandbox を含む）。ID が重ならない一覧で、どの値も落とさないことを見る。
+run "guardduty_finding_accounts_are_all_shared_accounts" {
+  command = plan
+
+  override_data {
+    target = data.aws_ssm_parameter.account_ids
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
+  }
+
+  assert {
+    condition     = local.audit_evidence_writers.guardduty.finding_account_ids == toset(["111111111111", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"])
+    error_message = "GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧のすべての値（sandbox を含む）と管理アカウントになっていません。"
+  }
+}
+
 # writers.guardduty が audit-evidence に渡ると、GuardDuty の受けの Bucket が置かれる（渡らなければ count が 0 で、名前は null）。
 # 名前は Bucket の ID から決まり plan では未知なので、Bucket の ID と ARN を plan で既知にする。
 run "guardduty_writer_reaches_audit_evidence" {
