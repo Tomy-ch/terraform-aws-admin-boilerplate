@@ -107,7 +107,7 @@ func readEntry(local string, attr *hclsyntax.Attribute, name string) (providerEn
 	var e providerEntry
 	hasSource := false
 	for _, item := range obj.Items {
-		switch hcl.ExprAsKeyword(item.KeyExpr) {
+		switch entryKey(item.KeyExpr) {
 		case "source":
 			val, diags := item.ValueExpr.Value(nil)
 			if diags.HasErrors() || !val.IsKnown() || val.IsNull() || val.Type() != cty.String {
@@ -127,6 +127,19 @@ func readEntry(local string, attr *hclsyntax.Attribute, name string) (providerEn
 	}
 
 	return e, nil
+}
+
+// entryKey は要求の項目の名前です。裸の識別子と引用符付きの文字列のどちらでも書けます。どちらでもなければ空です。
+func entryKey(expr hcl.Expression) string {
+	if kw := hcl.ExprAsKeyword(expr); kw != "" {
+		return kw
+	}
+	val, diags := expr.Value(nil)
+	if diags.HasErrors() || !val.IsKnown() || val.IsNull() || val.Type() != cty.String {
+		return ""
+	}
+
+	return val.AsString()
 }
 
 func readAliases(local string, expr hcl.Expression, name string) ([]string, error) {

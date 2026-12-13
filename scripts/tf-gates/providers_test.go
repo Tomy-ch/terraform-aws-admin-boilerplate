@@ -229,6 +229,13 @@ func Test_readEntry(t *testing.T) {
 		assert.Equal(t, providerEntry{source: "hashicorp/aws", aliases: []string{"aws.shared_key", "aws.east"}}, e)
 	})
 
+	t.Run("引用符付きの項目の名前も読む", func(t *testing.T) {
+		t.Parallel()
+		e, err := readEntry("aws", entryAttr(t, requiredBlock(`{ "source" = "hashicorp/aws", "configuration_aliases" = [aws.shared_key] }`), "aws"), "x.tf")
+		require.NoError(t, err)
+		assert.Equal(t, providerEntry{source: "hashicorp/aws", aliases: []string{"aws.shared_key"}}, e)
+	})
+
 	t.Run("configuration_aliases が無ければ別名は空", func(t *testing.T) {
 		t.Parallel()
 		e, err := readEntry("aws", entryAttr(t, requiredBlock(`{ source = "hashicorp/aws" }`), "aws"), "x.tf")
@@ -320,4 +327,23 @@ func Test_configurationAliases(t *testing.T) {
 		_, err := configurationAliases(filepath.Join(t.TempDir(), "none"))
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
+}
+
+func Test_entryKey(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ src, want string }{
+		"裸の識別子":      {src: "source", want: "source"},
+		"引用符付きの文字列":  {src: `"source"`, want: "source"},
+		"数":          {src: "1", want: ""},
+		"参照の式":       {src: "var.x", want: ""},
+		"テンプレートの文字列": {src: `"${var.x}"`, want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			expr, diags := hclsyntax.ParseExpression([]byte(c.src), "x.tf", hcl.InitialPos)
+			require.False(t, diags.HasErrors(), diags.Error())
+			assert.Equal(t, c.want, entryKey(expr))
+		})
+	}
 }

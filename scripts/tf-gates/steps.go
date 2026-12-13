@@ -307,9 +307,11 @@ func runValidate(args []string, w io.Writer, tool toolFunc, canary canaryFunc, r
 }
 
 // validateTargets は、各ディレクトリの validate を同時に jobs 本まで起動し、出力をディレクトリごとのファイルに置き、
-// targets の順の一覧を書きます。[errTool] のときは、新しい対象を起動せず、起動済みの終わりを待って、一覧を書かない
-// まま、targets の順で最初の [errTool] を返します。前の起動の一覧は先に消し、打ち切った後に古い一覧が残らないように
-// します。
+// targets の順の一覧を書きます。configuration_aliases を宣言したディレクトリは、ほかのすべての validate が終わった後に
+// 1つずつ起動します。validate の間だけ置く空の provider の宣言を、そのディレクトリを module として読むほかの
+// 対象（reference・env の root）に読ませないためです。[errTool] のときは、新しい対象を起動せず、起動済みの終わりを
+// 待って、一覧を書かないまま、targets の順で最初の [errTool] を返します。前の起動の一覧は先に消し、打ち切った後に
+// 古い一覧が残らないようにします。
 func validateTargets(data, out string, targets []target, jobs int, tool toolFunc) error {
 	if err := os.MkdirAll(out, 0o750); err != nil {
 		return xerrors.Wrapf(err, "%s の作成", out)
@@ -318,23 +320,56 @@ func validateTargets(data, out string, targets []target, jobs int, tool toolFunc
 	if err := os.Remove(manifestPath); err != nil && !xerrors.Is(err, fs.ErrNotExist) {
 		return xerrors.Wrapf(err, "%s の削除", manifestPath)
 	}
-	results := make([]validateResult, len(targets))
-	dispatched := forEachBounded(len(targets), jobs, func(i int, stop func()) {
-		results[i] = validateOne(data, out, i, targets[i], tool)
-		if results[i].err != nil {
-			stop()
+	var plain, stubbed []int
+	for i, t := range targets {
+		aliases, err := configurationAliases(t.path)
+		if err != nil {
+			return xerrors.Wrapf(errAliasStub, "%s の configuration_aliases を読めません: %v", t.path, err)
 		}
-	})
-	var manifest strings.Builder
-	for i := range dispatched {
-		r := results[i]
-		if r.err != nil {
-			return r.err
+		if len(aliases) > 0 {
+			stubbed = append(stubbed, i)
+		} else {
+			plain = append(plain, i)
 		}
-		fmt.Fprintf(&manifest, "%s\t%d\t%s\t%s\n", targets[i].path, r.code, r.jsonPath, r.errPath)
 	}
-	if dispatched != len(targets) {
-		return xerrors.Wrapf(errTool, "validate: %d 件のうち %d 件しか起動していません", len(targets), dispatched)
+	results := make([]validateResult, len(targets))
+	ran := make([]bool, len(targets))
+	run := func(indices []int, j int) bool {
+		dispatched := forEachBounded(len(indices), j, func(k int, stop func()) {
+			i := indices[k]
+			results[i] = validateOne(data, out, i, targets[i], tool)
+			ran[i] = true
+			if results[i].err != nil {
+				stop()
+			}
+		})
+		for _, i := range indices[:dispatched] {
+			if results[i].err != nil {
+				return false
+			}
+		}
+
+		return dispatched == len(indices)
+	}
+	if run(plain, jobs) {
+		run(stubbed, 1)
+	}
+	var manifest strings.Builder
+	count := 0
+	for i := range targets {
+		if !ran[i] {
+			continue
+		}
+		count++
+		if results[i].err != nil {
+			return results[i].err
+		}
+	}
+	if count != len(targets) {
+		return xerrors.Wrapf(errTool, "validate: %d 件のうち %d 件しか起動していません", len(targets), count)
+	}
+	for i, r := range results {
+		fmt.Fprintf(&manifest, "%s\t%d\t%s\t%s\n", targets[i].path, r.code, r.jsonPath, r.errPath)
 	}
 	if err := os.WriteFile(manifestPath, []byte(manifest.String()), 0o600); err != nil {
 		return xerrors.Wrapf(err, "%s の書き込み", manifestPath)
@@ -406,10 +441,16 @@ const aliasStubFile = "zz_tf_gates_configuration_aliases.tf"
 var errAliasStub = xerrors.New("configuration_aliases の空の provider の宣言を置けないか、消せません")
 
 // placeAliasStub は、dir の required_providers が configuration_aliases を宣言していれば、別名ごとの空の provider の
-// 宣言を dir に置き、それを消して消えたことを確かめる関数を返します。configuration_aliases を持つ module は、呼び手が
-// provider を渡すので、単独の validate では provider が無いとして落ちます。宣言が無ければ何も置きません。前の起動の
-// ファイルが残っていれば、上書きせずに落とします（手で書いた同じ名前のファイルを消さないため）。
+// 宣言を dir に置き、それを消して消えたことを確かめる関数を返します。単独の validate では、呼び手が渡す provider が
+// 無いためです。宣言が無ければ何も置きません。同じ名前のファイルが在れば、宣言の有無にかかわらず、上書きせずに
+// 落とします（前の起動の残りか、手で書いたファイルを消さないため）。
 func placeAliasStub(dir string) (func() error, error) {
+	p := filepath.Join(dir, aliasStubFile)
+	if _, err := os.Lstat(p); err == nil {
+		return nil, xerrors.Wrapf(errAliasStub, "%s が既に在ります。前の起動のものなら消してください", p)
+	} else if !xerrors.Is(err, fs.ErrNotExist) {
+		return nil, xerrors.Wrapf(errAliasStub, "%s: %v", p, err)
+	}
 	aliases, err := configurationAliases(dir)
 	if err != nil {
 		return nil, xerrors.Wrapf(errAliasStub, "%s の configuration_aliases を読めません: %v", dir, err)
@@ -417,22 +458,17 @@ func placeAliasStub(dir string) (func() error, error) {
 	if len(aliases) == 0 {
 		return func() error { return nil }, nil
 	}
-	p := filepath.Join(dir, aliasStubFile)
-	if _, err := os.Lstat(p); err == nil {
-		return nil, xerrors.Wrapf(errAliasStub, "%s が既に在ります。前の起動のものなら消してください", p)
-	} else if !xerrors.Is(err, fs.ErrNotExist) {
-		return nil, xerrors.Wrapf(errAliasStub, "%s: %v", p, err)
-	}
 	var b strings.Builder
 	for _, a := range aliases {
 		local, alias, _ := strings.Cut(a, ".")
 		fmt.Fprintf(&b, "provider %q {\n  alias = %q\n}\n", local, alias)
 	}
-	if err := os.WriteFile(p, []byte(b.String()), 0o600); err != nil {
+	// O_EXCL で、確かめた後に現れた同じ名前のファイルを上書きしない。
+	f, err := os.OpenFile(filepath.Clean(p), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
 		return nil, xerrors.Wrapf(errAliasStub, "%s の書き込み: %v", p, err)
 	}
-
-	return func() error {
+	remove := func() error {
 		if err := os.Remove(p); err != nil {
 			return xerrors.Wrapf(errAliasStub, "%s の削除: %v", p, err)
 		}
@@ -441,7 +477,20 @@ func placeAliasStub(dir string) (func() error, error) {
 		}
 
 		return nil
-	}, nil
+	}
+	_, werr := f.WriteString(b.String())
+	if cerr := f.Close(); werr == nil {
+		werr = cerr
+	}
+	if werr != nil {
+		if rerr := remove(); rerr != nil {
+			return nil, xerrors.Wrapf(rerr, "%s の書き込み: %v。あわせて", p, werr)
+		}
+
+		return nil, xerrors.Wrapf(errAliasStub, "%s の書き込み: %v", p, werr)
+	}
+
+	return remove, nil
 }
 
 // runTest は、*.tftest.hcl を持つディレクトリで terraform test を起動します。そうしたディレクトリが0件なら落とします。

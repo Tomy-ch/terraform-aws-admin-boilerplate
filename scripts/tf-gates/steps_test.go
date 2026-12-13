@@ -879,6 +879,52 @@ func Test_runValidate(t *testing.T) {
 func Test_validateTargets(t *testing.T) {
 	t.Parallel()
 
+	t.Run("configuration_aliases を持つディレクトリは、ほかのすべての validate の後に1つずつ起動し、ほかには宣言を見せない", func(t *testing.T) {
+		t.Parallel()
+		base := tree(t, map[string]string{
+			"usecases/a/versions.tf": aliasVersions,
+			"usecases/b/main.tf":     "",
+			"usecases/c/main.tf":     "",
+			"usecases/d/versions.tf": aliasVersions,
+		})
+		dirs := []string{"a", "b", "c", "d"}
+		targets := make([]target, 0, len(dirs))
+		for _, d := range dirs {
+			targets = append(targets, target{rel: "usecases/" + d, path: filepath.Join(base, "usecases", d)})
+		}
+		log := filepath.Join(t.TempDir(), "order.log")
+		stubs := filepath.Join(base, "usecases", "a", aliasStubFile) + " " + filepath.Join(base, "usecases", "d", aliasStubFile)
+		tool := func(ctx context.Context, d string, _ []string, _ string, _ ...string) *exec.Cmd {
+			script := "echo start $(basename $PWD) >> '" + log + "'; for f in " + stubs + "; do case $f in $PWD/*) ;; *) [ -e $f ] && echo saw $(basename $PWD) >> '" + log + "' ;; esac; done; sleep 0.05; echo end $(basename $PWD) >> '" + log + "'"
+			c := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+			c.Dir = d
+			return c
+		}
+		require.NoError(t, validateTargets("/d", t.TempDir(), targets, 4, tool))
+		raw, err := os.ReadFile(log)
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		require.Len(t, lines, 8)
+		assert.ElementsMatch(t, []string{"start b", "end b", "start c", "end c"}, lines[:4])
+		assert.Equal(t, []string{"start a", "end a", "start d", "end d"}, lines[4:])
+		assert.NoFileExists(t, filepath.Join(base, "usecases", "a", aliasStubFile))
+		assert.NoFileExists(t, filepath.Join(base, "usecases", "d", aliasStubFile))
+	})
+
+	t.Run("configuration_aliases を読めないディレクトリが在れば、どれも起動せずに errAliasStub", func(t *testing.T) {
+		t.Parallel()
+		base := tree(t, map[string]string{
+			"usecases/a/main.tf":     "",
+			"usecases/b/versions.tf": requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws] }`),
+		})
+		targets := []target{{rel: "usecases/a", path: filepath.Join(base, "usecases", "a")}, {rel: "usecases/b", path: filepath.Join(base, "usecases", "b")}}
+		tool, calls := fakeTool(t)
+		out := t.TempDir()
+		require.ErrorIs(t, validateTargets("/d", out, targets, 2, tool), errAliasStub)
+		assert.Empty(t, calls())
+		assert.NoFileExists(t, filepath.Join(out, "manifest.tsv"))
+	})
+
 	t.Run("道具を起動できなければ、残りを起動せず、前の一覧を消したまま書かずに errTool で終了コードは 2", func(t *testing.T) {
 		t.Parallel()
 		base := okTree(t, map[string]string{"env/dev/fail-validate": ""})
@@ -1101,6 +1147,14 @@ func Test_placeAliasStub(t *testing.T) {
 		assert.Equal(t, aliasStub, string(got))
 		require.NoError(t, remove())
 		assert.NoFileExists(t, filepath.Join(d, aliasStubFile))
+	})
+
+	t.Run("別名を宣言していなくても、同じ名前のファイルが在れば errAliasStub", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"main.tf": "", aliasStubFile: "provider \"aws\" {\n  alias = \"a\"\n}\n"})
+		_, err := placeAliasStub(d)
+		require.ErrorIs(t, err, errAliasStub)
+		assert.FileExists(t, filepath.Join(d, aliasStubFile))
 	})
 
 	t.Run("別名を宣言しなければ何も置かない", func(t *testing.T) {
