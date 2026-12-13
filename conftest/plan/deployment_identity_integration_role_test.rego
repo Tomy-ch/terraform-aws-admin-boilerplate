@@ -1904,6 +1904,24 @@ test_violation_listing_holder_not_single if {
 	}
 }
 
+listing_holder_count_message(n) := sprintf("%s（%d 文）", [listing_holder_message, n])
+
+# 宣言に image-registry の頁が残ったまま、plan から頁だけが無いと、一覧の文は0文と読む。
+test_violation_listing_holder_page_missing if {
+	pages_without_registry := array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns)], array.concat(access_part, ops_changes))
+	fixture.has(listing_holder_count_message(0), messages_for(fixture.plan(array.concat(base(valid), pages_without_registry))))
+}
+
+# 唯一の一覧の文の Effect か Action だけを変えると、1文のまま一覧の文と読まない。
+test_violation_listing_holder_effect_or_action_differs if {
+	every x in [
+		object.union(list_repositories, {"Effect": "Deny"}),
+		object.union(list_repositories, {"Action": "ecr:ListTagsForResource"}),
+	] {
+		fixture.has(listing_holder_count_message(1), messages_for(input_with_registry(replaced(page_3, "ListRepositories", x))))
+	}
+}
+
 test_violation_repository_probe_reaches_resident if {
 	every r in [registry_listing, "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:111111111111:repository/*-sandbox/*"] {
 		x := object.union(probe_repositories, {"Resource": r})

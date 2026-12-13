@@ -1626,6 +1626,7 @@ run "replica_policy_length" {
     condition = [
       for c in [
         ["integration-audit-evidence-3", "ReadAuditReplicaResources"],
+        ["integration-security-tooling", "ReadFindingReplicaResources"],
         ["integration-security-tooling", "ReadFindingReplicaAlarms"],
         ["integration-image-registry", "ReadImageReplicaRepositories"],
         ["integration-image-registry", "ListRepositories"],
@@ -1640,6 +1641,12 @@ run "replica_policy_length" {
           ["arn:aws-us-gov:cloudtrail:us-isof-south-1:123456789012:trail/itaeitae*-sandbox-audit-it"],
         ),
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itaeitae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
+      ]],
+      [[
+        "Allow",
+        ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"],
+        ["arn:aws-us-gov:events:us-isof-south-1:123456789012:rule/itstitst*-security-sec-guardduty", "arn:aws-us-gov:sqs:us-isof-south-1:123456789012:itstitst*-security-sec-guardduty-dlq", "arn:aws-us-gov:sns:us-isof-south-1:123456789012:itstitst*-security-ops-notification"],
+        { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itstitst*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "security-tooling" } },
       ]],
       [[
         "Allow",
