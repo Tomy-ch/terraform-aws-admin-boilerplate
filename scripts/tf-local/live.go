@@ -273,7 +273,8 @@ func evaluatedAll(out string) error {
 			return xerrors.Wrapf(errCILiveRun, "版の評価器が終了コード 0 で、通らない行を出した: %s", l)
 		}
 	}
-	if !resultLine.MatchString(lines[len(lines)-1]) || slices.ContainsFunc(lines[:len(lines)-1], resultLine.MatchString) {
+	earlier := slices.ContainsFunc(lines[:len(lines)-1], func(l string) bool { return strings.HasPrefix(l, "# 結果:") })
+	if !resultLine.MatchString(lines[len(lines)-1]) || earlier {
 		return xerrors.Wrap(errCILiveRun, "版の評価器の出力の最後に、1件以上を評価して NG が0件の結果の行が1つだけある形ではない")
 	}
 
@@ -506,7 +507,7 @@ func runQuiet(d deps, dir string, env []string, step string) error {
 }
 
 // liveToolCommand は、作業ディレクトリ dir（絶対パス）の liveBin を起動するコマンドです。liveBin は ciRunLive が、
-// promotion-lock の版の木から build したもの。sub は live-permissions か plan-permissions で、option はリテラル、
+// promotion-lock の版の木から build したもの。step は stepCILivePermissions か stepCILiveLegacy で、option はリテラル、
 // 値は形を確かめた値を `-<名前>=<値>` の1つの引数にして option の値にだけ置く。組み立てられなければ、起動せずに道具を
 // 起動できないとするコマンドを返す。
 func liveToolCommand(ctx context.Context, dir, step string, operands []string) *exec.Cmd {

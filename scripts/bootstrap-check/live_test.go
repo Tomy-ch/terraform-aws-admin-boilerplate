@@ -455,10 +455,10 @@ func Test_checkLivePermissions(t *testing.T) {
 
 			unaffected++
 			assert.NotContains(t, out.String(), "NG  "+other+": ", "その policy を付けていない role は評価して通る")
+			assert.Positive(t, simulated[other], "%s の行を評価する", other)
 		}
 
 		assert.Positive(t, unaffected, "評価して通る role がある")
-		assert.Positive(t, simulated[n.unlock]+simulated[n.unlockIdentity], "その policy を付けていない role の行を評価する")
 	})
 
 	t.Run("ある行の評価の結果が空なら、その行を NG にする", func(t *testing.T) {
