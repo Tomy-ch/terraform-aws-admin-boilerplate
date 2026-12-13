@@ -900,7 +900,15 @@ func Test_validateTargets(t *testing.T) {
 			c.Dir = d
 			return c
 		}
-		require.NoError(t, validateTargets("/d", t.TempDir(), targets, 4, tool))
+		out := t.TempDir()
+		require.NoError(t, validateTargets("/d", out, targets, 4, tool))
+		manifest, err := os.ReadFile(filepath.Join(out, "manifest.tsv"))
+		require.NoError(t, err)
+		var listed []string
+		for _, line := range strings.Split(strings.TrimSuffix(string(manifest), "\n"), "\n") {
+			listed = append(listed, strings.Split(line, "\t")[0])
+		}
+		assert.Equal(t, []string{targets[0].path, targets[1].path, targets[2].path, targets[3].path}, listed)
 		raw, err := os.ReadFile(log)
 		require.NoError(t, err)
 		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
@@ -909,6 +917,16 @@ func Test_validateTargets(t *testing.T) {
 		assert.Equal(t, []string{"start a", "end a", "start d", "end d"}, lines[4:])
 		assert.NoFileExists(t, filepath.Join(base, "usecases", "a", aliasStubFile))
 		assert.NoFileExists(t, filepath.Join(base, "usecases", "d", aliasStubFile))
+	})
+
+	t.Run("壊れた宣言の残りは、構文のエラーより先に残りとして名指し、どれも起動しない", func(t *testing.T) {
+		t.Parallel()
+		base := tree(t, map[string]string{"usecases/a/versions.tf": aliasVersions, "usecases/a/" + aliasStubFile: "provider \"aws\" {\n"})
+		tool, calls := fakeTool(t)
+		err := validateTargets("/d", t.TempDir(), []target{{rel: "usecases/a", path: filepath.Join(base, "usecases", "a")}}, 1, tool)
+		require.ErrorIs(t, err, errAliasStub)
+		assert.Contains(t, err.Error(), "既に在ります")
+		assert.Empty(t, calls())
 	})
 
 	t.Run("configuration_aliases を読めないディレクトリが在れば、どれも起動せずに errAliasStub", func(t *testing.T) {

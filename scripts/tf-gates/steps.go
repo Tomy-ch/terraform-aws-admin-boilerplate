@@ -322,6 +322,10 @@ func validateTargets(data, out string, targets []target, jobs int, tool toolFunc
 	}
 	var plain, stubbed []int
 	for i, t := range targets {
+		// 前の起動の残りは、構文が壊れていても、構成として読む前に名指す。
+		if _, err := os.Lstat(filepath.Join(t.path, aliasStubFile)); err == nil {
+			return xerrors.Wrapf(errAliasStub, "%s が既に在ります。前の起動のものなら消してください", filepath.Join(t.path, aliasStubFile))
+		}
 		aliases, err := configurationAliases(t.path)
 		if err != nil {
 			return xerrors.Wrapf(errAliasStub, "%s の configuration_aliases を読めません: %v", t.path, err)
