@@ -94,9 +94,14 @@ variable "ec2_report" {
 }
 
 variable "management_account_id" {
-  description = "管理アカウントの ID。メンバーアカウントで、共有のアカウントの ID の一覧の parameter を完全な ARN で読む。null なら読みを与えない。"
+  description = "管理アカウントの ID。メンバーアカウントで、共有のアカウントの ID の一覧の parameter を完全な ARN で読む。null なら読みを与えない。env が security のときは、組織の trail の ARN を組むので必ず渡す。"
   type        = string
   default     = null
+
+  validation {
+    condition     = var.env != "security" || var.management_account_id != null
+    error_message = "management_account_id は、env が security のとき必ず渡してください（組織の trail の ARN を組む）。"
+  }
 }
 
 variable "log_archive_account_id" {

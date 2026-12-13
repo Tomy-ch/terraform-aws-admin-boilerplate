@@ -88,6 +88,7 @@ run "sender" {
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-security-tfplan-123456789012-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-security-tfapply-123456789012-ap-northeast-1-an"
     break_glass_arns        = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    management_account_id   = "222222222222"
   }
 }
 

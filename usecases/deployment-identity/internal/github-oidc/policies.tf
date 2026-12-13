@@ -165,6 +165,8 @@ locals {
   shared_account_ids_parameter_arns = [for id in compact([var.management_account_id]) : "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${id}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/account-ids" if !local.management]
   # 共有の ARN の末尾の ID は作るまで決まらない。
   account_ids_share_arns = ["arn:${data.aws_partition.current.partition}:ram:${local.regional_arn_suffix}:resource-share/*"]
+  # 共有の名前は organization-baseline の README の公開名 <project>-account-ids（deployment-identity/ADR-0201 決定4）。
+  account_ids_share_name_condition = { StringEquals = { "ram:ResourceShareName" = "${trimsuffix(var.name_prefix, "-${var.env}")}-account-ids" } }
 
   # IAM Identity Center（deployment-identity/ADR-0201 決定3・4）。permission set の ID は作るまで決まらない。
   identity_center              = local.management && var.identity_center_instance_arn != null
@@ -526,9 +528,10 @@ locals {
   } }
   ops_notification_iam = local.usecase_iam_statements["ops-notification"]
 
-  # 組織の trail（決定13・18）。trail は管理アカウントが所有し、委任管理者の要求で評価される ARN のアカウントが公式の文書に無いので、
-  # アカウントの位置だけを `*` にする。名前は audit-evidence の公開契約。
-  organization_trail_arn = "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:*:trail/${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
+  # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。CreateTrail の Resource の根拠と見直す条件は決定13 が持つ。
+  organization_trail_name       = "${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
+  organization_trail_arn        = var.management_account_id == null ? null : "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:${var.management_account_id}:trail/${local.organization_trail_name}"
+  organization_trail_create_arn = "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:*:trail/${local.organization_trail_name}"
   # GuardDuty の finding の通知（決定13）。名前は security-tooling/ADR-0201 決定1 が決める。
   finding_notification_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_arn_suffix}:rule/${var.name_prefix}-sec-guardduty"
   finding_notification_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_arn_suffix}:${var.name_prefix}-sec-guardduty-dlq"
@@ -549,7 +552,10 @@ locals {
   # trail の削除・logging の停止・selector と tag の書き込みは与えない（決定18）。CloudTrail が引き受ける role は inline policy
   # だけを持つので、customer managed policy の書き込みを置かない。
   security_tooling_manage_statements = concat(
-    [{ Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:CreateTrail", "cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = local.organization_trail_arn }],
+    [
+      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = local.organization_trail_create_arn },
+      { Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = local.organization_trail_arn },
+    ],
     # 組織の trail を作る主体の最小権限のうち、委任管理者の security に要る読み（CloudTrail User Guide「Prepare for creating a
     # trail for your organization」）。信頼アクセスと SLR の作成は与えない（決定13 の公式推奨からの逸脱）。
     [for a in ["organizations:ListAccounts", "organizations:ListAWSServiceAccessForOrganization"] : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" }],
@@ -1003,7 +1009,7 @@ locals {
     [for a in ["ram:GetResourceShareAssociations", "ram:GetResourceShares", "ssm:DescribeParameters"] : { Sid = replace(title(replace(a, ":", " ")), " ", ""), Effect = "Allow", Action = a, Resource = "*" }],
     [
       { Sid = "ReadAccountIdsParameter", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = local.account_ids_parameter_arn },
-      { Sid = "ReadAccountIdsShare", Effect = "Allow", Action = "ram:ListResourceSharePermissions", Resource = local.account_ids_share_arns },
+      { Sid = "ReadAccountIdsShare", Effect = "Allow", Action = "ram:ListResourceSharePermissions", Resource = local.account_ids_share_arns, Condition = local.account_ids_share_name_condition },
     ],
   ) : s if local.management]
 
@@ -1165,11 +1171,20 @@ locals {
         Action   = ["ssm:AddTagsToResource", "ssm:DeleteParameter", "ssm:DeleteResourcePolicy", "ssm:GetResourcePolicies", "ssm:PutParameter", "ssm:PutResourcePolicy", "ssm:RemoveTagsFromResource"]
         Resource = local.account_ids_parameter_arn
       },
+      # 作成の認可で ram:ResourceShareName が要求の名前を持つかは確かめていないので、作成は外部の主体を許さない要求だけで限る。
       {
-        Sid      = "ManageAccountIdsShare"
-        Effect   = "Allow"
-        Action   = ["ram:AssociateResourceShare", "ram:CreateResourceShare", "ram:DeleteResourceShare", "ram:DisassociateResourceShare", "ram:TagResource", "ram:UntagResource", "ram:UpdateResourceShare"]
-        Resource = local.account_ids_share_arns
+        Sid       = "CreateAccountIdsShare"
+        Effect    = "Allow"
+        Action    = "ram:CreateResourceShare"
+        Resource  = local.account_ids_share_arns
+        Condition = { Bool = { "ram:RequestedAllowsExternalPrincipals" = "false" } }
+      },
+      {
+        Sid       = "ManageAccountIdsShare"
+        Effect    = "Allow"
+        Action    = ["ram:AssociateResourceShare", "ram:DeleteResourceShare", "ram:DisassociateResourceShare", "ram:TagResource", "ram:UntagResource", "ram:UpdateResourceShare"]
+        Resource  = local.account_ids_share_arns
+        Condition = local.account_ids_share_name_condition
       },
     ],
   )
