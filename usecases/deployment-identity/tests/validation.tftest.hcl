@@ -1322,7 +1322,7 @@ run "rejects_organization_with_malformed_root_arn" {
   variables {
     organization = {
       id                       = "o-exampleorg1"
-      root_arn                 = "bad"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/bad"
       management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
