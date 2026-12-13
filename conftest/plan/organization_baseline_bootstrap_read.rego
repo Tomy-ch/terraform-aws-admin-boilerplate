@@ -271,7 +271,7 @@ read_only_statement(s) if {
 	scoped_resources(s)
 }
 
-# 立ち上げの plan が読むのは、state-backend と deployment-identity の構成物（S3・KMS・IAM）だけである。
+# 払い出しの契約 parameter の読みは、PLAN-BR-03 の専用の分岐で照合する。
 read_services := {"s3", "kms", "iam"}
 
 # Resource は置き先のアカウントに限る。resource-level の権限を持たない kms:ListAliases だけが "*" を使う。
@@ -292,7 +292,6 @@ scoped_resources(s) if {
 	}
 }
 
-# state の object と鍵の暗号操作は読ませない。
 deny contains msg if {
 	some a in read_actions
 	forbidden_read(a)

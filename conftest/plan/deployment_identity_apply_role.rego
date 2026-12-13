@@ -180,7 +180,6 @@ type_expected(t) if not is_array(object.get(t, "envs", null))
 
 type_expected(t) if lib.instance_env in t.envs
 
-# 型の名前の前までが module の path（module.a.module.b.）。
 module_of(r) := substring(r.address, 0, indexof(r.address, sprintf("%s.", [r.type])))
 
 writer_roots := [root |
@@ -778,7 +777,6 @@ service_linked_create(s, a, service) if {
 	service_linked_resources(s, service)
 }
 
-# Resource は、そのサービスの service-linked role の ARN（plan の値）と完全一致する要素だけを持つ。
 service_linked_resources(s, service) if {
 	not "NotResource" in object.keys(s)
 	resources := lib.as_array(object.get(s, "Resource", []))
@@ -888,7 +886,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-APPLY-05] %s: %s が apply の role に付ける policy が %v のどれでもありません", [a.path, a.address, expected_managed])
 }
 
-# workload の policy の ARN が plan で決まらないとき、expected_managed は [null] になる。null を一致と数えない。
+# expected_managed に未確定の ARN を表す null が入っても、付与の一致と数えない。
 declared_attachment(a) if {
 	p := object.get(a.after, "policy_arn", null)
 	is_string(p)
@@ -950,7 +948,6 @@ after_defined(address) if {
 	after(address)
 }
 
-# policy_arns は set なので、順序を問わずに比べる。
 deny contains msg if {
 	some a in exclusive("aws_iam_role_policy_attachments_exclusive")
 	not same_arns(object.get(a.after, "policy_arns", null))

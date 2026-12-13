@@ -610,7 +610,6 @@ test_violation_management_only_plain_string if {
 	fixture.has("[PLAN-BR-00] 宣言 organization_baseline.bootstrap_read", p.deny) with input as fixture.plan(valid_rcs) with data.policy_plan as with_bootstrap_read({"management_only_actions": ["s3:GetObject"]})
 }
 
-# 信頼する主体は、宣言した plan の role と同じ名前でなければならない。
 test_violation_trust_other_role if {
 	trust_violation([object.union(trust, {"Condition": {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/tabp-admin-ci-apply"}}})])
 }
@@ -651,7 +650,6 @@ test_violation_bootstrap_scp_extra_condition if {
 	scp_violation(s, protect(pattern), "[PLAN-BR-06] deny-bootstrap-role")
 }
 
-# アカウント ID を含んでも、アカウントの位置が * なら置き先に限っていない。
 test_violation_resource_account_id_elsewhere if {
 	read_violation({"Sid": "X", "Effect": "Allow", "Action": "iam:GetRole", "Resource": [{"Fn::Sub": "arn:${AWS::Partition}:iam::*:role/x-${AWS::AccountId}"}]}, "[PLAN-BR-03] 立ち上げの読み取りの role の文 X")
 }
@@ -715,7 +713,6 @@ test_pass_management_only_action_subtracted if {
 	count(br07(member_messages(valid_stack_set, instances_with(root_target), member_sb, di))) == 0
 }
 
-# Resource "*" の文（kms:ListAliases）は特定の ARN への認可ではない。鍵の ARN に要求しない。
 test_pass_resource_wildcard_statement_excluded if {
 	di := [member_role, member_slr, member_plan_policy(array.concat(member_plan_statements, [{"Sid": "Wild", "Effect": "Allow", "Action": "kms:GetKeyPolicy", "Resource": "*"}])), member_managed_policy([member_slr_statement])]
 	count(br07(member_messages(valid_stack_set, instances_with(root_target), member_sb, di))) == 0
@@ -774,7 +771,6 @@ test_violation_plan_role_grants_nothing if {
 	fixture.has(sprintf("[PLAN-BR-00] instance security の plan の role が、構成物 %s に Resource を限った読みを1つも許していません", [key_arn]), member_messages(valid_stack_set, instances_with(root_target), member_sb, di))
 }
 
-# NotResource の Allow は、どの pattern も当たらない ARN の読みを許す。
 test_violation_plan_role_not_resource if {
 	nr := {"Sid": "NotResource", "Effect": "Allow", "Action": "iam:ListRoleTags", "NotResource": "arn:aws:iam::111111111111:role/other"}
 	di := [member_role, member_slr, member_plan_policy(array.concat(member_plan_statements, [nr])), member_managed_policy([member_slr_statement])]
@@ -796,7 +792,6 @@ test_violation_management_only_policies_missing if {
 	fixture.has("[PLAN-BR-00] 宣言 deployment_identity.management_only_policies が無いか空です", msgs)
 }
 
-# Resource に "*" と ARN が混ざる文は、ARN の要素で要求する。
 test_violation_mixed_wildcard_resource_still_requires if {
 	mixed := {"Sid": "Mixed", "Effect": "Allow", "Action": "iam:ListRoleTags", "Resource": ["*", "arn:aws:iam::111111111111:role/tabp-security-ci-*"]}
 	di := [member_role, member_slr, member_plan_policy(array.concat(member_plan_statements, [mixed])), member_managed_policy([member_slr_statement])]

@@ -59,7 +59,6 @@ service_read_pages := {a |
 	is_string(a)
 }
 
-# 検証の role の usecase ごとの customer managed policy（deployment_identity.replica_usecases の integration_policies）。
 replica_pages := {a |
 	some _, c in object.get(di_decl, "replica_usecases", {})
 	is_object(c)
@@ -121,10 +120,8 @@ deny contains msg if {
 	msg := "[PLAN-CMP-00] data.policy_plan.deployment_identity.env_only_policies が、小文字の env の token を key にした、deployment_identity.module の下の aws_iam_policy の address（workload の security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries の値か、integration_role の boundary か、replica_usecases の integration_policies か、service_read_policy・service_boundary_policy のどれかで、management_only_policies に無い）の重複のない空でない配列の、空でない object ではありません。env を限った policy が無いなら、キーごと外してください"
 }
 
-# 頁は、検証の role を置く env にだけ載せる。ほかの env にも載せると、その env の instance が頁を求める。
 page_envs(a) := {env | is_object(raw_env_only); some env, list in raw_env_only; is_array(list); a in list}
 
-# env_only_policies を丸ごと省いた宣言では、載せている env が空になる。
 deny contains msg if {
 	some a in replica_pages
 	page_envs(a) != {object.get(di_decl, ["integration_role", "env"], null)}

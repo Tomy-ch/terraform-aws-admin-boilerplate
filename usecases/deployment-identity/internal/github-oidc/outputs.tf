@@ -81,7 +81,7 @@ output "workload_policies" {
 }
 
 output "service_handoff" {
-  description = "払い出しの引き渡しの値（repository-wide/ADR-0605 決定7。契約の parameter と共通の5項目）。role の ARN は role の resource から読む。provision_service が false なら null。"
+  description = "払い出しの引き渡しの値（repository-wide/ADR-0605 決定7。契約の parameter と共通の5項目）。role の ARN は名前から組み、role の作成を待つ依存を持つ。provision_service が false なら null。"
   value = local.service_provisioned ? {
     account_id       = data.aws_caller_identity.current.account_id
     role_arns        = local.service_handoff_role_arns

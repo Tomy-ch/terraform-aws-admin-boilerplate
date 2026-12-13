@@ -30,7 +30,6 @@ variables {
   management_account_id        = "222222222222"
   log_archive_account_id       = "333333333333"
 
-  # dev の期待する文。env と region と partition を変える run は、同じ形を自分の値で組み直す。
   service_key_conditions = {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
@@ -135,8 +134,7 @@ run "service_in_dev" {
     error_message = "dev の plan か apply-identity の role で、Resource が \"*\" の KMS か SSM の Allow が、alias の一覧と払い出しの2つの文のほかにあります。"
   }
 
-  # plan と apply-identity の role の、鍵を名指す（Resource が "*" でない）Allow を role・policy・Sid の組で固定し、この変更の前から在る文の中身も固定する。払い出す鍵の
-  # 鍵の側の管理と読み取りは、後の変更で、その鍵の Key Policy が role を名指して許す。
+  # plan と apply-identity の鍵を名指す Allow は、文の所在と内容を固定する。払い出す鍵の管理と読み取りは鍵の Key Policy が許す（state-backend/ADR-0002 決定7）。
   assert {
     condition = sort(flatten([for r, a in aws_iam_role_policy_attachments_exclusive.this : [for d in concat([{ name = "inline", doc = r == "apply_identity" ? aws_iam_role_policy.apply_identity.policy : aws_iam_role_policy.this[r].policy }], [for p in flatten([[aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read], [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.service_read]) : { name = p.name, doc = p.policy } if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)]) : [for st in jsondecode(d.doc).Statement : "${r}|${d.name}|${lookup(st, "Sid", "(Sid なし)")}" if st.Effect == "Allow" && anytrue([for x in flatten([st.Action]) : startswith(lower(x), "kms:")]) && flatten([st.Resource]) != ["*"]]] if contains(["plan", "apply_identity"], r)])) == sort([
       "apply_identity|inline|ReadOutputKey",
@@ -182,9 +180,7 @@ run "service_in_dev" {
     error_message = "dev の apply の role が払い出しの構成物を名指すか、CI の名前の role の pattern（`role/tabp-dev-ci-*`）を拒む Deny がありません。"
   }
 
-  # 本リポジトリの apply の role と usecase の boundary が払い出しの構成物を名指すのは、3つの Bucket とその object と契約の parameter の
-  # Deny の1文だけ（repository-wide/ADR-0604 決定16、deployment-identity/ADR-0003 決定6）。払い出しの鍵の Deny は置かない（作成の時点の
-  # Key Policy が守る）。
+  # tabp-svc- を含む文を、3つの Bucket・object・契約の parameter を拒む1文に固定する。払い出しの鍵は作成時の Key Policy で守る。
   assert {
     condition = alltrue([for d in concat([aws_iam_role_policy.this["apply"].policy], [for p in values(aws_iam_policy.boundary) : p.policy]) :
       [for st in jsondecode(d).Statement : st if strcontains(jsonencode(st), "tabp-svc-")] == [{
@@ -255,7 +251,6 @@ run "service_follows_region_and_partition" {
     error_message = "払い出しの ARN が、project・env・region・partition に追随していません。"
   }
 
-  # 払い出しの読み取りの4文と書き込みの7文を、この env・region・partition の値で完全一致で見る。
   assert {
     condition = jsondecode(aws_iam_policy.service_read[0].policy).Statement == [
       { Sid = "ReadServiceBuckets", Effect = "Allow", Action = concat(["s3:ListBucket"], [
@@ -305,7 +300,6 @@ run "service_follows_region_and_partition" {
     error_message = "stg の払い出しの読み取りの4文か、manage の policy の払い出しの7文が、固定した文と一致しません。"
   }
 
-  # 払い出しの7文の外の manage の文（既知の Sid の文を含む）が、払い出しの構成物を名指さない。
   assert {
     condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServiceRoles", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
     error_message = "manage の policy の払い出しの文の外の文が、払い出しの構成物を名指しています。"
@@ -325,7 +319,6 @@ run "service_in_prd" {
     apply_output_bucket_arn = "arn:aws:s3:::tabp-prd-tfapply-111111111111-ap-northeast-1-an"
   }
 
-  # 払い出しの読み取りの4文と書き込みの7文を、この env・region・partition の値で完全一致で見る。
   assert {
     condition = jsondecode(aws_iam_policy.service_read[0].policy).Statement == [
       { Sid = "ReadServiceBuckets", Effect = "Allow", Action = concat(["s3:ListBucket"], [
@@ -375,7 +368,6 @@ run "service_in_prd" {
     error_message = "prd の払い出しの読み取りの4文か、manage の policy の払い出しの7文が、固定した文と一致しません。"
   }
 
-  # 払い出しの7文の外の manage の文（既知の Sid の文を含む）が、払い出しの構成物を名指さない。
   assert {
     condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServiceRoles", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
     error_message = "manage の policy の払い出しの文の外の文が、払い出しの構成物を名指しています。"
@@ -395,7 +387,6 @@ run "service_in_sandbox" {
     apply_output_bucket_arn = "arn:aws:s3:::tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"
   }
 
-  # 払い出しの読み取りの4文と書き込みの7文を、この env・region・partition の値で完全一致で見る。
   assert {
     condition = jsondecode(aws_iam_policy.service_read[0].policy).Statement == [
       { Sid = "ReadServiceBuckets", Effect = "Allow", Action = concat(["s3:ListBucket"], [
@@ -445,14 +436,12 @@ run "service_in_sandbox" {
     error_message = "sandbox の払い出しの読み取りの4文か、manage の policy の払い出しの7文が、固定した文と一致しません。"
   }
 
-  # 払い出しの7文の外の manage の文（既知の Sid の文を含む）が、払い出しの構成物を名指さない。
   assert {
     condition     = alltrue([for st in jsondecode(aws_iam_policy.manage.policy).Statement : !strcontains(jsonencode(st), "-svc-") && !strcontains(jsonencode(st), "-ci-service-") && !strcontains(jsonencode(st), "service-contract") if !contains(["CreateServiceBuckets", "ConfigureServiceBuckets", "CreateServiceKeys", "CreateServiceKeyAliases", "CreateServiceRoles", "ManageServiceRoles", "WriteServiceContract"], lookup(st, "Sid", "(Sid なし)"))])
     error_message = "manage の policy の払い出しの文の外の文が、払い出しの構成物を名指しています。"
   }
 }
 
-# 管理・security・log-archive の identity root は払い出しを持たない（deployment-identity/ADR-0003 決定1、state-backend/ADR-0002 決定1）。
 run "no_service_in_security" {
   command = plan
 
@@ -529,7 +518,6 @@ run "no_service_in_admin" {
   }
 }
 
-# provision_service が false なら、払い出しの env でも、払い出し専用の権限と読み取りの policy を置かない（deployment-identity/ADR-0003 決定8）。
 run "no_service_when_not_provisioned_in_dev" {
   command = plan
 

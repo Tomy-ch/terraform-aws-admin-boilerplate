@@ -64,11 +64,8 @@ locals {
     ]
   } : k => v if local.service_provisioned }
 
-  # CI の boundary（deployment-identity/ADR-0003 決定5）。Allow の上限は3つの role の inline policy の Allow の和。Deny は、本リポジトリの
-  # 3つの Bucket とその object と2本の鍵（読み取りと復号を含む）、bootstrap・統制・前提の構成物と本リポジトリの CI の role の変更、
-  # この boundary の policy の変更と boundary の解除。
-  # 文の形が役割ごとに違うので、Sid を外した JSON の文字列で重なりを除く。条件の無い別の文が Action と Resource の両方で包む文は、
-  # 上限として足すものが無いので落とす（boundary の上限の 90%。deployment-identity/ADR-0201 決定21）。
+  # 3つの role の Allow を boundary の上限に収める。Sid を除いた重複と、条件の無い別の文が Action・Resource の両方で包む文は、上限を変えずに省ける。
+  # 文書サイズの基準は deployment-identity/ADR-0201 決定21。
   service_boundary_candidates = distinct(flatten([for _, sts in local.service_ci_statements : [for st in sts : jsonencode({ for k, v in st : k => v if k != "Sid" })]]))
   service_boundary_sets = [for j in local.service_boundary_candidates : {
     json      = j
@@ -115,7 +112,7 @@ resource "aws_iam_role" "service" {
   assume_role_policy   = local.service_trust_policies[each.key]
   permissions_boundary = aws_iam_policy.service_boundary[0].arn
 
-  # apply-identity が払い出しの role を作る権限（manage の CreateServiceRoles）を得てから作る（state-backend/ADR-0002 決定6）。
+  # apply-identity に CreateServiceRoles を付与してから role を作る（deployment-identity/ADR-0003 決定8）。
   depends_on = [aws_iam_role_policy_attachment.manage]
 }
 
@@ -127,7 +124,7 @@ resource "aws_iam_role_policy" "service" {
   policy = jsonencode({ Version = "2012-10-17", Statement = local.service_ci_statements[each.key] })
 }
 
-# 払い出しの契約（repository-wide/ADR-0605 決定8）。同じアカウントの standard tier の String で、RAM で共有しない。
+# 払い出しの契約は同じアカウントに置き、RAM で共有しない（repository-wide/ADR-0605 決定8）。
 resource "aws_ssm_parameter" "service_contract" {
   #checkov:skip=CKV2_AWS_34:値は ARN と名前と版で秘密ではない。サービス基盤のリポジトリの CI が読むので、SecureString にすると鍵の復号の付与が要る（repository-wide/ADR-0605 決定8）。撤回: 秘密の値を載せるとき
   count = local.service_provisioned ? 1 : 0

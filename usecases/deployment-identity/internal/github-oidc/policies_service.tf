@@ -2,8 +2,7 @@
 # 払い出しは provision_service が true の identity root（dev・stg・prd・sandbox）だけが持ち、その apply-identity の role が作り
 # 設定する。CI の3つの role は `<project>-<env>-ci-service-` で始め、決定5 の Deny（`role/<project>-<env>-ci-*`）に入れる。
 locals {
-  # 置くかは provision_service だけで決める（deployment-identity/ADR-0003 決定8）。Bucket と alias の名前は state-backend の
-  # 出力から受け、ここで組まない（名前の定義は Bucket を作る module に1つ）。
+  # Bucket と alias の名前は state-backend の出力を使う（deployment-identity/ADR-0003 決定9）。
   service_provisioned = var.provision_service
 
   service_bucket_arns = local.service_provisioned ? [for k in ["state", "plan", "apply"] : "arn:${data.aws_partition.current.partition}:s3:::${var.service.bucket_names[k]}"] : []
@@ -31,7 +30,6 @@ locals {
     { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = data.aws_region.current.region } } },
   ] : s if local.service_provisioned]
 
-  # Bucket・鍵・alias の削除と、role の boundary の解除は与えない（deployment-identity/ADR-0201 決定3、ADR-0003 決定5）。
   service_manage_statements = [for s in [
     { Sid = "CreateServiceBuckets", Effect = "Allow", Action = "s3:CreateBucket", Resource = local.service_bucket_arns },
     { Sid = "ConfigureServiceBuckets", Effect = "Allow", Action = concat(local.bucket_configure_actions, ["s3:PutLifecycleConfiguration"]), Resource = local.service_bucket_arns },
