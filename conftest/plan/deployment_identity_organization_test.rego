@@ -93,7 +93,6 @@ test_violation_any_organization if {
 	has(p.deny, "[PLAN-DIORG-03]") with input as wide with data.policy_plan as decl
 }
 
-# pattern の組に別の Action を足す。
 test_violation_extra_action_on_pattern if {
 	extra := world([stmt("ReadCreatedMemberAccounts", ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource", "organizations:MoveAccount"], [concat("", [pre, "account/o-exampleorg1/*"])])], ok_policies, ok_delegated, ok_read, [])
 	has(p.deny, "[PLAN-DIORG-03]") with input as extra with data.policy_plan as decl
@@ -167,7 +166,6 @@ test_violation_delegated_admin_principal_wildcard if {
 	has(p.deny, "[PLAN-DIORG-03]") with input as world(ok_structure, ok_policies, wild, ok_read, []) with data.policy_plan as decl
 }
 
-# 宣言を role に付かない policy に向けると落とす。
 test_violation_declared_policy_not_attached if {
 	bad := json.patch(decl, [{"op": "replace", "path": "/deployment_identity/organization_policies/structure", "value": concat("", [m, "aws_iam_policy.unattached[0]"])}])
 	has(p.deny, "[PLAN-DIORG-00]") with input as ok_world with data.policy_plan as bad
