@@ -837,6 +837,17 @@ test_violation_audit_evidence_attached_outside_log_archive if {
 	}
 }
 
+# 読み取りの頁だけを欠いても、読み取りの頁だけを env log-archive の外で付けても落ちる。
+test_violation_audit_evidence_read_alone if {
+	world := [r | some r in audit_world(all_audit_arns); r.address != audit_evidence_read_address]
+	fixture.has("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.audit_evidence_read", audit_messages_for(world))
+	read_only := array.concat(all_workload_arns, [audit_evidence_read_arn])
+	every env in [null, "security", "sandbox"] {
+		msgs := messages_for(audit_world(read_only), with_two_workload_decl) with data.plan.lib.instance_env as env
+		fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), msgs)
+	}
+}
+
 all_image_arns := array.concat(all_workload_arns, [image_registry_arn, image_registry_read_arn])
 
 image_world(arns) := array.concat(

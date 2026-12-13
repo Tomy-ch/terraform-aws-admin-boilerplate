@@ -549,6 +549,14 @@ test_violation_audit_evidence_policy_not_covered if {
 	fixture.has(sprintf("[PLAN-REGION-01] p.json: %s の Allow が、ARN の region を * にして logs:createloggroup を許していますが、apply の role", [audit_evidence_address]), msgs)
 }
 
+# 読み取りの頁だけを欠いても落ちる。
+test_violation_audit_evidence_read_absent_in_its_env if {
+	world := [r | some r in audit_world(["logs:CreateLogGroup"]); object.get(r, "address", "") != audit_evidence_read_address]
+	msgs := messages_for(world, audit_di, regions) with data.plan.lib.instance_env as "log-archive"
+	fixture.has(sprintf("[PLAN-REGION-03] apply の role の policy %q が入力に無いか", [audit_evidence_read_address]), msgs)
+	not fixture.has(sprintf("[PLAN-REGION-03] apply の role の policy %q が入力に無いか", [audit_evidence_address]), msgs)
+}
+
 test_violation_audit_evidence_policy_absent_in_its_env if {
 	msgs := messages_for(valid_world, audit_di, regions) with data.plan.lib.instance_env as "log-archive"
 	fixture.has(sprintf("[PLAN-REGION-03] apply の role の policy %q が入力に無いか", [audit_evidence_address]), msgs)

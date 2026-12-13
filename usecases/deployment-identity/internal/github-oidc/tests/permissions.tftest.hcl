@@ -4224,6 +4224,19 @@ run "finding_notification_in_us_east_1" {
   }
 
   assert {
+    condition = [for s in jsondecode(aws_iam_policy.workload.policy).Statement : [s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules"], s.Sid)] == [
+      [["sns:CreateTopic", "sns:SetTopicAttributes"], ["arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification-us-east-1"]],
+      [["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:UpdateSchedule"], [
+        "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-heartbeat",
+        "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-heartbeat/tabp-security-ops-heartbeat",
+        "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-us-east-1",
+        "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-us-east-1/tabp-security-ops-us-east-1",
+      ]],
+    ]
+    error_message = "provider の region が us-east-1 のとき、Topic と心拍の schedule の管理の Action と Resource が2つの名前の us-east-1 の ARN になっていません。"
+  }
+
+  assert {
     condition = [for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : [st.Sid, st.Effect, flatten([st.Action]), st.Resource, try(st.Condition, null)] if length([for a in flatten([st.Action]) : a if startswith(lower(a), "events:") || startswith(lower(a), "sqs:")]) > 0]] == [
       [
         ["ManageFindingNotificationRule", "Allow", ["events:DeleteRule", "events:PutRule", "events:RemoveTargets"], "arn:aws:events:us-east-1:123456789012:rule/tabp-security-sec-guardduty", null],
@@ -5043,6 +5056,8 @@ run "no_governance_in_log_archive" {
 # audit-evidence/ADR-0106 決定4・8）。
 run "audit_evidence_in_log_archive" {
   command = apply
+  # 前の run の state を引き継ぐと、作成済みの policy に override が効かない。
+  state_key = "audit_evidence_in_log_archive"
 
   variables {
     name_prefix                  = "tabp-log-archive"
@@ -5050,6 +5065,28 @@ run "audit_evidence_in_log_archive" {
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  # 管理と読み取りの頁を ARN で見分けられるよう、mock の ARN を頁ごとに分ける。
+  override_resource {
+    target = aws_iam_policy.audit_evidence[0]
+    values = { arn = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence" }
+  }
+
+  override_resource {
+    target = aws_iam_policy.audit_evidence_read[0]
+    values = { arn = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read" }
+  }
+
+  assert {
+    condition = (
+      aws_iam_role_policy_attachment.audit_evidence[0].policy_arn == "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence" &&
+      aws_iam_role_policy_attachment.audit_evidence_read[0].policy_arn == "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read" &&
+      aws_iam_role_policy_attachment.plan_audit_evidence_read[0].policy_arn == "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read" &&
+      contains(aws_iam_role_policy_attachments_exclusive.this["plan"].policy_arns, "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read") &&
+      !contains(aws_iam_role_policy_attachments_exclusive.this["plan"].policy_arns, "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence")
+    )
+    error_message = "audit-evidence の管理の頁が apply に、読み取りの頁が plan と apply に付いていないか、管理の頁が plan に付いています。"
   }
 
   assert {
@@ -6335,6 +6372,15 @@ run "workload_regions_in_aws_cn" {
   }
 
   assert {
+    condition = [for s in concat(jsondecode(aws_iam_policy.workload.policy).Statement, jsondecode(aws_iam_policy.workload_read.policy).Statement) : [s.Sid, s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules", "ReadWorkloadSchedules"], s.Sid)] == [
+      ["ManageWorkloadTopics", ["sns:CreateTopic", "sns:SetTopicAttributes"], ["arn:aws-cn:sns:cn-north-1:123456789012:tabp-admin-ops-notification"]],
+      ["ManageWorkloadSchedules", ["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:UpdateSchedule"], ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule-group/tabp-admin-ops-heartbeat", "arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat"]],
+      ["ReadWorkloadSchedules", ["scheduler:GetSchedule", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule-group/tabp-admin-ops-heartbeat", "arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat"]],
+    ]
+    error_message = "aws の外の partition で、Topic と心拍の schedule の管理と読み取りの Action と Resource が provider の region の通常の名前だけになっていません。"
+  }
+
+  assert {
     condition = [for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], st.Sid)] == [
       "arn:aws-cn:budgets::123456789012:budget/tabp-admin-monthly-cost",
       ["arn:aws-cn:ce::123456789012:anomalymonitor/*", "arn:aws-cn:ce::123456789012:anomalysubscription/*"],
@@ -7612,5 +7658,39 @@ run "ec2_report_with_identity_center" {
       ) : alltrue([for st in jsondecode(p).Statement : st.Effect != "Allow" || lookup(st, "NotAction", null) == null])
     ])
     error_message = "apply-identity の role に付く policy に、NotAction で書いた Allow の文があります。"
+  }
+}
+
+# log-archive の Bucket と folder の名前の region は、provider の region に従う（決定13）。
+run "audit_evidence_buckets_follow_region" {
+  command   = apply
+  state_key = "audit_evidence_buckets_follow_region"
+
+  variables {
+    state_key_arn                = "arn:aws:kms:eu-west-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn               = "arn:aws:kms:eu-west-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  override_data {
+    target = data.aws_region.current
+    values = { region = "eu-west-1" }
+  }
+
+  assert {
+    condition = [
+      for st in concat(jsondecode(aws_iam_policy.audit_evidence[0].policy).Statement, jsondecode(aws_iam_policy.audit_evidence_read[0].policy).Statement) : [st.Sid, st.Resource]
+      if contains(["CreateWorkloadBuckets", "PutWorkloadObjectLock", "PutLandingReplication", "ReadGuardDutyFolders"], st.Sid)
+      ] == [
+      ["CreateWorkloadBuckets", ["arn:aws:s3:::tabp-log-archive-audit-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an"]],
+      ["PutWorkloadObjectLock", "arn:aws:s3:::tabp-log-archive-audit-123456789012-eu-west-1-an"],
+      ["PutLandingReplication", ["arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-eu-west-1-an", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an"]],
+      ["ReadGuardDutyFolders", "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-eu-west-1-an/AWSLogs/*/GuardDuty/*/"],
+    ]
+    error_message = "log-archive の Bucket と GuardDuty の folder の名前の region が、provider の region に従っていません。"
   }
 }
