@@ -4483,7 +4483,7 @@ run "security_tooling_in_security" {
 
   # apply-workload の alias 側の文は env の usecase の公開名を列挙するので、env ごとに違う。その文は上の assert が env ごとに見る。
   assert {
-    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases"] } == { for k, d in output.workload_policies : k => [for st in jsondecode(d).Statement : st if k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases"] }
+    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases"] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases"] }) }
     error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のものと name_prefix と alias 側の文のほかで違います。"
   }
 
@@ -5220,7 +5220,7 @@ run "audit_evidence_in_log_archive" {
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys" || try(s.Action == "kms:DescribeKey", false)]) == 0
+    condition     = length([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys" || (contains([for a in flatten([try(s.Action, [])]) : lower(a)], "kms:describekey") && anytrue([for r in flatten([try(s.Resource, [])]) : !strcontains(r, ":123456789012:")]))]) == 0
     error_message = "log_archive_account_id の無い log-archive に、log-archive の鍵の DescribeKey の文があります。"
   }
 }

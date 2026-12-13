@@ -188,38 +188,50 @@ has_alias_shape(w, want) if {
 	alias_shape(s, w) == want
 }
 
-# 自アカウントの外の鍵に届く Resource: 別のアカウントの鍵・alias の ARN、アカウントか region か service の欄が wildcard の ARN、"*"。
+# 自アカウントの外の鍵に届く Resource: 別のアカウントの鍵・alias の ARN、service・region・アカウントの欄が wildcard の ARN、"*"。
+# IAM は末尾の欄を省いた ARN（arn:aws:kms など）の不足の欄を wildcard として扱うので、欄が足りない ARN も届くとみる。
 foreign(x, account) if x == "*"
 
 foreign(x, account) if {
-	parts := split(x, ":")
-	count(parts) >= 6
-	parts[2] in {"kms", "*"}
-	parts[4] != account
+	fields := arn_fields(x)
+	kms_service(fields[2])
+	fields[4] != account
 }
 
 foreign(x, account) if {
-	parts := split(x, ":")
-	count(parts) >= 6
-	parts[2] in {"kms", "*"}
-	regex.match(`[*?]`, concat(":", [parts[2], parts[3], parts[4]]))
+	fields := arn_fields(x)
+	kms_service(fields[2])
+	regex.match(`[*?]`, concat(":", [fields[3], fields[4]]))
 }
 
-describe_found contains {"policy": r, "statement": s, "workload": w} if {
+# ARN の6つの欄。足りない欄は "*" で埋める。
+arn_fields(x) := [field(parts, i) | some i in numbers.range(0, 5)] if {
+	startswith(x, "arn:")
+	parts := split(x, ":")
+}
+
+field(parts, i) := parts[i] if i < count(parts)
+
+field(parts, i) := "*" if i >= count(parts)
+
+kms_service(svc) if regex.match(sprintf("^%s$", [lib.iam_regex(lower(svc))]), "kms")
+
+# 同じ内容の文が配列に2つ在っても2つと数えるよう、policy の address と配列の位置で区別する。
+describe_found contains {"policy": r, "statement": s, "index": i, "workload": w} if {
 	some r in apply_policies
 	w := instance_workload(r)
 	[_, _, account] := place(w)
-	some s in lib.statements(r.body)
+	some i, s in lib.statements(r.body)
 	touches(s, describe_actions)
 	some x in resources(s)
 	foreign(x, account)
 }
 
-describe_found contains {"policy": r, "statement": s, "workload": w} if {
+describe_found contains {"policy": r, "statement": s, "index": i, "workload": w} if {
 	some r in apply_policies
 	w := instance_workload(r)
 	place(w)
-	some s in lib.statements(r.body)
+	some i, s in lib.statements(r.body)
 	touches(s, describe_actions)
 	s.NotResource
 }
@@ -245,7 +257,7 @@ deny contains msg if {
 
 # 許可先は入力 log_archive_account_id の1アカウントなので、自アカウントの外の鍵に届く DescribeKey の文は instance に1つだけ。
 # 形の合う文を残したまま、アカウントだけを変えた文を足すと、ここで落ちる。
-describe_count(w) := count({[f.policy.document.address, f.statement] |
+describe_count(w) := count({[f.policy.document.address, f.index] |
 	some f in describe_found
 	f.workload == w
 })

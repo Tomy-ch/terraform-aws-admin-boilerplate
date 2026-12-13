@@ -270,3 +270,24 @@ test_violation_describe_second_statement_added if {
 	fixture.has(sprintf("[PLAN-WLKEYALIAS-04] p.json: %s と同じ instance の apply の role の policy に、自アカウントの外の鍵に kms:DescribeKey を許す文が 2 個あります", [address("workload")]), msgs)
 	not fixture.has("[PLAN-WLKEYALIAS-04]", messages_for([alias_side(dev), key_side], [describe]))
 }
+
+# 欄を省いた ARN は、IAM が不足の欄を wildcard として扱うので、自アカウントの外の鍵に届く。
+test_violation_describe_short_arn if {
+	every r in ["arn:aws:kms", "arn:aws:kms:ap-northeast-1", "arn:aws:*"] {
+		extra := {"Sid": "Extra", "Effect": "Allow", "Action": "kms:DescribeKey", "Resource": r}
+		fixture.has(describe_message("workload_read_2", "Extra"), messages_for([alias_side(dev), key_side], [describe, extra]))
+	}
+}
+
+# Sid の無い同じ内容の文が2つ在っても、2つと数える。
+test_violation_describe_duplicate_without_sid if {
+	twin := without(describe, "Sid")
+	msgs := messages_for([alias_side(dev), key_side], [twin, twin])
+	fixture.has(sprintf("[PLAN-WLKEYALIAS-04] p.json: %s と同じ instance の apply の role の policy に、自アカウントの外の鍵に kms:DescribeKey を許す文が 2 個あります", [address("workload")]), msgs)
+}
+
+# 自アカウントの鍵を NotResource で除いた文は、自アカウントの外の鍵に届く。
+test_violation_describe_not_resource if {
+	extra := {"Sid": "Extra", "Effect": "Allow", "Action": "kms:DescribeKey", "NotResource": keys}
+	fixture.has(describe_message("workload_read_2", "Extra"), messages_for([alias_side(dev), key_side], [describe, extra]))
+}
