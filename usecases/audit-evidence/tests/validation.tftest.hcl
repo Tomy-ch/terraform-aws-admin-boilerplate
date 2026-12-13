@@ -63,7 +63,10 @@ variables {
   }
   access_log_retention_days = 365
   notify_topic_arn          = "arn:aws:sns:ap-northeast-1:123456789012:tabp-log-archive-ops-notification"
-  permissions_boundary_arn  = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence"
+  permissions_boundary_arns = {
+    config    = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+    guardduty = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+  }
 }
 
 run "rejects_project_with_hyphen" {
@@ -250,10 +253,13 @@ run "rejects_aws_managed_permissions_boundary" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+      guardduty = "arn:aws:iam::aws:policy/AdministratorAccess"
+    }
   }
 
-  expect_failures = [var.permissions_boundary_arn]
+  expect_failures = [var.permissions_boundary_arns]
 }
 
 run "rejects_bad_guardduty_account" {

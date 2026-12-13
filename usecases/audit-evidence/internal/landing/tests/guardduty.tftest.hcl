@@ -35,7 +35,7 @@ variables {
     folder_writer_role_arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-apply"
   }
   force_destroy              = false
-  permissions_boundary_arn   = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence"
+  permissions_boundary_arn   = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
   access_log_source_name     = "tabp-log-archive-audit-gd-access-log"
   access_log_destination_arn = "arn:aws:logs:ap-northeast-1:123456789012:delivery-destination:tabp-log-archive-audit-access-log"
   notify_topic_arn           = "arn:aws:sns:ap-northeast-1:123456789012:tabp-log-archive-ops-notification"

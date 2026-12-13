@@ -16,7 +16,7 @@ variables {
   vault_bucket_name          = "tabp-log-archive-audit-123456789012-ap-northeast-1-an"
   config_source_accounts     = ["222222222222"]
   force_destroy              = false
-  permissions_boundary_arn   = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence"
+  permissions_boundary_arn   = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
   access_log_source_name     = "tabp-log-archive-audit-cfg-access-log"
   access_log_destination_arn = "arn:aws:logs:ap-northeast-1:123456789012:delivery-destination:tabp-log-archive-audit-access-log"
   notify_topic_arn           = "arn:aws:sns:ap-northeast-1:123456789012:tabp-log-archive-ops-notification"
@@ -161,7 +161,7 @@ run "roles_reject_boundary_in_other_account" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::210987654321:policy/tabp-log-archive-ci-boundary-audit-evidence"
+    permissions_boundary_arn = "arn:aws:iam::210987654321:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
   }
 
   expect_failures = [aws_iam_role.replication, aws_iam_role.batch_replication]
