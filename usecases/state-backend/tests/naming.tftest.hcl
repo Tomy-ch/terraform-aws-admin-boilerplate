@@ -11,6 +11,7 @@ mock_provider "aws" {
 }
 
 variables {
+  provision_service                       = false
   state_noncurrent_version_retention_days = 90
   output_reader_permission_set_name       = "tabp-terraform-plan"
   ci_role_arns = {
@@ -37,17 +38,20 @@ run "name_follows_project_env" {
 }
 
 # 超えたときに落とすのは modules/s3 の precondition で、expect_failures は子 module の resource を指せない。
+# sandbox は払い出す Bucket（<project>-svc-sandbox-tfstate-…）が最も長く、project は12文字まで（state-backend/ADR-0002 決定5）。
 run "project_at_limit_with_sandbox" {
   command = plan
 
   variables {
-    project = "abcdefghijklmnop"
-    env     = "sandbox"
+    project           = "abcdefghijkl"
+    env               = "sandbox"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-sandbox-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
-    condition     = length(output.bucket_name) == 63
-    error_message = "project が16文字で env が sandbox のとき、plan が通っていません。"
+    condition     = length(output.service_bucket_names.state) == 63 && length(output.service_bucket_names.apply) == 63
+    error_message = "project が12文字で env が sandbox のとき、払い出す Bucket の名前で plan が通っていません。"
   }
 }
 
@@ -83,8 +87,10 @@ run "env_dev" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "dev"
+    project           = "tabp"
+    env               = "dev"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -97,8 +103,10 @@ run "env_stg" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "stg"
+    project           = "tabp"
+    env               = "stg"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-stg-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -111,8 +119,10 @@ run "env_prd" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "prd"
+    project           = "tabp"
+    env               = "prd"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-prd-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {
@@ -229,8 +239,10 @@ run "output_key_name_follows_project_env" {
   command = plan
 
   variables {
-    project = "tabp"
-    env     = "dev"
+    project           = "tabp"
+    env               = "dev"
+    provision_service = true
+    service           = { role_arns = { plan = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-plan", apply = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-apply", unlock = "arn:aws:iam::123456789012:role/tabp-dev-ci-service-unlock" }, state_keys = ["service/terraform.tfstate"], break_glass_role_arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" }
   }
 
   assert {

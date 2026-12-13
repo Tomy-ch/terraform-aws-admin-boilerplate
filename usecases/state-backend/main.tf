@@ -94,3 +94,22 @@ module "apply_output" {
   kms_key_arn    = module.output_kms.key_arn
   writers        = [{ role_arn = var.ci_role_arns.apply, key_prefix = "apply/" }]
 }
+
+# サービス基盤のリポジトリへの払い出し（state-backend/ADR-0002 決定1・9）。置くかは provision_service だけで決め、service と
+# role の ARN に依らない。Bucket の名前の出力が role と鍵に依らずに決まり、deployment-identity がその名前から権限を組めるように
+# するため。置かないときは service が null なので、属性は splat で読む（置くときに在ることは variable の validation が持つ）。
+module "service_backend" {
+  source = "./internal/service-backend"
+  count  = var.provision_service ? 1 : 0
+
+  project                                 = var.project
+  env                                     = var.env
+  ci_role_arns                            = { plan = var.ci_role_arns.plan, apply_identity = var.ci_role_arns.apply_identity }
+  repository_ci_role_arns                 = toset(values(var.ci_role_arns))
+  service_role_arns                       = one(var.service[*].role_arns)
+  state_keys                              = one(var.service[*].state_keys)
+  break_glass_role_arn                    = one(var.service[*].break_glass_role_arn)
+  output_reader_permission_set_name       = var.output_reader_permission_set_name
+  state_noncurrent_version_retention_days = var.state_noncurrent_version_retention_days
+  plan_output_retention_days              = var.plan_output_retention_days
+}
