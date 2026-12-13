@@ -2392,12 +2392,27 @@ func checkUpstream(job workflow.Job, jobs []workflow.Job, finding func(int, stri
 	return findings
 }
 
-// mentionsLock は、job がコメントの外で promotion-lock-gate に触れるかを返します。run: の値の書き方（引用符）に依らずに、
-// 受付の job が在ることを見つける。形そのものは、plan の job が待てば checkGateJob が見る。
+// mentionsLock は、job の step の run: の値が promotion-lock-gate を含むかを返します。値は YAML として読むので、引用符と
+// エスケープの書き方に依らない。YAML として読めない step は、行の字面で見る（形の誤りは別の規則が落とす）。形そのものは、
+// plan の job が待てば checkGateJob が見る。
 func mentionsLock(job workflow.Job) bool {
-	return slices.ContainsFunc(job.Lines, func(l workflow.Line) bool {
-		return !commentLine.MatchString(l.Text) && strings.Contains(l.Text, "promotion-lock-gate")
-	})
+	for _, step := range workflow.SplitSteps(job) {
+		read, err := readStep(step)
+		if err != nil {
+			if slices.ContainsFunc(step.Lines, func(l workflow.Line) bool {
+				return !commentLine.MatchString(l.Text) && strings.Contains(l.Text, "promotion-lock-gate")
+			}) {
+				return true
+			}
+			continue
+		}
+		if slices.ContainsFunc(read.values("run"), func(v *yaml.Node) bool {
+			return v.Kind == yaml.ScalarNode && strings.Contains(v.Value, "promotion-lock-gate")
+		}) {
+			return true
+		}
+	}
+	return false
 }
 
 // allowedNeeds は、資格情報を取る job の needs に置ける job の形を、違反の文のために並べます。

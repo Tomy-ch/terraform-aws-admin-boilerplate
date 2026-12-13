@@ -2677,6 +2677,32 @@ func Test_checkUpstream(t *testing.T) {
 	})
 }
 
+func Test_mentionsLock(t *testing.T) {
+	t.Parallel()
+
+	jobWith := func(t *testing.T, run string) workflow.Job {
+		t.Helper()
+		src := strings.Join([]string{"jobs:", "  x:", "    runs-on: ubuntu-24.04", "    steps:", "      - run: " + run, ""}, "\n")
+		return jobOf(t, src, "x")
+	}
+
+	for name, run := range map[string]string{
+		"素の値":    "make promotion-lock-gate RUNNER_MODE=host",
+		"単引用符の値": "'make promotion-lock-gate RUNNER_MODE=host'",
+		"二重引用符のエスケープの値": `"make promotion\u002Dlock-gate RUNNER_MODE=host"`,
+	} {
+		t.Run(name+"の run: は受付の呼び出しとして見つける", func(t *testing.T) {
+			t.Parallel()
+			assert.True(t, mentionsLock(jobWith(t, run)))
+		})
+	}
+
+	t.Run("行末のコメントで触れるだけなら見つけない", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, mentionsLock(jobWith(t, "make deploy-source-check RUNNER_MODE=host # promotion-lock-gate は次")))
+	})
+}
+
 func Test_allowedNeeds(t *testing.T) {
 	t.Parallel()
 

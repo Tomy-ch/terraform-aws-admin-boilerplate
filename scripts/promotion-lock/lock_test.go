@@ -108,6 +108,30 @@ func Test_runs(t *testing.T) {
 	}
 }
 
+func Test_samePagedQuery(t *testing.T) {
+	t.Parallel()
+
+	prefix := testBase + "/actions/workflows/" + applyWorkflow + "/runs?"
+	first := "created=%3E%3D2026-12-12T00%3A00%3A00Z&per_page=100"
+
+	t.Run("頁の番号だけが違えば同じ問い", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, samePagedQuery(prefix+"created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100", prefix, first))
+	})
+
+	for name, u := range map[string]string{
+		"絞りの値が変わる":  prefix + "created=%3E%3D2026-01-01T00%3A00%3A00Z&page=2&per_page=100",
+		"絞りが足される":   prefix + "created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100&status=completed",
+		"別の一覧の URL": testBase + "/actions/workflows/other.yaml/runs?created=%3E%3D2026-12-12T00%3A00%3A00Z&page=2&per_page=100",
+		"別のホスト":     "https://evil.test/actions/workflows/" + applyWorkflow + "/runs?page=2&per_page=100",
+	} {
+		t.Run(name+"なら別の問い", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, samePagedQuery(u, prefix, first))
+		})
+	}
+}
+
 func Test_latestApply(t *testing.T) {
 	t.Parallel()
 
@@ -272,6 +296,15 @@ func Test_recoveryApproved(t *testing.T) {
 			assert.False(t, ok)
 		})
 	}
+
+	t.Run("run-name の合う承認の run の結論を読めなければ、件数を数えずに読めない誤り", func(t *testing.T) {
+		t.Parallel()
+		body := `{"total_count": 2, "workflow_runs": [` +
+			`{"id": 1, "run_attempt": 1, "status": "completed", "path": ".github/workflows/` + recoveryWorkflow + `", "event": "workflow_dispatch", "conclusion": "success", "display_title": "` + good + `", "triggering_actor": {"login": "` + testOwner + `"}},` +
+			`{"id": 2, "run_attempt": 1, "status": "completed", "path": ".github/workflows/` + recoveryWorkflow + `", "event": "workflow_dispatch", "display_title": "` + good + `", "triggering_actor": {"login": "` + testOwner + `"}}]}`
+		_, err := recoveryApproved(api{g: &fixed{body: body}, base: testBase}, testOwner, failed, baseSHA, testPR, headSHA)
+		require.ErrorIs(t, err, errAPI)
+	})
 
 	t.Run("run-name を読めない承認の run が在れば読めない誤り", func(t *testing.T) {
 		t.Parallel()

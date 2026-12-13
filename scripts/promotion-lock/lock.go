@@ -126,11 +126,12 @@ func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 	q.Set("per_page", "100")
 	path := "/actions/workflows/" + workflow + "/runs?" + q.Encode()
 	prefix := a.base + "/actions/workflows/" + workflow + "/runs?"
+	first := q.Encode()
 	var all []workflowRun
 	seen, visited := map[int64]bool{}, map[string]bool{}
 	total := -1
 	for u := a.base + path; u != ""; {
-		if visited[u] || !strings.HasPrefix(u, prefix) {
+		if visited[u] || !samePagedQuery(u, prefix, first) {
 			return nil, xerrors.Wrapf(errAPI, "%s の次の頁の URL を使えません: %s", path, u)
 		}
 		visited[u] = true
@@ -159,6 +160,20 @@ func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
 		return nil, xerrors.Wrapf(errAPI, "%s の run の一覧を読み切れません（%d 件のうち %d 件）", path, total, len(all))
 	}
 	return all, nil
+}
+
+// samePagedQuery は、u が prefix の一覧の URL で、頁の番号（page）を除く問いが first と同じかを返します。
+func samePagedQuery(u, prefix, first string) bool {
+	rest, ok := strings.CutPrefix(u, prefix)
+	if !ok {
+		return false
+	}
+	q, err := url.ParseQuery(rest)
+	if err != nil {
+		return false
+	}
+	q.Del("page")
+	return q.Encode() == first
 }
 
 // latestApply は、branch の sha に対応する唯一の push の apply の run の、最新の attempt を返します。
@@ -250,7 +265,10 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 			m[4] != strconv.Itoa(pr) || m[5] != head {
 			continue
 		}
-		if r.Event != "workflow_dispatch" || r.Status != "completed" || r.Conclusion != "success" || r.Path != ".github/workflows/"+recoveryWorkflow {
+		if r.Event == "" || r.Conclusion == "" {
+			return false, xerrors.Wrapf(errAPI, "回復の承認の run %d の event か結論を読めません", r.ID)
+		}
+		if r.Event != "workflow_dispatch" || r.Status != "completed" || r.Conclusion != "success" {
 			continue
 		}
 		if r.Actor == nil || r.Actor.Login == "" {
