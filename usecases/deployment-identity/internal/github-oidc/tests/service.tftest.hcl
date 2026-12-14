@@ -823,8 +823,8 @@ run "service_ci_roles" {
 
   assert {
     condition = alltrue([for _, b in aws_iam_policy.service_boundary : alltrue([for a in [
-      "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an/*",
-      "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an/*",
+      "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an*", "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an*",
+      "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an*",
       "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab",
       "arn:aws:iam::111111111111:role/tabp-dev-ci-*", "arn:aws:iam::111111111111:policy/tabp-dev-ci-*", "arn:aws:iam::111111111111:role/break-glass/*",
       ] : contains(one([for st in jsondecode(b.policy).Statement : st.Resource if st.Effect == "Deny" && st.Action == "*"]), a)
@@ -832,22 +832,25 @@ run "service_ci_roles" {
     error_message = "boundary が本リポジトリの state と CI の構成物か、boundary の解除を拒んでいません。"
   }
 
-  # boundary の Sid は IAM の形（英数字だけ）で、文書の中で重ならない。Condition の無い Allow はすべて Sid を持つ。
+  # boundary の Sid は IAM の形（英数字だけ）で、文書の中で重ならない。Sid を持つのは、Condition の無い Allow で Resource に接頭辞の
+  # pattern を持つ文だけである。条件の無い Deny の S3 の Resource は、identity の3つの Bucket と object を覆う X* の3件だけで、
+  # Bucket と object を分けた件もほかの Bucket も持たない。
   assert {
     condition = alltrue(flatten([for k, b in aws_iam_policy.service_boundary : [
       alltrue([for st in jsondecode(b.policy).Statement : can(regex("^[A-Za-z0-9]+$", st.Sid)) if lookup(st, "Sid", null) != null]),
       length([for st in jsondecode(b.policy).Statement : st.Sid if lookup(st, "Sid", null) != null]) == length(distinct([for st in jsondecode(b.policy).Statement : st.Sid if lookup(st, "Sid", null) != null])),
-      alltrue([for st in jsondecode(b.policy).Statement : lookup(st, "Sid", null) != null if st.Effect == "Allow" && lookup(st, "Condition", null) == null]),
+      alltrue([for st in jsondecode(b.policy).Statement : (lookup(st, "Sid", null) != null) == (st.Effect == "Allow" && lookup(st, "Condition", null) == null && anytrue([for r in flatten([st.Resource]) : r != "*" && strcontains(r, "*")]))]),
+      toset([for r in one([for st in jsondecode(b.policy).Statement : st.Resource if st.Effect == "Deny" && st.Action == "*" && lookup(st, "Condition", null) == null]) : r if startswith(r, "arn:aws:s3:::")]) == toset([for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-dev-${n}-111111111111-ap-northeast-1-an*"]),
     ]]))
-    error_message = "boundary の Sid が英数字だけでないか、文書の中で重なるか、Condition の無い Allow に Sid がありません。"
+    error_message = "boundary の Sid が英数字だけでないか、文書の中で重なるか、Sid の有無が Condition の無い接頭辞の Allow と一致しないか、条件の無い Deny の S3 の Resource が identity の3つの Bucket の X* の3件ではありません。"
   }
 
-  # 各 boundary の Allow は、その role の inline の Allow を Effect・Resource・Condition の同じ組でまとめたもの（Condition の無い組の Sid は、
-  # まとめた文の Sid のうち辞書順で最初のもの）と、Key Policy がその role に許す object と同じ object の S3 経由の暗号操作だけ。ほかの role の権限を含まない。
+  # 各 boundary の Allow は、その role の inline の Allow を Effect・Resource・Condition の同じ組でまとめたもの（Condition の無い接頭辞の
+  # 組の Sid は、まとめた文の Sid のうち辞書順で最初のもの。1つだけの Action は文字列）と、Key Policy がその role に許す object と同じ object の S3 経由の暗号操作だけ。ほかの role の権限を含まない。
   assert {
     condition = { for k, b in aws_iam_policy.service_boundary : k => sort([for st in jsondecode(b.policy).Statement : jsonencode(st) if st.Effect == "Allow"]) } == { for k, rp in aws_iam_role_policy.service : k => sort(concat(
       [for g, sts in { for st in jsondecode(rp.policy).Statement : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => { sid = st.Sid, actions = flatten([st.Action]) }... if st.Effect == "Allow" } :
-      jsonencode(merge({ for kk, v in jsondecode(g) : kk => v if v != null }, jsondecode(g).Condition == null ? { Sid = sort([for x in sts : x.sid])[0] } : {}, { Action = sort(distinct(flatten([for x in sts : x.actions]))) }))],
+      jsonencode(merge({ for kk, v in jsondecode(g) : kk => v if v != null }, jsondecode(g).Condition == null && anytrue([for r in flatten([jsondecode(g).Resource]) : r != "*" && strcontains(r, "*")]) ? { Sid = sort([for x in sts : x.sid])[0] } : {}, { Action = jsondecode(length(distinct(flatten([for x in sts : x.actions]))) == 1 ? jsonencode(one(distinct(flatten([for x in sts : x.actions])))) : jsonencode(sort(distinct(flatten([for x in sts : x.actions]))))) }))],
       [for c in {
         plan     = [[["kms:Decrypt"], ["arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate"]], [["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/branch/*", "arn:aws:s3:::tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an/pr/*"]]]
         backend  = [[["kms:Decrypt", "kms:GenerateDataKey"], ["arn:aws:s3:::tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate", "arn:aws:s3:::tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an/service/terraform.tfstate.tflock"]]]

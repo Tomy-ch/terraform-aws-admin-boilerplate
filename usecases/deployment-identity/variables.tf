@@ -381,7 +381,7 @@ variable "service_state_key_arn" {
 }
 
 variable "audit_evidence_sources" {
-  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは委任管理者を含み、平常時は audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合、finding のアカウントを外す途中はその集合を含む集合）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは委任管理者を含み、平常時は audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合、finding のアカウントを外す途中はその集合を含む集合）。2つの集合はそれぞれ独立に0件以上8件以下とし、GuardDuty は委任管理者も1件に数える。退役中は identity root が渡す集合（workload root が先に外した ID を含む）で数える。この上限は、最も長い入力でも2つの boundary を 5,529 文字以下に収めるためのもので（各9件では Config 5,608 文字・GuardDuty 5,633 文字）、9件以上には設計の見直しが要る（#1787）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
   type = object({
     config_account_ids            = set(string)
     guardduty_finding_account_ids = set(string)
@@ -401,6 +401,16 @@ variable "audit_evidence_sources" {
   validation {
     condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.guardduty_finding_account_ids != null && alltrue([for a in var.audit_evidence_sources.guardduty_finding_account_ids : can(regex("^[0-9]{12}$", a))]), false)
     error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(length(var.audit_evidence_sources.config_account_ids) <= 8, true)
+    error_message = "audit_evidence_sources.config_account_ids は8件以下にしてください。最も長い入力でも Config 用の boundary を 5,529 文字以下に収めるための上限で（9件では 5,608 文字）、9件以上には設計の見直しが要ります（#1787）。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(length(var.audit_evidence_sources.guardduty_finding_account_ids) <= 8, true)
+    error_message = "audit_evidence_sources.guardduty_finding_account_ids は委任管理者と、identity root が外していない退役中の ID を含めて8件以下にしてください。最も長い入力でも GuardDuty 用の boundary を 5,529 文字以下に収めるための上限で（9件では 5,633 文字）、9件以上には設計の見直しが要ります（#1787）。"
   }
 }
 
