@@ -1467,7 +1467,7 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 			return xerrors.Wrap(errPrecondition, "資格情報が log-archive の "+o.project+"-break-glass の role のセッションではありません")
 		}
 
-		versions, err := listLandingVersions(c, v, ids, false)
+		versions, err := listLandingVersions(c, v, ids)
 		if err != nil {
 			return err
 		}
@@ -1842,17 +1842,18 @@ const auditLandingPrefix = "AWSLogs/"
 // 完全一致で名指す（repository-wide/ADR-0702 決定26）。
 const headObjectRead = "s3api head-object"
 
-// landingVersion は、受けの Bucket の、GuardDuty の複製のルールの prefix の下の 0 byte を超える版と、その複製の状態
-// （状態を持たなければ NONE）。
+// landingVersion は、受けの Bucket の、GuardDuty の複製のルールの prefix の下の版（0 byte の版を含む）と、その大きさ
+// （byte）と複製の状態（状態を持たなければ NONE）。
 type landingVersion struct {
 	key, versionID, status string
+	size                   int64
 	latest                 bool
 }
 
 // listLandingVersions は、GuardDuty の受けの Bucket の AWSLogs/ の下の版のうち、宣言の finding のアカウント ids の
-// 複製のルールの prefix の下にある 0 byte を超える版（withEmpty なら 0 byte の版も）を、head-object で複製の状態を読んで返す。
-// delete marker は返さない。続きの印が欠けるか既に読んだ印に戻れば errAWSResponse。
-func listLandingVersions(c *client, v auditVault, ids map[string]string, withEmpty bool) ([]landingVersion, error) {
+// 複製のルールの prefix の下にある版を、0 byte の版を含め、head-object で複製の状態を読んで返す。delete marker は返さない。
+// 続きの印が欠けるか既に読んだ印に戻れば errAWSResponse。
+func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]landingVersion, error) {
 	var out []landingVersion
 
 	for _, env := range slices.Sorted(maps.Keys(ids)) {
@@ -1891,16 +1892,12 @@ func listLandingVersions(c *client, v auditVault, ids map[string]string, withEmp
 					return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
 				}
 
-				if *ver.Size == 0 && !withEmpty {
-					continue
-				}
-
 				status, err := readReplicationStatus(c, v.landing, ver.Key, ver.VersionID)
 				if err != nil {
 					return nil, err
 				}
 
-				out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, latest: ver.IsLatest})
+				out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, size: *ver.Size, latest: ver.IsLatest})
 			}
 
 			if !*list.IsTruncated {
@@ -1961,7 +1958,7 @@ func maskedKey(key string, ids map[string]string) string {
 	return key
 }
 
-// printLandingVersions は、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・複製の状態を出し、
+// printLandingVersions は、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・大きさ・複製の状態を出し、
 // 複製の状態を持たない版の数を返す。
 func printLandingVersions(w io.Writer, versions []landingVersion, ids map[string]string) int {
 	pending := 0
@@ -1974,7 +1971,7 @@ func printLandingVersions(w io.Writer, versions []landingVersion, ids map[string
 			state = "現行"
 		}
 
-		fmt.Fprintf(w, "  %s（version %s、%s）: 複製の状態 %s\n", maskedKey(ver.key, ids), ver.versionID, state, ver.status)
+		fmt.Fprintf(w, "  %s（version %s、%s、%d byte）: 複製の状態 %s\n", maskedKey(ver.key, ids), ver.versionID, state, ver.size, ver.status)
 
 		if ver.status == "NONE" {
 			pending++
