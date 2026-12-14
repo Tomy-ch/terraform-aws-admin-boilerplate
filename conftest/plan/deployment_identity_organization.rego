@@ -246,7 +246,10 @@ create_policy_resource(path) := concat("", [anchor(path)[1], "policy/", anchor(p
 create_policy_allowed(a) if {
 	a.role == "apply_identity_role"
 	a.address == policies_policy
-	lib.lower_all(object.get(a.statement, "Action", [])) == ["organizations:createpolicy"]
+	acts := lib.as_array(object.get(a.statement, "Action", []))
+	count(acts) == 1
+	is_string(acts[0])
+	lower(acts[0]) == "organizations:createpolicy"
 	not "NotAction" in object.keys(a.statement)
 	lib.as_array(object.get(a.statement, "Resource", [])) == [create_policy_resource(a.path)]
 	cond := object.get(a.statement, "Condition", {})
@@ -331,6 +334,14 @@ deny contains msg if {
 	"organizations:createpolicy" in org_actions(a.statement)
 	not create_policy_allowed(a)
 	msg := sprintf("[PLAN-DIORG-05] %s（%s）: Organizations policy の作成（organizations:CreatePolicy）を、決定4 の組（-governance-6 の、組織の policy/*/p-* への、宣言した型と tag の無い要求に限る文）の外で許しています", [a.address, a.role])
+}
+
+# NotAction の Allow は、列挙の外の Action として作成を含みうるので、作成を名指して除かない限り落とす。
+deny contains msg if {
+	some a in allows
+	"NotAction" in object.keys(a.statement)
+	count({"organizations:createpolicy", "organizations:*"} & {lower(x) | some x in lib.as_array(a.statement.NotAction); is_string(x)}) == 0
+	msg := sprintf("[PLAN-DIORG-05] %s（%s）: NotAction の Allow が、Organizations policy の作成（organizations:CreatePolicy）を除いていません", [a.address, a.role])
 }
 
 # 例外の pattern を使うのに、その基準（Root の完全な ARN）が1つに決まらない。

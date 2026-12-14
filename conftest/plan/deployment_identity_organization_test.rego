@@ -168,6 +168,34 @@ test_violation_create_policy if {
 	}
 }
 
+# Action の要素が文字列でないものを混ぜた文も、NotAction の Allow（Action の併記の有無によらず）も落とす。
+test_violation_create_policy_action_shape if {
+	every c in [
+		with_field("Action", ["organizations:CreatePolicy", null]),
+		object.union(create_stmt, {"NotAction": ["s3:GetObject"]}),
+		object.union(object.remove(create_stmt, ["Action"]), {"NotAction": ["s3:GetObject"]}),
+	] {
+		has(p.deny, "[PLAN-DIORG-05]") with input as world(ok_structure, array.concat(ok_policies, [c]), ok_delegated, ok_read, []) with data.policy_plan as decl
+	}
+}
+
+# 作成を名指して除く NotAction の Allow は、-05 で落とさない。
+test_pass_not_action_excluding_create if {
+	excl := {"Sid": "X", "Effect": "Allow", "NotAction": ["organizations:CreatePolicy", "organizations:*"], "Resource": "arn:aws:iam::123456789012:role/x"}
+	not has(p.deny, "[PLAN-DIORG-05]") with input as world(ok_structure, ok_policies, ok_delegated, ok_read, [excl]) with data.policy_plan as decl
+}
+
+# 本文が plan で決まらず構造を読むとき、作成の文の Resource に決まらない要素が残れば落とす。
+test_violation_create_policy_unknown_resource if {
+	every c in [
+		[[null], {"Statement": [{}, {}, {"Resource": [true]}]}],
+		[[concat("", [pre, "policy/o-exampleorg1/*/p-*"]), null], {"Statement": [{}, {}, {"Resource": [false, true]}]}],
+	] {
+		body := {"Version": "2012-10-17", "Statement": array.concat(ok_policies, [with_field("Resource", c[0])])}
+		has(p.deny, "[PLAN-DIORG-05]") with input as world6(body, c[1]) with data.policy_plan as decl
+	}
+}
+
 # 正しい作成の文でも、-governance-6 の外の policy や plan の role に置けば落とす。
 test_violation_create_policy_elsewhere if {
 	has(p.deny, "[PLAN-DIORG-05]") with input as world(array.concat(ok_structure, [create_stmt]), ok_policies, ok_delegated, ok_read, []) with data.policy_plan as decl
