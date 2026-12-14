@@ -45,20 +45,20 @@ output "apply_output_bucket_arn" {
 
 output "service_bucket_names" {
   description = "サービス基盤のリポジトリへ払い出した state Bucket・plan の出力の Bucket・apply の出力の Bucket の完全な名前（`state`・`plan`・`apply`）。Bucket を作る module の名前の定義をそのまま返し、role と鍵より前に参照できる。払い出さない env では null。"
-  value       = one(module.service_backend[*].bucket_names)
+  value       = var.provision_service ? module.service_backend[0].bucket_names : null
 }
 
 output "service_key_alias_names" {
   description = "払い出した state の鍵と出力の鍵の alias の名前（`state`・`output`）。払い出さない env では null。"
-  value       = one(module.service_backend[*].key_alias_names)
+  value       = var.provision_service ? module.service_backend[0].key_alias_names : null
 }
 
 output "service_state_key_arn" {
   description = "払い出した state の鍵の ARN。払い出さない env では null。"
-  value       = one(module.service_backend[*].state_key_arn)
+  value       = var.provision_service ? module.service_backend[0].state_key_arn : null
 }
 
 output "service_output_key_arn" {
   description = "払い出した出力の鍵の ARN。払い出さない env では null。"
-  value       = one(module.service_backend[*].output_key_arn)
+  value       = var.provision_service ? module.service_backend[0].output_key_arn : null
 }
