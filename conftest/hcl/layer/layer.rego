@@ -1015,12 +1015,12 @@ keys_flow(at) if {
 	r.steps[0].name == "key"
 }
 
-stop_kinds := {"literal", "traversal", "call", "other"}
+stop_kinds := {"literal", "traversal", "call", "for", "other"}
 
-# flow_nodes は、式 e の中の、値になりうる位置の式の節。リテラルの値・参照の段・関数の引数・中を読めない式の中には
-# 入らない。オブジェクトのキーは、keys が真のときだけ数える。
+# flow_nodes は、式 e の中の、値になりうる位置の式の節。リテラルの値・参照の段・関数の引数・for・中を読めない式の
+# 中には入らない（for の中の反復変数の traversal は外の参照でない）。オブジェクトのキーは、keys が真のときだけ数える。
 flow_nodes(e, keys) := [x |
-	m := {json.marshal(p): v | walk(e, [p, v])}
+	m := {json.marshal(q): v | walk(e, [q, v])}
 	walk(e, [p, x])
 	is_object(x)
 	is_string(x.kind)
@@ -1060,7 +1060,7 @@ object_keys(v, true) := {k | walk(v, [_, o]); is_object(o); some k, _ in o}
 opaque_exprs(c, at) := {describe_opaque(x) |
 	some e in flow_exprs(c, at)
 	some x in flow_nodes(e, keys_flow_of(at))
-	x.kind in {"call", "other"}
+	x.kind in {"call", "for", "other"}
 	not each_key_policy_node(c, at, x)
 }
 
@@ -1093,6 +1093,8 @@ each_key_policy(c, at) if {
 }
 
 describe_opaque(x) := sprintf("%s()", [x.name]) if x.kind == "call"
+
+describe_opaque(x) := "for" if x.kind == "for"
 
 describe_opaque(x) := x.syntax if x.kind == "other"
 

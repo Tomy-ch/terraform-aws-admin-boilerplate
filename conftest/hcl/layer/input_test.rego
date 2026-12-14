@@ -508,6 +508,8 @@ fixture_cases := {
 	"LY309_deny_for_each_mixed_literal",
 	"LY309_deny_literal_customer_managed",
 	"LY309_deny_local_conditional",
+	"LY309_deny_local_for",
+	"LY309_deny_call_with_literal_arg",
 	"LY309_deny_local_resolving_to_literal",
 	"LY309_deny_module_reference",
 	"LY309_deny_partition_alias_cycle",

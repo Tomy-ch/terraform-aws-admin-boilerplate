@@ -688,8 +688,9 @@ deny contains msg if {
 }
 
 # 2つの root の、共有の一覧の data source（宣言 retired_envs.source）は、ちょうど1つで、ちょうど1つの lifecycle の中にちょうど1つの
-# postcondition を持ち、その condition が alltrue([for ... in local.<name> : ...]) の形で、参照が local.<name> と self.<attribute> だけで
-# あること（外す env が共有の一覧に在ることを plan で見る）。for の中の式は hcl-input が other に畳むので、関数の名前までは見ない。
+# postcondition を持ち、その condition が alltrue([for <v> in local.<name> : contains(keys(jsondecode(self.<attribute>)), <v>)]) の式の木
+# （反復変数は1つで、if・キー・`...` を持たない）で、参照が local.<name> と self.<attribute> だけであること（外す env が共有の一覧に
+# 在ることを plan で見る）。
 
 retired_source_blocks(d) := [b |
 	some b in hcl.tf_blocks(doc, "data")
@@ -719,13 +720,25 @@ retired_condition_ok(b) if {
 	e.name == "alltrue"
 	e.expand == false
 	count(e.args) == 1
-	e.args[0].kind == "other"
-	e.args[0].syntax == "for"
+	retired_for_ok(e.args[0])
 	every r in conds[0].refs {
 		not r.filter
 	}
 	{ref_address(r) | some r in conds[0].refs} == {concat(".", ["local", retired_decl.name]), concat(".", ["self", retired_decl.source.attribute])}
 	count(conds[0].refs) == count({ref_address(r) | some r in conds[0].refs})
+}
+
+retired_for_ok(f) if {
+	f.kind == "for"
+	f.key_var == ""
+	f.key == null
+	f.cond == null
+	f.group == false
+	f.collection == {"kind": "traversal", "root": "local", "steps": [{"kind": "attr", "name": retired_decl.name}]}
+	f.value == {"kind": "call", "name": "contains", "expand": false, "args": [
+		{"kind": "call", "name": "keys", "expand": false, "args": [{"kind": "call", "name": "jsondecode", "expand": false, "args": [{"kind": "traversal", "root": "self", "steps": [{"kind": "attr", "name": retired_decl.source.attribute}]}]}]},
+		{"kind": "traversal", "root": f.value_var, "steps": []},
+	]}
 }
 
 deny contains msg if {
@@ -742,7 +755,7 @@ deny contains msg if {
 	blocks := retired_source_blocks(d)
 	count(blocks) == 1
 	not retired_condition_ok(blocks[0])
-	msg := sprintf("RT303 [外す env の一覧] %s の %s が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.%s : ...]) の形の、local.%s と self.%s だけを参照する condition を持ちません", [d, retired_source_label, retired_decl.name, retired_decl.name, retired_decl.source.attribute])
+	msg := sprintf("RT303 [外す env の一覧] %s の %s が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.%s : contains(keys(jsondecode(self.%s)), e)]) の形の、local.%s と self.%s だけを参照する condition を持ちません", [d, retired_source_label, retired_decl.name, retired_decl.source.attribute, retired_decl.name, retired_decl.source.attribute])
 }
 
 # --- サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003 決定9） ---

@@ -160,6 +160,13 @@ ok_doc := {"files": [{"path": "m/a.tf", "parsed": true}], "blocks": [{
 		], "expr": {"kind": "object", "items": [
 			{"key": {"kind": "literal", "value": "k"}, "value": {"kind": "traversal", "root": "var", "steps": [{"kind": "splat"}, {"kind": "index", "index": {"form": "literal", "value": 0}}]}},
 		]}},
+		{"path": "z", "parent": -1, "line": 5, "refs": [], "expr": {
+			"kind": "for", "key_var": "", "value_var": "e", "group": false,
+			"collection": {"kind": "traversal", "root": "var", "steps": [{"kind": "attr", "name": "xs"}]},
+			"key": null,
+			"value": {"kind": "call", "name": "upper", "expand": false, "args": [{"kind": "traversal", "root": "e", "steps": []}]},
+			"cond": {"kind": "other", "syntax": "binary"},
+		}},
 	],
 }]}
 
@@ -221,6 +228,19 @@ test_shape_errors_deny_each_broken_field if {
 		{"op": "replace", "path": "/blocks/0/attributes/1/refs/1/within/0", "value": {"ref": 0, "step": 0}},
 		{"op": "replace", "path": "/blocks/0/attributes/1/refs/1/within/0", "value": {"ref": 5, "step": 1}},
 		{"op": "add", "path": "/blocks/0/attributes/1/refs/1/within/0/extra", "value": 1},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/key_var", "value": null},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/value_var", "value": ""},
+		{"op": "remove", "path": "/blocks/0/attributes/2/expr/key"},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/key", "value": "k"},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/cond", "value": true},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/group", "value": "no"},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/collection", "value": null},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/value", "value": null},
+		{"op": "add", "path": "/blocks/0/attributes/2/expr/extra", "value": 1},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/collection/kind", "value": "lambda"},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/cond/kind", "value": "lambda"},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/value/args/0/root", "value": ""},
+		{"op": "replace", "path": "/blocks/0/attributes/2/expr/key", "value": {"kind": "lambda"}},
 	]
 	every op in ops {
 		shape_one(op) == 1
@@ -231,6 +251,7 @@ test_shape_errors_allow_well_formed if {
 	shape_errors(ok_doc) == set()
 	shape_errors(fx("lib_bodies")) == set()
 	shape_errors(fx("lib_sources")) == set()
+	shape_errors(fx("lib_unresolved")) == set()
 }
 
 test_shape_errors_deny_malformed if {
@@ -327,10 +348,28 @@ test_unresolved_expr if {
 	doc := fx("lib_unresolved")
 	unresolved_expr(scope_of(block(doc, "provider", ["helm"])))
 	unresolved_expr(scope_of(block(doc, "provider", ["kubectl"])))
-	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey"] {
+	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey", "forexpr", "forcollection"] {
 		unresolved_expr(scope_of(block(doc, "provider", [name])))
 	}
 	not unresolved_expr(scope_of(block(doc, "provider", ["aws"])))
+
+	# リテラルの値のマップは、式の節と同じキーを持っても式の節として読まない。
+	not unresolved_expr(scope_of(block(doc, "provider", ["faketags"])))
+}
+
+# for の中（反復対象のリテラルの値を含む）のキーは、for の値のキーにならないので数えない。
+test_has_key_anywhere_stops_at_for if {
+	doc := fx("lib_unresolved")
+	not has_key_anywhere(scope_of(block(doc, "provider", ["forcollection"])), "exec")
+	has_key_anywhere(scope_of(block(doc, "provider", ["faketags"])), "value_var")
+}
+
+test_expr_nodes if {
+	f := {"kind": "for", "key_var": "", "value_var": "e", "group": false, "key": null, "cond": null,
+		"collection": {"kind": "literal", "value": {"exec": "x"}},
+		"value": {"kind": "traversal", "root": "e", "steps": []}}
+	e := {"kind": "call", "name": "f", "expand": false, "args": [{"kind": "literal", "value": {"kind": "for", "value_var": "t"}}, f]}
+	{x | some x in expr_nodes(e)} == {e, e.args[0], f}
 }
 
 # --- 層の検査が読む補助 ---
