@@ -128,8 +128,9 @@ symlink は実体のファイルで書く）。
 落とす。policy は `aws_iam_policy.x[0].arn` のように添字で参照するか、`for_each = aws_iam_policy.x` の下で
 `aws_iam_policy.x[each.key].arn` と書く。この形で書いて、参照する `aws_iam_policy.x` が `for_each` も `count` も持たない
 ときのメッセージは、policy が1つなら attachment の `for_each` を外して `aws_iam_policy.x.arn` を直に参照し、キーごとに
-付与するなら policy 自身に `for_each` を置くよう案内する。partition の別名の `local` が循環するか、定義の無い `local` を
-指すときも、テンプレートとは読めず落とす。
+付与するなら policy 自身に `for_each` を置くよう案内する。`count` だけを持つときは、attachment の `for_each` を外して
+`aws_iam_policy.x[0].arn` を参照し、キーごとに付与するなら policy の `count` を `for_each` に変えるよう案内する。
+partition の別名の `local` が循環するか、定義の無い `local` を指すときも、テンプレートとは読めず落とす。
 
 決定21 は role への付与だけを定めるので、user と group の attachment 型は見ない。
 
