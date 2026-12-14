@@ -2524,7 +2524,7 @@ run "policy_length_outside_admin" {
   state_key = "policy_length_outside_admin"
 
   assert {
-    condition     = contains([for st in jsondecode(aws_iam_policy.audit_evidence[0].policy).Statement : st.Sid], "PutWorkloadObjectLock") && contains([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid], "DescribeOrganization") && length(aws_iam_policy.audit_evidence_read) == 1 && keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"]
+    condition     = contains([for st in jsondecode(aws_iam_policy.audit_evidence[0].policy).Statement : st.Sid], "PutWorkloadObjectLock") && contains([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid], "DescribeOrganization") && length(aws_iam_policy.audit_evidence_read) == 1 && keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"]
     error_message = "境界の入力の env で、audit-evidence の policy に Object Lock の文が、workload-read-2 に DescribeOrganization の文が、audit-evidence の読み取りの policy と boundary がありません。"
   }
 
@@ -2632,12 +2632,12 @@ run "policy_length_outside_admin" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.boundary) == 4 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
-    error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_policy.boundary) == 3 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
+    error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が3つではありません。測る policy を見直してください。"
   }
 
   assert {
-    condition     = keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
+    condition     = keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
   }
 
@@ -2920,7 +2920,7 @@ run "policy_length_outside_admin_aws" {
   state_key = "policy_length_outside_admin_aws"
 
   assert {
-    condition     = contains([for st in jsondecode(aws_iam_policy.audit_evidence[0].policy).Statement : st.Sid], "PutWorkloadObjectLock") && contains([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid], "DescribeOrganization") && length(aws_iam_policy.audit_evidence_read) == 1 && keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"]
+    condition     = contains([for st in jsondecode(aws_iam_policy.audit_evidence[0].policy).Statement : st.Sid], "PutWorkloadObjectLock") && contains([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid], "DescribeOrganization") && length(aws_iam_policy.audit_evidence_read) == 1 && keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"]
     error_message = "境界の入力の env で、audit-evidence の policy に Object Lock の文が、workload-read-2 に DescribeOrganization の文が、audit-evidence の読み取りの policy と boundary がありません。"
   }
 
@@ -3017,12 +3017,12 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.boundary) == 4 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
-    error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_policy.boundary) == 3 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
+    error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が3つではありません。測る policy を見直してください。"
   }
 
   assert {
-    condition     = keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
+    condition     = keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
   }
 
@@ -5559,7 +5559,7 @@ run "no_governance_in_log_archive" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.security_tooling) == 0 && length(aws_iam_policy.security_tooling_read) == 0 && keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && keys(output.permissions_boundary_arns) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"]
+    condition     = length(aws_iam_policy.security_tooling) == 0 && length(aws_iam_policy.security_tooling_read) == 0 && keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && keys(output.permissions_boundary_arns) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"]
     error_message = "log-archive に、security-tooling の policy か boundary が作られているか、audit-evidence の boundary がありません。"
   }
 
@@ -5685,7 +5685,7 @@ run "audit_evidence_in_log_archive" {
           "iam:UpdateRoleDescription",
         ]
         Resource  = ["arn:aws:iam::123456789012:role/tabp-log-archive-audit-cfg-replication", "arn:aws:iam::123456789012:role/tabp-log-archive-audit-cfg-batch-replication"]
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"] } }
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"] } }
       },
       {
         Sid    = "ManageGuardDutyBoundedRoles"
@@ -5702,7 +5702,7 @@ run "audit_evidence_in_log_archive" {
           "iam:UpdateRoleDescription",
         ]
         Resource  = ["arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication", "arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-batch-replication"]
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"] } }
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"] } }
       },
       {
         Sid       = "PassWorkloadRoles"
@@ -5768,30 +5768,10 @@ run "audit_evidence_in_log_archive" {
 
   assert {
     condition = (
-      { for k, p in aws_iam_policy.boundary : k => p.name } == { for k in ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "tabp-log-archive-ci-boundary-${k}" } &&
-      jsondecode(aws_iam_policy.boundary["audit-evidence"].policy).Statement == concat(
-        [
-          { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-cfg-*", "arn:aws:s3:::tabp-log-archive-audit-gd-*"] },
-          {
-            Sid      = "LandingObjects"
-            Effect   = "Allow"
-            Action   = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"]
-            Resource = ["arn:aws:s3:::tabp-log-archive-audit-cfg-*/*", "arn:aws:s3:::tabp-log-archive-audit-gd-*/*"]
-          },
-          { Sid = "ReplicateToVault", Effect = "Allow", Action = ["s3:ReplicateObject", "s3:ReplicateTags"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-123456789012-*/AWSLogs/*/Config/*", "arn:aws:s3:::tabp-log-archive-audit-123456789012-*/AWSLogs/*/GuardDuty/*"] },
-          {
-            Sid       = "UseKeysViaS3"
-            Effect    = "Allow"
-            Action    = ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]
-            Resource  = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
-            Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
-          },
-        ],
-        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
-      ) &&
-      output.permissions_boundary_arns == { for k in ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-${k}" }
+      { for k, p in aws_iam_policy.boundary : k => p.name } == { for k in ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "tabp-log-archive-ci-boundary-${k}" } &&
+      output.permissions_boundary_arns == { for k in ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-${k}" }
     )
-    error_message = "log-archive の audit-evidence の boundary が、2つの受けの Bucket の読み取りと inventory の書き込み、受けの object の複製の読み取りと Batch Replication の開始、保管庫の Config と GuardDuty の prefix への複製、S3 を経た鍵の利用と、ops-notification と同じ Deny になっていないか、出力に4つの boundary（移行の間の旧い audit-evidence を含む）がありません。"
+    error_message = "log-archive の boundary の名前と出力が、audit-evidence の Config 用・GuardDuty 用と ops-notification の3つになっていません（旧い audit-evidence の boundary を作らない。決定15）。"
   }
 
   # Config 用と GuardDuty 用の boundary は、その組の受けの Bucket と保管庫の接頭辞の3文と、S3 を経た鍵の利用と、共有の Deny を持つ
@@ -5941,7 +5921,7 @@ run "audit_evidence_config_sources_only" {
 
   assert {
     condition = (
-      keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
+      keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
       jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement == concat(
         [
           { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = ["arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an"] },
@@ -6035,7 +6015,7 @@ run "audit_evidence_guardduty_source_only" {
 
   assert {
     condition = (
-      keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
+      keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
       jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement == concat(
         [
           {
@@ -6129,7 +6109,7 @@ run "audit_evidence_without_sources" {
 
   assert {
     condition = (
-      keys(aws_iam_policy.boundary) == ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
+      keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] &&
       jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement == concat(
         [
           {

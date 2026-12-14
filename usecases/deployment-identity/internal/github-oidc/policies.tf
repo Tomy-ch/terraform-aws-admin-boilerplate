@@ -68,10 +68,10 @@ locals {
   # workload root の入力で決まるので、接頭辞の pattern で書く。
   usecase_role_arns = { for k, u in local.usecase_iam_all : k => u.roles == null ? ["${local.iam_arn_prefix}:role/${u.prefix}*"] : [for n in u.roles : "${local.iam_arn_prefix}:role/${u.prefix}${n}"] }
   ops_policy_arns   = [for n in local.usecase_iam_all["ops-notification"].policies : "${local.iam_arn_prefix}:policy/${local.usecase_iam_all["ops-notification"].prefix}${n}"]
-  # audit-evidence は Config 用と GuardDuty 用の boundary を持つ（決定15）。移行の間は、旧い audit-evidence の boundary も残す（決定15
-  # の経過措置）。
+  # audit-evidence は Config 用と GuardDuty 用の boundary を持ち、usecase の名前の boundary を持たない（決定15）。
   audit_evidence_boundary_keys = { config = "audit-evidence-config", guardduty = "audit-evidence-guardduty" }
-  boundary_policy_names        = { for k in concat(keys(local.usecase_iam), local.object_lock_configurable ? values(local.audit_evidence_boundary_keys) : []) : k => "${var.name_prefix}-ci-boundary-${k}" }
+  usecase_boundary_keys        = { for k in keys(local.usecase_iam) : k => k == "audit-evidence" ? values(local.audit_evidence_boundary_keys) : [k] }
+  boundary_policy_names        = { for k in flatten(values(local.usecase_boundary_keys)) : k => "${var.name_prefix}-ci-boundary-${k}" }
   boundary_policy_arns         = { for k, n in local.boundary_policy_names : k => "${local.iam_arn_prefix}:policy/${n}" }
   # security-tooling の管理と読み取り（決定13・17）。
   security_tooling_policy_name      = "${var.name_prefix}-ci-apply-security-tooling"
@@ -488,7 +488,7 @@ locals {
         "iam:UpdateRoleDescription",
       ]
       Resource  = ["${local.iam_arn_prefix}:role/${u.prefix}*"]
-      Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns[k]] } }
+      Condition = { StringEquals = { "iam:PermissionsBoundary" = [for b in local.usecase_boundary_keys[k] : local.boundary_policy_arns[b]] } }
     }
     attach_policies = {
       Sid      = "AttachWorkloadPolicies"
@@ -496,7 +496,7 @@ locals {
       Action   = "iam:AttachRolePolicy"
       Resource = ["${local.iam_arn_prefix}:role/${u.prefix}*"]
       Condition = {
-        StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns[k]] }
+        StringEquals = { "iam:PermissionsBoundary" = [for b in local.usecase_boundary_keys[k] : local.boundary_policy_arns[b]] }
         ArnLike      = { "iam:PolicyARN" = ["${local.iam_arn_prefix}:policy/${u.prefix}*"] }
       }
     }
@@ -523,11 +523,11 @@ locals {
   } }
   ops_notification_iam = local.usecase_iam_statements["ops-notification"]
   # audit-evidence の role の管理は、Config と GuardDuty の組ごとに、複製の role と Batch Replication の role の完全な ARN と、その組の
-  # boundary の ARN を対にする（決定14）。移行の間は、旧い audit-evidence の boundary の ARN も許す（決定15 の経過措置）。
+  # boundary の ARN を対にする（決定14）。
   audit_evidence_manage_role_statements = [for k, t in { config = "Config", guardduty = "GuardDuty" } : merge(local.usecase_iam_statements["audit-evidence"].manage_roles, {
     Sid       = "Manage${t}BoundedRoles"
     Resource  = local.audit_evidence_pair_roles[k]
-    Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns["audit-evidence"], local.boundary_policy_arns[local.audit_evidence_boundary_keys[k]]] } }
+    Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns[local.audit_evidence_boundary_keys[k]]] } }
   }) if local.object_lock_configurable]
 
   # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。CreateTrail の Resource の根拠と見直す条件は決定13 が持つ。
@@ -675,8 +675,6 @@ locals {
   # region を持つ。log-archive の identity root と workload root は同じ region に在る（決定13）。
   audit_evidence_bucket_arns         = { for k in ["", "cfg-", "gd-"] : k => "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${k}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an" }
   audit_evidence_landing_bucket_arns = [for k in ["cfg-", "gd-"] : local.audit_evidence_bucket_arns[k]]
-  # 移行の間だけ残す旧い boundary の受けの Bucket の文（決定15 の経過措置）は pattern のまま置く。
-  audit_evidence_landing_bucket_patterns = [for k in ["cfg", "gd"] : "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${k}-*"]
   # Config 用と GuardDuty 用の boundary の Resource（決定15）。受けの Bucket と保管庫の名前は audit-evidence/ADR-0106 決定1 の規則から
   # 完全に組み（上の audit_evidence_bucket_arns）、送信元の ID で保管庫の接頭辞を固定する。送信元が無い組は3文を置かない。
   audit_evidence_sources = coalesce(var.audit_evidence_sources, { config_account_ids = toset([]), guardduty_finding_account_ids = toset([]) })
@@ -897,25 +895,6 @@ locals {
         },
       ]]),
     )
-    # Config の受けの Bucket から保管庫への複製の role と、Batch Replication の role（audit-evidence/ADR-0106 決定4・8）。
-    # 保管庫の名前は受けの Bucket と違い、接頭辞の直後にアカウントの ID を置く。
-    # 移行の間だけ残す旧い boundary（決定15 の経過措置）。
-    "audit-evidence" = [
-      { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = local.audit_evidence_landing_bucket_patterns },
-      {
-        Sid      = "LandingObjects"
-        Effect   = "Allow"
-        Action   = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"]
-        Resource = [for a in local.audit_evidence_landing_bucket_patterns : "${a}/*"]
-      },
-      {
-        Sid      = "ReplicateToVault"
-        Effect   = "Allow"
-        Action   = ["s3:ReplicateObject", "s3:ReplicateTags"]
-        Resource = [for w in ["Config", "GuardDuty"] : "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-*/AWSLogs/*/${w}/*"]
-      },
-      local.audit_evidence_boundary_key_statement,
-    ]
     # Config 用と GuardDuty 用の boundary（決定15）。3文は、その組の送信元があるときだけ置く。
     "audit-evidence-config" = concat(flatten([for x in local.audit_evidence_boundary_s3["config"] : [
       { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = [x.landing] },
