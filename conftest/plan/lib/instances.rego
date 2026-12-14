@@ -30,7 +30,7 @@ bootstrap_modules := object.get(instance_di_cfg, ["apply_role", "bootstrap", "mo
 
 raw_instances := object.get(instance_sb_cfg, "instances", {})
 
-instance_keys := {"name", "env", "state_backend", "deployment_identity", "deployment_identity_root", "creating"}
+instance_keys := {"name", "env", "state_backend", "deployment_identity", "deployment_identity_root", "creating", "log_archive_account_id"}
 
 well_formed_instance(e) if {
 	is_object(e)
@@ -425,6 +425,24 @@ default instance_management_account := null
 # env（plan.deployment_identity_instances が with で与える。正規の instance は null）の分は在ることを、ほかの env の分は
 # 無いことを、使う package が求める。形の誤りは plan.deployment_identity_policy_inventory が 00 で報告する。
 default instance_env := null
+
+# instance の宣言の log_archive_account_id（deployment-identity/ADR-0201 決定17）。["declared", <12桁か null>] か、キーが無ければ
+# ["missing", null]。キーの欠落を null と扱わない。値の形は使う package（plan.deployment_identity_workload_key_aliases）が見る。
+log_archive_decl(e) := ["declared", e.log_archive_account_id] if "log_archive_account_id" in object.keys(e)
+
+log_archive_decl(e) := ["missing", null] if not "log_archive_account_id" in object.keys(e)
+
+# メンバーの instance の宣言の項（state_backend.instances の、その instance の root の、同じ名前の項）の log_archive_decl。
+# 名前は root の中で一意（lib.instance_shape_errors が見て、PLAN-SBW-00 などが報告する）。
+member_log_archive(inst) := log_archive_decl(e) if {
+	some e in raw_instances[inst.root]
+	is_object(e)
+	e.name == inst.name
+}
+
+# 評価している instance の log_archive_decl（plan.deployment_identity_instances が with で与える。正規の instance は null で、
+# 使う package が正規の宣言から読む）。
+default instance_log_archive := null
 
 env_only_policies := object.get(instance_di_cfg, "env_only_policies", {})
 
