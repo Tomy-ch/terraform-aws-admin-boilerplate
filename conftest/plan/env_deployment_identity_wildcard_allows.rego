@@ -17,8 +17,6 @@ this_package := "plan.env_deployment_identity_wildcard_allows"
 
 policy_types := {"aws_iam_policy", "aws_iam_role_policy"}
 
-# S3 の object の但し書き（repository-wide/ADR-0301 決定11）の文は宣言 s3_object_statements が、例外表の確定した行の文は宣言
-# exception_rows が、それぞれ文ごとの組（address・sid・actions・resources・condition）で持つ。
 s3_object_basis := "S3 object"
 
 in_progress_pattern := `^直す途中（群([0-9]+)）$`
@@ -47,7 +45,6 @@ wired_root(r) if {
 	this_package in object.get(object.get(env_roots, r, {}), "namespaces", [])
 }
 
-# 組の resources は、root ごとの値の記号（{partition} など）で書く。
 well_formed_combo(c) if {
 	is_object(c)
 	object.keys(c) == {"address", "sid", "actions", "resources", "condition"}
@@ -55,19 +52,21 @@ well_formed_combo(c) if {
 	is_string(c.sid)
 	strings_set(c.actions)
 	strings_set(c.resources)
-	well_formed_combo_condition(c.condition)
+	c.condition == null
 }
-
-well_formed_combo_condition(null)
-
-well_formed_combo_condition(c) if is_object(c)
 
 well_formed_root_values if {
 	is_object(decl.root_values)
 	object.keys(decl.root_values) == {r | some r in decl.roots}
 	every _, v in decl.root_values {
 		is_object(v)
-		every k, x in v { regex.match(`^[a-z_]+$`, k); is_string(x)}
+		every k, x in v {
+			regex.match(`^[a-z_]+$`, k)
+
+			# 値に * があると、置き換えた ARN が接頭辞の ARN になっても一致してしまう。
+			is_string(x)
+			regex.match(`^[A-Za-z0-9._:-]+$`, x)
+		}
 	}
 }
 
@@ -309,7 +308,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-WCA-03] 宣言の %s の %s の basis %q は、exception_rows の行、S3 object、直す途中（群N）のどれでもありません", [s.address, s.sid, s.basis])
 }
 
-# 確定した行（basis が例外表の行か S3 object）と、その行が名指す組を両方向に結ぶ。
 combos_of(basis) := decl.exception_rows[basis]
 
 combos_of(basis) := decl.s3_object_statements if basis == s3_object_basis
@@ -335,7 +333,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-WCA-03] %s の組 %s の %s を根拠にする宣言の行が、ちょうど1つありません。行を外したなら、組も外してください", [basis, c.address, c.sid])
 }
 
-# 組の resources の記号を、root ごとの値で置き換える。値は照らす policy から取らない（自分自身と一致してしまうため）。
+# 値は照らす policy から取らない（自分自身と一致してしまうため）。
 expand(t, root) := strings.replace_n({sprintf("{%s}", [k]): v | some k, v in decl.root_values[root]}, t)
 
 statements_with_sid(root, address, sid) := [st |
@@ -357,17 +355,15 @@ combo_matches(st, c, root) if {
 	not "NotAction" in object.keys(st)
 	"Resource" in object.keys(st)
 	not "NotResource" in object.keys(st)
+
+	# lower は文字列でない要素を黙って落とすので、集合を作る前に型を見る。
+	every a in lib.as_array(st.Action) { is_string(a) }
 	action_set(st) == {lower(a) | some a in c.actions}
 	resource_set(st) == {expand(r, root) | some r in c.resources}
 	condition_matches(st, c.condition)
 }
 
 condition_matches(st, null) if not "Condition" in object.keys(st)
-
-condition_matches(st, cond) if {
-	is_object(cond)
-	st.Condition == cond
-}
 
 deny contains msg if {
 	well_formed_decl
@@ -419,4 +415,15 @@ deny contains msg if {
 	some g in decl.groups_in_progress
 	count([s | some s in decl.statements; group_of(s.basis) == g]) == 0
 	msg := sprintf("[PLAN-WCA-03] groups_in_progress の群 %s を名乗る行がありません。群が直し終えたなら、一覧から外してください", [g])
+}
+
+# 行の roots から外した root に同じ文が残れば、その root の文は照らされないまま通る。
+deny contains msg if {
+	well_formed_decl
+	some s in decl.statements
+	confirmed(s)
+	some root in decl.roots
+	not root in s.roots
+	count(statements_with_sid(root, s.address, s.sid)) > 0
+	msg := sprintf("[PLAN-WCA-04] %s: %s の %s（basis %s）が在りますが、宣言の行の roots にその root がありません", [root, s.address, s.sid, s.basis])
 }

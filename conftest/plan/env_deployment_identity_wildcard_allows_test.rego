@@ -35,7 +35,6 @@ decl_full(statements, groups, rows, s3) := {
 
 decl_with(statements, groups) := decl_full(statements, groups, {"R1": [r1_combo]}, [])
 
-# 宣言の deployment_identity_wildcard_allows の1つのキーだけを差し替える。
 decl_replacing(key, value) := object.union(object.remove(decl_with([r1], []), ["deployment_identity_wildcard_allows"]), {"deployment_identity_wildcard_allows": object.union(object.remove(decl_with([r1], []).deployment_identity_wildcard_allows, [key]), {key: value})})
 
 wildcard := {"Sid": "ReadKeys", "Effect": "Allow", "Action": "kms:DescribeKey", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/*"}
@@ -60,7 +59,6 @@ msgs_of(inp, statements, groups) := msgs if {
 	msgs := p.deny with input as inp with data.policy_plan as decl_with(statements, groups)
 }
 
-# 宣言を丸ごと渡して deny を取る。
 deny_with(inp, d) := msgs if {
 	msgs := p.deny with input as inp with data.policy_plan as d
 }
@@ -242,6 +240,8 @@ test_violation_exception_rows_shape if {
 		{"R1": [object.union(r1_combo, {"actions": ["kms:DescribeKey", "kms:DescribeKey"]})]},
 		{"R1": [object.union(r1_combo, {"resources": "arn:aws:kms:*"})]},
 		{"R1": [object.union(r1_combo, {"condition": []})]},
+		{"R1": [object.union(r1_combo, {"condition": {}})]},
+		{"R1": [object.union(r1_combo, {"condition": {"StringEquals": {"aws:ResourceAccount": "111111111111"}}})]},
 	] {
 		has(deny_with(inp, decl_replacing("exception_rows", rows)), "[PLAN-WCA-00]")
 	}
@@ -258,6 +258,9 @@ test_violation_root_values_shape if {
 		object.union(root_values, {"env-c-identity": {}}),
 		object.union(root_values, {"env-b-identity": {"account_id": 1}}),
 		object.union(root_values, {"env-b-identity": {"Account": "x"}}),
+		object.union(root_values, {"env-a-identity": object.union(root_values["env-a-identity"], {"account_id": "*"})}),
+		object.union(root_values, {"env-a-identity": object.union(root_values["env-a-identity"], {"account_id": "{account_id}"})}),
+		object.union(root_values, {"env-a-identity": object.union(root_values["env-a-identity"], {"account_id": ""})}),
 	] {
 		has(deny_with(inp, decl_replacing("root_values", values)), "[PLAN-WCA-00]")
 	}
@@ -336,6 +339,8 @@ test_violation_combo_contents if {
 		object.union(object.remove(wildcard, ["Action"]), {"NotAction": "kms:DescribeKey"}),
 		object.union(wildcard, {"NotAction": "kms:Decrypt"}),
 		object.union(wildcard, {"NotResource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"}),
+		object.union(wildcard, {"Action": ["kms:DescribeKey", 1]}),
+		object.union(wildcard, {"Resource": ["arn:aws:kms:ap-northeast-1:111111111111:key/*", 1]}),
 		object.union(wildcard, {"Resource": ["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"]}),
 		object.union(wildcard, {"Resource": "*"}),
 		object.union(wildcard, {"Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/*"}),
@@ -346,17 +351,6 @@ test_violation_combo_contents if {
 	}
 	empty := msgs_of(both([inline("cleanup", [object.union(wildcard, {"Condition": {}})])], []), [r1], [])
 	has(empty, "[PLAN-WCA-04] env-a-identity")
-}
-
-# 組に Condition を宣言したなら、文の Condition が同じ内容であることを求める。
-test_combo_condition if {
-	cond := {"StringEquals": {"aws:ResourceAccount": "111111111111"}}
-	rows := {"R1": [object.union(r1_combo, {"condition": cond})]}
-	ok := both([inline("cleanup", [object.union(wildcard, {"Condition": cond})])], [])
-	not has(deny_with(ok, decl_full([r1], [], rows, [])), "[PLAN-WCA-04]")
-	every st in [wildcard, object.union(wildcard, {"Condition": {"StringEquals": {"aws:ResourceAccount": "222222222222"}}})] {
-		has(deny_with(both([inline("cleanup", [st])], []), decl_full([r1], [], rows, [])), "[PLAN-WCA-04] env-a-identity")
-	}
 }
 
 # 記号は root ごとの値で置き換える。ほかの root の値が混ざれば、その root だけが落ちる。
@@ -374,7 +368,6 @@ test_violation_unresolved_symbol if {
 	has(deny_with(both([inline("cleanup", [wildcard])], []), decl_full([r1], [], rows, [])), "[PLAN-WCA-04] aws_iam_role_policy.this[\"cleanup\"] の ReadKeys の組の Resource arn:{partition}:kms:{region}:{org_id}:key/* の記号を、root env-a-identity の root_values で置き換えられません")
 }
 
-# 同じ Sid の文が2つあれば、片方が組に合っていても落ちる。
 test_violation_duplicate_sid if {
 	dup := both([inline("cleanup", [wildcard, object.union(wildcard, {"Action": "kms:Decrypt"})])], [])
 	has(msgs_of(dup, [r1], []), "[PLAN-WCA-04] env-a-identity: aws_iam_role_policy.this[\"cleanup\"] の ReadKeys の文が 2 件です")
@@ -398,4 +391,39 @@ test_violation_groups_in_progress if {
 	not has(deny_with(wider, decl_full([progress], ["9"], {}, [])), "[PLAN-WCA-04]")
 	count(deny_with(wider, decl_full([progress], ["9"], {}, []))) == 0
 	has(ok, "[PLAN-WCA-03] R1 の組")
+}
+
+test_violation_combo_not_resource_only if {
+	st := object.union(object.remove(wildcard, ["Resource"]), {"NotResource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"})
+	has(msgs_of(both([inline("cleanup", [st])], []), [r1], []), "[PLAN-WCA-04] env-a-identity: aws_iam_role_policy.this[\"cleanup\"] の ReadKeys が、basis R1 の組")
+}
+
+# 中身を変えた文の root を行の roots から外しても、その root の文が残っていれば落ちる。
+test_violation_root_dropped_from_row if {
+	inp := both([inline("cleanup", [wildcard])], [inline("cleanup", [object.union(wildcard, {"Resource": "*"})])])
+	msgs := msgs_of(inp, [r1], [])
+	has(msgs, "[PLAN-WCA-04] env-b-identity: aws_iam_role_policy.this[\"cleanup\"] の ReadKeys（basis R1）が在りますが")
+	not has(msgs, "[PLAN-WCA-04] env-a-identity")
+	other := object.union(wildcard, {"Sid": "Other", "Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/abcd"})
+	count(msgs_of(both([inline("cleanup", [wildcard])], [inline("cleanup", [other])]), [r1], [])) == 0
+}
+
+# 文にも同じ記号が残っていて集合が一致しても、置き換えられない記号は落とす。
+test_violation_unresolved_symbol_on_both_sides if {
+	raw := "arn:aws:kms:ap-northeast-1:{org_id}:key/*"
+	rows := {"R1": [object.union(r1_combo, {"resources": [raw]})]}
+	msgs := deny_with(both([inline("cleanup", [object.union(wildcard, {"Resource": raw})])], []), decl_full([r1], [], rows, []))
+	has(msgs, "[PLAN-WCA-04] aws_iam_role_policy.this[\"cleanup\"] の ReadKeys の組の Resource")
+}
+
+single_statement(st) := rc(sprintf("%s.aws_iam_role_policy.this[%q]", [prefix, "cleanup"]), "aws_iam_role_policy", json.marshal({"Statement": st}))
+
+# 文書は読めて、対象の Sid の文だけが無い。Statement が1つの object でも、確定した行の中身を照らす。
+test_combo_document_shapes if {
+	full := object.union(wildcard, {"Sid": "Other", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"})
+	missing := msgs_of(both([inline("cleanup", [full])], []), [r1], [])
+	has(missing, "[PLAN-WCA-04] env-a-identity: aws_iam_role_policy.this[\"cleanup\"] の ReadKeys の文が 0 件です")
+	not has(missing, "[PLAN-WCA-00]")
+	count(msgs_of(both([single_statement(wildcard)], []), [r1], [])) == 0
+	has(msgs_of(both([single_statement(object.union(wildcard, {"Action": "kms:Decrypt"}))], []), [r1], []), "[PLAN-WCA-04] env-a-identity")
 }
