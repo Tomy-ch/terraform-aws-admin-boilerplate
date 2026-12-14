@@ -8,6 +8,35 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "default-provider.example", registry_id = "111111111111" }
+  }
+  mock_resource "aws_ecr_lifecycle_policy" {
+    defaults = { registry_id = "111111111111" }
+  }
+  mock_resource "aws_ecr_repository_policy" {
+    defaults = { registry_id = "111111111111" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { unique_id = "AROADEFAULTPROVIDER" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "repository"
+
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "repository-provider.example", registry_id = "222222222222" }
+  }
+  mock_resource "aws_ecr_lifecycle_policy" {
+    defaults = { registry_id = "222222222222" }
+  }
+  mock_resource "aws_ecr_repository_policy" {
+    defaults = { registry_id = "222222222222" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { unique_id = "AROAREPOSITORYPROVIDER" }
+  }
 }
 
 variables {
@@ -124,5 +153,25 @@ run "lifecycle_follows_retained_images" {
   assert {
     condition     = jsondecode(aws_ecr_lifecycle_policy.this.policy).rules[0].selection.countNumber == 2
     error_message = "lifecycle の countNumber が retained_images に従っていません。"
+  }
+}
+
+# repository 本体だけを別名 aws.repository で作り、lifecycle・policy と push の role は通常の provider で作る
+# （image-registry/ADR-0201 決定4）。mock の値は provider ごとに違う。
+run "provider_assignment" {
+  command = apply
+
+  assert {
+    condition     = aws_ecr_repository.this.repository_url == "repository-provider.example"
+    error_message = "repository 本体が別名 aws.repository で作られていません。"
+  }
+
+  assert {
+    condition = (
+      aws_ecr_lifecycle_policy.this.registry_id == "111111111111" &&
+      aws_ecr_repository_policy.this.registry_id == "111111111111" &&
+      aws_iam_role.publisher.unique_id == "AROADEFAULTPROVIDER"
+    )
+    error_message = "repository の lifecycle・policy か push の role が、通常の provider で作られていません。"
   }
 }

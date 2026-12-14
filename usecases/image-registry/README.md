@@ -31,6 +31,8 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
 | --- | --- |
 | `aws` | repository・lifecycle policy・repository policy・push の role を作る |
 | `aws.shared_key` | 鍵・Key Policy・alias だけを作る。`aws` と同じアカウント・リージョン・role の provider を渡す。所有の tag の対を払い出された呼び手は、この provider の既定の tag にだけ足す。払い出されていない呼び手は `aws` と同じ provider を渡す（[image-registry/ADR-0201](docs/adr/0201-customer-managed-key.md) 決定4） |
+| `aws.repository` | `repositories`（`project` の token）の repository 本体（`aws_ecr_repository`）だけを作る。`aws` と同じアカウント・リージョン・role の provider を渡す。移管の前に専用の token で新設する呼び手は、所有の tag の対をこの provider の既定の tag に足す。移管で引き継いだ token を `project` に渡す呼び手と、所有の tag の対を払い出されていない呼び手は、`aws` と同じ provider を渡す（[image-registry/ADR-0201](docs/adr/0201-customer-managed-key.md) 決定4・5） |
+| `aws.project_repository` | `project_repositories`（ほかの token）の repository 本体だけを作る。移管の後に新規作成用の token の repository を足す呼び手は、所有の tag の対をこの provider の既定の tag に足し、`project_repositories` をその token の範囲に限る。そうでない呼び手は `aws` と同じ provider を渡す（同 決定4・5） |
 
 | 出力 | 使う側 |
 | --- | --- |
@@ -69,7 +71,7 @@ supported:
 unsupported:
 
 - 鍵を外から受けること（別の呼び出しが作った鍵で repository を暗号化する構成）。鍵と alias の書き手を1つに保つため、ほかの token の repository は鍵を持つ呼び出しに足す（[image-registry/ADR-0201](docs/adr/0201-customer-managed-key.md) 決定5）
-- 鍵や repository に、ほかの資源と違う tag を変数で渡すこと（[ADR-0204](../../docs/adr/0204-no-generic-escape-hatch.md) 決定5）。所有の tag は `aws.shared_key` の既定の tag で鍵にだけ付ける
+- 鍵や repository に、ほかの資源と違う tag を変数で渡すこと（[ADR-0204](../../docs/adr/0204-no-generic-escape-hatch.md) 決定5）。所有の tag は、決定4 の別名（`aws.shared_key`・`aws.repository`・`aws.project_repository`）の既定の tag で、その条件が守る資源にだけ付ける
 
 - 別のアカウントからの pull と push（#94。各環境アカウントがそれぞれ repository を持つ）
 - タグの上書き（`MUTABLE`）と、タグの除外フィルタ（`IMMUTABLE_WITH_EXCLUSION`）
@@ -84,7 +86,7 @@ unsupported:
 ## 保証しないこと
 
 - タグの形が `<version>-<sha>` であること（供給契約）
-- 呼び手が `aws.shared_key` に、`aws` と同じアカウント・リージョン・role の provider を渡すこと、その provider でほかの用途の鍵を作らないこと
+- 呼び手が3つの別名に、`aws` と同じアカウント・リージョン・role の provider を渡すこと、移管の前後の token と provider を決定5 のとおりに割り当てること、所有の tag の対を足した provider でほかの用途の資源を作らないこと
 - 稼働中の Task が参照するイメージが消えないこと。`retained_images` 件を超えて新しい版を push すると、Service がまだ参照している版でも消える。push の role を持つ者は、新しいタグを続けて push することで、`ecr:BatchDeleteImage` の拒否を経ずに稼働中の版と戻し先の版を消せる
 - 発火側の role の信頼条件の形を、宣言した role の外で確かめること。`plan.publisher_trust` は `conftest/plan/decl.json` の `publisher_trust.roles` の role だけを見る。env の root で足された role も見ない
 - 発火側の environment が保護されていること。GitHub の environment の deployment branch policy と承認は、発火側のリポジトリが持つ（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定19）。置く手順は [`docs/setup/image-registry.md`](../../docs/setup/image-registry.md)
