@@ -2629,7 +2629,7 @@ run "policy_length_outside_admin" {
     }
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2727,6 +2727,21 @@ run "policy_length_outside_admin" {
   assert {
     condition     = keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
+  }
+
+  # 公開入力の上限（各8件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
+  # 保管庫の複製は各 ID の完全な接頭辞だけを許す（deployment-identity/ADR-0201 決定15・21）。
+  assert {
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529])
+    error_message = "Config と GuardDuty が各8件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています: ${join(", ", [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : "${k}=${length(aws_iam_policy.boundary[k].policy)}"])}"
+  }
+
+  assert {
+    condition = (
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"] : "arn:aws-us-gov:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-us-isof-south-1-an/AWSLogs/${a}/Config/*"] &&
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] : "arn:aws-us-gov:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-us-isof-south-1-an/AWSLogs/${a}/GuardDuty/*"]
+    )
+    error_message = "Config と GuardDuty が各8件のとき、boundary の ReplicateToVault の Resource が、8件の ID の保管庫の完全な ARN になっていません。"
   }
 
   assert {
@@ -3027,7 +3042,7 @@ run "policy_length_outside_admin_aws" {
   variables {
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -3141,6 +3156,21 @@ run "policy_length_outside_admin_aws" {
       ]
     )
     error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
+  }
+
+  # 公開入力の上限（各8件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
+  # 保管庫の複製は各 ID の完全な接頭辞だけを許す（deployment-identity/ADR-0201 決定15・21）。
+  assert {
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529])
+    error_message = "Config と GuardDuty が各8件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています: ${join(", ", [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : "${k}=${length(aws_iam_policy.boundary[k].policy)}"])}"
+  }
+
+  assert {
+    condition = (
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"] : "arn:aws:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-ap-southeast-2-an/AWSLogs/${a}/Config/*"] &&
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] : "arn:aws:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-ap-southeast-2-an/AWSLogs/${a}/GuardDuty/*"]
+    )
+    error_message = "Config と GuardDuty が各8件のとき、boundary の ReplicateToVault の Resource が、8件の ID の保管庫の完全な ARN になっていません。"
   }
 
   assert {
@@ -6625,6 +6655,49 @@ run "audit_evidence_without_sources" {
       )
     )
     error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用と、決定5 の共有の Deny の6文になっていません。"
+  }
+}
+
+# GuardDuty の finding の所属アカウントを外す途中（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。
+# workload root が先に外した ID（888888888888）を identity root が保持する間は、上限の8件の集合のまま boundary にその ARN が残る。
+run "audit_evidence_guardduty_retiring_at_cap" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  assert {
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888"] : "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/${a}/GuardDuty/*"]
+    error_message = "identity root が保持する退役中の ID を含む8件の集合で、GuardDuty の boundary の ReplicateToVault が、workload root の7件とその ID の完全な ARN になっていません。"
+  }
+}
+
+# identity root からも外すと、その ID の ARN だけが boundary から消え、ほかの文と ARN は変わらない。
+run "audit_evidence_guardduty_retired_from_identity" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  assert {
+    condition = (
+      strcontains(run.audit_evidence_guardduty_retiring_at_cap.boundary_policies["audit-evidence-guardduty"], ",\"arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/888888888888/GuardDuty/*\"") &&
+      aws_iam_policy.boundary["audit-evidence-guardduty"].policy == replace(run.audit_evidence_guardduty_retiring_at_cap.boundary_policies["audit-evidence-guardduty"], ",\"arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/888888888888/GuardDuty/*\"", "") &&
+      aws_iam_policy.boundary["audit-evidence-config"].policy == run.audit_evidence_guardduty_retiring_at_cap.boundary_policies["audit-evidence-config"]
+    )
+    error_message = "identity root から退役の ID を外したとき、GuardDuty の boundary からその ID の ARN だけが消える形になっていないか、Config の boundary が変わっています。"
   }
 }
 

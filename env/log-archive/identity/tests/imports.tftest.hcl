@@ -417,6 +417,24 @@ run "guardduty_finding_accounts_match_workload_root" {
   }
 }
 
+# 退役の中間状態（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。workload root が先に外した env の ID も、
+# この root の退役が済むまで共有の一覧から引くので、GuardDuty の集合の件数はこの root の集合（委任管理者を含む）で数える。
+# 共有の一覧に、workload root だけが外した env（legacy）を足して、この root の集合を上限の8件にする。さらに足して9件になる入力の
+# 拒否は、子 module の variable を expect_failures に置けないので、usecases/deployment-identity/tests/validation.tftest.hcl が見る。
+run "guardduty_retiring_account_at_cap" {
+  command = plan
+
+  override_data {
+    target = data.aws_ssm_parameter.account_ids
+    values = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\",\"legacy\":\"888888888888\"}" }
+  }
+
+  assert {
+    condition     = local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777", "888888888888"]) && length(module.deployment_identity.permissions_boundary_arns) == 3
+    error_message = "workload root が先に外した env の ID を保持した8件の GuardDuty の集合（委任管理者を含む）を、identity root が deployment-identity へ渡せていません。"
+  }
+}
+
 # 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
 # 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
 run "no_service_provisioning" {

@@ -437,6 +437,40 @@ run "audit_evidence_boundary_wiring" {
   }
 }
 
+# 各集合は独立に8件まで受け付け、両方が上限でも同じ boundary の ARN を返す（deployment-identity/ADR-0201 決定15・21）。
+run "audit_evidence_boundary_wiring_at_cap" {
+  command = apply
+
+  variables {
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
+    state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/abcdef01-2345-6789-abcd-ef0123456789"
+    output_key_arn               = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-2345-6789-abcd-ef0123456789"
+    plan_output_bucket_arn       = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
+    break_glass_arns             = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
+  }
+
+  override_data {
+    target = module.github_oidc.data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+
+  assert {
+    condition     = output.permissions_boundary_arns == { for k in ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
+    error_message = "Config と GuardDuty がそれぞれ8件のとき、permissions_boundary_arns が audit-evidence の2つの boundary の ARN を返していません。"
+  }
+
+  assert {
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(one([for s in jsondecode(module.github_oidc.boundary_policies[k]).Statement : s.Resource if try(s.Sid, "") == "ReplicateToVault"])) == 8])
+    error_message = "Config と GuardDuty がそれぞれ8件のとき、各 boundary の ReplicateToVault の Resource が8本になっていません。"
+  }
+}
+
 run "no_audit_evidence_boundary_in_sandbox" {
   command = apply
 

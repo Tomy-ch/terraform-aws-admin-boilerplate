@@ -1940,6 +1940,67 @@ run "rejects_null_guardduty_finding_account_ids" {
   expect_failures = [var.audit_evidence_sources]
 }
 
+# 2つの集合はそれぞれ独立に8件までで、一方だけが9件でも拒否する（deployment-identity/ADR-0201 決定15）。
+run "accepts_both_audit_evidence_sources_at_cap" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+}
+
+run "rejects_nine_config_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "999999999999"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_nine_guardduty_finding_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888", "999999999999"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+# 退役の途中に上限の8件にいる identity root が、workload root が先に外した ID（888888888888）を保持したまま新しい ID を足すと
+# 9件になり拒否する（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。委任管理者（222222222222）は残す。
+run "rejects_guardduty_new_account_while_retiring_at_cap" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888", "999999999999"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
 # 欠けた集合や崩れた ARN で validation の式が失敗しても、拒否として扱う。
 run "rejects_organization_with_null_map" {
   command = plan
