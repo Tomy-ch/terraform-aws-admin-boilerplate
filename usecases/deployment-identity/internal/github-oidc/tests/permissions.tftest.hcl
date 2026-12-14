@@ -3669,6 +3669,12 @@ run "policy_length_image_registry" {
   command   = apply
   state_key = "policy_length_image_registry"
 
+  # 払い出しの token は公開入力の上限の20文字で測る（短い token では資源の role の boundary の超過を見逃す）。
+  assert {
+    condition     = length(var.service.registry_project) == 20
+    error_message = "容量の境界の入力の service.registry_project が、上限の20文字ではありません。"
+  }
+
   assert {
     condition     = length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && keys(aws_iam_policy.boundary) == ["image-registry", "ops-notification"]
     error_message = "境界の入力の env で、image-registry の2つの policy と boundary がありません。"
@@ -3859,6 +3865,12 @@ run "policy_length_image_registry" {
 run "policy_length_image_registry_aws" {
   command   = apply
   state_key = "policy_length_image_registry_aws"
+
+  # 払い出しの token は公開入力の上限の20文字で測る（短い token では資源の role の boundary の超過を見逃す）。
+  assert {
+    condition     = length(var.service.registry_project) == 20
+    error_message = "容量の境界の入力の service.registry_project が、上限の20文字ではありません。"
+  }
 
   assert {
     condition     = length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && keys(aws_iam_policy.boundary) == ["image-registry", "ops-notification"]

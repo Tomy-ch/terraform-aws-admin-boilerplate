@@ -833,16 +833,16 @@ run "service_ci_roles" {
   }
 
   # boundary の Sid は IAM の形（英数字だけ）で、文書の中で重ならない。Sid を持つのは、Condition の無い Allow で Resource に接頭辞の
-  # pattern を持つ文だけである。identity の3つの Bucket の Deny は、Bucket と object を覆う X* の1件ずつで、Bucket と object を分けた
-  # 件を持たない。
+  # pattern を持つ文だけである。条件の無い Deny の S3 の Resource は、identity の3つの Bucket と object を覆う X* の3件だけで、
+  # Bucket と object を分けた件もほかの Bucket も持たない。
   assert {
     condition = alltrue(flatten([for k, b in aws_iam_policy.service_boundary : [
       alltrue([for st in jsondecode(b.policy).Statement : can(regex("^[A-Za-z0-9]+$", st.Sid)) if lookup(st, "Sid", null) != null]),
       length([for st in jsondecode(b.policy).Statement : st.Sid if lookup(st, "Sid", null) != null]) == length(distinct([for st in jsondecode(b.policy).Statement : st.Sid if lookup(st, "Sid", null) != null])),
       alltrue([for st in jsondecode(b.policy).Statement : (lookup(st, "Sid", null) != null) == (st.Effect == "Allow" && lookup(st, "Condition", null) == null && anytrue([for r in flatten([st.Resource]) : r != "*" && strcontains(r, "*")]))]),
-      length(setintersection(toset(one([for st in jsondecode(b.policy).Statement : st.Resource if st.Effect == "Deny" && st.Action == "*"])), toset(flatten([for n in ["tfstate", "tfplan", "tfapply"] : ["arn:aws:s3:::tabp-dev-${n}-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-dev-${n}-111111111111-ap-northeast-1-an/*"]])))) == 0,
+      toset([for r in one([for st in jsondecode(b.policy).Statement : st.Resource if st.Effect == "Deny" && st.Action == "*" && lookup(st, "Condition", null) == null]) : r if startswith(r, "arn:aws:s3:::")]) == toset([for n in ["tfstate", "tfplan", "tfapply"] : "arn:aws:s3:::tabp-dev-${n}-111111111111-ap-northeast-1-an*"]),
     ]]))
-    error_message = "boundary の Sid が英数字だけでないか、文書の中で重なるか、Sid の有無が Condition の無い接頭辞の Allow と一致しないか、identity の Bucket の Deny が X* の1件になっていません。"
+    error_message = "boundary の Sid が英数字だけでないか、文書の中で重なるか、Sid の有無が Condition の無い接頭辞の Allow と一致しないか、条件の無い Deny の S3 の Resource が identity の3つの Bucket の X* の3件ではありません。"
   }
 
   # 各 boundary の Allow は、その role の inline の Allow を Effect・Resource・Condition の同じ組でまとめたもの（Condition の無い接頭辞の
