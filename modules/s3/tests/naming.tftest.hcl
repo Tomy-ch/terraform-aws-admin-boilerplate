@@ -35,6 +35,43 @@ run "account_regional_name" {
   }
 }
 
+run "create_after_default_null" {
+  command = plan
+
+  variables {
+    name = "tabp-mgmt-tfstate"
+  }
+
+  assert {
+    condition     = var.create_after == null && aws_s3_bucket.this.bucket == "tabp-mgmt-tfstate-123456789012-ap-northeast-1-an"
+    error_message = "create_after の既定が null でないか、渡さないときの Bucket の名前が変わりました。"
+  }
+}
+
+run "create_after_keeps_plan" {
+  command = plan
+
+  override_resource {
+    target          = aws_s3_bucket.this
+    override_during = plan
+    values          = { arn = "arn:aws:s3:::tabp-mgmt-tfstate-123456789012-ap-northeast-1-an", id = "tabp-mgmt-tfstate-123456789012-ap-northeast-1-an" }
+  }
+
+  variables {
+    name         = "tabp-mgmt-tfstate"
+    create_after = "grant-id"
+  }
+
+  assert {
+    condition = (
+      aws_s3_bucket.this.bucket == "tabp-mgmt-tfstate-123456789012-ap-northeast-1-an" &&
+      output.bucket_arn == "arn:aws:s3:::tabp-mgmt-tfstate-123456789012-ap-northeast-1-an" &&
+      contains(flatten([for st in jsondecode(aws_s3_bucket_policy.this.policy).Statement : flatten([try(st.Resource, [])])]), "arn:aws:s3:::tabp-mgmt-tfstate-123456789012-ap-northeast-1-an/*")
+    )
+    error_message = "create_after を渡すと、Bucket の名前か Bucket Policy の計画が変わりました。"
+  }
+}
+
 # import block が id に使うので、plan の時点で Bucket の名前と一致していなければならない（README「持つもの」の bucket_name）。
 run "bucket_name_output_matches_bucket" {
   command = plan

@@ -41,9 +41,9 @@ image-registry と `modules/kms` に tags の変数を足す形。repository-wid
 
 ## 保証範囲
 
-- 保証すること: repository が CMK で暗号化され、その鍵の grant を作れるのが apply の role の ECR 経由の要求だけであること
+- 保証すること: repository がこの usecase の CMK で暗号化され、Key Policy が ECR 経由の `kms:CreateGrant` の許可先を、入力 `registry_manager_role_arn` が示す role に限ること
 - 保証すること: `project_repositories` の repository も、`project` の repository と同じ1本の鍵で暗号化されること。`aws.shared_key` で作る資源が鍵・Key Policy・alias に限られること
-- 保証しないこと: workload root の apply の role の要求で、ECR が Key Policy のこの形で grant を作れること。Integration（sandbox の複製）が見るのは、検証の role での grant の作成と廃止である
+- 保証しないこと: 呼び出し元が `registry_manager_role_arn` に指定した role（本リポジトリの workload root では apply の role、サービス基盤のリポジトリへの移管の後は資源の role）の要求で、ECR が Key Policy のこの形で grant を作れること。Integration（sandbox の複製）が見るのは、検証の role での grant の作成と廃止である
 - 保証しないこと: 呼び手が `aws.shared_key` に通常の provider と同じアカウント・リージョン・role を渡すこと、その provider でほかの用途の鍵を作らないこと
 
 ## 検証方法
@@ -58,7 +58,7 @@ image-registry と `modules/kms` に tags の変数を足す形。repository-wid
 
 ## 影響
 
-鍵の費用と、push・pull ごとの KMS の要求が掛かる。repository を消す主体の IAM に ECR 経由の `kms:RetireGrant` が無いと、ECR の grant の廃止が拒まれて grant が残り、鍵の grant の上限に数えられる（Amazon ECR User Guide「Encryption at rest」）。workload root の apply の role は repository を消さないので、これを持たない（deployment-identity/ADR-0201 決定13）。
+鍵の費用と、push・pull ごとの KMS の要求が掛かる。repository を消す主体の IAM に ECR 経由の `kms:RetireGrant` が無いと、ECR の grant の廃止が拒まれて grant が残り、鍵の grant の上限に数えられる（Amazon ECR User Guide「Encryption at rest」）。本リポジトリの workload root の apply の role は repository を消さないので、これを持たない（deployment-identity/ADR-0201 決定13）。サービス基盤のリポジトリの資源の role にも常駐 repository の削除を与えない（deployment-identity/ADR-0003 決定4）。
 
 ## 見直し条件
 

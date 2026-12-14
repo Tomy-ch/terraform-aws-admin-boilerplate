@@ -17,18 +17,38 @@ import (
 // 受け側の役割ごとの environment（`<env>-service-<役割>`）に secret として置き、置いたことを更新の時刻で確かめる。値は
 // 読み戻せないので、値の一致は確かめない。
 const (
-	handoffAccountID = "AWS_ACCOUNT_ID"
-	handoffRoleARN   = "AWS_ROLE_ARN"
-	handoffBucket    = "TF_STATE_BUCKET"
-	handoffKeyARN    = "TF_STATE_KEY_ARN"
-	handoffVersion   = "SERVICE_CONTRACT_VERSION"
+	handoffAccountID       = "AWS_ACCOUNT_ID"
+	handoffRoleARN         = "AWS_ROLE_ARN"
+	handoffResourceRoleARN = "AWS_RESOURCE_ROLE_ARN"
+	handoffBucket          = "TF_STATE_BUCKET"
+	handoffKeyARN          = "TF_STATE_KEY_ARN"
+	handoffVersion         = "SERVICE_CONTRACT_VERSION"
 )
 
+// handoffEnvSpec は、受け側の environment の役割と、そこに置く role の secret の名前ごとの CI の role の役割。apply の
+// environment は backend と resource の2つの role を置く（repository-wide/ADR-0605 決定7）。
+type handoffEnvSpec struct {
+	name  string
+	roles []handoffRoleSecret
+}
+
+type handoffRoleSecret struct {
+	secret string
+	role   string
+}
+
 var (
-	// handoffNames は、送り側が各 environment に置いて管理する secret の名前。受け側のほかの secret には触れない。
-	handoffNames = []string{handoffAccountID, handoffRoleARN, handoffBucket, handoffKeyARN, handoffVersion}
-	// handoffRoles は、受け側の CI の役割。environment と role の名前の末尾はこの役割から固定で決まる。
-	handoffRoles = []string{"plan", "apply", "unlock"}
+	// handoffCommon は、どの environment にも置く、role の ARN のほかの secret の名前。
+	handoffCommon = []string{handoffAccountID, handoffBucket, handoffKeyARN, handoffVersion}
+	// handoffNames は、送り側が管理する secret の名前のすべて。受け側のほかの secret には触れない。
+	handoffNames = []string{handoffAccountID, handoffRoleARN, handoffResourceRoleARN, handoffBucket, handoffKeyARN, handoffVersion}
+	// handoffRoles は、受け側の CI の role の役割。role の名前の末尾はこの役割から固定で決まる。
+	handoffRoles        = []string{"plan", "backend", "resource", "unlock"}
+	handoffEnvironments = []handoffEnvSpec{
+		{name: "plan", roles: []handoffRoleSecret{{handoffRoleARN, "plan"}}},
+		{name: "apply", roles: []handoffRoleSecret{{handoffRoleARN, "backend"}, {handoffResourceRoleARN, "resource"}}},
+		{name: "unlock", roles: []handoffRoleSecret{{handoffRoleARN, "unlock"}}},
+	}
 
 	errHandoff        = xerrors.New("引き渡しの値を読めません")
 	errHandoffWrite   = xerrors.New("引き渡しの secret の書き込みか、その確かめが失敗しました")
@@ -40,8 +60,9 @@ var (
 	handoffVersions = regexp.MustCompile(`^[1-9][0-9]*$`)
 )
 
-// serviceHandoff は、払い出しの契約の parameter（repository-wide/ADR-0605 決定8）の値の形。role_arns は3つの役割の固定の
-// キー。引き渡しに使わない項目（OIDC provider・push の role の boundary・出力の Bucket）は、在ることだけを許して読まない。
+// serviceHandoff は、払い出しの契約の parameter（repository-wide/ADR-0605 決定8）の値の形。role_arns は4つの役割の固定の
+// キー。引き渡しに使わない項目（OIDC provider・push の role の boundary・出力の Bucket・image-registry）は、在ることだけを
+// 許して読まない。
 type serviceHandoff struct {
 	AccountID       string            `json:"account_id"`
 	RoleARNs        map[string]string `json:"role_arns"`
@@ -52,6 +73,7 @@ type serviceHandoff struct {
 	OIDCProviderARN     json.RawMessage `json:"oidc_provider_arn"`
 	PushRoleBoundaryARN json.RawMessage `json:"push_role_boundary_arn"`
 	OutputBuckets       json.RawMessage `json:"output_buckets"`
+	ImageRegistry       json.RawMessage `json:"image_registry"`
 }
 
 // handoffParameterName は、払い出しの契約の parameter の名前（deployment-identity の policies_service.tf と同じ）。
@@ -85,7 +107,7 @@ func parseHandoff(b []byte, env string) (serviceHandoff, error) {
 	}
 
 	if len(h.RoleARNs) != len(handoffRoles) {
-		return h, xerrors.Wrap(errHandoff, "role_arns は plan・apply・unlock の3つのキーだけを持ちます")
+		return h, xerrors.Wrap(errHandoff, "role_arns は plan・backend・resource・unlock の4つのキーだけを持ちます")
 	}
 
 	partition := ""
@@ -133,18 +155,32 @@ func parseHandoff(b []byte, env string) (serviceHandoff, error) {
 // handoffEnvironment は、env の役割 role の受け側の environment の名前。
 func handoffEnvironment(env, role string) string { return env + "-service-" + role }
 
-// handoffSecrets は、environment の名前を key に、その environment に置く secret の名前と値。AWS_ROLE_ARN だけが役割ごとに違う。
+// handoffEnvNames は、environment の役割 e に置く secret の名前（置く順）。
+func handoffEnvNames(e handoffEnvSpec) []string {
+	names := []string{handoffAccountID}
+	for _, r := range e.roles {
+		names = append(names, r.secret)
+	}
+
+	return append(names, handoffCommon[1:]...)
+}
+
+// handoffSecrets は、environment の名前を key に、その environment に置く secret の名前と値。role の ARN だけが役割ごとに違う。
 func handoffSecrets(h serviceHandoff, env string) map[string]map[string]string {
 	out := map[string]map[string]string{}
 
-	for _, r := range handoffRoles {
-		out[handoffEnvironment(env, r)] = map[string]string{
+	for _, e := range handoffEnvironments {
+		m := map[string]string{
 			handoffAccountID: h.AccountID,
-			handoffRoleARN:   h.RoleARNs[r],
 			handoffBucket:    h.StateBucket,
 			handoffKeyARN:    h.StateKeyARN,
 			handoffVersion:   h.ContractVersion,
 		}
+		for _, r := range e.roles {
+			m[r.secret] = h.RoleARNs[r.role]
+		}
+
+		out[handoffEnvironment(env, e.name)] = m
 	}
 
 	return out
@@ -190,7 +226,7 @@ func secretsUpdated(gh ghFunc, repo, env string) (map[string]time.Time, error) {
 
 // setServiceHandoff は、h を env の3つの environment に置く。値は gh の標準入力で渡し、出力にも引数にも出さない。書き込みの
 // 失敗と、書いた後に更新の時刻が進まないことは、environment と secret の名前と成否だけを出す（gh の出力は出さない）。全件を
-// 試してから、失敗の数で落とす。15 件すべてを確かめられたときだけ、check に渡す基準の時刻（書いた後に読み直した更新の
+// 試してから、失敗の数で落とす。16 件すべてを確かめられたときだけ、check に渡す基準の時刻（書いた後に読み直した更新の
 // 時刻のうち最も早いもの）を出す。
 func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env string) error {
 	if err := handoffTarget(o); err != nil {
@@ -200,8 +236,8 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 	targets := handoffSecrets(h, env)
 
 	var envs []string
-	for _, r := range handoffRoles {
-		envs = append(envs, handoffEnvironment(env, r))
+	for _, e := range handoffEnvironments {
+		envs = append(envs, handoffEnvironment(env, e.name))
 	}
 
 	before := map[string]map[string]time.Time{}
@@ -215,8 +251,9 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 		before[e] = u
 	}
 
-	fmt.Fprintf(t.out, "置くもの: リポジトリ %s の %s に %s（アカウント ID の末尾 %s。値は出しません）\n",
-		o.repo, strings.Join(envs, "・"), strings.Join(handoffNames, "・"), h.AccountID[len(h.AccountID)-4:])
+	fmt.Fprintf(t.out, "置くもの: リポジトリ %s の %s に %s・%s、%s には加えて %s（アカウント ID の末尾 %s。値は出しません）\n",
+		o.repo, strings.Join(envs, "・"), handoffRoleARN, strings.Join(handoffCommon, "・"), handoffEnvironment(env, "apply"),
+		handoffResourceRoleARN, h.AccountID[len(h.AccountID)-4:])
 
 	if err := t.confirm(o.project); err != nil {
 		return err
@@ -227,8 +264,8 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 		baseline time.Time
 	)
 
-	for _, e := range envs {
-		for _, n := range handoffNames {
+	for i, e := range envs {
+		for _, n := range handoffEnvNames(handoffEnvironments[i]) {
 			if _, err := runGH(gh, []byte(targets[e][n]), "secret", "set", n, "--repo", o.repo, "--env", e); err != nil {
 				failed = append(failed, e+" "+n)
 				fmt.Fprintf(t.out, "❌ %s の %s を置けませんでした\n", e, n)
@@ -276,7 +313,7 @@ func setServiceHandoff(o options, t *terminal, gh ghFunc, h serviceHandoff, env 
 	return nil
 }
 
-// checkServiceHandoff は、env の3つの environment に、送り側が管理する5つの secret がそろい、どれも since 以後に
+// checkServiceHandoff は、env の3つの environment に、送り側が管理する secret（apply は6つ、ほかは5つ）がそろい、どれも since 以後に
 // 更新されたことを確かめる。since は set が出した基準の時刻（GitHub の更新の時刻）で、set の前の更新はそれより前に
 // なる。受け側のほかの secret は見ない。値は読めないので、値の一致は確かめない。
 func checkServiceHandoff(o options, w io.Writer, gh ghFunc, env string, since time.Time) error {
@@ -290,15 +327,15 @@ func checkServiceHandoff(o options, w io.Writer, gh ghFunc, env string, since ti
 
 	var problems []string
 
-	for _, r := range handoffRoles {
-		e := handoffEnvironment(env, r)
+	for _, ev := range handoffEnvironments {
+		e := handoffEnvironment(env, ev.name)
 
 		u, err := secretsUpdated(gh, o.repo, e)
 		if err != nil {
 			return err
 		}
 
-		for _, n := range handoffNames {
+		for _, n := range handoffEnvNames(ev) {
 			at, ok := u[n]
 
 			switch {
@@ -316,7 +353,7 @@ func checkServiceHandoff(o options, w io.Writer, gh ghFunc, env string, since ti
 		return xerrors.Wrap(errHandoffMissing, strings.Join(problems, "、"))
 	}
 
-	fmt.Fprintln(w, "✅ 3つの environment に、管理する5つの secret がそろっています（値は読めないので、値の一致は確かめていません）")
+	fmt.Fprintln(w, "✅ 3つの environment に、管理する secret（apply は6つ、ほかは5つ）がそろっています（値は読めないので、値の一致は確かめていません）")
 
 	return nil
 }

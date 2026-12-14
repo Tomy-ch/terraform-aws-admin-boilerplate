@@ -7,7 +7,7 @@ locals {
 module "state_backend" {
   source = "../../../usecases/state-backend"
 
-  provision_service = false
+  provision_service = true
 
   project                                 = "tabp"
   env                                     = "stg"
@@ -22,10 +22,22 @@ module "state_backend" {
   }
   # v1.0.0 で削除: #141
   break_glass_role_arn = local.break_glass_arn
+  service = {
+    role_arns = {
+      plan    = module.deployment_identity.service_role_arns["plan"]
+      backend = module.deployment_identity.service_role_arns["backend"]
+      unlock  = module.deployment_identity.service_role_arns["unlock"]
+    }
+    state_keys           = local.service_state_keys
+    break_glass_role_arn = local.break_glass_arn
+    provisioning_grant   = module.deployment_identity.service_provisioning_grant
+  }
 }
 
 module "deployment_identity" {
   source = "../../../usecases/deployment-identity"
+
+  provision_service = true
 
   project = "tabp"
   env     = "stg"
@@ -43,6 +55,20 @@ module "deployment_identity" {
   break_glass_arns        = [local.break_glass_arn]
   management_account_id   = data.aws_organizations_organization.this.master_account_id
   log_archive_account_id  = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
+  service = {
+    github = {
+      owner         = "Tomy-ch"
+      owner_id      = "182787471"
+      repository    = "terraform-aws-service-boilerplate"
+      repository_id = "1494671082"
+    }
+    bucket_names     = module.state_backend.service_bucket_names
+    key_alias_names  = module.state_backend.service_key_alias_names
+    contract_version = "1"
+    state_keys       = local.service_state_keys
+    registry_project = "tasbp"
+  }
+  service_state_key_arn = module.state_backend.service_state_key_arn
 }
 
 # repository-wide/ADR-0605 決定1。
@@ -58,5 +84,6 @@ data "aws_ssm_parameter" "account_ids" {
 
 # organization-baseline の member_break_glass_role（name と path）と同じ形。メンバーの root は organization-baseline を呼べない。
 locals {
-  break_glass_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/break-glass/${local.project}-break-glass"
+  service_state_keys = ["service/terraform.tfstate"]
+  break_glass_arn    = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/break-glass/${local.project}-break-glass"
 }

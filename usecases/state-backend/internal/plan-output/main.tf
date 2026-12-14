@@ -14,6 +14,8 @@ locals {
 # 版管理は aws_s3_bucket_versioning.this が有効にする。このルールは非推奨の inline の versioning しか認めない。撤回: ルールが分離した resource を認めたとき。
 # nosemgrep: terraform.aws.best-practice.aws-s3-bucket-versioning-not-enabled
 resource "aws_s3_bucket" "this" {
+  depends_on = [var.create_after]
+
   #checkov:skip=CKV_AWS_18:S3 サーバーアクセスログを持たない（usecases/state-backend/docs/adr/0105-no-server-access-logs.md）。撤回: 同 ADR が変わったとき
   #checkov:skip=CKV2_AWS_62:書き込みを知らせる相手が無い。読み手は CI の log が示す key で取りに行く（usecases/state-backend/docs/adr/0201-plan-output-bucket.md）。撤回: 通知を受ける読み手を足したとき
   #checkov:skip=CKV_AWS_144:plan と apply の出力は保持日数で消える一時の記録で、リージョン障害に備えて複製しない（usecases/state-backend/docs/adr/0201-plan-output-bucket.md）。撤回: 保持日数を超えて残す要件ができたとき
