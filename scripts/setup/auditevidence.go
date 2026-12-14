@@ -225,7 +225,13 @@ func readAuditDecl(o options) (auditDecl, error) {
 	}
 
 	d := auditDecl{days: int(n), configSources: sources}
-	if d.vault, err = readPolicySids(vault, "", "deny_statements", "cloudtrail_statements"); err != nil {
+
+	vaultNames := []string{"deny_statements", "cloudtrail_statements"}
+	if passesAuditReader(attrs["audit_reader_account_id"]) {
+		vaultNames = append(vaultNames, "reader_statements")
+	}
+
+	if d.vault, err = readPolicySids(vault, "", vaultNames...); err != nil {
 		return auditDecl{}, err
 	}
 
@@ -395,6 +401,19 @@ func configSourceEnvs(body *hclsyntax.Body) ([]string, error) {
 	}
 
 	return envs, nil
+}
+
+// passesAuditReader は、module の audit_reader_account_id を渡しているか。argument が無いか、リテラルの null なら
+// 渡していない。保管庫の Bucket Policy は、渡したときだけ調査用の role の読み取りの文（reader_statements）を持つ
+// （usecases/audit-evidence/internal/archive-bucket/policy.tf）。
+func passesAuditReader(attr *hclsyntax.Attribute) bool {
+	if attr == nil {
+		return false
+	}
+
+	v, diags := attr.Expr.Value(nil)
+
+	return diags.HasErrors() || !v.IsNull()
 }
 
 // readPolicySids は、Bucket Policy の locals の names の文の、配信元ごとでない文の Sid と Effect を読む。文は Sid か

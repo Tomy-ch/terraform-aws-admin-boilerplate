@@ -83,6 +83,13 @@ const auditPolicyTF = `locals {
 }
 `
 
+// auditReaderPolicyTF は、調査用の role の読み取りの文を、渡したときだけ置く形で持つ保管庫の policy.tf。
+var auditReaderPolicyTF = strings.Replace(auditPolicyTF, "\tcloudtrail_statements = [", `	reader_statements = var.reader_role_arn == null ? [] : [
+		{ Sid = "ReaderList", Effect = "Allow", Principal = { AWS = var.reader_role_arn } },
+		{ Sid = "ReaderGet", Effect = "Allow", Principal = { AWS = var.reader_role_arn } },
+	]
+	cloudtrail_statements = [`, 1)
+
 // auditLandingPolicyTF は、受けの Bucket の policy.tf と同じ形の Bucket Policy の文の locals。
 const auditLandingPolicyTF = `locals {
 	deny_statements = [
@@ -913,6 +920,36 @@ func Test_readAuditDecl(t *testing.T) {
 		}, d)
 	})
 
+	t.Run("audit_reader_account_id を渡すと、保管庫の宣言に調査用の role の読み取りの文を足す", func(t *testing.T) {
+		t.Parallel()
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = local.account_ids["security"]`)
+		d, err := readAuditDecl(auditOptionsWith(root, auditReaderPolicyTF))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"DenyA": "Deny", "DenyB": "Deny", "TrailWrite": "Allow", "ReaderList": "Allow", "ReaderGet": "Allow"}, d.vault)
+	})
+
+	t.Run("audit_reader_account_id を渡すのに reader_statements が無ければ errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = "333333333333"`)
+		_, err := readAuditDecl(auditOptionsWith(root, auditPolicyTF))
+		require.ErrorIs(t, err, errDeclShape)
+	})
+
+	t.Run("audit_reader_account_id が無いかリテラルの null なら、reader_statements を宣言に数えない", func(t *testing.T) {
+		t.Parallel()
+
+		for _, root := range []string{
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`),
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = null`),
+		} {
+			d, err := readAuditDecl(auditOptionsWith(root, auditReaderPolicyTF))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"DenyA": "Deny", "DenyB": "Deny", "TrailWrite": "Allow"}, d.vault)
+		}
+	})
+
 	t.Run("上限の 36500 を読む", func(t *testing.T) {
 		t.Parallel()
 
@@ -1072,6 +1109,26 @@ func Test_configSourceEnvs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 	})
+}
+
+func Test_passesAuditReader(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		attr *hclsyntax.Attribute
+		want bool
+	}{
+		"argument が無い":   {nil, false},
+		"リテラルの null":     {attrOf(t, `a = null`), false},
+		"リテラルの ID":       {attrOf(t, `a = "333333333333"`), true},
+		"local を引く式":     {attrOf(t, `a = local.account_ids["security"]`), true},
+		"null を返しうる条件の式": {attrOf(t, `a = var.on ? "333333333333" : null`), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, passesAuditReader(c.attr))
+		})
+	}
 }
 
 func Test_readPolicySids(t *testing.T) {
