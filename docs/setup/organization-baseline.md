@@ -556,10 +556,10 @@ make setup-organization-baseline-deny-probe PROFILE=<sandbox の break-glass の
 
 管理アカウントの CI は、所有の tag（deployment-identity の出力 `identity_center_owner_tag` の key と値）を持つ permission set だけを読み書きできる（deployment-identity/ADR-0201 決定3、organization-baseline/ADR-0204 決定1・11）。organization-baseline はこの tag を作成のときに付けるので、新しく作る permission set に人の手順は要らない。所有の tag の条件より前に作った permission set は tag を持たないので、CI の権限を所有の tag で限る変更を管理アカウントへ適用する前に、人が tag を付ける。
 
-順序は次のとおりにする。tag の宣言を持たない構成の apply は、人が付けた tag を、宣言に無い tag として外すので、tag を付けてから、その宣言を持つ構成が入るまでの間に、管理アカウントの identity root の apply を挟まない。
+順序は次のとおりにする。tag の宣言を持たない構成の apply は、人が付けた tag を宣言に無い tag として外そうとし（`sso:UntagResource`。CI に与えないので apply が落ちる）、tag を付けてから、その宣言を持つ構成が入るまでの間に、管理アカウントの identity root の apply を挟まない。
 
 1. 所有の tag の条件と tag の宣言を入れる変更を、リリース線に merge する。管理アカウントへの昇格はまだしない
 2. break-glass で、organization-baseline/ADR-0204 決定1 の6つの permission set が、名前ごとにちょうど1件在り、所有の key に別の値の tag を持たないことを確かめ、6件に所有の tag を付けて読み戻す。1件でも外れれば、付けずに止める
 3. 手順2 の直後に、管理アカウントの identity root を昇格する。あいだに管理アカウントのほかの昇格を挟まない。昇格の plan で、6つの permission set に差分が出ないことを確かめる。差分が出れば、apply せずに止める
 
-手順2 の前に昇格すると、CI が自分の permission set を読めず、管理アカウントの identity root の plan が落ちる。回復は break-glass で手順2 を行うことで、CI の条件は緩めない。
+手順2 の前に昇格すると、昇格の plan は（変更の前の CI の権限で読めるので）6つの permission set に所有の tag を足す差分を出し、apply はその tag 付けが拒まれて落ちる。以後の plan は、CI が tag の無い permission set を読めずに落ちる。回復は break-glass で手順2 を行うことで、CI の条件は緩めない。
