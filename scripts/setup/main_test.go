@@ -516,13 +516,13 @@ func Test_entries(t *testing.T) {
 
 				defer func() {
 					if name == "service-handoff-set" {
-						assert.Len(t, hg.sets(), 15)
+						assert.Len(t, hg.sets(), 16)
 
 						return
 					}
 
 					var lists []string
-					for _, r := range handoffRoles {
+					for _, r := range []string{"plan", "apply", "unlock"} {
 						lists = append(lists, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
 					}
 

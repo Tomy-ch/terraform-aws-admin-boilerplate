@@ -56,11 +56,36 @@ func retryRC(address, typ string, actions []string, before, after, unknown map[s
 		"change": map[string]any{"actions": actions, "before": before, "after": after, "after_unknown": unknown}}
 }
 
-var retryConfig = map[string]any{"root_module": map[string]any{"module_calls": map[string]any{"deployment_identity": map[string]any{
-	"module": map[string]any{"module_calls": map[string]any{"github_oidc": map[string]any{"module": map[string]any{"resources": []any{
-		map[string]any{"address": "aws_iam_role_policy_attachment.audit_evidence_read", "expressions": map[string]any{
-			"policy_arn": map[string]any{"references": []string{"aws_iam_policy.audit_evidence_read[0].arn", "aws_iam_policy.audit_evidence_read"}}}},
-	}}}}}}}}}
+// retryConfig は、初回と2回目の plan の configuration です。terraform show -json は入れ子の block を、nesting mode が list と
+// set なら配列、single なら object、map なら label を鍵にした object で表す。state_backend は modules/s3 の lifecycle の
+// rule（list の入れ子と、空の filter）を写し、map の形の式を持つ resource を1つ並べる。
+var retryConfig = map[string]any{"root_module": map[string]any{"module_calls": map[string]any{
+	"state_backend": map[string]any{"module": map[string]any{
+		"module_calls": map[string]any{"s3": map[string]any{"module": map[string]any{"resources": []any{
+			map[string]any{"address": "aws_s3_bucket_lifecycle_configuration.this", "expressions": map[string]any{
+				"bucket": map[string]any{"references": []string{"aws_s3_bucket.this.id", "aws_s3_bucket.this"}},
+				"rule": []any{map[string]any{
+					"id":                                map[string]any{"constant_value": "expire-noncurrent-versions"},
+					"status":                            map[string]any{"constant_value": "Enabled"},
+					"filter":                            []any{map[string]any{}},
+					"expiration":                        []any{map[string]any{"expired_object_delete_marker": map[string]any{"constant_value": true}}},
+					"noncurrent_version_expiration":     []any{map[string]any{"noncurrent_days": map[string]any{"references": []string{"var.noncurrent_version_retention_days"}}}},
+					"abort_incomplete_multipart_upload": []any{map[string]any{"days_after_initiation": map[string]any{"constant_value": 1}}},
+				}},
+			}},
+		}}}},
+		"resources": []any{
+			map[string]any{"address": "aws_example.map_block", "expressions": map[string]any{
+				"setting": map[string]any{"a": map[string]any{"value": map[string]any{"constant_value": "x"}}},
+			}},
+		},
+	}},
+	"deployment_identity": map[string]any{
+		"module": map[string]any{"module_calls": map[string]any{"github_oidc": map[string]any{"module": map[string]any{"resources": []any{
+			map[string]any{"address": "aws_iam_role_policy_attachment.audit_evidence_read", "expressions": map[string]any{
+				"policy_arn": map[string]any{"references": []string{"aws_iam_policy.audit_evidence_read[0].arn", "aws_iam_policy.audit_evidence_read"}}}},
+		}}}}}},
+}}}
 
 // retryFirstPlan は、初回の plan です。inline policy を更新して新しい管理 policy の付与を許し、その管理 policy を作って付ける。
 func retryFirstPlan(t *testing.T) string {
@@ -559,6 +584,17 @@ func Test_retryEligible(t *testing.T) {
 		assert.Equal(t, []retryTarget{{Address: retryAttachAdr, Role: retryRoleName, PolicyARN: retryNewARN, PolicyRef: retryPolicyAdr}}, got)
 	})
 
+	t.Run("after_unknown 全体が true の変更が初回の plan に混じっても読む", func(t *testing.T) {
+		t.Parallel()
+		var plan map[string]any
+		require.NoError(t, json.Unmarshal(first, &plan))
+		plan["resource_changes"] = append(plan["resource_changes"].([]any), map[string]any{"address": "data.aws_iam_policy_document.x", "mode": "data",
+			"type": "aws_iam_policy_document", "change": map[string]any{"actions": []string{"read"}, "before": nil, "after": nil, "after_unknown": true}})
+		got, reason := retryEligible(retryState(), []byte(retryJSON(t, plan)), []byte(retryStream(t)))
+		require.Empty(t, reason)
+		assert.Len(t, got, 1)
+	})
+
 	good := retryStream(t)
 	lines := strings.Split(strings.TrimSuffix(good, "\n"), "\n")
 	// lines: 0 inline start, 1 inline complete, 2 policy complete, 3 attach start, 4 attach errored, 5 deny
@@ -750,6 +786,23 @@ func Test_retryPolicyRef(t *testing.T) {
 		_, ok := retryPolicyRef(p, "module.x.aws_iam_role_policy_attachment.audit_evidence_read[0]")
 		assert.False(t, ok)
 	})
+
+	for name, expr := range map[string]string{
+		"policy_arn の式が配列なら決められない":                    `"policy_arn":[{"references":["aws_iam_policy.a"]}]`,
+		"policy_arn の参照に読めない要素が混じれば、読めた参照があっても決められない": `"policy_arn":{"references":["aws_iam_policy.a.arn",123]}`,
+		"policy_arn の式が null なら、別の引数の参照があっても決められない":   `"policy_arn":null,"role":{"references":["aws_iam_policy.a"]}`,
+		"policy_arn の式が無ければ、別の引数の参照があっても決められない":       `"role":{"references":["aws_iam_policy.a"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var q retryPlan
+			require.NoError(t, json.Unmarshal([]byte(`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role_policy_attachment.r",`+
+				`"expressions":{`+expr+`}}]}}}`), &q))
+			got, ok := retryPolicyRef(q, "aws_iam_role_policy_attachment.r")
+			assert.False(t, ok)
+			assert.Empty(t, got)
+		})
+	}
 
 	t.Run("each.key で引く参照は instance を1つに決められない", func(t *testing.T) {
 		t.Parallel()
@@ -1087,9 +1140,10 @@ func Test_retryPlanCheck(t *testing.T) {
 		assert.NotEmpty(t, retryPlanCheck(first, []byte(retryJSON(t, p)), target()))
 	})
 
-	t.Run("data の read は変更に数えない", func(t *testing.T) {
+	t.Run("data の read は変更に数えず、after_unknown 全体が true でも読む", func(t *testing.T) {
 		t.Parallel()
-		read := map[string]any{"address": "data.aws_iam_policy_document.x", "mode": "data", "type": "aws_iam_policy_document", "change": map[string]any{"actions": []string{"read"}}}
+		read := map[string]any{"address": "data.aws_iam_policy_document.x", "mode": "data", "type": "aws_iam_policy_document",
+			"change": map[string]any{"actions": []string{"read"}, "after_unknown": true}}
 		assert.Empty(t, retryPlanCheck(first, []byte(retrySecondPlan(t, newDoc, []any{read, attach(retryRoleName, retryNewARN)})), target()))
 	})
 

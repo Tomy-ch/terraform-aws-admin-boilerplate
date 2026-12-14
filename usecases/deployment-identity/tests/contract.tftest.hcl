@@ -27,6 +27,7 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  provision_service            = false
   organization = {
     id                       = "o-exampleorg1"
     root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
@@ -160,6 +161,27 @@ run "organization_wiring" {
       ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111"]
     }
     error_message = "organization の OU・管理アカウントとメンバー・policy の ARN が、内部の module の read-3 へ渡っていません。"
+  }
+
+  assert {
+    condition     = output.organization_policy_attach_role_arn == "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity" && output.organization_policy_attach_role_arn == output.apply_identity_role_arn
+    error_message = "organization_policy_attach_role_arn が、apply-identity の role の ARN を返していません。"
+  }
+}
+
+run "organization_policy_attach_role_arn_null_outside_admin" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = output.organization_policy_attach_role_arn == null
+    error_message = "organization が null なのに、organization_policy_attach_role_arn が null ではありません。"
   }
 }
 
