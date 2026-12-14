@@ -375,8 +375,8 @@ locals {
     local.storage_read_statements,
   )
   # CloudWatch Logs・metric alarm の構成物（決定13）。usecase の README の公開名と、identity root の入力から、構成物を置く env の
-  # provider の region の完全な ARN で組む。us-east-1 には置かない。Log Group は、tag の API が評価する `log-group:<名前>` と、
-  # ほかの API が評価する `log-group:<名前>:*`（その Log Group の中の log stream）の両方を並べる。
+  # provider の region の完全な ARN で組む。us-east-1 には置かない。Log Group は、末尾に `:*` を付けない
+  # `log-group:<名前>` だけにする。
   logs_arn_prefix  = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}"
   alarm_arn_prefix = "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm"
   # security-tooling（security）: 組織の trail の Log Group と、その5つの事象の alarm、GuardDuty の finding の通知の4つの alarm。
@@ -400,8 +400,8 @@ locals {
   # 決定11 の例外ではなく、全体を数える検査の宣言で直す途中（群7）として追う（決定13）。
   workload_guardduty_alarm_arns          = local.object_lock_configurable ? ["${local.alarm_arn_prefix}:${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-*"] : []
   workload_log_group_names               = concat(local.security_log_group_names, local.audit_log_group_names)
-  workload_log_group_arns                = flatten([for n in local.workload_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
-  workload_metric_filter_log_group_arns  = flatten([for n in local.security_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
+  workload_log_group_arns                = [for n in local.workload_log_group_names : "${local.logs_arn_prefix}:log-group:${n}"]
+  workload_metric_filter_log_group_arns  = [for n in local.security_log_group_names : "${local.logs_arn_prefix}:log-group:${n}"]
   workload_log_delivery_source_arns      = [for n in local.audit_delivery_sources : "${local.logs_arn_prefix}:delivery-source:${n}"]
   workload_log_delivery_destination_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery-destination:${n}"]
   # delivery の ID は作成で AWS が採る（例外表の L1）。配送を持つ env の provider の region だけに置く。
