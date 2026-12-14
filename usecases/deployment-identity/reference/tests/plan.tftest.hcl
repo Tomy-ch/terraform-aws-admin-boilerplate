@@ -144,9 +144,9 @@ run "reference_roles" {
       stg                          = module.deployment_identity_stg.service_role_arns
       prd                          = module.deployment_identity_prd.service_role_arns
       } == { for e, a in { sandbox = "333333333333", dev = "444444444444", stg = "555555555555", prd = "666666666666" } : e => {
-        for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::${a}:role/tabp-${e}-ci-service-${k}"
+        for k in ["plan", "backend", "resource", "unlock"] : k => "arn:aws:iam::${a}:role/tabp-${e}-ci-service-${k}"
     } }
-    error_message = "払い出しの4つの env の instance に、サービス基盤の CI の3つの role がそろっていません。"
+    error_message = "払い出しの4つの env の instance に、サービス基盤の CI の4つの role がそろっていません。"
   }
 
   assert {

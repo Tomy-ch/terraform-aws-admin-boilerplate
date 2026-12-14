@@ -123,12 +123,12 @@ variable "provision_service" {
 }
 
 variable "service" {
-  description = "サービス基盤のリポジトリへの払い出し先（state-backend/ADR-0002）。role_arns はサービス基盤のリポジトリの CI の plan・apply・lock の解除の role の ARN、state_keys は払い出しの契約の state の object の key（lock の object の key はそれぞれに `.tflock` を付けたもの）、break_glass_role_arn は払い出す鍵の Key Policy の回復に使う同じアカウントの break-glass の role の ARN。provision_service が true なら必ず渡し、false なら渡さない。"
+  description = "サービス基盤のリポジトリへの払い出し先（state-backend/ADR-0002）。role_arns はサービス基盤のリポジトリの CI の plan・apply の backend・lock の解除の role の ARN（apply の資源の role は払い出した state と鍵を使わない）、state_keys は払い出しの契約の state の object の key（lock の object の key はそれぞれに `.tflock` を付けたもの）、break_glass_role_arn は払い出す鍵の Key Policy の回復に使う同じアカウントの break-glass の role の ARN。provision_service が true なら必ず渡し、false なら渡さない。"
   type = object({
     role_arns = object({
-      plan   = string
-      apply  = string
-      unlock = string
+      plan    = string
+      backend = string
+      unlock  = string
     })
     state_keys           = set(string)
     break_glass_role_arn = string

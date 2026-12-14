@@ -153,7 +153,7 @@ variable "provision_service" {
 }
 
 variable "service" {
-  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID、bucket_names と key_alias_names は state-backend が払い出した Bucket と鍵の alias の名前、contract_version は払い出しの契約の版、state_keys は払い出しの契約の state の object の key（lock の key はそれぞれに `.tflock` を付けたもの）。provision_service が true のときだけ渡す。"
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID、bucket_names と key_alias_names は state-backend が払い出した Bucket と鍵の alias の名前、contract_version は払い出しの契約の版、state_keys は払い出しの契約の state の object の key（lock の key はそれぞれに `.tflock` を付けたもの）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token。provision_service が true のときだけ渡す。"
   type = object({
     github = object({
       owner         = string
@@ -172,6 +172,7 @@ variable "service" {
     })
     contract_version = string
     state_keys       = set(string)
+    registry_project = string
   })
   default = null
 }

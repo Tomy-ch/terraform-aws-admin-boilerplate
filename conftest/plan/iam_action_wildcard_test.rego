@@ -424,3 +424,53 @@ test_violation_crypto_in_service_boundary_outside_github_oidc if {
 	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
 	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
 }
+
+resource_boundary_address := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]"
+
+test_violation_s3_crypto_in_resource_boundary if {
+	rc := fixture.doc("aws_iam_policy", resource_boundary_address, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [resource_boundary_address]}
+}
+
+via_ecr_grant := {"Effect": "Allow", "Action": "kms:CreateGrant", "Resource": "arn:aws:kms:ap-northeast-1:123456789012:key/*", "Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner": "acmesvc"}, "Bool": {"kms:GrantIsForAWSResource": "true"}}}
+
+test_pass_ecr_grant_in_resource_boundary if {
+	rc := fixture.doc("aws_iam_policy", resource_boundary_address, "policy", {"Statement": [via_ecr_grant]})
+	count(p.deny) == 0 with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [resource_boundary_address]}
+}
+
+# 宣言に resource の boundary が無ければ、形の正しい文でも外さない。
+test_violation_ecr_grant_without_declaration if {
+	other_module := "module.state_backend.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]"
+	every c in [
+		[resource_boundary_address, []],
+		[resource_boundary_address, [service_boundary_address]],
+		[other_module, [other_module]],
+	] {
+		rc := fixture.doc("aws_iam_policy", c[0], "policy", {"Statement": [via_ecr_grant]})
+		msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": c[1]}
+		count([m | some m in msgs; startswith(m, "[PLAN-IAM-04]"); contains(m, c[0])]) > 0
+	}
+}
+
+test_violation_ecr_grant_outside_resource_boundary_or_other_shapes if {
+	every c in [
+		[service_boundary_address, via_ecr_grant],
+		[resource_boundary_address, object.remove(via_ecr_grant, ["Condition"])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "remove", "path": "/Condition/Bool"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "s3.ap-northeast-1.amazonaws.com"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Action", "value": ["kms:CreateGrant", "kms:Decrypt"]}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Resource", "value": "*"}])],
+		# 所有の tag の対が無いか、別の key か空の値。
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "remove", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:registry-owner"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "remove", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:registry-owner"}, {"op": "add", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:usecase", "value": "acmesvc"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:registry-owner", "value": ""}])],
+		# ECR の endpoint の region が鍵の region と違う。
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "ecr.us-east-1.amazonaws.com"}])],
+		# 3つ目の条件の key がある。
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "add", "path": "/Condition/StringEquals/kms:CallerAccount", "value": "123456789012"}])],
+	] {
+		rc := fixture.doc("aws_iam_policy", c[0], "policy", {"Statement": [c[1]]})
+		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address, resource_boundary_address]}
+	}
+}

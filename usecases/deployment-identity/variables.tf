@@ -271,7 +271,7 @@ variable "log_archive_account_id" {
 }
 
 variable "provision_service" {
-  description = "サービス基盤のリポジトリへの払い出しの CI の3つの role・boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
+  description = "サービス基盤のリポジトリへの払い出しの CI の4つの role・役割ごとの boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
   type        = bool
   nullable    = false
 
@@ -282,7 +282,7 @@ variable "provision_service" {
 }
 
 variable "service" {
-  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なり、実環境テストの複製の接頭辞で始まらない。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
   type = object({
     github = object({
       owner         = string
@@ -301,6 +301,7 @@ variable "service" {
     })
     contract_version = string
     state_keys       = set(string)
+    registry_project = string
   })
   default = null
 
@@ -315,6 +316,16 @@ variable "service" {
       can(regex("^[A-Za-z0-9_.-]+$", var.service.github.repository)) && can(regex("^[0-9]+$", var.service.github.repository_id))
     )
     error_message = "service.github の owner と repository は名前（ワイルドカードを含めない）、owner_id と repository_id は数字にしてください。"
+  }
+
+  validation {
+    condition     = var.service == null ? true : can(regex("^[a-z0-9]{1,20}$", var.service.registry_project))
+    error_message = "service.registry_project は英小文字と数字の1〜20文字にしてください（image-registry の project の形）。"
+  }
+  # 権限と boundary はこの token から範囲を組むので、本リポジトリと複製の範囲に重ならないことを、資源を作る前に見る。
+  validation {
+    condition     = var.service == null ? true : (var.service.registry_project != var.project && alltrue([for p in values(local.replica_prefixes) : !startswith(var.service.registry_project, p)]))
+    error_message = "service.registry_project は、project と同じにせず、実環境テストの複製の名前の接頭辞（${join("・", sort(values(local.replica_prefixes)))}）で始めないでください。"
   }
 
   validation {
