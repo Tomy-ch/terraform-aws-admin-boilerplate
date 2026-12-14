@@ -124,8 +124,8 @@ run "identity_center_wiring" {
   }
 
   assert {
-    condition     = output.identity_center_owner_tag == { key = "tabp:permission-set-owner", value = "organization-baseline" }
-    error_message = "identity_center_owner_tag が、key と value の組（tabp:permission-set-owner = organization-baseline）になっていません。"
+    condition     = output.identity_center_owner_tag == { "tabp:permission-set-owner" = "organization-baseline" }
+    error_message = "identity_center_owner_tag が、1件の map（tabp:permission-set-owner = organization-baseline）になっていません。"
   }
 }
 

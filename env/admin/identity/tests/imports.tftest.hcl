@@ -215,7 +215,7 @@ run "admin_identity_center" {
 
   # permission set の provider の別名の既定の tag は、deployment-identity が払い出す所有の tag である（deployment-identity/ADR-0201 決定3）。
   assert {
-    condition     = module.deployment_identity.identity_center_owner_tag == { key = "tabp:permission-set-owner", value = "organization-baseline" }
+    condition     = module.deployment_identity.identity_center_owner_tag == { "tabp:permission-set-owner" = "organization-baseline" }
     error_message = "deployment-identity が払い出す permission set の所有の tag が、tabp:permission-set-owner = organization-baseline ではありません。"
   }
 

@@ -69,6 +69,6 @@ output "organization_policy_attach_role_arn" {
 }
 
 output "identity_center_owner_tag" {
-  description = "IAM Identity Center の permission set の所有の tag（`key` と `value`）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。`organization-baseline` の provider の別名 `aws.permission_set_owner` の既定の tag に渡す（deployment-identity/ADR-0201 決定3）。"
+  description = "IAM Identity Center の permission set の所有の tag（key から値への1件の map）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。`organization-baseline` の provider の別名 `aws.permission_set_owner` の既定の tag にそのまま渡す（deployment-identity/ADR-0201 決定3）。"
   value       = module.github_oidc.identity_center_owner_tag
 }

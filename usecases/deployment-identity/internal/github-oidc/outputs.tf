@@ -119,6 +119,6 @@ output "organization_policy_attach_role_arn" {
 }
 
 output "identity_center_owner_tag" {
-  description = "IAM Identity Center の permission set の所有の tag（key と value）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。"
-  value       = local.identity_center_owner_tag
+  description = "IAM Identity Center の permission set の所有の tag（key から値への1件の map）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。"
+  value       = { (local.identity_center_owner_tag.key) = local.identity_center_owner_tag.value }
 }
