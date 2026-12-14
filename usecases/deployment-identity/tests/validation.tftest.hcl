@@ -1182,6 +1182,65 @@ run "rejects_malformed_organization_id" {
   expect_failures = [var.organization_id]
 }
 
+# o- を持っても、長さか文字が組織の ID の形でなければ拒む（ARN に埋め込む値の制約）。
+run "rejects_organization_id_too_short" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghi"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_too_long" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghijabcdefghijabcdefghijabc"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_with_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghi*"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "accepts_organization_id_at_32_characters" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghijabcdefghijabcdefghijab"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+}
+
 run "rejects_management_account_id_in_admin" {
   command = plan
 
