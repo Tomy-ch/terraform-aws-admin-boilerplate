@@ -6887,6 +6887,16 @@ run "image_registry_full_arns_in_dev" {
 run "image_registry_in_stg" {
   command = apply
 
+  # apply-identity が自分の role に付けてよい policy に、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場の
+  # 2つを先に許す（決定21）。付与先は apply-identity の role だけ。
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [st.Resource, st.Condition] if st.Sid == "AttachApplyIdentityPolicies"] == [[
+      "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-apply-identity",
+      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service", "service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
+    ]]
+    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
+  }
+
   # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
   assert {
     condition = alltrue([
@@ -7084,6 +7094,16 @@ run "image_registry_in_stg" {
 run "image_registry_in_prd" {
   command = apply
 
+  # apply-identity が自分の role に付けてよい policy に、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場の
+  # 2つを先に許す（決定21）。付与先は apply-identity の role だけ。
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [st.Resource, st.Condition] if st.Sid == "AttachApplyIdentityPolicies"] == [[
+      "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-apply-identity",
+      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service", "service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
+    ]]
+    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
+  }
+
   # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
   assert {
     condition = alltrue([
@@ -7256,14 +7276,31 @@ run "image_registry_in_prd" {
 run "image_registry_in_sandbox" {
   command = apply
 
+  # apply-identity が自分の role に付けてよい policy に、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場の
+  # 2つを先に許す（決定21）。付与先は apply-identity の role だけ。
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [st.Resource, st.Condition] if st.Sid == "AttachApplyIdentityPolicies"] == [[
+      "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-apply-identity",
+      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service", "service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
+    ]]
+    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
+  }
+
 
   # 核の CI の role の管理は、読み取りの5つの Action と書き込みの9つの Action の和を、8つの role の完全な ARN に1文で持つ
   # （Resource が同じ2文をまとめた形。決定21）。plan の role は読み取りの文を別に持つ。
   assert {
-    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [st.Action, st.Resource] if contains(["ManageCiRoles", "ReadCiRoles"], st.Sid)] == [[
-      ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"],
-      [for r in ["apply", "apply-identity", "cleanup", "integration", "integration-config", "plan", "unlock", "unlock-identity"] : "arn:aws:iam::123456789012:role/tabp-sandbox-ci-${r}"],
-    ]] && [for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Action if st.Sid == "ReadCiRoles"] == [["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"]]
+    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st if contains(["ManageCiRoles", "ReadCiRoles"], st.Sid)] == [{
+      Sid      = "ManageCiRoles"
+      Effect   = "Allow"
+      Action   = ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+      Resource = [for r in ["apply", "apply-identity", "cleanup", "integration", "integration-config", "plan", "unlock", "unlock-identity"] : "arn:aws:iam::123456789012:role/tabp-sandbox-ci-${r}"]
+      }] && [for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st if st.Sid == "ReadCiRoles"] == [{
+      Sid      = "ReadCiRoles"
+      Effect   = "Allow"
+      Action   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"]
+      Resource = [for r in ["apply", "apply-identity", "cleanup", "integration", "integration-config", "plan", "unlock", "unlock-identity"] : "arn:aws:iam::123456789012:role/tabp-sandbox-ci-${r}"]
+    }]
     error_message = "sandbox の apply-identity の role の CI の role の管理が、読み取りと書き込みの Action の和を8つの role の完全な ARN に持つ1文になっていないか、plan の role の読み取りの文が変わっています。"
   }
   variables {
