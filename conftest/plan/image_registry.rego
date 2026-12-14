@@ -75,6 +75,25 @@ deny contains msg if {
 	msg := "[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.repository_modules が無いか、1件以上の文字列の配列ではありません"
 }
 
+# repository の module の下の宣言（鍵の Key Policy のほか）は、一覧の先頭の module の下に書く。順序を入れ替えるか先頭の module を
+# 外すと、宣言がほかの module へ展開されなくなる。
+deny contains msg if {
+	well_formed_modules(cfg.repository_modules)
+	some d in array.concat([cfg[k] | some k in declared_keys; k != "key_policy"], [cfg.publisher[k] | some k in ["role", "policy", "policies_exclusive", "attachments_exclusive"]])
+	is_string(d)
+	not startswith(d, sprintf("%s.", [modules[0]]))
+	msg := sprintf("[PLAN-ECR-00] 宣言 %s が、data.policy_plan.image_registry.repository_modules の先頭の module（%s）の下にありません", [d, modules[0]])
+}
+
+# push の role の信頼条件の対象（publisher_trust.roles）は、push の role の宣言をすべての module に当てたものと同じ。
+deny contains msg if {
+	well_formed_modules(cfg.repository_modules)
+	is_string(cfg.publisher.role)
+	got := {r | some r in object.get(object.get(data.policy_plan, "publisher_trust", {}), "roles", [])}
+	got != variants(cfg.publisher.role)
+	msg := sprintf("[PLAN-ECR-00] 宣言 data.policy_plan.publisher_trust.roles %v が、push の role をすべての repository の module に当てたもの %v と一致しません", [got, variants(cfg.publisher.role)])
+}
+
 # repository の module ごとに、宣言した address がそろって入力に在る。
 deny contains msg if {
 	some d in declared

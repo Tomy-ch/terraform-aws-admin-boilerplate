@@ -45,6 +45,14 @@ service_modules contains [c.path, module_of(c.rc.address)] if {
 	c.rc.change.actions != ["forget"]
 }
 
+# 払い出しの state の module（kms_key_policy.provisioned の鍵から導く）を持つファイル。そこには資源の role も在るはずで、address が
+# 変わって資源の role と4つの文書がそろって照合から外れても、ここで落とす。
+provisioning_files contains c.path if {
+	some c in lib.changes
+	some prefix in lib.provisioned_module_prefixes
+	startswith(lib.strip_index(c.rc.address), prefix)
+}
+
 expected_documents := [
 	`aws_iam_role_policy.service["plan"]`,
 	`aws_iam_role_policy.service["resource"]`,
@@ -105,6 +113,12 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SRG-00] %s: %s が入力に無いか、読めません", [path, address])
 }
 
+deny contains msg if {
+	some path in provisioning_files
+	count({m | some [path2, m] in service_modules; path2 == path}) == 0
+	msg := sprintf("[PLAN-SRG-00] %s: 払い出しの state の module があるのに、サービス基盤の資源の role（module.deployment_identity*.module.github_oidc.aws_iam_role.service[\"resource\"]）がありません。address が変わったならこの Policy を直してください", [path])
+}
+
 # 新規作成用の repository への Allow は、作成なら要求の所有の対を、それ以外は資源の所有の対を、払い出した key と value で持つ。
 deny contains msg if {
 	some [r, s, pair] in repository_allows
@@ -141,20 +155,18 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SRG-03] %s: %s の %s が ecr:UntagResource を許します", [r.document.path, r.document.address, object.get(s, "Sid", "")])
 }
 
-# 資源の role の inline policy と boundary に、要求の対を条件にした作成と、両方の対を条件にした tag 付けがそろう。
+# 各文書に、その role の Action（plan は読み取り、資源は読み取りと管理）がそろう。条件の形は PLAN-SRG-01・02 が見る。
 deny contains msg if {
 	some r in service_docs
-	resource_address(r.document.address)
-	some want in ["ecr:createrepository", "ecr:tagresource"]
-	not allows_with_owner(r, want)
-	msg := sprintf("[PLAN-SRG-04] %s: %s に、所有の tag の対を条件にした %s の Allow がありません", [r.document.path, r.document.address, want])
+	some want in allowed_actions(r.document.address)
+	not allows_action(r, want)
+	msg := sprintf("[PLAN-SRG-04] %s: %s に、新規作成用の repository への %s の Allow がありません", [r.document.path, r.document.address, want])
 }
 
-allows_with_owner(r, a) if {
-	some [r2, s, pair] in repository_allows
+allows_action(r, a) if {
+	some [r2, s, _] in repository_allows
 	r2 == r
 	a in lib.lower_all(s.Action)
-	has_owner(s, "aws:RequestTag", pair)
 }
 
 # role ごとに許す Action（plan は読み取りだけ）と、払い出した接頭辞の範囲に限る。

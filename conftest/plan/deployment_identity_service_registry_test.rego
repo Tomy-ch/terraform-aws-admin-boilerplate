@@ -11,13 +11,13 @@ req := {"aws:RequestTag/tabp:registry-owner": "acmesvc"}
 
 res := {"ecr:ResourceTag/tabp:registry-owner": "acmesvc"}
 
-read := {"Sid": "ReadServiceRepositories", "Effect": "Allow", "Action": ["ecr:DescribeRepositories", "ecr:ListTagsForResource"], "Resource": repo, "Condition": {"StringEquals": res}}
+read := {"Sid": "ReadServiceRepositories", "Effect": "Allow", "Action": ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], "Resource": repo, "Condition": {"StringEquals": res}}
 
 create := {"Sid": "CreateServiceRepositories", "Effect": "Allow", "Action": "ecr:CreateRepository", "Resource": repo, "Condition": {"StringEquals": req}}
 
 tag := {"Sid": "TagServiceRepositories", "Effect": "Allow", "Action": "ecr:TagResource", "Resource": repo, "Condition": {"StringEquals": object.union(req, res)}}
 
-manage := {"Sid": "ManageServiceRepositories", "Effect": "Allow", "Action": ["ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"], "Resource": repo, "Condition": {"StringEquals": res}}
+manage := {"Sid": "ManageServiceRepositories", "Effect": "Allow", "Action": ["ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"], "Resource": repo, "Condition": {"StringEquals": res}}
 
 resource_role := sprintf(`%saws_iam_role_policy.service["resource"]`, [m])
 
@@ -130,8 +130,8 @@ test_violation_untag if {
 test_violation_missing_create_or_tag if {
 	ms := msgs(with_docs([doc(resource_role, [read, manage])]))
 	ids(ms, "[PLAN-SRG-04]") == {
-		sprintf("[PLAN-SRG-04] p.json: %s に、所有の tag の対を条件にした ecr:createrepository の Allow がありません", [resource_role]),
-		sprintf("[PLAN-SRG-04] p.json: %s に、所有の tag の対を条件にした ecr:tagresource の Allow がありません", [resource_role]),
+		sprintf("[PLAN-SRG-04] p.json: %s に、新規作成用の repository への ecr:createrepository の Allow がありません", [resource_role]),
+		sprintf("[PLAN-SRG-04] p.json: %s に、新規作成用の repository への ecr:tagresource の Allow がありません", [resource_role]),
 	}
 }
 
@@ -158,4 +158,54 @@ test_violation_resource_outside_prefix if {
 	] {
 		count(ids(msgs(with_docs([doc(resource_role, [read, create, tag, object.union(manage, {"Resource": arn})])])), "[PLAN-SRG-05]")) == 1
 	}
+}
+
+provisioned_key := {"address": "module.state_backend_dev.module.service_backend.aws_kms_key.state", "type": "aws_kms_key", "change": {"actions": ["create"], "after": {"description": "state"}, "after_unknown": {}}}
+
+# 払い出しの state の module があるファイルで、資源の role と4つの文書がそろって照合から外れると、ほかの規則はどれも黙る。
+test_violation_provisioned_without_service_role if {
+	renamed := [object.union(d, {"address": replace(d.address, "module.github_oidc.", "module.oidc.")}) | some d in array.concat(base, good_docs)]
+	every rcs in [[provisioned_key], array.concat([provisioned_key], renamed)] {
+		ids(msgs(rcs), "[PLAN-SRG-00]") == {"[PLAN-SRG-00] p.json: 払い出しの state の module があるのに、サービス基盤の資源の role（module.deployment_identity*.module.github_oidc.aws_iam_role.service[\"resource\"]）がありません。address が変わったならこの Policy を直してください"}
+	}
+	count(msgs(array.concat(array.concat([provisioned_key], base), good_docs))) == 0
+}
+
+# 文書が在っても読めなければ、その address を名指して落とす（存在だけを見る形に退化させない）。
+test_violation_document_unreadable if {
+	every gone in [resource_role, resource_boundary, plan_role, plan_boundary] {
+		type := {true: "aws_iam_policy", false: "aws_iam_role_policy"}[contains(gone, "aws_iam_policy.")]
+		every change in [
+			{"actions": ["create"], "after": {}, "after_unknown": {"policy": true}},
+			{"actions": ["create"], "after": {"policy": "{not json"}, "after_unknown": {}},
+			{"actions": ["create"], "after": {"name": "x"}, "after_unknown": {}},
+		] {
+			rcs := array.concat(array.concat(base, [x | some x in good_docs; x.address != gone]), [{"address": gone, "type": type, "change": change}])
+			ids(msgs(rcs), "[PLAN-SRG-00]") == {sprintf("[PLAN-SRG-00] p.json: %s が入力に無いか、読めません", [gone])}
+		}
+	}
+}
+
+# 各文書から role の Action を1つずつ外すと、その address と Action を名指して落とす。
+test_violation_role_action_absent if {
+	every c in [
+		[plan_role, [object.union(read, {"Action": ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"]})], "ecr:listtagsforresource"],
+		[plan_boundary, [object.union(read, {"Action": ["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]})], "ecr:describerepositories"],
+		[resource_role, [read, create, tag, object.union(manage, {"Action": ["ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy"]})], "ecr:setrepositorypolicy"],
+		[resource_boundary, [read, tag, manage], "ecr:createrepository"],
+	] {
+		[address, statements, gone] := c
+		ids(msgs(with_docs([doc(address, statements)])), "[PLAN-SRG-04]") == {sprintf("[PLAN-SRG-04] p.json: %s に、新規作成用の repository への %s の Allow がありません", [address, gone])}
+	}
+}
+
+# 1文だけを崩すと、その文の Sid と崩した値を名指す1件だけが出る。
+test_violation_messages_name_the_statement if {
+	ms := msgs(with_docs([doc(resource_role, [read, create, tag, object.remove(manage, ["Condition"])])]))
+	ids(ms, "[PLAN-SRG-01]") == {sprintf("[PLAN-SRG-01] p.json: %s の ManageServiceRepositories が、資源の所有の tag の対（ecr:ResourceTag/tabp:registry-owner = acmesvc）を条件にせずに repository への操作を許します", [resource_role])}
+	wide := "arn:aws:ecr:ap-northeast-1:111111111111:repository/*"
+	ws := msgs(with_docs([doc(resource_role, [read, create, tag, object.union(manage, {"Resource": wide})])]))
+	ids(ws, "[PLAN-SRG-05]") == {sprintf("[PLAN-SRG-05] p.json: %s の ManageServiceRepositories の Resource %v が、払い出した接頭辞（repository/acmesvc-<env>/*）の範囲ではありません", [resource_role, wide])}
+	ps := msgs(with_docs([doc(plan_role, [read, create])]))
+	ids(ps, "[PLAN-SRG-05]") == {sprintf("[PLAN-SRG-05] p.json: %s の CreateServiceRepositories が、この role に与えない ecr:createrepository を新規作成用の repository に許します", [plan_role])}
 }
