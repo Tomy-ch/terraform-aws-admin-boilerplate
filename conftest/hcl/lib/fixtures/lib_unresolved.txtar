@@ -35,3 +35,7 @@ provider "tuplekey" {
 provider "secondkey" {
   kubernetes = { a = 1, (var.k) = 2 }
 }
+
+provider "forexpr" {
+  kubernetes = [for e in var.xs : e]
+}

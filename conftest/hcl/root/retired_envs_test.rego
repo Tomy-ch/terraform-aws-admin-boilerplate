@@ -13,6 +13,8 @@ retired_all(name) := denies_with(fx(name), listed_of(fx(name)), counts_of(fx(nam
 
 retired_denies(name) := with_id(retired_all(name), "RT303")
 
+retired_condition_msg := "RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : contains(keys(jsondecode(self.insecure_value)), e)]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"
+
 test_RT303_allow_subset if {
 	count(retired_all("RT303_allow_subset")) == 0
 }
@@ -136,20 +138,20 @@ test_RT303_deny_source_missing if {
 }
 
 test_RT303_deny_source_missing_lifecycle if {
-	retired_denies("RT303_deny_source_missing_lifecycle") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+	retired_denies("RT303_deny_source_missing_lifecycle") == {retired_condition_msg}
 }
 
 test_RT303_deny_source_wrong_condition if {
-	retired_denies("RT303_deny_source_wrong_condition") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+	retired_denies("RT303_deny_source_wrong_condition") == {retired_condition_msg}
 }
 
 test_RT303_deny_source_two_postconditions if {
-	retired_denies("RT303_deny_source_two_postconditions") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+	retired_denies("RT303_deny_source_two_postconditions") == {retired_condition_msg}
 }
 
 # 文字列（heredoc）の中に data source の block を丸ごと写しても block でないので数えず、lifecycle の無い本物を落とす。
 test_RT303_deny_source_heredoc_copy if {
-	retired_denies("RT303_deny_source_heredoc_copy") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+	retired_denies("RT303_deny_source_heredoc_copy") == {retired_condition_msg}
 	count(with_id(retired_all("RT303_deny_source_heredoc_copy"), "RT005")) == 0
 }
 
@@ -167,12 +169,12 @@ test_RT303_deny_source_missing_subset if {
 
 # 参照する attribute が宣言の source.attribute（insecure_value）でなければ落とす。
 test_RT303_deny_source_other_attribute if {
-	retired_denies("RT303_deny_source_other_attribute") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+	retired_denies("RT303_deny_source_other_attribute") == {retired_condition_msg}
 }
 
 # 正しい postcondition でも2つ在れば落とす。
 test_RT303_deny_source_two_correct_postconditions if {
-	retired_denies("RT303_deny_source_two_correct_postconditions") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+	retired_denies("RT303_deny_source_two_correct_postconditions") == {retired_condition_msg}
 }
 
 test_RT303_deny_source_duplicate_block if {
@@ -189,4 +191,27 @@ test_RT001_deny_retired_envs_source_removed if {
 	d := json.patch(retired_decl_fixture, [{"op": "remove", "path": "/retired_envs/source"}])
 	some m in with_id(denies_decl(d), "RT001")
 	contains(m, "retired_envs")
+}
+
+# condition の for の中身だけを崩した fixture（参照の集合は local.gd_retired と self.insecure_value のまま）。
+# 内側の正しい for を、本体が常に真の外側の for で包んだもの。
+test_RT303_deny_source_always_true if {
+	retired_denies("RT303_deny_source_always_true") == {retired_condition_msg}
+}
+
+# 反復対象と本体の一覧を取り違えたもの（共有の一覧の env が外す一覧に在るかを見てしまう）。
+test_RT303_deny_source_swapped_collection if {
+	retired_denies("RT303_deny_source_swapped_collection") == {retired_condition_msg}
+}
+
+test_RT303_deny_source_wrong_function if {
+	retired_denies("RT303_deny_source_wrong_function") == {retired_condition_msg}
+}
+
+test_RT303_deny_source_for_cond if {
+	retired_denies("RT303_deny_source_for_cond") == {retired_condition_msg}
+}
+
+test_RT303_deny_source_for_key_var if {
+	retired_denies("RT303_deny_source_for_key_var") == {retired_condition_msg}
 }

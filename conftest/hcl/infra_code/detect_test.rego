@@ -281,6 +281,7 @@ fixture_cases := {
 	"IC030_deny_absolute_path",
 	"IC030_deny_file_function_followed_by_more_code",
 	"IC030_deny_file_function_with_reference",
+	"IC030_deny_for_inline_code",
 	"IC030_deny_non_static_inline_code",
 	"IC030_deny_non_static_path_2",
 	"IC030_deny_non_static_path_3",

@@ -94,6 +94,16 @@ test_LY309_deny_local_conditional if {
 	ly309_denied("LY309_deny_local_conditional", "参照 var.on / 値を決められない式 conditional")
 }
 
+# for の中は辿らない。反復変数 e を外の参照に数えれば「参照 e」が、for の中のリテラルを数えれば「リテラル」が加わって落ちる。
+test_LY309_deny_local_for if {
+	ly309_denied("LY309_deny_local_for", "参照 var.names / 値を決められない式 for")
+}
+
+# 関数の引数の中も辿らない。引数のリテラルを数えれば「リテラル」が加わって落ちる。
+test_LY309_deny_call_with_literal_arg if {
+	ly309_denied("LY309_deny_call_with_literal_arg", "参照 var.name / 値を決められない式 format()")
+}
+
 test_LY309_deny_for_each_mixed_literal if {
 	ly309_denied("LY309_deny_for_each_mixed_literal", `リテラル "arn:aws:iam::123456789012:policy/x"`)
 }
