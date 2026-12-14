@@ -774,7 +774,7 @@ func Test_deleteDefaultVpcs(t *testing.T) {
 
 		f := newFakeAWS(t, dvMember(t))
 		o := dvOptions()
-		o.env = "stg"
+		o.env = "admin"
 		term, _ := tty("")
 		require.ErrorIs(t, deleteDefaultVpcs(o, testClient(f), term), errPrecondition)
 		assert.NotContains(t, f.joined(), describeVpcs)
