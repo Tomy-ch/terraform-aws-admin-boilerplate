@@ -132,11 +132,3 @@ GuardDuty の受けの Bucket に、その prefix を運ぶ複製のルールが
    ```
 
 4. 2 で出した版の一覧と、3 の `✅`・`❌` の行を issue か Pull Request に記録する。非現行の版の結果は、2 で非現行だった版の key と version ID の行を使う。2 の前に消えた版は、どちらの入口にも出ない。消えたことが分かった版は、その旨を記録する
-
-## 6. GuardDuty の finding の所属アカウントを外す
-
-log-archive の identity root と workload root は、同じ共有の一覧（`organization-baseline` の account-ids の parameter）から GuardDuty の finding の所属アカウントを読む。アカウントを一覧から外すと、同じ昇格で identity root が先に apply され、そのアカウントの複製の alarm（`<project>-log-archive-audit-gd-replication-<アカウントの ID>-failed`・`-delayed`）への権限が外れてから、workload root がその alarm を消そうとする。権限が先に外れないよう、2回の変更に分ける（deployment-identity/ADR-0201 決定13）。
-
-1. 一覧から外す前に、`env/log-archive/identity/main.tf` の local `retiring_guardduty_finding_account_ids` に外すアカウントの ID を足し、log-archive の identity root を昇格する。
-2. アカウントを一覧から外し、log-archive の昇格で、workload root の apply がその ID の2つの alarm を消したことを、apply の run のログ（plan の削除と apply の成功）で確かめる。`make setup-audit-evidence-vault-check PROFILE=<log-archive の read-only の profile>` は、残る所属アカウントの alarm が揃っていることを確かめる。消えたことを確かめる make の入口は無い。
-3. local `retiring_guardduty_finding_account_ids` からその ID を外し、log-archive の identity root を昇格する。

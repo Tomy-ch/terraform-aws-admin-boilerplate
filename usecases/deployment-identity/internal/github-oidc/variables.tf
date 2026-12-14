@@ -191,11 +191,3 @@ variable "audit_evidence_sources" {
   })
   default = null
 }
-
-variable "retiring_guardduty_finding_account_ids" {
-  description = "GuardDuty の finding の所属アカウントから外す途中のアカウントの ID の集合。log-archive の GuardDuty の複製の alarm の権限を、audit_evidence_sources の所属アカウントとこの集合の和から組む。"
-  type        = set(string)
-  default     = []
-  nullable    = false
-}
-

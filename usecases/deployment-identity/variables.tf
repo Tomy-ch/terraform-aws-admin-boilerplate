@@ -387,21 +387,3 @@ variable "audit_evidence_sources" {
     error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
   }
 }
-
-variable "retiring_guardduty_finding_account_ids" {
-  description = "GuardDuty の finding の所属アカウントから外す途中のアカウントの ID の集合（deployment-identity/ADR-0201 決定13）。log-archive の apply と plan の role は、`audit_evidence_sources.guardduty_finding_account_ids` とこの集合の和の、アカウントごとの GuardDuty の複製の alarm の完全な ARN に権限を持つ。所属アカウントを外すときは、外す ID を先にここへ足し、workload root が旧い alarm を消した後の変更で外す。env が `log-archive` のときだけ渡す（空でよい）。"
-  type        = set(string)
-  default     = []
-  nullable    = false
-
-  validation {
-    condition     = var.env == "log-archive" || length(var.retiring_guardduty_finding_account_ids) == 0
-    error_message = "retiring_guardduty_finding_account_ids は、env が log-archive のときだけ渡してください。"
-  }
-
-  validation {
-    condition     = alltrue([for a in var.retiring_guardduty_finding_account_ids : can(regex("^[0-9]{12}$", a))])
-    error_message = "retiring_guardduty_finding_account_ids は、12桁のアカウント ID の集合にしてください。"
-  }
-}
-

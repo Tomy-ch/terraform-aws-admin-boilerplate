@@ -322,36 +322,6 @@ run "object_lock_wiring" {
   }
 }
 
-
-# 入力 retiring_guardduty_finding_account_ids は、内部の module の GuardDuty の複製の alarm の権限へ、所属アカウントとの和で渡る
-# （deployment-identity/ADR-0201 決定13）。
-run "retiring_guardduty_finding_accounts_wiring" {
-  command = apply
-
-  variables {
-    env                                    = "log-archive"
-    audit_evidence_sources                 = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
-    organization                           = null
-    bootstrap_read_role                    = null
-    bootstrap_member_account_ids           = {}
-    state_bucket_arn                       = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
-    state_key_arn                          = "arn:aws:kms:ap-northeast-1:111111111111:key/abcdef01-2345-6789-abcd-ef0123456789"
-    output_key_arn                         = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-2345-6789-abcd-ef0123456789"
-    plan_output_bucket_arn                 = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn                = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
-    break_glass_arns                       = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
-    retiring_guardduty_finding_account_ids = ["999999999999"]
-  }
-
-  override_data {
-    target = module.github_oidc.data.aws_caller_identity.current
-    values = { account_id = "111111111111" }
-  }
-  assert {
-    condition     = alltrue([for id in ["999999999999", "666666666666"] : alltrue([for k in ["failed", "delayed"] : strcontains(module.github_oidc.workload_3_policy, "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-${id}-${k}") && strcontains(module.github_oidc.workload_read_2_policy, "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-${id}-${k}")])])
-    error_message = "retiring_guardduty_finding_account_ids と所属アカウントの両方の ID の GuardDuty の複製の alarm の権限が、内部の module の workload-3 と workload-read-2 に渡っていません。"
-  }
-}
 run "log_archive_wiring" {
   command = apply
 

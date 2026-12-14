@@ -395,8 +395,7 @@ locals {
   audit_alarm_names = local.object_lock_configurable ? concat(
     ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],
     [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}cfg-replication-${k}"],
-    # 所属アカウントを外す途中の ID は、workload root が旧い alarm を消すまで権限に残す（決定13）。
-    flatten([for i in sort(tolist(setunion(try(var.audit_evidence_sources.guardduty_finding_account_ids, []), var.retiring_guardduty_finding_account_ids))) : [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-${i}-${k}"]]),
+    flatten([for i in sort(tolist(try(var.audit_evidence_sources.guardduty_finding_account_ids, []))) : [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-${i}-${k}"]]),
   ) : []
   workload_log_group_names               = concat(local.security_log_group_names, local.audit_log_group_names)
   workload_log_group_arns                = flatten([for n in local.workload_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])

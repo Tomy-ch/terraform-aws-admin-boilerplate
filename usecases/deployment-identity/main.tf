@@ -38,8 +38,6 @@ module "github_oidc" {
   management_account_id  = var.management_account_id
   audit_evidence_sources = var.audit_evidence_sources
 
-  retiring_guardduty_finding_account_ids = var.retiring_guardduty_finding_account_ids
-
   replica_prefixes = local.replica_prefixes
 
   provision_service     = var.provision_service

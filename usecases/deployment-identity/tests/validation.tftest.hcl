@@ -1870,24 +1870,3 @@ run "rejects_organization_with_malformed_root_arn" {
 
   expect_failures = [var.organization]
 }
-
-# 決定13。GuardDuty の所属アカウントから外す途中の ID は、log-archive だけが渡す。
-run "rejects_retiring_guardduty_accounts_outside_log_archive" {
-  command = plan
-
-  variables {
-    retiring_guardduty_finding_account_ids = ["123456789012"]
-  }
-
-  expect_failures = [var.retiring_guardduty_finding_account_ids]
-}
-
-run "rejects_malformed_retiring_guardduty_account_id" {
-  command = plan
-
-  variables {
-    retiring_guardduty_finding_account_ids = ["12345"]
-  }
-
-  expect_failures = [var.retiring_guardduty_finding_account_ids]
-}
