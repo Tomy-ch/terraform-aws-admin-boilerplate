@@ -27,6 +27,10 @@ is_config(path) if is_tf_json(path)
 
 rule_keys := {"module", "resource", "after", "adr"}
 
+# 呼び出しの規則: module の中の module の呼び出し call が、入力 input に value（var.<名前>）をそのまま渡す。呼び出し先の
+# resource が depends_on でその入力を参照する規則と組にして、順序の識別子が呼び出し先へ届くことを見る。
+call_keys := {"module", "call", "input", "value", "adr"}
+
 well_formed(r) if {
 	is_object(r)
 	{k | some k, _ in r} == rule_keys
@@ -36,6 +40,18 @@ well_formed(r) if {
 	}
 	count(split(r.resource, ".")) == 2
 	count(split(r.after, ".")) == 2
+}
+
+call_rule(r) if {
+	is_object(r)
+	{k | some k, _ in r} == call_keys
+	every k in call_keys {
+		is_string(r[k])
+		r[k] != ""
+	}
+	regex.match(`^[A-Za-z_][A-Za-z0-9_-]*$`, r.call)
+	regex.match(`^[A-Za-z_][A-Za-z0-9_-]*$`, r.input)
+	regex.match(`^var\.[A-Za-z_][A-Za-z0-9_-]*$`, r.value)
 }
 
 deny contains msg if {
@@ -51,7 +67,8 @@ deny contains msg if {
 deny contains msg if {
 	some i, r in rules
 	not well_formed(r)
-	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列を持ちません（resource と after は <型>.<名前>）", [i])
+	not call_rule(r)
+	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / input / value / adr の5つの空でない文字列（value は var.<名前>）を持ちません", [i])
 }
 
 deny contains msg if {
@@ -83,7 +100,7 @@ module_files(module) := {p | some p in read; hcl.dir(p) == module}
 deny contains msg if {
 	hcl.input_ok
 	some r in rules
-	well_formed(r)
+	rule_ok(r)
 	count(module_files(r.module)) == 0
 	msg := sprintf("RO003 [module が無い] %s に構成ファイルがありません。module を動かしたなら resource_order の宣言を直してください", [r.module])
 }
@@ -99,9 +116,34 @@ deny contains msg if {
 	well_formed(r)
 	count(module_files(r.module)) > 0
 	some address in [r.resource, r.after]
+	not startswith(address, "var.")
 	n := count(declared(r.module, address))
 	n != 1
 	msg := sprintf("RO004 [resource が無い] %s の resource %s が %d 件です（1件を期待）。address を変えたなら resource_order の宣言を直してください", [r.module, address, n])
+}
+
+rule_ok(r) if well_formed(r)
+
+rule_ok(r) if call_rule(r)
+
+variables(module, name) := [b |
+	some b in doc.blocks
+	hcl.is_tf(b.file)
+	hcl.dir(b.file) == module
+	b.type == "variable"
+	b.labels == [name]
+]
+
+deny contains msg if {
+	hcl.input_ok
+	some r in rules
+	well_formed(r)
+	count(module_files(r.module)) > 0
+	startswith(r.after, "var.")
+	name := substring(r.after, 4, -1)
+	n := count(variables(r.module, name))
+	n != 1
+	msg := sprintf("RO004 [variable が無い] %s の variable %s が %d 件です（1件を期待）。入力の名前を変えたなら resource_order の宣言を直してください", [r.module, name, n])
 }
 
 # depends_on は、depends_on の tuple の要素のうち、段がすべて属性の参照の address を返す。
@@ -118,4 +160,35 @@ deny contains msg if {
 	some c in declared(r.module, r.resource)
 	not r.after in depends_on(c.scope)
 	msg := sprintf("RO005 [順序] %s の %s が depends_on に %s を持ちません（%s）", [c.path, r.resource, r.after, r.adr])
+}
+
+calls(module, name) := [b |
+	some b in doc.blocks
+	hcl.is_tf(b.file)
+	hcl.dir(b.file) == module
+	b.type == "module"
+	b.labels == [name]
+]
+
+deny contains msg if {
+	hcl.input_ok
+	some r in rules
+	call_rule(r)
+	count(module_files(r.module)) > 0
+	n := count(calls(r.module, r.call))
+	n != 1
+	msg := sprintf("RO008 [呼び出しの入力] %s の module.%s が %d 件です（1件を期待）（%s）", [r.module, r.call, n, r.adr])
+}
+
+deny contains msg if {
+	some r in rules
+	call_rule(r)
+	some b in calls(r.module, r.call)
+	not passes_value(b, r)
+	msg := sprintf("RO008 [呼び出しの入力] %s の module.%s が %s に %s をそのまま渡していません（%s）", [b.file, r.call, r.input, r.value, r.adr])
+}
+
+passes_value(b, r) if {
+	e := hcl.direct_attr(hcl.scope_of(b), r.input)
+	hcl.address_of(e) == r.value
 }

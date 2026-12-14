@@ -426,6 +426,51 @@
         "resource": "aws_s3_bucket_lifecycle_configuration.this",
         "after": "aws_s3_bucket_replication_configuration.this",
         "adr": "usecases/audit-evidence/docs/adr/0106-config-landing-bucket-and-replication.md"
+      },
+      {
+        "module": "modules/s3",
+        "resource": "aws_s3_bucket.this",
+        "after": "var.create_after",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/plan-output",
+        "resource": "aws_s3_bucket.this",
+        "after": "var.create_after",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "resource": "aws_kms_key.state",
+        "after": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "resource": "aws_kms_key.output",
+        "after": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "call": "s3",
+        "input": "create_after",
+        "value": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "call": "plan_output",
+        "input": "create_after",
+        "value": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "call": "apply_output",
+        "input": "create_after",
+        "value": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
       }
     ]
   }

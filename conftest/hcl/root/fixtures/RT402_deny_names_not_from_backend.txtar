@@ -20,6 +20,11 @@ terraform {
 module "state_backend" {
   source = "../../../usecases/sb"
   provision_service = true
+
+  service = {
+    state_keys         = ["service/terraform.tfstate"]
+    provisioning_grant = "grant-id"
+  }
 }
 
 module "other" {

@@ -18,18 +18,22 @@
 
 | ID | 意味 | 直し方 |
 | --- | --- | --- |
-| `RO001` | 宣言の `rules` が空か、項目が `module` / `resource` / `after` / `adr` の4つの空でない文字列を持たない | 宣言を直す |
+| `RO001` | 宣言の `rules` が空か、項目が `module` / `resource` / `after` / `adr` の4つの空でない文字列（`after` は `<型>.<名前>` か `var.<名前>`）でも、`module` / `call` / `input` / `value` / `adr` の5つの空でない文字列（`value` は `var.<名前>`）でもない | 宣言を直す |
 | `RO002` | 走査の root に `.tf` も `.tf.json` も無い。または入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う | 一覧の差のファイルを実体のファイルにするか、走査の root から外す。symlink は hcl-input が先に落とす |
 | `RO003` | 宣言した module のディレクトリに `.tf` が無い | module を動かしたなら宣言の `module` を直す |
-| `RO004` | 宣言した resource が module の中にちょうど1つ無い | address を変えたなら宣言を直す |
+| `RO004` | 宣言した resource が module の中にちょうど1つ無い。`after` が `var.<名前>` なら、その variable が module の中にちょうど1つ無い | address や入力の名前を変えたなら宣言を直す |
 | `RO005` | resource の `depends_on` に宣言した resource が無い | `depends_on` を戻す。順序を変えるなら `adr` の決定を先に変える |
 | `RO006` | 走査の root に JSON の構成（`.tf.json`）が在る。検査はそれを解釈しない（ADR-0501 決定5、ADR-0103 決定11） | HCL（`.tf`）で書く |
 | `RO007` | 入力（hcl-input の JSON）の形が違う。または構文として読んだファイルの集合とトップレベルの block の数が独立の数と違う。崩れた入力の上では、それを読む規則を評価しない | `make resource-order-check` から起動する。block の数の差は、ヒアドキュメントやブロックコメントの行頭に block の頭の形が在る |
+| `RO008` | 呼び出しの規則で、module の中に `module.<call>` がちょうど1つ無いか、その `input` に `value`（`var.<名前>`）をそのまま渡していない。順序の識別子が呼び出し先の `depends_on` へ届かない | 入力をそのまま渡す。順序を変えるなら `adr` の決定を先に変える |
 
 ## 宣言
 
 [`decl.json`](decl.json) が持つ。`module` は走査の root からのディレクトリ、`resource` と `after` は module の中の
-`<型>.<名前>`（index key を持たない）、`adr` はその順序を決めた ADR である。
+`<型>.<名前>`（index key を持たない）、`adr` はその順序を決めた ADR である。`after` には `var.<名前>` も書け、resource が
+`depends_on` で入力（作成の権限の付与の識別子など）を参照することを見る。呼び出しの規則（`module` / `call` / `input` / `value` /
+`adr`）は、module の中の `module.<call>` が `input` に `value` をそのまま渡すことを見て、入力の規則と組で順序の識別子が呼び出し先
+の resource へ届くことを固定する。
 
 ## 保証しないこと
 

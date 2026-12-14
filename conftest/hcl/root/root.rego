@@ -197,10 +197,11 @@ deny contains msg if {
 
 # サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定10）。envs は払い出す env、
 # backend と identity は払い出しの真偽値と名前を渡し合う2つの bootstrap の usecase。
+# 宣言から消すと RT401・RT402 が何も見ないまま通るので、無ければ落とす。
 deny contains msg if {
-	"service_provisioning" in object.keys(decl)
+	is_object(raw_decl)
 	not is_object(provisioning)
-	msg := "RT001 [宣言の形] data.root_decl.service_provisioning がオブジェクトではありません"
+	msg := "RT001 [宣言の形] data.root_decl.service_provisioning が無いか、オブジェクトではありません"
 }
 
 deny contains msg if {
@@ -320,6 +321,7 @@ deny contains msg if {
 }
 
 deny contains msg if {
+	hcl.input_ok
 	provisioning_envs_ok
 	some e in provisioning.envs
 	not concat("/", ["env", e, "identity"]) in dirs
@@ -519,7 +521,7 @@ deny contains msg if {
 	some c in provisioning_calls
 	want := env_of(c.dir) in provisioning_envs
 	not provision_literal(c, want)
-	msg := sprintf("RT401 [払い出しの真偽値] %s の module.%s の provision_service が真偽値のリテラル %v ではありません（宣言 service_provisioning.envs）", [c.path, c.name, want])
+	msg := sprintf("RT401 [払い出しの真偽値] %s の module.%s の provision_service が、参照や関数の呼び出しを含まない %v ではありません（宣言 service_provisioning.envs）", [c.path, c.name, want])
 }
 
 provision_literal(c, want) if {
@@ -535,34 +537,54 @@ call_scope(c) := hcl.scope_of(b) if {
 	b.labels == [c.name]
 }
 
-# 払い出す env の identity root では、払い出しの入力の Bucket と鍵の alias の名前は、同じ root の state-backend の出力を参照する。
+# どの identity root も払い出しの2つの usecase をちょうど1回ずつ呼ぶ（真偽値の照合が、呼び出しの欠けで黙って減らないように）。
 deny contains msg if {
+	hcl.input_ok
 	provisioning_envs_ok
-	some e in provisioning.envs
-	d := concat("/", ["env", e, "identity"])
-	d in dirs
+	some d in roots
+	root_kind(d) == "identity"
 	some u in ["backend", "identity"]
 	n := count([c | some c in provisioning_calls; c.dir == d; usecase_of(hcl.module_target(c.dir, c.source)) == provisioning[u]])
 	n != 1
 	msg := sprintf("RT402 [払い出しの名前の出所] %s が %s を %d 回呼びます（1回を期待）", [d, provisioning[u], n])
 }
 
+# 払い出す env の identity root では、identity の usecase の service の Bucket と鍵の alias の名前は同じ root の backend の
+# usecase の出力を、backend の usecase の service の付与の識別子は同じ root の identity の usecase の出力を参照する。
+service_refs := {
+	"identity": {"bucket_names": "service_bucket_names", "key_alias_names": "service_key_alias_names"},
+	"backend": {"provisioning_grant": "service_provisioning_grant"},
+}
+
+other_side := {"identity": "backend", "backend": "identity"}
+
 deny contains msg if {
 	some c in provisioning_calls
 	env_of(c.dir) in provisioning_envs
-	usecase_of(hcl.module_target(c.dir, c.source)) == provisioning.identity
-	some item, output in {"bucket_names": "service_bucket_names", "key_alias_names": "service_key_alias_names"}
-	not service_item_from_backend(c, item, output)
-	msg := sprintf("RT402 [払い出しの名前の出所] %s の module.%s の service.%s が、同じ root の %s の出力 %s の参照ではありません", [c.path, c.name, item, provisioning.backend, output])
+	some side, refs in service_refs
+	usecase_of(hcl.module_target(c.dir, c.source)) == provisioning[side]
+	some item, output in refs
+	not service_item_from(c, item, output, other_side[side])
+	msg := sprintf("RT402 [払い出しの名前の出所] %s の module.%s の service.%s が、同じ root の %s の出力 %s のただ1つの参照ではありません", [c.path, c.name, item, provisioning[other_side[side]], output])
 }
 
-service_item_from_backend(c, item, output) if {
+deny contains msg if {
+	some c in provisioning_calls
+	env_of(c.dir) in provisioning_envs
 	e := hcl.direct_attr(call_scope(c), "service")
 	e.kind == "object"
 	some it in e.items
-	hcl.literal_string(it.key) == item
+	not hcl.literal_string(it.key)
+	msg := sprintf("RT402 [払い出しの名前の出所] %s の module.%s の service が、リテラルでない key を持ちます（名前の出所を判定できません）", [c.path, c.name])
+}
+
+service_item_from(c, item, output, side) if {
+	e := hcl.direct_attr(call_scope(c), "service")
+	e.kind == "object"
+	values := [it.value | some it in e.items; hcl.literal_string(it.key) == item]
+	count(values) == 1
 	some b in provisioning_calls
 	b.dir == c.dir
-	usecase_of(hcl.module_target(b.dir, b.source)) == provisioning.backend
-	hcl.address_of(it.value) == concat(".", ["module", b.name, output])
+	usecase_of(hcl.module_target(b.dir, b.source)) == provisioning[side]
+	hcl.address_of(values[0]) == concat(".", ["module", b.name, output])
 }

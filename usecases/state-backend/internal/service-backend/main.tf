@@ -9,18 +9,13 @@ locals {
   name_prefix = "${var.project}-svc-${var.env}"
   lock_keys   = toset([for k in var.state_keys : "${k}.tflock"])
   alias_names = { state = "alias/${local.name_prefix}-tfstate", output = "alias/${local.name_prefix}-tfoutput" }
-  # account-regional の名前空間の Bucket の完全な名前（AWS の決まりの接尾辞）。3つの module も同じ規則で名前を組む。名前は
-  # 付与を待たずに返し、名前を先に要る deployment-identity と循環させない。
-  bucket_names = { for k, n in { state = "tfstate", plan = "tfplan", apply = "tfapply" } : k => "${local.name_prefix}-${n}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an" }
-  # modules/s3 は Bucket の作成を待たせる入力を持たないので、Bucket の名前を付与の識別子に依存させて作成を付与の後に置く。
-  # 0文字の切り出しなので名前は変わらない。
-  after_grant = substr(var.provisioning_grant, 0, 0)
 }
 
 module "s3" {
   source = "../../../../modules/s3"
 
-  name                              = "${local.name_prefix}-tfstate${local.after_grant}"
+  name                              = "${local.name_prefix}-tfstate"
+  create_after                      = var.provisioning_grant
   noncurrent_version_retention_days = var.state_noncurrent_version_retention_days
   kms_key_arn                       = aws_kms_key.state.arn
 

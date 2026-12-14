@@ -95,3 +95,9 @@ variable "bootstrap_executor" {
     error_message = "bootstrap_executor の keys には1つ以上の key を渡してください。key は / で始めず、ワイルドカード（* と ?）を含めないでください。"
   }
 }
+
+variable "create_after" {
+  description = "Bucket の作成をその後に置く識別子（Bucket を作る権限の付与など）。Bucket の resource だけが depends_on で参照し、値は読まない。null なら待たない。"
+  type        = string
+  default     = null
+}

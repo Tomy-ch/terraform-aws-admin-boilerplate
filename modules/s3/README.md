@@ -20,6 +20,8 @@ S3 の Bucket と、その不変条件を持つ一般 module（ADR-0102 決定12
 
 `noncurrent_version_retention_days` は1以上の整数を受け、既定値を持たない。現行版を失効させる消費者は、この module を使わず `internal/` に Bucket を置く（`usecases/state-backend/docs/adr/0201-plan-output-bucket.md`）。
 
+`create_after` は Bucket の作成をその後に置く識別子で、既定は `null`（待たない）。Bucket の resource だけが `depends_on` で参照し、値は読まず AWS にも渡さない。Bucket の名前と、Bucket を参照するほかの resource の計画は変わらない（module 単位の `depends_on` と違い、module の data source の読み取りを遅らせない）。順序が `depends_on` に在ることは `conftest/hcl/resource_order` が見る。
+
 `name` は英小文字・数字・ハイフンだけを受け、S3 が予約している接頭辞を拒む。前半が `<project>-<env>-...`（docs/v1.0-plan/scope.md 第3節）に沿うかは、この module では検査しない。前半は呼び出す usecase が組み、その形は usecase のテストで固定する。
 
 | 出力 | 使う側 |

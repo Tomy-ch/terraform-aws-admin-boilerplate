@@ -24,7 +24,7 @@ test_RT001_allow_service_provisioning if {
 
 test_RT001_deny_service_provisioning_shapes if {
 	every c in [
-		[with_provisioning([]), "service_provisioning がオブジェクトではありません"],
+		[with_provisioning([]), "service_provisioning が無いか、オブジェクトではありません"],
 		[with_provisioning({"envs": ["mem"], "backend": "sb"}), "鍵が envs・backend・identity ではありません"],
 		[with_provisioning({"envs": ["mem"], "backend": "sb", "identity": "di", "x": 1}), "鍵が envs・backend・identity ではありません"],
 		[with_provisioning({"envs": [], "backend": "sb", "identity": "di"}), "service_provisioning.envs が"],
@@ -57,19 +57,19 @@ test_RT401_allow_literal_per_env if {
 	count(with_id(svc_denies(svc_tree), "RT401")) == 0
 }
 
-# 宣言の無い木（fixture_decl）では、払い出しの検査は何も見ない。
-test_RT401_allow_without_declaration if {
-	count(with_id(denies(svc_tree), "RT401")) == 0
-	count(with_id(denies(svc_tree), "RT402")) == 0
+# 宣言から service_provisioning を消すと、RT401・RT402 が何も見ないまま通らないよう RT001 で落とす。
+test_RT001_deny_missing_service_provisioning if {
+	some m in with_id(svc_denies_decl(object.remove(svc_decl, ["service_provisioning"])), "RT001")
+	contains(m, "service_provisioning が無いか")
 }
 
 test_RT401_deny_provision_values if {
 	msgs := with_id(svc_denies(fx("RT401_deny_provision_values")), "RT401")
 	msgs == {
-		"RT401 [払い出しの真偽値] env/mem/identity/main.tf の module.state_backend の provision_service が真偽値のリテラル true ではありません（宣言 service_provisioning.envs）",
-		"RT401 [払い出しの真偽値] env/mem/identity/main.tf の module.deployment_identity の provision_service が真偽値のリテラル true ではありません（宣言 service_provisioning.envs）",
-		"RT401 [払い出しの真偽値] env/mgmt/identity/main.tf の module.state_backend の provision_service が真偽値のリテラル false ではありません（宣言 service_provisioning.envs）",
-		"RT401 [払い出しの真偽値] env/mgmt/identity/main.tf の module.deployment_identity の provision_service が真偽値のリテラル false ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mem/identity/main.tf の module.state_backend の provision_service が、参照や関数の呼び出しを含まない true ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mem/identity/main.tf の module.deployment_identity の provision_service が、参照や関数の呼び出しを含まない true ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mgmt/identity/main.tf の module.state_backend の provision_service が、参照や関数の呼び出しを含まない false ではありません（宣言 service_provisioning.envs）",
+		"RT401 [払い出しの真偽値] env/mgmt/identity/main.tf の module.deployment_identity の provision_service が、参照や関数の呼び出しを含まない false ではありません（宣言 service_provisioning.envs）",
 	}
 }
 
@@ -88,8 +88,9 @@ test_RT402_allow_names_from_backend if {
 test_RT402_deny_names_not_from_backend if {
 	msgs := with_id(svc_denies(fx("RT402_deny_names_not_from_backend")), "RT402")
 	msgs == {
-		"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.bucket_names が、同じ root の sb の出力 service_bucket_names の参照ではありません",
-		"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.key_alias_names が、同じ root の sb の出力 service_key_alias_names の参照ではありません",
+		"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.bucket_names が、同じ root の sb の出力 service_bucket_names のただ1つの参照ではありません",
+		"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.key_alias_names が、同じ root の sb の出力 service_key_alias_names のただ1つの参照ではありません",
+		"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.state_backend の service.provisioning_grant が、同じ root の di の出力 service_provisioning_grant のただ1つの参照ではありません",
 	}
 }
 
@@ -100,7 +101,23 @@ test_RT402_deny_two_backends if {
 
 test_RT402_deny_no_service if {
 	msgs := with_id(svc_denies(fx("RT402_deny_no_service")), "RT402")
-	count(msgs) == 2
+	count(msgs) == 3
+}
+
+test_RT402_deny_duplicate_item if {
+	msgs := with_id(svc_denies(fx("RT402_deny_duplicate_item")), "RT402")
+	msgs == {"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service.bucket_names が、同じ root の sb の出力 service_bucket_names のただ1つの参照ではありません"}
+}
+
+test_RT402_deny_dynamic_key if {
+	msgs := with_id(svc_denies(fx("RT402_deny_dynamic_key")), "RT402")
+	msgs == {"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service が、リテラルでない key を持ちます（名前の出所を判定できません）"}
+}
+
+# 払い出さない env の identity root でも、2つの usecase の呼び出しが欠ければ落ちる。
+test_RT402_deny_non_provisioning_root_missing_call if {
+	msgs := with_id(svc_denies(fx("RT402_deny_non_provisioning_root_missing_call")), "RT402")
+	msgs == {"RT402 [払い出しの名前の出所] env/mgmt/identity が di を 0 回呼びます（1回を期待）"}
 }
 
 # 払い出さない env の identity root は、service を持たなくても RT402 にならない。

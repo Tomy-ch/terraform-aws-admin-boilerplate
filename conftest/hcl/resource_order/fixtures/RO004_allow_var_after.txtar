@@ -1,0 +1,9 @@
+-- m/main.tf --
+variable "wait" {
+  type    = string
+  default = null
+}
+
+resource "aws_s3_bucket" "this" {
+  depends_on = [var.wait]
+}
