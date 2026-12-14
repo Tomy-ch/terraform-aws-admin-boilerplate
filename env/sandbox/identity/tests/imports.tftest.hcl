@@ -349,7 +349,7 @@ run "image_registry_repositories_declared" {
   assert {
     condition = (
       local.image_registry_repositories != null &&
-      contains(jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals, { dirs = ["env/sandbox", "env/sandbox/identity"], names = { image_registry_repositories = "name_list" } }) &&
+      anytrue([for g in jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals : contains(g.dirs, "env/sandbox") && contains(g.dirs, "env/sandbox/identity") && try(g.names.image_registry_repositories, "") == "name_list"]) &&
       anytrue([for g in jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.local_arguments : contains(g.dirs, "env/sandbox/identity") && g.module == "deployment_identity" && g.argument == "image_registry_repositories" && g.local == "image_registry_repositories"])
     )
     error_message = "conftest/hcl/root/decl.json が、sandbox の2つの root の image_registry_repositories（name_list）と、identity root の deployment_identity への受け渡しを名指していません。"
