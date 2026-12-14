@@ -158,7 +158,7 @@ var (
 		"apply-identity $role/plan [iam:PolicyARN=$policy/governance-read-3]: 1 件が allowed",
 		"plan *: 1 件が allowed",
 		"apply-identity arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111: 1 件が allowed",
-		"apply-identity arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-exampl01: 1 件が allowed",
+		"apply-identity arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-10000001: 1 件が allowed",
 		"plan * [aws:RequestedRegion=ap-northeast-1]: 3 件が allowed",
 		"plan * [aws:RequestedRegion=af-south-1]: 3 件が explicitDeny",
 		"plan arn:aws:securityhub:ap-northeast-1:123456789012:hub/default [aws:RequestedRegion=ap-northeast-1]: 1 件が allowed",
@@ -1632,7 +1632,7 @@ func Test_workloadGateOf(t *testing.T) {
 // testOrg は、fake の組織の security のアカウントと、その親の OU の ARN。
 var testOrg = orgRef{
 	account: "arn:aws:organizations::" + testAccount + ":account/o-exampleorg1/111111111111",
-	ou:      "arn:aws:organizations::" + testAccount + ":ou/o-exampleorg1/ou-ab12-exampl01",
+	ou:      "arn:aws:organizations::" + testAccount + ":ou/o-exampleorg1/ou-ab12-10000001",
 }
 
 func Test_permissionSections(t *testing.T) {
@@ -3068,7 +3068,7 @@ func Test_organizationRef(t *testing.T) {
 	describeKey, accountsKey, parentsKey := key("describe-organization"), key("list-accounts"), key("list-parents", "--child-id", "111111111111")
 	org := okResult(`{"Organization":{"Id":"o-exampleorg1","MasterAccountId":"` + testAccount + `"}}`)
 	accounts := okResult(`{"Accounts":[{"Name":"tabp-security","Id":"111111111111"},{"Name":"tabp-dev","Id":"222222222222"}]}`)
-	parents := okResult(`{"Parents":[{"Id":"ou-ab12-exampl01","Type":"ORGANIZATIONAL_UNIT"}]}`)
+	parents := okResult(`{"Parents":[{"Id":"ou-ab12-10000001","Type":"ORGANIZATIONAL_UNIT"}]}`)
 	unread := func(reason string) orgRef {
 		return orgRef{account: unreadOrg.account, ou: unreadOrg.ou, reason: reason}
 	}
@@ -3088,7 +3088,7 @@ func Test_organizationRef(t *testing.T) {
 			unread("アカウント tabp-security が 2 個")},
 		"security の ID が12桁でなければ数えない": {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":[{"Name":"tabp-security","Id":"x"}]}`)}, unread("アカウント tabp-security が 0 個")},
 		"親を読めなければ理由を持つ":               {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: failed("denied")}, unread("アカウント tabp-security の親を読めない: 呼び出しが失敗: denied")},
-		"親が2つなら理由を持つ":                 {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: okResult(`{"Parents":[{"Id":"ou-ab12-exampl01"},{"Id":"ou-ab12-exampl02"}]}`)}, unread("アカウント tabp-security の親の応答を読めない")},
+		"親が2つなら理由を持つ":                 {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: okResult(`{"Parents":[{"Id":"ou-ab12-10000001"},{"Id":"ou-ab12-10000002"}]}`)}, unread("アカウント tabp-security の親の応答を読めない")},
 		"親が Root なら理由を持つ":             {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: okResult(`{"Parents":[{"Id":"r-ab12","Type":"ROOT"}]}`)}, unread("アカウント tabp-security の親が OU ではない")},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -3099,7 +3099,7 @@ func Test_organizationRef(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 			// 理由に組織 ID とアカウント ID を入れない。
-			for _, id := range []string{"o-exampleorg1", testAccount, "111111111111", "333333333333", "ou-ab12-exampl01"} {
+			for _, id := range []string{"o-exampleorg1", testAccount, "111111111111", "333333333333", "ou-ab12-10000001"} {
 				assert.NotContains(t, got.reason, id)
 			}
 		})

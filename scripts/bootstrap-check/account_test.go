@@ -1466,7 +1466,7 @@ func orgLookup(args []string) (awsResult, bool) {
 	case args[1] == "list-accounts":
 		return okResult(`{"Accounts":[{"Name":"` + testProject + `-security","Id":"111111111111"},{"Name":"` + testProject + `-dev","Id":"222222222222"}]}`), true
 	case args[1] == "list-parents" && slices.Contains(args, "111111111111"):
-		return okResult(`{"Parents":[{"Id":"ou-ab12-exampl01","Type":"ORGANIZATIONAL_UNIT"}]}`), true
+		return okResult(`{"Parents":[{"Id":"ou-ab12-10000001","Type":"ORGANIZATIONAL_UNIT"}]}`), true
 	}
 
 	return awsResult{}, false
