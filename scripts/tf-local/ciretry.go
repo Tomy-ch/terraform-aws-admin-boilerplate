@@ -100,6 +100,8 @@ type retryEvidence struct {
 	Pending []string `json:"pending"`
 	// Created は、初回の plan で作る管理 policy のうち、完了の記録が plan に合うものの address と ARN（retryCreated）。
 	Created map[string]string `json:"created"`
+	// Completed は、初回の plan の作成と更新のうち、同じ操作の完了の記録がちょうど1つあるものの address（retryCompleted）。
+	Completed []string `json:"completed"`
 }
 
 // retryGrant は、apply を行う role の権限の変更1つです。Address は完了を数える resource instance（inline policy・付与・
@@ -474,6 +476,7 @@ func retryEligible(s ciState, first, stream []byte) (retryEvidence, string) {
 		evidence.Denials = append(evidence.Denials, d)
 	}
 	evidence.Pending = retryPending(plan, ev, denied)
+	evidence.Completed = retryCompleted(plan, ev)
 
 	return evidence, ""
 }
@@ -840,6 +843,23 @@ func retryPending(plan retryPlan, ev applyEvents, denied map[string]bool) []stri
 	}
 
 	return pending
+}
+
+// retryCompleted は、初回の plan の作成と更新のうち、初回の apply にその操作の完了の記録がちょうど1つあり、ほかの操作の
+// 完了の記録を持たないものの address を返します。drift を初回の apply の書き込みで説明するときの、完了の根拠。
+func retryCompleted(plan retryPlan, ev applyEvents) []string {
+	var done []string
+	for _, rc := range plan.ResourceChanges {
+		action := rc.actions()
+		if rc.Mode != "managed" || (action != "create" && action != "update") || len(ev.Completed[rc.Address]) != 1 {
+			continue
+		}
+		if _, once := hookOnce(ev.Completed[rc.Address], action); once {
+			done = append(done, rc.Address)
+		}
+	}
+
+	return done
 }
 
 // canonicalJSON は、JSON の文書を、空白とキーの順によらない形にします。読めなければそのまま返す。
@@ -1378,17 +1398,17 @@ func retryPlanCheck(first, second []byte, ev retryEvidence, dir string) string {
 }
 
 // retryDriftExplained は、2回目の plan の drift のすべてが、初回の apply が完了した IAM の書き込み（初回の plan の
-// inline policy の作成・更新と、管理 policy の付与の作成のうち、ev.Pending に無いもの）で説明できることを確かめます。
+// inline policy の作成・更新と、管理 policy の付与の作成のうち、完了の記録があるもの。ev.Completed）で説明できることを確かめます。
 // 説明できるのは、role（aws_iam_role）の更新で、変わった最上位の属性が inline_policy と managed_policy_arns だけのもの。
 // inline_policy は、要素を減らさず、変わった要素のそれぞれが、初回に完了したその role の inline policy の、初回の plan の
 // 変更後の名前と本文に同じ。managed_policy_arns は、減らさず、増えた ARN がどれも初回に完了したその role への付与の
-// state の ARN。外れた drift の address と変わった最上位の属性の名前を、値を出さずに理由へ入れる。
+// ARN。外れた drift の address（key を伏せる）と変わった最上位の属性の名前を、値を出さずに理由へ入れる。
 func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, state map[string]retryStateResource) string {
 	var unexplained []string
 	for _, rc := range drift {
 		attrs := retryChangedAttrs(rc.Change.Before, rc.Change.After)
 		if !retryOwnRoleDrift(p1, rc, attrs, ev, state) {
-			unexplained = append(unexplained, fmt.Sprintf("%s（%s）", rc.Address, strings.Join(attrs, "・")))
+			unexplained = append(unexplained, fmt.Sprintf("%s（%s）", publicdiag.MaskAddress(rc.Address, addressKey), strings.Join(retryPublicAttrs(attrs), "・")))
 		}
 	}
 	if len(unexplained) > 0 {
@@ -1396,6 +1416,19 @@ func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, st
 	}
 
 	return ""
+}
+
+// retryPublicAttrs は、属性の名前のうち schema の属性の名前の形でないものを伏せます（公開されるログに出す）。
+func retryPublicAttrs(attrs []string) []string {
+	out := make([]string, 0, len(attrs))
+	for _, a := range attrs {
+		if !attrPattern.MatchString(a) {
+			a = "<伏せた属性>"
+		}
+		out = append(out, a)
+	}
+
+	return out
 }
 
 // retryChangedAttrs は、before と after で値の違う最上位の属性の名前を、名前の順に返します。
@@ -1445,15 +1478,16 @@ func retryOwnRoleDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvi
 	return true
 }
 
-// retryDoneRoleWrites は、初回の plan の作成と更新のうち初回に完了したもの（ev.Pending に無いもの）から、role への inline
-// policy の名前と変更後の本文（正規化した JSON）と、role への付与の state の ARN を集めます。完了した書き込みの値が初回の
-// plan で決まらないか、state に読めなければ false を返す。
+// retryDoneRoleWrites は、初回の plan の作成と更新のうち初回に完了したもの（ev.Completed）から、role への inline policy の
+// 名前と変更後の本文（正規化した JSON）と、role への付与の作成の ARN を集めます。付与の role と ARN は初回の plan の値で
+// 決め、ARN が初回に決まっていなければ構成の参照が結ぶ管理 policy の、初回の apply の作成の記録（ev.Created）で決める。
+// どちらも2回目の plan の state の付与と同じであることを確かめる。完了した書き込みの値をこうして決められなければ false を返す。
 func retryDoneRoleWrites(p1 retryPlan, ev retryEvidence, state map[string]retryStateResource, role string) (map[string]string, map[string]bool, bool) {
 	inline := map[string]string{}
 	attached := map[string]bool{}
 	for _, rc := range p1.ResourceChanges {
 		actions := rc.actions()
-		if rc.Mode != "managed" || (actions != "create" && actions != "update") || slices.Contains(ev.Pending, rc.Address) {
+		if rc.Mode != "managed" || (actions != "create" && actions != "update") || !slices.Contains(ev.Completed, rc.Address) {
 			continue
 		}
 		switch rc.Type {
@@ -1463,17 +1497,17 @@ func retryDoneRoleWrites(p1 retryPlan, ev retryEvidence, state map[string]retryS
 			}
 			name, okName := rc.Change.After["name"].(string)
 			doc, okDoc := rc.Change.After["policy"].(string)
-			if !okName || !okDoc || name == "" {
+			if !okName || !okDoc || name == "" || !retryJSONObject(doc) {
 				return nil, nil, false
 			}
 			inline[name] = canonicalJSON(doc)
 		case attachmentType:
-			r := state[rc.Address]
-			if r.Type != attachmentType || r.Values["role"] != role {
+			if rc.Change.After["role"] != role {
 				continue
 			}
-			arn, ok := r.Values["policy_arn"].(string)
-			if !ok || arn == "" {
+			arn, ok := retryDoneAttachARN(p1, ev, rc)
+			r := state[rc.Address]
+			if actions != "create" || !ok || r.Type != attachmentType || r.Values["role"] != role || r.Values["policy_arn"] != arn {
 				return nil, nil, false
 			}
 			attached[arn] = true
@@ -1481,6 +1515,28 @@ func retryDoneRoleWrites(p1 retryPlan, ev retryEvidence, state map[string]retryS
 	}
 
 	return inline, attached, true
+}
+
+// retryDoneAttachARN は、初回に完了した付与 rc の ARN を、初回の plan の値か、初回の構成の参照が結ぶ管理 policy の
+// 作成の記録から決めます。
+func retryDoneAttachARN(p1 retryPlan, ev retryEvidence, rc retryChange) (string, bool) {
+	if arn, ok := rc.Change.After["policy_arn"].(string); ok && arn != "" {
+		return arn, true
+	}
+	if !rc.unknownAt("policy_arn") {
+		return "", false
+	}
+	ref, ok := retryPolicyRef(p1, rc.Address, "policy_arn")
+	arn := ev.Created[ref]
+
+	return arn, ok && arn != ""
+}
+
+// retryJSONObject は、doc が JSON の object として読めるかを返します。
+func retryJSONObject(doc string) bool {
+	var m map[string]any
+
+	return json.Unmarshal([]byte(doc), &m) == nil && m != nil
 }
 
 // retryInlineDriftExplained は、role の inline_policy の before から after への変化が、要素を減らさず、変わった要素が
@@ -1497,7 +1553,7 @@ func retryInlineDriftExplained(before, after any, done map[string]string) bool {
 		}
 	}
 	for name, doc := range a {
-		if b[name] == doc {
+		if was, ok := b[name]; ok && was == doc {
 			continue
 		}
 		if want, ok := done[name]; !ok || want != doc {
@@ -1508,8 +1564,8 @@ func retryInlineDriftExplained(before, after any, done map[string]string) bool {
 	return true
 }
 
-// retryInlineEntries は、role の inline_policy の値を、名前から正規化した本文への対応にします。null は空、名前の重複と
-// 読めない形は false を返す。
+// retryInlineEntries は、role の inline_policy の値を、名前から正規化した本文への対応にします。null は空、名前の重複と、
+// 要素が name と policy のほかの鍵を持つか本文が JSON の object でない読めない形は false を返す。
 func retryInlineEntries(v any) (map[string]string, bool) {
 	out := map[string]string{}
 	if v == nil {
@@ -1523,7 +1579,7 @@ func retryInlineEntries(v any) (map[string]string, bool) {
 		m, ok := it.(map[string]any)
 		name, okName := m["name"].(string)
 		doc, okDoc := m["policy"].(string)
-		if !ok || !okName || !okDoc || name == "" {
+		if !ok || len(m) != 2 || !okName || !okDoc || name == "" || !retryJSONObject(doc) {
 			return nil, false
 		}
 		if _, dup := out[name]; dup {
