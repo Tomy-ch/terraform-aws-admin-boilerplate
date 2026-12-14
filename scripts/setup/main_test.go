@@ -353,7 +353,7 @@ func Test_entries(t *testing.T) {
 			return f
 		}, "tabp\n", putContactParam},
 		"account-baseline-default-vpc": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
-			return newFakeAWS(t, dvMerge(callerResult("111111111111", roleCaller), dvClean()))
+			return newFakeAWS(t, dvMerge(dvMember(), dvClean()))
 		}, "", describeVpcs},
 		"dns-delegation-values": {[]string{"-usecase", testUsecase, "-env", "dev", "-zone", devZone}, func(t *testing.T) *fakeAWS {
 			return zoneWorld(t, devZone, serveSigning, testKSK(kskActive))

@@ -122,8 +122,9 @@ make setup-organization-baseline-deny-probe PROFILE=<sandbox の break-glass の
    make setup-account-baseline-default-vpc-check PROFILE=<profile> ENV=<env>
    ```
 
-   - 依存として数えるのは、ENI・instance・VPC endpoint・NAT gateway・peering・既定でない subnet・既定でない security group・既定でない network ACL・main でない経路表・2つ目からの IGW と、main の経路表の local と既定の経路（IGW へ）のほかの経路である。どれかが在るリージョンは「書かない」
-   - 読めないリージョンが在れば NG で終わる。読めないリージョンは消さない
+   - 依存として数えるのは、ENI・instance・VPC endpoint・NAT gateway・peering（要求側と受け側）・既定でない subnet・既定でない security group・既定でない network ACL・VPN gateway の接続・Transit Gateway の接続・egress-only IGW・flow log・main でない経路表（関連付けの無いものを含む）・2つ目からの IGW と、main の経路表の local と既定の経路（IGW へ）のほかの経路である。どれかが在るリージョンは「書かない」
+   - 資格情報が `ENV` のアカウントのものでなければ、読まずに止まる（admin は組織の管理アカウント、ほかは ACTIVE の `<project>-<env>`）
+   - 「書かない」か「読めない」リージョンが在れば NG で終わる。どちらも消さない
    - 既定の subnet を暗黙に使う起動設定（launch template ほか）は、この数には現れない。使っていないことを、利用者に確かめる
 
 2. 「書かない」のリージョンは、依存を外して（サービスが管理する ENI は親のサービスで外す）から 1 をやり直す
@@ -134,7 +135,7 @@ make setup-organization-baseline-deny-probe PROFILE=<sandbox の break-glass の
    ```
 
    - 読み直すと変わっていたリージョンは書かずに `❌` にする
-   - 書き込みが途中で失敗したら止め、残りのリージョンを出す。1 で残りを確かめてからやり直す
+   - 書き込みが途中で失敗したら止め、残りのリージョンを出す。1 で残りを確かめてからやり直す。IGW を外した後の削除が失敗したときは、外した IGW の ID を出す。外した IGW は 1 では見えないので、その ID の IGW を人が消す
    - 消してあるリージョンは何もしない。作り直しても、元の VPC と subnet の ID には戻らない
 
 4. 1 をもう一度打ち、すべてのリージョンが「無い」ことを確かめる

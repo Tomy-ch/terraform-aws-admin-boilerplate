@@ -75,8 +75,8 @@ func readDefaultVpcRegions(o options, partition string) ([]string, error) {
 }
 
 // readDefaultVpc は、region の既定の VPC と、その中の依存を数える。既定の VPC が2つ以上か、応答が読めなければ error。
-// 依存は、ENI・instance・VPC endpoint・NAT gateway・peering・既定でない subnet・既定でない security group・main でない
-// 経路表・既定でない network ACL・2つ目からの IGW と、main の経路表の local と既定の経路（IGW へ）のほかの経路である。
+// 依存は、dependencyQueries の読み取りと、既定でない subnet・2つ目からの IGW・main でない経路表（関連付けの無いものを含む）と、
+// main の経路表の local と既定の経路（IGW へ）のほかの経路である。
 func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 	d := defaultVpc{region: region}
 
@@ -127,6 +127,7 @@ func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 		}
 	}
 
+	slices.Sort(d.subnets)
 	d.count(others, "既定でない subnet")
 
 	var igws struct {
@@ -159,11 +160,12 @@ func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 		d.count(n, q.what)
 	}
 
-	extra, err := extraMainRoutes(c, region, d.vpc, d.igw)
+	nonMain, extra, err := routeTableCounts(c, region, d.vpc, d.igw)
 	if err != nil {
 		return d, err
 	}
 
+	d.count(nonMain, "main でない経路表")
 	d.count(extra, "main の経路表の、local と既定の経路のほかの経路")
 
 	return d, nil
@@ -177,13 +179,16 @@ func (d *defaultVpc) count(n int, what string) {
 }
 
 // dependencyQuery は、依存を数える1つの読み取り。key は応答の配列の名前、skip は数えない要素の条件（key の要素の
-// field が値のどれか）。
+// field が値のどれか）。vpcIn が空でなければ、要素の vpcIn の配列のどれかの VpcId が vpc のときだけ数える（VPC で絞れない
+// 読み取り）。
 type dependencyQuery struct {
 	what  string
 	args  []string
 	key   string
 	field string
 	skip  []string
+	vpcIn string
+	vpc   string
 }
 
 // dependencyQueries は、vpc の依存を数える読み取りの一覧。
@@ -199,7 +204,10 @@ func dependencyQueries(vpc string) []dependencyQuery {
 		{what: "peering（受け側）", args: []string{"ec2", "describe-vpc-peering-connections", "--filters", "Name=accepter-vpc-info.vpc-id,Values=" + vpc}, key: "VpcPeeringConnections", field: "Status.Code", skip: []string{"deleted", "rejected", "failed", "expired"}},
 		{what: "既定でない security group", args: []string{"ec2", "describe-security-groups", "--filters", byVpc}, key: "SecurityGroups", field: "GroupName", skip: []string{"default"}},
 		{what: "既定でない network ACL", args: []string{"ec2", "describe-network-acls", "--filters", byVpc, "Name=default,Values=false"}, key: "NetworkAcls"},
-		{what: "main でない経路表", args: []string{"ec2", "describe-route-tables", "--filters", byVpc, "Name=association.main,Values=false"}, key: "RouteTables"},
+		{what: "VPN gateway の接続", args: []string{"ec2", "describe-vpn-gateways", "--filters", "Name=attachment.vpc-id,Values=" + vpc}, key: "VpnGateways", field: "State", skip: []string{"deleted"}},
+		{what: "Transit Gateway の接続", args: []string{"ec2", "describe-transit-gateway-vpc-attachments", "--filters", byVpc}, key: "TransitGatewayVpcAttachments", field: "State", skip: []string{"deleted", "failed", "rejected"}},
+		{what: "egress-only IGW", args: []string{"ec2", "describe-egress-only-internet-gateways"}, key: "EgressOnlyInternetGateways", vpcIn: "Attachments", vpc: vpc},
+		{what: "flow log", args: []string{"ec2", "describe-flow-logs", "--filter", "Name=resource-id,Values=" + vpc}, key: "FlowLogs"},
 	}
 }
 
@@ -240,6 +248,10 @@ func countItems(c *client, region string, q dependencyQuery) (int, error) {
 			continue
 		}
 
+		if q.vpcIn != "" && !vpcAttached(m, q.vpcIn, q.vpc) {
+			continue
+		}
+
 		n++
 	}
 
@@ -264,12 +276,29 @@ func nestedString(m map[string]any, field string) string {
 	return s
 }
 
-// extraMainRoutes は、vpc の main の経路表の経路のうち、local の経路と、宛先 0.0.0.0/0 で igw へ向かう経路のほかの数を返す。
-// main の経路表が1つでなければ error。
-func extraMainRoutes(c *client, region, vpc, igw string) (int, error) {
+// vpcAttached は、m の field の配列のどれかの要素の VpcId が vpc か。
+func vpcAttached(m map[string]any, field, vpc string) bool {
+	list, _ := m[field].([]any)
+
+	for _, x := range list {
+		if a, ok := x.(map[string]any); ok && a["VpcId"] == vpc {
+			return true
+		}
+	}
+
+	return false
+}
+
+// routeTableCounts は、vpc の経路表のうち、main の関連付けを持たないもの（関連付けの無いものを含む）の数と、main の経路表の
+// 経路のうち local の経路と、宛先 0.0.0.0/0 で igw へ向かう経路のほかの数を返す。main の経路表が1つでないか、経路表か
+// main の経路表の Routes が読めなければ error。
+func routeTableCounts(c *client, region, vpc, igw string) (int, int, error) {
 	var res struct {
 		RouteTables *[]struct {
-			Routes []struct {
+			Associations []struct {
+				Main bool `json:"Main"`
+			} `json:"Associations"`
+			Routes *[]struct {
 				DestinationCidrBlock     string `json:"DestinationCidrBlock"`
 				DestinationIpv6CidrBlock string `json:"DestinationIpv6CidrBlock"`
 				DestinationPrefixListID  string `json:"DestinationPrefixListId"`
@@ -278,26 +307,48 @@ func extraMainRoutes(c *client, region, vpc, igw string) (int, error) {
 		} `json:"RouteTables"`
 	}
 
-	if err := c.readIn(region, &res, "ec2", "describe-route-tables", "--filters", "Name=vpc-id,Values="+vpc, "Name=association.main,Values=true"); err != nil {
-		return 0, err
+	if err := c.readIn(region, &res, "ec2", "describe-route-tables", "--filters", "Name=vpc-id,Values="+vpc); err != nil {
+		return 0, 0, err
 	}
 
-	if res.RouteTables == nil || len(*res.RouteTables) != 1 {
-		return 0, xerrors.Wrap(errAWSResponse, "ec2 describe-route-tables（"+region+"）: main の経路表が1つではありません")
+	if res.RouteTables == nil {
+		return 0, 0, xerrors.Wrap(errAWSResponse, "ec2 describe-route-tables（"+region+"）: RouteTables がありません")
 	}
 
-	n := 0
+	nonMain, mains, extra := 0, 0, 0
 
-	for _, r := range (*res.RouteTables)[0].Routes {
-		switch {
-		case r.GatewayID == "local":
-		case igw != "" && r.GatewayID == igw && r.DestinationCidrBlock == "0.0.0.0/0" && r.DestinationIpv6CidrBlock == "" && r.DestinationPrefixListID == "":
-		default:
-			n++
+	for _, rt := range *res.RouteTables {
+		if !slices.ContainsFunc(rt.Associations, func(a struct {
+			Main bool `json:"Main"`
+		}) bool {
+			return a.Main
+		}) {
+			nonMain++
+
+			continue
+		}
+
+		mains++
+
+		if rt.Routes == nil {
+			return 0, 0, xerrors.Wrap(errAWSResponse, "ec2 describe-route-tables（"+region+"）: main の経路表の Routes がありません")
+		}
+
+		for _, r := range *rt.Routes {
+			switch {
+			case r.GatewayID == "local":
+			case igw != "" && r.GatewayID == igw && r.DestinationCidrBlock == "0.0.0.0/0" && r.DestinationIpv6CidrBlock == "" && r.DestinationPrefixListID == "":
+			default:
+				extra++
+			}
 		}
 	}
 
-	return n, nil
+	if mains != 1 {
+		return 0, 0, xerrors.Wrap(errAWSResponse, "ec2 describe-route-tables（"+region+"）: main の経路表が1つではありません")
+	}
+
+	return nonMain, extra, nil
 }
 
 // describeDefaultVpc は、d の1行の説明。
@@ -322,7 +373,7 @@ func describeDefaultVpc(d defaultVpc) string {
 // 名前の打ち込みを受けてから、リージョンごとに読み直して同じなら消し、消した後を読み直して無いことを確かめる。
 // 読めないリージョンと依存の在るリージョンには書かない。
 func deleteDefaultVpcs(o options, c *client, t *terminal) error {
-	partition, err := callerPartition(c)
+	partition, err := requireDefaultVpcAccount(o, c)
 	if err != nil {
 		return err
 	}
@@ -336,7 +387,7 @@ func deleteDefaultVpcs(o options, c *client, t *terminal) error {
 
 	var pending []defaultVpc
 
-	unreadable := 0
+	unreadable, blocked := 0, 0
 
 	for _, region := range regions {
 		d, err := readDefaultVpc(c, region)
@@ -350,15 +401,18 @@ func deleteDefaultVpcs(o options, c *client, t *terminal) error {
 
 		fmt.Fprintf(t.out, "  %s: %s\n", region, describeDefaultVpc(d))
 
-		if d.deletable() {
+		switch {
+		case d.deletable():
 			pending = append(pending, d)
+		case d.vpc != "":
+			blocked++
 		}
 	}
 
 	if !o.apply {
-		fmt.Fprintf(t.out, "確かめだけです（書きません）。消す %d リージョン、読めない %d リージョン。消すなら -apply を付けて打ち直します\n", len(pending), unreadable)
+		fmt.Fprintf(t.out, "確かめだけです（書きません）。消す %d リージョン、書かない %d リージョン、読めない %d リージョン。消すなら -apply を付けて打ち直します\n", len(pending), blocked, unreadable)
 
-		if unreadable > 0 {
+		if unreadable+blocked > 0 {
 			return errNG
 		}
 
@@ -368,7 +422,7 @@ func deleteDefaultVpcs(o options, c *client, t *terminal) error {
 	if len(pending) == 0 {
 		fmt.Fprintln(t.out, "消すリージョンはありません")
 
-		if unreadable > 0 {
+		if unreadable+blocked > 0 {
 			return errNG
 		}
 
@@ -397,7 +451,27 @@ func deleteDefaultVpcs(o options, c *client, t *terminal) error {
 		r.ng(fmt.Sprintf("読めないリージョンが %d（書いていない）", unreadable))
 	}
 
+	if blocked > 0 {
+		r.ng(fmt.Sprintf("依存の在るリージョンが %d（書いていない）", blocked))
+	}
+
 	return r.result()
+}
+
+// requireDefaultVpcAccount は、資格情報が -env のアカウントのものであることを確かめ、partition を返す。admin では組織の管理
+// アカウント、ほかの env では ACTIVE の <project>-<env> のアカウントであること。違えば errPrecondition（別のアカウントの
+// 既定の VPC を消さない）。
+func requireDefaultVpcAccount(o options, c *client) (string, error) {
+	if o.env == managementEnv {
+		p, err := managementPartition(c)
+		if err != nil {
+			return "", quietAWS("資格情報の確認", err)
+		}
+
+		return p, nil
+	}
+
+	return memberAccountPartition(o, c)
 }
 
 // removeDefaultVpc は、d.region を読み直し、同じ既定の VPC で依存が無いままなら、既定の subnet・IGW（外してから）・既定の
@@ -436,7 +510,13 @@ func removeDefaultVpc(c *client, r *report, d defaultVpc) error {
 				return err
 			}
 
-			r.ng(d.region + ": " + op(w) + " が失敗（" + quietAWS(op(w), err).Error() + "）。make setup-account-baseline-default-vpc-check で残りを確かめる")
+			msg := d.region + ": " + op(w) + " が失敗（" + quietAWS(op(w), err).Error() + "）。make setup-account-baseline-default-vpc-check で残りを確かめる"
+			if op(w) == ec2DeleteInternetGateway {
+				// 外した IGW は、既定の VPC を手掛かりに読み直しても見つからない。ID を出して、人が消せるようにする。
+				msg += "。外した IGW " + d.igw + " が残っている"
+			}
+
+			r.ng(msg)
 
 			return errNG
 		}
