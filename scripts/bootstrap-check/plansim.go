@@ -677,7 +677,7 @@ func runPlanChecks(q *query, out io.Writer, groups []planGroup) error {
 // canaryRow は、rows（stackInstanceRows の行）のうち、type に provider の region だけの TargetRegion の一覧で allowed を
 // 期待する行。
 func canaryRow(n names, rows []simRow) (simRow, bool) {
-	_, _, ty := stackSetARNs(n, n.project+"-break-glass")
+	_, _, _, ty := stackSetARNs(n, n.project+"-break-glass")
 	want := []string{ctxList(canaryTargetRegionKey, n.region)}
 
 	i := slices.IndexFunc(rows, func(r simRow) bool {

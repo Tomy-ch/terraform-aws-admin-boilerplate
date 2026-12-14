@@ -258,6 +258,8 @@ fixture_cases := {
 	"IC011_deny_provider_exec_in_tftest",
 	"IC011_deny_provider_unresolved_conditional",
 	"IC011_deny_provider_unresolved_object_key",
+	"IC011_allow_provider_literal_like_expression",
+	"IC011_deny_provider_for_over_exec_key",
 	"IC011_deny_provisioner_in_removed_block",
 	"IC011_deny_provisioner_on_any_type",
 	"IC011_deny_command_provider_reference",
@@ -266,6 +268,7 @@ fixture_cases := {
 	"IC011_deny_command_provider_template",
 	"IC011_allow_reference_in_provider_without_command_blocks",
 	"IC011_allow_literal_in_command_provider",
+	"IC011_allow_literal_like_expression_in_command_provider",
 	"IC011_deny_reason_not_listed",
 	"IC013_allow_classified_provider_with_required_source",
 	"IC013_deny_once_when_provider_block_and_required_source_agree",
@@ -281,6 +284,7 @@ fixture_cases := {
 	"IC030_deny_absolute_path",
 	"IC030_deny_file_function_followed_by_more_code",
 	"IC030_deny_file_function_with_reference",
+	"IC030_deny_for_inline_code",
 	"IC030_deny_non_static_inline_code",
 	"IC030_deny_non_static_path_2",
 	"IC030_deny_non_static_path_3",
@@ -345,6 +349,24 @@ test_IC011_allow_listed_provider_unresolved_expression if {
 	}
 }
 
+# リテラルの値のマップは、式の節と同じキー（kind・value_var）を持っても解けない式に数えない。
+test_IC011_allow_provider_literal_like_expression if {
+	count(denies(fx("IC011_allow_provider_literal_like_expression"), base_decl)) == 0
+}
+
+# for の反復対象のキー exec は provider の exec でない。理由は解けない式だけで、それを許可リストに載せれば通る。
+test_IC011_deny_provider_for_over_exec_key if {
+	doc := fx("IC011_deny_provider_for_over_exec_key")
+	codes := {d.code | some d in detected; d.id == "m#provider.aws"} with input as doc
+		with data.infra_code_decl as base_decl
+		with data.hcl_parsed_files as parsed_of(doc)
+		with data.hcl_block_counts as counts_of(doc)
+	codes == {"unresolved"}
+	with_id(denies(doc, base_decl), "IC011") == {"IC011 [許可リストに無い] m/main.tf: m#provider.aws（解けない式）はインフラ内コードです → allowlist に項目を足し、本リポジトリ所有なら ADR-0103 決定13 の ADR を書く"}
+	d := object.union(base_decl, {"allowlist": [{"id": "m#provider.aws", "owner": "external", "repository": "github.com/o/r", "reasons": ["unresolved"]}]})
+	count(denies(doc, d)) == 0
+}
+
 must_execute_decl(v) := object.union(base_decl, {"types": object.union(base_decl.types, {k: {"executes_code": v} | some k in must_execute})})
 
 # ADR-0103 決定9 が名指す型の集合を、規則の must_execute とは別に書いて突き合わせる。
@@ -401,6 +423,11 @@ test_IC011_allow_reference_in_provider_without_command_blocks if {
 
 test_IC011_allow_literal_in_command_provider if {
 	count(denies(fx("IC011_allow_literal_in_command_provider"), base_decl)) == 0
+}
+
+# コマンドの block を宣言した provider の、式の節の形に似た定数のマップ（kind が call・traversal）を、参照や呼び出しに数えない。
+test_IC011_allow_literal_like_expression_in_command_provider if {
+	count(denies(fx("IC011_allow_literal_like_expression_in_command_provider"), base_decl)) == 0
 }
 
 instance_item(reasons) := {"id": "m#resource.aws_instance.i", "owner": "external", "repository": "github.com/o/r", "reasons": reasons}

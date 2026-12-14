@@ -1,5 +1,6 @@
 # 管理アカウントの apply-identity と plan の role に付くすべての policy の、Organizations の Allow が、決定4 の完全な
-# ARN と例外表の行（G1〜G4）の組に収まり、Organizations policy の作成を許さないこと（deployment-identity/ADR-0201 決定4・13）。
+# ARN と例外表の行（G1〜G4）の組に収まり、Organizations policy の作成を決定4 の1つの組（宣言した型と tag の無い要求に
+# 限る文）だけで許すこと（deployment-identity/ADR-0201 決定4・13）。
 # 文の Sid では見ない。
 package plan.deployment_identity_organization
 
@@ -24,7 +25,7 @@ role_docs(role) := {a |
 
 roles := {"apply_identity_role", "plan_role"}
 
-# 宣言した policy の型（G4 の型の欄）。
+# 宣言した policy の API の型名（作成の条件の上限）。G4 の型の欄は、その小文字。
 policy_types := {t | some t in object.get(org_decl, "policy_types", []); is_string(t)}
 
 # 構造（terraform_data）の key と、その本文の policy の address（CI の権限の確かめと同じ宣言）。
@@ -226,10 +227,40 @@ allowed_pattern(a, r) if {
 
 allowed_pattern(a, r) if {
 	some t in policy_types
-	r == concat("", [anchor(a.path)[1], "policy/", anchor(a.path)[2], "/", t, "/p-*"])
+	r == concat("", [anchor(a.path)[1], "policy/", anchor(a.path)[2], "/", lower(t), "/p-*"])
 	a.role == "apply_identity_role"
 	a.address == policies_policy
 	org_actions(a.statement) == g4_read_actions
+}
+
+allowed_pattern(a, r) if {
+	create_policy_allowed(a)
+	r == create_policy_resource(a.path)
+}
+
+# 作成（決定4）の組。apply-identity の role の -governance-6 の、Action が CreatePolicy だけの文で、Resource は基準の組織の
+# policy/<組織 ID>/*/p-* の1つだけ、条件は organizations:PolicyType を宣言した型の空でない部分集合に限る StringEquals と、
+# aws:TagKeys が無いことを求める Null の2つだけ。Action はほかのサービスのものも含めて読む。
+create_policy_resource(path) := concat("", [anchor(path)[1], "policy/", anchor(path)[2], "/*/p-*"])
+
+create_policy_allowed(a) if {
+	a.role == "apply_identity_role"
+	a.address == policies_policy
+	acts := lib.as_array(object.get(a.statement, "Action", []))
+	count(acts) == 1
+	is_string(acts[0])
+	lower(acts[0]) == "organizations:createpolicy"
+	not "NotAction" in object.keys(a.statement)
+	lib.as_array(object.get(a.statement, "Resource", [])) == [create_policy_resource(a.path)]
+	cond := object.get(a.statement, "Condition", {})
+	object.keys(cond) == {"StringEquals", "Null"}
+	object.keys(cond.StringEquals) == {"organizations:PolicyType"}
+	types := lib.as_array(cond.StringEquals["organizations:PolicyType"])
+	count(types) > 0
+	every t in types {
+		t in policy_types
+	}
+	cond.Null == {"aws:TagKeys": "true"}
 }
 
 # 委任管理者の指定先のアカウント（決定3。群の外）。サービスの主体の条件で限る。
@@ -297,11 +328,20 @@ deny contains msg if {
 	msg := sprintf("[PLAN-DIORG-04] %s: plan の role の Organizations の Allow に pattern の Resource %q があります", [a.address, r])
 }
 
-# 作成の要求で評価される ARN の型と organizations:PolicyType の載り方が原文で決まらないので、Resource によらず与えない（決定4）。
+# 作成は、決定4 の組（create_policy_allowed）の外では、Resource によらず与えない。
 deny contains msg if {
 	some a in allows
 	"organizations:createpolicy" in org_actions(a.statement)
-	msg := sprintf("[PLAN-DIORG-05] %s（%s）: Organizations policy の作成（organizations:CreatePolicy）を許しています", [a.address, a.role])
+	not create_policy_allowed(a)
+	msg := sprintf("[PLAN-DIORG-05] %s（%s）: Organizations policy の作成（organizations:CreatePolicy）を、決定4 の組（-governance-6 の、組織の policy/*/p-* への、宣言した型と tag の無い要求に限る文）の外で許しています", [a.address, a.role])
+}
+
+# NotAction の Allow は、列挙の外の Action として作成を含みうるので、作成を名指して除かない限り落とす。
+deny contains msg if {
+	some a in allows
+	"NotAction" in object.keys(a.statement)
+	count({"organizations:createpolicy", "organizations:*"} & {lower(x) | some x in lib.as_array(a.statement.NotAction); is_string(x)}) == 0
+	msg := sprintf("[PLAN-DIORG-05] %s（%s）: NotAction の Allow が、Organizations policy の作成（organizations:CreatePolicy）を除いていません", [a.address, a.role])
 }
 
 # 例外の pattern を使うのに、その基準（Root の完全な ARN）が1つに決まらない。

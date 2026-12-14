@@ -186,6 +186,14 @@ test_violation_extra_statement if {
 	fixture.has(alias_message("workload_2", "Extra"), messages_of("tabp-dev", [alias_side(dev), key_side], [], [policy_of("tabp-dev", "workload_2", [not_action])]))
 }
 
+# 走査の対象は宣言 workload から導くので、宣言に足した GuardDuty の複製の alarm の2つの頁の alias 操作も落ちる。
+test_violation_alias_action_in_guardduty_alarm_pages if {
+	every kind in ["audit_evidence_2", "audit_evidence_read_2"] {
+		extra := {"Sid": "Extra", "Effect": "Allow", "Action": "kms:CreateAlias", "Resource": dev}
+		fixture.has(alias_message(kind, "Extra"), messages_of("tabp-dev", [alias_side(dev), key_side], [describe], [policy_of("tabp-dev", kind, [extra])]))
+	}
+}
+
 # apply の role の inline policy の Allow も見る。
 test_violation_extra_statement_inline if {
 	inline := {

@@ -10,7 +10,7 @@ mock_provider "aws" {
     defaults = { partition = "aws" }
   }
   mock_data "aws_organizations_organization" {
-    defaults = { master_account_id = "999999999999" }
+    defaults = { master_account_id = "999999999999", id = "o-abcdefghij" }
   }
   mock_data "aws_ssm_parameter" {
     defaults = { insecure_value = "{\"log-archive\":\"333333333333\",\"security\":\"111111111111\"}" }

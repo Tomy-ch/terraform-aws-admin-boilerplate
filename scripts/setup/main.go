@@ -160,12 +160,20 @@
 //	                         運ぶ S3 Batch Replication の job を作り、その ID を出す
 //	audit-config-replication-retry-check audit-config-replication-retry の後: log-archive の資格情報で、その入口が作った最新の
 //	                         job が Complete で、失敗した task が無く、運んだ版が在る
-//	audit-guardduty-replication-retry GuardDuty の受けの Bucket の複製の失敗の後: audit-config-replication-retry と同じ
+//	audit-guardduty-replication-retry GuardDuty の受けの Bucket の複製の失敗の後: audit-config-replication-retry と同じ（-usecase
+//	  は audit-vault-check と同じ。複製のルールは、対応表から local.guardduty_retired_envs の env を除いたアカウントごと）
 //	audit-guardduty-replication-retry-check audit-guardduty-replication-retry の後: audit-config-replication-retry-check と同じ
 //	audit-guardduty-replication-backfill GuardDuty の複製のルールが無い間に届いた版の後: log-archive の資格情報で、複製の状態を
-//	  持たない版を版ごとに出してから、保管庫へ運ぶ S3 Batch Replication の job を作る
+//	  持たない版を版ごとに出してから、保管庫へ運ぶ S3 Batch Replication の job を作る（-usecase は retry と同じ）
 //	audit-guardduty-replication-backfill-check audit-guardduty-replication-backfill の後: 最新の job と、版ごとの複製の状態と
-//	  保管庫の replica の保持
+//	  保管庫の replica の保持（-usecase は retry と同じ）
+//	audit-guardduty-retire-drain-check finding のアカウントを外す前: log-archive の資格情報で、-env のアカウントの
+//	  AWSLogs/<アカウント>/GuardDuty/ の下の現行・非現行の版（0 byte の版を含む）を終わりまで読み、どれも複製の状態が COMPLETED で、
+//	  保管庫に同じ key と version ID の replica が COMPLIANCE の期限内の保持付きで在る（-usecase は retry と同じ。-env は外す env）
+//	audit-guardduty-retire-removal-check workload root が -env を外した昇格の後: log-archive の資格情報で、その env の複製の失敗と
+//	  滞りの alarm がどの種類にも無く、残すアカウントの複製のルールと、名前の接頭辞で3つの種類とも読んだ複製の alarm（ほかの
+//	  alarm が無く、どれもそのルールの metric を見る）が宣言と一致し、外した env のほかの prefix がどれも複製のルールに運ばれる
+//	  （-usecase と -env は drain-check と同じ）
 //
 // env の一覧、OU の階層、メールの形、break-glass の user と role と password policy、委任管理者のサービスの主体、
 // ops-notification の Topic と Chatbot の構成の名前と Chatbot の region、dns-zone の env の一覧と zone の名前と
@@ -249,6 +257,8 @@ type options struct {
 	environments string
 	repo         string
 	replace      bool
+	// apply は、account-baseline-default-vpc が書くか（無ければ読み取りの結果を出すだけ）。
+	apply bool
 
 	readFile  func(string) ([]byte, error)
 	writeFile func(string, []byte) error
@@ -289,6 +299,8 @@ type entry struct {
 	since bool
 	// kind は、その入口が -kind（省ける）を受けるか。
 	kind bool
+	// apply は、その入口が -apply（省ける。無ければ書かない）を受けるか。
+	apply bool
 	// bootstrap は、組織より前の bootstrap の手順で、資格情報が一時 IAM user であることを書き込みの前提にするか。
 	bootstrap bool
 	// account は、各アカウントで行う手順で、資格情報の主体とアカウントを出すことだけを書き込みの前提にするか
@@ -617,21 +629,33 @@ var entries = map[string]entry{
 		},
 	},
 	"audit-guardduty-replication-retry": {
-		writes: []string{"s3control create-job"}, account: true,
+		writes: []string{"s3control create-job"}, terraform: true, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retryReplication(o, c, t, guarddutyLanding, failedRetry)
 		},
 	},
 	"audit-guardduty-replication-backfill-check": {
-		namedReads: []string{headObjectRead},
+		namedReads: []string{headObjectRead}, terraform: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return checkGuardDutyBackfill(o, c, t.out)
 		},
 	},
 	"audit-guardduty-replication-backfill": {
-		writes: []string{"s3control create-job"}, namedReads: []string{headObjectRead}, account: true,
+		writes: []string{"s3control create-job"}, namedReads: []string{headObjectRead}, terraform: true, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return retryReplication(o, c, t, guarddutyLanding, noneBackfill)
+		},
+	},
+	"audit-guardduty-retire-drain-check": {
+		namedReads: []string{headObjectRead}, terraform: true, needsEnv: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return checkGuardDutyRetireDrain(o, c, t.out)
+		},
+	},
+	"audit-guardduty-retire-removal-check": {
+		terraform: true, needsEnv: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return checkGuardDutyRetireRemoval(o, c, t.out)
 		},
 	},
 	"staging-placement-check": {
@@ -697,6 +721,12 @@ var entries = map[string]entry{
 		terraform: true, needsEnv: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
 			return checkFinopsPreflight(o, c, t.out)
+		},
+	},
+	"account-baseline-default-vpc": {
+		writes: defaultVpcWrites, terraform: true, needsEnv: true, account: true, apply: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return deleteDefaultVpcs(o, c, t)
 		},
 	},
 	"account-baseline-security-contact": {
@@ -898,6 +928,7 @@ func parseArgs(args []string) (options, entry, error) {
 	fs.StringVar(&o.orgProfile, "org-profile", "", "")
 	fs.StringVar(&o.denyProfiles, "deny-profiles", "", "")
 	fs.StringVar(&o.since, "since", "", "")
+	fs.BoolVar(&o.apply, "apply", false, "")
 
 	// make は省いた KIND も -kind "" で渡すので、受ける入口にだけ定義し、ほかの入口では空でも使い方の誤りにする。
 	if e.kind {
@@ -918,7 +949,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case e.needsTarget && (o.env == "") == (o.ou == ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "ec2-report と ec2-report-check には -env か -ou のちょうど1つを渡します")
 	case !e.needsTarget && e.needsEnv != (o.env != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff- の入口にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff-・audit-guardduty-retire- の入口にだけ渡します")
 	case !e.needsTarget && o.ou != "":
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ou は ec2-report と ec2-report-check にだけ渡します")
 	case e.needsReportID != (o.reportID != ""):
@@ -939,6 +970,8 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets と member-env-secrets にだけ渡します")
 	case o.since != "" && !e.since:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
+	case o.apply && !e.apply:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc にだけ渡します")
 	case o.showIDs && !e.ids:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}

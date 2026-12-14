@@ -61,6 +61,7 @@ run "rejects_organization_outside_admin" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -178,6 +179,7 @@ run "accepts_dev" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -189,6 +191,7 @@ run "accepts_stg" {
 
   variables {
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -200,6 +203,7 @@ run "accepts_prd" {
 
   variables {
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -502,6 +506,7 @@ run "accepts_security" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -536,6 +541,7 @@ run "accepts_sandbox" {
 
   variables {
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -1132,12 +1138,112 @@ run "rejects_security_without_management_account_id" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
 
   expect_failures = [var.management_account_id]
+}
+
+# organization_id は、env が security のときだけ、必ず渡す（deployment-identity/ADR-0201 決定15）。
+run "rejects_security_without_organization_id" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_outside_security" {
+  command = plan
+
+  variables {
+    organization_id = "o-abcdefghij"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_malformed_organization_id" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "abcdefghij"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+# o- を持っても、長さか文字が組織の ID の形でなければ拒む（ARN に埋め込む値の制約）。
+run "rejects_organization_id_too_short" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghi"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_too_long" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghijabcdefghijabcdefghijabc"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_with_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghi*"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "accepts_organization_id_at_32_characters" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghijabcdefghijabcdefghijab"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
 }
 
 run "rejects_management_account_id_in_admin" {
@@ -1869,4 +1975,74 @@ run "rejects_organization_with_malformed_root_arn" {
   }
 
   expect_failures = [var.organization]
+}
+
+# 決定13。image-registry の repository の論理名は、dev・stg・prd・sandbox だけが渡す（空でよい）。
+run "rejects_image_registry_repositories_outside_image_envs" {
+  command = plan
+
+  variables {
+    image_registry_repositories = ["app"]
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "accepts_empty_image_registry_repositories_in_dev" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = []
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = length(module.github_oidc.permissions_boundary_arns) > 0
+    error_message = "論理名が空の dev の plan が通りません。"
+  }
+}
+
+run "rejects_image_registry_repository_name_with_upper_case" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["App"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "rejects_image_registry_repository_name_longer_than_20" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["abcdefghijklmnopqrstu"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "rejects_image_registry_repository_name_with_trailing_hyphen" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["app-"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
 }
