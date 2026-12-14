@@ -171,13 +171,13 @@ locals {
   service_boundary_groups = { for r, sts in local.service_ci_statements : r => {
     for st in sts : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => { sid = st.Sid, actions = flatten([st.Action]) }...
   } }
-  # Condition の無い組には、まとめた role の文の Sid のうち辞書順で最初のものを Sid に付ける（conftest/plan の
-  # deployment_identity_wildcard_allows が名指す）。role の文はちょうど1つの組に入り、Sid は inline policy の中で一意なので、
-  # boundary の中でも一意である。文書の長さを抑えるため、Condition の有る組には付けない。
+  # Condition が無く、Resource に接頭辞の pattern を持つ組には、まとめた role の文の Sid のうち辞書順で最初のものを Sid に付ける
+  # （conftest/plan の deployment_identity_wildcard_allows が名指す）。role の文はちょうど1つの組に入り、Sid は inline policy の中で
+  # 一意なので、boundary の中でも一意である。文書の長さを抑えるため、ほかの組には Sid を付けず、1つだけの Action は文字列にする。
   service_boundary_allow = { for r, g in local.service_boundary_groups : r => [for k, sts in g : merge(
     { for kk, v in jsondecode(k) : kk => v if v != null },
-    jsondecode(k).Condition == null ? { Sid = sort([for st in sts : st.sid])[0] } : {},
-    { Action = sort(distinct(flatten([for st in sts : st.actions]))) },
+    jsondecode(k).Condition == null && anytrue([for res in flatten([jsondecode(k).Resource]) : res != "*" && strcontains(res, "*")]) ? { Sid = sort([for st in sts : st.sid])[0] } : {},
+    { Action = jsondecode(length(distinct(flatten([for st in sts : st.actions]))) == 1 ? jsonencode(one(distinct(flatten([for st in sts : st.actions])))) : jsonencode(sort(distinct(flatten([for st in sts : st.actions]))))) },
   )] }
   # Key Policy が role の ARN を名指す許可も boundary の暗黙の拒否に掛かるので、その role が使う Bucket の object の S3 経由の暗号操作を
   # boundary にだけ置く（object ごとの限定は鍵の Key Policy が持つ）。鍵の ARN を名指すと boundary が鍵の作成を待ち、鍵の Key Policy が
@@ -231,12 +231,14 @@ locals {
     "account:CloseAccount", "cloudformation:*OrganizationsAccess", "cloudformation:*StackInstances", "cloudformation:*StackSet*",
     "iam:*AccountPasswordPolicy", "iam:*OrganizationsRoot*", "organizations:*", "sso:*", "sts:AssumeRoot",
   ]
+  # identity の3つの Bucket は、名前の後ろに * を付けた1件で Bucket とその object を拒む。拒む範囲が広がるのは、その完全な名前で
+  # 始まる Bucket だけである。
   service_boundary_deny = [
     {
       Effect = "Deny"
       Action = "*"
       Resource = concat(
-        [var.state_bucket_arn, "${var.state_bucket_arn}/*", var.plan_output_bucket_arn, "${var.plan_output_bucket_arn}/*", var.apply_output_bucket_arn, "${var.apply_output_bucket_arn}/*"],
+        [for b in [var.state_bucket_arn, var.plan_output_bucket_arn, var.apply_output_bucket_arn] : "${b}*"],
         [var.state_key_arn, var.output_key_arn],
         local.ci_arn_patterns, [aws_iam_openid_connect_provider.github.arn],
         [for p in local.break_glass_arn_prefixes : "${p}*"],
