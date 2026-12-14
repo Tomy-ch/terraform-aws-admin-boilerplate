@@ -115,12 +115,18 @@ symlink は実体のファイルで書く）。
 リテラルの値の中の文字列（オブジェクトの値と配列の要素）、テンプレートのリテラルの部分、タプルの要素、オブジェクトの値を
 数える。オブジェクトのキーは、`policy_arn` が `each.key` を参照するときだけ数える。参照の段の中の添字は数えない。関数の
 呼び出しと、中を構文として読めない式（条件・`for`・splat・演算子・式の添字）は、どの値が流れるかを決められないので、
-それ自体を違反とする。`local` は式の全体を読むので、オブジェクトの一部の属性だけを `policy_arn` に渡す `local` でも、
-ほかの属性のリテラルを数える。
+それ自体を違反とする。ただし、属性の式の全体が `aws_iam_policy.<名前>[each.key].arn` で、その resource の `for_each` が
+ちょうど `aws_iam_policy.<名前>`（同じ名前）であるときは、添字が同じ policy の instance のキーにしかならないので、
+式の添字として落とさず参照として読む。添字が `each.key` そのものでないもの、`for_each` が別の policy か
+`aws_iam_policy.<名前>` を加工した式のもの、`arn` 以外の属性を読むもの、括弧・オブジェクト・関数の呼び出しを挟むもの
+（`({ a = aws_iam_policy.p[each.key].arn, b = "..." }).b` など）は、式の添字として落とす。この形は、`scripts/hcl-input` が
+参照を参照で添字した結果に段が直に続く式だけを `indexed_traversal` と書き分けることで読む。`local` は式の
+全体を読むので、オブジェクトの一部の属性だけを `policy_arn` に渡す `local` でも、ほかの属性のリテラルを数える。
 
 `policy_arn` を `one()`・`try()`・`element()`・`toset()` などの関数の呼び出しや条件式で書くと、値を決められない式として
-落とす。policy は `aws_iam_policy.x[0].arn` のように添字で参照する。partition の別名の `local` が循環するか、定義の無い
-`local` を指すときも、テンプレートとは読めず落とす。
+落とす。policy は `aws_iam_policy.x[0].arn` のように添字で参照するか、`for_each = aws_iam_policy.x` の下で
+`aws_iam_policy.x[each.key].arn` と書く。partition の別名の `local` が循環するか、定義の無い `local` を指すときも、
+テンプレートとは読めず落とす。
 
 決定21 は role への付与だけを定めるので、user と group の attachment 型は見ない。
 

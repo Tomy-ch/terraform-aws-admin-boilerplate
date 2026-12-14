@@ -93,6 +93,7 @@ func testDenyPlan() scpPlan {
 			{"deny-root-user", "DenyRootUser", "root だけ"},
 			{"deny-leave-and-close", "DenyLeaveOrganizationAndCloseAccount", "離れる"},
 			{"deny-enable-region", "DenyUnusedRegions", "使うリージョンの外だけ"},
+			{baselineStopPolicy, "DenyDefaultVpcCreation", reasonDefaultVpc},
 		},
 		exclusions: fixtureExclusions,
 		exceptions: slices.Concat(applyRoleExceptions("security", "log-archive", "sandbox", "dev", "stg", "prd"), scpProbePlan.exceptions[2:3]),

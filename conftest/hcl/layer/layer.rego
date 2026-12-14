@@ -1061,6 +1061,30 @@ opaque_exprs(c, at) := {describe_opaque(x) |
 	some e in flow_exprs(c, at)
 	some x in flow_nodes(e, keys_flow_of(at))
 	x.kind in {"call", "other"}
+	not each_key_policy_node(c, at, x)
+}
+
+each_key_policy_node(c, at, x) if {
+	x == at.expr
+	each_key_policy(c, at)
+}
+
+# each_key_policy は、policy_arn の式の全体が aws_iam_policy.<名前>[each.key].arn で、for_each がちょうど
+# aws_iam_policy.<名前> であるかを返す。each.key はその policy の instance のキーにしかならないので、式の添字を
+# 読まずに、同じ policy の instance の参照として読む。indexed_traversal の式の値は、参照の段（refs の先頭が添字を
+# 持つ参照、添字の形が each_key ならその中は each.key だけ）で決まる（scripts/hcl-input の syntaxName）。
+each_key_policy(c, at) if {
+	at.expr == {"kind": "other", "syntax": "indexed_traversal"}
+	p := at.refs[0]
+	name := p.steps[0].name
+	p.root == "aws_iam_policy"
+	p.steps == [
+		{"kind": "attr", "name": name},
+		{"kind": "index", "index": {"form": "each_key"}},
+		{"kind": "attr", "name": "arn"},
+	]
+	[fe] := resource_attrs(c, "for_each")
+	fe.expr == {"kind": "traversal", "root": "aws_iam_policy", "steps": [{"kind": "attr", "name": name}]}
 }
 
 describe_opaque(x) := sprintf("%s()", [x.name]) if x.kind == "call"
@@ -1108,7 +1132,7 @@ policy_violation(c, at) := "参照もリテラルもありません" if {
 
 default policy_hint(_) := ""
 
-policy_hint(v) := "。関数の呼び出しや条件式は値を決められないので、policy を aws_iam_policy.x[0].arn のように添字で参照する" if contains(v, "値を決められない式")
+policy_hint(v) := "。関数の呼び出しや条件式は値を決められないので、policy を aws_iam_policy.x[0].arn のように添字で参照するか、for_each = aws_iam_policy.x の下で aws_iam_policy.x[each.key].arn と書く" if contains(v, "値を決められない式")
 
 deny contains msg if {
 	some c in resources

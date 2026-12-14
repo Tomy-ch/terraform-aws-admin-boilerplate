@@ -257,6 +257,8 @@ type options struct {
 	environments string
 	repo         string
 	replace      bool
+	// apply は、account-baseline-default-vpc が書くか（無ければ読み取りの結果を出すだけ）。
+	apply bool
 
 	readFile  func(string) ([]byte, error)
 	writeFile func(string, []byte) error
@@ -297,6 +299,8 @@ type entry struct {
 	since bool
 	// kind は、その入口が -kind（省ける）を受けるか。
 	kind bool
+	// apply は、その入口が -apply（省ける。無ければ書かない）を受けるか。
+	apply bool
 	// bootstrap は、組織より前の bootstrap の手順で、資格情報が一時 IAM user であることを書き込みの前提にするか。
 	bootstrap bool
 	// account は、各アカウントで行う手順で、資格情報の主体とアカウントを出すことだけを書き込みの前提にするか
@@ -719,6 +723,12 @@ var entries = map[string]entry{
 			return checkFinopsPreflight(o, c, t.out)
 		},
 	},
+	"account-baseline-default-vpc": {
+		writes: defaultVpcWrites, terraform: true, needsEnv: true, account: true, apply: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return deleteDefaultVpcs(o, c, t)
+		},
+	},
 	"account-baseline-security-contact": {
 		writes: []string{"ssm put-parameter"}, terraform: true, needsEnv: true, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
@@ -918,6 +928,7 @@ func parseArgs(args []string) (options, entry, error) {
 	fs.StringVar(&o.orgProfile, "org-profile", "", "")
 	fs.StringVar(&o.denyProfiles, "deny-profiles", "", "")
 	fs.StringVar(&o.since, "since", "", "")
+	fs.BoolVar(&o.apply, "apply", false, "")
 
 	// make は省いた KIND も -kind "" で渡すので、受ける入口にだけ定義し、ほかの入口では空でも使い方の誤りにする。
 	if e.kind {
@@ -959,6 +970,8 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets と member-env-secrets にだけ渡します")
 	case o.since != "" && !e.since:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
+	case o.apply && !e.apply:
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc にだけ渡します")
 	case o.showIDs && !e.ids:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}
