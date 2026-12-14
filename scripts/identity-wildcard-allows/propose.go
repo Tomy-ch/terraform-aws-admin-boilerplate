@@ -353,11 +353,11 @@ func raw(st statement, address string) (combo, error) {
 	}
 
 	var actions, resources []string
-	if err := unmarshalOneOrMany(st.Action, &actions); err != nil || len(actions) == 0 {
+	if err := unmarshalOneOrMany(st.Action, &actions); err != nil || len(actions) == 0 || slices.Contains(actions, "") {
 		return combo{}, xerrors.Wrapf(errInput, "%s の Action: %v", st.Sid, err)
 	}
 
-	if err := unmarshalOneOrMany(st.Resource, &resources); err != nil || len(resources) == 0 {
+	if err := unmarshalOneOrMany(st.Resource, &resources); err != nil || len(resources) == 0 || slices.Contains(resources, "") {
 		return combo{}, xerrors.Wrapf(errInput, "%s の Resource: %v", st.Sid, err)
 	}
 
@@ -411,17 +411,23 @@ func observeRow(d decl, plans map[string]map[string][]statement, r row) (combo, 
 			return combo{}, fmt.Sprintf("%s の文が %d 件です（1件を期待）", root, len(sts))
 		}
 
-		c, err := observed(sts[0], r.Address, d.RootValues[root])
+		// 数えるかは、記号へ戻す前の ARN で決める（戻すと ARN の欄の数が変わりうる）。
+		plain, err := raw(sts[0], r.Address)
 		if err != nil {
 			return combo{}, fmt.Sprintf("%s: %v", root, err)
 		}
 
-		if string(c.Condition) != "null" {
+		if string(plain.Condition) != "null" {
 			return combo{}, root + " の文が Condition の無い Allow ではありません（組にできない）"
 		}
 
-		if !slices.ContainsFunc(c.Resources, prefixed) {
+		if !slices.ContainsFunc(plain.Resources, prefixed) {
 			return combo{}, root + " の文が接頭辞の ARN を持ちません（宣言から外す行）"
+		}
+
+		c, err := observed(sts[0], r.Address, d.RootValues[root])
+		if err != nil {
+			return combo{}, fmt.Sprintf("%s: %v", root, err)
 		}
 
 		if i == 0 {

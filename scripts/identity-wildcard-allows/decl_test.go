@@ -135,6 +135,8 @@ func Test_validateCombo(t *testing.T) {
 		"resources が空":         func(c *combo) { c.Resources = nil },
 		"condition が欠ける":       func(c *combo) { c.Condition = nil },
 		"condition が空の object": func(c *combo) { c.Condition = json.RawMessage(`{}`) },
+		"Sid が小文字だけ":           func(c *combo) { c.Sid = "readkeys" },
+		"Sid に英数字でない字を含む":      func(c *combo) { c.Sid = "Read-Keys" },
 	}
 
 	for name, mutate := range cases {

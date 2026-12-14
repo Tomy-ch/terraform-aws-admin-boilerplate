@@ -513,11 +513,15 @@ func Test_raw(t *testing.T) {
 	})
 
 	for name, st := range map[string]statement{
-		"Resource が読めない":    {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`{}`)},
-		"Action が空":         {Action: json.RawMessage(`[]`), Resource: json.RawMessage(`"r"`)},
-		"Resource が空":       {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`[]`)},
-		"NotAction を併せ持つ":   {Action: json.RawMessage(`"a"`), NotAction: json.RawMessage(`"b"`), Resource: json.RawMessage(`"r"`)},
-		"NotResource を併せ持つ": {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`"r"`), NotResource: json.RawMessage(`"s"`)},
+		"Resource が読めない":     {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`{}`)},
+		"Action が空":          {Action: json.RawMessage(`[]`), Resource: json.RawMessage(`"r"`)},
+		"Action が null":      {Action: json.RawMessage(`null`), Resource: json.RawMessage(`"r"`)},
+		"Action が空の文字列":      {Action: json.RawMessage(`""`), Resource: json.RawMessage(`"r"`)},
+		"Action の要素が null":   {Action: json.RawMessage(`[null]`), Resource: json.RawMessage(`"r"`)},
+		"Resource の要素が空の文字列": {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`["r", ""]`)},
+		"Resource が空":        {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`[]`)},
+		"NotAction を併せ持つ":    {Action: json.RawMessage(`"a"`), NotAction: json.RawMessage(`"b"`), Resource: json.RawMessage(`"r"`)},
+		"NotResource を併せ持つ":  {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`"r"`), NotResource: json.RawMessage(`"s"`)},
 	} {
 		t.Run(name+"なら、組にできない入力の誤り", func(t *testing.T) {
 			t.Parallel()
@@ -552,6 +556,22 @@ func Test_observeRow(t *testing.T) {
 
 	d := soundDeclValue(t)
 	publish := d.Statements[4]
+
+	t.Run("記号へ戻すと欄の数が変わる ARN も、戻す前の ARN で region の欄だけの * と判断する", func(t *testing.T) {
+		t.Parallel()
+
+		values := maps.Clone(d.RootValues)
+		values["env-a-identity"] = maps.Clone(values["env-a-identity"])
+		values["env-a-identity"]["log_target"] = "111111111111:log-group:demo"
+		withTarget := d
+		withTarget.RootValues = values
+
+		plans := soundPlans(t)
+		plans["env-a-identity"][`aws_iam_policy.boundary["x"]`][0]["Resource"] = "arn:aws:logs:*:111111111111:log-group:demo"
+
+		_, problem := observeRow(withTarget, plansOf(t, plans), publish)
+		assert.Contains(t, problem, "env-a-identity の文が接頭辞の ARN を持ちません")
+	})
 
 	t.Run("全 root で同じ組なら、その案を返す", func(t *testing.T) {
 		t.Parallel()

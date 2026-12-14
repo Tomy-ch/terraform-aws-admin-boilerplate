@@ -106,7 +106,7 @@ func validate(d decl) error {
 	return validateStatements(d)
 }
 
-// validateStatements は、propose が頼る行の形を検めます。行の roots と basis が宣言の外を名指すと、plan を読まずに差なしと出る。
+// validateStatements は、行の roots と basis が宣言の中だけを名指すかを検めます。外を名指す行は、propose で照らされないか、確定していない根拠の案になる。
 func validateStatements(d decl) error {
 	if len(d.Roots) == 0 || len(d.Statements) == 0 {
 		return xerrors.Wrap(errShape, "roots と statements は、どちらも空でないこと")
@@ -147,6 +147,11 @@ func validateCombo(c combo) error {
 
 	if string(bytes.TrimSpace(c.Condition)) != "null" {
 		return xerrors.Wrapf(errShape, "組 %s の %s の condition は null だけを持つこと", c.Address, c.Sid)
+	}
+
+	// 根拠の表が Sid として読める形でなければ、表と組を結べない。
+	if m := sidTokenRe.FindStringSubmatch("`" + c.Sid + "`"); m == nil || m[1] != c.Sid {
+		return xerrors.Wrapf(errShape, "組 %s の Sid %q は、英大文字で始まる語か英大文字を含む語であること", c.Address, c.Sid)
 	}
 
 	return nil
