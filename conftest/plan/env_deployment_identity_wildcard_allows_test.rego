@@ -14,7 +14,7 @@ env_roots := {
 decl_with(statements, groups) := {
 	"plan_format_version": "1.2",
 	"env_mock_roots": env_roots,
-	"deployment_identity_wildcard_allows": {"roots": ["env-a-identity", "env-b-identity"], "groups_in_progress": groups, "statements": statements},
+	"deployment_identity_wildcard_allows": {"roots": ["env-a-identity", "env-b-identity"], "exception_rows": ["R1"], "groups_in_progress": groups, "statements": statements},
 }
 
 wildcard := {"Sid": "ReadKeys", "Effect": "Allow", "Action": "kms:DescribeKey", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/*"}
@@ -162,11 +162,26 @@ test_violation_basis if {
 	}
 }
 
+# S3 object の根拠は exception_rows に載せずに使える。exception_rows の行を根拠にする行が無ければ、一覧から外させる。
+test_exception_rows if {
+	inp := both([inline("cleanup", [wildcard])], [])
+	s3 := object.union(r1, {"basis": "S3 object"})
+	has(deny_of(inp, [s3], []), "[PLAN-WCA-03] exception_rows の R1")
+	not has(deny_of(inp, [s3], []), "[PLAN-WCA-03] 宣言の")
+	bad_ids := object.union(decl_with([r1], []), {"deployment_identity_wildcard_allows": object.union(decl_with([r1], []).deployment_identity_wildcard_allows, {"exception_rows": ["R1", "r2"]})})
+	not_ids := p.deny with input as inp with data.policy_plan as bad_ids
+	has(not_ids, "[PLAN-WCA-00]")
+}
+
 # 直す途中の行は、群が groups_in_progress に在るときだけ許す。一覧の群を名乗る行が無ければ、一覧から外させる。
 test_violation_groups_in_progress if {
 	inp := both([inline("cleanup", [wildcard])], [])
 	progress := object.union(r1, {"basis": "直す途中（群9）"})
-	count(deny_of(inp, [progress], ["9"])) == 0
+	ok := deny_of(inp, [progress], ["9"])
+	not has(ok, "[PLAN-WCA-01]")
+	not has(ok, "[PLAN-WCA-02]")
+	not has(ok, "[PLAN-WCA-03] 宣言の")
+	not has(ok, "[PLAN-WCA-03] groups_in_progress")
 	has(deny_of(inp, [progress], []), "[PLAN-WCA-03] 宣言の aws_iam_role_policy.this[\"cleanup\"] の ReadKeys は群 9")
 	has(deny_of(inp, [r1], ["9"]), "[PLAN-WCA-03] groups_in_progress の群 9")
 }

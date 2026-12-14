@@ -17,8 +17,8 @@ this_package := "plan.env_deployment_identity_wildcard_allows"
 
 policy_types := {"aws_iam_policy", "aws_iam_role_policy"}
 
-# 例外表の確定した行と、S3 の object の但し書き（deployment-identity/ADR-0201 決定13）。
-permanent_bases := {"R1", "R2", "R3", "G1", "G2", "G3", "G4", "S3 object"}
+# S3 の object の但し書き（repository-wide/ADR-0301 決定11）。例外表の確定した行は宣言 exception_rows が持つ。
+s3_object_basis := "S3 object"
 
 in_progress_pattern := `^直す途中（群([0-9]+)）$`
 
@@ -41,9 +41,11 @@ well_formed_statement(s) if {
 
 well_formed_decl if {
 	is_object(decl)
-	object.keys(decl) == {"roots", "groups_in_progress", "statements"}
+	object.keys(decl) == {"roots", "exception_rows", "groups_in_progress", "statements"}
 	strings_set(decl.roots)
 	every r in decl.roots { this_package in object.get(object.get(env_roots, r, {}), "namespaces", []) }
+	strings_set(decl.exception_rows)
+	every e in decl.exception_rows { regex.match(`^[A-Z]+[0-9]+$`, e) }
 	is_array(decl.groups_in_progress)
 	every g in decl.groups_in_progress { is_string(g); regex.match(`^[0-9]+$`, g)}
 	count({g | some g in decl.groups_in_progress}) == count(decl.groups_in_progress)
@@ -52,7 +54,7 @@ well_formed_decl if {
 	is_string(want_version)
 }
 
-deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・groups_in_progress・statements の形が違います。roots の各 root は env_mock_roots に在り、この package を namespaces に持つこと" if {
+deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・exception_rows・groups_in_progress・statements の形が違います。roots の各 root は env_mock_roots に在り、この package を namespaces に持つこと" if {
 	not well_formed_decl
 }
 
@@ -175,9 +177,17 @@ group_of(basis) := m[1] if {
 deny contains msg if {
 	well_formed_decl
 	some s in decl.statements
-	not s.basis in permanent_bases
+	not s.basis in decl.exception_rows
+	s.basis != s3_object_basis
 	not group_of(s.basis)
-	msg := sprintf("[PLAN-WCA-03] 宣言の %s の %s の basis %q は、例外表の行（R1〜R3・G1〜G4）、S3 object、直す途中（群N）のどれでもありません", [s.address, s.sid, s.basis])
+	msg := sprintf("[PLAN-WCA-03] 宣言の %s の %s の basis %q は、exception_rows の行、S3 object、直す途中（群N）のどれでもありません", [s.address, s.sid, s.basis])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some e in decl.exception_rows
+	count([s | some s in decl.statements; s.basis == e]) == 0
+	msg := sprintf("[PLAN-WCA-03] exception_rows の %s を根拠にする行がありません。例外表から行を外したなら、一覧からも外してください", [e])
 }
 
 deny contains msg if {
