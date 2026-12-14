@@ -7,6 +7,7 @@ import (
 	"path"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -352,6 +353,35 @@ func Test_checkGuardDutyRetireDrain(t *testing.T) {
 		})
 	}
 
+	t.Run("保管庫を読んでいる間に replica の期限が過ぎれば、最後の読み取りの後の時刻と比べて errNG", func(t *testing.T) {
+		t.Parallel()
+
+		// 時計は保管庫の版を1つ読むたびに1日進む。期限は確かめ始めた時刻の36時間後で、2つ目を読んだ後には過ぎている。
+		const until = "2026-11-27T12:00:00+00:00"
+		replica := ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"` + until + `"}`)
+		f := newFakeAWS(t, with(with(retireDrainWorld(t), gdHeadReplica, replica), gdHeadReplica0, replica))
+		o := gdOptions()
+		o.env = "log-archive"
+		o.now = func() time.Time {
+			read := 0
+			for _, c := range f.joined() {
+				if c == gdHeadReplica || c == gdHeadReplica0 {
+					read++
+				}
+			}
+
+			return testNow.Add(time.Duration(read) * 24 * time.Hour)
+		}
+
+		var out bytes.Buffer
+
+		err := checkGuardDutyRetireDrain(o, namedClient(f, headObjectRead), &out)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out.String(), "（照らせた版 0、PENDING 0、FAILED 0、状態なし 0、ほかの状態 0、COMPLETED で replica を照らせない版 2）")
+		assert.Contains(t, out.String(), "  "+key+"（version v1、現行）: 保管庫の replica（在る true、状態 REPLICA、mode COMPLIANCE、期限 "+until+"）")
+		assert.Contains(t, out.String(), "  "+key+"（version v0、非現行）: 保管庫の replica（在る true、状態 REPLICA、mode COMPLIANCE、期限 "+until+"）")
+	})
+
 	t.Run("保管庫の版を読めなければ errAWSFailed で、Bucket の名前を載せない", func(t *testing.T) {
 		t.Parallel()
 
@@ -397,6 +427,7 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 			"cloudwatch", "describe-alarms", "--alarm-name-prefix", "tabp-log-archive-audit-gd-replication-",
 			"--alarm-types", "MetricAlarm", "CompositeAlarm", "LogAlarm",
 		})
+		assert.Equal(t, 1, strings.Count(strings.Join(f.ops(), "\n"), "cloudwatch describe-alarms"), "alarm は3つの種類を1回の describe-alarms で読む")
 		assert.NotContains(t, out, auditDev)
 	})
 
@@ -423,6 +454,22 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 			require.ErrorIs(t, err, errNG)
 			assert.Contains(t, out, "❌ GuardDuty の dev の複製の失敗と滞りの alarm（2つの完全な名前）が、どの種類にも無い（1 件）")
 			assert.Contains(t, out, "❌ GuardDuty の複製の alarm に、残す finding のアカウントの metric alarm のほかの alarm が無い（1 件）")
+		})
+	}
+
+	for kind, field := range map[string]string{"composite": "CompositeAlarms", "log": "LogAlarms"} {
+		t.Run("外した env の名前でも宣言の名前でもない "+kind+" alarm が接頭辞の下に在れば、残りは 0 件でも余分で errNG", func(t *testing.T) {
+			t.Parallel()
+
+			body := map[string]any{
+				"MetricAlarms": gdAlarmSetBodies(retireRemaining...),
+				field:          []map[string]any{{"AlarmName": "tabp-log-archive-audit-gd-replication-" + auditDev + "-failed-copy"}},
+			}
+			out, _, err := runRetireRemoval(t, devRoot, "dev", with(retireRemovalWorld(t), gdAlarmSetCall, ok(auditJSON(t, body))))
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out, "✅ GuardDuty の dev の複製の失敗と滞りの alarm（2つの完全な名前）が、どの種類にも無い（0 件）")
+			assert.Contains(t, out, "❌ GuardDuty の複製の alarm に、残す finding のアカウントの metric alarm のほかの alarm が無い（1 件）")
+			assert.NotContains(t, out, auditDev)
 		})
 	}
 
@@ -676,6 +723,32 @@ func Test_checkGuardDutyAlarmSet(t *testing.T) {
 		_, err := run(t, ok(`{}`))
 		require.ErrorIs(t, err, errAWSResponse)
 	})
+
+	t.Run("続きの token が残る応答は、宣言の alarm がそろっていても行を出さずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, ok(auditJSON(t, map[string]any{"MetricAlarms": gdAlarmSetBodies(auditAdmin, auditSecurity), "NextToken": "t2"})))
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.Contains(t, err.Error(), "続き")
+		assert.NotContains(t, out, "✅")
+		assert.NotContains(t, out, "❌")
+	})
+
+	for name, body := range map[string]map[string]any{
+		"metric alarm の名前が無い":   {"MetricAlarms": append(gdAlarmSetBodies(auditAdmin, auditSecurity), map[string]any{"Namespace": "AWS/S3"})},
+		"composite alarm の名前が空": {"MetricAlarms": gdAlarmSetBodies(auditAdmin, auditSecurity), "CompositeAlarms": []map[string]any{{"AlarmName": ""}}},
+		"log alarm の名前の欄が無い":    {"MetricAlarms": gdAlarmSetBodies(auditAdmin, auditSecurity), "LogAlarms": []map[string]any{{}}},
+	} {
+		t.Run(name+"なら、外した env の alarm が無いことの根拠にせず、行を出さずに errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			out, err := run(t, ok(auditJSON(t, body)))
+			require.ErrorIs(t, err, errAWSResponse)
+			assert.Contains(t, err.Error(), "名前の欠けた alarm")
+			assert.NotContains(t, out, "✅")
+			assert.NotContains(t, out, "❌")
+		})
+	}
 
 	t.Run("読めなければ errAWSFailed", func(t *testing.T) {
 		t.Parallel()
