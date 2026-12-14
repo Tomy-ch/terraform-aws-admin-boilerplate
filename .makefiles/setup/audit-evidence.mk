@@ -58,6 +58,6 @@ setup-audit-evidence-guardduty-replication-backfill-check:
 setup-audit-evidence-guardduty-retire-drain-check:
 	$(call SETUP_AUDIT_RUN,audit-guardduty-retire-drain-check, -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV")
 
-.PHONY: setup-audit-evidence-guardduty-retire-removal-check ## workload root が finding のアカウントを外した昇格の後: その env の複製の失敗と滞りの alarm が無く、残すアカウントの複製のルールと、名前の接頭辞で読んだ複製の alarm（ほかの alarm が無く、どれもそのルールの metric を見る）が宣言と一致し、外した env のほかの prefix がどれも複製のルールに運ばれる（PROFILE=<log-archive の read-only の profile> ENV=<外した env>）
+.PHONY: setup-audit-evidence-guardduty-retire-removal-check ## workload root が finding のアカウントを外した昇格の後: その env の複製の失敗と滞りの alarm が無く、残すアカウントの複製のルールと、名前の接頭辞で metric・composite・log の種類とも読んだ複製の alarm（ほかの alarm が無く、どれもそのルールの metric を見る）が宣言と一致し、外した env のほかの prefix がどれも複製のルールに運ばれる（PROFILE=<log-archive の read-only の profile> ENV=<外した env>）
 setup-audit-evidence-guardduty-retire-removal-check:
 	$(call SETUP_AUDIT_RUN,audit-guardduty-retire-removal-check, -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV")

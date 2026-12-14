@@ -151,16 +151,11 @@ func checkGuardDutyRetireRemoval(o options, c *client, w io.Writer) error {
 	v := withFindingAccounts(auditNamesFor(o.project, o.region, t.la, guarddutyLanding), t.accounts.findings)
 	r := newReport(w, "GuardDuty の finding のアカウント "+t.env+" を外した後の、GuardDuty の受けの Bucket の複製のルールと alarm")
 
-	gone, err := readMetricAlarms(c, v.landingBase+"-replication-"+t.id+"-failed", v.landingBase+"-replication-"+t.id+"-delayed")
-	if err != nil {
-		return err
-	}
-
-	r.check(len(gone) == 0, fmt.Sprintf("GuardDuty の %s の複製の失敗と滞りの alarm（2つの完全な名前）が無い（%d 件）", t.env, len(gone)))
+	gone := []string{v.landingBase + "-replication-" + t.id + "-failed", v.landingBase + "-replication-" + t.id + "-delayed"}
 
 	steps := []func() error{
+		func() error { return checkGuardDutyAlarmSet(c, r, v, t.env, gone) },
 		func() error { return checkLandingReplication(c, r, v) },
-		func() error { return checkGuardDutyAlarmSet(c, r, v) },
 		func() error {
 			return checkGuardDutyPrefixes(c, r, v, t.accounts.all[t.writer], retiredIDs(t.accounts.all, t.retired))
 		},
@@ -179,39 +174,81 @@ func checkGuardDutyRetireRemoval(o options, c *client, w io.Writer) error {
 // internal/landing/alarm.tf）。
 var replicationMetrics = map[string]string{"failed": "OperationsFailedReplication", "delayed": "ReplicationLatency"}
 
+// alarmSet は、describe-alarms が返す3つの種類の alarm。metric alarm のほかは名前だけを読む。
+type alarmSet struct {
+	Metric    *[]metricAlarm `json:"MetricAlarms"`
+	Composite *[]struct {
+		Name string `json:"AlarmName"`
+	} `json:"CompositeAlarms"`
+	Log *[]struct {
+		Name string `json:"AlarmName"`
+	} `json:"LogAlarms"`
+}
+
 // checkGuardDutyAlarmSet は、GuardDuty の受けの Bucket の複製の alarm を名前の接頭辞（<受けの Bucket の名前の頭>-replication-）で
-// すべて読み、宣言から組んだ v.replicationAlarms とちょうど一致し（残す finding のアカウントのほかの alarm が無く、欠けも
-// 重なりも無い）、各 alarm が名前のアカウントのルールの metric（AWS/S3、RuleId・SourceBucket・DestinationBucket）を見て、
-// 通知先が ops-notification の Topic だけであることを確かめる。
-func checkGuardDutyAlarmSet(c *client, r *report, v auditVault) error {
+// metric・composite・log の3つの種類とも読み、外した env（env）の2つの完全な名前 gone の alarm がどの種類にも無く、宣言から
+// 組んだ v.replicationAlarms のほかの alarm（metric でない alarm はすべて）が無く、宣言の各名前の metric alarm がただ1つ在り、
+// その alarm が名前のアカウントのルールの metric（AWS/S3、RuleId・SourceBucket・DestinationBucket）を見て、通知先が
+// ops-notification の Topic だけであることを確かめる。種類の欄が1つも無い応答は、無いことの根拠にせず errAWSResponse。
+func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone []string) error {
 	prefix := v.landingBase + "-replication-"
 
-	var resp struct {
-		Alarms *[]metricAlarm `json:"MetricAlarms"`
-	}
+	var resp alarmSet
 
-	if err := c.read(&resp, "cloudwatch", "describe-alarms", "--alarm-name-prefix", prefix, "--alarm-types", "MetricAlarm"); err != nil {
+	// 種類を指定しない読み取りは metric alarm だけを返す。
+	if err := c.read(&resp, "cloudwatch", "describe-alarms", "--alarm-name-prefix", prefix, "--alarm-types", "MetricAlarm", "CompositeAlarm", "LogAlarm"); err != nil {
 		return quietAWS("cloudwatch describe-alarms", err)
 	}
 
-	if resp.Alarms == nil {
-		return xerrors.Wrap(errAWSResponse, "cloudwatch describe-alarms: MetricAlarms がありません")
+	if resp.Metric == nil && resp.Composite == nil && resp.Log == nil {
+		return xerrors.Wrap(errAWSResponse, "cloudwatch describe-alarms: MetricAlarms・CompositeAlarms・LogAlarms のどれもありません")
 	}
 
-	extra := 0
+	var metrics []metricAlarm
+	if resp.Metric != nil {
+		metrics = *resp.Metric
+	}
 
-	for _, a := range *resp.Alarms {
+	var others []string
+
+	if resp.Composite != nil {
+		for _, a := range *resp.Composite {
+			others = append(others, a.Name)
+		}
+	}
+
+	if resp.Log != nil {
+		for _, a := range *resp.Log {
+			others = append(others, a.Name)
+		}
+	}
+
+	names := slices.Clone(others)
+	extra := len(others)
+
+	for _, a := range metrics {
+		names = append(names, a.Name)
+
 		if !slices.Contains(v.replicationAlarms, a.Name) {
 			extra++
 		}
 	}
 
-	r.check(extra == 0, fmt.Sprintf("GuardDuty の複製の alarm に、残す finding のアカウントのほかの alarm が無い（%d 件）", extra))
+	left := 0
+
+	for _, n := range names {
+		if slices.Contains(gone, n) {
+			left++
+		}
+	}
+
+	r.check(left == 0, fmt.Sprintf("GuardDuty の %s の複製の失敗と滞りの alarm（2つの完全な名前）が、どの種類にも無い（%d 件）", env, left))
+	r.check(extra == 0, fmt.Sprintf("GuardDuty の複製の alarm に、残す finding のアカウントの metric alarm のほかの alarm が無い（%d 件）", extra))
 
 	for i, name := range v.replicationAlarms {
 		var got []metricAlarm
 
-		for _, a := range *resp.Alarms {
+		for _, a := range metrics {
 			if a.Name == name {
 				got = append(got, a)
 			}
