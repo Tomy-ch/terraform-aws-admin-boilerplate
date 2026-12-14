@@ -913,7 +913,7 @@
     },
     "deployment_identity_wildcard_allows": {
       "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"],
-      "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4"],
+      "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4", "C3"],
       "groups_in_progress": ["4", "5", "6", "7", "8", "9", "11", "12"],
       "statements": [
         { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingBuckets", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
@@ -965,12 +965,12 @@
         { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadConfigAggregatorTags", "roots": ["env-security-identity"], "basis": "直す途中（群5）" },
         { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadFindingPublishingDestinations", "roots": ["env-security-identity"], "basis": "直す途中（群5）" },
         { "address": "aws_iam_policy.workload", "sid": "ManageAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.workload_2", "sid": "ManageConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
+        { "address": "aws_iam_policy.workload_2", "sid": "ManageConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
         { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadAlarms", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
         { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadLogDeliveries", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
         { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadLogGroups", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
         { "address": "aws_iam_policy.workload_read", "sid": "ReadAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.workload_read", "sid": "ReadConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
+        { "address": "aws_iam_policy.workload_read", "sid": "ReadConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
         { "address": "aws_iam_policy.workload_read_2", "sid": "DescribeWorkloadMetricFilters", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
         { "address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadAlarms", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
         { "address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadLogs", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
