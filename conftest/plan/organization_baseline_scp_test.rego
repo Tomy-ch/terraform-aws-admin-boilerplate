@@ -217,6 +217,9 @@ other_statement := baseline_statement("DenyBaselineStop", baseline_other_actions
 
 config_statement := baseline_statement("DenyBaselineConfigStop", baseline_config_actions, array.concat(apply_roles("tabp"), [config_role]))
 
+# 既定の VPC と既定の subnet の作成は、主体の例外を持たない3つ目の文で拒む（account-baseline/ADR-0201 決定7）。
+default_vpc_statement := {"Sid": "DenyDefaultVpcCreation", "Effect": "Deny", "Action": ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"], "Resource": "*"}
+
 change(address, type, after) := {"address": address, "type": type, "change": {"actions": ["create"], "after": after, "after_unknown": {}}}
 
 bg_pattern := "arn:aws:iam::*:role/break-glass/tabp-break-glass"
@@ -229,7 +232,7 @@ valid_docs := {
 	"deny-state-write": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": ["s3:PutObject*"], "Resource": "arn:aws:s3:::tabp-*-tfstate-*/*", "Condition": {"ArnNotLike": {"aws:PrincipalArn": ["arn:aws:iam::*:role/tabp-dev-ci-apply", bg_pattern]}}}]},
 	"protect-governance-roles": {"Type": "SERVICE_CONTROL_POLICY", "Statement": array.concat([governance_roles_base], identity_center_statements)},
 	"deny-guardduty-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": ["guardduty:DeleteDetector"], "Resource": "*"}]},
-	"deny-baseline-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [other_statement, config_statement]},
+	"deny-baseline-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [other_statement, config_statement, default_vpc_statement]},
 	"deny-enable-region": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [enable_region_statement, unused_statement]},
 	"protect-log-vault": {"Type": "SERVICE_CONTROL_POLICY", "Statement": vault_statements},
 	"data-perimeter-prod-resources": {"Type": "SERVICE_CONTROL_POLICY", "Statement": [{"Effect": "Deny", "Action": "*", "Resource": "*", "Condition": {"ForAnyValue:StringLike": {"aws:ResourceOrgPaths": concat("", [prod_path, "*"])}}}]},
@@ -1009,10 +1012,17 @@ test_violation_enable_region_other_action if {
 	fixture.has("[PLAN-ORG-09] deny-enable-region", p.deny) with input as plan_with(docs, valid_attachments) with data.policy_plan as pp(decl)
 }
 
-# deny-baseline-stop の負例は、正しい2文の1箇所だけを変え、PLAN-ORG-09 の deny-baseline-stop の違反の集合を完全一致で見る。
+# deny-baseline-stop の負例は、例外を持つ正しい2文の1箇所だけを変え、PLAN-ORG-09 の deny-baseline-stop の違反の集合を完全一致で
+# 見る。既定の VPC の作成の文は、文書を組むときに後ろへ足す（その文の負例は baseline_raw で組む）。
 valid_statements := [other_statement, config_statement]
 
-baseline_docs(statements) := object.union(valid_docs, {"deny-baseline-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": statements}})
+baseline_docs(statements) := baseline_raw_docs(array.concat(statements, [default_vpc_statement]))
+
+baseline_raw_docs(statements) := object.union(valid_docs, {"deny-baseline-stop": {"Type": "SERVICE_CONTROL_POLICY", "Statement": statements}})
+
+baseline_raw_rcs(statements) := array.concat(array.concat(base, [policy(k, d) | some k, d in baseline_raw_docs(statements)]), valid_attachments)
+
+baseline_raw_violations(statements) := baseline_msgs(baseline_raw_rcs(statements), decl)
 
 baseline_rcs(statements) := array.concat(array.concat(base, [policy(k, d) | some k, d in baseline_docs(statements)]), valid_attachments)
 
@@ -1031,7 +1041,7 @@ baseline_after(statements) := {
 	"id": "p-deny-baseline-stop",
 	"name": "tabp-deny-baseline-stop",
 	"type": "SERVICE_CONTROL_POLICY",
-	"content": json.marshal({"Version": "2012-10-17", "Statement": statements}),
+	"content": json.marshal({"Version": "2012-10-17", "Statement": array.concat(statements, [default_vpc_statement])}),
 }
 
 sandbox_account(after) := change(sandbox_address, "aws_organizations_account", after)
@@ -1054,7 +1064,7 @@ exception_wants := ["メンバーの env の CI の apply の role", "メンバ�
 
 expected_exceptions := [{v | some v in apply_roles("tabp")}, ({v | some v in apply_roles("tabp")} | {config_role})]
 
-r1(n) := sprintf("[PLAN-ORG-09] deny-baseline-stop の文が %d つです。Config の Action の文と、そのほかの Action の文の2つだけにしてください", [n])
+r1(n) := sprintf("[PLAN-ORG-09] deny-baseline-stop の文が %d つです。Config の Action の文と、そのほかの Action の文と、既定の VPC の作成の文の3つだけにしてください", [n])
 
 r2(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の key が Sid・Effect・Action・Resource・Condition の5つではありません", [i])
 
@@ -1305,12 +1315,12 @@ test_violation_baseline_stop_exception_elements if {
 test_violation_baseline_stop_third_statement if {
 	third := baseline_statement("DenyBaselineConfigStopAgain", baseline_config_actions, apply_roles("tabp"))
 	got := baseline_violations([other_statement, config_statement, third])
-	got == {r1(3), r_exception(2, 1, set(), {config_role})} | {r8(a) | some a in lower_set(baseline_config_actions)}
+	got == {r1(4), r_exception(2, 1, set(), {config_role})} | {r8(a) | some a in lower_set(baseline_config_actions)}
 }
 
 test_violation_baseline_stop_single_statement if {
 	got := baseline_violations([baseline_statement("DenyBaselineStop", baseline_actions, apply_roles("tabp"))])
-	got == {r1(1), r5(0)}
+	got == {r1(2), r5(0)}
 }
 
 test_violation_baseline_stop_sandbox_not_declared if {
@@ -1361,7 +1371,7 @@ test_violation_baseline_stop_no_statements if {
 	every content in [json.marshal({"Version": "2012-10-17", "Statement": []}), json.marshal({"Version": "2012-10-17"})] {
 		got := baseline_deny(baseline_content_rcs(content), decl)
 		"[PLAN-ORG-00] policy deny-baseline-stop が文を持ちません" in got
-		baseline_subset(got) == {r1(0)} | {r7(a) | some a in lower_set(baseline_actions)}
+		baseline_subset(got) == ({r1(0)} | {r7(a) | some a in lower_set(baseline_actions)}) | {r7(a) | some a in lower_set(default_vpc_statement.Action)}
 	}
 }
 
@@ -2815,4 +2825,36 @@ test_violation_extra_raw_name_target_kept_with_mark if {
 		some m in msgs
 		contains(m, sprintf("%s（付け先の ID として解けない）", [name]))
 	}
+}
+
+# --- 既定の VPC の作成の文（account-baseline/ADR-0201 決定7） ---
+
+r_dv_keys(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（既定の VPC の作成）の key が Sid・Effect・Action・Resource の4つではありません。条件で主体を外さないでください", [i])
+
+test_violation_default_vpc_statement_missing if {
+	got := baseline_raw_violations(valid_statements)
+	got == {r1(2), r7("ec2:createdefaultsubnet"), r7("ec2:createdefaultvpc")}
+}
+
+test_violation_default_vpc_statement_with_exception if {
+	excepted := object.union(default_vpc_statement, {"Condition": {"ArnNotLike": {"aws:PrincipalArn": apply_roles("tabp")}}})
+	got := baseline_raw_violations(array.concat(valid_statements, [excepted]))
+	got == {r_dv_keys(2)}
+}
+
+test_violation_default_vpc_statement_action_missing if {
+	got := baseline_raw_violations(array.concat(valid_statements, [set_key(default_vpc_statement, "Action", ["ec2:CreateDefaultVpc"])]))
+	got == {
+		sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[2]（既定の VPC の作成 の Action）の Action が、account-baseline/ADR-0201 決定1 の一覧と一致しません（余分 %v、不足 %v）", [set(), {"ec2:createdefaultsubnet"}]),
+		r7("ec2:createdefaultsubnet"),
+	}
+}
+
+test_violation_default_vpc_action_in_excepted_statement if {
+	got := baseline_raw_violations([with_actions(other_statement, array.concat(baseline_other_actions, ["ec2:CreateDefaultVpc"])), config_statement, default_vpc_statement])
+	got == {r5(0), r8("ec2:createdefaultvpc")}
+}
+
+test_pass_default_vpc_statement_first if {
+	baseline_clean(baseline_raw_rcs([default_vpc_statement, other_statement, config_statement]))
 }
