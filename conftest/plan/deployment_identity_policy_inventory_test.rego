@@ -505,3 +505,12 @@ test_violation_image_registry_roles_page_2_outside_env if {
 test_pass_image_registry_roles_page_2_in_env if {
 	count(env_messages(array.concat(roles_rcs, [policy("image_registry_roles[\"roles-2\"]")]), roles_decl, "dev")) == 0
 }
+
+# 実際の宣言と同じく1枚目を4つの env に載せると、どの env でも2枚目と3枚目を置ける。
+test_pass_image_registry_roles_pages_in_all_envs if {
+	envs := ["dev", "stg", "prd", "sandbox"]
+	d := object.union(roles_decl, {"env_only_policies": {e: [manage_2, boundary_read, roles_pages[0]] | some e in envs}})
+	every e in envs {
+		count(env_messages(array.concat(roles_rcs, [policy("image_registry_roles[\"roles-2\"]"), policy("image_registry_roles[\"roles-3\"]")]), d, e)) == 0
+	}
+}

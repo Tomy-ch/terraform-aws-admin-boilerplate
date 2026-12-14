@@ -2072,5 +2072,9 @@ test_violation_image_registry_role_pattern_without_name_boundaries if {
 test_violation_image_registry_name_boundary_other_repository if {
 	bad := name_boundary_rc("app", name_allow("web"))
 	msgs := name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("app")), [bad]))
-	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-app の boundary）の Allow が、論理名 app の repository の外の", [name_boundary_address("app")]), msgs)
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-app の boundary）の Allow が、論理名 app の repository（provider の region とこのアカウント）の外の", [name_boundary_address("app")]), msgs)
+	every r in ["arn:aws:ecr:us-east-1:123456789012:repository/tabp-admin/app", "arn:aws:ecr:ap-northeast-1:999999999999:repository/tabp-admin/app"] {
+		other := name_boundary_rc("app", [{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-app の boundary）の Allow が、論理名 app の repository（provider の region とこのアカウント）の外の %s", [name_boundary_address("app"), r]), name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("app")), [other])))
+	}
 }
