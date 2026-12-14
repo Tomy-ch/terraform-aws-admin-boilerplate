@@ -1118,15 +1118,31 @@ func Test_passesAuditReader(t *testing.T) {
 		attr *hclsyntax.Attribute
 		want bool
 	}{
-		"argument が無い":   {nil, false},
-		"リテラルの null":     {attrOf(t, `a = null`), false},
-		"リテラルの ID":       {attrOf(t, `a = "333333333333"`), true},
-		"local を引く式":     {attrOf(t, `a = local.account_ids["security"]`), true},
-		"null を返しうる条件の式": {attrOf(t, `a = var.on ? "333333333333" : null`), true},
+		"argument が無い":                 {nil, false},
+		"リテラルの null":                   {attrOf(t, `a = null`), false},
+		"12桁の ID のリテラル":                {attrOf(t, `a = "333333333333"`), true},
+		"local.account_ids の env を引く式": {attrOf(t, `a = local.account_ids["security"]`), true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, passesAuditReader(c.attr))
+
+			got, err := passesAuditReader(c.attr)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, src := range map[string]string{
+		"null を返しうる条件の式":      `a = var.on ? "333333333333" : null`,
+		"ほかの local を引く式":      `a = local.reader`,
+		"12桁でないリテラル":          `a = "33333333333"`,
+		"env の名前でない key で引く式": `a = local.account_ids["Security!"]`,
+	} {
+		t.Run(name+"なら errDeclShape", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := passesAuditReader(attrOf(t, src))
+			require.ErrorIs(t, err, errDeclShape)
 		})
 	}
 }
@@ -1418,6 +1434,36 @@ func Test_landingWriter_retryDescription(t *testing.T) {
 
 func Test_checkAuditVault(t *testing.T) {
 	t.Parallel()
+
+	t.Run("audit_reader_account_id を渡し、保管庫に調査用の role の読み取りの2文が在れば通す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = local.account_ids["security"]`)
+		sids := auditSids()
+		sids["ReaderList"], sids["ReaderGet"] = "Allow", "Allow"
+		err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(newFakeAWS(t, with(vaultResponses(t), getPolicy, policyWith(t, sids)))), &out)
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), "✅ 保管庫の Bucket Policy に宣言に無い文が無い")
+	})
+
+	t.Run("audit_reader_account_id を渡さないのに、保管庫に調査用の role の読み取りの文が残れば、宣言に無い文として NG", func(t *testing.T) {
+		t.Parallel()
+
+		for _, root := range []string{
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`),
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = null`),
+		} {
+			var out bytes.Buffer
+
+			sids := auditSids()
+			sids["ReaderList"], sids["ReaderGet"] = "Allow", "Allow"
+			err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(newFakeAWS(t, with(vaultResponses(t), getPolicy, policyWith(t, sids)))), &out)
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out.String(), "❌ 保管庫の Bucket Policy に宣言に無い文が無い（ReaderGet・ReaderList）")
+		}
+	})
 
 	t.Run("すべてそろえば通す", func(t *testing.T) {
 		t.Parallel()

@@ -227,7 +227,13 @@ func readAuditDecl(o options) (auditDecl, error) {
 	d := auditDecl{days: int(n), configSources: sources}
 
 	vaultNames := []string{"deny_statements", "cloudtrail_statements"}
-	if passesAuditReader(attrs["audit_reader_account_id"]) {
+
+	reader, err := passesAuditReader(attrs["audit_reader_account_id"])
+	if err != nil {
+		return auditDecl{}, err
+	}
+
+	if reader {
 		vaultNames = append(vaultNames, "reader_statements")
 	}
 
@@ -404,16 +410,29 @@ func configSourceEnvs(body *hclsyntax.Body) ([]string, error) {
 }
 
 // passesAuditReader は、module の audit_reader_account_id を渡しているか。argument が無いか、リテラルの null なら
-// 渡していない。保管庫の Bucket Policy は、渡したときだけ調査用の role の読み取りの文（reader_statements）を持つ
-// （usecases/audit-evidence/internal/archive-bucket/policy.tf）。
-func passesAuditReader(attr *hclsyntax.Attribute) bool {
+// 渡していない。12桁の ID のリテラルか local.account_ids["<env>"] なら渡している。保管庫の Bucket Policy は、渡した
+// ときだけ調査用の role の読み取りの文（reader_statements）を持つ（usecases/audit-evidence/internal/archive-bucket/policy.tf）。
+// 実行時に null になりうる式（条件式など）は有無を決められないので errDeclShape。
+func passesAuditReader(attr *hclsyntax.Attribute) (bool, error) {
 	if attr == nil {
-		return false
+		return false, nil
+	}
+
+	if _, ok := accountIDsLocalEnv(attr.Expr); ok {
+		return true, nil
 	}
 
 	v, diags := attr.Expr.Value(nil)
 
-	return diags.HasErrors() || !v.IsNull()
+	switch {
+	case diags.HasErrors() || !v.IsWhollyKnown():
+	case v.IsNull():
+		return false, nil
+	case v.Type() == cty.String && accountID.MatchString(v.AsString()):
+		return true, nil
+	}
+
+	return false, xerrors.Wrap(errDeclShape, "module "+auditModule+" の audit_reader_account_id が、null・12桁の ID のリテラル・local.account_ids[\"<env>\"] のどれでもありません")
 }
 
 // readPolicySids は、Bucket Policy の locals の names の文の、配信元ごとでない文の Sid と Effect を読む。文は Sid か

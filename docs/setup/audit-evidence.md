@@ -21,7 +21,7 @@ log-archive のアカウントの証跡の保管庫と Config の受けの Bucke
 
 1. log-archive の profile で、保管庫を確かめる。入口は次を1行ずつ `✅`・`❌` で出す
    - Object Lock が有効で、既定の保持が COMPLIANCE・`env/log-archive/main.tf` の `retention_days` の日数であること
-   - Bucket Policy の文の Sid と Effect が、`usecases/audit-evidence/internal/archive-bucket/policy.tf` の文（TLS と削除と保持の Deny、Config の受けの Bucket から届く prefix の外への複製の Deny、CloudTrail の Allow と、`env/log-archive/main.tf` の module が `audit_reader_account_id` を渡すときだけ security の調査用の role の読み取りの Allow）とちょうど一致すること。Config の文は保管庫に無い。文の Action・Principal・Condition は見ない（plan の Policy Test が見る）
+   - Bucket Policy の文の Sid と Effect が、`usecases/audit-evidence/internal/archive-bucket/policy.tf` の文（TLS と削除と保持の Deny、Config の受けの Bucket から届く prefix の外への複製の Deny、CloudTrail の Allow と、`env/log-archive/main.tf` の module が `audit_reader_account_id` に12桁の ID のリテラルか `local.account_ids["<env>"]` を渡すときだけ security の調査用の role の読み取りの Allow）とちょうど一致すること。`audit_reader_account_id` が無いかリテラルの `null` なら読み取りの文を期待せず、ほかの式（実行時に `null` になりうる条件式など）なら確認を始めずに止まる。Config の文は保管庫に無い。文の Action・Principal・Condition は見ない（plan の Policy Test が見る）
    - 配信の途絶の alarm がただ1つで ALARM（書き手の配信の前なので）、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけであること。apply の直後は、最初の評価（1時間）まで INSUFFICIENT_DATA でありうるので、そのときは時間を置いて実行し直す
    - アクセスログの delivery がただ1つで、Log Group へ送ること
    - `env/log-archive/main.tf` の `config_source_envs` が空でなければ、Config の受けの Bucket（`<project>-log-archive-audit-cfg-<アカウント ID>-<region>-an`）について次も出す（空なら受けの Bucket を読まない）
