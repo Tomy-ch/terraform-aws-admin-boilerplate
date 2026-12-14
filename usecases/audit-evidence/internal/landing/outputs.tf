@@ -16,3 +16,8 @@ output "batch_replication_role_arn" {
   description = "複製に失敗した版を運ぶ S3 Batch Replication の job に渡す role の ARN。"
   value       = aws_iam_role.batch_replication.arn
 }
+
+output "role_permissions_boundaries" {
+  description = "複製の role と Batch Replication の role に付けた permissions boundary の ARN（この順）。呼び出し側のテストが、組ごとの boundary の配線を読む。"
+  value       = [aws_iam_role.replication.permissions_boundary, aws_iam_role.batch_replication.permissions_boundary]
+}
