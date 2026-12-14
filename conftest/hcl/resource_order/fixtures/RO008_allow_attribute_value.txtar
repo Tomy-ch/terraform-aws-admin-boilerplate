@@ -1,0 +1,9 @@
+-- m/main.tf --
+variable "service" {
+  type = object({ grant = string })
+}
+
+module "s3" {
+  source       = "../s3"
+  create_after = var.service.grant
+}

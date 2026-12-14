@@ -374,3 +374,18 @@ run "audit_evidence_sources_from_shared_ids" {
   }
 }
 
+# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
+# 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
+run "no_service_provisioning" {
+  command = plan
+
+  assert {
+    condition = (
+      module.deployment_identity.service_role_arns == null && module.deployment_identity.service_handoff == null &&
+      module.deployment_identity.service_provisioning_grant == null && module.state_backend.service_bucket_names == null &&
+      module.state_backend.service_key_alias_names == null && module.state_backend.service_state_key_arn == null &&
+      module.state_backend.service_output_key_arn == null
+    )
+    error_message = "log-archive の identity root に、払い出しの構成物があります。"
+  }
+}

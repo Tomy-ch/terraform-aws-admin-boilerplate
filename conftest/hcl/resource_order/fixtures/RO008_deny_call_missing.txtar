@@ -1,0 +1,4 @@
+-- m/main.tf --
+variable "grant" {
+  type = string
+}

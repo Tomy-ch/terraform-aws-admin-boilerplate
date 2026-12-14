@@ -35,6 +35,8 @@ Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tal
 | `RT105` | workload root が、`workload_bound` で別の env に縛った usecase を呼ぶ | 宣言した env の workload root（`env/<env>/`）から呼ぶ |
 | `RT301` | 宣言 `shared_locals` の root のトップレベルの locals に、名前がちょうど1つでない（無い、2つ以上ある）。値が種類のリテラルでない（`env` は env の名前の文字列、`env_list` は重複の無い env の名前の空でない配列、`name_list` は重複の無い、小文字・数字・ハイフンの20文字以内の論理名の配列で空でよい。参照・関数の呼び出しを含む値はリテラルでない）。値の字面が root の間で違う（配列は順序も見る） | 宣言の root の locals を同じ字面にそろえる |
 | `RT302` | 宣言 `local_arguments` の root に、名前の合う `module` block がちょうど1つでない。その引数が無いか、`local.<名前>` の参照そのもの（関数・添字・変換・リテラルを含まない）でない | 引数に local をそのまま渡す |
+| `RT401` | 払い出しの2つの usecase（宣言 `service_provisioning` の `backend`・`identity`）を呼ぶ identity root の `provision_service` が、参照や関数の呼び出しを含まない値として、宣言の `envs` の env で `true`、ほかで `false` になっていない（定数の式は hcl-input が値に畳むので、字面ではなく値を見る。deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定10） | 宣言の env の identity root では `provision_service = true`、ほかでは `false` を書く |
+| `RT402` | identity root が払い出しの2つの usecase をそれぞれちょうど1回呼ばない。宣言の `envs` の identity root で、`identity` の usecase の `service` の `bucket_names`・`key_alias_names` が同じ root の `backend` の usecase の出力 `service_bucket_names`・`service_key_alias_names` の、`backend` の usecase の `service` の `provisioning_grant` が同じ root の `identity` の usecase の出力 `service_provisioning_grant` の、ただ1つの参照でない。`service` がリテラルでない key を持つ（deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定6） | 同じ root の出力を1回だけ参照する |
 | `RT201` | root の backend が1つでない、`backend.tf` に無い、`s3` でない、`cloud` block が在る | root の `backend.tf` に `backend "s3"` を1つ置く |
 | `RT202` | backend の `key` が決定7 の値（identity root は `identity/terraform.tfstate`、workload root は `workload/terraform.tfstate`）のリテラルでない | 決定7 の値を書く |
 | `RT203` | `use_lockfile` が真偽値のリテラル `true` でない（無い、`false`、文字列、式）（決定8） | `use_lockfile = true` を書く |
@@ -72,6 +74,10 @@ apply の job と Pull Request の必須検査が両方の検査を走らせる�
   - log-archive の workload root と identity root が、audit-evidence の送信元の env（`config_source_envs`）を同じ字面で持つこと（deployment-identity/ADR-0201 決定15）
   - dev・stg・prd・sandbox の workload root と identity root が、image-registry の repository の論理名（`image_registry_repositories`）を同じ字面で持つこと（deployment-identity/ADR-0201 決定13）
 - `local_arguments`（任意。在れば空でない配列）: root の `module` の引数に local をそのまま渡すべき組。組の `dirs` は root のディレクトリ、`module` は module の名前、`argument` は引数の名前、`local` は渡す local の名前。`shared_locals` が字面の一致を見る local を、引数が変換も除外もせずに受けることを `RT302` が見る。dev・stg・prd・sandbox の identity root が `deployment_identity` の `image_registry_repositories` に local をそのまま渡すこと（deployment-identity/ADR-0201 決定13）。宣言から外したときに黙って比べなくならないよう、その env の identity root のテスト（`tests/imports.tftest.hcl`）がこの宣言と `shared_locals` の組を名指して見る。workload root の側は、`image-registry` の repository のキーが local と同じ集合であることを、その env の `tests/image_registry_wiring.tftest.hcl` が見る
+
+- `service_provisioning`（必須）: サービス基盤のリポジトリへ払い出す env（`envs`）と、払い出しの真偽値と名前と付与の識別子を渡し合う
+  2つの bootstrap の usecase（`backend` は state-backend、`identity` は deployment-identity）。`RT401`・`RT402` が見る。宣言から消すと、
+  `RT401`・`RT402` が何も見ないまま通らないよう `RT001` で落とす。`envs` の identity root の実在は `RT004` が見る
 
 この宣言は Rego のほかに、CI の identity root の plan の入口と apply の入口の段 `ci-bootstrap-close`（`scripts/lib/bootstrapclose`）も読む。
 管理アカウントの env と `bootstrap` の usecase から、立ち上げを閉じる `removed` block の `from` を解く。`bootstrap` と

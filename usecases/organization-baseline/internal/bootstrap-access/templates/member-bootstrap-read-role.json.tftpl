@@ -77,6 +77,19 @@ ${jsonencode({
                 Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
                 Resource = { "Fn::Sub" = "arn:$${AWS::Partition}:iam::$${AWS::AccountId}:policy/${project}-*-ci-*" }
               },
+              {
+                Sid      = "ReadServiceContract"
+                Effect   = "Allow"
+                Action   = ["ssm:GetParameter", "ssm:ListTagsForResource"]
+                Resource = { "Fn::Sub" = "arn:$${AWS::Partition}:ssm:$${AWS::Region}:$${AWS::AccountId}:parameter/${project}/deployment-identity/service-contract" }
+              },
+              {
+                Sid       = "DescribeServiceContract"
+                Effect    = "Allow"
+                Action    = "ssm:DescribeParameters"
+                Resource  = "*"
+                Condition = { StringEquals = { "aws:RequestedRegion" = { Ref = "AWS::Region" } } }
+              },
             ]
           }
         }]
