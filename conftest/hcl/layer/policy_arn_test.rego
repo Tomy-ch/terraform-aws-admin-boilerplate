@@ -94,6 +94,16 @@ test_LY309_deny_local_conditional if {
 	ly309_denied("LY309_deny_local_conditional", "参照 var.on / 値を決められない式 conditional")
 }
 
+# for の中は辿らない。反復変数 e を外の参照に数えれば「参照 e」が、for の中のリテラルを数えれば「リテラル」が加わって落ちる。
+test_LY309_deny_local_for if {
+	ly309_denied("LY309_deny_local_for", "参照 var.names / 値を決められない式 for")
+}
+
+# 関数の引数の中も辿らない。引数のリテラルを数えれば「リテラル」が加わって落ちる。
+test_LY309_deny_call_with_literal_arg if {
+	ly309_denied("LY309_deny_call_with_literal_arg", "参照 var.name / 値を決められない式 format()")
+}
+
 test_LY309_deny_for_each_mixed_literal if {
 	ly309_denied("LY309_deny_for_each_mixed_literal", `リテラル "arn:aws:iam::123456789012:policy/x"`)
 }
@@ -126,13 +136,22 @@ test_LY309_deny_each_index_on_derived_for_each if {
 	ly309_denied("LY309_deny_each_index_on_derived_for_each", "値を決められない式 indexed_traversal")
 }
 
+test_LY309_deny_each_index_on_local_for_each if {
+	ly309_denied("LY309_deny_each_index_on_local_for_each", "値を決められない式 indexed_traversal")
+}
+
 # 添字の参照を値に使わず、括弧の object の別の属性を返す式は、同じ参照を持っても例外に当たらない。
 test_LY309_deny_each_index_with_object_selector if {
 	ly309_denied("LY309_deny_each_index_with_object_selector", "値を決められない式 relative_traversal")
 }
 
 test_LY309_deny_each_index_on_policy_in_other_module if {
-	ly309_denied("LY309_deny_each_index_on_policy_in_other_module", "参照 aws_iam_policy.p")
+	ly309_denied("LY309_deny_each_index_on_policy_in_other_module", "参照 aws_iam_policy.p / 値を決められない式 indexed_traversal")
+}
+
+# policy が for_each を持たなければ、each.key はその instance のキーではないので例外に当たらない。
+test_LY309_deny_each_index_on_policy_without_for_each if {
+	ly309_denied("LY309_deny_each_index_on_policy_without_for_each", "値を決められない式 indexed_traversal")
 }
 
 test_LY309_deny_each_index_on_other_resource_type if {

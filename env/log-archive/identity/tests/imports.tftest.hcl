@@ -309,7 +309,6 @@ run "iam_import_ids" {
   assert {
     condition = local.boundary_policy_arns == {
       "ops-notification" = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-ops-notification"
-      "audit-evidence"   = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-audit-evidence"
     }
     error_message = "取り込む boundary の policy の ARN が、deployment-identity の命名と一致しません。"
   }
@@ -380,24 +379,21 @@ run "audit_evidence_sources_from_shared_ids" {
 # GuardDuty の finding の所属アカウントの集合は、deployment-identity が複製の alarm の権限と boundary を組み、workload root が
 # audit-evidence の複製の rule と alarm を組む。どちらの root も、同じ共有の ID の一覧と管理アカウントの ID の対応から、自分の
 # guardduty_retired_envs の env を除いて引くことを、両方の root の字面で見る（terraform test は別の root の値を読めない）。
-# 2つの退役の一覧の形と包含と、共有の一覧の data source の lifecycle の postcondition の形（block の数と condition の関数・参照）は、
-# conftest/hcl/root の RT303 が構文で見る。
+# 2つの退役の一覧の形と包含と、共有の一覧の data source の lifecycle の postcondition の形（block の数と、for の中を含む condition の
+# 式の木と参照）は、conftest/hcl/root の RT303 が構文で見る。
 run "guardduty_finding_accounts_match_workload_root" {
   command = plan
 
-  # 字面はコメント（/* */・#・//）を除いてから見る。RT303 が見ない postcondition の for の中の式（共有の一覧の JSON のキーに
-  # 在ること）は、字面がちょうど1回在ることだけを見る（terraform test は root の local を差し替えられず、空でない一覧の plan で
-  # 確かめられない）。
+  # 字面はコメント（/* */・#・//）を除いてから見る。
   assert {
     condition = alltrue([
       for f in [for raw in [file("main.tf"), file("../main.tf")] : replace(replace(raw, "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", "")] : (
         length(regexall("(?m)^\\s*account_ids\\s*=\\s*merge\\(jsondecode\\(data\\.aws_ssm_parameter\\.account_ids\\.insecure_value\\), \\{ admin = data\\.aws_organizations_organization\\.this\\.master_account_id \\}\\)\\s*$", f)) == 1 &&
         length(regexall("(?m)^\\s*guardduty_finding_account_ids\\s*=\\s*toset\\(\\[for e, id in local\\.account_ids : id if !contains\\(local\\.guardduty_retired_envs, e\\)\\]\\)\\s*$", f)) == 1 &&
-        length(regexall("\\[for e in local\\.guardduty_retired_envs : contains\\(keys\\(jsondecode\\(self\\.insecure_value\\)\\), e\\)\\]", f)) == 1 &&
         length(regexall("organization-baseline/account-ids\"", f)) == 1
       )
     ]) && length(regexall("(?m)^\\s*finding_account_ids\\s*=\\s*local\\.guardduty_finding_account_ids\\s*$", replace(replace(file("../main.tf"), "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", ""))) == 1 && local.guardduty_finding_account_ids == toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
-    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、postcondition の for の中で退役の env が一覧のキーに在ることを見ていないか、workload root が audit-evidence にその local を渡していません。"
+    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、workload root が audit-evidence にその local を渡していません。"
   }
 
   # 共有の一覧は、管理アカウント（mock の 999999999999）の parameter を完全な ARN で読む。workload root の同じ照合は

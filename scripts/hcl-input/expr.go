@@ -18,10 +18,12 @@ const (
 	exprTraversal = "traversal"
 	exprTuple     = "tuple"
 	exprObject    = "object"
+	exprFor       = "for"
 	exprOther     = "other"
 )
 
-// expr は式の構文の木です。other は子を持たず、中の参照は属性の refs が持ちます。
+// expr は式の構文の木です。other は子を持たず、中の参照は属性の refs が持ちます。for の反復変数は、for の中で
+// 根がその名前の traversal として現れ、属性の refs には入りません。
 type expr struct {
 	Kind   string     `json:"kind"`
 	Value  any        `json:"value,omitempty"`
@@ -33,6 +35,19 @@ type expr struct {
 	Steps  []step     `json:"steps,omitempty"`
 	Items  []exprItem `json:"items,omitempty"`
 	Syntax string     `json:"syntax,omitempty"`
+	For    *forExpr   `json:"-"`
+}
+
+// forExpr は for 式です。KeyVar は反復変数のキーの名前（無ければ空）、Key は object の for のキーの式（tuple の
+// for は nil）、Cond は if の式（無ければ nil）、Group は値の後の `...` です。
+type forExpr struct {
+	KeyVar     string
+	ValueVar   string
+	Collection expr
+	Key        *expr
+	Value      expr
+	Cond       *expr
+	Group      bool
 }
 
 type exprItem struct {
@@ -64,6 +79,18 @@ func (e expr) MarshalJSON() ([]byte, error) {
 		m["items"] = items
 	case exprObject:
 		m["items"] = append([]exprItem{}, e.Items...)
+	case exprFor:
+		f := e.For
+		if f == nil {
+			f = &forExpr{}
+		}
+		m["key_var"] = f.KeyVar
+		m["value_var"] = f.ValueVar
+		m["collection"] = f.Collection
+		m["key"] = f.Key
+		m["value"] = f.Value
+		m["cond"] = f.Cond
+		m["group"] = f.Group
 	case exprOther:
 		m["syntax"] = e.Syntax
 	}
@@ -133,6 +160,8 @@ func exprOf(e hclsyntax.Expression) (expr, error) {
 		}
 
 		return expr{Kind: exprObject, Items: items}, nil
+	case *hclsyntax.ForExpr:
+		return forOf(e)
 	case *hclsyntax.ObjectConsKeyExpr:
 		// 括弧の無い名前のキーは参照を持たないので、上の literal で返る。ここに来るのは参照を持つキーである。
 		return exprOf(e.Wrapped)
@@ -142,6 +171,38 @@ func exprOf(e hclsyntax.Expression) (expr, error) {
 	}
 
 	return expr{}, xerrors.Wrapf(errUnknownExpression, "%s: %T", e.Range(), e)
+}
+
+// forOf は for 式を写します。キーと条件の式は、書いたときだけ持ちます。
+func forOf(e *hclsyntax.ForExpr) (expr, error) {
+	f := &forExpr{KeyVar: e.KeyVar, ValueVar: e.ValVar, Group: e.Group}
+	var err error
+	if f.Collection, err = exprOf(e.CollExpr); err != nil {
+		return expr{}, err
+	}
+	if f.Key, err = optExprOf(e.KeyExpr); err != nil {
+		return expr{}, err
+	}
+	if f.Value, err = exprOf(e.ValExpr); err != nil {
+		return expr{}, err
+	}
+	if f.Cond, err = optExprOf(e.CondExpr); err != nil {
+		return expr{}, err
+	}
+
+	return expr{Kind: exprFor, For: f}, nil
+}
+
+func optExprOf(e hclsyntax.Expression) (*expr, error) {
+	if e == nil {
+		return nil, nil
+	}
+	v, err := exprOf(e)
+	if err != nil {
+		return nil, err
+	}
+
+	return &v, nil
 }
 
 func exprsOf(es []hclsyntax.Expression) ([]expr, error) {
@@ -240,8 +301,6 @@ func jsonOf(v cty.Value) (any, error) {
 // 挟むものは relative_traversal です。
 func syntaxName(e hclsyntax.Expression) string {
 	switch e := e.(type) {
-	case *hclsyntax.ForExpr:
-		return "for"
 	case *hclsyntax.SplatExpr:
 		return "splat"
 	case *hclsyntax.IndexExpr:

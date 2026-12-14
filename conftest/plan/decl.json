@@ -475,7 +475,6 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling_read[0]"
         ],
         "log-archive": [
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-config\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-guardduty\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
@@ -669,7 +668,6 @@
         "boundaries": {
           "ops-notification": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"ops-notification\"]",
           "security-tooling": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"security-tooling\"]",
-          "audit-evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence\"]",
           "audit-evidence-config": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-config\"]",
           "audit-evidence-guardduty": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-guardduty\"]",
           "image-registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]"
@@ -928,9 +926,6 @@
       "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4", "C1", "C2", "C3", "B1", "B2", "B3", "SP1", "L1", "S1", "CE1", "CE2", "AG2", "GD1", "GD2"],
       "groups_in_progress": ["4", "7", "8", "9", "11"],
       "statements": [
-        { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingBuckets", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
-        { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingObjects", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
-        { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "ReplicateToVault", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
         { "address": "aws_iam_policy.boundary[\"audit-evidence-config\"]", "sid": "LandingObjects", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
         { "address": "aws_iam_policy.boundary[\"audit-evidence-config\"]", "sid": "ReplicateToVault", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
         { "address": "aws_iam_policy.boundary[\"audit-evidence-guardduty\"]", "sid": "LandingObjects", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },

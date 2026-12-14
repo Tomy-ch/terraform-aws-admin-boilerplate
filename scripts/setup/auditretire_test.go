@@ -243,6 +243,16 @@ func Test_checkGuardDutyRetireDrain(t *testing.T) {
 		assert.Contains(t, out, "  AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/（version e1、現行）: 複製の状態 NONE")
 	})
 
+	t.Run("同じ key の 0 byte の現行と非現行の版がどちらも COMPLETED で保管庫に保持付きの replica が在れば通す", func(t *testing.T) {
+		t.Parallel()
+
+		out, f, err := runRetireDrain(t, auditGDRootTF, "log-archive", with(retireDrainWorld(t), gdListVersionsFor(auditLA), emptyVersionsOf()))
+		require.NoError(t, err)
+		assert.Contains(t, out, "✅ 版 2 件がどれも COMPLETED で、保管庫に同じ key と version ID の replica が COMPLIANCE の期限内の保持付きで在る（照らせた版 2、PENDING 0、FAILED 0、状態なし 0、ほかの状態 0、COMPLETED で replica を照らせない版 0）")
+		assert.Contains(t, f.joined(), gdHeadReplica)
+		assert.Contains(t, f.joined(), gdHeadReplica0)
+	})
+
 	t.Run("非現行の版だけ replica が無ければ、版ごとの version ID で保管庫を読み、その版を NG にする", func(t *testing.T) {
 		t.Parallel()
 

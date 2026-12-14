@@ -79,7 +79,7 @@ func checkGuardDutyRetireDrain(o options, c *client, w io.Writer) error {
 	v := auditNamesFor(o.project, o.region, t.la, guarddutyLanding)
 	target := map[string]string{t.env: t.id}
 
-	versions, err := listLandingVersions(c, v, target, true)
+	versions, err := listLandingVersions(c, v, target)
 	if err != nil {
 		return err
 	}
