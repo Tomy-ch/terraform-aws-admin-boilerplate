@@ -180,6 +180,7 @@ fixture_cases := {
 	"RO008_deny_call_without_input",
 	"RO008_deny_call_other_value",
 	"RO008_deny_call_missing",
+	"RO008_deny_call_other_target",
 	"RO002_allow_tftest_not_listed",
 	"RO002_deny_read_but_not_listed",
 	"RO003_allow_module_in_nested_dir",
@@ -294,7 +295,7 @@ test_RO005_deny_var_after_not_in_depends_on if {
 
 # --- 呼び出しの入力（RO008） ---
 
-call_rule_decl := {"module": "m", "call": "s3", "input": "create_after", "value": "var.grant", "adr": "docs/adr/x.md"}
+call_rule_decl := {"module": "m", "call": "s3", "target": "s3", "input": "create_after", "value": "var.grant", "adr": "docs/adr/x.md"}
 
 test_RO001_allow_call_rule if {
 	count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [call_rule_decl]), "RO001")) == 0
@@ -303,9 +304,12 @@ test_RO001_allow_call_rule if {
 test_RO001_deny_call_rule_shapes if {
 	every r in [
 		object.remove(call_rule_decl, ["adr"]),
+		object.remove(call_rule_decl, ["target"]),
 		object.union(call_rule_decl, {"value": "local.grant"}),
-		object.union(call_rule_decl, {"value": "var.a.b"}),
+		object.union(call_rule_decl, {"value": "var"}),
+		object.union(call_rule_decl, {"value": "var..grant"}),
 		object.union(call_rule_decl, {"call": "module.s3"}),
+		object.union(call_rule_decl, {"input": "a.b"}),
 		object.union(call_rule_decl, {"resource": "aws_s3_bucket.this"}),
 	] {
 		count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [r]), "RO001")) == 1
@@ -322,7 +326,7 @@ test_RO008_deny_call_without_input if {
 }
 
 test_RO008_deny_call_other_value if {
-	r2 := object.union(call_rule_decl, {"call": "t"})
+	r2 := object.union(call_rule_decl, {"call": "t", "target": "s3"})
 	msgs := with_id(denies(fx("RO008_deny_call_other_value"), ["m/main.tf"], [call_rule_decl, r2]), "RO008")
 	msgs == {
 		"RO008 [呼び出しの入力] m/main.tf の module.s3 が create_after に var.grant をそのまま渡していません（docs/adr/x.md）",
@@ -333,4 +337,21 @@ test_RO008_deny_call_other_value if {
 test_RO008_deny_call_missing if {
 	msgs := with_id(denies(fx("RO008_deny_call_missing"), ["m/main.tf"], [call_rule_decl]), "RO008")
 	msgs == {"RO008 [呼び出しの入力] m の module.s3 が 0 件です（1件を期待）（docs/adr/x.md）"}
+}
+
+# value は var.<名前> の属性でもよい。
+test_RO001_allow_call_rule_value_attribute if {
+	count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [object.union(call_rule_decl, {"value": "var.grant.id"})]), "RO001")) == 0
+}
+
+test_RO008_deny_call_other_target if {
+	msgs := with_id(denies(fx("RO008_deny_call_other_target"), ["m/main.tf"], [call_rule_decl]), "RO008")
+	msgs == {"RO008 [呼び出しの入力] m/main.tf の module.s3 の source が s3 を指しません（docs/adr/x.md）"}
+}
+
+# after が var.<名前> でも、resource は resource としてちょうど1つ在ることを見る（resource を var と書き誤っても通さない）。
+test_RO004_deny_resource_written_as_var if {
+	r := {"module": "m", "resource": "var.wait", "after": "var.wait", "adr": "docs/adr/x.md"}
+	some m in with_id(denies(fx("RO004_allow_var_after"), ["m/main.tf"], [r]), "RO004")
+	contains(m, "resource var.wait が 0 件です")
 }

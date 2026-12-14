@@ -27,9 +27,10 @@ is_config(path) if is_tf_json(path)
 
 rule_keys := {"module", "resource", "after", "adr"}
 
-# 呼び出しの規則: module の中の module の呼び出し call が、入力 input に value（var.<名前>）をそのまま渡す。呼び出し先の
-# resource が depends_on でその入力を参照する規則と組にして、順序の識別子が呼び出し先へ届くことを見る。
-call_keys := {"module", "call", "input", "value", "adr"}
+# 呼び出しの規則: module の中の module の呼び出し call が、呼び出し先 target を source に持ち、入力 input に value
+# （var.<名前> か、その属性）をそのまま渡す。呼び出し先の resource が depends_on でその入力を参照する規則と組にして、
+# 順序の識別子が呼び出し先へ届くことを見る。
+call_keys := {"module", "call", "target", "input", "value", "adr"}
 
 well_formed(r) if {
 	is_object(r)
@@ -49,9 +50,14 @@ call_rule(r) if {
 		is_string(r[k])
 		r[k] != ""
 	}
-	regex.match(`^[A-Za-z_][A-Za-z0-9_-]*$`, r.call)
-	regex.match(`^[A-Za-z_][A-Za-z0-9_-]*$`, r.input)
-	regex.match(`^var\.[A-Za-z_][A-Za-z0-9_-]*$`, r.value)
+	not contains(r.call, ".")
+	not contains(r.input, ".")
+	parts := split(r.value, ".")
+	count(parts) >= 2
+	parts[0] == "var"
+	every p in parts {
+		p != ""
+	}
 }
 
 deny contains msg if {
@@ -68,7 +74,7 @@ deny contains msg if {
 	some i, r in rules
 	not well_formed(r)
 	not call_rule(r)
-	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / input / value / adr の5つの空でない文字列（value は var.<名前>）を持ちません", [i])
+	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / target / input / value / adr の6つの空でない文字列（value は var.<名前> かその属性）を持ちません", [i])
 }
 
 deny contains msg if {
@@ -115,12 +121,17 @@ deny contains msg if {
 	some r in rules
 	well_formed(r)
 	count(module_files(r.module)) > 0
-	some address in [r.resource, r.after]
-	not startswith(address, "var.")
+	some address in resource_addresses(r)
 	n := count(declared(r.module, address))
 	n != 1
 	msg := sprintf("RO004 [resource が無い] %s の resource %s が %d 件です（1件を期待）。address を変えたなら resource_order の宣言を直してください", [r.module, address, n])
 }
+
+# resource_addresses は、規則が resource として名指す address。after が var.<名前> なら、after は variable として RO004 の別の
+# 規則が見る。
+resource_addresses(r) := {r.resource} if startswith(r.after, "var.")
+
+resource_addresses(r) := {r.resource, r.after} if not startswith(r.after, "var.")
 
 rule_ok(r) if well_formed(r)
 
@@ -178,6 +189,19 @@ deny contains msg if {
 	n := count(calls(r.module, r.call))
 	n != 1
 	msg := sprintf("RO008 [呼び出しの入力] %s の module.%s が %d 件です（1件を期待）（%s）", [r.module, r.call, n, r.adr])
+}
+
+deny contains msg if {
+	some r in rules
+	call_rule(r)
+	some b in calls(r.module, r.call)
+	not calls_target(b, r)
+	msg := sprintf("RO008 [呼び出しの入力] %s の module.%s の source が %s を指しません（%s）", [b.file, r.call, r.target, r.adr])
+}
+
+calls_target(b, r) if {
+	e := hcl.direct_attr(hcl.scope_of(b), "source")
+	hcl.module_target(r.module, hcl.literal_string(e)) == r.target
 }
 
 deny contains msg if {

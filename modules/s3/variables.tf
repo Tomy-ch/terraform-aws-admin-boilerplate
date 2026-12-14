@@ -97,7 +97,7 @@ variable "bootstrap_executor" {
 }
 
 variable "create_after" {
-  description = "Bucket の作成をその後に置く識別子（Bucket を作る権限の付与など）。Bucket の resource だけが depends_on で参照し、値は読まない。null なら待たない。"
+  description = "Bucket の作成をその後に置く識別子（Bucket を作る権限の付与など）。Bucket の resource だけが depends_on で参照し、値は読まない。省略すれば依存を足さない。渡すと、渡した式が参照する対象の後に Bucket を作る。"
   type        = string
   default     = null
 }

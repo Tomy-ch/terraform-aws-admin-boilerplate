@@ -454,6 +454,7 @@
       {
         "module": "usecases/state-backend/internal/service-backend",
         "call": "s3",
+        "target": "modules/s3",
         "input": "create_after",
         "value": "var.provisioning_grant",
         "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
@@ -461,6 +462,7 @@
       {
         "module": "usecases/state-backend/internal/service-backend",
         "call": "plan_output",
+        "target": "usecases/state-backend/internal/plan-output",
         "input": "create_after",
         "value": "var.provisioning_grant",
         "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
@@ -468,8 +470,17 @@
       {
         "module": "usecases/state-backend/internal/service-backend",
         "call": "apply_output",
+        "target": "usecases/state-backend/internal/plan-output",
         "input": "create_after",
         "value": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend",
+        "call": "service_backend",
+        "target": "usecases/state-backend/internal/service-backend",
+        "input": "provisioning_grant",
+        "value": "var.service.provisioning_grant",
         "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
       }
     ]
