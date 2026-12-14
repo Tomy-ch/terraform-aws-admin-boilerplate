@@ -1663,6 +1663,11 @@ test_violation_named_reads_cross_use if {
 	}
 	rcs := array.concat(without(valid_world, apply_address), [apply_rc(array.concat(valid_apply, [{"Effect": "Allow", "Action": "iam:GetPolicy", "Resource": sprintf("%s:policy/tabp-admin-ci-*", [iam])}]))])
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getpolicy を %s:policy/tabp-admin-ci-* に許しています", [apply_address, iam]), messages_for(rcs, decl))
+
+	# plan に許す CI の policy の完全な ARN の読み取りも、apply の role には許さない。
+	full := sprintf("%s:policy/tabp-admin-ci-apply-workload", [iam])
+	rcs_full := array.concat(without(valid_world, apply_address), [apply_rc(array.concat(valid_apply, [{"Effect": "Allow", "Action": "iam:GetPolicy", "Resource": full}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getpolicy を %s に許しています", [apply_address, full]), messages_for(rcs_full, decl))
 }
 
 # account status report の読み取りは、apply の role の Action が "*" で条件なしの Deny が名指すとき（ec2_report を受けたとき）だけ通る。

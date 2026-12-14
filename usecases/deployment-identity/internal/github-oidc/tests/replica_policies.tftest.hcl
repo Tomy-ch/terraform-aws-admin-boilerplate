@@ -1159,6 +1159,15 @@ run "replica_policies_in_sandbox" {
     }]
     error_message = "器の managed policy の付け外しが、複製の channel role に、複製の読み取りの policy だけを、全拒否の boundary の条件で付ける1文ではありません。"
   }
+
+  # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、ほかの role への分は manage の policy に置く（決定21）。
+  assert {
+    condition = [
+      [for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if contains(flatten([s.Action]), "iam:AttachRolePolicy")],
+      [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid if contains(flatten([s.Action]), "iam:AttachRolePolicy")],
+    ] == [["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachIntegrationReplicaPolicies"]]
+    error_message = "sandbox の付与の文が、inline の AttachApplyIdentityPolicies と、manage の policy の apply・plan・検証の role への3文に分かれていません。"
+  }
 }
 
 run "resident_denies_stay_inline" {
@@ -1263,8 +1272,8 @@ run "no_replica_policies_outside_sandbox" {
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && (strcontains(jsonencode(s.Resource), "*") || strcontains(jsonencode(s.Resource), "-ci-integration") || strcontains(jsonencode(s.Resource), "-ci-cleanup") || strcontains(jsonencode(try(s.Condition, {})), "-ci-integration-") || strcontains(jsonencode(try(s.Condition, {})), "-ci-cleanup-"))]) == 0
-    error_message = "dev の apply-identity の role が、検証の role か掃除の role への付与か、器の付与か、wildcard を含む Resource への付与を許す文を持っています。"
+    condition     = length([for s in concat(jsondecode(aws_iam_role_policy.apply_identity.policy).Statement, jsondecode(aws_iam_policy.manage.policy).Statement) : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && (strcontains(jsonencode(s.Resource), "*") || strcontains(jsonencode(s.Resource), "-ci-integration") || strcontains(jsonencode(s.Resource), "-ci-cleanup") || strcontains(jsonencode(try(s.Condition, {})), "-ci-integration-") || strcontains(jsonencode(try(s.Condition, {})), "-ci-cleanup-"))]) == 0
+    error_message = "dev の apply-identity の role（inline と manage の policy）が、検証の role か掃除の role への付与か、器の付与か、wildcard を含む Resource への付与を許す文を持っています。"
   }
 }
 

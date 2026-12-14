@@ -327,12 +327,42 @@ run "integration_role_in_sandbox" {
   }
 
   assert {
-    condition = alltrue([
-      for p in [aws_iam_role_policy.apply_identity.policy, aws_iam_role_policy.this["plan"].policy] : alltrue([
-        for st in jsondecode(p).Statement : contains(st.Resource, "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-boundary") && contains(st.Resource, "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-state-backend") && !anytrue([for r in st.Resource : strcontains(r, "*")]) if contains(["ManageCiPolicies", "ReadCiPolicies"], try(st.Sid, ""))
-      ])
-    ])
-    error_message = "apply-identity の role の CI の policy の管理と plan の role の読み取りが、検証の role の boundary と policy の完全な ARN を列挙していないか、wildcard を含んでいます。"
+    condition = [
+      one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]),
+      one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"]),
+      ] == [for i in [1, 2] : [for n in [
+        "apply-identity-manage",
+        "apply-identity-service",
+        "apply-image-registry",
+        "apply-image-registry-read",
+        "apply-workload",
+        "apply-workload-2",
+        "apply-workload-3",
+        "apply-workload-read",
+        "apply-workload-read-2",
+        "boundary-image-registry",
+        "boundary-ops-notification",
+        "integration-audit-evidence",
+        "integration-audit-evidence-2",
+        "integration-audit-evidence-3",
+        "integration-audit-evidence-4",
+        "integration-boundary",
+        "integration-image-registry",
+        "integration-ops-notification",
+        "integration-ops-notification-2",
+        "integration-ops-notification-3",
+        "integration-private-aws-access",
+        "integration-private-aws-access-2",
+        "integration-security-tooling",
+        "integration-security-tooling-2",
+        "integration-state-backend",
+        "service-backend-boundary",
+        "service-plan-boundary",
+        "service-read",
+        "service-resource-boundary",
+        "service-unlock-boundary",
+    ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"]]
+    error_message = "sandbox の plan の role の CI の policy の読み取りと apply-identity の role の管理が、検証の role の boundary と器を含む CI の policy の完全な ARN の一覧になっていません。"
   }
 
   # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。
@@ -515,6 +545,12 @@ run "policy_length_sandbox" {
     condition     = length(aws_iam_policy.integration_boundary[0].policy) <= 6144
     error_message = "境界の入力で、複製の role の boundary が 6,144 文字を超えています。"
   }
+
+  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
+  assert {
+    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
+    error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
+  }
 }
 
 # 決定13 の R1: 鍵の metadata と tag を条件なしで読む Allow は、検証の role では inline と全頁を通じて provider の region と
@@ -588,6 +624,12 @@ run "policy_length_sandbox_aws" {
   assert {
     condition     = strcontains(aws_iam_role_policy.this["integration"].policy, "\"ReadEastKeys\"") && length(aws_iam_role_policy.this["integration"].policy) <= 10240
     error_message = "aws の partition の境界の入力で、検証の role の inline policy が us-east-1 の鍵の読み取りを持たないか、10,240 文字を超えています。"
+  }
+
+  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
+  assert {
+    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
+    error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
   }
 }
 
