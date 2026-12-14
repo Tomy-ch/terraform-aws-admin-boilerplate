@@ -98,6 +98,33 @@ func retryRes(address, typ string, values map[string]any) map[string]any {
 	return map[string]any{"address": address, "mode": "managed", "type": typ, "values": values}
 }
 
+// retryInlineName は、named の初回の plan の、apply を行う role の inline policy の名前です。
+const retryInlineName = "apply-identity"
+
+// retryNamedFirstPlan は、retryFirstPlan の inline policy に名前を持たせたものです（drift の inline_policy の要素と照らす）。
+func retryNamedFirstPlan(t *testing.T) string {
+	t.Helper()
+	var p map[string]any
+	require.NoError(t, json.Unmarshal([]byte(retryFirstPlan(t)), &p))
+	for _, rc := range p["resource_changes"].([]any) {
+		m := rc.(map[string]any)
+		if m["address"] != retryInlineAdr {
+			continue
+		}
+		c := m["change"].(map[string]any)
+		c["before"].(map[string]any)["name"] = retryInlineName
+		c["after"].(map[string]any)["name"] = retryInlineName
+	}
+	return retryJSON(t, p)
+}
+
+// retryRoleDrift は、role の inline_policy と managed_policy_arns が変わった drift です。
+func retryRoleDrift(role string, inlineBefore, inlineAfter, arnsBefore, arnsAfter []any) map[string]any {
+	before := map[string]any{"name": role, "inline_policy": inlineBefore, "managed_policy_arns": arnsBefore, "max_session_duration": 3600}
+	after := map[string]any{"name": role, "inline_policy": inlineAfter, "managed_policy_arns": arnsAfter, "max_session_duration": 3600}
+	return retryRC(retryModule+"aws_iam_role.x", roleType, []string{"update"}, before, after, nil)
+}
+
 // retryConfig は、初回と2回目の plan の configuration です。terraform show -json は入れ子の block を、nesting mode が list と
 // set なら配列、single なら object、map なら label を鍵にした object で表す。state_backend は modules/s3 の lifecycle の
 // rule（list の入れ子と、空の filter）を写し、map の形の式を持つ resource を1つ並べる。github_oidc の role の
@@ -2657,12 +2684,29 @@ func Test_retryPlanCheck(t *testing.T) {
 		assert.Equal(t, "初回に決まっていなかった値を、初回の参照と apply の記録に照らせません", retryPlanCheck(first, []byte(retrySecondPlan(t, newDoc, []any{rc})), evidence, retrySourceDir(t)))
 	})
 
-	t.Run("drift があれば理由を返す", func(t *testing.T) {
+	t.Run("説明できない drift があれば、address と変わった最上位の属性の名前を、値を出さずに理由へ入れる", func(t *testing.T) {
 		t.Parallel()
 		var p map[string]any
 		require.NoError(t, json.Unmarshal([]byte(retrySecondPlan(t, newDoc, nil)), &p))
-		p["resource_drift"] = []any{retryRC("a", "t", []string{"update"}, nil, nil, nil)}
-		assert.Equal(t, "2回目の plan に drift があります", retryPlanCheck(first, []byte(retryJSON(t, p)), evidence, retrySourceDir(t)))
+		p["resource_drift"] = []any{retryRC("a", "t", []string{"update"}, map[string]any{"x": "secret-old"}, map[string]any{"x": "secret-new"}, nil)}
+		got := retryPlanCheck(first, []byte(retryJSON(t, p)), evidence, retrySourceDir(t))
+		assert.Equal(t, "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: a（x）", got)
+		assert.NotContains(t, got, "secret")
+	})
+
+	t.Run("初回に完了した自分の inline policy が role の inline_policy に写った drift だけなら、部分集合の照合へ進む", func(t *testing.T) {
+		t.Parallel()
+		named := retryNamedFirstPlan(t)
+		ev := retryEvidenceOf(t, named, retryStream(t))
+		var p map[string]any
+		require.NoError(t, json.Unmarshal([]byte(retrySecondPlan(t, newDoc, nil)), &p))
+		p["resource_drift"] = []any{retryRoleDrift(retryProfile,
+			[]any{map[string]any{"name": retryInlineName, "policy": retryDoc(t, retryOldARN)}},
+			[]any{map[string]any{"name": retryInlineName, "policy": retryDoc(t, retryOldARN, retryNewARN)}}, nil, nil)}
+		assert.Empty(t, retryPlanCheck([]byte(named), []byte(retryJSON(t, p)), ev, retrySourceDir(t)))
+		// 部分集合の照合は drift を許した後も走る（拒まれていない付与を足すと落ちる）。
+		p["resource_changes"] = append(p["resource_changes"].([]any), retryRC(retryModule+"aws_iam_role_policy_attachment.x", attachmentType, []string{"create"}, nil, nil, nil))
+		assert.Equal(t, "2回目の plan の変更が初回に完了していない作成と更新に限られません", retryPlanCheck([]byte(named), []byte(retryJSON(t, p)), ev, retrySourceDir(t)))
 	})
 
 	t.Run("output が変われば理由を返す", func(t *testing.T) {
@@ -3429,4 +3473,226 @@ func memberFlowWith(t *testing.T, env, root string, knobs map[string]string) *fl
 		require.NoError(t, os.WriteFile(filepath.Join(f.k, name), []byte(body), 0o600))
 	}
 	return f
+}
+
+// driftFirst は、drift の説明の元になる初回の plan です。apply を行う role と別の role の inline policy の更新、付与の作成を
+// 持ち、pending は ev が決める。
+func driftFirst(t *testing.T) retryPlan {
+	t.Helper()
+	inline := func(adr, role, name, doc string) retryChange {
+		var rc retryChange
+		require.NoError(t, json.Unmarshal([]byte(retryJSON(t, retryRC(adr, inlinePolicyType, []string{"update"},
+			map[string]any{"role": role, "name": name, "policy": "{}"}, map[string]any{"role": role, "name": name, "policy": doc}, nil))), &rc))
+		return rc
+	}
+	var attach retryChange
+	require.NoError(t, json.Unmarshal([]byte(retryJSON(t, retryRC("att", attachmentType, []string{"create"}, nil, map[string]any{"role": "r"}, map[string]any{"policy_arn": true}))), &attach))
+	return retryPlan{ResourceChanges: []retryChange{
+		inline("own", "r", "own", `{"b":1, "a":2}`),
+		inline("other", "o", "apply", `{"c":3}`),
+		attach,
+	}}
+}
+
+func driftState() map[string]retryStateResource {
+	return map[string]retryStateResource{"att": {Address: "att", Mode: "managed", Type: attachmentType, Values: map[string]any{"role": "r", "policy_arn": "arn:new"}}}
+}
+
+func driftRC(t *testing.T, role string, before, after map[string]any) retryChange {
+	t.Helper()
+	b := map[string]any{"name": role}
+	a := map[string]any{"name": role}
+	for k, v := range before {
+		b[k] = v
+	}
+	for k, v := range after {
+		a[k] = v
+	}
+	var rc retryChange
+	require.NoError(t, json.Unmarshal([]byte(retryJSON(t, retryRC("module.x.aws_iam_role."+role, roleType, []string{"update"}, b, a, nil))), &rc))
+	return rc
+}
+
+func Test_retryDriftExplained(t *testing.T) {
+	t.Parallel()
+	p1 := driftFirst(t)
+	st := driftState()
+	ok := driftRC(t, "o", map[string]any{"inline_policy": []any{map[string]any{"name": "apply", "policy": "{}"}}},
+		map[string]any{"inline_policy": []any{map[string]any{"name": "apply", "policy": `{"c":3}`}}})
+
+	t.Run("drift が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, retryDriftExplained(p1, nil, retryEvidence{}, st))
+	})
+
+	t.Run("apply を行う role と別の role でも、初回に完了したその role の inline policy で説明できれば空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, retryDriftExplained(p1, []retryChange{ok}, retryEvidence{}, st))
+	})
+
+	t.Run("説明できないものだけを、address と属性の名前で並べる", func(t *testing.T) {
+		t.Parallel()
+		bad := driftRC(t, "p", map[string]any{"assume_role_policy": "x", "inline_policy": nil}, map[string]any{"assume_role_policy": "y", "inline_policy": nil})
+		bad2 := driftRC(t, "q", map[string]any{"inline_policy": nil}, map[string]any{"inline_policy": []any{map[string]any{"name": "z", "policy": "{}"}}})
+		assert.Equal(t, "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: module.x.aws_iam_role.p（assume_role_policy）、module.x.aws_iam_role.q（inline_policy）",
+			retryDriftExplained(p1, []retryChange{ok, bad, bad2}, retryEvidence{}, st))
+	})
+
+	t.Run("説明の元の書き込みが初回に完了していなければ（pending）理由を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.NotEmpty(t, retryDriftExplained(p1, []retryChange{ok}, retryEvidence{Pending: []string{"other"}}, st))
+	})
+}
+
+func Test_retryChangedAttrs(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"a", "c", "d"}, retryChangedAttrs(map[string]any{"a": 1, "b": []any{"x"}, "c": 1}, map[string]any{"a": 2, "b": []any{"x"}, "d": 1}))
+	assert.Empty(t, retryChangedAttrs(map[string]any{"a": nil}, map[string]any{"a": nil}))
+	assert.Equal(t, []string{"name"}, retryChangedAttrs(nil, map[string]any{"name": "r"}))
+}
+
+func Test_retryOwnRoleDrift(t *testing.T) {
+	t.Parallel()
+	p1 := driftFirst(t)
+	st := driftState()
+	inlineOK := map[string]any{"inline_policy": []any{map[string]any{"name": "own", "policy": `{"a":2,"b":1}`}}}
+	inlineBefore := map[string]any{"inline_policy": []any{map[string]any{"name": "own", "policy": "{}"}}}
+	check := func(rc retryChange) bool {
+		return retryOwnRoleDrift(p1, rc, retryChangedAttrs(rc.Change.Before, rc.Change.After), retryEvidence{}, st)
+	}
+
+	t.Run("inline_policy の変わった要素が初回の変更後の本文と同じ（JSON として）なら真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, check(driftRC(t, "r", inlineBefore, inlineOK)))
+	})
+
+	t.Run("managed_policy_arns が初回に完了した付与の ARN だけ増えれば真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, check(driftRC(t, "r", map[string]any{"managed_policy_arns": []any{"arn:old"}}, map[string]any{"managed_policy_arns": []any{"arn:old", "arn:new"}})))
+	})
+
+	cases := map[string]retryChange{
+		"書き込みの無い role":                                 driftRC(t, "none", inlineBefore, inlineOK),
+		"inline_policy・managed_policy_arns のほかの属性が混ざる": driftRC(t, "r", map[string]any{"inline_policy": inlineBefore["inline_policy"], "max_session_duration": 3600}, map[string]any{"inline_policy": inlineOK["inline_policy"], "max_session_duration": 7200}),
+		"inline_policy の本文が初回の変更後と違う":                  driftRC(t, "r", inlineBefore, map[string]any{"inline_policy": []any{map[string]any{"name": "own", "policy": `{"a":9}`}}}),
+		"managed_policy_arns に完了していない付与の ARN が増える":     driftRC(t, "r", map[string]any{"managed_policy_arns": nil}, map[string]any{"managed_policy_arns": []any{"arn:x"}}),
+		"managed_policy_arns が減る":                      driftRC(t, "r", map[string]any{"managed_policy_arns": []any{"arn:old"}}, map[string]any{"managed_policy_arns": []any{}}),
+		"inline_policy が配列でない":                         driftRC(t, "r", inlineBefore, map[string]any{"inline_policy": "x"}),
+		"inline_policy の要素の本文が文字列でない":                  driftRC(t, "r", inlineBefore, map[string]any{"inline_policy": []any{map[string]any{"name": "own", "policy": 1}}}),
+	}
+	for name, rc := range cases {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, check(rc))
+		})
+	}
+
+	t.Run("role でない型、更新でない操作、名前が変わる、before が無いなら偽", func(t *testing.T) {
+		t.Parallel()
+		rc := driftRC(t, "r", inlineBefore, inlineOK)
+		other := rc
+		other.Type = inlinePolicyType
+		assert.False(t, check(other))
+		replace := rc
+		replace.Change.Actions = []string{"delete", "create"}
+		assert.False(t, check(replace))
+		renamed := driftRC(t, "r", inlineBefore, inlineOK)
+		renamed.Change.After = map[string]any{"name": "s", "inline_policy": inlineOK["inline_policy"]}
+		assert.False(t, check(renamed))
+		nobefore := rc
+		nobefore.Change.Before = nil
+		assert.False(t, check(nobefore))
+	})
+}
+
+func Test_retryDoneRoleWrites(t *testing.T) {
+	t.Parallel()
+	p1 := driftFirst(t)
+
+	t.Run("完了した inline policy の名前と本文、付与の state の ARN を、その role に限って集める", func(t *testing.T) {
+		t.Parallel()
+		inline, attached, ok := retryDoneRoleWrites(p1, retryEvidence{}, driftState(), "r")
+		require.True(t, ok)
+		assert.Equal(t, map[string]string{"own": `{"a":2,"b":1}`}, inline)
+		assert.Equal(t, map[string]bool{"arn:new": true}, attached)
+	})
+
+	t.Run("pending の書き込みは集めない", func(t *testing.T) {
+		t.Parallel()
+		inline, attached, ok := retryDoneRoleWrites(p1, retryEvidence{Pending: []string{"own", "att"}}, driftState(), "r")
+		require.True(t, ok)
+		assert.Empty(t, inline)
+		assert.Empty(t, attached)
+	})
+
+	t.Run("完了した付与の ARN を state で読めなければ偽", func(t *testing.T) {
+		t.Parallel()
+		st := map[string]retryStateResource{"att": {Type: attachmentType, Values: map[string]any{"role": "r"}}}
+		_, _, ok := retryDoneRoleWrites(p1, retryEvidence{}, st, "r")
+		assert.False(t, ok)
+	})
+
+	t.Run("完了した inline policy の本文が初回に決まっていなければ偽", func(t *testing.T) {
+		t.Parallel()
+		q := driftFirst(t)
+		q.ResourceChanges[0].Change.After["policy"] = nil
+		_, _, ok := retryDoneRoleWrites(q, retryEvidence{}, driftState(), "r")
+		assert.False(t, ok)
+	})
+}
+
+func Test_retryInlineDriftExplained(t *testing.T) {
+	t.Parallel()
+	el := func(name, doc string) any { return map[string]any{"name": name, "policy": doc} }
+	done := map[string]string{"a": `{"x":1}`}
+	assert.True(t, retryInlineDriftExplained([]any{el("a", "{}"), el("b", "{}")}, []any{el("a", `{ "x": 1 }`), el("b", "{}")}, done))
+	assert.True(t, retryInlineDriftExplained(nil, []any{el("a", `{"x":1}`)}, done))
+	assert.False(t, retryInlineDriftExplained([]any{el("a", "{}"), el("b", "{}")}, []any{el("a", `{"x":1}`)}, done), "要素が減る")
+	assert.False(t, retryInlineDriftExplained([]any{el("b", "{}")}, []any{el("b", `{"y":1}`)}, done), "完了していない名前の本文が変わる")
+	assert.False(t, retryInlineDriftExplained([]any{el("a", "{}")}, []any{el("a", `{"x":2}`)}, done), "本文が違う")
+	assert.False(t, retryInlineDriftExplained("x", nil, done))
+}
+
+func Test_retryInlineEntries(t *testing.T) {
+	t.Parallel()
+	got, ok := retryInlineEntries([]any{map[string]any{"name": "a", "policy": `{ "x" : 1 }`}})
+	require.True(t, ok)
+	assert.Equal(t, map[string]string{"a": `{"x":1}`}, got)
+	got, ok = retryInlineEntries(nil)
+	require.True(t, ok)
+	assert.Empty(t, got)
+	for name, v := range map[string]any{
+		"配列でない":          map[string]any{},
+		"要素が object でない": []any{"x"},
+		"名前が空":           []any{map[string]any{"name": "", "policy": "{}"}},
+		"本文が文字列でない":      []any{map[string]any{"name": "a", "policy": 1}},
+		"名前が重なる":         []any{map[string]any{"name": "a", "policy": "{}"}, map[string]any{"name": "a", "policy": "{}"}},
+	} {
+		_, ok := retryInlineEntries(v)
+		assert.False(t, ok, name)
+	}
+}
+
+func Test_retryAttachDriftExplained(t *testing.T) {
+	t.Parallel()
+	done := map[string]bool{"n": true}
+	assert.True(t, retryAttachDriftExplained([]any{"o"}, []any{"o", "n"}, done))
+	assert.True(t, retryAttachDriftExplained(nil, []any{"n"}, done))
+	assert.False(t, retryAttachDriftExplained([]any{"o"}, []any{"n"}, done), "減る")
+	assert.False(t, retryAttachDriftExplained(nil, []any{"x"}, done), "完了していない付与の ARN")
+	assert.False(t, retryAttachDriftExplained("x", nil, done))
+}
+
+func Test_retryStringSet(t *testing.T) {
+	t.Parallel()
+	got, ok := retryStringSet([]any{"a", "b", "a"})
+	require.True(t, ok)
+	assert.Equal(t, map[string]bool{"a": true, "b": true}, got)
+	got, ok = retryStringSet(nil)
+	require.True(t, ok)
+	assert.Empty(t, got)
+	for _, v := range []any{"x", []any{1}, []any{""}} {
+		_, ok := retryStringSet(v)
+		assert.False(t, ok)
+	}
 }
