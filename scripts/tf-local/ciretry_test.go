@@ -2149,8 +2149,9 @@ func Test_retryDirectRef(t *testing.T) {
 		entries, err := os.ReadDir(dir)
 		require.NoError(t, err)
 		found := 0
+		replica := false
 		for _, e := range entries {
-			if !strings.HasSuffix(e.Name(), ".tf") {
+			if terraformIgnores(e.Name()) || !strings.HasSuffix(e.Name(), ".tf") {
 				continue
 			}
 			src, err := os.ReadFile(filepath.Join(dir, e.Name()))
@@ -2172,9 +2173,19 @@ func Test_retryDirectRef(t *testing.T) {
 				got, ok := retryDirectRef(dir, attachmentType+"."+b.Labels[1]+key, "policy_arn", key)
 				assert.True(t, ok, b.Labels[1])
 				assert.True(t, strings.HasPrefix(got, managedPolicyType+"."), "%s: %s", b.Labels[1], got)
+				if b.Labels[1] == "replica" {
+					replica = true
+					// for_each の付与は、同じ key の管理 policy の instance に結ぶ（固定の key への参照を通さない）。
+					for _, k := range []string{`["integration-a"]`, `["integration-b"]`} {
+						got, ok := retryDirectRef(dir, attachmentType+".replica"+k, "policy_arn", k)
+						assert.True(t, ok)
+						assert.Equal(t, managedPolicyType+".replica"+k, got)
+					}
+				}
 			}
 		}
 		assert.Positive(t, found)
+		assert.True(t, replica, "検証の role の付与 replica を見ていません")
 	})
 
 	t.Run("each.key の index を instance の key に置き換える", func(t *testing.T) {
