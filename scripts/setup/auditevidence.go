@@ -1857,66 +1857,91 @@ func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]land
 	var out []landingVersion
 
 	for _, env := range slices.Sorted(maps.Keys(ids)) {
-		prefix := "AWSLogs/" + ids[env] + "/GuardDuty/"
-		keyMarker, versionMarker := "", ""
-		seen := map[[2]string]bool{}
-
-		for {
-			var list struct {
-				IsTruncated *bool  `json:"IsTruncated"`
-				NextKey     string `json:"NextKeyMarker"`
-				NextVersion string `json:"NextVersionIdMarker"`
-				Versions    []struct {
-					Key       string `json:"Key"`
-					VersionID string `json:"VersionId"`
-					Size      *int64 `json:"Size"`
-					IsLatest  bool   `json:"IsLatest"`
-				} `json:"Versions"`
-			}
-
-			args := []string{"s3api", "list-object-versions", "--bucket", v.landing, "--prefix", prefix, "--no-paginate"}
-			if keyMarker != "" {
-				args = append(args, "--key-marker", keyMarker, "--version-id-marker", versionMarker)
-			}
-
-			if err := c.read(&list, args...); err != nil {
-				return nil, quietAWS("s3api list-object-versions", err)
-			}
-
-			if list.IsTruncated == nil {
-				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: IsTruncated を読めません")
-			}
-
-			for _, ver := range list.Versions {
-				if ver.Key == "" || ver.VersionID == "" || ver.Size == nil || !strings.HasPrefix(ver.Key, prefix) {
-					return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
-				}
-
-				status, err := readReplicationStatus(c, v.landing, ver.Key, ver.VersionID)
-				if err != nil {
-					return nil, err
-				}
-
-				out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, size: *ver.Size, latest: ver.IsLatest})
-			}
-
-			if !*list.IsTruncated {
-				break
-			}
-
-			// 続きの印が欠けるか、既に読んだ組に戻れば、全部を読めたと言えないので止める。
-			next := [2]string{list.NextKey, list.NextVersion}
-			if list.NextKey == "" || list.NextVersion == "" || seen[next] {
-				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、既に読んだ印に戻ります")
-			}
-
-			seen[next] = true
-
-			keyMarker, versionMarker = list.NextKey, list.NextVersion
+		versions, err := listLandingPrefix(c, v, "AWSLogs/"+ids[env]+"/GuardDuty/")
+		if err != nil {
+			return nil, err
 		}
+
+		out = append(out, versions...)
 	}
 
 	return out, nil
+}
+
+// listLandingPrefix は、受けの Bucket の prefix の下の版を、続きの印を辿って終わりまで読む。続きの印が欠けるか、既に
+// 読んだ組に戻れば、全部を読めたと言えないので errAWSResponse。
+func listLandingPrefix(c *client, v auditVault, prefix string) ([]landingVersion, error) {
+	var out []landingVersion
+
+	marker := [2]string{}
+	seen := map[[2]string]bool{}
+
+	for {
+		versions, next, truncated, err := readLandingPage(c, v, prefix, marker)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, versions...)
+
+		if !truncated {
+			return out, nil
+		}
+
+		if next[0] == "" || next[1] == "" || seen[next] {
+			return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、既に読んだ印に戻ります")
+		}
+
+		seen[next] = true
+		marker = next
+	}
+}
+
+// readLandingPage は、受けの Bucket の prefix の下の版の1頁（marker は続きの key と version ID の印、空なら最初の頁）を
+// 読み、各版の複製の状態を head-object で読んで返す。次の頁の印と、続きがあるかも返す。Key・VersionId・Size が欠けるか
+// prefix の外の版があれば errAWSResponse。
+func readLandingPage(c *client, v auditVault, prefix string, marker [2]string) ([]landingVersion, [2]string, bool, error) {
+	var list struct {
+		IsTruncated *bool  `json:"IsTruncated"`
+		NextKey     string `json:"NextKeyMarker"`
+		NextVersion string `json:"NextVersionIdMarker"`
+		Versions    []struct {
+			Key       string `json:"Key"`
+			VersionID string `json:"VersionId"`
+			Size      *int64 `json:"Size"`
+			IsLatest  bool   `json:"IsLatest"`
+		} `json:"Versions"`
+	}
+
+	args := []string{"s3api", "list-object-versions", "--bucket", v.landing, "--prefix", prefix, "--no-paginate"}
+	if marker[0] != "" {
+		args = append(args, "--key-marker", marker[0], "--version-id-marker", marker[1])
+	}
+
+	if err := c.read(&list, args...); err != nil {
+		return nil, [2]string{}, false, quietAWS("s3api list-object-versions", err)
+	}
+
+	if list.IsTruncated == nil {
+		return nil, [2]string{}, false, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: IsTruncated を読めません")
+	}
+
+	out := make([]landingVersion, 0, len(list.Versions))
+
+	for _, ver := range list.Versions {
+		if ver.Key == "" || ver.VersionID == "" || ver.Size == nil || !strings.HasPrefix(ver.Key, prefix) {
+			return nil, [2]string{}, false, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
+		}
+
+		status, err := readReplicationStatus(c, v.landing, ver.Key, ver.VersionID)
+		if err != nil {
+			return nil, [2]string{}, false, err
+		}
+
+		out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, size: *ver.Size, latest: ver.IsLatest})
+	}
+
+	return out, [2]string{list.NextKey, list.NextVersion}, *list.IsTruncated, nil
 }
 
 // readReplicationStatus は、受けの Bucket の版の複製の状態。状態を持たなければ NONE。
