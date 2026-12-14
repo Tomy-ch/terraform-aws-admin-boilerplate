@@ -731,7 +731,7 @@ named_families := {
 pair_families := {
 	"role_read": {"iam:getrole", "iam:getrolepolicy", "iam:listattachedrolepolicies", "iam:listrolepolicies"},
 	"instance_profiles": {"iam:listinstanceprofilesforrole"},
-	"policy_read": {"iam:getpolicy", "iam:getpolicyversion", "iam:listpolicyversions"},
+	"policy_read": {"iam:getpolicy", "iam:getpolicyversion", "iam:listpolicytags", "iam:listpolicyversions"},
 	"policy_write": {"iam:createpolicy", "iam:createpolicyversion", "iam:deletepolicy", "iam:deletepolicyversion", "iam:setdefaultpolicyversion"},
 	"bucket_read": {
 		"s3:getaccelerateconfiguration", "s3:getbucketacl", "s3:getbucketcors", "s3:getbucketlogging", "s3:getbucketobjectlockconfiguration",
