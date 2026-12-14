@@ -384,16 +384,19 @@ run "audit_evidence_sources_from_shared_ids" {
 run "guardduty_finding_accounts_match_workload_root" {
   command = plan
 
+  # 字面はコメント（/* */・#・//）を除いてから見る。postcondition は data source の中の唯一の condition で、その式そのものであること
+  # （terraform test は root の local を差し替えられないので、空でない一覧の plan では確かめられない）。
   assert {
     condition = alltrue([
-      for f in [file("main.tf"), file("../main.tf")] : (
+      for f in [for raw in [file("main.tf"), file("../main.tf")] : replace(replace(raw, "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", "")] : (
         length(regexall("(?m)^\\s*account_ids\\s*=\\s*merge\\(jsondecode\\(data\\.aws_ssm_parameter\\.account_ids\\.insecure_value\\), \\{ admin = data\\.aws_organizations_organization\\.this\\.master_account_id \\}\\)\\s*$", f)) == 1 &&
         length(regexall("(?m)^\\s*guardduty_finding_account_ids\\s*=\\s*toset\\(\\[for e, id in local\\.account_ids : id if !contains\\(local\\.guardduty_retired_envs, e\\)\\]\\)\\s*$", f)) == 1 &&
-        length(regexall("(?m)^\\s*condition\\s*=\\s*alltrue\\(\\[for e in local\\.guardduty_retired_envs : contains\\(keys\\(jsondecode\\(self\\.insecure_value\\)\\), e\\)\\]\\)\\s*$", f)) == 1 &&
+        length(regexall("data \"aws_ssm_parameter\" \"account_ids\" \\{\\s*name\\s*=\\s*\"[^\"\\n]*\"\\s*lifecycle\\s*\\{\\s*postcondition\\s*\\{\\s*condition\\s*=\\s*alltrue\\(\\[for e in local\\.guardduty_retired_envs : contains\\(keys\\(jsondecode\\(self\\.insecure_value\\)\\), e\\)\\]\\)\\s*error_message\\s*=\\s*\"[^\"\\n]*\"\\s*\\}\\s*\\}\\s*\\}", f)) == 1 &&
+        length(regexall("postcondition", f)) == 1 &&
         length(regexall("organization-baseline/account-ids\"", f)) == 1
       )
-    ]) && length(regexall("(?m)^\\s*finding_account_ids\\s*=\\s*local\\.guardduty_finding_account_ids\\s*$", file("../main.tf"))) == 1 && local.guardduty_finding_account_ids == toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
-    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、退役の env が一覧に在ることを data source の postcondition で見ていないか、workload root が audit-evidence にその local を渡していません。"
+    ]) && length(regexall("(?m)^\\s*finding_account_ids\\s*=\\s*local\\.guardduty_finding_account_ids\\s*$", replace(replace(file("../main.tf"), "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", ""))) == 1 && local.guardduty_finding_account_ids == toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
+    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、退役の env が一覧に在ることを data source のただ1つの postcondition で見ていないか、workload root が audit-evidence にその local を渡していません。"
   }
 
   # 退役の一覧が空のとき、集合は共有の一覧のすべての値と管理アカウントになる（mock の sandbox を含む）。

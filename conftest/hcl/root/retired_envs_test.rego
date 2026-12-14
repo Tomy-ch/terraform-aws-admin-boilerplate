@@ -16,6 +16,24 @@ test_RT303_allow_subset if {
 	count(retired_all("RT303_allow_subset")) == 0
 }
 
+# workload root だけが外した途中（identity root は空）。
+test_RT303_allow_superset_only if {
+	count(retired_all("RT303_allow_superset_only")) == 0
+}
+
+# 包含は集合として比べ、並びの違う複数の要素の部分集合を通す。
+test_RT303_allow_subset_reordered if {
+	count(retired_all("RT303_allow_subset_reordered")) == 0
+}
+
+test_RT303_deny_missing_superset if {
+	retired_denies("RT303_deny_missing_superset") == {"RT303 [外す env の一覧] env/mem の locals に gd_retired がちょうど1つではありません（0 個）（宣言 retired_envs）"}
+}
+
+test_RT303_deny_duplicate_definition_superset if {
+	retired_denies("RT303_deny_duplicate_definition_superset") == {"RT303 [外す env の一覧] env/mem の locals に gd_retired がちょうど1つではありません（2 個）（宣言 retired_envs）"}
+}
+
 test_RT303_allow_empty if {
 	count(retired_all("RT303_allow_empty")) == 0
 }

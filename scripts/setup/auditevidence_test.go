@@ -3165,6 +3165,23 @@ func Test_retryReplication(t *testing.T) {
 		assert.Equal(t, []string{gdRetry(createJob)}, f.writes())
 	})
 
+	t.Run("複製の状態を持たない版が外した env の prefix にだけ在れば、その prefix を読まず、候補も job も作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdRetry(getReplication)] = gdRules(t, auditAdmin, auditSecurity)
+		term, out := tty("tabp\n")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(map[string]string{gdRootPath: retireRootTF([]string{"log-archive"})}, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.NotContains(t, f.joined(), gdListVersionsFor(auditLA))
+		assert.NotContains(t, f.joined(), gdHeadFinding)
+		assert.NotContains(t, f.joined(), gdHeadFinding0)
+		assert.Contains(t, f.joined(), gdListVersionsFor(auditSecurity))
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+		assert.Contains(t, out.String(), "複製の状態を持たない版はありません。job は作りません")
+	})
+
 	t.Run("GuardDuty の書き手で、外す env の一覧を読めなければ、複製のルールを読まずに errDeclShape", func(t *testing.T) {
 		t.Parallel()
 

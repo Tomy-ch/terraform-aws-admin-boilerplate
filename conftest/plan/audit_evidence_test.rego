@@ -1920,8 +1920,50 @@ retired_msgs(rcs, ids, management, envs) := [m |
 	contains(m, "[PLAN-AUDIT-07]")
 ]
 
+# PLAN-AUDIT-06 と 07 の両方の診断（保管庫の複製の Deny は 06 が見る）。
+retired_audit_msgs(rcs, ids, management, envs) := [m |
+	some m in p.deny with input as findings_plan(rcs, json.marshal(ids), management) with data.policy_plan as retired_policy_data(envs)
+	regex.match(`^\[PLAN-AUDIT-0[67]\]`, m)
+]
+
+# 外した stg（777777777777）のほかは valid_full の期待（444444444444・666666666666）と一致する世界。
+retired_ids := {"security": "444444444444", "dev": "666666666666", "stg": "777777777777"}
+
 test_pass_guardduty_findings_without_retired_envs if {
-	count(retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666", "stg": "777777777777"}, "666666666666", ["stg"])) == 0
+	count(retired_audit_msgs(valid_full, retired_ids, "666666666666", ["stg"])) == 0
+}
+
+# 異なる2つの env を外し、管理アカウントは共有の一覧に無い ID でも期待に足す。
+test_pass_guardduty_findings_without_two_retired_envs if {
+	ids := {"security": "444444444444", "dev": "777777777777", "stg": "888888888888"}
+	count(retired_audit_msgs(valid_full, ids, "666666666666", ["dev", "stg"])) == 0
+	count(retired_audit_msgs(valid_full, ids, "666666666666", ["stg", "dev"])) == 0
+}
+
+# 外した env の ID が、複製の role・鍵の複製の宛先・保管庫の複製の Deny の例外のどれか1つに残れば落とす。
+test_violation_retired_id_left_in_permissions if {
+	three := ["444444444444", "666666666666", "777777777777"]
+
+	role := retired_audit_msgs(replace(valid_full, guardduty_role_policy(three)), retired_ids, "666666666666", ["stg"])
+	some m1 in role
+	contains(m1, sprintf("[PLAN-AUDIT-07] %s が s3:replicateobject を許す宛先", [decl.guardduty_replication_role_policy]))
+	every m in role {
+		contains(m, sprintf("[PLAN-AUDIT-07] %s が s3:replicate", [decl.guardduty_replication_role_policy]))
+	}
+
+	key := retired_audit_msgs(replace(valid_full, valid_full_key(three)), retired_ids, "666666666666", ["stg"])
+	some m2 in key
+	contains(m2, sprintf("[PLAN-AUDIT-07] %s が複製の role", [decl.key_policy]))
+	every m in key {
+		contains(m, sprintf("[PLAN-AUDIT-07] %s が複製の role", [decl.key_policy]))
+	}
+
+	deny := json.patch(replication_deny(["222222222222"]), [{"op": "replace", "path": "/NotResource", "value": array.concat(replication_deny(["222222222222"]).NotResource, gd_notresources(three))}])
+	vault := retired_audit_msgs(replace(valid_full, bucket_policy(array.concat(denies, [deny, trail_write]))), retired_ids, "666666666666", ["stg"])
+	some m3 in vault
+	startswith(m3, "[PLAN-AUDIT-06] ")
+	contains(m3, "DenyReplicationOutsideLandings")
+	count(vault) == 1
 }
 
 test_violation_guardduty_findings_without_retired_envs if {
