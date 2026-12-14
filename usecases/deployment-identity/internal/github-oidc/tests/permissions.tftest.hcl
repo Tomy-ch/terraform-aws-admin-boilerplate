@@ -6394,6 +6394,18 @@ run "image_registry_without_repositories_in_dev" {
     ])
     error_message = "論理名が空の dev の policy に、image-registry の repository か push の role の ARN があります。"
   }
+
+  assert {
+    condition = length(flatten([
+      for d in concat(
+        [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy],
+        [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
+        ) : [
+        for st in jsondecode(d).Statement : st if st.Effect == "Allow" && (length(flatten([try(st.Resource, [])])) == 0 || length(setintersection(toset(flatten([try(st.Action, [])])), ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"])) > 0)
+      ]
+    ])) == 0
+    error_message = "論理名が空の dev の policy に、Resource が空の Allow か、repository の管理と読み取りの Action を許す Allow があります。"
+  }
 }
 
 # 論理名ごとに repository と push の role の完全な ARN を組み、順は論理名の昇順にする。repository と push の role の Action を許す
@@ -6442,10 +6454,12 @@ run "image_registry_full_arns_in_dev" {
       jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
       one([for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource if st.Sid == "ListImageRegistryRoleInstanceProfiles"]),
       one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadImageRegistryRoles"]),
+      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadRepositories"]),
       ] == [
       ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"],
       ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app", "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-web"],
       ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app", "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-web"],
+      ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"],
     ]
     error_message = "repository と push の role の完全な ARN が、論理名の昇順で組まれていません。"
   }

@@ -420,3 +420,52 @@ test_violation_service_read_policy_undeclared if {
 test_violation_service_read_policy_other_address if {
 	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [sprintf("%saws_iam_policy.manage", [g])]}, "service_read_policy": service_read}))
 }
+
+# --- 組で無くなる env を限った policy（deployment_identity.env_optional_policies）---
+
+opt_ir := sprintf("%saws_iam_policy.image_registry[0]", [g])
+
+opt_irr := sprintf("%saws_iam_policy.image_registry_read[0]", [g])
+
+optional_decl(optional) := object.union(env_decl(object.union(env_only, {"dev": [opt_ir, opt_irr]})), {
+	"customer_managed_policies": array.concat(env_declared, [sprintf("%saws_iam_policy.image_registry", [g]), sprintf("%saws_iam_policy.image_registry_read", [g])]),
+	"workload": object.union(env_workload, {"image_registry": opt_ir, "image_registry_read": opt_irr}),
+	"env_optional_policies": optional,
+})
+
+optional_rcs := array.concat(valid, [policy("image_registry[0]"), policy("image_registry_read[0]")])
+
+# 組の全部が在っても、全部が無くても通る。宣言の外の env では、在れば落ちる。
+test_pass_optional_policies_all_or_none if {
+	d := optional_decl({"dev": [opt_ir, opt_irr]})
+	count(env_messages(optional_rcs, d, "dev")) == 0
+	count(env_messages(valid, d, "dev")) == 0
+	fixture.has(sprintf("[PLAN-CMP-02] p.json: %s は env [\"dev\"] に限った policy です", [opt_ir]), env_messages(optional_rcs, d, "security"))
+}
+
+test_violation_optional_policies_partly_present if {
+	d := optional_decl({"dev": [opt_ir, opt_irr]})
+	fixture.has(sprintf("[PLAN-CMP-02] env dev の組で無くなる policy（deployment_identity.env_optional_policies）の一部だけが入力にあります（在る: [\"%s\"]、無い: [\"%s\"]）", [opt_ir, opt_irr]), env_messages(array.concat(valid, [policy("image_registry[0]")]), d, "dev"))
+}
+
+# 宣言に無ければ、組の全部が無いときは従来どおり欠けとして落ちる。
+test_violation_required_without_optional_declaration if {
+	d := object.remove(optional_decl({"dev": [opt_ir, opt_irr]}), ["env_optional_policies"])
+	msgs := env_messages(valid, d, "dev")
+	every a in [opt_ir, opt_irr] {
+		fixture.has(sprintf("[PLAN-CMP-02] env dev に限った policy %s（deployment_identity.env_only_policies）が、この instance の入力にありません", [a]), msgs)
+	}
+}
+
+test_violation_optional_declaration_malformed if {
+	every v in [
+		null, {}, [], "x",
+		{"dev": []},
+		{"dev": "x"},
+		{"dev": [opt_ir, opt_ir]},
+		{"dev": [env_only.security[0]]},
+		{"stg": [opt_ir]},
+	] {
+		fixture.has("[PLAN-CMP-00] data.policy_plan.deployment_identity.env_optional_policies が", env_messages(optional_rcs, optional_decl(v), "dev"))
+	}
+}

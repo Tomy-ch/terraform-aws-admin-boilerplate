@@ -64,3 +64,11 @@ test_RT001_deny_local_arguments_bad_group if {
 		contains(m, "local_arguments")
 	}
 }
+
+# 組の先頭の root が正しくても、後の root の違反を名指して落ちる（先頭だけを調べる退化を落とす）。env/mgmt/identity の module "b" は
+# 引数を持たない。
+test_RT302_deny_later_dir if {
+	d := object.union(fixture_decl, {"local_arguments": [{"dirs": ["env/mem/identity", "env/mgmt/identity"], "module": "b", "argument": "repositories", "local": "config_source_envs"}]})
+	msgs := with_id(denies_with(fx("RT302_allow_local_argument"), listed_of(fx("RT302_allow_local_argument")), counts_of(fx("RT302_allow_local_argument")), d), "RT302")
+	msgs == {"RT302 [module の引数の local] env/mgmt/identity の module \"b\" の引数 repositories が、local.config_source_envs をそのまま渡す式ではありません（宣言 local_arguments）"}
+}
