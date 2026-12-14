@@ -1168,7 +1168,8 @@ func stackInstanceRows(n names, other string) []simRow {
 	// 立ち上げの読み取りの role の StackSet も、同じ文で作り・更新でき、削除できない（organization-baseline/ADR-0203）。
 	rss, rst, _, _ := stackSetARNs(n, n.project+"-bootstrap-read")
 	zss, zst, _, _ := stackSetARNs(n, n.project+"-bootstrap-read-x")
-	// 別の region を展開先にした type。stack instance の操作の type の文が、provider の region の ARN に限ることを見る。
+	// 別の region を展開先にした type。TargetRegion は条件に合う provider の region にし、stack instance の操作の type の文が
+	// Resource で provider の region の ARN に限ることを、条件と切り離して見る。
 	oty := "arn:aws:cloudformation:" + other + "::type/resource/AWS-IAM-Role"
 	ai := n.applyIdentity
 	inst := []string{"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"}
@@ -1191,7 +1192,7 @@ func stackInstanceRows(n names, other string) []simRow {
 		simCtx(implicitDeny, ai, ity, tr(n.region, other), inst...),
 		simCtx(implicitDeny, ai, ity, tr(other), inst...),
 		sim(implicitDeny, ai, ity, inst...),
-		simCtx(implicitDeny, ai, oty, tr(other), inst...),
+		simCtx(implicitDeny, ai, oty, tr(n.region), inst...),
 		sim(allowed, ai, ss, upd),
 		sim(allowed, ai, st, upd),
 		sim(allowed, ai, ty, upd),
