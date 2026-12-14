@@ -700,7 +700,12 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 	otherOwner := []string{ctxEntry("aws:ResourceTag/"+ownerKey, "other", "string")}
 	createTags := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey)}
 	createExtraKey := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey, "extra")}
+	createOtherValue := []string{ctxEntry("aws:RequestTag/"+ownerKey, "other", "string"), ctxList("aws:TagKeys", ownerKey)}
 	tagOwned := append(append([]string{}, createTags...), owned...)
+	// 別の所有の permission set へ所有の tag を付けて取り込む要求。tag の無い permission set は、資源の tag の context を欠く要求に
+	// なり評価器が欠けた context として返すので、別の値の資源の tag で表す。
+	tagOtherOwner := append(append([]string{}, createTags...), otherOwner...)
+	otherInstance := "arn:aws:sso:::instance/ssoins-fedcba9876543210"
 	psWrites := []string{"sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet", "sso:DetachManagedPolicyFromPermissionSet",
 		"sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"}
 	icGated := []simRow{
@@ -717,10 +722,16 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 		sim(allowed, ai, ssoAccount, "sso:ListAccountAssignments"),
 		sim(implicitDeny, ai, principals, "ssm:PutParameter"),
 		simCtx(allowed, ai, permSet, createTags, "sso:CreatePermissionSet"),
-		sim(implicitDeny, ai, permSet, "sso:CreatePermissionSet", "sso:CreateAccountAssignment"),
+		sim(implicitDeny, ai, permSet, "sso:CreatePermissionSet", "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet", "sso:TagResource", "sso:UntagResource"),
 		simCtx(implicitDeny, ai, permSet, createExtraKey, "sso:CreatePermissionSet"),
+		simCtx(implicitDeny, ai, permSet, createOtherValue, "sso:CreatePermissionSet"),
 		simCtx(allowed, ai, permSet, tagOwned, "sso:TagResource"),
-		simCtx(implicitDeny, ai, permSet, createTags, "sso:TagResource"),
+		simCtx(implicitDeny, ai, permSet, tagOtherOwner, "sso:TagResource"),
+		simCtx(allowed, ai, ic.arn, createTags, "sso:TagResource"),
+		sim(implicitDeny, ai, ic.arn, "sso:TagResource"),
+		simCtx(implicitDeny, ai, ic.arn, createExtraKey, "sso:TagResource"),
+		sim(allowed, ai, ic.arn, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:CreateAccountAssignment", "sso:ProvisionPermissionSet"),
+		sim(implicitDeny, ai, otherInstance, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:CreateAccountAssignment"),
 		simCtx(allowed, ai, permSet, owned, psWrites...),
 		sim(implicitDeny, ai, permSet, psWrites...),
 		simCtx(implicitDeny, ai, permSet, owned, "sso:DeletePermissionSet", "sso:UntagResource"),
