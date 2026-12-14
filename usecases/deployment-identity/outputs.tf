@@ -29,7 +29,7 @@ output "github_oidc_provider_arn" {
 }
 
 output "permissions_boundary_arns" {
-  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty）。各 role には対応する ARN を1つ付ける。audit-evidence は Config と GuardDuty の組ごとに、その組の ARN を付ける。image-registry は、image_registry_repositories の論理名ごとの image-registry-<論理名> を、その論理名の push の role に付ける。image-registry の key は払い出しの project の push の role の boundary（deployment-identity/ADR-0201 決定15）。"
+  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty）。各 role には対応する ARN を1つ付ける。audit-evidence は Config と GuardDuty の組ごとに、その組の ARN を付ける。image-registry は、image_registry_repositories の論理名ごとの image-registry-<論理名> を、その論理名の push の role に付ける。image-registry の key は、provision_service が true のときだけ在る、サービス基盤のリポジトリが作る push の role 専用の boundary（deployment-identity/ADR-0201 決定15）。"
   value       = module.github_oidc.permissions_boundary_arns
 }
 
