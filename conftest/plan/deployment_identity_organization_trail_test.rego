@@ -13,7 +13,7 @@ owner := "arn:aws:cloudtrail:ap-northeast-1:444444444444:trail/tabp-organization
 
 create := owner
 
-keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "image_registry", "image_registry_read"]
+keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]
 
 address(k) := sprintf("%saws_iam_policy.%s[0]", [g, k])
 
@@ -383,6 +383,14 @@ test_violation_each_denied_action if {
 	every a in ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:PutEventSelectors", "cloudtrail:PutInsightSelectors", "cloudtrail:AddTags", "cloudtrail:RemoveTags"] {
 		extra := {"Effect": "Allow", "Action": a, "Resource": owner}
 		has(security_messages(object.union(valid, {"security_tooling": array.concat(valid.security_tooling, [extra])})), sprintf("[PLAN-DIOT-01] %s の Allow が %s を", [address("security_tooling"), lower(a)]))
+	}
+}
+
+# 走査の対象は宣言 workload から導くので、宣言に足した GuardDuty の複製の alarm の2つの頁も見る。
+test_violation_denied_action_in_guardduty_alarm_pages if {
+	every k in ["audit_evidence_2", "audit_evidence_read_2"] {
+		extra := {"Effect": "Allow", "Action": "cloudtrail:StopLogging", "Resource": owner}
+		has(security_messages(object.union(valid, {k: [extra]})), sprintf("[PLAN-DIOT-01] %s の Allow が cloudtrail:stoplogging を", [address(k)]))
 	}
 }
 

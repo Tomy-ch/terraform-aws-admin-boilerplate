@@ -17,10 +17,11 @@ key_conditions := {
 	"StringEquals": {"kms:KeyOrigin": "AWS_KMS", "kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT"},
 }
 
-# apply の role に付く customer managed policy（決定17）の、address の最後の名前。
-apply_kinds := {
-	"workload", "workload_2", "workload_3", "workload_read", "workload_read_2",
-	"security_tooling", "security_tooling_read", "audit_evidence", "image_registry", "image_registry_read",
+# apply の role に付く customer managed policy（決定17）の、address の最後の名前。宣言 deployment_identity.workload の policy の
+# address から導くので、宣言に頁を足せば走査にも入る。
+apply_kinds := {regex.replace(lib.strip_index(a), `^.*\.aws_iam_policy\.`, "") |
+	some _, a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "workload", {})
+	is_string(a)
 }
 
 declared := {a | some a in object.get(object.get(data.policy_plan, "deployment_identity", {}), "customer_managed_policies", [])}
