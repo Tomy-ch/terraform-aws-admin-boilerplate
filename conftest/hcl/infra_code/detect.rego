@@ -71,10 +71,11 @@ detected contains {"id": p.id, "path": p.path, "code": "unresolved", "reason": "
 	non_literal_value(p.scope)
 }
 
+# 式の節だけを見る（リテラルの値の中の、式の節に似た定数のマップを数えない）。for の中は辿らないが、for は
+# unresolved_expr が同じ検出を出す。
 non_literal_value(s) if {
 	some a in hcl.attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
+	some v in hcl.expr_nodes(a.expr)
 	v.kind in {"traversal", "call", "template"}
 }
 

@@ -9,6 +9,6 @@ provider "aws" {
   region = "ap-northeast-1"
 
   default_tags {
-    tags = { (module.deployment_identity.identity_center_owner_tag.key) = module.deployment_identity.identity_center_owner_tag.value }
+    tags = module.deployment_identity.identity_center_owner_tag
   }
 }

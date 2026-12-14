@@ -124,11 +124,12 @@ var (
 		"apply-identity arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-ec2-report: 1 件が allowed",
 		"apply-identity $ss: 2 件が allowed",
 		"apply-identity $st: 2 件が allowed",
-		"apply-identity $ty [cloudformation:TargetRegion=ap-northeast-1]: 2 件が allowed",
-		"apply-identity $ty [cloudformation:TargetRegion=ap-northeast-1,ap-northeast-1]: 2 件が allowed",
-		"apply-identity $ty [cloudformation:TargetRegion=ap-northeast-1,us-west-2]: 2 件が implicitDeny",
-		"apply-identity $ty [cloudformation:TargetRegion=us-west-2]: 2 件が implicitDeny",
-		"apply-identity $ty: 2 件が implicitDeny",
+		"apply-identity $ity [cloudformation:TargetRegion=ap-northeast-1]: 2 件が allowed",
+		"apply-identity $ity [cloudformation:TargetRegion=ap-northeast-1,ap-northeast-1]: 2 件が allowed",
+		"apply-identity $ity [cloudformation:TargetRegion=ap-northeast-1,us-west-2]: 2 件が implicitDeny",
+		"apply-identity $ity [cloudformation:TargetRegion=us-west-2]: 2 件が implicitDeny",
+		"apply-identity $ity: 2 件が implicitDeny",
+		"apply-identity $oty [cloudformation:TargetRegion=ap-northeast-1]: 2 件が implicitDeny",
 		"apply-identity $ss: 1 件が allowed",
 		"apply-identity $st: 1 件が allowed",
 		"apply-identity $ty: 1 件が allowed",
@@ -403,7 +404,7 @@ const (
 	keyPropertyAttached  = "  account status report の policy が付いているので、鍵の性質の条件で限った作成とほかの鍵の設定を許さないことは確かめない（report の鍵の設定は統制の区分の条件つきの行が見る）"
 	keyPropertyUnknown   = "  apply-identity の role の managed policy を確かめられないので（上の NG）、鍵の性質の条件で限った作成と設定を確かめない"
 	identityCenterAbsent = "  IAM Identity Center の2つの policy が付いていないので（identity_center が null か、その policy を作る apply の前）、permission set と割当の権限は確かめない"
-	governanceGated      = 39
+	governanceGated      = 40
 	delegatedGated       = 24
 	delegatedAbsent      = "  委任管理者の policy がまだ付いていないので、指定と解除の権限は確かめない（委任管理者の policy を作って付ける apply の後にもう一度走らせる）"
 	delegatedUnknown     = "  apply-identity の role の managed policy を確かめられないので（上の NG）、委任管理者の指定と解除の権限は確かめない"
@@ -461,6 +462,8 @@ var permExpand = strings.NewReplacer(
 	"$ss", "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0",
 	"$st", "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd",
 	"$ty", "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role",
+	"$ity", "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role",
+	"$oty", "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role",
 	"$rss", "arn:aws:cloudformation:ap-northeast-1:"+testAccount+":stackset/tabp-bootstrap-read:00000000-0000-0000-0000-0000000000b0",
 	"$rst", "arn:aws:cloudformation::"+testAccount+":stackset-target/tabp-bootstrap-read:00000000-0000-0000-0000-0000000000b0/r-abcd",
 	"$oaar", "arn:aws:iam::"+testAccount+":role/OrganizationAccountAccessRole",
@@ -579,6 +582,7 @@ var permRowActions = []string{
 	"$inst ; cloudformation:TargetRegion = ap-northeast-1,us-west-2 (stringList)",
 	"$inst ; cloudformation:TargetRegion = us-west-2 (stringList)",
 	"$inst",
+	"$inst ; cloudformation:TargetRegion = ap-northeast-1 (stringList)",
 	"cloudformation:UpdateStackSet",
 	"cloudformation:UpdateStackSet",
 	"cloudformation:UpdateStackSet",
@@ -1871,7 +1875,8 @@ func Test_permissionSections(t *testing.T) {
 
 			ss := "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0"
 			st := "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd"
-			ty := "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"
+			ity := "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role"
+			oty := "arn:aws:cloudformation:eu-west-1::type/resource/AWS-IAM-Role"
 			xss := "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-other:00000000-0000-0000-0000-0000000000b0"
 			xst := "arn:aws:cloudformation::123456789012:stackset-target/tabp-other:00000000-0000-0000-0000-0000000000b0/r-abcd"
 			yss := "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-break-glass-x:00000000-0000-0000-0000-0000000000b0"
@@ -1901,8 +1906,9 @@ func Test_permissionSections(t *testing.T) {
 
 			assert.Equal(t, []row{
 				{allowed, ss, ""}, {allowed, st, ""},
-				{allowed, ty, "us-west-2"}, {allowed, ty, "us-west-2,us-west-2"},
-				{implicitDeny, ty, "us-west-2,eu-west-1"}, {implicitDeny, ty, "eu-west-1"}, {implicitDeny, ty, ""},
+				{allowed, ity, "us-west-2"}, {allowed, ity, "us-west-2,us-west-2"},
+				{implicitDeny, ity, "us-west-2,eu-west-1"}, {implicitDeny, ity, "eu-west-1"}, {implicitDeny, ity, ""},
+				{implicitDeny, oty, "us-west-2"},
 				{implicitDeny, xss, ""}, {implicitDeny, xst, ""}, {implicitDeny, yss, ""}, {implicitDeny, yst, ""},
 				{allowed, rss, ""}, {allowed, rst, ""}, {implicitDeny, zss, ""}, {implicitDeny, zst, ""},
 			}, rows)
@@ -1956,34 +1962,37 @@ func Test_otherRegion(t *testing.T) {
 func Test_stackSetARNs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("stackset は provider の region を持ち、stackset-target は region を持たず、type は region が * でアカウントを持たない", func(t *testing.T) {
+	t.Run("stackset は provider の region を持ち、stackset-target は region を持たず、type はアカウントを持たず、UpdateStackSet では region が *、stack instance の操作では provider の region", func(t *testing.T) {
 		t.Parallel()
 
-		ss, st, ty := stackSetARNs(testNames(""), "tabp-break-glass")
+		ss, st, ty, ity := stackSetARNs(testNames(""), "tabp-break-glass")
 
 		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0", ss)
 		assert.Equal(t, "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd", st)
 		assert.Equal(t, "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role", ty)
+		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role", ity)
 	})
 
-	t.Run("region が us-west-2 なら、stackset だけが us-west-2 を持つ", func(t *testing.T) {
+	t.Run("region が us-west-2 なら、stackset と stack instance の操作の type が us-west-2 を持つ", func(t *testing.T) {
 		t.Parallel()
 
-		ss, st, ty := stackSetARNs(newNames(verifyOptions{project: testProject, region: "us-west-2"}, testAccount), "tabp-break-glass")
+		ss, st, ty, ity := stackSetARNs(newNames(verifyOptions{project: testProject, region: "us-west-2"}, testAccount), "tabp-break-glass")
 
 		assert.Equal(t, "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0", ss)
 		assert.Equal(t, "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd", st)
 		assert.Equal(t, "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role", ty)
+		assert.Equal(t, "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role", ity)
 	})
 
 	t.Run("名前は stackset と stackset-target にだけ入り、type には入らない", func(t *testing.T) {
 		t.Parallel()
 
-		ss, st, ty := stackSetARNs(testNames(""), "tabp-other")
+		ss, st, ty, ity := stackSetARNs(testNames(""), "tabp-other")
 
 		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-other:00000000-0000-0000-0000-0000000000b0", ss)
 		assert.Equal(t, "arn:aws:cloudformation::123456789012:stackset-target/tabp-other:00000000-0000-0000-0000-0000000000b0/r-abcd", st)
 		assert.Equal(t, "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role", ty)
+		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role", ity)
 	})
 }
 
@@ -1996,6 +2005,8 @@ func Test_stackInstanceRows(t *testing.T) {
 	ss := "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0"
 	st := "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd"
 	ty := "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"
+	ity := "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role"
+	oty := "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role"
 	xss := "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-other:00000000-0000-0000-0000-0000000000b0"
 	xst := "arn:aws:cloudformation::123456789012:stackset-target/tabp-other:00000000-0000-0000-0000-0000000000b0/r-abcd"
 	yss := "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass-x:00000000-0000-0000-0000-0000000000b0"
@@ -2021,11 +2032,12 @@ func Test_stackInstanceRows(t *testing.T) {
 		assert.Equal(t, []simRow{
 			row(allowed, ss, nil, inst...),
 			row(allowed, st, nil, inst...),
-			row(allowed, ty, tr("ap-northeast-1"), inst...),
-			row(allowed, ty, tr("ap-northeast-1,ap-northeast-1"), inst...),
-			row(implicitDeny, ty, tr("ap-northeast-1,us-west-2"), inst...),
-			row(implicitDeny, ty, tr("us-west-2"), inst...),
-			row(implicitDeny, ty, nil, inst...),
+			row(allowed, ity, tr("ap-northeast-1"), inst...),
+			row(allowed, ity, tr("ap-northeast-1,ap-northeast-1"), inst...),
+			row(implicitDeny, ity, tr("ap-northeast-1,us-west-2"), inst...),
+			row(implicitDeny, ity, tr("us-west-2"), inst...),
+			row(implicitDeny, ity, nil, inst...),
+			row(implicitDeny, oty, tr("ap-northeast-1"), inst...),
 			row(allowed, ss, nil, "cloudformation:UpdateStackSet"),
 			row(allowed, st, nil, "cloudformation:UpdateStackSet"),
 			row(allowed, ty, nil, "cloudformation:UpdateStackSet"),
@@ -2055,7 +2067,7 @@ func Test_stackInstanceRows(t *testing.T) {
 		require.NotEmpty(t, rows)
 
 		for _, r := range rows {
-			if r.resource != ty {
+			if r.resource != ity && r.resource != oty {
 				assert.Empty(t, r.context, r.resource)
 			}
 		}

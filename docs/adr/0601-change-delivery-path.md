@@ -72,7 +72,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 ### Drift
 
-11. Drift Detection を deployment 機構の代替として使用しない。通常の変更反映は Git → CI/CD → AWS の経路のみで行う。例外は、決定20 の一覧の属性を発火側が変えることと、既に在る組織のアカウントを、使うリージョン（repository-wide/ADR-0209 決定8）で、Amazon Macie の委任管理者からメンバーとして初回に登録することだけとする。後者は、その登録を Terraform の宣言として持てない場合に限り、所有者が ADR-0702 決定27 の書き込みの入口で、まだ登録されていない組にだけ行う。メンバーの停止・関連づけの解除・削除は、この例外に含めない。
+11. Drift Detection を deployment 機構の代替として使用しない。通常の変更反映は Git → CI/CD → AWS の経路のみで行う。例外は、決定20 の一覧の属性を発火側が変えることと、既に在る組織のアカウントを、使うリージョン（repository-wide/ADR-0209 決定8）で、Amazon Macie の委任管理者からメンバーとして初回に登録することと、既に在るアカウントの、repository-wide/ADR-0209 の集合のリージョンの既定の VPC を、依存の無い組に限り、所有者が ADR-0702 決定27 の書き込みの入口で一度だけ消すこと（account-baseline/ADR-0106 決定2）だけとする。Macie の登録は、その登録を Terraform の宣言として持てない場合に限り、所有者が ADR-0702 決定27 の書き込みの入口で、まだ登録されていない組にだけ行う。メンバーの停止・関連づけの解除・削除は、この例外に含めない。既定の VPC の削除は、作り直しとほかの資源の削除を含めない。
 12. Drift Detection を、宣言か state に在る resource についての次の検出に用いる。
 
     - AWS Console からの手動変更
@@ -93,7 +93,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 ### apply の失敗
 
-17. identity root の apply で、apply を行う role 自身の inline policy の更新が終わり、その更新で許した role と管理 policy の組への付与だけが、identity-based policy の Allow が無いことを理由に拒まれたときは、CI は同じ job の同じ attempt で1回に限り、plan からやり直してよい。初回の plan と apply の記録から、許可の追加、更新の完了、拒まれた付与とその順を確かめる。待機の後、同じ env の同じ root について、決定6 の同じ commit が対象の線の先頭にあることを確かめ、現在の state から plan を取り直す。その入口が要する検査を新しい plan に掛け、その変更が初回に拒まれた付与の残りに限られ、付与先と付ける policy が同じであることを確かめてから、その plan を apply する。各 apply は決定16 の排他のもとで行う。条件を確かめられないとき、またはやり直しが失敗したときは、その job を失敗とする。決定4 の sandbox では、その失敗を昇格の Pull Request の検査に返す。
+17. identity root の apply で、apply を行う role 自身の inline policy の作成・更新、その role への管理 policy の新規付与、またはその role に付いている customer managed policy の本文の更新が、その role に許可を加えたときは、CI は同じ job の同じ attempt で1回に限り、plan からやり直してよい。初回の apply のすべてのエラーが、identity-based policy の Allow が無いことを理由とする拒否であり、拒まれた操作ごとに、その操作の開始より前に対応する権限変更が完了したことを、初回の plan と apply の記録で確かめる。拒まれた Action、対象 resource および許可の条件に使う要求値について、その変更による許可が変更前にはなく、変更後にはあることを確かめる。管理 policy を作って付けるため初回の plan で ARN が決まらないときは、構成の参照と作成の完了記録から同じ policy の instance と ARN を特定し、その付与の完了を確かめる。待機の後、同じ env の同じ root について、決定6 の同じ commit が対象の線の先頭にあることを確かめ、現在の state から plan を取り直す。新しい plan の state で許可の根拠となった本文とその role への適用を再確認し、その入口が要する検査を新しい plan に掛ける。新しい plan の書き込みは、初回の plan にあり、初回の apply で完了していない同じ resource instance の同じ作成または更新の部分集合に限る。書き込み先と変更内容が初回の範囲に収まり、初回に決まっていた値が保たれ、初回に未確定だった書き込み入力を初回の参照先と照合できることを確かめる。新しい plan の drift は、初回の apply に同じ操作の完了の記録がちょうど1つある inline policy の作成・更新と管理 policy の付与の作成が、その付け先の role の計算された属性（inline policy の名前と本文の組、付いた管理 policy の ARN）に写ったものに限って許す。写った値は、初回の plan の inline policy の変更後の名前と本文、または付与の ARN（初回の plan で決まっていなければ、構成の参照と作成の完了の記録から決めたもの。新しい plan の state でも同じであること）と一致し、要素を減らさないことを確かめる。それ以外の drift、output の変更、provider の action、取り込み、移動、手放し、削除または置換があればやり直しの apply を行わない。各 apply は決定16 の排他のもとで行う。条件を確かめられないとき、またはやり直しが失敗したときは、その job を失敗とする。決定4 の sandbox では、その失敗を昇格の Pull Request の検査に返す。
 
     デプロイブランチへの merge の後の apply が、commit の宣言を AWS に対して評価した後に失敗した場合は、前段の判定とやり直しを終えた結果で revert の要否を決める。その状態からの回復は Git の経路で行う。CI は最後に成功した apply の commit を apply し直さない（決定6）。CI が用意するのは、最後に成功した apply の commit へ宣言を戻す revert のブランチまでとし、Pull Request を開いて merge するのは人である（決定10）。revert のブランチは、失敗した apply の merge が運んだリリース線の commit から切り、リリース線へ向ける。デプロイブランチの上では revert しない。そこでだけ戻すと、次にリリース線から運ぶ merge が戻した変更を運び直さず、2本の木が分かれる。リリース線へ merge した revert は、決定4 の経路でデプロイブランチへ運ぶ。この経路でコードの修正を admin へ運ぶとき、先行する apply が失敗したままなら、その回復の昇格の受付に ADR-0603 決定41 の所有者の承認を要する。
 18. revert のブランチを用意するために CI が持つリポジトリへの書き込みの資格情報は、その run の間だけ有効な `GITHUB_TOKEN` の `contents: write` に限る。それを持つ job は判定を持たず、道具を導入せず、決まった commit の revert と push だけを行う。戻すかどうかと戻す範囲は、読み取りの権限だけを持つ job が決める。
@@ -207,8 +207,9 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - Contract Test: 決定20 の一覧を使う use-case が、発火側が元にする revision の識別子を出力すること（決定21）
 - 実環境（sandbox）: 決定20 の一覧を使う use-case で、Terraform が Task 定義を変えた後、発火側の更新を経て、その変更が実行中のタスクへ届くこと（決定21）
 - Unit Test（scripts/tf-local・scripts/lib/ownedattrs）: 外す組が決定20 の表から読まれ、表の外の属性と、同じ resource のほかの属性を外さないこと
-- Unit Test（scripts/tf-local）で、決定17 の許可の追加・更新の完了・拒否の順と対象が一致した場合だけ、待機を経て同じ commit で1回やり直すことを確かめる。別の拒否の混在、診断の欠落、更新の未完了、先頭の変更、期限切れ、同じ address で付与先か policy が変わる場合、比較できない値、2回目の失敗を含める。新しい plan の検査が欠けた場合と部分集合を外れた場合は apply に届かず、初回と最終の結果が記録に残ることを確かめる。
-- Unit Test（scripts/tf-local）で、決定17 のやり直しが apply の入口の identity root に限られ、workload root では何もしないこと、やり直しを終えた後の finish が apply の job の outputs の `failure` を最終の結果で書くことを確かめる。workload の開始と sandbox の成功の照合は上の Static Analysis が確かめる identity root の apply の job の成功を、デプロイブランチの revert の判定はその outputs を読む。
+- Unit Test（scripts/tf-local）で、自分の inline policy の作成・更新、自分への管理 policy の新規付与、自分に付いている customer managed policy の本文の更新について、各拒否に対応する許可の追加と、権限変更の完了から拒まれた操作の開始までの順序を確かめる。初回に ARN が未確定の policy の作成と付与、`iam:PolicyARN` を条件とする `iam:AttachRolePolicy`、役割ごとの `iam:PermissionsBoundary` を条件とする `iam:CreateRole` を含める。別の role・policy・instance、付与を伴わない作成、本文を変えない更新、別の対象や条件値、既にあった Allow、評価できない要求、明示の Deny、別種のエラーの混在、診断または完了記録の欠落・重複、並行して先に始まった操作では、待機に進まないことを確かめる。
+- Unit Test（scripts/tf-local）で、再 plan の state に初回の権限変更が残り、書き込みが初回に未完了の作成・更新の部分集合である場合に限り、新しい plan を apply することを確かめる。拒否に続いて未着手だった変更、残りが空の場合、初回の参照と完了記録に一致する ARN の確定を含める。完了済みの変更の再出現、書き込み先・操作・既知値の変化、更新で書き換える属性の増加、未確定値の照合不能、初回の apply の IAM の書き込みで説明できない drift（書き込みの無い role、ほかの属性の変化、本文の違い、完了していない付与の ARN、要素の減少、読めない形）、output の変更、provider の action、取り込み・移動・手放し・削除・置換では apply に進まないことを確かめる。説明できる drift だけのときは部分集合の照合へ進み、説明できない drift の理由には address（key を伏せる）と変わった最上位の属性の名前を値を出さずに入れることと、開始だけで終わった書き込みを説明の元にしないことを確かめる。
+- Unit Test（scripts/tf-local）で、決定17 のやり直しが apply の入口の identity root に限られ、待機後も同じ commit が先頭にあり、期限内に新しい plan の検査をすべて通った場合にだけ、同じ job の同じ attempt で1回行われることを確かめる。workload root、先頭の変更、期限切れ、検査の欠落、2回目の失敗を含める。初回と最終の結果が記録に残り、finish が apply の job の outputs の `failure` を最終の結果で書くことを確かめる。workload の開始と sandbox の成功の照合は上の Static Analysis が確かめる identity root の apply の job の成功を、デプロイブランチの revert の判定はその outputs を読む。
 
 ## 影響
 
@@ -217,7 +218,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - state backend を決める ADR が別途必要になる（決定15）。
 - 実環境へ当てるたびに、リリース線からデプロイブランチへの Pull Request が要る。apply の失敗の回復は、リリース線への revert とその昇格の2つの merge になる。
 - アプリケーションの成果物の版の更新は、Pull Request を要さない。その代わり、発火側の資格情報が本番で動くコードを決める資格情報になる。その範囲を決定22 が限る。
-- 決定17 の拒否に当たると、identity root の apply の job が待機と再計画の間も workflow の排他を持つ。その間、同じ排他を取る後続の run は待つ。待機を経ても IAM が付与を拒むことがある。その場合も初回に成功した変更は実環境に残り、デプロイブランチでは最終失敗の後に revert の要否を判定する。
+- 決定17 の拒否に当たると、identity root の apply の job が待機と再計画の間も workflow の排他を持つ。その間、同じ排他を取る後続の run は待つ。待機を経ても IAM が要求を拒むことがある。その場合も初回に成功した変更は実環境に残り、デプロイブランチでは最終失敗の後に revert の要否を判定する。
 
 ## 見直し条件
 

@@ -292,7 +292,7 @@ moved_s(rc) := rc if {
 sec_trail_owner(account) := sprintf("arn:aws:cloudtrail:ap-northeast-1:%s:trail/tabp-organization", [account])
 
 sec_policies(account) := [
-	trail_fixture.policy_rc("security_tooling", [trail_fixture.create_statement, object.union(trail_fixture.manage_statement, {"Resource": sec_trail_owner(account)})]),
+	trail_fixture.policy_rc("security_tooling", [object.union(trail_fixture.create_statement, {"Resource": sec_trail_owner(account)}), object.union(trail_fixture.manage_statement, {"Resource": sec_trail_owner(account)})]),
 	trail_fixture.policy_rc("security_tooling_read", [object.union(trail_fixture.read_statement, {"Resource": sec_trail_owner(account)}), trail_fixture.describe_statement]),
 ]
 

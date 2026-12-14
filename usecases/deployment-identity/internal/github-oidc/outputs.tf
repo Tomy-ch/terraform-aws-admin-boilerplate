@@ -32,13 +32,18 @@ output "oidc_provider_arn" {
 }
 
 output "permissions_boundary_arns" {
-  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty で、移行の間は旧い audit-evidence も持つ）。"
+  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty、image-registry の論理名ごとの boundary は image-registry-<論理名>。image-registry は払い出しのときだけ在る）。"
   value       = { for k, p in aws_iam_policy.boundary : k => local.boundary_policy_arns[k] if p.name == local.boundary_policy_names[k] }
 }
 
 output "governance_read_2_policy" {
   description = "管理アカウントの plan の role に付ける、IAM Identity Center の読み取りの customer managed policy の文書（JSON）。apply-identity の role は同じ文を governance-3 で持つ。Identity Center のインスタンスを受けないときは null。"
   value       = one(aws_iam_policy.governance_read_2[*].policy)
+}
+
+output "boundary_policies" {
+  description = "permissions boundary の文書（JSON）。key は permissions_boundary_arns と同じ。呼び出し側のテストが、入力の配線を読む。"
+  value       = { for k, p in aws_iam_policy.boundary : k => p.policy }
 }
 
 output "workload_read_2_policy" {
@@ -114,6 +119,6 @@ output "organization_policy_attach_role_arn" {
 }
 
 output "identity_center_owner_tag" {
-  description = "IAM Identity Center の permission set の所有の tag（key と value）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。"
-  value       = local.identity_center_owner_tag
+  description = "IAM Identity Center の permission set の所有の tag（key から値への1件の map）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。"
+  value       = { (local.identity_center_owner_tag.key) = local.identity_center_owner_tag.value }
 }

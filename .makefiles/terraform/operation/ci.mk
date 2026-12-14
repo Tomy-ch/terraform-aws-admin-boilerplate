@@ -108,8 +108,8 @@ endef
 
 # $(1)=env $(2)=root。apply する commit で plan し直し、Policy を通った plan だけを apply する（ADR-0601 決定6、
 # ADR-0604 決定11）。変更の無い plan も apply し、経路と lock の取得を毎回同じにする。
-# ci-apply の後の段は、identity root の初回の apply が、自分の inline policy の更新で許した付与だけを拒まれたときのやり直し
-# （ADR-0601 決定17）。ci-retry-arm が判定して待ち、ci-retry-head が先頭を照らし、`-retry` の段が plan から1回だけ通し直す。
+# ci-apply の後の段は、identity root の初回の apply が、自分の role に効く権限の変更（inline policy・managed policy の付与・
+# 付けている policy の版）で許した要求だけを拒まれたときのやり直し（ADR-0601 決定17）。ci-retry-arm が判定して待ち、ci-retry-head が先頭を照らし、`-retry` の段が plan から1回だけ通し直す。
 # 判定に当たらなければ、どの段も何もしない。
 define CI_APPLY
 $(call CI_STEPS_PLAN,apply,$(1),$(2))
