@@ -1358,8 +1358,9 @@ func retryPlanCheck(first, second []byte, ev retryEvidence, dir string) string {
 		return "plan の JSON を比べられません"
 	}
 	p1.dir = dir
-	if len(p2.ResourceDrift) > 0 {
-		return "2回目の plan に drift があります"
+	state := p2.state()
+	if reason := retryDriftExplained(p1, p2.ResourceDrift, ev, state); reason != "" {
+		return reason
 	}
 	if len(p2.ActionInvocations) > 0 {
 		return "2回目の plan が provider の action を起動します"
@@ -1369,12 +1370,212 @@ func retryPlanCheck(first, second []byte, ev retryEvidence, dir string) string {
 			return "2回目の plan が output を変えます"
 		}
 	}
-	state := p2.state()
 	if reason := retryAllowInEffect(state, ev); reason != "" {
 		return reason
 	}
 
 	return retryWritesPending(p1, p2, ev, state)
+}
+
+// retryDriftExplained は、2回目の plan の drift のすべてが、初回の apply が完了した IAM の書き込み（初回の plan の
+// inline policy の作成・更新と、管理 policy の付与の作成のうち、ev.Pending に無いもの）で説明できることを確かめます。
+// 説明できるのは、role（aws_iam_role）の更新で、変わった最上位の属性が inline_policy と managed_policy_arns だけのもの。
+// inline_policy は、要素を減らさず、変わった要素のそれぞれが、初回に完了したその role の inline policy の、初回の plan の
+// 変更後の名前と本文に同じ。managed_policy_arns は、減らさず、増えた ARN がどれも初回に完了したその role への付与の
+// state の ARN。外れた drift の address と変わった最上位の属性の名前を、値を出さずに理由へ入れる。
+func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, state map[string]retryStateResource) string {
+	var unexplained []string
+	for _, rc := range drift {
+		attrs := retryChangedAttrs(rc.Change.Before, rc.Change.After)
+		if !retryOwnRoleDrift(p1, rc, attrs, ev, state) {
+			unexplained = append(unexplained, fmt.Sprintf("%s（%s）", rc.Address, strings.Join(attrs, "・")))
+		}
+	}
+	if len(unexplained) > 0 {
+		return "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: " + strings.Join(unexplained, "、")
+	}
+
+	return ""
+}
+
+// retryChangedAttrs は、before と after で値の違う最上位の属性の名前を、名前の順に返します。
+func retryChangedAttrs(before, after map[string]any) []string {
+	var attrs []string
+	for k := range before {
+		if v, ok := after[k]; !ok || !reflect.DeepEqual(before[k], v) {
+			attrs = append(attrs, k)
+		}
+	}
+	for k := range after {
+		if _, ok := before[k]; !ok {
+			attrs = append(attrs, k)
+		}
+	}
+	slices.Sort(attrs)
+
+	return attrs
+}
+
+// retryOwnRoleDrift は、drift の rc が、初回に完了した IAM の書き込みが role の計算された属性に写っただけのものかを返します。
+func retryOwnRoleDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
+	if rc.Mode != "managed" || rc.Type != roleType || rc.actions() != "update" || len(attrs) == 0 || rc.moved() {
+		return false
+	}
+	role, _ := rc.Change.Before["name"].(string)
+	if role == "" || rc.Change.After["name"] != role {
+		return false
+	}
+	inline, attached, ok := retryDoneRoleWrites(p1, ev, state, role)
+	if !ok {
+		return false
+	}
+	for _, attr := range attrs {
+		var explained bool
+		switch attr {
+		case "inline_policy":
+			explained = retryInlineDriftExplained(rc.Change.Before[attr], rc.Change.After[attr], inline)
+		case "managed_policy_arns":
+			explained = retryAttachDriftExplained(rc.Change.Before[attr], rc.Change.After[attr], attached)
+		}
+		if !explained {
+			return false
+		}
+	}
+
+	return true
+}
+
+// retryDoneRoleWrites は、初回の plan の作成と更新のうち初回に完了したもの（ev.Pending に無いもの）から、role への inline
+// policy の名前と変更後の本文（正規化した JSON）と、role への付与の state の ARN を集めます。完了した書き込みの値が初回の
+// plan で決まらないか、state に読めなければ false を返す。
+func retryDoneRoleWrites(p1 retryPlan, ev retryEvidence, state map[string]retryStateResource, role string) (map[string]string, map[string]bool, bool) {
+	inline := map[string]string{}
+	attached := map[string]bool{}
+	for _, rc := range p1.ResourceChanges {
+		actions := rc.actions()
+		if rc.Mode != "managed" || (actions != "create" && actions != "update") || slices.Contains(ev.Pending, rc.Address) {
+			continue
+		}
+		switch rc.Type {
+		case inlinePolicyType:
+			if rc.Change.After["role"] != role {
+				continue
+			}
+			name, okName := rc.Change.After["name"].(string)
+			doc, okDoc := rc.Change.After["policy"].(string)
+			if !okName || !okDoc || name == "" {
+				return nil, nil, false
+			}
+			inline[name] = canonicalJSON(doc)
+		case attachmentType:
+			r := state[rc.Address]
+			if r.Type != attachmentType || r.Values["role"] != role {
+				continue
+			}
+			arn, ok := r.Values["policy_arn"].(string)
+			if !ok || arn == "" {
+				return nil, nil, false
+			}
+			attached[arn] = true
+		}
+	}
+
+	return inline, attached, true
+}
+
+// retryInlineDriftExplained は、role の inline_policy の before から after への変化が、要素を減らさず、変わった要素が
+// どれも初回に完了した inline policy（名前から変更後の本文への対応）と同じ名前・同じ本文かを返します。
+func retryInlineDriftExplained(before, after any, done map[string]string) bool {
+	b, okB := retryInlineEntries(before)
+	a, okA := retryInlineEntries(after)
+	if !okB || !okA {
+		return false
+	}
+	for name := range b {
+		if _, ok := a[name]; !ok {
+			return false
+		}
+	}
+	for name, doc := range a {
+		if b[name] == doc {
+			continue
+		}
+		if want, ok := done[name]; !ok || want != doc {
+			return false
+		}
+	}
+
+	return true
+}
+
+// retryInlineEntries は、role の inline_policy の値を、名前から正規化した本文への対応にします。null は空、名前の重複と
+// 読めない形は false を返す。
+func retryInlineEntries(v any) (map[string]string, bool) {
+	out := map[string]string{}
+	if v == nil {
+		return out, true
+	}
+	items, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	for _, it := range items {
+		m, ok := it.(map[string]any)
+		name, okName := m["name"].(string)
+		doc, okDoc := m["policy"].(string)
+		if !ok || !okName || !okDoc || name == "" {
+			return nil, false
+		}
+		if _, dup := out[name]; dup {
+			return nil, false
+		}
+		out[name] = canonicalJSON(doc)
+	}
+
+	return out, true
+}
+
+// retryAttachDriftExplained は、role の managed_policy_arns の before から after への変化が、ARN を減らさず、増えた ARN が
+// どれも初回に完了した付与のものかを返します。
+func retryAttachDriftExplained(before, after any, done map[string]bool) bool {
+	b, okB := retryStringSet(before)
+	a, okA := retryStringSet(after)
+	if !okB || !okA {
+		return false
+	}
+	for arn := range b {
+		if !a[arn] {
+			return false
+		}
+	}
+	for arn := range a {
+		if !b[arn] && !done[arn] {
+			return false
+		}
+	}
+
+	return true
+}
+
+// retryStringSet は、文字列の配列（null は空）を集合にします。文字列でない要素と空の文字列は false を返す。
+func retryStringSet(v any) (map[string]bool, bool) {
+	out := map[string]bool{}
+	if v == nil {
+		return out, true
+	}
+	items, ok := v.([]any)
+	if !ok {
+		return nil, false
+	}
+	for _, it := range items {
+		s, ok := it.(string)
+		if !ok || s == "" {
+			return nil, false
+		}
+		out[s] = true
+	}
+
+	return out, true
 }
 
 // retryAllowInEffect は、拒まれた操作のすべてについて、Allow を足した権限の変更が2回目の plan の state で効いていて、
