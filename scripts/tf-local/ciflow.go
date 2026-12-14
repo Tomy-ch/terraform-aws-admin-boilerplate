@@ -157,12 +157,12 @@ type ciState struct {
 	BPARegions []string `json:"bpa_regions"`
 	// 以下は apply の入口のやり直し（ciretry.go）が使う。Started は prepare の時刻、ApplyFrom は直前の apply の stream が
 	// 全文の中で始まる位置、ApplyEnded は直前の apply が終わった時刻。Retry はやり直しの状態（retrySkipped・retryWaited・
-	// retryArmed・retryRefused・retryFailed・retryDone）、RetryTargets は初回の apply で拒まれた付与。
-	Started      int64         `json:"started"`
-	ApplyFrom    int           `json:"apply_from"`
-	ApplyEnded   int64         `json:"apply_ended"`
-	Retry        string        `json:"retry"`
-	RetryTargets []retryTarget `json:"retry_targets"`
+	// retryArmed・retryRefused・retryFailed・retryDone）、RetryEvidence は ci-retry-arm が確かめたやり直しの根拠。
+	Started       int64         `json:"started"`
+	ApplyFrom     int           `json:"apply_from"`
+	ApplyEnded    int64         `json:"apply_ended"`
+	Retry         string        `json:"retry"`
+	RetryEvidence retryEvidence `json:"retry_evidence"`
 }
 
 // firstJSON は、やり直しの間、初回の plan の JSON を残す置き場です。

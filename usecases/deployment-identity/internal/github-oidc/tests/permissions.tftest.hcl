@@ -408,10 +408,28 @@ run "policies" {
       },
       { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
       {
-        Sid      = "ReadCiPolicies"
-        Effect   = "Allow"
-        Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
-        Resource = "arn:aws:iam::123456789012:policy/tabp-admin-ci-*"
+        Sid    = "ReadCiPolicies"
+        Effect = "Allow"
+        Action = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
+        Resource = [
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-3",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-4",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-6",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-manage",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-members",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-3",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-boundary-ops-notification",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3",
+        ]
       },
       {
         Sid      = "AssumeBootstrapReadRoles"
@@ -741,12 +759,6 @@ run "policies" {
       },
       { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
       {
-        Sid      = "ReadCiPolicies"
-        Effect   = "Allow"
-        Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
-        Resource = "arn:aws:iam::123456789012:policy/tabp-admin-ci-*"
-      },
-      {
         Sid      = "WriteApplyOutput"
         Effect   = "Allow"
         Action   = "s3:PutObject"
@@ -756,27 +768,35 @@ run "policies" {
         Sid    = "ManageCiPolicies"
         Effect = "Allow"
         Action = [
+          "iam:GetPolicy",
+          "iam:GetPolicyVersion",
+          "iam:ListPolicyTags",
+          "iam:ListPolicyVersions",
           "iam:CreatePolicy",
           "iam:CreatePolicyVersion",
           "iam:DeletePolicy",
           "iam:DeletePolicyVersion",
           "iam:SetDefaultPolicyVersion",
         ]
-        Resource = "arn:aws:iam::123456789012:policy/tabp-admin-ci-*"
-      },
-      {
-        Sid       = "AttachApplyWorkloadPolicy"
-        Effect    = "Allow"
-        Action    = "iam:AttachRolePolicy"
-        Resource  = "arn:aws:iam::123456789012:role/tabp-admin-ci-apply"
-        Condition = { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-3"] } }
-      },
-      {
-        Sid       = "AttachPlanReadPolicy"
-        Effect    = "Allow"
-        Action    = "iam:AttachRolePolicy"
-        Resource  = "arn:aws:iam::123456789012:role/tabp-admin-ci-plan"
-        Condition = { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3"] } }
+        Resource = [
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-3",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-4",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-6",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-manage",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-members",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-3",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-boundary-ops-notification",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2",
+          "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3",
+        ]
       },
       {
         Sid      = "AttachApplyIdentityPolicies"
@@ -794,7 +814,7 @@ run "policies" {
         Resource = "arn:aws:iam::123456789012:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot"
       },
     ]
-    error_message = "apply-identity の role の inline policy が、決定21 の核（identity の state と lock の読み書き、CI の role と policy の管理、identity root の構成物の読み取り、apply の出力の書き込み）だけになっていません。"
+    error_message = "apply-identity の role の inline policy が、決定21 の核（identity の state と lock の読み書き、CI の role と policy の管理、自分の role への付与、identity root の構成物の読み取り、apply の出力の書き込み）だけになっていません。"
   }
 
   assert {
@@ -866,8 +886,22 @@ run "policies" {
         Action   = "iam:UpdateRole"
         Resource = "arn:aws:iam::123456789012:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot"
       },
+      {
+        Sid       = "AttachApplyWorkloadPolicy"
+        Effect    = "Allow"
+        Action    = "iam:AttachRolePolicy"
+        Resource  = "arn:aws:iam::123456789012:role/tabp-admin-ci-apply"
+        Condition = { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-3"] } }
+      },
+      {
+        Sid       = "AttachPlanReadPolicy"
+        Effect    = "Allow"
+        Action    = "iam:AttachRolePolicy"
+        Resource  = "arn:aws:iam::123456789012:role/tabp-admin-ci-plan"
+        Condition = { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3"] } }
+      },
     ]
-    error_message = "apply-identity の role の manage の policy の文書が、3つの Bucket の設定、apply の出力の Bucket の作成、OIDC provider の管理、state の鍵の rotation と Key Policy の設定、出力の鍵と alias の作成、Chatbot の service-linked role の作成と description の更新だけになっていません。"
+    error_message = "apply-identity の role の manage の policy の文書が、3つの Bucket の設定、apply の出力の Bucket の作成、OIDC provider の管理、state の鍵の rotation と Key Policy の設定、出力の鍵と alias の作成、Chatbot の service-linked role の作成と description の更新、apply と plan の role への付与だけになっていません。"
   }
 
   assert {
@@ -993,7 +1027,7 @@ run "policies" {
   assert {
     condition = alltrue(concat(
       [for r in concat(values(aws_iam_role.this), [aws_iam_role.apply_identity]) : startswith(r.name, "${var.name_prefix}-ci-")],
-      [for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : startswith(a, "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-")],
+      [for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : startswith(a, "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-")],
       [for p in values(aws_iam_policy.boundary) : startswith(p.name, "${var.name_prefix}-ci-")],
     ))
     error_message = "CI の role か customer managed policy の名前が `<name_prefix>-ci-` で始まらず、apply の role の CI の名前の Deny の pattern に入りません。"
@@ -2146,6 +2180,7 @@ run "accepts_break_glass_role_name_with_underscore_outside_admin" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -2296,7 +2331,7 @@ run "policy_length" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -2636,7 +2671,7 @@ run "policy_length_outside_admin" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -2815,7 +2850,7 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -3029,7 +3064,7 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -3262,7 +3297,7 @@ run "policy_length_security" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -3481,7 +3516,7 @@ run "policy_length_security_aws" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -3603,10 +3638,9 @@ run "policy_length_image_registry" {
       for r in [
         jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
         jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement[0].Resource,
-        one([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if try(st.Sid, "") == "Publish"]),
-      ] : r == "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/*"
-    ])
-    error_message = "image-registry の repository の ARN が、provider の partition と region と name_prefix から組まれていません。"
+      ] : r == [for k in sort(var.image_registry_repositories) : "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/${k}"]
+    ]) && one([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if try(st.Sid, "") == "Publish"]) == "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/*"
+    error_message = "image-registry の repository の ARN が、provider の partition と region と name_prefix と論理名から組まれていません。"
   }
 
   variables {
@@ -3620,8 +3654,10 @@ run "policy_length_image_registry" {
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
-    log_archive_account_id       = format("%012d", 21)
-    env                          = "sandbox"
+    log_archive_account_id = format("%012d", 21)
+    env                    = "sandbox"
+    # 論理名は20文字の上限で10件とする（境界の入力。repository の件数は入力で決まり、長さはその件数に比例する）。
+    image_registry_repositories  = [for i in range(10) : format("repository-name-%04d", i)]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -3695,7 +3731,7 @@ run "policy_length_image_registry" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -3769,6 +3805,12 @@ run "policy_length_image_registry" {
     condition     = length(aws_iam_role_policy.service) == 4 && alltrue([for p in values(aws_iam_role_policy.service) : length(p.policy) <= 9216]) && length(aws_iam_policy.service_boundary) == 4 && alltrue([for p in values(aws_iam_policy.service_boundary) : length(p.policy) <= 5529])
     error_message = "サービス基盤の CI の inline policy か boundary が無いか、上限の 90% を超えています: partition=${data.aws_partition.current.partition} ${join(", ", concat([for k, p in aws_iam_role_policy.service : "${k}=${length(p.policy)}"], [for k, p in aws_iam_policy.service_boundary : "${k}-boundary=${length(p.policy)}"]))}"
   }
+
+  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
+  assert {
+    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
+    error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
+  }
 }
 
 run "policy_length_image_registry_aws" {
@@ -3792,6 +3834,7 @@ run "policy_length_image_registry_aws" {
     }
     log_archive_account_id       = format("%012d", 21)
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -3864,7 +3907,7 @@ run "policy_length_image_registry_aws" {
   }
 
   assert {
-    condition     = alltrue(concat([for a in flatten([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], s.Sid)]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
+    condition     = alltrue(concat([for a in flatten([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if contains(["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachApplyIdentityPolicies"], try(s.Sid, ""))]) : length(element(split("/", a), 1)) <= 128], [for p in values(aws_iam_policy.boundary) : length(p.name) <= 128]))
     error_message = "境界の入力で、CI の customer managed policy の名前が IAM の上限の 128 文字を超えています。"
   }
 
@@ -3965,6 +4008,12 @@ run "policy_length_image_registry_aws" {
     condition     = length(aws_iam_role_policy.service) == 4 && alltrue([for p in values(aws_iam_role_policy.service) : length(p.policy) <= 9216]) && length(aws_iam_policy.service_boundary) == 4 && alltrue([for p in values(aws_iam_policy.service_boundary) : length(p.policy) <= 5529])
     error_message = "サービス基盤の CI の inline policy か boundary が無いか、上限の 90% を超えています: partition=${data.aws_partition.current.partition} ${join(", ", concat([for k, p in aws_iam_role_policy.service : "${k}=${length(p.policy)}"], [for k, p in aws_iam_policy.service_boundary : "${k}-boundary=${length(p.policy)}"]))}"
   }
+
+  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
+  assert {
+    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
+    error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
+  }
 }
 
 run "role_arns_follow_data_sources" {
@@ -4026,11 +4075,47 @@ run "role_arns_follow_data_sources" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if contains(["ReadCiPolicies", "ManageCiPolicies"], s.Sid)] == [
-      "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-*",
-      "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-*",
-    ]
-    error_message = "apply-identity の role の CI の policy の読み取りが name_prefix の CI の policy の pattern に、管理が apply-identity の role の3つの policy・apply の role の workload の policy・boundary の、partition・アカウント・name_prefix から組んだ ARN になっていません。"
+    condition = [
+      one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
+      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
+      ] == [[
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-3",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-4",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-5",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-6",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-manage",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-members",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-3",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-boundary-ops-notification",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-governance-read",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-governance-read-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-governance-read-3",
+        ], [
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-3",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-4",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-5",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-governance-6",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-manage",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-identity-members",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-3",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-boundary-ops-notification",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-governance-read",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-governance-read-2",
+        "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-governance-read-3",
+    ]]
+    error_message = "plan の role の CI の policy の読み取りと apply-identity の role の管理が、partition・アカウント・name_prefix から組んだ CI の policy の完全な ARN の一覧になっていません。"
   }
 
   assert {
@@ -4053,7 +4138,7 @@ run "role_arns_follow_data_sources" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]) == { ArnEquals = { "iam:PolicyARN" = ["arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-2", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read-2", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-3"] } }
+    condition     = one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]) == { ArnEquals = { "iam:PolicyARN" = ["arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-2", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-read-2", "arn:aws-us-gov:iam::210987654321:policy/t4bp-dev-ci-apply-workload-3"] } }
     error_message = "apply-identity が apply の role に付けてよい policy が、apply の role の workload の policy に限られていません。"
   }
   assert {
@@ -4354,6 +4439,7 @@ run "no_governance_in_dev" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -4466,11 +4552,8 @@ run "no_governance_in_dev" {
       "ReadGitHubProvider",
       "ReadCiRoles",
       "ListKeyAliases",
-      "ReadCiPolicies",
       "WriteApplyOutput",
       "ManageCiPolicies",
-      "AttachApplyWorkloadPolicy",
-      "AttachPlanReadPolicy",
       "AttachApplyIdentityPolicies",
       "ReadChatbotServiceLinkedRole",
     ]
@@ -4478,8 +4561,8 @@ run "no_governance_in_dev" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization"]
-    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した8の一覧（払い出しの文は別の policy）と一致しません。"
+    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "AttachApplyWorkloadPolicy", "AttachPlanReadPolicy"]
+    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した10の一覧（払い出しの文は別の policy。apply と plan の role への付与を含む）と一致しません。"
   }
 
   # メンバーの identity root は管理アカウントの ID を data source で読む（deployment-identity/ADR-0201 の data.aws_organizations_organization の行）。
@@ -4518,13 +4601,46 @@ run "no_governance_in_dev" {
   assert {
     condition = [
       one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
-      ] == ["arn:aws:iam::123456789012:policy/tabp-dev-ci-*", "arn:aws:iam::123456789012:policy/tabp-dev-ci-*", "arn:aws:iam::123456789012:policy/tabp-dev-ci-*",
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
+      ] == [[
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-manage",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-service",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry-read",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-2",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-3",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read-2",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-ops-notification",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-backend-boundary",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-plan-boundary",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-resource-boundary",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-unlock-boundary",
+        ], [
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-manage",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-identity-service",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry-read",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-2",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-3",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read-2",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-ops-notification",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-backend-boundary",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-plan-boundary",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-resource-boundary",
+        "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-unlock-boundary",
+      ],
       { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry-read", "arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read"] } },
     ]
-    error_message = "dev の CI の policy の読み取りと管理が name_prefix の CI の policy の pattern に、plan の role へ付けてよい policy が workload と image-registry の読み取りの policy になっていません。"
+    error_message = "dev の CI の policy の読み取りと管理が、その env の CI の policy の完全な ARN の一覧に、plan の role へ付けてよい policy が workload と image-registry の読み取りの policy になっていません。"
   }
 
   assert {
@@ -5273,8 +5389,8 @@ run "security_tooling_in_security" {
 
   assert {
     condition = [
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]),
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]),
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyIdentityPolicies"]),
       ] == [
       { ArnEquals = { "iam:PolicyARN" = [for n in ["workload", "workload-read", "workload-2", "workload-read-2", "workload-3", "security-tooling", "security-tooling-read"] : "arn:aws:iam::123456789012:policy/tabp-security-ci-apply-${n}"] } },
@@ -5375,6 +5491,15 @@ run "security_tooling_in_security" {
   assert {
     condition     = alltrue([for d in [aws_iam_policy.security_tooling[0].policy, aws_iam_policy.security_tooling_read[0].policy, aws_iam_policy.boundary["security-tooling"].policy] : jsonencode(sort(keys(jsondecode(d)))) == jsonencode(["Statement", "Version"]) && jsondecode(d).Version == "2012-10-17"])
     error_message = "security-tooling の policy か boundary の文書のトップレベルが、Version（2012-10-17）と Statement だけではありません。"
+  }
+
+  # CI の policy の読み取りと管理は、その env の CI の policy の完全な ARN の一覧に限る（決定7）。
+  assert {
+    condition = [
+      one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
+      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
+    ] == [for i in [1, 2] : [for n in ["apply-identity-manage", "apply-security-tooling", "apply-security-tooling-read", "apply-workload", "apply-workload-2", "apply-workload-3", "apply-workload-read", "apply-workload-read-2", "boundary-ops-notification", "boundary-security-tooling"] : "arn:aws:iam::123456789012:policy/tabp-security-ci-${n}"]]
+    error_message = "security の plan の role の CI の policy の読み取りと apply-identity の role の管理が、その env の CI の policy の完全な ARN の一覧になっていません。"
   }
 }
 
@@ -5627,11 +5752,8 @@ run "no_governance_in_log_archive" {
       "ReadGitHubProvider",
       "ReadCiRoles",
       "ListKeyAliases",
-      "ReadCiPolicies",
       "WriteApplyOutput",
       "ManageCiPolicies",
-      "AttachApplyWorkloadPolicy",
-      "AttachPlanReadPolicy",
       "AttachApplyIdentityPolicies",
       "ReadChatbotServiceLinkedRole",
     ]
@@ -5639,7 +5761,7 @@ run "no_governance_in_log_archive" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "ReadAccountIdsParameter"]
+    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "ReadAccountIdsParameter", "AttachApplyWorkloadPolicy", "AttachPlanReadPolicy"]
     error_message = "log-archive の apply-identity の role の manage の policy の Sid が、固定した9の一覧と一致しません。"
   }
 
@@ -5673,13 +5795,38 @@ run "no_governance_in_log_archive" {
   assert {
     condition = [
       one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
       one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
-      ] == ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-*", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-*", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-*",
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
+      ] == [[
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-identity-manage",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-2",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-3",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-read",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-read-2",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-ops-notification",
+        ], [
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-identity-manage",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-2",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-3",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-read",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-read-2",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty",
+        "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-ops-notification",
+      ],
       { ArnEquals = { "iam:PolicyARN" = ["arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-audit-evidence-read"] } },
     ]
-    error_message = "log-archive の CI の policy の読み取りと管理が name_prefix の CI の policy の pattern に、plan の role へ付けてよい policy が workload の読み取りの policy になっていません。"
+    error_message = "log-archive の CI の policy の読み取りと管理が、その env の CI の policy の完全な ARN の一覧に、plan の role へ付けてよい policy が workload の読み取りの policy になっていません。"
   }
 
   assert {
@@ -6038,8 +6185,8 @@ run "audit_evidence_in_log_archive" {
 
   assert {
     condition = [
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]),
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]),
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
       ] == [
       { ArnEquals = { "iam:PolicyARN" = [for n in ["workload", "workload-read", "workload-2", "workload-read-2", "workload-3", "audit-evidence", "audit-evidence-read"] : "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-${n}"] } },
       { ArnEquals = { "iam:PolicyARN" = [for n in ["workload-read", "workload-read-2", "audit-evidence-read"] : "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-apply-${n}"] } },
@@ -6364,6 +6511,7 @@ run "image_registry_in_dev" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6387,7 +6535,7 @@ run "image_registry_in_dev" {
           "ecr:PutLifecyclePolicy",
           "ecr:SetRepositoryPolicy",
         ]
-        Resource = "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/*"
+        Resource = ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app"]
       },
       {
         Sid    = "ManageBoundedRoles"
@@ -6406,9 +6554,9 @@ run "image_registry_in_dev" {
         Resource  = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-*"]
         Condition = { StringEquals = { "iam:PermissionsBoundary" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"] } }
       },
-      { Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-*"] },
+      { Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
     ] && aws_iam_policy.image_registry[0].name == "tabp-dev-ci-apply-image-registry"
-    error_message = "image-registry の管理の policy が、provider の region の repository の作成と設定・lifecycle policy と repository policy の書き込みと削除と、image-registry の接頭辞と boundary に限った role の書き込みと、その接頭辞の role の instance profile の一覧だけになっていません。"
+    error_message = "image-registry の管理の policy が、入力の論理名の repository（provider の region）の作成と設定・lifecycle policy と repository policy の書き込みと削除と、image-registry の接頭辞と boundary に限った role の書き込みと、論理名の push の role の instance profile の一覧だけになっていません。"
   }
 
   assert {
@@ -6417,11 +6565,11 @@ run "image_registry_in_dev" {
         Sid      = "ReadRepositories"
         Effect   = "Allow"
         Action   = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
-        Resource = "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/*"
+        Resource = ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app"]
       },
-      { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-*"] },
+      { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
     ] && aws_iam_policy.image_registry_read[0].name == "tabp-dev-ci-apply-image-registry-read"
-    error_message = "image-registry の読み取りの policy が、provider の region の repository・lifecycle policy・repository policy・tag の読み取りと、image-registry の接頭辞の role の読み取りだけになっていません。"
+    error_message = "image-registry の読み取りの policy が、入力の論理名の repository（provider の region）・lifecycle policy・repository policy・tag の読み取りと、論理名の push の role の読み取りだけになっていません。"
   }
 
   # 期待する語彙は字面で書く。image-registry の側の列挙を参照すると、同じ誤りを両側が持っても通る。
@@ -6474,8 +6622,8 @@ run "image_registry_in_dev" {
 
   assert {
     condition = [
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]),
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"]),
+      one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"]),
       ] == [
       { ArnEquals = { "iam:PolicyARN" = [for n in ["workload", "workload-read", "workload-2", "workload-read-2", "workload-3", "image-registry", "image-registry-read"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"] } },
       { ArnEquals = { "iam:PolicyARN" = concat([for n in ["workload-read", "workload-read-2", "image-registry-read"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-${n}"], ["arn:aws:iam::123456789012:policy/tabp-dev-ci-service-read"]) } },
@@ -6520,6 +6668,110 @@ run "image_registry_in_dev" {
   }
 }
 
+
+# 論理名が空の dev では、repository と push の role への Allow を持つ管理と読み取りの policy を作らない（決定13）。boundary は env で
+# 決まり、残る。
+run "image_registry_without_repositories_in_dev" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-dev"
+    env                          = "dev"
+    image_registry_repositories  = []
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_policy.image_registry) + length(aws_iam_policy.image_registry_read) == 0 &&
+      length(aws_iam_role_policy_attachment.image_registry) + length(aws_iam_role_policy_attachment.image_registry_read) + length(aws_iam_role_policy_attachment.plan_image_registry_read) == 0 &&
+      keys(aws_iam_policy.boundary) == ["image-registry", "ops-notification"]
+    )
+    error_message = "論理名が空の dev に、image-registry の管理か読み取りの policy か付与があるか、boundary がありません。"
+  }
+
+  assert {
+    condition = alltrue([
+      for d in concat(
+        [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy],
+        [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
+      ) : !strcontains(d, ":repository/tabp-dev/") && !strcontains(d, "role/tabp-dev-ecr-publish-")
+    ])
+    error_message = "論理名が空の dev の policy に、image-registry の repository か push の role の ARN があります。"
+  }
+
+  assert {
+    condition = length(flatten([
+      for d in concat(
+        [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy],
+        [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
+        ) : [
+        for st in jsondecode(d).Statement : st if st.Effect == "Allow" && (length(flatten([try(st.Resource, [])])) == 0 || length(setintersection(toset(flatten([try(st.Action, [])])), ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:DescribeRepositories", "ecr:ListTagsForResource"])) > 0)
+      ]
+    ])) == 0
+    error_message = "論理名が空の dev の policy に、Resource が空の Allow か、repository の管理と読み取りの Action を許す Allow があります。"
+  }
+}
+
+# 論理名ごとに repository と push の role の完全な ARN を組み、順は論理名の昇順にする。repository と push の role の Action を許す
+# すべての Allow（boundary を除く）の Resource の和が、その完全な ARN に限られることを見る。
+# 論理名が多く、管理と読み取りの policy が 6,144 文字を超えるなら、plan の前に止める。
+run "image_registry_policy_too_long_in_dev" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-dev"
+    env                          = "dev"
+    image_registry_repositories  = [for i in range(60) : format("repository-name-%04d", i)]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  expect_failures = [aws_iam_policy.image_registry, aws_iam_policy.image_registry_read]
+}
+
+run "image_registry_full_arns_in_dev" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-dev"
+    env                          = "dev"
+    image_registry_repositories  = ["web", "app"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  assert {
+    condition = toset(flatten([
+      for d in concat(aws_iam_policy.image_registry[*].policy, aws_iam_policy.image_registry_read[*].policy, [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy], [for r in values(aws_iam_role_policy.this) : r.policy]) : [
+        for st in jsondecode(d).Statement : flatten([st.Resource]) if st.Effect == "Allow" && length(setintersection(toset(flatten([try(st.Action, [])])), ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"])) > 0
+      ]
+    ])) == toset(["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"])
+    error_message = "repository の作成・設定・読み取りを許す Allow の Resource の和が、dev の2つの論理名の repository の完全な ARN になっていません。"
+  }
+
+  assert {
+    condition = [
+      jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
+      one([for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource if st.Sid == "ListImageRegistryRoleInstanceProfiles"]),
+      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadImageRegistryRoles"]),
+      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadRepositories"]),
+      ] == [
+      ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"],
+      ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app", "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-web"],
+      ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app", "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-web"],
+      ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"],
+    ]
+    error_message = "repository と push の role の完全な ARN が、論理名の昇順で組まれていません。"
+  }
+}
 run "image_registry_in_stg" {
   command = apply
 
@@ -6599,6 +6851,7 @@ run "image_registry_in_stg" {
   variables {
     name_prefix                  = "tabp-stg"
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-stg-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-stg-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-stg-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-stg-tfstate", output = "alias/tabp-svc-stg-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6646,8 +6899,8 @@ run "image_registry_in_stg" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]
-    error_message = "stg に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が stg の repository と role の接頭辞になっていません。"
+    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]
+    error_message = "stg に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy の Resource が stg の論理名の repository と push の role になっていないか、boundary の push の語彙が stg の repository の接頭辞と払い出しの repository になっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -6696,6 +6949,15 @@ run "image_registry_in_stg" {
   assert {
     condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
     error_message = "stg の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+  }
+
+  # CI の policy の読み取りと管理は、その env の CI の policy の完全な ARN の一覧に限る（決定7）。
+  assert {
+    condition = [
+      one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
+      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
+    ] == [for i in [1, 2] : [for n in ["apply-identity-manage", "apply-identity-service", "apply-image-registry", "apply-image-registry-read", "apply-workload", "apply-workload-2", "apply-workload-3", "apply-workload-read", "apply-workload-read-2", "boundary-image-registry", "boundary-ops-notification", "service-backend-boundary", "service-plan-boundary", "service-read", "service-resource-boundary", "service-unlock-boundary"] : "arn:aws:iam::123456789012:policy/tabp-stg-ci-${n}"]]
+    error_message = "stg の plan の role の CI の policy の読み取りと apply-identity の role の管理が、その env の CI の policy の完全な ARN の一覧になっていません。"
   }
 }
 
@@ -6761,6 +7023,7 @@ run "image_registry_in_prd" {
   variables {
     name_prefix                  = "tabp-prd"
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6808,8 +7071,8 @@ run "image_registry_in_prd" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]
-    error_message = "prd に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が prd の repository と role の接頭辞になっていません。"
+    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]
+    error_message = "prd に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy の Resource が prd の論理名の repository と push の role になっていないか、boundary の push の語彙が prd の repository の接頭辞と払い出しの repository になっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -6859,6 +7122,15 @@ run "image_registry_in_prd" {
     condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
     error_message = "prd の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
   }
+
+  # CI の policy の読み取りと管理は、その env の CI の policy の完全な ARN の一覧に限る（決定7）。
+  assert {
+    condition = [
+      one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
+      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
+    ] == [for i in [1, 2] : [for n in ["apply-identity-manage", "apply-identity-service", "apply-image-registry", "apply-image-registry-read", "apply-workload", "apply-workload-2", "apply-workload-3", "apply-workload-read", "apply-workload-read-2", "boundary-image-registry", "boundary-ops-notification", "service-backend-boundary", "service-plan-boundary", "service-read", "service-resource-boundary", "service-unlock-boundary"] : "arn:aws:iam::123456789012:policy/tabp-prd-ci-${n}"]]
+    error_message = "prd の plan の role の CI の policy の読み取りと apply-identity の role の管理が、その env の CI の policy の完全な ARN の一覧になっていません。"
+  }
 }
 
 run "image_registry_in_sandbox" {
@@ -6867,6 +7139,7 @@ run "image_registry_in_sandbox" {
   variables {
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6941,8 +7214,8 @@ run "image_registry_in_sandbox" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]
-    error_message = "sandbox に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が sandbox の repository と role の接頭辞になっていません。"
+    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]
+    error_message = "sandbox に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy の Resource が sandbox の論理名の repository と push の role になっていないか、boundary の push の語彙が sandbox の repository の接頭辞と払い出しの repository になっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -7123,6 +7396,7 @@ run "storage_permissions_in_dev" {
     }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7193,6 +7467,7 @@ run "storage_permissions_in_sandbox" {
     }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7281,12 +7556,12 @@ run "storage_permissions_in_sandbox" {
 
   assert {
     condition = [
-      for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [s.Sid, lookup(s, "Condition", null)]
+      for s in concat([for d in concat([aws_iam_role_policy.apply_identity.policy, aws_iam_policy.manage.policy], aws_iam_policy.service_read[*].policy, aws_iam_policy.service_manage[*].policy) : jsondecode(d).Statement]...) : [s.Sid, lookup(s, "Condition", null)]
       if s.Effect == "Allow" &&
       anytrue([for a in flatten([lookup(s, "Action", [])]) : can(regex("^${replace(replace(lower(a), "*", ".*"), "?", ".")}$", "iam:attachrolepolicy"))]) &&
       anytrue([for r in flatten([lookup(s, "Resource", [])]) : can(regex("^${replace(replace(r, "*", ".*"), "?", ".")}$", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply"))])
     ] == [["AttachApplyWorkloadPolicy", { ArnEquals = { "iam:PolicyARN" = [for n in ["workload", "workload-read", "workload-2", "workload-read-2", "workload-3", "image-registry", "image-registry-read"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-apply-${n}"] } }]]
-    error_message = "sandbox で apply の role への iam:AttachRolePolicy を許す apply-identity の文が、workload の5つと image-registry の2つの policy に限る1文だけになっていません。"
+    error_message = "sandbox で apply の role への iam:AttachRolePolicy を許す apply-identity の文（inline と付ける customer managed policy）が、workload の5つと image-registry の2つの policy に限る1文だけになっていません。"
   }
 
   assert {
@@ -7297,6 +7572,15 @@ run "storage_permissions_in_sandbox" {
       ) : strcontains(doc, "tabp-sandbox-audit-")
     ])
     error_message = "sandbox の apply か apply-identity の role の文書が、audit-evidence の role の名前（tabp-sandbox-audit-）を名指しています。"
+  }
+
+  # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、ほかの role への分は manage の policy に置く（決定21）。
+  assert {
+    condition = jsonencode([
+      sort([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+      sort([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+    ]) == jsonencode([["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachIntegrationReplicaPolicies", "AttachPlanReadPolicy"]])
+    error_message = "sandbox の付与の文が、inline の AttachApplyIdentityPolicies と、manage の policy の apply・plan・検証の role への3文に分かれていません。"
   }
 }
 
@@ -7315,6 +7599,7 @@ run "storage_permissions_in_prd" {
     }
     name_prefix                  = "tabp-prd"
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7446,6 +7731,7 @@ run "member_break_glass_empty" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7557,8 +7843,8 @@ run "governance_follows_data_sources" {
 
   assert {
     condition = (
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]) == "arn:aws-us-gov:iam::210987654321:policy/t4bp-admin-ci-*" &&
-      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]) == "arn:aws-us-gov:iam::210987654321:policy/t4bp-admin-ci-*"
+      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]) == [for n in ["apply-identity-governance", "apply-identity-governance-2", "apply-identity-governance-3", "apply-identity-governance-4", "apply-identity-governance-5", "apply-identity-governance-6", "apply-identity-manage", "apply-identity-members", "apply-workload", "apply-workload-2", "apply-workload-3", "apply-workload-read", "apply-workload-read-2", "boundary-ops-notification", "governance-read", "governance-read-2", "governance-read-3"] : "arn:aws-us-gov:iam::210987654321:policy/t4bp-admin-ci-${n}"] &&
+      one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]) == one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"])
     )
     error_message = "apply-identity の統制の policy の読み取りと管理の Resource が、partition・アカウント・name_prefix から組まれていません。"
   }
@@ -8111,6 +8397,7 @@ run "baseline_partition_unsupported_member" {
     }
     name_prefix                  = "t4bp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8160,6 +8447,7 @@ run "registry_scanning_in_member" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8243,6 +8531,7 @@ run "rejects_bootstrap_read_role_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8256,12 +8545,13 @@ run "rejects_bootstrap_accounts_outside_admin" {
   command = plan
 
   variables {
-    name_prefix           = "tabp-dev"
-    env                   = "dev"
-    provision_service     = true
-    service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
-    service_state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    bootstrap_read_role   = null
+    name_prefix                 = "tabp-dev"
+    env                         = "dev"
+    image_registry_repositories = ["app"]
+    provision_service           = true
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn       = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    bootstrap_read_role         = null
   }
 
   expect_failures = [aws_iam_role_policy.apply_identity]
@@ -8328,14 +8618,14 @@ run "identity_center_policies_registered_without_instance" {
       length(aws_iam_policy.governance_3) + length(aws_iam_policy.governance_read_2) + length(aws_iam_role_policy_attachment.governance_3) + length(aws_iam_role_policy_attachment.plan_governance_read_2) == 0 &&
       contains(one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "AttachApplyIdentityPolicies"]), "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-3") &&
       contains(one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "AttachApplyIdentityPolicies"]), "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2") &&
-      contains(one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "AttachPlanReadPolicy"]), "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2")
+      contains(one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "AttachPlanReadPolicy"]), "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2")
     )
     error_message = "Identity Center のインスタンスを受けないのに governance-3 か governance-read-2 を作っているか、付与の条件に登録していません。"
   }
 
   # 付与の条件は Identity Center の入力によらず同じ ARN の集合を持つ（決定7・21）。
   assert {
-    condition = [for sid in ["AttachPlanReadPolicy", "AttachApplyIdentityPolicies"] : one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == sid])] == [
+    condition = [for sid in ["AttachPlanReadPolicy", "AttachApplyIdentityPolicies"] : one([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == sid])] == [
       ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3"],
       ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-manage", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-6", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-members", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-3", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-4"],
     ]
@@ -8404,7 +8694,7 @@ run "identity_center_policies" {
 
   # 付与の条件は Identity Center の入力によらず同じ ARN の集合を持つ（決定7・21）。
   assert {
-    condition = [for sid in ["AttachPlanReadPolicy", "AttachApplyIdentityPolicies"] : one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == sid])] == [
+    condition = [for sid in ["AttachPlanReadPolicy", "AttachApplyIdentityPolicies"] : one([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == sid])] == [
       ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-workload-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3"],
       ["arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-manage", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-6", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-members", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-2", "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read-3", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-3", "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-4"],
     ]
@@ -8645,6 +8935,7 @@ run "rejects_identity_center_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8711,6 +9002,7 @@ run "identity_center_absent_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8761,6 +9053,7 @@ run "account_alias_permissions_in_sandbox" {
     }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8823,6 +9116,7 @@ run "no_account_alias_permissions_in_dev" {
     }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -9047,6 +9341,7 @@ run "rejects_ec2_report_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -9421,5 +9716,44 @@ run "organization_read_without_members" {
       ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
     }
     error_message = "メンバーが空のとき、アカウントの文が管理アカウントだけではないか、ほかの文が欠けています。"
+  }
+}
+
+# repository の論理名が無いと image-registry の管理と読み取りの policy は作らないが、CI の policy の一覧には env で決まる名前を
+# 載せる（決定7）。入力を空にした昇格で、消す policy の読み取りと削除を一覧から先に外さない。
+run "ci_policies_keep_image_registry_names_without_repositories" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-stg"
+    env                          = "stg"
+    image_registry_repositories  = []
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    log_archive_account_id       = "222222222222"
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.image_registry) == 0 && length(aws_iam_policy.image_registry_read) == 0
+    error_message = "repository の論理名が無いのに、image-registry の管理か読み取りの policy を作っています。"
+  }
+
+  assert {
+    condition = jsonencode([
+      one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
+      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
+      ]) == jsonencode([for i in [1, 2] : [for n in [
+        "apply-identity-manage",
+        "apply-image-registry",
+        "apply-image-registry-read",
+        "apply-workload",
+        "apply-workload-2",
+        "apply-workload-3",
+        "apply-workload-read",
+        "apply-workload-read-2",
+        "boundary-image-registry",
+        "boundary-ops-notification",
+    ] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-stg-ci-${n}"]])
+    error_message = "repository の論理名が無い stg の CI の policy の一覧が、image-registry の2つの名前を含む env で決まる一覧になっていません。"
   }
 }

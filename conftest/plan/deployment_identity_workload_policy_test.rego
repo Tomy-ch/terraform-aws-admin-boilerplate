@@ -1624,7 +1624,7 @@ test_pass_named_reads_other_uses if {
 	plan_only := [
 		{"Effect": "Allow", "Action": ["iam:GetRole", "iam:ListRolePolicies"], "Resource": [sprintf("%s:role/tabp-admin-ci-plan", [iam]), break_glass_role]},
 		{"Effect": "Allow", "Action": "iam:GetRole", "Resource": [sprintf("%s:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig", [iam]), sprintf("%s:role/AWSServiceRoleForAmazonGuardDuty", [iam])]},
-		{"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:ListPolicyVersions"], "Resource": sprintf("%s:policy/tabp-admin-ci-*", [iam])},
+		{"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:ListPolicyTags", "iam:ListPolicyVersions"], "Resource": [sprintf("%s:policy/tabp-admin-ci-apply-workload", [iam]), sprintf("%s:policy/tabp-admin-ci-boundary-ops-notification", [iam])]},
 		{"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy"], "Resource": ["arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an"]},
 	]
 	count([m | some m in messages_for(plan_world(plan_only), plan_decl); contains(m, "PLAN-AWP-06")]) == 0
@@ -1652,11 +1652,22 @@ test_violation_named_reads_cross_use if {
 		["iam:GetRole", sprintf("%s:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS", [iam]), "iam:getrole"],
 		["iam:GetRole", sprintf("%s:role/ec2-report/tabp-ec2-report", [iam]), "iam:getrole"],
 		["s3:ListBucket", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an", "s3:listbucket"],
+		["iam:GetPolicy", sprintf("%s:policy/tabp-admin-ci-*", [iam]), "iam:getpolicy"],
+		["iam:GetPolicy", sprintf("%s:policy/tabp-admin-ci-", [iam]), "iam:getpolicy"],
+		["iam:GetPolicyVersion", sprintf("%s:policy/tabp-admin-ci-apply-?", [iam]), "iam:getpolicyversion"],
+		["iam:ListPolicyVersions", sprintf("%s:policy/tabp-admin-ci-x/y", [iam]), "iam:listpolicyversions"],
+		["iam:GetPolicy", sprintf("%s:policy/tabp-dev-ci-apply-workload", [iam]), "iam:getpolicy"],
+		["iam:ListPolicyTags", sprintf("%s:policy/tabp-admin-ci-*", [iam]), "iam:listpolicytags"],
 	] {
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が %s を %s に許しています", [plan_inline_address, c[2], c[1]]), messages_for(plan_world([{"Effect": "Allow", "Action": c[0], "Resource": c[1]}]), plan_decl))
 	}
 	rcs := array.concat(without(valid_world, apply_address), [apply_rc(array.concat(valid_apply, [{"Effect": "Allow", "Action": "iam:GetPolicy", "Resource": sprintf("%s:policy/tabp-admin-ci-*", [iam])}]))])
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getpolicy を %s:policy/tabp-admin-ci-* に許しています", [apply_address, iam]), messages_for(rcs, decl))
+
+	# plan に許す CI の policy の完全な ARN の読み取りも、apply の role には許さない。
+	full := sprintf("%s:policy/tabp-admin-ci-apply-workload", [iam])
+	rcs_full := array.concat(without(valid_world, apply_address), [apply_rc(array.concat(valid_apply, [{"Effect": "Allow", "Action": "iam:GetPolicy", "Resource": full}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getpolicy を %s に許しています", [apply_address, full]), messages_for(rcs_full, decl))
 }
 
 # account status report の読み取りは、apply の role の Action が "*" で条件なしの Deny が名指すとき（ec2_report を受けたとき）だけ通る。
@@ -1801,9 +1812,25 @@ test_pass_named_reads_each_use if {
 	count([m | some m in messages_for(rcs, plan_decl); contains(m, "PLAN-AWP-06")]) == 0
 	sec := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRolePolicy", "Resource": sprintf("%s:role/tabp-admin-sec-config-org", [iam])}]))])
 	count([m | some m in messages_for(sec, decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as "security"
-	ecr := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": sprintf("%s:role/tabp-admin-ecr-*", [iam])}]))])
+	ecr := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": sprintf("%s:role/tabp-admin-ecr-publish-app", [iam])}]))])
 	count([m | some m in messages_for(ecr, decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as "dev"
 	fixture.has("[PLAN-AWP-06]", messages_for(ecr, decl)) with data.plan.lib.instance_env as "security"
+}
+
+# image-registry の push の role の読み取りは、論理名ごとの完全な ARN だけ（決定13）。接頭辞の pattern、論理名の形に合わない名前、
+# push の role でない ecr- の名前は、dev でも落ちる。
+test_violation_image_registry_role_read_not_full_arn if {
+	every r in [
+		sprintf("%s:role/tabp-admin-ecr-*", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-*", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-App", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-abcdefghijklmnopqrstu", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-app/x", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-other", [iam]),
+	] {
+		rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": r}]))])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getrole を %s に許しています。用途ごと", [read_2_address, r]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "dev"
+	}
 }
 
 test_violation_plan_reads_moved_to_apply if {
