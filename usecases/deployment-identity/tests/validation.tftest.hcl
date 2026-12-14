@@ -22,6 +22,7 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  provision_service            = false
   organization = {
     id                       = "o-exampleorg1"
     root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
@@ -742,7 +743,6 @@ run "rejects_project_with_image_registry_replica_prefix" {
   expect_failures = [var.project]
 }
 
-# 接頭辞の一部だけを持つ project は、複製の名前の空間に入らない。
 run "accepts_project_with_part_of_replica_prefix" {
   command = plan
 
@@ -1298,6 +1298,292 @@ run "rejects_multi_region_output_key" {
   }
 
   expect_failures = [var.output_key_arn]
+}
+
+# --- provision_service と service の許される組（deployment-identity/ADR-0003 決定8） ---
+
+run "provision_service_in_dev" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  assert {
+    condition = output.service_role_arns == { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::123456789012:role/tabp-dev-ci-service-${k}" } && output.service_handoff == {
+      account_id       = "123456789012"
+      role_arns        = { for k in ["plan", "apply", "unlock"] : k => "arn:aws:iam::123456789012:role/tabp-dev-ci-service-${k}" }
+      state_bucket     = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an"
+      state_key_arn    = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+      contract_version = "1"
+    }
+    error_message = "provision_service が true の dev で、サービス基盤の CI の3つの role か引き渡しの値が出力にありません。"
+  }
+}
+
+run "no_provision_service_outputs" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = output.service_role_arns == null && output.service_handoff == null
+    error_message = "provision_service が false で、サービス基盤の CI の role か引き渡しの値が出力にあります。"
+  }
+}
+
+run "provision_service_outside_provisioning_envs" {
+  command = plan
+
+  variables {
+    provision_service     = true
+    service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.provision_service]
+}
+
+run "provision_service_without_service" {
+  command = plan
+
+  variables {
+    env                          = "sandbox"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+  }
+
+  expect_failures = [var.service, var.service_state_key_arn]
+}
+
+run "service_without_provision_service" {
+  command = plan
+
+  variables {
+    env                          = "stg"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service, var.service_state_key_arn]
+}
+
+run "service_github_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "serv*", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_contract_version_zero" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "0", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_names_with_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-*", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_alias_aws_managed" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/aws/s3", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_alias_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/tabp-*" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/*.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_empty" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = [] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_leading_slash" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["/service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_empty_segment" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service//terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_wrong_suffix" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.json"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_policy_variable" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["$${aws:username}/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_key_arn_without_provision" {
+  command = plan
+
+  variables {
+    service_state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service_state_key_arn]
+}
+
+run "service_state_key_arn_alias" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"] }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:alias/a"
+  }
+
+  expect_failures = [var.service_state_key_arn]
 }
 
 # audit_evidence_sources は、env が log-archive のときだけ渡す（deployment-identity/ADR-0201 決定15）。

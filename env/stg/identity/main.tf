@@ -27,6 +27,8 @@ module "state_backend" {
 module "deployment_identity" {
   source = "../../../usecases/deployment-identity"
 
+  provision_service = false
+
   project = "tabp"
   env     = "stg"
   github = {

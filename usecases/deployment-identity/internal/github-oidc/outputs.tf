@@ -33,8 +33,7 @@ output "oidc_provider_arn" {
 
 output "permissions_boundary_arns" {
   description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty で、移行の間は旧い audit-evidence も持つ）。"
-  # 名前から組み、policy の作成を待つ。
-  value = { for k, p in aws_iam_policy.boundary : k => local.boundary_policy_arns[k] if p.name == local.boundary_policy_names[k] }
+  value       = { for k, p in aws_iam_policy.boundary : k => local.boundary_policy_arns[k] if p.name == local.boundary_policy_names[k] }
 }
 
 output "governance_read_2_policy" {
@@ -83,6 +82,22 @@ output "workload_policies" {
     "apply-workload-3"          = aws_iam_policy.workload_3.policy
     "boundary-ops-notification" = aws_iam_policy.boundary["ops-notification"].policy
   }
+}
+
+output "service_handoff" {
+  description = "払い出しの引き渡しの値（repository-wide/ADR-0605 決定7。契約の parameter と共通の5項目）。role の ARN は名前から組み、role の作成を待つ依存を持つ。provision_service が false なら null。"
+  value = local.service_provisioned ? {
+    account_id       = data.aws_caller_identity.current.account_id
+    role_arns        = local.service_handoff_role_arns
+    state_bucket     = var.service.bucket_names.state
+    state_key_arn    = var.service_state_key_arn
+    contract_version = var.service.contract_version
+  } : null
+}
+
+output "service_role_arns" {
+  description = "サービス基盤のリポジトリの CI の3つの role の ARN（plan・apply・unlock）。role の resource だけに依存し、払い出す鍵の Key Policy の主体に渡せる。provision_service が false なら null。"
+  value       = local.service_provisioned ? local.service_handoff_role_arns : null
 }
 
 output "organization_policy_attach_role_arn" {

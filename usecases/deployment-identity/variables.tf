@@ -72,7 +72,7 @@ variable "state_key_arn" {
   description = "このアカウントの state の鍵の ARN（`state-backend` の `state_key_arn`）。plan と apply-identity の role の鍵の Action と、apply の role の鍵の Deny をこの鍵に絞る。"
   type        = string
 
-  # 多リージョンの鍵（mrk-）を受けないのは、modules/kms が多リージョンの鍵を作らないからである。
+  # state と出力の鍵は、生成元の modules/kms が作る単一リージョンの鍵に限る。多リージョンの鍵（mrk-）は受けない。
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.state_key_arn))
     error_message = "state_key_arn は KMS の鍵の ARN（arn:<partition>:kms:<region>:<account>:key/<key-id>）にしてください。alias の ARN と多リージョンの鍵は受けません。"
@@ -83,7 +83,7 @@ variable "output_key_arn" {
   description = "このアカウントの plan と apply の出力の鍵の ARN（`state-backend` の `output_key_arn`）。plan と apply-identity の role の鍵の Action と、apply の role の鍵の Deny をこの鍵に絞る。"
   type        = string
 
-  # 多リージョンの鍵（mrk-）を受けないのは、modules/kms が多リージョンの鍵を作らないからである。
+  # 多リージョンの鍵を受けない理由は variable.state_key_arn を参照。
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.output_key_arn))
     error_message = "output_key_arn は KMS の鍵の ARN（arn:<partition>:kms:<region>:<account>:key/<key-id>）にしてください。alias の ARN と多リージョンの鍵は受けません。"
@@ -267,6 +267,89 @@ variable "log_archive_account_id" {
   validation {
     condition     = var.log_archive_account_id == null || can(regex("^[0-9]{12}$", var.log_archive_account_id))
     error_message = "log_archive_account_id は12桁のアカウント ID にしてください。"
+  }
+}
+
+variable "provision_service" {
+  description = "サービス基盤のリポジトリへの払い出しの CI の3つの role・boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
+  type        = bool
+  nullable    = false
+
+  validation {
+    condition     = !var.provision_service || contains(["dev", "stg", "prd", "sandbox"], var.env)
+    error_message = "provision_service を true にできるのは、env が dev・stg・prd・sandbox のときだけです。"
+  }
+}
+
+variable "service" {
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
+  type = object({
+    github = object({
+      owner         = string
+      owner_id      = string
+      repository    = string
+      repository_id = string
+    })
+    bucket_names = object({
+      state = string
+      plan  = string
+      apply = string
+    })
+    key_alias_names = object({
+      state  = string
+      output = string
+    })
+    contract_version = string
+    state_keys       = set(string)
+  })
+  default = null
+
+  validation {
+    condition     = (var.service != null) == var.provision_service
+    error_message = "service は provision_service が true のときだけ、必ず渡してください。"
+  }
+
+  validation {
+    condition = var.service == null ? true : (
+      can(regex("^[A-Za-z0-9-]+$", var.service.github.owner)) && can(regex("^[0-9]+$", var.service.github.owner_id)) &&
+      can(regex("^[A-Za-z0-9_.-]+$", var.service.github.repository)) && can(regex("^[0-9]+$", var.service.github.repository_id))
+    )
+    error_message = "service.github の owner と repository は名前（ワイルドカードを含めない）、owner_id と repository_id は数字にしてください。"
+  }
+
+  validation {
+    condition     = var.service == null ? true : can(regex("^[1-9][0-9]*$", var.service.contract_version))
+    error_message = "service.contract_version は正の整数の文字列にしてください。"
+  }
+
+  # 名前と key は IAM の Resource へそのまま展開するので、ワイルドカードと policy 変数の文字を受けない。
+  validation {
+    condition = var.service == null ? true : alltrue(concat(
+      [for n in values(var.service.bucket_names) : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", n))],
+      [for n in values(var.service.key_alias_names) : can(regex("^alias/[A-Za-z0-9/_-]+$", n)) && !startswith(n, "alias/aws/")],
+    ))
+    error_message = "service.bucket_names は S3 の Bucket の名前、service.key_alias_names は alias/ で始まる名前（alias/aws/ を除く）にし、ワイルドカードを含めないでください。"
+  }
+
+  validation {
+    condition     = var.service == null ? true : length(var.service.state_keys) >= 1 && alltrue([for k in var.service.state_keys : can(regex("^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\\.tfstate$", k))])
+    error_message = "service.state_keys に1つ以上の key を渡し、key は / で始めず、ワイルドカードと IAM の policy 変数の文字を含めず、空の区切り（//）を作らず、.tfstate で終わる形にしてください。"
+  }
+}
+
+variable "service_state_key_arn" {
+  description = "払い出した state の鍵の ARN（state-backend の出力 service_state_key_arn）。契約の parameter と引き渡しの値にだけ載せ、role・boundary・inline policy は参照しない（鍵の Key Policy がそれらの role を名指すため、参照すると依存が循環する）。provision_service が true なら必ず渡し、false なら渡さない。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = (var.service_state_key_arn != null) == var.provision_service
+    error_message = "service_state_key_arn は provision_service が true のときだけ、必ず渡してください。"
+  }
+
+  validation {
+    condition     = var.service_state_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.service_state_key_arn))
+    error_message = "service_state_key_arn は、単一リージョンの KMS の鍵の ARN（alias と mrk- の鍵を除く）にしてください。"
   }
 }
 

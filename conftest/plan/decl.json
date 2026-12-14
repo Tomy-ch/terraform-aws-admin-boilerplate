@@ -382,6 +382,11 @@
               "parent": "aws_s3_bucket",
               "ref": "bucket",
               "parent_ref": "id"
+            },
+            "aws_ssm_parameter": {
+              "class": "target",
+              "envs": ["dev", "prd", "sandbox", "stg"],
+              "strict": true
             }
           },
           "children": {
@@ -441,6 +446,7 @@
         ]
       },
       "service_read_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+      "service_boundary_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"apply\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"],
       "organization_policies": {
         "structure": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
         "policies": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]",
@@ -476,19 +482,28 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"apply\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"
         ],
         "stg": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"apply\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"
         ],
         "prd": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"apply\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"
         ],
         "sandbox": [
           "module.deployment_identity.module.github_oidc.aws_iam_policy.integration_boundary[0]",
@@ -496,6 +511,9 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"apply\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-audit-evidence-3\"]",
@@ -600,6 +618,7 @@
         "module.deployment_identity.module.github_oidc.aws_iam_policy.replica",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling_read",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.workload",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.workload_2",
@@ -1380,9 +1399,6 @@
           {"action": "s3:GetObject", "reason": "state の object。立ち上げの plan は管理アカウントの state Bucket から読む（organization-baseline/ADR-0203 決定4）"},
           {"action": "s3:PutObject", "reason": "plan の出力。管理アカウントの plan の出力の Bucket に書く"},
           {"action": "securityhub:ListOrganizationAdminAccounts", "reason": "管理アカウントのセキュリティのサービスの委任管理者の指定（repository-wide/ADR-0602 決定1）"},
-          {"action": "ssm:DescribeParameters", "reason": "アカウントの ID の一覧の parameter と共有（管理アカウント。repository-wide/ADR-0605）"},
-          {"action": "ssm:GetParameter", "reason": "メンバーアカウントのメールの parameter とアカウントの ID の一覧の parameter と IAM Identity Center の割当の主体の parameter（管理アカウント）"},
-          {"action": "ssm:ListTagsForResource", "reason": "アカウントの ID の一覧の parameter と共有（管理アカウント。repository-wide/ADR-0605）"},
           {"action": "sso:DescribePermissionSet", "reason": "IAM Identity Center の permission set（管理アカウントの API。organization-baseline/ADR-0204）"},
           {"action": "sso:GetInlinePolicyForPermissionSet", "reason": "IAM Identity Center の permission set（管理アカウントの API。organization-baseline/ADR-0204）"},
           {"action": "sso:ListAccountAssignments", "reason": "IAM Identity Center の割当（管理アカウントの API。organization-baseline/ADR-0204）"},
