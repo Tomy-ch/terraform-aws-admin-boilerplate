@@ -97,6 +97,8 @@ func Test_entries(t *testing.T) {
 			"audit-guardduty-replication-retry-check":    nil,
 			"audit-guardduty-replication-backfill":       {"s3control create-job"},
 			"audit-guardduty-replication-backfill-check": nil,
+			"audit-guardduty-retire-drain-check":         nil,
+			"audit-guardduty-retire-removal-check":       nil,
 			"staging-placement-check":                    nil,
 			"staging-probe":                              scpWritesWant,
 			"organization-baseline-deny-probe":           scpWritesWant,
@@ -147,7 +149,7 @@ func Test_entries(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, 40, checks)
+		assert.Equal(t, 42, checks)
 	})
 
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {
@@ -158,6 +160,7 @@ func Test_entries(t *testing.T) {
 			"inspector-check":                            {"inspector2 batch-get-account-status"},
 			"audit-guardduty-replication-backfill":       {"s3api head-object"},
 			"audit-guardduty-replication-backfill-check": {"s3api head-object"},
+			"audit-guardduty-retire-drain-check":         {"s3api head-object"},
 		}
 
 		for name, e := range entries {
@@ -305,17 +308,23 @@ func Test_entries(t *testing.T) {
 				listJobs:       jobsOf(t, retryJob("j", auditRetryDescription, "Complete", "2026-11-20T00:00:00+00:00", 1, 0)),
 			})
 		}, "", listJobs},
-		"audit-guardduty-replication-retry": {nil, gdRetryWorld, "tabp\n", gdRetry(createJob)},
+		"audit-guardduty-replication-retry": {[]string{"-usecase", testUsecase}, gdRetryWorld, "tabp\n", gdRetry(createJob)},
 		"audit-guardduty-replication-retry-check": {nil, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, map[string]awsResult{
 				callerIdentity: callerOf(auditLA),
 				listJobs:       jobsOf(t, retryJob("j", guarddutyLanding.retryDescription(gdRetry(auditLanding)), "Complete", "2026-11-20T00:00:00+00:00", 1, 0)),
 			})
 		}, "", listJobs},
-		"audit-guardduty-replication-backfill": {nil, gdBackfillWorld, "tabp\n", backfillCreate},
-		"audit-guardduty-replication-backfill-check": {nil, func(t *testing.T) *fakeAWS {
+		"audit-guardduty-replication-backfill": {[]string{"-usecase", testUsecase}, gdBackfillWorld, "tabp\n", backfillCreate},
+		"audit-guardduty-replication-backfill-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, gdBackfillCheckWorld(t))
 		}, "", gdHeadReplica},
+		"audit-guardduty-retire-drain-check": {[]string{"-usecase", testUsecase, "-env", "log-archive"}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, retireDrainWorld(t))
+		}, "", gdHeadReplica},
+		"audit-guardduty-retire-removal-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, retireRemovalWorld(t))
+		}, "", gdListPrefixes},
 		"staging-placement-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return stagingPlacementWorld(t, "ou-staging", stagedSCPs, stagedRCPs)
 		}, "", "organizations list-parents --child-id " + stagingAccount},
@@ -447,7 +456,11 @@ func Test_entries(t *testing.T) {
 	}
 
 	runFiles := map[string]map[string]string{
-		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON},
+		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON, gdRootPath: auditGDRootTF},
+		"audit-guardduty-replication-retry":          {gdRootPath: auditGDRootTF},
+		"audit-guardduty-replication-backfill":       {gdRootPath: auditGDRootTF},
+		"audit-guardduty-retire-drain-check":         {gdRootPath: auditGDRootTF},
+		"audit-guardduty-retire-removal-check":       {gdRootPath: retireRootTF([]string{"dev"})},
 		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
 		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
@@ -873,7 +886,7 @@ func Test_parseArgs(t *testing.T) {
 		"ec2-defaults-check に -org-profile が無い":     {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-org-profile は"},
 		"ec2-defaults-check に -ou":                  {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-org-profile", "o", "-ou", "Sandbox"}, "-ou は"},
 		"output-read-check に -deny-profiles が無い":    {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-deny-profiles は"},
-		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff- の入口"},
+		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff-・audit-guardduty-retire- の入口"},
 		"output-read-check に -usecase が無い":          {[]string{"output-read-check", "-project", "p", "-region", "r", "-env", "dev", "-deny-profiles", "x"}, "-usecase は"},
 		"output-read-check に -ids":                  {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-deny-profiles", "x", "-ids"}, "-ids は"},
 		"ほかの入口に -deny-profiles":                     {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "-deny-profiles は"},
