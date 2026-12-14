@@ -239,9 +239,11 @@ locals {
     local.stack_set_arns,
     [for n in local.stack_set_names : "arn:${data.aws_partition.current.partition}:cloudformation::${data.aws_caller_identity.current.account_id}:stackset-target/${n}:*"],
   )
-  stack_set_type_arn     = "arn:${data.aws_partition.current.partition}:cloudformation:*:*:type/resource/AWS-IAM-Role"
-  stack_set_write_arns   = concat(local.stack_instance_arns, [local.stack_set_type_arn])
-  stack_instance_actions = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
+  # 実際の要求の type の ARN は、region が `*` という字面で、アカウントを持たない（決定4、決定13 の例外表の S3）。
+  stack_set_type_arn = "arn:${data.aws_partition.current.partition}:cloudformation:*::type/resource/AWS-IAM-Role"
+  # stack instance の操作では、type の region は展開先（provider の region）になる（決定4）。
+  stack_instance_type_arn = "arn:${data.aws_partition.current.partition}:cloudformation:${data.aws_region.current.region}::type/resource/AWS-IAM-Role"
+  stack_instance_actions  = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
 
   governance_policy_name = "${var.name_prefix}-ci-apply-identity-governance"
   governance_policy_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${local.governance_policy_name}"
@@ -582,10 +584,10 @@ locals {
   # GuardDuty の finding の通知（決定13）。名前は security-tooling/ADR-0201 決定1 が決める。
   finding_notification_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_arn_suffix}:rule/${var.name_prefix}-sec-guardduty"
   finding_notification_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_arn_suffix}:${var.name_prefix}-sec-guardduty-dlq"
-  # GuardDuty の finding の書き出し先（決定13、security-tooling/ADR-0104）。detector と書き出し先の ID は AWS が振るので ID の位置を
-  # `*` にし、region の位置も `*` にして DenyFindingExportOutsideUsedRegions で使うリージョンに限る（repository-wide/ADR-0209 決定4）。
-  finding_detector_arn    = "arn:${data.aws_partition.current.partition}:guardduty:${local.baseline_arn_suffix}:detector/*"
-  finding_destination_arn = "${local.finding_detector_arn}/publishingdestination/*"
+  # GuardDuty の finding の書き出し先（決定13、security-tooling/ADR-0104）。region は使うリージョンを列挙し、detector と書き出し先の
+  # ID の位置だけを `*` にする（決定13 の例外表の GD1・GD2）。
+  finding_detector_arns    = [for r in local.used_regions : "arn:${data.aws_partition.current.partition}:guardduty:${r}:${data.aws_caller_identity.current.account_id}:detector/*"]
+  finding_destination_arns = [for a in local.finding_detector_arns : "${a}/publishingdestination/*"]
   # Config の組織の aggregator（決定13・14・18）。ARN の末尾は AWS が振る ID で、名前で名指せない（Service Authorization Reference）。
   config_aggregator_arn      = "arn:${data.aws_partition.current.partition}:config:${local.regional_arn_suffix}:config-aggregator/*"
   config_aggregator_role_arn = "${local.iam_arn_prefix}:role/${local.usecase_iam_all["security-tooling"].prefix}config-org"
@@ -631,7 +633,7 @@ locals {
     local.security_tooling_analyzer_manage_statements,
     [
       # aggregator の削除と tag の書き込みは与えない（決定18）。削除は、集めたデータも消す。
-      { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = local.config_aggregator_arn },
+      { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = local.config_aggregator_arn, Condition = { Null = { "aws:TagKeys" = "true" } } },
       # 委任管理者が Put を呼ぶと、Config が呼び手の資格情報で ListDelegatedAdministrators を呼び、委任を確かめる（AWS Config API
       # Reference の PutConfigurationAggregator）。resource 型を持たない（Service Authorization Reference）。
       { Sid = "ListConfigDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
@@ -650,9 +652,9 @@ locals {
   # Guide「Exporting generated findings to Amazon S3」）。宛先の GuardDuty の受けの Bucket の Bucket Policy はこの role を許さない
   # （security-tooling/ADR-0104 決定4）。S3 の Action の aws:RequestedRegion は Bucket のリージョンなので、region の Deny に入れない。
   security_tooling_finding_export_manage_statements = [for s in [
-    { Sid = "GuarddutyCreatePublishingDestination", Effect = "Allow", Action = "guardduty:CreatePublishingDestination", Resource = "*" },
-    { Sid = "ManageFindingPublishingDestinations", Effect = "Allow", Action = ["guardduty:DeletePublishingDestination", "guardduty:UpdatePublishingDestination"], Resource = local.finding_destination_arn },
-  ] : s if local.baseline_supported]
+    { Sid = "GuarddutyCreatePublishingDestination", Effect = "Allow", Action = "guardduty:CreatePublishingDestination", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    { Sid = "ManageFindingPublishingDestinations", Effect = "Allow", Action = ["guardduty:DeletePublishingDestination", "guardduty:UpdatePublishingDestination"], Resource = local.finding_destination_arns },
+  ] : s if local.baseline_supported && length(local.used_regions) > 0]
   # audit-evidence の保管庫の名前（audit-evidence の README の公開契約）。
   audit_archive_bucket_arn = one([for id in compact([var.log_archive_account_id]) : "arn:${data.aws_partition.current.partition}:s3:::${trimsuffix(var.name_prefix, "-${var.env}")}-log-archive-audit-${id}-${data.aws_region.current.region}-an"])
   security_tooling_finding_export_destination_statements = flatten([for id in compact([var.log_archive_account_id]) : [for s in [
@@ -662,11 +664,11 @@ locals {
   # Provider は書き出し先の tag を DescribePublishingDestination の応答から取り、ListTagsForResource を呼ばない。作成の後も、
   # 状態が PUBLISHING になるまで DescribePublishingDestination で待つ。
   security_tooling_finding_export_read_statements = [for s in [
-    { Sid = "ReadFindingPublishingDestinations", Effect = "Allow", Action = "guardduty:DescribePublishingDestination", Resource = local.finding_destination_arn },
-    { Sid = "GetGuardDutyDetectors", Effect = "Allow", Action = "guardduty:GetDetector", Resource = local.finding_detector_arn },
+    { Sid = "ReadFindingPublishingDestinations", Effect = "Allow", Action = "guardduty:DescribePublishingDestination", Resource = local.finding_destination_arns },
+    { Sid = "GetGuardDutyDetectors", Effect = "Allow", Action = "guardduty:GetDetector", Resource = local.finding_detector_arns },
     # ListDetectors は resource 型を持たない（Service Authorization Reference）。
     { Sid = "GuarddutyListDetectors", Effect = "Allow", Action = "guardduty:ListDetectors", Resource = "*" },
-  ] : s if local.baseline_supported]
+  ] : s if local.baseline_supported && length(local.used_regions) > 0]
   # 書き出し先の Action は、使うリージョンの外を拒む（repository-wide/ADR-0209 決定4）。plan と apply の role の inline policy に置き、
   # boundary へ写さない（決定5 が boundary にも置くと名指す Deny の外。DenyBaseline* と同じ）。
   finding_export_region_deny = { for role, statements in {
@@ -869,8 +871,9 @@ locals {
     },
     # budgets:ModifyBudget は予算と通知の作成・更新・削除を1つの Action で許す（決定13・18）。
     { Sid = "ManageWorkloadBudgets", Effect = "Allow", Action = "budgets:ModifyBudget", Resource = local.workload_budget_arn },
-    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*" },
-    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*" },
+    # monitor と subscription に tag を付けないので、tag を伴う作成を拒む（決定13）。
+    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
     {
       Sid      = "ManageAnomalyDetection"
       Effect   = "Allow"
@@ -1286,14 +1289,16 @@ locals {
     [{ Sid = "CloudformationCreateStackSet", Effect = "Allow", Action = "cloudformation:CreateStackSet", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } }],
     [
       # StackSet と stack instance の削除は与えない。メンバーの break-glass と立ち上げの読み取りの role が消える（deployment-identity/ADR-0201「与えないもの」）。
-      { Sid = "UpdateMemberRoleStackSets", Effect = "Allow", Action = "cloudformation:UpdateStackSet", Resource = local.stack_set_write_arns },
+      # stackset・stackset-target と type は、残る範囲が違うので文を分ける（決定13 の例外表の S1〜S3）。
+      { Sid = "UpdateMemberRoleStackSets", Effect = "Allow", Action = "cloudformation:UpdateStackSet", Resource = local.stack_instance_arns },
+      { Sid = "UpdateMemberRoleStackSetType", Effect = "Allow", Action = "cloudformation:UpdateStackSet", Resource = [local.stack_set_type_arn] },
       { Sid = "ManageMemberRoleStackInstances", Effect = "Allow", Action = local.stack_instance_actions, Resource = local.stack_instance_arns },
       # TargetRegion は type の評価にだけ付くので、条件はこの文に置く。ForAllValues は空の一覧にも成り立つので、Null を外さない（deployment-identity/ADR-0201 決定4）。
       {
         Sid      = "LimitMemberRoleStackInstanceRegions"
         Effect   = "Allow"
         Action   = local.stack_instance_actions
-        Resource = [local.stack_set_type_arn]
+        Resource = [local.stack_instance_type_arn]
         Condition = {
           "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = data.aws_region.current.region }
           Null                        = { "cloudformation:TargetRegion" = "false" }
