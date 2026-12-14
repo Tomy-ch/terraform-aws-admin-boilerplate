@@ -405,7 +405,7 @@ run "service_handoff_value" {
       role_arns        = { for r in ["plan", "backend", "resource", "unlock"] : r => "arn:aws:iam::111111111111:role/tabp-dev-ci-service-${r}" }
       state_bucket     = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an"
       state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
-      contract_version = "1"
+      contract_version = "2"
     })
     error_message = "dev の引き渡しの値が期待と違います。"
   }

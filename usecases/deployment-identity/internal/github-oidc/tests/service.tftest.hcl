@@ -694,7 +694,7 @@ run "service_ci_roles" {
       { Sid = "ReadServiceContractParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/deployment-identity/service-contract" },
       { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } } },
       { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
-      { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*" },
+      { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*", Condition = { StringEquals = { "ecr:ResourceTag/tabp:registry-owner" = "acmesvc" } } },
       { Sid = "GetServicePushRoles", Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*", Condition = { StringEqualsIfExists = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } } },
       { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
     ]
@@ -718,14 +718,17 @@ run "service_ci_roles" {
     condition = jsondecode(aws_iam_role_policy.service["resource"].policy).Statement == [
       { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } } },
       { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
-      { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*" },
+      { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*", Condition = { StringEquals = { "ecr:ResourceTag/tabp:registry-owner" = "acmesvc" } } },
       { Sid = "GetServicePushRoles", Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*", Condition = { StringEqualsIfExists = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } } },
       { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
+      { Sid = "CreateServiceRepositories", Effect = "Allow", Action = "ecr:CreateRepository", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*", Condition = { StringEquals = { "aws:RequestTag/tabp:registry-owner" = "acmesvc" } } },
+      { Sid = "TagServiceRepositories", Effect = "Allow", Action = "ecr:TagResource", Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*", Condition = { StringEquals = { "aws:RequestTag/tabp:registry-owner" = "acmesvc", "ecr:ResourceTag/tabp:registry-owner" = "acmesvc" } } },
       {
-        Sid      = "ManageServiceRepositories"
-        Effect   = "Allow"
-        Action   = ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:TagResource", "ecr:UntagResource"]
-        Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*"
+        Sid       = "ManageServiceRepositories"
+        Effect    = "Allow"
+        Action    = ["ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy"]
+        Resource  = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*"
+        Condition = { StringEquals = { "ecr:ResourceTag/tabp:registry-owner" = "acmesvc" } }
       },
       {
         Sid       = "ManageServicePushRoles"
@@ -810,7 +813,7 @@ run "service_ci_roles" {
     error_message = "サービス基盤の CI の role に、その役割の boundary が付いていません。"
   }
 
-  # どの boundary も、本リポジトリの3つの Bucket とその object と2本の鍵、CI の role と policy、OIDC provider、break-glass と、boundary の解除を拒む。
+  # どの boundary も、本リポジトリの3つの Bucket とその object と2本の鍵、CI の role と policy、OIDC provider、break-glass と、統制の操作と boundary の解除を拒む。
   assert {
     condition = alltrue([for _, b in aws_iam_policy.service_boundary : alltrue([for a in [
       "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an/*",
@@ -818,7 +821,7 @@ run "service_ci_roles" {
       "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab",
       "arn:aws:iam::111111111111:role/tabp-dev-ci-*", "arn:aws:iam::111111111111:policy/tabp-dev-ci-*", "arn:aws:iam::111111111111:role/break-glass/*",
       ] : contains(one([for st in jsondecode(b.policy).Statement : st.Resource if st.Effect == "Deny" && st.Action == "*"]), a)
-    ]) && contains([for st in jsondecode(b.policy).Statement : st.Action if st.Effect == "Deny"], "iam:DeleteRolePermissionsBoundary")])
+    ]) && length(setsubtract(["iam:DeleteRolePermissionsBoundary", "organizations:*", "sts:AssumeRoot"], flatten([for st in jsondecode(b.policy).Statement : st.Action if st.Effect == "Deny" && st.Resource == "*" && !can(st.Condition)]))) == 0])
     error_message = "boundary が本リポジトリの state と CI の構成物か、boundary の解除を拒んでいません。"
   }
 
@@ -880,7 +883,7 @@ run "service_ci_roles" {
         repository_prefix = "acmesvc-dev/"
         push_role_prefix  = "acmesvc-dev-ecr-publish-"
         key_alias_name    = "alias/acmesvc-dev-ecr"
-        key_owner_tag     = { key = "tabp:registry-owner", value = "acmesvc" }
+        owner_tag         = { key = "tabp:registry-owner", value = "acmesvc" }
       }
     }
     error_message = "契約の parameter の値が期待と違います。"
