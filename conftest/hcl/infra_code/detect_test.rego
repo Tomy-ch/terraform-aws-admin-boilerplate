@@ -268,6 +268,7 @@ fixture_cases := {
 	"IC011_deny_command_provider_template",
 	"IC011_allow_reference_in_provider_without_command_blocks",
 	"IC011_allow_literal_in_command_provider",
+	"IC011_allow_literal_like_expression_in_command_provider",
 	"IC011_deny_reason_not_listed",
 	"IC013_allow_classified_provider_with_required_source",
 	"IC013_deny_once_when_provider_block_and_required_source_agree",
@@ -422,6 +423,11 @@ test_IC011_allow_reference_in_provider_without_command_blocks if {
 
 test_IC011_allow_literal_in_command_provider if {
 	count(denies(fx("IC011_allow_literal_in_command_provider"), base_decl)) == 0
+}
+
+# コマンドの block を宣言した provider の、式の節の形に似た定数のマップ（kind が call・traversal）を、参照や呼び出しに数えない。
+test_IC011_allow_literal_like_expression_in_command_provider if {
+	count(denies(fx("IC011_allow_literal_like_expression_in_command_provider"), base_decl)) == 0
 }
 
 instance_item(reasons) := {"id": "m#resource.aws_instance.i", "owner": "external", "repository": "github.com/o/r", "reasons": reasons}
