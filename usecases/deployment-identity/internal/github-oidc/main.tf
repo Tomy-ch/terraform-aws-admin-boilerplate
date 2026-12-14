@@ -645,7 +645,7 @@ resource "aws_iam_role_policy_attachment" "replica" {
   for_each = aws_iam_policy.replica
 
   role       = aws_iam_role.this[local.replica_policies[each.key].role].name
-  policy_arn = each.value.arn
+  policy_arn = aws_iam_policy.replica[each.key].arn
 
   depends_on = [aws_iam_role_policy.this]
 }
