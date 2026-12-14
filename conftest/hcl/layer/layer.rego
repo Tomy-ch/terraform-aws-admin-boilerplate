@@ -1109,6 +1109,16 @@ single_policy(c, at) := at.refs[0].steps[0].name if {
 	}
 }
 
+# count_policy は、each_key_policy の形で参照する policy が for_each を持たず count を持つときのその名前を返す。
+count_policy(c, at) := at.refs[0].steps[0].name if {
+	targets := each_key_policy_targets(c, at)
+	count(targets) > 0
+	every pc in targets {
+		count(resource_attrs(pc, "for_each")) == 0
+		count(resource_attrs(pc, "count")) > 0
+	}
+}
+
 describe_opaque(x) := sprintf("%s()", [x.name]) if x.kind == "call"
 
 describe_opaque(x) := "for" if x.kind == "for"
@@ -1159,11 +1169,17 @@ default policy_hint(_, _, _) := ""
 policy_hint(c, at, v) := "。関数の呼び出しや条件式は値を決められないので、policy を aws_iam_policy.x[0].arn のように添字で参照するか、for_each = aws_iam_policy.x の下で aws_iam_policy.x[each.key].arn と書く" if {
 	contains(v, "値を決められない式")
 	not single_policy(c, at)
+	not count_policy(c, at)
 }
 
 policy_hint(c, at, v) := sprintf("。aws_iam_policy.%s は for_each を持たないので、policy が1つなら attachment の for_each を外して aws_iam_policy.%s.arn を直に参照し、キーごとに付与するなら aws_iam_policy.%s 自身に for_each を置く", [name, name, name]) if {
 	contains(v, "値を決められない式")
 	name := single_policy(c, at)
+}
+
+policy_hint(c, at, v) := sprintf("。aws_iam_policy.%s は for_each を持たず count を持つので、attachment の for_each を外して aws_iam_policy.%s[0].arn を参照し、キーごとに付与するなら aws_iam_policy.%s の count を for_each に変える", [name, name, name]) if {
+	contains(v, "値を決められない式")
+	name := count_policy(c, at)
 }
 
 deny contains msg if {
