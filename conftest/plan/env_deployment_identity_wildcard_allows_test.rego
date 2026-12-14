@@ -48,7 +48,6 @@ test_pass_declared_statement if {
 	count(deny_of(both([inline("cleanup", [wildcard])], []), [r1], [])) == 0
 }
 
-# 数えない文: 完全な ARN、"*"、region の欄だけの *、Condition つき、Deny、github-oidc の外。
 test_pass_statements_out_of_scope if {
 	ignored := [
 		object.union(wildcard, {"Sid": "Full", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"}),
@@ -61,10 +60,58 @@ test_pass_statements_out_of_scope if {
 	count(deny_of(both([inline("cleanup", array.concat([wildcard], ignored)), outside], []), [r1], [])) == 0
 }
 
-# region の欄の * に加えて、ほかの欄にも * があれば数える。空の Condition は Condition の無い文と同じに読む。
-test_violation_region_and_other_wildcard if {
-	s := object.union(wildcard, {"Sid": "RegionAndName", "Resource": "arn:aws:logs:*:111111111111:log-group:tabp-*", "Condition": {}})
+# region の欄がちょうど * でも、ほかの欄に * があるか、region の欄が部分一致の * なら数える。
+test_violation_region_boundaries if {
+	every r in [
+		"arn:aws:logs:*:111111111111:log-group:tabp-*",
+		"arn:aws:logs:ap-northeast-*:111111111111:log-group:tabp-app",
+		"arn:*:logs:*:111111111111:log-group:tabp-app",
+		"arn:aws:logs:*:*:log-group:tabp-app",
+		"arn:aws:s3:::tabp-*",
+	] {
+		s := object.union(wildcard, {"Sid": "Boundary", "Resource": r})
+		has(deny_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01]")
+	}
+}
+
+test_violation_empty_condition if {
+	s := object.union(wildcard, {"Sid": "EmptyCondition", "Condition": {}})
 	has(deny_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01]")
+}
+
+test_violation_not_resource if {
+	s := object.remove(object.union(wildcard, {"Sid": "Complement", "NotResource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"}), ["Resource"])
+	has(deny_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"cleanup\"] の Complement は NotResource")
+}
+
+test_violation_nested_module if {
+	nested := rc(sprintf("%s.module.child.aws_iam_policy.x", [prefix]), "aws_iam_policy", doc([object.union(wildcard, {"Sid": "Nested"})]))
+	has(deny_of(both([inline("cleanup", [wildcard]), nested], []), [r1], []), "[PLAN-WCA-01]")
+}
+
+# ファイルが在っても、文書や文の形が読めなければ、その文は数えられないので落とす。
+test_violation_unwalkable_contents if {
+	no_after := {"address": sprintf("%s.aws_iam_policy.n", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["create"]}}
+	no_statement := managed("e", [])
+	every x in [
+		no_after,
+		no_statement,
+		rc(sprintf("%s.aws_iam_policy.s", [prefix]), "aws_iam_policy", json.marshal({"Version": "2012-10-17"})),
+		managed("z", [null]),
+		managed("o", [object.union(wildcard, {"Sid": "Obj", "Resource": {"a": 1}})]),
+		managed("c", [object.union(wildcard, {"Sid": "Cond", "Condition": []})]),
+	] {
+		has(deny_of(both([inline("cleanup", [wildcard]), x], []), [r1], []), "[PLAN-WCA-00]")
+	}
+	f := file("env-b-identity", [])
+	not_array := object.union(f, {"contents": object.union(f.contents, {"resource_changes": {}})})
+	has(deny_of([file("env-a-identity", [inline("cleanup", [wildcard])]), not_array], [r1], []), "[PLAN-WCA-00]")
+}
+
+# 消す変更と管理から外す変更は、文書を持たなくてよい。
+test_pass_removing_policy if {
+	removed := {"address": sprintf("%s.aws_iam_policy.old", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["delete"], "after": null}}
+	count(deny_of(both([inline("cleanup", [wildcard]), removed], []), [r1], [])) == 0
 }
 
 test_violation_undeclared_statement if {
@@ -82,14 +129,12 @@ test_violation_mixed_resource_and_shapes if {
 	has(deny_of(both([inline("cleanup", [wildcard]), single], []), [r1], []), "[PLAN-WCA-01]")
 }
 
-# inline の index key が違えば別の文である。宣言した側は現れず、現れた側は宣言にない。
 test_violation_inline_index if {
 	msgs := deny_of(both([inline("apply", [wildcard])], []), [r1], [])
 	has(msgs, "[PLAN-WCA-01]")
 	has(msgs, "[PLAN-WCA-02]")
 }
 
-# 宣言は root ごとに照らす。宣言した root の外に現れても、宣言した root に現れなくても落とす。
 test_violation_root_mismatch if {
 	msgs := deny_of(both([], [inline("cleanup", [wildcard])]), [r1], [])
 	has(msgs, "[PLAN-WCA-01]")
@@ -133,6 +178,23 @@ test_violation_declaration_absent if {
 	has(no_decl, "[PLAN-WCA-00]")
 }
 
+test_violation_root_dir_mismatch if {
+	inp := both([inline("cleanup", [wildcard])], [])
+	moved := object.union(object.remove(decl_with([r1], []), ["env_mock_roots"]), {"env_mock_roots": object.union(env_roots, {"env-b-identity": object.union(env_roots["env-b-identity"], {"dir": "env/a/identity"})})})
+	msgs := p.deny with input as inp with data.policy_plan as moved
+	has(msgs, "[PLAN-WCA-00]")
+}
+
+test_violation_exception_rows_shape if {
+	inp := both([inline("cleanup", [wildcard])], [])
+	base := decl_with([r1], [])
+	every rows in [null, "R1", [], ["R1", "R1"], ["R1", 1]] {
+		d := object.union(object.remove(base, ["deployment_identity_wildcard_allows"]), {"deployment_identity_wildcard_allows": object.union(object.remove(base.deployment_identity_wildcard_allows, ["exception_rows"]), {"exception_rows": rows})})
+		msgs := p.deny with input as inp with data.policy_plan as d
+		has(msgs, "[PLAN-WCA-00]")
+	}
+}
+
 test_violation_root_not_wired if {
 	inp := both([inline("cleanup", [wildcard])], [])
 	stranger := object.union(object.remove(decl_with([r1], []), ["env_mock_roots"]), {"env_mock_roots": {"env-a-identity": env_roots["env-a-identity"]}})
@@ -153,12 +215,15 @@ test_violation_malformed_row if {
 }
 
 test_violation_duplicate_rows if {
-	has(deny_of(both([inline("cleanup", [wildcard])], []), [r1, object.union(r1, {"basis": "R2"})], []), "[PLAN-WCA-03]")
+	has(deny_of(both([inline("cleanup", [wildcard])], []), [r1, r1], []), "[PLAN-WCA-03] 宣言に aws_iam_role_policy.this[\"cleanup\"] の ReadKeys の行が2つあります")
 }
 
 test_violation_basis if {
 	every basis in ["R2 候補", "R9", "直す途中", "直す途中（群x）", ""] {
-		has(deny_of(both([inline("cleanup", [wildcard])], []), [object.union(r1, {"basis": basis})], []), "[PLAN-WCA-03]")
+		msgs := deny_of(both([inline("cleanup", [wildcard])], []), [object.union(r1, {"basis": basis})], [])
+		some m in msgs
+		startswith(m, "[PLAN-WCA-03] 宣言の")
+		contains(m, "のどれでもありません")
 	}
 }
 
@@ -173,7 +238,6 @@ test_exception_rows if {
 	has(not_ids, "[PLAN-WCA-00]")
 }
 
-# 直す途中の行は、群が groups_in_progress に在るときだけ許す。一覧の群を名乗る行が無ければ、一覧から外させる。
 test_violation_groups_in_progress if {
 	inp := both([inline("cleanup", [wildcard])], [])
 	progress := object.union(r1, {"basis": "直す途中（群9）"})

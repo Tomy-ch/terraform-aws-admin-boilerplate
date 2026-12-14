@@ -13,7 +13,7 @@ mock_provider "aws" {
   mock_data "aws_organizations_organization" {
     defaults = { master_account_id = "999999999999" }
   }
-  # sandbox も載る共有の ID の一覧。Config の送信元に sandbox が入らないことを見る。
+  # 共有の ID の一覧は、実物と同じく sandbox も載せる。
   mock_data "aws_ssm_parameter" {
     defaults = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\"}" }
   }

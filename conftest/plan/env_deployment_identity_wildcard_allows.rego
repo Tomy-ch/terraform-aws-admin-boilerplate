@@ -39,11 +39,18 @@ well_formed_statement(s) if {
 	is_string(s.basis)
 }
 
+# 入力のファイルの名前は宣言のキーから付く。名前と plan するディレクトリが食い違うと、1つの構成を2つの root として数える。
+wired_root(r) if {
+	m := regex.find_all_string_submatch_n(`^env-([a-z]+(?:-[a-z]+)*)-identity$`, r, 1)[0]
+	object.get(object.get(env_roots, r, {}), "dir", null) == sprintf("env/%s/identity", [m[1]])
+	this_package in object.get(object.get(env_roots, r, {}), "namespaces", [])
+}
+
 well_formed_decl if {
 	is_object(decl)
 	object.keys(decl) == {"roots", "exception_rows", "groups_in_progress", "statements"}
 	strings_set(decl.roots)
-	every r in decl.roots { this_package in object.get(object.get(env_roots, r, {}), "namespaces", []) }
+	every r in decl.roots { wired_root(r) }
 	strings_set(decl.exception_rows)
 	every e in decl.exception_rows { regex.match(`^[A-Z]+[0-9]+$`, e) }
 	is_array(decl.groups_in_progress)
@@ -54,7 +61,7 @@ well_formed_decl if {
 	is_string(want_version)
 }
 
-deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・exception_rows・groups_in_progress・statements の形が違います。roots の各 root は env_mock_roots に在り、この package を namespaces に持つこと" if {
+deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・exception_rows・groups_in_progress・statements の形が違います。roots の各 root は env-<env>-identity の名前で、env_mock_roots に dir env/<env>/identity とこの package の namespaces を持つこと" if {
 	not well_formed_decl
 }
 
@@ -72,23 +79,42 @@ deny contains msg if {
 	well_formed_decl
 	some root in decl.roots
 	some f in files_of(root)
-	not f.contents.plan_format_version == want_version
-	msg := sprintf("[PLAN-WCA-00] %s: plan_format_version が宣言の %v ではありません", [f.path, want_version])
+	not well_formed_file(f)
+	msg := sprintf("[PLAN-WCA-00] %s: plan_format_version が宣言の %v でないか、resource_changes が配列ではありません", [f.path, want_version])
 }
 
-# github-oidc の module の下の address を、その module からの相対の形にする。
+well_formed_file(f) if {
+	f.contents.plan_format_version == want_version
+	is_array(f.contents.resource_changes)
+}
+
+# identity root の deployment_identity の下の github-oidc の module（その下の子 module を含む）からの相対の address。
 relative(address) := m[1] if {
-	m := regex.find_all_string_submatch_n(`^(?:.*\.)?module\.github_oidc\.(aws_iam_(?:role_)?policy\..+)$`, address, 1)[0]
+	m := regex.find_all_string_submatch_n(`^module\.deployment_identity\.module\.github_oidc\.((?:module\.[a-z0-9_]+(?:\[[^\]]*\])?\.)*aws_iam_(?:role_)?policy\.[a-z0-9_]+(?:\[[^\]]*\])?)$`, address, 1)[0]
 }
 
-documents contains {"root": root, "path": f.path, "address": relative(rc.address), "after": rc.change.after} if {
+policy_changes contains {"root": root, "path": f.path, "address": relative(rc.address), "rc": rc} if {
 	well_formed_decl
 	some root in decl.roots
 	some f in files_of(root)
+	well_formed_file(f)
 	some rc in f.contents.resource_changes
+	is_object(rc)
 	rc.type in policy_types
 	relative(rc.address)
-	is_object(rc.change.after)
+}
+
+removing(rc) if {
+	actions := object.get(object.get(rc, "change", {}), "actions", [])
+	is_array(actions)
+	count(actions) > 0
+	every a in actions { a in {"delete", "forget"} }
+}
+
+documents contains {"root": c.root, "path": c.path, "address": c.address, "after": c.rc.change.after} if {
+	some c in policy_changes
+	not removing(c.rc)
+	is_object(c.rc.change.after)
 }
 
 parsed(d) := body if {
@@ -97,19 +123,82 @@ parsed(d) := body if {
 	is_object(body)
 }
 
-# 削除と管理から外す変更は after を持たないので、documents に入らない。
+# 作る・変える policy の文書が無いか読めないと、その policy の文が数えられないまま通る。
+deny contains msg if {
+	some c in policy_changes
+	not removing(c.rc)
+	not is_object(object.get(object.get(c.rc, "change", {}), "after", null))
+	msg := sprintf("[PLAN-WCA-00] %s: %s の変更の after がありません", [c.path, c.address])
+}
+
 deny contains msg if {
 	some d in documents
 	not parsed(d)
 	msg := sprintf("[PLAN-WCA-00] %s: %s の policy が plan で決まらないか、JSON の文書として読めません", [d.path, d.address])
 }
 
-# ARN の region の欄だけが * のものは、決定11 の region の但し書きの対象で、ここでは数えない。
+well_formed_statement_doc(s) if {
+	is_object(s)
+	is_string(s.Effect)
+	well_formed_resource(object.get(s, "Resource", null), object.get(s, "NotResource", null))
+	well_formed_condition(object.get(s, "Condition", null))
+}
+
+well_formed_resource(r, null) if is_string(r)
+
+well_formed_resource(r, null) if {
+	is_array(r)
+	count(r) > 0
+	every x in r { is_string(x) }
+}
+
+well_formed_resource(null, n) if is_string(n)
+
+well_formed_resource(null, n) if {
+	is_array(n)
+	count(n) > 0
+	every x in n { is_string(x) }
+}
+
+well_formed_condition(null)
+
+well_formed_condition(c) if is_object(c)
+
+statements_of(body) := xs if {
+	xs := lib.as_array(body.Statement)
+	count(xs) > 0
+}
+
+deny contains msg if {
+	some d in documents
+	body := parsed(d)
+	not statements_of(body)
+	msg := sprintf("[PLAN-WCA-00] %s: %s の policy に Statement がありません", [d.path, d.address])
+}
+
+deny contains msg if {
+	some d in documents
+	some s in statements_of(parsed(d))
+	not well_formed_statement_doc(s)
+	msg := sprintf("[PLAN-WCA-00] %s: %s の policy に、Effect・Resource（か NotResource）・Condition の形が読めない文があります", [d.path, d.address])
+}
+
+# NotResource の Allow は補集合を許すので、どの接頭辞の ARN より広い。
+deny contains msg if {
+	some d in documents
+	some s in statements_of(parsed(d))
+	is_object(s)
+	s.Effect == "Allow"
+	object.get(s, "NotResource", null) != null
+	msg := sprintf("[PLAN-WCA-01] %s: %s の %s は NotResource を持つ Allow です", [d.path, d.address, object.get(s, "Sid", "")])
+}
+
+# ARN の region の欄がちょうど * で、ほかの欄に * が無いものは、決定11 の region の但し書きの対象で、ここでは数えない。
 region_only(r) if {
 	parts := split(r, ":")
 	count(parts) >= 6
 	parts[0] == "arn"
-	contains(parts[3], "*")
+	parts[3] == "*"
 	not contains(concat(":", array.concat(array.slice(parts, 0, 3), [parts[4]])), "*")
 	not contains(concat(":", array.slice(parts, 5, count(parts))), "*")
 }
@@ -121,14 +210,14 @@ prefixed(r) if {
 	not region_only(r)
 }
 
-unconditioned(s) if not s.Condition
+unconditioned(s) if object.get(s, "Condition", null) == null
 
 unconditioned(s) if s.Condition == {}
 
 found contains {"root": d.root, "address": d.address, "sid": object.get(s, "Sid", ""), "path": d.path} if {
 	some d in documents
-	some s in lib.statements(parsed(d))
-	is_object(s)
+	some s in statements_of(parsed(d))
+	well_formed_statement_doc(s)
 	s.Effect == "Allow"
 	unconditioned(s)
 	some r in lib.as_array(object.get(s, "Resource", []))
