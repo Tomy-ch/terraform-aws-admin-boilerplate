@@ -7512,7 +7512,6 @@ run "storage_permissions_in_log_archive" {
 }
 
 
-# GuardDuty の複製の alarm は、所属アカウントによらず接頭辞の pattern の別の文に置く（決定13）。
 run "log_alarms_without_guardduty_accounts_in_log_archive" {
   command = plan
 
