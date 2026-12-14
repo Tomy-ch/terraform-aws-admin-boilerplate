@@ -47,7 +47,42 @@ policy_suffixes := {
 	"image_registry_read": "-ci-apply-image-registry-read",
 }
 
-# usecase ごとの組: IAM の名前の接頭辞と、その role を渡してよいサービス。boundary は boundaries の同じ key が持つ。
+# usecase ごとの組: IAM の名前の接頭辞と、その role を渡してよいサービス。boundary は boundaries の同じ key が持つ。1つの usecase が
+# 2つ以上の boundary を持つとき（audit-evidence の Config 用と GuardDuty 用。deployment-identity/ADR-0201 決定15）は、追加の boundary の
+# key から usecase の名前への対応を boundary_usecases（省ける）が持つ。
+
+# 値は、その boundary を付ける role の組（usecase と、usecase の接頭辞の後ろの role の名前）。組の role の書き込みは、その組の boundary
+# と、usecase の名前の boundary（移行の間だけ在る）にだけ許す（PLAN-AWP-02）。
+default boundary_usecases := {}
+
+boundary_usecases := wl.boundary_usecases if "boundary_usecases" in object.keys(wl)
+
+well_formed_boundary_pair(k, u) if {
+	k in object.keys(wl.boundaries)
+	not k in object.keys(wl.usecases)
+	is_object(u)
+	object.keys(u) == {"usecase", "roles"}
+	u.usecase in object.keys(wl.usecases)
+	nonempty_strings(u.roles)
+	count(u.roles) > 0
+	count({r | some r in u.roles}) == count(u.roles)
+	every r in u.roles {
+		regex.match(`^[a-z0-9][a-z0-9-]*$`, r)
+	}
+}
+
+# usecase は、名前の key か、組の key のどちらかで boundary を持つ。
+usecase_has_boundary(k) if k in object.keys(wl.boundaries)
+
+usecase_has_boundary(k) if {
+	some _, u in boundary_usecases
+	u.usecase == k
+}
+
+boundary_usecase(b) := boundary_usecases[b].usecase if b in object.keys(boundary_usecases)
+
+boundary_usecase(b) := b if not b in object.keys(boundary_usecases)
+
 # どのサービスにも role を渡さない usecase は passed_to_services を空にする。その接頭辞の role の PassRole は、渡し先が
 # その usecase の一覧に無いので PLAN-AWP-03 が落とす。passed_roles（省ける）は、渡し先のサービスごとに、渡してよい role を
 # 接頭辞の後ろの名前で名指す。名指したサービスへは、その role だけを、wildcard の無い ARN で渡せる。
@@ -85,7 +120,7 @@ overlapping_prefixes if {
 
 well_formed if {
 	is_object(wl)
-	object.keys(wl) == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies"}
+	object.keys(wl) - {"boundary_usecases"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies"}
 	every k, _ in policy_suffixes {
 		nonempty_string(wl[k])
 	}
@@ -96,7 +131,14 @@ well_formed if {
 		nonempty_string(a)
 	}
 	is_object(wl.usecases)
-	object.keys(wl.usecases) == object.keys(wl.boundaries)
+	is_object(boundary_usecases)
+	count((object.keys(wl.boundaries) - object.keys(boundary_usecases)) - object.keys(wl.usecases)) == 0
+	every k, u in boundary_usecases {
+		well_formed_boundary_pair(k, u)
+	}
+	every k, _ in wl.usecases {
+		usecase_has_boundary(k)
+	}
 	every _, u in wl.usecases {
 		well_formed_usecase(u)
 	}
@@ -171,14 +213,30 @@ partition := parts[0][1] if {
 }
 
 # boundary が在るべき usecase だけが、IAM の書き込みの接頭辞を持つ。
-usecases[k] := {"prefix": sprintf("%s-%s", [name_prefix, u.prefix]), "boundary": after(a).arn, "passed_to_services": u.passed_to_services, "passed_roles": object.get(u, "passed_roles", {})} if {
-	some k, a in expected_boundaries
-	u := wl.usecases[k]
+usecases[k] := {"prefix": sprintf("%s-%s", [name_prefix, u.prefix]), "boundaries": usecase_boundary_arns(k), "passed_to_services": u.passed_to_services, "passed_roles": object.get(u, "passed_roles", {})} if {
+	some k, u in wl.usecases
+	count(usecase_boundary_arns(k)) > 0
 }
+
+# usecase k の、この instance に在る boundary の ARN（usecase の名前の key と、boundary_usecases で k に対応する key）。
+usecase_boundary_arns(k) := {after(a).arn | some b, a in expected_boundaries; boundary_usecase(b) == k}
+
+# この instance に在る組: 組の role の完全な ARN と、許す boundary の ARN（組の boundary と、在れば usecase の名前の boundary）。
+boundary_pairs[b] := {
+	"usecase": u.usecase,
+	"roles": {sprintf("arn:%s:iam::%s:role/%s%s", [partition, account, usecases[u.usecase].prefix, r]) | some r in u.roles},
+	"allowed": ({after(expected_boundaries[b]).arn} | {after(expected_boundaries[u.usecase]).arn | expected_boundaries[u.usecase]}),
+} if {
+	some b, u in boundary_usecases
+	expected_boundaries[b]
+	usecases[u.usecase]
+}
+
+paired_usecases := {p.usecase | some _, p in boundary_pairs}
 
 usecase_prefixes := {u.prefix | some _, u in usecases}
 
-boundary_arns := {u.boundary | some _, u in usecases}
+boundary_arns := {b | some _, u in usecases; some b in u.boundaries}
 
 passed_to_services := {s | some _, u in usecases; some s in u.passed_to_services}
 
@@ -193,7 +251,7 @@ boundary_instances := {c.rc.address |
 
 deny contains msg if {
 	not well_formed
-	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・usecases（boundaries と同じ key の、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
+	msg := "[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか、互いに異なる policy・read_policy・read_policy_2・policy_2・policy_3・security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries（usecase を key にした address の空でない object）・boundary_usecases（省ける。組の boundary の key から、usecase と、英小文字か数字で始まる英小文字・数字・ハイフンの重複の無い role の名前の空でない配列 roles への object）・usecases（usecase を key にし、usecase の名前の boundary か boundary_usecases の組の boundary のどちらかを持つ、prefix（小文字で - で終わり、ci- で始まらず、互いに重ならない接頭辞）と passed_to_services（空でない文字列の配列。role を渡さない usecase は空）と、省ける passed_roles（passed_to_services のサービスを key にした、接頭辞の後ろの role の名前の空でない配列の、空でない object）だけを持つ object）・service_linked_roles（空でない）・account_iam_writes（アカウントの password policy の作成・更新・削除の iam: の Action の配列）・sandbox_account_iam_writes（account alias の作成・削除の iam: の Action の配列。env が sandbox の instance にだけ許す）・apply_only_denies（空でない文字列の配列）・env_only_apply_denies（env を key にした、apply_only_denies と重ならない空でない文字列の空でない配列の object）・regional_denies（apply_only_denies か env_only_apply_denies に在る Sid の配列）だけを持つ形を満たしていないか、deployment_identity.apply_role.policy がありません"
 }
 
 deny contains msg if {
@@ -374,8 +432,66 @@ deny contains msg if {
 	some r in resources(x.s)
 	k := usecase_of(r)
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
-	v != usecases[k].boundary
-	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role %s への %s を、その usecase の boundary %s でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, r, a, usecases[k].boundary, v])
+	not v in usecases[k].boundaries
+	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role %s への %s を、その usecase の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, r, a, sort(usecases[k].boundaries), v])
+}
+
+# 組を持つ usecase の role の書き込みは、組の role の完全な ARN にだけ、その組の boundary（と移行の間の usecase の名前の boundary）
+# を条件に許す（deployment-identity/ADR-0201 決定14）。接頭辞の pattern や、別の組の boundary を通さない。
+deny contains msg if {
+	some x in workload_allows
+	some a in actions(x.s)
+	role_write(a)
+	some r in resources(x.s)
+	k := usecase_of(r)
+	k in paired_usecases
+	not paired_role(r)
+	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role への %s を、組の role の完全な ARN でない %s に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, a, r])
+}
+
+deny contains msg if {
+	some x in workload_allows
+	some a in actions(x.s)
+	role_write(a)
+	some r in resources(x.s)
+	some b, p in boundary_pairs
+	r in p.roles
+	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
+	not v in p.allowed
+	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が組 %s の role %s への %s を、その組の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, b, r, a, sort(p.allowed), v])
+}
+
+# 組の各 role の管理（作成・boundary の差し替え・更新・削除・inline policy）は、組の許す boundary のすべてを条件に許す（段1 は旧と
+# 組の新の2つ、段3 は組の新だけ）。片方が欠けると、段2 の差し替えか、旧い boundary の role の管理が止まる。数える文は、条件が
+# iam:PermissionsBoundary の StringEquals だけのものに限る（ほかの条件が加わった文は、その条件を満たさない要求を許さない）。
+pair_role_manage := role_writes - {"iam:attachrolepolicy"}
+
+boundary_only_condition(s) if {
+	object.keys(object.get(s, "Condition", {})) == {"StringEquals"}
+	object.keys(s.Condition.StringEquals) == {"iam:PermissionsBoundary"}
+}
+
+granted_boundaries(r, a) := {v |
+	some x in workload_allows
+	boundary_only_condition(x.s)
+	some a2 in actions(x.s)
+	matches(a2, a)
+	some r2 in resources(x.s)
+	r2 == r
+	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
+}
+
+deny contains msg if {
+	some b, p in boundary_pairs
+	some r in p.roles
+	some a in pair_role_manage
+	granted_boundaries(r, a) != p.allowed
+	msg := sprintf("[PLAN-AWP-02] 組 %s の role %s への %s を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [b, r, a, sort(granted_boundaries(r, a)), sort(p.allowed)])
+}
+
+paired_role(r) if {
+	some _, p in boundary_pairs
+	r in p.roles
 }
 
 # --- PLAN-AWP-03: PassRole の渡し先 ---
@@ -793,6 +909,27 @@ pair_allowed("plan", a, r) if {
 	r in ci_role_arns
 }
 
+# サービス基盤のリポジトリの CI の3つの role の refresh の読み取り（plan と apply-identity が共有する払い出しの読み取りの policy。
+# deployment-identity/ADR-0003、ADR-0201 決定7・21）。払い出しを持つ env の plan の role だけに、完全な ARN の3本を許す。
+pair_allowed("plan", a, r) if {
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	a in role_read_actions
+	some x in ["plan", "apply", "unlock"]
+	r == iam_arn("role", sprintf("%s-ci-service-%s", [name_prefix, x]))
+}
+
+# 払い出しの3つの Bucket の refresh の読み取り（同じ払い出しの読み取りの policy）。名前は `<project>-svc-<env>-<kind>-<account>-<region>-an`。
+# project は英小文字と数字だけなので（usecases/deployment-identity の variables.tf）、name_prefix の最初の - の前が project、後ろが env
+# である（`project` はこのファイルでは管理アカウントにだけ定まるので使わない）。
+service_bucket_prefix := sprintf("%s-svc-%s", [split(name_prefix, "-")[0], substring(name_prefix, count(split(name_prefix, "-")[0]) + 1, -1)])
+
+pair_allowed("plan", a, r) if {
+	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
+	a in bucket_config_reads
+	some kind in ["tfstate", "tfplan", "tfapply"]
+	r == sprintf("arn:%s:s3:::%s-%s-%s-%s-an", [partition, service_bucket_prefix, kind, account, provider_region])
+}
+
 slr_arn(service, name) := iam_arn("role", sprintf("aws-service-role/%s/%s", [service, name]))
 
 # service-linked role への iam:GetRole（Provider は tag を GetRole の応答から読む）。Chatbot と Config の SLR は共有の読み取りの
@@ -840,10 +977,9 @@ pair_allowed("plan", a, r) if {
 	r in break_glass_role_arns
 }
 
-# account status report の role と Bucket は、apply の role の DenyEc2ReportChange が名指す ARN だけ（ec2_report を受けたときに在る）。
+# account status report の role と Bucket は、apply の role の共有の Deny（Action が "*" で条件なしの文）が名指す ARN だけ（ec2_report を受けたときに在る。deployment-identity/ADR-0201 決定5）。
 ec2_report_arns contains x if {
 	some s in denies(apply_policy)
-	object.get(s, "Sid", "") == "DenyEc2ReportChange"
 	lib.as_array(object.get(s, "Action", [])) == ["*"]
 	count(object.get(s, "Condition", {})) == 0
 	some x in resources(s)

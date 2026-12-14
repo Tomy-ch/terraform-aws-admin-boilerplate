@@ -257,6 +257,43 @@ boundary(prefix) if endswith(prefix, ".")
 
 known_prefix("state_backend", prefix, _) if prefix == sb_module
 
+# 払い出しの module（state-backend/ADR-0002 決定2）も apply の出力の Bucket を持ち、印に当たる。state-backend の instance ではない
+# ので、kms_key_policy.provisioned の鍵の address から導いた module の接頭辞だけを外す。宣言の外の module は数える。
+provisioned_module_prefixes := {regex.replace(a, `aws_kms_key\.[a-z0-9_]+$`, "") |
+	some a, _ in object.get(object.get(data.policy_plan, "kms_key_policy", {}), "provisioned", {})
+}
+
+# 払い出しの module の親（state-backend の instance の接頭辞）が、そのファイルの root の instance であるときだけ外す。
+known_prefix("state_backend", prefix, root) if {
+	strip_index(prefix) in provisioned_module_prefixes
+	parent := regex.replace(prefix, `module\.[a-z0-9_]+(\[[^\]]*\])?\.$`, "")
+	provisioned_parent(parent, root)
+}
+
+# 正規の親は、そのファイルの root に払い出しの外の resource を持つときだけ親と読む（結合した入力の別のファイルの親を数えない）。
+provisioned_parent(parent, root) if {
+	parent == sb_module
+	some f in input
+	root_name(f.path) == root
+	some rc in f.contents.resource_changes
+	is_string(rc.address)
+	object.get(rc, "mode", "managed") == "managed"
+	is_object(object.get(object.get(rc, "change", {}), "after", null))
+	startswith(rc.address, parent)
+	not provisioned_address(rc.address)
+}
+
+provisioned_address(address) if {
+	some x in provisioned_module_prefixes
+	startswith(strip_index(address), x)
+}
+
+provisioned_parent(parent, root) if {
+	some m in declared_members
+	m.root == root
+	m.state_backend == parent
+}
+
 known_prefix("deployment_identity", prefix, _) if prefix == di_module
 
 known_prefix("state_backend", prefix, root) if {

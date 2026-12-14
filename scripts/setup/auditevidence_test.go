@@ -83,6 +83,13 @@ const auditPolicyTF = `locals {
 }
 `
 
+// auditReaderPolicyTF は、調査用の role の読み取りの文を、渡したときだけ置く形で持つ保管庫の policy.tf。
+var auditReaderPolicyTF = strings.Replace(auditPolicyTF, "\tcloudtrail_statements = [", `	reader_statements = var.reader_role_arn == null ? [] : [
+		{ Sid = "ReaderList", Effect = "Allow", Principal = { AWS = var.reader_role_arn } },
+		{ Sid = "ReaderGet", Effect = "Allow", Principal = { AWS = var.reader_role_arn } },
+	]
+	cloudtrail_statements = [`, 1)
+
 // auditLandingPolicyTF は、受けの Bucket の policy.tf と同じ形の Bucket Policy の文の locals。
 const auditLandingPolicyTF = `locals {
 	deny_statements = [
@@ -196,13 +203,25 @@ func replicationOf(t *testing.T, rules ...[3]string) awsResult {
 
 	rs := []map[string]any{}
 	for _, r := range rules {
-		rs = append(rs, map[string]any{"ID": r[0], "Status": r[1], "Destination": map[string]string{"Bucket": r[2]}})
+		rs = append(rs, map[string]any{
+			"ID": r[0], "Status": r[1], "Filter": map[string]string{"Prefix": rulePrefix(r[0])}, "Destination": map[string]string{"Bucket": r[2]},
+			"SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Enabled"}},
+		})
 	}
 
 	return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "arn:aws:iam::" + auditLA + ":role/r", "Rules": rs}}))
 }
 
 var goodRule = [3]string{"config-to-vault", "Enabled", "arn:aws:s3:::" + auditBucket}
+
+// rulePrefix は、env/log-archive が組むルールの ID の filter の prefix。GuardDuty のルールは ID のアカウントの prefix。
+func rulePrefix(id string) string {
+	if account, ok := strings.CutPrefix(id, "guardduty-to-vault-"); ok {
+		return "AWSLogs/" + account + "/GuardDuty/"
+	}
+
+	return "AWSLogs/"
+}
 
 func replicationAlarmsOf(t *testing.T, names []string, actions ...string) awsResult {
 	t.Helper()
@@ -286,6 +305,55 @@ const (
 `
 )
 
+// gdFindingAccounts は、対応表の env の名前の順の finding のアカウント（admin・log-archive・security）。
+var gdFindingAccounts = []string{auditAdmin, auditLA, auditSecurity}
+
+// gdAlarmNamesFor は、env の名前の順の finding のアカウントごとの、複製の失敗と滞りの alarm の名前。
+func gdAlarmNamesFor(accounts ...string) []string {
+	var names []string
+	for _, a := range accounts {
+		names = append(names, "tabp-log-archive-audit-gd-replication-"+a+"-failed", "tabp-log-archive-audit-gd-replication-"+a+"-delayed")
+	}
+
+	return names
+}
+
+func gdDescribeAlarmsFor(accounts ...string) string {
+	return "cloudwatch describe-alarms --alarm-names " + strings.Join(gdAlarmNamesFor(accounts...), " ") + " --alarm-types MetricAlarm"
+}
+
+var (
+	gdAlarmNames     = gdAlarmNamesFor(gdFindingAccounts...)
+	gdDescribeAlarms = gdDescribeAlarmsFor(gdFindingAccounts...)
+	gdListPrefixes   = "s3api list-objects-v2 --bucket " + gdRetry(auditLanding) + " --prefix AWSLogs/ --delimiter / --no-paginate"
+)
+
+// gdRules は、finding のアカウントごとの、Enabled で保管庫へ送る複製のルール。
+func gdRules(t *testing.T, accounts ...string) awsResult {
+	t.Helper()
+
+	if len(accounts) == 0 {
+		accounts = gdFindingAccounts
+	}
+
+	var rules [][3]string
+	for _, a := range accounts {
+		rules = append(rules, [3]string{"guardduty-to-vault-" + a, "Enabled", "arn:aws:s3:::" + auditBucket})
+	}
+
+	return replicationOf(t, rules...)
+}
+
+// prefixesOf は、AWSLogs/ の直下の accounts の prefix を返す list-objects-v2 の応答。
+func prefixesOf(accounts ...string) awsResult {
+	var ps []string
+	for _, a := range accounts {
+		ps = append(ps, `{"Prefix":"AWSLogs/`+a+`/"}`)
+	}
+
+	return ok(`{"IsTruncated":false,"CommonPrefixes":[` + strings.Join(ps, ",") + `]}`)
+}
+
 func gdFolderKey(region string) string {
 	return "AWSLogs/" + auditSecurity + "/GuardDuty/" + region + "/"
 }
@@ -305,10 +373,11 @@ func gdVaultResponses(t *testing.T) map[string]awsResult {
 	r := vaultResponses(t)
 	r[gdRetry(getLandingLock)] = fail(t, "An error occurred (ObjectLockConfigurationNotFoundError) when calling the GetObjectLockConfiguration operation")
 	r[gdRetry(getLandingPolicy)] = policyWith(t, map[string]string{"LandDeny": "Deny", "FolderDeny": "Deny", "GDDenyPlain": "Deny", "GDDenyKey": "Deny", "GDLocation": "Allow", "GDWrite": "Allow"})
-	r[gdRetry(getReplication)] = replicationOf(t, [3]string{"guardduty-to-vault", "Enabled", "arn:aws:s3:::" + auditBucket})
-	r[gdRetry(describeReplAlarms)] = replicationAlarmsOf(t, []string{"tabp-log-archive-audit-gd-replication-failed", "tabp-log-archive-audit-gd-replication-delayed"}, auditTopicARN)
+	r[gdRetry(getReplication)] = gdRules(t)
+	r[gdDescribeAlarms] = replicationAlarmsOf(t, gdAlarmNames, auditTopicARN)
 	r[describeOrg] = orgOf(auditOrgID)
 	r[accountIDsParam] = accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`"}`)
+	r[gdListPrefixes] = prefixesOf(auditSecurity)
 	r[gdFolder("ap-northeast-1")] = folderOf(gdFolderKey("ap-northeast-1"), 0)
 	r[gdFolder("us-east-1")] = folderOf(gdFolderKey("us-east-1"), 0)
 
@@ -382,23 +451,35 @@ var configLandingLines = []string{
 	"✅ 複製の滞りの alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
 }
 
-// gdLandingLines は、GuardDuty の受けの Bucket の12行。env は folder の行に出す書き手の env。
-func gdLandingLines(env string) []string {
-	return []string{
+// gdLandingLines は、GuardDuty の受けの Bucket の行。env は folder の行に出す書き手の env、envs は finding のアカウントの
+// env（名前の順）。
+func gdLandingLines(env string, envs ...string) []string {
+	lines := []string{
 		"✅ GuardDuty の受けの Bucket の Object Lock が有効でない",
 		"✅ GuardDuty の受けの Bucket の Bucket Policy の文の Sid が空でなく重ならない",
 		"✅ GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）",
 		"✅ GuardDuty の受けの Bucket の Bucket Policy に宣言に無い文が無い",
-		"✅ GuardDuty の受けの Bucket の複製のルールがただ1つの guardduty-to-vault（1 件）",
-		"✅ GuardDuty の複製のルールが Enabled で、送り先が保管庫",
-		"✅ GuardDuty の複製の失敗の alarm がただ1つ在る（1 件）",
-		"✅ GuardDuty の複製の失敗の alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
-		"✅ GuardDuty の複製の滞りの alarm がただ1つ在る（1 件）",
-		"✅ GuardDuty の複製の滞りの alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
-		"✅ GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<" + env + ">/GuardDuty/ap-northeast-1/）が 0 byte で在る",
-		"✅ GuardDuty の受けの Bucket に us-east-1 の folder（AWSLogs/<" + env + ">/GuardDuty/us-east-1/）が 0 byte で在る",
+		fmt.Sprintf("✅ GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの %d 件とちょうど一致する（%d 件）", len(envs), len(envs)),
+		"✅ GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る",
 	}
+
+	for _, e := range envs {
+		for _, kind := range []string{"失敗", "滞り"} {
+			lines = append(lines,
+				"✅ GuardDuty の "+e+" の複製の"+kind+"の alarm がただ1つ在る（1 件）",
+				"✅ GuardDuty の "+e+" の複製の"+kind+"の alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも ops-notification の Topic だけ",
+			)
+		}
+	}
+
+	return append(lines,
+		"✅ GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<"+env+">/GuardDuty/ap-northeast-1/）が 0 byte で在る",
+		"✅ GuardDuty の受けの Bucket に us-east-1 の folder（AWSLogs/<"+env+">/GuardDuty/us-east-1/）が 0 byte で在る",
+		"✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）",
+	)
 }
+
+var gdEnvs = []string{"admin", "log-archive", "security"}
 
 func Test_checkAuditVault_guardduty(t *testing.T) {
 	t.Parallel()
@@ -409,9 +490,9 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		out, f, err := runGDVault(t, gdVaultResponses(t))
 		require.NoError(t, err)
 		assert.NotContains(t, out, "❌")
-		assert.Equal(t, 22+12, strings.Count(out, "✅"))
+		assert.Equal(t, 22+21, strings.Count(out, "✅"))
 		assertLinesOnce(t, out, configLandingLines)
-		assertLinesOnce(t, out, gdLandingLines("security"))
+		assertLinesOnce(t, out, gdLandingLines("security", gdEnvs...))
 
 		for _, region := range []string{"ap-northeast-1", "us-east-1"} {
 			assert.Contains(t, rawCalls(f), []string{"s3api", "list-objects-v2", "--bucket", gdRetry(auditLanding), "--prefix", gdFolderKey(region), "--max-keys", "1", "--no-paginate"})
@@ -421,10 +502,10 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 			"GuardDuty の受けの Bucket の Object Lock が有効でない",
 			"GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）",
 			"GuardDuty の受けの Bucket の Bucket Policy に宣言に無い文が無い",
-			"GuardDuty の受けの Bucket の複製のルールがただ1つの guardduty-to-vault（1 件）",
-			"GuardDuty の複製のルールが Enabled で、送り先が保管庫",
-			"GuardDuty の複製の失敗の alarm がただ1つ在る（1 件）",
-			"GuardDuty の複製の滞りの alarm の action が有効",
+			"GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（3 件）",
+			"GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る",
+			"GuardDuty の admin の複製の失敗の alarm がただ1つ在る（1 件）",
+			"GuardDuty の security の複製の滞りの alarm の action が有効",
 			"GuardDuty の受けの Bucket に ap-northeast-1 の folder（AWSLogs/<security>/GuardDuty/ap-northeast-1/）が 0 byte で在る",
 			"GuardDuty の受けの Bucket に us-east-1 の folder（AWSLogs/<security>/GuardDuty/us-east-1/）が 0 byte で在る",
 		} {
@@ -458,9 +539,24 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		"GuardDuty の文の先頭の Deny が欠ける": {gdRetry(getLandingPolicy), func(t *testing.T) awsResult {
 			return policyWith(t, map[string]string{"LandDeny": "Deny", "FolderDeny": "Deny", "GDDenyKey": "Deny", "GDLocation": "Allow", "GDWrite": "Allow"})
 		}, "GuardDuty の受けの Bucket の Bucket Policy に宣言の文が、宣言の Effect でそろう（Sid と Effect）（GDDenyPlain）"},
-		"複製のルールが Config のもの": {gdRetry(getReplication), func(t *testing.T) awsResult { return replicationOf(t, goodRule) }, "GuardDuty の受けの Bucket の複製のルールがただ1つの guardduty-to-vault（1 件）"},
-		"複製の alarm が無い":      {gdRetry(describeReplAlarms), func(t *testing.T) awsResult { return replicationAlarmsOf(t, nil) }, "GuardDuty の複製の失敗の alarm がただ1つ在る（0 件）"},
-		"folder が無い":         {gdFolder("us-east-1"), func(*testing.T) awsResult { return ok(`{"KeyCount":0}`) }, "GuardDuty の受けの Bucket に us-east-1 の folder"},
+		"複製のルールが Config のもの": {gdRetry(getReplication), func(t *testing.T) awsResult { return replicationOf(t, goodRule) }, "GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（1 件）"},
+		"複製のルールが委任管理者の分だけ":   {gdRetry(getReplication), func(t *testing.T) awsResult { return gdRules(t, auditSecurity) }, "GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（1 件）"},
+		"複製のルールの1つが Disabled": {gdRetry(getReplication), func(t *testing.T) awsResult {
+			return replicationOf(t, [3]string{"guardduty-to-vault-" + auditAdmin, "Enabled", "arn:aws:s3:::" + auditBucket}, [3]string{"guardduty-to-vault-" + auditLA, "Disabled", "arn:aws:s3:::" + auditBucket}, [3]string{"guardduty-to-vault-" + auditSecurity, "Enabled", "arn:aws:s3:::" + auditBucket})
+		}, "GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る"},
+		"複製のルールの1つが別の prefix を運ぶ": {gdRetry(getReplication), func(t *testing.T) awsResult {
+			rule := func(id, prefixAccount string) map[string]any {
+				return map[string]any{
+					"ID": "guardduty-to-vault-" + id, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + prefixAccount + "/GuardDuty/"}, "Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket},
+					"SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Enabled"}},
+				}
+			}
+
+			return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{rule(auditAdmin, auditAdmin), rule(auditLA, auditSecurity), rule(auditSecurity, auditSecurity)}}}))
+		}, "GuardDuty の複製のルールがどれも Enabled で、ID ごとの prefix から保管庫へ送る"},
+		"複製の alarm が無い":           {gdDescribeAlarms, func(t *testing.T) awsResult { return replicationAlarmsOf(t, nil) }, "GuardDuty の admin の複製の失敗の alarm がただ1つ在る（0 件）"},
+		"対応表の外のアカウントの prefix が在る": {gdListPrefixes, func(*testing.T) awsResult { return prefixesOf(auditSecurity, "999999999999") }, "GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 1 件）"},
+		"folder が無い":              {gdFolder("us-east-1"), func(*testing.T) awsResult { return ok(`{"KeyCount":0}`) }, "GuardDuty の受けの Bucket に us-east-1 の folder"},
 		"folder でなく finding の object だけが在る": {gdFolder("us-east-1"), func(*testing.T) awsResult {
 			return folderOf(gdFolderKey("us-east-1")+"2026/12/10/x.jsonl.gz", 0)
 		}, "GuardDuty の受けの Bucket に us-east-1 の folder"},
@@ -487,6 +583,18 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 			t.Parallel()
 
 			_, _, err := runGDVault(t, with(gdVaultResponses(t), gdFolder("ap-northeast-1"), ok(body)))
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+
+	for name, body := range map[string]string{
+		"IsTruncated が無い": `{"CommonPrefixes":[]}`,
+		"1回で読み切れない":       `{"IsTruncated":true,"CommonPrefixes":[]}`,
+	} {
+		t.Run("AWSLogs/ の下の prefix の応答の "+name+"なら errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := runGDVault(t, with(gdVaultResponses(t), gdListPrefixes, ok(body)))
 			require.ErrorIs(t, err, errAWSResponse)
 		})
 	}
@@ -530,6 +638,10 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 		root = strings.Replace(root, `local.account_ids["security"]`, `local.account_ids["sec2"]`, 1)
 		r := gdVaultResponses(t)
 		r[accountIDsParam] = accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`","sec2":"`+other+`"}`)
+		r[gdRetry(getReplication)] = gdRules(t, auditAdmin, auditLA, other, auditSecurity)
+		r[gdListPrefixes] = prefixesOf(other)
+		delete(r, gdDescribeAlarms)
+		r[gdDescribeAlarmsFor(auditAdmin, auditLA, other, auditSecurity)] = replicationAlarmsOf(t, gdAlarmNamesFor(auditAdmin, auditLA, other, auditSecurity), auditTopicARN)
 
 		for _, region := range []string{"ap-northeast-1", "us-east-1"} {
 			key := "AWSLogs/" + other + "/GuardDuty/" + region + "/"
@@ -538,8 +650,8 @@ func Test_checkAuditVault_guardduty(t *testing.T) {
 
 		out, f, err := runGDVaultWith(t, root, auditGDLandingPolicyTF, r)
 		require.NoError(t, err)
-		assert.Equal(t, 11+12, strings.Count(out, "✅"))
-		assertLinesOnce(t, out, gdLandingLines("sec2"))
+		assert.Equal(t, 11+25, strings.Count(out, "✅"))
+		assertLinesOnce(t, out, gdLandingLines("sec2", "admin", "log-archive", "sec2", "security"))
 
 		for _, call := range f.joined() {
 			assert.NotContains(t, call, auditLanding, "Config の受けの Bucket を読まない")
@@ -808,6 +920,36 @@ func Test_readAuditDecl(t *testing.T) {
 		}, d)
 	})
 
+	t.Run("audit_reader_account_id を渡すと、保管庫の宣言に調査用の role の読み取りの文を足す", func(t *testing.T) {
+		t.Parallel()
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = local.account_ids["security"]`)
+		d, err := readAuditDecl(auditOptionsWith(root, auditReaderPolicyTF))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"DenyA": "Deny", "DenyB": "Deny", "TrailWrite": "Allow", "ReaderList": "Allow", "ReaderGet": "Allow"}, d.vault)
+	})
+
+	t.Run("audit_reader_account_id を渡すのに reader_statements が無ければ errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = "333333333333"`)
+		_, err := readAuditDecl(auditOptionsWith(root, auditPolicyTF))
+		require.ErrorIs(t, err, errDeclShape)
+	})
+
+	t.Run("audit_reader_account_id が無いかリテラルの null なら、reader_statements を宣言に数えない", func(t *testing.T) {
+		t.Parallel()
+
+		for _, root := range []string{
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`),
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = null`),
+		} {
+			d, err := readAuditDecl(auditOptionsWith(root, auditReaderPolicyTF))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"DenyA": "Deny", "DenyB": "Deny", "TrailWrite": "Allow"}, d.vault)
+		}
+	})
+
 	t.Run("上限の 36500 を読む", func(t *testing.T) {
 		t.Parallel()
 
@@ -967,6 +1109,79 @@ func Test_configSourceEnvs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 	})
+}
+
+func Test_passesAuditReader(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		attr *hclsyntax.Attribute
+		want bool
+	}{
+		"argument が無い":                 {nil, false},
+		"リテラルの null":                   {attrOf(t, `a = null`), false},
+		"12桁の ID のリテラル":                {attrOf(t, `a = "333333333333"`), true},
+		"local.account_ids の env を引く式": {attrOf(t, `a = local.account_ids["security"]`), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := passesAuditReader(c.attr)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, src := range map[string]string{
+		"null を返しうる条件の式":      `a = var.on ? "333333333333" : null`,
+		"ほかの local を引く式":      `a = local.reader`,
+		"12桁でないリテラル":          `a = "33333333333"`,
+		"env の名前でない key で引く式": `a = local.account_ids["Security!"]`,
+		"null を返す定数の条件式":      `a = true ? null : "333333333333"`,
+		"ID を返す定数の条件式":        `a = true ? "333333333333" : null`,
+		"補間を持つ文字列":            `a = "${"333333333333"}"`,
+		"固定部分と補間で12桁になる文字列":   `a = "333${"333333333"}"`,
+	} {
+		t.Run(name+"なら errDeclShape", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := passesAuditReader(attrOf(t, src))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_singleLiteralPart(t *testing.T) {
+	t.Parallel()
+
+	template := func(t *testing.T, src string) *hclsyntax.TemplateExpr {
+		t.Helper()
+
+		e, ok := attrOf(t, src).Expr.(*hclsyntax.TemplateExpr)
+		require.True(t, ok)
+
+		return e
+	}
+
+	t.Run("補間の無い文字列なら字面を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := singleLiteralPart(template(t, `a = "333333333333"`))
+		assert.True(t, ok)
+		assert.Equal(t, "333333333333", got)
+	})
+
+	for name, src := range map[string]string{
+		"補間と字面を持つ文字列":     `a = "${local.x}-x"`,
+		"固定部分と補間を連結した文字列": `a = "333${"333333333"}"`,
+	} {
+		t.Run(name+"なら受けない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := singleLiteralPart(template(t, src))
+			assert.False(t, ok)
+		})
+	}
 }
 
 func Test_readPolicySids(t *testing.T) {
@@ -1188,8 +1403,11 @@ func Test_auditNames(t *testing.T) {
 
 			landing:           auditLanding,
 			landingARN:        "arn:aws:s3:::" + auditLanding,
-			landingRule:       "config-to-vault",
+			landingBase:       "tabp-log-archive-audit-cfg",
+			landingRules:      []string{"config-to-vault"},
+			landingPrefixes:   map[string]string{"config-to-vault": "AWSLogs/"},
 			replicationAlarms: replicationAlarmNames,
+			alarmLabels:       []string{"複製の失敗", "複製の滞り"},
 			batchRoleARN:      auditBatchARN,
 		}, auditNames(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}))
 	})
@@ -1206,7 +1424,7 @@ func Test_auditNamesFor(t *testing.T) {
 		gd := "tabp-log-archive-audit-gd"
 		assert.Equal(t, gd+"-"+auditLA+"-"+testRegion+"-an", got.landing)
 		assert.Equal(t, "arn:aws:s3:::"+gd+"-"+auditLA+"-"+testRegion+"-an", got.landingARN)
-		assert.Equal(t, "guardduty-to-vault", got.landingRule)
+		assert.Equal(t, []string{"guardduty-to-vault"}, got.landingRules)
 		assert.Equal(t, []string{gd + "-replication-failed", gd + "-replication-delayed"}, got.replicationAlarms)
 		assert.Equal(t, "arn:aws:iam::"+auditLA+":role/"+gd+"-batch-replication", got.batchRoleARN)
 		assert.Equal(t, auditNames(testProject, testRegion, la).bucketARN, got.bucketARN)
@@ -1217,6 +1435,25 @@ func Test_auditNamesFor(t *testing.T) {
 
 		la := auditCaller{account: auditLA, partition: "aws"}
 		assert.Equal(t, auditNames(testProject, testRegion, la), auditNamesFor(testProject, testRegion, la, configLanding))
+	})
+}
+
+func Test_withFindingAccounts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("対応表のアカウントごとに複製のルールと2つの alarm を組み、行の頭に ID を載せない", func(t *testing.T) {
+		t.Parallel()
+
+		la := auditCaller{account: auditLA, partition: "aws"}
+		gd := "tabp-log-archive-audit-gd"
+		got := withFindingAccounts(auditNamesFor(testProject, testRegion, la, guarddutyLanding), map[string]string{"security": "333333333333", "dev": "111111111111"})
+		assert.Equal(t, []string{"guardduty-to-vault-111111111111", "guardduty-to-vault-333333333333"}, got.landingRules)
+		assert.Equal(t, []string{
+			gd + "-replication-111111111111-failed", gd + "-replication-111111111111-delayed",
+			gd + "-replication-333333333333-failed", gd + "-replication-333333333333-delayed",
+		}, got.replicationAlarms)
+		assert.Equal(t, []string{"GuardDuty の dev の複製の失敗", "GuardDuty の dev の複製の滞り", "GuardDuty の security の複製の失敗", "GuardDuty の security の複製の滞り"}, got.alarmLabels)
+		assert.Equal(t, auditNamesFor(testProject, testRegion, la, guarddutyLanding).landing, got.landing)
 	})
 }
 
@@ -1234,6 +1471,48 @@ func Test_landingWriter_retryDescription(t *testing.T) {
 
 func Test_checkAuditVault(t *testing.T) {
 	t.Parallel()
+
+	t.Run("audit_reader_account_id の有無を決められない式なら、AWS を呼ばずに errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = true ? null : "333333333333"`)
+		f := newFakeAWS(t, vaultResponses(t))
+		err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(f), &out)
+		require.ErrorIs(t, err, errDeclShape)
+		assert.Empty(t, rawCalls(f))
+	})
+
+	t.Run("audit_reader_account_id を渡し、保管庫に調査用の role の読み取りの2文が在れば通す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = local.account_ids["security"]`)
+		sids := auditSids()
+		sids["ReaderList"], sids["ReaderGet"] = "Allow", "Allow"
+		err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(newFakeAWS(t, with(vaultResponses(t), getPolicy, policyWith(t, sids)))), &out)
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), "✅ 保管庫の Bucket Policy に宣言に無い文が無い")
+	})
+
+	t.Run("audit_reader_account_id を渡さないのに、保管庫に調査用の role の読み取りの文が残れば、宣言に無い文として NG", func(t *testing.T) {
+		t.Parallel()
+
+		for _, root := range []string{
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`),
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = null`),
+		} {
+			var out bytes.Buffer
+
+			sids := auditSids()
+			sids["ReaderList"], sids["ReaderGet"] = "Allow", "Allow"
+			err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(newFakeAWS(t, with(vaultResponses(t), getPolicy, policyWith(t, sids)))), &out)
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out.String(), "❌ 保管庫の Bucket Policy に宣言に無い文が無い（ReaderGet・ReaderList）")
+		}
+	})
 
 	t.Run("すべてそろえば通す", func(t *testing.T) {
 		t.Parallel()
@@ -2242,10 +2521,16 @@ func Test_replicatesToVault(t *testing.T) {
 	rule := func(id, status, bucket string) replicationRule {
 		r := replicationRule{ID: id, Status: status}
 		r.Destination.Bucket = bucket
+		r.Filter.Prefix = rulePrefix(id)
+		r.Source.SSEKMS.Status = "Enabled"
 
 		return r
 	}
 	good := rule(goodRule[0], goodRule[1], goodRule[2])
+	otherPrefix := good
+	otherPrefix.Filter.Prefix = "AWSLogs/x/"
+	noSSE := good
+	noSSE.Source.SSEKMS.Status = "Disabled"
 
 	t.Run("ただ1つの config-to-vault が Enabled で保管庫へ送れば真", func(t *testing.T) {
 		t.Parallel()
@@ -2254,11 +2539,13 @@ func Test_replicatesToVault(t *testing.T) {
 	})
 
 	cases := map[string][]replicationRule{
-		"ルールが無い":         nil,
-		"ルールが2つ":         {good, rule("other", "Enabled", goodRule[2])},
-		"ID が違う":         {rule("other", "Enabled", goodRule[2])},
-		"Disabled":       {rule(goodRule[0], "Disabled", goodRule[2])},
-		"送り先が受けの Bucket": {rule(goodRule[0], "Enabled", v.landingARN)},
+		"ルールが無い":                 nil,
+		"ルールが2つ":                 {good, rule("other", "Enabled", goodRule[2])},
+		"ID が違う":                 {rule("other", "Enabled", goodRule[2])},
+		"Disabled":               {rule(goodRule[0], "Disabled", goodRule[2])},
+		"送り先が受けの Bucket":         {rule(goodRule[0], "Enabled", v.landingARN)},
+		"filter の prefix が違う":    {otherPrefix},
+		"SSE-KMS の object を運ばない": {noSSE},
 	}
 
 	for name, rules := range cases {
@@ -2627,7 +2914,9 @@ func gdRetryWorld(t *testing.T) *fakeAWS {
 	create := gdRetry(createJob)
 	f := newFakeAWS(t, map[string]awsResult{
 		callerIdentity:          callerOf(auditLA),
-		gdRetry(getReplication): replicationOf(t, [3]string{"guardduty-to-vault", "Enabled", "arn:aws:s3:::" + auditBucket}),
+		describeOrg:             orgOf(auditOrgID),
+		accountIDsParam:         accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`"}`),
+		gdRetry(getReplication): gdRules(t),
 		gdRetry(getBatchRole):   ok(`{"Role":{"RoleName":"` + gdRetry(auditBatch) + `","Arn":"` + gdRetry(auditBatchARN) + `"}}`),
 		create:                  ok(`{"JobId":"job-1"}`),
 	})
@@ -2639,6 +2928,153 @@ func gdRetryWorld(t *testing.T) *fakeAWS {
 func Test_retryReplication(t *testing.T) {
 	t.Parallel()
 
+	backfillClient := func(f *fakeAWS) *client {
+		f.namedReads = []string{headObjectRead}
+
+		return &client{aws: f.fn(), region: testRegion, writes: []string{"s3control create-job"}, namedReads: []string{headObjectRead}}
+	}
+
+	t.Run("状態を持たない版を運ぶときは、版を出してから NONE の manifest の job を作る", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		term, out := tty("tabp\n")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "（version v0、非現行）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "複製の状態を持たない版を保管庫へ運ぶ")
+		assert.Equal(t, []string{backfillCreate}, f.writes())
+		assert.JSONEq(t, gdCandidatesJSON, written[strings.TrimPrefix(gdCandidates, "tmp/setup/")], "現行と非現行の候補を、job の前に残す")
+		assert.NotContains(t, out.String(), auditLA+"/GuardDuty")
+	})
+
+	t.Run("候補の記録は job を作る前にでき、状態を持たない版だけを入れる", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		secKey := "AWSLogs/" + auditSecurity + "/GuardDuty/us-east-1/2026/12/13/s.jsonl.gz"
+		f.responses[gdListVersionsFor(auditSecurity)] = ok(`{"IsTruncated":false,"Versions":[{"Key":"` + secKey + `","VersionId":"s1","Size":3,"IsLatest":true}]}`)
+		f.responses["s3api head-object --bucket "+gdRetry(auditLanding)+" --key "+secKey+" --version-id s1"] = ok(`{"ReplicationStatus":"COMPLETED"}`)
+		f.responses[gdHeadFinding0] = ok(`{"ReplicationStatus":"COMPLETED"}`)
+		term, out := tty("tabp\n")
+		written := map[string]string{}
+		c := backfillClient(f)
+		inner := c.aws
+		c.aws = func(args ...string) awsResult {
+			if slices.Contains(args, "create-job") {
+				assert.JSONEq(t, backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"`+gdFindingKey+`","versionId":"v1"}]`), written[strings.TrimPrefix(gdCandidates, "tmp/setup/")], "create-job の時点で候補の記録ができている")
+			}
+
+			return inner(args...)
+		}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), c, term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "AWSLogs/<security>/GuardDuty/us-east-1/2026/12/13/s.jsonl.gz（version s1、現行）: 複製の状態 COMPLETED")
+		assert.Contains(t, out.String(), "（version v0、非現行）: 複製の状態 COMPLETED")
+		assert.Equal(t, []string{backfillCreate}, f.writes())
+	})
+
+	t.Run("どの prefix にも版が無ければ、確認を求めず記録も job も作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = gdNoVersions()
+		term, out := tty("")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "の版（0 件）")
+		assert.Contains(t, out.String(), "複製の状態を持たない版はありません。job は作りません")
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("1ページ目に候補が在っても、続きのページを読めなければ記録も job も作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":3,"IsLatest":true}]}`)
+		f.responses[gdListVersionsFor(auditLA)+" --key-marker "+gdFindingKey+" --version-id-marker v1"] = fail(t, "An error occurred (InternalError) when calling the ListObjectVersions operation")
+		term, _ := tty("tabp\n")
+		written := map[string]string{}
+		err := retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("break-glass の role のセッションでなければ、版を読まず job を作らずに errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[callerIdentity] = callerOf(auditLA)
+		term, _ := tty("tabp\n")
+		err := retryReplication(backfillOptions(nil, map[string]string{}), backfillClient(f), term, guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errPrecondition)
+		assert.Contains(t, err.Error(), "tabp-break-glass")
+		assert.NotContains(t, f.ops(), "s3api list-object-versions")
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("候補を残せなければ、job を作らずに errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		term, _ := tty("tabp\n")
+		err := retryReplication(backfillOptions(nil, nil), backfillClient(f), term, guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errPrecondition)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("版の状態を読めなければ、候補を残さず job を作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdHeadFinding0] = fail(t, "An error occurred (403) when calling the HeadObject operation: Forbidden")
+		term, _ := tty("tabp\n")
+		written := map[string]string{}
+		err := retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("状態を持たない版が無ければ、job を作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdHeadFinding] = ok(`{"ReplicationStatus":"COMPLETED"}`)
+		f.responses[gdHeadFinding0] = ok(`{"ReplicationStatus":"FAILED"}`)
+		term, out := tty("tabp\n")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "複製の状態を持たない版はありません。job は作りません")
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	for name, rules := range map[string]func(t *testing.T) awsResult{
+		"0件": func(t *testing.T) awsResult {
+			return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []any{}}}))
+		},
+		"1メンバーの分が欠ける": func(t *testing.T) awsResult { return gdRules(t, auditAdmin, auditSecurity) },
+	} {
+		t.Run("GuardDuty の複製のルールが"+name+"なら、role を読まず job を作らずに errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			f := gdRetryWorld(t)
+			f.responses[gdRetry(getReplication)] = rules(t)
+			term, _ := tty("tabp\n")
+			o := testOptions()
+			o.now = func() time.Time { return testNow }
+			err := retryReplication(o, testClient(f, "s3control create-job"), term, guarddutyLanding, failedRetry)
+			require.ErrorIs(t, err, errPrecondition)
+			assert.Contains(t, err.Error(), "の複製のルールが、宣言のルール")
+			assert.Contains(t, f.ops(), "s3api get-bucket-replication")
+			assert.NotContains(t, f.ops(), "iam get-role")
+			assert.Empty(t, f.writes())
+		})
+	}
+
 	run := func(t *testing.T, f *fakeAWS, input string) (string, error) {
 		t.Helper()
 
@@ -2647,7 +3083,7 @@ func Test_retryReplication(t *testing.T) {
 		o.now = func() time.Time { return testNow }
 		o.sleep = func(time.Duration) {}
 
-		err := retryReplication(o, testClient(f, "s3control create-job"), term, configLanding)
+		err := retryReplication(o, testClient(f, "s3control create-job"), term, configLanding, failedRetry)
 
 		return out.String(), err
 	}
@@ -2679,7 +3115,7 @@ func Test_retryReplication(t *testing.T) {
 		o := testOptions()
 		o.now = func() time.Time { return testNow }
 		o.sleep = func(time.Duration) {}
-		require.NoError(t, retryReplication(o, testClient(f, "s3control create-job"), term, guarddutyLanding))
+		require.NoError(t, retryReplication(o, testClient(f, "s3control create-job"), term, guarddutyLanding, failedRetry))
 		assert.Equal(t, []string{gdRetry(createJob)}, f.writes())
 		assert.Contains(t, out.String(), "受けの Bucket "+gdRetry(auditLanding)+" の、複製の状態が FAILED の版")
 	})
@@ -2688,13 +3124,15 @@ func Test_retryReplication(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{
-			callerIdentity: callerOf(auditLA),
+			callerIdentity:  callerOf(auditLA),
+			describeOrg:     orgOf(auditOrgID),
+			accountIDsParam: accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`"}`),
 			"s3api get-bucket-replication --bucket tabp-log-archive-audit-gd-" + auditLA + "-" + testRegion + "-an": fail(t, "An error occurred (NoSuchBucket)"),
 		})
 		term, _ := tty("tabp\n")
 		o := testOptions()
 		o.now = func() time.Time { return testNow }
-		err := retryReplication(o, testClient(f, "s3control create-job"), term, guarddutyLanding)
+		err := retryReplication(o, testClient(f, "s3control create-job"), term, guarddutyLanding, failedRetry)
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Contains(t, err.Error(), "GuardDuty の受けの Bucket")
 		assert.Empty(t, f.writes())
@@ -2715,7 +3153,7 @@ func Test_retryReplication(t *testing.T) {
 		f := retryWorld(t)
 		o := testOptions()
 		o.now = func() time.Time { return testNow }
-		err := retryReplication(o, testClient(f, "s3control create-job"), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), configLanding)
+		err := retryReplication(o, testClient(f, "s3control create-job"), newTerminal(strings.NewReader("tabp\n"), &bytes.Buffer{}, false), configLanding, failedRetry)
 		require.ErrorIs(t, err, errNotTerminal)
 		assert.Empty(t, f.writes())
 	})
@@ -2826,7 +3264,7 @@ func Test_createReplicationJob(t *testing.T) {
 			return r
 		}
 
-		id, err := createReplicationJob(o, c, auditTestNames(), auditCaller{auditLA, "aws"}, configLanding)
+		id, err := createReplicationJob(c, auditTestNames(), auditCaller{auditLA, "aws"}, configLanding, failedRetry, o.now().UTC().Format("20060102T150405.000000000Z"))
 
 		return id, f, err
 	}
@@ -2888,7 +3326,7 @@ func Test_createReplicationJob(t *testing.T) {
 		f := newFakeAWS(t, nil)
 		o := testOptions()
 		o.now = func() time.Time { return testNow }
-		_, err := createReplicationJob(o, testClient(f), auditTestNames(), auditCaller{auditLA, "aws"}, configLanding)
+		_, err := createReplicationJob(testClient(f), auditTestNames(), auditCaller{auditLA, "aws"}, configLanding, failedRetry, o.now().UTC().Format("20060102T150405.000000000Z"))
 		require.ErrorIs(t, err, errNotAllowed)
 		assert.Empty(t, f.calls)
 	})
@@ -2927,7 +3365,7 @@ func Test_checkReplicationRetry(t *testing.T) {
 
 		var out bytes.Buffer
 
-		err := checkReplicationRetry(testOptions(), testClient(f), &out, guarddutyLanding)
+		err := checkReplicationRetry(testOptions(), testClient(f), &out, guarddutyLanding, failedRetry)
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out.String(), "❌ この入口が作った job が90日以内に在る")
 		assert.Contains(t, out.String(), "GuardDuty の複製に失敗した版を運ぶ job")
@@ -2939,7 +3377,7 @@ func Test_checkReplicationRetry(t *testing.T) {
 		var out bytes.Buffer
 
 		f := newFakeAWS(t, map[string]awsResult{callerIdentity: callerOf(auditLA), listJobs: r})
-		err := checkReplicationRetry(testOptions(), testClient(f), &out, configLanding)
+		err := checkReplicationRetry(testOptions(), testClient(f), &out, configLanding, failedRetry)
 
 		return out.String(), err
 	}
@@ -2959,7 +3397,8 @@ func Test_checkReplicationRetry(t *testing.T) {
 			retryJob("new", auditRetryDescription, "Complete", "2026-11-20T00:00:00.500000+00:00", 4, 0),
 		))
 		require.NoError(t, err)
-		assert.Equal(t, 4, strings.Count(out, "✅"))
+		assert.Equal(t, 5, strings.Count(out, "✅"))
+		assert.Contains(t, out, "✅ 最新の job の成功した task が1件以上在る（4 件）")
 		assert.Contains(t, out, "最新の job new（作成 2026-11-20T00:00:00Z）: task 全 4・成功 4・失敗 0")
 	})
 
@@ -3090,7 +3529,7 @@ func Test_checkReplicationRetry(t *testing.T) {
 		t.Parallel()
 
 		f := newFakeAWS(t, map[string]awsResult{callerIdentity: ok(`{}`)})
-		err := checkReplicationRetry(testOptions(), testClient(f), &bytes.Buffer{}, configLanding)
+		err := checkReplicationRetry(testOptions(), testClient(f), &bytes.Buffer{}, configLanding, failedRetry)
 		require.ErrorIs(t, err, errAWSResponse)
 		assert.Equal(t, []string{callerIdentity}, f.joined())
 	})
@@ -3806,4 +4245,756 @@ func Test_checkAuditObjectRetention(t *testing.T) {
 
 func xerrorsWrapFailed(line string) error {
 	return xerrors.Wrap(errAWSFailed, "aws x: "+line)
+}
+
+func Test_ruleIDsMatch(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landingRules: []string{"guardduty-to-vault-111111111111", "guardduty-to-vault-333333333333"}}
+	rule := func(id string) replicationRule { return replicationRule{ID: id} }
+
+	t.Run("並びによらず、ID の集合がちょうど一致すれば真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, ruleIDsMatch([]replicationRule{rule("guardduty-to-vault-333333333333"), rule("guardduty-to-vault-111111111111")}, v))
+	})
+
+	for name, rules := range map[string][]replicationRule{
+		"0件":         nil,
+		"1つ欠ける":      {rule("guardduty-to-vault-111111111111")},
+		"余分が在る":      {rule("guardduty-to-vault-111111111111"), rule("guardduty-to-vault-333333333333"), rule("guardduty-to-vault-999999999999")},
+		"同じ ID が重なる": {rule("guardduty-to-vault-111111111111"), rule("guardduty-to-vault-111111111111")},
+		"別の ID":      {rule("guardduty-to-vault-111111111111"), rule("guardduty-to-vault")},
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, ruleIDsMatch(rules, v))
+		})
+	}
+}
+
+func Test_checkGuardDutyPrefixes(t *testing.T) {
+	t.Parallel()
+
+	v := withFindingAccounts(auditNamesFor(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}, guarddutyLanding), map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity})
+	run := func(t *testing.T, r map[string]awsResult) (string, error) {
+		t.Helper()
+
+		var out bytes.Buffer
+
+		rep := newReport(&out, "x")
+		if err := checkGuardDutyPrefixes(testClient(newFakeAWS(t, r)), rep, v, auditSecurity); err != nil {
+			return out.String(), err
+		}
+
+		return out.String(), rep.result()
+	}
+	world := func(t *testing.T, prefixes awsResult) map[string]awsResult {
+		t.Helper()
+
+		return map[string]awsResult{gdRetry(getReplication): gdRules(t), gdListPrefixes: prefixes}
+	}
+	only := func(t *testing.T, status, sse string) awsResult {
+		t.Helper()
+
+		return ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []map[string]any{{
+			"ID": "guardduty-to-vault-" + auditSecurity, "Status": "Enabled", "Filter": map[string]string{"Prefix": "AWSLogs/" + auditSecurity + "/GuardDuty/"},
+			"Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}, "SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": "Enabled"}},
+		}, {
+			"ID": "guardduty-to-vault-" + auditLA, "Status": status, "Filter": map[string]string{"Prefix": "AWSLogs/" + auditLA + "/GuardDuty/"},
+			"Destination": map[string]string{"Bucket": "arn:aws:s3:::" + auditBucket}, "SourceSelectionCriteria": map[string]any{"SseKmsEncryptedObjects": map[string]string{"Status": sse}},
+		}}}}))
+	}
+	const okLine = "✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）"
+
+	t.Run("prefix がどれも Enabled のルールに運ばれれば通す", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, world(t, prefixesOf(auditSecurity, auditLA)))
+		require.NoError(t, err)
+		assert.Contains(t, out, okLine)
+	})
+
+	t.Run("ルールの無い prefix を数え、ID を出さずに errNG", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, world(t, prefixesOf(auditSecurity, "999999999999", "888888888888")))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 2 件）")
+		assert.NotContains(t, out, "999999999999")
+	})
+
+	t.Run("ルールが0件なら、見えた prefix をすべて数える", func(t *testing.T) {
+		t.Parallel()
+
+		r := world(t, prefixesOf(auditSecurity, auditLA))
+		r[gdRetry(getReplication)] = ok(auditJSON(t, map[string]any{"ReplicationConfiguration": map[string]any{"Role": "r", "Rules": []any{}}}))
+		out, err := run(t, r)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 2 件）")
+	})
+
+	t.Run("複製の設定が無ければ、見えた prefix をすべて数える", func(t *testing.T) {
+		t.Parallel()
+
+		r := world(t, prefixesOf(auditSecurity))
+		r[gdRetry(getReplication)] = fail(t, "An error occurred (ReplicationConfigurationNotFoundError) when calling the GetBucketReplication operation")
+		out, err := run(t, r)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "（ルールの無いもの 1 件）")
+	})
+
+	for name, c := range map[string]struct{ status, sse string }{
+		"SSE-KMS の object を運ばない": {"Enabled", "Disabled"},
+		"Disabled":               {"Disabled", "Enabled"},
+	} {
+		t.Run("ルールが"+name+"なら、そのアカウントを数えて errNG", func(t *testing.T) {
+			t.Parallel()
+
+			r := world(t, prefixesOf(auditSecurity, auditLA))
+			r[gdRetry(getReplication)] = only(t, c.status, c.sse)
+			out, err := run(t, r)
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out, "❌ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 1 件）")
+		})
+	}
+
+	t.Run("区別のための対: 同じルールが Enabled で SSE-KMS を運べば通す", func(t *testing.T) {
+		t.Parallel()
+
+		r := world(t, prefixesOf(auditSecurity, auditLA))
+		r[gdRetry(getReplication)] = only(t, "Enabled", "Enabled")
+		out, err := run(t, r)
+		require.NoError(t, err)
+		assert.Contains(t, out, okLine)
+	})
+
+	const noAdmin, truncated = "folder の在る委任管理者の prefix がありません", "IsTruncated"
+
+	for name, c := range map[string]struct{ body, want string }{
+		"CommonPrefixes が無い": {`{"IsTruncated":false}`, noAdmin},
+		"CommonPrefixes が空":  {`{"IsTruncated":false,"CommonPrefixes":[]}`, noAdmin},
+		"委任管理者の prefix が無い":  {`{"IsTruncated":false,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditLA + `/"}]}`, noAdmin},
+		"IsTruncated が無い":    {`{"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`, truncated},
+		"1回で読み切れない":          {`{"IsTruncated":true,"CommonPrefixes":[{"Prefix":"AWSLogs/` + auditSecurity + `/"}]}`, truncated},
+	} {
+		t.Run("一覧が"+name+"なら、その診断を添えて errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := run(t, world(t, ok(c.body)))
+			require.ErrorIs(t, err, errAWSResponse)
+			assert.Contains(t, err.Error(), c.want)
+		})
+	}
+
+	t.Run("複製の設定の読み取りが落ちれば errAWSFailed で、一覧を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{gdRetry(getReplication): fail(t, "An error occurred (AccessDenied) when calling the GetBucketReplication operation: denied on "+gdRetry(auditLanding))})
+		err := checkGuardDutyPrefixes(testClient(f), newReport(&bytes.Buffer{}, "x"), v, auditSecurity)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Contains(t, err.Error(), "GetBucketReplication")
+		assert.NotContains(t, f.ops(), "s3api list-objects-v2")
+	})
+
+	t.Run("prefix の読み取りが落ちれば errAWSFailed で、Bucket の名前を載せない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, world(t, fail(t, "An error occurred (AccessDenied) when calling the ListObjectsV2 operation: denied on "+gdRetry(auditLanding))))
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.NotContains(t, err.Error(), gdRetry(auditLanding))
+	})
+}
+
+// GuardDuty の受けの Bucket の、メンバー（log-archive）の prefix の下の finding の版と、その複製の状態の世界。
+var (
+	gdFindingKey   = "AWSLogs/" + auditLA + "/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz"
+	gdHeadFinding  = "s3api head-object --bucket " + gdRetry(auditLanding) + " --key " + gdFindingKey + " --version-id v1"
+	gdHeadReplica  = "s3api head-object --bucket " + auditBucket + " --key " + gdFindingKey + " --version-id v1"
+	gdHeadFinding0 = "s3api head-object --bucket " + gdRetry(auditLanding) + " --key " + gdFindingKey + " --version-id v0"
+	gdHeadReplica0 = "s3api head-object --bucket " + auditBucket + " --key " + gdFindingKey + " --version-id v0"
+	gdCandidates   = "tmp/setup/" + gdRetry(auditLanding) + "-backfill-candidates.json"
+	backfillToken  = "guardduty-replication-backfill-20261126T000000.000000000Z"
+	backfillCreate = "s3control create-job --account-id " + auditLA + ` --no-confirmation-required --operation {"S3ReplicateObject":{}} --report {"Enabled":false}` +
+		` --manifest-generator {"S3JobManifestGenerator":{"EnableManifestOutput":false,"ExpectedBucketOwner":"` + auditLA +
+		`","Filter":{"EligibleForReplication":true,"ObjectReplicationStatuses":["NONE"]},"SourceBucket":"arn:aws:s3:::` + gdRetry(auditLanding) + `"}}` +
+		" --priority 10 --role-arn " + gdRetry(auditBatchARN) + " --client-request-token " + backfillToken +
+		" --description guardduty-to-vault NONE backfill " + gdRetry(auditLanding) + " " + gdRun
+)
+
+// gdListVersionsFor は、finding のアカウント account の prefix の下の版を読む list-object-versions。
+func gdListVersionsFor(account string) string {
+	return "s3api list-object-versions --bucket " + gdRetry(auditLanding) + " --prefix AWSLogs/" + account + "/GuardDuty/ --no-paginate"
+}
+
+// gdNoVersions は、版の無い prefix の list-object-versions の応答。
+func gdNoVersions() awsResult { return ok(`{"IsTruncated":false}`) }
+
+// gdFolderVersions は、委任管理者（security）の prefix の folder（0 byte）だけを返す応答。
+func gdFolderVersions() awsResult {
+	return ok(`{"IsTruncated":false,"Versions":[{"Key":"` + gdFolderKey("ap-northeast-1") + `","VersionId":"f1","Size":0,"IsLatest":true}]}`)
+}
+
+// gdVersionLists は、admin と security の prefix に finding の版が無く、log-archive の prefix に versions が在る応答。
+func gdVersionLists(versions awsResult) map[string]awsResult {
+	return map[string]awsResult{gdListVersionsFor(auditAdmin): gdNoVersions(), gdListVersionsFor(auditSecurity): gdFolderVersions(), gdListVersionsFor(auditLA): versions}
+}
+
+// breakGlassCaller は、log-archive の break-glass の role のセッション。
+func breakGlassCaller() awsResult {
+	return ok(`{"Account":"` + auditLA + `","Arn":"arn:aws:sts::` + auditLA + `:assumed-role/tabp-break-glass/u"}`)
+}
+
+// versionsOf は、log-archive の prefix の、同じ key の finding の版 v1（現行）と v0（非現行）を返す list-object-versions の応答。
+func versionsOf() awsResult {
+	return ok(`{"IsTruncated":false,"Versions":[` +
+		`{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":3,"IsLatest":true},` +
+		`{"Key":"` + gdFindingKey + `","VersionId":"v0","Size":3,"IsLatest":false}]}`)
+}
+
+func gdFindingIDs() map[string]string {
+	return map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity}
+}
+
+// gdBackfillWorld は、gdRetryWorld に、状態を持たない finding の版を足した世界。
+func gdBackfillWorld(t *testing.T) *fakeAWS {
+	t.Helper()
+
+	f := gdRetryWorld(t)
+	f.responses[callerIdentity] = breakGlassCaller()
+
+	for k, r := range gdVersionLists(versionsOf()) {
+		f.responses[k] = r
+	}
+
+	f.responses[gdHeadFinding] = ok(`{}`)
+	f.responses[gdHeadFinding0] = ok(`{}`)
+	f.responses[backfillCreate] = ok(`{"JobId":"job-1"}`)
+	f.onWrite(backfillCreate, map[string]awsResult{describeJob: ok(`{"Job":{"JobId":"job-1","Status":"New"}}`)})
+
+	return f
+}
+
+// gdCandidatesJSON は、同じ key の現行 v1 と非現行 v0 を候補に残した記録。
+// gdRun は、testNow に起動したときの識別子。
+const gdRun = "20261126T000000.000000000Z"
+
+var gdCandidatesJSON = `{"landing":"` + gdRetry(auditLanding) + `","run":"` + gdRun + `","candidates":[{"key":"` + gdFindingKey + `","versionId":"v1"},{"key":"` + gdFindingKey + `","versionId":"v0"}]}`
+
+// gdCandidateList は、gdCandidatesJSON の候補の列。
+var gdCandidateList = `[{"key":"` + gdFindingKey + `","versionId":"v1"},{"key":"` + gdFindingKey + `","versionId":"v0"}]`
+
+// backfillRecordJSON は、受けの Bucket・起動の識別子・候補の列（JSON）から組む候補の記録。
+func backfillRecordJSON(landing, run, candidates string) string {
+	return `{"landing":"` + landing + `","run":"` + run + `","candidates":` + candidates + `}`
+}
+
+// gdBackfillCheckWorld は、backfill の job が Complete で、候補の2版が COMPLETED になり保管庫に保持付きの replica が在る世界。
+func gdBackfillCheckWorld(t *testing.T) map[string]awsResult {
+	t.Helper()
+
+	replica := ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`)
+
+	return map[string]awsResult{
+		callerIdentity:  callerOf(auditLA),
+		listJobs:        jobsOf(t, retryJob("j", guarddutyLanding.backfillDescription(gdRetry(auditLanding))+" "+gdRun, "Complete", "2026-11-20T00:00:00+00:00", 2, 0)),
+		describeOrg:     orgOf(auditOrgID),
+		accountIDsParam: accountIDsOf(t, `{"log-archive":"`+auditLA+`","security":"`+auditSecurity+`"}`),
+		gdHeadFinding:   ok(`{"ReplicationStatus":"COMPLETED"}`),
+		gdHeadFinding0:  ok(`{"ReplicationStatus":"COMPLETED"}`),
+		gdHeadReplica:   replica,
+		gdHeadReplica0:  replica,
+	}
+}
+
+// backfillOptions は、候補の記録 files を読み、書いた記録を written に残す options。written が nil なら書けない。
+func backfillOptions(files map[string]string, written map[string]string) options {
+	o := testOptions()
+	o.now = func() time.Time { return testNow }
+	o.readFile = readFiles(files)
+	o.writeFile = func(path string, b []byte) error {
+		if written == nil {
+			return errors.New("書けません")
+		}
+
+		written[path] = string(b)
+
+		return nil
+	}
+
+	return o
+}
+
+func Test_landingWriter_backfillDescription(t *testing.T) {
+	t.Parallel()
+
+	t.Run("複製のルールの ID に NONE backfill を続け、FAILED の再試行と分ける", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "guardduty-to-vault NONE backfill x", guarddutyLanding.backfillDescription("x"))
+		assert.NotEqual(t, guarddutyLanding.retryDescription("x"), guarddutyLanding.backfillDescription("x"))
+	})
+}
+
+func Test_listLandingVersions(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landing: gdRetry(auditLanding)}
+	run := func(t *testing.T, r map[string]awsResult) ([]landingVersion, *fakeAWS, error) {
+		t.Helper()
+
+		f := newFakeAWS(t, r)
+		got, err := listLandingVersions(namedClient(f, headObjectRead), v, gdFindingIDs())
+
+		return got, f, err
+	}
+	world := func(versions awsResult, extra map[string]awsResult) map[string]awsResult {
+		r := gdVersionLists(versions)
+		maps.Copy(r, extra)
+
+		return r
+	}
+	page2 := gdListVersionsFor(auditLA) + " --key-marker " + gdFindingKey + " --version-id-marker v1"
+
+	t.Run("finding のアカウントの prefix ごとに、0 byte を超える現行と非現行の版を、状態を読んで返す（状態が無ければ NONE）", func(t *testing.T) {
+		t.Parallel()
+
+		got, _, err := run(t, world(versionsOf(), map[string]awsResult{gdHeadFinding: ok(`{}`), gdHeadFinding0: ok(`{"ReplicationStatus":"FAILED"}`)}))
+		require.NoError(t, err)
+		assert.Equal(t, []landingVersion{{key: gdFindingKey, versionID: "v1", status: "NONE", latest: true}, {key: gdFindingKey, versionID: "v0", status: "FAILED", latest: false}}, got)
+	})
+
+	t.Run("続きのページを key と version ID の印で最後まで読む", func(t *testing.T) {
+		t.Parallel()
+
+		first := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":3,"IsLatest":true}]}`)
+		second := ok(`{"IsTruncated":false,"Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v0","Size":3,"IsLatest":false}]}`)
+		got, f, err := run(t, world(first, map[string]awsResult{page2: second, gdHeadFinding: ok(`{}`), gdHeadFinding0: ok(`{}`)}))
+		require.NoError(t, err)
+		assert.Len(t, got, 2)
+		assert.Contains(t, f.joined(), page2)
+	})
+
+	t.Run("続きの印が既に読んだ組に戻れば errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		page3 := gdListVersionsFor(auditLA) + " --key-marker b --version-id-marker vb"
+		first := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`)
+		toB := ok(`{"IsTruncated":true,"NextKeyMarker":"b","NextVersionIdMarker":"vb","Versions":[]}`)
+		backToA := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`)
+		_, f, err := run(t, world(first, map[string]awsResult{page2: toB, page3: backToA}))
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.Contains(t, f.joined(), page2)
+		assert.Contains(t, f.joined(), page3)
+		assert.Equal(t, 1, strings.Count(strings.Join(f.joined(), "\n"), page2), "戻った印で続きを再び要求しない")
+	})
+
+	t.Run("続きの key の印が欠ければ、続きを要求せずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		_, f, err := run(t, world(ok(`{"IsTruncated":true,"NextVersionIdMarker":"v1","Versions":[]}`), nil))
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, strings.Join(f.joined(), "\n"), "--key-marker")
+	})
+
+	t.Run("続きの version ID の印が欠ければ errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := run(t, world(ok(`{"IsTruncated":true,"NextKeyMarker":"`+gdFindingKey+`","Versions":[]}`), nil))
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+
+	for name, page := range map[string]string{
+		"続きの印が無い":   `{"IsTruncated":true,"Versions":[]}`,
+		"続きの印が進まない": `{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`,
+	} {
+		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			first := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[]}`)
+			r := world(first, map[string]awsResult{page2: ok(page)})
+			if name == "続きの印が無い" {
+				r = world(ok(page), nil)
+			}
+
+			_, _, err := run(t, r)
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+
+	for name, body := range map[string]string{
+		"IsTruncated が無い": `{"Versions":[]}`,
+		"Size が無い":        `{"IsTruncated":false,"Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v"}]}`,
+		"VersionId が無い":   `{"IsTruncated":false,"Versions":[{"Key":"` + gdFindingKey + `","Size":1}]}`,
+		"prefix の外の版が在る":  `{"IsTruncated":false,"Versions":[{"Key":"AWSLogs/999999999999/GuardDuty/x","VersionId":"o","Size":3,"IsLatest":true}]}`,
+	} {
+		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := run(t, world(ok(body), nil))
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+
+	t.Run("head-object が落ちれば errAWSFailed で、Bucket の名前を載せない", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := run(t, world(versionsOf(), map[string]awsResult{gdHeadFinding: fail(t, "An error occurred (403) when calling the HeadObject operation: Forbidden "+gdRetry(auditLanding))}))
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.NotContains(t, err.Error(), gdRetry(auditLanding))
+	})
+}
+
+func Test_readReplicationStatus(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, r awsResult) (string, error) {
+		t.Helper()
+
+		return readReplicationStatus(namedClient(newFakeAWS(t, map[string]awsResult{gdHeadFinding: r}), headObjectRead), gdRetry(auditLanding), gdFindingKey, "v1")
+	}
+
+	t.Run("状態を返し、状態が無ければ NONE", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := run(t, ok(`{"ReplicationStatus":"COMPLETED"}`))
+		require.NoError(t, err)
+		assert.Equal(t, "COMPLETED", got)
+
+		got, err = run(t, ok(`{}`))
+		require.NoError(t, err)
+		assert.Equal(t, "NONE", got)
+	})
+
+	t.Run("読めなければ errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, fail(t, "An error occurred (403) when calling the HeadObject operation: Forbidden"))
+		require.ErrorIs(t, err, errAWSFailed)
+	})
+}
+
+func Test_underFindingPrefix(t *testing.T) {
+	t.Parallel()
+
+	t.Run("finding のアカウントの GuardDuty の prefix の下だけ真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, underFindingPrefix(gdFindingKey, gdFindingIDs()))
+		assert.False(t, underFindingPrefix("AWSLogs/999999999999/GuardDuty/x", gdFindingIDs()))
+		assert.False(t, underFindingPrefix("AWSLogs/"+auditLA+"/Config/x", gdFindingIDs()))
+		assert.False(t, underFindingPrefix("AWSLogs/", gdFindingIDs()))
+	})
+}
+
+func Test_maskedKey(t *testing.T) {
+	t.Parallel()
+
+	t.Run("アカウントの ID を env に替え、対応表の外はそのまま", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz", maskedKey(gdFindingKey, gdFindingIDs()))
+		assert.Equal(t, "AWSLogs/x", maskedKey("AWSLogs/x", gdFindingIDs()))
+	})
+}
+
+func Test_printLandingVersions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("版ごとに key と version と現行か非現行かと状態を出し、状態を持たない版を数える", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		n := printLandingVersions(&out, []landingVersion{
+			{key: gdFindingKey, versionID: "v1", status: "NONE", latest: true},
+			{key: gdFindingKey, versionID: "v0", status: "COMPLETED", latest: false},
+		}, gdFindingIDs())
+		assert.Equal(t, 1, n)
+		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "（version v0、非現行）: 複製の状態 COMPLETED")
+		assert.NotContains(t, out.String(), auditLA)
+	})
+}
+
+func Test_checkGuardDutyBackfill(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, r map[string]awsResult, files map[string]string) (string, error) {
+		t.Helper()
+
+		var out bytes.Buffer
+
+		err := checkGuardDutyBackfill(backfillOptions(files, nil), namedClient(newFakeAWS(t, r), headObjectRead), &out)
+
+		return out.String(), err
+	}
+	cands := map[string]string{gdCandidates: gdCandidatesJSON}
+	const key = "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz"
+
+	t.Run("job が Complete で、候補の同じ key の2版がどちらも COMPLETED で保管庫に保持付きの replica が在れば通す", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, gdBackfillCheckWorld(t), cands)
+		require.NoError(t, err)
+
+		for _, ver := range []string{"v1", "v0"} {
+			assert.Contains(t, out, "✅ "+key+"（version "+ver+"）の、受けの Bucket の複製の状態が COMPLETED（COMPLETED）")
+			assert.Contains(t, out, "✅ "+key+"（version "+ver+"）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode COMPLIANCE、期限 2027-12-13T08:09:01+00:00）")
+		}
+
+		assert.Contains(t, out, "候補 2 件のうち、確かめられなかった組 0 件")
+		assert.NotContains(t, out, auditLA+"/")
+	})
+
+	notFound := func(t *testing.T) awsResult {
+		return fail(t, "An error occurred (404) when calling the HeadObject operation: Not Found")
+	}
+
+	ngs := map[string]struct {
+		key  string
+		r    func(t *testing.T) awsResult
+		line string
+	}{
+		"候補の非現行の版が消えた":      {gdHeadFinding0, notFound, "（version v0）の、受けの Bucket の複製の状態が COMPLETED（受けの Bucket で読めない）"},
+		"候補の版の状態が NONE のまま": {gdHeadFinding, func(*testing.T) awsResult { return ok(`{}`) }, "（version v1）の、受けの Bucket の複製の状態が COMPLETED（）"},
+		"候補の版の状態が FAILED":   {gdHeadFinding, func(*testing.T) awsResult { return ok(`{"ReplicationStatus":"FAILED"}`) }, "（version v1）の、受けの Bucket の複製の状態が COMPLETED（FAILED）"},
+		"replica が無い":       {gdHeadReplica0, notFound, "（version v0）の replica が保管庫に在り、Object Lock の保持を持つ（在る false"},
+		"保管庫の版が replica でない": {gdHeadReplica, func(*testing.T) awsResult {
+			return ok(`{"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`)
+		}, "（version v1）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode COMPLIANCE、期限 2027-12-13T08:09:01+00:00）"},
+		"replica の mode が無い": {gdHeadReplica, func(*testing.T) awsResult {
+			return ok(`{"ReplicationStatus":"REPLICA","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`)
+		}, "（version v1）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode 、期限 2027-12-13T08:09:01+00:00）"},
+		"replica の期限が無い": {gdHeadReplica, func(*testing.T) awsResult {
+			return ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE"}`)
+		}, "（version v1）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode COMPLIANCE、期限 ）"},
+	}
+
+	for name, c := range ngs {
+		t.Run(name+"なら、その組を NG にし、全件確認済みとせずに errNG", func(t *testing.T) {
+			t.Parallel()
+
+			out, err := run(t, with(gdBackfillCheckWorld(t), c.key, c.r(t)), cands)
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out, "❌ "+key+c.line)
+			assert.Contains(t, out, "候補 2 件のうち、確かめられなかった組 1 件")
+		})
+	}
+
+	t.Run("job が無くても候補を確かめ、errNG を返す", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, with(gdBackfillCheckWorld(t), listJobs, jobsOf(t)), cands)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ この入口が作った job が90日以内に在る")
+		assert.Contains(t, out, "確かめられなかった組 0 件")
+	})
+
+	t.Run("FAILED の再試行の job は backfill の job と数えない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, with(gdBackfillCheckWorld(t), listJobs, jobsOf(t, retryJob("j", guarddutyLanding.retryDescription(gdRetry(auditLanding)), "Complete", "2026-11-20T00:00:00+00:00", 1, 0))), cands)
+		require.ErrorIs(t, err, errNG)
+	})
+
+	for name, files := range map[string]map[string]string{
+		"候補の記録が無い":         {},
+		"候補の記録が JSON でない":  {gdCandidates: "{"},
+		"候補が0件":            {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[]`)},
+		"別の受けの Bucket":     {gdCandidates: backfillRecordJSON("other", gdRun, gdCandidateList)},
+		"起動の識別子が無い":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), "", gdCandidateList)},
+		"key の無い候補":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"versionId":"v1"}]`)},
+		"version ID の無い候補": {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"k"}]`)},
+	} {
+		t.Run(name+"なら、版を読まずに errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeAWS(t, gdBackfillCheckWorld(t))
+			err := checkGuardDutyBackfill(backfillOptions(files, nil), namedClient(f, headObjectRead), &bytes.Buffer{})
+			require.ErrorIs(t, err, errPrecondition)
+			assert.NotContains(t, f.ops(), "s3api head-object")
+			assert.NotContains(t, f.ops(), "s3control list-jobs")
+		})
+	}
+
+	t.Run("版の読み取りが Not Found でなく落ちても、その組を NG にして残りの候補を照らす", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, with(gdBackfillCheckWorld(t), gdHeadFinding, fail(t, "An error occurred (403) when calling the HeadObject operation: Forbidden")), cands)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ "+key+"（version v1）の、受けの Bucket の複製の状態が COMPLETED（受けの Bucket で読めない: ")
+		assert.Contains(t, out, "✅ "+key+"（version v0）の、受けの Bucket の複製の状態が COMPLETED（COMPLETED）")
+		assert.Contains(t, out, "確かめられなかった組 1 件")
+	})
+
+	t.Run("別の起動の job の完了で、この記録の候補を確かめたことにしない", func(t *testing.T) {
+		t.Parallel()
+
+		other := retryJob("j2", guarddutyLanding.backfillDescription(gdRetry(auditLanding))+" 20261201T000000.000000000Z", "Complete", "2026-12-01T00:00:00+00:00", 2, 0)
+		out, err := run(t, with(gdBackfillCheckWorld(t), listJobs, jobsOf(t, other)), cands)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ この入口が作った job が90日以内に在る")
+	})
+}
+
+func Test_replicationRule_carries(t *testing.T) {
+	t.Parallel()
+
+	v := auditTestNames()
+	good := replicationRule{ID: "config-to-vault", Status: "Enabled"}
+	good.Source.SSEKMS.Status = "Enabled"
+	good.Destination.Bucket = v.bucketARN
+
+	t.Run("Enabled で、SSE-KMS の object を保管庫へ送るなら真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, good.carries(v))
+	})
+
+	disabled, noSSE, other := good, good, good
+	disabled.Status = "Disabled"
+	noSSE.Source.SSEKMS.Status = ""
+	other.Destination.Bucket = v.landingARN
+
+	for name, rule := range map[string]replicationRule{"Disabled": disabled, "SSE-KMS の状態が無い": noSSE, "送り先が保管庫でない": other} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, rule.carries(v))
+		})
+	}
+}
+
+func Test_backfillCandidatesName(t *testing.T) {
+	t.Parallel()
+
+	t.Run("受けの Bucket の名前から組み、directory を含まない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "x-backfill-candidates.json", backfillCandidatesName(auditVault{landing: "x"}))
+	})
+}
+
+func Test_backfillCandidatesPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("tmp/setup/ の下の名前", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "tmp/setup/x-backfill-candidates.json", backfillCandidatesPath(auditVault{landing: "x"}))
+	})
+}
+
+func Test_writeBackfillCandidates(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landing: gdRetry(auditLanding)}
+	cands := []backfillCandidate{{Key: gdFindingKey, VersionID: "v1"}, {Key: gdFindingKey, VersionID: "v0"}}
+
+	t.Run("受けの Bucket の名前と候補を、名前の file に書く", func(t *testing.T) {
+		t.Parallel()
+
+		written := map[string]string{}
+		require.NoError(t, writeBackfillCandidates(backfillOptions(nil, written), v, gdRun, cands))
+		assert.JSONEq(t, gdCandidatesJSON, written[backfillCandidatesName(v)])
+	})
+
+	t.Run("書けなければ errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, writeBackfillCandidates(backfillOptions(nil, nil), v, gdRun, cands), errPrecondition)
+	})
+
+	t.Run("書く手段が無ければ errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, writeBackfillCandidates(testOptions(), v, gdRun, cands), errPrecondition)
+	})
+}
+
+func Test_readBackfillCandidates(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landing: gdRetry(auditLanding)}
+
+	t.Run("この受けの Bucket の候補を、残した順で読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := readBackfillCandidates(backfillOptions(map[string]string{gdCandidates: gdCandidatesJSON}, nil), v)
+		require.NoError(t, err)
+		assert.Equal(t, backfillRecord{Landing: gdRetry(auditLanding), Run: gdRun, Candidates: []backfillCandidate{{Key: gdFindingKey, VersionID: "v1"}, {Key: gdFindingKey, VersionID: "v0"}}}, got)
+	})
+
+	for name, files := range map[string]map[string]string{
+		"記録が無い":            {},
+		"JSON でない":         {gdCandidates: "{"},
+		"候補が0件":            {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[]`)},
+		"別の受けの Bucket":     {gdCandidates: backfillRecordJSON("other", gdRun, gdCandidateList)},
+		"起動の識別子が無い":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), "", gdCandidateList)},
+		"key の無い候補":        {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"versionId":"v1"}]`)},
+		"version ID の無い候補": {gdCandidates: backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"k"}]`)},
+	} {
+		t.Run(name+"なら errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readBackfillCandidates(backfillOptions(files, nil), v)
+			require.ErrorIs(t, err, errPrecondition)
+		})
+	}
+}
+
+func Test_jobDescription(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landing: "x"}
+
+	t.Run("起動ごとの種類は識別子を足し、FAILED の再試行は足さない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "guardduty-to-vault NONE backfill x r1", jobDescription(guarddutyLanding, v, noneBackfill, "r1"))
+		assert.Equal(t, "guardduty-to-vault FAILED retry x", jobDescription(guarddutyLanding, v, failedRetry, "r1"))
+	})
+}
+
+func Test_checkLatestJob(t *testing.T) {
+	t.Parallel()
+
+	la := auditCaller{account: auditLA, partition: "aws"}
+	run := func(t *testing.T, jobs awsResult) (string, error) {
+		t.Helper()
+
+		var out bytes.Buffer
+
+		err := checkLatestJob(testClient(newFakeAWS(t, map[string]awsResult{listJobs: jobs})), &out, la, "t", "d")
+
+		return out.String(), err
+	}
+
+	t.Run("Description の合う最新の job が Complete で、失敗が無く成功が1件以上なら通す", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, jobsOf(t, retryJob("j", "d", "Complete", "2026-11-20T00:00:00+00:00", 2, 0)))
+		require.NoError(t, err)
+		assert.Contains(t, out, "✅ 最新の job の成功した task が1件以上在る（2 件）")
+	})
+
+	t.Run("成功した task が0件なら errNG", func(t *testing.T) {
+		t.Parallel()
+
+		job := retryJob("j", "d", "Complete", "2026-11-20T00:00:00+00:00", 1, 0)
+		job["ProgressSummary"] = map[string]int{"TotalNumberOfTasks": 1, "NumberOfTasksSucceeded": 0, "NumberOfTasksFailed": 0}
+		out, err := run(t, jobsOf(t, job))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ 最新の job の成功した task が1件以上在る（0 件）")
+	})
+
+	t.Run("Description の合わない job は見ない", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, jobsOf(t, retryJob("j", "d other", "Complete", "2026-11-20T00:00:00+00:00", 1, 0)))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ この入口が作った job が90日以内に在る")
+	})
 }

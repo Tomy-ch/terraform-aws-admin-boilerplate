@@ -15,10 +15,11 @@ mock_provider "aws" {
   # 管理アカウントの ID を、caller と入力の ARN の 111111111111 と変え、組織から引く配線を見分ける。
   mock_resource "aws_organizations_organization" {
     defaults = {
-      id                = "o-exampleorg1"
-      arn               = "arn:aws:organizations::444444444444:organization/o-exampleorg1"
-      master_account_id = "444444444444"
-      roots             = [{ id = "r-exam", arn = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+      id                 = "o-exampleorg1"
+      arn                = "arn:aws:organizations::444444444444:organization/o-exampleorg1"
+      master_account_id  = "444444444444"
+      master_account_arn = "arn:aws:organizations::444444444444:account/o-exampleorg1/444444444444"
+      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::444444444444:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
     }
   }
   # OU の ID は子の OU の parent_id の検査を通る形にする。
@@ -43,16 +44,17 @@ mock_provider "aws" {
 }
 
 variables {
-  project                         = "tabp"
-  bootstrap_read_principal_arn    = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
-  state_bucket_arn                = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
-  plan_output_bucket_arn          = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"
-  apply_output_bucket_arn         = "arn:aws:s3:::tabp-admin-tfapply-111111111111-ap-northeast-1-an"
-  state_key_arn                   = "arn:aws:kms:ap-northeast-1:111111111111:key/00000000-0000-0000-0000-000000000000"
-  output_key_arn                  = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-0000-0000-0000-000000000000"
-  identity_center_manage_role_arn = "arn:aws:iam::444444444444:role/tabp-admin-ci-apply-identity"
-  ec2_report_manage_role_arn      = "arn:aws:iam::111111111111:role/tabp-admin-ci-apply-identity"
-  ec2_report_plan_role_arn        = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
+  project                             = "tabp"
+  bootstrap_read_principal_arn        = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
+  state_bucket_arn                    = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
+  plan_output_bucket_arn              = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"
+  apply_output_bucket_arn             = "arn:aws:s3:::tabp-admin-tfapply-111111111111-ap-northeast-1-an"
+  state_key_arn                       = "arn:aws:kms:ap-northeast-1:111111111111:key/00000000-0000-0000-0000-000000000000"
+  output_key_arn                      = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-0000-0000-0000-000000000000"
+  identity_center_manage_role_arn     = "arn:aws:iam::444444444444:role/tabp-admin-ci-apply-identity"
+  ec2_report_manage_role_arn          = "arn:aws:iam::111111111111:role/tabp-admin-ci-apply-identity"
+  ec2_report_plan_role_arn            = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
+  organization_policy_attach_role_arn = "arn:aws:iam::111111111111:role/tabp-admin-ci-apply-identity"
 }
 
 override_data {
@@ -68,12 +70,12 @@ override_data {
 # 管理アカウントとメンバーアカウントの割当の対象を見分けるため、メンバーの ID を変える。
 override_resource {
   target = module.organization.aws_organizations_account.this["security"]
-  values = { id = "222222222222" }
+  values = { id = "222222222222", arn = "arn:aws:organizations::444444444444:account/o-exampleorg1/222222222222" }
 }
 
 override_resource {
   target = module.organization.aws_organizations_account.this["log-archive"]
-  values = { id = "333333333333" }
+  values = { id = "333333333333", arn = "arn:aws:organizations::444444444444:account/o-exampleorg1/333333333333" }
 }
 
 override_resource {
@@ -84,6 +86,16 @@ override_resource {
 override_resource {
   target = module.break_glass.aws_iam_user.this["break-glass-2"]
   values = { arn = "arn:aws:iam::111111111111:user/break-glass/break-glass-2" }
+}
+
+override_resource {
+  target = module.organization.aws_organizations_organizational_unit.top["Security"]
+  values = { id = "ou-exam-11111111", arn = "arn:aws:organizations::444444444444:ou/o-exampleorg1/ou-exam-11111111" }
+}
+
+override_resource {
+  target = module.organization.aws_organizations_policy.this["deny-leave-and-close"]
+  values = { id = "p-11111111", arn = "arn:aws:organizations::444444444444:policy/o-exampleorg1/service_control_policy/p-11111111" }
 }
 
 run "outputs" {
@@ -162,6 +174,54 @@ run "outputs" {
 }
 
 # identity_center の有無によらず、report の構成物を作る（organization-baseline/ADR-0102）。
+run "organization_output" {
+  command = apply
+
+  assert {
+    condition     = output.organization == module.organization.governance_arns
+    error_message = "organization が、組織の module の ARN をそのまま返していません。"
+  }
+
+  assert {
+    condition = (
+      output.organization.id == "o-exampleorg1"
+      && output.organization.root_arn == "arn:aws:organizations::444444444444:root/o-exampleorg1/r-exam"
+      && output.organization.organizational_unit_arns["Security"] == "arn:aws:organizations::444444444444:ou/o-exampleorg1/ou-exam-11111111"
+      && output.organization.policy_arns["deny-leave-and-close"] == "arn:aws:organizations::444444444444:policy/o-exampleorg1/service_control_policy/p-11111111"
+    )
+    error_message = "organization の組織 ID・Root・OU・policy の ARN が、それぞれの resource の値と違います。"
+  }
+
+  # 管理アカウントの ARN は、アカウントの欄と末尾の対象を別々に、組織の管理アカウントの ID と照らす。
+  assert {
+    condition = (
+      split(":", output.organization.management_account_arn)[4] == module.organization.management_account_id
+      && reverse(split("/", output.organization.management_account_arn))[0] == module.organization.management_account_id
+    )
+    error_message = "organization の management_account_arn が、管理アカウントの ID のアカウントの欄と末尾を持っていません。"
+  }
+
+  # メンバーの ARN の末尾は、同じ env の account_ids の値。ID を変えた2つで照らす。
+  assert {
+    condition = (
+      keys(output.organization.member_account_arns) == keys(output.account_ids)
+      && alltrue([for k in ["security", "log-archive"] : reverse(split("/", output.organization.member_account_arns[k]))[0] == output.account_ids[k]])
+      && output.account_ids["security"] != output.account_ids["log-archive"]
+    )
+    error_message = "organization の member_account_arns が、同じ env の account_ids の ID を末尾に持っていません。"
+  }
+
+  assert {
+    condition     = keys(output.organization.organizational_unit_arns) == ["NonProd", "PolicyStaging", "Prod", "Sandbox", "Security", "Workloads"]
+    error_message = "organization の organizational_unit_arns が、OU の6つの名前を key に持っていません。"
+  }
+
+  assert {
+    condition     = output.organization.policy_types == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"])
+    error_message = "organization の policy_types が、組織の policy の型の集合と違います。"
+  }
+}
+
 run "ec2_report_without_identity_center" {
   command = plan
 

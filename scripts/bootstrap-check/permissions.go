@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -292,6 +293,100 @@ func identityCenterInstance(q *query) (instanceRef, error) {
 	return instanceRef{arn: arn}, nil
 }
 
+// orgRef は、委任管理者の指定が呼び手の権限で読むアカウントと OU の、実際の組織の ARN。reason が空でなければ
+// 読めなかった理由。統制の権限は組織 ID を固定した完全な ARN なので、架空の組織の ARN では評価できない
+// （deployment-identity/ADR-0201 決定4）。値はログに出さない。
+type orgRef struct {
+	account string
+	ou      string
+	reason  string
+}
+
+// unreadOrg は、組織の ARN を読めないときに置く ARN。行は reason で NG になり、評価しない。
+var unreadOrg = orgRef{
+	account: "arn:aws:organizations::000000000000:account/o-0000000000/000000000000",
+	ou:      "arn:aws:organizations::000000000000:ou/o-0000000000/ou-0000-00000000",
+}
+
+var (
+	orgIDPattern     = regexp.MustCompile(`^o-[a-z0-9]{10,32}$`)
+	accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
+	ouIDPattern      = regexp.MustCompile(`^ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}$`)
+)
+
+// organizationRef は、組織 ID と管理アカウント、security のメンバー（名前 <project>-security）とその親の OU を読み、
+// その2つの ARN を返します。どれかを読めなければ、その理由を持つ（ID を理由に入れない）。
+func organizationRef(q *query, n names) (orgRef, error) {
+	unread := func(reason string) (orgRef, error) {
+		return orgRef{account: unreadOrg.account, ou: unreadOrg.ou, reason: reason}, nil
+	}
+
+	v, reason, err := q.object("organizations", "describe-organization")
+	if err != nil {
+		return orgRef{}, err
+	}
+
+	if reason != "" {
+		return unread("組織を読めない: " + reason)
+	}
+
+	orgID, _ := at(v, "Organization", "Id").(string)
+	mgmt, _ := at(v, "Organization", "MasterAccountId").(string)
+	if !orgIDPattern.MatchString(orgID) || !accountIDPattern.MatchString(mgmt) {
+		return unread("組織の応答を読めない")
+	}
+
+	v, reason, err = q.object("organizations", "list-accounts")
+	if err != nil {
+		return orgRef{}, err
+	}
+
+	if reason != "" {
+		return unread("アカウントの一覧を読めない: " + reason)
+	}
+
+	list, ok := items(get(v, "Accounts"))
+	if !ok {
+		return unread("アカウントの一覧の応答を読めない")
+	}
+
+	var member []string
+	for _, a := range list {
+		if name, _ := at(a, "Name").(string); name == n.project+"-security" {
+			if id, _ := at(a, "Id").(string); accountIDPattern.MatchString(id) {
+				member = append(member, id)
+			}
+		}
+	}
+
+	if len(member) != 1 {
+		return unread(fmt.Sprintf("アカウント %s-security が %d 個", n.project, len(member)))
+	}
+
+	v, reason, err = q.object("organizations", "list-parents", "--child-id", member[0])
+	if err != nil {
+		return orgRef{}, err
+	}
+
+	if reason != "" {
+		return unread("アカウント " + n.project + "-security の親を読めない: " + reason)
+	}
+
+	parents, ok := items(get(v, "Parents"))
+	if !ok || len(parents) != 1 {
+		return unread("アカウント " + n.project + "-security の親の応答を読めない")
+	}
+
+	ou, _ := at(parents[0], "Id").(string)
+	if !ouIDPattern.MatchString(ou) {
+		return unread("アカウント " + n.project + "-security の親が OU ではない")
+	}
+
+	prefix := "arn:aws:organizations::" + mgmt + ":"
+
+	return orgRef{account: prefix + "account/" + orgID + "/" + member[0], ou: prefix + "ou/" + orgID + "/" + ou}, nil
+}
+
 // attachedNames は、role に付く managed policy の名前（並べ替えたもの）。読めなければ理由を返す。
 func attachedNames(q *query, roleName string) ([]string, string, error) {
 	v, reason, err := q.object("iam", "list-attached-role-policies", "--role-name", roleName)
@@ -518,8 +613,9 @@ func workloadGateOf(n names, got []string) gateResult {
 }
 
 // permissionSections は、permissions の確認の表。sk は state の鍵の ARN で、skReason が空でなければ読めなかった理由。
-// ic は IAM Identity Center のインスタンス（Identity Center の区分を評価するときだけ読む）。
-func permissionSections(n names, sk, skReason string, ic instanceRef) []section {
+// ic は IAM Identity Center のインスタンス（Identity Center の区分を評価するときだけ読む）。org は実際の組織の
+// アカウントと OU の ARN。
+func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef) []section {
 	reads := []string{"s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketWebsite", "s3:GetAccelerateConfiguration", "s3:GetBucketRequestPayment",
 		"s3:GetBucketLogging", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:GetBucketObjectLockConfiguration",
 		"s3:GetBucketTagging", "s3:GetBucketPolicy", "s3:GetBucketVersioning", "s3:GetEncryptionConfiguration",
@@ -550,8 +646,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	gp3 := n.policyARN(ai + "-governance-3")
 	gp4 := n.policyARN(ai + "-governance-4")
 	principals := "arn:aws:ssm:" + n.region + ":" + n.account + ":parameter/" + n.project + "/organization-baseline/identity-center-principals"
-	orgAccount := "arn:aws:organizations::" + n.account + ":account/o-exampleorg1/111111111111"
-	orgOU := "arn:aws:organizations::" + n.account + ":ou/o-exampleorg1/ou-ab12-exampl01"
+	orgAccount, orgOU := org.account, org.ou
 	principal := func(svc string) []string { return []string{ctxEntry("organizations:ServicePrincipal", svc, "string")} }
 	ctslr := iam + ":role/aws-service-role/cloudtrail.amazonaws.com/AWSServiceRoleForCloudTrail"
 	ctslrByName := iam + ":role/AWSServiceRoleForCloudTrail"
@@ -682,7 +777,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	wlock := wkey + ".tflock"
 	prefix := func(p string) []string { return []string{ctxEntry("s3:prefix", p, "string")} }
 
-	return []section{
+	sections := []section{
 		{heading: "# S3 と IAM", rows: []simRow{
 			sim(allowed, plan, b, reads...),
 			sim(allowed, ai, b, with("s3:PutBucketPolicy", "s3:PutLifecycleConfiguration")...),
@@ -1026,6 +1121,18 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			unknownNote:  "  apply-identity の role の managed policy を確かめられないので（上の NG）、鍵の性質の条件で限った作成と設定を確かめない",
 		},
 	}
+	// 組織の ARN を読めなければ、それを Resource にする行を評価しない。
+	for _, sec := range sections {
+		for _, rows := range [][]simRow{sec.rows, sec.gated} {
+			for i := range rows {
+				if org.reason != "" && (rows[i].resource == org.account || rows[i].resource == org.ou) {
+					rows[i].unresolved = "組織の ARN を読めない: " + org.reason
+				}
+			}
+		}
+	}
+
+	return sections
 }
 
 // otherRegion は、workload の権限が及ばない region。権限は provider の region と us-east-1 に及ぶ（ADR-0208 決定4）。
@@ -1140,6 +1247,11 @@ func permissionsSteps(q *query, n names) ([]step, error) {
 		}
 	}
 
+	org, err := organizationRef(q, n)
+	if err != nil {
+		return nil, err
+	}
+
 	var steps []step
 
 	// role の文書を読めなければ、その role の行は足りない context を絞らずに数え、読めないことを NG として数える。
@@ -1174,7 +1286,7 @@ func permissionsSteps(q *query, n names) ([]step, error) {
 		}
 	}
 
-	for _, s := range permissionSections(n, sk, skReason, ic) {
+	for _, s := range permissionSections(n, sk, skReason, ic, org) {
 		steps = append(append(steps, noteStep(s.heading)), s.lead...)
 		rowSteps(s.rows)
 

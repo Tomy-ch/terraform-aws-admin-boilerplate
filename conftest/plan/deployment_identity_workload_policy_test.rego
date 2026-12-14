@@ -80,8 +80,8 @@ valid_read_2 := [{"Effect": "Allow", "Action": "ssm:GetParameter", "Resource": "
 valid_read := [{"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "Resource": ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"]}]
 
 bootstrap_denies := [
-	{"Sid": "DenyIdentityChange", "Effect": "Deny", "Action": "*", "Resource": [sprintf("%s:role/tabp-admin-ci-*", [iam])]},
-	{"Sid": "DenyBreakGlassChange", "Effect": "Deny", "Action": "*", "Resource": [sprintf("%s:role/break-glass/b", [iam])]},
+	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("%s:role/tabp-admin-ci-*", [iam]), sprintf("%s:role/break-glass/b", [iam])]},
+	{"Effect": "Deny", "NotAction": ["s3:PutObject"], "Resource": "arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*"},
 ]
 
 apply_only := [{"Sid": "DenyBoundaryRemoval", "Effect": "Deny", "Action": "iam:DeleteRolePermissionsBoundary", "Resource": "*"}]
@@ -1266,6 +1266,221 @@ test_violation_image_registry_boundary_deny_differs if {
 	fixture.has(ecr_awp05, msgs)
 }
 
+# --- 1つの usecase が2つ以上の boundary を持つとき（boundary_usecases。deployment-identity/ADR-0201 決定14・15） ---
+
+audit_cfg_boundary_address := sprintf("%saws_iam_policy.boundary[\"audit-evidence-config\"]", [g])
+
+audit_gd_boundary_address := sprintf("%saws_iam_policy.boundary[\"audit-evidence-guardduty\"]", [g])
+
+audit_cfg_boundary_arn := sprintf("%s:policy/tabp-admin-ci-boundary-audit-evidence-config", [iam])
+
+audit_gd_boundary_arn := sprintf("%s:policy/tabp-admin-ci-boundary-audit-evidence-guardduty", [iam])
+
+cfg_roles := [sprintf("%s:role/tabp-admin-audit-cfg-replication", [iam]), sprintf("%s:role/tabp-admin-audit-cfg-batch-replication", [iam])]
+
+gd_roles := [sprintf("%s:role/tabp-admin-audit-gd-replication", [iam]), sprintf("%s:role/tabp-admin-audit-gd-batch-replication", [iam])]
+
+pairs_patch := [
+	{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address},
+	{"op": "add", "path": "/workload/boundaries/audit-evidence-guardduty", "value": audit_gd_boundary_address},
+	{"op": "add", "path": "/workload/boundary_usecases", "value": {
+		"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-replication", "cfg-batch-replication"]},
+		"audit-evidence-guardduty": {"usecase": "audit-evidence", "roles": ["gd-replication", "gd-batch-replication"]},
+	}},
+	{"op": "add", "path": "/env_only_policies/log-archive/-", "value": audit_cfg_boundary_address},
+	{"op": "add", "path": "/env_only_policies/log-archive/-", "value": audit_gd_boundary_address},
+]
+
+split_decl := json.patch(decl, pairs_patch)
+
+split_boundary_rc(address, name, arn) := res("aws_iam_policy", address, {"name": name, "arn": arn, "policy": json.marshal({"Statement": array.concat(audit_boundary_allow, bootstrap_denies)})})
+
+split_boundaries := [
+	split_boundary_rc(audit_cfg_boundary_address, "tabp-admin-ci-boundary-audit-evidence-config", audit_cfg_boundary_arn),
+	split_boundary_rc(audit_gd_boundary_address, "tabp-admin-ci-boundary-audit-evidence-guardduty", audit_gd_boundary_arn),
+]
+
+pair_manage_actions := ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:PutRolePermissionsBoundary", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
+
+pair_write(roles, arns) := {"Effect": "Allow", "Action": pair_manage_actions, "Resource": roles, "Condition": {"StringEquals": {"iam:PermissionsBoundary": arns}}}
+
+# 段1: 組ごとの文で、[旧, その組の新] を条件にする。
+split_audit_evidence := array.concat(
+	[valid_audit_evidence[0], pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), pair_write(gd_roles, [audit_boundary_arn, audit_gd_boundary_arn])],
+	[valid_audit_evidence[2]],
+)
+
+split_messages(audit_evidence) := audit_messages_for(array.concat(audit_world(audit_evidence), split_boundaries), split_decl)
+
+test_pass_audit_pairs_with_old_and_new_boundary if {
+	count(split_messages(split_audit_evidence)) == 0
+}
+
+# Config の role に GuardDuty の boundary を指定すると落ちる。
+test_violation_audit_pair_with_other_pair_boundary if {
+	s := pair_write(cfg_roles, [audit_boundary_arn, audit_gd_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	startswith(m, sprintf("[PLAN-AWP-02] p.json: %s の Allow が組 audit-evidence-config の role", [audit_evidence_address]))
+}
+
+# 組を持つ usecase の role を、接頭辞の pattern で許すと落ちる。
+test_violation_audit_pair_role_pattern if {
+	s := pair_write([audit_roles], [audit_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase audit-evidence の role への", [audit_evidence_address]), msgs)
+}
+
+# 組の外の audit- の role は、完全な ARN でも落ちる。
+test_violation_audit_role_outside_pairs if {
+	s := pair_write([sprintf("%s:role/tabp-admin-audit-other", [iam])], [audit_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase audit-evidence の role への", [audit_evidence_address]), msgs)
+}
+
+# ほかの usecase の boundary を混ぜても落ちる。
+test_violation_audit_pair_with_other_usecase_boundary if {
+	s := pair_write(cfg_roles, [audit_cfg_boundary_arn, boundary_arn])
+	fixture.has(awp02_usecase(audit_evidence_address, "audit-evidence", cfg_roles[0]), split_messages(replace(split_audit_evidence, 1, s)))
+}
+
+# 段3: usecase の名前の boundary を外しても、組の boundary だけで宣言が成り立ち、組の新だけの条件が通る。旧い ARN を残すと落ちる。
+stage3_decl := json.patch(split_decl, [
+	{"op": "remove", "path": "/workload/boundaries/audit-evidence"},
+	{"op": "replace", "path": "/env_only_policies/log-archive", "value": [audit_evidence_address, audit_cfg_boundary_address, audit_gd_boundary_address]},
+])
+
+stage3_world(audit_evidence) := array.concat(without(audit_world(audit_evidence), audit_boundary_address), split_boundaries)
+
+stage3_audit_evidence := array.concat(
+	[valid_audit_evidence[0], pair_write(cfg_roles, [audit_cfg_boundary_arn]), pair_write(gd_roles, [audit_gd_boundary_arn])],
+	[valid_audit_evidence[2]],
+)
+
+test_pass_audit_pairs_after_old_boundary_removed if {
+	count(audit_messages_for(stage3_world(stage3_audit_evidence), stage3_decl)) == 0
+}
+
+test_violation_audit_pairs_keep_old_boundary_after_removal if {
+	msgs := audit_messages_for(stage3_world(split_audit_evidence), stage3_decl)
+	some m in msgs
+	startswith(m, "[PLAN-AWP-02]")
+}
+
+test_violation_boundary_usecases_malformed if {
+	every patch in [
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": []}],
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-replication"]}}}],
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "no-such-usecase", "roles": ["cfg-replication"]}}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": "audit-evidence"}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": []}}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-replication", "cfg-replication"]}}}]),
+		[{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence": {"usecase": "audit-evidence", "roles": ["x"]}}}],
+		# usecase の名前の boundary も組の boundary も無い usecase。
+		[{"op": "remove", "path": "/workload/boundaries/audit-evidence"}],
+		# 組の role の名前に wildcard を書くと、完全な ARN の制約を宣言の側から外せる。
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["cfg-*"]}}}]),
+		array.concat([{"op": "add", "path": "/workload/boundaries/audit-evidence-config", "value": audit_cfg_boundary_address}], [{"op": "add", "path": "/workload/boundary_usecases", "value": {"audit-evidence-config": {"usecase": "audit-evidence", "roles": ["Cfg-replication"]}}}]),
+	] {
+		fixture.has(malformed, messages_for(valid_world, json.patch(decl, patch)))
+	}
+}
+
+# 段1 で、組の role の条件が旧い boundary だけに退くと、段2 の差し替えに要る許可が欠ける。
+test_violation_audit_pair_missing_new_boundary if {
+	s := pair_write(cfg_roles, [audit_boundary_arn])
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	startswith(m, sprintf("[PLAN-AWP-02] 組 audit-evidence-config の role %s への", [cfg_roles[0]]))
+}
+
+# 作成だけを許し、boundary の差し替えを許さないと落ちる。
+test_violation_audit_pair_without_put_boundary if {
+	s := object.union(pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), {"Action": "iam:CreateRole"})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "への iam:putrolepermissionsboundary を許す boundary が []")
+}
+
+# 条件に別のキーが加わった文は、その条件を満たさない要求を許さないので、組の boundary の許可に数えない。
+test_violation_audit_pair_with_extra_condition if {
+	base := pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn])
+	s := object.union(base, {"Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, audit_cfg_boundary_arn], "aws:PrincipalAccount": "999999999999"}}})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "を許す boundary が []")
+}
+
+# 削除を落とすと、旧い boundary の role も新しい boundary の role も消せなくなる。
+test_violation_audit_pair_without_delete if {
+	s := object.union(pair_write(cfg_roles, [audit_boundary_arn, audit_cfg_boundary_arn]), {"Action": [a | some a in pair_manage_actions; a != "iam:DeleteRole"]})
+	msgs := split_messages(replace(split_audit_evidence, 1, s))
+	some m in msgs
+	contains(m, "への iam:deleterole を許す boundary が []")
+}
+
+# 4つの role を1つずつ対象に、ほかの許可を保ったまま iam:PutRolePermissionsBoundary から組の新しい boundary だけを欠かすと、
+# その組・role・Action と、実際と期待の boundary の集合を名指して落ちる。
+role_pair_cases := [
+	{"pair": "audit-evidence-config", "role": cfg_roles[0], "new": audit_cfg_boundary_arn},
+	{"pair": "audit-evidence-config", "role": cfg_roles[1], "new": audit_cfg_boundary_arn},
+	{"pair": "audit-evidence-guardduty", "role": gd_roles[0], "new": audit_gd_boundary_arn},
+	{"pair": "audit-evidence-guardduty", "role": gd_roles[1], "new": audit_gd_boundary_arn},
+]
+
+all_roles_new := {r: n | some c in role_pair_cases; r := c.role; n := c.new}
+
+per_role_writes(target) := array.concat(
+	[{"Effect": "Allow", "Action": [a | some a in pair_manage_actions; a != "iam:PutRolePermissionsBoundary"], "Resource": [r], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_boundary_arn, n]}}} | some r, n in all_roles_new],
+	[{"Effect": "Allow", "Action": "iam:PutRolePermissionsBoundary", "Resource": [r], "Condition": {"StringEquals": {"iam:PermissionsBoundary": put_boundaries(r, n, target)}}} | some r, n in all_roles_new],
+)
+
+put_boundaries(r, _, target) := [audit_boundary_arn] if r == target
+
+put_boundaries(r, n, target) := [audit_boundary_arn, n] if r != target
+
+test_pass_audit_per_role_writes if {
+	count(split_messages(array.concat(array.concat([valid_audit_evidence[0]], per_role_writes("")), [valid_audit_evidence[2]]))) == 0
+}
+
+test_violation_audit_pair_role_missing_new_put_boundary if {
+	every c in role_pair_cases {
+		msgs := split_messages(array.concat(array.concat([valid_audit_evidence[0]], per_role_writes(c.role)), [valid_audit_evidence[2]]))
+		want := sprintf("[PLAN-AWP-02] 組 %s の role %s への iam:putrolepermissionsboundary を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [c.pair, c.role, [audit_boundary_arn], sort([audit_boundary_arn, c.new])])
+		want in msgs
+		count({m | some m in msgs; startswith(m, "[PLAN-AWP-02]")}) == 1
+	}
+}
+
+# boundary_usecases だけを外し、新しい boundary の address を残すと、組に属さない key になって宣言が崩れる。
+test_violation_split_boundaries_without_pairs if {
+	d := json.patch(split_decl, [{"op": "remove", "path": "/workload/boundary_usecases"}])
+	fixture.has(malformed, split_messages_for(split_audit_evidence, d))
+}
+
+split_messages_for(audit_evidence, d) := audit_messages_for(array.concat(audit_world(audit_evidence), split_boundaries), d)
+
+# 宣言した新しい boundary の片方が plan に無いと、その address を名指して落ちる。
+test_violation_split_boundary_missing_in_plan if {
+	msgs := audit_messages_for(array.concat(audit_world(split_audit_evidence), [split_boundaries[0]]), split_decl)
+	fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [audit_gd_boundary_address]), msgs)
+}
+
+# 段1 で、ある role の boundary の差し替えから旧い boundary が欠けると、旧い boundary の role を管理できなくなる。
+test_violation_audit_pair_role_missing_old_put_boundary if {
+	target := gd_roles[1]
+	writes := [w | some w in per_role_writes(""); not old_dropped(w, target)]
+	msgs := split_messages(array.concat(array.concat([valid_audit_evidence[0]], array.concat(writes, [{"Effect": "Allow", "Action": "iam:PutRolePermissionsBoundary", "Resource": [target], "Condition": {"StringEquals": {"iam:PermissionsBoundary": [audit_gd_boundary_arn]}}}])), [valid_audit_evidence[2]]))
+	want := sprintf("[PLAN-AWP-02] 組 audit-evidence-guardduty の role %s への iam:putrolepermissionsboundary を許す boundary が %v で、組の許す boundary %v と一致しません（deployment-identity/ADR-0201 決定14・15）", [target, [audit_gd_boundary_arn], sort([audit_boundary_arn, audit_gd_boundary_arn])])
+	want in msgs
+	count({m | some m in msgs; startswith(m, "[PLAN-AWP-02]")}) == 1
+}
+
+old_dropped(w, target) if {
+	w.Action == "iam:PutRolePermissionsBoundary"
+	w.Resource == [target]
+}
+
 # --- PLAN-AWP-06 ---
 
 test_violation_named_arn_pattern if {
@@ -1444,7 +1659,7 @@ test_violation_named_reads_cross_use if {
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getpolicy を %s:policy/tabp-admin-ci-* に許しています", [apply_address, iam]), messages_for(rcs, decl))
 }
 
-# account status report の読み取りは、apply の role の DenyEc2ReportChange が名指すとき（ec2_report を受けたとき）だけ通る。
+# account status report の読み取りは、apply の role の Action が "*" で条件なしの Deny が名指すとき（ec2_report を受けたとき）だけ通る。
 test_pass_ec2_report_reads_with_deny if {
 	report_role := sprintf("%s:role/ec2-report/tabp-ec2-report", [iam])
 	report_bucket := "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an"
@@ -1461,6 +1676,40 @@ test_pass_ec2_report_reads_with_deny if {
 		[apply_rc(apply)],
 	)
 	count([m | some m in messages_for(rcs, d); contains(m, "PLAN-AWP-06")]) == 0
+}
+
+# 共有の Deny は Sid を持たない（deployment-identity/ADR-0201 決定5）。Sid の無い、Action が "*" で条件なしの Deny が
+# report の role と Bucket を名指せば、宣言を変えずに読み取りが通る。Sid に依る拾い方に戻ると落ちる。
+test_pass_ec2_report_reads_with_sidless_shared_deny if {
+	report_role := sprintf("%s:role/ec2-report/tabp-ec2-report", [iam])
+	report_bucket := "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an"
+	apply := array.concat(valid_apply, [{"Effect": "Deny", "Action": "*", "Resource": [report_role, report_bucket]}])
+	rcs := array.concat(
+		without(
+			plan_world([
+				{"Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy"], "Resource": report_role},
+				{"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy"], "Resource": report_bucket},
+			]),
+			apply_address,
+		),
+		[apply_rc(apply)],
+	)
+	count([m | some m in messages_for(rcs, plan_decl); contains(m, "PLAN-AWP-06")]) == 0
+}
+
+# report の ARN を名指す Deny が、条件付きか、Action を限ったものなら、根拠にならず読み取りは落ちる。
+test_violation_ec2_report_reads_with_ineligible_deny if {
+	report_role := sprintf("%s:role/ec2-report/tabp-ec2-report", [iam])
+	every s in [
+		{"Effect": "Deny", "Action": "*", "Resource": [report_role], "Condition": {"Bool": {"aws:SecureTransport": "false"}}},
+		{"Effect": "Deny", "Action": "iam:DeleteRole", "Resource": [report_role]},
+	] {
+		rcs := array.concat(
+			without(plan_world([{"Effect": "Allow", "Action": "iam:GetRole", "Resource": report_role}]), apply_address),
+			[apply_rc(array.concat(valid_apply, [s]))],
+		)
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:getrole を %s に許しています", [plan_inline_address, report_role]), messages_for(rcs, plan_decl))
+	}
 }
 
 # security の apply の CloudTrail の SLR の読み取りは通り、dev の apply では落ちる。
@@ -1586,4 +1835,67 @@ test_guardduty_folder_condition_and_apply_write if {
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が s3:getobject を %s に許しています。GuardDuty", [audit_evidence_read_address, guardduty_folder]), msgs)
 	write := array.concat(valid_audit_evidence, [{"Effect": "Allow", "Action": "s3:PutObject", "Resource": guardduty_folder, "Condition": own_account}])
 	count([m | some m in audit_messages(write); contains(m, "PLAN-AWP-06")]) == 0
+}
+
+# サービス基盤のリポジトリの CI の3つの role の読み取りは、払い出しを持つ env の plan の role に、完全な ARN の3本だけ通る。
+service_role(x) := sprintf("%s:role/tabp-admin-ci-service-%s", [iam, x])
+
+service_role_read := {"Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], "Resource": [service_role("plan"), service_role("apply"), service_role("unlock")]}
+
+test_pass_service_role_read_on_plan_in_provisioned_envs if {
+	every env in ["dev", "stg", "prd", "sandbox"] {
+		count([m | some m in messages_for(plan_world([service_role_read]), plan_decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as env
+	}
+}
+
+test_violation_service_role_read_outside_provisioned_envs if {
+	every env in ["admin", "security", "log-archive"] {
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:getrole を %s に許しています", [plan_inline_address, service_role("plan")]), messages_for(plan_world([service_role_read]), plan_decl)) with data.plan.lib.instance_env as env
+	}
+}
+
+test_violation_service_role_read_other_name if {
+	other := sprintf("%s:role/tabp-admin-ci-service-other", [iam])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:getrole を %s に許しています", [plan_inline_address, other]), messages_for(plan_world([{"Effect": "Allow", "Action": "iam:GetRole", "Resource": other}]), plan_decl)) with data.plan.lib.instance_env as "dev"
+}
+
+test_violation_service_role_read_on_apply if {
+	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": service_role("apply")}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getrole を %s に許しています", [read_2_address, service_role("apply")]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "dev"
+}
+
+# 払い出しの3つの Bucket の設定の読み取りは、払い出しを持つ env の plan の role に、完全な ARN の3本だけ通る。
+service_bucket(kind) := sprintf("arn:aws:s3:::tabp-svc-admin-%s-123456789012-ap-northeast-1-an", [kind])
+
+service_bucket_read := {"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy", "s3:GetEncryptionConfiguration", "s3:ListTagsForResource", "s3:GetReplicationConfiguration"], "Resource": [service_bucket("tfstate"), service_bucket("tfplan"), service_bucket("tfapply")]}
+
+test_pass_service_bucket_read_on_plan_in_provisioned_envs if {
+	every env in ["dev", "stg", "prd", "sandbox"] {
+		count([m | some m in messages_for(plan_world([service_bucket_read]), plan_decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as env
+	}
+}
+
+test_violation_service_bucket_read_outside_provisioned_envs if {
+	every env in ["admin", "security", "log-archive"] {
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が s3:listbucket を %s に許しています", [plan_inline_address, service_bucket("tfstate")]), messages_for(plan_world([service_bucket_read]), plan_decl)) with data.plan.lib.instance_env as env
+	}
+}
+
+test_violation_service_bucket_read_other_name if {
+	every b in [
+		"arn:aws:s3:::tabp-svc-admin-tfother-123456789012-ap-northeast-1-an",
+		"arn:aws:s3:::tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an",
+		"arn:aws:s3:::tabp-svc-admin-tfstate-123456789012-eu-west-1-an",
+	] {
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が s3:listbucket を %s に許しています", [plan_inline_address, b]), messages_for(plan_world([{"Effect": "Allow", "Action": "s3:ListBucket", "Resource": b}]), plan_decl)) with data.plan.lib.instance_env as "dev"
+	}
+}
+
+test_violation_service_bucket_read_on_apply if {
+	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "s3:ListBucket", "Resource": service_bucket("tfstate")}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:listbucket を %s に許しています", [read_2_address, service_bucket("tfstate")]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "dev"
+}
+
+test_violation_service_bucket_metrics_read if {
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が s3:getmetricsconfiguration を %s に許しています", [plan_inline_address, service_bucket("tfstate")]), messages_for(plan_world([{"Effect": "Allow", "Action": "s3:GetMetricsConfiguration", "Resource": service_bucket("tfstate")}]), plan_decl)) with data.plan.lib.instance_env as "dev"
 }

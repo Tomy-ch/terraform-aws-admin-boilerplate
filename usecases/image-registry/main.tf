@@ -1,9 +1,18 @@
 locals {
   name_prefix = "${var.project}-${var.env}"
+
+  # 既存の state の address を保ち、ほかの token の分は "<token>/<論理名>" のキーで区別する（論理名は / を含めない）。
+  repositories = merge(
+    { for k, v in var.repositories : k => merge(v, { name_prefix = local.name_prefix, name = k }) },
+    merge([for t, rs in var.project_repositories : { for k, v in rs : "${t}/${k}" => merge(v, { name_prefix = "${t}-${var.env}", name = k }) }]...),
+  )
 }
 
 module "kms" {
   source = "../../modules/kms"
+  providers = {
+    aws = aws.shared_key
+  }
 
   name = "${local.name_prefix}-ecr"
   users = {
@@ -13,10 +22,10 @@ module "kms" {
 
 module "repository" {
   source   = "./internal/repository"
-  for_each = var.repositories
+  for_each = local.repositories
 
-  name                     = "${local.name_prefix}/${each.key}"
-  publisher_role_name      = "${local.name_prefix}-ecr-publish-${each.key}"
+  name                     = "${each.value.name_prefix}/${each.value.name}"
+  publisher_role_name      = "${each.value.name_prefix}-ecr-publish-${each.value.name}"
   kms_key_arn              = module.kms.key_arn
   retained_images          = each.value.retained_images
   publisher                = each.value.publisher

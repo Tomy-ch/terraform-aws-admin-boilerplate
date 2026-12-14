@@ -266,7 +266,7 @@ test_violation_role_path if {
 }
 
 test_violation_key_policy_missing if {
-	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this と同じ module の下の Key Policy（aws_kms_key_policy）が 0 件", messages_for(without(world(valid_statements), key_policy_address), decl))
+	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 0 件", messages_for(without(world(valid_statements), key_policy_address), decl))
 }
 
 # Principal が AWS の主体でない Allow は、アカウントへの委任ではない。
@@ -416,6 +416,28 @@ test_violation_conditional_key_deny if {
 test_violation_unclassified_type if {
 	rcs := array.concat(world(valid_statements), [res("aws_cloudwatch_log_group", "module.state_backend.module.logs.aws_cloudwatch_log_group.this", {"arn": "arn:aws:logs:ap-northeast-1:123456789012:log-group:x"})])
 	fixture.has("[PLAN-APPLY-02] bootstrap の構成物 module.state_backend.module.logs.aws_cloudwatch_log_group.this の型", messages_for(rcs, decl))
+}
+
+test_no_violation_builtin_terraform_data if {
+	rc := object.union(res("terraform_data", sprintf("%sterraform_data.policy_structures[0]", [g]), {"input": {}}), {"provider_name": "terraform.io/builtin/terraform"})
+	msgs := messages_for(array.concat(world(valid_statements), [rc]), decl)
+	not fixture.has("[PLAN-APPLY-02] bootstrap の構成物", msgs)
+	count(msgs) == count(messages_for(world(valid_statements), decl))
+}
+
+# 除くのは組み込みの provider の terraform_data だけで、型の名前だけでも provider の名前だけでも除かない。
+test_violation_terraform_data_other_provider if {
+	every provider in [{"provider_name": "registry.terraform.io/hashicorp/aws"}, {}] {
+		address := sprintf("%sterraform_data.policy_structures[0]", [g])
+		rc := object.union(res("terraform_data", address, {"input": {}}), provider)
+		fixture.has(sprintf("[PLAN-APPLY-02] bootstrap の構成物 %s の型 terraform_data", [address]), messages_for(array.concat(world(valid_statements), [rc]), decl))
+	}
+}
+
+test_violation_builtin_provider_other_type if {
+	address := "module.state_backend.module.logs.aws_cloudwatch_log_group.this"
+	rc := object.union(res("aws_cloudwatch_log_group", address, {"arn": "arn:aws:logs:ap-northeast-1:123456789012:log-group:x"}), {"provider_name": "terraform.io/builtin/terraform"})
+	fixture.has(sprintf("[PLAN-APPLY-02] bootstrap の構成物 %s の型 aws_cloudwatch_log_group", [address]), messages_for(array.concat(world(valid_statements), [rc]), decl))
 }
 
 test_violation_covered_by_points_outside if {
@@ -954,7 +976,7 @@ test_violation_key_policy_without_key if {
 
 test_violation_two_key_policies_one_key if {
 	extra := json.patch(key_policy, [{"op": "replace", "path": "/address", "value": "module.state_backend.module.kms.aws_kms_key_policy.extra"}])
-	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this と同じ module の下の Key Policy（aws_kms_key_policy）が 2 件", messages_for(array.concat(world(valid_statements), [extra]), decl))
+	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 2 件", messages_for(array.concat(world(valid_statements), [extra]), decl))
 }
 
 test_violation_two_keys_one_key_policy if {
@@ -1831,4 +1853,136 @@ test_violation_member_form_still_requires_governance_actions if {
 	some a in governance_actions
 	statements := [s | some s in valid_statements; not s == governance_deny]
 	fixture.has(denied_06(a), member_messages_for(without(world(statements), governance_policy_address), decl))
+}
+
+# 作成時から最終の Key Policy を持つ鍵（層の宣言 inline_owned_modules の addresses）は、鍵の policy を Key Policy として対にする。その委任は
+# break-glass に限った回復の1文（PLAN-KMS-16）なので、apply の role の Deny を求めない（PLAN-APPLY-01）。
+owned_key_address := "module.state_backend.module.service_backend.aws_kms_key.state"
+
+owned_key_arn := "arn:aws:kms:ap-northeast-1:111111111111:key/0000aaaa-0000-0000-0000-000000000003"
+
+owned_key_rc := res("aws_kms_key", sprintf("%s", [replace_index(owned_key_address)]), {
+	"arn": owned_key_arn, "id": "owned-id", "key_id": "owned-kid",
+	"policy": json.marshal({"Version": "2012-10-17", "Statement": [{
+		"Effect": "Allow",
+		"Principal": {"AWS": "arn:aws:iam::111111111111:root"},
+		"Action": ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:PutKeyPolicy"],
+		"Resource": "*",
+		"Condition": {"ArnEquals": {"aws:PrincipalArn": "arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"}},
+	}]}),
+})
+
+replace_index(address) := regex.replace(address, `\.module\.service_backend\.`, ".module.service_backend[0].")
+
+owned_modules := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [owned_key_address]}}}}
+
+owned_messages_with(rcs, owned) := {m | some m in messages_for(rcs, decl) with data.layer_decl as fixture.layer_decl_owning(owned); contains(m, "service_backend")}
+
+owned_messages(owned) := owned_messages_with(array.concat(world(valid_statements), [owned_key_rc]), owned)
+
+test_pass_owned_key_paired_with_own_policy if {
+	count(owned_messages(owned_modules)) == 0
+}
+
+test_violation_owned_key_without_declaration if {
+	some m in owned_messages({})
+	startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend[0].aws_kms_key.state の Key Policy")
+	contains(m, "が 0 件")
+}
+
+test_violation_sibling_key_policy_of_owned_key if {
+	# 同じ module に aws_kms_key_policy を置いても、宣言した鍵の対にしない。鍵の側は自分の policy と組のまま、置いた Key Policy は
+	# 組の鍵が無いとして落ちる（重ね書きは HCL の LY307 も落とす）。
+	sibling := json.patch(key_policy, [{"op": "replace", "path": "/address", "value": "module.state_backend.module.service_backend[0].aws_kms_key_policy.this"}])
+	msgs := owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, sibling]), owned_modules)
+	count({m | some m in msgs; startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend")}) == 0
+	some m in msgs
+	startswith(m, "[PLAN-APPLY-00] p.json: Key Policy module.state_backend.module.service_backend[0].aws_kms_key_policy.this と同じ module の下の鍵が 0 件")
+}
+
+test_violation_owned_key_unknown_policy if {
+	# 宣言した鍵の policy が読めなければ、組が無いとして落ちる。
+	k := json.patch(owned_key_rc, [{"op": "replace", "path": "/change/after/policy", "value": "not json"}])
+	some m in owned_messages_with(array.concat(world(valid_statements), [k]), owned_modules)
+	startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend[0].aws_kms_key.state の Key Policy")
+}
+
+test_violation_owned_key_policy_without_delegation if {
+	# 読める文書で委任が0件なら、組は保ったまま、委任が無いことで落ちる。
+	k := json.patch(owned_key_rc, [{"op": "replace", "path": "/change/after/policy", "value": json.marshal({"Version": "2012-10-17", "Statement": [{"Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::111111111111:role/x"}, "Action": "kms:DescribeKey", "Resource": "*"}]})}])
+	msgs := owned_messages_with(array.concat(world(valid_statements), [k]), owned_modules)
+	count({m | some m in msgs; startswith(m, "[PLAN-APPLY-00] 鍵 module.state_backend.module.service_backend")}) == 0
+	sprintf("[PLAN-APPLY-00] p.json: %s に、アカウントへの委任の Allow（Principal の AWS が :root の ARN）がありません", [replace_index(owned_key_address)]) in msgs
+}
+
+owned_second_address := "module.state_backend.module.service_backend.aws_kms_key.output"
+
+owned_second_rc := json.patch(owned_key_rc, [
+	{"op": "replace", "path": "/address", "value": replace_index(owned_second_address)},
+	{"op": "replace", "path": "/change/after/arn", "value": "arn:aws:kms:ap-northeast-1:111111111111:key/0000aaaa-0000-0000-0000-000000000004"},
+	{"op": "replace", "path": "/change/after/id", "value": "owned2-id"},
+	{"op": "replace", "path": "/change/after/key_id", "value": "owned2-kid"},
+])
+
+owned_two := {"aws_kms_key": {"policy": {"usecases/state-backend/internal/service-backend": {"reason": "fixture", "addresses": [owned_key_address, owned_second_address]}}}}
+
+test_pass_two_owned_keys_in_one_module if {
+	count(owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, owned_second_rc]), owned_two)) == 0
+}
+
+test_violation_one_of_two_owned_keys_unreadable if {
+	broken := json.patch(owned_second_rc, [{"op": "replace", "path": "/change/after/policy", "value": "not json"}])
+	msgs := {m | some m in owned_messages_with(array.concat(world(valid_statements), [owned_key_rc, broken]), owned_two); startswith(m, "[PLAN-APPLY-00] 鍵 ")}
+	msgs == {sprintf("[PLAN-APPLY-00] 鍵 %s の Key Policy（同じ module の下の aws_kms_key_policy か、inline_owned_modules の addresses の鍵の policy）が 0 件です（1件を期待）", [replace_index(owned_second_address)])}
+}
+
+# 払い出しの module の下の子は、その module を置く instance でだけ求める（kms_key_policy.provisioned から導く）。
+svc_child := "module.state_backend.module.service_backend[0].module.plan_output.aws_s3_bucket.this"
+
+svc_decl := with_child(svc_child, {"suffixes": ["/*"]})
+
+missing_child(rcs) := {m | some m in messages_for(rcs, svc_decl); m == sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [svc_child])}
+
+test_pass_provisioned_child_absent_without_module if {
+	count(missing_child(world(valid_statements))) == 0
+}
+
+test_violation_provisioned_child_absent_with_module if {
+	# 存在の印は宣言した子（s3 の Bucket）とその Deny を持つ正常な形にし、宣言した plan_output の子だけを欠かせる。
+	d := with_bootstrap({"children": object.union(bootstrap.children, {
+		"module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this": {"suffixes": ["/*"]},
+		svc_child: {"suffixes": ["/*"]},
+	})})
+	other := res("aws_s3_bucket", "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", {"arn": "arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an", "id": "svc-id"})
+	s := array.concat(valid_statements, [{"Effect": "Deny", "Action": "*", "Resource": ["arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an/*"]}])
+	msgs := {m | some m in messages_for(array.concat(world(s), [other]), d); contains(m, "service_backend")}
+	msgs == {sprintf("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の %s が入力にありません", [svc_child])}
+}
+
+test_violation_unprovisioned_child_absent if {
+	# 払い出しの module の外の子は、従来どおり入力に無ければ落ちる。
+	d := with_child("module.state_backend.module.extra.aws_s3_bucket.this", {"suffixes": ["/*"]})
+	fixture.has("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の module.state_backend.module.extra.aws_s3_bucket.this が入力にありません", messages_for(world(valid_statements), d))
+}
+
+svc_bucket_arn := "arn:aws:s3:::tabp-svc-admin-tfstate-111111111111-ap-northeast-1-an"
+
+svc_bucket_rc := res("aws_s3_bucket", "module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", {"arn": svc_bucket_arn, "id": "svc-id"})
+
+svc_child_decl := with_child("module.state_backend.module.service_backend[0].module.s3.aws_s3_bucket.this", {"suffixes": ["/*"]})
+
+strict_msg(arn) := sprintf("[PLAN-APPLY-03] apply の role %q が、%s へのすべての Action（*）を条件なしの Deny で拒んでいません", [apply_policy_address, arn])
+
+test_violation_provisioned_bucket_read_not_denied if {
+	s := array.concat(valid_statements, [{"Effect": "Deny", "NotAction": ["s3:GetObject", "s3:ListBucket"], "Resource": [svc_bucket_arn, sprintf("%s/*", [svc_bucket_arn])]}])
+	msgs := messages_for(array.concat(world(s), [svc_bucket_rc]), svc_child_decl)
+	strict_msg(svc_bucket_arn) in msgs
+	strict_msg(sprintf("%s/*", [svc_bucket_arn])) in msgs
+}
+
+test_pass_provisioned_bucket_all_denied if {
+	s := array.concat(valid_statements, [{"Effect": "Deny", "Action": "*", "Resource": [svc_bucket_arn, sprintf("%s/*", [svc_bucket_arn])]}])
+	msgs := messages_for(array.concat(world(s), [svc_bucket_rc]), svc_child_decl)
+	not strict_msg(svc_bucket_arn) in msgs
+	not strict_msg(sprintf("%s/*", [svc_bucket_arn])) in msgs
 }

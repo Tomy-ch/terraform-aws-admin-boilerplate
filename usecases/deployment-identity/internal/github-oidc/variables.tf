@@ -93,6 +93,20 @@ variable "ec2_report" {
   default = null
 }
 
+variable "organization" {
+  description = "組織 ID と、Root・管理アカウント・メンバーアカウント・OU・policy の ARN と、policy の型の集合。管理アカウントでだけ渡す。"
+  type = object({
+    id                       = string
+    root_arn                 = string
+    management_account_arn   = string
+    member_account_arns      = map(string)
+    organizational_unit_arns = map(string)
+    policy_arns              = map(string)
+    policy_types             = set(string)
+  })
+  default = null
+}
+
 variable "management_account_id" {
   description = "管理アカウントの ID。メンバーアカウントで、共有のアカウントの ID の一覧の parameter を完全な ARN で読む。null なら読みを与えない。env が security のときは、組織の trail の ARN を組むので必ず渡す。"
   type        = string
@@ -130,4 +144,13 @@ variable "replica_prefixes" {
     condition     = alltrue([for ka, a in var.replica_prefixes : alltrue([for kb, b in var.replica_prefixes : ka == kb || !startswith(a, b)])])
     error_message = "replica_prefixes の接頭辞は、互いの前方一致にしないでください（同じ値も受けません）。"
   }
+}
+
+variable "audit_evidence_sources" {
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元。config_account_ids は AWS Config が配信するアカウントの ID、guardduty_finding_account_ids は GuardDuty が書き出す finding の所属アカウントの ID の集合（委任管理者を含む）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が log-archive のときは必須で、ほかの env では渡さない。"
+  type = object({
+    config_account_ids            = set(string)
+    guardduty_finding_account_ids = set(string)
+  })
+  default = null
 }

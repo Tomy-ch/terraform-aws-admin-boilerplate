@@ -20,6 +20,11 @@ output "governance_read_policy" {
   value       = one(aws_iam_policy.governance_read[*].policy)
 }
 
+output "governance_read_3_policy" {
+  description = "管理アカウントの plan と apply-identity の role が共有する、委任管理者の指定と既存の組織の構成物の読み取りの customer managed policy の文書（JSON）。管理アカウントの外では null。"
+  value       = one(aws_iam_policy.governance_read_3[*].policy)
+}
+
 output "oidc_provider_arn" {
   description = "GitHub Actions の OIDC provider の ARN。"
   # 作成の plan でも、この出力と workload root が組んだ ARN を照らせること（ADR-0102 決定16）。
@@ -27,7 +32,7 @@ output "oidc_provider_arn" {
 }
 
 output "permissions_boundary_arns" {
-  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（usecase の名前を key にした map）。"
+  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty で、移行の間は旧い audit-evidence も持つ）。"
   # 名前から組み、policy の作成を待つ。
   value = { for k, p in aws_iam_policy.boundary : k => local.boundary_policy_arns[k] if p.name == local.boundary_policy_names[k] }
 }
@@ -78,4 +83,12 @@ output "workload_policies" {
     "apply-workload-3"          = aws_iam_policy.workload_3.policy
     "boundary-ops-notification" = aws_iam_policy.boundary["ops-notification"].policy
   }
+}
+
+output "organization_policy_attach_role_arn" {
+  description = "組織の policy を付け外す role（apply-identity）の ARN。その権限を持つ統制の policy の本文の更新と role への付与の後に決まる。organization を受けないときは null。"
+  value       = var.organization == null ? null : local.role_arns["apply_identity"]
+
+  # 受け手の policy の付けを、統制の policy の本文の更新と付与の後に置く（deployment-identity/ADR-0201 決定4）。
+  depends_on = [aws_iam_policy.governance_6, aws_iam_role_policy_attachment.governance_6]
 }

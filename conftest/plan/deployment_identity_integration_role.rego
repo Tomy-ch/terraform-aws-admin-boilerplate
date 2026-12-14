@@ -16,7 +16,7 @@ tags := object.get(di, "replica_tags", null)
 
 # 検証の role の文を customer managed policy に置く usecase と、その頁の数（決定7・21）。検証の role の複製の文は、どの usecase のものも
 # customer managed policy に置く。
-managed_pages := {"state-backend": 1, "audit-evidence": 3, "private-aws-access": 2, "image-registry": 1, "ops-notification": 2, "security-tooling": 2}
+managed_pages := {"state-backend": 1, "audit-evidence": 4, "private-aws-access": 2, "image-registry": 1, "ops-notification": 3, "security-tooling": 2}
 
 # 検証の role に文を置かない usecase。文は専用の role に在る（決定25。plan.deployment_identity_integration_config_role が見る）。
 dedicated := {"account-baseline"}
@@ -558,6 +558,36 @@ repository_listing(s) if {
 	unconditioned(s)
 }
 
+# repository/* を Resource に持つ文は、inline policy と頁を通して、image-registry の頁の ListRepositories の1文だけ（決定13）。
+# Sid や Action で拾うと、別の文が repository/* を持つ形を数え漏らすので、Resource で拾う。
+listing_holders := array.concat(
+	[{"address": cfg.policy, "statement": s} | some s in statements; repository_listing_arn in resources(s)],
+	[{"address": pg.address, "statement": s} | some pg in pages; some s in page_statements(pg.address); repository_listing_arn in resources(s)],
+)
+
+registry_listing_page := [pg.address | some pg in pages; pg.usecase == "image-registry"; pg.index == 0]
+
+listing_holders_ok if {
+	count(registry_listing_page) == 0
+	count(listing_holders) == 0
+}
+
+listing_holders_ok if {
+	count(listing_holders) == 1
+	some h in listing_holders
+	[h.address] == registry_listing_page
+	h.statement.Sid == "ListRepositories"
+	h.statement.Effect == "Allow"
+	repository_listing(h.statement)
+}
+
+deny contains msg if {
+	is_string(project)
+	is_string(repository_listing_arn)
+	not listing_holders_ok
+	msg := sprintf("[PLAN-INTEG-04] %s: region の repository/* を Resource に持つ文が、image-registry の頁の ListRepositories の1文だけではありません（%d 文）", [cfg.policy, count(listing_holders)])
+}
+
 deny contains msg if {
 	is_string(project)
 	some s in allows
@@ -658,16 +688,22 @@ read_tag_condition(u, prefix) := {
 	is_string(prefix)
 }
 
-# iam:TagRole の条件。要求の tag の対に、付ける先の role の資源の tag の対の IfExists を重ねる。
-tag_role_condition(u, prefix) := object.union(request_tag_condition(u, prefix), read_tag_condition(u, prefix))
+# 作成に伴う tag 付けの候補の条件（決定13 の改定候補）。要求の tag の対と key の閉じに、資源の tag の対の必須を重ねる。
+create_tag_condition(u, prefix) := object.union(request_tag_condition(u, prefix), resource_tag_condition(u, prefix))
 
-# 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件は必須、run と usecase の tag の対はその usecase の値の IfExists。
+# 既存の鍵の管理と alias 操作の鍵の側の条件（決定23）。鍵の4条件と、run と usecase の tag の対はその usecase の値で必須。
 owned_key_condition(u, prefix) := object.union(
 	{"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}},
-	read_tag_condition(u, prefix),
+	resource_tag_condition(u, prefix),
 )
 
-key_manage_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+key_manage_actions := ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+
+# CreateKey の Tags が要する kms:TagResource の条件（決定13 の改定候補）。鍵の4条件と、作成に伴う tag 付けの候補の条件。
+create_key_condition(u, prefix) := object.union(
+	{"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}},
+	create_tag_condition(u, prefix),
+)
 
 role_read_actions := ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags"]
 
@@ -890,11 +926,12 @@ page_expected("state-backend", 0, prefix) := {
 	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [b]) | some b in buckets], {}),
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s*-%s-%s", [partition, region, account, prefix, cfg.env, n]) | some n in ["tfstate", "tfoutput"]], {}),
 	statement(key_manage_actions, [key_arn], owned_key_condition("state-backend", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("state-backend", prefix)),
 	statement(["kms:UntagResource"], [key_arn], object.union(owned_key_condition("state-backend", prefix), {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:replica-test-probe"]}, "Null": {"aws:TagKeys": "false"}})),
 	statement(["iam:CreateRole"], [role_resource], {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
 	statement(["iam:DeleteRole"], [role_resource], resource_tag_condition("state-backend", prefix)),
 	statement(role_read_actions, [role_resource], read_tag_condition("state-backend", prefix)),
-	statement(["iam:TagRole"], [role_resource], tag_role_condition("state-backend", prefix)),
+	statement(["iam:TagRole"], [role_resource], create_tag_condition("state-backend", prefix)),
 } if {
 	buckets := [sprintf("arn:%s:s3:::%s*-%s-%s-%s-%s-an", [partition, prefix, cfg.env, n, account, region]) | some n in ["tfstate", "tfplan", "tfapply"]]
 	role_resource := sprintf("arn:%s:iam::%s:role/%s*-%s-ci-*", [partition, account, prefix, cfg.env])
@@ -912,7 +949,7 @@ page_expected("audit-evidence", 0, prefix) := {
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s%s", [partition, region, account, name, n]) | some n in ["", "-access-log"]], {}),
 	statement(["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"], roles, {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
 	statement(role_read_actions, roles, read_tag_condition("audit-evidence", prefix)),
-	statement(["iam:TagRole"], roles, tag_role_condition("audit-evidence", prefix)),
+	statement(["iam:TagRole"], roles, create_tag_condition("audit-evidence", prefix)),
 	statement(["iam:PassRole"], [roles[0]], {"StringEquals": {"iam:PassedToService": "s3.amazonaws.com"}}),
 } if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
@@ -936,12 +973,12 @@ page_expected("audit-evidence", 1, prefix) := ({
 		"StringLike": {sprintf("aws:RequestTag/%s", [tags.run]): sprintf("%s*", [prefix])},
 		"StringEquals": {sprintf("aws:RequestTag/%s", [tags.usecase]): "audit-evidence"},
 	}),
-	statement(["logs:TagResource"], [sprintf("%s:delivery:*", [logs])], request_tag_condition("audit-evidence", prefix)),
+	statement(["logs:TagResource"], [sprintf("%s:delivery:*", [logs])], create_tag_condition("audit-evidence", prefix)),
 	statement(["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"], deliveries, {
 		"StringLike": {sprintf("aws:ResourceTag/%s", [tags.run]): sprintf("%s*", [prefix])},
 		"StringEquals": {sprintf("aws:ResourceTag/%s", [tags.usecase]): "audit-evidence"},
 	}),
-} | {statement(["logs:DescribeResourcePolicies"], ["*"], {}), statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {})}) | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeDeliverySources", "logs:DescribeDeliveryDestinations"]} if {
+} | {statement(["logs:DescribeResourcePolicies"], ["*"], {})}) | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["logs:PutResourcePolicy", "logs:DeleteResourcePolicy", "logs:DescribeDeliverySources", "logs:DescribeDeliveryDestinations"]} if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	buckets := [sprintf("arn:%s:s3:::%s%s-%s-%s-an", [partition, name, n, account, region]) | some n in ["", "-cfg"]]
 	logs := sprintf("arn:%s:logs:%s:%s", [partition, region, account])
@@ -953,18 +990,15 @@ page_expected("audit-evidence", 1, prefix) := ({
 }
 
 page_expected("audit-evidence", 2, prefix) := {
-	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(request_tag_condition("audit-evidence", prefix), {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])}})),
-	statement(["cloudwatch:DeleteAlarms"], alarms, resource_tag_condition("audit-evidence", prefix)),
-	statement(["cloudwatch:ListTagsForResource"], alarms, read_tag_condition("audit-evidence", prefix)),
-	statement(key_manage_actions, [key_arn], owned_key_condition("audit-evidence", prefix)),
-	statement(["logs:CreateLogGroup", "logs:TagResource"], log_groups, request_tag_condition("audit-evidence", prefix)),
-	statement(["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], log_groups, resource_tag_condition("audit-evidence", prefix)),
-	statement(["logs:ListTagsForResource"], log_groups, read_tag_condition("audit-evidence", prefix)),
+	statement(["cloudwatch:PutMetricAlarm"], alarms, object.union(request_tag_condition("audit-evidence", prefix), {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])}})),
+	statement(["logs:CreateLogGroup"], log_groups, request_tag_condition("audit-evidence", prefix)),
+	statement(["cloudwatch:TagResource", "logs:TagResource"], array.concat(alarms, log_groups), create_tag_condition("audit-evidence", prefix)),
 	statement(["logs:DescribeLogGroups"], ["*"], {}),
 	statement(["cloudtrail:AddTags", "cloudtrail:CreateTrail"], [trail], request_tag_condition("audit-evidence", prefix)),
-	statement(["cloudtrail:DeleteTrail", "cloudtrail:StartLogging"], [trail], resource_tag_condition("audit-evidence", prefix)),
-	statement(["cloudtrail:GetTrailStatus", "cloudtrail:ListTags"], [trail], read_tag_condition("audit-evidence", prefix)),
 	statement(["cloudtrail:DescribeTrails"], ["*"], {}),
+	statement(["cloudwatch:DescribeAlarms"], [alarm_listing_arn], {}),
+	statement(["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], monitors, resource_tag_condition("audit-evidence", prefix)),
+	statement(["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"], monitors, read_tag_condition("audit-evidence", prefix)),
 } if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	log_group := sprintf("arn:%s:logs:%s:%s:log-group:%s-access-log", [partition, region, account, name])
@@ -975,25 +1009,36 @@ page_expected("audit-evidence", 2, prefix) := {
 		sprintf("%s-cfg-replication-failed", [name]),
 		sprintf("%s-cfg-replication-delayed", [name]),
 	]]
+	monitors := array.concat(array.concat(alarms, log_groups), [trail])
+}
+
+page_expected("audit-evidence", 3, prefix) := {
+	statement(key_manage_actions, [key_arn], owned_key_condition("audit-evidence", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("audit-evidence", prefix)),
 }
 
 # private-aws-access の複製の頁（決定23 の private-aws-access の項。頁の割り方は policies.tf の private_access_integration_pages）。
 page_expected("private-aws-access", 0, prefix) := {statement([a], [ec2_arn(t)], create_condition(a, req)) | some a, t in ec2_create_types} | {
 	statement(ec2_resource_tag_actions, ec2_arns(ec2_parent_types), resource_tag_condition("private-aws-access", prefix)),
 	statement(["ec2:CreateTags"], ec2_arns(ec2_types), object.union(req, {"StringEquals": object.union(req.StringEquals, {"ec2:CreateAction": sort([a | some a in ec2_create_names])})})),
+	statement(["cloudwatch:TagResource", "sns:TagResource"], array.concat([private_access_topic(prefix)], private_access_alarms(prefix)), create_tag_condition("private-aws-access", prefix)),
 } if {
 	req := request_tag_condition("private-aws-access", prefix)
 }
+
+private_access_topic(prefix) := sprintf("arn:%s:sns:%s:%s:%s*-%s-vpce-notify", [partition, region, account, prefix, cfg.env])
+
+private_access_alarms(prefix) := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s*-%s-vpce-%s-packets-dropped", [partition, region, account, prefix, cfg.env, n]) | some n in ["ecr-api", "ecr-dkr", "logs", "secretsmanager"]]
 
 create_condition(a, req) := req if a != "ec2:CreateVpcEndpoint"
 
 create_condition("ec2:CreateVpcEndpoint", req) := object.union(req, {"StringEquals": object.union(req.StringEquals, {"ec2:VpceServiceName": ec2_endpoint_services})})
 
 page_expected("private-aws-access", 1, prefix) := {
-	statement(["sns:CreateTopic", "sns:TagResource"], [topic], req),
+	statement(["sns:CreateTopic"], [topic], req),
 	statement(["sns:DeleteTopic", "sns:SetTopicAttributes"], [topic], resource_tag_condition("private-aws-access", prefix)),
 	statement(["sns:GetTopicAttributes", "sns:ListTagsForResource"], [topic], read_tag_condition("private-aws-access", prefix)),
-	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(req, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": topic}})),
+	statement(["cloudwatch:PutMetricAlarm"], alarms, object.union(req, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": topic}})),
 	statement(["cloudwatch:DeleteAlarms"], alarms, resource_tag_condition("private-aws-access", prefix)),
 	statement(["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], alarms, read_tag_condition("private-aws-access", prefix)),
 } | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in [
@@ -1001,13 +1046,13 @@ page_expected("private-aws-access", 1, prefix) := {
 	"ec2:DescribeSecurityGroups", "ec2:DescribeSubnets", "ec2:DescribeVpcEndpointServices", "ec2:DescribeVpcEndpoints", "ec2:DescribeVpcs", "sns:ListTopics",
 ]} if {
 	req := request_tag_condition("private-aws-access", prefix)
-	name := sprintf("%s*-%s-vpce", [prefix, cfg.env])
-	topic := sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])
-	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s-%s-packets-dropped", [partition, region, account, name, n]) | some n in ["ecr-api", "ecr-dkr", "logs", "secretsmanager"]]
+	topic := private_access_topic(prefix)
+	alarms := private_access_alarms(prefix)
 }
 
 page_expected("image-registry", 0, prefix) := {
-	statement(["ecr:CreateRepository", "ecr:TagResource"], [repositories], request_tag_condition("image-registry", prefix)),
+	statement(["ecr:CreateRepository"], [repositories], request_tag_condition("image-registry", prefix)),
+	statement(["ecr:TagResource"], [repositories], create_tag_condition("image-registry", prefix)),
 	statement(
 		[
 			"ecr:DeleteLifecyclePolicy", "ecr:DeleteRepository", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability",
@@ -1015,14 +1060,15 @@ page_expected("image-registry", 0, prefix) := {
 		],
 		[repositories], resource_tag_condition("image-registry", prefix),
 	),
-	statement(["ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
+	statement(["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], [repositories], read_tag_condition("image-registry", prefix)),
 	statement(["ecr:DescribeRepositories"], [repository_listing_arn], {}),
-	statement(["ecr:BatchDeleteImage", "ecr:PutImage"], [repositories], {}),
+	statement(["ecr:BatchDeleteImage", "ecr:PutImage"], [repositories], resource_tag_condition("image-registry", prefix)),
 	statement(["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles], {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
 	statement(role_read_actions, [roles], read_tag_condition("image-registry", prefix)),
-	statement(["iam:TagRole"], [roles], tag_role_condition("image-registry", prefix)),
+	statement(["iam:TagRole"], [roles], create_tag_condition("image-registry", prefix)),
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s*-%s-ecr", [partition, region, account, prefix, cfg.env])], {}),
 	statement(key_manage_actions, [key_arn], owned_key_condition("image-registry", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("image-registry", prefix)),
 	statement(["kms:ListGrants"], [key_arn], owned_key_condition("image-registry", prefix)),
 	statement(["kms:RetireGrant"], [key_arn], {"StringEquals": {"kms:ViaService": sprintf("ecr.%s.amazonaws.com", [region])}}),
 } if {
@@ -1046,19 +1092,12 @@ ops_list_regions := {"StringEquals": {"aws:RequestedRegion": ops_regions}}
 # provider のリージョンの ARN と、us-east-1 を持つ partition では us-east-1 の ARN。
 ops_arns(regional, east) := array.concat([regional], [east | some _ in ops_east_regions])
 
-page_expected("ops-notification", 0, prefix) := ({
-	statement(["sns:CreateTopic", "sns:TagResource"], topics, request_tag_condition("ops-notification", prefix)),
-	statement(["sns:DeleteTopic", "sns:SetTopicAttributes"], topics, resource_tag_condition("ops-notification", prefix)),
-	statement(["sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], topics, read_tag_condition("ops-notification", prefix)),
-	statement(
-		["kms:CreateAlias", "kms:DeleteAlias"],
-		ops_arns(sprintf("arn:%s:kms:%s:%s:alias/%s-notification", [partition, region, account, name]), sprintf("arn:%s:kms:%s:%s:alias/%s-notification-us-east-1", [partition, ops_east, account, name])),
-		{},
-	),
-	statement(key_manage_actions, [key_arn], owned_key_condition("ops-notification", prefix)),
-	statement(["scheduler:CreateScheduleGroup", "scheduler:TagResource"], groups, request_tag_condition("ops-notification", prefix)),
-	statement(["scheduler:DeleteScheduleGroup"], groups, resource_tag_condition("ops-notification", prefix)),
-	statement(["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], groups, read_tag_condition("ops-notification", prefix)),
+page_expected("ops-notification", 0, prefix) := {
+	statement(["sns:CreateTopic"], topics, request_tag_condition("ops-notification", prefix)),
+	statement(["scheduler:TagResource", "sns:TagResource"], array.concat(topics, groups), create_tag_condition("ops-notification", prefix)),
+	statement(["scheduler:DeleteScheduleGroup", "sns:DeleteTopic", "sns:SetTopicAttributes"], array.concat(topics, groups), resource_tag_condition("ops-notification", prefix)),
+	statement(["scheduler:GetScheduleGroup", "scheduler:ListTagsForResource", "sns:GetTopicAttributes", "sns:ListSubscriptionsByTopic", "sns:ListTagsForResource"], array.concat(topics, groups), read_tag_condition("ops-notification", prefix)),
+	statement(["scheduler:CreateScheduleGroup"], groups, request_tag_condition("ops-notification", prefix)),
 	statement(
 		["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"],
 		ops_arns(
@@ -1067,12 +1106,8 @@ page_expected("ops-notification", 0, prefix) := ({
 		),
 		{},
 	),
-} | {statement([a], ["*"], ops_list_regions) | some a in ["sns:ListTopics", "sns:ListSubscriptions", "scheduler:ListScheduleGroups", "scheduler:ListSchedules"]}) | {s |
-	some _ in ops_east_regions
-	some s in [statement(array.concat(key_manage_actions, ["kms:DescribeKey", "kms:ListResourceTags"]), [east_key], owned_key_condition("ops-notification", prefix))]
-} if {
+} | {statement([a], ["*"], ops_list_regions) | some a in ["sns:ListTopics", "sns:ListSubscriptions", "scheduler:ListScheduleGroups", "scheduler:ListSchedules"]} if {
 	name := sprintf("%s*-%s-ops", [prefix, cfg.env])
-	east_key := sprintf("arn:%s:kms:%s:%s:key/*", [partition, ops_east, account])
 	topics := ops_arns(sprintf("arn:%s:sns:%s:%s:%s-notification", [partition, region, account, name]), sprintf("arn:%s:sns:%s:%s:%s-notification-us-east-1", [partition, ops_east, account, name]))
 	groups := ops_arns(sprintf("arn:%s:scheduler:%s:%s:schedule-group/%s-heartbeat", [partition, region, account, name]), sprintf("arn:%s:scheduler:%s:%s:schedule-group/%s-us-east-1", [partition, ops_east, account, name]))
 }
@@ -1083,14 +1118,30 @@ page_expected("ops-notification", 1, prefix) := {
 	statement(["iam:CreateRole", "iam:DeleteRole"], roles, bounded),
 	statement(["iam:DeleteRolePolicy", "iam:PutRolePolicy"], [roles[0]], bounded),
 	statement(role_read_actions, roles, read_tag_condition("ops-notification", prefix)),
-	statement(["iam:TagRole"], roles, tag_role_condition("ops-notification", prefix)),
+	statement(["iam:TagRole"], roles, create_tag_condition("ops-notification", prefix)),
 	statement(["iam:AttachRolePolicy", "iam:DetachRolePolicy"], [roles[1]], {"ArnLike": {"iam:PolicyARN": read_policy}, "StringEquals": {"iam:PermissionsBoundary": boundary_arn}}),
-	statement(["iam:CreatePolicy", "iam:TagPolicy"], [read_policy], request_tag_condition("ops-notification", prefix)),
+	statement(["iam:CreatePolicy"], [read_policy], request_tag_condition("ops-notification", prefix)),
+	statement(["iam:TagPolicy"], [read_policy], create_tag_condition("ops-notification", prefix)),
 	statement(["iam:DeletePolicy"], [read_policy], resource_tag_condition("ops-notification", prefix)),
 	statement(["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyVersions"], [read_policy], read_tag_condition("ops-notification", prefix)),
 	statement(["iam:ListPolicies"], ["*"], {}),
 	statement(["iam:PassRole"], [roles[0]], {"StringEquals": {"iam:PassedToService": "scheduler.amazonaws.com"}}),
 	statement(["iam:PassRole"], [roles[1]], {"StringEquals": {"iam:PassedToService": "chatbot.amazonaws.com"}}),
+} if {
+	name := sprintf("%s*-%s-ops", [prefix, cfg.env])
+	roles := [sprintf("arn:%s:iam::%s:role/%s-%s", [partition, account, name, n]) | some n in ["heartbeat", "chat"]]
+	read_policy := sprintf("arn:%s:iam::%s:policy/%s-chat-read", [partition, account, name])
+	bounded := {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}
+}
+
+page_expected("ops-notification", 2, prefix) := {
+	statement(key_manage_actions, [key_arn], owned_key_condition("ops-notification", prefix)),
+	statement(["kms:TagResource"], ops_arns(key_arn, east_key), create_key_condition("ops-notification", prefix)),
+	statement(
+		["kms:CreateAlias", "kms:DeleteAlias"],
+		ops_arns(sprintf("arn:%s:kms:%s:%s:alias/%s-notification", [partition, region, account, name]), sprintf("arn:%s:kms:%s:%s:alias/%s-notification-us-east-1", [partition, ops_east, account, name])),
+		{},
+	),
 	statement(["iam:GetRole"], [sprintf("arn:%s:iam::%s:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot", [partition, account])], {}),
 	statement(["chatbot:CreateSlackChannelConfiguration"], ["*"], {
 		"StringLike": {sprintf("aws:RequestTag/%s", [tags.run]): sprintf("%s*", [prefix])},
@@ -1099,50 +1150,59 @@ page_expected("ops-notification", 1, prefix) := {
 	statement(["chatbot:TagResource"], [chat], request_tag_condition("ops-notification", prefix)),
 	statement(["chatbot:DeleteSlackChannelConfiguration", "chatbot:UpdateSlackChannelConfiguration"], [chat], resource_tag_condition("ops-notification", prefix)),
 	statement(["chatbot:DescribeSlackChannelConfigurations"], ["*"], {}),
+} | {s |
+	some _ in ops_east_regions
+	some s in [statement(array.concat(key_manage_actions, ["kms:DescribeKey", "kms:ListResourceTags"]), [east_key], owned_key_condition("ops-notification", prefix))]
 } if {
 	name := sprintf("%s*-%s-ops", [prefix, cfg.env])
-	roles := [sprintf("arn:%s:iam::%s:role/%s-%s", [partition, account, name, n]) | some n in ["heartbeat", "chat"]]
-	read_policy := sprintf("arn:%s:iam::%s:policy/%s-chat-read", [partition, account, name])
-	bounded := {"StringEquals": {"iam:PermissionsBoundary": boundary_arn}}
+	east_key := sprintf("arn:%s:kms:%s:%s:key/*", [partition, ops_east, account])
 	chat := sprintf("arn:%s:chatbot::%s:chat-configuration/slack-channel/%s-chat", [partition, account, name])
 }
 
 # security-tooling の頁は deployment-identity/ADR-0201 決定23を参照。
 page_expected("security-tooling", 0, prefix) := {
-	statement(["events:PutRule", "events:TagResource"], [rule], req),
+	statement(["events:PutRule"], [rule], req),
 	statement(["events:PutTargets"], [rule], {"ForAllValues:ArnLike": {"events:TargetArn": [topic]}, "Null": {"events:TargetArn": "false"}}),
-	statement(["sqs:CreateQueue", "sqs:TagQueue"], [queue], req),
-	statement(["sns:CreateTopic", "sns:TagResource"], [topic], req),
-	statement(["cloudwatch:PutMetricAlarm", "cloudwatch:TagResource"], alarms, object.union(req, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": topic}})),
+	statement(["sqs:CreateQueue"], [queue], req),
+	statement(["sns:CreateTopic"], [topic], req),
+	statement(["cloudwatch:PutMetricAlarm"], alarms, object.union(req, {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": topic}})),
 	statement(
 		["cloudwatch:DeleteAlarms", "events:DeleteRule", "events:RemoveTargets", "sns:DeleteTopic", "sns:SetTopicAttributes", "sqs:DeleteQueue", "sqs:SetQueueAttributes"],
 		array.concat([rule, queue, topic], alarms), resource_tag_condition("security-tooling", prefix),
 	),
-	statement(
-		[
-			"cloudwatch:ListTagsForResource", "events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource",
-			"sqs:GetQueueAttributes", "sqs:ListQueueTags",
-		],
-		array.concat([rule, queue, topic], alarms), read_tag_condition("security-tooling", prefix),
-	),
+	statement(["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule", "sns:GetTopicAttributes", "sns:ListTagsForResource", "sqs:GetQueueAttributes", "sqs:ListQueueTags"], [rule, queue, topic], read_tag_condition("security-tooling", prefix)),
+	statement(["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], alarms, read_tag_condition("security-tooling", prefix)),
 } | {statement([a], ["*"], {"StringEquals": {"aws:RequestedRegion": region}}) | some a in ["events:ListRules", "sqs:ListQueues"]} if {
 	req := request_tag_condition("security-tooling", prefix)
-	name := sprintf("%s*-security-sec-guardduty", [prefix])
-	notification := sprintf("%s*-security-ops-notification", [prefix])
-	rule := sprintf("arn:%s:events:%s:%s:rule/%s", [partition, region, account, name])
-	queue := sprintf("arn:%s:sqs:%s:%s:%s-dlq", [partition, region, account, name])
-	topic := sprintf("arn:%s:sns:%s:%s:%s", [partition, region, account, notification])
-	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s-%s", [partition, region, account, name, n]) | some n in ["failed", "dlq-sent", "dlq-failed", "success-rate"]]
+	[rule, queue, topic] := array.slice(security_tooling_resources(prefix), 0, 3)
+	alarms := array.slice(security_tooling_resources(prefix), 3, 7)
 }
+
+# security-tooling の複製の rule・queue・Topic・4つの alarm の ARN（この順）。
+security_tooling_resources(prefix) := array.concat(
+	[
+		sprintf("arn:%s:events:%s:%s:rule/%s*-security-sec-guardduty", [partition, region, account, prefix]),
+		sprintf("arn:%s:sqs:%s:%s:%s*-security-sec-guardduty-dlq", [partition, region, account, prefix]),
+		sprintf("arn:%s:sns:%s:%s:%s*-security-ops-notification", [partition, region, account, prefix]),
+	],
+	[sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s*-security-sec-guardduty-%s", [partition, region, account, prefix, n]) | some n in ["failed", "dlq-sent", "dlq-failed", "success-rate"]],
+)
 
 page_expected("security-tooling", 1, prefix) := {
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s", [partition, region, account, n]) | some n in [sprintf("%s*-security-ops-notification", [prefix]), sprintf("%s*-security-sec-guardduty-dlq", [prefix])]], {}),
 	statement(key_manage_actions, [key_arn], owned_key_condition("security-tooling", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("security-tooling", prefix)),
+	statement(["cloudwatch:TagResource", "events:TagResource", "sns:TagResource", "sqs:TagQueue"], security_tooling_resources(prefix), create_tag_condition("security-tooling", prefix)),
 }
 
 # inline policy の Allow は、usecase に依らない文とちょうど同じ。頁の文は頁ごとに比べる。全体の和で比べると、文を inline policy と
 # 頁の間、頁と頁の間で移しても通る。
-expected := common_expected
+# 検証の role だけが、aws の partition の instance で、us-east-1 の鍵を条件なしで読む（決定13 の R1、決定23 の ops-notification の KMS の項）。
+east_read_expected := {statement(["kms:DescribeKey", "kms:ListResourceTags"], [sprintf("arn:%s:kms:%s:%s:key/*", [partition, r, account])], {}) |
+	some r in ops_east_regions
+}
+
+expected := common_expected | east_read_expected
 
 has_expected(u, _) if u in dedicated
 
@@ -1378,4 +1438,50 @@ deny contains msg if {
 	some r in lib.as_array(attribute(c.rc, "roles"))
 	same_role(r)
 	msg := sprintf("[PLAN-INTEG-10] %s が、roles で検証の role（%s）に managed policy を付けています。頁は aws_iam_role_policy_attachment で付けます", [c.rc.address, role_name])
+}
+
+# --- 11: 鍵の metadata と tag の条件なしの読み取り（決定13 の R1） ---
+# inline policy と全頁を通じて、kms:DescribeKey・kms:ListResourceTags を条件なしで与える Allow は、provider の region の key/* の組と、
+# aws の partition の instance の us-east-1 の key/* の組の、ちょうどその文だけ。
+
+key_read_actions := {"kms:describekey", "kms:listresourcetags"}
+
+grants_key_read(s) if {
+	some a in actions(s)
+	some k in key_read_actions
+	glob.match(lower(a), [], k)
+}
+
+key_read_expected := {statement(["kms:DescribeKey", "kms:ListResourceTags"], [key_arn], {})} | east_read_expected
+
+unconditioned_key_reads := array.concat(
+	[{"address": cfg.policy, "statement": s} | some s in inline_allows; count(object.get(s, "Condition", {})) == 0; grants_key_read(s)],
+	[{"address": pg.address, "statement": s} |
+		some pg in pages
+		some s in page_statements(pg.address)
+		s.Effect == "Allow"
+		count(object.get(s, "Condition", {})) == 0
+		grants_key_read(s)
+	],
+)
+
+deny contains msg if {
+	expected_known
+	some h in unconditioned_key_reads
+	not normalized(h.statement) in key_read_expected
+	msg := sprintf("[PLAN-INTEG-11] %s: 鍵の metadata か tag の読み取りを条件なしで与える Allow の文（Sid %v）が、provider の region と（aws の partition では）us-east-1 の key/* の組ではありません", [h.address, object.get(h.statement, "Sid", "")])
+}
+
+# provider の region が us-east-1 の instance では2つの組が同じになるので、組の集合のほかに文の数を見る（Sid は見ない）。
+deny contains msg if {
+	expected_known
+	count(unconditioned_key_reads) != 1 + count(ops_east_regions)
+	msg := sprintf("[PLAN-INTEG-11] %s: 鍵の metadata か tag を条件なしで読む Allow の文が %d 文あります。provider の region の1文と、aws の partition では us-east-1 の1文が要ります", [cfg.policy, count(unconditioned_key_reads)])
+}
+
+deny contains msg if {
+	expected_known
+	some e in key_read_expected
+	not e in {normalized(h.statement) | some h in unconditioned_key_reads}
+	msg := sprintf("[PLAN-INTEG-11] %s: 鍵の metadata と tag を条件なしで読む文（Resource %v）がありません", [cfg.policy, sort([r | some r in e.resources])])
 }

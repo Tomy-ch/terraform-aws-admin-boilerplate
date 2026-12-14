@@ -47,6 +47,8 @@ type planPermOptions struct {
 	project string
 	region  string
 	detail  string
+	// allowDeferral は -allow-deferral。structureDecl.allowDeferral へ渡す。
+	allowDeferral bool
 }
 
 func parsePlanPermArgs(args []string) (planPermOptions, error) {
@@ -60,6 +62,7 @@ func parsePlanPermArgs(args []string) (planPermOptions, error) {
 	fs.StringVar(&o.project, "project", "", "")
 	fs.StringVar(&o.region, "region", "", "")
 	fs.StringVar(&o.detail, "detail", "", "")
+	fs.BoolVar(&o.allowDeferral, "allow-deferral", false, "")
 
 	if err := fs.Parse(args); err != nil {
 		return planPermOptions{}, xerrors.Wrap(errUsage, err.Error())
@@ -285,17 +288,19 @@ type rolePolicies struct {
 	managed    []string
 	unresolved string
 	deferred   string
+	// pending は、構造（structure.go）から本文を組んだときに除いた、作る組織の資源の ARN の要素の数。
+	pending int
 }
 
 // planDocuments は、CI の role ごとの文書。outputKey が真なら、出力の鍵の ARN を policy に持つ plan・apply・apply-identity の
 // role（deployment-identity/ADR-0201 決定3・5）の、plan で決まらない文書を決められない理由にせず deferred に残す
 // （roleDocuments）。plan は決まらない理由を持たないので、ほかの role の決まらない文書は今までどおり決められない。同じ role の
 // 集合を conftest/plan/state_backend_write_deny.rego の output_key_roles が持つ。
-func planDocuments(changes []planChange, n names, outputKey bool) map[string]rolePolicies {
+func planDocuments(changes []planChange, n names, outputKey bool, structures structureDecl) map[string]rolePolicies {
 	out := map[string]rolePolicies{}
 	for _, role := range n.ciRoles() {
 		holdsKey := role == n.plan || role == n.apply || role == n.applyIdentity
-		out[role] = roleDocuments(changes, n, n.roleName(role), outputKey && holdsKey)
+		out[role] = roleDocuments(changes, n, n.roleName(role), outputKey && holdsKey, structures)
 	}
 
 	return out
@@ -318,7 +323,7 @@ func only(changes []planChange, typ, key, roleName string) []planChange {
 // aws_iam_role_policies_exclusive の policy_names の数と、managed の数は policy_arns の数と突き合わせ、合わなければ
 // 決められない（ADR-0702 決定15）。outputKey が真なら、plan で決まらない文書は数に入れて deferred に残し、managed の名前も
 // 残す。削除・空・JSON として読めない文書は、outputKey によらず決められない。
-func roleDocuments(changes []planChange, n names, roleName string, outputKey bool) rolePolicies {
+func roleDocuments(changes []planChange, n names, roleName string, outputKey bool, structures structureDecl) rolePolicies {
 	exclusive := only(changes, typeRolePolicies, "role_name", roleName)
 	attachments := only(changes, typeRoleAttachments, "role_name", roleName)
 	inline := only(changes, typeRolePolicy, "role", roleName)
@@ -339,6 +344,9 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 		return c.typ == typeRolePolicy || (c.typ == typeManagedPolicy && c.owner("name") == n.roleName(n.applyIdentity+"-manage"))
 	}
 
+	created := createdOrganizationResources(changes)
+	pending := 0
+
 	document := func(c planChange) (string, string) {
 		if outputKey && c.after != nil && c.unknownAt("policy") && holdsKey(c) {
 			deferred = append(deferred, c.address)
@@ -346,7 +354,53 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 			return "", ""
 		}
 
-		return planDocument(c)
+		doc, reason := planDocument(c)
+
+		key, declared := structures.declaredStructure(c)
+		if !declared {
+			return doc, reason
+		}
+
+		// 構造を持つと宣言した policy は、本文が決まるかどうかによらず、構造の resource と key を要る。
+		s, found := findChange(changes, structures.structure)
+		if !found {
+			return "", c.address + " の構造（" + structures.structure + "）が plan に無い"
+		}
+
+		input, unknown, ok := structureInput(s, key)
+		if !ok {
+			return "", c.address + " の構造（" + s.address + "）の input の " + key + " を読めない"
+		}
+
+		if reason == "" {
+			if !sameDocument(doc, input) {
+				return "", c.address + " の本文と構造（" + s.address + "）が同じ値ではない"
+			}
+
+			return doc, ""
+		}
+
+		if c.after == nil || !c.unknownAt("policy") {
+			return "", reason
+		}
+
+		if !structures.allowDeferral {
+			return "", c.address + " の文書が plan で決まらない（この入口は延期を許さない）"
+		}
+
+		d, n, r := structuredDocument(input, unknown, created, c.address)
+		if r != "" {
+			return "", r
+		}
+
+		// 本文が決まらないのに構造がすべて決まるなら、本文が構造とは別の値から作られている。
+		if n == 0 {
+			return "", c.address + " の文書が plan で決まらないのに、構造（" + s.address + "）はすべて決まる（本文と構造が別の値から作られている）"
+		}
+
+		pending += n
+
+		return d, ""
 	}
 
 	for _, c := range []planChange{exclusive[0], attachments[0]} {
@@ -421,10 +475,10 @@ func roleDocuments(changes []planChange, n names, roleName string, outputKey boo
 	slices.Sort(managed)
 
 	if len(deferred) > 0 {
-		return rolePolicies{docs: docs, managed: managed, deferred: strings.Join(deferred, "、") + " の文書が plan で決まらない"}
+		return rolePolicies{docs: docs, managed: managed, deferred: strings.Join(deferred, "、") + " の文書が plan で決まらない", pending: pending}
 	}
 
-	return rolePolicies{docs: docs, managed: managed}
+	return rolePolicies{docs: docs, managed: managed, pending: pending}
 }
 
 // identityCenterPlanned は、plan の後に IAM Identity Center の permission set か割当の resource（mode が managed）が
@@ -489,9 +543,9 @@ type planGroup struct {
 // planPermissionGroups は、permissions の表の行に plan の文書を与えた確認の表。条件つきの区分は、前提の policy が
 // plan で付いていなければ、注記で通さずに NG を1件置く（absentOK の区分は ok を1件置く）。sk は state の鍵の ARN で、
 // skReason が空でなければ読めなかった理由。ic は IAM Identity Center のインスタンス。icPlanned は planGates と同じ。
-func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned bool, sk, skReason string, ic instanceRef) []planGroup {
+func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned bool, sk, skReason string, ic instanceRef, org orgRef) []planGroup {
 	gates := planGates(n, policies, icPlanned)
-	sections := permissionSections(n, sk, skReason, ic)
+	sections := permissionSections(n, sk, skReason, ic, org)
 	groups := make([]planGroup, 0, len(sections))
 
 	for _, s := range sections {
@@ -730,7 +784,26 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 	}
 
 	n := newNames(verifyOptions{project: o.project, region: o.region}, account)
-	policies := planDocuments(changes, n, outputKey)
+	structures, err := readStructureDecl(declRaw)
+	if err != nil {
+		return err
+	}
+
+	structures.allowDeferral = o.allowDeferral
+
+	// 宣言を起点に、構造の resource・input の key の集合・宣言の policy を plan と照らす。role の文書から引けた policy
+	// だけを見ると、宣言から落ちた policy の構造の照合が黙って抜ける。
+	if reason := structurePlanReason(changes, structures, n); reason != "" {
+		fmt.Fprintln(out, "NG  構造の宣言と plan が合わない: "+reason)
+
+		return xerrors.Wrap(errMismatch, reason)
+	}
+
+	policies := planDocuments(changes, n, outputKey, structures)
+
+	if pending := pendingElements(policies, n); pending > 0 {
+		fmt.Fprintf(out, "# 作る組織の資源の ARN の要素 %d 個を、apply の後と次の plan の確かめへ送った（本文の決まる部分は、この plan で確かめる）\n", pending)
+	}
 
 	if !slices.ContainsFunc(n.ciRoles(), func(role string) bool { return policies[role].unresolved == "" && policies[role].deferred == "" }) {
 		var reasons []string
@@ -772,7 +845,12 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 		}
 	}
 
-	return runPlanChecks(q, out, planPermissionGroups(n, policies, icPlanned, sk, skReason, ic))
+	org, err := organizationRef(q, n)
+	if err != nil {
+		return err
+	}
+
+	return runPlanChecks(q, out, planPermissionGroups(n, policies, icPlanned, sk, skReason, ic, org))
 }
 
 // relevantMissing は、keys（simulate-custom-policy が返した足りない context）のうち、docs の文のうち action と

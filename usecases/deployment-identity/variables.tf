@@ -189,6 +189,55 @@ variable "identity_center_member_account_ids" {
   }
 }
 
+variable "organization" {
+  description = "組織 ID と、Root・管理アカウント・メンバーアカウント・OU・policy の ARN と、policy の型の集合（`organization-baseline` の `organization`）。管理アカウント（`admin`）では必須で、ほかでは渡さない。既存の OU・アカウント・Organizations policy の読み取りを、これらの完全な ARN で与える。"
+  type = object({
+    id                       = string
+    root_arn                 = string
+    management_account_arn   = string
+    member_account_arns      = map(string)
+    organizational_unit_arns = map(string)
+    policy_arns              = map(string)
+    policy_types             = set(string)
+  })
+  default = null
+
+  validation {
+    condition     = (var.env == "admin") == (var.organization != null)
+    error_message = "organization は管理アカウント（env が admin）でだけ、必ず渡してください。"
+  }
+
+  validation {
+    # 欠けた集合や崩れた ARN で式が失敗しても、拒否として扱う。
+    condition = var.organization == null || try(
+      can(regex("^o-[a-z0-9]{10,32}$", var.organization.id))
+      && can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:root/${var.organization.id}/r-[0-9a-z]{4,32}$", var.organization.root_arn))
+      && can(regex("^arn:aws[a-z-]*:organizations::([0-9]{12}):account/${var.organization.id}/([0-9]{12})$", var.organization.management_account_arn))
+      && alltrue([for a in values(var.organization.member_account_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:account/${var.organization.id}/[0-9]{12}$", a))])
+      && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:ou/${var.organization.id}/ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}$", a))])
+      && alltrue([for a in values(var.organization.policy_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:policy/${var.organization.id}/[a-z0-9_]+/p-[0-9a-z_]{8,128}$", a))])
+      && alltrue([for t in var.organization.policy_types : can(regex("^[A-Z0-9_]+$", t))]),
+      false,
+    )
+    error_message = "organization の ARN は、それぞれ同じ組織 ID の Organizations の root・account・ou・policy の ARN にし、policy の型は大文字の型名にしてください。"
+  }
+
+  validation {
+    condition = var.organization == null || try(length(distinct([
+      for a in concat(
+        [var.organization.root_arn, var.organization.management_account_arn],
+        values(var.organization.member_account_arns), values(var.organization.organizational_unit_arns), values(var.organization.policy_arns),
+      ) : regex("^(arn:[^:]+:organizations::[0-9]{12}):", a)[0]
+    ])) == 1, false)
+    error_message = "organization の ARN は、すべて同じ partition と管理アカウントのものにしてください。"
+  }
+
+  validation {
+    condition     = var.organization == null || try(regex("^arn:[^:]+:organizations::([0-9]{12}):account/[^/]+/([0-9]{12})$", var.organization.management_account_arn)[0] == regex("^arn:[^:]+:organizations::([0-9]{12}):account/[^/]+/([0-9]{12})$", var.organization.management_account_arn)[1], false)
+    error_message = "organization の management_account_arn の末尾は、ARN の管理アカウントの ID にしてください。"
+  }
+}
+
 variable "management_account_id" {
   description = "管理アカウントの ID。メンバーアカウント（env が `admin` でない）の identity root が、組織の data source（DescribeOrganization）で読んで渡す。workload の plan と apply の role と apply-identity の role に、管理アカウントが RAM で共有するアカウントの ID の一覧の parameter の、完全な ARN の `ssm:GetParameter` を与える（repository-wide/ADR-0605 決定5）。null なら与えない。管理アカウントでは渡さない。 env が `security` のときは必ず渡す。security の apply の role の組織の trail の StartLogging・UpdateTrail・GetTrailStatus・ListTags の Resource を、この ID の完全な ARN にする（CreateTrail と DescribeTrails は別の文。deployment-identity/ADR-0201 決定13）。"
   type        = string
@@ -218,5 +267,29 @@ variable "log_archive_account_id" {
   validation {
     condition     = var.log_archive_account_id == null || can(regex("^[0-9]{12}$", var.log_archive_account_id))
     error_message = "log_archive_account_id は12桁のアカウント ID にしてください。"
+  }
+}
+
+variable "audit_evidence_sources" {
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合で、委任管理者を含む）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
+  type = object({
+    config_account_ids            = set(string)
+    guardduty_finding_account_ids = set(string)
+  })
+  default = null
+
+  validation {
+    condition     = (var.env == "log-archive") == (var.audit_evidence_sources != null)
+    error_message = "audit_evidence_sources は、env が log-archive のときは渡し、ほかの env では渡さないでください。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.config_account_ids != null && alltrue([for a in var.audit_evidence_sources.config_account_ids : can(regex("^[0-9]{12}$", a))]), false)
+    error_message = "audit_evidence_sources.config_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.guardduty_finding_account_ids != null && alltrue([for a in var.audit_evidence_sources.guardduty_finding_account_ids : can(regex("^[0-9]{12}$", a))]), false)
+    error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
   }
 }

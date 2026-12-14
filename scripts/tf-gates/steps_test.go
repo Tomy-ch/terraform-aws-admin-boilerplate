@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/testenv"
 	"terraform-aws-boilerplate/scripts/lib/tfexec"
 	"terraform-aws-boilerplate/scripts/lib/tflock"
 	"terraform-aws-boilerplate/scripts/lib/toolrun/tooltest"
@@ -878,6 +879,70 @@ func Test_runValidate(t *testing.T) {
 func Test_validateTargets(t *testing.T) {
 	t.Parallel()
 
+	t.Run("configuration_aliases を持つディレクトリは、ほかのすべての validate の後に1つずつ起動し、ほかには宣言を見せない", func(t *testing.T) {
+		t.Parallel()
+		base := tree(t, map[string]string{
+			"usecases/a/versions.tf": aliasVersions,
+			"usecases/b/main.tf":     "",
+			"usecases/c/main.tf":     "",
+			"usecases/d/versions.tf": aliasVersions,
+		})
+		dirs := []string{"a", "b", "c", "d"}
+		targets := make([]target, 0, len(dirs))
+		for _, d := range dirs {
+			targets = append(targets, target{rel: "usecases/" + d, path: filepath.Join(base, "usecases", d)})
+		}
+		log := filepath.Join(t.TempDir(), "order.log")
+		stubs := filepath.Join(base, "usecases", "a", aliasStubFile) + " " + filepath.Join(base, "usecases", "d", aliasStubFile)
+		tool := func(ctx context.Context, d string, _ []string, _ string, _ ...string) *exec.Cmd {
+			script := "echo start $(basename $PWD) >> '" + log + "'; for f in " + stubs + "; do case $f in $PWD/*) ;; *) [ -e $f ] && echo saw $(basename $PWD) >> '" + log + "' ;; esac; done; sleep 0.05; echo end $(basename $PWD) >> '" + log + "'"
+			c := exec.CommandContext(ctx, "/bin/sh", "-c", script)
+			c.Dir = d
+			return c
+		}
+		out := t.TempDir()
+		require.NoError(t, validateTargets("/d", out, targets, 4, tool))
+		manifest, err := os.ReadFile(filepath.Join(out, "manifest.tsv"))
+		require.NoError(t, err)
+		var listed []string
+		for _, line := range strings.Split(strings.TrimSuffix(string(manifest), "\n"), "\n") {
+			listed = append(listed, strings.Split(line, "\t")[0])
+		}
+		assert.Equal(t, []string{targets[0].path, targets[1].path, targets[2].path, targets[3].path}, listed)
+		raw, err := os.ReadFile(log)
+		require.NoError(t, err)
+		lines := strings.Split(strings.TrimSpace(string(raw)), "\n")
+		require.Len(t, lines, 8)
+		assert.ElementsMatch(t, []string{"start b", "end b", "start c", "end c"}, lines[:4])
+		assert.Equal(t, []string{"start a", "end a", "start d", "end d"}, lines[4:])
+		assert.NoFileExists(t, filepath.Join(base, "usecases", "a", aliasStubFile))
+		assert.NoFileExists(t, filepath.Join(base, "usecases", "d", aliasStubFile))
+	})
+
+	t.Run("壊れた宣言の残りは、構文のエラーより先に残りとして名指し、どれも起動しない", func(t *testing.T) {
+		t.Parallel()
+		base := tree(t, map[string]string{"usecases/a/versions.tf": aliasVersions, "usecases/a/" + aliasStubFile: "provider \"aws\" {\n"})
+		tool, calls := fakeTool(t)
+		err := validateTargets("/d", t.TempDir(), []target{{rel: "usecases/a", path: filepath.Join(base, "usecases", "a")}}, 1, tool)
+		require.ErrorIs(t, err, errAliasStub)
+		assert.Contains(t, err.Error(), "既に在ります")
+		assert.Empty(t, calls())
+	})
+
+	t.Run("configuration_aliases を読めないディレクトリが在れば、どれも起動せずに errAliasStub", func(t *testing.T) {
+		t.Parallel()
+		base := tree(t, map[string]string{
+			"usecases/a/main.tf":     "",
+			"usecases/b/versions.tf": requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws] }`),
+		})
+		targets := []target{{rel: "usecases/a", path: filepath.Join(base, "usecases", "a")}, {rel: "usecases/b", path: filepath.Join(base, "usecases", "b")}}
+		tool, calls := fakeTool(t)
+		out := t.TempDir()
+		require.ErrorIs(t, validateTargets("/d", out, targets, 2, tool), errAliasStub)
+		assert.Empty(t, calls())
+		assert.NoFileExists(t, filepath.Join(out, "manifest.tsv"))
+	})
+
 	t.Run("道具を起動できなければ、残りを起動せず、前の一覧を消したまま書かずに errTool で終了コードは 2", func(t *testing.T) {
 		t.Parallel()
 		base := okTree(t, map[string]string{"env/dev/fail-validate": ""})
@@ -1027,6 +1092,140 @@ func Test_validateOne(t *testing.T) {
 		r := validateOne("/d", t.TempDir(), 0, target{rel: "m", path: d}, tooltest.Missing)
 		require.ErrorIs(t, r.err, errTool)
 		assert.Contains(t, r.err.Error(), d+" の validate で打ち切りました")
+	})
+
+	t.Run("configuration_aliases を持つディレクトリでは、validate の間だけ空の provider の宣言を置く", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"versions.tf": aliasVersions})
+		seen := filepath.Join(t.TempDir(), "seen")
+		tool := func(ctx context.Context, _ string, _ []string, _ string, _ ...string) *exec.Cmd {
+			c := exec.CommandContext(ctx, "/bin/sh", "-c", "cat "+aliasStubFile+" > '"+seen+"'")
+			c.Dir = d
+			return c
+		}
+		r := validateOne("/d", t.TempDir(), 0, target{rel: "m", path: d}, tool)
+		require.NoError(t, r.err)
+		assert.Equal(t, 0, r.code)
+		got, err := os.ReadFile(seen)
+		require.NoError(t, err)
+		assert.Equal(t, aliasStub, string(got))
+		assert.NoFileExists(t, filepath.Join(d, aliasStubFile))
+	})
+
+	t.Run("validate が落ちても、置いた宣言を消す", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"versions.tf": aliasVersions, "fail-validate": ""})
+		tool, _ := fakeTool(t)
+		r := validateOne("/d", t.TempDir(), 0, target{rel: "m", path: d}, tool)
+		require.NoError(t, r.err)
+		assert.Equal(t, 1, r.code)
+		assert.NoFileExists(t, filepath.Join(d, aliasStubFile))
+	})
+
+	t.Run("configuration_aliases を読めなければ、起動せずに errAliasStub", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"versions.tf": requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = "aws.a" }`)})
+		tool, calls := fakeTool(t)
+		r := validateOne("/d", t.TempDir(), 0, target{rel: "m", path: d}, tool)
+		require.ErrorIs(t, r.err, errAliasStub)
+		assert.Empty(t, calls())
+	})
+
+	t.Run("置いた宣言を消せなければ、errAliasStub で落とし、残ったファイルを名指す", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root はディレクトリの書き込みの権限を無視する")
+		d := tree(t, map[string]string{"versions.tf": aliasVersions})
+		t.Cleanup(func() { _ = os.Chmod(d, 0o750) })
+		tool := func(ctx context.Context, _ string, _ []string, _ string, _ ...string) *exec.Cmd {
+			c := exec.CommandContext(ctx, "/bin/sh", "-c", "chmod 500 .")
+			c.Dir = d
+			return c
+		}
+		r := validateOne("/d", t.TempDir(), 0, target{rel: "m", path: d}, tool)
+		require.ErrorIs(t, r.err, errAliasStub)
+		assert.Contains(t, r.err.Error(), filepath.Join(d, aliasStubFile)+" の削除")
+		assert.FileExists(t, filepath.Join(d, aliasStubFile))
+	})
+}
+
+const aliasVersions = "terraform {\n  required_providers {\n    aws = {\n      source                = \"hashicorp/aws\"\n      configuration_aliases = [aws.shared_key, aws.east]\n    }\n  }\n}\n"
+
+const aliasStub = "provider \"aws\" {\n  alias = \"east\"\n}\nprovider \"aws\" {\n  alias = \"shared_key\"\n}\n"
+
+func Test_placeAliasStub(t *testing.T) {
+	t.Parallel()
+
+	t.Run("別名ごとの空の provider の宣言を置き、返す関数が消す", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"versions.tf": aliasVersions})
+		remove, err := placeAliasStub(d)
+		require.NoError(t, err)
+		got, err := os.ReadFile(filepath.Join(d, aliasStubFile))
+		require.NoError(t, err)
+		assert.Equal(t, aliasStub, string(got))
+		require.NoError(t, remove())
+		assert.NoFileExists(t, filepath.Join(d, aliasStubFile))
+	})
+
+	t.Run("別名を宣言していなくても、同じ名前のファイルが在れば errAliasStub", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"main.tf": "", aliasStubFile: "provider \"aws\" {\n  alias = \"a\"\n}\n"})
+		_, err := placeAliasStub(d)
+		require.ErrorIs(t, err, errAliasStub)
+		assert.FileExists(t, filepath.Join(d, aliasStubFile))
+	})
+
+	t.Run("別名を宣言しなければ何も置かない", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"versions.tf": requiredBlock(`{ source = "hashicorp/aws" }`)})
+		before := snapshot(t, d)
+		remove, err := placeAliasStub(d)
+		require.NoError(t, err)
+		assert.Equal(t, before, snapshot(t, d))
+		require.NoError(t, remove())
+	})
+
+	t.Run("別名を読めなければ errAliasStub で、何も置かない", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"versions.tf": requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws] }`)})
+		before := snapshot(t, d)
+		_, err := placeAliasStub(d)
+		require.ErrorIs(t, err, errAliasStub)
+		assert.Equal(t, before, snapshot(t, d))
+	})
+
+	t.Run("前の起動のファイルが残っていれば、上書きせずに errAliasStub", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{"versions.tf": aliasVersions, aliasStubFile: "# 手で書いた\n"})
+		_, err := placeAliasStub(d)
+		require.ErrorIs(t, err, errAliasStub)
+		assert.Contains(t, err.Error(), "既に在ります")
+		got, rerr := os.ReadFile(filepath.Join(d, aliasStubFile))
+		require.NoError(t, rerr)
+		assert.Equal(t, "# 手で書いた\n", string(got))
+	})
+
+	t.Run("宣言を書けなければ errAliasStub", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root はディレクトリの書き込みの権限を無視する")
+		d := tree(t, map[string]string{"versions.tf": aliasVersions})
+		require.NoError(t, os.Chmod(d, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(d, 0o750) })
+		_, err := placeAliasStub(d)
+		require.ErrorIs(t, err, errAliasStub)
+		assert.Contains(t, err.Error(), "の書き込み")
+	})
+
+	t.Run("置いた宣言を消せなければ errAliasStub で、ファイルは残る", func(t *testing.T) {
+		t.Parallel()
+		testenv.RequireNonRoot(t, "root はディレクトリの書き込みの権限を無視する")
+		d := tree(t, map[string]string{"versions.tf": aliasVersions})
+		remove, err := placeAliasStub(d)
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(d, 0o500))
+		t.Cleanup(func() { _ = os.Chmod(d, 0o750) })
+		require.ErrorIs(t, remove(), errAliasStub)
+		assert.FileExists(t, filepath.Join(d, aliasStubFile))
 	})
 }
 

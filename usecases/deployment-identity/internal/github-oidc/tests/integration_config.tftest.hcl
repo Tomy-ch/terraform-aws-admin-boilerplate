@@ -130,13 +130,24 @@ run "config_role_in_sandbox" {
         {
           Sid      = "ManageReplicaKeys"
           Effect   = "Allow"
-          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
           Condition = {
-            StringEquals         = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
-            Bool                 = { "kms:MultiRegion" = "false" }
-            StringLikeIfExists   = { "aws:ResourceTag/tabp:run" = "itab*" }
-            StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itab*" }
+          }
+        },
+        {
+          Sid      = "TagReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "account-baseline", "aws:ResourceTag/tabp:usecase" = "account-baseline" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itab*", "aws:ResourceTag/tabp:run" = "itab*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
           }
         },
         { Sid = "CreateConfigServiceLinkedRole", Effect = "Allow", Action = "iam:CreateServiceLinkedRole", Resource = "arn:aws:iam::111111111111:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig", Condition = { StringEquals = { "iam:AWSServiceName" = "config.amazonaws.com" } } },
@@ -174,8 +185,8 @@ run "config_role_in_sandbox" {
           Condition = { "ForAnyValue:StringNotLike" = { "kms:ResourceAliases" = "alias/itab*-sandbox-config" } }
         },
         { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = "ap-northeast-1" } } },
-        { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*" },
-        { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"], Resource = "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*" },
+        { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*", "arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"] },
+        { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"], Resource = ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*", "arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"] },
         { Sid = "ListConfigRecorders", Effect = "Allow", Action = "config:ListConfigurationRecorders", Resource = "*" },
         { Sid = "ReadDeliveryChannels", Effect = "Allow", Action = "config:DescribeDeliveryChannels", Resource = "*" },
         { Sid = "PutDeliveryChannels", Effect = "Allow", Action = "config:PutDeliveryChannel", Resource = "*" },
@@ -247,7 +258,7 @@ run "config_role_follows_inputs" {
     condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
       CreateReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
       DenyResidentIam                   = ["arn:aws:iam::222222222222:role/other-*", "arn:aws:iam::222222222222:policy/other-*"]
-      ManageConfigRecorders             = "arn:aws:config:*:222222222222:configuration-recorder/zzcfg*-sandbox/*"
+      ManageConfigRecorders             = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
       ManageReplicaKeyAliases           = ["arn:aws:kms:us-west-2:222222222222:alias/zzcfg*-sandbox-config"]
       ManageReplicaKeys                 = "arn:aws:kms:us-west-2:222222222222:key/*"
       ReadConfigServiceLinkedRole       = "arn:aws:iam::222222222222:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
@@ -258,7 +269,7 @@ run "config_role_follows_inputs" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : [s.Condition.StringLikeIfExists, s.Condition.StringEqualsIfExists] if s.Sid == "ManageReplicaKeys"] == [[{ "aws:ResourceTag/tabp:run" = "zzcfg*" }, { "aws:ResourceTag/tabp:usecase" = "account-baseline" }]]
+    condition     = [for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : [s.Condition.StringLike, s.Condition.StringEquals["aws:ResourceTag/tabp:usecase"]] if s.Sid == "ManageReplicaKeys"] == [[{ "aws:ResourceTag/tabp:run" = "zzcfg*" }, "account-baseline"]]
     error_message = "Config の検証の role の鍵の文の tag の対が、入力の接頭辞（zzcfg*）と account-baseline になっていません。"
   }
 
@@ -444,5 +455,13 @@ run "config_deny_excludes_opt_in_region" {
   assert {
     condition     = jsonencode([for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Condition if s.Sid == "DenyConfigOutsideRegions"]) == jsonencode([{ StringNotEquals = { "aws:RequestedRegion" = ["us-east-1"] } }])
     error_message = "opt-in の provider の region（ap-southeast-5）が、Config の Deny の使うリージョンに入っています。"
+  }
+
+  assert {
+    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["ReadConfigRecorders", "ManageConfigRecorders"], s.Sid) }) == jsonencode({
+      ManageConfigRecorders = ["arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"]
+      ReadConfigRecorders   = ["arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"]
+    })
+    error_message = "opt-in の provider の region（ap-southeast-5）が、recorder の Allow の ARN に入っています。"
   }
 }

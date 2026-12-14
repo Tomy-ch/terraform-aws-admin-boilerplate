@@ -24,6 +24,7 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 | `identity_center_manage_role_arn` | `string`（管理アカウントの IAM の role の ARN。既定 `null`） | permission set を作る管理アカウントの CI の role（`deployment-identity` の `identity_center_manage_role_arn`）。permission set の作成を、この値が決まった後（その role に Identity Center の書き込みの権限を付けた後）に行う。`identity_center` が null でないときは null にできず、組織の管理アカウントの role でなければ plan が落ちる（[organization-baseline/ADR-0204](docs/adr/0204-identity-center-permission-sets.md) 決定11） |
 | `ec2_report_manage_role_arn` | `string`（IAM の role の ARN。null を受けない） | EC2 の account status report の Bucket・鍵・role を作る管理アカウントの CI の role（`deployment-identity` の `ec2_report_manage_role_arn`）。Bucket・鍵・role の作成を、この値が決まった後（その role に作成の権限を付けた後）に行う。report の鍵の Key Policy が、この role（鍵の削除を除く）と break-glass の role に鍵の管理を許す（[organization-baseline/ADR-0102](docs/adr/0102-ec2-account-status-report.md) 決定5） |
 | `ec2_report_plan_role_arn` | `string`（IAM の role の ARN。null を受けない） | 管理アカウントの CI の plan の role（`deployment-identity` の `plan_role_arn`）。report の鍵の Key Policy が、この role に鍵の読み取りだけを許す。アカウントへの委任が無いので、IAM の読み取りは鍵に届かない（[organization-baseline/ADR-0102](docs/adr/0102-ec2-account-status-report.md) 決定3） |
+| `organization_policy_attach_role_arn` | `string`（IAM の role の ARN。null を受けない） | 組織の policy を付け外す管理アカウントの CI の role（`deployment-identity` の `organization_policy_attach_role_arn`）。policy の付けの作成を、付け外しの権限を持つ IAM policy の本文の更新と role への付与の後に置く（deployment-identity/ADR-0201 決定4） |
 | `bootstrap_executor_user_name` | `string`（path を持たない IAM user の名前、既定 `null`） | 新しいアカウントの bootstrap で段4 の apply を実行する IAM user。値が在れば、report の鍵の Key Policy がこの user に鍵の管理（21 Action）を許す。段4 の apply が Key Policy を置くので、lockout の安全検査が呼び手の名指しを求めるためである。`state-backend` の同じ名前の入力と同じ値（管理アカウントの identity root の1つの local）を渡し、段5 の最初の変更で `null` に戻す（[organization-baseline/ADR-0102](docs/adr/0102-ec2-account-status-report.md) 決定3、[`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md)） |
 | `state_bucket_arn`・`plan_output_bucket_arn`・`apply_output_bucket_arn` | `string`（S3 Bucket の ARN。Bucket 名は63文字以内） | 管理アカウントの state・plan の出力・apply の出力の Bucket（`state-backend` の出力）。`organization_admin` の permission set に、これらと object の書き込みを拒ませる |
 | `state_key_arn` | `string`（KMS の鍵の ARN。alias を受けない） | 管理アカウントの state の鍵（`state-backend` の出力）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる |
@@ -33,6 +34,7 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 | --- | --- |
 | `break_glass_arns` | 管理アカウントの break-glass の IAM user 2つ・group・role の ARN。管理アカウントの identity root が `deployment-identity` へ渡し、apply の role にこれらの変更を拒ませる |
 | `account_ids` | メンバーアカウントの env から ID への map。管理アカウントの identity root の中で、アカウントを名指す usecase が使う |
+| `organization` | 組織 ID、Root と管理アカウントの ARN、メンバーアカウント（env から）・OU（名前から）・policy（key から）の ARN、policy の型の集合（`object({ id, root_arn, management_account_arn, member_account_arns, organizational_unit_arns, policy_arns, policy_types })`）。管理アカウントの identity root が `deployment-identity` の `organization` へ渡し、統制の権限の Resource を組ませる |
 | `account_ids_parameter_arn` | `account_ids` を JSON で持つ parameter の ARN。メンバーの root は state を読めないので、この parameter を ARN で読む（[ADR-0605](../../docs/adr/0605-cross-account-values-via-shared-parameter.md)） |
 | `bootstrapping_account_ids` | `bootstrapping` に入れたメンバーアカウントの env から ID への map。管理アカウントの identity root が、立ち上げの provider の引き受け先に使い、`deployment-identity` の `bootstrap_member_account_ids` へ渡して、引き受けをこのアカウントに限る |
 | `bootstrap_read_role` | メンバーへ配る立ち上げの読み取りの role の名前と path（`object({ name, path })`）。管理アカウントの identity root が `deployment-identity` へ渡し、その role を配る StackSet の権限と、plan の role の引き受けの Resource にさせる |
@@ -78,6 +80,7 @@ supported:
 unsupported:
 
 - 同一アカウント構成（1つのアカウントに複数の環境の役割を持たせる構成と、組織を作らない構成。#99）
+- 管理・security・log-archive・sandbox・dev・stg・prd の7アカウント構成に、8つ目のアカウントを追加すること（[scope.md 第10.1節](../../docs/v1.0-plan/scope.md)）
 - 既に組織を持つ管理アカウント。組織を `import` で取り込む手順は持たない
 - IAM Identity Center を provider のリージョン（`ap-northeast-1`）のほかで有効にした組織
 - Identity Center の管理、root の資格情報の中央管理の委任（[organization-baseline/ADR-0001](docs/adr/0001-governance-in-management-identity-root.md)）
@@ -97,7 +100,7 @@ unsupported:
 ## 所有者
 
 - この usecase: 組織・OU・policy とその付け先、root の中央管理、管理アカウントの break-glass と password policy、メンバーアカウントの break-glass の role を配る StackSet、IAM Identity Center の permission set と割当（`support` の割当が、割り当てたアカウントで Security Hub の IAM.18 を満たす）
-- `account-baseline`: アカウント単位の安全側の設定の停止の拒否（`deny-baseline-stop`）と、opt-in のリージョンの有効化の拒否（`deny-enable-region` の `DenyEnableRegion`）の中身（Security・Workloads・Sandbox。[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md)）。付け先はこの usecase が持つ。アカウントの代替の連絡先（Security Hub の Account.1）。メンバーアカウントの password policy（IAM.7・15・16）。メンバーの apply の role がそれを書く。deployment-identity の `DenyGovernanceChange` は password policy の更新を管理アカウントでだけ拒む（deployment-identity/ADR-0201 決定5）
+- `account-baseline`: アカウント単位の安全側の設定の停止の拒否（`deny-baseline-stop`）と、opt-in のリージョンの有効化の拒否（`deny-enable-region` の `DenyEnableRegion`）の中身（Security・Workloads・Sandbox。[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md)）。付け先はこの usecase が持つ。アカウントの代替の連絡先（Security Hub の Account.1）。メンバーアカウントの password policy（IAM.7・15・16）。メンバーの apply の role がそれを書く。deployment-identity の 統制の Deny（deployment-identity/ADR-0201 決定5）は password policy の更新を管理アカウントでだけ拒む（deployment-identity/ADR-0201 決定5）
 - `security-tooling`: 組織の検知（組織の trail とその CloudWatch Logs への配送、GuardDuty とその通知、Inspector、Security Hub、Config の集約）を止める操作・隠す操作・有効にする操作の拒否（`deny-detection-stop`）の中身（Security・Workloads・Sandbox。[security-tooling/ADR-0201](../security-tooling/docs/adr/0201-detection-stop-denied-by-scp.md)）。付け先はこの usecase が持つ
 - `audit-evidence`: 監査ログの保管庫と鍵を守る拒否（Security。`protect-log-vault`）の中身（[audit-evidence/ADR-0105](../audit-evidence/docs/adr/0105-vault-config-changed-only-by-ci-apply.md)）
 

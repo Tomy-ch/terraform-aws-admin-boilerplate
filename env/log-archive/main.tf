@@ -7,7 +7,10 @@ data "aws_partition" "current" {}
 locals {
   env                           = "log-archive"
   ops_notification_boundary_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-ops-notification"
-  audit_evidence_boundary_arn   = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence"
+  audit_evidence_boundary_arns = {
+    config    = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence-config"
+    guardduty = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence-guardduty"
+  }
 }
 
 module "ops_notification" {
@@ -36,8 +39,11 @@ data "aws_ssm_parameter" "account_ids" {
 
 locals {
   account_ids = merge(jsondecode(data.aws_ssm_parameter.account_ids.insecure_value), { admin = data.aws_organizations_organization.this.master_account_id })
-  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。
+  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。identity root の同じ local と、
+  # conftest/hcl/root の検査が字面の一致を見る。
   config_source_envs = ["admin", "security", "log-archive", "dev", "stg", "prd"]
+  # GuardDuty の書き出しの key は finding のアカウントの prefix を持つ。組織のすべてのアカウントがメンバー（security-tooling/ADR-0402 決定5）。
+  guardduty_finding_account_ids = toset(values(local.account_ids))
 
   audit_evidence_writers = {
     # 組織の trail の名前は audit-evidence の README の依存が持つ。
@@ -53,7 +59,8 @@ locals {
     # GuardDuty の委任管理者（security）の detector。ID はほかの値から組めず、detector を作り直すと変わる
     # （usecases/audit-evidence の README の依存）。保管庫の鍵を作った apply の後で足す（audit-evidence/ADR-0102 の影響）。
     guardduty = {
-      account_id = local.account_ids["security"]
+      account_id          = local.account_ids["security"]
+      finding_account_ids = local.guardduty_finding_account_ids
       detectors = {
         "ap-northeast-1" = "76d10d5cf15afcdec2638ed96b47dec7"
         "us-east-1"      = "2ad10d5cec78e42c477f23c8bceafa17"
@@ -71,7 +78,7 @@ module "audit_evidence" {
   writers                   = local.audit_evidence_writers
   access_log_retention_days = 365
   notify_topic_arn          = module.ops_notification.topic_arn
-  permissions_boundary_arn  = local.audit_evidence_boundary_arn
+  permissions_boundary_arns = local.audit_evidence_boundary_arns
   # 証跡を読む調査用の role は、security のアカウントの security-tooling が作る（security-tooling/ADR-0501）。
   audit_reader_account_id = local.account_ids["security"]
 }

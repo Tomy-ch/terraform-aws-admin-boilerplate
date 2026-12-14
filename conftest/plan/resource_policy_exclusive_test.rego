@@ -787,3 +787,81 @@ test_violation_output_key_creating_readable_output_policy if {
 	fixture.has(sprintf("[PLAN-RPE-03] p.json: %s の文書が plan で決まらないか、JSON の object として読めないので", [apply_bucket_policy]), creating_messages(creating_input_with(broken), creating_decl, creating_today))
 	fixture.has(sprintf("[PLAN-RPE-03] p.json: %s の文が 5 件で", [apply_bucket_policy]), creating_messages(creating_input_with(short), creating_decl, creating_today))
 }
+
+# --- 払い出しの module の3つの Bucket と Bucket Policy の組（kms_key_policy.provisioned から導く） ---
+
+svc_pre := "module.state_backend.module.service_backend[0]."
+
+svc_provisioned := {"module.state_backend.module.service_backend.aws_kms_key.state": "state"}
+
+svc_bucket(mod, id, unknown) := {"address": sprintf("%smodule.%s.aws_s3_bucket.this", [svc_pre, mod]), "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": object.union({"bucket": sprintf("b-%s", [mod])}, {k: id | k := "id"; not unknown}), "after_unknown": {k: true | k := "id"; unknown}}}
+
+svc_policy(address, bucket, unknown) := {"address": address, "type": "aws_s3_bucket_policy", "change": {"actions": ["create"], "after": object.union({"policy": "{}"}, {k: bucket | k := "bucket"; not unknown}), "after_unknown": {k: true | k := "bucket"; unknown}}}
+
+# 払い出しの module の親（正規の state-backend の instance）の resource。そのファイルに親が無ければ、払い出しの module は未宣言の
+# instance として数えられる（lib/instances.rego）。
+svc_parent := {"address": "module.state_backend.module.s3.aws_s3_bucket.this", "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {"bucket": "parent"}, "after_unknown": {}}}
+
+svc_messages(rcs) := found if {
+	found := {m | some m in gate.deny with input as fixture.plan(array.concat([svc_parent], rcs)) with data.policy_plan as fixture.policy_plan_provisioning(svc_provisioned); contains(m, "service_backend")}
+}
+
+svc_known := [
+	svc_bucket("s3", "id-s3", false), svc_bucket("plan_output", "id-plan", false), svc_bucket("apply_output", "id-apply", false),
+	svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), "id-s3", false),
+	svc_policy(sprintf("%smodule.plan_output.aws_s3_bucket_policy.this", [svc_pre]), "id-plan", false),
+	svc_policy(sprintf("%smodule.apply_output.aws_s3_bucket_policy.this", [svc_pre]), "id-apply", false),
+]
+
+test_pass_provisioned_policies_on_their_buckets if {
+	count(svc_messages(svc_known)) == 0
+}
+
+test_violation_provisioned_policy_on_other_provisioned_bucket if {
+	rcs := array.concat(array.slice(svc_known, 0, 4), [
+		svc_policy(sprintf("%smodule.plan_output.aws_s3_bucket_policy.this", [svc_pre]), "id-apply", false),
+		svc_known[5],
+	])
+	msgs := svc_messages(rcs)
+	sprintf("[PLAN-RPE-02] p.json: 宣言した %smodule.plan_output.aws_s3_bucket_policy.this が %smodule.plan_output.aws_s3_bucket.this を指していません", [svc_pre, svc_pre]) in msgs
+}
+
+test_violation_stray_policy_on_provisioned_bucket if {
+	stray := svc_policy("module.x.aws_s3_bucket_policy.stray", "id-apply", false)
+	msgs := {m | some m in gate.deny with input as fixture.plan(array.concat(svc_known, [stray])) with data.policy_plan as fixture.policy_plan_provisioning(svc_provisioned)}
+	sprintf("[PLAN-RPE-01] p.json: module.x.aws_s3_bucket_policy.stray が %smodule.apply_output.aws_s3_bucket.this を指します。その policy は %smodule.apply_output.aws_s3_bucket_policy.this だけに置いてください", [svc_pre, svc_pre]) in msgs
+}
+
+test_pass_provisioned_policies_created_with_buckets if {
+	rcs := [
+		svc_bucket("s3", "", true), svc_bucket("plan_output", "", true), svc_bucket("apply_output", "", true),
+		svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), "", true),
+		svc_policy(sprintf("%smodule.plan_output.aws_s3_bucket_policy.this", [svc_pre]), "", true),
+		svc_policy(sprintf("%smodule.apply_output.aws_s3_bucket_policy.this", [svc_pre]), "", true),
+	]
+	count(svc_messages(rcs)) == 0
+}
+
+unknown_ref_msg := sprintf("[PLAN-RPE-01] p.json: %smodule.s3.aws_s3_bucket_policy.this がどの resource を指すかを plan で読めません。宣言した resource の policy は宣言した1つだけに置いてください", [svc_pre])
+
+unknown_ref_msgs(provisioned) := {m |
+	some m in gate.deny with input as fixture.plan([svc_parent, svc_bucket("s3", "", true), svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), "", true)])
+		with data.policy_plan as fixture.policy_plan_provisioning(provisioned)
+}
+
+test_violation_provisioned_policies_without_declaration if {
+	# 同じ plan で、払い出しの宣言だけを切り替える。宣言が無ければ組を作らず、指す先の決まらない policy は宣言の外として落ちる。
+	not unknown_ref_msg in unknown_ref_msgs(svc_provisioned)
+	unknown_ref_msg in unknown_ref_msgs({})
+}
+
+svc_root_file(path, suffix) := {"path": path, "contents": {"plan_format_version": data.policy_plan.plan_format_version, "resource_changes": [
+	svc_bucket("s3", sprintf("id-s3-%s", [suffix]), false),
+	svc_policy(sprintf("%smodule.s3.aws_s3_bucket_policy.this", [svc_pre]), sprintf("id-s3-%s", [suffix]), false),
+]}}
+
+test_pass_provisioned_policies_in_two_roots if {
+	# 同じ address の払い出しを2つの root の plan で結合しても、Bucket Policy はそれぞれの root の Bucket と比べる。
+	msgs := {m | some m in gate.deny with input as [svc_root_file("dev-identity.json", "dev"), svc_root_file("stg-identity.json", "stg")] with data.policy_plan as fixture.policy_plan_provisioning(svc_provisioned); contains(m, "service_backend")}
+	count(msgs) == 0
+}

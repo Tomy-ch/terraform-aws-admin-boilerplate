@@ -31,6 +31,16 @@ module "deployment_identity" {
     role_arn       = "arn:aws:iam::123456789012:role/ec2-report/tabp-ec2-report"
     key_alias_name = "alias/tabp-ec2-report"
   }
+
+  organization = {
+    id                       = "o-exampleorg1"
+    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+    member_account_arns      = { security = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+    policy_types             = ["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY"]
+  }
 }
 
 provider "aws" {
@@ -72,8 +82,9 @@ module "deployment_identity_log_archive" {
     aws = aws.log_archive
   }
 
-  project = "tabp"
-  env     = "log-archive"
+  project                = "tabp"
+  env                    = "log-archive"
+  audit_evidence_sources = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
   github = {
     owner         = "Tomy-ch"
     owner_id      = "182787471"

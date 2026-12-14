@@ -34,7 +34,7 @@ key := "arn:aws:kms:ap-northeast-1:111111111111:key/*"
 
 slr := "arn:aws:iam::111111111111:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
 
-recorder := "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*"
+recorder := ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*", "arn:aws:config:us-east-1:111111111111:configuration-recorder/itab*-sandbox/*"]
 
 config_actions := ["config:DeleteConfigurationRecorder", "config:DeleteDeliveryChannel", "config:DeleteRetentionConfiguration", "config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders", "config:DescribeDeliveryChannels", "config:DescribeRetentionConfigurations", "config:ListConfigurationRecorders", "config:PutConfigurationRecorder", "config:PutDeliveryChannel", "config:PutRetentionConfiguration", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder"]
 
@@ -73,6 +73,13 @@ wildcard_actions := {
 	"DeleteRetentionConfigurations": "config:DeleteRetentionConfiguration",
 }
 
+tag_key_condition := {
+	"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:RequestTag/tabp:usecase": "account-baseline", "aws:ResourceTag/tabp:usecase": "account-baseline"},
+	"Bool": {"kms:MultiRegion": "false"},
+	"StringLike": {"aws:RequestTag/tabp:run": "itab*", "aws:ResourceTag/tabp:run": "itab*"},
+	"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
+}
+
 valid := array.concat(
 	[
 		s3_denial,
@@ -102,15 +109,15 @@ valid := array.concat(
 		{
 			"Sid": "ManageReplicaKeys",
 			"Effect": "Allow",
-			"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"],
+			"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"],
 			"Resource": key,
 			"Condition": {
-				"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"},
+				"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "account-baseline"},
 				"Bool": {"kms:MultiRegion": "false"},
-				"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itab*"},
-				"StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "account-baseline"},
+				"StringLike": {"aws:ResourceTag/tabp:run": "itab*"},
 			},
 		},
+		{"Sid": "TagReplicaKeys", "Effect": "Allow", "Action": "kms:TagResource", "Resource": key, "Condition": tag_key_condition},
 		{"Sid": "CreateConfigServiceLinkedRole", "Effect": "Allow", "Action": "iam:CreateServiceLinkedRole", "Resource": slr, "Condition": {"StringEquals": {"iam:AWSServiceName": "config.amazonaws.com"}}},
 		{"Sid": "ReadConfigServiceLinkedRole", "Effect": "Allow", "Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"], "Resource": slr},
 		{"Sid": "ReadAbsentConfigServiceLinkedRole", "Effect": "Allow", "Action": "iam:GetRole", "Resource": "arn:aws:iam::111111111111:role/AWSServiceRoleForConfig"},
@@ -399,6 +406,13 @@ test_violation_statement_outside_list if {
 		["ManageConfigRecorders", {"Action": ["config:DeleteConfigurationRecorder", "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:StopConfigurationRecorder", "config:PutConfigRule"]}],
 		["ManageConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itab*/*"}],
 		["ManageConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itsb*-sandbox/*"}],
+		# recorder の ARN の region は使うリージョンを並べる。region の * と、使うリージョンの外と、片方の欠けは一覧の文と違う。
+		["ManageConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*"}],
+		["ReadConfigRecorders", {"Resource": "arn:aws:config:*:111111111111:configuration-recorder/itab*-sandbox/*"}],
+		["ManageConfigRecorders", {"Resource": array.concat(recorder, ["arn:aws:config:ap-east-1:111111111111:configuration-recorder/itab*-sandbox/*"])}],
+		["ReadConfigRecorders", {"Resource": ["arn:aws:config:ap-northeast-1:111111111111:configuration-recorder/itab*-sandbox/*"]}],
+		# 既定で有効だが使わないリージョンを、recorder にだけ足した形。
+		["ManageConfigRecorders", {"Resource": array.concat(recorder, ["arn:aws:config:eu-west-1:111111111111:configuration-recorder/itab*-sandbox/*"])}],
 		["ReadConfigServiceLinkedRole", {"Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus", "iam:ListRoleTags"]}],
 		["ReadConfigServiceLinkedRole", {"Resource": "arn:aws:iam::111111111111:role/aws-service-role/*"}],
 		["ReadAbsentConfigServiceLinkedRole", {"Action": ["iam:GetRole", "iam:GetServiceLinkedRoleDeletionStatus"]}],
@@ -414,14 +428,25 @@ test_violation_statement_outside_list if {
 		["DeleteConfigServiceLinkedRole", {"Action": ["iam:DeleteServiceLinkedRole", "iam:DeleteRole"]}],
 		["CreateConfigServiceLinkedRole", {"Condition": {"StringEquals": {"iam:AWSServiceName": "guardduty.amazonaws.com"}}}],
 		["ManageReplicaKeys", {"Condition": {}}],
-		["ManageReplicaKeys", {"Condition": {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itab*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "account-baseline"}}}],
-		["ManageReplicaKeys", {"Condition": {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}, "StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itab*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "state-backend"}}}],
+		["ManageReplicaKeys", {"Condition": {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "account-baseline"}, "StringLike": {"aws:ResourceTag/tabp:run": "itab*"}}}],
+		["ManageReplicaKeys", {"Condition": {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "state-backend"}, "Bool": {"kms:MultiRegion": "false"}, "StringLike": {"aws:ResourceTag/tabp:run": "itab*"}}}],
+		["ManageReplicaKeys", {"Condition": {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}, "StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itab*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "account-baseline"}}}],
+		["ManageReplicaKeys", {"Condition": {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "account-baseline"}, "Bool": {"kms:MultiRegion": "false"}}}],
+		["ManageReplicaKeys", {"Condition": {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS"}, "Bool": {"kms:MultiRegion": "false"}, "StringLike": {"aws:ResourceTag/tabp:run": "itab*"}}}],
 		["ManageReplicaKeys", {"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource", "kms:UntagResource"]}],
 		["ManageReplicaKeyAliases", {"Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itab*-sandbox-config", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]}],
 		["PassConfigServiceLinkedRole", {"Condition": {"StringEquals": {"iam:PassedToService": "ec2.amazonaws.com"}}}],
 		["ManageReplicaObjects", {"Condition": {"StringEquals": {"s3:ResourceAccount": "222222222222"}}}],
 		["CreateReplicaBuckets", {"Resource": "arn:aws:s3:::itab*-sandbox-config-111111111111-us-east-1-an"}],
 		["ManageReplicaKeys", {"Resource": "arn:aws:kms:*:111111111111:key/*"}],
+		["ManageReplicaKeys", {"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]}],
+		["TagReplicaKeys", {"Condition": object.remove(tag_key_condition, ["ForAllValues:StringEquals"])}],
+		["TagReplicaKeys", {"Condition": object.union(tag_key_condition, {"StringEquals": {"aws:ResourceTag/tabp:usecase": "state-backend"}})}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringLike"]), {"StringLike": {"aws:RequestTag/tabp:run": "itab*"}, "StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itab*"}})}],
+		["TagReplicaKeys", {"Condition": object.remove(tag_key_condition, ["Bool"])}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringEquals"]), {"StringEquals": {"kms:KeySpec": "SYMMETRIC_DEFAULT", "kms:KeyUsage": "ENCRYPT_DECRYPT", "kms:KeyOrigin": "AWS_KMS", "aws:ResourceTag/tabp:usecase": "account-baseline"}})}],
+		["TagReplicaKeys", {"Condition": object.union(object.remove(tag_key_condition, ["StringLike"]), {"StringLike": {"aws:ResourceTag/tabp:run": "itab*"}})}],
+		["TagReplicaKeys", {"Resource": "*"}],
 		["PutDeliveryChannels", {"Action": ["config:PutDeliveryChannel", "config:PutRetentionConfiguration"]}],
 		["PutDeliveryChannels", {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}],
 	] {
@@ -443,6 +468,8 @@ test_violation_extra_statement if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:ListRoles", "Resource": "*"},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "config:PutConfigRule", "Resource": "arn:aws:config:*:111111111111:config-rule/*"},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:CreateRole", "Resource": "arn:aws:iam::111111111111:role/itab*-sandbox-ci-*"},
+		# us-east-1 の鍵の条件なしの読み取りは検証の role だけが持つ（deployment-identity/ADR-0201 決定13 の R1）。
+		{"Sid": "Extra", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:ListResourceTags"], "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"},
 	] {
 		fixture.has(outside_message("Extra"), messages_for(input_with(array.concat(valid, [s]))))
 	}
@@ -450,7 +477,7 @@ test_violation_extra_statement if {
 
 test_violation_listed_statement_missing if {
 	listed := [s | some s in valid; s.Effect == "Allow"]
-	count(listed) == 25
+	count(listed) == 26
 	every s in listed {
 		msgs := messages_for(input_with(without(valid, s.Sid)))
 		missing_message("[PLAN-INTCFG-08] %s: Config の検証の role の文書に、決定25 の文（Action %v、Resource %v）がありません", s) in msgs
@@ -473,13 +500,20 @@ test_violation_prefix_and_region_follow_inputs if {
 	other_region := messages_for(fixture.plan([role, policy(valid), exclusive(role_name, []), inline_exclusive, plan_policy_with(["arn:aws:kms:us-west-2:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"])]))
 	fixture.has(outside_message("CreateReplicaBuckets"), other_region)
 	fixture.has(outside_message("ManageReplicaKeys"), other_region)
-	not fixture.has(outside_message("ManageConfigRecorders"), other_region)
+	fixture.has(outside_message("ManageConfigRecorders"), other_region)
 }
 
-# valid の region に依る部分（Bucket・鍵・鍵の作成の Deny）を、ほかの region の instance の形にする。Config の Deny は deny_regions。
+# valid の region に依る部分（Bucket・鍵・鍵の作成の Deny）を、ほかの region の instance の形にする。recorder の ARN と Config の
+# Deny は deny_regions。
 in_region(r, deny_regions) := array.concat(
-	[s | some s in json.unmarshal(replace(json.marshal(valid), "ap-northeast-1", r)); s.Sid != "DenyConfigOutsideRegions"],
-	[object.union(region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": deny_regions}}})],
+	[s |
+		some s in json.unmarshal(replace(json.marshal(valid), "ap-northeast-1", r))
+		not s.Sid in {"DenyConfigOutsideRegions", "ReadConfigRecorders", "ManageConfigRecorders"}
+	],
+	array.concat(
+		[object.union(statement(sid), {"Resource": [sprintf("arn:aws:config:%s:111111111111:configuration-recorder/itab*-sandbox/*", [d]) | some d in deny_regions]}) | some sid in ["ReadConfigRecorders", "ManageConfigRecorders"]],
+		[object.union(region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": deny_regions}}})],
+	),
 )
 
 region_plan(r) := plan_policy_with([sprintf("arn:aws:kms:%s:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab", [r])])
@@ -499,6 +533,14 @@ test_region_deny_follows_instance_region if {
 # opt-in のリージョンの instance では、使うリージョンは us-east-1 だけになる。
 test_region_deny_excludes_opt_in_instance_region if {
 	count(messages_for(region_input("ap-southeast-5", ["us-east-1"]))) == 0
+
+	# Deny を使うリージョンのまま、recorder の ARN にだけ opt-in の instance の region を足した形。
+	recorder_wide := [object.union(s, {"Resource": array.concat(s.Resource, ["arn:aws:config:ap-southeast-5:111111111111:configuration-recorder/itab*-sandbox/*"])}) |
+		some s in in_region("ap-southeast-5", ["us-east-1"])
+		s.Sid == "ManageConfigRecorders"
+	]
+	only_recorder := array.concat([s | some s in in_region("ap-southeast-5", ["us-east-1"]); s.Sid != "ManageConfigRecorders"], recorder_wide)
+	fixture.has(outside_message("ManageConfigRecorders"), messages_for(fixture.plan([role, policy(only_recorder), exclusive(role_name, []), inline_exclusive, region_plan("ap-southeast-5")])))
 	wide := messages_for(region_input("ap-southeast-5", ["ap-southeast-5", "us-east-1"]))
 	fixture.has(region_message("config:PutDeliveryChannel"), wide)
 	fixture.has(config_deny_12, wide)

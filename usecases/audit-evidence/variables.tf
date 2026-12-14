@@ -32,7 +32,7 @@ variable "retention_days" {
 }
 
 variable "writers" {
-  description = "証跡を書き込むサービス。cloudtrail_organization_trail は組織の trail（名前・所有する管理アカウントの ID・trail を作るアカウントの ID・組織の ID・リージョン）、config_source_accounts は AWS Config が配信するアカウントの ID で、1件以上のとき Config の受けの Bucket と保管庫への複製を置く。guardduty は finding を export する GuardDuty の委任管理者のアカウントの ID と、リージョンごとの detector の ID。Bucket Policy と鍵の Key Policy の文は module が組む。"
+  description = "証跡を書き込むサービス。cloudtrail_organization_trail は組織の trail（名前・所有する管理アカウントの ID・trail を作るアカウントの ID・組織の ID・リージョン）、config_source_accounts は AWS Config が配信するアカウントの ID で、1件以上のとき Config の受けの Bucket と保管庫への複製を置く。guardduty は finding を export する GuardDuty の委任管理者のアカウントの ID と、リージョンごとの detector の ID と、finding が書き出されるアカウント（委任管理者とメンバー）の ID。Bucket Policy と鍵の Key Policy の文は module が組む。"
   type = object({
     cloudtrail_organization_trail = object({
       trail_name         = string
@@ -43,8 +43,9 @@ variable "writers" {
     })
     config_source_accounts = optional(set(string), [])
     guardduty = optional(object({
-      account_id = string
-      detectors  = map(string)
+      account_id          = string
+      detectors           = map(string)
+      finding_account_ids = set(string)
     }))
   })
   nullable = false
@@ -89,6 +90,12 @@ variable "writers" {
     condition     = alltrue([for g in var.writers.guardduty == null ? [] : [var.writers.guardduty] : try(length(g.detectors), 0) > 0 && alltrue([for r, id in coalesce(g.detectors, {}) : can(regex("^[a-z]{2}(-[a-z]+)+-[0-9]$", r)) && can(regex("^[A-Za-z0-9]{1,300}$", id))])])
     error_message = "writers.guardduty.detectors は、リージョンの名前（例: ap-northeast-1）から detector の ID（英数字の 1-300 文字）への1件以上の map にしてください。"
   }
+
+  # 書き出しの key は finding のアカウントの prefix を持つので、委任管理者自身の finding の prefix も複製する（audit-evidence/ADR-0106 決定3）。
+  validation {
+    condition     = alltrue([for g in var.writers.guardduty == null ? [] : [var.writers.guardduty] : try(alltrue([for a in g.finding_account_ids : can(regex("^[0-9]{12}$", a))]) && contains(g.finding_account_ids, g.account_id), false)])
+    error_message = "writers.guardduty.finding_account_ids は12桁のアカウントの ID の集合で、writers.guardduty.account_id を含めてください。"
+  }
 }
 
 variable "access_log_retention_days" {
@@ -113,14 +120,17 @@ variable "notify_topic_arn" {
   }
 }
 
-variable "permissions_boundary_arn" {
-  description = "Config の複製の role と Batch Replication の role に付ける permissions boundary の customer managed policy の ARN。deployment-identity の出力 permissions_boundary_arns[\"audit-evidence\"] を渡す。writers.config_source_accounts が空のときは role を作らないので使わないが、同じ形の値を渡す。"
-  type        = string
-  nullable    = false
+variable "permissions_boundary_arns" {
+  description = "複製の role と Batch Replication の role に付ける permissions boundary の customer managed policy の ARN。config は Config の組の2つの role に、guardduty は GuardDuty の組の2つの role に付ける。deployment-identity の出力 permissions_boundary_arns[\"audit-evidence-config\"] と [\"audit-evidence-guardduty\"] を渡す。その組の role を作らないときは使わないが、同じ形の値を渡す。"
+  type = object({
+    config    = string
+    guardduty = string
+  })
+  nullable = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$", var.permissions_boundary_arn))
-    error_message = "permissions_boundary_arn は customer managed policy の ARN（arn:<partition>:iam::<account>:policy/<name>）にしてください。AWS managed policy は受けません。"
+    condition     = alltrue([for a in [var.permissions_boundary_arns.config, var.permissions_boundary_arns.guardduty] : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$", a))])
+    error_message = "permissions_boundary_arns の config と guardduty は customer managed policy の ARN（arn:<partition>:iam::<account>:policy/<name>）にしてください。AWS managed policy は受けません。"
   }
 }
 

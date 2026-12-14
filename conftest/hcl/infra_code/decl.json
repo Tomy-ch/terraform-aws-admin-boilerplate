@@ -129,7 +129,8 @@
       "resource.aws_vpc": {"executes_code": false},
       "resource.aws_vpc_block_public_access_options": {"executes_code": false},
       "resource.aws_vpc_endpoint": {"executes_code": false},
-      "resource.aws_vpc_security_group_ingress_rule": {"executes_code": false}
+      "resource.aws_vpc_security_group_ingress_rule": {"executes_code": false},
+      "resource.terraform_data": {"executes_code": false}
     },
     "providers": {
       "registry.terraform.io/hashicorp/aws": {"command_blocks": []}

@@ -41,7 +41,7 @@ module "archive_key" {
       ]]),
       flatten([for arn in local.guardduty == null ? [] : [module.guardduty_landing[0].replication_role_arn] : [
         { arn = arn, via = "s3-replication", access = "read", object_prefixes = ["${local.guardduty_landing_arn}/AWSLogs/"] },
-        { arn = arn, via = "s3-replication", access = "read-write", object_prefixes = ["${module.archive.bucket_arn}/AWSLogs/${local.guardduty.account_id}/GuardDuty/"] },
+        { arn = arn, via = "s3-replication", access = "read-write", object_prefixes = [for a in sort(local.guardduty.finding_account_ids) : "${module.archive.bucket_arn}/AWSLogs/${a}/GuardDuty/"] },
       ]]),
       [for arn in local.guardduty == null ? [] : [local.folder_writer_role_arn] : { arn = arn, via = "s3", access = "read-write", objects = local.folder_arns }],
     )
@@ -99,7 +99,7 @@ module "config_landing" {
   vault_bucket_name          = module.archive.bucket_name
   config_source_accounts     = var.writers.config_source_accounts
   force_destroy              = var.env == "sandbox"
-  permissions_boundary_arn   = var.permissions_boundary_arn
+  permissions_boundary_arn   = var.permissions_boundary_arns.config
   access_log_source_name     = local.landing_access_log_name
   access_log_destination_arn = module.access_log.delivery_destination_arn
   notify_topic_arn           = var.notify_topic_arn
@@ -115,10 +115,11 @@ module "guardduty_landing" {
   guardduty = {
     account_id             = local.guardduty.account_id
     detectors              = local.guardduty.detectors
+    finding_account_ids    = local.guardduty.finding_account_ids
     folder_writer_role_arn = local.folder_writer_role_arn
   }
   force_destroy              = var.env == "sandbox"
-  permissions_boundary_arn   = var.permissions_boundary_arn
+  permissions_boundary_arn   = var.permissions_boundary_arns.guardduty
   access_log_source_name     = local.guardduty_landing_access_log_name
   access_log_destination_arn = module.access_log.delivery_destination_arn
   notify_topic_arn           = var.notify_topic_arn

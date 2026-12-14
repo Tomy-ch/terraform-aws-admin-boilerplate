@@ -115,6 +115,52 @@ resource "aws_iam_policy" "governance" {
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
+# 組織の型・OU・アカウントの構成（deployment-identity/ADR-0201 決定4・7）。管理アカウントの apply-identity の role にだけ付ける。
+resource "aws_iam_policy" "governance_5" {
+  count = local.management ? 1 : 0
+
+  name   = local.governance_5_policy_name
+  policy = jsonencode(local.governance_5_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    # 作った直後の pattern は、組織 ID と Root ID を入力から組む。別の組織の ARN が混ざると、その組織の資源にも届く。
+    precondition {
+      condition = var.organization == null || alltrue([
+        for a in concat(
+          [var.organization.root_arn, var.organization.management_account_arn],
+          values(var.organization.member_account_arns), values(var.organization.organizational_unit_arns), values(var.organization.policy_arns),
+        ) : startswith(a, "${local.org_arn_prefix}:") && strcontains(a, "/${var.organization.id}/")
+      ])
+      error_message = "organization の ARN が、この role と同じ partition の管理アカウントの、organization.id の組織のものではありません。organization-baseline の organization を渡してください。"
+    }
+
+    # customer managed policy の上限（空白を除いて 6,144 文字）。
+    precondition {
+      condition     = length(jsonencode(local.governance_5_document)) <= 6144
+      error_message = "governance-5 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
+}
+
+# Organizations policy の更新・削除・付け外し（deployment-identity/ADR-0201 決定4・7）。管理アカウントの apply-identity の role にだけ付ける。
+resource "aws_iam_policy" "governance_6" {
+  count = local.management ? 1 : 0
+
+  name   = local.governance_6_policy_name
+  policy = jsonencode(local.governance_6_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.governance_6_document)) <= 6144
+      error_message = "governance-6 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
+}
+
 # 委任管理者の指定と解除（deployment-identity/ADR-0201 決定7・21）。
 resource "aws_iam_policy" "governance_2" {
   count = local.management ? 1 : 0
@@ -140,17 +186,41 @@ resource "aws_iam_policy" "governance_read" {
   })
 }
 
-# 委任管理者の指定の読み取り。管理アカウントの plan と apply-identity の role に付ける（deployment-identity/ADR-0201 決定7・21）。
+# 委任管理者の指定と、既存の組織の構成物の読み取り。管理アカウントの plan と apply-identity の role に付ける
+# （deployment-identity/ADR-0201 決定4・7・21）。
 resource "aws_iam_policy" "governance_read_3" {
   count = local.management ? 1 : 0
 
-  name = local.governance_read_3_policy_name
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = local.delegated_admin_read_3_statements
-  })
+  name   = local.governance_read_3_policy_name
+  policy = jsonencode(local.governance_read_3_document)
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = var.organization == null || startswith(var.organization.management_account_arn, "${local.org_arn_prefix}:")
+      error_message = "organization の ARN が、この role と同じ partition の管理アカウントのものではありません。organization-baseline の organization を渡してください。"
+    }
+
+    # customer managed policy の上限（空白を除いて 6,144 文字）。
+    precondition {
+      condition     = length(jsonencode(local.governance_read_3_document)) <= 6144
+      error_message = "governance-read-3 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
+}
+
+# 統制の policy の本文を jsonencode する前の構造。本文は1要素でも plan で決まらないと全体が決まらないが、構造は要素ごとに
+# 決まらない位置が plan に残るので、CI の権限の確かめが、決まらないのが Resource の要素だけであることを照らせる。
+# 本文はこの構造から作る。
+resource "terraform_data" "policy_structures" {
+  count = local.management ? 1 : 0
+
+  input = {
+    governance_5      = local.governance_5_document
+    governance_6      = local.governance_6_document
+    governance_read_3 = local.governance_read_3_document
+  }
 }
 
 # IAM Identity Center の permission set・付与・割当の読み取り。管理アカウントの plan の role に付ける
@@ -353,11 +423,16 @@ resource "aws_iam_policy" "replica" {
 resource "aws_iam_policy" "boundary" {
   for_each = local.boundary_policy_names
 
-  name = each.value
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = concat(local.boundary_allow_statements[each.key], local.bootstrap_deny_statements)
-  })
+  name   = each.value
+  policy = local.boundary_documents[each.key]
+
+  # 送信元の集合は入力で増やせるので、IAM の上限（6,144 文字）を超える文書を plan で止める（deployment-identity/ADR-0201 決定21）。
+  lifecycle {
+    precondition {
+      condition     = length(local.boundary_documents[each.key]) <= 6144
+      error_message = "boundary ${each.key} の文書が ${length(local.boundary_documents[each.key])} 文字で、customer managed policy の上限の 6,144 文字を超えます。"
+    }
+  }
 
   depends_on = [aws_iam_role_policy.apply_identity]
 }
@@ -373,6 +448,20 @@ resource "aws_iam_role_policy_attachment" "governance" {
 
   role       = aws_iam_role.apply_identity.name
   policy_arn = aws_iam_policy.governance[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "governance_5" {
+  count = local.management ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.governance_5[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "governance_6" {
+  count = local.management ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.governance_6[0].arn
 }
 
 resource "aws_iam_role_policy_attachment" "governance_2" {
@@ -547,6 +636,33 @@ resource "aws_iam_role_policy_attachment" "replica" {
   depends_on = [aws_iam_role_policy.this]
 }
 
+# サービス基盤のリポジトリへの払い出しの読み取り（policies_service.tf）。dev・stg・prd・sandbox の plan と apply-identity の role に付ける。
+resource "aws_iam_policy" "service_read" {
+  count = local.service_provisioned ? 1 : 0
+
+  name = local.service_read_policy_name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.service_read_statements
+  })
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+}
+
+resource "aws_iam_role_policy_attachment" "service_read" {
+  count = local.service_provisioned ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.service_read[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "plan_service_read" {
+  count = local.service_provisioned ? 1 : 0
+
+  role       = aws_iam_role.this["plan"].name
+  policy_arn = aws_iam_policy.service_read[0].arn
+}
+
 resource "aws_iam_role_policy_attachments_exclusive" "this" {
   for_each = local.env_roles
 
@@ -557,6 +673,8 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.manage,
     aws_iam_role_policy_attachment.governance,
     aws_iam_role_policy_attachment.governance_2,
+    aws_iam_role_policy_attachment.governance_5,
+    aws_iam_role_policy_attachment.governance_6,
     aws_iam_role_policy_attachment.governance_read,
     aws_iam_role_policy_attachment.governance_read_3,
     aws_iam_role_policy_attachment.governance_3,
@@ -581,6 +699,8 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.plan_governance_read,
     aws_iam_role_policy_attachment.plan_governance_read_3,
     aws_iam_role_policy_attachment.plan_governance_read_2,
+    aws_iam_role_policy_attachment.service_read,
+    aws_iam_role_policy_attachment.plan_service_read,
     aws_iam_role_policy_attachment.replica,
   ]
 }

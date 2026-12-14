@@ -1,6 +1,9 @@
 module "state_backend" {
   source = "../../../usecases/state-backend"
 
+  # 払い出しは置かない（state-backend/ADR-0002 決定10）。
+  provision_service = false
+
   project                                 = "tabp"
   env                                     = "admin"
   state_noncurrent_version_retention_days = 90
@@ -46,6 +49,8 @@ module "deployment_identity" {
 
   log_archive_account_id = lookup(module.organization_baseline.account_ids, "log-archive", null)
 
+  organization = module.organization_baseline.organization
+
   ec2_report = {
     bucket_arn     = module.organization_baseline.ec2_report.bucket_arn
     role_arn       = module.organization_baseline.ec2_report.role_arn
@@ -71,7 +76,9 @@ module "organization_baseline" {
   identity_center_manage_role_arn = module.deployment_identity.identity_center_manage_role_arn
   ec2_report_manage_role_arn      = module.deployment_identity.ec2_report_manage_role_arn
   ec2_report_plan_role_arn        = module.deployment_identity.plan_role_arn
-  bootstrap_executor_user_name    = local.bootstrap_executor_user_name
+
+  organization_policy_attach_role_arn = module.deployment_identity.organization_policy_attach_role_arn
+  bootstrap_executor_user_name        = local.bootstrap_executor_user_name
 }
 
 locals {
