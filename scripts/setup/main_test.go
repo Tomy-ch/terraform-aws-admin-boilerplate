@@ -103,6 +103,7 @@ func Test_entries(t *testing.T) {
 			"account-baseline-preflight-check":           nil,
 			"finops-preflight-check":                     nil,
 			"account-baseline-security-contact":          {"ssm put-parameter"},
+			"account-baseline-default-vpc":               {"ec2 delete-subnet", "ec2 detach-internet-gateway", "ec2 delete-internet-gateway", "ec2 delete-vpc"},
 			"dns-delegation-values":                      nil,
 			"dns-signing-check":                          nil,
 			"dns-ksk-activate":                           {"route53 activate-key-signing-key"},
@@ -351,6 +352,9 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", putContactParam},
+		"account-baseline-default-vpc": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, dvMerge(dvMember(t), dvClean()))
+		}, "", describeVpcs},
 		"dns-delegation-values": {[]string{"-usecase", testUsecase, "-env", "dev", "-zone", devZone}, func(t *testing.T) *fakeAWS {
 			return zoneWorld(t, devZone, serveSigning, testKSK(kskActive))
 		}, "", getZoneNS},
@@ -450,6 +454,7 @@ func Test_entries(t *testing.T) {
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
 		"audit-writer-check":               auditFiles(auditRootTF, auditPolicyTF),
 		"account-baseline-preflight-check": abFiles(), "account-baseline-security-contact": abFiles(),
+		"account-baseline-default-vpc":     dvFiles(),
 		"organization-baseline-deny-probe": denyFiles(t, denyPoliciesTF(t)),
 		"finops-preflight-check":           opsFiles(),
 		"staging-placement-check":          stagingFiles(stagingPoliciesTF), "staging-probe": stagingFiles(detectionStagedTF(t)),
@@ -840,6 +845,7 @@ func Test_parseArgs(t *testing.T) {
 		"member-env-secrets に -repo が無い":            {[]string{"member-env-secrets", "-project", "p", "-region", "r", "-environments", "x"}, "-environments と -repo は"},
 		"ほかの入口に -repo だけ":                           {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-repo", "a/b"}, "-environments と -repo は"},
 		"ほかの入口に -replace":                           {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-replace"}, "-replace は"},
+		"ほかの入口に -apply":                             {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-apply"}, "-apply は"},
 		"member-accounts-check でない入口に -ids":         {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-ids"}, "-ids は"},
 		"dns-delegation-values でない dns- の入口に -ids":  {[]string{"dns-signing-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-zone", "z", "-ids"}, "-ids は"},
 		"ops- の入口に -env が無い":                        {[]string{"ops-chatbot-role-check", "-project", "p", "-region", "r"}, "-env は"},
@@ -957,6 +963,18 @@ func Test_parseArgs(t *testing.T) {
 		assert.Equal(t, options{entry: "dns-registrar-ds", project: "p", region: "r", usecase: "u", env: "prd", zone: "example.com"}, o)
 		assert.True(t, e.account)
 		assert.True(t, e.terraform)
+	})
+
+	t.Run("account-baseline-default-vpc は -apply を受け、無ければ apply が偽", func(t *testing.T) {
+		t.Parallel()
+
+		o, _, err := parseArgs([]string{"account-baseline-default-vpc", "-project", "p", "-region", "r", "-usecase", "u", "-env", "dev", "-apply"})
+		require.NoError(t, err)
+		assert.True(t, o.apply)
+
+		o, _, err = parseArgs([]string{"account-baseline-default-vpc", "-project", "p", "-region", "r", "-usecase", "u", "-env", "dev"})
+		require.NoError(t, err)
+		assert.False(t, o.apply)
 	})
 
 	t.Run("bootstrap-env-secrets は -environments・-repo・-replace を受ける", func(t *testing.T) {
