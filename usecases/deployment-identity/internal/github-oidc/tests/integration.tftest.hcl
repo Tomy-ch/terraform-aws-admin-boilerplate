@@ -327,10 +327,10 @@ run "integration_role_in_sandbox" {
   }
 
   assert {
-    condition = [
-      one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]),
-      one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"]),
-      ] == [for i in [1, 2] : [for n in [
+    condition = jsonencode([
+      sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"])),
+      sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])),
+      ]) == jsonencode([for i in [1, 2] : [for n in [
         "apply-identity-manage",
         "apply-identity-service",
         "apply-image-registry",
@@ -361,7 +361,7 @@ run "integration_role_in_sandbox" {
         "service-read",
         "service-resource-boundary",
         "service-unlock-boundary",
-    ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"]]
+    ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"]])
     error_message = "sandbox の plan の role の CI の policy の読み取りと apply-identity の role の管理が、検証の role の boundary と器を含む CI の policy の完全な ARN の一覧になっていません。"
   }
 

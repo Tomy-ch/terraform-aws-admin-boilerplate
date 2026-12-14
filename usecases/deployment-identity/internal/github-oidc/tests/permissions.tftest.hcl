@@ -7455,10 +7455,10 @@ run "storage_permissions_in_sandbox" {
 
   # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、ほかの role への分は manage の policy に置く（決定21）。
   assert {
-    condition = [
-      [for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if contains(flatten([s.Action]), "iam:AttachRolePolicy")],
-      [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid if contains(flatten([s.Action]), "iam:AttachRolePolicy")],
-    ] == [["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy", "AttachIntegrationReplicaPolicies"]]
+    condition = jsonencode([
+      sort([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+      sort([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+    ]) == jsonencode([["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachIntegrationReplicaPolicies", "AttachPlanReadPolicy"]])
     error_message = "sandbox の付与の文が、inline の AttachApplyIdentityPolicies と、manage の policy の apply・plan・検証の role への3文に分かれていません。"
   }
 }
