@@ -182,6 +182,7 @@ run "replica_policies_in_sandbox" {
             "arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat",
             "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/iton*-sandbox-ops-us-east-1",
           ]
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
         { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
@@ -1557,10 +1558,11 @@ run "ops_notification_follows_inputs" {
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
       },
       {
-        Sid      = "ManageOpsReplicaSchedules"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource = ["arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-heartbeat/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-us-east-1/zzopszz*-sandbox-ops-us-east-1"]
+        Sid       = "ManageOpsReplicaSchedules"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
+        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-heartbeat/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-us-east-1/zzopszz*-sandbox-ops-us-east-1"]
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
@@ -2035,10 +2037,11 @@ run "replica_policy_length" {
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
       },
       {
-        Sid      = "ManageOpsReplicaSchedules"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat"]
+        Sid       = "ManageOpsReplicaSchedules"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
+        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat"]
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },

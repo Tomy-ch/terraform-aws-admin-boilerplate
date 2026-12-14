@@ -1965,7 +1965,7 @@ locals {
     "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule-group/${local.ops_notification_replica_name}-heartbeat",
     "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule-group/${local.ops_notification_replica_name}-us-east-1",
   ] : arn if i == 0 || local.ops_notification_replica_east]
-  # schedule は、同じ名前の group の中に在る。tag を持たず、作成を要求の tag で限れないので、名前の形が唯一の境界になる。
+  # schedule は、同じ名前の group の中に在る。
   ops_notification_replica_schedule_arns = [for i, arn in [
     "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/${local.ops_notification_replica_name}-heartbeat",
     "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/${local.ops_notification_replica_name}-us-east-1",
@@ -2014,11 +2014,13 @@ locals {
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "CreateOpsReplicaScheduleGroups", Effect = "Allow", Action = "scheduler:CreateScheduleGroup", Resource = local.ops_notification_replica_group_arns, Condition = local.replica_request_tag_condition["ops-notification"] },
+      # schedule は tag を持てないが、この4つの要求は schedule を入れる group の tag を aws:ResourceTag として評価する。
       {
-        Sid      = "ManageOpsReplicaSchedules"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource = local.ops_notification_replica_schedule_arns
+        Sid       = "ManageOpsReplicaSchedules"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
+        Resource  = local.ops_notification_replica_schedule_arns
+        Condition = local.replica_key_tag_condition["ops-notification"]
       },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
