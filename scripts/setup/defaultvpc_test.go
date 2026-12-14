@@ -136,12 +136,13 @@ func dvAt(region string, writes ...string) []string {
 }
 
 // dvMember は、資格情報のアカウント（111111111111）が、管理アカウント（222222222222）の共有する一覧の dev の ID である読み取り。
+// 一覧の admin は、readAccountIDs が管理アカウントの ID で足す。
 func dvMember(t *testing.T) map[string]awsResult {
 	t.Helper()
 
 	m := callerResult("111111111111", roleCaller)
 	m[dvOrg] = ok(`{"Organization":{"Id":"o-x","MasterAccountId":"222222222222"}}`)
-	m[dvIDsParam] = accountIDsOf(t, `{"dev":"111111111111","stg":"222222222222"}`)
+	m[dvIDsParam] = accountIDsOf(t, `{"dev":"111111111111"}`)
 
 	return m
 }
@@ -237,16 +238,17 @@ func Test_readDefaultVpc(t *testing.T) {
 	}
 
 	for name, resp := range map[string]map[string]awsResult{
-		"既定の VPC が2つ":                  {describeVpcs: ok(`{"Vpcs":[{"VpcId":"vpc-1"},{"VpcId":"vpc-2"}]}`)},
-		"Vpcs の無い応答":                   {describeVpcs: ok(`{}`)},
-		"Subnets の無い応答":                dvMerge(dvClean(), map[string]awsResult{dvSubnets: ok(`{}`)}),
-		"InternetGateways の無い応答":       dvMerge(dvClean(), map[string]awsResult{dvIgws: ok(`{"InternetGateways":null}`)}),
-		"RouteTables の無い応答":            dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{}`)}),
-		"main の経路表の Routes の無い応答":      dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{"RouteTables":[{"Associations":[{"Main":true}]}]}`)}),
-		"main の経路表の Routes が null の応答": dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{"RouteTables":[{"Associations":[{"Main":true}],"Routes":null}]}`)}),
-		"main の経路表の無い応答":               dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{"RouteTables":[{"Associations":[],"Routes":[]}]}`)}),
-		"依存の配列の無い応答":                   dvMerge(dvClean(), map[string]awsResult{dvFlowLogs: ok(`{}`)}),
-		"egress-only IGW の所属の読めない応答":   dvMerge(dvClean(), map[string]awsResult{dvEigws: ok(`{"EgressOnlyInternetGateways":[{"Attachments":null}]}`)}),
+		"既定の VPC が2つ":                   {describeVpcs: ok(`{"Vpcs":[{"VpcId":"vpc-1"},{"VpcId":"vpc-2"}]}`)},
+		"Vpcs の無い応答":                    {describeVpcs: ok(`{}`)},
+		"Subnets の無い応答":                 dvMerge(dvClean(), map[string]awsResult{dvSubnets: ok(`{}`)}),
+		"InternetGateways の無い応答":        dvMerge(dvClean(), map[string]awsResult{dvIgws: ok(`{"InternetGateways":null}`)}),
+		"RouteTables の無い応答":             dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{}`)}),
+		"main の経路表の Routes の無い応答":       dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{"RouteTables":[{"Associations":[{"Main":true}]}]}`)}),
+		"main の経路表の Routes が null の応答":  dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{"RouteTables":[{"Associations":[{"Main":true}],"Routes":null}]}`)}),
+		"main の経路表の無い応答":                dvMerge(dvClean(), map[string]awsResult{dvRoutes: ok(`{"RouteTables":[{"Associations":[],"Routes":[]}]}`)}),
+		"依存の配列の無い応答":                    dvMerge(dvClean(), map[string]awsResult{dvFlowLogs: ok(`{}`)}),
+		"egress-only IGW の所属の読めない応答":    dvMerge(dvClean(), map[string]awsResult{dvEigws: ok(`{"EgressOnlyInternetGateways":[{"Attachments":null}]}`)}),
+		"egress-only IGW の VpcId が空の応答": dvMerge(dvClean(), map[string]awsResult{dvEigws: ok(`{"EgressOnlyInternetGateways":[{"Attachments":[{"VpcId":""}]}]}`)}),
 	} {
 		t.Run(name+"は、無いと読まずに errAWSResponse", func(t *testing.T) {
 			t.Parallel()
@@ -430,6 +432,7 @@ func Test_vpcAttached(t *testing.T) {
 			{"A": []any{"x"}},
 			{"A": []any{map[string]any{"VpcId": 1.0}}},
 			{"A": []any{map[string]any{}}},
+			{"A": []any{map[string]any{"VpcId": ""}}},
 		} {
 			_, ok := vpcAttached(m, "A", dvVpc)
 			assert.False(t, ok, m)
@@ -512,13 +515,23 @@ func Test_requireDefaultVpcAccount(t *testing.T) {
 		assert.Equal(t, "aws", got)
 	})
 
-	t.Run("ENV と違う env の ID のアカウント（同じ組織の別のアカウント）なら errPrecondition", func(t *testing.T) {
+	t.Run("一覧で2つの env が同じアカウントに解ければ、照らさずに errAWSResponse", func(t *testing.T) {
 		t.Parallel()
 
-		o := dvOptions()
-		o.env = "stg"
-		_, err := requireDefaultVpcAccount(o, testClient(newFakeAWS(t, dvMember(t))))
-		require.ErrorIs(t, err, errPrecondition)
+		m := dvMember(t)
+		m[dvIDsParam] = accountIDsOf(t, `{"dev":"111111111111","stg":"111111111111"}`)
+		_, err := requireDefaultVpcAccount(dvOptions(), testClient(newFakeAWS(t, m)))
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+
+	t.Run("メンバーの env が管理アカウントに解ければ、照らさずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		m := dvMember(t)
+		m["sts get-caller-identity"] = callerResult("222222222222", "arn:aws:sts::222222222222:assumed-role/r/s")["sts get-caller-identity"]
+		m[dvIDsParam] = accountIDsOf(t, `{"dev":"222222222222"}`)
+		_, err := requireDefaultVpcAccount(dvOptions(), testClient(newFakeAWS(t, m)))
+		require.ErrorIs(t, err, errAWSResponse)
 	})
 
 	t.Run("一覧に env が無ければ errPrecondition", func(t *testing.T) {

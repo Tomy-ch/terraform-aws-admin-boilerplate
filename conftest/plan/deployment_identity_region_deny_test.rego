@@ -1022,9 +1022,30 @@ test_violation_default_vpc_writes if {
 	}
 }
 
-test_violation_default_vpc_writes_by_not_action if {
-	w := vpc_world([{"Effect": "Allow", "NotAction": "s3:*", "Resource": "*"}], [])
-	count(region11(messages_for(w, di, regions))) > 0
+test_violation_default_vpc_writes_by_not_action_in_managed_policy if {
+	w := [rc | some rc in vpc_world([describe_vpcs], [describe_vpcs]); rc.address != read_address]
+	rcs := array.concat(w, [fixture.doc("aws_iam_policy", read_address, "policy", {"Statement": [read_allow, {"Effect": "Allow", "NotAction": "s3:*", "Resource": "arn:aws:ec2:*:123456789012:vpc/*"}]})])
+	msgs := region11(messages_for(rcs, di, regions))
+	every a in ["ec2:deletevpc", "ec2:createdefaultvpc"] {
+		some m in msgs
+		contains(m, a)
+		contains(m, "plan の role")
+	}
+}
+
+ebs_read := {"Effect": "Allow", "Action": "ec2:GetEbsEncryptionByDefault", "Resource": "*", "Condition": {"StringEquals": {"ec2:Region": all_regions}}}
+
+test_pass_baseline_reader_with_describe_vpcs if {
+	count(region11(messages_for(vpc_world([ebs_read, describe_vpcs], [ebs_read, describe_vpcs]), di, regions))) == 0
+}
+
+test_violation_baseline_reader_without_describe_vpcs if {
+	w := world(
+		[region_deny(["config:DescribeConfigurationRecorders"], regions), ebs_read],
+		[region_deny(["config:DescribeConfigurationRecorders", "config:PutConfigurationRecorder"], regions), ebs_read, describe_vpcs, region_deny(["ec2:DescribeVpcs"], all_regions)],
+	)
+	fixture.has("[PLAN-REGION-11] plan の role が account-baseline のリージョンごとの読み取りを持つのに", messages_for(w, di, regions))
+	not fixture.has("[PLAN-REGION-11] apply の role が account-baseline のリージョンごとの読み取りを持つのに", messages_for(w, di, regions))
 }
 
 test_pass_other_ec2_reads_not_checked if {

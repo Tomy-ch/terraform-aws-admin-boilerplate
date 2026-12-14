@@ -123,7 +123,7 @@ make setup-organization-baseline-deny-probe PROFILE=<sandbox の break-glass の
    ```
 
    - 依存として数えるのは、ENI・instance・VPC endpoint・NAT gateway・peering（要求側と受け側）・既定でない subnet・既定でない security group・既定でない network ACL・VPN gateway の接続・Transit Gateway の接続・egress-only IGW・flow log・main でない経路表（関連付けの無いものを含む）・2つ目からの IGW と、main の経路表の local と既定の経路（IGW へ）のほかの経路である。どれかが在るリージョンは「書かない」
-   - 資格情報が `ENV` のアカウントのものでなければ、読まずに止まる（admin は組織の管理アカウント、ほかは ACTIVE の `<project>-<env>`）
+   - 資格情報のアカウントが、管理アカウントが共有するアカウントの ID の一覧（parameter `/<project>/organization-baseline/account-ids`）の `ENV` の ID（admin は管理アカウント）でなければ、EC2 を読まずに止まる。profile は、その parameter を `ssm:GetParameter` で読めること。一覧で2つの env が同じアカウントに解けるときも止まる
    - 「書かない」か「読めない」リージョンが在れば NG で終わる。どちらも消さない
    - 既定の subnet を暗黙に使う起動設定（launch template ほか）は、この数には現れない。使っていないことを、利用者に確かめる
 

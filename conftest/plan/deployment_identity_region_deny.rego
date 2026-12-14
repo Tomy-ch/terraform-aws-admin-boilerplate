@@ -567,3 +567,27 @@ deny contains msg if {
 	not covered(x.role, "ec2:describevpcs")
 	msg := sprintf("[PLAN-REGION-11] %s: %s の role の inline policy に、ec2:DescribeVpcs を既定で有効な集合の外で拒む aws:RequestedRegion の Deny がありません（repository-wide/ADR-0209 決定4）", [x.path, x.role])
 }
+
+# account-baseline のリージョンごとの読み取り（EBS の既定の暗号化）を持つ role には、既定の VPC の読み取りも在る
+# （account-baseline/ADR-0106 決定3）。文が消えると、Allow とそれを拒む Deny がともに消え、上の2つの規則は何も見ない。
+baseline_reader(role) if {
+	some x in plan_apply_allows
+	x.role == role
+	covers_action(x.s, "ec2:getebsencryptionbydefault")
+}
+
+describe_vpcs_ready(role) if {
+	some x in plan_apply_allows
+	x.role == role
+	covers_action(x.s, "ec2:describevpcs")
+	describe_vpcs_shape(x.s)
+	covered(role, "ec2:describevpcs")
+}
+
+deny contains msg if {
+	well_formed_used_services
+	some role in ["plan", "apply"]
+	baseline_reader(role)
+	not describe_vpcs_ready(role)
+	msg := sprintf("[PLAN-REGION-11] %s の role が account-baseline のリージョンごとの読み取りを持つのに、ec2:DescribeVpcs を既定で有効な集合に限って許す Allow と、集合の外で拒む Deny の組がありません（account-baseline/ADR-0106 決定3）", [role])
+}

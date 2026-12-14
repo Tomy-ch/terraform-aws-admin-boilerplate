@@ -293,7 +293,7 @@ func nestedString(m map[string]any, field string) string {
 }
 
 // vpcAttached は、m の field の配列のどれかの要素の VpcId が vpc か。field が配列でないか、要素が object でないか、VpcId が
-// 文字列でなければ、2つ目が偽（所属を判定できない）。
+// 空でない文字列でなければ、2つ目が偽（所属を判定できない）。
 func vpcAttached(m map[string]any, field, vpc string) (bool, bool) {
 	list, ok := m[field].([]any)
 	if !ok {
@@ -309,7 +309,7 @@ func vpcAttached(m map[string]any, field, vpc string) (bool, bool) {
 		}
 
 		id, ok := a["VpcId"].(string)
-		if !ok {
+		if !ok || id == "" {
 			return false, false
 		}
 
@@ -489,8 +489,8 @@ func deleteDefaultVpcs(o options, c *client, t *terminal) error {
 }
 
 // requireDefaultVpcAccount は、資格情報のアカウントが、組織の管理アカウントが共有するアカウントの ID の一覧（admin は管理
-// アカウント）の -env の ID と同じことを確かめ、partition を返す。違うか、一覧に -env が無ければ errPrecondition（別のアカウントの
-// 既定の VPC を消さない）。
+// アカウント）の -env の ID と同じことを確かめ、partition を返す。違うか、一覧に -env が無ければ errPrecondition、一覧で2つの
+// env が同じアカウントに解ければ errAWSResponse（別のアカウントの既定の VPC を消さない）。
 func requireDefaultVpcAccount(o options, c *client) (string, error) {
 	var caller struct {
 		Account string `json:"Account"`
@@ -513,6 +513,11 @@ func requireDefaultVpcAccount(o options, c *client) (string, error) {
 
 	ids, err := readAccountIDs(c, p[1], o.project, org.management)
 	if err != nil {
+		return "", err
+	}
+
+	// 2つの env が同じアカウントに解けると、別の env の資格情報で照合が通る。
+	if _, err := memberEnvsByID(ids, org.management); err != nil {
 		return "", err
 	}
 
