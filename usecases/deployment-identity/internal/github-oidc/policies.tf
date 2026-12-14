@@ -577,10 +577,10 @@ locals {
     Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns["audit-evidence"], local.boundary_policy_arns[local.audit_evidence_boundary_keys[k]]] } }
   }) if local.object_lock_configurable]
 
-  # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。CreateTrail の Resource の根拠と見直す条件は決定13 が持つ。
-  organization_trail_name       = "${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
-  organization_trail_arn        = var.management_account_id == null ? null : "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:${var.management_account_id}:trail/${local.organization_trail_name}"
-  organization_trail_create_arn = "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:*:trail/${local.organization_trail_name}"
+  # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。委任管理者の CreateTrail の認可も、管理アカウントの trail の
+  # ARN で評価される（決定13）。
+  organization_trail_name = "${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
+  organization_trail_arn  = var.management_account_id == null ? null : "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:${var.management_account_id}:trail/${local.organization_trail_name}"
   # GuardDuty の finding の通知（決定13）。名前は security-tooling/ADR-0201 決定1 が決める。
   finding_notification_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_arn_suffix}:rule/${var.name_prefix}-sec-guardduty"
   finding_notification_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_arn_suffix}:${var.name_prefix}-sec-guardduty-dlq"
@@ -602,7 +602,7 @@ locals {
   # だけを持つので、customer managed policy の書き込みを置かない。
   security_tooling_manage_statements = concat(
     [
-      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = local.organization_trail_create_arn },
+      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = local.organization_trail_arn },
       { Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = local.organization_trail_arn },
     ],
     # 組織の trail を作る主体の最小権限のうち、委任管理者の security に要る読み（CloudTrail User Guide「Prepare for creating a
