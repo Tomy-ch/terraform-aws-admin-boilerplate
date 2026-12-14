@@ -588,6 +588,9 @@ baseline_kind_labels := {"config": "Config", "other": "そのほか", "default_v
 
 baseline_default_vpc(s) if baseline_kind(s) == "default_vpc"
 
+# 種類ごとの Action の一覧を持つ account-baseline/ADR-0201 の決定。
+baseline_decisions := {"config": "決定1", "other": "決定1", "default_vpc": "決定7"}
+
 # 主体の例外（ArnNotLike の aws:PrincipalArn）を持つ文の種類。
 baseline_excepted_kinds := {"config", "other"}
 
@@ -679,7 +682,7 @@ baseline_distinct_strings(strings, xs) if {
 deny contains msg if {
 	some i, s in baseline_statements
 	not baseline_kind(s)
-	msg := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、Config の Action とそのほかの Action に跨るか、どちらも含みません", [i])
+	msg := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、Config の Action・そのほかの Action・既定の VPC の作成の Action のうち2つ以上に跨るか、どれも含みません", [i])
 }
 
 deny contains msg if {
@@ -689,8 +692,8 @@ deny contains msg if {
 	want := baseline_actions[kind]
 	got != want
 	msg := sprintf(
-		"[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の Action が、account-baseline/ADR-0201 決定1 の一覧と一致しません（余分 %v、不足 %v）",
-		[i, baseline_kind_labels[kind], got - want, want - got],
+		"[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の Action が、account-baseline/ADR-0201 %s の一覧と一致しません（余分 %v、不足 %v）",
+		[i, baseline_kind_labels[kind], baseline_decisions[kind], got - want, want - got],
 	)
 }
 

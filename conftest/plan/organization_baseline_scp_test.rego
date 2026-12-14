@@ -1072,7 +1072,7 @@ r3(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] が Effect 
 
 r4(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action に、文字列でない要素か、同じ Action の重複が在ります", [i])
 
-r5(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、Config の Action とそのほかの Action に跨るか、どちらも含みません", [i])
+r5(i) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d] の Action が、Config の Action・そのほかの Action・既定の VPC の作成の Action のうち2つ以上に跨るか、どれも含みません", [i])
 
 r6(i, extra, missing) := sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[%d]（%s の Action）の Action が、account-baseline/ADR-0201 決定1 の一覧と一致しません（余分 %v、不足 %v）", [i, kind_labels[i], extra, missing])
 
@@ -2845,7 +2845,7 @@ test_violation_default_vpc_statement_with_exception if {
 test_violation_default_vpc_statement_action_missing if {
 	got := baseline_raw_violations(array.concat(valid_statements, [set_key(default_vpc_statement, "Action", ["ec2:CreateDefaultVpc"])]))
 	got == {
-		sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[2]（既定の VPC の作成 の Action）の Action が、account-baseline/ADR-0201 決定1 の一覧と一致しません（余分 %v、不足 %v）", [set(), {"ec2:createdefaultsubnet"}]),
+		sprintf("[PLAN-ORG-09] deny-baseline-stop の Statement[2]（既定の VPC の作成 の Action）の Action が、account-baseline/ADR-0201 決定7 の一覧と一致しません（余分 %v、不足 %v）", [set(), {"ec2:createdefaultsubnet"}]),
 		r7("ec2:createdefaultsubnet"),
 	}
 }
@@ -2857,4 +2857,9 @@ test_violation_default_vpc_action_in_excepted_statement if {
 
 test_pass_default_vpc_statement_first if {
 	baseline_clean(baseline_raw_rcs([default_vpc_statement, other_statement, config_statement]))
+}
+
+test_violation_default_vpc_statement_keys if {
+	baseline_raw_violations(array.concat(valid_statements, [object.remove(default_vpc_statement, ["Sid"])])) == {r_dv_keys(2)}
+	baseline_raw_violations(array.concat(valid_statements, [object.union(default_vpc_statement, {"Principal": "*"})])) == {r_dv_keys(2)}
 }
