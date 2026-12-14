@@ -406,5 +406,12 @@ run "guardduty_finding_accounts_match_workload_root" {
     ]) && length(regexall("(?m)^\\s*finding_account_ids\\s*=\\s*local\\.guardduty_finding_account_ids\\s*$", file("../main.tf"))) == 1 && local.guardduty_finding_account_ids == toset(values(local.account_ids))
     error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧と同じ式から引いていないか、workload root が audit-evidence にその local を渡していません。"
   }
+
+  # 共有の一覧は、管理アカウント（mock の 999999999999）の parameter を完全な ARN で読む。workload root の同じ照合は
+  # env/log-archive/tests/wiring.tftest.hcl が持つ。
+  assert {
+    condition     = data.aws_ssm_parameter.account_ids.name == "arn:aws:ssm:ap-northeast-1:999999999999:parameter/tabp/organization-baseline/account-ids"
+    error_message = "identity root が、アカウントの ID の一覧の parameter を管理アカウントの完全な ARN で読んでいません。"
+  }
 }
 
