@@ -1312,8 +1312,8 @@ run "policies" {
           Action   = "budgets:ModifyBudget"
           Resource = "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"
         },
-        { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*" },
-        { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*" },
+        { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+        { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
         {
           Sid      = "ManageAnomalyDetection"
           Effect   = "Allow"
@@ -1563,8 +1563,8 @@ run "policies" {
     error_message = "governance-5 の文が、Root の型の有効化、既存の Root・OU の下の OU の作成と更新、作った OU の読み戻し（G1）、既存の Root・OU の間のアカウントの移動、作ったアカウントの移動（G2）と読み戻し（G3）になっていません。"
   }
 
-  # Organizations policy は、既存の policy の更新・削除・付け外しと、作った policy の型ごとの読み戻し（G4）だけを与え、
-  # 作成（CreatePolicy）を与えない（deployment-identity/ADR-0201 決定4）。
+  # Organizations policy は、入力の型に限り tag の無い要求の作成と（決定4）、作った policy の型ごとの読み戻し（G4）と、
+  # 既存の policy の更新・削除・付け外しを与える（deployment-identity/ADR-0201 決定4）。
   assert {
     condition = jsonencode(jsondecode(aws_iam_policy.governance_6[0].policy).Statement) == jsonencode([
       {
@@ -1580,6 +1580,13 @@ run "policies" {
         ]
       },
       {
+        Sid       = "CreateOrganizationPolicies"
+        Effect    = "Allow"
+        Action    = "organizations:CreatePolicy"
+        Resource  = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/*/p-*"]
+        Condition = { StringEquals = { "organizations:PolicyType" = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"] }, Null = { "aws:TagKeys" = "true" } }
+      },
+      {
         Sid      = "ManageOrganizationPolicies"
         Effect   = "Allow"
         Action   = ["organizations:AttachPolicy", "organizations:DeletePolicy", "organizations:DetachPolicy", "organizations:UpdatePolicy"]
@@ -1592,18 +1599,18 @@ run "policies" {
         Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"], values(var.organization.organizational_unit_arns), ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"], values(var.organization.member_account_arns))
       },
     ])
-    error_message = "governance-6 の文が、作った policy の型ごとの読み戻し（G4）と、既存の policy の更新・削除・付け外しと、既存の Root・OU・アカウントへの付け外しになっていません。"
+    error_message = "governance-6 の文が、作った policy の型ごとの読み戻し（G4）と、入力の型に限る tag の無い作成と、既存の policy の更新・削除・付け外しと、既存の Root・OU・アカウントへの付け外しになっていません。"
   }
 
-  # どの CI の policy も、Organizations policy の作成を許さない（決定4。作成の要求で評価される ARN の型が原文で決まらない）。
+  # Organizations policy の作成を許す文は、apply-identity の role の policy を通して -governance-6 の1文だけ（決定4）。
   assert {
-    condition = alltrue([
-      for d in concat(
-        [aws_iam_role_policy.apply_identity.policy],
-        [for p in flatten([aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_3, aws_iam_policy.members, [aws_iam_policy.manage]]) : p.policy],
-      ) : !anytrue([for st in jsondecode(d).Statement : contains(flatten([try(st.Action, [])]), "organizations:CreatePolicy")])
-    ])
-    error_message = "apply-identity の role の policy のどれかが organizations:CreatePolicy を許しています。"
+    condition = flatten([
+      for k, d in merge(
+        { inline = aws_iam_role_policy.apply_identity.policy },
+        { for i, p in flatten([aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_3, aws_iam_policy.members, [aws_iam_policy.manage]]) : p.name => p.policy },
+      ) : [for st in jsondecode(d).Statement : "${k} ${st.Sid}" if st.Effect == "Allow" && contains([for a in flatten([try(st.Action, [])]) : lower(a)], "organizations:createpolicy")]
+    ]) == ["tabp-admin-ci-apply-identity-governance-6 CreateOrganizationPolicies"]
+    error_message = "apply-identity の role の policy を通して、organizations:CreatePolicy を許す文が、governance-6 の CreateOrganizationPolicies の1文だけではありません。"
   }
 
   # CI の権限の確かめが、本文が plan で決まらないときに構造を代わりに読む。
@@ -1922,9 +1929,9 @@ run "policies" {
           "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-bootstrap-read:*",
           "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:*",
           "arn:aws:cloudformation::123456789012:stackset-target/tabp-bootstrap-read:*",
-          "arn:aws:cloudformation:*:*:type/resource/AWS-IAM-Role",
         ]
       },
+      { Sid = "UpdateMemberRoleStackSetType", Effect = "Allow", Action = "cloudformation:UpdateStackSet", Resource = ["arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"] },
       {
         Sid    = "ManageMemberRoleStackInstances"
         Effect = "Allow"
@@ -1940,7 +1947,7 @@ run "policies" {
         Sid      = "LimitMemberRoleStackInstanceRegions"
         Effect   = "Allow"
         Action   = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
-        Resource = ["arn:aws:cloudformation:*:*:type/resource/AWS-IAM-Role"]
+        Resource = ["arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role"]
         Condition = {
           "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = "ap-northeast-1" }
           Null                        = { "cloudformation:TargetRegion" = "false" }
@@ -2057,6 +2064,17 @@ run "key_arn_follows_input" {
   override_data {
     target = data.aws_caller_identity.current
     values = { account_id = "210987654321" }
+  }
+
+  # 型の無い入力では、作成と作った policy の読み戻しの文を置かない（空の型の条件や空の Resource の文を作らない）。
+  assert {
+    condition = flatten([
+      for d in concat(
+        [aws_iam_role_policy.apply_identity.policy],
+        [for p in flatten([aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_3, aws_iam_policy.members, [aws_iam_policy.manage]]) : p.policy],
+      ) : [for st in jsondecode(d).Statement : st.Sid if st.Effect == "Allow" && (contains([for a in flatten([try(st.Action, [])]) : lower(a)], "organizations:createpolicy") || st.Sid == "ReadCreatedOrganizationPolicies")]
+    ]) == []
+    error_message = "型の無い入力で、apply-identity の role の policy に、作成を許す Allow か作った policy の読み戻しの文が在ります。"
   }
 
   assert {
@@ -3200,7 +3218,7 @@ run "policy_length_security" {
       [for st in jsondecode(aws_iam_policy.boundary["security-tooling"].policy).Statement : st.Action if st.Effect == "Allow" && st.Resource == "*"],
       ] == [
       [
-        ["PutConfigAggregator", "Allow", "config:PutConfigurationAggregator", "arn:aws-us-gov:config:us-isof-south-1:123456789012:config-aggregator/*", null],
+        ["PutConfigAggregator", "Allow", "config:PutConfigurationAggregator", "arn:aws-us-gov:config:us-isof-south-1:123456789012:config-aggregator/*", { Null = { "aws:TagKeys" = "true" } }],
         ["ListConfigDelegatedAdministrators", "Allow", "organizations:ListDelegatedAdministrators", "*", null],
         ["PassConfigAggregatorRole", "Allow", "iam:PassRole", "arn:aws-us-gov:iam::123456789012:role/abcdefghijklmnopqrstuvwxyz0123456789-security-sec-config-org", { StringEquals = { "iam:PassedToService" = ["config.amazonaws.com"] } }],
       ],
@@ -3412,7 +3430,7 @@ run "policy_length_security_aws" {
       [for st in jsondecode(aws_iam_policy.boundary["security-tooling"].policy).Statement : st.Action if st.Effect == "Allow" && st.Resource == "*"],
       ] == [
       [
-        ["PutConfigAggregator", "Allow", "config:PutConfigurationAggregator", "arn:aws:config:ap-southeast-2:123456789012:config-aggregator/*", null],
+        ["PutConfigAggregator", "Allow", "config:PutConfigurationAggregator", "arn:aws:config:ap-southeast-2:123456789012:config-aggregator/*", { Null = { "aws:TagKeys" = "true" } }],
         ["ListConfigDelegatedAdministrators", "Allow", "organizations:ListDelegatedAdministrators", "*", null],
         ["PassConfigAggregatorRole", "Allow", "iam:PassRole", "arn:aws:iam::123456789012:role/abcdefghijklmnopqrstuvwxyz0123456789-security-sec-config-org", { StringEquals = { "iam:PassedToService" = ["config.amazonaws.com"] } }],
       ],
@@ -4848,17 +4866,24 @@ run "finding_notification_in_us_east_1" {
   }
 
   assert {
-    condition = [for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : [st.Sid, st.Resource] if length([for a in flatten([st.Action]) : a if startswith(a, "guardduty:")]) > 0]] == [
-      [["GuarddutyCreatePublishingDestination", "*"], ["ManageFindingPublishingDestinations", "arn:aws:guardduty:*:123456789012:detector/*/publishingdestination/*"]],
-      [["ReadFindingPublishingDestinations", "arn:aws:guardduty:*:123456789012:detector/*/publishingdestination/*"], ["GetGuardDutyDetectors", "arn:aws:guardduty:*:123456789012:detector/*"], ["GuarddutyListDetectors", "*"]],
-    ]
-    error_message = "provider の region が us-east-1 のとき、GuardDuty の書き出し先の Allow の Resource が、region を * にした ARN と * になっていません。"
+    condition = jsonencode([for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : [st.Sid, st.Effect, st.Action, st.Resource, try(st.Condition, null)] if length([for a in flatten([st.Action]) : a if startswith(a, "guardduty:")]) > 0]]) == jsonencode([
+      [
+        ["GuarddutyCreatePublishingDestination", "Allow", "guardduty:CreatePublishingDestination", "*", { Null = { "aws:TagKeys" = "true" } }],
+        ["ManageFindingPublishingDestinations", "Allow", ["guardduty:DeletePublishingDestination", "guardduty:UpdatePublishingDestination"], ["arn:aws:guardduty:us-east-1:123456789012:detector/*/publishingdestination/*"], null],
+      ],
+      [
+        ["ReadFindingPublishingDestinations", "Allow", "guardduty:DescribePublishingDestination", ["arn:aws:guardduty:us-east-1:123456789012:detector/*/publishingdestination/*"], null],
+        ["GetGuardDutyDetectors", "Allow", "guardduty:GetDetector", ["arn:aws:guardduty:us-east-1:123456789012:detector/*"], null],
+        ["GuarddutyListDetectors", "Allow", "guardduty:ListDetectors", "*", null],
+      ],
+    ])
+    error_message = "provider の region が us-east-1 のとき、GuardDuty の書き出し先の Allow の Resource が、使うリージョン（us-east-1 だけ）を列挙した ARN と * になっていません。"
   }
 
   assert {
     condition = [for p in [aws_iam_policy.security_tooling[0], aws_iam_policy.security_tooling_read[0]] : [for st in jsondecode(p.policy).Statement : [st.Sid, st.Effect, flatten([st.Action]), st.Resource, try(st.Condition, null)] if strcontains(st.Sid, "ConfigAggregator") || strcontains(st.Sid, "ConfigurationAggregators") || st.Sid == "ListConfigDelegatedAdministrators"]] == [
       [
-        ["PutConfigAggregator", "Allow", ["config:PutConfigurationAggregator"], "arn:aws:config:us-east-1:123456789012:config-aggregator/*", null],
+        ["PutConfigAggregator", "Allow", ["config:PutConfigurationAggregator"], "arn:aws:config:us-east-1:123456789012:config-aggregator/*", { Null = { "aws:TagKeys" = "true" } }],
         ["ListConfigDelegatedAdministrators", "Allow", ["organizations:ListDelegatedAdministrators"], "*", null],
         ["PassConfigAggregatorRole", "Allow", ["iam:PassRole"], "arn:aws:iam::123456789012:role/tabp-security-sec-config-org", { StringEquals = { "iam:PassedToService" = ["config.amazonaws.com"] } }],
       ],
@@ -5193,13 +5218,13 @@ run "security_tooling_in_security" {
         }
       },
       { Sid = "ManageFindingNotificationQueue", Effect = "Allow", Action = ["sqs:CreateQueue", "sqs:DeleteQueue", "sqs:SetQueueAttributes"], Resource = "arn:aws:sqs:ap-northeast-1:123456789012:tabp-security-sec-guardduty-dlq" },
-      { Sid = "GuarddutyCreatePublishingDestination", Effect = "Allow", Action = "guardduty:CreatePublishingDestination", Resource = "*" },
-      { Sid = "ManageFindingPublishingDestinations", Effect = "Allow", Action = ["guardduty:DeletePublishingDestination", "guardduty:UpdatePublishingDestination"], Resource = "arn:aws:guardduty:*:123456789012:detector/*/publishingdestination/*" },
+      { Sid = "GuarddutyCreatePublishingDestination", Effect = "Allow", Action = "guardduty:CreatePublishingDestination", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+      { Sid = "ManageFindingPublishingDestinations", Effect = "Allow", Action = ["guardduty:DeletePublishingDestination", "guardduty:UpdatePublishingDestination"], Resource = ["arn:aws:guardduty:ap-northeast-1:123456789012:detector/*/publishingdestination/*", "arn:aws:guardduty:us-east-1:123456789012:detector/*/publishingdestination/*"] },
       { Sid = "FindingExportDestinationLocation", Effect = "Allow", Action = "s3:GetBucketLocation", Resource = "arn:aws:s3:::tabp-log-archive-audit-gd-333333333333-ap-northeast-1-an" },
       { Sid = "FindingExportDestinationWrite", Effect = "Allow", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-audit-gd-333333333333-ap-northeast-1-an/AWSLogs/123456789012/GuardDuty/*" },
       { Sid = "Macie2UpdateOrganizationConfiguration", Effect = "Allow", Action = "macie2:UpdateOrganizationConfiguration", Resource = "*" },
       { Sid = "CreateOrganizationAnalyzers", Effect = "Allow", Action = "access-analyzer:CreateAnalyzer", Resource = ["arn:aws:access-analyzer:ap-northeast-1:123456789012:analyzer/tabp-organization-external", "arn:aws:access-analyzer:us-east-1:123456789012:analyzer/tabp-organization-external"] },
-      { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = "arn:aws:config:ap-northeast-1:123456789012:config-aggregator/*" },
+      { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = "arn:aws:config:ap-northeast-1:123456789012:config-aggregator/*", Condition = { Null = { "aws:TagKeys" = "true" } } },
       { Sid = "ListConfigDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
       {
         Sid       = "PassConfigAggregatorRole"
@@ -5219,8 +5244,8 @@ run "security_tooling_in_security" {
       { Sid = "CloudtrailDescribeTrails", Effect = "Allow", Action = "cloudtrail:DescribeTrails", Resource = "*" },
       { Sid = "ReadFindingNotificationRule", Effect = "Allow", Action = ["events:DescribeRule", "events:ListTagsForResource", "events:ListTargetsByRule"], Resource = "arn:aws:events:ap-northeast-1:123456789012:rule/tabp-security-sec-guardduty" },
       { Sid = "ReadFindingNotificationQueue", Effect = "Allow", Action = ["sqs:GetQueueAttributes", "sqs:ListQueueTags"], Resource = "arn:aws:sqs:ap-northeast-1:123456789012:tabp-security-sec-guardduty-dlq" },
-      { Sid = "ReadFindingPublishingDestinations", Effect = "Allow", Action = "guardduty:DescribePublishingDestination", Resource = "arn:aws:guardduty:*:123456789012:detector/*/publishingdestination/*" },
-      { Sid = "GetGuardDutyDetectors", Effect = "Allow", Action = "guardduty:GetDetector", Resource = "arn:aws:guardduty:*:123456789012:detector/*" },
+      { Sid = "ReadFindingPublishingDestinations", Effect = "Allow", Action = "guardduty:DescribePublishingDestination", Resource = ["arn:aws:guardduty:ap-northeast-1:123456789012:detector/*/publishingdestination/*", "arn:aws:guardduty:us-east-1:123456789012:detector/*/publishingdestination/*"] },
+      { Sid = "GetGuardDutyDetectors", Effect = "Allow", Action = "guardduty:GetDetector", Resource = ["arn:aws:guardduty:ap-northeast-1:123456789012:detector/*", "arn:aws:guardduty:us-east-1:123456789012:detector/*"] },
       { Sid = "GuarddutyListDetectors", Effect = "Allow", Action = "guardduty:ListDetectors", Resource = "*" },
       { Sid = "Macie2DescribeOrganizationConfiguration", Effect = "Allow", Action = "macie2:DescribeOrganizationConfiguration", Resource = "*" },
       { Sid = "Macie2GetMacieSession", Effect = "Allow", Action = "macie2:GetMacieSession", Resource = "*" },
@@ -7942,24 +7967,34 @@ run "governance_follows_data_sources" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.members[0].policy).Statement : [s.Resource, try(s.Condition, null)] if contains(["UpdateMemberRoleStackSets", "ManageMemberRoleStackInstances", "LimitMemberRoleStackInstanceRegions", "AssumeBootstrapAccessRoles"], s.Sid)] == [
-      [[
-        "arn:aws-us-gov:cloudformation:us-gov-west-1:210987654321:stackset/t4bp-break-glass:*",
-        "arn:aws-us-gov:cloudformation:us-gov-west-1:210987654321:stackset/t4bp-bootstrap-read:*",
-        "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-break-glass:*",
-        "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-bootstrap-read:*",
-        "arn:aws-us-gov:cloudformation:*:*:type/resource/AWS-IAM-Role",
-      ], null],
+    condition = [for s in jsondecode(aws_iam_policy.members[0].policy).Statement : [s.Resource, try(s.Condition, null)] if contains(["UpdateMemberRoleStackSets", "UpdateMemberRoleStackSetType", "ManageMemberRoleStackInstances", "LimitMemberRoleStackInstanceRegions", "AssumeBootstrapAccessRoles"], s.Sid)] == [
       [[
         "arn:aws-us-gov:cloudformation:us-gov-west-1:210987654321:stackset/t4bp-break-glass:*",
         "arn:aws-us-gov:cloudformation:us-gov-west-1:210987654321:stackset/t4bp-bootstrap-read:*",
         "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-break-glass:*",
         "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-bootstrap-read:*",
       ], null],
-      [["arn:aws-us-gov:cloudformation:*:*:type/resource/AWS-IAM-Role"], { "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = "us-gov-west-1" }, Null = { "cloudformation:TargetRegion" = "false" } }],
+      [["arn:aws-us-gov:cloudformation:*::type/resource/AWS-IAM-Role"], null],
+      [[
+        "arn:aws-us-gov:cloudformation:us-gov-west-1:210987654321:stackset/t4bp-break-glass:*",
+        "arn:aws-us-gov:cloudformation:us-gov-west-1:210987654321:stackset/t4bp-bootstrap-read:*",
+        "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-break-glass:*",
+        "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-bootstrap-read:*",
+      ], null],
+      [["arn:aws-us-gov:cloudformation:us-gov-west-1::type/resource/AWS-IAM-Role"], { "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = "us-gov-west-1" }, Null = { "cloudformation:TargetRegion" = "false" } }],
       [["arn:aws-us-gov:iam::111111111111:role/OrganizationAccountAccessRole"], null],
     ]
-    error_message = "メンバーの role の StackSet の書き込みと、立ち上げの中のメンバーの引き受けの Resource と条件が、partition・region・アカウントと role の名前から組まれていません（stackset-target は region を空、type は region を `*` にする）。"
+    error_message = "メンバーの role の StackSet の書き込みと、立ち上げの中のメンバーの引き受けの Resource と条件が、partition・region・アカウントと role の名前から組まれていません（stackset-target は region を空、type はアカウントを空にし、UpdateStackSet では region を `*`、stack instance の操作では provider の region にする）。"
+  }
+
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : [s.Sid, s.Effect, s.Action] if contains(["UpdateMemberRoleStackSets", "UpdateMemberRoleStackSetType", "ManageMemberRoleStackInstances", "LimitMemberRoleStackInstanceRegions"], s.Sid)]) == jsonencode([
+      ["UpdateMemberRoleStackSets", "Allow", "cloudformation:UpdateStackSet"],
+      ["UpdateMemberRoleStackSetType", "Allow", "cloudformation:UpdateStackSet"],
+      ["ManageMemberRoleStackInstances", "Allow", ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]],
+      ["LimitMemberRoleStackInstanceRegions", "Allow", ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]],
+    ])
+    error_message = "メンバーの role の StackSet の書き込みと stack instance の操作の4文の並び・Effect・Action が、data source を変えた入力で変わっています。"
   }
 
   assert {
@@ -9662,6 +9697,12 @@ run "organization_read_without_ous" {
   assert {
     condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid if endswith(st.Sid, "ByArn")] == ["ReadOrganizationPoliciesByArn", "ReadMemberAccountsByArn"]
     error_message = "OU が空のとき、OU の読み取りの文だけが省かれていません。"
+  }
+
+  # 作成の文の型は、入力の型の集合そのもの（全5つの型を出し続けない）。
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_6[0].policy).Statement : st.Condition if st.Sid == "CreateOrganizationPolicies"] == [{ StringEquals = { "organizations:PolicyType" = ["SERVICE_CONTROL_POLICY"] }, Null = { "aws:TagKeys" = "true" } }]
+    error_message = "型を1つだけ渡したとき、作成の文の条件が、その型と tag の無さに限るものではありません。"
   }
 }
 
