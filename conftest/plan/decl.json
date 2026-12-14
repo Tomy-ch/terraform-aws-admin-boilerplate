@@ -913,7 +913,52 @@
     },
     "deployment_identity_wildcard_allows": {
       "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"],
-      "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4"],
+      "root_values": {
+        "env-admin-identity": {"account_id": "123456789012", "env": "admin", "partition": "aws", "project": "tabp", "region": "ap-northeast-1", "workload_apply_bucket": "tabp-admin-mock-123456789012-ap-northeast-1-an", "org_id": "o-exampleorg1", "org_root_suffix": "exam"},
+        "env-security-identity": {"account_id": "111111111111", "env": "security", "log_archive_account": "333333333333", "partition": "aws", "project": "tabp", "region": "ap-northeast-1", "workload_apply_bucket": "tabp-security-tfapply-111111111111-ap-northeast-1-an"},
+        "env-log-archive-identity": {"account_id": "111111111111", "env": "log-archive", "partition": "aws", "project": "tabp", "region": "ap-northeast-1", "workload_apply_bucket": "tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"},
+        "env-dev-identity": {"account_id": "111111111111", "env": "dev", "partition": "aws", "project": "tabp", "region": "ap-northeast-1", "workload_apply_bucket": "tabp-dev-tfapply-111111111111-ap-northeast-1-an"},
+        "env-stg-identity": {"account_id": "111111111111", "env": "stg", "partition": "aws", "project": "tabp", "region": "ap-northeast-1", "workload_apply_bucket": "tabp-stg-tfapply-111111111111-ap-northeast-1-an"},
+        "env-prd-identity": {"account_id": "111111111111", "env": "prd", "partition": "aws", "project": "tabp", "region": "ap-northeast-1", "workload_apply_bucket": "tabp-prd-tfapply-111111111111-ap-northeast-1-an"},
+        "env-sandbox-identity": {"account_id": "111111111111", "env": "sandbox", "partition": "aws", "project": "tabp", "region": "ap-northeast-1", "workload_apply_bucket": "tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"}
+      },
+      "exception_rows": {
+        "G1": [
+          {"address": "aws_iam_policy.governance_5[0]", "sid": "ReadCreatedOrganizationalUnits", "actions": ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"], "resources": ["arn:{partition}:organizations::{account_id}:ou/{org_id}/ou-{org_root_suffix}-*"], "condition": null}
+        ],
+        "G2": [
+          {"address": "aws_iam_policy.governance_5[0]", "sid": "MoveMemberAccounts", "actions": ["organizations:MoveAccount"], "resources": ["arn:{partition}:organizations::{account_id}:account/{org_id}/*"], "condition": null}
+        ],
+        "G3": [
+          {"address": "aws_iam_policy.governance_5[0]", "sid": "ReadCreatedMemberAccounts", "actions": ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], "resources": ["arn:{partition}:organizations::{account_id}:account/{org_id}/*"], "condition": null}
+        ],
+        "G4": [
+          {"address": "aws_iam_policy.governance_6[0]", "sid": "ReadCreatedOrganizationPolicies", "actions": ["organizations:DescribePolicy", "organizations:ListTagsForResource"], "resources": ["arn:{partition}:organizations::{account_id}:policy/{org_id}/declarative_policy_ec2/p-*", "arn:{partition}:organizations::{account_id}:policy/{org_id}/guardduty_policy/p-*", "arn:{partition}:organizations::{account_id}:policy/{org_id}/inspector_policy/p-*", "arn:{partition}:organizations::{account_id}:policy/{org_id}/resource_control_policy/p-*", "arn:{partition}:organizations::{account_id}:policy/{org_id}/service_control_policy/p-*"], "condition": null}
+        ],
+        "R1": [
+          {"address": "aws_iam_role_policy.this[\"cleanup\"]", "sid": "ReadKeys", "actions": ["kms:DescribeKey", "kms:ListResourceTags"], "resources": ["arn:{partition}:kms:{region}:{account_id}:key/*"], "condition": null},
+          {"address": "aws_iam_role_policy.this[\"integration\"]", "sid": "ReadEastKeys", "actions": ["kms:DescribeKey", "kms:ListResourceTags"], "resources": ["arn:{partition}:kms:us-east-1:{account_id}:key/*"], "condition": null},
+          {"address": "aws_iam_role_policy.this[\"integration\"]", "sid": "ReadKeys", "actions": ["kms:DescribeKey", "kms:ListResourceTags"], "resources": ["arn:{partition}:kms:{region}:{account_id}:key/*"], "condition": null},
+          {"address": "aws_iam_role_policy.this[\"integration_config\"]", "sid": "ReadKeys", "actions": ["kms:DescribeKey", "kms:ListResourceTags"], "resources": ["arn:{partition}:kms:{region}:{account_id}:key/*"], "condition": null}
+        ],
+        "R2": [
+          {"address": "aws_iam_policy.replica[\"integration-audit-evidence\"]", "sid": "ManageAuditReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itae*-sandbox-audit", "arn:{partition}:kms:{region}:{account_id}:alias/itae*-sandbox-audit-access-log"], "condition": null},
+          {"address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ManageImageReplicaKeyAlias", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itir*-sandbox-ecr"], "condition": null},
+          {"address": "aws_iam_policy.replica[\"integration-ops-notification-3\"]", "sid": "ManageOpsReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:us-east-1:{account_id}:alias/iton*-sandbox-ops-notification-us-east-1", "arn:{partition}:kms:{region}:{account_id}:alias/iton*-sandbox-ops-notification"], "condition": null},
+          {"address": "aws_iam_policy.replica[\"integration-security-tooling-2\"]", "sid": "ManageFindingReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itst*-security-ops-notification", "arn:{partition}:kms:{region}:{account_id}:alias/itst*-security-sec-guardduty-dlq"], "condition": null},
+          {"address": "aws_iam_policy.replica[\"integration-state-backend\"]", "sid": "ManageReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itsb*-sandbox-tfoutput", "arn:{partition}:kms:{region}:{account_id}:alias/itsb*-sandbox-tfstate"], "condition": null},
+          {"address": "aws_iam_role_policy.this[\"integration_config\"]", "sid": "ManageReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itab*-sandbox-config"], "condition": null}
+        ],
+        "R3": [
+          {"address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ListRepositories", "actions": ["ecr:DescribeRepositories"], "resources": ["arn:{partition}:ecr:{region}:{account_id}:repository/*"], "condition": null}
+        ]
+      },
+      "s3_object_statements": [
+        {"address": "aws_iam_policy.security_tooling[0]", "sid": "FindingExportDestinationWrite", "actions": ["s3:PutObject"], "resources": ["arn:{partition}:s3:::{project}-log-archive-audit-gd-{log_archive_account}-{region}-an/AWSLogs/{account_id}/GuardDuty/*"], "condition": null},
+        {"address": "aws_iam_role_policy.apply_identity", "sid": "WriteApplyOutput", "actions": ["s3:PutObject"], "resources": ["arn:{partition}:s3:::{project}-{env}-tfplan-{account_id}-{region}-an/apply/*"], "condition": null},
+        {"address": "aws_iam_role_policy.this[\"apply\"]", "sid": "WriteWorkloadApplyOutput", "actions": ["s3:PutObject"], "resources": ["arn:{partition}:s3:::{workload_apply_bucket}/apply/*"], "condition": null},
+        {"address": "aws_iam_role_policy.this[\"plan\"]", "sid": "WritePlanOutput", "actions": ["s3:PutObject"], "resources": ["arn:{partition}:s3:::{project}-{env}-tfplan-{account_id}-{region}-an/branch/*", "arn:{partition}:s3:::{project}-{env}-tfplan-{account_id}-{region}-an/pr/*"], "condition": null}
+      ],
       "groups_in_progress": ["4", "5", "6", "7", "8", "9", "11", "12"],
       "statements": [
         { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingBuckets", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
