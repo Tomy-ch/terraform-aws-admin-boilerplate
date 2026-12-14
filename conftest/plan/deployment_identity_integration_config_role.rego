@@ -430,7 +430,6 @@ bucket_actions := [
 	"s3:PutBucketVersioning",
 	"s3:PutEncryptionConfiguration",
 	"s3:PutLifecycleConfiguration",
-	"s3:TagResource",
 ]
 
 # resource type を持たない Config の Action（Service Authorization Reference）。1つの Action を1つの文にする（決定1）。

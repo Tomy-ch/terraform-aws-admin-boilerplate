@@ -66,7 +66,15 @@ import が読み戻さない属性（`deletion_window_in_days` と `bypass_polic
 - `to = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.audit_evidence_read[0]`。`id` は `<project>-log-archive-ci-apply/<上の policy の ARN>`
 - `to = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.plan_audit_evidence_read[0]`。`id` は `<project>-log-archive-ci-plan/<上の policy の ARN>`
 
-管理アカウントが `removed` block（`destroy = false`）で手放す前に、管理アカウントの plan の state にこの3つが在ることと、メンバーの取り込みの plan がこの3つの import を示すことを突き合わせ、Pull Request に書く。
+`imports.tf` は、GuardDuty の受けの Bucket の複製の alarm の2つの policy（`<project>-log-archive-ci-apply-audit-evidence-2`・`<project>-log-archive-ci-apply-audit-evidence-read-2`）と、その3つの付与の `import` block も持たない。この5つは、入力 `audit_evidence_sources.guardduty_finding_account_ids` が空でないときだけ作られる。管理アカウントの plan の state にこの5つが在れば、同じ取り込みの Pull Request で次の5つの `import` block も足す（ID の組み方は上と同じ）。無ければ足さない。
+
+- `to = module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_2[0]`。`id` は policy の ARN `arn:<partition>:iam::<log-archive のアカウントの ID>:policy/<project>-log-archive-ci-apply-audit-evidence-2`
+- `to = module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read_2[0]`。`id` は policy の ARN `arn:<partition>:iam::<log-archive のアカウントの ID>:policy/<project>-log-archive-ci-apply-audit-evidence-read-2`
+- `to = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.audit_evidence_2[0]`。`id` は `<project>-log-archive-ci-apply/<-audit-evidence-2 の policy の ARN>`
+- `to = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.audit_evidence_read_2[0]`。`id` は `<project>-log-archive-ci-apply/<-audit-evidence-read-2 の policy の ARN>`
+- `to = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.plan_audit_evidence_read_2[0]`。`id` は `<project>-log-archive-ci-plan/<-audit-evidence-read-2 の policy の ARN>`
+
+管理アカウントが `removed` block（`destroy = false`）で手放す前に、管理アカウントの plan の state に上の3つ（在れば加えて5つ）が在ることと、メンバーの取り込みの plan がその同じ数の import を示すことを突き合わせ、Pull Request に書く。足りなければ、`ci-bootstrap-close` の管理アカウントの照合と、メンバーの取り込みの前の plan の照合（作成を含む plan を落とす）が止める。
 
 その Pull Request の merge の後に、次を行う。`<env>` は立ち上げる env のそれぞれである。
 
