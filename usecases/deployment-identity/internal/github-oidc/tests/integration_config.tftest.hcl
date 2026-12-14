@@ -120,7 +120,7 @@ run "config_role_in_sandbox" {
         {
           Sid      = "ManageReplicaBuckets"
           Effect   = "Allow"
-          Action   = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:TagResource"]
+          Action   = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
           Resource = "arn:aws:s3:::itab*-sandbox-config-111111111111-ap-northeast-1-an"
         },
         {
@@ -259,7 +259,7 @@ run "config_role_follows_inputs" {
   }
 
   assert {
-    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
+    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
       CreateReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
       DenyResidentIam                   = ["arn:aws:iam::222222222222:role/other-*", "arn:aws:iam::222222222222:policy/other-*"]
       ManageConfigRecorders             = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
@@ -268,6 +268,8 @@ run "config_role_follows_inputs" {
       ReadConfigServiceLinkedRole       = "arn:aws:iam::222222222222:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
       ReadAbsentConfigServiceLinkedRole = "arn:aws:iam::222222222222:role/AWSServiceRoleForConfig"
       ManageReplicaObjects              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an/*"
+      ManageReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
+      ReadConfigRecorders               = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
     })
     error_message = "Config の検証の role の Resource が、入力の接頭辞・project・アカウント・リージョンから組まれていません。"
   }
