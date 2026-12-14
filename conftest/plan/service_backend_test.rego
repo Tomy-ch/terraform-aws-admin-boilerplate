@@ -30,7 +30,7 @@ key_policy := {"Version": "2012-10-17", "Statement": [
 		"Condition": {"ArnEquals": {"aws:PrincipalArn": sprintf("arn:aws:iam::%s:role/break-glass/tabp-break-glass", [acct])}},
 	},
 	{"Sid": "ServicePlanViaS3Read", "Effect": "Allow", "Principal": {"AWS": [role("plan")]}, "Action": "kms:Decrypt", "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com", "kms:EncryptionContext:aws:s3:arn": [state_obj]}}},
-	{"Sid": "ServiceApplyViaS3ReadWrite", "Effect": "Allow", "Principal": {"AWS": [role("apply")]}, "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [state_obj, lock_obj]}}},
+	{"Sid": "ServiceBackendViaS3ReadWrite", "Effect": "Allow", "Principal": {"AWS": [role("backend")]}, "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [state_obj, lock_obj]}}},
 	{"Sid": "ServiceUnlockViaS3Read", "Effect": "Allow", "Principal": {"AWS": [role("unlock")]}, "Action": "kms:Decrypt", "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com", "kms:EncryptionContext:aws:s3:arn": [lock_obj]}}},
 ]}
 
@@ -38,9 +38,9 @@ write5 := ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:PutObject", "s3:Repl
 
 # modules/s3 の Bucket Policy と同じ形の書き込みの文。
 state_statements := [
-	{"Sid": "DenyObjectWriteByOthers", "Effect": "Deny", "Principal": "*", "Action": write5, "Resource": sprintf("%s/*", [arn(state_name)]), "Condition": {"ArnNotEquals": {"aws:PrincipalArn": [role("apply"), role("unlock")]}}},
-	{"Sid": "DenyObjectWriteOutsideKeysServiceApply", "Effect": "Deny", "Principal": "*", "Action": write5, "NotResource": [state_obj, lock_obj], "Condition": {"ArnEquals": {"aws:PrincipalArn": role("apply")}}},
-	{"Sid": "DenyObjectActionsOfServiceApply", "Effect": "Deny", "Principal": "*", "Action": ["s3:DeleteObjectVersion", "s3:ReplicateDelete", "s3:ReplicateObject"], "Resource": [state_obj, lock_obj], "Condition": {"ArnEquals": {"aws:PrincipalArn": role("apply")}}},
+	{"Sid": "DenyObjectWriteByOthers", "Effect": "Deny", "Principal": "*", "Action": write5, "Resource": sprintf("%s/*", [arn(state_name)]), "Condition": {"ArnNotEquals": {"aws:PrincipalArn": [role("backend"), role("unlock")]}}},
+	{"Sid": "DenyObjectWriteOutsideKeysServiceBackend", "Effect": "Deny", "Principal": "*", "Action": write5, "NotResource": [state_obj, lock_obj], "Condition": {"ArnEquals": {"aws:PrincipalArn": role("backend")}}},
+	{"Sid": "DenyObjectActionsOfServiceBackend", "Effect": "Deny", "Principal": "*", "Action": ["s3:DeleteObjectVersion", "s3:ReplicateDelete", "s3:ReplicateObject"], "Resource": [state_obj, lock_obj], "Condition": {"ArnEquals": {"aws:PrincipalArn": role("backend")}}},
 	{"Sid": "DenyObjectWriteOutsideKeysServiceUnlock", "Effect": "Deny", "Principal": "*", "Action": write5, "NotResource": [lock_obj], "Condition": {"ArnEquals": {"aws:PrincipalArn": role("unlock")}}},
 	{"Sid": "DenyObjectActionsOfServiceUnlock", "Effect": "Deny", "Principal": "*", "Action": ["s3:DeleteObjectVersion", "s3:PutObject", "s3:ReplicateDelete", "s3:ReplicateObject"], "Resource": [lock_obj], "Condition": {"ArnEquals": {"aws:PrincipalArn": role("unlock")}}},
 ]
@@ -54,7 +54,7 @@ output_statements(name, writer, prefixes) := [
 
 plan_out := output_statements(plan_name, role("plan"), ["branch/", "pr/"])
 
-apply_out := output_statements(apply_name, role("apply"), ["apply/"])
+apply_out := output_statements(apply_name, role("backend"), ["apply/"])
 
 bucket(mod, name) := {"address": sprintf("%smodule.%s.aws_s3_bucket.this", [pre, mod]), "type": "aws_s3_bucket", "change": {"actions": ["create"], "after": {"bucket": name}, "after_unknown": {"arn": true, "id": true}}}
 
@@ -132,9 +132,28 @@ test_violation_state_writers_include_other_role if {
 	s := json.patch(state_statements[0], [{"op": "add", "path": "/Condition/ArnNotEquals/aws:PrincipalArn/-", "value": sprintf("arn:aws:iam::%s:role/tabp-dev-ci-apply", [acct])}])
 	msgs := messages(state_with(0, s))
 	some m in msgs
-	contains(m, "object の書き込みをサービス基盤の apply と unlock の role の外に拒否する文が 0 件")
+	contains(m, "object の書き込みをサービス基盤の backend と unlock の role の外に拒否する文が 0 件")
 	some m2 in msgs
 	contains(m2, "サービス基盤の role でない arn:aws:iam::111111111111:role/tabp-dev-ci-apply があります")
+}
+
+# 資源の role は払い出した state と出力の書き手にならない（state-backend/ADR-0002 決定4・7）。
+test_violation_state_writers_include_resource_role if {
+	s := json.patch(state_statements[0], [{"op": "add", "path": "/Condition/ArnNotEquals/aws:PrincipalArn/-", "value": role("resource")}])
+	msgs := messages(state_with(0, s))
+	some m in msgs
+	contains(m, "object の書き込みをサービス基盤の backend と unlock の role の外に拒否する文が 0 件")
+	some m2 in msgs
+	contains(m2, sprintf("サービス基盤の role でない %s があります", [role("resource")]))
+}
+
+test_violation_output_writer_resource_role if {
+	every v in [[role("resource")], [role("backend"), role("resource")]] {
+		w := json.patch(apply_out[0], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": v}])
+		msgs := messages(world(state_statements, plan_out, [w, apply_out[1], apply_out[2]]))
+		some m in msgs
+		contains(m, sprintf("%smodule.apply_output.aws_s3_bucket_policy.this に、object の書き込みをサービス基盤の backend の role の外に拒否する文が 0 件", [pre_decl]))
+	}
 }
 
 test_violation_state_writers_absent if {
@@ -195,7 +214,7 @@ test_violation_output_deletion_not_denied if {
 }
 
 test_violation_output_deletion_with_condition if {
-	d := json.patch(apply_out[1], [{"op": "add", "path": "/Condition", "value": {"ArnNotEquals": {"aws:PrincipalArn": [role("apply")]}}}])
+	d := json.patch(apply_out[1], [{"op": "add", "path": "/Condition", "value": {"ArnNotEquals": {"aws:PrincipalArn": [role("backend")]}}}])
 	o := [apply_out[0], d, apply_out[2]]
 	msgs := messages(world(state_statements, plan_out, o))
 	some m in msgs
@@ -205,7 +224,7 @@ test_violation_output_deletion_with_condition if {
 test_violation_output_writer_other_service_role if {
 	w := json.patch(apply_out[0], [{"op": "replace", "path": "/Condition/ArnNotEquals/aws:PrincipalArn", "value": [role("plan")]}])
 	msgs := messages(world(state_statements, plan_out, [w, apply_out[1], apply_out[2]]))
-	msgs == {sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.apply_output.aws_s3_bucket_policy.this に、object の書き込みをサービス基盤の apply の role の外に拒否する文が 0 件です（1件を期待）", [pre_decl])}
+	msgs == {sprintf("[PLAN-SVB-04] p.json: 払い出しの出力の Bucket の Bucket Policy %smodule.apply_output.aws_s3_bucket_policy.this に、object の書き込みをサービス基盤の backend の role の外に拒否する文が 0 件です（1件を期待）", [pre_decl])}
 }
 
 test_violation_bucket_policy_with_allow if {
@@ -230,7 +249,7 @@ test_violation_output_prefix_confinement_absent if {
 test_violation_output_prefix_confinement_wide if {
 	wide := json.patch(apply_out[2], [{"op": "replace", "path": "/NotResource", "value": [sprintf("%s/*", [arn(apply_name)])]}])
 	msgs := messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], wide]))
-	msgs == {prefix_msg("apply_output", "apply", [sprintf("%s/apply/*", [arn(apply_name)])])}
+	msgs == {prefix_msg("apply_output", "backend", [sprintf("%s/apply/*", [arn(apply_name)])])}
 }
 
 test_violation_output_deletion_without_replicate_delete if {
@@ -287,11 +306,11 @@ updating_bucket(x) := json.patch(x, [{"op": "replace", "path": "/change/actions"
 updating_bucket(x) := x if x.type != "aws_s3_bucket"
 
 test_pass_output_prefix_confinement_with_principal_array if {
-	arr := json.patch(apply_out[2], [{"op": "replace", "path": "/Condition/ArnEquals/aws:PrincipalArn", "value": [role("apply")]}])
+	arr := json.patch(apply_out[2], [{"op": "replace", "path": "/Condition/ArnEquals/aws:PrincipalArn", "value": [role("backend")]}])
 	count(messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], arr]))) == 0
 }
 
 test_violation_output_prefix_confinement_extra_condition if {
 	extra := json.patch(apply_out[2], [{"op": "add", "path": "/Condition/StringEquals", "value": {"aws:SourceVpce": "vpce-1"}}])
-	messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], extra])) == {prefix_msg("apply_output", "apply", [sprintf("%s/apply/*", [arn(apply_name)])])}
+	messages(world(state_statements, plan_out, [apply_out[0], apply_out[1], extra])) == {prefix_msg("apply_output", "backend", [sprintf("%s/apply/*", [arn(apply_name)])])}
 }
