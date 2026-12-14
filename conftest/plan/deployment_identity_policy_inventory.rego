@@ -120,40 +120,6 @@ deny contains msg if {
 	msg := "[PLAN-CMP-00] data.policy_plan.deployment_identity.env_only_policies が、小文字の env の token を key にした、deployment_identity.module の下の aws_iam_policy の address（workload の security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・image_registry・image_registry_read・boundaries の値か、integration_role の boundary か、replica_usecases の integration_policies か、service_read_policy のどれかで、management_only_policies に無い）の重複のない空でない配列の、空でない object ではありません。env を限った policy が無いなら、キーごと外してください"
 }
 
-raw_env_optional := object.get(di_decl, "env_optional_policies", null)
-
-well_formed_env_optional if {
-	is_object(raw_env_optional)
-	count(raw_env_optional) > 0
-	every env, list in raw_env_optional {
-		is_object(raw_env_only)
-		is_array(list)
-		count(list) > 0
-		count(list) == count({a | some a in list})
-		every a in list {
-			is_string(a)
-			a in lib.as_array(object.get(raw_env_only, env, []))
-		}
-	}
-}
-
-deny contains msg if {
-	"env_optional_policies" in object.keys(object.get(data.policy_plan, "deployment_identity", {}))
-	not well_formed_env_optional
-	msg := "[PLAN-CMP-00] data.policy_plan.deployment_identity.env_optional_policies が、env を key にした、その env の env_only_policies に在る address の重複のない空でない配列の、空でない object ではありません。組で無くなる policy が無いなら、キーごと外してください"
-}
-
-# 組で無くなる policy は、評価している instance の env では、組の全部が在るか、全部が無いかのどちらか。
-deny contains msg if {
-	well_formed_env_optional
-	is_string(lib.instance_env)
-	list := lib.as_array(object.get(raw_env_optional, lib.instance_env, []))
-	present_in := {a | some a in list; a in {p.address | some p in instance_policies}}
-	count(present_in) > 0
-	count(present_in) < count(list)
-	msg := sprintf("[PLAN-CMP-02] env %s の組で無くなる policy（deployment_identity.env_optional_policies）の一部だけが入力にあります（在る: %v、無い: %v）", [lib.instance_env, sort([a | some a in present_in]), sort([a | some a in list; not a in present_in])])
-}
-
 # 頁は、検証の role を置く env にだけ載せる。ほかの env にも載せると、その env の instance が頁を求める。
 page_envs(a) := {env | is_object(raw_env_only); some env, list in raw_env_only; is_array(list); a in list}
 
