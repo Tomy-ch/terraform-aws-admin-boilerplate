@@ -951,7 +951,13 @@ workload_policies := [p |
 	not p in lib.env_excluded
 ]
 
-expected_managed := [object.get(after(p), "arn", null) | some p in workload_policies]
+# 対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものを足す（deployment-identity/ADR-0201 決定14・17）。
+roles_pages := [p |
+	some p in lib.as_array(object.get(object.get(di, "workload", {}), "image_registry_roles", []))
+	after(p)
+]
+
+expected_managed := array.concat([object.get(after(p), "arn", null) | some p in workload_policies], [object.get(after(p), "arn", null) | some p in roles_pages])
 
 # workload を宣言したら、workload_keys の policy の address を持ち、どれも入力に在る。欠けると期待が黙って縮む。
 deny contains msg if {

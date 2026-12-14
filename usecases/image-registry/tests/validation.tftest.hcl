@@ -46,6 +46,9 @@ variables {
   github_oidc_provider_arn  = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
   registry_manager_role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ci-apply"
   permissions_boundary_arn  = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"
+  repository_permissions_boundary_arns = {
+    api = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-api"
+  }
   repositories = {
     api = {
       retained_images = 30
@@ -84,7 +87,8 @@ run "rejects_empty_repositories" {
   command = plan
 
   variables {
-    repositories = {}
+    repositories                         = {}
+    repository_permissions_boundary_arns = {}
   }
 
   expect_failures = [var.repositories]
@@ -94,6 +98,9 @@ run "rejects_repository_key_with_slash" {
   command = plan
 
   variables {
+    repository_permissions_boundary_arns = {
+      "a/b" = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-a"
+    }
     repositories = {
       "a/b" = {
         retained_images = 30
@@ -149,6 +156,75 @@ run "rejects_role_arn_as_boundary" {
   }
 
   expect_failures = [var.permissions_boundary_arn]
+}
+
+run "rejects_aws_managed_repository_boundary" {
+  command = plan
+
+  variables {
+    repository_permissions_boundary_arns = {
+      api = "arn:aws:iam::aws:policy/ReadOnlyAccess"
+    }
+  }
+
+  expect_failures = [var.repository_permissions_boundary_arns]
+}
+
+run "rejects_role_arn_as_repository_boundary" {
+  command = plan
+
+  variables {
+    repository_permissions_boundary_arns = {
+      api = "arn:aws:iam::123456789012:role/tabp-dev-ci-apply"
+    }
+  }
+
+  expect_failures = [var.repository_permissions_boundary_arns]
+}
+
+# 論理名の boundary の過不足は、repositories を読む2つの output の precondition が落とす。
+run "rejects_repository_boundary_missing_name" {
+  command = plan
+
+  variables {
+    repositories = {
+      api = {
+        retained_images = 30
+        publisher = {
+          owner         = "example"
+          owner_id      = "1000001"
+          repository    = "go-boilerplate"
+          repository_id = "2000001"
+          environment   = "dev-publish"
+        }
+      }
+      web = {
+        retained_images = 30
+        publisher = {
+          owner         = "example"
+          owner_id      = "1000001"
+          repository    = "go-boilerplate"
+          repository_id = "2000001"
+          environment   = "dev-publish"
+        }
+      }
+    }
+  }
+
+  expect_failures = [output.repositories, output.publisher_role_arns]
+}
+
+run "rejects_repository_boundary_extra_name" {
+  command = plan
+
+  variables {
+    repository_permissions_boundary_arns = {
+      api = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-api"
+      web = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-web"
+    }
+  }
+
+  expect_failures = [output.repositories, output.publisher_role_arns]
 }
 
 run "rejects_project_repositories_uppercase_token" {

@@ -13,6 +13,8 @@ retired_all(name) := denies_with(fx(name), listed_of(fx(name)), counts_of(fx(nam
 
 retired_denies(name) := with_id(retired_all(name), "RT303")
 
+retired_shape_msg := "RT001 [宣言の形] data.root_decl.retired_envs が、superset と subset（違う2つの root のディレクトリ）と name（local の名前）と protected_envs（env の名前の配列）と source（共有の一覧の data source の type・name と、その JSON を持つ attribute）だけを持つオブジェクトではありません"
+
 retired_condition_msg := "RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : contains(keys(jsondecode(self.insecure_value)), e)]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"
 
 test_RT303_allow_subset if {
@@ -183,14 +185,12 @@ test_RT303_deny_source_duplicate_block if {
 
 test_RT001_deny_retired_envs_source_extra_key if {
 	d := json.patch(retired_decl_fixture, [{"op": "add", "path": "/retired_envs/source/extra", "value": "x"}])
-	some m in with_id(denies_decl(d), "RT001")
-	contains(m, "retired_envs")
+	with_id(denies_decl(d), "RT001") == {retired_shape_msg}
 }
 
 test_RT001_deny_retired_envs_source_removed if {
 	d := json.patch(retired_decl_fixture, [{"op": "remove", "path": "/retired_envs/source"}])
-	some m in with_id(denies_decl(d), "RT001")
-	contains(m, "retired_envs")
+	with_id(denies_decl(d), "RT001") == {retired_shape_msg}
 }
 
 # condition の for の中身だけを崩した fixture（参照の集合は local.gd_retired と self.insecure_value のまま）。

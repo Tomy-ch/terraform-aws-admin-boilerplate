@@ -52,3 +52,19 @@ provider "forcollection" {
     tags = { for k, v in { exec = "Environment" } : v => var.env }
   }
 }
+
+provider "forcond" {
+  kubernetes = [for e in var.xs : e if contains(keys({ exec = 1 }), e)]
+}
+
+provider "forvalue" {
+  kubernetes = one([for x in [1] : { exec = var.cfg }])
+}
+
+provider "forkey" {
+  kubernetes = { for x in [1] : "exec" => var.cfg }
+}
+
+provider "forliteral" {
+  kubernetes = [for e in var.xs : { kind = "for", key = { kind = "literal", value = "exec" } }]
+}

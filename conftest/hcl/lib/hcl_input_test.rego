@@ -348,7 +348,7 @@ test_unresolved_expr if {
 	doc := fx("lib_unresolved")
 	unresolved_expr(scope_of(block(doc, "provider", ["helm"])))
 	unresolved_expr(scope_of(block(doc, "provider", ["kubectl"])))
-	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey", "forexpr", "forcollection"] {
+	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey", "forexpr", "forcollection", "forcond", "forvalue", "forkey", "forliteral"] {
 		unresolved_expr(scope_of(block(doc, "provider", [name])))
 	}
 	not unresolved_expr(scope_of(block(doc, "provider", ["aws"])))
@@ -357,11 +357,25 @@ test_unresolved_expr if {
 	not unresolved_expr(scope_of(block(doc, "provider", ["faketags"])))
 }
 
-# for の中（反復対象のリテラルの値を含む）のキーは、for の値のキーにならないので数えない。
-test_has_key_anywhere_stops_at_for if {
+# for の反復対象（リテラルの値を含む）と条件の中のキーは、for の結果のキーにならないので数えない。
+test_has_key_anywhere_skips_for_collection if {
 	doc := fx("lib_unresolved")
 	not has_key_anywhere(scope_of(block(doc, "provider", ["forcollection"])), "exec")
+	not has_key_anywhere(scope_of(block(doc, "provider", ["forcond"])), "exec")
 	has_key_anywhere(scope_of(block(doc, "provider", ["faketags"])), "value_var")
+}
+
+# for の結果の式（値と、オブジェクトの for のキー）に書いたキーは、for の結果のキーになる。
+test_has_key_anywhere_reads_for_result if {
+	doc := fx("lib_unresolved")
+	has_key_anywhere(scope_of(block(doc, "provider", ["forvalue"])), "exec")
+	has_key_anywhere(scope_of(block(doc, "provider", ["forkey"])), "exec")
+}
+
+# for の結果のリテラルの値のマップは、for の節と同じキーを持っても for の節として読み直さない。
+test_has_key_anywhere_keeps_for_result_literal_opaque if {
+	doc := fx("lib_unresolved")
+	not has_key_anywhere(scope_of(block(doc, "provider", ["forliteral"])), "exec")
 }
 
 test_expr_nodes if {
@@ -370,6 +384,24 @@ test_expr_nodes if {
 		"value": {"kind": "traversal", "root": "e", "steps": []}}
 	e := {"kind": "call", "name": "f", "expand": false, "args": [{"kind": "literal", "value": {"kind": "for", "value_var": "t"}}, f]}
 	{x | some x in expr_nodes(e)} == {e, e.args[0], f}
+}
+
+# traversal の段（kind を持つ）は式の節でない。
+test_expr_nodes_skips_traversal_steps if {
+	t := {"kind": "traversal", "root": "var", "steps": [{"kind": "attr", "name": "env"}]}
+	expr_nodes(t) == [t]
+}
+
+test_result_nodes if {
+	v := {"kind": "object", "items": [{"key": {"kind": "literal", "value": "exec"}, "value": {"kind": "traversal", "root": "e", "steps": []}}]}
+	k := {"kind": "call", "name": "upper", "expand": false, "args": [{"kind": "traversal", "root": "e", "steps": []}]}
+	f := {
+		"kind": "for", "key_var": "", "value_var": "e", "group": false, "key": k,
+		"cond": {"kind": "other", "syntax": "binary"},
+		"collection": {"kind": "traversal", "root": "var", "steps": [{"kind": "attr", "name": "xs"}]},
+		"value": v,
+	}
+	{x | some x in result_nodes(f)} == {f, k, k.args[0], v, v.items[0].key, v.items[0].value}
 }
 
 # --- 層の検査が読む補助 ---
