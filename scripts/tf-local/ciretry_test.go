@@ -140,7 +140,8 @@ var retryConfig = map[string]any{"root_module": map[string]any{"module_calls": m
 				"name":  map[string]any{"constant_value": "/tabp/deployment-identity/service-contract"},
 				"value": map[string]any{"references": []string{"aws_kms_key.service"}},
 				"tier":  map[string]any{"constant_value": "Standard"},
-				"tags":  map[string]any{"constant_value": map[string]any{"k": "v"}}}},
+				"tags":  map[string]any{"constant_value": map[string]any{"k": "v"}},
+				"rule":  []any{map[string]any{"days": map[string]any{"constant_value": 1}}}}},
 		}}}}}},
 }}}
 
@@ -1136,6 +1137,21 @@ func Test_retryEligible(t *testing.T) {
 			ConditionValue: svcPolicyARN}, TargetRole: retryProfile, Grant: retryInlineAdr}}, got.Denials)
 	})
 
+	t.Run("同じ ARN に置換した付いている管理 policy の置換前の本文が既に要求を許していれば、対象外", func(t *testing.T) {
+		t.Parallel()
+		doc := svcDoc(t, svcRoleARN, svcBoundaryARN)
+		var plan map[string]any
+		require.NoError(t, json.Unmarshal([]byte(svcFirstPlan(t, doc)), &plan))
+		plan["resource_changes"].([]any)[0].(map[string]any)["change"].(map[string]any)["actions"] = []string{"delete", "create"}
+		plan["prior_state"] = retryPrior(append(svcPriorBase(t),
+			retryRes(svcPolicyAdr, managedPolicyType, map[string]any{"arn": svcPolicyARN, "policy": doc}),
+			retryRes(retryModule+`aws_iam_role_policy_attachments_exclusive.this["apply-identity"]`, exclusiveType,
+				map[string]any{"role_name": retryProfile, "policy_arns": []any{svcPolicyARN}})))
+		stream := retryHook("apply_complete", svcPolicyAdr, "delete") + "\n" + svcStream(t)
+		_, reason := retryEligible(retryState(t), []byte(retryJSON(t, plan)), []byte(stream))
+		assert.Equal(t, "拒まれた操作は、権限の変更の前から許されています", reason)
+	})
+
 	t.Run("boundary の式が each.key に関数を掛けていれば、同じ key の instance と結ばず対象外", func(t *testing.T) {
 		t.Parallel()
 		s := retryState(t)
@@ -1398,12 +1414,39 @@ func Test_retryAttachGrant(t *testing.T) {
 		assert.Equal(t, retryGrant{Kind: grantAttach, Address: svcAttachAdr, Role: retryProfile, Policy: svcPolicyAdr, PolicyARN: svcPolicyARN, After: doc}, got)
 	})
 
-	t.Run("既に付いている組の付与は変更にしない", func(t *testing.T) {
+	t.Run("既に付いている組の付与は、prior_state の本文を変更前の本文にする", func(t *testing.T) {
 		t.Parallel()
 		p := known(t, "", true)
-		_, ok, reason := retryAttachGrant(p, p.state(), svcAttachDone(t), p.ResourceChanges[0], retryProfile)
+		got, ok, reason := retryAttachGrant(p, p.state(), svcAttachDone(t), p.ResourceChanges[0], retryProfile)
+		require.True(t, ok)
+		require.Empty(t, reason)
+		assert.Equal(t, doc, got.Before)
+		assert.Equal(t, doc, got.After)
+	})
+
+	t.Run("同じ ARN に置換した管理 policy が既に付いていれば、置換前の本文を変更前の本文にする", func(t *testing.T) {
+		t.Parallel()
+		p := retryParsePlan(t, svcFirstPlan(t, doc))
+		p.ResourceChanges[0].Change.Actions = []string{"delete", "create"}
+		p.PriorState.Values.RootModule.ChildModules[0].Resources = append(p.PriorState.Values.RootModule.ChildModules[0].Resources,
+			retryStateResource{Address: svcPolicyAdr, Mode: "managed", Type: managedPolicyType, Values: map[string]any{"arn": svcPolicyARN, "policy": svcKeysDoc(t)}},
+			retryStateResource{Address: svcAttachAdr, Mode: "managed", Type: attachmentType, Values: map[string]any{"role": retryProfile, "policy_arn": svcPolicyARN}})
+		rc, _ := p.change(svcAttachAdr)
+		ev := parseApplyEvents([]byte(retryHook("apply_complete", svcPolicyAdr, "delete") + "\n" + svcStream(t, 1, 3)))
+		got, ok, reason := retryAttachGrant(p, p.state(), ev, rc, retryProfile)
+		require.True(t, ok)
+		require.Empty(t, reason)
+		assert.Equal(t, svcKeysDoc(t), got.Before)
+	})
+
+	t.Run("作成だけの管理 policy に削除の完了の記録もあれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		p := retryParsePlan(t, svcFirstPlan(t, doc))
+		rc, _ := p.change(svcAttachAdr)
+		ev := parseApplyEvents([]byte(retryHook("apply_complete", svcPolicyAdr, "delete") + "\n" + svcStream(t, 1, 3)))
+		_, ok, reason := retryAttachGrant(p, p.state(), ev, rc, retryProfile)
 		assert.False(t, ok)
-		assert.Empty(t, reason)
+		assert.Equal(t, "自分への付与の完了の記録が、付ける管理 policy の作成の完了の記録と合いません", reason)
 	})
 
 	t.Run("付ける管理 policy を初回に変えるなら理由を返す", func(t *testing.T) {
@@ -1673,10 +1716,28 @@ func Test_retryRequestOf(t *testing.T) {
 		t.Parallel()
 		q := retryParsePlan(t, svcFirstPlan(t, svcDoc(t, svcRoleARN, svcBoundaryARN)))
 		q.ResourceChanges[2].Change.Actions = []string{"delete", "create"}
-		got, ref, reason := retryRequestOf(q, q.state(), ev, retryProfile, role, createRoleAction, 7)
+		replaced := parseApplyEvents([]byte(strings.Replace(svcStream(t), retryHookID(svcBoundaryAdr, svcBoundaryARN),
+			retryHook("apply_complete", svcBoundaryAdr, "delete")+"\n"+retryHookID(svcBoundaryAdr, svcBoundaryARN), 1)))
+		got, ref, reason := retryRequestOf(q, q.state(), replaced, retryProfile, role, createRoleAction, 8)
 		require.Empty(t, reason)
 		assert.Equal(t, svcBoundaryARN, got.ConditionValue)
 		assert.Equal(t, svcBoundaryAdr, ref)
+	})
+
+	t.Run("削除が先の置換に削除の完了の記録が無ければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		q := retryParsePlan(t, svcFirstPlan(t, svcDoc(t, svcRoleARN, svcBoundaryARN)))
+		q.ResourceChanges[2].Change.Actions = []string{"delete", "create"}
+		_, _, reason := retryRequestOf(q, q.state(), ev, retryProfile, role, createRoleAction, 7)
+		assert.Equal(t, "条件の値を初回の plan と apply の記録から決められません", reason)
+	})
+
+	t.Run("作成だけの boundary に削除の完了の記録もあれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		extra := parseApplyEvents([]byte(strings.Replace(svcStream(t), retryHookID(svcBoundaryAdr, svcBoundaryARN),
+			retryHookID(svcBoundaryAdr, svcBoundaryARN)+"\n"+retryHook("apply_complete", svcBoundaryAdr, "delete"), 1)))
+		_, _, reason := retryRequestOf(p, p.state(), extra, retryProfile, role, createRoleAction, 8)
+		assert.Equal(t, "条件の値を初回の plan と apply の記録から決められません", reason)
 	})
 
 	t.Run("boundary の更新は作成の記録を持たないので理由を返す", func(t *testing.T) {
@@ -1752,6 +1813,93 @@ func Test_retryPending(t *testing.T) {
 	assert.Equal(t, []string{svcRoleInlineAdr}, completed, "完了の記録のある作成は、拒否に数えられていても入れない")
 }
 
+func Test_retryAttachedBefore(t *testing.T) {
+	t.Parallel()
+	doc := svcDoc(t, svcRoleARN, svcBoundaryARN)
+	g := retryGrant{Kind: grantAttach, Role: retryProfile, PolicyARN: svcPolicyARN, After: doc}
+	attached := map[string]retryStateResource{
+		svcAttachAdr: {Mode: "managed", Type: attachmentType, Values: map[string]any{"role": retryProfile, "policy_arn": svcPolicyARN}},
+		svcPolicyAdr: {Mode: "managed", Type: managedPolicyType, Values: map[string]any{"arn": svcPolicyARN, "policy": svcKeysDoc(t)}},
+	}
+
+	t.Run("組が prior_state に無ければ、変更前の本文を空のままにする", func(t *testing.T) {
+		t.Parallel()
+		got, ok, reason := retryAttachedBefore(map[string]retryStateResource{}, g)
+		require.True(t, ok)
+		require.Empty(t, reason)
+		assert.Empty(t, got.Before)
+	})
+
+	t.Run("組があれば、その ARN の管理 policy の prior_state の本文を変更前の本文にする", func(t *testing.T) {
+		t.Parallel()
+		got, ok, reason := retryAttachedBefore(attached, g)
+		require.True(t, ok)
+		require.Empty(t, reason)
+		assert.Equal(t, svcKeysDoc(t), got.Before)
+	})
+
+	t.Run("組があるのに本文を読めなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		_, ok, reason := retryAttachedBefore(map[string]retryStateResource{svcAttachAdr: attached[svcAttachAdr]}, g)
+		assert.False(t, ok)
+		assert.Equal(t, "既に付いている管理 policy の変更前の本文を決められません", reason)
+	})
+}
+
+func Test_retryCreateRecord(t *testing.T) {
+	t.Parallel()
+	c := func(actions ...string) retryChange {
+		var rc retryChange
+		rc.Change.Actions = actions
+		return rc
+	}
+	create := applyHook{Action: "create", ID: "arn:x", Index: 2}
+	del := applyHook{Action: "delete", Index: 1}
+	for name, tc := range map[string]struct {
+		change retryChange
+		hooks  []applyHook
+		ok     bool
+	}{
+		"作成は作成の完了1つを取る":          {c("create"), []applyHook{create}, true},
+		"作成に削除の完了も並べば取らない":       {c("create"), []applyHook{del, create}, false},
+		"作成の完了が2つなら取らない":         {c("create"), []applyHook{create, create}, false},
+		"削除が先の置換は削除と作成の順を取る":     {c("delete", "create"), []applyHook{del, create}, true},
+		"削除が先の置換で作成が先なら取らない":     {c("delete", "create"), []applyHook{create, del}, false},
+		"削除が先の置換で削除の完了が無ければ取らない": {c("delete", "create"), []applyHook{create}, false},
+		"作成が先の置換は削除の完了の前でも取る":    {c("create", "delete"), []applyHook{create}, true},
+		"作成が先の置換は作成と削除の順を取る":     {c("create", "delete"), []applyHook{create, del}, true},
+		"作成が先の置換で削除が先なら取らない":     {c("create", "delete"), []applyHook{del, create}, false},
+		"更新は取らない":                {c("update"), []applyHook{create}, false},
+		"完了の記録が無ければ取らない":         {c("create"), nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			got, ok := retryCreateRecord(tc.change, tc.hooks)
+			assert.Equal(t, tc.ok, ok)
+			if tc.ok {
+				assert.Equal(t, create, got)
+			}
+		})
+	}
+}
+
+func Test_retryUnreadableConfig(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	for _, name := range []string{"main.tf", "override.tf", "a_override.tf", "x.tf.json", "note.md", "overrides.tf"} {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("{}"), 0o600))
+	}
+	require.NoError(t, os.Mkdir(filepath.Join(dir, "sub.tf"), 0o700))
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	got := map[string]bool{}
+	for _, e := range entries {
+		got[e.Name()] = retryUnreadableConfig(e)
+	}
+	assert.Equal(t, map[string]bool{"main.tf": false, "override.tf": true, "a_override.tf": true, "x.tf.json": true, "note.md": false,
+		"overrides.tf": false, "sub.tf": true}, got)
+}
+
 func Test_retryCreatesPolicy(t *testing.T) {
 	t.Parallel()
 	c := func(typ string, actions ...string) retryChange {
@@ -1785,6 +1933,19 @@ func Test_retryConfigResource(t *testing.T) {
 		require.True(t, ok)
 		assert.NotEmpty(t, exprs)
 		assert.Empty(t, dir)
+	})
+
+	t.Run("resource の式が null か欠けていれば false", func(t *testing.T) {
+		t.Parallel()
+		for _, raw := range []string{
+			`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role.r","expressions":null}]}}}`,
+			`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role.r"}]}}}`,
+		} {
+			var q retryPlan
+			require.NoError(t, json.Unmarshal([]byte(raw), &q))
+			_, _, ok := retryConfigResource(q, "aws_iam_role.r")
+			assert.False(t, ok, raw)
+		}
 	})
 
 	t.Run("構成に無い resource と module は false", func(t *testing.T) {
@@ -1838,6 +1999,26 @@ func Test_retryDirectRef(t *testing.T) {
 			assert.False(t, ok)
 		})
 	}
+
+	for name, extra := range map[string]string{
+		"JSON の構成があれば決めない":        "override.tf.json",
+		"override のファイルがあれば決めない":  "override.tf",
+		"_override のファイルがあれば決めない": "x_override.tf",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			_, ok := retryDirectRef(write(t, map[string]string{"main.tf": role, extra: "{}"}), `aws_iam_role.service["plan"]`, "permissions_boundary", `["plan"]`)
+			assert.False(t, ok)
+		})
+	}
+
+	t.Run("symlink の .tf があれば決めない", func(t *testing.T) {
+		t.Parallel()
+		dir := write(t, map[string]string{"main.tf": role})
+		require.NoError(t, os.Symlink(filepath.Join(dir, "main.tf"), filepath.Join(dir, "link.tf")))
+		_, ok := retryDirectRef(dir, `aws_iam_role.service["plan"]`, "permissions_boundary", `["plan"]`)
+		assert.False(t, ok)
+	})
 
 	t.Run("ディレクトリが空か読めなければ決めない", func(t *testing.T) {
 		t.Parallel()
@@ -2683,6 +2864,67 @@ func Test_retryValuesKept(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, "書き込む resource の構成を初回の plan から読めません", retryValuesKept(retryPlan{}, retryEvidence{}, nil, first, first))
 	})
+
+	t.Run("構成の resource の式が null なら、未確定を許さず理由を返す", func(t *testing.T) {
+		t.Parallel()
+		q := retryParsePlan(t, strings.Replace(retryFirstPlan(t), `{"address":"aws_ssm_parameter.service_contract","expressions":{`, `{"address":"aws_ssm_parameter.service_contract","expressions":null,"x":{`, 1))
+		assert.Equal(t, "書き込む resource の構成を初回の plan から読めません", retryValuesKept(q, retryEvidence{}, nil, first, first))
+	})
+
+	t.Run("長さの増えた配列で、初回に書き換えなかった共通の要素を書き換えれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		withItems := func(b, a []any) retryChange {
+			return rc([]string{"update"}, map[string]any{"id": "p", "value": "a", "tier": "Standard", "tags": map[string]any{"k": "v"}, "items": b},
+				map[string]any{"id": "p", "value": "a", "tier": "Standard", "tags": map[string]any{"k": "v"}, "items": a}, nil)
+		}
+		c1 := withItems([]any{"A"}, []any{"A", "B"})
+		assert.Empty(t, retryValuesKept(p1, retryEvidence{}, nil, c1, withItems([]any{"A"}, []any{"A", "B"})))
+		assert.Equal(t, "2回目の plan の更新が、初回に書き換えなかった位置を書き換えます",
+			retryValuesKept(p1, retryEvidence{}, nil, c1, withItems([]any{"X", "B"}, []any{"A", "B"})))
+	})
+
+	// withRule は、構成で書いた block（rule）の、式を書いた子（days）と provider が決める子（id）を持つ作成です。
+	withRule := func(unknown map[string]any) retryChange {
+		after := map[string]any{"name": "/x", "value": "a", "tier": "Standard", "tags": map[string]any{"k": "v"}, "rule": []any{map[string]any{"days": 1.0}}}
+		return rc([]string{"create"}, nil, after, unknown)
+	}
+
+	t.Run("構成で書いた block の、式を書いていない子が両方の plan で未確定なら空", func(t *testing.T) {
+		t.Parallel()
+		c := withRule(map[string]any{"rule": []any{map[string]any{"id": true}}})
+		assert.Empty(t, retryValuesKept(p1, retryEvidence{}, nil, c, c))
+	})
+
+	t.Run("構成で書いた block の、式を書いた子が両方の plan で未確定なら理由を返す", func(t *testing.T) {
+		t.Parallel()
+		c := withRule(map[string]any{"rule": []any{map[string]any{"days": true}}})
+		assert.Equal(t, "2回目の plan に、構成の書き込みの値で決まらないものがあります", retryValuesKept(p1, retryEvidence{}, nil, c, c))
+	})
+}
+
+func Test_retryConfiguredUnknown(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		expr string
+		u    any
+		want bool
+	}{
+		"未確定が無ければ当たらない":              {`{"constant_value":1}`, map[string]any{"a": false}, false},
+		"引数の式の下の未確定は当たる":             {`{"references":["aws_kms_key.x"]}`, true, true},
+		"引数の式の入れ子の未確定も当たる":           {`{"constant_value":{"k":"v"}}`, map[string]any{"k": true}, true},
+		"block の式を書いた子の未確定は当たる":      {`{"days":{"constant_value":1}}`, map[string]any{"days": true}, true},
+		"block の式を書いていない子の未確定は当たらない": {`{"days":{"constant_value":1}}`, map[string]any{"id": true}, false},
+		"block の配列は添字で対応させる":         {`[{"days":{"constant_value":1}},{}]`, []any{map[string]any{}, map[string]any{"days": true}}, false},
+		"block の配列の要素の数が違えば当たる":      {`[{"days":{"constant_value":1}}]`, []any{map[string]any{}, map[string]any{"id": true}}, true},
+		"block 全体の未確定は当たる":           {`{"days":{"constant_value":1}}`, true, true},
+		"読めない式は、未確定が残れば当たる":          {`null`, true, true},
+		"入れ子の block の式を書いた孫の未確定は当たる": {`{"filter":[{"prefix":{"constant_value":"x"}}]}`, map[string]any{"filter": []any{map[string]any{"prefix": true}}}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, retryConfiguredUnknown(json.RawMessage(c.expr), c.u))
+		})
+	}
 }
 
 func Test_retryHasUnknown(t *testing.T) {
@@ -2706,9 +2948,11 @@ func Test_retryChangedPaths(t *testing.T) {
 			map[string]bool{"/tags/A": true}},
 		"鍵が増えた位置と消えた位置を集める": {map[string]any{"tags": map[string]any{"A": "1"}}, map[string]any{"tags": map[string]any{"B": "1"}}, nil,
 			map[string]bool{"/tags/A": true, "/tags/B": true}},
-		"未確定の位置を変更に数える":      {map[string]any{"a": "x"}, map[string]any{}, map[string]any{"a": true}, map[string]bool{"/a": true}},
-		"同じ長さの配列は要素ごとに集める":   {map[string]any{"l": []any{"a", "b"}}, map[string]any{"l": []any{"a", "c"}}, nil, map[string]bool{"/l/1": true}},
-		"長さの違う配列は位置全体を変更にする": {map[string]any{"l": []any{"a"}}, map[string]any{"l": []any{"a", "b"}}, nil, map[string]bool{"/l": true}},
+		"未確定の位置を変更に数える":           {map[string]any{"a": "x"}, map[string]any{}, map[string]any{"a": true}, map[string]bool{"/a": true}},
+		"同じ長さの配列は要素ごとに集める":        {map[string]any{"l": []any{"a", "b"}}, map[string]any{"l": []any{"a", "c"}}, nil, map[string]bool{"/l/1": true}},
+		"長さが増えた配列は、増えた位置だけを変更にする": {map[string]any{"l": []any{"a"}}, map[string]any{"l": []any{"a", "b"}}, nil, map[string]bool{"/l/1": true}},
+		"長さが減った配列は、減った位置と変わった共通の位置を変更にする": {map[string]any{"l": []any{"a", "b", "c"}}, map[string]any{"l": []any{"x"}}, nil,
+			map[string]bool{"/l/0": true, "/l/1": true, "/l/2": true}},
 		"鍵の / と ~ を逃がす": {map[string]any{"tags": map[string]any{"a/b~": "1"}}, map[string]any{"tags": map[string]any{"a/b~": "2"}}, nil,
 			map[string]bool{"/tags/a~1b~0": true}},
 	} {
