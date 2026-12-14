@@ -137,7 +137,7 @@ GuardDuty の受けの Bucket に、その prefix を運ぶ複製のルールが
 
 GuardDuty の finding の所属アカウントから env を外すとき（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定15）、log-archive の2つの root の `guardduty_retired_envs` に、workload root（`env/log-archive/main.tf`）、identity root（`env/log-archive/identity/main.tf`）の順に env を足す。identity root の一覧は workload root の一覧の部分集合でなければならず、委任管理者の env（security）はどちらにも置けない（`make root-check` の `RT303`）。この一覧は、稼働中のメンバーの監査を止める入口でも、組織からアカウントを外す入口でもない。
 
-外す env のアカウントの prefix の下に、複製されていない 0 byte の版が在るときは、外す前にその版を保管庫へ回収する経路が要る。この手順はその経路を持たない（手順1 の確認はその版で止まり、5 の job は 0 byte の版を運ばない）。
+外す env のアカウントの prefix の下に、複製されていない 0 byte の版が在るときは、外す前にその版を保管庫へ回収する経路が要る。この手順はその経路を持たない（手順1 の確認はその版で止まる。5 の job は 0 byte の版を候補に数えないので、その版だけでは起動せず、起動してもその版は候補ごとの照合に入らない）。
 
 管理アカウントが共有するアカウントの ID の一覧の、外す env とその ID の対応は、手順4 の昇格が済むまで同じ値で残す。キーを消すことも、同じ env に別の ID を割り当てることも、両方の root が旧 ID の構成物と権限を引けなくする（どちらの root も、`guardduty_retired_envs` の env が一覧に無ければ plan で止まる）。
 
