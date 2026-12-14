@@ -2973,8 +2973,9 @@ func Test_retryReplication(t *testing.T) {
 		term, out := tty("tabp\n")
 		written := map[string]string{}
 		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
-		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行）: 複製の状態 NONE")
-		assert.Contains(t, out.String(), "（version v0、非現行）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行、3 byte）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "（version v0、非現行、3 byte）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "AWSLogs/<security>/GuardDuty/ap-northeast-1/（version f1、現行、0 byte）: 複製の状態 COMPLETED")
 		assert.Contains(t, out.String(), "複製の状態を持たない版を保管庫へ運ぶ")
 		assert.Equal(t, []string{backfillCreate}, f.writes())
 		assert.JSONEq(t, gdCandidatesJSON, written[strings.TrimPrefix(gdCandidates, "tmp/setup/")], "現行と非現行の候補を、job の前に残す")
@@ -3001,9 +3002,107 @@ func Test_retryReplication(t *testing.T) {
 			return inner(args...)
 		}
 		require.NoError(t, retryReplication(backfillOptions(nil, written), c, term, guarddutyLanding, noneBackfill))
-		assert.Contains(t, out.String(), "AWSLogs/<security>/GuardDuty/us-east-1/2026/12/13/s.jsonl.gz（version s1、現行）: 複製の状態 COMPLETED")
-		assert.Contains(t, out.String(), "（version v0、非現行）: 複製の状態 COMPLETED")
+		assert.Contains(t, out.String(), "AWSLogs/<security>/GuardDuty/us-east-1/2026/12/13/s.jsonl.gz（version s1、現行、3 byte）: 複製の状態 COMPLETED")
+		assert.Contains(t, out.String(), "（version v0、非現行、3 byte）: 複製の状態 COMPLETED")
 		assert.Equal(t, []string{backfillCreate}, f.writes())
+	})
+
+	t.Run("メンバーの prefix に同じ key の 0 byte の現行と非現行の版だけが状態を持たなければ、両方を候補に残して job を作り、確認の入口が版ごとに照らす", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = emptyVersionsOf()
+		term, out := tty("tabp\n")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行、0 byte）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "（version v0、非現行、0 byte）: 複製の状態 NONE")
+		assert.Equal(t, []string{backfillCreate}, f.writes())
+		record := written[strings.TrimPrefix(gdCandidates, "tmp/setup/")]
+		assert.JSONEq(t, gdCandidatesJSON, record, "COMPLETED の委任管理者の folder は候補に入れない")
+
+		joined := strings.Join(f.joined(), "\n")
+		assert.NotContains(t, joined, "--prefix AWSLogs/ ", "ちょうど AWSLogs/ の key は、どのルールの prefix でもないので列挙しない")
+		assert.NotContains(t, joined, "--key AWSLogs/ ")
+
+		var check bytes.Buffer
+
+		require.NoError(t, checkGuardDutyBackfill(backfillOptions(map[string]string{gdCandidates: record}, nil), namedClient(newFakeAWS(t, gdBackfillCheckWorld(t)), headObjectRead), &check))
+		assert.Contains(t, check.String(), "✅ AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1）の、受けの Bucket の複製の状態が COMPLETED")
+		assert.Contains(t, check.String(), "✅ AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v0）の、受けの Bucket の複製の状態が COMPLETED")
+		assert.Contains(t, check.String(), "候補 2 件のうち、確かめられなかった組 0 件")
+	})
+
+	t.Run("委任管理者の folder が状態を持たなければ、その版を候補に残して job を作る", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = gdNoVersions()
+		f.responses[gdHeadFolder()] = ok(`{}`)
+		term, out := tty("tabp\n")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.Contains(t, out.String(), "AWSLogs/<security>/GuardDuty/ap-northeast-1/（version f1、現行、0 byte）: 複製の状態 NONE")
+		assert.Equal(t, []string{backfillCreate}, f.writes())
+		assert.JSONEq(t, backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"`+gdFolderKey("ap-northeast-1")+`","versionId":"f1"}]`), written[strings.TrimPrefix(gdCandidates, "tmp/setup/")])
+	})
+
+	t.Run("状態を持たない版が delete marker だけなら、その状態を読まず、記録も job も作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = ok(`{"IsTruncated":false,"DeleteMarkers":[{"Key":"` + gdFindingKey + `","VersionId":"d1","IsLatest":true}]}`)
+		term, out := tty("")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.NotContains(t, strings.Join(f.joined(), "\n"), "--version-id d1")
+		assert.Contains(t, out.String(), "複製の状態を持たない版はありません。job は作りません")
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("外した env の prefix の 0 byte の状態を持たない版は、読まず候補にもしない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdRetry(getReplication)] = gdRules(t, auditAdmin, auditSecurity)
+		f.responses[gdListVersionsFor(auditLA)] = emptyVersionsOf()
+		term, _ := tty("tabp\n")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(map[string]string{gdRootPath: retireRootTF([]string{"log-archive"})}, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.NotContains(t, f.joined(), gdListVersionsFor(auditLA))
+		assert.NotContains(t, f.joined(), gdHeadFinding)
+		assert.NotContains(t, f.joined(), gdHeadFinding0)
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("0 byte の版の状態を読めなければ、候補を残さず job を作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = emptyVersionsOf()
+		f.responses[gdHeadFinding0] = fail(t, "An error occurred (403) when calling the HeadObject operation: Forbidden")
+		term, _ := tty("tabp\n")
+		written := map[string]string{}
+		err := retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("1ページ目の 0 byte の版が状態を持たなくても、続きのページを読めなければ記録も job も作らない", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdListVersionsFor(auditLA)] = ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":0,"IsLatest":true}]}`)
+		f.responses[gdListVersionsFor(auditLA)+" --key-marker "+gdFindingKey+" --version-id-marker v1"] = fail(t, "An error occurred (InternalError) when calling the ListObjectVersions operation")
+		term, _ := tty("tabp\n")
+		written := map[string]string{}
+		err := retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Empty(t, written)
+		assert.Empty(t, f.writes())
 	})
 
 	t.Run("どの prefix にも版が無ければ、確認を求めず記録も job も作らない", func(t *testing.T) {
@@ -3011,6 +3110,7 @@ func Test_retryReplication(t *testing.T) {
 
 		f := gdBackfillWorld(t)
 		f.responses[gdListVersionsFor(auditLA)] = gdNoVersions()
+		f.responses[gdListVersionsFor(auditSecurity)] = gdNoVersions()
 		term, out := tty("")
 		written := map[string]string{}
 		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
@@ -4535,6 +4635,11 @@ func gdListVersionsFor(account string) string {
 // gdNoVersions は、版の無い prefix の list-object-versions の応答。
 func gdNoVersions() awsResult { return ok(`{"IsTruncated":false}`) }
 
+// gdHeadFolder は、委任管理者（security）の folder の版 f1 の複製の状態を読む head-object。
+func gdHeadFolder() string {
+	return "s3api head-object --bucket " + gdRetry(auditLanding) + " --key " + gdFolderKey("ap-northeast-1") + " --version-id f1"
+}
+
 // gdFolderVersions は、委任管理者（security）の prefix の folder（0 byte）だけを返す応答。
 func gdFolderVersions() awsResult {
 	return ok(`{"IsTruncated":false,"Versions":[{"Key":"` + gdFolderKey("ap-northeast-1") + `","VersionId":"f1","Size":0,"IsLatest":true}]}`)
@@ -4557,11 +4662,18 @@ func versionsOf() awsResult {
 		`{"Key":"` + gdFindingKey + `","VersionId":"v0","Size":3,"IsLatest":false}]}`)
 }
 
+// emptyVersionsOf は、log-archive の prefix の、同じ key の 0 byte の版 v1（現行）と v0（非現行）を返す list-object-versions の応答。
+func emptyVersionsOf() awsResult {
+	return ok(`{"IsTruncated":false,"Versions":[` +
+		`{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":0,"IsLatest":true},` +
+		`{"Key":"` + gdFindingKey + `","VersionId":"v0","Size":0,"IsLatest":false}]}`)
+}
+
 func gdFindingIDs() map[string]string {
 	return map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity}
 }
 
-// gdBackfillWorld は、gdRetryWorld に、状態を持たない finding の版を足した世界。
+// gdBackfillWorld は、gdRetryWorld に、状態を持たない finding の版と、COMPLETED の委任管理者の folder を足した世界。
 func gdBackfillWorld(t *testing.T) *fakeAWS {
 	t.Helper()
 
@@ -4574,6 +4686,7 @@ func gdBackfillWorld(t *testing.T) *fakeAWS {
 
 	f.responses[gdHeadFinding] = ok(`{}`)
 	f.responses[gdHeadFinding0] = ok(`{}`)
+	f.responses[gdHeadFolder()] = ok(`{"ReplicationStatus":"COMPLETED"}`)
 	f.responses[backfillCreate] = ok(`{"JobId":"job-1"}`)
 	f.onWrite(backfillCreate, map[string]awsResult{describeJob: ok(`{"Job":{"JobId":"job-1","Status":"New"}}`)})
 
@@ -4667,35 +4780,49 @@ func Test_listLandingVersions(t *testing.T) {
 		t.Helper()
 
 		f := newFakeAWS(t, r)
-		got, err := listLandingVersions(namedClient(f, headObjectRead), v, gdFindingIDs(), false)
+		got, err := listLandingVersions(namedClient(f, headObjectRead), v, gdFindingIDs())
 
 		return got, f, err
 	}
 	world := func(versions awsResult, extra map[string]awsResult) map[string]awsResult {
 		r := gdVersionLists(versions)
+		r[gdHeadFolder()] = ok(`{"ReplicationStatus":"COMPLETED"}`)
 		maps.Copy(r, extra)
 
 		return r
 	}
 	page2 := gdListVersionsFor(auditLA) + " --key-marker " + gdFindingKey + " --version-id-marker v1"
 
-	t.Run("withEmpty なら、0 byte の版（folder を含む）も状態を読んで返す", func(t *testing.T) {
-		t.Parallel()
-
-		folderHead := "s3api head-object --bucket " + gdRetry(auditLanding) + " --key " + gdFolderKey("ap-northeast-1") + " --version-id f1"
-		f := newFakeAWS(t, world(versionsOf(), map[string]awsResult{gdHeadFinding: ok(`{}`), gdHeadFinding0: ok(`{}`), folderHead: ok(`{"ReplicationStatus":"COMPLETED"}`)}))
-		got, err := listLandingVersions(namedClient(f, headObjectRead), v, gdFindingIDs(), true)
-		require.NoError(t, err)
-		assert.Contains(t, got, landingVersion{key: gdFolderKey("ap-northeast-1"), versionID: "f1", status: "COMPLETED", latest: true})
-		assert.Len(t, got, 3)
-	})
-
-	t.Run("finding のアカウントの prefix ごとに、0 byte を超える現行と非現行の版を、状態を読んで返す（状態が無ければ NONE）", func(t *testing.T) {
+	t.Run("finding のアカウントの prefix ごとに、現行と非現行の版を、大きさと状態を読んで返す（状態が無ければ NONE。0 byte の folder を含む）", func(t *testing.T) {
 		t.Parallel()
 
 		got, _, err := run(t, world(versionsOf(), map[string]awsResult{gdHeadFinding: ok(`{}`), gdHeadFinding0: ok(`{"ReplicationStatus":"FAILED"}`)}))
 		require.NoError(t, err)
-		assert.Equal(t, []landingVersion{{key: gdFindingKey, versionID: "v1", status: "NONE", latest: true}, {key: gdFindingKey, versionID: "v0", status: "FAILED", latest: false}}, got)
+		assert.Equal(t, []landingVersion{
+			{key: gdFindingKey, versionID: "v1", status: "NONE", size: 3, latest: true},
+			{key: gdFindingKey, versionID: "v0", status: "FAILED", size: 3, latest: false},
+			{key: gdFolderKey("ap-northeast-1"), versionID: "f1", status: "COMPLETED", size: 0, latest: true},
+		}, got)
+	})
+
+	t.Run("同じ key の 0 byte の現行と非現行の版も、版ごとに状態を読んで返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, f, err := run(t, world(emptyVersionsOf(), map[string]awsResult{gdHeadFinding: ok(`{}`), gdHeadFinding0: ok(`{}`)}))
+		require.NoError(t, err)
+		assert.Contains(t, got, landingVersion{key: gdFindingKey, versionID: "v1", status: "NONE", size: 0, latest: true})
+		assert.Contains(t, got, landingVersion{key: gdFindingKey, versionID: "v0", status: "NONE", size: 0, latest: false})
+		assert.Contains(t, f.joined(), gdHeadFinding)
+		assert.Contains(t, f.joined(), gdHeadFinding0)
+	})
+
+	t.Run("delete marker は返さず、その状態も読まない", func(t *testing.T) {
+		t.Parallel()
+
+		got, f, err := run(t, world(ok(`{"IsTruncated":false,"DeleteMarkers":[{"Key":"`+gdFindingKey+`","VersionId":"d1","IsLatest":true}]}`), nil))
+		require.NoError(t, err)
+		assert.Equal(t, []landingVersion{{key: gdFolderKey("ap-northeast-1"), versionID: "f1", status: "COMPLETED", size: 0, latest: true}}, got)
+		assert.NotContains(t, strings.Join(f.joined(), "\n"), "--version-id d1")
 	})
 
 	t.Run("続きのページを key と version ID の印で最後まで読む", func(t *testing.T) {
@@ -4705,7 +4832,7 @@ func Test_listLandingVersions(t *testing.T) {
 		second := ok(`{"IsTruncated":false,"Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v0","Size":3,"IsLatest":false}]}`)
 		got, f, err := run(t, world(first, map[string]awsResult{page2: second, gdHeadFinding: ok(`{}`), gdHeadFinding0: ok(`{}`)}))
 		require.NoError(t, err)
-		assert.Len(t, got, 2)
+		assert.Len(t, got, 3)
 		assert.Contains(t, f.joined(), page2)
 	})
 
@@ -4835,18 +4962,18 @@ func Test_maskedKey(t *testing.T) {
 func Test_printLandingVersions(t *testing.T) {
 	t.Parallel()
 
-	t.Run("版ごとに key と version と現行か非現行かと状態を出し、状態を持たない版を数える", func(t *testing.T) {
+	t.Run("版ごとに key と version と現行か非現行かと大きさと状態を出し、状態を持たない版を数える", func(t *testing.T) {
 		t.Parallel()
 
 		var out bytes.Buffer
 
 		n := printLandingVersions(&out, []landingVersion{
-			{key: gdFindingKey, versionID: "v1", status: "NONE", latest: true},
-			{key: gdFindingKey, versionID: "v0", status: "COMPLETED", latest: false},
+			{key: gdFindingKey, versionID: "v1", status: "NONE", size: 3, latest: true},
+			{key: gdFindingKey, versionID: "v0", status: "COMPLETED", size: 0, latest: false},
 		}, gdFindingIDs())
 		assert.Equal(t, 1, n)
-		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行）: 複製の状態 NONE")
-		assert.Contains(t, out.String(), "（version v0、非現行）: 複製の状態 COMPLETED")
+		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行、3 byte）: 複製の状態 NONE")
+		assert.Contains(t, out.String(), "（version v0、非現行、0 byte）: 複製の状態 COMPLETED")
 		assert.NotContains(t, out.String(), auditLA)
 	})
 }
@@ -4894,6 +5021,9 @@ func Test_checkGuardDutyBackfill(t *testing.T) {
 		"候補の版の状態が NONE のまま": {gdHeadFinding, func(*testing.T) awsResult { return ok(`{}`) }, "（version v1）の、受けの Bucket の複製の状態が COMPLETED（）"},
 		"候補の版の状態が FAILED":   {gdHeadFinding, func(*testing.T) awsResult { return ok(`{"ReplicationStatus":"FAILED"}`) }, "（version v1）の、受けの Bucket の複製の状態が COMPLETED（FAILED）"},
 		"replica が無い":       {gdHeadReplica0, notFound, "（version v0）の replica が保管庫に在り、Object Lock の保持を持つ（在る false"},
+		"replica を読めない": {gdHeadReplica0, func(t *testing.T) awsResult {
+			return fail(t, "An error occurred (403) when calling the HeadObject operation: Forbidden")
+		}, "（version v0）の replica が保管庫に在り、Object Lock の保持を持つ（在る false、mode 、期限 、保管庫で読めない: "},
 		"保管庫の版が replica でない": {gdHeadReplica, func(*testing.T) awsResult {
 			return ok(`{"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`)
 		}, "（version v1）の replica が保管庫に在り、Object Lock の保持を持つ（在る true、mode COMPLIANCE、期限 2027-12-13T08:09:01+00:00）"},
