@@ -84,11 +84,10 @@ type retryChange struct {
 	Mode            string `json:"mode"`
 	Type            string `json:"type"`
 	Change          struct {
-		Actions      []string        `json:"actions"`
-		Before       map[string]any  `json:"before"`
-		After        map[string]any  `json:"after"`
-		AfterUnknown map[string]any  `json:"after_unknown"`
-		Importing    json.RawMessage `json:"importing"`
+		Actions   []string        `json:"actions"`
+		Before    map[string]any  `json:"before"`
+		After     map[string]any  `json:"after"`
+		Importing json.RawMessage `json:"importing"`
 	} `json:"change"`
 }
 
