@@ -656,6 +656,30 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-identity-boundary-read" }
+}
+
+override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-audit-evidence"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-audit-evidence" }
@@ -902,6 +926,30 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-apply-identity-boundary-read" }
+}
+
+override_resource {
   target          = module.deployment_identity_dev.module.service_linked_roles.aws_iam_service_linked_role.chatbot[0]
   override_during = plan
   values          = { arn = "arn:aws:iam::444444444444:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" }
@@ -1070,6 +1118,30 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-apply-identity-boundary-read" }
+}
+
+override_resource {
   target          = module.deployment_identity_stg.module.service_linked_roles.aws_iam_service_linked_role.chatbot[0]
   override_during = plan
   values          = { arn = "arn:aws:iam::555555555555:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" }
@@ -1235,6 +1307,30 @@ override_resource {
   target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-boundary-image-registry" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-identity-boundary-read" }
 }
 
 override_resource {

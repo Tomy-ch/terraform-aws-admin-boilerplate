@@ -1957,3 +1957,124 @@ test_violation_service_bucket_read_on_apply if {
 test_violation_service_bucket_metrics_read if {
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が s3:getmetricsconfiguration を %s に許しています", [plan_inline_address, service_bucket("tfstate")]), messages_for(plan_world([{"Effect": "Allow", "Action": "s3:GetMetricsConfiguration", "Resource": service_bucket("tfstate")}]), plan_decl)) with data.plan.lib.instance_env as "dev"
 }
+
+# --- image-registry の論理名ごとの boundary と、push の role の書き込みの対の文の頁（deployment-identity/ADR-0201 決定14・15・17） ---
+
+roles_page_address(key) := sprintf("%saws_iam_policy.image_registry_roles[\"%s\"]", [g, key])
+
+name_boundary_address(name) := sprintf("%saws_iam_policy.boundary[\"image-registry-%s\"]", [g, name])
+
+name_boundary_arn(name) := sprintf("%s:policy/tabp-admin-ci-boundary-image-registry-%s", [iam, name])
+
+publish_role(name) := sprintf("%s:role/tabp-admin-ecr-publish-%s", [iam, name])
+
+name_patch := [
+	{"op": "add", "path": "/workload/boundary_patterns", "value": {"image-registry": {"key_prefix": "image-registry-", "role_prefix": "publish-"}}},
+	{"op": "add", "path": "/workload/image_registry_roles", "value": [roles_page_address("roles"), roles_page_address("roles-2"), roles_page_address("roles-3")]},
+]
+
+name_decl := json.patch(decl, name_patch)
+
+name_boundary_rc(name, allow) := res("aws_iam_policy", name_boundary_address(name), {"name": sprintf("tabp-admin-ci-boundary-image-registry-%s", [name]), "arn": name_boundary_arn(name), "policy": json.marshal({"Statement": array.concat(allow, bootstrap_denies)})})
+
+name_allow(name) := [{"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:UploadLayerPart"], "Resource": sprintf("arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/%s", [name])}]
+
+roles_page_rc(key, statements) := res("aws_iam_policy", roles_page_address(key), {"name": sprintf("tabp-admin-ci-apply-image-registry-%s", [key]), "arn": sprintf("%s:policy/tabp-admin-ci-apply-image-registry-%s", [iam, key]), "policy": json.marshal({"Statement": statements})})
+
+# 移行中の対の文: 論理名の role の完全な ARN に、共有の boundary とその論理名の boundary を条件にする。
+name_pair(name) := pair_write(publish_role(name), [ecr_boundary_arn, name_boundary_arn(name)])
+
+# 管理の policy は push の role の書き込みを持たない（対の文の頁へ移る）。
+name_image_registry := [valid_image_registry[0]]
+
+name_world(page) := array.concat(image_world(name_image_registry), [
+	name_boundary_rc("app", name_allow("app")),
+	name_boundary_rc("web", name_allow("web")),
+	roles_page_rc("roles", page),
+])
+
+valid_name_page := [name_pair("app"), name_pair("web")]
+
+name_messages(rcs) := image_messages_for(rcs, name_decl)
+
+test_pass_image_registry_name_pairs if {
+	count(name_messages(name_world(valid_name_page))) == 0
+}
+
+# ある論理名の role に、別の論理名の boundary を付けられる文は落ちる。
+test_violation_image_registry_pair_with_other_name_boundary if {
+	s := pair_write(publish_role("app"), [ecr_boundary_arn, name_boundary_arn("web")])
+	msgs := name_messages(name_world([s, name_pair("web")]))
+	some m in msgs
+	startswith(m, sprintf("[PLAN-AWP-02] p.json: %s の Allow が組 image-registry-app の role %s への", [roles_page_address("roles"), publish_role("app")]))
+}
+
+# 論理名ごとの boundary が在る usecase の role を、接頭辞の pattern で書けると落ちる。
+test_violation_image_registry_role_pattern_with_name_boundaries if {
+	s := pair_write([ecr_roles], [ecr_boundary_arn])
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase image-registry の role への", [roles_page_address("roles")]), name_messages(name_world(array.concat(valid_name_page, [s]))))
+}
+
+# 移行中に共有の boundary を条件から外すか、対の文が無いと、その論理名の role の管理が止まる。
+test_violation_image_registry_pair_missing_or_without_shared if {
+	fixture.has(sprintf("[PLAN-AWP-02] 組 image-registry-web の role %s への", [publish_role("web")]), name_messages(name_world([name_pair("app")])))
+	only_new := pair_write(publish_role("web"), [name_boundary_arn("web")])
+	fixture.has(sprintf("[PLAN-AWP-02] 組 image-registry-web の role %s への", [publish_role("web")]), name_messages(name_world([name_pair("app"), only_new])))
+}
+
+# 論理名ごとの boundary の名前と、頁の名前は、name_prefix と key から組む。
+test_violation_image_registry_name_boundary_name if {
+	bad := object.union(name_boundary_rc("web", name_allow("web")), {"change": {"after": {"name": "tabp-admin-ci-boundary-image-registry-app"}}})
+	fixture.has(sprintf("[PLAN-AWP-00] %s の名前", [name_boundary_address("web")]), name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("web")), [bad])))
+}
+
+test_violation_image_registry_roles_page_name if {
+	bad := object.union(roles_page_rc("roles", valid_name_page), {"change": {"after": {"name": "tabp-admin-ci-apply-image-registry-roles-2"}}})
+	fixture.has(sprintf("[PLAN-AWP-00] %s の名前", [roles_page_address("roles")]), name_messages(array.concat(without(name_world(valid_name_page), roles_page_address("roles")), [bad])))
+}
+
+# 宣言に無い index key の頁は、apply の role の policy として見られないので落ちる。
+test_violation_image_registry_undeclared_roles_page if {
+	extra := roles_page_rc("roles-4", [pair_write([ecr_roles], [ecr_boundary_arn])])
+	fixture.has(sprintf("[PLAN-AWP-00] p.json: %s は、deployment_identity.workload.image_registry_roles の宣言に無い頁です", [roles_page_address("roles-4")]), name_messages(array.concat(name_world(valid_name_page), [extra])))
+}
+
+# 論理名ごとの boundary の Deny も、apply の role の Deny と同じ文にする。
+test_violation_image_registry_name_boundary_deny_differs if {
+	bad := res("aws_iam_policy", name_boundary_address("web"), {"name": "tabp-admin-ci-boundary-image-registry-web", "arn": name_boundary_arn("web"), "policy": json.marshal({"Statement": array.concat(name_allow("web"), [bootstrap_denies[0]])})})
+	fixture.has(sprintf("[PLAN-AWP-05] p.json: %s の Deny が、apply の role %s の Deny", [name_boundary_address("web"), apply_address]), name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("web")), [bad])))
+}
+
+# key が pattern に当たっても、論理名の形でない instance は宣言に無い boundary として数が合わない。
+test_violation_image_registry_name_boundary_bad_key if {
+	bad := res("aws_iam_policy", sprintf("%saws_iam_policy.boundary[\"image-registry-App\"]", [g]), {"name": "tabp-admin-ci-boundary-image-registry-App", "arn": name_boundary_arn("App"), "policy": json.marshal({"Statement": array.concat(name_allow("App"), bootstrap_denies)})})
+	fixture.has("[PLAN-AWP-00] plan の boundary の instance", name_messages(array.concat(name_world(valid_name_page), [bad])))
+}
+
+# boundary_patterns の形の誤りは宣言の誤りとして落ちる。
+test_violation_image_registry_boundary_patterns_shape if {
+	every patch in [
+		[{"op": "replace", "path": "/workload/boundary_patterns/image-registry", "value": {"key_prefix": "image-registry-"}}],
+		[{"op": "replace", "path": "/workload/boundary_patterns", "value": {"ops-x": {"key_prefix": "x-", "role_prefix": "publish-"}}}],
+		[{"op": "replace", "path": "/workload/image_registry_roles", "value": [roles_page_address("roles"), roles_page_address("pages")]}],
+	] {
+		fixture.has("[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか", image_messages_for(name_world(valid_name_page), json.patch(name_decl, patch)))
+	}
+}
+
+# 論理名ごとの boundary が入力に1つも無くても、pattern を宣言した usecase の接頭辞の role の書き込みは通さない。
+test_violation_image_registry_role_pattern_without_name_boundaries if {
+	world := array.concat(image_world(name_image_registry), [roles_page_rc("roles", [pair_write([ecr_roles], [ecr_boundary_arn])])])
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase image-registry の role への", [roles_page_address("roles")]), name_messages(world))
+}
+
+# 論理名ごとの boundary が、別の論理名の repository を許すと落ちる。
+test_violation_image_registry_name_boundary_other_repository if {
+	bad := name_boundary_rc("app", name_allow("web"))
+	msgs := name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("app")), [bad]))
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-app の boundary）の Allow が、論理名 app の repository（provider の region とこのアカウント）の外の", [name_boundary_address("app")]), msgs)
+	every r in ["arn:aws:ecr:us-east-1:123456789012:repository/tabp-admin/app", "arn:aws:ecr:ap-northeast-1:999999999999:repository/tabp-admin/app", "arn:aws-us-gov:ecr:ap-northeast-1:123456789012:repository/tabp-admin/app"] {
+		other := name_boundary_rc("app", [{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-app の boundary）の Allow が、論理名 app の repository（provider の region とこのアカウント）の外の %s", [name_boundary_address("app"), r]), name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("app")), [other])))
+	}
+}

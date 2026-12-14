@@ -2050,3 +2050,27 @@ test_pass_provisioned_bucket_all_denied if {
 test_declared_contract_parameter_type if {
 	data.policy_plan.deployment_identity.apply_role.bootstrap.types.aws_ssm_parameter == {"class": "target", "envs": ["dev", "prd", "sandbox", "stg"], "strict": true}
 }
+
+# push の role の書き込みの対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものだけを apply の role に
+# 付けてよい policy に足す（deployment-identity/ADR-0201 決定14・17）。2枚目からは無くてよい。
+roles_page_address(key) := sprintf("%saws_iam_policy.image_registry_roles[\"%s\"]", [g, key])
+
+roles_page_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-image-registry-roles", [account])
+
+roles_decl := json.patch(with_two_workload_decl, [{"op": "add", "path": "/deployment_identity/workload/image_registry_roles", "value": [roles_page_address("roles"), roles_page_address("roles-2"), roles_page_address("roles-3")]}])
+
+# 宣言した型の aws_iam_policy は Deny で守る対象なので、頁の ARN も Deny に載せる。
+roles_world(arns) := array.concat(
+	with_after(world(array.concat(valid_statements, [full_deny(array.concat(all_image_arns, [roles_page_arn]))])), exclusives[1].address, {"role_name": "ci-apply", "policy_arns": arns}),
+	array.concat([r | some r in image_world(all_image_arns); r.type == "aws_iam_policy"; startswith(r.address, g)], [res("aws_iam_policy", roles_page_address("roles"), {"name": "ci-apply-image-registry-roles", "arn": roles_page_arn, "policy": json.marshal({"Statement": []})})]),
+)
+
+test_pass_image_registry_roles_page_attached if {
+	msgs := messages_for(roles_world(array.concat(all_image_arns, [roles_page_arn])), roles_decl) with data.plan.lib.instance_env as "dev"
+	count(msgs) == 0
+}
+
+test_violation_image_registry_roles_page_not_attached if {
+	msgs := messages_for(roles_world(all_image_arns), roles_decl) with data.plan.lib.instance_env as "dev"
+	fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), msgs)
+}
