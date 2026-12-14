@@ -4,6 +4,9 @@ import data.plan.fixture
 import data.plan.image_registry_fixture as real
 import data.plan.publisher_trust as p
 
+# 手で組んだ fixture は push の role を1つだけ持つ。2つの module の role をそろえた入力は image_registry_fixture が持つ。
+one_role := [data.policy_plan.publisher_trust.roles[0]]
+
 provider_arn := "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
 
 eq := {
@@ -25,7 +28,7 @@ role(statements) := fixture.doc("aws_iam_role", "module.image_registry.module.re
 trust(statements) := fixture.plan([role(statements)])
 
 test_pass_immutable_environment_subject if {
-	count(p.deny) == 0 with input as trust([statement({"StringEquals": eq})])
+	count(p.deny) == 0 with data.policy_plan.publisher_trust.roles as one_role with input as trust([statement({"StringEquals": eq})])
 }
 
 test_violation_role_absent if {

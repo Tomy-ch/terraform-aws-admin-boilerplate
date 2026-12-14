@@ -14,6 +14,26 @@ declared_keys := ["repository", "lifecycle_policy", "repository_policy", "key_po
 
 declared := [a | some k in declared_keys; a := cfg[k]]
 
+# 宣言の address は repository_modules の先頭の module の下に書き、同じ形のほかの module（provider の別名ごとに分けた呼び出し。
+# image-registry/ADR-0201 決定4）にも当てる。鍵の Key Policy のように先頭の module の下に無い address は、そのまま照らす。
+default modules := []
+
+modules := cfg.repository_modules if well_formed_modules(cfg.repository_modules)
+
+well_formed_modules(ms) if {
+	is_array(ms)
+	count(ms) > 0
+	every m in ms {
+		is_string(m)
+	}
+}
+
+variants(d) := {v | some m in modules; v := concat("", [m, substring(d, count(modules[0]), -1)])} if startswith(d, sprintf("%s.", [modules[0]]))
+
+variants(d) := {d} if not startswith(d, sprintf("%s.", [modules[0]]))
+
+is(address, d) if lib.strip_index(address) in variants(d)
+
 instance(address) := regex.replace(address, `\.[a-z0-9_]+\.[a-z0-9_]+$`, "")
 
 managed contains {"path": f.path, "rc": rc} if {
@@ -31,7 +51,7 @@ repositories contains {"path": m.path, "address": m.rc.address, "name": m.rc.cha
 
 declared_repositories contains r if {
 	some r in repositories
-	lib.strip_index(r.address) == cfg.repository
+	is(r.address, cfg.repository)
 }
 
 # 宣言が欠けると、それを読む規則が未定義になって黙る。
@@ -45,13 +65,20 @@ deny contains msg if {
 deny contains msg if {
 	some m in managed
 	m.rc.type == "aws_ecr_repository"
-	lib.strip_index(m.rc.address) == cfg.repository
+	is(m.rc.address, cfg.repository)
 	not is_string(object.get(m.rc.change.after, "name", null))
 	msg := sprintf("[PLAN-ECR-00] %s: %s の name が plan で決まっていません。名前を入力から組んでください", [m.path, m.rc.address])
 }
 
 deny contains msg if {
-	some address in declared
+	not well_formed_modules(object.get(object.get(data.policy_plan, "image_registry", {}), "repository_modules", null))
+	msg := "[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.repository_modules が無いか、1件以上の文字列の配列ではありません"
+}
+
+# repository の module ごとに、宣言した address がそろって入力に在る。
+deny contains msg if {
+	some d in declared
+	some address in variants(d)
 	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == address}) == 0
 	msg := sprintf("[PLAN-ECR-00] %s が入力にありません。address が変わったなら data.policy_plan.image_registry を直してください", [address])
 }
@@ -62,8 +89,9 @@ deny contains msg if {
 }
 
 deny contains msg if {
-	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == cfg.publisher.role}) == 0
-	msg := sprintf("[PLAN-ECR-00] %s が入力にありません。address が変わったなら data.policy_plan.image_registry を直してください", [cfg.publisher.role])
+	some address in variants(cfg.publisher.role)
+	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == address}) == 0
+	msg := sprintf("[PLAN-ECR-00] %s が入力にありません。address が変わったなら data.policy_plan.image_registry を直してください", [address])
 }
 
 deny contains msg if {
@@ -76,7 +104,7 @@ deny contains msg if {
 deny contains msg if {
 	some m in managed
 	m.rc.type == "aws_ecr_lifecycle_policy"
-	lib.strip_index(m.rc.address) == cfg.lifecycle_policy
+	is(m.rc.address, cfg.lifecycle_policy)
 	not count_based(object.get(m.rc.change.after, "policy", null))
 	msg := sprintf("[PLAN-ECR-05] %s: %s の規則が、タグ付きのイメージを2件以上残す imageCountMoreThan の expire の1つではありません", [m.path, m.rc.address])
 }
@@ -126,7 +154,7 @@ deny contains msg if {
 repository_policies contains r if {
 	some r in lib.readable
 	r.document.type == "aws_ecr_repository_policy"
-	lib.strip_index(r.document.address) == cfg.repository_policy
+	is(r.document.address, cfg.repository_policy)
 }
 
 count_based(doc) if {
@@ -217,7 +245,7 @@ deny contains msg if {
 deny contains msg if {
 	some address in [cfg.repository_policy, cfg.publisher.policy]
 	some c in lib.changes
-	lib.strip_index(c.rc.address) == address
+	is(c.rc.address, address)
 	not c.rc.change.actions in [["forget"], ["delete"]]
 	not readable(c)
 	msg := sprintf("[PLAN-ECR-15] %s: %s の policy が plan で決まらないか、JSON の文書として読めません", [c.path, c.rc.address])
@@ -226,7 +254,8 @@ deny contains msg if {
 registry_instances contains {"path": c.path, "instance": usecase_instance(c.rc.address)} if {
 	some c in lib.changes
 	c.rc.change.actions != ["forget"]
-	lib.strip_index(c.rc.address) in ({a | some a in declared} | {cfg.publisher.role})
+	some d in array.concat(declared, [cfg.publisher.role])
+	is(c.rc.address, d)
 }
 
 key_policy_addresses(path, instance) := {c.rc.address |
@@ -258,7 +287,7 @@ source(path, instance) := {"partition": s[0], "account": s[1]} if {
 
 principal_changes(address) := {c |
 	some c in lib.changes
-	lib.strip_index(c.rc.address) == address
+	is(c.rc.address, address)
 	c.rc.change.actions != ["forget"]
 }
 

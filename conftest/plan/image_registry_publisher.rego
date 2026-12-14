@@ -2,6 +2,7 @@
 # 拒否の一覧で見ると、AWS が足す Action（タグの付け替えや repository の作成）を見逃す。
 package plan.image_registry_publisher
 
+import data.plan.image_registry as ir
 import data.plan.lib
 
 default cfg := null
@@ -31,7 +32,7 @@ key_prefix(path, usecase) := m[1] if {
 	names := [object.get(a.rc.change.after, "name", null) |
 		some kp in lib.changes
 		kp.path == path
-		lib.strip_index(kp.rc.address) == cfg.key_policy
+		ir.is(kp.rc.address, cfg.key_policy)
 		usecase_instance(kp.rc.address) == usecase
 		some a in lib.changes
 		a.path == path
@@ -44,12 +45,12 @@ key_prefix(path, usecase) := m[1] if {
 	m := regex.find_all_string_submatch_n(`^alias/([a-z0-9-]+-(dev|stg|prd|sandbox))-ecr$`, names[0], 1)[0]
 }
 
-of(path, inst, address) := [c.rc | some c in lib.changes; c.path == path; lib.strip_index(c.rc.address) == address; instance(c.rc.address) == inst]
+of(path, inst, address) := [c.rc | some c in lib.changes; c.path == path; ir.is(c.rc.address, address); instance(c.rc.address) == inst]
 
 policies contains r if {
 	some r in lib.readable
 	r.document.type == "aws_iam_role_policy"
-	lib.strip_index(r.document.address) == cfg.publisher.policy
+	ir.is(r.document.address, cfg.publisher.policy)
 }
 
 allows(body) := [s | some s in lib.statements(body); s.Effect == "Allow"]
@@ -67,7 +68,8 @@ deny contains msg if {
 }
 
 deny contains msg if {
-	some address in declared
+	some d in declared
+	some address in ir.variants(d)
 	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == address}) == 0
 	msg := sprintf("[PLAN-PUB-00] push の role の %s が入力にありません。address が変わったなら data.policy_plan.image_registry を直してください", [address])
 }
@@ -76,7 +78,7 @@ deny contains msg if {
 	some r in policies
 	got := {a | some s in allows(r.body); some a in lib.lower_all(s.Action)}
 	got != publish_actions | login_actions
-	msg := sprintf("[PLAN-PUB-01] %s: %s の Allow の Action %v が、push の語彙 %v と一致しません", [r.document.path, r.document.address, got, publish_actions | login_actions])
+	msg := sprintf("[PLAN-PUB-01] %s: %s の Allow の Action %v が、push の語彙 %v と一致しません", [r.document.path, r.document.address, got, (publish_actions | login_actions)])
 }
 
 deny contains msg if {
@@ -105,7 +107,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some c in lib.changes
-	lib.strip_index(c.rc.address) == cfg.publisher.role
+	ir.is(c.rc.address, cfg.publisher.role)
 	inst := instance(c.rc.address)
 	not exclusive(c.path, inst, object.get(c.rc.change.after, "name", null))
 	msg := sprintf("[PLAN-PUB-04] %s: %s の role に、inline の policy を push の policy だけに、管理 policy を空に保つ排他の resource がありません", [c.path, c.rc.address])
@@ -130,7 +132,7 @@ exclusive(path, inst, role_name) if {
 
 deny contains msg if {
 	some c in lib.changes
-	lib.strip_index(c.rc.address) == cfg.publisher.role
+	ir.is(c.rc.address, cfg.publisher.role)
 	c.rc.change.actions != ["forget"]
 	not bounded(c)
 	got := [b | b := c.rc.change.after.permissions_boundary]
@@ -146,6 +148,7 @@ bounded(c) if {
 	count(name) == 2
 	prefix := name[0]
 	owner := key_prefix(c.path, usecase_instance(c.rc.address))
+
 	# token は違っても、env は鍵と同じである（名前は同じ env から導く）。
 	endswith(prefix, sprintf("-%s", [regex.replace(owner, `^.*-`, "")]))
 	parts := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):iam::([0-9]{12}):policy/(.+)$`, after.permissions_boundary, 1)

@@ -870,6 +870,10 @@
       }
     },
     "image_registry": {
+      "repository_modules": [
+        "module.image_registry.module.repository",
+        "module.image_registry.module.project_repository"
+      ],
       "repository": "module.image_registry.module.repository.aws_ecr_repository.this",
       "lifecycle_policy": "module.image_registry.module.repository.aws_ecr_lifecycle_policy.this",
       "repository_policy": "module.image_registry.module.repository.aws_ecr_repository_policy.this",
@@ -892,7 +896,8 @@
     },
     "publisher_trust": {
       "roles": [
-        "module.image_registry.module.repository.aws_iam_role.publisher"
+        "module.image_registry.module.repository.aws_iam_role.publisher",
+        "module.image_registry.module.project_repository.aws_iam_role.publisher"
       ]
     },
     "finops": {
