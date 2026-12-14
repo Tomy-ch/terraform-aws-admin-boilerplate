@@ -19,10 +19,8 @@ well_formed if {
 	regex.match(`^[a-z][a-z0-9-]*-organization$`, cfg.name)
 }
 
-policy_keys := {
-	"policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read",
-	"audit_evidence", "image_registry", "image_registry_read",
-}
+# 宣言 deployment_identity.workload の、apply の role に付く policy の key（値が address の文字列のもの）。宣言に頁を足せば走査にも入る。
+policy_keys := {k | some k, a in wl; is_string(a)}
 
 workload_addresses := {a | some k in policy_keys; a := object.get(wl, k, null); is_string(a)}
 
