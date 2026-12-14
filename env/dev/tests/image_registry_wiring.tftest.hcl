@@ -39,6 +39,13 @@ override_module {
 run "wires_image_registry" {
   command = plan
 
+  # identity root は同じ字面の local から apply の role の権限を組む（conftest/hcl/root の RT301）。repository のキーがこの local
+  # と同じ集合であることを見る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition     = toset(keys(module.image_registry.repositories)) == toset(local.image_registry_repositories)
+    error_message = "image-registry の repository のキーが、local.image_registry_repositories と同じ集合になっていません。"
+  }
+
   assert {
     condition     = keys(module.image_registry.repositories) == ["app"] && module.image_registry.repositories["app"].arn == "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-dev/app"
     error_message = "image-registry の repository が tabp-dev/app の1つになっていません。"

@@ -15,8 +15,10 @@ module "image_registry" {
   source = "../"
   # shared_key の渡し方は image-registry/ADR-0201 決定4。
   providers = {
-    aws            = aws
-    aws.shared_key = aws
+    aws                    = aws
+    aws.shared_key         = aws
+    aws.repository         = aws
+    aws.project_repository = aws
   }
 
   project                   = "tabp"

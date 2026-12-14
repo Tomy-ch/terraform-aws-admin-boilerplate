@@ -52,6 +52,10 @@ const (
 				]
 				Resource  = "*"
 				Condition = { ArnNotLike = { "aws:PrincipalArn" = concat(local.baseline_apply_role_patterns, [local.baseline_config_integration_role_arn]) } }
+			}, {
+				Sid      = "DenyDefaultVpcCreation"
+				Action   = ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"]
+				Resource = "*"
 			}]
 		}`
 

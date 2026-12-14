@@ -63,17 +63,29 @@ func Test_exprOf(t *testing.T) {
 			`{"kind":"tuple","items":[{"kind":"traversal","root":"aws_iam_role_policy","steps":[{"kind":"attr","name":"first"}]},{"kind":"traversal","root":"module","steps":[{"kind":"attr","name":"m"}]}]}`},
 		"参照を含む object": {`{(var.k) = 1, b = var.v}`,
 			`{"kind":"object","items":[{"key":{"kind":"traversal","root":"var","steps":[{"kind":"attr","name":"k"}]},"value":{"kind":"literal","value":1}},{"key":{"kind":"literal","value":"b"},"value":{"kind":"traversal","root":"var","steps":[{"kind":"attr","name":"v"}]}}]}`},
-		"tuple の for":  {`[for x in var.xs : x]`, `{"kind":"other","syntax":"for"}`},
-		"object の for": {`{for k, v in var.m : k => v}`, `{"kind":"other","syntax":"for"}`},
-		"[*] の splat":  {`var.a[*].b`, `{"kind":"other","syntax":"splat"}`},
-		".* の splat":   {`var.a.*.b`, `{"kind":"other","syntax":"splat"}`},
-		"式の添字":         {`var.m[var.k]`, `{"kind":"other","syntax":"index"}`},
-		"条件の中の file":   {`var.c ? file("a") : file("b")`, `{"kind":"other","syntax":"conditional"}`},
-		"二項の演算子":       {`var.a + 1`, `{"kind":"other","syntax":"binary"}`},
-		"単項の演算子":       {`!var.a`, `{"kind":"other","syntax":"unary"}`},
-		"参照の後の属性の段":    {`foo(1).bar`, `{"kind":"other","syntax":"relative_traversal"}`},
-		"JSON に書けない値":  {`1 / 0`, `{"kind":"other","syntax":"binary"}`},
-		"%{for} の指示子":  {"\"%{for x in var.xs}${x}%{endfor}\"", `{"kind":"template","parts":[{"kind":"other","syntax":"template_join"}]}`},
+		"tuple の for": {`[for x in var.xs : x]`,
+			`{"kind":"for","key_var":"","value_var":"x","collection":{"kind":"traversal","root":"var","steps":[{"kind":"attr","name":"xs"}]},"key":null,"value":{"kind":"traversal","root":"x","steps":[]},"cond":null,"group":false}`},
+		"tuple の for の添字の反復変数": {`[for i, x in var.xs : i]`,
+			`{"kind":"for","key_var":"i","value_var":"x","collection":{"kind":"traversal","root":"var","steps":[{"kind":"attr","name":"xs"}]},"key":null,"value":{"kind":"traversal","root":"i","steps":[]},"cond":null,"group":false}`},
+		"object の for": {`{for k, v in var.m : k => v}`,
+			`{"kind":"for","key_var":"k","value_var":"v","collection":{"kind":"traversal","root":"var","steps":[{"kind":"attr","name":"m"}]},"key":{"kind":"traversal","root":"k","steps":[]},"value":{"kind":"traversal","root":"v","steps":[]},"cond":null,"group":false}`},
+		"if を持つ for": {`[for x in var.xs : x if x != ""]`,
+			`{"kind":"for","key_var":"","value_var":"x","collection":{"kind":"traversal","root":"var","steps":[{"kind":"attr","name":"xs"}]},"key":null,"value":{"kind":"traversal","root":"x","steps":[]},"cond":{"kind":"other","syntax":"binary"},"group":false}`},
+		"group の for": {`{for x in var.xs : x.k => x.v...}`,
+			`{"kind":"for","key_var":"","value_var":"x","collection":{"kind":"traversal","root":"var","steps":[{"kind":"attr","name":"xs"}]},"key":{"kind":"traversal","root":"x","steps":[{"kind":"attr","name":"k"}]},"value":{"kind":"traversal","root":"x","steps":[{"kind":"attr","name":"v"}]},"cond":null,"group":true}`},
+		"入れ子の for": {`[for ok in [for e in local.l : contains(keys(self.v), e)] : true]`,
+			`{"kind":"for","key_var":"","value_var":"ok","collection":{"kind":"for","key_var":"","value_var":"e","collection":{"kind":"traversal","root":"local","steps":[{"kind":"attr","name":"l"}]},"key":null,"value":{"kind":"call","name":"contains","args":[{"kind":"call","name":"keys","args":[{"kind":"traversal","root":"self","steps":[{"kind":"attr","name":"v"}]}],"expand":false},{"kind":"traversal","root":"e","steps":[]}],"expand":false},"cond":null,"group":false},"key":null,"value":{"kind":"literal","value":true},"cond":null,"group":false}`},
+		"反復対象がリテラルの for は literal": {`[for x in ["a"] : x]`, `{"kind":"literal","value":["a"]}`},
+		"[*] の splat": {`var.a[*].b`, `{"kind":"other","syntax":"splat"}`},
+		".* の splat":  {`var.a.*.b`, `{"kind":"other","syntax":"splat"}`},
+		"式の添字":        {`var.m[var.k]`, `{"kind":"other","syntax":"index"}`},
+		"条件の中の file":  {`var.c ? file("a") : file("b")`, `{"kind":"other","syntax":"conditional"}`},
+		"二項の演算子":      {`var.a + 1`, `{"kind":"other","syntax":"binary"}`},
+		"単項の演算子":      {`!var.a`, `{"kind":"other","syntax":"unary"}`},
+		"参照の後の属性の段":   {`foo(1).bar`, `{"kind":"other","syntax":"relative_traversal"}`},
+		"参照で添字した参照の段": {`aws_iam_policy.p[each.key].arn`, `{"kind":"other","syntax":"indexed_traversal"}`},
+		"JSON に書けない値": {`1 / 0`, `{"kind":"other","syntax":"binary"}`},
+		"%{for} の指示子": {"\"%{for x in var.xs}${x}%{endfor}\"", `{"kind":"template","parts":[{"kind":"other","syntax":"template_join"}]}`},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -98,6 +110,7 @@ func Test_exprOf(t *testing.T) {
 		t.Parallel()
 		anon := &hclsyntax.AnonSymbolExpr{}
 		lit := &hclsyntax.LiteralValueExpr{Val: cty.StringVal("k")}
+		coll := parseExpr(t, `var.xs`)
 		tests := map[string]hclsyntax.Expression{
 			"テンプレートの補間だけ": &hclsyntax.TemplateWrapExpr{Wrapped: anon},
 			"テンプレートの部分":   &hclsyntax.TemplateExpr{Parts: []hclsyntax.Expression{lit, anon}},
@@ -106,6 +119,10 @@ func Test_exprOf(t *testing.T) {
 			"object のキー":  &hclsyntax.ObjectConsExpr{Items: []hclsyntax.ObjectConsItem{{KeyExpr: anon, ValueExpr: lit}}},
 			"object の値":   &hclsyntax.ObjectConsExpr{Items: []hclsyntax.ObjectConsItem{{KeyExpr: lit, ValueExpr: anon}}},
 			"段の途中に根を持つ参照": &hclsyntax.ScopeTraversalExpr{Traversal: hcl.Traversal{hcl.TraverseRoot{Name: "a"}, hcl.TraverseRoot{Name: "b"}}},
+			"for の反復対象":   &hclsyntax.ForExpr{ValVar: "x", CollExpr: anon, ValExpr: lit},
+			"for のキー":     &hclsyntax.ForExpr{ValVar: "x", CollExpr: coll, KeyExpr: anon, ValExpr: lit},
+			"for の値":      &hclsyntax.ForExpr{ValVar: "x", CollExpr: coll, ValExpr: anon},
+			"for の条件":     &hclsyntax.ForExpr{ValVar: "x", CollExpr: coll, ValExpr: lit, CondExpr: anon},
 		}
 		for name, e := range tests {
 			t.Run(name, func(t *testing.T) {
@@ -198,14 +215,26 @@ func Test_syntaxName(t *testing.T) {
 		src  string
 		want string
 	}{
-		"for":      {`[for x in var.xs : x]`, "for"},
-		"splat":    {`var.a[*].b`, "splat"},
-		"式の添字":     {`var.m[var.k]`, "index"},
-		"条件":       {`var.c ? 1 : 2`, "conditional"},
-		"二項の演算子":   {`var.a + 1`, "binary"},
-		"単項の演算子":   {`!var.a`, "unary"},
-		"呼び出しの後の段": {`foo(1).bar`, "relative_traversal"},
-		"歩く型の外":    {`"a"`, ""},
+		"for は other でない": {`[for x in var.xs : x]`, ""},
+		"splat":           {`var.a[*].b`, "splat"},
+		"式の添字":            {`var.m[var.k]`, "index"},
+		"条件":              {`var.c ? 1 : 2`, "conditional"},
+		"二項の演算子":          {`var.a + 1`, "binary"},
+		"単項の演算子":          {`!var.a`, "unary"},
+		"呼び出しの後の段":        {`foo(1).bar`, "relative_traversal"},
+		"参照で添字した参照の段":     {`aws_iam_policy.p[each.key].arn`, "indexed_traversal"},
+		"参照で添字した参照の添字の段":    {`x.a[y.b][0]`, "indexed_traversal"},
+		"括弧の object の段":     {`({ a = x.p[each.key].arn, b = "c" }).b`, "relative_traversal"},
+		"object の段":         {`{ a = x.p[each.key].arn, b = "c" }.b`, "relative_traversal"},
+		"呼び出しを添字した段":        {`f(x)[k.v].y`, "relative_traversal"},
+		"呼び出しの添字の段":         {`x.a[f(k.v)].y`, "relative_traversal"},
+		"括弧の添字の式の段":         {`(x.a[k.v]).y`, "relative_traversal"},
+		"括弧の参照を添字した段":       {`(x.a)[k.v].y`, "relative_traversal"},
+		"括弧の参照の添字の段":        {`x.a[(k.v)].y`, "relative_traversal"},
+		"リテラルの演算の添字の段":      {`x.a[0 + 1].y`, "relative_traversal"},
+		"補間のテンプレートの添字の段":    {`x.a["${k.v}"].y`, "relative_traversal"},
+		"添字した参照をさらに式で添字した段": {`x.a[k.v][j.w].y`, "relative_traversal"},
+		"歩く型の外":             {`"a"`, ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -234,7 +263,11 @@ func Test_expr_MarshalJSON(t *testing.T) {
 		"空の object":      {expr{Kind: exprObject}, `{"kind":"object","items":[]}`},
 		"段の無い traversal": {expr{Kind: exprTraversal, Root: "plan"}, `{"kind":"traversal","root":"plan","steps":[]}`},
 		"部分の無い template": {expr{Kind: exprTemplate}, `{"kind":"template","parts":[]}`},
-		"other":          {expr{Kind: exprOther, Syntax: "for"}, `{"kind":"other","syntax":"for"}`},
+		"other":          {expr{Kind: exprOther, Syntax: "splat"}, `{"kind":"other","syntax":"splat"}`},
+		"キーと条件の無い for": {expr{Kind: exprFor, For: &forExpr{ValueVar: "x", Collection: expr{Kind: exprTraversal, Root: "local"}, Value: expr{Kind: exprLiteral}}},
+			`{"kind":"for","key_var":"","value_var":"x","collection":{"kind":"traversal","root":"local","steps":[]},"key":null,"value":{"kind":"literal","value":null},"cond":null,"group":false}`},
+		"中身の無い for": {expr{Kind: exprFor},
+			`{"kind":"for","key_var":"","value_var":"","collection":{"kind":""},"key":null,"value":{"kind":""},"cond":null,"group":false}`},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -262,4 +295,45 @@ func Test_nonNil(t *testing.T) {
 
 	assert.Equal(t, []expr{}, nonNil(nil))
 	assert.Equal(t, []expr{{Kind: exprOther}}, nonNil([]expr{{Kind: exprOther}}))
+}
+
+func Test_forOf(t *testing.T) {
+	t.Parallel()
+
+	got, err := forOf(parseExpr(t, `{for k, v in var.m : k => v... if v != null}`).(*hclsyntax.ForExpr))
+	require.NoError(t, err)
+	assert.Equal(t, exprFor, got.Kind)
+	require.NotNil(t, got.For)
+	assert.Equal(t, "k", got.For.KeyVar)
+	assert.Equal(t, "v", got.For.ValueVar)
+	assert.True(t, got.For.Group)
+	assert.Equal(t, expr{Kind: exprTraversal, Root: "var", Steps: []step{{Kind: stepAttr, Name: "m"}}}, got.For.Collection)
+	assert.Equal(t, &expr{Kind: exprTraversal, Root: "k", Steps: []step{}}, got.For.Key)
+	assert.Equal(t, expr{Kind: exprTraversal, Root: "v", Steps: []step{}}, got.For.Value)
+	assert.Equal(t, &expr{Kind: exprOther, Syntax: "binary"}, got.For.Cond)
+
+	t.Run("キーと条件を書かなければ nil", func(t *testing.T) {
+		t.Parallel()
+		got, err := forOf(parseExpr(t, `[for x in var.xs : x]`).(*hclsyntax.ForExpr))
+		require.NoError(t, err)
+		assert.Nil(t, got.For.Key)
+		assert.Nil(t, got.For.Cond)
+		assert.Empty(t, got.For.KeyVar)
+		assert.False(t, got.For.Group)
+	})
+}
+
+func Test_optExprOf(t *testing.T) {
+	t.Parallel()
+
+	got, err := optExprOf(nil)
+	require.NoError(t, err)
+	assert.Nil(t, got)
+
+	got, err = optExprOf(parseExpr(t, `1`))
+	require.NoError(t, err)
+	assert.Equal(t, &expr{Kind: exprLiteral, Value: json.Number("1")}, got)
+
+	_, err = optExprOf(&hclsyntax.AnonSymbolExpr{})
+	require.ErrorIs(t, err, errUnknownExpression)
 }

@@ -10,6 +10,23 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "repository"
+
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "repository-provider.example", registry_id = "222222222222" }
+  }
+  mock_resource "aws_ecr_lifecycle_policy" {
+    defaults = { registry_id = "222222222222" }
+  }
+  mock_resource "aws_ecr_repository_policy" {
+    defaults = { registry_id = "222222222222" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { unique_id = "AROAREPOSITORYPROVIDER" }
+  }
+}
+
 variables {
   name                     = "tabp-dev/api"
   publisher_role_name      = "tabp-dev-ecr-publish-api"
