@@ -106,9 +106,7 @@ run "identity_center_wiring" {
   }
 
   assert {
-    condition = one([for s in jsondecode(module.github_oidc.governance_read_2_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
-      "arn:aws:sso:::instance/ssoins-1234567890abcdef",
-      "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*",
+    condition = one([for s in jsondecode(module.github_oidc.governance_read_2_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterInstance"]) == "arn:aws:sso:::instance/ssoins-1234567890abcdef" && one([for s in jsondecode(module.github_oidc.governance_read_2_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
       "arn:aws:sso:::account/123456789012",
       "arn:aws:sso:::account/222222222222",
     ]
@@ -123,6 +121,11 @@ run "identity_center_wiring" {
   assert {
     condition     = output.identity_center_manage_role_arn == "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity" && output.identity_center_manage_role_arn == output.apply_identity_role_arn
     error_message = "identity_center_manage_role_arn が、apply-identity の role の ARN を返していません。"
+  }
+
+  assert {
+    condition     = output.identity_center_owner_tag == { "tabp:permission-set-owner" = "organization-baseline" }
+    error_message = "identity_center_owner_tag が、1件の map（tabp:permission-set-owner = organization-baseline）になっていません。"
   }
 }
 
