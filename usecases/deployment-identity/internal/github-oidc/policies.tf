@@ -374,41 +374,68 @@ locals {
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     local.storage_read_statements,
   )
-  # CloudWatch Logs・metric alarm の構成物（決定13）。
-  workload_log_group_arns       = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:logs:${x}:log-group:${var.name_prefix}-*"]
-  workload_log_delivery_arns    = flatten([for x in local.workload_arn_suffixes : [for t in ["delivery-source", "delivery-destination"] : "arn:${data.aws_partition.current.partition}:logs:${x}:${t}:${var.name_prefix}-*"]])
-  workload_log_delivery_id_arns = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:logs:${x}:delivery:*"]
-  workload_alarm_arns           = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:cloudwatch:${x}:alarm:${var.name_prefix}-*"]
+  # CloudWatch Logs・metric alarm の構成物（決定13）。usecase の README の公開名と、identity root の入力から、構成物を置く env の
+  # provider の region の完全な ARN で組む。us-east-1 には置かない。Log Group は、tag の API が評価する `log-group:<名前>` と、
+  # ほかの API が評価する `log-group:<名前>:*`（その Log Group の中の log stream）の両方を並べる。
+  logs_arn_prefix  = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}"
+  alarm_arn_prefix = "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm"
+  # security-tooling（security）: 組織の trail の Log Group と、その5つの事象の alarm、GuardDuty の finding の通知の4つの alarm。
+  security_trail_log_group = "${var.name_prefix}-sec-cloudtrail-logs"
+  security_log_group_names = local.security ? [local.security_trail_log_group] : []
+  security_alarm_names = local.security ? concat(
+    [for e in ["assume-root", "break-glass-assume-role", "break-glass-sign-in", "break-glass-switch-role", "root-usage"] : "${local.security_trail_log_group}-${e}"],
+    [for e in ["dlq-failed", "dlq-sent", "failed", "success-rate"] : "${var.name_prefix}-sec-guardduty-${e}"],
+  ) : []
+  # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
+  # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。
+  audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
+  audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log] : []
+  audit_delivery_sources      = local.object_lock_configurable ? [for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"] : []
+  audit_delivery_destinations = local.object_lock_configurable ? [local.audit_access_log] : []
+  audit_alarm_names = local.object_lock_configurable ? concat(
+    ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],
+    [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}cfg-replication-${k}"],
+    flatten([for i in sort(tolist(try(var.audit_evidence_sources.guardduty_finding_account_ids, []))) : [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-${i}-${k}"]]),
+  ) : []
+  workload_log_group_names               = concat(local.security_log_group_names, local.audit_log_group_names)
+  workload_log_group_arns                = flatten([for n in local.workload_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
+  workload_metric_filter_log_group_arns  = flatten([for n in local.security_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
+  workload_log_delivery_source_arns      = [for n in local.audit_delivery_sources : "${local.logs_arn_prefix}:delivery-source:${n}"]
+  workload_log_delivery_destination_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery-destination:${n}"]
+  # delivery の ID は作成で AWS が採る（例外表の L1）。配送を持つ env の provider の region だけに置く。
+  workload_log_delivery_id_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery:*"]
+  workload_alarm_arns           = [for n in concat(local.security_alarm_names, local.audit_alarm_names) : "${local.alarm_arn_prefix}:${n}"]
   object_lock_configurable      = var.env == "log-archive"
-  storage_read_statements = [
-    {
-      Sid      = "ReadWorkloadLogs"
-      Effect   = "Allow"
-      Action   = ["logs:GetDelivery", "logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]
-      Resource = concat(local.workload_log_group_arns, local.workload_log_delivery_arns, local.workload_log_delivery_id_arns)
-    },
-    { Sid = "DescribeWorkloadMetricFilters", Effect = "Allow", Action = "logs:DescribeMetricFilters", Resource = local.workload_log_group_arns },
-    { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
-    { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
-    { Sid = "ReadWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_alarm_arns },
-  ]
-  storage_manage_statements = [
-    {
-      Sid      = "ManageWorkloadLogGroups"
-      Effect   = "Allow"
-      Action   = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteMetricFilter", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutMetricFilter", "logs:PutRetentionPolicy"]
-      Resource = local.workload_log_group_arns
-    },
-    {
-      Sid      = "ManageWorkloadLogDeliveries"
-      Effect   = "Allow"
-      Action   = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"]
-      Resource = concat(local.workload_log_delivery_arns, local.workload_log_delivery_id_arns)
-    },
-    { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
-    { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
-    { Sid = "ManageWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_alarm_arns },
-  ]
+  storage_read_statements = concat(
+    [for st in [
+      { Sid = "ReadWorkloadLogGroups", Effect = "Allow", Action = "logs:ListTagsForResource", Resource = local.workload_log_group_arns },
+      { Sid = "DescribeWorkloadMetricFilters", Effect = "Allow", Action = "logs:DescribeMetricFilters", Resource = local.workload_metric_filter_log_group_arns },
+      { Sid = "ReadWorkloadLogDeliveries", Effect = "Allow", Action = ["logs:GetDeliverySource", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_source_arns },
+      { Sid = "ReadWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:GetDeliveryDestination", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_destination_arns },
+      { Sid = "ReadWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:GetDelivery", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_id_arns },
+      { Sid = "ReadWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_alarm_arns },
+    ] : st if length(st.Resource) > 0],
+    [
+      { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
+      { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
+    ],
+  )
+  storage_manage_statements = concat(
+    [for st in [
+      { Sid = "ManageWorkloadLogGroups", Effect = "Allow", Action = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], Resource = local.workload_log_group_arns },
+      { Sid = "ManageWorkloadMetricFilters", Effect = "Allow", Action = ["logs:DeleteMetricFilter", "logs:PutMetricFilter"], Resource = local.workload_metric_filter_log_group_arns },
+      # DeleteDeliverySource の resource 型は、Service Authorization Reference が delivery-destination と書く（頁の誤記に見える）ので、
+      # 配送元と配送先の両方の文に置く。
+      { Sid = "ManageWorkloadLogDeliverySources", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliverySource", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_source_arns },
+      { Sid = "ManageWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_destination_arns },
+      { Sid = "ManageWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_id_arns },
+      { Sid = "ManageWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_alarm_arns },
+    ] : st if length(st.Resource) > 0],
+    [
+      { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
+      { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
+    ],
+  )
   baseline_account_manage_statements = concat([
     # AlternateContactTypes は一覧のキーで、StringEquals は成り立たない。ForAllValues は空の一覧にも成り立つので、Null を外さない（決定4）。
     {
