@@ -52,7 +52,7 @@ policy_suffixes := {
 # key から usecase の名前への対応を boundary_usecases（省ける）が持つ。
 
 # 値は、その boundary を付ける role の組（usecase と、usecase の接頭辞の後ろの role の名前）。組の role の書き込みは、その組の boundary
-# と、usecase の名前の boundary（移行の間だけ在る）にだけ許す（PLAN-AWP-02）。
+# と、宣言に在れば usecase の名前の boundary にだけ許す（PLAN-AWP-02）。
 default boundary_usecases := {}
 
 boundary_usecases := wl.boundary_usecases if "boundary_usecases" in object.keys(wl)
@@ -436,7 +436,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が usecase %s の role %s への %s を、その usecase の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, k, r, a, sort(usecases[k].boundaries), v])
 }
 
-# 組を持つ usecase の role の書き込みは、組の role の完全な ARN にだけ、その組の boundary（と移行の間の usecase の名前の boundary）
+# 組を持つ usecase の role の書き込みは、組の role の完全な ARN にだけ、その組の boundary（と、宣言に在れば usecase の名前の boundary）
 # を条件に許す（deployment-identity/ADR-0201 決定14）。接頭辞の pattern や、別の組の boundary を通さない。
 deny contains msg if {
 	some x in workload_allows
@@ -461,8 +461,8 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が組 %s の role %s への %s を、その組の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, b, r, a, sort(p.allowed), v])
 }
 
-# 組の各 role の管理（作成・boundary の差し替え・更新・削除・inline policy）は、組の許す boundary のすべてを条件に許す（段1 は旧と
-# 組の新の2つ、段3 は組の新だけ）。片方が欠けると、段2 の差し替えか、旧い boundary の role の管理が止まる。数える文は、条件が
+# 組の各 role の管理（作成・boundary の差し替え・更新・削除・inline policy）は、組の許す boundary のすべてを条件に許す（usecase の
+# 名前の boundary を宣言していれば、それと組の boundary の2つ）。欠けると、その boundary を持つ role の差し替えか管理が止まる。数える文は、条件が
 # iam:PermissionsBoundary の StringEquals だけのものに限る（ほかの条件が加わった文は、その条件を満たさない要求を許さない）。
 pair_role_manage := role_writes - {"iam:attachrolepolicy"}
 

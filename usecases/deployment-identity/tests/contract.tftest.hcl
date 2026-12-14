@@ -422,8 +422,8 @@ run "audit_evidence_boundary_wiring" {
   }
 
   assert {
-    condition     = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == { for k in ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
-    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と、audit-evidence の Config 用・GuardDuty 用と移行の間の旧い boundary の ARN を、その key で返していません（deployment-identity/ADR-0201 決定15）。"
+    condition     = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == { for k in ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
+    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と、audit-evidence の Config 用・GuardDuty 用の boundary の ARN を、その key で返していません（旧い audit-evidence の key を返さない）（deployment-identity/ADR-0201 決定15）。"
   }
 }
 

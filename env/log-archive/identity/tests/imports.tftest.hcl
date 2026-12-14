@@ -309,7 +309,6 @@ run "iam_import_ids" {
   assert {
     condition = local.boundary_policy_arns == {
       "ops-notification" = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-ops-notification"
-      "audit-evidence"   = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-audit-evidence"
     }
     error_message = "取り込む boundary の policy の ARN が、deployment-identity の命名と一致しません。"
   }
