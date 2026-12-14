@@ -2054,23 +2054,42 @@ test_pass_image_registry_name_boundary_login if {
 	count([m | some m in name_messages(rcs); contains(m, "組 image-registry-web の boundary）の Allow")]) == 0
 }
 
-# usecase の名前の boundary の Allow が本リポジトリの repository に当たると落ちる（接頭辞・ワイルドカード・NotAction のどれでも）。
-test_violation_image_registry_usecase_boundary_own_repositories if {
+# usecase の名前の boundary の Allow は、ログインだけの文と、ほかの token の範囲をその範囲の push の role に限った文だけ。本リポジトリの
+# repository に重なる Resource（接頭辞・ワイルドカード・範囲の中の ARN・token の位置のワイルドカード）、NotAction・NotResource、条件の
+# 欠落、別の範囲の role の条件、Resource の配列は落ちる。
+service_publish_stmt(resource, principal) := {"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:UploadLayerPart"], "Resource": resource, "Condition": {"ArnLike": {"aws:PrincipalArn": principal}}}
+
+service_principal := sprintf("%s:role/acmesvc-admin-ecr-publish-*", [iam])
+
+service_scope := "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-admin/*"
+
+test_violation_image_registry_usecase_boundary_shapes if {
+	login := {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"}
 	every allow in [
 		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": ecr_repositories},
 		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/app"},
 		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": "arn:aws:ecr:*:*:repository/*"},
 		{"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:GetAuthorizationToken"], "Resource": "*"},
 		{"Effect": "Allow", "NotAction": ["ecr:DeleteRepository"], "Resource": "*"},
+		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-*/app", service_principal),
+		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/*", sprintf("%s:role/tabp-admin-ecr-publish-*", [iam])),
+		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-dev/*", sprintf("%s:role/acmesvc-dev-ecr-publish-*", [iam])),
+		service_publish_stmt("arn:aws:ecr:eu-west-1:123456789012:repository/acmesvc-admin/*", service_principal),
+		service_publish_stmt(service_scope, sprintf("%s:role/othersvc-admin-ecr-publish-*", [iam])),
+		service_publish_stmt(service_scope, sprintf("%s:role/*", [iam])),
+		service_publish_stmt([service_scope, ecr_repositories], service_principal),
+		object.remove(service_publish_stmt(service_scope, service_principal), ["Condition"]),
+		object.union(service_publish_stmt(service_scope, service_principal), {"Condition": {"ArnLike": {"aws:PrincipalArn": service_principal}, "StringEquals": {"aws:PrincipalAccount": "123456789012"}}}),
+		object.union(object.remove(service_publish_stmt(service_scope, service_principal), ["Resource"]), {"NotResource": ecr_repositories}),
 	] {
-		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（usecase image-registry の名前の boundary）の Allow が、本リポジトリの repository（tabp-admin/ の下）に当たる", [ecr_boundary_address]), name_messages(name_world_with(array.concat(service_push_allow, [allow]), valid_name_page)))
+		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（usecase image-registry の名前の boundary）の Allow ", [ecr_boundary_address]), name_messages(name_world_with([service_push_allow[0], login, allow], valid_name_page)))
 	}
 }
 
 # 別の token の範囲と、Resource "*" の registry へのログインだけなら通る。
 test_pass_image_registry_usecase_boundary_service_only if {
 	msgs := name_messages(name_world(valid_name_page))
-	count([m | some m in msgs; contains(m, "の名前の boundary）の Allow が")]) == 0
+	count([m | some m in msgs; contains(m, "（usecase image-registry の名前の boundary）の Allow")]) == 0
 }
 
 # 論理名ごとの boundary の名前と、頁の名前は、name_prefix と key から組む。
