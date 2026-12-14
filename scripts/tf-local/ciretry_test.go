@@ -1056,6 +1056,18 @@ func Test_retryEligible(t *testing.T) {
 		assert.NotEmpty(t, reason)
 	})
 
+	t.Run("置換の完了の記録が plan に合わない管理 policy の ARN は、作成の記録に残さない", func(t *testing.T) {
+		t.Parallel()
+		var plan map[string]any
+		require.NoError(t, json.Unmarshal(first, &plan))
+		plan["resource_changes"] = append(plan["resource_changes"].([]any),
+			retryRC(svcBoundaryAdr, managedPolicyType, []string{"delete", "create"}, map[string]any{"arn": svcBoundaryARN}, map[string]any{"name": "boundary"}, map[string]any{"arn": true}))
+		stream := retryStream(t) + retryHookID(svcBoundaryAdr, svcBoundaryARN) + "\n"
+		got, reason := retryEligible(retryState(t), []byte(retryJSON(t, plan)), []byte(stream))
+		require.Empty(t, reason)
+		assert.Equal(t, map[string]string{retryPolicyAdr: retryNewARN}, got.Created)
+	})
+
 	t.Run("拒まれた作成に完了の記録もあれば、記録の矛盾として対象外", func(t *testing.T) {
 		t.Parallel()
 		_, reason := retryEligible(retryState(t), first, []byte(retryStream(t)+retryHook("apply_complete", retryAttachAdr, "create")+"\n"))
@@ -1238,14 +1250,31 @@ func Test_hookOnce(t *testing.T) {
 	assert.False(t, ok, "2つあれば決めない")
 }
 
-func Test_applyEvents_created(t *testing.T) {
+func Test_retryCreated(t *testing.T) {
 	t.Parallel()
-	ev := applyEvents{Completed: map[string][]applyHook{
-		"p": {{Action: "delete", ID: "arn:old"}, {Action: "create", ID: "arn:new"}},
-		"u": {{Action: "update", ID: "arn:u"}},
-		"d": {{Action: "create", ID: "a"}, {Action: "create", ID: "b"}},
+	rc := func(address, typ string, actions ...string) retryChange {
+		var c retryChange
+		c.Address, c.Mode, c.Type, c.Change.Actions = address, "managed", typ, actions
+		return c
+	}
+	plan := retryPlan{ResourceChanges: []retryChange{
+		rc("p", managedPolicyType, "delete", "create"),
+		rc("q", managedPolicyType, "delete", "create"),
+		rc("c", managedPolicyType, "create"),
+		rc("d", managedPolicyType, "create"),
+		rc("n", managedPolicyType, "create"),
+		rc("r", roleType, "create"),
 	}}
-	assert.Equal(t, map[string]string{"p": "arn:new"}, ev.created(), "置換では create の側を取り、更新と2回の作成は取らない")
+	ev := applyEvents{Completed: map[string][]applyHook{
+		"p": {{Action: "delete"}, {Action: "create", ID: "arn:p"}},
+		"q": {{Action: "create", ID: "arn:q"}},
+		"c": {{Action: "create", ID: "arn:c"}},
+		"d": {{Action: "create", ID: "arn:d"}, {Action: "delete"}},
+		"n": {{Action: "create", ID: "not-arn"}},
+		"r": {{Action: "create", ID: "arn:r"}},
+	}}
+	assert.Equal(t, map[string]string{"p": "arn:p", "c": "arn:c"}, retryCreated(plan, ev),
+		"plan の actions に合う完了の記録を持つ管理 policy の ARN だけを取る")
 }
 
 func Test_retryGrants(t *testing.T) {
@@ -1838,6 +1867,15 @@ func Test_retryAttachedBefore(t *testing.T) {
 		assert.Equal(t, svcKeysDoc(t), got.Before)
 	})
 
+	t.Run("組があるのに本文が空白だけなら理由を返す", func(t *testing.T) {
+		t.Parallel()
+		blank := map[string]retryStateResource{svcAttachAdr: attached[svcAttachAdr],
+			svcPolicyAdr: {Mode: "managed", Type: managedPolicyType, Values: map[string]any{"arn": svcPolicyARN, "policy": " \n"}}}
+		_, ok, reason := retryAttachedBefore(blank, g)
+		assert.False(t, ok)
+		assert.Equal(t, "既に付いている管理 policy の変更前の本文を決められません", reason)
+	})
+
 	t.Run("組があるのに本文を読めなければ理由を返す", func(t *testing.T) {
 		t.Parallel()
 		_, ok, reason := retryAttachedBefore(map[string]retryStateResource{svcAttachAdr: attached[svcAttachAdr]}, g)
@@ -1860,17 +1898,18 @@ func Test_retryCreateRecord(t *testing.T) {
 		hooks  []applyHook
 		ok     bool
 	}{
-		"作成は作成の完了1つを取る":          {c("create"), []applyHook{create}, true},
-		"作成に削除の完了も並べば取らない":       {c("create"), []applyHook{del, create}, false},
-		"作成の完了が2つなら取らない":         {c("create"), []applyHook{create, create}, false},
-		"削除が先の置換は削除と作成の順を取る":     {c("delete", "create"), []applyHook{del, create}, true},
-		"削除が先の置換で作成が先なら取らない":     {c("delete", "create"), []applyHook{create, del}, false},
-		"削除が先の置換で削除の完了が無ければ取らない": {c("delete", "create"), []applyHook{create}, false},
-		"作成が先の置換は削除の完了の前でも取る":    {c("create", "delete"), []applyHook{create}, true},
-		"作成が先の置換は作成と削除の順を取る":     {c("create", "delete"), []applyHook{create, del}, true},
-		"作成が先の置換で削除が先なら取らない":     {c("create", "delete"), []applyHook{del, create}, false},
-		"更新は取らない":                {c("update"), []applyHook{create}, false},
-		"完了の記録が無ければ取らない":         {c("create"), nil, false},
+		"作成は作成の完了1つを取る":            {c("create"), []applyHook{create}, true},
+		"作成に削除の完了も並べば取らない":         {c("create"), []applyHook{del, create}, false},
+		"作成の完了が2つなら取らない":           {c("create"), []applyHook{create, create}, false},
+		"削除が先の置換は削除と作成の順を取る":       {c("delete", "create"), []applyHook{del, create}, true},
+		"削除が先の置換で作成が先なら取らない":       {c("delete", "create"), []applyHook{create, del}, false},
+		"削除が先の置換で削除の完了が無ければ取らない":   {c("delete", "create"), []applyHook{create}, false},
+		"作成が先の置換は削除の完了の前でも取る":      {c("create", "delete"), []applyHook{create}, true},
+		"作成が先の置換は作成と削除の順を取る":       {c("create", "delete"), []applyHook{create, del}, true},
+		"作成が先の置換で削除が先なら取らない":       {c("create", "delete"), []applyHook{del, create}, false},
+		"更新は取らない":                  {c("update"), []applyHook{create}, false},
+		"完了の記録が無ければ取らない":           {c("create"), nil, false},
+		"action が1つの記録に連ねた形なら取らない": {c("delete", "create"), []applyHook{{Action: "delete,create", Index: 1}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1880,6 +1919,16 @@ func Test_retryCreateRecord(t *testing.T) {
 				assert.Equal(t, create, got)
 			}
 		})
+	}
+}
+
+func Test_terraformIgnores(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{".saved.tf.json", ".x.tf", "main.tf~", "#main.tf#"} {
+		assert.True(t, terraformIgnores(name), name)
+	}
+	for _, name := range []string{"main.tf", "override.tf.json", "#main.tf", "a.b.tf"} {
+		assert.False(t, terraformIgnores(name), name)
 	}
 }
 
@@ -2011,6 +2060,14 @@ func Test_retryDirectRef(t *testing.T) {
 			assert.False(t, ok)
 		})
 	}
+
+	t.Run("Terraform が読まない名前のファイルは、JSON の構成や読めない HCL でも見ない", func(t *testing.T) {
+		t.Parallel()
+		got, ok := retryDirectRef(write(t, map[string]string{"main.tf": role, ".saved.tf.json": "{}", ".x.tf": "resource {", "main.tf~": role}),
+			`aws_iam_role.service["plan"]`, "permissions_boundary", `["plan"]`)
+		require.True(t, ok)
+		assert.Equal(t, `aws_iam_policy.service_boundary["plan"]`, got)
+	})
 
 	t.Run("symlink の .tf があれば決めない", func(t *testing.T) {
 		t.Parallel()
@@ -2909,20 +2966,24 @@ func Test_retryConfiguredUnknown(t *testing.T) {
 		u    any
 		want bool
 	}{
-		"未確定が無ければ当たらない":              {`{"constant_value":1}`, map[string]any{"a": false}, false},
-		"引数の式の下の未確定は当たる":             {`{"references":["aws_kms_key.x"]}`, true, true},
-		"引数の式の入れ子の未確定も当たる":           {`{"constant_value":{"k":"v"}}`, map[string]any{"k": true}, true},
-		"block の式を書いた子の未確定は当たる":      {`{"days":{"constant_value":1}}`, map[string]any{"days": true}, true},
-		"block の式を書いていない子の未確定は当たらない": {`{"days":{"constant_value":1}}`, map[string]any{"id": true}, false},
-		"block の配列は添字で対応させる":         {`[{"days":{"constant_value":1}},{}]`, []any{map[string]any{}, map[string]any{"days": true}}, false},
-		"block の配列の要素の数が違えば当たる":      {`[{"days":{"constant_value":1}}]`, []any{map[string]any{}, map[string]any{"id": true}}, true},
-		"block 全体の未確定は当たる":           {`{"days":{"constant_value":1}}`, true, true},
-		"読めない式は、未確定が残れば当たる":          {`null`, true, true},
-		"入れ子の block の式を書いた孫の未確定は当たる": {`{"filter":[{"prefix":{"constant_value":"x"}}]}`, map[string]any{"filter": []any{map[string]any{"prefix": true}}}, true},
+		"未確定が無ければ当たらない":                            {`{"constant_value":1}`, map[string]any{"a": false}, false},
+		"引数の式の下の未確定は当たる":                           {`{"references":["aws_kms_key.x"]}`, true, true},
+		"引数の式の入れ子の未確定も当たる":                         {`{"constant_value":{"k":"v"}}`, map[string]any{"k": true}, true},
+		"block の式を書いた子の未確定は当たる":                    {`{"days":{"constant_value":1}}`, map[string]any{"days": true}, true},
+		"block の式を書いていない子の未確定は当たらない":               {`{"days":{"constant_value":1}}`, map[string]any{"id": true}, false},
+		"block の配列は添字で対応させず、どれかの要素が式を書いた子の未確定は当たる": {`[{"days":{"constant_value":1}},{}]`, []any{map[string]any{}, map[string]any{"days": true}}, true},
+		"block の配列で、どの要素も式を書いていない子の未確定は当たらない":      {`[{"days":{"constant_value":1}},{}]`, []any{map[string]any{}, map[string]any{"id": true}}, false},
+		"配列の要素の中身の無い object は、引数を書いていない block と読む": {`[{}]`, []any{map[string]any{"stamp": true}}, false},
+		"中身の無い object の式は、関数だけの引数と区別できないので当たる":     {`{}`, map[string]any{"stamp": true}, true},
+		"block の中の中身の無い object の式も当たる":             {`{"input":{}}`, map[string]any{"input": map[string]any{"stamp": true}}, true},
+		"block の配列の要素の数が違えば当たる":                    {`[{"days":{"constant_value":1}}]`, []any{map[string]any{}, map[string]any{"id": true}}, true},
+		"block 全体の未確定は当たる":                         {`{"days":{"constant_value":1}}`, true, true},
+		"読めない式は、未確定が残れば当たる":                        {`null`, true, true},
+		"入れ子の block の式を書いた孫の未確定は当たる":               {`{"filter":[{"prefix":{"constant_value":"x"}}]}`, map[string]any{"filter": []any{map[string]any{"prefix": true}}}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, c.want, retryConfiguredUnknown(json.RawMessage(c.expr), c.u))
+			assert.Equal(t, c.want, retryConfiguredUnknown(json.RawMessage(c.expr), c.u, false))
 		})
 	}
 }
