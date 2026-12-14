@@ -1106,7 +1106,7 @@ page_expected("ops-notification", 0, prefix) := {
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-heartbeat/%s-heartbeat", [partition, region, account, name, name]),
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-us-east-1/%s-us-east-1", [partition, ops_east, account, name, name]),
 		),
-		{},
+		resource_tag_condition("ops-notification", prefix),
 	),
 } | {statement([a], ["*"], ops_list_regions) | some a in ["sns:ListTopics", "sns:ListSubscriptions", "scheduler:ListScheduleGroups", "scheduler:ListSchedules"]} if {
 	name := sprintf("%s*-%s-ops", [prefix, cfg.env])

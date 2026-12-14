@@ -7,6 +7,18 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "permission_set_owner"
+
+
+  mock_data "aws_ssoadmin_instances" {
+    defaults = { arns = ["arn:aws:sso:::instance/ssoins-0000000000000000"], identity_store_ids = ["d-0000000000"] }
+  }
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "{\"users\":{\"owner\":\"00000000-0000-0000-0000-000000000001\"},\"groups\":{\"operators\":\"0000000000-00000000-0000-0000-0000-000000000002\"}}" }
+  }
+}
+
 variables {
   project               = "tabp"
   partition             = "aws"

@@ -70,6 +70,7 @@ locals {
 
 # 名前は ForceNew で、変えると全割当の role が作り直される（organization-baseline/ADR-0204 決定2。消されないように決定6）。
 resource "aws_ssoadmin_permission_set" "this" {
+  provider = aws.permission_set_owner
   for_each = local.permission_sets
 
   instance_arn     = local.instance_arn
