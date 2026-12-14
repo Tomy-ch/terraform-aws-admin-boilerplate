@@ -653,8 +653,10 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AWP-02] %s: %s（組 %s の boundary）の Allow が NotResource で許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, b])
 }
 
-# pattern を宣言した usecase の名前の boundary は、サービス基盤のリポジトリが作る push の role 専用で、Allow に本リポジトリの repository
-# （<name_prefix>/ の下）を含めない（決定15）。含めると、論理名ごとの boundary を付けない role がその repository へ push できる。
+# pattern を宣言した usecase の名前の boundary は、サービス基盤のリポジトリが作る push の role 専用（決定15）。Allow は、ログインだけの
+# 文と、ほかの token の repository の範囲（repository/<token>-<env>/*）を、条件 ArnLike の aws:PrincipalArn で同じ範囲の push の role
+# （role/<token>-<env>-ecr-publish-*）に限った文だけにする。本リポジトリの repository に重なる Resource や条件の無い文を許すと、
+# 論理名ごとの boundary を付けない role が push できる。
 deny contains msg if {
 	some u, _ in boundary_patterns
 	address := declared_boundaries[u]
@@ -662,15 +664,30 @@ deny contains msg if {
 	some s in lib.statements(doc(address).body)
 	s.Effect == "Allow"
 	not login_only(s)
-	some r in resources(s)
-	own_repository_overlap(r)
-	msg := sprintf("[PLAN-AWP-02] %s: %s（usecase %s の名前の boundary）の Allow が、本リポジトリの repository（%s/ の下）に当たる %s を許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, u, name_prefix, r])
+	not service_publish(s)
+	msg := sprintf("[PLAN-AWP-02] %s: %s（usecase %s の名前の boundary）の Allow %v が、ログインだけの文でも、ほかの token の repository の範囲をその範囲の push の role に限った文でもありません（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, u, object.get(s, "Sid", "")])
 }
 
-# Resource が本リポジトリの repository の範囲に当たるか（範囲を覆うワイルドカードか、範囲の中の ARN）。
-own_repository_overlap(r) if glob.match(r, null, sprintf("arn:%s:ecr:%s:%s:repository/%s/x", [partition, provider_region, account, name_prefix]))
+service_publish(s) if {
+	not "NotAction" in object.keys(s)
+	not "NotResource" in object.keys(s)
+	rs := resources(s)
+	count(rs) == 1
+	parts := regex.find_all_string_submatch_n(`^arn:([^:]+):ecr:([^:]+):([0-9]{12}):repository/(([a-z0-9]+)-([a-z0-9]+))/\*$`, rs[0], 1)
+	count(parts) == 1
+	[parts[0][1], parts[0][2], parts[0][3]] == [partition, provider_region, account]
+	scope := parts[0][4]
+	scope != name_prefix
+	parts[0][6] == env_segment
+	object.keys(object.get(s, "Condition", {})) == {"ArnLike"}
+	object.keys(s.Condition.ArnLike) == {"aws:PrincipalArn"}
+	lib.as_array(s.Condition.ArnLike["aws:PrincipalArn"]) == [sprintf("arn:%s:iam::%s:role/%s-ecr-publish-*", [partition, account, scope])]
+}
 
-own_repository_overlap(r) if glob.match(sprintf("arn:%s:ecr:%s:%s:repository/%s/*", [partition, provider_region, account, name_prefix]), null, r)
+# name_prefix（<project>-<env>）の env の部分。image-registry の env（dev・stg・prd・sandbox）はハイフンを含まない。
+env_segment := parts[count(parts) - 1] if {
+	parts := split(name_prefix, "-")
+}
 
 login_only(s) if {
 	not "NotAction" in object.keys(s)
