@@ -398,14 +398,20 @@ test_violation_combo_not_resource_only if {
 	has(msgs_of(both([inline("cleanup", [st])], []), [r1], []), "[PLAN-WCA-04] env-a-identity: aws_iam_role_policy.this[\"cleanup\"] の ReadKeys が、basis R1 の組")
 }
 
-# 中身を変えた文の root を行の roots から外しても、その root の文が残っていれば落ちる。
+# Resource を * に広げた root を行の roots から外しても落ちる。絞った文の root は外してよい。
 test_violation_root_dropped_from_row if {
 	inp := both([inline("cleanup", [wildcard])], [inline("cleanup", [object.union(wildcard, {"Resource": "*"})])])
 	msgs := msgs_of(inp, [r1], [])
-	has(msgs, "[PLAN-WCA-04] env-b-identity: aws_iam_role_policy.this[\"cleanup\"] の ReadKeys（basis R1）が在りますが")
+	has(msgs, "[PLAN-WCA-04] env-b-identity: aws_iam_role_policy.this[\"cleanup\"] の ReadKeys（basis R1）が Resource の * を持ちますが")
 	not has(msgs, "[PLAN-WCA-04] env-a-identity")
-	other := object.union(wildcard, {"Sid": "Other", "Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/abcd"})
-	count(msgs_of(both([inline("cleanup", [wildcard])], [inline("cleanup", [other])]), [r1], [])) == 0
+	has(msgs_of(both([inline("cleanup", [wildcard])], [inline("cleanup", [object.union(wildcard, {"Resource": ["*", "arn:aws:kms:ap-northeast-1:222222222222:key/abcd"], "Condition": {}})])]), [r1], []), "[PLAN-WCA-04] env-b-identity")
+	every narrowed in [
+		object.union(wildcard, {"Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/abcd"}),
+		object.union(wildcard, {"Resource": "*", "Condition": {"StringEquals": {"aws:ResourceAccount": "222222222222"}}}),
+		object.union(wildcard, {"Resource": "*", "Effect": "Deny"}),
+	] {
+		count(msgs_of(both([inline("cleanup", [wildcard])], [inline("cleanup", [narrowed])]), [r1], [])) == 0
+	}
 }
 
 # 文にも同じ記号が残っていて集合が一致しても、置き換えられない記号は落とす。

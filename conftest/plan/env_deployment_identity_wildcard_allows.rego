@@ -417,13 +417,17 @@ deny contains msg if {
 	msg := sprintf("[PLAN-WCA-03] groups_in_progress の群 %s を名乗る行がありません。群が直し終えたなら、一覧から外してください", [g])
 }
 
-# 行の roots から外した root に同じ文が残れば、その root の文は照らされないまま通る。
+# 接頭辞の ARN の文は 01 が拾うが、Resource を単独の * に広げた文は数える対象から外れる。確定した行の roots から
+# その root を外せば、同じ Sid の文が照らされずに通る。完全な ARN や Condition で絞った文は、外してよい。
 deny contains msg if {
 	well_formed_decl
 	some s in decl.statements
 	confirmed(s)
 	some root in decl.roots
 	not root in s.roots
-	count(statements_with_sid(root, s.address, s.sid)) > 0
-	msg := sprintf("[PLAN-WCA-04] %s: %s の %s（basis %s）が在りますが、宣言の行の roots にその root がありません", [root, s.address, s.sid, s.basis])
+	some st in statements_with_sid(root, s.address, s.sid)
+	st.Effect == "Allow"
+	unconditioned(st)
+	"*" in lib.as_array(object.get(st, "Resource", []))
+	msg := sprintf("[PLAN-WCA-04] %s: %s の %s（basis %s）が Resource の * を持ちますが、宣言の行の roots にその root がありません", [root, s.address, s.sid, s.basis])
 }
