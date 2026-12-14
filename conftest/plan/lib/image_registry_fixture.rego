@@ -28,7 +28,7 @@ provider_arn := sprintf("arn:aws:iam::%s:oidc-provider/token.actions.githubuserc
 
 account_root := sprintf("arn:aws:iam::%s:root", [account])
 
-# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの token の repository の role は共有の boundary を付ける。
+# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの token の repository の role は払い出し専用の boundary を付ける。
 boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry-app", [account])
 
 project_boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry", [account])
