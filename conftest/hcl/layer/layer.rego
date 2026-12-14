@@ -1076,6 +1076,13 @@ each_key_policy_node(c, at, x) if {
 # indexed_traversal の式の値は、参照の段（refs の先頭が添字を持つ参照、添字の形が each_key ならその中は
 # each.key だけ）で決まる（scripts/hcl-input の syntaxName）。
 each_key_policy(c, at) if {
+	some pc in each_key_policy_targets(c, at)
+	count(resource_attrs(pc, "for_each")) > 0
+}
+
+# each_key_policy_targets は、policy_arn の式と for_each が each_key_policy の形のときの、同じ module の
+# aws_iam_policy.<名前> の resource を返す。
+each_key_policy_targets(c, at) := [pc |
 	at.expr == {"kind": "other", "syntax": "indexed_traversal"}
 	p := at.refs[0]
 	name := p.steps[0].name
@@ -1089,7 +1096,27 @@ each_key_policy(c, at) if {
 	fe.expr == {"kind": "traversal", "root": "aws_iam_policy", "steps": [{"kind": "attr", "name": name}]}
 	some pc in resources
 	pc.id == sprintf("%s#resource.aws_iam_policy.%s", [hcl.dir(c.path), name])
-	count(resource_attrs(pc, "for_each")) > 0
+]
+
+# single_policy は、each_key_policy の形で参照する policy が for_each も count も持たない（instance が1つの）ときの
+# その名前を返す。
+single_policy(c, at) := at.refs[0].steps[0].name if {
+	targets := each_key_policy_targets(c, at)
+	count(targets) > 0
+	every pc in targets {
+		count(resource_attrs(pc, "for_each")) == 0
+		count(resource_attrs(pc, "count")) == 0
+	}
+}
+
+# count_policy は、each_key_policy の形で参照する policy が for_each を持たず count を持つときのその名前を返す。
+count_policy(c, at) := at.refs[0].steps[0].name if {
+	targets := each_key_policy_targets(c, at)
+	count(targets) > 0
+	every pc in targets {
+		count(resource_attrs(pc, "for_each")) == 0
+		count(resource_attrs(pc, "count")) > 0
+	}
 }
 
 describe_opaque(x) := sprintf("%s()", [x.name]) if x.kind == "call"
@@ -1137,16 +1164,30 @@ policy_violation(c, at) := "参照もリテラルもありません" if {
 	policy_empty(c, at)
 }
 
-default policy_hint(_) := ""
+default policy_hint(_, _, _) := ""
 
-policy_hint(v) := "。関数の呼び出しや条件式は値を決められないので、policy を aws_iam_policy.x[0].arn のように添字で参照するか、for_each = aws_iam_policy.x の下で aws_iam_policy.x[each.key].arn と書く" if contains(v, "値を決められない式")
+policy_hint(c, at, v) := "。関数の呼び出しや条件式は値を決められないので、policy を aws_iam_policy.x[0].arn のように添字で参照するか、for_each = aws_iam_policy.x の下で aws_iam_policy.x[each.key].arn と書く" if {
+	contains(v, "値を決められない式")
+	not single_policy(c, at)
+	not count_policy(c, at)
+}
+
+policy_hint(c, at, v) := sprintf("。aws_iam_policy.%s は for_each を持たないので、policy が1つなら attachment の for_each を外して aws_iam_policy.%s.arn を直に参照し、キーごとに付与するなら aws_iam_policy.%s 自身に for_each を置く", [name, name, name]) if {
+	contains(v, "値を決められない式")
+	name := single_policy(c, at)
+}
+
+policy_hint(c, at, v) := sprintf("。aws_iam_policy.%s は for_each を持たず count を持つので、attachment の for_each を外して aws_iam_policy.%s[0].arn を参照し、キーごとに付与するなら aws_iam_policy.%s の count を for_each に変える", [name, name, name]) if {
+	contains(v, "値を決められない式")
+	name := count_policy(c, at)
+}
 
 deny contains msg if {
 	some c in resources
 	type_of(c) == policy_attachment_type
 	some at in resource_attrs(c, "policy_arn")
 	v := policy_violation(c, at)
-	msg := sprintf("LY309 [policy の参照] %s の %s の policy_arn が、同じ module の aws_iam_policy の参照と AWS managed policy の ARN だけに決まりません: %s（ADR-0301 決定21）→ 同じ module に aws_iam_policy を置いて参照するか、AWS managed policy の ARN をリテラルか partition だけ data.aws_partition から組むテンプレートで書く%s", [c.path, address(c), v, policy_hint(v)])
+	msg := sprintf("LY309 [policy の参照] %s の %s の policy_arn が、同じ module の aws_iam_policy の参照と AWS managed policy の ARN だけに決まりません: %s（ADR-0301 決定21）→ 同じ module に aws_iam_policy を置いて参照するか、AWS managed policy の ARN をリテラルか partition だけ data.aws_partition から組むテンプレートで書く%s", [c.path, address(c), v, policy_hint(c, at, v)])
 }
 
 deny contains msg if {
