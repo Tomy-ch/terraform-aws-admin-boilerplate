@@ -12,7 +12,7 @@ mock_provider "aws" {
     defaults = { id = "o-abcdefghij", master_account_id = "222222222222" }
   }
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\"}" }
+    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
   }
   mock_data "aws_iam_role" {
     defaults = {
@@ -89,9 +89,10 @@ run "audit_evidence_writers" {
   }
 }
 
-# GuardDuty の finding のアカウントは、共有のアカウントの ID の一覧のすべての値と管理アカウント（security-tooling/ADR-0402 決定5。
-# Config と違い sandbox を含む）。ID が重ならない一覧で、どの値も落とさないことを見る。
-run "guardduty_finding_accounts_are_all_shared_accounts" {
+# GuardDuty の finding のアカウントは、共有のアカウントの ID の一覧の値と管理アカウントから、この root の guardduty_retired_envs の
+# env を除いたもの（security-tooling/ADR-0402 決定5。Config と違い sandbox を含む）。ID が重ならない一覧で、期待を mock の env と ID の
+# 対応から組み、どの値も落とさず、外す env の値だけを除くことを見る。
+run "guardduty_finding_accounts_are_shared_accounts_without_retired" {
   command = plan
 
   override_data {
@@ -100,8 +101,27 @@ run "guardduty_finding_accounts_are_all_shared_accounts" {
   }
 
   assert {
-    condition     = local.audit_evidence_writers.guardduty.finding_account_ids == toset(["111111111111", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"])
-    error_message = "GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧のすべての値（sandbox を含む）と管理アカウントになっていません。"
+    condition = local.audit_evidence_writers.guardduty.finding_account_ids == toset([
+      for e, id in { admin = "222222222222", "log-archive" = "111111111111", security = "333333333333", dev = "444444444444", stg = "555555555555", prd = "666666666666", sandbox = "777777777777" } : id if !contains(local.guardduty_retired_envs, e)
+    ])
+    error_message = "GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧の値（sandbox を含む）と管理アカウントから、guardduty_retired_envs の env を除いたものになっていません。"
+  }
+
+  # 外す env が無いときは、すべての値と管理アカウントになる。
+  assert {
+    condition     = length(local.guardduty_retired_envs) > 0 || local.audit_evidence_writers.guardduty.finding_account_ids == toset(["111111111111", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"])
+    error_message = "外す env の無い workload root の GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧のすべての値と管理アカウントになっていません。"
+  }
+}
+
+# plan の Policy Test（PLAN-AUDIT-07）は、期待の finding のアカウントから外す env を、この root の local ではなく宣言
+# audit_evidence_guardduty_findings.shared.retired_envs から読む。宣言の値がこの root の退役の一覧と同じであること。
+run "guardduty_retired_envs_match_plan_policy_decl" {
+  command = plan
+
+  assert {
+    condition     = jsondecode(file("../../conftest/plan/decl.json")).policy_plan.audit_evidence_guardduty_findings.shared.retired_envs == { "log-archive-workload" = local.guardduty_retired_envs }
+    error_message = "conftest/plan/decl.json の audit_evidence_guardduty_findings.shared.retired_envs が、log-archive の workload root の guardduty_retired_envs と同じではありません。"
   }
 }
 
@@ -129,7 +149,7 @@ run "config_source_dev_takes_its_own_id" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"222222222222\",\"stg\":\"111111111111\",\"prd\":\"111111111111\"}" }
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"222222222222\",\"stg\":\"111111111111\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
   }
 
   assert {
@@ -143,7 +163,7 @@ run "config_source_stg_takes_its_own_id" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\"}" }
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
   }
 
   assert {
@@ -157,7 +177,7 @@ run "config_source_prd_takes_its_own_id" {
 
   override_data {
     target = data.aws_ssm_parameter.account_ids
-    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"111111111111\",\"prd\":\"222222222222\"}" }
+    values = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"111111111111\",\"dev\":\"111111111111\",\"stg\":\"111111111111\",\"prd\":\"222222222222\",\"sandbox\":\"777777777777\"}" }
   }
 
   assert {

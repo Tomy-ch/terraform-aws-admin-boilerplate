@@ -3,8 +3,10 @@ module "image_registry" {
   source = "../../.."
   # 照合の2つの tag は、鍵にも repository と role にも要るので、同じ provider を両方に渡す。
   providers = {
-    aws            = aws
-    aws.shared_key = aws
+    aws                    = aws
+    aws.shared_key         = aws
+    aws.repository         = aws
+    aws.project_repository = aws
   }
 
   project = var.project

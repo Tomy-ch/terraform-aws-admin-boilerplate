@@ -383,7 +383,7 @@ resource "aws_iam_policy" "audit_evidence_read" {
 
 # image-registry の管理と読み取り。dev・stg・prd・sandbox の apply の role と、読み取りは plan の role にも付ける（deployment-identity/ADR-0201 決定13・17）。
 resource "aws_iam_policy" "image_registry" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   name = local.image_registry_policy_name
   policy = jsonencode({
@@ -392,10 +392,17 @@ resource "aws_iam_policy" "image_registry" {
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.image_registry_manage_statements })) <= 6144
+      error_message = "image-registry の本文が 6,144 文字を超えます。image_registry_repositories の論理名が多すぎます。"
+    }
+  }
 }
 
 resource "aws_iam_policy" "image_registry_read" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   name = local.image_registry_read_policy_name
   policy = jsonencode({
@@ -404,6 +411,13 @@ resource "aws_iam_policy" "image_registry_read" {
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.image_registry_read_statements })) <= 6144
+      error_message = "image-registry-read の本文が 6,144 文字を超えます。image_registry_repositories の論理名が多すぎます。"
+    }
+  }
 }
 
 # 検証の role と掃除の role の、usecase ごとの文（deployment-identity/ADR-0201 決定7・21・23・24）。
@@ -560,14 +574,14 @@ resource "aws_iam_role_policy_attachment" "audit_evidence_read" {
 }
 
 resource "aws_iam_role_policy_attachment" "image_registry" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   role       = aws_iam_role.this["apply"].name
   policy_arn = aws_iam_policy.image_registry[0].arn
 }
 
 resource "aws_iam_role_policy_attachment" "image_registry_read" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   role       = aws_iam_role.this["apply"].name
   policy_arn = aws_iam_policy.image_registry_read[0].arn
@@ -599,7 +613,7 @@ resource "aws_iam_role_policy_attachment" "plan_audit_evidence_read" {
 }
 
 resource "aws_iam_role_policy_attachment" "plan_image_registry_read" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   role       = aws_iam_role.this["plan"].name
   policy_arn = aws_iam_policy.image_registry_read[0].arn
@@ -631,7 +645,7 @@ resource "aws_iam_role_policy_attachment" "replica" {
   for_each = aws_iam_policy.replica
 
   role       = aws_iam_role.this[local.replica_policies[each.key].role].name
-  policy_arn = each.value.arn
+  policy_arn = aws_iam_policy.replica[each.key].arn
 
   depends_on = [aws_iam_role_policy.this]
 }

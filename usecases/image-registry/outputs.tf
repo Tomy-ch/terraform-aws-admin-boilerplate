@@ -10,10 +10,10 @@ output "publisher_role_arns" {
 
 output "project_repositories" {
   description = "ほかの project の token ごと、論理名ごとの repository の ARN と URL（入力 project_repositories の分）。"
-  value       = { for t, rs in var.project_repositories : t => { for k in keys(rs) : k => module.repository["${t}/${k}"].repository } }
+  value       = { for t, rs in var.project_repositories : t => { for k in keys(rs) : k => module.project_repository["${t}/${k}"].repository } }
 }
 
 output "project_publisher_role_arns" {
   description = "ほかの project の token ごと、論理名ごとの、発火側が assume する push の role の ARN（入力 project_repositories の分）。"
-  value       = { for t, rs in var.project_repositories : t => { for k in keys(rs) : k => module.repository["${t}/${k}"].publisher_role_arn } }
+  value       = { for t, rs in var.project_repositories : t => { for k in keys(rs) : k => module.project_repository["${t}/${k}"].publisher_role_arn } }
 }

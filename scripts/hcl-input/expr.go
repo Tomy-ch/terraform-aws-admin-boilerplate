@@ -235,9 +235,11 @@ func jsonOf(v cty.Value) (any, error) {
 	return nil, xerrors.Wrapf(errUnknownExpression, "値の型 %s", t.FriendlyName())
 }
 
-// syntaxName は、other に写す式の種類の名前を返します。歩く型の外なら空です。
+// syntaxName は、other に写す式の種類の名前を返します。歩く型の外なら空です。indexed_traversal は、参照を参照で
+// 添字した結果に段が直に続く式（x.a[y.b].c）で、値は参照の段だけで決まります。括弧・関数の呼び出し・それ以外の式を
+// 挟むものは relative_traversal です。
 func syntaxName(e hclsyntax.Expression) string {
-	switch e.(type) {
+	switch e := e.(type) {
 	case *hclsyntax.ForExpr:
 		return "for"
 	case *hclsyntax.SplatExpr:
@@ -251,6 +253,14 @@ func syntaxName(e hclsyntax.Expression) string {
 	case *hclsyntax.UnaryOpExpr:
 		return "unary"
 	case *hclsyntax.RelativeTraversalExpr:
+		if ix, ok := e.Source.(*hclsyntax.IndexExpr); ok {
+			_, coll := ix.Collection.(*hclsyntax.ScopeTraversalExpr)
+			_, key := ix.Key.(*hclsyntax.ScopeTraversalExpr)
+			if coll && key {
+				return "indexed_traversal"
+			}
+		}
+
 		return "relative_traversal"
 	case *hclsyntax.TemplateJoinExpr:
 		return "template_join"
