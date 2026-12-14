@@ -2736,6 +2736,12 @@ run "policy_length_outside_admin" {
     error_message = "Config と GuardDuty が各8件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています: ${join(", ", [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : "${k}=${length(aws_iam_policy.boundary[k].policy)}"])}"
   }
 
+  # 長さは完全な OIDC provider の ARN を共有の Deny に持つ文書で測る（短い mock の ARN では 5,529 文字の検査が緩む）。
+  assert {
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : contains(one([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*"]), "arn:aws-us-gov:iam::123456789012:oidc-provider/token.actions.githubusercontent.com")])
+    error_message = "長さを測る audit-evidence の boundary の共有の Deny が、完全な OIDC provider の ARN を持っていません。"
+  }
+
   assert {
     condition = (
       one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"] : "arn:aws-us-gov:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-us-isof-south-1-an/AWSLogs/${a}/Config/*"] &&
@@ -3163,6 +3169,12 @@ run "policy_length_outside_admin_aws" {
   assert {
     condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529])
     error_message = "Config と GuardDuty が各8件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています: ${join(", ", [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : "${k}=${length(aws_iam_policy.boundary[k].policy)}"])}"
+  }
+
+  # 長さは完全な OIDC provider の ARN を共有の Deny に持つ文書で測る（短い mock の ARN では 5,529 文字の検査が緩む）。
+  assert {
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : contains(one([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*"]), "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com")])
+    error_message = "長さを測る audit-evidence の boundary の共有の Deny が、完全な OIDC provider の ARN を持っていません。"
   }
 
   assert {

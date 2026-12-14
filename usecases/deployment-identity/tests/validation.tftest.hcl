@@ -1940,14 +1940,15 @@ run "rejects_null_guardduty_finding_account_ids" {
   expect_failures = [var.audit_evidence_sources]
 }
 
-# 2つの集合はそれぞれ独立に8件までで、一方だけが9件でも拒否する（deployment-identity/ADR-0201 決定15）。
+# 2つの集合はそれぞれ独立に8件までで、一方だけが9件でも拒否する（deployment-identity/ADR-0201 決定15）。件数は集合の要素で数え、
+# 重ねて渡した ID は1件になる。
 run "accepts_both_audit_evidence_sources_at_cap" {
   command = plan
 
   variables {
     env                          = "log-archive"
     organization                 = null
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "111111111111"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888", "222222222222"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -1976,6 +1977,38 @@ run "rejects_nine_guardduty_finding_account_ids" {
     env                          = "log-archive"
     organization                 = null
     audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888", "999999999999"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+# もう一方の集合が空でも、9件の集合を拒否する（2つの件数の合計では判定しない）。
+run "rejects_nine_config_account_ids_without_guardduty" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "999999999999"], guardduty_finding_account_ids = [] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+# もう一方の集合が空でも、9件の集合を拒否する（2つの件数の合計では判定しない）。
+run "rejects_nine_guardduty_finding_account_ids_without_config" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = [], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "999999999999"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]

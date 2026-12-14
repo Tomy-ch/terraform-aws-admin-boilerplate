@@ -465,9 +465,13 @@ run "audit_evidence_boundary_wiring_at_cap" {
     error_message = "Config と GuardDuty がそれぞれ8件のとき、permissions_boundary_arns が audit-evidence の2つの boundary の ARN を返していません。"
   }
 
+  # Config だけの ID（777777777777）と GuardDuty だけの ID（888888888888）で、2つの集合を取り違えずに渡すことを見る。
   assert {
-    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(one([for s in jsondecode(module.github_oidc.boundary_policies[k]).Statement : s.Resource if try(s.Sid, "") == "ReplicateToVault"])) == 8])
-    error_message = "Config と GuardDuty がそれぞれ8件のとき、各 boundary の ReplicateToVault の Resource が8本になっていません。"
+    condition = (
+      one([for s in jsondecode(module.github_oidc.boundary_policies["audit-evidence-config"]).Statement : s.Resource if try(s.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"] : "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an/AWSLogs/${a}/Config/*"] &&
+      one([for s in jsondecode(module.github_oidc.boundary_policies["audit-evidence-guardduty"]).Statement : s.Resource if try(s.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] : "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an/AWSLogs/${a}/GuardDuty/*"]
+    )
+    error_message = "Config と GuardDuty がそれぞれ8件のとき、各 boundary の ReplicateToVault の Resource が、その集合の8件の ID の保管庫の完全な ARN になっていません。"
   }
 }
 

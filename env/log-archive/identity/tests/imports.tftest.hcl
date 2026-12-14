@@ -417,10 +417,12 @@ run "guardduty_finding_accounts_match_workload_root" {
   }
 }
 
-# 退役の中間状態（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。workload root が先に外した env の ID も、
-# この root の退役が済むまで共有の一覧から引くので、GuardDuty の集合の件数はこの root の集合（委任管理者を含む）で数える。
-# 共有の一覧に、workload root だけが外した env（legacy）を足して、この root の集合を上限の8件にする。さらに足して9件になる入力の
-# 拒否は、子 module の variable を expect_failures に置けないので、usecases/deployment-identity/tests/validation.tftest.hcl が見る。
+# 退役の中間状態（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。共有の一覧に、workload root だけが
+# guardduty_retired_envs に足した env（legacy）を置く。identity root は自分の退役の一覧の env だけを除くので、legacy の ID を保持し、
+# workload root と同じ一覧から引く集合（legacy も除く）との差はその ID だけになる。workload root の値はこの root のテストから
+# 読めないので、両 root が同じ式で引くことは guardduty_finding_accounts_match_workload_root が、退役の一覧の包含は
+# conftest/hcl/root の RT303 が見る。9件になる入力の拒否は、子 module の variable を expect_failures に置けないので、
+# usecases/deployment-identity/tests/validation.tftest.hcl が見る。
 run "guardduty_retiring_account_at_cap" {
   command = plan
 
@@ -429,9 +431,22 @@ run "guardduty_retiring_account_at_cap" {
     values = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\",\"legacy\":\"888888888888\"}" }
   }
 
+  # identity root の集合は、共有の一覧と管理アカウントから自分の退役の一覧の env を除いたもので、legacy の ID を含む。
   assert {
-    condition     = local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777", "888888888888"]) && length(module.deployment_identity.permissions_boundary_arns) == 3
-    error_message = "workload root が先に外した env の ID を保持した8件の GuardDuty の集合（委任管理者を含む）を、identity root が deployment-identity へ渡せていません。"
+    condition = local.guardduty_finding_account_ids == toset([
+      for e, id in { admin = "999999999999", security = "222222222222", "log-archive" = "111111111111", dev = "444444444444", stg = "555555555555", prd = "666666666666", sandbox = "777777777777", legacy = "888888888888" } : id if !contains(local.guardduty_retired_envs, e)
+    ]) && contains(local.guardduty_finding_account_ids, "888888888888") && contains(local.guardduty_finding_account_ids, "222222222222")
+    error_message = "identity root の GuardDuty の集合が、共有の一覧と管理アカウントから自分の guardduty_retired_envs を除いたものでないか、workload root だけが外した env の ID か委任管理者の ID を含んでいません。"
+  }
+
+  # 同じ一覧から legacy も除いた集合（workload root が引く集合）との差は、legacy の ID だけである。退役の一覧が空なら、
+  # identity root の集合は上限の8件で、deployment-identity の validation を通って plan が成功する。
+  assert {
+    condition = (
+      setsubtract(local.guardduty_finding_account_ids, toset([for e, id in local.account_ids : id if !contains(concat(local.guardduty_retired_envs, ["legacy"]), e)])) == toset(["888888888888"]) &&
+      length(local.guardduty_finding_account_ids) == 8 - length(local.guardduty_retired_envs)
+    )
+    error_message = "identity root の集合と、同じ一覧から legacy も除いた集合の差が legacy の ID だけになっていないか、件数が退役の一覧を除いた8件になっていません。"
   }
 }
 
