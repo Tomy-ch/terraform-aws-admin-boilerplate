@@ -1,5 +1,5 @@
 # root が組んだ permissions boundary の ARN が、送り側の deployment-identity が公開する
-# permissions_boundary_arns["ops-notification"]・["audit-evidence"] と一致することを、両方を同じテストで走らせて確かめる
+# permissions_boundary_arns["ops-notification"]・["audit-evidence-config"]・["audit-evidence-guardduty"] と一致することを、両方を同じテストで走らせて確かめる
 # （ADR-0102 決定16 のただし書き）。deployment-identity の入力は identity root（env/log-archive/identity）と同じ project と env にする。
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
@@ -71,7 +71,18 @@ run "receiver_matches_the_sender" {
   }
 
   assert {
-    condition     = output.audit_evidence_permissions_boundary_arn == run.sender.permissions_boundary_arns["audit-evidence"]
-    error_message = "root が組んだ permissions boundary の ARN が、deployment-identity の permissions_boundary_arns[\"audit-evidence\"] と一致しません。"
+    condition = output.audit_evidence_permissions_boundary_arns == {
+      config    = run.sender.permissions_boundary_arns["audit-evidence-config"]
+      guardduty = run.sender.permissions_boundary_arns["audit-evidence-guardduty"]
+    }
+    error_message = "root が組んだ audit-evidence の permissions boundary の ARN が、deployment-identity の permissions_boundary_arns[\"audit-evidence-config\"]・[\"audit-evidence-guardduty\"] と一致しません。"
+  }
+
+  # 照らした local をそのまま audit-evidence へ渡すこと（terraform test は module の引数を読めないので、字面で見る）。
+  # 引数の行はちょうど1つで、それが local をそのまま渡す行であること（コメントの中の写しや、組を組み直す object を落とす）。
+  # 組の取り違えは、apply の role の iam:PermissionsBoundary の条件（deployment-identity/ADR-0201 決定14・15）も拒む。
+  assert {
+    condition     = length(regexall("(?m)^\\s*permissions_boundary_arns\\s*=", file("main.tf"))) == 1 && length(regexall("(?m)^\\s*permissions_boundary_arns\\s*=\\s*local\\.audit_evidence_boundary_arns\\s*(#.*|//.*)?$", file("main.tf"))) == 1 && output.audit_evidence_permissions_boundary_arns != null
+    error_message = "main.tf が、照らした local.audit_evidence_boundary_arns をそのまま audit-evidence の permissions_boundary_arns に渡していません。"
   }
 }

@@ -27,7 +27,7 @@ CI_ROLE ?= plan
 CI_PROFILE = $(TF_LOCAL_PROJECT)-$(1)-ci-$(2)
 
 # root ごとに plan に掛ける Policy の名前空間。plan と apply の入口が同じ一覧を使う。
-POLICY_NAMESPACES_ADMIN_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
+POLICY_NAMESPACES_ADMIN_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend plan.deployment_identity_organization plan.organization_baseline_parent
 POLICY_NAMESPACES_ADMIN_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.sns_sender_names
 POLICY_NAMESPACES_SECURITY_IDENTITY := plan.stateful_protection plan.kms_key_policy plan.resource_policy_exclusive plan.s3_bucket_namespace plan.state_backend_write_deny plan.service_backend
 POLICY_NAMESPACES_SECURITY_WORKLOAD := plan.stateful_protection plan.s3_bucket_namespace plan.registry_scanning plan.security_tooling plan.security_tooling_trail plan.security_tooling_alarms plan.security_tooling_notification plan.security_tooling_aggregator plan.security_tooling_audit_reader plan.metric_alarm_actions plan.workload_role_boundary plan.sns_sender_names

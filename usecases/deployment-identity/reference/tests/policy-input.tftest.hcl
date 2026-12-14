@@ -158,6 +158,18 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-6" }
+}
+
+override_resource {
   target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read[0]
   override_during = plan
   values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read" }

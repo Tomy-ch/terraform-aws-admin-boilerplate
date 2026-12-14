@@ -24,6 +24,7 @@ variables {
   bootstrapping            = ["security", "log-archive", "dev", "stg", "prd", "sandbox"]
   delegated_admin_regions  = ["ap-northeast-1"]
   used_regions             = ["ap-northeast-1", "us-east-1"]
+  policy_attach_role_arn   = "arn:aws:iam::111111111111:role/tabp-admin-ci-apply-identity"
 }
 
 override_resource {
@@ -1604,4 +1605,14 @@ run "used_regions_not_empty" {
   }
 
   expect_failures = [var.used_regions]
+}
+
+run "rejects_policy_attach_role_arn_not_role" {
+  command = plan
+
+  variables {
+    policy_attach_role_arn = "arn:aws:iam::111111111111:user/tabp-admin"
+  }
+
+  expect_failures = [var.policy_attach_role_arn]
 }

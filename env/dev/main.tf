@@ -81,6 +81,10 @@ module "account_baseline" {
 
 module "image_registry" {
   source = "../../usecases/image-registry"
+  providers = {
+    aws            = aws
+    aws.shared_key = aws
+  }
 
   project                   = "tabp"
   env                       = local.env

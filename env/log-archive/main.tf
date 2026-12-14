@@ -7,7 +7,10 @@ data "aws_partition" "current" {}
 locals {
   env                           = "log-archive"
   ops_notification_boundary_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-ops-notification"
-  audit_evidence_boundary_arn   = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence"
+  audit_evidence_boundary_arns = {
+    config    = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence-config"
+    guardduty = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence-guardduty"
+  }
 }
 
 module "ops_notification" {
@@ -75,7 +78,7 @@ module "audit_evidence" {
   writers                   = local.audit_evidence_writers
   access_log_retention_days = 365
   notify_topic_arn          = module.ops_notification.topic_arn
-  permissions_boundary_arn  = local.audit_evidence_boundary_arn
+  permissions_boundary_arns = local.audit_evidence_boundary_arns
   # 証跡を読む調査用の role は、security のアカウントの security-tooling が作る（security-tooling/ADR-0501）。
   audit_reader_account_id = local.account_ids["security"]
 }
