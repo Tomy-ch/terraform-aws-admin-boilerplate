@@ -171,9 +171,9 @@ test_LY309_deny_each_index_on_policy_without_for_each_beside_data_source if {
 	ly309_single_policy_denied("LY309_deny_each_index_on_policy_without_for_each_beside_data_source")
 }
 
-# count の instance のキーは数で、each.key にならない。policy が1つと決まらないので、案内は添字の参照を勧める。
+# count の instance のキーは数で、each.key にならない。案内は数の添字の参照か、count から for_each への変更を勧める。
 test_LY309_deny_each_index_on_policy_with_count_only if {
-	ly309_denied("LY309_deny_each_index_on_policy_with_count_only", "値を決められない式 indexed_traversal")
+	ly309("LY309_deny_each_index_on_policy_with_count_only") == {concat("", [ly309_head("値を決められない式 indexed_traversal"), "。aws_iam_policy.p は for_each を持たず count を持つので、attachment の for_each を外して aws_iam_policy.p[0].arn を参照し、キーごとに付与するなら aws_iam_policy.p の count を for_each に変える"])}
 }
 
 test_LY309_deny_each_index_on_other_resource_type if {

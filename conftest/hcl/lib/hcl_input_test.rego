@@ -348,7 +348,7 @@ test_unresolved_expr if {
 	doc := fx("lib_unresolved")
 	unresolved_expr(scope_of(block(doc, "provider", ["helm"])))
 	unresolved_expr(scope_of(block(doc, "provider", ["kubectl"])))
-	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey", "forexpr", "forcollection", "forcond", "forvalue", "forkey"] {
+	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey", "forexpr", "forcollection", "forcond", "forvalue", "forkey", "forliteral"] {
 		unresolved_expr(scope_of(block(doc, "provider", [name])))
 	}
 	not unresolved_expr(scope_of(block(doc, "provider", ["aws"])))
@@ -372,6 +372,12 @@ test_has_key_anywhere_reads_for_result if {
 	has_key_anywhere(scope_of(block(doc, "provider", ["forkey"])), "exec")
 }
 
+# for の結果のリテラルの値のマップは、for の節と同じキーを持っても for の節として読み直さない。
+test_has_key_anywhere_keeps_for_result_literal_opaque if {
+	doc := fx("lib_unresolved")
+	not has_key_anywhere(scope_of(block(doc, "provider", ["forliteral"])), "exec")
+}
+
 test_expr_nodes if {
 	f := {"kind": "for", "key_var": "", "value_var": "e", "group": false, "key": null, "cond": null,
 		"collection": {"kind": "literal", "value": {"exec": "x"}},
@@ -388,13 +394,14 @@ test_expr_nodes_skips_traversal_steps if {
 
 test_result_nodes if {
 	v := {"kind": "object", "items": [{"key": {"kind": "literal", "value": "exec"}, "value": {"kind": "traversal", "root": "e", "steps": []}}]}
+	k := {"kind": "call", "name": "upper", "expand": false, "args": [{"kind": "traversal", "root": "e", "steps": []}]}
 	f := {
-		"kind": "for", "key_var": "", "value_var": "e", "group": false, "key": null,
+		"kind": "for", "key_var": "", "value_var": "e", "group": false, "key": k,
 		"cond": {"kind": "other", "syntax": "binary"},
 		"collection": {"kind": "traversal", "root": "var", "steps": [{"kind": "attr", "name": "xs"}]},
 		"value": v,
 	}
-	{x | some x in result_nodes(f)} == {f, v, v.items[0].key, v.items[0].value}
+	{x | some x in result_nodes(f)} == {f, k, k.args[0], v, v.items[0].key, v.items[0].value}
 }
 
 # --- 層の検査が読む補助 ---

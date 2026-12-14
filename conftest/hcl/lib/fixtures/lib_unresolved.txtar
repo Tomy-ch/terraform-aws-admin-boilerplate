@@ -64,3 +64,7 @@ provider "forvalue" {
 provider "forkey" {
   kubernetes = { for x in [1] : "exec" => var.cfg }
 }
+
+provider "forliteral" {
+  kubernetes = [for e in var.xs : { kind = "for", key = { kind = "literal", value = "exec" } }]
+}

@@ -261,6 +261,7 @@ fixture_cases := {
 	"IC011_allow_provider_literal_like_expression",
 	"IC011_deny_provider_for_over_exec_key",
 	"IC011_deny_provider_exec_in_for_result",
+	"IC011_deny_provider_literal_exec_in_for_result",
 	"IC011_deny_provisioner_in_removed_block",
 	"IC011_deny_provisioner_on_any_type",
 	"IC011_deny_command_provider_reference",
@@ -370,7 +371,15 @@ test_IC011_deny_provider_for_over_exec_key if {
 
 # for の結果の式に書いたキー exec は provider の exec である。for そのものは解けない式で、許可リストは両方の理由を要る。
 test_IC011_deny_provider_exec_in_for_result if {
-	doc := fx("IC011_deny_provider_exec_in_for_result")
+	for_result_exec_detected(fx("IC011_deny_provider_exec_in_for_result"))
+}
+
+# 結果の式がリテラルの定数に畳まれても、そのキー exec は実在する provider の設定のキーである。
+test_IC011_deny_provider_literal_exec_in_for_result if {
+	for_result_exec_detected(fx("IC011_deny_provider_literal_exec_in_for_result"))
+}
+
+for_result_exec_detected(doc) if {
 	codes := {d.code | some d in detected; d.id == "m#provider.aws"} with input as doc
 		with data.infra_code_decl as base_decl
 		with data.hcl_parsed_files as parsed_of(doc)
