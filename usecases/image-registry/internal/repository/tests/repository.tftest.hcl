@@ -20,6 +20,9 @@ mock_provider "aws" {
   mock_resource "aws_iam_role" {
     defaults = { unique_id = "AROADEFAULTPROVIDER" }
   }
+  mock_resource "aws_iam_role_policy" {
+    defaults = { id = "default-provider:publish" }
+  }
 }
 
 mock_provider "aws" {
@@ -36,6 +39,9 @@ mock_provider "aws" {
   }
   mock_resource "aws_iam_role" {
     defaults = { unique_id = "AROAREPOSITORYPROVIDER" }
+  }
+  mock_resource "aws_iam_role_policy" {
+    defaults = { id = "repository-provider:publish" }
   }
 }
 
@@ -170,8 +176,16 @@ run "provider_assignment" {
     condition = (
       aws_ecr_lifecycle_policy.this.registry_id == "111111111111" &&
       aws_ecr_repository_policy.this.registry_id == "111111111111" &&
-      aws_iam_role.publisher.unique_id == "AROADEFAULTPROVIDER"
+      aws_iam_role.publisher.unique_id == "AROADEFAULTPROVIDER" &&
+      aws_iam_role_policy.publisher.id == "default-provider:publish"
     )
-    error_message = "repository の lifecycle・policy か push の role が、通常の provider で作られていません。"
+    error_message = "repository の lifecycle・policy か push の role とその inline policy が、通常の provider で作られていません。"
+  }
+
+  # 排他の2つの resource は computed な値を持たず、mock の値で provider を見分けられないので、別名を使う定義が repository 本体の1つ
+  # だけであることを構成の本文で見る。
+  assert {
+    condition     = length(aws_iam_role_policies_exclusive.publisher.policy_names) == 1 && length(regexall("provider\\s*=", join("\n", [for f in fileset(".", "*.tf") : file(f)]))) == 1 && length(regexall("resource \"aws_ecr_repository\" \"this\" \\{\\s*provider\\s*=\\s*aws\\.repository", join("\n", [for f in fileset(".", "*.tf") : file(f)]))) == 1
+    error_message = "この module で provider を名指す定義が、aws.repository を使う repository 本体の1つだけではありません。"
   }
 }

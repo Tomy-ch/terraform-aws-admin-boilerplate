@@ -29,8 +29,8 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
 
 | provider | 意味 |
 | --- | --- |
-| `aws` | repository・lifecycle policy・repository policy・push の role を作る |
-| `aws.shared_key` | 鍵・Key Policy・alias だけを作る。`aws` と同じアカウント・リージョン・role の provider を渡す。所有の tag の対を払い出された呼び手は、この provider の既定の tag にだけ足す。払い出されていない呼び手は `aws` と同じ provider を渡す（[image-registry/ADR-0201](docs/adr/0201-customer-managed-key.md) 決定4） |
+| `aws` | lifecycle policy・repository policy・push の role とその権限を作る。repository 本体は下の2つの別名で作る |
+| `aws.shared_key` | 鍵・Key Policy・alias だけを作る。`aws` と同じアカウント・リージョン・role の provider を渡す。移管の前に専用の token で共有鍵を新設する呼び手は、所有の tag の対をこの provider の既定の tag に足す。移管で引き継いだ token を `project` に渡す呼び手と、所有の tag の対を払い出されていない呼び手は、`aws` と同じ provider を渡す（[image-registry/ADR-0201](docs/adr/0201-customer-managed-key.md) 決定4・5） |
 | `aws.repository` | `repositories`（`project` の token）の repository 本体（`aws_ecr_repository`）だけを作る。`aws` と同じアカウント・リージョン・role の provider を渡す。移管の前に専用の token で新設する呼び手は、所有の tag の対をこの provider の既定の tag に足す。移管で引き継いだ token を `project` に渡す呼び手と、所有の tag の対を払い出されていない呼び手は、`aws` と同じ provider を渡す（[image-registry/ADR-0201](docs/adr/0201-customer-managed-key.md) 決定4・5） |
 | `aws.project_repository` | `project_repositories`（ほかの token）の repository 本体だけを作る。移管の後に新規作成用の token の repository を足す呼び手は、所有の tag の対をこの provider の既定の tag に足し、`project_repositories` をその token の範囲に限る。そうでない呼び手は `aws` と同じ provider を渡す（同 決定4・5） |
 
