@@ -1,0 +1,310 @@
+package main
+
+import (
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+var (
+	errRegion   = xerrors.New("組の表の区間の印が想定の形ではありません")
+	errEvidence = xerrors.New("根拠の表と宣言の組が対応していません")
+
+	// sidTokenRe は、根拠の表のセルにバッククォートで書いた Sid の形の語。
+	sidTokenRe = regexp.MustCompile("`([A-Z][A-Za-z0-9]+)`")
+	markerRe   = regexp.MustCompile(`^([ \t]*)<!-- (BEGIN|END)_(WILDCARD_[A-Z0-9_]+) -->[ \t]*$`)
+)
+
+const (
+	exceptionRegion = "WILDCARD_EXCEPTION_COMBOS"
+	s3ObjectRegion  = "WILDCARD_S3_OBJECT_COMBOS"
+	decisionHeading = "## Decision"
+)
+
+// region は、1つの区間の印の行の位置と字下げ。
+type region struct {
+	begin, end int
+	indent     string
+}
+
+// findRegions は、Decision の節の中に、既知の名前の区間がちょうど1対ずつ在ることを検めて位置を返します。
+// 知らない名前の印、片側の欠け、2対、逆順、入れ子、節の外の区間を拒む。
+func findRegions(lines []string) (map[string]region, error) {
+	sectionStart, sectionEnd := -1, len(lines)
+	for i, l := range lines {
+		if l == decisionHeading {
+			sectionStart = i
+		} else if sectionStart >= 0 && strings.HasPrefix(l, "## ") {
+			sectionEnd = i
+
+			break
+		}
+	}
+
+	if sectionStart < 0 {
+		return nil, xerrors.Wrapf(errRegion, "%s に %q の節がありません", adrPath, decisionHeading)
+	}
+
+	found := map[string]region{}
+	open := ""
+
+	for i, l := range lines {
+		m := markerRe.FindStringSubmatch(l)
+		if m == nil {
+			continue
+		}
+
+		name := m[3]
+		if name != exceptionRegion && name != s3ObjectRegion {
+			return nil, xerrors.Wrapf(errRegion, "%d 行目: 知らない区間 %s", i+1, name)
+		}
+
+		if i < sectionStart || i >= sectionEnd {
+			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s が %s の節の外にあります", i+1, name, decisionHeading)
+		}
+
+		r, seen := found[name]
+
+		switch {
+		case m[2] == "BEGIN" && (open != "" || seen):
+			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の BEGIN が入れ子か2つ目です", i+1, name)
+		case m[2] == "BEGIN":
+			found[name] = region{begin: i, end: -1, indent: m[1]}
+			open = name
+		case open != name || r.end >= 0:
+			return nil, xerrors.Wrapf(errRegion, "%d 行目: 区間 %s の END に対応する BEGIN がありません", i+1, name)
+		default:
+			r.end = i
+			found[name] = r
+			open = ""
+		}
+	}
+
+	if open != "" {
+		return nil, xerrors.Wrapf(errRegion, "区間 %s に END がありません", open)
+	}
+
+	for _, name := range []string{exceptionRegion, s3ObjectRegion} {
+		if _, ok := found[name]; !ok {
+			return nil, xerrors.Wrapf(errRegion, "区間 %s がありません", name)
+		}
+	}
+
+	return found, nil
+}
+
+// evidenceTable は、区間の BEGIN の直前（空行を挟んでよい）の表の本文の行を、セルの並びで返します。
+func evidenceTable(lines []string, begin int, name string) ([][]string, error) {
+	i := begin - 1
+	for i >= 0 && strings.TrimSpace(lines[i]) == "" {
+		i--
+	}
+
+	end := i + 1
+	for i >= 0 && strings.HasPrefix(strings.TrimSpace(lines[i]), "|") {
+		i--
+	}
+
+	table := lines[i+1 : end]
+	if len(table) < 3 {
+		return nil, xerrors.Wrapf(errEvidence, "区間 %s の直前に、本文の行を持つ根拠の表がありません", name)
+	}
+
+	rows := make([][]string, 0, len(table)-2)
+	for _, l := range table[2:] {
+		cells := strings.Split(strings.Trim(strings.TrimSpace(l), "|"), "|")
+		for k := range cells {
+			cells[k] = strings.TrimSpace(cells[k])
+		}
+
+		rows = append(rows, cells)
+	}
+
+	return rows, nil
+}
+
+func sidsOf(cs []combo) []string {
+	out := make([]string, 0, len(cs))
+	for _, c := range cs {
+		out = append(out, c.Sid)
+	}
+
+	return out
+}
+
+// exceptionOrder は、例外表の行と宣言の exception_rows を ID と Sid で両方向に結び、表に現れた ID の順を返します。
+// 同じ ID の行は複数あってよい。
+func exceptionOrder(rows [][]string, d decl) ([]string, error) {
+	var order []string
+	named := map[string]map[string]bool{}
+
+	for _, cells := range rows {
+		if len(cells) < 2 {
+			return nil, xerrors.Wrapf(errEvidence, "例外表の行 %q の列が足りません", strings.Join(cells, "|"))
+		}
+
+		id := cells[0]
+
+		cs, ok := d.ExceptionRows[id]
+		if !ok {
+			return nil, xerrors.Wrapf(errEvidence, "例外表の行 %s が宣言の exception_rows にありません", id)
+		}
+
+		if named[id] == nil {
+			named[id] = map[string]bool{}
+			order = append(order, id)
+		}
+
+		for _, m := range sidTokenRe.FindAllStringSubmatch(cells[1], -1) {
+			if !slices.Contains(sidsOf(cs), m[1]) {
+				return nil, xerrors.Wrapf(errEvidence, "例外表の行 %s が名指す %s は、宣言の %s の組にありません", id, m[1], id)
+			}
+
+			named[id][m[1]] = true
+		}
+	}
+
+	for id, cs := range d.ExceptionRows {
+		if named[id] == nil {
+			return nil, xerrors.Wrapf(errEvidence, "宣言の exception_rows の %s が例外表にありません", id)
+		}
+
+		for _, sid := range sidsOf(cs) {
+			if !named[id][sid] {
+				return nil, xerrors.Wrapf(errEvidence, "宣言の %s の組 %s を、例外表の %s の行が名指しません", id, sid, id)
+			}
+		}
+	}
+
+	return order, nil
+}
+
+// s3Order は、S3 object の表の各行の1列目の Sid と、宣言の s3_object_statements を両方向に結び、表の順を返します。
+func s3Order(rows [][]string, d decl) ([]string, error) {
+	var order []string
+
+	for _, cells := range rows {
+		m := sidTokenRe.FindStringSubmatch(cells[0])
+		if m == nil {
+			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目に Sid がありません", cells[0])
+		}
+
+		if slices.Contains(order, m[1]) {
+			return nil, xerrors.Wrapf(errEvidence, "S3 object の表に %s の行が2つあります", m[1])
+		}
+
+		order = append(order, m[1])
+	}
+
+	declared := sidsOf(d.S3ObjectStatements)
+	for _, sid := range order {
+		if n := len(slices.DeleteFunc(slices.Clone(declared), func(s string) bool { return s != sid })); n != 1 {
+			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の %s の組が宣言に %d 件です（1件を期待）", sid, n)
+		}
+	}
+
+	for _, sid := range declared {
+		if !slices.Contains(order, sid) {
+			return nil, xerrors.Wrapf(errEvidence, "宣言の s3_object_statements の %s が S3 object の表にありません", sid)
+		}
+	}
+
+	return order, nil
+}
+
+// comboCells は、組の address 以降のセルを返します。並びの各語はバッククォートで囲み、`・` でつなぐ。
+func comboCells(c combo) string {
+	code := func(xs []string) string {
+		return "`" + strings.Join(xs, "`・`") + "`"
+	}
+
+	return fmt.Sprintf("`%s` | `%s` | %s | %s | なし |", c.Address, c.Sid, code(c.Actions), code(c.Resources))
+}
+
+func renderExceptions(order []string, d decl) []string {
+	out := []string{
+		"| 行 | policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+		"| --- | --- | --- | --- | --- | --- |",
+	}
+
+	for _, id := range order {
+		for _, c := range d.ExceptionRows[id] {
+			out = append(out, fmt.Sprintf("| %s | %s", id, comboCells(c)))
+		}
+	}
+
+	return out
+}
+
+func renderS3(order []string, d decl) []string {
+	out := []string{
+		"| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+		"| --- | --- | --- | --- | --- |",
+	}
+
+	for _, sid := range order {
+		for _, c := range d.S3ObjectStatements {
+			if c.Sid == sid {
+				out = append(out, "| "+comboCells(c))
+			}
+		}
+	}
+
+	return out
+}
+
+// renderADR は、根拠の表と宣言の対応を検めてから、2つの区間の中だけを宣言から書いた内容を返します。
+func renderADR(content string, d decl) (string, error) {
+	lines := strings.Split(content, "\n")
+
+	regions, err := findRegions(lines)
+	if err != nil {
+		return "", err
+	}
+
+	exRows, err := evidenceTable(lines, regions[exceptionRegion].begin, exceptionRegion)
+	if err != nil {
+		return "", err
+	}
+
+	exOrder, err := exceptionOrder(exRows, d)
+	if err != nil {
+		return "", err
+	}
+
+	s3Rows, err := evidenceTable(lines, regions[s3ObjectRegion].begin, s3ObjectRegion)
+	if err != nil {
+		return "", err
+	}
+
+	s3Ord, err := s3Order(s3Rows, d)
+	if err != nil {
+		return "", err
+	}
+
+	bodies := map[string][]string{
+		exceptionRegion: renderExceptions(exOrder, d),
+		s3ObjectRegion:  renderS3(s3Ord, d),
+	}
+
+	// 後ろの区間から差し替えて、前の区間の位置をずらさない。
+	names := []string{exceptionRegion, s3ObjectRegion}
+	slices.SortFunc(names, func(a, b string) int { return regions[b].begin - regions[a].begin })
+
+	for _, name := range names {
+		r := regions[name]
+		body := []string{""}
+
+		for _, l := range bodies[name] {
+			body = append(body, r.indent+l)
+		}
+
+		body = append(body, "")
+		lines = slices.Concat(lines[:r.begin+1], body, lines[r.end:])
+	}
+
+	return strings.Join(lines, "\n"), nil
+}

@@ -1,0 +1,252 @@
+package main
+
+import (
+	"bytes"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_findRegions(t *testing.T) {
+	t.Parallel()
+
+	const (
+		exBegin = "    <!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->"
+		exEnd   = "    <!-- END_WILDCARD_EXCEPTION_COMBOS -->"
+		s3Begin = "    <!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->"
+	)
+
+	cases := map[string]func(string) string{
+		"例外の区間の BEGIN が無い": func(s string) string { return strings.Replace(s, exBegin+"\n", "", 1) },
+		"例外の区間の END が無い":   func(s string) string { return strings.Replace(s, exEnd+"\n", "", 1) },
+		"S3 object の区間が無い": func(s string) string {
+			return strings.Replace(strings.Replace(s, s3Begin+"\n", "", 1), "    <!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n", "", 1)
+		},
+		"区間が2対ある": func(s string) string {
+			return strings.Replace(s, "## 検証方法", exBegin+"\n"+exEnd+"\n\n## 検証方法", 1)
+		},
+		"END が BEGIN より前にある": func(s string) string {
+			return strings.Replace(strings.Replace(strings.Replace(s, exBegin, "@@", 1), exEnd, exBegin, 1), "@@", exEnd, 1)
+		},
+		"区間が入れ子になる": func(s string) string { return strings.Replace(s, exEnd+"\n", s3Begin+"\n"+exEnd+"\n", 1) },
+		"知らない名前の区間がある": func(s string) string {
+			return strings.Replace(s, "前置き。", "前置き。\n<!-- BEGIN_WILDCARD_OTHER -->", 1)
+		},
+		"区間が Decision の節の外にある": func(s string) string { return strings.Replace(s, "## Decision\n", "", 1) + "\n## Decision\n" },
+	}
+
+	for name, mutate := range cases {
+		t.Run(name+"なら、区間の誤りで落とし、apply もファイルを書かない", func(t *testing.T) {
+			t.Parallel()
+
+			adr := mutate(soundADR)
+
+			require.NotEqual(t, soundADR, adr)
+
+			root := writeRepo(t, soundDecl, adr)
+			require.ErrorIs(t, sync(root, true, &bytes.Buffer{}), errRegion)
+			require.ErrorIs(t, sync(root, false, &bytes.Buffer{}), errRegion)
+			assert.Equal(t, adr, readADR(t, root))
+		})
+	}
+}
+
+// rowsBefore は、ADR の区間 name の直前の根拠の表を読む。
+func rowsBefore(t *testing.T, adr, name string) [][]string {
+	t.Helper()
+
+	lines := strings.Split(adr, "\n")
+	regions, err := findRegions(lines)
+	require.NoError(t, err)
+
+	rows, err := evidenceTable(lines, regions[name].begin, name)
+	require.NoError(t, err)
+
+	return rows
+}
+
+func soundDeclValue(t *testing.T) decl {
+	t.Helper()
+
+	d, err := loadDecl(writeRepo(t, soundDecl, soundADR))
+	require.NoError(t, err)
+
+	return d
+}
+
+func Test_evidenceTable(t *testing.T) {
+	t.Parallel()
+
+	t.Run("区間の直前の表の本文の行だけを、空行を挟んでもセルに分けて返す。候補の表は読まない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, [][]string{
+			{"R1", "`ReadKeys` と `ReadEastKeys`", "鍵を読む"},
+			{"G2", "`MoveMemberAccounts`", "アカウントを動かす"},
+		}, rowsBefore(t, soundADR, exceptionRegion))
+		assert.Equal(t, [][]string{{"`WritePlanOutput`（plan の role）", "PR ごとに分ける", "`apply/`"}}, rowsBefore(t, soundADR, s3ObjectRegion))
+	})
+
+	for name, table := range map[string]string{
+		"表が無い":        "    表の代わりの段落。\n",
+		"見出しと区切りだけの表": "    | 行 | 文 | 用途 |\n    | --- | --- | --- |\n",
+	} {
+		t.Run(name+"なら、根拠の対応の誤り", func(t *testing.T) {
+			t.Parallel()
+
+			lines := strings.Split(adrWith(table, generatedExceptions, generatedS3), "\n")
+			regions, err := findRegions(lines)
+			require.NoError(t, err)
+
+			_, err = evidenceTable(lines, regions[exceptionRegion].begin, exceptionRegion)
+			require.ErrorIs(t, err, errEvidence)
+		})
+	}
+}
+
+func Test_sidsOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組の Sid を並びの順に返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"ReadKeys", "ReadEastKeys"}, sidsOf(soundDeclValue(t).ExceptionRows["R1"]))
+	})
+}
+
+func Test_exceptionOrder(t *testing.T) {
+	t.Parallel()
+
+	d := soundDeclValue(t)
+
+	t.Run("表に現れた ID の順を返し、同じ ID の行が複数あっても全体で Sid を名指せば通る", func(t *testing.T) {
+		t.Parallel()
+
+		order, err := exceptionOrder([][]string{
+			{"G2", "`MoveMemberAccounts`"},
+			{"R1", "`ReadKeys`"},
+			{"R1", "`ReadEastKeys`。`<project>-x` は Sid でない"},
+		}, d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"G2", "R1"}, order)
+	})
+
+	cases := map[string][][]string{
+		"表の ID が宣言に無い":                 {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts`"}, {"G3", "`MoveMemberAccounts`"}},
+		"宣言の ID が表に無い":                 {{"R1", "`ReadKeys` `ReadEastKeys`"}},
+		"表の行が名指す Sid が、その ID の組に無い":    {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts` `ReadKeys`"}},
+		"宣言の組の Sid を、その ID のどの行も名指さない": {{"R1", "`ReadKeys`"}, {"G2", "`MoveMemberAccounts`"}},
+		"行の列が足りない":                     {{"R1"}},
+	}
+
+	for name, rows := range cases {
+		t.Run(name+"なら、根拠の対応の誤り", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := exceptionOrder(rows, d)
+			require.ErrorIs(t, err, errEvidence)
+		})
+	}
+}
+
+func Test_s3Order(t *testing.T) {
+	t.Parallel()
+
+	d := soundDeclValue(t)
+
+	t.Run("表の1列目の Sid の順を返す", func(t *testing.T) {
+		t.Parallel()
+
+		order, err := s3Order([][]string{{"`WritePlanOutput`（plan の role）", "理由"}}, d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"WritePlanOutput"}, order)
+	})
+
+	twice := d
+	twice.S3ObjectStatements = append(slices.Clone(d.S3ObjectStatements), d.S3ObjectStatements[0])
+
+	cases := map[string]struct {
+		rows [][]string
+		d    decl
+	}{
+		"1列目に Sid が無い":      {[][]string{{"plan の role", "理由"}}, d},
+		"同じ Sid の行が2つある":    {[][]string{{"`WritePlanOutput`"}, {"`WritePlanOutput`"}}, d},
+		"表の Sid が宣言に無い":     {[][]string{{"`WritePlanOutput`"}, {"`WriteOther`"}}, d},
+		"宣言の Sid が表に無い":     {[][]string{}, d},
+		"宣言に同じ Sid の組が2つある": {[][]string{{"`WritePlanOutput`"}}, twice},
+	}
+
+	for name, tc := range cases {
+		t.Run(name+"なら、根拠の対応の誤り", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := s3Order(tc.rows, tc.d)
+			require.ErrorIs(t, err, errEvidence)
+		})
+	}
+}
+
+func Test_comboCells(t *testing.T) {
+	t.Parallel()
+
+	t.Run("並びの各語をバッククォートで囲んで・でつなぎ、条件をなしと書く", func(t *testing.T) {
+		t.Parallel()
+
+		c := combo{Address: "a.b", Sid: "S", Actions: []string{"x:A", "x:B"}, Resources: []string{"r1", "r2"}}
+		assert.Equal(t, "`a.b` | `S` | `x:A`・`x:B` | `r1`・`r2` | なし |", comboCells(c))
+	})
+}
+
+func Test_renderExceptions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("与えた ID の順に、ID ごとの組を宣言の順で1行ずつ書く", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderExceptions([]string{"G2", "R1"}, soundDeclValue(t))
+		require.Len(t, got, 5)
+		assert.True(t, strings.HasPrefix(got[2], "| G2 | `aws_iam_policy.governance_5[0]` | `MoveMemberAccounts`"))
+		assert.True(t, strings.HasPrefix(got[3], "| R1 | `aws_iam_role_policy.this[\"cleanup\"]` | `ReadKeys`"))
+		assert.True(t, strings.HasPrefix(got[4], "| R1 | `aws_iam_role_policy.this[\"cleanup\"]` | `ReadEastKeys`"))
+	})
+}
+
+func Test_renderS3(t *testing.T) {
+	t.Parallel()
+
+	t.Run("与えた Sid の順に1行ずつ書き、ID の列を持たない", func(t *testing.T) {
+		t.Parallel()
+
+		got := renderS3([]string{"WritePlanOutput"}, soundDeclValue(t))
+		assert.Equal(t, "| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |", got[0])
+		assert.Equal(t, "| `aws_iam_role_policy.this[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/pr/*` | なし |", got[2])
+	})
+}
+
+func Test_renderADR(t *testing.T) {
+	t.Parallel()
+
+	t.Run("区間の中だけを書き、区間の外の本文と字下げはそのまま残す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := renderADR(adrWith(exceptionTable, "\n    古い行\n    もう1行", "\n古い"), soundDeclValue(t))
+		require.NoError(t, err)
+		assert.Equal(t, soundADR, got)
+	})
+
+	t.Run("根拠の対応が誤っていれば書かずに誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := renderADR(adrWith(strings.Replace(exceptionTable, " と `ReadEastKeys`", "", 1), "", ""), soundDeclValue(t))
+		require.ErrorIs(t, err, errEvidence)
+	})
+
+	t.Run("区間の印が誤っていれば誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := renderADR(strings.Replace(soundADR, "<!-- END_WILDCARD_S3_OBJECT_COMBOS -->", "", 1), soundDeclValue(t))
+		require.ErrorIs(t, err, errRegion)
+	})
+}
