@@ -5270,3 +5270,87 @@ func Test_checkLatestJob(t *testing.T) {
 		assert.Contains(t, out, "❌ この入口が作った job が90日以内に在る")
 	})
 }
+
+func Test_listLandingPrefix(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landing: gdRetry(auditLanding)}
+	prefix := "AWSLogs/" + auditLA + "/GuardDuty/"
+	page2 := gdListVersionsFor(auditLA) + " --key-marker " + gdFindingKey + " --version-id-marker v1"
+
+	t.Run("1つの prefix の続きの頁を最後まで読み、頁の順に版を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{
+			gdListVersionsFor(auditLA): ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":0,"IsLatest":true}]}`),
+			page2:                      ok(`{"IsTruncated":false,"Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v0","Size":0,"IsLatest":false}]}`),
+			gdHeadFinding:              ok(`{}`),
+			gdHeadFinding0:             ok(`{"ReplicationStatus":"COMPLETED"}`),
+		})
+		got, err := listLandingPrefix(namedClient(f, headObjectRead), v, prefix)
+		require.NoError(t, err)
+		assert.Equal(t, []landingVersion{
+			{key: gdFindingKey, versionID: "v1", status: "NONE", size: 0, latest: true},
+			{key: gdFindingKey, versionID: "v0", status: "COMPLETED", size: 0, latest: false},
+		}, got)
+	})
+
+	t.Run("続きの version の印が欠ければ、続きを要求せずに errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{
+			gdListVersionsFor(auditLA): ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","Versions":[]}`),
+		})
+		_, err := listLandingPrefix(namedClient(f, headObjectRead), v, prefix)
+		require.ErrorIs(t, err, errAWSResponse)
+		assert.NotContains(t, strings.Join(f.joined(), "\n"), "--key-marker")
+	})
+}
+
+func Test_readLandingPage(t *testing.T) {
+	t.Parallel()
+
+	v := auditVault{landing: gdRetry(auditLanding)}
+	prefix := "AWSLogs/" + auditLA + "/GuardDuty/"
+
+	t.Run("印が空なら最初の頁を読み、次の頁の印と続きの有無を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{
+			gdListVersionsFor(auditLA): ok(`{"IsTruncated":true,"NextKeyMarker":"k","NextVersionIdMarker":"vk","Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":3,"IsLatest":true}]}`),
+			gdHeadFinding:              ok(`{"ReplicationStatus":"PENDING"}`),
+		})
+		got, next, truncated, err := readLandingPage(namedClient(f, headObjectRead), v, prefix, [2]string{})
+		require.NoError(t, err)
+		assert.Equal(t, []landingVersion{{key: gdFindingKey, versionID: "v1", status: "PENDING", size: 3, latest: true}}, got)
+		assert.Equal(t, [2]string{"k", "vk"}, next)
+		assert.True(t, truncated)
+	})
+
+	t.Run("印があれば key と version ID の印を付けて読む", func(t *testing.T) {
+		t.Parallel()
+
+		page := gdListVersionsFor(auditLA) + " --key-marker k --version-id-marker vk"
+		f := newFakeAWS(t, map[string]awsResult{page: ok(`{"IsTruncated":false,"Versions":[]}`)})
+		got, _, truncated, err := readLandingPage(namedClient(f, headObjectRead), v, prefix, [2]string{"k", "vk"})
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		assert.False(t, truncated)
+		assert.Contains(t, f.joined(), page)
+	})
+
+	cases := map[string]string{
+		"IsTruncated を読めなければ errAWSResponse": `{"Versions":[]}`,
+		"Size が欠ければ errAWSResponse":          `{"IsTruncated":false,"Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","IsLatest":true}]}`,
+		"prefix の外の版があれば errAWSResponse":     `{"IsTruncated":false,"Versions":[{"Key":"AWSLogs/x","VersionId":"v1","Size":0,"IsLatest":true}]}`,
+	}
+	for name, body := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeAWS(t, map[string]awsResult{gdListVersionsFor(auditLA): ok(body)})
+			_, _, _, err := readLandingPage(namedClient(f, headObjectRead), v, prefix, [2]string{})
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+}
