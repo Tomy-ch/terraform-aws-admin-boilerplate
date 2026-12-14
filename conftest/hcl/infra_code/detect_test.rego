@@ -258,6 +258,8 @@ fixture_cases := {
 	"IC011_deny_provider_exec_in_tftest",
 	"IC011_deny_provider_unresolved_conditional",
 	"IC011_deny_provider_unresolved_object_key",
+	"IC011_allow_provider_literal_like_expression",
+	"IC011_deny_provider_for_over_exec_key",
 	"IC011_deny_provisioner_in_removed_block",
 	"IC011_deny_provisioner_on_any_type",
 	"IC011_deny_command_provider_reference",
@@ -344,6 +346,24 @@ test_IC011_allow_listed_provider_unresolved_expression if {
 	every c in ["IC011_deny_provider_unresolved_conditional", "IC011_deny_provider_unresolved_object_key"] {
 		count(with_id(denies(fx(c), d), "IC011")) == 0
 	}
+}
+
+# リテラルの値のマップは、式の節と同じキー（kind・value_var）を持っても解けない式に数えない。
+test_IC011_allow_provider_literal_like_expression if {
+	count(denies(fx("IC011_allow_provider_literal_like_expression"), base_decl)) == 0
+}
+
+# for の反復対象のキー exec は provider の exec でない。理由は解けない式だけで、それを許可リストに載せれば通る。
+test_IC011_deny_provider_for_over_exec_key if {
+	doc := fx("IC011_deny_provider_for_over_exec_key")
+	codes := {d.code | some d in detected; d.id == "m#provider.aws"} with input as doc
+		with data.infra_code_decl as base_decl
+		with data.hcl_parsed_files as parsed_of(doc)
+		with data.hcl_block_counts as counts_of(doc)
+	codes == {"unresolved"}
+	with_id(denies(doc, base_decl), "IC011") == {"IC011 [許可リストに無い] m/main.tf: m#provider.aws（解けない式）はインフラ内コードです → allowlist に項目を足し、本リポジトリ所有なら ADR-0103 決定13 の ADR を書く"}
+	d := object.union(base_decl, {"allowlist": [{"id": "m#provider.aws", "owner": "external", "repository": "github.com/o/r", "reasons": ["unresolved"]}]})
+	count(denies(doc, d)) == 0
 }
 
 must_execute_decl(v) := object.union(base_decl, {"types": object.union(base_decl.types, {k: {"executes_code": v} | some k in must_execute})})

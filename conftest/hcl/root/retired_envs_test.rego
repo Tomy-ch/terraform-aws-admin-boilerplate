@@ -204,6 +204,21 @@ test_RT303_deny_source_swapped_collection if {
 	retired_denies("RT303_deny_source_swapped_collection") == {retired_condition_msg}
 }
 
+# 本体と参照を保ったまま、反復対象だけを常に空の一覧にしたもの（alltrue([]) は真）。
+test_RT303_deny_source_empty_collection if {
+	retired_denies("RT303_deny_source_empty_collection") == {retired_condition_msg}
+}
+
+# 本体が反復変数でなく固定の env を見るもの。
+test_RT303_deny_source_literal_member if {
+	retired_denies("RT303_deny_source_literal_member") == {retired_condition_msg}
+}
+
+# 反復変数の名前は問わず、本体がその反復変数を見ればよい。
+test_RT303_allow_renamed_iterator if {
+	count(retired_all("RT303_allow_renamed_iterator")) == 0
+}
+
 test_RT303_deny_source_wrong_function if {
 	retired_denies("RT303_deny_source_wrong_function") == {retired_condition_msg}
 }

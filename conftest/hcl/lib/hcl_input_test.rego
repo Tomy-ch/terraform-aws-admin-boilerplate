@@ -348,10 +348,28 @@ test_unresolved_expr if {
 	doc := fx("lib_unresolved")
 	unresolved_expr(scope_of(block(doc, "provider", ["helm"])))
 	unresolved_expr(scope_of(block(doc, "provider", ["kubectl"])))
-	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey", "forexpr"] {
+	every name in ["nested", "objval", "callarg", "tuplekey", "secondkey", "forexpr", "forcollection"] {
 		unresolved_expr(scope_of(block(doc, "provider", [name])))
 	}
 	not unresolved_expr(scope_of(block(doc, "provider", ["aws"])))
+
+	# リテラルの値のマップは、式の節と同じキーを持っても式の節として読まない。
+	not unresolved_expr(scope_of(block(doc, "provider", ["faketags"])))
+}
+
+# for の中（反復対象のリテラルの値を含む）のキーは、for の値のキーにならないので数えない。
+test_has_key_anywhere_stops_at_for if {
+	doc := fx("lib_unresolved")
+	not has_key_anywhere(scope_of(block(doc, "provider", ["forcollection"])), "exec")
+	has_key_anywhere(scope_of(block(doc, "provider", ["faketags"])), "value_var")
+}
+
+test_expr_nodes if {
+	f := {"kind": "for", "key_var": "", "value_var": "e", "group": false, "key": null, "cond": null,
+		"collection": {"kind": "literal", "value": {"exec": "x"}},
+		"value": {"kind": "traversal", "root": "e", "steps": []}}
+	e := {"kind": "call", "name": "f", "expand": false, "args": [{"kind": "literal", "value": {"kind": "for", "value_var": "t"}}, f]}
+	{x | some x in expr_nodes(e)} == {e, e.args[0], f}
 }
 
 # --- 層の検査が読む補助 ---
