@@ -367,8 +367,14 @@ locals {
   # resource-level 権限を持たず、削除も同じ PutRegistryScanningConfiguration で BASIC に戻す。
   registry_scanning_read_statements   = local.management ? [] : [{ Sid = "ReadRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:GetRegistryScanningConfiguration", Resource = "*" }]
   registry_scanning_manage_statements = local.management ? [] : [{ Sid = "PutRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:PutRegistryScanningConfiguration", Resource = "*" }]
-  baseline_regional_read_statements = concat([
+  # Config の recorder は、それを作る env にだけ置く。sandbox の workload root は Config を構成しない（決定13、例外表の C3）。
+  config_recorder_read_statements = [for s in [
     { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_recorder_arn },
+  ] : s if var.env != "sandbox"]
+  config_recorder_manage_statements = [for s in [
+    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"], Resource = local.config_recorder_arn },
+  ] : s if var.env != "sandbox"]
+  baseline_regional_read_statements = concat(local.config_recorder_read_statements, [
     { Sid = "ReadAnalyzers", Effect = "Allow", Action = "access-analyzer:GetAnalyzer", Resource = local.analyzer_arn },
     { Sid = "ReadSsmServiceSettings", Effect = "Allow", Action = "ssm:GetServiceSetting", Resource = local.ssm_service_setting_arns },
     { Sid = "ReadDeliveryChannels", Effect = "Allow", Action = "config:DescribeDeliveryChannels", Resource = "*" },
@@ -458,8 +464,7 @@ locals {
       { Sid = "DeleteAccountAlias", Effect = "Allow", Action = "iam:DeleteAccountAlias", Resource = "*" },
     ] : s if var.env == "sandbox"
   ])
-  baseline_regional_manage_statements = concat([
-    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"], Resource = local.config_recorder_arn },
+  baseline_regional_manage_statements = concat(local.config_recorder_manage_statements, [
     { Sid = "CreateAnalyzers", Effect = "Allow", Action = "access-analyzer:CreateAnalyzer", Resource = local.analyzer_arn },
     { Sid = "UpdateSsmServiceSettings", Effect = "Allow", Action = "ssm:UpdateServiceSetting", Resource = local.ssm_service_setting_arns },
     { Sid = "PutDeliveryChannels", Effect = "Allow", Action = "config:PutDeliveryChannel", Resource = "*" },
