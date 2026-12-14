@@ -35,7 +35,7 @@ variables {
     folder_writer_role_arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-apply"
   }
   force_destroy              = false
-  permissions_boundary_arn   = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence"
+  permissions_boundary_arn   = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
   access_log_source_name     = "tabp-log-archive-audit-gd-access-log"
   access_log_destination_arn = "arn:aws:logs:ap-northeast-1:123456789012:delivery-destination:tabp-log-archive-audit-access-log"
   notify_topic_arn           = "arn:aws:sns:ap-northeast-1:123456789012:tabp-log-archive-ops-notification"
@@ -115,6 +115,11 @@ run "replication" {
   assert {
     condition     = aws_iam_role.replication.name == "tabp-log-archive-audit-gd-replication" && aws_iam_role.batch_replication.name == "tabp-log-archive-audit-gd-batch-replication"
     error_message = "GuardDuty の受けの Bucket の2つの role の名前が、`<name>-replication`・`<name>-batch-replication` になっていません。"
+  }
+
+  assert {
+    condition     = aws_iam_role.replication.permissions_boundary == "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty" && aws_iam_role.batch_replication.permissions_boundary == "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+    error_message = "GuardDuty の受けの Bucket の2つの role が、渡した permissions boundary を持っていません。"
   }
 }
 

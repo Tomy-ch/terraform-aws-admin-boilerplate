@@ -3,9 +3,9 @@ output "ops_notification_permissions_boundary_arn" {
   value       = local.ops_notification_boundary_arn
 }
 
-output "audit_evidence_permissions_boundary_arn" {
-  description = "audit-evidence が作る role に付ける permissions boundary の ARN。deployment-identity の permissions_boundary_arns と同じ名前の規則で組む。"
-  value       = local.audit_evidence_boundary_arn
+output "audit_evidence_permissions_boundary_arns" {
+  description = "audit-evidence が作る Config の組と GuardDuty の組の role に付ける permissions boundary の ARN（config・guardduty）。deployment-identity の permissions_boundary_arns と同じ名前の規則で組む。"
+  value       = local.audit_evidence_boundary_arns
 }
 
 output "config_delivery" {
