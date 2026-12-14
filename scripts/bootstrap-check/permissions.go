@@ -706,6 +706,14 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 	// なり評価器が欠けた context として返すので、別の値の資源の tag で表す。
 	tagOtherOwner := append(append([]string{}, createTags...), otherOwner...)
 	otherInstance := "arn:aws:sso:::instance/ssoins-fedcba9876543210"
+	// 管理アカウントへの割当で Identity Center が呼び手の権限で行う IAM の要求（forward access sessions）と、ほかのサービスだけを
+	// 経た要求。context の無い行は、CI の role が IAM を直に呼ぶ要求を表す。
+	viaSSO := []string{ctxList("aws:CalledVia", "sso.amazonaws.com")}
+	viaCFN := []string{ctxList("aws:CalledVia", "cloudformation.amazonaws.com"), ctxEntry("aws:ViaAWSService", "true", "boolean")}
+	withPolicy := func(ctx []string, arn string) []string { return append(append([]string{}, ctx...), policyARN(arn)...) }
+	icRoleWrites := []string{"iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:GetRole", "iam:ListAttachedRolePolicies",
+		"iam:ListRolePolicies", "iam:PutRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"}
+	samlWrites := []string{"iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"}
 	psWrites := []string{"sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet", "sso:DetachManagedPolicyFromPermissionSet",
 		"sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"}
 	icGated := []simRow{
@@ -740,14 +748,18 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 		sim(implicitDeny, ai, "arn:aws:sso:::account/000000000000", "sso:CreateAccountAssignment"),
 		sim(allowed, ai, ic.arn, "sso:DescribeAccountAssignmentCreationStatus", "sso:DescribeAccountAssignmentDeletionStatus", "sso:DescribePermissionSetProvisioningStatus"),
 		sim(allowed, ai, "*", "sso:PutPermissionsPolicy", "iam:ListRoles", "iam:ListPolicies"),
-		sim(allowed, ai, icRole, "iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:GetRole", "iam:ListAttachedRolePolicies",
-			"iam:ListRolePolicies", "iam:PutRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"),
-		simCtx(allowed, ai, icRole, policyARN(admin), "iam:AttachRolePolicy", "iam:DetachRolePolicy"),
-		simCtx(allowed, ai, icRole, policyARN("arn:aws:iam::aws:policy/ReadOnlyAccess"), "iam:AttachRolePolicy"),
-		simCtx(implicitDeny, ai, icRole, policyARN("arn:aws:iam::aws:policy/IAMFullAccess"), "iam:AttachRolePolicy"),
-		sim(implicitDeny, ai, icOtherRole, "iam:CreateRole", "iam:PutRolePolicy"),
-		sim(allowed, ai, saml, "iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"),
-		sim(implicitDeny, ai, saml, "iam:DeleteSAMLProvider"),
+		simCtx(allowed, ai, icRole, viaSSO, icRoleWrites...),
+		sim(implicitDeny, ai, icRole, icRoleWrites...),
+		simCtx(implicitDeny, ai, icRole, viaCFN, "iam:CreateRole", "iam:PutRolePolicy"),
+		simCtx(allowed, ai, icRole, withPolicy(viaSSO, admin), "iam:AttachRolePolicy", "iam:DetachRolePolicy"),
+		simCtx(allowed, ai, icRole, withPolicy(viaSSO, "arn:aws:iam::aws:policy/ReadOnlyAccess"), "iam:AttachRolePolicy"),
+		simCtx(implicitDeny, ai, icRole, withPolicy(viaSSO, "arn:aws:iam::aws:policy/IAMFullAccess"), "iam:AttachRolePolicy"),
+		simCtx(implicitDeny, ai, icRole, withPolicy(viaCFN, admin), "iam:AttachRolePolicy", "iam:DetachRolePolicy"),
+		simCtx(implicitDeny, ai, icOtherRole, viaSSO, "iam:CreateRole", "iam:PutRolePolicy"),
+		simCtx(allowed, ai, saml, viaSSO, samlWrites...),
+		sim(implicitDeny, ai, saml, samlWrites...),
+		simCtx(implicitDeny, ai, saml, viaCFN, "iam:CreateSAMLProvider", "iam:UpdateSAMLProvider"),
+		simCtx(implicitDeny, ai, saml, viaSSO, "iam:DeleteSAMLProvider"),
 	}
 	for i := range icGated {
 		if ic.reason != "" && strings.Contains(icGated[i].resource, instanceID) {

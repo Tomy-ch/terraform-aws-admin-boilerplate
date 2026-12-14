@@ -8519,25 +8519,30 @@ run "identity_center_policies" {
             "iam:UpdateRole",
             "iam:UpdateRoleDescription",
           ]
-          Resource = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-*"
+          Resource  = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-*"
+          Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] } }
         },
         {
           Sid      = "AttachIdentityCenterRolePolicies"
           Effect   = "Allow"
           Action   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
           Resource = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-*"
-          Condition = { ArnEquals = { "iam:PolicyARN" = [
-            "arn:aws:iam::aws:policy/ReadOnlyAccess",
-            "arn:aws:iam::aws:policy/job-function/Billing",
-            "arn:aws:iam::aws:policy/AWSSupportAccess",
-            "arn:aws:iam::aws:policy/AdministratorAccess",
-          ] } }
+          Condition = {
+            "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] }
+            ArnEquals = { "iam:PolicyARN" = [
+              "arn:aws:iam::aws:policy/ReadOnlyAccess",
+              "arn:aws:iam::aws:policy/job-function/Billing",
+              "arn:aws:iam::aws:policy/AWSSupportAccess",
+              "arn:aws:iam::aws:policy/AdministratorAccess",
+            ] }
+          }
         },
         {
-          Sid      = "ManageIdentityCenterSamlProvider"
-          Effect   = "Allow"
-          Action   = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
-          Resource = "arn:aws:iam::123456789012:saml-provider/AWSSSO_*_DO_NOT_DELETE"
+          Sid       = "ManageIdentityCenterSamlProvider"
+          Effect    = "Allow"
+          Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
+          Resource  = "arn:aws:iam::123456789012:saml-provider/AWSSSO_*_DO_NOT_DELETE"
+          Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] } }
         },
         { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
         { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },

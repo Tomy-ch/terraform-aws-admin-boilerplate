@@ -248,13 +248,18 @@ var (
 		"apply-identity arn:aws:sso:::account/000000000000: 1 件が implicitDeny",
 		"apply-identity $icins: 3 件が allowed",
 		"apply-identity *: 3 件が allowed",
-		"apply-identity $icrole: 9 件が allowed",
-		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess]: 2 件が allowed",
-		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/ReadOnlyAccess]: 1 件が allowed",
-		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/IAMFullAccess]: 1 件が implicitDeny",
-		"apply-identity $icother: 2 件が implicitDeny",
-		"apply-identity $icsaml: 3 件が allowed",
-		"apply-identity $icsaml: 1 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com]: 9 件が allowed",
+		"apply-identity $icrole: 9 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=cloudformation.amazonaws.com; aws:ViaAWSService=true]: 2 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess]: 2 件が allowed",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/ReadOnlyAccess]: 1 件が allowed",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/IAMFullAccess]: 1 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=cloudformation.amazonaws.com; aws:ViaAWSService=true; iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess]: 2 件が implicitDeny",
+		"apply-identity $icother [aws:CalledVia=sso.amazonaws.com]: 2 件が implicitDeny",
+		"apply-identity $icsaml [aws:CalledVia=sso.amazonaws.com]: 3 件が allowed",
+		"apply-identity $icsaml: 3 件が implicitDeny",
+		"apply-identity $icsaml [aws:CalledVia=cloudformation.amazonaws.com; aws:ViaAWSService=true]: 2 件が implicitDeny",
+		"apply-identity $icsaml [aws:CalledVia=sso.amazonaws.com]: 1 件が implicitDeny",
 	}
 	permSLRDescs = []string{
 		"apply-identity $slr [iam:AWSServiceName=management.chatbot.amazonaws.com]: 1 件が allowed",
@@ -390,7 +395,7 @@ var (
 const (
 	// permissions の件数。条件つきの確認の有無で変わる。
 	permissionsBase     = 180
-	identityCenterGated = 38
+	identityCenterGated = 43
 	// governance-4 が付いていないときだけ評価する行の数と、付き方を決められないときの注記。
 	keyPropertyRows      = 2
 	keyPropertyGated     = 2
@@ -686,13 +691,18 @@ var permRowActions = []string{
 	"sso:CreateAccountAssignment",
 	"sso:DescribeAccountAssignmentCreationStatus sso:DescribeAccountAssignmentDeletionStatus sso:DescribePermissionSetProvisioningStatus",
 	"sso:PutPermissionsPolicy iam:ListRoles iam:ListPolicies",
+	"iam:CreateRole iam:DeleteRole iam:DeleteRolePolicy iam:GetRole iam:ListAttachedRolePolicies iam:ListRolePolicies iam:PutRolePolicy iam:UpdateRole iam:UpdateRoleDescription ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	"iam:CreateRole iam:DeleteRole iam:DeleteRolePolicy iam:GetRole iam:ListAttachedRolePolicies iam:ListRolePolicies iam:PutRolePolicy iam:UpdateRole iam:UpdateRoleDescription",
-	"iam:AttachRolePolicy iam:DetachRolePolicy ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
-	"iam:AttachRolePolicy ; iam:PolicyARN = arn:aws:iam::aws:policy/ReadOnlyAccess (string)",
-	"iam:AttachRolePolicy ; iam:PolicyARN = arn:aws:iam::aws:policy/IAMFullAccess (string)",
-	"iam:CreateRole iam:PutRolePolicy",
+	"iam:CreateRole iam:PutRolePolicy ; aws:CalledVia = cloudformation.amazonaws.com (stringList) ; aws:ViaAWSService = true (boolean)",
+	"iam:AttachRolePolicy iam:DetachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
+	"iam:AttachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/ReadOnlyAccess (string)",
+	"iam:AttachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/IAMFullAccess (string)",
+	"iam:AttachRolePolicy iam:DetachRolePolicy ; aws:CalledVia = cloudformation.amazonaws.com (stringList) ; aws:ViaAWSService = true (boolean) ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
+	"iam:CreateRole iam:PutRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList)",
+	"iam:CreateSAMLProvider iam:GetSAMLProvider iam:UpdateSAMLProvider ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	"iam:CreateSAMLProvider iam:GetSAMLProvider iam:UpdateSAMLProvider",
-	"iam:DeleteSAMLProvider",
+	"iam:CreateSAMLProvider iam:UpdateSAMLProvider ; aws:CalledVia = cloudformation.amazonaws.com (stringList) ; aws:ViaAWSService = true (boolean)",
+	"iam:DeleteSAMLProvider ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	// Chatbot の service-linked role
 	"iam:CreateServiceLinkedRole ; iam:AWSServiceName = management.chatbot.amazonaws.com (string)",
 	"iam:CreateServiceLinkedRole ; iam:AWSServiceName = config.amazonaws.com (string)",
