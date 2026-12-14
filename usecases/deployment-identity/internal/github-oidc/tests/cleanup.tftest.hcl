@@ -79,6 +79,32 @@ run "cleanup_role_in_sandbox" {
     error_message = "掃除の role の Allow の Resource が、複製の名前の形・この region の鍵と alias・共有の parameter の外を含みます。"
   }
 
+  # S3 の3文は、決定13 の例外表の行の組に一致する。object の文は、ほかの Bucket の同じ形の key に当たらないようアカウントで限る。
+  assert {
+    condition = jsonencode([for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st if contains(["ReadReplicaBuckets", "RemoveReplicaBuckets", "RemoveReplicaObjects"], st.Sid)]) == jsonencode([
+      {
+        Sid      = "ReadReplicaBuckets"
+        Effect   = "Allow"
+        Action   = ["s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketTagging", "s3:ListBucket", "s3:ListBucketVersions"]
+        Resource = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an"]
+      },
+      {
+        Sid      = "RemoveReplicaBuckets"
+        Effect   = "Allow"
+        Action   = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketLogging"]
+        Resource = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an"]
+      },
+      {
+        Sid       = "RemoveReplicaObjects"
+        Effect    = "Allow"
+        Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Resource  = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an/*"]
+        Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
+      },
+    ])
+    error_message = "掃除の role の S3 の3文が、決定13 の例外表の組（Action・複製の Bucket の名前の形・object のアカウントの条件）と一致しません。"
+  }
+
   assert {
     condition = toset(flatten([
       for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st.Resource if st.Sid == "DeleteReplicaAliases"

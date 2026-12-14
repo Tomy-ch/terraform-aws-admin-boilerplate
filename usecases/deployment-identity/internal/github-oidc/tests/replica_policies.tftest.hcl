@@ -638,7 +638,7 @@ run "replica_policies_in_sandbox" {
         {
           Sid       = "ManageAuditReplicaBuckets"
           Effect    = "Allow"
-          Action    = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:TagResource"]
+          Action    = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
           Resource  = ["arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an", "arn:aws:s3:::itae*-sandbox-audit-cfg-111111111111-ap-northeast-1-an"]
           Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
         },
@@ -647,6 +647,10 @@ run "replica_policies_in_sandbox" {
           Effect   = "Allow"
           Action   = "s3:AllowVendedLogDeliveryForResource"
           Resource = ["arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an", "arn:aws:s3:::itae*-sandbox-audit-cfg-111111111111-ap-northeast-1-an"]
+          Condition = {
+            StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
+            ArnLike      = { "s3:deliverySourceArn" = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log"] }
+          }
         },
         {
           Sid       = "ConfigureAuditReplicaVault"
@@ -2175,6 +2179,15 @@ run "ops_notification_in_aws_cn" {
       ]
     )
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
+  }
+
+  # 配送の許可の条件の ARN も、partition と region に従う。
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence"].policy).Statement : s.Condition if s.Sid == "AllowAuditReplicaLogDelivery"] == [{
+      StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
+      ArnLike      = { "s3:deliverySourceArn" = ["arn:aws-cn:logs:cn-north-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws-cn:logs:cn-north-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log"] }
+    }]
+    error_message = "aws-cn の instance の配送の許可の条件が、aws-cn と cn-north-1 の配送元の ARN になっていません。"
   }
 
   assert {
