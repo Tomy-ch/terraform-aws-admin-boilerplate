@@ -57,3 +57,8 @@ output "service_role_arns" {
   description = "サービス基盤のリポジトリの CI の4つの role の ARN（plan・backend・resource・unlock）。plan・backend・unlock を state-backend の service.role_arns に渡し、払い出す鍵の Key Policy が role の作成を待つ依存を残す。provision_service が false なら null。"
   value       = module.github_oidc.service_role_arns
 }
+
+output "organization_policy_attach_role_arn" {
+  description = "組織の policy を付け外す role（apply-identity）の ARN。その権限を持つ統制の policy の本文の更新と role への付与の後に決まる。`organization` が null なら null。`organization-baseline` の `organization_policy_attach_role_arn` に渡す。"
+  value       = module.github_oidc.organization_policy_attach_role_arn
+}

@@ -12,3 +12,8 @@ output "publisher_role_arn" {
   value      = local.publisher_arn
   depends_on = [aws_iam_role.publisher, aws_iam_role_policy.publisher]
 }
+
+output "kms_key_arn" {
+  description = "repository の暗号化の鍵の ARN（encryption_configuration の kms_key）。"
+  value       = one(aws_ecr_repository.this.encryption_configuration).kms_key
+}

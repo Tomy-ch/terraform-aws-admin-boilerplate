@@ -162,6 +162,27 @@ run "organization_wiring" {
     }
     error_message = "organization の OU・管理アカウントとメンバー・policy の ARN が、内部の module の read-3 へ渡っていません。"
   }
+
+  assert {
+    condition     = output.organization_policy_attach_role_arn == "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity" && output.organization_policy_attach_role_arn == output.apply_identity_role_arn
+    error_message = "organization_policy_attach_role_arn が、apply-identity の role の ARN を返していません。"
+  }
+}
+
+run "organization_policy_attach_role_arn_null_outside_admin" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = output.organization_policy_attach_role_arn == null
+    error_message = "organization が null なのに、organization_policy_attach_role_arn が null ではありません。"
+  }
 }
 
 run "ec2_report_manage_role_arn_null_without_input" {
