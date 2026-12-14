@@ -123,8 +123,9 @@ module "deployment_identity_sandbox" {
     aws = aws.sandbox
   }
 
-  project = "tabp"
-  env     = "sandbox"
+  project                     = "tabp"
+  env                         = "sandbox"
+  image_registry_repositories = ["app"]
   github = {
     owner         = "Tomy-ch"
     owner_id      = "182787471"
@@ -155,8 +156,9 @@ module "deployment_identity_dev" {
     aws = aws.dev
   }
 
-  project = "tabp"
-  env     = "dev"
+  project                     = "tabp"
+  env                         = "dev"
+  image_registry_repositories = ["app"]
   github = {
     owner         = "Tomy-ch"
     owner_id      = "182787471"
@@ -188,8 +190,9 @@ module "deployment_identity_stg" {
     aws = aws.stg
   }
 
-  project = "tabp"
-  env     = "stg"
+  project                     = "tabp"
+  env                         = "stg"
+  image_registry_repositories = ["app"]
   github = {
     owner         = "Tomy-ch"
     owner_id      = "182787471"
@@ -220,8 +223,9 @@ module "deployment_identity_prd" {
     aws = aws.prd
   }
 
-  project = "tabp"
-  env     = "prd"
+  project                     = "tabp"
+  env                         = "prd"
+  image_registry_repositories = ["app"]
   github = {
     owner         = "Tomy-ch"
     owner_id      = "182787471"
