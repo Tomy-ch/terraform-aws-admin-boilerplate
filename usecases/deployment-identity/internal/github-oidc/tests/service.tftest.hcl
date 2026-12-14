@@ -852,7 +852,6 @@ run "service_ci_roles" {
             StringLike   = { "kms:EncryptionContext:aws:s3:arn" = c[1] }
           }
       })],
-      # 資源の role の boundary だけが、共有鍵の ECR 経由の読み取りと grant の作成の上限を持つ（deployment-identity/ADR-0003 決定4）。
       k == "resource" ? [
         jsonencode({ Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" } } }),
         jsonencode({ Effect = "Allow", Action = "kms:CreateGrant", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:GrantIsForAWSResource" = "true" } } }),
