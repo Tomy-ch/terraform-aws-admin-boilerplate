@@ -9,14 +9,52 @@
     "workload_bound": {
       "security-tooling": "security"
     },
-    "shared_locals": {
-      "dirs": [
-        "env/log-archive",
-        "env/log-archive/identity"
-      ],
-      "names": {
-        "config_source_envs": "env_list"
+    "shared_locals": [
+      {
+        "dirs": [
+          "env/log-archive",
+          "env/log-archive/identity"
+        ],
+        "names": {
+          "config_source_envs": "env_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/dev",
+          "env/dev/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/prd",
+          "env/prd/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/sandbox",
+          "env/sandbox/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/stg",
+          "env/stg/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
       }
-    }
+    ]
   }
 }

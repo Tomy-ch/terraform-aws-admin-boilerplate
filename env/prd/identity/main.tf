@@ -2,6 +2,9 @@
 locals {
   project = "tabp"
   env     = "prd"
+  # image-registry の repository の論理名。workload root（env/prd/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が
+  # 一致を見る（deployment-identity/ADR-0201 決定13）。
+  image_registry_repositories = ["app"]
 }
 
 module "state_backend" {
@@ -43,6 +46,8 @@ module "deployment_identity" {
   break_glass_arns        = [local.break_glass_arn]
   management_account_id   = data.aws_organizations_organization.this.master_account_id
   log_archive_account_id  = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
+
+  image_registry_repositories = local.image_registry_repositories
 }
 
 # repository-wide/ADR-0605 決定1。

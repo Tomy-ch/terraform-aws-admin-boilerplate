@@ -154,3 +154,15 @@ variable "audit_evidence_sources" {
   })
   default = null
 }
+
+variable "image_registry_repositories" {
+  description = "image-registry の repository の論理名の集合。repository と push の role の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。"
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
+  }
+}
