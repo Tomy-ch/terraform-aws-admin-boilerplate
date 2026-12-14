@@ -34,6 +34,7 @@ variables {
   ]
   state_keys                              = ["service/terraform.tfstate", "image-registry/terraform.tfstate"]
   break_glass_role_arn                    = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"
+  provisioning_grant                      = "tabp-ci-apply-identity-20261214000000000000000001"
   output_reader_permission_set_name       = "tabp-terraform-plan"
   state_noncurrent_version_retention_days = 90
   plan_output_retention_days              = 30

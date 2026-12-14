@@ -1338,7 +1338,7 @@ run "no_provision_service_outputs" {
   }
 
   assert {
-    condition     = output.service_role_arns == null && output.service_handoff == null
+    condition     = output.service_role_arns == null && output.service_handoff == null && output.service_provisioning_grant == null
     error_message = "provision_service が false で、サービス基盤の CI の role か引き渡しの値が出力にあります。"
   }
 }

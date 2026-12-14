@@ -15,6 +15,7 @@ module "s3" {
   source = "../../../../modules/s3"
 
   name                              = "${local.name_prefix}-tfstate"
+  create_after                      = var.provisioning_grant
   noncurrent_version_retention_days = var.state_noncurrent_version_retention_days
   kms_key_arn                       = aws_kms_key.state.arn
 
@@ -29,6 +30,7 @@ module "plan_output" {
   source = "../plan-output"
 
   name           = "${local.name_prefix}-tfplan"
+  create_after   = var.provisioning_grant
   retention_days = var.plan_output_retention_days
   kms_key_arn    = aws_kms_key.output.arn
   writers = [
@@ -41,6 +43,7 @@ module "apply_output" {
   source = "../plan-output"
 
   name           = "${local.name_prefix}-tfapply"
+  create_after   = var.provisioning_grant
   retention_days = var.plan_output_retention_days
   kms_key_arn    = aws_kms_key.output.arn
   writers        = [{ role_arn = var.service_role_arns.backend, key_prefix = "apply/" }]

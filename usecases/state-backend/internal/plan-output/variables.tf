@@ -59,3 +59,9 @@ variable "writers" {
     error_message = "writers の key_prefix は空か、/ で終わる接頭辞にしてください。/ で始めず、ワイルドカード（* と ?）と IAM の policy 変数の文字（$ と { と }）を含めず、空の区切り（//）を作らないでください。"
   }
 }
+
+variable "create_after" {
+  description = "Bucket の作成をその後に置く識別子（作成の権限の付与など）。null なら待たない。"
+  type        = string
+  default     = null
+}

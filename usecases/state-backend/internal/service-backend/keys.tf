@@ -122,6 +122,8 @@ locals {
 }
 
 resource "aws_kms_key" "state" {
+  depends_on = [var.provisioning_grant]
+
   description                        = "${local.name_prefix}-tfstate"
   key_usage                          = "ENCRYPT_DECRYPT"
   customer_master_key_spec           = "SYMMETRIC_DEFAULT"
@@ -148,6 +150,8 @@ resource "aws_kms_key" "state" {
 }
 
 resource "aws_kms_key" "output" {
+  depends_on = [var.provisioning_grant]
+
   description                        = "${local.name_prefix}-tfoutput"
   key_usage                          = "ENCRYPT_DECRYPT"
   customer_master_key_spec           = "SYMMETRIC_DEFAULT"

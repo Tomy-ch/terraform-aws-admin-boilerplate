@@ -34,6 +34,12 @@ override_resource {
   values = { arn = "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-unlock-boundary" }
 }
 
+override_resource {
+  target          = aws_iam_role_policy_attachment.service_manage[0]
+  override_during = plan
+  values          = { id = "tabp-dev-ci-apply-identity-20261214000000000000000001" }
+}
+
 variables {
   replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
   name_prefix                  = "tabp-dev"
@@ -660,6 +666,12 @@ run "no_service_when_not_provisioned_in_dev" {
 
 run "service_ci_roles" {
   command = plan
+
+  # 付与の識別子を出力し、state-backend が鍵と Bucket の作成をその後に置けるようにする（state-backend/ADR-0002 決定6）。
+  assert {
+    condition     = output.service_provisioning_grant == aws_iam_role_policy_attachment.service_manage[0].id && output.service_provisioning_grant == "tabp-dev-ci-apply-identity-20261214000000000000000001"
+    error_message = "払い出しの管理の policy の付与の識別子が出力されていません。"
+  }
 
   assert {
     condition = { for k, r in aws_iam_role.service : k => [r.name, r.permissions_boundary, r.max_session_duration] } == {
