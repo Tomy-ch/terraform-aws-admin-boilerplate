@@ -7101,6 +7101,118 @@ run "log_alarms_without_guardduty_accounts_in_log_archive" {
     error_message = "GuardDuty の finding の所属アカウントが無い log-archive の alarm の Resource が、保管の途絶と Config の複製の3つの alarm になっていません。"
   }
 }
+
+# 所属アカウントを外す第1段。外す ID を retiring に移しても、alarm の権限は外す前と同じ完全な ARN の集合に保つ（決定13）。
+run "log_alarms_before_retiring_in_log_archive" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
+    state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn               = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn       = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
+  }
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+}
+
+run "log_alarms_while_retiring_in_log_archive" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+    name_prefix                            = "tabp-log-archive"
+    env                                    = "log-archive"
+    audit_evidence_sources                 = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555"] }
+    state_bucket_arn                       = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
+    state_key_arn                          = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn                         = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn                 = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn                = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
+    bootstrap_read_role                    = null
+    bootstrap_member_account_ids           = {}
+    break_glass_arns                       = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
+    retiring_guardduty_finding_account_ids = ["666666666666"]
+  }
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+  assert {
+    condition     = jsondecode(output.workload_policies["apply-workload-3"]) == jsondecode(run.log_alarms_before_retiring_in_log_archive.workload_policies["apply-workload-3"]) && jsondecode(output.workload_policies["apply-workload-read-2"]) == jsondecode(run.log_alarms_before_retiring_in_log_archive.workload_policies["apply-workload-read-2"])
+    error_message = "所属アカウントを retiring に移した log-archive の Logs・alarm の文が、移す前と同じになっていません。"
+  }
+
+  assert {
+    condition     = contains(flatten([for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Resource if st.Sid == "ManageWorkloadAlarms"]), "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-666666666666-failed")
+    error_message = "retiring の ID の GuardDuty の複製の alarm の権限がありません。"
+  }
+}
+
+# 所属アカウントと外す途中の ID の和が16件でも、workload の頁は 6,144 文字に収まる（決定21）。
+run "log_alarms_length_with_many_accounts_in_log_archive" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+    name_prefix                            = "tabp-log-archive"
+    env                                    = "log-archive"
+    audit_evidence_sources                 = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = [for i in range(12) : format("%012d", i + 100)] }
+    state_bucket_arn                       = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
+    state_key_arn                          = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn                         = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn                 = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn                = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
+    bootstrap_read_role                    = null
+    bootstrap_member_account_ids           = {}
+    break_glass_arns                       = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
+    retiring_guardduty_finding_account_ids = [for i in range(4) : format("%012d", i + 200)]
+  }
+
+  override_data {
+    target = data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+  assert {
+    condition     = length(aws_iam_policy.workload_3.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144
+    error_message = "所属アカウントと外す途中の ID の和が16件のとき、workload-3 か workload-read-2 が 6,144 文字を超えます。"
+  }
+}
 run "storage_permissions_in_dev" {
   command = plan
 
