@@ -26,7 +26,7 @@ decl := {
 		"apply_identity_role": {"policy": ai_inline, "managed_policies": [gov, gov2, gov5, gov6, read3]},
 		"plan_role": {"policy": plan_inline, "managed_policies": [read3]},
 		"module": "module.deployment_identity.",
-		"organization_policies": {"structure": gov5, "policies": gov6, "delegated_admin": gov2, "policy_types": ["service_control_policy"]},
+		"organization_policies": {"structure": gov5, "policies": gov6, "delegated_admin": gov2, "policy_types": ["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY"]},
 		"policy_structures": {"structure": structures, "policies": {"governance_5": {"address": gov5}, "governance_6": {"address": gov6}}},
 	},
 }
@@ -128,16 +128,78 @@ test_violation_policy_pattern_in_structure if {
 	has(p.deny, "[PLAN-DIORG-03]") with input as misplaced with data.policy_plan as decl
 }
 
-# 作成は、作った直後の pattern でも、完全な ARN でも、"*" でも与えない。
+create_stmt := {
+	"Sid": "CreateOrganizationPolicies", "Effect": "Allow", "Action": "organizations:CreatePolicy",
+	"Resource": [concat("", [pre, "policy/o-exampleorg1/*/p-*"])],
+	"Condition": {"StringEquals": {"organizations:PolicyType": ["RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]}, "Null": {"aws:TagKeys": "true"}},
+}
+
+# object.union は入れ子の object を併せるので、欄を置き換えるときは先に外す。
+with_field(k, v) := object.union(object.remove(create_stmt, [k]), {k: v})
+
+# 決定4 の組の作成の文は、-03・-05 のどちらでも落ちない。
+test_pass_create_policy if {
+	created := world(ok_structure, array.concat(ok_policies, [create_stmt]), ok_delegated, ok_read, [stmt("Core", "iam:GetRole", ["arn:aws:iam::123456789012:role/x"])])
+	count(p.deny) == 0 with input as created with data.policy_plan as decl
+}
+
+# 組の外の作成の文は、どの欄が外れても -05 で落とす。
 test_violation_create_policy if {
-	every r in [
-		concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"]),
-		concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-00000001"]),
-		"*",
+	every c in [
+		with_field("Resource", [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-*"])]),
+		with_field("Resource", [concat("", [pre, "policy/o-exampleorg1/service_control_policy/p-00000001"])]),
+		with_field("Resource", "*"),
+		with_field("Resource", [concat("", [pre, "policy/o-*/*/p-*"])]),
+		with_field("Resource", [concat("", [pre, "policy/o-exampleorg1/*/p-*"]), "*"]),
+		with_field("Resource", ["arn:aws:organizations::210987654321:policy/o-exampleorg1/*/p-*"]),
+		object.remove(create_stmt, ["Condition"]),
+		with_field("Condition", {"StringEquals": {"organizations:PolicyType": ["SERVICE_CONTROL_POLICY"]}}),
+		with_field("Condition", {"Null": {"aws:TagKeys": "true"}}),
+		with_field("Condition", {"StringEquals": {"organizations:PolicyType": ["SERVICE_CONTROL_POLICY", "BACKUP_POLICY"]}, "Null": {"aws:TagKeys": "true"}}),
+		with_field("Condition", {"StringEquals": {"organizations:PolicyType": []}, "Null": {"aws:TagKeys": "true"}}),
+		with_field("Condition", {"StringLike": {"organizations:PolicyType": ["SERVICE_CONTROL_POLICY"]}, "Null": {"aws:TagKeys": "true"}}),
+		with_field("Condition", {"StringEquals": {"organizations:PolicyType": ["SERVICE_CONTROL_POLICY"]}, "Null": {"aws:TagKeys": "false"}}),
+		with_field("Condition", {"StringEquals": {"organizations:PolicyType": ["SERVICE_CONTROL_POLICY"], "aws:ResourceTag/x": "y"}, "Null": {"aws:TagKeys": "true"}}),
+		with_field("Action", ["organizations:CreatePolicy", "organizations:UpdatePolicy"]),
+		with_field("Action", ["organizations:CreatePolicy", "s3:GetObject"]),
 	] {
-		created := world(ok_structure, array.concat(ok_policies, [stmt("CreateOrganizationPolicies", "organizations:CreatePolicy", [r])]), ok_delegated, ok_read, [])
+		created := world(ok_structure, array.concat(ok_policies, [c]), ok_delegated, ok_read, [])
 		has(p.deny, "[PLAN-DIORG-05]") with input as created with data.policy_plan as decl
 	}
+}
+
+# Action の要素が文字列でないものを混ぜた文も、NotAction の Allow（Action の併記の有無によらず）も落とす。
+test_violation_create_policy_action_shape if {
+	every c in [
+		with_field("Action", ["organizations:CreatePolicy", null]),
+		object.union(create_stmt, {"NotAction": ["s3:GetObject"]}),
+		object.union(object.remove(create_stmt, ["Action"]), {"NotAction": ["s3:GetObject"]}),
+	] {
+		has(p.deny, "[PLAN-DIORG-05]") with input as world(ok_structure, array.concat(ok_policies, [c]), ok_delegated, ok_read, []) with data.policy_plan as decl
+	}
+}
+
+# 作成を名指して除く NotAction の Allow は、-05 で落とさない。
+test_pass_not_action_excluding_create if {
+	excl := {"Sid": "X", "Effect": "Allow", "NotAction": ["organizations:CreatePolicy", "organizations:*"], "Resource": "arn:aws:iam::123456789012:role/x"}
+	not has(p.deny, "[PLAN-DIORG-05]") with input as world(ok_structure, ok_policies, ok_delegated, ok_read, [excl]) with data.policy_plan as decl
+}
+
+# 本文が plan で決まらず構造を読むとき、作成の文の Resource に決まらない要素が残れば落とす。
+test_violation_create_policy_unknown_resource if {
+	every c in [
+		[[null], {"Statement": [{}, {}, {"Resource": [true]}]}],
+		[[concat("", [pre, "policy/o-exampleorg1/*/p-*"]), null], {"Statement": [{}, {}, {"Resource": [false, true]}]}],
+	] {
+		body := {"Version": "2012-10-17", "Statement": array.concat(ok_policies, [with_field("Resource", c[0])])}
+		has(p.deny, "[PLAN-DIORG-05]") with input as world6(body, c[1]) with data.policy_plan as decl
+	}
+}
+
+# 正しい作成の文でも、-governance-6 の外の policy や plan の role に置けば落とす。
+test_violation_create_policy_elsewhere if {
+	has(p.deny, "[PLAN-DIORG-05]") with input as world(array.concat(ok_structure, [create_stmt]), ok_policies, ok_delegated, ok_read, []) with data.policy_plan as decl
+	has(p.deny, "[PLAN-DIORG-05]") with input as world(ok_structure, ok_policies, ok_delegated, ok_read, [create_stmt]) with data.policy_plan as decl
 }
 
 # 作った policy の読み戻しの組に作成を足すと、pattern の組からも外れる。
