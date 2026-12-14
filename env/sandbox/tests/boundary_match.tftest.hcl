@@ -36,8 +36,18 @@ run "sender" {
   }
 
   variables {
-    project = "tabp"
-    env     = "sandbox"
+    provision_service = true
+    service = {
+      github           = { owner = "Tomy-ch", owner_id = "182787471", repository = "terraform-aws-service-boilerplate", repository_id = "1494671082" }
+      bucket_names     = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }
+      key_alias_names  = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }
+      contract_version = "1"
+      state_keys       = ["service/terraform.tfstate"]
+      registry_project = "tasbp"
+    }
+    service_state_key_arn = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
+    project               = "tabp"
+    env                   = "sandbox"
     github = {
       owner         = "Tomy-ch"
       owner_id      = "182787471"

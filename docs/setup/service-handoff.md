@@ -18,12 +18,13 @@ dev・stg・prd・sandbox の identity root が払い出した値を、サービ
 
 ## 2. 設定完了後の状態
 
-- 受け側の3つの environment のそれぞれに、次の5つの secret が在り、今回の書き込みで更新されている
+- 受け側の3つの environment のそれぞれに、次の secret（plan と unlock は5つ、apply は `AWS_RESOURCE_ROLE_ARN` を加えた6つ）が在り、今回の書き込みで更新されている
 
   | secret | 値 |
   | --- | --- |
   | `AWS_ACCOUNT_ID` | 対象のアカウントの ID |
-  | `AWS_ROLE_ARN` | その environment の役割（plan・apply・unlock）の CI の role の ARN |
+  | `AWS_ROLE_ARN` | plan と unlock ではその役割の CI の role の ARN、apply では backend の role の ARN |
+  | `AWS_RESOURCE_ROLE_ARN` | apply だけに置く。資源の role（resource）の ARN |
   | `TF_STATE_BUCKET` | 払い出した state Bucket の名前 |
   | `TF_STATE_KEY_ARN` | state の鍵の ARN |
   | `SERVICE_CONTRACT_VERSION` | 払い出しの契約の版 |
@@ -40,10 +41,10 @@ dev・stg・prd・sandbox の identity root が払い出した値を、サービ
    make setup-service-handoff-set PROFILE=<その env のアカウントの profile> ENV=<env> REPO=<owner>/<受け側のリポジトリ>
    ```
 
-   - 入口は、資格情報のアカウントの契約の parameter を読み、値の形と互いの一致を検める。アカウント ID が12桁であること、3つの role の ARN が同じアカウントと partition の IAM role で、名前がそれぞれ `-<env>-ci-service-<役割>` で終わること、鍵の ARN が同じアカウントの KMS の鍵であること、Bucket の名前がその env の払い出しの state Bucket の名前（鍵と同じアカウントと region、63 字以内）であること、版が正の整数であること。parameter のアカウントが資格情報のアカウントと違えば、書かずに止まる
+   - 入口は、資格情報のアカウントの契約の parameter を読み、値の形と互いの一致を検める。アカウント ID が12桁であること、4つの role（plan・backend・resource・unlock）の ARN が同じアカウントと partition の IAM role で、名前がそれぞれ `-<env>-ci-service-<役割>` で終わること、鍵の ARN が同じアカウントの KMS の鍵であること、Bucket の名前がその env の払い出しの state Bucket の名前（鍵と同じアカウントと region、63 字以内）であること、版が正の整数であること。parameter のアカウントが資格情報のアカウントと違えば、書かずに止まる
    - 書く前に、宛先のリポジトリと environment と secret の名前、アカウント ID の末尾4桁を出し、project の名前の入力を求める
-   - 15 件を1件ずつ置き、置くたびに更新の時刻が進んだことを読み直して `✅`・`❌` で出す。1件が落ちても残りを試し、落ちた件数で失敗する。出すのは environment と secret の名前と成否だけで、値と gh の出力を出さない
-   - 15 件すべてを確かめられたときだけ、最後に確認の基準の時刻を出す。置いた secret の GitHub の側の更新の時刻のうち最も早いもので、手元の時計に依らない。3.2 で使う。1件でも落ちたら基準の時刻を出さないので、原因を直して 3.1 をやり直す
+   - 16 件を1件ずつ置き、置くたびに更新の時刻が進んだことを読み直して `✅`・`❌` で出す。1件が落ちても残りを試し、落ちた件数で失敗する。出すのは environment と secret の名前と成否だけで、値と gh の出力を出さない
+   - 16 件すべてを確かめられたときだけ、最後に確認の基準の時刻を出す。置いた secret の GitHub の側の更新の時刻のうち最も早いもので、手元の時計に依らない。3.2 で使う。1件でも落ちたら基準の時刻を出さないので、原因を直して 3.1 をやり直す
 
 ### 3.2 置いたことを確かめる
 
@@ -53,5 +54,5 @@ dev・stg・prd・sandbox の identity root が払い出した値を、サービ
    make setup-service-handoff-check PROFILE=<その env のアカウントの profile> ENV=<env> REPO=<owner>/<受け側のリポジトリ> SINCE=<3.1 が出した基準の時刻>
    ```
 
-   - 3つの environment のそれぞれに5つの secret が在り、どれも `SINCE` 以後に更新されていることを確かめる
-   - secret の値は GitHub から読めないので、値の一致は確かめない。受け側の CI は認証の後に照合する（repository-wide/ADR-0605 決定9）。plan と apply は5つの値を契約の parameter の役割ごとの値と比べ、lock の解除はアカウント ID だけを比べる
+   - 3つの environment のそれぞれに、管理する secret（apply は6つ、ほかは5つ）が在り、どれも `SINCE` 以後に更新されていることを確かめる
+   - secret の値は GitHub から読めないので、値の一致は確かめない。受け側の CI は認証の後に照合する（repository-wide/ADR-0605 決定9）。照合の範囲は同 決定9 が持つ

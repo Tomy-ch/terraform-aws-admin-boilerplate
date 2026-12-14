@@ -417,6 +417,47 @@ test_violation_service_read_policy_undeclared if {
 	not env_only_well_formed(object.union(object.remove(data.policy_plan.deployment_identity, ["service_read_policy"]), {"env_only_policies": {"dev": [service_read]}}))
 }
 
+# 払い出しの CI の boundary も、deployment_identity.service_boundary_policies に宣言したときだけ env に限れる。
+service_boundary := sprintf("%saws_iam_policy.service_boundary[\"backend\"]", [g])
+
+service_boundaries := [sprintf("%saws_iam_policy.service_boundary[\"%s\"]", [g, r]) | some r in ["plan", "backend", "resource", "unlock"]]
+
+test_pass_service_boundary_policy_limited_to_env if {
+	env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [service_boundary]}, "service_boundary_policies": service_boundaries}))
+}
+
+test_violation_service_boundary_policy_undeclared if {
+	not env_only_well_formed(object.union(object.remove(data.policy_plan.deployment_identity, ["service_boundary_policies"]), {"env_only_policies": {"dev": [service_boundary]}}))
+}
+
 test_violation_service_read_policy_other_address if {
 	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [sprintf("%saws_iam_policy.manage", [g])]}, "service_read_policy": service_read}))
+}
+
+service_boundary_decl := object.union(env_decl({"dev": service_boundaries}), {
+	"customer_managed_policies": array.concat(declared, [sprintf("%saws_iam_policy.service_boundary", [g])]),
+	"service_boundary_policies": service_boundaries,
+})
+
+service_boundary_rcs := array.concat(valid, [policy(sprintf("service_boundary[\"%s\"]", [r])) | some r in ["plan", "backend", "resource", "unlock"]])
+
+test_pass_service_boundaries_in_their_env if {
+	count(env_messages(service_boundary_rcs, service_boundary_decl, "dev")) == 0
+}
+
+test_violation_service_boundary_missing_in_its_env if {
+	count(service_boundaries) == 4
+	every missing in service_boundaries {
+		rcs := [x | some x in service_boundary_rcs; x.address != missing]
+		fixture.has(sprintf("[PLAN-CMP-02] env dev に限った policy %s（deployment_identity.env_only_policies）が、この instance の入力にありません", [missing]), env_messages(rcs, service_boundary_decl, "dev"))
+	}
+}
+
+test_violation_service_boundary_outside_its_env if {
+	fixture.has(sprintf("[PLAN-CMP-02] p.json: %s は env [\"dev\"] に限った policy です", [service_boundaries[0]]), env_messages(service_boundary_rcs, service_boundary_decl, "security"))
+}
+
+test_violation_service_boundary_from_other_module if {
+	other := "module.deployment_identity.module.other.aws_iam_policy.service_boundary[\"plan\"]"
+	not env_only_well_formed(object.union(data.policy_plan.deployment_identity, {"env_only_policies": {"dev": [other]}, "service_boundary_policies": [other]}))
 }

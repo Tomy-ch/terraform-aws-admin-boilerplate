@@ -5,9 +5,10 @@ fx(name) := data.fixtures[name]
 
 fixture_decl := {
 	"management_env": "mgmt",
-	"usecases": {"b": "bootstrap", "c": "control"},
+	"usecases": {"b": "bootstrap", "b2": "bootstrap", "c": "control"},
 	"workload_bound": {"w": "mem"},
 	"shared_locals": {"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}},
+	"service_provisioning": {"envs": ["mem"], "backend": "b", "identity": "b2"},
 }
 
 ok_tree := fx("ok_tree")
@@ -152,10 +153,10 @@ without_path(paths, p) := [q | some q in paths; q != p]
 
 # module block の取り出しが0件になっても、独立の走査の件数と食い違って落ちる。
 test_RT002_deny_module_count_mismatch if {
-	counts := object.union(counts_of(ok_tree), {"env/mgmt/identity/main.tf": 3})
+	counts := object.union(counts_of(ok_tree), {"env/mgmt/identity/main.tf": 4})
 	msgs := denies_with(ok_tree, listed_of(ok_tree), counts, fixture_decl)
 	some m in with_id(msgs, "RT002")
-	contains(m, "env/mgmt/identity/main.tf の module block を 2 件読みましたが、独立の走査は 3 件です")
+	contains(m, "env/mgmt/identity/main.tf の module block を 3 件読みましたが、独立の走査は 4 件です")
 }
 
 test_RT002_deny_module_count_missing if {
@@ -238,7 +239,7 @@ test_RT001_deny_kind_not_string if {
 
 # 取り出しが空になっても allow のテストは通るので、ok_tree から読む数をここで固定する。
 test_RT002_allow_reads_every_module_and_backend if {
-	count(module_calls) == 4 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
+	count(module_calls) == 6 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
 	count(backends) == 3 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
 	count(roots) == 3 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
 	doc := fx("RT002_allow_reads_every_module_and_backend")
@@ -304,6 +305,15 @@ fixture_cases := {
 	"RT301_deny_duplicate_env",
 	"RT301_deny_wrong_type",
 	"RT002_allow_reads_every_module_and_backend",
+	"RT401_deny_provision_values",
+	"RT402_deny_names_not_from_backend",
+	"RT402_deny_no_service",
+	"RT402_deny_two_backends",
+	"RT402_deny_duplicate_item",
+	"RT402_deny_dynamic_key",
+	"RT402_deny_non_provisioning_root_missing_call",
+	"RT402_deny_provisioning_root_without_calls",
+	"svc_tree",
 	"RT002_deny_no_root",
 	"RT003_allow_override_outside_root",
 	"RT003_deny_override",
