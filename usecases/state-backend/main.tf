@@ -98,6 +98,8 @@ module "apply_output" {
 # サービス基盤のリポジトリへの払い出し（state-backend/ADR-0002 決定1・9）。置くかは provision_service だけで決め、service と
 # role の ARN に依らない。Bucket の名前の出力が role と鍵に依らずに決まり、deployment-identity がその名前から権限を組めるように
 # するため。置かないときは service が null なので、属性は splat で読む（置くときに在ることは variable の validation が持つ）。
+# provisioning_grant だけは、順序の識別子が届くことを conftest/hcl/resource_order が参照の形で見るので、直接読む（count が 0 の
+# とき module の入力は評価されない）。
 module "service_backend" {
   source = "./internal/service-backend"
   count  = var.provision_service ? 1 : 0
@@ -109,6 +111,7 @@ module "service_backend" {
   service_role_arns                       = one(var.service[*].role_arns)
   state_keys                              = one(var.service[*].state_keys)
   break_glass_role_arn                    = one(var.service[*].break_glass_role_arn)
+  provisioning_grant                      = var.service.provisioning_grant
   output_reader_permission_set_name       = var.output_reader_permission_set_name
   state_noncurrent_version_retention_days = var.state_noncurrent_version_retention_days
   plan_output_retention_days              = var.plan_output_retention_days

@@ -656,6 +656,25 @@ resource "aws_iam_role_policy_attachment" "service_read" {
   policy_arn = aws_iam_policy.service_read[0].arn
 }
 
+resource "aws_iam_policy" "service_manage" {
+  count = local.service_provisioned ? 1 : 0
+
+  name = local.service_manage_policy_name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.service_manage_statements
+  })
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+}
+
+resource "aws_iam_role_policy_attachment" "service_manage" {
+  count = local.service_provisioned ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.service_manage[0].arn
+}
+
 resource "aws_iam_role_policy_attachment" "plan_service_read" {
   count = local.service_provisioned ? 1 : 0
 
@@ -701,6 +720,7 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.plan_governance_read_2,
     aws_iam_role_policy_attachment.service_read,
     aws_iam_role_policy_attachment.plan_service_read,
+    aws_iam_role_policy_attachment.service_manage,
     aws_iam_role_policy_attachment.replica,
   ]
 }

@@ -1,0 +1,9 @@
+-- m/main.tf --
+variable "grant" {
+  type = string
+}
+
+module "s3" {
+  source       = "../other"
+  create_after = var.grant
+}

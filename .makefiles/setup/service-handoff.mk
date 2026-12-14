@@ -16,6 +16,6 @@ endef
 setup-service-handoff-set:
 	$(call SETUP_HANDOFF_RUN,service-handoff-set,)
 
-.PHONY: setup-service-handoff-check ## 受け側の3つの environment に、管理する5つの secret がそろい、set の基準の時刻以後に更新されたことを確かめる（PROFILE=<profile> ENV=<env> REPO=<owner>/<受け側のリポジトリ> SINCE=<set が出した基準の時刻>）
+.PHONY: setup-service-handoff-check ## 受け側の3つの environment に、管理する secret（apply は6つ、ほかは5つ）がそろい、set の基準の時刻以後に更新されたことを確かめる（PROFILE=<profile> ENV=<env> REPO=<owner>/<受け側のリポジトリ> SINCE=<set が出した基準の時刻>）
 setup-service-handoff-check:
 	$(call SETUP_HANDOFF_RUN,service-handoff-check,-since "$$SETUP_SINCE")

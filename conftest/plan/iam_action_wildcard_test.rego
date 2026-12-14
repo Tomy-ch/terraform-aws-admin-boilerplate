@@ -48,7 +48,6 @@ test_pass_specific_actions if {
 	count(p.deny) == 0 with input as fixture.plan([fixture.role_policy([fixture.allow(["s3:GetObject", "s3:PutObject"])])]) with data.policy_plan.resource_wildcard_actions as []
 }
 
-# ADR-0301 決定8 は Deny の wildcard と部分 wildcard を禁じない。
 test_pass_deny_wildcard_and_partial_wildcard if {
 	deny_all := {"Effect": "Deny", "Action": ["iam:*", "*"], "Resource": "*"}
 	count(p.deny) == 0 with input as fixture.plan([fixture.role_policy([deny_all, fixture.allow(["s3:Get*", "s3:Put*", "s3:?etObject"])])]) with data.policy_plan.resource_wildcard_actions as []
@@ -101,6 +100,53 @@ test_pass_crypto_via_service_in_declared_boundary if {
 	upper := object.union(object.remove(via_sns, ["Action"]), {"Action": ["KMS:Decrypt"]})
 	rc := fixture.doc("aws_iam_policy", boundary_address, "policy", {"Statement": [via_sns, upper]})
 	count(p.deny) == 0 with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as boundary_decl
+}
+
+# サービス基盤の CI の役割ごとの boundary（service_boundary_policies）も、S3 を経た暗号操作の上限だけを外す。
+service_boundary_address := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]"
+
+via_s3_service := {"Effect": "Allow", "Action": ["kms:Decrypt", "kms:GenerateDataKey"], "Resource": "arn:aws:kms:ap-northeast-1:123456789012:key/*", "Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::svc-tfstate/*"]}}}
+
+test_pass_crypto_via_s3_in_service_boundary if {
+	rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [via_s3_service]})
+	count(p.deny) == 0 with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
+}
+
+test_violation_crypto_in_service_boundary_without_via_service if {
+	rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [object.remove(via_s3_service, ["Condition"])]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
+}
+
+# 役割の key を持たない address（読み取りの policy など）を宣言に混ぜても、例外にならない。
+test_violation_crypto_in_service_boundary_declared_for_other_policy if {
+	other := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
+}
+
+# S3 のほかのサービスを経た暗号操作と、暗号化コンテキストを欠く文は外さない。
+test_violation_crypto_in_service_boundary_other_shapes if {
+	every s in [
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "sns.ap-northeast-1.amazonaws.com"}]),
+		json.patch(via_s3_service, [{"op": "remove", "path": "/Condition/StringLike"}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["*"]}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:Encrypt"]}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Resource", "value": "*"}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Resource", "value": ["arn:aws:kms:ap-northeast-1:123456789012:key/*"]}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": ["s3.ap-northeast-1.amazonaws.com"]}]),
+		json.patch(via_s3_service, [{"op": "add", "path": "/Condition/StringEquals/kms:CallerAccount", "value": "123456789012"}]),
+		json.patch(via_s3_service, [{"op": "add", "path": "/Condition/Bool", "value": {"aws:SecureTransport": "true"}}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": []}]),
+		json.patch(via_s3_service, [{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": ["arn:aws:s3:::svc-tfstate/*", "*"]}]),
+	] {
+		rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [s]})
+		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address]}
+	}
+}
+
+test_violation_crypto_in_undeclared_service_boundary if {
+	rc := fixture.doc("aws_iam_policy", service_boundary_address, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": []}
 }
 
 test_violation_crypto_in_boundary_without_via_service if {
@@ -353,16 +399,78 @@ test_violation_cross_account_key_readers_not_array_or_duplicated if {
 	] {
 		fixture.has(pr[1], p.deny) with input as fixture.plan([fixture.role_policy([fixture.allow("s3:GetObject")])]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.cross_account_key_readers as pr[0]
 	}
+
 	# 配列でない宣言では、宣言と同じ文も外さない。
 	rc := fixture.doc("aws_iam_role_policy", reader_address, "policy", {"Statement": [key_reader]})
 	msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.cross_account_key_readers as reader_decl[0]
 	count([m | some m in msgs; contains(m, "KMS の暗号操作 kms:decrypt")]) == 1
 }
 
-# 形の崩れた要素は、宣言の診断を出し、その要素で文を外さない。
 test_violation_malformed_element_does_not_exempt if {
 	rc := fixture.doc("aws_iam_role_policy", reader_address, "policy", {"Statement": [key_reader]})
 	msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.cross_account_key_readers as [{"address": reader_address, "sid": "DecryptArchiveViaS3", "x": 1}]
 	fixture.has("[PLAN-IAM-04] data.policy_plan.cross_account_key_readers[0]", msgs)
 	count([m | some m in msgs; contains(m, "KMS の暗号操作 kms:decrypt")]) == 1
+}
+
+test_violation_crypto_in_service_boundary_with_other_index if {
+	other := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"read\"]"
+	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
+}
+
+test_violation_crypto_in_service_boundary_outside_github_oidc if {
+	other := "module.state_backend.aws_iam_policy.service_boundary[\"plan\"]"
+	rc := fixture.doc("aws_iam_policy", other, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [other]}
+}
+
+resource_boundary_address := "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]"
+
+test_violation_s3_crypto_in_resource_boundary if {
+	rc := fixture.doc("aws_iam_policy", resource_boundary_address, "policy", {"Statement": [via_s3_service]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [resource_boundary_address]}
+}
+
+via_ecr_grant := {"Effect": "Allow", "Action": "kms:CreateGrant", "Resource": "arn:aws:kms:ap-northeast-1:123456789012:key/*", "Condition": {"StringEquals": {"kms:ViaService": "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner": "acmesvc"}, "Bool": {"kms:GrantIsForAWSResource": "true"}}}
+
+test_pass_ecr_grant_in_resource_boundary if {
+	rc := fixture.doc("aws_iam_policy", resource_boundary_address, "policy", {"Statement": [via_ecr_grant]})
+	count(p.deny) == 0 with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [resource_boundary_address]}
+}
+
+# 宣言に resource の boundary が無ければ、形の正しい文でも外さない。
+test_violation_ecr_grant_without_declaration if {
+	other_module := "module.state_backend.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]"
+	every c in [
+		[resource_boundary_address, []],
+		[resource_boundary_address, [service_boundary_address]],
+		[other_module, [other_module]],
+	] {
+		rc := fixture.doc("aws_iam_policy", c[0], "policy", {"Statement": [via_ecr_grant]})
+		msgs := p.deny with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": c[1]}
+		count([m | some m in msgs; startswith(m, "[PLAN-IAM-04]"); contains(m, c[0])]) > 0
+	}
+}
+
+test_violation_ecr_grant_outside_resource_boundary_or_other_shapes if {
+	every c in [
+		[service_boundary_address, via_ecr_grant],
+		[resource_boundary_address, object.remove(via_ecr_grant, ["Condition"])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "remove", "path": "/Condition/Bool"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "s3.ap-northeast-1.amazonaws.com"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Action", "value": ["kms:CreateGrant", "kms:Decrypt"]}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Resource", "value": "*"}])],
+		# 所有の tag の対が無いか、別の key か空の値。
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "remove", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:registry-owner"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "remove", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:registry-owner"}, {"op": "add", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:usecase", "value": "acmesvc"}])],
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Condition/StringEquals/aws:ResourceTag~1tabp:registry-owner", "value": ""}])],
+		# ECR の endpoint の region が鍵の region と違う。
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": "ecr.us-east-1.amazonaws.com"}])],
+		# 3つ目の条件の key がある。
+		[resource_boundary_address, json.patch(via_ecr_grant, [{"op": "add", "path": "/Condition/StringEquals/kms:CallerAccount", "value": "123456789012"}])],
+	] {
+		rc := fixture.doc("aws_iam_policy", c[0], "policy", {"Statement": [c[1]]})
+		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address, resource_boundary_address]}
+	}
 }

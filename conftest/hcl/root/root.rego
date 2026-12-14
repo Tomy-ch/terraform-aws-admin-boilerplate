@@ -74,6 +74,13 @@ declared := object.get(decl, "usecases", null)
 
 bound := object.get(decl, "workload_bound", null)
 
+provisioning := object.get(decl, "service_provisioning", null)
+
+provisioning_envs := {e | some e in provisioning.envs} if {
+	is_object(provisioning)
+	is_array(provisioning.envs)
+}
+
 artifact_kinds := {"bootstrap", "control"}
 
 default listed := set()
@@ -97,8 +104,8 @@ deny contains msg if {
 deny contains msg if {
 	is_object(raw_decl)
 	some k, _ in decl
-	not k in {"management_env", "usecases", "workload_bound", "shared_locals"}
-	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals だけ）", [k])
+	not k in {"management_env", "usecases", "workload_bound", "shared_locals", "service_provisioning"}
+	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals と service_provisioning だけ）", [k])
 }
 
 deny contains msg if {
@@ -188,6 +195,47 @@ deny contains msg if {
 	msg := sprintf("RT001 [宣言の形] %s を usecases と workload_bound の両方に宣言しています", [u])
 }
 
+# 払い出す env の根拠は deployment-identity/ADR-0003 決定9 と state-backend/ADR-0002 決定10。
+deny contains msg if {
+	is_object(raw_decl)
+	not is_object(provisioning)
+	msg := "RT001 [宣言の形] data.root_decl.service_provisioning が無いか、オブジェクトではありません"
+}
+
+deny contains msg if {
+	is_object(provisioning)
+	object.keys(provisioning) != {"envs", "backend", "identity"}
+	msg := "RT001 [宣言の形] service_provisioning の鍵が envs・backend・identity ではありません"
+}
+
+deny contains msg if {
+	is_object(provisioning)
+	not provisioning_envs_ok
+	msg := "RT001 [宣言の形] service_provisioning.envs が、env の名前の重複の無い空でない配列ではありません"
+}
+
+provisioning_envs_ok if {
+	is_array(provisioning.envs)
+	count(provisioning.envs) > 0
+	count(provisioning.envs) == count(provisioning_envs)
+	every e in provisioning.envs {
+		env_token(e)
+	}
+}
+
+deny contains msg if {
+	is_object(provisioning)
+	some k in ["backend", "identity"]
+	not object.get(declared, object.get(provisioning, k, null), null) == "bootstrap"
+	msg := sprintf("RT001 [宣言の形] service_provisioning.%s が usecases の bootstrap の usecase ではありません", [k])
+}
+
+deny contains msg if {
+	is_object(provisioning)
+	provisioning.backend == provisioning.identity
+	msg := "RT001 [宣言の形] service_provisioning の backend と identity が同じ usecase です"
+}
+
 # --- 対象と件数 ---
 
 deny contains msg if {
@@ -268,6 +316,14 @@ deny contains msg if {
 	env_token(e)
 	not concat("/", ["env", e]) in dirs
 	msg := sprintf("RT004 [宣言が実体を指さない] workload_bound.%s の workload root（env/%s）に .tf がありません", [u, e])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	provisioning_envs_ok
+	some e in provisioning.envs
+	not concat("/", ["env", e, "identity"]) in dirs
+	msg := sprintf("RT004 [宣言が実体を指さない] service_provisioning.envs の %s の identity root（env/%s/identity）に .tf がありません", [e, e])
 }
 
 # --- root が呼ぶ usecase（ADR-0604 決定3・4） ---
@@ -444,4 +500,87 @@ deny contains msg if {
 	shared_kind_ok(kind, shared_value(d2, n))
 	shared_value(d1, n) != shared_value(d2, n)
 	msg := sprintf("RT301 [root の間の locals] local.%s の字面が %s（%v）と %s（%v）で違います（宣言 shared_locals）", [n, d1, shared_value(d1, n), d2, shared_value(d2, n)])
+}
+
+# --- サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003 決定9） ---
+#
+# identity root が渡す provision_service は、参照や関数呼び出しを含まず、宣言の env では true、ほかでは false に評価される値を求める。
+
+provisioning_usecases := {provisioning.backend, provisioning.identity} if provisioning_envs_ok
+
+provisioning_calls := [c |
+	some c in root_calls
+	root_kind(c.dir) == "identity"
+	t := hcl.module_target(c.dir, c.source)
+	usecase_of(t) in provisioning_usecases
+]
+
+deny contains msg if {
+	some c in provisioning_calls
+	want := env_of(c.dir) in provisioning_envs
+	not provision_literal(c, want)
+	msg := sprintf("RT401 [払い出しの真偽値] %s の module.%s の provision_service が、参照や関数の呼び出しを含まない %v ではありません（宣言 service_provisioning.envs）", [c.path, c.name, want])
+}
+
+provision_literal(c, want) if {
+	e := hcl.direct_attr(call_scope(c), "provision_service")
+	hcl.is_literal(e)
+	e.value == want
+}
+
+call_scope(c) := hcl.scope_of(b) if {
+	some b in hcl.doc.blocks
+	b.type == "module"
+	b.file == c.path
+	b.labels == [c.name]
+}
+
+# 呼び出しが欠けると、RT401 はその usecase の真偽値を照合できない。
+deny contains msg if {
+	hcl.input_ok
+	provisioning_envs_ok
+	some d in roots
+	root_kind(d) == "identity"
+	some u in ["backend", "identity"]
+	n := count([c | some c in provisioning_calls; c.dir == d; usecase_of(hcl.module_target(c.dir, c.source)) == provisioning[u]])
+	n != 1
+	msg := sprintf("RT402 [払い出しの名前の出所] %s が %s を %d 回呼びます（1回を期待）", [d, provisioning[u], n])
+}
+
+service_refs := {
+	"identity": {"bucket_names": "service_bucket_names", "key_alias_names": "service_key_alias_names"},
+	"backend": {"provisioning_grant": "service_provisioning_grant"},
+}
+
+other_side := {"identity": "backend", "backend": "identity"}
+
+deny contains msg if {
+	some c in provisioning_calls
+	env_of(c.dir) in provisioning_envs
+	some side, refs in service_refs
+	usecase_of(hcl.module_target(c.dir, c.source)) == provisioning[side]
+	some item, output in refs
+	not service_item_from(c, item, output, other_side[side])
+	msg := sprintf("RT402 [払い出しの名前の出所] %s の module.%s の service.%s が、同じ root の %s の出力 %s のただ1つの参照ではありません", [c.path, c.name, item, provisioning[other_side[side]], output])
+}
+
+deny contains msg if {
+	some c in provisioning_calls
+	env_of(c.dir) in provisioning_envs
+	e := hcl.direct_attr(call_scope(c), "service")
+	e.kind == "object"
+	some it in e.items
+	not hcl.literal_string(it.key)
+	msg := sprintf("RT402 [払い出しの名前の出所] %s の module.%s の service が、リテラルでない key を持ちます（名前の出所を判定できません）", [c.path, c.name])
+}
+
+service_item_from(c, item, output, side) if {
+	e := hcl.direct_attr(call_scope(c), "service")
+	e.kind == "object"
+	values := [it.value | some it in e.items; hcl.literal_string(it.key) == item]
+	count(values) == 1
+	some b in provisioning_calls
+	b.dir == c.dir
+	usecase_of(hcl.module_target(b.dir, b.source)) == provisioning[side]
+	hcl.address_of(values[0]) == concat(".", ["module", b.name, output])
 }
