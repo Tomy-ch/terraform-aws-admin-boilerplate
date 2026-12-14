@@ -3700,7 +3700,7 @@ run "policy_length_image_registry" {
     # 論理名は20文字の上限で10件とする（境界の入力。repository の件数は入力で決まり、長さはその件数に比例する）。
     image_registry_repositories  = [for i in range(10) : format("repository-name-%04d", i)]
     provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvcabcdefghijklm" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -3879,7 +3879,7 @@ run "policy_length_image_registry_aws" {
     env                          = "sandbox"
     image_registry_repositories  = ["app"]
     provision_service            = true
-    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvcabcdefghijklm" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
