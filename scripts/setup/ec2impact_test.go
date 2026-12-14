@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	ec2OrgProfile  = "tabp-ec2-report"
+	ec2OrgProfile  = "tabp-read-only"
 	ec2OtherRegion = "us-east-1"
 	ec2AnyRegion   = "*"
 
@@ -562,7 +562,7 @@ func Test_requireEc2ImpactAccount(t *testing.T) {
 		t.Parallel()
 
 		f := ec2ImpactWorld(t, testRegion)
-		f.responses[at(testRegion, ec2OrgArgs)] = fail(t, "An error occurred (AccessDeniedException) when calling the ListAccounts operation: User: arn:aws:sts::111111111111:assumed-role/tabp-ec2-report/alice is not authorized")
+		f.responses[at(testRegion, ec2OrgArgs)] = fail(t, "An error occurred (AccessDeniedException) when calling the ListAccounts operation: User: arn:aws:sts::111111111111:assumed-role/AWSReservedSSO_tabp-read-only_0123456789abcdef/alice is not authorized")
 		_, err := check(t, f, ec2ImpactOptions(f), &bytes.Buffer{})
 		assert.ErrorIs(t, err, errAWSFailed)
 		assert.Contains(t, err.Error(), "aws organizations list-accounts: AccessDeniedException（ListAccounts）")

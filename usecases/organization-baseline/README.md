@@ -30,6 +30,11 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 | `state_key_arn` | `string`（KMS の鍵の ARN。alias を受けない） | 管理アカウントの state の鍵（`state-backend` の出力）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる |
 | `output_key_arn` | `string`（KMS の鍵の ARN。alias を受けない） | 管理アカウントの plan と apply の出力の鍵（`state-backend` の出力）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる |
 
+| provider | 意味 |
+| --- | --- |
+| `aws` | permission set のほかのすべての資源を作る |
+| `aws.permission_set_owner` | IAM Identity Center の permission set だけを作る。`aws` と同じアカウント・リージョン・role の provider に、`deployment-identity` の出力 `identity_center_owner_tag` の key と値を既定の tag として持たせて渡す。管理アカウントの CI は、この tag を持つ permission set だけを管理できる（[organization-baseline/ADR-0204](docs/adr/0204-identity-center-permission-sets.md) 決定1） |
+
 | 出力 | 使う側 |
 | --- | --- |
 | `break_glass_arns` | 管理アカウントの break-glass の IAM user 2つ・group・role の ARN。管理アカウントの identity root が `deployment-identity` へ渡し、apply の role にこれらの変更を拒ませる |

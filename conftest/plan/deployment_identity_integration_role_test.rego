@@ -495,7 +495,7 @@ ops_page_1 := [
 	{"Sid": "SnsListTopics", "Effect": "Allow", "Action": "sns:ListTopics", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "SnsListSubscriptions", "Effect": "Allow", "Action": "sns:ListSubscriptions", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "CreateOpsReplicaScheduleGroups", "Effect": "Allow", "Action": "scheduler:CreateScheduleGroup", "Resource": ops_groups, "Condition": ops_request_tags},
-	{"Sid": "ManageOpsReplicaSchedules", "Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"], "Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/iton*-sandbox-ops-us-east-1"]},
+	{"Sid": "ManageOpsReplicaSchedules", "Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"], "Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/iton*-sandbox-ops-us-east-1"], "Condition": ops_resource_tags},
 	{"Sid": "SchedulerListScheduleGroups", "Effect": "Allow", "Action": "scheduler:ListScheduleGroups", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "SchedulerListSchedules", "Effect": "Allow", "Action": "scheduler:ListSchedules", "Resource": "*", "Condition": ops_list_regions},
 ]
