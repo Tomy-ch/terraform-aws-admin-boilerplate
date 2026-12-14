@@ -65,7 +65,10 @@ locals {
     { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = local.service_registry_key_arn, Condition = local.service_registry_owned_key },
     { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
     { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = local.service_registry_repo_arn },
-    { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.service_registry_push_arn },
+    # iam:GetRole は iam:PermissionsBoundary を受けるので、image-registry 用の boundary を持つ role に限る。残る読み取りは tag の
+    # 条件しか受けず、push の role は tag を持てないので、接頭辞だけで限る（deployment-identity/ADR-0201 決定13 の SP1）。
+    { Sid = "GetServicePushRoles", Effect = "Allow", Action = "iam:GetRole", Resource = local.service_registry_push_arn, Condition = { StringEquals = { "iam:PermissionsBoundary" = lookup(local.boundary_policy_arns, "image-registry", "") } } },
+    { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.service_registry_push_arn },
   ]
   service_registry_manage = [
     {
