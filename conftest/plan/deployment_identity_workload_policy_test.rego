@@ -1981,17 +1981,26 @@ name_allow(name) := [{"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:UploadL
 
 roles_page_rc(key, statements) := res("aws_iam_policy", roles_page_address(key), {"name": sprintf("tabp-admin-ci-apply-image-registry-%s", [key]), "arn": sprintf("%s:policy/tabp-admin-ci-apply-image-registry-%s", [iam, key]), "policy": json.marshal({"Statement": statements})})
 
-# 移行中の対の文: 論理名の role の完全な ARN に、共有の boundary とその論理名の boundary を条件にする。
-name_pair(name) := pair_write(publish_role(name), [ecr_boundary_arn, name_boundary_arn(name)])
+# 対の文: 論理名の role の完全な ARN に、その論理名の boundary だけを条件にする。
+name_pair(name) := pair_write(publish_role(name), name_boundary_arn(name))
 
 # 管理の policy は push の role の書き込みを持たない（対の文の頁へ移る）。
 name_image_registry := [valid_image_registry[0]]
 
-name_world(page) := array.concat(image_world(name_image_registry), [
+# usecase の名前の boundary は、サービス基盤のリポジトリが作る push の role 専用（払い出しの token の範囲と registry へのログイン）。
+service_push_allow := [
+	{"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:UploadLayerPart"], "Resource": "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-admin/*", "Condition": {"ArnLike": {"aws:PrincipalArn": sprintf("%s:role/acmesvc-admin-ecr-publish-*", [iam])}}},
+	{"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
+]
+
+name_world_with(shared, page) := array.concat(without(image_world(name_image_registry), ecr_boundary_address), [
+	ecr_boundary_rc(array.concat(shared, bootstrap_denies)),
 	name_boundary_rc("app", name_allow("app")),
 	name_boundary_rc("web", name_allow("web")),
 	roles_page_rc("roles", page),
 ])
+
+name_world(page) := name_world_with(service_push_allow, page)
 
 valid_name_page := [name_pair("app"), name_pair("web")]
 
@@ -2015,11 +2024,53 @@ test_violation_image_registry_role_pattern_with_name_boundaries if {
 	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase image-registry の role への", [roles_page_address("roles")]), name_messages(name_world(array.concat(valid_name_page, [s]))))
 }
 
-# 移行中に共有の boundary を条件から外すか、対の文が無いと、その論理名の role の管理が止まる。
-test_violation_image_registry_pair_missing_or_without_shared if {
+# 対の文が無いとその論理名の role の管理が止まり、usecase の名前の boundary も条件に許すと、論理名ごとの boundary の無い role を作れる。
+test_violation_image_registry_pair_missing_or_with_usecase_boundary if {
 	fixture.has(sprintf("[PLAN-AWP-02] 組 image-registry-web の role %s への", [publish_role("web")]), name_messages(name_world([name_pair("app")])))
-	only_new := pair_write(publish_role("web"), [name_boundary_arn("web")])
-	fixture.has(sprintf("[PLAN-AWP-02] 組 image-registry-web の role %s への", [publish_role("web")]), name_messages(name_world([name_pair("app"), only_new])))
+	with_usecase := pair_write(publish_role("web"), [ecr_boundary_arn, name_boundary_arn("web")])
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が組 image-registry-web の role %s への", [roles_page_address("roles"), publish_role("web")]), name_messages(name_world([name_pair("app"), with_usecase])))
+}
+
+# 論理名ごとの boundary の Resource "*" は、Action が ecr:GetAuthorizationToken だけの文に限り、NotResource も落とす。
+test_violation_image_registry_name_boundary_wildcard if {
+	login := {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"}
+	every allow in [
+		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": "*"},
+		{"Effect": "Allow", "Action": ["ecr:GetAuthorizationToken", "ecr:PutImage"], "Resource": "*"},
+		{"Effect": "Allow", "NotAction": ["ecr:DeleteRepository"], "Resource": "*"},
+	] {
+		rcs := array.concat(without(name_world(valid_name_page), name_boundary_address("web")), [name_boundary_rc("web", array.concat(name_allow("web"), [login, allow]))])
+		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-web の boundary）の Allow が、ecr:GetAuthorizationToken だけでない文で Resource \"*\" を許しています", [name_boundary_address("web")]), name_messages(rcs))
+	}
+	not_resource := {"Effect": "Allow", "Action": ["ecr:PutImage"], "NotResource": "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/app"}
+	rcs := array.concat(without(name_world(valid_name_page), name_boundary_address("web")), [name_boundary_rc("web", array.concat(name_allow("web"), [not_resource]))])
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-web の boundary）の Allow が NotResource で許しています", [name_boundary_address("web")]), name_messages(rcs))
+}
+
+# ログインだけの文の Resource "*" は通る。
+test_pass_image_registry_name_boundary_login if {
+	login := {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"}
+	rcs := array.concat(without(name_world(valid_name_page), name_boundary_address("web")), [name_boundary_rc("web", array.concat(name_allow("web"), [login]))])
+	count([m | some m in name_messages(rcs); contains(m, "組 image-registry-web の boundary）の Allow")]) == 0
+}
+
+# usecase の名前の boundary の Allow が本リポジトリの repository に当たると落ちる（接頭辞・ワイルドカード・NotAction のどれでも）。
+test_violation_image_registry_usecase_boundary_own_repositories if {
+	every allow in [
+		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": ecr_repositories},
+		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/app"},
+		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": "arn:aws:ecr:*:*:repository/*"},
+		{"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:GetAuthorizationToken"], "Resource": "*"},
+		{"Effect": "Allow", "NotAction": ["ecr:DeleteRepository"], "Resource": "*"},
+	] {
+		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（usecase image-registry の名前の boundary）の Allow が、本リポジトリの repository（tabp-admin/ の下）に当たる", [ecr_boundary_address]), name_messages(name_world_with(array.concat(service_push_allow, [allow]), valid_name_page)))
+	}
+}
+
+# 別の token の範囲と、Resource "*" の registry へのログインだけなら通る。
+test_pass_image_registry_usecase_boundary_service_only if {
+	msgs := name_messages(name_world(valid_name_page))
+	count([m | some m in msgs; contains(m, "の名前の boundary）の Allow が")]) == 0
 }
 
 # 論理名ごとの boundary の名前と、頁の名前は、name_prefix と key から組む。

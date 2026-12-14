@@ -3724,7 +3724,7 @@ run "policy_length_image_registry" {
 
   assert {
     condition     = length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && keys(aws_iam_policy.boundary) == concat(["image-registry"], [for k in sort(var.image_registry_repositories) : "image-registry-${k}"], ["ops-notification"])
-    error_message = "境界の入力の env で、image-registry の2つの policy か、共有の boundary と論理名ごとの boundary がありません。"
+    error_message = "境界の入力の env で、image-registry の2つの policy か、払い出し専用の boundary と論理名ごとの boundary がありません。"
   }
 
   assert {
@@ -3733,8 +3733,8 @@ run "policy_length_image_registry" {
         jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
         jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement[0].Resource,
       ] : r == [for k in sort(var.image_registry_repositories) : "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/${k}"]
-    ]) && one([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if try(st.Sid, "") == "Publish"]) == "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/*"
-    error_message = "image-registry の repository の ARN が、provider の partition と region と name_prefix と論理名から組まれていません。"
+    ]) && [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if contains(flatten([try(st.Action, [])]), "ecr:PutImage")] == ["arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.service.registry_project}-${var.env}/*"]
+    error_message = "image-registry の repository の ARN が、provider の partition と region と name_prefix と論理名から組まれていないか、払い出し専用の boundary の push の語彙が払い出しの token の範囲だけになっていません。"
   }
 
   # 論理名ごとの boundary と対の文の頁と manage-2・boundary-read を、入力の境界（論理名10件、20文字）で 5,529 文字に収める（決定21）。
@@ -3936,7 +3936,7 @@ run "policy_length_image_registry_aws" {
 
   assert {
     condition     = length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && keys(aws_iam_policy.boundary) == concat(["image-registry"], [for k in sort(var.image_registry_repositories) : "image-registry-${k}"], ["ops-notification"])
-    error_message = "境界の入力の env で、image-registry の2つの policy か、共有の boundary と論理名ごとの boundary がありません。"
+    error_message = "境界の入力の env で、image-registry の2つの policy か、払い出し専用の boundary と論理名ごとの boundary がありません。"
   }
 
   variables {
@@ -6801,22 +6801,6 @@ run "image_registry_in_dev" {
       jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement == concat(
         [
           {
-            Sid    = "Publish"
-            Effect = "Allow"
-            Action = [
-              "ecr:BatchCheckLayerAvailability",
-              "ecr:BatchGetImage",
-              "ecr:CompleteLayerUpload",
-              "ecr:DescribeImageScanFindings",
-              "ecr:DescribeImages",
-              "ecr:InitiateLayerUpload",
-              "ecr:PutImage",
-              "ecr:UploadLayerPart",
-            ]
-            Resource  = "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/*"
-            Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/acmesvc-dev-ecr-publish-*" } }
-          },
-          {
             Sid    = "PublishServiceRegistry"
             Effect = "Allow"
             Action = [
@@ -6839,7 +6823,7 @@ run "image_registry_in_dev" {
       length([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"]) > 0 &&
       output.permissions_boundary_arns == { "image-registry" = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry", "image-registry-app" = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-app", "ops-notification" = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-ops-notification" }
     )
-    error_message = "dev の image-registry の boundary が、push の語彙の8つ（既存の範囲は新しい push の role を除き、新規の範囲は新しい push の role に限る）と registry へのログインと、ops-notification と同じ Deny になっていないか、出力に3つの boundary がありません。"
+    error_message = "dev の image-registry の boundary が、払い出しの token の範囲の push の語彙の8つ（払い出しの push の role に限り、本リポジトリの repository を含めない）と registry へのログインと、ops-notification と同じ Deny になっていないか、出力に3つの boundary がありません。"
   }
 
   # 論理名ごとの boundary は、push の語彙をその論理名の repository の完全な ARN だけに置く（決定15）。
@@ -6868,7 +6852,7 @@ run "image_registry_in_dev" {
     error_message = "dev の論理名 app の boundary が、push の語彙の8つを app の repository の完全な ARN だけに置いた文と registry へのログインと、ops-notification と同じ Deny になっていません。"
   }
 
-  # push の role の書き込みは、論理名ごとに role の完全な ARN とその論理名の boundary（移行中は共有の boundary も）を対にした文にする（決定14・15）。
+  # push の role の書き込みは、論理名ごとに role の完全な ARN とその論理名の boundary を対にした文にする（決定14・15）。
   assert {
     condition = (
       keys(aws_iam_policy.image_registry_roles) == ["roles"] &&
@@ -6886,11 +6870,11 @@ run "image_registry_in_dev" {
           "iam:UpdateRoleDescription",
         ]
         Resource  = "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"
-        Condition = { StringEquals = { "iam:PermissionsBoundary" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry", "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-app"] } }
+        Condition = { StringEquals = { "iam:PermissionsBoundary" = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-app" } }
       }] &&
       [aws_iam_role_policy_attachment.image_registry_roles["roles"].role, aws_iam_role_policy_attachment.image_registry_roles["roles"].policy_arn] == [aws_iam_role.this["apply"].name, aws_iam_policy.image_registry_roles["roles"].arn]
     )
-    error_message = "dev の対の文の頁が、app の push の role の完全な ARN と、共有の boundary と app の boundary の条件の1文になっていないか、apply の role に付いていません。"
+    error_message = "dev の対の文の頁が、app の push の role の完全な ARN と、app の boundary だけの条件の1文になっていないか、apply の role に付いていません。"
   }
 
   # 論理名ごとの boundary の書き込みと、頁と boundary-read の付与は manage-2、読み取りは boundary-read が持つ（決定21）。
@@ -6995,9 +6979,9 @@ run "image_registry_without_repositories_in_dev" {
     condition = (
       length(aws_iam_policy.image_registry) + length(aws_iam_policy.image_registry_read) == 0 &&
       length(aws_iam_role_policy_attachment.image_registry) + length(aws_iam_role_policy_attachment.image_registry_read) + length(aws_iam_role_policy_attachment.plan_image_registry_read) == 0 &&
-      keys(aws_iam_policy.boundary) == ["image-registry", "ops-notification"]
+      keys(aws_iam_policy.boundary) == ["ops-notification"]
     )
-    error_message = "論理名が空の dev に、image-registry の管理か読み取りの policy か付与があるか、boundary がありません。"
+    error_message = "論理名が空で払い出しの無い dev に、image-registry の管理か読み取りの policy か付与か、image-registry の boundary があるか、ops-notification の boundary がありません。"
   }
 
   assert {
@@ -7059,7 +7043,7 @@ run "image_registry_roles_pages_in_dev" {
   assert {
     condition = (
       { for n, p in aws_iam_policy.image_registry_roles : p.name => [for st in jsondecode(p.policy).Statement : st.Resource] } == { for i, n in ["", "-2", "-3"] : "tabp-dev-ci-apply-image-registry-roles${n}" => [for j in range(8) : format("arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-r%02d", i * 8 + j)] } &&
-      alltrue([for p in values(aws_iam_policy.image_registry_roles) : alltrue([for st in jsondecode(p.policy).Statement : st.Condition.StringEquals["iam:PermissionsBoundary"] == ["arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry", "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-${trimprefix(st.Resource, "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-")}"]])]) &&
+      alltrue([for p in values(aws_iam_policy.image_registry_roles) : alltrue([for st in jsondecode(p.policy).Statement : st.Condition.StringEquals["iam:PermissionsBoundary"] == "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-${trimprefix(st.Resource, "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-")}"])]) &&
       length(aws_iam_role_policy_attachments_exclusive.this["apply"].policy_arns) == 10 &&
       [for p in concat(aws_iam_policy.manage_2, aws_iam_policy.boundary_read) : jsondecode(p.policy).Statement[0].Resource] == [for i in range(2) : [for j in range(24) : format("arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-r%02d", j)]] &&
       [for st in jsondecode(aws_iam_policy.manage_2[0].policy).Statement : st if st.Sid == "AttachApplyImageRegistryRolesPolicies"] == [{ Sid = "AttachApplyImageRegistryRolesPolicies", Effect = "Allow", Action = "iam:AttachRolePolicy", Resource = "arn:aws:iam::123456789012:role/tabp-dev-ci-apply", Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["", "-2", "-3"] : "arn:aws:iam::123456789012:policy/tabp-dev-ci-apply-image-registry-roles${n}"] } } }]
@@ -7259,8 +7243,8 @@ run "image_registry_in_stg" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]
-    error_message = "stg に、image-registry の2つの policy と、共有の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が stg の論理名の repository と push の role になっていないか、boundary の push の語彙が stg の repository の接頭辞と払い出しの repository になっていません。"
+    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]
+    error_message = "stg に、image-registry の2つの policy と、払い出し専用の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が stg の論理名の repository と push の role になっていないか、払い出し専用の boundary の push の語彙が払い出しの repository だけになっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -7449,8 +7433,8 @@ run "image_registry_in_prd" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]
-    error_message = "prd に、image-registry の2つの policy と、共有の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が prd の論理名の repository と push の role になっていないか、boundary の push の語彙が prd の repository の接頭辞と払い出しの repository になっていません。"
+    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]
+    error_message = "prd に、image-registry の2つの policy と、払い出し専用の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が prd の論理名の repository と push の role になっていないか、払い出し専用の boundary の push の語彙が払い出しの repository だけになっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -7619,8 +7603,8 @@ run "image_registry_in_sandbox" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]
-    error_message = "sandbox に、image-registry の2つの policy と、共有の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が sandbox の論理名の repository と push の role になっていないか、boundary の push の語彙が sandbox の repository の接頭辞と払い出しの repository になっていません。"
+    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]
+    error_message = "sandbox に、image-registry の2つの policy と、払い出し専用の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が sandbox の論理名の repository と push の role になっていないか、払い出し専用の boundary の push の語彙が払い出しの repository だけになっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -10370,9 +10354,8 @@ run "ci_policies_keep_image_registry_names_without_repositories" {
         "apply-workload-3",
         "apply-workload-read",
         "apply-workload-read-2",
-        "boundary-image-registry",
         "boundary-ops-notification",
     ] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-stg-ci-${n}"]])
-    error_message = "repository の論理名が無い stg の CI の policy の一覧が、image-registry の2つの名前を含む env で決まる一覧になっていません。"
+    error_message = "repository の論理名が無く払い出しの無い stg の CI の policy の一覧が、image-registry の名前を含む env で決まる一覧になっていないか、払い出し専用の boundary の名前を含みます。"
   }
 }
