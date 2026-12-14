@@ -191,9 +191,11 @@ locals {
   org_root_arns        = var.organization == null ? [] : [var.organization.root_arn]
   org_existing_parents = concat(local.org_root_arns, local.org_existing_ous)
   # 作った直後の OU・アカウントと、使う型の policy の読み戻しは、組織 ID と Root ID を固定した pattern にする（決定13 の例外表）。
-  org_new_ou_arns                          = var.organization == null ? [] : ["${local.org_arn_prefix}:ou/${var.organization.id}/ou-${trimprefix(element(split("/", var.organization.root_arn), 2), "r-")}-*"]
-  org_new_account_arns                     = var.organization == null ? [] : ["${local.org_arn_prefix}:account/${var.organization.id}/*"]
-  org_new_policy_arns                      = var.organization == null ? [] : [for t in var.organization.policy_types : "${local.org_arn_prefix}:policy/${var.organization.id}/${lower(t)}/p-*"]
+  org_new_ou_arns      = var.organization == null ? [] : ["${local.org_arn_prefix}:ou/${var.organization.id}/ou-${trimprefix(element(split("/", var.organization.root_arn), 2), "r-")}-*"]
+  org_new_account_arns = var.organization == null ? [] : ["${local.org_arn_prefix}:account/${var.organization.id}/*"]
+  org_new_policy_arns  = var.organization == null ? [] : [for t in var.organization.policy_types : "${local.org_arn_prefix}:policy/${var.organization.id}/${lower(t)}/p-*"]
+  # 作成は、型の欄を推さず組織の policy の pattern にし、型は organizations:PolicyType で限る（決定4）。
+  org_create_policy_arns                   = var.organization == null || length(try(var.organization.policy_types, [])) == 0 ? [] : ["${local.org_arn_prefix}:policy/${var.organization.id}/*/p-*"]
   member_account_emails_parameter_arn      = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/member-account-emails"
   identity_center_principals_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/identity-center-principals"
   # アカウントの ID の一覧は、organization-baseline が parameter に書き、RAM で組織へ共有する（repository-wide/ADR-0605）。
@@ -1356,6 +1358,13 @@ locals {
   # Organizations policy の更新・削除・付け外しと、作った policy の読み戻し（決定4、決定13 の例外表の G4）。作成は与えない（決定4）。
   organization_policy_statements = [for s in [
     { Sid = "ReadCreatedOrganizationPolicies", Effect = "Allow", Action = ["organizations:DescribePolicy", "organizations:ListTagsForResource"], Resource = local.org_new_policy_arns },
+    {
+      Sid       = "CreateOrganizationPolicies"
+      Effect    = "Allow"
+      Action    = "organizations:CreatePolicy"
+      Resource  = local.org_create_policy_arns
+      Condition = { StringEquals = { "organizations:PolicyType" = var.organization == null ? [] : sort(var.organization.policy_types) }, Null = { "aws:TagKeys" = "true" } }
+    },
     {
       Sid      = "ManageOrganizationPolicies"
       Effect   = "Allow"

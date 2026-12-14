@@ -1563,8 +1563,8 @@ run "policies" {
     error_message = "governance-5 の文が、Root の型の有効化、既存の Root・OU の下の OU の作成と更新、作った OU の読み戻し（G1）、既存の Root・OU の間のアカウントの移動、作ったアカウントの移動（G2）と読み戻し（G3）になっていません。"
   }
 
-  # Organizations policy は、既存の policy の更新・削除・付け外しと、作った policy の型ごとの読み戻し（G4）だけを与え、
-  # 作成（CreatePolicy）を与えない（deployment-identity/ADR-0201 決定4）。
+  # Organizations policy は、入力の型に限り tag の無い要求の作成と（決定4）、作った policy の型ごとの読み戻し（G4）と、
+  # 既存の policy の更新・削除・付け外しを与える（deployment-identity/ADR-0201 決定4）。
   assert {
     condition = jsonencode(jsondecode(aws_iam_policy.governance_6[0].policy).Statement) == jsonencode([
       {
@@ -1580,6 +1580,13 @@ run "policies" {
         ]
       },
       {
+        Sid       = "CreateOrganizationPolicies"
+        Effect    = "Allow"
+        Action    = "organizations:CreatePolicy"
+        Resource  = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/*/p-*"]
+        Condition = { StringEquals = { "organizations:PolicyType" = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"] }, Null = { "aws:TagKeys" = "true" } }
+      },
+      {
         Sid      = "ManageOrganizationPolicies"
         Effect   = "Allow"
         Action   = ["organizations:AttachPolicy", "organizations:DeletePolicy", "organizations:DetachPolicy", "organizations:UpdatePolicy"]
@@ -1592,18 +1599,18 @@ run "policies" {
         Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"], values(var.organization.organizational_unit_arns), ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"], values(var.organization.member_account_arns))
       },
     ])
-    error_message = "governance-6 の文が、作った policy の型ごとの読み戻し（G4）と、既存の policy の更新・削除・付け外しと、既存の Root・OU・アカウントへの付け外しになっていません。"
+    error_message = "governance-6 の文が、作った policy の型ごとの読み戻し（G4）と、入力の型に限る tag の無い作成と、既存の policy の更新・削除・付け外しと、既存の Root・OU・アカウントへの付け外しになっていません。"
   }
 
-  # どの CI の policy も、Organizations policy の作成を許さない（決定4。作成の要求で評価される ARN の型が原文で決まらない）。
+  # Organizations policy の作成を許す文は、apply-identity の role の policy を通して -governance-6 の1文だけ（決定4）。
   assert {
-    condition = alltrue([
-      for d in concat(
-        [aws_iam_role_policy.apply_identity.policy],
-        [for p in flatten([aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_3, aws_iam_policy.members, [aws_iam_policy.manage]]) : p.policy],
-      ) : !anytrue([for st in jsondecode(d).Statement : contains(flatten([try(st.Action, [])]), "organizations:CreatePolicy")])
-    ])
-    error_message = "apply-identity の role の policy のどれかが organizations:CreatePolicy を許しています。"
+    condition = flatten([
+      for k, d in merge(
+        { inline = aws_iam_role_policy.apply_identity.policy },
+        { for i, p in flatten([aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_3, aws_iam_policy.members, [aws_iam_policy.manage]]) : p.name => p.policy },
+      ) : [for st in jsondecode(d).Statement : "${k} ${st.Sid}" if st.Effect == "Allow" && contains([for a in flatten([try(st.Action, [])]) : lower(a)], "organizations:createpolicy")]
+    ]) == ["tabp-admin-ci-apply-identity-governance-6 CreateOrganizationPolicies"]
+    error_message = "apply-identity の role の policy を通して、organizations:CreatePolicy を許す文が、governance-6 の CreateOrganizationPolicies の1文だけではありません。"
   }
 
   # CI の権限の確かめが、本文が plan で決まらないときに構造を代わりに読む。
@@ -2057,6 +2064,17 @@ run "key_arn_follows_input" {
   override_data {
     target = data.aws_caller_identity.current
     values = { account_id = "210987654321" }
+  }
+
+  # 型の無い入力では、作成と作った policy の読み戻しの文を置かない（空の型の条件や空の Resource の文を作らない）。
+  assert {
+    condition = flatten([
+      for d in concat(
+        [aws_iam_role_policy.apply_identity.policy],
+        [for p in flatten([aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.governance_read, aws_iam_policy.governance_read_3, aws_iam_policy.members, [aws_iam_policy.manage]]) : p.policy],
+      ) : [for st in jsondecode(d).Statement : st.Sid if st.Effect == "Allow" && (contains([for a in flatten([try(st.Action, [])]) : lower(a)], "organizations:createpolicy") || st.Sid == "ReadCreatedOrganizationPolicies")]
+    ]) == []
+    error_message = "型の無い入力で、apply-identity の role の policy に、作成を許す Allow か作った policy の読み戻しの文が在ります。"
   }
 
   assert {
@@ -9646,6 +9664,12 @@ run "organization_read_without_ous" {
   assert {
     condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid if endswith(st.Sid, "ByArn")] == ["ReadOrganizationPoliciesByArn", "ReadMemberAccountsByArn"]
     error_message = "OU が空のとき、OU の読み取りの文だけが省かれていません。"
+  }
+
+  # 作成の文の型は、入力の型の集合そのもの（全5つの型を出し続けない）。
+  assert {
+    condition     = [for st in jsondecode(aws_iam_policy.governance_6[0].policy).Statement : st.Condition if st.Sid == "CreateOrganizationPolicies"] == [{ StringEquals = { "organizations:PolicyType" = ["SERVICE_CONTROL_POLICY"] }, Null = { "aws:TagKeys" = "true" } }]
+    error_message = "型を1つだけ渡したとき、作成の文の条件が、その型と tag の無さに限るものではありません。"
   }
 }
 
