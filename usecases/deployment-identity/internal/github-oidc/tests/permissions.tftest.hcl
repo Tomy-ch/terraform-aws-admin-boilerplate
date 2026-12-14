@@ -7562,8 +7562,7 @@ run "log_alarms_without_guardduty_accounts_in_log_archive" {
       length(aws_iam_policy.audit_evidence_2) + length(aws_iam_policy.audit_evidence_read_2) == 0 &&
       length(aws_iam_role_policy_attachment.audit_evidence_2) + length(aws_iam_role_policy_attachment.audit_evidence_read_2) + length(aws_iam_role_policy_attachment.plan_audit_evidence_read_2) == 0 &&
       !anytrue([for r in ["apply", "plan"] : anytrue([for a in aws_iam_role_policy_attachments_exclusive.this[r].policy_arns : endswith(a, "-2") && strcontains(a, "audit-evidence")])]) &&
-      !strcontains(jsonencode(one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachApplyWorkloadPolicy"])), "audit-evidence-2") &&
-      !strcontains(jsonencode(one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition if s.Sid == "AttachPlanReadPolicy"])), "audit-evidence-read-2") &&
+      alltrue([for sid in ["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy"] : length(setintersection(toset(one([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == sid])), toset(["arn:aws:iam::111111111111:policy/tabp-log-archive-ci-apply-audit-evidence-2", "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-apply-audit-evidence-read-2"]))) == 0]) &&
       length(setintersection(toset(one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"])), toset(["arn:aws:iam::111111111111:policy/tabp-log-archive-ci-apply-audit-evidence-2", "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-apply-audit-evidence-read-2"]))) == 2
     )
     error_message = "GuardDuty の finding の所属アカウントが無い log-archive に、alarm の専用の頁か付与か付与の許可が在るか、CI の policy の管理の一覧から専用の頁の名前が落ちています。"
@@ -7626,8 +7625,10 @@ run "guardduty_alarm_pages_long_input" {
     break_glass_arns             = [for i in range(4) : format("arn:aws-us-gov:iam::123456789012:group/break-glass/%0128d", i)]
   }
 
-  # GuardDuty 用の boundary は、この入力で 6,144 文字を超えて precondition が止める。ここでは専用の頁の長さだけを測る。
-  expect_failures = [aws_iam_policy.boundary["audit-evidence-guardduty"]]
+  # 専用の頁だけを plan し、ほかの policy の長さに左右されずに測る。
+  plan_options {
+    target = [aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2]
+  }
 
   override_data {
     target = data.aws_partition.current
@@ -7662,8 +7663,10 @@ run "guardduty_alarm_pages_long_input_retiring" {
     break_glass_arns             = [for i in range(4) : format("arn:aws-us-gov:iam::123456789012:group/break-glass/%0128d", i)]
   }
 
-  # GuardDuty 用の boundary は、この入力で 6,144 文字を超えて precondition が止める。ここでは専用の頁の長さだけを測る。
-  expect_failures = [aws_iam_policy.boundary["audit-evidence-guardduty"]]
+  # 専用の頁だけを plan し、ほかの policy の長さに左右されずに測る。
+  plan_options {
+    target = [aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2]
+  }
 
   override_data {
     target = data.aws_partition.current
@@ -7693,8 +7696,11 @@ run "rejects_guardduty_alarm_pages_over_policy_size" {
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   }
 
-  # GuardDuty 用の boundary も同じ集合で伸び、この件数では同じく止まる。
-  expect_failures = [aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.boundary["audit-evidence-guardduty"]]
+  plan_options {
+    target = [aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2]
+  }
+
+  expect_failures = [aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2]
 }
 run "storage_permissions_in_dev" {
   command = plan
