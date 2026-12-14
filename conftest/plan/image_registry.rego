@@ -34,6 +34,20 @@ variants(d) := {d} if not startswith(d, sprintf("%s.", [modules[0]]))
 
 is(address, d) if lib.strip_index(address) in variants(d)
 
+# 入力に在る repository の module。先頭の module はいつも在るものとし、ほかの module は任意の入力（project_repositories）が空なら
+# 展開されないので、instance が在るときだけ宣言のそろいを求める。
+present_modules contains modules[0] if count(modules) > 0
+
+present_modules contains m if {
+	some m in modules
+	some c in lib.changes
+	startswith(lib.strip_index(c.rc.address), sprintf("%s.", [m]))
+}
+
+present_variants(d) := {v | some m in present_modules; v := concat("", [m, substring(d, count(modules[0]), -1)])} if startswith(d, sprintf("%s.", [modules[0]]))
+
+present_variants(d) := {d} if not startswith(d, sprintf("%s.", [modules[0]]))
+
 instance(address) := regex.replace(address, `\.[a-z0-9_]+\.[a-z0-9_]+$`, "")
 
 managed contains {"path": f.path, "rc": rc} if {
@@ -94,10 +108,18 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ECR-00] 宣言 data.policy_plan.publisher_trust.roles %v が、push の role をすべての repository の module に当てたもの %v と一致しません", [got, variants(cfg.publisher.role)])
 }
 
-# repository の module ごとに、宣言した address がそろって入力に在る。
+# 宣言した module の外の repository は、どの規則にも入らない（module の改名で検査が外れる）。
+deny contains msg if {
+	some m in managed
+	m.rc.type == "aws_ecr_repository"
+	not is(m.rc.address, cfg.repository)
+	msg := sprintf("[PLAN-ECR-00] %s: %s が、宣言した repository（%v）のどれでもありません。address が変わったなら data.policy_plan.image_registry を直してください", [m.path, m.rc.address, variants(cfg.repository)])
+}
+
+# 入力に在る repository の module ごとに、宣言した address がそろって入力に在る。
 deny contains msg if {
 	some d in declared
-	some address in variants(d)
+	some address in present_variants(d)
 	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == address}) == 0
 	msg := sprintf("[PLAN-ECR-00] %s が入力にありません。address が変わったなら data.policy_plan.image_registry を直してください", [address])
 }
@@ -108,7 +130,7 @@ deny contains msg if {
 }
 
 deny contains msg if {
-	some address in variants(cfg.publisher.role)
+	some address in present_variants(cfg.publisher.role)
 	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == address}) == 0
 	msg := sprintf("[PLAN-ECR-00] %s が入力にありません。address が変わったなら data.policy_plan.image_registry を直してください", [address])
 }

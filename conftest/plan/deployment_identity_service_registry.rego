@@ -35,7 +35,7 @@ owner_pair(path, m) := pair if {
 	count(pairs) == 1
 	some pair in pairs
 	is_string(pair.value)
-	pair.value != ""
+	regex.match(`^[a-z0-9]{1,20}$`, pair.value)
 }
 
 # 払い出しの role を作る module（資源の role が在る module）。
@@ -45,12 +45,19 @@ service_modules contains [c.path, module_of(c.rc.address)] if {
 	c.rc.change.actions != ["forget"]
 }
 
-# 払い出しの state の module（kms_key_policy.provisioned の鍵から導く）を持つファイル。そこには資源の role も在るはずで、address が
-# 変わって資源の role と4つの文書がそろって照合から外れても、ここで落とす。
-provisioning_files contains c.path if {
-	some c in lib.changes
+# 払い出しの state の module（kms_key_policy.provisioned の鍵から導く）が入力に在る instance には、同じ instance の
+# deployment-identity の資源の role が要る。instance の対応は state_backend.instances の宣言から取り、state-backend と
+# deployment-identity が別のファイル（reference）に在ってもよい。address が変わって資源の role と4つの文書がそろって照合から
+# 外れても、ここで落とす。
+expected_service_roles contains role if {
 	some prefix in lib.provisioned_module_prefixes
+	some c in lib.changes
 	startswith(lib.strip_index(c.rc.address), prefix)
+	some i in lib.instances
+	is_string(i.state_backend)
+	startswith(prefix, i.state_backend)
+	is_string(i.deployment_identity)
+	role := sprintf(`%smodule.github_oidc.aws_iam_role.service["resource"]`, [i.deployment_identity])
 }
 
 expected_documents := [
@@ -65,13 +72,22 @@ repository_arn(x) if {
 	regex.match(`^arn:aws[a-z-]*:ecr:[^:]*:[^:]*:repository/`, x)
 }
 
-on_repository(s) if {
+ecr_statement(s) if {
 	some x in lib.as_array(object.get(s, "Resource", []))
 	repository_arn(x)
 }
 
+ecr_statement(s) if {
+	some a in lib.lower_all(s.Action)
+	startswith(a, "ecr:")
+}
+
 # 専用の範囲は <registry_project>-<env>/ の下（ADR-0003 決定7）。registry_project は所有の対の値と同じ。
-dedicated_arn(x, pair) if regex.match(sprintf(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/%s-(dev|stg|prd|sandbox)/\*$`, [pair.value]), x)
+dedicated_arn(x, pair) if {
+	is_string(x)
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/([a-z0-9]{1,20})-(dev|stg|prd|sandbox)/\*$`, x, 1)[0]
+	m[1] == pair.value
+}
 
 has_owner(s, kind, pair) if {
 	object.get(object.get(object.get(s, "Condition", {}), "StringEquals", {}), sprintf("%s/%s", [kind, pair.key]), null) == pair.value
@@ -91,11 +107,13 @@ allowed_actions(address) := read_actions | manage_actions if resource_address(ad
 
 allowed_actions(address) := read_actions if not resource_address(address)
 
+# 新規作成用の repository への Allow。repository の ARN を Resource に持つか、ECR の Action を持つ文（Resource を広げて
+# repository の ARN の形から外れても、ここから外さない）。
 repository_allows contains [r, s, pair] if {
 	some r in service_docs
 	some s in lib.statements(r.body)
 	s.Effect == "Allow"
-	on_repository(s)
+	ecr_statement(s)
 	pair := owner_pair(r.document.path, module_of(r.document.address))
 }
 
@@ -114,9 +132,9 @@ deny contains msg if {
 }
 
 deny contains msg if {
-	some path in provisioning_files
-	count({m | some [path2, m] in service_modules; path2 == path}) == 0
-	msg := sprintf("[PLAN-SRG-00] %s: 払い出しの state の module があるのに、サービス基盤の資源の role（module.deployment_identity*.module.github_oidc.aws_iam_role.service[\"resource\"]）がありません。address が変わったならこの Policy を直してください", [path])
+	some role in expected_service_roles
+	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == lib.strip_index(role)}) == 0
+	msg := sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %s が入力にありません。address が変わったならこの Policy を直してください", [role])
 }
 
 # 新規作成用の repository への Allow は、作成なら要求の所有の対を、それ以外は資源の所有の対を、払い出した key と value で持つ。
@@ -129,7 +147,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some [r, s, pair] in repository_allows
-	create_only(s)
+	"ecr:createrepository" in lib.lower_all(s.Action)
 	not has_owner(s, "aws:RequestTag", pair)
 	msg := sprintf("[PLAN-SRG-01] %s: %s の %s が、要求の所有の tag の対（aws:RequestTag/%s = %s）を条件にせずに repository の作成を許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), pair.key, pair.value])
 }

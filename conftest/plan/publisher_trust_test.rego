@@ -108,3 +108,13 @@ test_violation_real_plan_declared_role_absent if {
 		}
 	}
 }
+
+# 追加の module が展開されない入力では、その role を求めない。展開されていれば求める。
+test_pass_first_module_only if {
+	count(p.deny) == 0 with input as real.plan_of([rc | some rc in real.resource_changes("create"); not contains(rc.address, "module.project_repository[")])
+}
+
+test_violation_project_role_absent if {
+	role := data.policy_plan.publisher_trust.roles[1]
+	fixture.has(sprintf("[PLAN-PUBTRUST-00] 信頼条件の対象 %s が入力にありません", [role]), p.deny) with input as real.without("create", role)
+}

@@ -162,13 +162,26 @@ test_violation_resource_outside_prefix if {
 
 provisioned_key := {"address": "module.state_backend_dev.module.service_backend.aws_kms_key.state", "type": "aws_kms_key", "change": {"actions": ["create"], "after": {"description": "state"}, "after_unknown": {}}}
 
-# 払い出しの state の module があるファイルで、資源の role と4つの文書がそろって照合から外れると、ほかの規則はどれも黙る。
+# 払い出しの state の module がある instance で、資源の role と4つの文書がそろって照合から外れると、ほかの規則はどれも黙る。
+# instance の対応は state_backend.instances の宣言で、root のファイル（state-backend・deployment-identity）がそろうときだけ数える。
 test_violation_provisioned_without_service_role if {
 	renamed := [object.union(d, {"address": replace(d.address, "module.github_oidc.", "module.oidc.")}) | some d in array.concat(base, good_docs)]
-	every rcs in [[provisioned_key], array.concat([provisioned_key], renamed)] {
-		ids(msgs(rcs), "[PLAN-SRG-00]") == {"[PLAN-SRG-00] p.json: 払い出しの state の module があるのに、サービス基盤の資源の role（module.deployment_identity*.module.github_oidc.aws_iam_role.service[\"resource\"]）がありません。address が変わったならこの Policy を直してください"}
+	every rcs in [[], renamed] {
+		inp := [
+			{"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": [provisioned_key]}},
+			{"path": "deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": rcs}},
+		]
+		ids(p.deny, "[PLAN-SRG-00]") with input as inp == {sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %saws_iam_role.service[\"resource\"] が入力にありません。address が変わったならこの Policy を直してください", [m])}
 	}
-	count(msgs(array.concat(array.concat([provisioned_key], base), good_docs))) == 0
+}
+
+# reference では、払い出しの鍵（state-backend）と資源の role（deployment-identity）が別のファイルに在る。
+test_pass_provisioned_key_in_other_file if {
+	inp := [
+		{"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": [provisioned_key]}},
+		{"path": "deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(base, good_docs)}},
+	]
+	count(p.deny) == 0 with input as inp
 }
 
 # 文書が在っても読めなければ、その address を名指して落とす（存在だけを見る形に退化させない）。
@@ -208,4 +221,35 @@ test_violation_messages_name_the_statement if {
 	ids(ws, "[PLAN-SRG-05]") == {sprintf("[PLAN-SRG-05] p.json: %s の ManageServiceRepositories の Resource %v が、払い出した接頭辞（repository/acmesvc-<env>/*）の範囲ではありません", [resource_role, wide])}
 	ps := msgs(with_docs([doc(plan_role, [read, create])]))
 	ids(ps, "[PLAN-SRG-05]") == {sprintf("[PLAN-SRG-05] p.json: %s の CreateServiceRepositories が、この role に与えない ecr:createrepository を新規作成用の repository に許します", [plan_role])}
+}
+
+# ECR の Action を持つ文は、Resource を repository の ARN の形から外しても対象に残る。
+test_violation_ecr_statement_off_repository_arn if {
+	s := json.patch(tag, [{"op": "replace", "path": "/Sid", "value": "Wide"}, {"op": "replace", "path": "/Resource", "value": "arn:aws:ecr:ap-northeast-1:111111111111:*"}, {"op": "replace", "path": "/Condition/StringEquals", "value": req}])
+	ms := msgs(with_docs([doc(resource_role, [read, create, tag, manage, s])]))
+	ids(ms, "[PLAN-SRG-02]") == {sprintf("[PLAN-SRG-02] p.json: %s の Wide が、要求と資源の両方の所有の tag の対を条件にせずに ecr:TagResource を許します", [resource_role])}
+	count(ids(ms, "[PLAN-SRG-05]")) == 1
+}
+
+# 作成を管理の文へ移しても、要求の対を求める。
+test_violation_create_in_manage_statement if {
+	moved := object.union(manage, {"Action": array.concat(manage.Action, ["ecr:CreateRepository"])})
+	ids(msgs(with_docs([doc(resource_role, [read, tag, moved])])), "[PLAN-SRG-01]") == {sprintf("[PLAN-SRG-01] p.json: %s の ManageServiceRepositories が、要求の所有の tag の対（aws:RequestTag/tabp:registry-owner = acmesvc）を条件にせずに repository の作成を許します", [resource_role])}
+}
+
+# 所有の値は token の形（英小文字と数字の1〜20文字）に限り、ARN の token と文字列で比べる。正規表現の特殊文字を含む値で
+# 別の token に当たらない。
+test_violation_owner_value_not_token if {
+	rq := {"aws:RequestTag/tabp:registry-owner": "acme.svc"}
+	rs := {"ecr:ResourceTag/tabp:registry-owner": "acme.svc"}
+	arn := "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmexsvc-dev/*"
+	statements := [
+		object.union(read, {"Resource": arn, "Condition": {"StringEquals": rs}}),
+		object.union(create, {"Resource": arn, "Condition": {"StringEquals": rq}}),
+		object.union(tag, {"Resource": arn, "Condition": {"StringEquals": object.union(rq, rs)}}),
+		object.union(manage, {"Resource": arn, "Condition": {"StringEquals": rs}}),
+	]
+	docs := [doc(a, statements) | some a in [resource_role, resource_boundary]]
+	plan_docs := [doc(a, [statements[0]]) | some a in [plan_role, plan_boundary]]
+	count(ids(msgs(array.concat(array.concat(base, docs), plan_docs)), "[PLAN-SRG-00]")) == 4
 }

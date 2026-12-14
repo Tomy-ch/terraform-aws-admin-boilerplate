@@ -634,3 +634,16 @@ test_violation_project_module_only if {
 		fixture.has(sprintf("[PLAN-ECR-00] %s が入力にありません", [gone]), p.deny) with input as real.without("create", gone)
 	}
 }
+
+# workload の root は project_repositories を省き、追加の module は展開されない。実際の宣言のまま、先頭の module だけの入力は通る。
+test_pass_first_module_only if {
+	every shape in real.shapes {
+		count(p.deny) == 0 with input as real.plan_of([rc | some rc in real.resource_changes(shape); not startswith(rc.address, project_prefix)])
+	}
+}
+
+# 宣言した module の外の repository（module の改名）は、どの規則にも入らないので落とす。
+test_violation_repository_outside_declared_modules if {
+	renamed := [object.union(rc, {"address": strings.replace_n({"module.project_repository[": "module.extra_repository["}, rc.address)}) | some rc in real.resource_changes("create")]
+	fixture.has("[PLAN-ECR-00] dev-workload.json: module.image_registry.module.extra_repository[\"svc/api\"].aws_ecr_repository.this が、宣言した repository", p.deny) with input as real.plan_of(renamed)
+}

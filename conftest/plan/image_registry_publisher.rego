@@ -69,7 +69,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some d in declared
-	some address in ir.variants(d)
+	some address in ir.present_variants(d)
 	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == address}) == 0
 	msg := sprintf("[PLAN-PUB-00] push の role の %s が入力にありません。address が変わったなら data.policy_plan.image_registry を直してください", [address])
 }
