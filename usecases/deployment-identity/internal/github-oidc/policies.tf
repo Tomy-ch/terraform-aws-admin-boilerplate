@@ -395,8 +395,10 @@ locals {
   audit_alarm_names = local.object_lock_configurable ? concat(
     ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],
     [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}cfg-replication-${k}"],
-    flatten([for i in sort(tolist(try(var.audit_evidence_sources.guardduty_finding_account_ids, []))) : [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-${i}-${k}"]]),
   ) : []
+  # GuardDuty の受けの Bucket の複製の alarm は、所属アカウントを外す移行の配線を持つまで、接頭辞の pattern の別の文に置く。
+  # 決定11 の例外ではなく、全体を数える検査の宣言で直す途中（群7）として追う（決定13）。
+  workload_guardduty_alarm_arns          = local.object_lock_configurable ? ["${local.alarm_arn_prefix}:${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-*"] : []
   workload_log_group_names               = concat(local.security_log_group_names, local.audit_log_group_names)
   workload_log_group_arns                = flatten([for n in local.workload_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
   workload_metric_filter_log_group_arns  = flatten([for n in local.security_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
@@ -414,6 +416,7 @@ locals {
       { Sid = "ReadWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:GetDeliveryDestination", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_destination_arns },
       { Sid = "ReadWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:GetDelivery", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_id_arns },
       { Sid = "ReadWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_alarm_arns },
+      { Sid = "ReadGuardDutyReplicationAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_guardduty_alarm_arns },
     ] : st if length(st.Resource) > 0],
     [
       { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
@@ -430,6 +433,7 @@ locals {
       { Sid = "ManageWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_destination_arns },
       { Sid = "ManageWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_id_arns },
       { Sid = "ManageWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_alarm_arns },
+      { Sid = "ManageGuardDutyReplicationAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_guardduty_alarm_arns },
     ] : st if length(st.Resource) > 0],
     [
       { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
