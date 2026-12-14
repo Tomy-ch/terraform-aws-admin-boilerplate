@@ -259,6 +259,22 @@ variable "management_account_id" {
   }
 }
 
+variable "organization_id" {
+  description = "組織の ID（`o-` で始まる）。env が `security` のときだけ、必ず渡す。security の identity root が、組織の data source（DescribeOrganization）で読んで渡す。security-tooling の boundary の、組織の trail の CloudWatch Logs への配送の log stream を、組織の trail の stream 名の接頭辞 `<組織の ID>_` に限る（deployment-identity/ADR-0201 決定15）。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.organization_id == null || can(regex("^o-[a-z0-9]{10,32}$", var.organization_id))
+    error_message = "organization_id は組織の ID（o- と10-32文字の英小文字か数字）にしてください。"
+  }
+
+  validation {
+    condition     = (var.env == "security") == (var.organization_id != null)
+    error_message = "organization_id は、env が security のときだけ、必ず渡してください。"
+  }
+}
+
 variable "log_archive_account_id" {
   description = "log-archive のアカウントの ID（`organization-baseline` の `account_ids` の `log-archive`）。workload の plan と apply の role に、そのアカウントの鍵の `kms:DescribeKey` を与える。account-baseline が Config の配信先の鍵の ARN を、security では security-tooling が組織の trail の配信先の鍵の ARN を、alias の ARN から引くためである。null なら与えない。"
   type        = string
@@ -365,7 +381,7 @@ variable "service_state_key_arn" {
 }
 
 variable "audit_evidence_sources" {
-  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合で、委任管理者を含む）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは委任管理者を含み、平常時は audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合、finding のアカウントを外す途中はその集合を含む集合）。2つの集合はそれぞれ独立に0件以上8件以下とし、GuardDuty は委任管理者も1件に数える。退役中は identity root が渡す集合（workload root が先に外した ID を含む）で数える。この上限は、最も長い入力でも2つの boundary を 5,529 文字以下に収めるためのもので（各9件では Config 5,608 文字・GuardDuty 5,633 文字）、9件以上には設計の見直しが要る（#1787）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
   type = object({
     config_account_ids            = set(string)
     guardduty_finding_account_ids = set(string)
@@ -385,5 +401,32 @@ variable "audit_evidence_sources" {
   validation {
     condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.guardduty_finding_account_ids != null && alltrue([for a in var.audit_evidence_sources.guardduty_finding_account_ids : can(regex("^[0-9]{12}$", a))]), false)
     error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(length(var.audit_evidence_sources.config_account_ids) <= 8, true)
+    error_message = "audit_evidence_sources.config_account_ids は8件以下にしてください。最も長い入力でも Config 用の boundary を 5,529 文字以下に収めるための上限で（9件では 5,608 文字）、9件以上には設計の見直しが要ります（#1787）。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(length(var.audit_evidence_sources.guardduty_finding_account_ids) <= 8, true)
+    error_message = "audit_evidence_sources.guardduty_finding_account_ids は委任管理者と、identity root が外していない退役中の ID を含めて8件以下にしてください。最も長い入力でも GuardDuty 用の boundary を 5,529 文字以下に収めるための上限で（9件では 5,633 文字）、9件以上には設計の見直しが要ります（#1787）。"
+  }
+}
+
+variable "image_registry_repositories" {
+  description = "image-registry の repository の論理名の集合（deployment-identity/ADR-0201 決定13）。同じ env の workload root が image-registry の `repositories` に渡すキーと同じ集合で、repository `<project>-<env>/<論理名>` と push の role `<project>-<env>-ecr-publish-<論理名>` の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。空のときは image-registry の管理と読み取りの policy を作らない。"
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
+  }
+
+  validation {
+    condition     = alltrue([for k in var.image_registry_repositories : length(k) <= 20 && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", k))])
+    error_message = "image_registry_repositories の論理名は、image-registry の repositories のキーと同じく小文字・数字・ハイフンだけの20文字以内で、先頭と末尾を小文字か数字にしてください。"
   }
 }

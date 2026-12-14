@@ -34,4 +34,9 @@ run "boundary_arn_is_built_from_the_account_and_partition" {
     condition     = output.ops_notification_permissions_boundary_arn == "arn:aws-cn:iam::210987654321:policy/tabp-sandbox-ci-boundary-ops-notification"
     error_message = "permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
   }
+
+  assert {
+    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws-cn:iam::210987654321:policy/tabp-sandbox-ci-boundary-image-registry-app" }
+    error_message = "論理名ごとの permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
+  }
 }

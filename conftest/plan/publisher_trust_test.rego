@@ -4,6 +4,8 @@ import data.plan.fixture
 import data.plan.image_registry_fixture as real
 import data.plan.publisher_trust as p
 
+one_role := [data.policy_plan.publisher_trust.roles[0]]
+
 provider_arn := "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
 
 eq := {
@@ -25,7 +27,7 @@ role(statements) := fixture.doc("aws_iam_role", "module.image_registry.module.re
 trust(statements) := fixture.plan([role(statements)])
 
 test_pass_immutable_environment_subject if {
-	count(p.deny) == 0 with input as trust([statement({"StringEquals": eq})])
+	count(p.deny) == 0 with data.policy_plan.publisher_trust.roles as one_role with input as trust([statement({"StringEquals": eq})])
 }
 
 test_violation_role_absent if {
@@ -104,4 +106,13 @@ test_violation_real_plan_declared_role_absent if {
 			fixture.has(sprintf("[PLAN-PUBTRUST-00] 信頼条件の対象 %s が入力にありません", [role]), p.deny) with input as real.without(shape, role)
 		}
 	}
+}
+
+test_pass_first_module_only if {
+	count(p.deny) == 0 with input as real.plan_of([rc | some rc in real.resource_changes("create"); not contains(rc.address, "module.project_repository[")])
+}
+
+test_violation_project_role_absent if {
+	role := data.policy_plan.publisher_trust.roles[1]
+	fixture.has(sprintf("[PLAN-PUBTRUST-00] 信頼条件の対象 %s が入力にありません", [role]), p.deny) with input as real.without("create", role)
 }

@@ -61,7 +61,7 @@ key_create_denial := {"Sid": "DenyKeyCreateOutsideRegion", "Effect": "Deny", "Ac
 
 alias_denial := {"Sid": "DenyResidentAliasChange", "Effect": "Deny", "Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], "Resource": "arn:aws:kms:*:111111111111:alias/tabp-*"}
 
-bucket_actions := ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:TagResource"]
+bucket_actions := ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
 
 wildcard_actions := {
 	"ListConfigRecorders": "config:ListConfigurationRecorders",
@@ -437,6 +437,7 @@ test_violation_statement_outside_list if {
 		["ManageReplicaKeyAliases", {"Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itab*-sandbox-config", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]}],
 		["PassConfigServiceLinkedRole", {"Condition": {"StringEquals": {"iam:PassedToService": "ec2.amazonaws.com"}}}],
 		["ManageReplicaObjects", {"Condition": {"StringEquals": {"s3:ResourceAccount": "222222222222"}}}],
+		["ManageReplicaBuckets", {"Action": array.concat(bucket_actions, ["s3:TagResource"])}],
 		["CreateReplicaBuckets", {"Resource": "arn:aws:s3:::itab*-sandbox-config-111111111111-us-east-1-an"}],
 		["ManageReplicaKeys", {"Resource": "arn:aws:kms:*:111111111111:key/*"}],
 		["ManageReplicaKeys", {"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]}],
@@ -470,6 +471,8 @@ test_violation_extra_statement if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:CreateRole", "Resource": "arn:aws:iam::111111111111:role/itab*-sandbox-ci-*"},
 		# us-east-1 の鍵の条件なしの読み取りは検証の role だけが持つ（deployment-identity/ADR-0201 決定13 の R1）。
 		{"Sid": "Extra", "Effect": "Allow", "Action": ["kms:DescribeKey", "kms:ListResourceTags"], "Resource": "arn:aws:kms:us-east-1:111111111111:key/*"},
+		# 配信先の Bucket の s3:TagResource は与えない（決定13 の例外表の B3）。正しい文を残した別の文でも落とす。
+		{"Sid": "Extra", "Effect": "Allow", "Action": "s3:TagResource", "Resource": bucket},
 	] {
 		fixture.has(outside_message("Extra"), messages_for(input_with(array.concat(valid, [s]))))
 	}

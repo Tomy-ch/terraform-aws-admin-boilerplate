@@ -942,7 +942,7 @@ deny contains msg if {
 
 # apply の role に付いてよい managed policy は、宣言した workload の policy だけ（deployment-identity/ADR-0201 決定17・21）。
 # 評価している instance の env でない env に限った policy（lib.env_excluded）は除く。
-workload_keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "image_registry", "image_registry_read"]
+workload_keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]
 
 workload_policies := [p |
 	some key in workload_keys
@@ -951,7 +951,13 @@ workload_policies := [p |
 	not p in lib.env_excluded
 ]
 
-expected_managed := [object.get(after(p), "arn", null) | some p in workload_policies]
+# 対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものを足す（deployment-identity/ADR-0201 決定14・17）。
+roles_pages := [p |
+	some p in lib.as_array(object.get(object.get(di, "workload", {}), "image_registry_roles", []))
+	after(p)
+]
+
+expected_managed := array.concat([object.get(after(p), "arn", null) | some p in workload_policies], [object.get(after(p), "arn", null) | some p in roles_pages])
 
 # workload を宣言したら、workload_keys の policy の address を持ち、どれも入力に在る。欠けると期待が黙って縮む。
 deny contains msg if {
