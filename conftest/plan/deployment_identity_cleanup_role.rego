@@ -683,6 +683,42 @@ deny contains msg if {
 # 08・09 は inline policy の文だけを読む。掃除の文を持つ usecase の customer managed policy（決定7）は、いまは無い。
 attribute(rc, k) := object.get(rc.change.after, k, null)
 
+# --- 11: 見た inline policy が、この role のただ1つの inline policy であること ---
+
+inline_exclusives := [c.rc | some c in lib.changes; c.rc.type == "aws_iam_role_policies_exclusive"]
+
+deny contains msg if {
+	names_known
+	after(cfg.policy)
+	not same_role(attribute_of(cfg.policy, "role"))
+	msg := sprintf("[PLAN-CLEAN-11] %s の role が、掃除の role（%s）ではないか、plan で決まっていません。見た文書が、この role の権限ではありません", [cfg.policy, role_name])
+}
+
+deny contains msg if {
+	names_known
+	some c in lib.changes
+	c.rc.type == "aws_iam_role_policy"
+	c.rc.address != cfg.policy
+	same_role(attribute(c.rc, "role"))
+	msg := sprintf("[PLAN-CLEAN-11] %s が、掃除の role（%s）に、宣言のほかの inline policy を付けています", [c.rc.address, role_name])
+}
+
+inline_exclusive_matches if {
+	own := [e | some e in inline_exclusives; same_role(attribute(e, "role_name"))]
+	count(own) == 1
+	attribute(own[0], "policy_names") == [attribute_of(cfg.policy, "name")]
+}
+
+deny contains msg if {
+	names_known
+	after(cfg.role)
+	after(cfg.policy)
+	not inline_exclusive_matches
+	msg := sprintf("[PLAN-CLEAN-11] 掃除の role（%s）の aws_iam_role_policies_exclusive が1つではないか、その policy_names が宣言の inline policy の名前だけではありません", [role_name])
+}
+
+attribute_of(a, k) := object.get(after(a), k, null)
+
 # IAM の role の名前は大文字と小文字を区別しない。
 same_role(x) if {
 	is_string(x)

@@ -139,7 +139,7 @@ role := change(decl.cleanup_role.role, "aws_iam_role", role_after)
 
 role_with(after) := change(decl.cleanup_role.role, "aws_iam_role", after)
 
-policy(statements) := change(decl.cleanup_role.policy, "aws_iam_role_policy", {"name": "cleanup", "policy": json.marshal({"Statement": statements})})
+policy(statements) := change(decl.cleanup_role.policy, "aws_iam_role_policy", {"name": "cleanup", "role": cleanup_name, "policy": json.marshal({"Statement": statements})})
 
 # 掃除の role の Deny と突き合わせる、同じ instance の検証の role の Deny。
 integration_policy(statements) := change(decl.integration_role.policy, "aws_iam_role_policy", {"name": "integration", "policy": json.marshal({"Statement": statements})})
@@ -162,7 +162,9 @@ cleanup_name := "tabp-sandbox-ci-cleanup"
 
 exclusive(arns) := change(concat("", [prefix, "aws_iam_role_policy_attachments_exclusive.this[\"cleanup\"]"]), "aws_iam_role_policy_attachments_exclusive", {"role_name": cleanup_name, "policy_arns": arns})
 
-input_with(statements) := fixture.plan([role, policy(statements), integration, plan_policy, exclusive([])])
+inline_exclusive := change(concat("", [prefix, "aws_iam_role_policies_exclusive.this[\"cleanup\"]"]), "aws_iam_role_policies_exclusive", {"role_name": cleanup_name, "policy_names": ["cleanup"]})
+
+input_with(statements) := fixture.plan([role, policy(statements), integration, plan_policy, exclusive([]), inline_exclusive])
 
 without(statements, sid) := [s | some s in statements; s.Sid != sid]
 
@@ -397,7 +399,7 @@ test_violation_region_unknown_without_plan_role_decl if {
 # region は state の鍵か Bucket の片方からでも決まる。掃除の role の policy の ARN からは取らない。
 test_pass_region_from_either_state_arn if {
 	every resources in [[state_bucket], [state_key]] {
-		count(messages_for(fixture.plan([role, policy(valid), integration, plan_policy_with(resources), exclusive([])]))) == 0
+		count(messages_for(fixture.plan([role, policy(valid), integration, plan_policy_with(resources), exclusive([]), inline_exclusive]))) == 0
 	}
 	msgs := messages_for(input_with(without(without(without(valid, "ReadReplicaBuckets"), "RemoveReplicaBuckets"), "RemoveReplicaObjects")))
 	not fixture.has("[PLAN-CLEAN-00]", msgs)
@@ -405,7 +407,7 @@ test_pass_region_from_either_state_arn if {
 }
 
 test_pass_instance_in_other_region if {
-	count(messages_for(fixture.plan([role, policy(to_region(valid, "us-east-1")), integration, to_region(plan_policy, "us-east-1"), exclusive([])]))) == 0
+	count(messages_for(fixture.plan([role, policy(to_region(valid, "us-east-1")), integration, to_region(plan_policy, "us-east-1"), exclusive([]), inline_exclusive]))) == 0
 }
 
 # 掃除の role の policy のすべての region の欄が揃ってほかの region を指しても、state の region と違えば落とす。
@@ -611,7 +613,9 @@ test_violation_tag_condition_keyed_by_project if {
 		array.concat(unscoped, other_denials),
 	)
 	other_exclusive := change(concat("", [prefix, "aws_iam_role_policy_attachments_exclusive.this[\"cleanup\"]"]), "aws_iam_role_policy_attachments_exclusive", {"role_name": "other-sandbox-ci-cleanup", "policy_arns": []})
-	count(messages_for(fixture.plan([role_with(other), policy(other_valid), integration_policy(other_denials), plan_policy, other_exclusive]))) == 0
+	other_policy := change(decl.cleanup_role.policy, "aws_iam_role_policy", {"name": "cleanup", "role": "other-sandbox-ci-cleanup", "policy": json.marshal({"Statement": other_valid})})
+	other_inline := change(inline_exclusive.address, "aws_iam_role_policies_exclusive", {"role_name": "other-sandbox-ci-cleanup", "policy_names": ["cleanup"]})
+	count(messages_for(fixture.plan([role_with(other), other_policy, integration_policy(other_denials), plan_policy, other_exclusive, other_inline]))) == 0
 
 	project_keyed := {"StringLike": {"aws:ResourceTag/other:run": "itsb*"}, "StringEquals": {"aws:ResourceTag/other:usecase": "state-backend"}}
 	msgs := messages_for(fixture.plan([role_with(other), policy(replaced(other_valid, "ScheduleReplicaKeyDeletion", conditioned(schedule, project_keyed))), integration_policy(other_denials), plan_policy]))
@@ -678,7 +682,7 @@ in_partition(x, partition) := json.unmarshal(replace(json.marshal(x), "arn:aws:"
 test_pass_other_partition if {
 	every partition in ["aws-cn", "aws-us-gov"] {
 		r := role_with(in_partition(role_after, partition))
-		count(messages_for(fixture.plan([r, policy(in_partition(valid, partition)), integration_policy(in_partition(array.concat(resident_denials, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}]), partition)), in_partition(plan_policy, partition), exclusive([])]))) == 0
+		count(messages_for(fixture.plan([r, policy(in_partition(valid, partition)), integration_policy(in_partition(array.concat(resident_denials, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}]), partition)), in_partition(plan_policy, partition), exclusive([]), inline_exclusive]))) == 0
 	}
 }
 
@@ -827,7 +831,7 @@ managed_message := sprintf("[PLAN-CLEAN-10] %saws_iam_role_policy_attachment.x �
 
 exclusive_message := sprintf("[PLAN-CLEAN-10] 掃除の role（%s）の aws_iam_role_policy_attachments_exclusive が1つではないか", [cleanup_name])
 
-with_extra(extra) := fixture.plan(array.concat([role, policy(valid), integration, plan_policy], extra))
+with_extra(extra) := fixture.plan(array.concat([role, policy(valid), integration, plan_policy, inline_exclusive], extra))
 
 # 08・09 は inline policy の文だけを読むので、managed policy の付与は 10 だけが落とす。
 test_violation_managed_policy_attached_to_cleanup_role if {
@@ -864,6 +868,48 @@ test_pass_other_roles_attachments if {
 	x := change(concat("", [prefix, "aws_iam_role_policy_attachment.x"]), "aws_iam_role_policy_attachment", {"role": "tabp-sandbox-ci-apply", "policy_arn": "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-apply-workload"})
 	y := change(concat("", [prefix, "aws_iam_role_policy_attachments_exclusive.this[\"apply\"]"]), "aws_iam_role_policy_attachments_exclusive", {"role_name": "tabp-sandbox-ci-apply", "policy_arns": ["arn:aws:iam::111111111111:policy/tabp-sandbox-ci-apply-workload"]})
 	count(messages_for(with_extra([exclusive([]), x, y]))) == 0
+}
+
+# --- 11 ---
+
+inline_exclusive_message := sprintf("[PLAN-CLEAN-11] 掃除の role（%s）の aws_iam_role_policies_exclusive が", [cleanup_name])
+
+# 宣言のほかの inline policy を同じ role に付けると、08 は宣言の文書だけを読むので、11 だけが落とす。
+test_violation_second_inline_policy_on_cleanup_role if {
+	extra := change(concat("", [prefix, "aws_iam_role_policy.extra"]), "aws_iam_role_policy", {"name": "extra", "role": upper(cleanup_name), "policy": json.marshal({"Statement": [{"Effect": "Allow", "Action": "s3:DeleteBucket", "Resource": "*"}]})})
+	msgs := messages_for(with_extra([exclusive([]), extra]))
+	fixture.has(sprintf("[PLAN-CLEAN-11] %s が、掃除の role", [extra.address]), msgs)
+
+	other := change(extra.address, "aws_iam_role_policy", {"name": "extra", "role": "tabp-sandbox-ci-integration", "policy": "{}"})
+	not fixture.has("[PLAN-CLEAN-11]", messages_for(with_extra([exclusive([]), other])))
+}
+
+# 宣言の inline policy が別の role に付くか、role が plan で決まらない。
+test_violation_declared_policy_on_other_role if {
+	every after in [
+		{"name": "cleanup", "role": "tabp-sandbox-ci-integration", "policy": json.marshal({"Statement": valid})},
+		{"name": "cleanup", "policy": json.marshal({"Statement": valid})},
+	] {
+		msgs := messages_for(fixture.plan([role, change(decl.cleanup_role.policy, "aws_iam_role_policy", after), integration, plan_policy, exclusive([]), inline_exclusive]))
+		fixture.has(sprintf("[PLAN-CLEAN-11] %s の role が、掃除の role", [policy_address]), msgs)
+	}
+}
+
+# inline policy の排他が無い・2つ在る・名前が宣言の inline policy だけでない・plan で決まらない。
+test_violation_cleanup_inline_exclusive_missing_or_wider if {
+	base := [role, policy(valid), integration, plan_policy, exclusive([])]
+	fixture.has(inline_exclusive_message, messages_for(fixture.plan(base)))
+	every after in [
+		{"role_name": cleanup_name, "policy_names": ["cleanup", "extra"]},
+		{"role_name": cleanup_name, "policy_names": []},
+		{"role_name": cleanup_name, "policy_names": ["other"]},
+		{"role_name": cleanup_name},
+		{"role_name": "tabp-sandbox-ci-integration", "policy_names": ["cleanup"]},
+	] {
+		fixture.has(inline_exclusive_message, messages_for(fixture.plan(array.concat(base, [change(inline_exclusive.address, "aws_iam_role_policies_exclusive", after)]))))
+	}
+	two := array.concat(base, [inline_exclusive, change(concat("", [prefix, "aws_iam_role_policies_exclusive.other"]), "aws_iam_role_policies_exclusive", {"role_name": cleanup_name, "policy_names": ["cleanup"]})])
+	fixture.has(inline_exclusive_message, messages_for(fixture.plan(two)))
 }
 
 # role の名前は大文字と小文字を区別しない。
@@ -916,7 +962,7 @@ test_violation_ecr_deny_weakened if {
 		object.union(object.remove(ecr_denial, ["Resource"]), {"NotResource": "arn:aws:ecr:*:111111111111:repository/itir*"}),
 	] {
 		kept := array.concat([s | some s in resident_denials; s.Sid != "DenyResidentRepositories"], [x])
-		both := fixture.plan([role, policy(replaced(valid, "DenyResidentRepositories", x)), integration_policy(array.concat(kept, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}])), plan_policy, exclusive([])])
+		both := fixture.plan([role, policy(replaced(valid, "DenyResidentRepositories", x)), integration_policy(array.concat(kept, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}])), plan_policy, exclusive([]), inline_exclusive])
 		fixture.has(resident_message("ECR"), messages_for(both))
 	}
 }
@@ -926,7 +972,7 @@ test_pass_ecr_deny_case_and_array if {
 	every spared in [["ecr:DescribeRepositories"], "ECR:describeREPOSITORIES", ["ECR:DESCRIBEREPOSITORIES"]] {
 		x := object.union(ecr_denial, {"NotAction": spared})
 		kept := array.concat([s | some s in resident_denials; s.Sid != "DenyResidentRepositories"], [x])
-		both := fixture.plan([role, policy(replaced(valid, "DenyResidentRepositories", x)), integration_policy(array.concat(kept, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}])), plan_policy, exclusive([])])
+		both := fixture.plan([role, policy(replaced(valid, "DenyResidentRepositories", x)), integration_policy(array.concat(kept, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}])), plan_policy, exclusive([]), inline_exclusive])
 		count(messages_for(both)) == 0
 	}
 }
@@ -986,7 +1032,7 @@ test_violation_ec2_change_action_outside_list if {
 	fixture.has(extra_message, msgs)
 }
 
-with_both(cleanup_statements, integration_denials) := fixture.plan([role, policy(cleanup_statements), integration_policy(array.concat(integration_denials, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}])), plan_policy, exclusive([])])
+with_both(cleanup_statements, integration_denials) := fixture.plan([role, policy(cleanup_statements), integration_policy(array.concat(integration_denials, [{"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}])), plan_policy, exclusive([]), inline_exclusive])
 
 differs_message := sprintf("[PLAN-CLEAN-01] %s: 掃除の role の Deny", [policy_address])
 
@@ -1261,7 +1307,7 @@ custom_bus_denial := {"Sid": "DenyCustomBusRules", "Effect": "Deny", "Action": "
 
 integration_with_custom_bus := integration_policy(array.concat(resident_denials, [custom_bus_denial, {"Effect": "Allow", "Action": "s3:ListAllMyBuckets", "Resource": "*"}]))
 
-custom_bus_input(statements) := fixture.plan([role, policy(statements), integration_with_custom_bus, plan_policy, exclusive([])])
+custom_bus_input(statements) := fixture.plan([role, policy(statements), integration_with_custom_bus, plan_policy, exclusive([]), inline_exclusive])
 
 test_pass_custom_bus_denial_only_in_integration if {
 	count(messages_for(custom_bus_input(valid))) == 0

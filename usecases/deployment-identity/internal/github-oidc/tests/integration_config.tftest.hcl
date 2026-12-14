@@ -258,7 +258,7 @@ run "config_role_follows_inputs" {
   }
 
   assert {
-    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
+    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
       CreateReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
       DenyResidentIam                   = ["arn:aws:iam::222222222222:role/other-*", "arn:aws:iam::222222222222:policy/other-*"]
       ManageConfigRecorders             = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
@@ -267,6 +267,8 @@ run "config_role_follows_inputs" {
       ReadConfigServiceLinkedRole       = "arn:aws:iam::222222222222:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
       ReadAbsentConfigServiceLinkedRole = "arn:aws:iam::222222222222:role/AWSServiceRoleForConfig"
       ManageReplicaObjects              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an/*"
+      ManageReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
+      ReadConfigRecorders               = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
     })
     error_message = "Config の検証の role の Resource が、入力の接頭辞・project・アカウント・リージョンから組まれていません。"
   }

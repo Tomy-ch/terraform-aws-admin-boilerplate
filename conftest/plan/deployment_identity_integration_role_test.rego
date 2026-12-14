@@ -1012,6 +1012,10 @@ test_violation_statement_outside_list if {
 		fixture.has(sb_page_message("08"), msgs)
 	}
 
+	# 複製の Bucket の s3:TagResource は与えない（決定13 の例外表の B1）。正しい文を残した別の文でも、頁の一覧の外と読む。
+	extra_tag := messages_for(sb_input_with(array.concat(sb_page_1, [{"Sid": "Extra", "Effect": "Allow", "Action": "s3:TagResource", "Resource": replica_buckets}])))
+	fixture.has(sprintf("%sの Allow の文（Sid Extra）が", [sb_page_message("07")]), extra_tag)
+
 	# state-backend の文を inline policy に戻すと、inline policy の一覧の外と読み、頁の欠けと読む。
 	moved := messages_for(sb_input_with([s | some s in sb_page_1; s.Sid != "CreateReplicaBuckets"]))
 	inline := messages_for(fixture.plan(array.concat(base(array.concat(valid, [create_buckets])), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(st_page_1), st_attachment, sb_page([s | some s in sb_page_1; s.Sid != "CreateReplicaBuckets"]), sb_attachment]))))
