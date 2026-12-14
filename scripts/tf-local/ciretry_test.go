@@ -3550,6 +3550,11 @@ func Test_retryDriftExplained(t *testing.T) {
 		assert.NotContains(t, got, "secret-name")
 		assert.NotContains(t, got, "Weird Key")
 		assert.Contains(t, got, "<伏せた属性>")
+		digits := driftRC(t, "p", map[string]any{"policy_123456789012": 1}, map[string]any{"policy_123456789012": 2})
+		digits.Address = "module.x.aws_iam_role.r123456789012"
+		got = retryDriftExplained(p1, []retryChange{digits}, driftDone, st)
+		assert.NotRegexp(t, `[0-9]{12}`, got)
+		assert.Contains(t, got, "<伏せた address>")
 	})
 
 	t.Run("説明の元の書き込みに完了の記録が無ければ（開始だけで終わったものを含む）理由を返す", func(t *testing.T) {
@@ -3756,7 +3761,7 @@ func Test_retryCompleted(t *testing.T) {
 
 func Test_retryPublicAttrs(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, []string{"inline_policy", "<伏せた属性>"}, retryPublicAttrs([]string{"inline_policy", "a b"}))
+	assert.Equal(t, []string{"inline_policy", "<伏せた属性>", "<伏せた属性>"}, retryPublicAttrs([]string{"inline_policy", "a b", "policy_123456789012"}))
 	assert.Empty(t, retryPublicAttrs(nil))
 }
 

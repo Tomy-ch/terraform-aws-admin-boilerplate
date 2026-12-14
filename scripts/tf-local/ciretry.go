@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1408,7 +1409,11 @@ func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, st
 	for _, rc := range drift {
 		attrs := retryChangedAttrs(rc.Change.Before, rc.Change.After)
 		if !retryOwnRoleDrift(p1, rc, attrs, ev, state) {
-			unexplained = append(unexplained, fmt.Sprintf("%s（%s）", publicdiag.MaskAddress(rc.Address, addressKey), strings.Join(retryPublicAttrs(attrs), "・")))
+			address := publicdiag.MaskAddress(rc.Address, addressKey)
+			if retryIdentifier.MatchString(address) {
+				address = "<伏せた address>"
+			}
+			unexplained = append(unexplained, fmt.Sprintf("%s（%s）", address, strings.Join(retryPublicAttrs(attrs), "・")))
 		}
 	}
 	if len(unexplained) > 0 {
@@ -1418,11 +1423,15 @@ func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, st
 	return ""
 }
 
-// retryPublicAttrs は、属性の名前のうち schema の属性の名前の形でないものを伏せます（公開されるログに出す）。
+// retryIdentifier は、公開されるログに出さない識別子（12桁の数字と、メールアドレスの @）の形です。
+var retryIdentifier = regexp.MustCompile(`[0-9]{12}|@`)
+
+// retryPublicAttrs は、属性の名前のうち schema の属性の名前の形でないものと、識別子を含むものを伏せます（公開される
+// ログに出す）。
 func retryPublicAttrs(attrs []string) []string {
 	out := make([]string, 0, len(attrs))
 	for _, a := range attrs {
-		if !attrPattern.MatchString(a) {
+		if !attrPattern.MatchString(a) || retryIdentifier.MatchString(a) {
 			a = "<伏せた属性>"
 		}
 		out = append(out, a)
