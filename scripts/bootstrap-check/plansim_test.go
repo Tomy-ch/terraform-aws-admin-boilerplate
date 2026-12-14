@@ -1498,7 +1498,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 			assert.True(t, slices.ContainsFunc(lines(out), func(l string) bool {
 				return strings.HasPrefix(l, "NG  IAM Identity Center のインスタンスの ARN を読めない（")
 			}))
-			assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal+1)+" 件のうち NG 7 件", lines(out)[len(lines(out))-1])
+			assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal+1)+" 件のうち NG 23 件", lines(out)[len(lines(out))-1])
 			assert.Contains(t, f.calls, listInstancesKey)
 		})
 	}

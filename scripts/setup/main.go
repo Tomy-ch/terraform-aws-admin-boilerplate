@@ -65,8 +65,8 @@
 //	ec2-report-cancel      3.15: 走っている report を止める
 //	ec2-impact             3.15 手順3: -env のメンバーアカウントの資格情報で、使えるすべてのリージョンの、ec2-defaults を付けると
 //	                       変わって困る resource（公開の snapshot・AMI、HttpTokens が optional の起動テンプレート・起動設定・
-//	                       instance と IMDSv1 の利用）を読む。資格情報のアカウントは、-org-profile（管理アカウントの report の
-//	                       role の profile）で組織から引いた <project>-<env> の ID と比べる（-usecase・-env・-org-profile。-ids で ID も出す）
+//	                       instance と IMDSv1 の利用）を読む。資格情報のアカウントは、-org-profile（管理アカウントの read-only の
+//	                       profile）で組織から引いた <project>-<env> の ID と比べる（-usecase・-env・-org-profile。-ids で ID も出す）
 //	ec2-defaults-check     3.15 手順5: ec2-defaults を付けた後に、-env のメンバーアカウントの資格情報で、使えるすべてのリージョンの、
 //	                       ec2-defaults が値を課す項目のそれぞれが、課した値であり declarative policy の管理であることを確かめる。
 //	                       資格情報のアカウントは ec2-impact と同じく比べる（-usecase・-env・-org-profile）
@@ -243,7 +243,7 @@ type options struct {
 	ou       string
 	reportID string
 	plan     scpPlan
-	// orgProfile は、組織の管理アカウントの report の role の profile。orgAWS は、その profile で aws を起動する client。
+	// orgProfile は、組織の管理アカウントの profile。orgAWS は、その profile で aws を起動する client。
 	orgProfile string
 	orgAWS     *client
 	// denyProfiles は、全文を読めないことを確かめる相手の profile（コンマ区切り）。denyAWS は、その profile ごとの client。

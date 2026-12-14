@@ -12,7 +12,7 @@
 
 [`bootstrap.md`](bootstrap.md) の段5 が終わった後に、3.2 から行う。
 
-確認と手順の実行は `make setup-organization-baseline-<入口> PROFILE=<管理アカウントの profile>` で行う（入口は `make help`）。3.7 の `staging-probe` と 3.18 の `deny-probe` は、sandbox のアカウントの break-glass の role の profile を `PROFILE` に、管理アカウントの profile を `ORG_PROFILE` に渡す。3.15 の `ec2-report`・`-check`・`-cancel` は、account status report の role の profile を、`ec2-impact` と `ec2-defaults-check` は対象のメンバーアカウントの `<project>-read-only` の permission set の profile を `PROFILE` に、account status report の role の profile を `ORG_PROFILE` に渡す。3.16 の `inspector-status` と `inspector-check` は security のアカウントの `<project>-read-only` の profile を `PROFILE` に、管理アカウントの profile を `ORG_PROFILE` に、`inspector-member-status` は対象のメンバーアカウントの `<project>-read-only` の profile を `PROFILE` に渡す。`inspector-status` と `inspector-member-status` は判定の記号を出さない観測である。3.17 の `guardduty-check` は管理アカウントの profile を、`guardduty-member-check` は対象のアカウント（メンバーか管理アカウント）の `<project>-read-only` の profile を `PROFILE` に渡す。確認は読み取りだけを行い、項目ごとに `✅`・`❌` を出し、`❌` があれば 0 以外で終わる。書き込む入口は、今の状態と差分を示し、project の名前の入力を受けてから書き込み、確かめ直す。
+確認と手順の実行は `make setup-organization-baseline-<入口> PROFILE=<管理アカウントの profile>` で行う（入口は `make help`）。3.7 の `staging-probe` と 3.18 の `deny-probe` は、sandbox のアカウントの break-glass の role の profile を `PROFILE` に、管理アカウントの profile を `ORG_PROFILE` に渡す。3.15 の `ec2-report`・`-check`・`-cancel` は、account status report の role の profile を、`ec2-impact` と `ec2-defaults-check` は対象のメンバーアカウントの `<project>-read-only` の permission set の profile を `PROFILE` に、管理アカウントの `<project>-read-only` の permission set の profile を `ORG_PROFILE` に渡す。3.16 の `inspector-status` と `inspector-check` は security のアカウントの `<project>-read-only` の profile を `PROFILE` に、管理アカウントの profile を `ORG_PROFILE` に、`inspector-member-status` は対象のメンバーアカウントの `<project>-read-only` の profile を `PROFILE` に渡す。`inspector-status` と `inspector-member-status` は判定の記号を出さない観測である。3.17 の `guardduty-check` は管理アカウントの profile を、`guardduty-member-check` は対象のアカウント（メンバーか管理アカウント）の `<project>-read-only` の profile を `PROFILE` に渡す。確認は読み取りだけを行い、項目ごとに `✅`・`❌` を出し、`❌` があれば 0 以外で終わる。書き込む入口は、今の状態と差分を示し、project の名前の入力を受けてから書き込み、確かめ直す。
 
 メンバーアカウントの ID は、`make setup-organization-baseline-member-accounts-check PROFILE=<管理アカウントの profile> IDS=1` で調べる。この出力はアカウントの ID を伏せないので、Pull Request と記録に貼らない。
 
@@ -407,10 +407,10 @@ SCP の `deny-baseline-stop`・`protect-log-vault` が Security の OU に付い
 3. 2 の `❌` を次のとおり扱う
    - status・アカウントの数・取れなかったアカウント・CSV の行の `❌` は、report が判定に使えない。原因を直して 1 からやり直す。CSV が無いときは、Bucket Policy の書き手と TLS の Deny、または Key Policy の名指しが原因の候補になる。組織の trail は S3 の data event を記録しないので、拒否された要求は記録に残らない。切り分けは所有者の判断に返す（Deny を弱める変更をその場で行わない）。Bucket Policy は、暗号化の header が在って `aws:kms` でない書き込みと、鍵の指定（`x-amz-server-side-encryption-aws-kms-key-id`）が report の鍵の ARN でない書き込みと、`aws:kms` を名指して鍵を指定しない書き込みを拒む（header が無い書き込みは通る）。report の書き込みが送る header の形を文書は述べないので、初回の実行で CSV が無ければ、report の role の profile で同じ形の書き込み（例: `aws s3api put-object --bucket <Bucket> --key probe.txt --body <空でないファイル> --server-side-encryption aws:kms --ssekms-key-id <鍵の alias か ID>`）が拒まれ、鍵の ARN を渡すと通ることで、鍵の指定の形が原因かを確かめる。書いた object は削除できず、lifecycle が30日で消す
    - 属性が「要約に見つからない」「要約に2つ以上在る」、最も多い値を「JSON の object として読めない」の `❌` は、要約が判定に使えない。付けると変わるかは分からないものとして扱い、見出しに出た要約の生の形を確かめ、表を直すか応答の形を所有者の判断に返す。付け先は広げない
-   - 最も多い値が `ec2-defaults` の値と違う行と、key が無い行の `❌` は、付けるとその項目が変わることを示し、揃いの行の `❌` はアカウントの間で揃っていないことを示す。「判定しない（report の要約が … を返さない）」の行は、その項目のいまの値を要約から読めないことを示すので、`❌` と同じに扱い、付けると困る resource を次の入口で読む。変わって困る resource が在るかを、report の対象のアカウントごとに次の入口で読む。profile は、そのメンバーアカウントの `<project>-read-only` の permission set の profile（AWS access portal から入れる。作り方は [audit-evidence 手順書](audit-evidence.md) の前提の log-archive の profile と同じで、アカウントにそのメンバーアカウントを選ぶ）を `PROFILE` に、1・2 と同じ account status report の role の profile を `ORG_PROFILE` に渡す。入口は、`ORG_PROFILE` で組織から ACTIVE の `<project>-<MEMBER_ENV>` を引いてその ID を取り、`PROFILE` の資格情報のアカウント（`sts get-caller-identity`）がその ID でないか、資格情報のアカウントの名前が `<project>-<MEMBER_ENV>` でないか ACTIVE でなければ、リージョンも resource も読まずに止まる。名前だけでは、別の組織の同じ名前のアカウントと区別できないからである。ID は `IDS=1` でも出さず、一致したかだけを出す。読むだけで、AWS の状態を変えない
+   - 最も多い値が `ec2-defaults` の値と違う行と、key が無い行の `❌` は、付けるとその項目が変わることを示し、揃いの行の `❌` はアカウントの間で揃っていないことを示す。「判定しない（report の要約が … を返さない）」の行は、その項目のいまの値を要約から読めないことを示すので、`❌` と同じに扱い、付けると困る resource を次の入口で読む。変わって困る resource が在るかを、report の対象のアカウントごとに次の入口で読む。profile は、そのメンバーアカウントの `<project>-read-only` の permission set の profile（AWS access portal から入れる。作り方は [audit-evidence 手順書](audit-evidence.md) の前提の log-archive の profile と同じで、アカウントにそのメンバーアカウントを選ぶ）を `PROFILE` に、管理アカウントの `<project>-read-only` の permission set の profile を `ORG_PROFILE` に渡す（`ORG_PROFILE` で行うのは組織の読み取りだけである）。入口は、`ORG_PROFILE` で組織から ACTIVE の `<project>-<MEMBER_ENV>` を引いてその ID を取り、`PROFILE` の資格情報のアカウント（`sts get-caller-identity`）がその ID でないか、資格情報のアカウントの名前が `<project>-<MEMBER_ENV>` でないか ACTIVE でなければ、リージョンも resource も読まずに止まる。名前だけでは、別の組織の同じ名前のアカウントと区別できないからである。ID は `IDS=1` でも出さず、一致したかだけを出す。読むだけで、AWS の状態を変えない
 
      ```sh
-     make setup-organization-baseline-ec2-impact PROFILE=<そのアカウントの read-only の profile> ORG_PROFILE=<project>-ec2-report MEMBER_ENV=<env>
+     make setup-organization-baseline-ec2-impact PROFILE=<そのアカウントの read-only の profile> ORG_PROFILE=<管理アカウントの read-only の profile> MEMBER_ENV=<env>
      ```
 
      入口は、アカウントで使えるリージョン（opt-in が要らないものと opt-in したもの）のうち、使うリージョン（provider の region と us-east-1）で、`ec2-defaults` が課す値ごとに次を読む。値を課さない項目の分は読まない。instance と起動テンプレートは、既定で一覧から隠れる managed resource も含めて読む。使えるリージョンに使うリージョンが1つも無ければ `❌`、読み取りが拒まれるか応答を読めなければ、範囲を縮めずにエラーで止まる。使うリージョンの外は読まず、名指して出す。メンバーでは、使うリージョンの外の人の要求を SCP（`deny-enable-region`）が拒むためである。そのリージョンの、付けると変わって困る resource は未判定で、`✅` の判定に入らない（手順2 の report の要約は値だけを見て、resource を見ない）。未判定のリージョンが在るまま付け先を広げるかは、所有者が判断する。ID は `IDS=1` のときだけ出し、それ以外はリージョンごとの件数を出す
@@ -437,7 +437,7 @@ SCP の `deny-baseline-stop`・`protect-log-vault` が Security の OU に付い
 5. 付けた後（付け先を広げる変更の apply の後）に、広げた先のメンバーアカウントごとに、課した値と管理主体を確かめる。profile と `MEMBER_ENV` は 3 の `ec2-impact` と同じで、資格情報のアカウントの確かめ方も同じである。読むだけで、AWS の状態を変えない
 
    ```sh
-   make setup-organization-baseline-ec2-defaults-check PROFILE=<そのアカウントの read-only の profile> ORG_PROFILE=<project>-ec2-report MEMBER_ENV=<env>
+   make setup-organization-baseline-ec2-defaults-check PROFILE=<そのアカウントの read-only の profile> ORG_PROFILE=<管理アカウントの read-only の profile> MEMBER_ENV=<env>
    ```
 
    入口は、アカウントで使えるリージョンのうち使うリージョンで、`ec2-defaults` が値を課す項目（2 と同じく、値を課さない値の項目を除く）のそれぞれについて、アカウントの設定を EC2 API（`GetSerialConsoleAccessStatus`・`GetImageBlockPublicAccessState`・`GetSnapshotBlockPublicAccessState`・`GetInstanceMetadataDefaults` の `AccountLevel`）で読み、リージョンと項目ごとに1行を出す。行は、読んだ値・期待する値・`ManagedBy` を持つ。値を課さない項目は判定せず、見出し「判定しない項目」の下に出す。最後に、判定した組の数（リージョンの数 × 課す項目の数）と `❌` の数を出す。使うリージョンの外は読まず、名指して出す（手順3 と同じ）。そのリージョンの値は、管理アカウントの `ec2-report-check` の要約（リージョンごと）が見る。
@@ -551,3 +551,15 @@ make setup-organization-baseline-deny-probe PROFILE=<sandbox の break-glass の
   - 1: `❌` の行が在るか、全体の前提（資格情報・配置・region・role）が崩れた
   - 2: 宣言を読めないか一覧が宣言と合わない、端末でないか打ち込みが違う、aws を起動できないか全体の前提の読み取りが失敗した
 - 打たない文と Action の項目は、理由とともに「# 試さないもの」の下に出る。打つ要求の行と、打たないものの一覧を、文を変えた変更の Pull Request に書く
+
+### 3.19 所有の tag を持たない permission set を、CI の管理へ移す
+
+管理アカウントの CI は、所有の tag（deployment-identity の出力 `identity_center_owner_tag` の key と値）を持つ permission set だけを読み書きできる（deployment-identity/ADR-0201 決定3、organization-baseline/ADR-0204 決定1・11）。organization-baseline はこの tag を作成のときに付けるので、新しく作る permission set に人の手順は要らない。所有の tag の条件より前に作った permission set は tag を持たないので、CI の権限を所有の tag で限る変更を管理アカウントへ適用する前に、人が tag を付ける。
+
+順序は次のとおりにする。tag の宣言を持たない構成の apply は、人が付けた tag を宣言に無い tag として外そうとし（`sso:UntagResource`。CI に与えないので apply が落ちる）、tag を付けてから、その宣言を持つ構成が入るまでの間に、管理アカウントの identity root の apply を挟まない。
+
+1. 所有の tag の条件と tag の宣言を入れる変更を、リリース線に merge する。管理アカウントへの昇格はまだしない
+2. break-glass で、organization-baseline/ADR-0204 決定1 の6つの permission set が、名前ごとにちょうど1件在り、所有の key に別の値の tag を持たないことを確かめ、6件に所有の tag を付けて読み戻す。1件でも外れれば、付けずに止める
+3. 手順2 の直後に、管理アカウントの identity root を昇格する。あいだに管理アカウントのほかの昇格を挟まない。昇格の plan で、6つの permission set に差分が出ないことを確かめる。差分が出れば、apply せずに止める
+
+手順2 の前に昇格すると、昇格の plan は（変更の前の CI の権限で読めるので）6つの permission set に所有の tag を足す差分を出し、apply はその tag 付けが拒まれて落ちる。以後の plan は、CI が tag の無い permission set を読めずに落ちる。回復は break-glass で手順2 を行うことで、CI の条件は緩めない。
