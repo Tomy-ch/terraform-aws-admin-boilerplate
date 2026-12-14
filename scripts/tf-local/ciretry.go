@@ -540,7 +540,8 @@ func retryInlineGrant(rc retryChange, profile string) (retryGrant, bool, string)
 // します。完了していない付与は Allow を足していないので変更にしない（拒まれた付与は、拒まれた要求として照らす）。付ける
 // policy は、ARN が初回の plan で決まっていれば prior_state のその ARN の管理 policy（初回に変えないもの）、決まって
 // いなければ構成の参照から結んだ、初回に作る管理 policy の instance で、ARN は付与の完了より前の作成の完了の id_value から
-// 取る。既に付いている組は権限を足さないので変更にしない。完了の記録が矛盾すれば理由を返す。
+// 取る。初回の prior_state で既に付いている組は、付与の前からその ARN の管理 policy の本文が効いていたので、prior_state の
+// その本文を変更前の本文にする（読めなければ理由を返す）。完了の記録が矛盾すれば理由を返す。
 func retryAttachGrant(plan retryPlan, state map[string]retryStateResource, ev applyEvents, rc retryChange, profile string) (retryGrant, bool, string) {
 	role, _ := rc.Change.After["role"].(string)
 	if role != profile || rc.actions() != "create" || len(ev.Completed[rc.Address]) == 0 {
@@ -560,12 +561,9 @@ func retryAttachGrant(plan retryPlan, state map[string]retryStateResource, ev ap
 		if c, changed := plan.change(policies[0]); !ok || (changed && c.actions() != "no-op") {
 			return retryGrant{}, false, "自分に付ける管理 policy の本文を初回の plan から決められません"
 		}
-		if len(roleHasPolicy(state, role, arn)) > 0 {
-			return retryGrant{}, false, ""
-		}
 		g.Policy, g.PolicyARN, g.After = policies[0], arn, doc
 
-		return g, true, ""
+		return retryAttachedBefore(state, g)
 	}
 	ref, ok := retryPolicyRef(plan, rc.Address, "policy_arn")
 	c, found := plan.change(ref)
@@ -576,13 +574,59 @@ func retryAttachGrant(plan retryPlan, state map[string]retryStateResource, ev ap
 	if !ok {
 		return retryGrant{}, false, "自分に付ける管理 policy の文書が初回の plan で決まっていません"
 	}
-	created, ok := hookOnce(ev.Completed[ref], "create")
+	created, ok := retryCreateRecord(c, ev.Completed[ref])
 	if !ok || !strings.HasPrefix(created.ID, "arn:") || created.Index > done.Index {
 		return retryGrant{}, false, "自分への付与の完了の記録が、付ける管理 policy の作成の完了の記録と合いません"
 	}
 	g.Policy, g.PolicyARN, g.After = ref, created.ID, doc
 
+	return retryAttachedBefore(state, g)
+}
+
+// retryAttachedBefore は、付与 g の role と ARN の組が初回の prior_state に既にあれば、prior_state のその ARN の管理 policy
+// の本文を g の変更前の本文にします。組があるのに本文を1つに決められなければ理由を返す。
+func retryAttachedBefore(state map[string]retryStateResource, g retryGrant) (retryGrant, bool, string) {
+	if len(roleHasPolicy(state, g.Role, g.PolicyARN)) == 0 {
+		return g, true, ""
+	}
+	policies := retryPoliciesByARN(state, g.PolicyARN)
+	if len(policies) != 1 {
+		return retryGrant{}, false, "既に付いている管理 policy の変更前の本文を決められません"
+	}
+	before, ok := state[policies[0]].Values["policy"].(string)
+	if !ok {
+		return retryGrant{}, false, "既に付いている管理 policy の変更前の本文を決められません"
+	}
+	g.Before = before
+
 	return g, true, ""
+}
+
+// retryCreateRecord は、管理 policy を作る初回の plan の変更 c と、その address の完了の記録から、作成の完了の記録を返します。
+// 作成は作成の完了1つだけ、削除が先の置換は削除と作成の完了がこの順に1つずつ、作成が先の置換は作成の完了と、続く削除の
+// 完了（初回の apply が届いていなければ無い）に限る。外れれば false。
+func retryCreateRecord(c retryChange, hooks []applyHook) (applyHook, bool) {
+	actions := make([]string, 0, len(hooks))
+	for _, h := range hooks {
+		actions = append(actions, h.Action)
+	}
+	got := strings.Join(actions, ",")
+	switch c.actions() {
+	case "create":
+		if got == "create" {
+			return hooks[0], true
+		}
+	case "delete,create":
+		if got == "delete,create" {
+			return hooks[1], true
+		}
+	case "create,delete":
+		if got == "create" || got == "create,delete" {
+			return hooks[0], true
+		}
+	}
+
+	return applyHook{}, false
 }
 
 // retryCreatesPolicy は、初回の plan の変更 c が管理 policy を作るもの（作成か置換）かを返します。
@@ -733,7 +777,7 @@ func retryRequestOf(plan retryPlan, state map[string]retryStateResource, ev appl
 		var bound bool
 		ref, bound = retryPolicyRef(plan, rc.Address, op.Attr)
 		c, found := plan.change(ref)
-		h, done := hookOnce(ev.Completed[ref], "create")
+		h, done := retryCreateRecord(c, ev.Completed[ref])
 		if !rc.unknownAt(op.Attr) || !bound || !found || !retryCreatesPolicy(c) || !done ||
 			!strings.HasPrefix(h.ID, "arn:") || h.Index > start {
 			return retryRequest{}, "", "条件の値を初回の plan と apply の記録から決められません"
@@ -908,7 +952,7 @@ func retryPolicyRef(plan retryPlan, address, attr string) (string, bool) {
 
 // retryConfigResource は、instance の address の resource の、構成の引数ごとの式と、その module の HCL のディレクトリを
 // 返します。ディレクトリは plan を取った root から module の手元の source を辿ったもので、辿れなければ空。構成に resource
-// が無ければ false。
+// が無いか、その式（expressions）を読めなければ false。
 func retryConfigResource(plan retryPlan, address string) (map[string]json.RawMessage, string, bool) {
 	modules, resource := splitAddress(address)
 	mod := plan.Configuration.RootModule
@@ -931,7 +975,8 @@ func retryConfigResource(plan retryPlan, address string) (map[string]json.RawMes
 			found = append(found, r.Expressions)
 		}
 	}
-	if len(found) != 1 {
+	// expressions が欠けるか null の resource は、どの引数を構成で書いたかを読めないので、見つからない扱いにする。
+	if len(found) != 1 || found[0] == nil {
 		return nil, "", false
 	}
 
@@ -959,7 +1004,10 @@ func retryDirectRef(dir, resource, attr, key string) (string, bool) {
 	blocks := 0
 	var expr hclsyntax.Expression
 	for _, e := range entries {
-		if !e.Type().IsRegular() || !strings.HasSuffix(e.Name(), ".tf") {
+		if retryUnreadableConfig(e) {
+			return "", false
+		}
+		if !strings.HasSuffix(e.Name(), ".tf") {
 			continue
 		}
 		src, err := root.ReadFile(e.Name())
@@ -989,6 +1037,21 @@ func retryDirectRef(dir, resource, attr, key string) (string, bool) {
 	}
 
 	return directPolicyARN(expr, key)
+}
+
+// retryUnreadableConfig は、module のディレクトリの項目 e が、retryDirectRef が読まないのに Terraform が構成として読む
+// ファイル —— JSON の構成（`.tf.json`）、override のファイル、通常のファイルでない `.tf` —— かを返します。
+func retryUnreadableConfig(e fs.DirEntry) bool {
+	name := e.Name()
+	base, isTF := strings.CutSuffix(name, ".tf")
+	if strings.HasSuffix(name, ".tf.json") {
+		return true
+	}
+	if !isTF {
+		return false
+	}
+
+	return !e.Type().IsRegular() || base == "override" || strings.HasSuffix(base, "_override")
 }
 
 // directPolicyARN は、式が `aws_iam_policy.<name>.arn`、`aws_iam_policy.<name>[<数か文字列>].arn`、
@@ -1439,7 +1502,8 @@ func retryWritesPending(p1, p2 retryPlan, ev retryEvidence, state map[string]ret
 // retryValuesKept は、2回目の plan の変更 rc2 が、初回の plan の同じ instance の変更 rc1 の値を保つことを確かめます。
 // 初回に決まっていた値（null と鍵の有無と構造を含む）は同じで、未確定に戻らない。初回に未確定だった最上位の値は、初回の
 // 構成の参照が結ぶ管理 policy の、初回の apply の作成の記録と2回目の plan の state の ARN に一致するものに限る。構成に式を
-// 持つ引数（書き込みの入力）は2回目に未確定を残さず、式を持たない引数（provider が決める値）だけが両方で未確定でよい。
+// 持つ位置（書き込みの入力。入れ子の block の中の引数を含む）は2回目に未確定を残さず（retryConfiguredUnknown）、式を
+// 持たない位置（provider が決める値）だけが両方で未確定でよい。
 // 更新は同じ id を指し、初回に書き換えなかった位置を書き換えない。外れれば理由を返す。
 func retryValuesKept(p1 retryPlan, ev retryEvidence, state map[string]retryStateResource, rc1, rc2 retryChange) string {
 	u1, ok1 := rc1.Change.AfterUnknown.(map[string]any)
@@ -1453,11 +1517,11 @@ func retryValuesKept(p1 retryPlan, ev retryEvidence, state map[string]retryState
 	}
 	keys := unionKeys(rc1.Change.Before, rc1.Change.After, rc2.Change.Before, rc2.Change.After, u1, u2)
 	for _, k := range keys {
-		_, configured := exprs[k]
+		expr, configured := exprs[k]
 		_, in1 := rc1.Change.After[k]
 		_, in2 := rc2.Change.After[k]
 		switch unknown1, unknown2 := u1[k] == true, u2[k] == true; {
-		case configured && retryHasUnknown(u2[k]):
+		case configured && retryConfiguredUnknown(expr, u2[k]):
 			return "2回目の plan に、構成の書き込みの値で決まらないものがあります"
 		case unknown1 && unknown2:
 		case unknown1:
@@ -1488,6 +1552,47 @@ func retryValuesKept(p1 retryPlan, ev retryEvidence, state map[string]retryState
 	return ""
 }
 
+// retryConfiguredUnknown は、構成の式 expr（引数の式か、入れ子の block の引数ごとの式）で書いた位置のうち、未確定の位置 u
+// で未確定のものがあるかを返します。引数の式（`constant_value` か `references` を持つ object）はその下のどこかが未確定なら
+// 当たり、block は式を書いた子の鍵だけを辿る。block の配列は要素の数が after と同じときだけ添字で対応させる。形を読めない
+// 式と、block 全体の未確定は、未確定が残る限り当たる側に倒す。
+func retryConfiguredUnknown(expr json.RawMessage, u any) bool {
+	if !retryHasUnknown(u) {
+		return false
+	}
+	var blocks []json.RawMessage
+	if json.Unmarshal(expr, &blocks) == nil && blocks != nil {
+		items, ok := u.([]any)
+		if !ok || len(items) != len(blocks) {
+			return true
+		}
+		for i, b := range blocks {
+			if retryConfiguredUnknown(b, items[i]) {
+				return true
+			}
+		}
+
+		return false
+	}
+	var object map[string]json.RawMessage
+	if json.Unmarshal(expr, &object) != nil || object == nil {
+		return true
+	}
+	_, constant := object["constant_value"]
+	_, references := object["references"]
+	children, isMap := u.(map[string]any)
+	if constant || references || !isMap {
+		return true
+	}
+	for k, child := range children {
+		if sub, ok := object[k]; ok && retryConfiguredUnknown(sub, child) {
+			return true
+		}
+	}
+
+	return false
+}
+
 // retryHasUnknown は、未確定の位置 u のどこかに未確定があるかを返します。
 func retryHasUnknown(u any) bool {
 	switch v := u.(type) {
@@ -1511,8 +1616,8 @@ func retryHasUnknown(u any) bool {
 }
 
 // retryChangedPaths は、before から after への変更の位置を、path（鍵と添字を `/` でつなぎ、鍵の `~` と `/` を `~0` と
-// `~1` にしたもの）の集合 into に集めます。未確定の位置と、鍵の有無の違いも変更に数える。長さの違う配列と型の違う値は、
-// その位置全体を変更にする。
+// `~1` にしたもの）の集合 into に集めます。未確定の位置と、鍵の有無の違いも変更に数える。配列は添字で対応させ、長さが
+// 違えば増えた位置か減った位置の添字を変更にする。型の違う値は、その位置全体を変更にする。
 func retryChangedPaths(before, after, unknown any, path string, into map[string]bool) {
 	if unknown == true {
 		into[path] = true
@@ -1540,9 +1645,16 @@ func retryChangedPaths(before, after, unknown any, path string, into map[string]
 	}
 	bl, isBList := before.([]any)
 	al, isAList := after.([]any)
-	if isBList && isAList && len(bl) == len(al) {
-		for i := range al {
-			retryChangedPaths(bl[i], al[i], unknownItem(unknown, i), path+"/"+strconv.Itoa(i), into)
+	if isBList && isAList {
+		// 共通の長さは添字ごとに比べ、増えた位置と減った位置はそれぞれの添字を変更にする。
+		for i := range max(len(bl), len(al)) {
+			child := path + "/" + strconv.Itoa(i)
+			if i >= len(bl) || i >= len(al) {
+				into[child] = true
+
+				continue
+			}
+			retryChangedPaths(bl[i], al[i], unknownItem(unknown, i), child, into)
 		}
 
 		return
