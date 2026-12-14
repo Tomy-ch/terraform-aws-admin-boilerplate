@@ -1,6 +1,11 @@
 # registry 単位のスキャン設定は account-baseline の責務なので、fixture では作らない（../../../README.md の「所有者」）。
 module "image_registry" {
   source = "../../.."
+  # 照合の2つの tag は、鍵にも repository と role にも要るので、同じ provider を両方に渡す。
+  providers = {
+    aws            = aws
+    aws.shared_key = aws
+  }
 
   project = var.project
   env     = "sandbox"
