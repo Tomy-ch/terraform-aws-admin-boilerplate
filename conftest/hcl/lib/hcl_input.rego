@@ -185,8 +185,7 @@ has_key_anywhere(s, key) if {
 
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
+	some v in expr_nodes(a.expr)
 	v.kind == "object"
 	some it in v.items
 	literal_string(it.key) == key
@@ -194,8 +193,7 @@ has_key_anywhere(s, key) if {
 
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
+	some v in expr_nodes(a.expr)
 	v.kind == "literal"
 	walk(v.value, [q, _])
 	count(q) > 0
@@ -206,28 +204,35 @@ has_key_anywhere(s, key) if {
 # kind が other）か、for か、キーがリテラルでないオブジェクトを含むかを返す。その中にどのキーが在るかは決められない。
 unresolved_expr(s) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
-	v.kind == "other"
-	is_string(v.syntax)
+	some v in expr_nodes(a.expr)
+	v.kind in {"other", "for"}
 }
 
 unresolved_expr(s) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
-	v.kind == "for"
-	is_string(v.value_var)
-}
-
-unresolved_expr(s) if {
-	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
+	some v in expr_nodes(a.expr)
 	v.kind == "object"
 	some it in v.items
 	k := it.key
 	not literal_string(k)
+}
+
+# expr_nodes は、式 e の木の節を返す。リテラルの値の中（値のオブジェクトは節でない）と for の中には入らず、for の
+# 節そのものは返す。for の中の反復変数の traversal は外の参照でなく、for の反復対象の値は for の値のキーにならない。
+expr_nodes(e) := [x |
+	m := {json.marshal(q): v | walk(e, [q, v])}
+	walk(e, [p, x])
+	is_object(x)
+	is_string(x.kind)
+	not under_opaque(m, p)
+]
+
+under_opaque(m, p) if {
+	count(p) > 0
+	some k in numbers.range(0, count(p) - 1)
+	a := m[json.marshal(array.slice(p, 0, k))]
+	is_object(a)
+	a.kind in {"literal", "for"}
 }
 
 # has_provisioner は、scope の直下に provisioner の block（dynamic を含む）が在るかを返す。
