@@ -168,11 +168,11 @@
 //	audit-guardduty-replication-backfill-check audit-guardduty-replication-backfill の後: 最新の job と、版ごとの複製の状態と
 //	  保管庫の replica の保持（-usecase は retry と同じ）
 //	audit-guardduty-retire-drain-check finding のアカウントを外す前: log-archive の資格情報で、-env のアカウントの
-//	  AWSLogs/<アカウント>/GuardDuty/ の下の現行・非現行の版を終わりまで読み、どれも複製の状態が COMPLETED で、保管庫に同じ key と
-//	  version ID の replica が保持付きで在る（-usecase は retry と同じ。-env は外す env）
+//	  AWSLogs/<アカウント>/GuardDuty/ の下の現行・非現行の版（0 byte の版を含む）を終わりまで読み、どれも複製の状態が COMPLETED で、
+//	  保管庫に同じ key と version ID の replica が COMPLIANCE の期限内の保持付きで在る（-usecase は retry と同じ。-env は外す env）
 //	audit-guardduty-retire-removal-check workload root が -env を外した昇格の後: log-archive の資格情報で、その env の複製の失敗と
-//	  滞りの alarm が無く、残すアカウントの複製のルールと alarm が宣言と一致し、外した env のほかの prefix がどれも複製のルールに
-//	  運ばれる（-usecase と -env は drain-check と同じ）
+//	  滞りの alarm が無く、残すアカウントの複製のルールと、名前の接頭辞で読んだ複製の alarm（ほかの alarm が無く、どれもそのルールの
+//	  metric を見る）が宣言と一致し、外した env のほかの prefix がどれも複製のルールに運ばれる（-usecase と -env は drain-check と同じ）
 //
 // env の一覧、OU の階層、メールの形、break-glass の user と role と password policy、委任管理者のサービスの主体、
 // ops-notification の Topic と Chatbot の構成の名前と Chatbot の region、dns-zone の env の一覧と zone の名前と

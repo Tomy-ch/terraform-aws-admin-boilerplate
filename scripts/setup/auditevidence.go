@@ -421,28 +421,54 @@ func envListLocal(body *hclsyntax.Body, name string) ([]string, error) {
 	return envs, nil
 }
 
-// readRetiredEnvs は、-usecase の workload root の local.guardduty_retired_envs の字面。
-func readRetiredEnvs(o options) ([]string, error) {
+// readGuardDutyRetirement は、-usecase の workload root の GuardDuty の書き手の env と、local.guardduty_retired_envs の字面。
+// 書き手が無ければ errPrecondition。
+func readGuardDutyRetirement(o options) (string, []string, error) {
 	body, err := parseFile(o.readFile, path.Join(o.usecase, auditRootFile))
 	if err != nil {
-		return nil, err
+		return "", nil, err
 	}
 
-	return envListLocal(body, auditRetiredLocal)
+	g, err := readGuardDutyWriter(body)
+	if err != nil {
+		return "", nil, err
+	}
+
+	if g == nil {
+		return "", nil, xerrors.Wrap(errPrecondition, "宣言の書き手に guardduty がありません")
+	}
+
+	retired, err := envListLocal(body, auditRetiredLocal)
+	if err != nil {
+		return "", nil, err
+	}
+
+	return g.env, retired, nil
 }
 
-// findingIDs は、アカウントの ID の対応表 ids から、外す env retired を除いた対応表（GuardDuty の finding のアカウント）。
-// retired の env が ids に無ければ errPrecondition（外す env の対応は、identity root が外すまで共有の一覧に残す）。
-func findingIDs(ids map[string]string, retired []string) (map[string]string, error) {
-	out := maps.Clone(ids)
+// findingIDs は、共有の parameter の対応表 shared（管理アカウントを足す前）から外す env retired を除き、管理アカウントの env に
+// management を足した対応表（GuardDuty の finding のアカウント。env の root の guardduty_finding_account_ids と同じ組み方）。
+// retired の env が、管理アカウントの env か、書き手（委任管理者）の env writer か、shared に無ければ errPrecondition（外す env の
+// 対応は、identity root が外すまで共有の一覧に残す）。
+func findingIDs(shared map[string]string, management, writer string, retired []string) (map[string]string, error) {
+	out := maps.Clone(shared)
 
 	for _, env := range retired {
-		if _, ok := ids[env]; !ok {
-			return nil, xerrors.Wrap(errPrecondition, "外す env "+env+" が、アカウントの ID の対応表にありません。外す env の対応は、identity root が外すまで共有の一覧に残します")
+		switch env {
+		case managementEnv:
+			return nil, xerrors.Wrap(errPrecondition, "local."+auditRetiredLocal+" が、管理アカウントの env "+env+" を含みます")
+		case writer:
+			return nil, xerrors.Wrap(errPrecondition, "local."+auditRetiredLocal+" が、GuardDuty の書き手の env "+env+" を含みます")
+		}
+
+		if _, ok := shared[env]; !ok {
+			return nil, xerrors.Wrap(errPrecondition, "外す env "+env+" が、共有のアカウントの ID の一覧にありません。外す env の対応は、identity root が外すまで共有の一覧に残します")
 		}
 
 		delete(out, env)
 	}
+
+	out[managementEnv] = management
 
 	return out, nil
 }
@@ -455,6 +481,31 @@ func retiredIDs(ids map[string]string, retired []string) []string {
 	}
 
 	return out
+}
+
+// guardDutyAccounts は、GuardDuty の finding のアカウントの対応表 findings（外す env を除く）と、外す env を除かない対応表 all
+// （どちらも管理アカウントを足したもの）。
+type guardDutyAccounts struct {
+	findings map[string]string
+	all      map[string]string
+}
+
+// readGuardDutyAccounts は、共有の parameter を読み、書き手の env writer と外す env retired から guardDutyAccounts を組む。
+func readGuardDutyAccounts(c *client, la auditCaller, project string, org orgIdentity, writer string, retired []string) (guardDutyAccounts, error) {
+	shared, err := auditSharedIDs(c, la, project, org)
+	if err != nil {
+		return guardDutyAccounts{}, err
+	}
+
+	findings, err := findingIDs(shared, org.management, writer, retired)
+	if err != nil {
+		return guardDutyAccounts{}, err
+	}
+
+	all := maps.Clone(shared)
+	all[managementEnv] = org.management
+
+	return guardDutyAccounts{findings: findings, all: all}, nil
 }
 
 // passesAuditReader は、module の audit_reader_account_id を渡しているか。argument が無いか、リテラルの null なら
@@ -731,25 +782,17 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 			return err
 		}
 
-		ids, err := auditAccountIDs(c, la, o.project, org)
+		accounts, err := readGuardDutyAccounts(c, la, o.project, org, g.env, g.retired)
 		if err != nil {
 			return err
 		}
 
+		ids := accounts.all
 		if ids[g.env] == "" {
 			return xerrors.Wrap(errPrecondition, "アカウントの ID の対応表に、GuardDuty の書き手の env "+g.env+" がありません")
 		}
 
-		if slices.Contains(g.retired, g.env) {
-			return xerrors.Wrap(errPrecondition, "local."+auditRetiredLocal+" が、GuardDuty の書き手の env "+g.env+" を含みます")
-		}
-
-		findings, err := findingIDs(ids, g.retired)
-		if err != nil {
-			return err
-		}
-
-		vg := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), findings)
+		vg := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), accounts.findings)
 		steps = append(steps,
 			func() error { return checkLandingObjectLock(c, r, vg) },
 			func() error {
@@ -898,12 +941,15 @@ func auditPublicSid(sid string) string {
 
 // metricAlarm は、describe-alarms の MetricAlarms の1つ。
 type metricAlarm struct {
-	Name         string   `json:"AlarmName"`
-	State        string   `json:"StateValue"`
-	Enabled      bool     `json:"ActionsEnabled"`
-	Actions      []string `json:"AlarmActions"`
-	OKActions    []string `json:"OKActions"`
-	InsufActions []string `json:"InsufficientDataActions"`
+	Name         string           `json:"AlarmName"`
+	State        string           `json:"StateValue"`
+	Enabled      bool             `json:"ActionsEnabled"`
+	Actions      []string         `json:"AlarmActions"`
+	OKActions    []string         `json:"OKActions"`
+	InsufActions []string         `json:"InsufficientDataActions"`
+	Namespace    string           `json:"Namespace"`
+	MetricName   string           `json:"MetricName"`
+	Dimensions   []alarmDimension `json:"Dimensions"`
 }
 
 // notifiesOnly は、alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも topic だけであること。
@@ -1348,7 +1394,7 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 	var ids map[string]string
 
 	if w == guarddutyLanding {
-		retired, err := readRetiredEnvs(o)
+		writer, retired, err := readGuardDutyRetirement(o)
 		if err != nil {
 			return err
 		}
@@ -1358,15 +1404,12 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 			return err
 		}
 
-		all, err := auditAccountIDs(c, la, o.project, org)
+		accounts, err := readGuardDutyAccounts(c, la, o.project, org, writer, retired)
 		if err != nil {
 			return err
 		}
 
-		if ids, err = findingIDs(all, retired); err != nil {
-			return err
-		}
-
+		ids = accounts.findings
 		v = withFindingAccounts(v, ids)
 	}
 
@@ -1424,7 +1467,7 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 			return xerrors.Wrap(errPrecondition, "資格情報が log-archive の "+o.project+"-break-glass の role のセッションではありません")
 		}
 
-		versions, err := listLandingVersions(c, v, ids)
+		versions, err := listLandingVersions(c, v, ids, false)
 		if err != nil {
 			return err
 		}
@@ -1700,7 +1743,20 @@ func checkAuditWriter(o options, c *client, w io.Writer) error {
 // 組織へ共有する parameter だけである（organizations list-accounts はメンバーから呼べない）。対応表の log-archive が
 // 資格情報のアカウントでなければ errPrecondition（別のアカウントの資格情報か、env と ID の対応がずれた対応表）。
 func auditAccountIDs(c *client, la auditCaller, project string, org orgIdentity) (map[string]string, error) {
-	ids, err := readAccountIDs(c, la.partition, project, org.management)
+	ids, err := auditSharedIDs(c, la, project, org)
+	if err != nil {
+		return nil, err
+	}
+
+	ids[managementEnv] = org.management
+
+	return ids, nil
+}
+
+// auditSharedIDs は、管理アカウントが組織へ共有する parameter の対応表そのもの（管理アカウントを足さない）。対応表の
+// log-archive が資格情報のアカウントでなければ errPrecondition。
+func auditSharedIDs(c *client, la auditCaller, project string, org orgIdentity) (map[string]string, error) {
+	ids, err := readAccountIDsParameter(c, c.region, la.partition, project, org.management)
 	if err != nil {
 		return nil, err
 	}
@@ -1794,9 +1850,9 @@ type landingVersion struct {
 }
 
 // listLandingVersions は、GuardDuty の受けの Bucket の AWSLogs/ の下の版のうち、宣言の finding のアカウント ids の
-// 複製のルールの prefix の下にある 0 byte を超える版を、head-object で複製の状態を読んで返す。folder（0 byte）と
-// delete marker は返さない。一覧が1回で読み切れなければ errAWSResponse。
-func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]landingVersion, error) {
+// 複製のルールの prefix の下にある 0 byte を超える版（withEmpty なら 0 byte の版も）を、head-object で複製の状態を読んで返す。
+// delete marker は返さない。続きの印が欠けるか既に読んだ印に戻れば errAWSResponse。
+func listLandingVersions(c *client, v auditVault, ids map[string]string, withEmpty bool) ([]landingVersion, error) {
 	var out []landingVersion
 
 	for _, env := range slices.Sorted(maps.Keys(ids)) {
@@ -1835,7 +1891,7 @@ func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]land
 					return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
 				}
 
-				if *ver.Size == 0 {
+				if *ver.Size == 0 && !withEmpty {
 					continue
 				}
 
@@ -1996,7 +2052,7 @@ func readBackfillCandidates(o options, v auditVault) (backfillRecord, error) {
 // 決定8）。組ごとに、受けの Bucket のその版の複製の状態が COMPLETED で、保管庫の同じ key と version ID の版が replica で
 // Object Lock の保持を持つことを確かめる。版を読めない組を含め、確かめられなかった組を NG の行として出す。
 func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
-	retired, err := readRetiredEnvs(o)
+	writer, retired, err := readGuardDutyRetirement(o)
 	if err != nil {
 		return err
 	}
@@ -2011,17 +2067,13 @@ func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
 		return err
 	}
 
-	ids, err := auditAccountIDs(c, la, o.project, org)
+	accounts, err := readGuardDutyAccounts(c, la, o.project, org, writer, retired)
 	if err != nil {
 		return err
 	}
 
-	findings, err := findingIDs(ids, retired)
-	if err != nil {
-		return err
-	}
-
-	v := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), findings)
+	ids := accounts.all
+	v := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), accounts.findings)
 
 	rec, err := readBackfillCandidates(o, v)
 	if err != nil {

@@ -365,7 +365,7 @@ variable "service_state_key_arn" {
 }
 
 variable "audit_evidence_sources" {
-  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合で、委任管理者を含む）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは委任管理者を含み、平常時は audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合、finding のアカウントを外す途中はその集合を含む集合）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
   type = object({
     config_account_ids            = set(string)
     guardduty_finding_account_ids = set(string)

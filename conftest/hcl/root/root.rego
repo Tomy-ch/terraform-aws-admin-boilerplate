@@ -167,7 +167,7 @@ retired_decl_ok if {
 
 deny contains msg if {
 	is_object(raw_decl)
-	retired_decl != null
+	"retired_envs" in object.keys(decl)
 	not retired_decl_ok
 	msg := "RT001 [宣言の形] data.root_decl.retired_envs が、superset と subset（違う2つの root のディレクトリ）と name（local の名前）と protected_envs（env の名前の配列）だけを持つオブジェクトではありません"
 }
@@ -536,11 +536,18 @@ retired_roots := {"superset": retired_decl.superset, "subset": retired_decl.subs
 
 retired_value(d) := shared_value(d, retired_decl.name)
 
+# 外す env の名前は、scripts/setup が読む env の名前と同じ形（英小文字で始まる）に限る。数字だけの値（アカウントの ID）を
+# 受けず、形の違う値はメッセージに出さない。
+retired_env(x) if {
+	is_string(x)
+	regex.match(`^[a-z][a-z0-9-]{0,31}$`, x)
+}
+
 retired_valid(d) if {
 	v := retired_value(d)
 	is_array(v)
 	every x in v {
-		env_token(x)
+		retired_env(x)
 	}
 	count({x | some x in v}) == count(v)
 }
