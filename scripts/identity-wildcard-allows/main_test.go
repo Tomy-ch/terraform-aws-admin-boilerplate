@@ -29,6 +29,7 @@ func declJSON(rows, s3 string) string {
     "env-b-identity": {"partition": "aws", "region": "ap-northeast-1", "account_id": "222222222222", "env": "b"}
   },
   "exception_rows": ` + rows + `,
+  "exception_rows_without_combos": {"S2": "G2", "S3": null},
   "s3_object_statements": ` + s3 + `,
   "groups_in_progress": ["9"],
   "statements": [
@@ -47,11 +48,13 @@ const exceptionTable = `    | 行 | 対象の role・policy と文 | 用途 |
     | --- | --- | --- |
     | R1 | ` + "`ReadKeys` と `ReadEastKeys`" + ` | 鍵を読む |
     | G2 | ` + "`MoveMemberAccounts`" + ` | アカウントを動かす |
+    | S2 | ` + "`MoveMemberAccounts` の target" + ` | G2 の組を借りる |
+    | S3 | ` + "`UpdateType`" + ` | 組を第4列に書く |
 `
 
 const s3Table = `    | 文（role または policy） | 理由 | 対象外 |
     | --- | --- | --- |
-    | ` + "`WritePlanOutput`（plan の role）" + ` | PR ごとに分ける | ` + "`apply/`" + ` |
+    | ` + "`WritePlanOutput`（plan の role、`aws_iam_role_policy.this[\"plan\"]`）" + ` | PR ごとに分ける | ` + "`apply/`" + ` |
 `
 
 // adrWith は、例外表・候補の表・S3 object の表を持ち、例外表と S3 object の表の直後に区間を置く ADR。exBody・s3Body は区間の中身。

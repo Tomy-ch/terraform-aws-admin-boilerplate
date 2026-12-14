@@ -149,3 +149,47 @@ func Test_validateCombo(t *testing.T) {
 		})
 	}
 }
+
+func Test_validateWithoutCombos(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組を借りる行と、組を第4列に書く行は通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateWithoutCombos(soundDeclValue(t)))
+	})
+
+	ref := func(s string) *string { return &s }
+	cases := map[string]*map[string]*string{
+		"キーが無い":               nil,
+		"ID の形が違う":            {"s2": nil},
+		"exception_rows と重なる": {"R1": nil},
+		"借りる先が宣言に無い":          {"S2": ref("X9")},
+		"借りる先が組を持たない行":        {"S2": ref("S3"), "S3": nil},
+	}
+
+	for name, without := range cases {
+		t.Run(name+"なら、宣言の形の誤り", func(t *testing.T) {
+			t.Parallel()
+
+			d := soundDeclValue(t)
+			d.ExceptionRowsWithoutCombos = without
+			require.ErrorIs(t, validateWithoutCombos(d), errShape)
+			require.ErrorIs(t, validate(d), errShape)
+		})
+	}
+}
+
+func Test_decl_withoutCombos(t *testing.T) {
+	t.Parallel()
+
+	t.Run("宣言の対応を返し、キーの無い宣言では nil を返す", func(t *testing.T) {
+		t.Parallel()
+
+		d := soundDeclValue(t)
+		assert.Equal(t, "G2", *d.withoutCombos()["S2"])
+		assert.Nil(t, d.withoutCombos()["S3"])
+
+		d.ExceptionRowsWithoutCombos = nil
+		assert.Nil(t, d.withoutCombos())
+	})
+}

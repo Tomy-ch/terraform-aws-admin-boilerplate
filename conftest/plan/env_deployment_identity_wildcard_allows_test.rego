@@ -27,6 +27,7 @@ decl_full(statements, groups, rows, s3) := {
 		"roots": ["env-a-identity", "env-b-identity"],
 		"root_values": root_values,
 		"exception_rows": rows,
+		"exception_rows_without_combos": {},
 		"s3_object_statements": s3,
 		"groups_in_progress": groups,
 		"statements": statements,
@@ -248,6 +249,27 @@ test_violation_exception_rows_shape if {
 	every s3 in [null, {}, [object.remove(r1_combo, ["sid"])]] {
 		has(deny_with(inp, decl_replacing("s3_object_statements", s3)), "[PLAN-WCA-00]")
 	}
+}
+
+test_exception_rows_without_combos if {
+	inp := both([inline("cleanup", [wildcard])], [])
+	every without in [{}, {"S2": "R1"}, {"S3": null}, {"S2": "R1", "S3": null}] {
+		not has(deny_with(inp, decl_replacing("exception_rows_without_combos", without)), "[PLAN-WCA-00]")
+	}
+	every without in [
+		null,
+		[],
+		["S2"],
+		{"s2": null},
+		{"S2": 1},
+		{"R1": null},
+		{"S2": "X9"},
+		{"S2": "S3", "S3": null},
+	] {
+		has(deny_with(inp, decl_replacing("exception_rows_without_combos", without)), "[PLAN-WCA-00]")
+	}
+	missing := object.union(object.remove(decl_with([r1], []), ["deployment_identity_wildcard_allows"]), {"deployment_identity_wildcard_allows": object.remove(decl_with([r1], []).deployment_identity_wildcard_allows, ["exception_rows_without_combos"])})
+	has(deny_with(inp, missing), "[PLAN-WCA-00]")
 }
 
 test_violation_root_values_shape if {

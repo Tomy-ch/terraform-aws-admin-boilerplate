@@ -39,12 +39,24 @@ type row struct {
 }
 
 type decl struct {
-	Roots              []string                     `json:"roots"`
-	RootValues         map[string]map[string]string `json:"root_values"`
-	ExceptionRows      map[string][]combo           `json:"exception_rows"`
-	S3ObjectStatements []combo                      `json:"s3_object_statements"`
-	GroupsInProgress   []string                     `json:"groups_in_progress"`
-	Statements         []row                        `json:"statements"`
+	Roots         []string                     `json:"roots"`
+	RootValues    map[string]map[string]string `json:"root_values"`
+	ExceptionRows map[string][]combo           `json:"exception_rows"`
+	// ExceptionRowsWithoutCombos は、例外表の行のうち自分の組を持たないものの ID から、組を借りる行の ID への対応。
+	// 値が null の行は、Policy Test が拾わない文の行で、組を例外表の第4列に書く。
+	ExceptionRowsWithoutCombos *map[string]*string `json:"exception_rows_without_combos"`
+	S3ObjectStatements         []combo             `json:"s3_object_statements"`
+	GroupsInProgress           []string            `json:"groups_in_progress"`
+	Statements                 []row               `json:"statements"`
+}
+
+// withoutCombos は、組を持たない行の対応を返します。validate を通った宣言では nil にならない。
+func (d decl) withoutCombos() map[string]*string {
+	if d.ExceptionRowsWithoutCombos == nil {
+		return nil
+	}
+
+	return *d.ExceptionRowsWithoutCombos
 }
 
 // loadDecl は宣言を読み、この道具が頼る形を検めます。組が1つも無い宣言は、表を空にして通すので拒む。
@@ -97,6 +109,10 @@ func validate(d decl) error {
 		}
 	}
 
+	if err := validateWithoutCombos(d); err != nil {
+		return err
+	}
+
 	for _, c := range d.S3ObjectStatements {
 		if err := validateCombo(c); err != nil {
 			return xerrors.Wrap(err, "s3_object_statements")
@@ -104,6 +120,33 @@ func validate(d decl) error {
 	}
 
 	return validateStatements(d)
+}
+
+// validateWithoutCombos は、組を持たない行が exception_rows と重ならず、借りる先が組を持つ行であるかを検めます。
+func validateWithoutCombos(d decl) error {
+	if d.ExceptionRowsWithoutCombos == nil {
+		return xerrors.Wrap(errShape, "exception_rows_without_combos がありません（組を持たない行が無ければ {}）")
+	}
+
+	for id, ref := range d.withoutCombos() {
+		if !exceptionIDRe.MatchString(id) {
+			return xerrors.Wrapf(errShape, "exception_rows_without_combos の ID %q は英大文字と数字の形ではありません", id)
+		}
+
+		if _, ok := d.ExceptionRows[id]; ok {
+			return xerrors.Wrapf(errShape, "%s が exception_rows と exception_rows_without_combos の両方にあります", id)
+		}
+
+		if ref == nil {
+			continue
+		}
+
+		if _, ok := d.ExceptionRows[*ref]; !ok {
+			return xerrors.Wrapf(errShape, "exception_rows_without_combos の %s が借りる %s は、組を持つ exception_rows の行ではありません", id, *ref)
+		}
+	}
+
+	return nil
 }
 
 // validateStatements は、行の roots と basis が宣言の中だけを名指すかを検めます。外を名指す行は、propose で照らされないか、確定していない根拠の案になる。

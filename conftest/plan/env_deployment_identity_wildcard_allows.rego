@@ -70,9 +70,26 @@ well_formed_root_values if {
 	}
 }
 
+# 組を持たない例外表の行は、組を持つ行と重ならず、借りる先は組を持つ行か null（組を例外表の第4列に書く行）。
+well_formed_without_combos if {
+	is_object(decl.exception_rows_without_combos)
+	every e, ref in decl.exception_rows_without_combos {
+		regex.match(`^[A-Z]+[0-9]+$`, e)
+		not decl.exception_rows[e]
+		borrowable(ref)
+	}
+}
+
+borrowable(null)
+
+borrowable(ref) if {
+	is_string(ref)
+	decl.exception_rows[ref]
+}
+
 well_formed_decl if {
 	is_object(decl)
-	object.keys(decl) == {"roots", "root_values", "exception_rows", "s3_object_statements", "groups_in_progress", "statements"}
+	object.keys(decl) == {"roots", "root_values", "exception_rows", "exception_rows_without_combos", "s3_object_statements", "groups_in_progress", "statements"}
 	strings_set(decl.roots)
 	every r in decl.roots { wired_root(r) }
 	well_formed_root_values
@@ -83,6 +100,7 @@ well_formed_decl if {
 		count(cs) > 0
 		every c in cs { well_formed_combo(c) }
 	}
+	well_formed_without_combos
 	is_array(decl.s3_object_statements)
 	every c in decl.s3_object_statements { well_formed_combo(c) }
 	is_array(decl.groups_in_progress)
@@ -93,7 +111,7 @@ well_formed_decl if {
 	is_string(want_version)
 }
 
-deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・root_values・exception_rows・s3_object_statements・groups_in_progress・statements の形が違います。roots の各 root は env-<env>-identity の名前で、env_mock_roots に dir env/<env>/identity とこの package の namespaces を持つこと" if {
+deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・root_values・exception_rows・exception_rows_without_combos・s3_object_statements・groups_in_progress・statements の形が違います。roots の各 root は env-<env>-identity の名前で、env_mock_roots に dir env/<env>/identity とこの package の namespaces を持つこと" if {
 	not well_formed_decl
 }
 

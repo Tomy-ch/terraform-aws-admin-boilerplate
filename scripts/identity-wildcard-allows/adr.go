@@ -16,6 +16,8 @@ var (
 	// sidTokenRe は、根拠の表のセルにバッククォートで書いた Sid の形の語。英大文字で始まる英数字か、英大文字を含む
 	// 英小文字で始まる英数字（`otherSid`）で、`aws` のような小文字だけの語は Sid として読まない。
 	sidTokenRe = regexp.MustCompile("`([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)`")
+	// addressTokenRe は、根拠の表のセルにバッククォートで書いた、github-oidc からの policy の address。
+	addressTokenRe = regexp.MustCompile("`(aws_iam_(?:role_)?policy\\.[^`]+)`")
 	// generatedRowRe は、生成した表の本文の行。区間の中に、これに当たらない行があれば手書きとみなす。
 	generatedRowRe = map[string]*regexp.Regexp{
 		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
@@ -220,6 +222,7 @@ func sidsOf(cs []combo) []string {
 func exceptionOrder(rows [][]string, d decl) ([]string, error) {
 	var order []string
 	named := map[string]map[string]bool{}
+	withoutSeen := map[string]bool{}
 
 	for _, cells := range rows {
 		if len(cells) < 2 {
@@ -230,7 +233,18 @@ func exceptionOrder(rows [][]string, d decl) ([]string, error) {
 
 		cs, ok := d.ExceptionRows[id]
 		if !ok {
-			return nil, xerrors.Wrapf(errEvidence, "例外表の行 %s が宣言の exception_rows にありません", id)
+			ref, without := d.withoutCombos()[id]
+			if !without {
+				return nil, xerrors.Wrapf(errEvidence, "例外表の行 %s が宣言の exception_rows にも exception_rows_without_combos にもありません", id)
+			}
+
+			if err := borrowedSids(id, cells[1], ref, d); err != nil {
+				return nil, err
+			}
+
+			withoutSeen[id] = true
+
+			continue
 		}
 
 		if named[id] == nil {
@@ -259,12 +273,43 @@ func exceptionOrder(rows [][]string, d decl) ([]string, error) {
 		}
 	}
 
+	for id := range d.withoutCombos() {
+		if !withoutSeen[id] {
+			return nil, xerrors.Wrapf(errEvidence, "宣言の exception_rows_without_combos の %s が例外表にありません", id)
+		}
+	}
+
 	return order, nil
 }
 
-// s3Order は、S3 object の表の各行の1列目の Sid と、宣言の s3_object_statements を両方向に結び、表の順を返します。
-func s3Order(rows [][]string, d decl) ([]string, error) {
-	var order []string
+// borrowedSids は、組を借りる行の第2列の Sid が、借りる先の行の組にあるかを検めます。借りる先の無い行（組を第4列に書く行）の
+// Sid は、組の表に現れないので照らさない。
+func borrowedSids(id, cell string, ref *string, d decl) error {
+	if ref == nil {
+		return nil
+	}
+
+	ms := sidTokenRe.FindAllStringSubmatch(cell, -1)
+	if len(ms) == 0 {
+		return xerrors.Wrapf(errEvidence, "例外表の行 %s は %s の組を借りますが、Sid を名指しません", id, *ref)
+	}
+
+	for _, m := range ms {
+		if !slices.Contains(sidsOf(d.ExceptionRows[*ref]), m[1]) {
+			return xerrors.Wrapf(errEvidence, "例外表の行 %s が名指す %s は、借りる先の %s の組にありません", id, m[1], *ref)
+		}
+	}
+
+	return nil
+}
+
+// s3Pair は、S3 object の表の1行が受け持つ文の address と Sid の対。
+type s3Pair struct{ address, sid string }
+
+// s3Order は、S3 object の表の各行の1列目の Sid と address の対を、宣言の s3_object_statements と両方向に結び、表の順を返します。
+// 1行は Sid を1つと、その説明が受け持つ address を1つ以上名指し、各対は表と宣言にちょうど1回ずつ現れる。
+func s3Order(rows [][]string, d decl) ([]s3Pair, error) {
+	var order []s3Pair
 
 	for _, cells := range rows {
 		ms := sidTokenRe.FindAllStringSubmatch(cells[0], -1)
@@ -272,24 +317,38 @@ func s3Order(rows [][]string, d decl) ([]string, error) {
 			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目の Sid が %d 個です（1つを期待）", cells[0], len(ms))
 		}
 
-		m := ms[0]
-		if slices.Contains(order, m[1]) {
-			return nil, xerrors.Wrapf(errEvidence, "S3 object の表に %s の行が2つあります", m[1])
+		as := addressTokenRe.FindAllStringSubmatch(cells[0], -1)
+		if len(as) == 0 {
+			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目が address を名指しません", cells[0])
 		}
 
-		order = append(order, m[1])
-	}
+		for _, a := range as {
+			p := s3Pair{address: a[1], sid: ms[0][1]}
+			if slices.Contains(order, p) {
+				return nil, xerrors.Wrapf(errEvidence, "S3 object の表に %s の %s が2回あります", p.address, p.sid)
+			}
 
-	declared := sidsOf(d.S3ObjectStatements)
-	for _, sid := range order {
-		if n := len(slices.DeleteFunc(slices.Clone(declared), func(s string) bool { return s != sid })); n != 1 {
-			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の %s の組が宣言に %d 件です（1件を期待）", sid, n)
+			order = append(order, p)
 		}
 	}
 
-	for _, sid := range declared {
-		if !slices.Contains(order, sid) {
-			return nil, xerrors.Wrapf(errEvidence, "宣言の s3_object_statements の %s が S3 object の表にありません", sid)
+	for _, p := range order {
+		n := 0
+
+		for _, c := range d.S3ObjectStatements {
+			if c.Address == p.address && c.Sid == p.sid {
+				n++
+			}
+		}
+
+		if n != 1 {
+			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の %s の %s の組が宣言に %d 件です（1件を期待）", p.address, p.sid, n)
+		}
+	}
+
+	for _, c := range d.S3ObjectStatements {
+		if !slices.Contains(order, s3Pair{address: c.Address, sid: c.Sid}) {
+			return nil, xerrors.Wrapf(errEvidence, "宣言の s3_object_statements の %s の %s が S3 object の表にありません", c.Address, c.Sid)
 		}
 	}
 
@@ -320,15 +379,15 @@ func renderExceptions(order []string, d decl) []string {
 	return out
 }
 
-func renderS3(order []string, d decl) []string {
+func renderS3(order []s3Pair, d decl) []string {
 	out := []string{
 		"| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
 		"| --- | --- | --- | --- | --- |",
 	}
 
-	for _, sid := range order {
+	for _, p := range order {
 		for _, c := range d.S3ObjectStatements {
-			if c.Sid == sid {
+			if c.Address == p.address && c.Sid == p.sid {
 				out = append(out, "| "+comboCells(c))
 			}
 		}
