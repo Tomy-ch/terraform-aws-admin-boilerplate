@@ -46,6 +46,9 @@ variables {
   github_oidc_provider_arn  = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
   registry_manager_role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ci-apply"
   permissions_boundary_arn  = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"
+  repository_permissions_boundary_arns = {
+    api = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-api"
+  }
   repositories = {
     api = {
       retained_images = 30

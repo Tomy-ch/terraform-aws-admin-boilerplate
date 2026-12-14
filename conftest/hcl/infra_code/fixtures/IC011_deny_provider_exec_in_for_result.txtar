@@ -1,0 +1,8 @@
+-- m/main.tf --
+variable "cfg" {}
+
+provider "aws" {
+  default_tags {
+    tags = one([for x in [1] : { exec = var.cfg }])
+  }
+}

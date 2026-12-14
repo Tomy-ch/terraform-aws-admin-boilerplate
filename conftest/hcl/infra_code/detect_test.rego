@@ -260,6 +260,8 @@ fixture_cases := {
 	"IC011_deny_provider_unresolved_object_key",
 	"IC011_allow_provider_literal_like_expression",
 	"IC011_deny_provider_for_over_exec_key",
+	"IC011_deny_provider_exec_in_for_result",
+	"IC011_deny_provider_literal_exec_in_for_result",
 	"IC011_deny_provisioner_in_removed_block",
 	"IC011_deny_provisioner_on_any_type",
 	"IC011_deny_command_provider_reference",
@@ -365,6 +367,28 @@ test_IC011_deny_provider_for_over_exec_key if {
 	with_id(denies(doc, base_decl), "IC011") == {"IC011 [許可リストに無い] m/main.tf: m#provider.aws（解けない式）はインフラ内コードです → allowlist に項目を足し、本リポジトリ所有なら ADR-0103 決定13 の ADR を書く"}
 	d := object.union(base_decl, {"allowlist": [{"id": "m#provider.aws", "owner": "external", "repository": "github.com/o/r", "reasons": ["unresolved"]}]})
 	count(denies(doc, d)) == 0
+}
+
+# for の結果の式に書いたキー exec は provider の exec である。for そのものは解けない式で、許可リストは両方の理由を要る。
+test_IC011_deny_provider_exec_in_for_result if {
+	for_result_exec_detected(fx("IC011_deny_provider_exec_in_for_result"))
+}
+
+# 結果の式がリテラルの定数に畳まれても、そのキー exec は実在する provider の設定のキーである。
+test_IC011_deny_provider_literal_exec_in_for_result if {
+	for_result_exec_detected(fx("IC011_deny_provider_literal_exec_in_for_result"))
+}
+
+for_result_exec_detected(doc) if {
+	codes := {d.code | some d in detected; d.id == "m#provider.aws"} with input as doc
+		with data.infra_code_decl as base_decl
+		with data.hcl_parsed_files as parsed_of(doc)
+		with data.hcl_block_counts as counts_of(doc)
+	codes == {"provider_exec", "unresolved"}
+	only_unresolved := object.union(base_decl, {"allowlist": [{"id": "m#provider.aws", "owner": "external", "repository": "github.com/o/r", "reasons": ["unresolved"]}]})
+	denies(doc, only_unresolved) == {"IC011 [理由が許可リストに無い] m/main.tf: m#provider.aws の項目は、この検出の理由 provider_exec（provider の exec）を reasons に挙げていません → 意図したコードなら reasons に足し、そうでなければ取り除く"}
+	both := object.union(base_decl, {"allowlist": [{"id": "m#provider.aws", "owner": "external", "repository": "github.com/o/r", "reasons": ["provider_exec", "unresolved"]}]})
+	count(denies(doc, both)) == 0
 }
 
 must_execute_decl(v) := object.union(base_decl, {"types": object.union(base_decl.types, {k: {"executes_code": v} | some k in must_execute})})
