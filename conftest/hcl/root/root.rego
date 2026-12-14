@@ -104,8 +104,8 @@ deny contains msg if {
 deny contains msg if {
 	is_object(raw_decl)
 	some k, _ in decl
-	not k in {"management_env", "usecases", "workload_bound", "shared_locals", "service_provisioning"}
-	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals と service_provisioning だけ）", [k])
+	not k in {"management_env", "usecases", "workload_bound", "shared_locals", "retired_envs", "service_provisioning"}
+	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals と retired_envs と service_provisioning だけ）", [k])
 }
 
 deny contains msg if {
@@ -145,6 +145,31 @@ deny contains msg if {
 	is_object(raw_decl)
 	not shared_locals_ok
 	msg := "RT001 [宣言の形] data.root_decl.shared_locals が無いか、dirs（2つ以上の重複の無い root のディレクトリ）と names（local の名前から env か env_list への空でない対応）だけを持つオブジェクトではありません"
+}
+
+# retired_envs は、上位の root（superset）と部分集合の root（subset）が同じ名前（name）で持つ、外す env の一覧の組と、
+# どちらの一覧にも置けない env（protected_envs）。宣言に無ければ RT303 は何も見ない。
+retired_decl := object.get(decl, "retired_envs", null)
+
+retired_decl_ok if {
+	is_object(retired_decl)
+	object.keys(retired_decl) == {"superset", "subset", "name", "protected_envs"}
+	root_kind(retired_decl.superset)
+	root_kind(retired_decl.subset)
+	retired_decl.superset != retired_decl.subset
+	is_string(retired_decl.name)
+	regex.match(`^[a-z][a-z0-9_]*$`, retired_decl.name)
+	is_array(retired_decl.protected_envs)
+	every e in retired_decl.protected_envs {
+		env_token(e)
+	}
+}
+
+deny contains msg if {
+	is_object(raw_decl)
+	retired_decl != null
+	not retired_decl_ok
+	msg := "RT001 [宣言の形] data.root_decl.retired_envs が、superset と subset（違う2つの root のディレクトリ）と name（local の名前）と protected_envs（env の名前の配列）だけを持つオブジェクトではありません"
 }
 
 deny contains msg if {
@@ -500,6 +525,57 @@ deny contains msg if {
 	shared_kind_ok(kind, shared_value(d2, n))
 	shared_value(d1, n) != shared_value(d2, n)
 	msg := sprintf("RT301 [root の間の locals] local.%s の字面が %s（%v）と %s（%v）で違います（宣言 shared_locals）", [n, d1, shared_value(d1, n), d2, shared_value(d2, n)])
+}
+
+# --- 2つの root の、外す env の一覧の包含（deployment-identity/ADR-0201 決定15） ---
+#
+# 宣言 retired_envs の2つの root のトップレベルの locals に、name がちょうど1つ、重複の無い env の名前の配列（空でもよい）の
+# リテラルで在り、protected_envs の env を含まず、subset の root の一覧が superset の root の一覧の部分集合であること。
+
+retired_roots := {"superset": retired_decl.superset, "subset": retired_decl.subset} if retired_decl_ok
+
+retired_value(d) := shared_value(d, retired_decl.name)
+
+retired_valid(d) if {
+	v := retired_value(d)
+	is_array(v)
+	every x in v {
+		env_token(x)
+	}
+	count({x | some x in v}) == count(v)
+}
+
+deny contains msg if {
+	hcl.input_ok
+	some _, d in retired_roots
+	count(shared_defs(d, retired_decl.name)) != 1
+	msg := sprintf("RT303 [外す env の一覧] %s の locals に %s がちょうど1つではありません（%d 個）（宣言 retired_envs）", [d, retired_decl.name, count(shared_defs(d, retired_decl.name))])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	some _, d in retired_roots
+	count(shared_defs(d, retired_decl.name)) == 1
+	not retired_valid(d)
+	msg := sprintf("RT303 [外す env の一覧] %s の local.%s が、重複の無い env の名前の配列（空でもよい）のリテラルではありません", [d, retired_decl.name])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	some _, d in retired_roots
+	retired_valid(d)
+	some e in retired_value(d)
+	e in retired_decl.protected_envs
+	msg := sprintf("RT303 [外す env の一覧] %s の local.%s が、外せない env %s を含みます（宣言 retired_envs.protected_envs）", [d, retired_decl.name, e])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	retired_valid(retired_roots.superset)
+	retired_valid(retired_roots.subset)
+	extra := {e | some e in retired_value(retired_roots.subset)} - {e | some e in retired_value(retired_roots.superset)}
+	count(extra) > 0
+	msg := sprintf("RT303 [外す env の一覧] %s の local.%s の %v が、%s の同じ local に無い（部分集合ではない）。上位の root から先に外します", [retired_roots.subset, retired_decl.name, sort(extra), retired_roots.superset])
 }
 
 # --- サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003 決定9） ---

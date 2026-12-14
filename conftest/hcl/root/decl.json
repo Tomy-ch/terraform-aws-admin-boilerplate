@@ -18,6 +18,12 @@
         "config_source_envs": "env_list"
       }
     },
+    "retired_envs": {
+      "superset": "env/log-archive",
+      "subset": "env/log-archive/identity",
+      "name": "guardduty_retired_envs",
+      "protected_envs": ["security"]
+    },
     "service_provisioning": {
       "envs": ["dev", "prd", "sandbox", "stg"],
       "backend": "state-backend",

@@ -1,14 +1,17 @@
 ## audit-evidence の手順書（docs/setup/audit-evidence.md）の、人が実行する確認と手順の実行
 ## （.makefiles/README.md の `setup/`、ADR-0702 決定26・27）。確認は log-archive の保管庫と Config の受けの Bucket を
 ## 読み取りだけで書き手の前と後に確かめ、手順の実行は複製に失敗した版を運ぶ S3 Batch Replication の job を作る。
+## GuardDuty の finding のアカウントを外す手順の前と後の確認も、読み取りだけで行う。
 ## scripts/setup を起動するので、ホストで起動する（ADR-0504 決定1・3）。
 
 # 保管庫を呼ぶ workload root。region はその provider の region で、retention_days はその module の字面から読む。
 SETUP_AUDIT_ROOT = env/log-archive
 
-# PROFILE と SINCE は人が渡す値（.makefiles/README.md の `setup/`）。SINCE は省ける。
+# PROFILE と SINCE と ENV は人が渡す値（.makefiles/README.md の `setup/`）。SINCE は省ける。ENV は finding のアカウントを
+# 外す手順の確認だけが受ける。
 setup-audit-evidence-%: export SETUP_PROFILE = $(call literal_value,PROFILE)
 setup-audit-evidence-%: export SETUP_SINCE = $(call literal_value,SINCE)
+setup-audit-evidence-%: export SETUP_ENV = $(call literal_value,ENV)
 
 # $(1)=入口、$(2)=入口に固有の引数
 define SETUP_AUDIT_RUN
@@ -37,7 +40,7 @@ setup-audit-evidence-config-replication-retry-check:
 
 .PHONY: setup-audit-evidence-guardduty-replication-retry ## GuardDuty の受けの Bucket の複製の失敗の後: 複製の状態が FAILED の版を保管庫へ運ぶ S3 Batch Replication の job を作る（PROFILE=<log-archive の break-glass の role の profile>）
 setup-audit-evidence-guardduty-replication-retry:
-	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-retry,)
+	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-retry, -usecase "$(SETUP_AUDIT_ROOT)")
 
 .PHONY: setup-audit-evidence-guardduty-replication-retry-check ## GuardDuty の受けの Bucket の複製の失敗の後: guardduty-replication-retry が作った最新の job が Complete で、失敗した task が無く、運んだ版が在る（PROFILE=<log-archive の read-only の profile>）
 setup-audit-evidence-guardduty-replication-retry-check:
@@ -45,8 +48,16 @@ setup-audit-evidence-guardduty-replication-retry-check:
 
 .PHONY: setup-audit-evidence-guardduty-replication-backfill ## GuardDuty の複製のルールが無い間に届いた版の後: 受けの Bucket の、複製の状態を持たない版を版ごとに出してから、保管庫へ運ぶ S3 Batch Replication の job を作る（PROFILE=<log-archive の break-glass の role の profile>）
 setup-audit-evidence-guardduty-replication-backfill:
-	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-backfill,)
+	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-backfill, -usecase "$(SETUP_AUDIT_ROOT)")
 
 .PHONY: setup-audit-evidence-guardduty-replication-backfill-check ## GuardDuty の複製のルールが無い間に届いた版の後: guardduty-replication-backfill が作った最新の job が Complete で、受けの Bucket の版ごとに複製の状態が COMPLETED で、保管庫の replica が Object Lock の保持を持つ（PROFILE=<log-archive の read-only の profile>）
 setup-audit-evidence-guardduty-replication-backfill-check:
-	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-backfill-check,)
+	$(call SETUP_AUDIT_RUN,audit-guardduty-replication-backfill-check, -usecase "$(SETUP_AUDIT_ROOT)")
+
+.PHONY: setup-audit-evidence-guardduty-retire-drain-check ## finding のアカウントを外す前: GuardDuty の受けの Bucket の、その env のアカウントの prefix の下の現行・非現行の版を終わりまで読み、どれも複製の状態が COMPLETED で、保管庫に同じ key と version ID の replica が保持付きで在る（PROFILE=<log-archive の read-only の profile> ENV=<外す env>）
+setup-audit-evidence-guardduty-retire-drain-check:
+	$(call SETUP_AUDIT_RUN,audit-guardduty-retire-drain-check, -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV")
+
+.PHONY: setup-audit-evidence-guardduty-retire-removal-check ## workload root が finding のアカウントを外した昇格の後: その env の複製の失敗と滞りの alarm が無く、残すアカウントの複製のルールと alarm が宣言と一致し、外した env のほかの prefix がどれも複製のルールに運ばれる（PROFILE=<log-archive の read-only の profile> ENV=<外した env>）
+setup-audit-evidence-guardduty-retire-removal-check:
+	$(call SETUP_AUDIT_RUN,audit-guardduty-retire-removal-check, -usecase "$(SETUP_AUDIT_ROOT)" -env "$$SETUP_ENV")
