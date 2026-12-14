@@ -136,12 +136,11 @@ deny contains msg if {
 	c.rc.change.actions != ["forget"]
 	not bounded(c)
 	got := [b | b := c.rc.change.after.permissions_boundary]
-	msg := sprintf("[PLAN-PUB-05] %s: %s の permissions_boundary %v が、同じ partition とアカウントの <name_prefix>-ci-boundary-image-registry ではないか、role の名前が <name_prefix>-ecr- で始まりません（boundary の <name_prefix> は同じ usecase の instance の鍵の alias（alias/<name_prefix>-ecr）から、role の名前の <name_prefix> は同じ instance の repository の名前の / の前から取る。deployment-identity/ADR-0201 決定14・15）", [c.path, c.rc.address, got])
+	msg := sprintf("[PLAN-PUB-05] %s: %s の permissions_boundary %v が、同じ partition とアカウントの <鍵の name_prefix>-ci-boundary-image-registry-<論理名>（repository の name_prefix が鍵の name_prefix と同じとき）か <鍵の name_prefix>-ci-boundary-image-registry（ほかの project の token の repository のとき）ではないか、role の名前が <repository の name_prefix>-ecr- で始まりません（鍵の name_prefix は同じ usecase の instance の鍵の alias（alias/<name_prefix>-ecr）から、repository の name_prefix と論理名は同じ instance の repository の名前の / の前と後から取る。deployment-identity/ADR-0201 決定14・15）", [c.path, c.rc.address, got])
 }
 
-# role の名前の name_prefix は repository の名前（<name_prefix>/<論理名>）から、boundary の name_prefix は鍵の alias から取る。
-# ほかの project の token の repository の push の role も、鍵を持つ project の boundary を付ける。boundary の名前から取ると、
-# 論理名に -ecr- を含む role で、別の名前の boundary が通る。
+# role の名前の name_prefix と論理名は repository の名前（<name_prefix>/<論理名>）から、boundary の name_prefix は鍵の alias から取る。
+# boundary の名前や role の名前から取ると、論理名に -ecr- を含む role で、別の名前の boundary が通る。
 bounded(c) if {
 	after := c.rc.change.after
 	name := split(repository_name(c.path, instance(c.rc.address)), "/")
@@ -153,10 +152,16 @@ bounded(c) if {
 	endswith(prefix, sprintf("-%s", [regex.replace(owner, `^.*-`, "")]))
 	parts := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):iam::([0-9]{12}):policy/(.+)$`, after.permissions_boundary, 1)
 	count(parts) == 1
-	parts[0][3] == sprintf("%s-ci-boundary-image-registry", [owner])
+	parts[0][3] == boundary_name(owner, prefix, name[1])
 	startswith(after.name, sprintf("%s-ecr-", [prefix]))
 	same_owner(after, parts[0][1], parts[0][2])
 }
+
+# 鍵を持つ project の repository の push の role は論理名ごとの boundary を、ほかの project の token の repository の push の role は
+# 鍵を持つ project の共有の boundary を付ける（validation が token に project と同じ値を許さないので、name_prefix で分かれる）。
+boundary_name(owner, prefix, logical) := sprintf("%s-ci-boundary-image-registry-%s", [owner, logical]) if prefix == owner
+
+boundary_name(owner, prefix, _) := sprintf("%s-ci-boundary-image-registry", [owner]) if prefix != owner
 
 # role の ARN が plan で決まらないときは、partition とアカウントの一致を見ない。
 same_owner(after, _, _) if not is_string(object.get(after, "arn", null))

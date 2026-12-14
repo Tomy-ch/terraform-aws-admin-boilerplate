@@ -42,14 +42,25 @@ di_decl := object.get(data.policy_plan, "deployment_identity", {})
 workload_decl := object.get(di_decl, "workload", {})
 
 # env を限ってよい address（deployment-identity/ADR-0201 決定13・15・17・23）。
-env_limitable := ((({a |
+env_limitable := (((({a |
 	some k in ["security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]
 	a := object.get(workload_decl, k, null)
 	is_string(a)
 } | {a | some _, a in object.get(workload_decl, "boundaries", {}); is_string(a)}) | {a |
 	a := object.get(di_decl, ["integration_role", "boundary"], null)
 	is_string(a)
-}) | replica_pages) | service_read_pages
+}) | replica_pages) | service_read_pages) | image_registry_boundary_pages
+
+# image-registry の論理名ごとの boundary の書き込み（manage-2）と読み取り（boundary-read）の policy と、push の role の書き込みの対の
+# 文の頁（deployment_identity.image_registry_boundary_policies と workload.image_registry_roles。deployment-identity/ADR-0201
+# 決定14・17・21）。image-registry を置く env にだけ在る。
+image_registry_boundary_pages := {a |
+	some _, a in object.get(di_decl, "image_registry_boundary_policies", {})
+	is_string(a)
+} | {a |
+	some a in lib.as_array(object.get(workload_decl, "image_registry_roles", []))
+	is_string(a)
+}
 
 # サービス基盤のリポジトリへの払い出しの読み取りの policy と、払い出しの CI の boundary（deployment_identity.service_read_policy・
 # service_boundary_policies。deployment-identity/ADR-0201 決定7・21、ADR-0003 決定5・8）。払い出しを持つ env にだけ在る。
@@ -79,10 +90,12 @@ env_limited := {t |
 	not kept_type(t)
 }
 
+# 対の文の頁は件数で枚数が変わり、2枚目からは無い instance が在るので、型を残す根拠にしない。
 kept_type(t) if {
 	some b in env_limitable
 	lib.strip_index(b) == t
 	not b in lib.env_excluded
+	not b in lib.as_array(object.get(workload_decl, "image_registry_roles", []))
 }
 
 # --- 宣言 deployment_identity.env_only_policies の形 ---
@@ -121,7 +134,7 @@ deny contains msg if {
 deny contains msg if {
 	"env_only_policies" in object.keys(object.get(data.policy_plan, "deployment_identity", {}))
 	not well_formed_env_only
-	msg := "[PLAN-CMP-00] data.policy_plan.deployment_identity.env_only_policies が、小文字の env の token を key にした、deployment_identity.module の下の aws_iam_policy の address（workload の security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・audit_evidence_2・audit_evidence_read_2・image_registry・image_registry_read・boundaries の値か、integration_role の boundary か、replica_usecases の integration_policies か、service_read_policy・service_manage_policy・service_boundary_policies のどれかで、management_only_policies に無い）の重複のない空でない配列の、空でない object ではありません。env を限った policy が無いなら、キーごと外してください"
+	msg := "[PLAN-CMP-00] data.policy_plan.deployment_identity.env_only_policies が、小文字の env の token を key にした、deployment_identity.module の下の aws_iam_policy の address（workload の security_tooling・security_tooling_read・audit_evidence・audit_evidence_read・audit_evidence_2・audit_evidence_read_2・image_registry・image_registry_read・boundaries の値か、integration_role の boundary か、replica_usecases の integration_policies か、service_read_policy・service_manage_policy・service_boundary_policies のどれか、image_registry_boundary_policies の値か workload の image_registry_roles の要素で、management_only_policies に無い）の重複のない空でない配列の、空でない object ではありません。env を限った policy が無いなら、キーごと外してください"
 }
 
 page_envs(a) := {env | is_object(raw_env_only); some env, list in raw_env_only; is_array(list); a in list}

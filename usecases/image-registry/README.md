@@ -24,7 +24,8 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
 | `repositories` | `map(object({ retained_images = number, publisher = object({ owner, owner_id, repository, repository_id, environment }) }))` | キーは論理名（小文字・数字・ハイフン、20文字以内）。repository は `<project>-<env>/<論理名>` になる。`retained_images` はタグ付きのイメージを残す件数（2 以上の整数）。`publisher` はその repository へ push してよい GitHub のリポジトリ（所有者・名前・変わらない数値の ID）と environment |
 | `github_oidc_provider_arn` | `string`（GitHub Actions の OIDC provider の ARN） | `deployment-identity` の `github_oidc_provider_arn` |
 | `registry_manager_role_arn` | `string`（IAM role の ARN） | このユースケースを apply する role（workload root の apply の role）。repository の暗号化の鍵に、ECR 経由の grant の作成と廃止をこの role に限って許す |
-| `permissions_boundary_arn` | `string`（customer managed policy の ARN） | push の role に付ける permissions boundary。`deployment-identity` の `permissions_boundary_arns` の `image-registry`。このアカウントの policy だけを受ける |
+| `permissions_boundary_arn` | `string`（customer managed policy の ARN） | `project_repositories` の push の role に付ける permissions boundary。`deployment-identity` の `permissions_boundary_arns` の `image-registry`。このアカウントの policy だけを受ける |
+| `repository_permissions_boundary_arns` | `map(string)`（値は customer managed policy の ARN） | `repositories` の論理名ごとの、push の role に付ける permissions boundary。`deployment-identity` の `permissions_boundary_arns` の `image-registry-<論理名>`。キーは `repositories` のキーと同じ集合にする（過不足は output の precondition が落とす）。このアカウントの policy だけを受ける |
 | `project_repositories` | `map(map(object(...)))`（値は `repositories` と同じ形。既定は空） | 外のキーはほかの project の token（`project` と同じ形で、`project` と異なる値）、内のキーは論理名。repository は `<token>-<env>/<論理名>`、push の role は `<token>-<env>-ecr-publish-<論理名>` になり、`project` の repository と同じ1本の鍵で暗号化する（[image-registry/ADR-0201](docs/adr/0201-customer-managed-key.md) 決定5） |
 
 | provider | 意味 |
@@ -57,7 +58,7 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
   - private repository。不変タグ（`IMMUTABLE`、除外なし）、鍵による KMS 暗号化、push 時のスキャン、`force_delete = false`
   - lifecycle policy。タグ付きのイメージを `retained_images` 件残し、古い順に消す。untagged の規則を持たない（[image-registry/ADR-0203](docs/adr/0203-count-based-lifecycle.md)）
   - repository policy。Allow を持たず、push の role 以外による書き込みと、イメージの削除（`ecr:BatchDeleteImage`）を拒否する（[image-registry/ADR-0202](docs/adr/0202-repository-write-deny.md)）
-  - push の role（`<project>-<env>-ecr-publish-<論理名>`。名前は `deployment-identity` が apply の role の権限を完全な ARN で組むのに使う。[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定13）。信頼条件は `publisher` の immutable 形式の `sub` と ID に限り（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定19、[image-registry/ADR-0101](docs/adr/0101-publisher-trust.md)）、権限は push の語彙に限る（[image-registry/ADR-0102](docs/adr/0102-publish-permission-vocabulary.md)）。inline policy と managed policy を排他の resource で固定し、入力の permissions boundary を付ける
+  - push の role（`<project>-<env>-ecr-publish-<論理名>`。名前は `deployment-identity` が apply の role の権限を完全な ARN で組むのに使う。[deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定13）。信頼条件は `publisher` の immutable 形式の `sub` と ID に限り（[ADR-0602](../../docs/adr/0602-bootstrap-and-ci-authentication.md) 決定19、[image-registry/ADR-0101](docs/adr/0101-publisher-trust.md)）、権限は push の語彙に限る（[image-registry/ADR-0102](docs/adr/0102-publish-permission-vocabulary.md)）。inline policy と managed policy を排他の resource で固定し、permissions boundary を付ける（`repositories` の分は `repository_permissions_boundary_arns` のその論理名の値、`project_repositories` の分は `permissions_boundary_arn`）
 
 ## supported / unsupported
 
@@ -99,7 +100,7 @@ unsupported:
 
 ## 依存するユースケースと判断 Issue
 
-- ユースケース: `deployment-identity`（`github_oidc_provider_arn`、apply の role の ARN、`permissions_boundary_arns` の `image-registry`）
+- ユースケース: `deployment-identity`（`github_oidc_provider_arn`、apply の role の ARN、`permissions_boundary_arns` の `image-registry` と `image-registry-<論理名>`）
 - 外部: GitHub Actions の OIDC（発火側のリポジトリと environment）
 - 判断 Issue: #94（ECR を各環境アカウントに置く）、#95（digest の供給経路。[ADR-0601](../../docs/adr/0601-change-delivery-path.md) 決定20-23）
 - sandbox の掃除 CI は、照合が余剰とした state-backend の複製だけを、識別子の一致で消す。照合は、候補を、Bucket・role・alias は複製に固有の名前の形で、鍵は実行の識別子と usecase の2つの tag で絞り、型は S3 の Bucket・IAM の role・KMS の鍵と alias に限る。消すかどうかは、そのうえで alias の参照先の鍵と、鍵の状態も見て決める。このユースケースの repository は、その型に無い。鍵と push の role は、複製の名前の形と tag を持たない。このユースケースの実環境テストの複製（接頭辞 `itir`）は、掃除 CI が消さない（期待残存の宣言の消し方が、どの種類も `none`）。打ち切られた run の複製は、次の run の検証の残存の照合が余剰として赤にし、人が消す。複製の push の role は inline policy を持つので、aws-nuke の `IAMRole.Remove` では消せない

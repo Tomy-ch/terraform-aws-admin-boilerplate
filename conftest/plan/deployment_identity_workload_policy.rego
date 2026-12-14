@@ -83,7 +83,64 @@ usecase_has_boundary(k) if {
 
 boundary_usecase(b) := boundary_usecases[b].usecase if b in object.keys(boundary_usecases)
 
-boundary_usecase(b) := b if not b in object.keys(boundary_usecases)
+boundary_usecase(b) := u if {
+	not b in object.keys(boundary_usecases)
+	some u, _ in pattern_boundary_names(b)
+}
+
+boundary_usecase(b) := b if {
+	not b in object.keys(boundary_usecases)
+	count(pattern_boundary_names(b)) == 0
+}
+
+# 論理名ごとの boundary（deployment-identity/ADR-0201 決定14・15）。boundary_patterns（省ける）は usecase を key にし、key_prefix で
+# 始まる boundary の instance を plan から見つける。key の残りが論理名で、その boundary は usecase の接頭辞の後ろが
+# role_prefix と論理名の role の組になる。組の role の書き込みは、その論理名の boundary と、在れば usecase の名前の boundary にだけ
+# 許す（PLAN-AWP-02）。宣言は見つけるだけで、可否は論理名の一致で決める。
+default boundary_patterns := {}
+
+boundary_patterns := wl.boundary_patterns if "boundary_patterns" in object.keys(wl)
+
+well_formed_boundary_pattern(u, p) if {
+	u in object.keys(wl.usecases)
+	u in object.keys(wl.boundaries)
+	is_object(p)
+	object.keys(p) == {"key_prefix", "role_prefix"}
+	regex.match(`^[a-z0-9][a-z0-9-]*-$`, p.key_prefix)
+	regex.match(`^[a-z0-9][a-z0-9-]*-$`, p.role_prefix)
+	not p.key_prefix in object.keys(wl.boundaries)
+}
+
+# boundary の key b を pattern で読んだときの、usecase から論理名への対応（当たらなければ空）。
+pattern_boundary_names(b) := {u: name |
+	some u, p in boundary_patterns
+	is_object(p)
+	is_string(object.get(p, "key_prefix", null))
+	startswith(b, p.key_prefix)
+	name := substring(b, count(p.key_prefix), -1)
+	regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, name)
+}
+
+index_key(address) := parts[0][1] if {
+	parts := regex.find_all_string_submatch_n(`\["([^"]+)"\]$`, address, 1)
+	count(parts) == 1
+}
+
+# push の role の書き込みの、論理名ごとの対の文の頁（image_registry_roles。省ける）。宣言した address のうち入力に在るものを、apply の
+# role の policy として見る（deployment-identity/ADR-0201 決定14・17）。名前は <name_prefix>-ci-apply-image-registry-<index key>。
+default roles_pages := []
+
+roles_pages := wl.image_registry_roles if "image_registry_roles" in object.keys(wl)
+
+well_formed_roles_pages if {
+	is_array(roles_pages)
+	count(roles_pages) == count({a | some a in roles_pages})
+	every a in roles_pages {
+		is_string(a)
+		regex.match(`\.aws_iam_policy\.[a-z0-9_]+\["roles(-[0-9]+)?"\]$`, a)
+		lib.strip_index(a) == lib.strip_index(roles_pages[0])
+	}
+}
 
 # どのサービスにも role を渡さない usecase は passed_to_services を空にする。その接頭辞の role の PassRole は、渡し先が
 # その usecase の一覧に無いので PLAN-AWP-03 が落とす。passed_roles（省ける）は、渡し先のサービスごとに、渡してよい role を
@@ -122,7 +179,7 @@ overlapping_prefixes if {
 
 well_formed if {
 	is_object(wl)
-	object.keys(wl) - {"boundary_usecases"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies"}
+	object.keys(wl) - {"boundary_usecases", "boundary_patterns", "image_registry_roles"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies"}
 	every k, _ in policy_suffixes {
 		nonempty_string(wl[k])
 	}
@@ -138,6 +195,11 @@ well_formed if {
 	every k, u in boundary_usecases {
 		well_formed_boundary_pair(k, u)
 	}
+	is_object(boundary_patterns)
+	every u, p in boundary_patterns {
+		well_formed_boundary_pattern(u, p)
+	}
+	well_formed_roles_pages
 	every k, _ in wl.usecases {
 		usecase_has_boundary(k)
 	}
@@ -191,11 +253,29 @@ expected_policies[k] := wl[k] if {
 	not wl[k] in lib.env_excluded
 }
 
-expected_boundaries[k] := a if {
+declared_boundaries[k] := a if {
 	well_formed
 	some k, a in wl.boundaries
 	not a in lib.env_excluded
 }
+
+# 入力に在る、pattern の key の boundary の instance（usecase の名前の boundary がこの instance に在る usecase だけ）。
+pattern_boundaries[k] := c.rc.address if {
+	well_formed
+	some u, _ in boundary_patterns
+	declared_boundaries[u]
+	some c in lib.changes
+	c.rc.type == "aws_iam_policy"
+	lib.strip_index(c.rc.address) == lib.strip_index(wl.boundaries[u])
+	k := index_key(c.rc.address)
+	pattern_boundary_names(k)[u]
+}
+
+expected_boundaries := object.union(declared_boundaries, pattern_boundaries)
+
+present_roles_pages := [a | some a in roles_pages; doc(a)] if well_formed
+
+else := []
 
 name_prefix := trim_suffix(after(wl.policy).name, policy_suffixes.policy) if {
 	well_formed
@@ -232,6 +312,16 @@ boundary_pairs[b] := {
 	some b, u in boundary_usecases
 	expected_boundaries[b]
 	usecases[u.usecase]
+}
+
+boundary_pairs[b] := {
+	"usecase": u,
+	"roles": {sprintf("arn:%s:iam::%s:role/%s%s%s", [partition, account, usecases[u].prefix, boundary_patterns[u].role_prefix, name])},
+	"allowed": {after(a).arn, after(declared_boundaries[u]).arn},
+} if {
+	some b, a in pattern_boundaries
+	some u, name in pattern_boundary_names(b)
+	usecases[u]
 }
 
 paired_usecases := {p.usecase | some _, p in boundary_pairs}
@@ -281,6 +371,39 @@ deny contains msg if {
 }
 
 deny contains msg if {
+	some k, address in pattern_boundaries
+	name_prefix
+	want := sprintf("%s-ci-boundary-%s", [name_prefix, k])
+	object.get(after(address), "name", null) != want
+	msg := sprintf("[PLAN-AWP-00] %s の名前 %v が %s ではありません", [address, object.get(after(address), "name", null), want])
+}
+
+deny contains msg if {
+	some address in present_roles_pages
+	name_prefix
+	want := sprintf("%s-ci-apply-image-registry-%s", [name_prefix, index_key(address)])
+	object.get(after(address), "name", null) != want
+	msg := sprintf("[PLAN-AWP-00] %s の名前 %v が %s ではありません", [address, object.get(after(address), "name", null), want])
+}
+
+deny contains msg if {
+	some address in present_roles_pages
+	not is_string(object.get(after(address), "arn", null))
+	msg := sprintf("[PLAN-AWP-00] %s の ARN が plan で決まっていません。tests/policy-input.tftest.hcl の override_resource で与えてください", [address])
+}
+
+# 宣言に無い index key の頁は、apply の role の policy として見られないまま付く。
+deny contains msg if {
+	well_formed
+	count(roles_pages) > 0
+	some c in lib.changes
+	c.rc.type == "aws_iam_policy"
+	lib.strip_index(c.rc.address) == lib.strip_index(roles_pages[0])
+	not c.rc.address in roles_pages
+	msg := sprintf("[PLAN-AWP-00] %s: %s は、deployment_identity.workload.image_registry_roles の宣言に無い頁です", [c.path, c.rc.address])
+}
+
+deny contains msg if {
 	some k, address in expected_policies
 	k != "policy"
 	doc(address)
@@ -314,6 +437,13 @@ workload_allows contains {"path": r.document.path, "address": address, "s": s} i
 	well_formed
 	some k, _ in policy_suffixes
 	address := wl[k]
+	r := doc(address)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+}
+
+workload_allows contains {"path": r.document.path, "address": address, "s": s} if {
+	some address in present_roles_pages
 	r := doc(address)
 	some s in lib.statements(r.body)
 	s.Effect == "Allow"
@@ -664,7 +794,7 @@ deny contains msg if {
 deny contains msg if {
 	well_formed
 	doc(apply_policy)
-	some _, b in wl.boundaries
+	some b in ({a | some _, a in wl.boundaries} | {a | some _, a in pattern_boundaries})
 	doc(b)
 	denies(b) != apply_bootstrap_denies
 	msg := sprintf("[PLAN-AWP-05] %s: %s の Deny が、apply の role %s の Deny（%v を除く）と同じ文ではありません（deployment-identity/ADR-0201 決定5・15）", [doc(b).document.path, b, apply_policy, sort(apply_only_sids)])
@@ -708,7 +838,7 @@ deny contains msg if {
 
 plan_policy := object.get(object.get(di, "plan_role", {}), "policy", "")
 
-role_documents := {"apply": array.concat([apply_policy], [a | some _, a in expected_policies]), "plan": array.concat([plan_policy], [a | some a in lib.as_array(object.get(object.get(di, "plan_role", {}), "managed_policies", [])); not a in lib.env_excluded])}
+role_documents := {"apply": array.concat(array.concat([apply_policy], [a | some _, a in expected_policies]), present_roles_pages), "plan": array.concat([plan_policy], [a | some a in lib.as_array(object.get(object.get(di, "plan_role", {}), "managed_policies", [])); not a in lib.env_excluded])}
 
 role_allows contains {"role": role, "path": r.document.path, "address": address, "s": s} if {
 	well_formed
