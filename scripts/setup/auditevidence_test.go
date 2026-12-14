@@ -1140,12 +1140,46 @@ func Test_passesAuditReader(t *testing.T) {
 		"null を返す定数の条件式":      `a = true ? null : "333333333333"`,
 		"ID を返す定数の条件式":        `a = true ? "333333333333" : null`,
 		"補間を持つ文字列":            `a = "${"333333333333"}"`,
+		"固定部分と補間で12桁になる文字列":   `a = "333${"333333333"}"`,
 	} {
 		t.Run(name+"なら errDeclShape", func(t *testing.T) {
 			t.Parallel()
 
 			_, err := passesAuditReader(attrOf(t, src))
 			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_singleLiteralPart(t *testing.T) {
+	t.Parallel()
+
+	template := func(t *testing.T, src string) *hclsyntax.TemplateExpr {
+		t.Helper()
+
+		e, ok := attrOf(t, src).Expr.(*hclsyntax.TemplateExpr)
+		require.True(t, ok)
+
+		return e
+	}
+
+	t.Run("補間の無い文字列なら字面を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := singleLiteralPart(template(t, `a = "333333333333"`))
+		assert.True(t, ok)
+		assert.Equal(t, "333333333333", got)
+	})
+
+	for name, src := range map[string]string{
+		"補間と字面を持つ文字列":     `a = "${local.x}-x"`,
+		"固定部分と補間を連結した文字列": `a = "333${"333333333"}"`,
+	} {
+		t.Run(name+"なら受けない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := singleLiteralPart(template(t, src))
+			assert.False(t, ok)
 		})
 	}
 }
