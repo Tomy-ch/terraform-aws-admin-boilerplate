@@ -82,7 +82,4 @@ resource "aws_vpc_block_public_access_options" "this" {
 
   region                      = each.key
   internet_gateway_block_mode = "block-bidirectional"
-
-  # 同じリージョンの既定の VPC の検査（data.aws_vpcs.default の postcondition）を通ってから置く。
-  depends_on = [data.aws_vpcs.default]
 }

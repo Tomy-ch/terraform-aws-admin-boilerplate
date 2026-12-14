@@ -62,6 +62,11 @@ run "no_default_vpc" {
     condition     = toset(keys(data.aws_vpcs.default)) == var.regions && alltrue([for k, d in data.aws_vpcs.default : d.region == k && length(d.ids) == 0])
     error_message = "既定の VPC を、宣言の集合の各リージョンで読んでいません。"
   }
+
+  assert {
+    condition     = alltrue([for d in data.aws_vpcs.default : length(d.filter) == 1 && one(d.filter).name == "is-default" && one(d.filter).values == toset(["true"])])
+    error_message = "既定の VPC の読み取りが、is-default = true の1つの条件だけで絞っていません。"
+  }
 }
 
 # 1つのリージョンにでも既定の VPC が在れば、plan を止める。
