@@ -72,14 +72,24 @@ run "role" {
     error_message = "inline policy は1つだけにしてください。"
   }
 
-  # 書き込みと、state の object・鍵の暗号操作を与えない（organization-baseline/ADR-0203）。
+  # 書き込みと、state の object・鍵の暗号操作を与えない。SSM は払い出しの契約の2文だけ（organization-baseline/ADR-0203 決定4）。
   assert {
     condition = alltrue([
       for s in jsondecode(aws_cloudformation_stack_set.this.template_body).Resources.BootstrapReadRole.Properties.Policies[0].PolicyDocument.Statement : s.Effect == "Allow" && alltrue([
         for a in flatten([s.Action]) : length(regexall("^(s3|kms|iam):(Get|List|Describe)[A-Za-z]+$", a)) == 1 && !contains(["s3:GetObject", "s3:GetObjectVersion"], a)
-      ])
+      ]) if !contains(["ReadServiceContract", "DescribeServiceContract"], s.Sid)
     ])
     error_message = "読み取りの role の inline policy は、s3・kms・iam の Get・List・Describe の Allow だけにし、state の object を読ませないでください。"
+  }
+
+  assert {
+    condition = [
+      for s in jsondecode(aws_cloudformation_stack_set.this.template_body).Resources.BootstrapReadRole.Properties.Policies[0].PolicyDocument.Statement : s if contains(["ReadServiceContract", "DescribeServiceContract"], s.Sid)
+      ] == [
+      { Sid = "ReadServiceContract", Effect = "Allow", Action = ["ssm:GetParameter", "ssm:ListTagsForResource"], Resource = { "Fn::Sub" = "arn:$${AWS::Partition}:ssm:$${AWS::Region}:$${AWS::AccountId}:parameter/tabp/deployment-identity/service-contract" } },
+      { Sid = "DescribeServiceContract", Effect = "Allow", Action = "ssm:DescribeParameters", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = { Ref = "AWS::Region" } } } },
+    ]
+    error_message = "払い出しの契約の読みは、その parameter の完全な ARN への2つの Action と、region を限った ssm:DescribeParameters だけにしてください。"
   }
 
   assert {
@@ -92,7 +102,7 @@ run "role" {
   # kms:ListAliases のほかは、置き先のアカウントの名前の形に限る（organization-baseline/ADR-0203 決定4）。
   assert {
     condition = {
-      for s in jsondecode(aws_cloudformation_stack_set.this.template_body).Resources.BootstrapReadRole.Properties.Policies[0].PolicyDocument.Statement : s.Sid => s.Resource if s.Sid != "ReadCiRoles"
+      for s in jsondecode(aws_cloudformation_stack_set.this.template_body).Resources.BootstrapReadRole.Properties.Policies[0].PolicyDocument.Statement : s.Sid => s.Resource if !contains(["ReadCiRoles", "ReadServiceContract", "DescribeServiceContract"], s.Sid)
       } == {
       ListBuckets             = [for b in ["tfstate", "tfplan", "tfapply"] : { "Fn::Sub" = "arn:$${AWS::Partition}:s3:::tabp-*-${b}-$${AWS::AccountId}-*" }]
       ReadBucketConfiguration = [for b in ["tfstate", "tfplan", "tfapply"] : { "Fn::Sub" = "arn:$${AWS::Partition}:s3:::tabp-*-${b}-$${AWS::AccountId}-*" }]

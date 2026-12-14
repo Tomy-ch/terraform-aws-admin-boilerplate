@@ -15,13 +15,14 @@ module "s3" {
   source = "../../../../modules/s3"
 
   name                              = "${local.name_prefix}-tfstate"
+  create_after                      = var.provisioning_grant
   noncurrent_version_retention_days = var.state_noncurrent_version_retention_days
   kms_key_arn                       = aws_kms_key.state.arn
 
   # lock の解除の role は lock の object を消すだけで、state の本体を書けず、版を消せない（同 決定4）。
   object_writers = {
-    serviceApply  = { role_arn = var.service_role_arns.apply, keys = setunion(var.state_keys, local.lock_keys), access = "write" }
-    serviceUnlock = { role_arn = var.service_role_arns.unlock, keys = local.lock_keys, access = "delete" }
+    serviceBackend = { role_arn = var.service_role_arns.backend, keys = setunion(var.state_keys, local.lock_keys), access = "write" }
+    serviceUnlock  = { role_arn = var.service_role_arns.unlock, keys = local.lock_keys, access = "delete" }
   }
 }
 
@@ -29,6 +30,7 @@ module "plan_output" {
   source = "../plan-output"
 
   name           = "${local.name_prefix}-tfplan"
+  create_after   = var.provisioning_grant
   retention_days = var.plan_output_retention_days
   kms_key_arn    = aws_kms_key.output.arn
   writers = [
@@ -41,7 +43,8 @@ module "apply_output" {
   source = "../plan-output"
 
   name           = "${local.name_prefix}-tfapply"
+  create_after   = var.provisioning_grant
   retention_days = var.plan_output_retention_days
   kms_key_arn    = aws_kms_key.output.arn
-  writers        = [{ role_arn = var.service_role_arns.apply, key_prefix = "apply/" }]
+  writers        = [{ role_arn = var.service_role_arns.backend, key_prefix = "apply/" }]
 }

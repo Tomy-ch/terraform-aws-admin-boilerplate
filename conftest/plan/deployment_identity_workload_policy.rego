@@ -909,12 +909,12 @@ pair_allowed("plan", a, r) if {
 	r in ci_role_arns
 }
 
-# サービス基盤のリポジトリの CI の3つの role の refresh の読み取り（plan と apply-identity が共有する払い出しの読み取りの policy。
-# deployment-identity/ADR-0003、ADR-0201 決定7・21）。払い出しを持つ env の plan の role だけに、完全な ARN の3本を許す。
+# サービス基盤のリポジトリの CI の4つの role の refresh の読み取り（plan と apply-identity が共有する払い出しの読み取りの policy。
+# deployment-identity/ADR-0003、ADR-0201 決定7・21）。払い出しを持つ env の plan の role だけに、完全な ARN の4本を許す。
 pair_allowed("plan", a, r) if {
 	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
 	a in role_read_actions
-	some x in ["plan", "apply", "unlock"]
+	some x in ["plan", "backend", "resource", "unlock"]
 	r == iam_arn("role", sprintf("%s-ci-service-%s", [name_prefix, x]))
 }
 
