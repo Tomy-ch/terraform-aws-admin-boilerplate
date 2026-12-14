@@ -224,7 +224,7 @@ func checkEc2Impact(o options, c *client, w io.Writer, org organization) error {
 }
 
 // requireEc2ImpactAccount は、資格情報のアカウントが -env のメンバーアカウントであることを確かめ、その名前を返す。組織の
-// 管理アカウントの report の role の資格情報（o.orgAWS）で、ec2-report と同じく -env を ACTIVE の <project>-<env> に解いて
+// 管理アカウントの資格情報（o.orgAWS。read-only で足りる）で、ec2-report と同じく -env を ACTIVE の <project>-<env> に解いて
 // その ID を取り、資格情報（c）の sts get-caller-identity のアカウントと比べる。名前だけでは、別の組織の同じ名前の
 // アカウントと区別できない。加えて、資格情報のアカウントの名前と状態も確かめる。どれかが違えば、resource を1つも読まずに
 // 止める。ID は出力にもエラーの文にも出さない。
