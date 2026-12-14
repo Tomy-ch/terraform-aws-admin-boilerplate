@@ -74,8 +74,9 @@ run "sender" {
   }
 
   variables {
-    project = "tabp"
-    env     = "security"
+    provision_service = false
+    project           = "tabp"
+    env               = "security"
     github = {
       owner         = "Tomy-ch"
       owner_id      = "182787471"
