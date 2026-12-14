@@ -97,8 +97,8 @@ deny contains msg if {
 deny contains msg if {
 	is_object(raw_decl)
 	some k, _ in decl
-	not k in {"management_env", "usecases", "workload_bound", "shared_locals"}
-	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals だけ）", [k])
+	not k in {"management_env", "usecases", "workload_bound", "shared_locals", "local_arguments"}
+	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals と local_arguments だけ）", [k])
 }
 
 deny contains msg if {
@@ -141,6 +141,45 @@ shared_locals_ok if {
 	every g in shared_locals {
 		shared_group_ok(g)
 	}
+}
+
+# local_arguments（任意）は、root の module の引数に local をそのまま渡すべき組の空でない配列。組は、2つ以上でなくてよい root のディレクトリ
+# （dirs）と、module の名前（module）と、引数の名前（argument）と、渡す local の名前（local）。shared_locals が同じ字面を見る
+# local を、引数が変換も除外もせずに受けることを RT302 が見る。
+local_arguments := object.get(decl, "local_arguments", [])
+
+local_arguments_given if "local_arguments" in object.keys(decl)
+
+local_argument_ok(g) if {
+	is_object(g)
+	{k | some k, _ in g} == {"dirs", "module", "argument", "local"}
+	is_array(g.dirs)
+	count(g.dirs) > 0
+	count({d | some d in g.dirs}) == count(g.dirs)
+	every d in g.dirs {
+		root_kind(d)
+	}
+	every k in ["module", "argument", "local"] {
+		is_string(g[k])
+		regex.match(`^[a-z][a-z0-9_]*$`, g[k])
+	}
+}
+
+local_arguments_ok if not local_arguments_given
+
+local_arguments_ok if {
+	local_arguments_given
+	is_array(local_arguments)
+	count(local_arguments) > 0
+	every g in local_arguments {
+		local_argument_ok(g)
+	}
+}
+
+deny contains msg if {
+	is_object(raw_decl)
+	not local_arguments_ok
+	msg := "RT001 [宣言の形] data.root_decl.local_arguments が、空でない配列ではないか、その組が dirs（重複の無い root のディレクトリの空でない配列）と module・argument・local（英小文字で始まる英小文字・数字・_ の名前）だけを持つオブジェクトではありません"
 }
 
 deny contains msg if {
@@ -465,4 +504,40 @@ deny contains msg if {
 	shared_kind_ok(kind, shared_value(d2, n))
 	shared_value(d1, n) != shared_value(d2, n)
 	msg := sprintf("RT301 [root の間の locals] local.%s の字面が %s（%v）と %s（%v）で違います（宣言 shared_locals）", [n, d1, shared_value(d1, n), d2, shared_value(d2, n)])
+}
+
+# --- root の module の引数への local の受け渡し（deployment-identity/ADR-0201 決定13） ---
+#
+# 宣言 local_arguments の各 root に、名前が module の module block がちょうど1つ在り、その引数 argument がちょうど1つで、式が
+# `local.<local>` の参照そのもの（添字・関数・変換を含まない）であること。
+
+argument_modules(d, m) := [b | some b in hcl.tf_blocks(doc, "module"); hcl.dir(b.file) == d; b.labels == [m]]
+
+argument_defs(b, a) := [x | some x in b.attributes; x.parent == -1; x.path == a]
+
+deny contains msg if {
+	hcl.input_ok
+	local_arguments_ok
+	some g in local_arguments
+	some d in g.dirs
+	count(argument_modules(d, g.module)) != 1
+	msg := sprintf("RT302 [module の引数の local] %s に module \"%s\" がちょうど1つではありません（%d 個）（宣言 local_arguments）", [d, g.module, count(argument_modules(d, g.module))])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	local_arguments_ok
+	some g in local_arguments
+	some d in g.dirs
+	[b] := argument_modules(d, g.module)
+	defs := argument_defs(b, g.argument)
+	not local_reference(defs, g.local)
+	msg := sprintf("RT302 [module の引数の local] %s の module \"%s\" の引数 %s が、local.%s をそのまま渡す式ではありません（宣言 local_arguments）", [d, g.module, g.argument, g.local])
+}
+
+local_reference(defs, l) if {
+	[x] := defs
+	x.expr.kind == "traversal"
+	x.expr.root == "local"
+	x.expr.steps == [{"kind": "attr", "name": l}]
 }

@@ -392,6 +392,13 @@ resource "aws_iam_policy" "image_registry" {
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.image_registry_manage_statements })) <= 6144
+      error_message = "image-registry の本文が 6,144 文字を超えます。image_registry_repositories の論理名が多すぎます。"
+    }
+  }
 }
 
 resource "aws_iam_policy" "image_registry_read" {
@@ -404,6 +411,13 @@ resource "aws_iam_policy" "image_registry_read" {
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.image_registry_read_statements })) <= 6144
+      error_message = "image-registry-read の本文が 6,144 文字を超えます。image_registry_repositories の論理名が多すぎます。"
+    }
+  }
 }
 
 # 検証の role と掃除の role の、usecase ごとの文（deployment-identity/ADR-0201 決定7・21・23・24）。

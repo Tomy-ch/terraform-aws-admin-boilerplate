@@ -55,6 +55,19 @@
           "image_registry_repositories": "name_list"
         }
       }
+    ],
+    "local_arguments": [
+      {
+        "dirs": [
+          "env/dev/identity",
+          "env/prd/identity",
+          "env/sandbox/identity",
+          "env/stg/identity"
+        ],
+        "module": "deployment_identity",
+        "argument": "image_registry_repositories",
+        "local": "image_registry_repositories"
+      }
     ]
   }
 }
