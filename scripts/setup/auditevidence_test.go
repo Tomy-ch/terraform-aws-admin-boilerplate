@@ -83,6 +83,13 @@ const auditPolicyTF = `locals {
 }
 `
 
+// auditReaderPolicyTF は、調査用の role の読み取りの文を、渡したときだけ置く形で持つ保管庫の policy.tf。
+var auditReaderPolicyTF = strings.Replace(auditPolicyTF, "\tcloudtrail_statements = [", `	reader_statements = var.reader_role_arn == null ? [] : [
+		{ Sid = "ReaderList", Effect = "Allow", Principal = { AWS = var.reader_role_arn } },
+		{ Sid = "ReaderGet", Effect = "Allow", Principal = { AWS = var.reader_role_arn } },
+	]
+	cloudtrail_statements = [`, 1)
+
 // auditLandingPolicyTF は、受けの Bucket の policy.tf と同じ形の Bucket Policy の文の locals。
 const auditLandingPolicyTF = `locals {
 	deny_statements = [
@@ -913,6 +920,36 @@ func Test_readAuditDecl(t *testing.T) {
 		}, d)
 	})
 
+	t.Run("audit_reader_account_id を渡すと、保管庫の宣言に調査用の role の読み取りの文を足す", func(t *testing.T) {
+		t.Parallel()
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = local.account_ids["security"]`)
+		d, err := readAuditDecl(auditOptionsWith(root, auditReaderPolicyTF))
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"DenyA": "Deny", "DenyB": "Deny", "TrailWrite": "Allow", "ReaderList": "Allow", "ReaderGet": "Allow"}, d.vault)
+	})
+
+	t.Run("audit_reader_account_id を渡すのに reader_statements が無ければ errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = "333333333333"`)
+		_, err := readAuditDecl(auditOptionsWith(root, auditPolicyTF))
+		require.ErrorIs(t, err, errDeclShape)
+	})
+
+	t.Run("audit_reader_account_id が無いかリテラルの null なら、reader_statements を宣言に数えない", func(t *testing.T) {
+		t.Parallel()
+
+		for _, root := range []string{
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`),
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = null`),
+		} {
+			d, err := readAuditDecl(auditOptionsWith(root, auditReaderPolicyTF))
+			require.NoError(t, err)
+			assert.Equal(t, map[string]string{"DenyA": "Deny", "DenyB": "Deny", "TrailWrite": "Allow"}, d.vault)
+		}
+	})
+
 	t.Run("上限の 36500 を読む", func(t *testing.T) {
 		t.Parallel()
 
@@ -1072,6 +1109,79 @@ func Test_configSourceEnvs(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, got, 1)
 	})
+}
+
+func Test_passesAuditReader(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		attr *hclsyntax.Attribute
+		want bool
+	}{
+		"argument が無い":                 {nil, false},
+		"リテラルの null":                   {attrOf(t, `a = null`), false},
+		"12桁の ID のリテラル":                {attrOf(t, `a = "333333333333"`), true},
+		"local.account_ids の env を引く式": {attrOf(t, `a = local.account_ids["security"]`), true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := passesAuditReader(c.attr)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, src := range map[string]string{
+		"null を返しうる条件の式":      `a = var.on ? "333333333333" : null`,
+		"ほかの local を引く式":      `a = local.reader`,
+		"12桁でないリテラル":          `a = "33333333333"`,
+		"env の名前でない key で引く式": `a = local.account_ids["Security!"]`,
+		"null を返す定数の条件式":      `a = true ? null : "333333333333"`,
+		"ID を返す定数の条件式":        `a = true ? "333333333333" : null`,
+		"補間を持つ文字列":            `a = "${"333333333333"}"`,
+		"固定部分と補間で12桁になる文字列":   `a = "333${"333333333"}"`,
+	} {
+		t.Run(name+"なら errDeclShape", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := passesAuditReader(attrOf(t, src))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}
+
+func Test_singleLiteralPart(t *testing.T) {
+	t.Parallel()
+
+	template := func(t *testing.T, src string) *hclsyntax.TemplateExpr {
+		t.Helper()
+
+		e, ok := attrOf(t, src).Expr.(*hclsyntax.TemplateExpr)
+		require.True(t, ok)
+
+		return e
+	}
+
+	t.Run("補間の無い文字列なら字面を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := singleLiteralPart(template(t, `a = "333333333333"`))
+		assert.True(t, ok)
+		assert.Equal(t, "333333333333", got)
+	})
+
+	for name, src := range map[string]string{
+		"補間と字面を持つ文字列":     `a = "${local.x}-x"`,
+		"固定部分と補間を連結した文字列": `a = "333${"333333333"}"`,
+	} {
+		t.Run(name+"なら受けない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := singleLiteralPart(template(t, src))
+			assert.False(t, ok)
+		})
+	}
 }
 
 func Test_readPolicySids(t *testing.T) {
@@ -1361,6 +1471,48 @@ func Test_landingWriter_retryDescription(t *testing.T) {
 
 func Test_checkAuditVault(t *testing.T) {
 	t.Parallel()
+
+	t.Run("audit_reader_account_id の有無を決められない式なら、AWS を呼ばずに errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = true ? null : "333333333333"`)
+		f := newFakeAWS(t, vaultResponses(t))
+		err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(f), &out)
+		require.ErrorIs(t, err, errDeclShape)
+		assert.Empty(t, rawCalls(f))
+	})
+
+	t.Run("audit_reader_account_id を渡し、保管庫に調査用の role の読み取りの2文が在れば通す", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = local.account_ids["security"]`)
+		sids := auditSids()
+		sids["ReaderList"], sids["ReaderGet"] = "Allow", "Allow"
+		err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(newFakeAWS(t, with(vaultResponses(t), getPolicy, policyWith(t, sids)))), &out)
+		require.NoError(t, err)
+		assert.Contains(t, out.String(), "✅ 保管庫の Bucket Policy に宣言に無い文が無い")
+	})
+
+	t.Run("audit_reader_account_id を渡さないのに、保管庫に調査用の role の読み取りの文が残れば、宣言に無い文として NG", func(t *testing.T) {
+		t.Parallel()
+
+		for _, root := range []string{
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`),
+			auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = null`),
+		} {
+			var out bytes.Buffer
+
+			sids := auditSids()
+			sids["ReaderList"], sids["ReaderGet"] = "Allow", "Allow"
+			err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(newFakeAWS(t, with(vaultResponses(t), getPolicy, policyWith(t, sids)))), &out)
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out.String(), "❌ 保管庫の Bucket Policy に宣言に無い文が無い（ReaderGet・ReaderList）")
+		}
+	})
 
 	t.Run("すべてそろえば通す", func(t *testing.T) {
 		t.Parallel()
