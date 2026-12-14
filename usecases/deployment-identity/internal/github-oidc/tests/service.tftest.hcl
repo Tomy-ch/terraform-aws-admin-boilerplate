@@ -18,6 +18,7 @@ variables {
   replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
   name_prefix                  = "tabp-dev"
   env                          = "dev"
+  image_registry_repositories  = ["app"]
   github                       = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
   state_bucket_arn             = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
   state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -212,14 +213,15 @@ run "service_follows_region_and_partition" {
   command = plan
 
   variables {
-    name_prefix             = "acme-stg"
-    env                     = "stg"
-    state_bucket_arn        = "arn:aws-us-gov:s3:::acme-stg-tfstate-111111111111-us-gov-west-1-an"
-    state_key_arn           = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    output_key_arn          = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
-    plan_output_bucket_arn  = "arn:aws-us-gov:s3:::acme-stg-tfplan-111111111111-us-gov-west-1-an"
-    apply_output_bucket_arn = "arn:aws-us-gov:s3:::acme-stg-tfapply-111111111111-us-gov-west-1-an"
-    break_glass_arns        = ["arn:aws-us-gov:iam::111111111111:role/break-glass/acme-break-glass"]
+    name_prefix                 = "acme-stg"
+    env                         = "stg"
+    image_registry_repositories = ["app"]
+    state_bucket_arn            = "arn:aws-us-gov:s3:::acme-stg-tfstate-111111111111-us-gov-west-1-an"
+    state_key_arn               = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn              = "arn:aws-us-gov:kms:us-gov-west-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn      = "arn:aws-us-gov:s3:::acme-stg-tfplan-111111111111-us-gov-west-1-an"
+    apply_output_bucket_arn     = "arn:aws-us-gov:s3:::acme-stg-tfapply-111111111111-us-gov-west-1-an"
+    break_glass_arns            = ["arn:aws-us-gov:iam::111111111111:role/break-glass/acme-break-glass"]
   }
 
   override_data {
@@ -311,11 +313,12 @@ run "service_in_prd" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-prd"
-    env                     = "prd"
-    state_bucket_arn        = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-prd-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-prd-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-prd"
+    env                         = "prd"
+    image_registry_repositories = ["app"]
+    state_bucket_arn            = "arn:aws:s3:::tabp-prd-tfstate-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-prd-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-prd-tfapply-111111111111-ap-northeast-1-an"
   }
 
   # 払い出しの読み取りの4文と書き込みの7文を、この env・region・partition の値で完全一致で見る。
@@ -379,11 +382,12 @@ run "service_in_sandbox" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-sandbox"
-    env                     = "sandbox"
-    state_bucket_arn        = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-sandbox-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-sandbox"
+    env                         = "sandbox"
+    image_registry_repositories = ["app"]
+    state_bucket_arn            = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-sandbox-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-sandbox-tfapply-111111111111-ap-northeast-1-an"
   }
 
   # 払い出しの読み取りの4文と書き込みの7文を、この env・region・partition の値で完全一致で見る。
@@ -448,11 +452,12 @@ run "no_service_in_security" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-security"
-    env                     = "security"
-    state_bucket_arn        = "arn:aws:s3:::tabp-security-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-security-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-security-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-security"
+    env                         = "security"
+    image_registry_repositories = []
+    state_bucket_arn            = "arn:aws:s3:::tabp-security-tfstate-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-security-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-security-tfapply-111111111111-ap-northeast-1-an"
   }
 
   assert {
@@ -473,11 +478,12 @@ run "no_service_in_log_archive" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-log-archive"
-    env                     = "log-archive"
-    state_bucket_arn        = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-log-archive"
+    env                         = "log-archive"
+    image_registry_repositories = []
+    state_bucket_arn            = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
   }
 
   assert {
@@ -495,6 +501,7 @@ run "no_service_in_admin" {
   variables {
     name_prefix                  = "tabp-admin"
     env                          = "admin"
+    image_registry_repositories  = []
     state_bucket_arn             = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn       = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn      = "arn:aws:s3:::tabp-admin-tfapply-111111111111-ap-northeast-1-an"

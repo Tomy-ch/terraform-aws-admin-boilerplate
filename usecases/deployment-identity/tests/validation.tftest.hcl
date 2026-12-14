@@ -60,6 +60,7 @@ run "rejects_organization_outside_admin" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -177,6 +178,7 @@ run "accepts_dev" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -188,6 +190,7 @@ run "accepts_stg" {
 
   variables {
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -199,6 +202,7 @@ run "accepts_prd" {
 
   variables {
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -535,6 +539,7 @@ run "accepts_sandbox" {
 
   variables {
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -1433,4 +1438,74 @@ run "rejects_organization_with_malformed_root_arn" {
   }
 
   expect_failures = [var.organization]
+}
+
+# 決定13。image-registry の repository の論理名は、dev・stg・prd・sandbox だけが渡す（空でよい）。
+run "rejects_image_registry_repositories_outside_image_envs" {
+  command = plan
+
+  variables {
+    image_registry_repositories = ["app"]
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "accepts_empty_image_registry_repositories_in_dev" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = []
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = length(module.github_oidc.permissions_boundary_arns) > 0
+    error_message = "論理名が空の dev の plan が通りません。"
+  }
+}
+
+run "rejects_image_registry_repository_name_with_upper_case" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["App"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "rejects_image_registry_repository_name_longer_than_20" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["abcdefghijklmnopqrstu"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "rejects_image_registry_repository_name_with_trailing_hyphen" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["app-"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
 }

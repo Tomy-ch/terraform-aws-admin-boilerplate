@@ -7,7 +7,7 @@ fixture_decl := {
 	"management_env": "mgmt",
 	"usecases": {"b": "bootstrap", "c": "control"},
 	"workload_bound": {"w": "mem"},
-	"shared_locals": {"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}},
+	"shared_locals": [{"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}}],
 }
 
 ok_tree := fx("ok_tree")
@@ -303,6 +303,10 @@ fixture_cases := {
 	"RT301_deny_not_literal",
 	"RT301_deny_duplicate_env",
 	"RT301_deny_wrong_type",
+	"RT301_allow_name_list",
+	"RT301_allow_empty_name_list",
+	"RT301_deny_name_list_mismatch",
+	"RT301_deny_name_list_invalid",
 	"RT002_allow_reads_every_module_and_backend",
 	"RT002_deny_no_root",
 	"RT003_allow_override_outside_root",

@@ -169,6 +169,7 @@ run "names_follow_inputs" {
   variables {
     name_prefix                  = "t4bp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }

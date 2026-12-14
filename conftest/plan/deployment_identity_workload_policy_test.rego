@@ -1801,9 +1801,25 @@ test_pass_named_reads_each_use if {
 	count([m | some m in messages_for(rcs, plan_decl); contains(m, "PLAN-AWP-06")]) == 0
 	sec := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRolePolicy", "Resource": sprintf("%s:role/tabp-admin-sec-config-org", [iam])}]))])
 	count([m | some m in messages_for(sec, decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as "security"
-	ecr := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": sprintf("%s:role/tabp-admin-ecr-*", [iam])}]))])
+	ecr := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": sprintf("%s:role/tabp-admin-ecr-publish-app", [iam])}]))])
 	count([m | some m in messages_for(ecr, decl); contains(m, "PLAN-AWP-06")]) == 0 with data.plan.lib.instance_env as "dev"
 	fixture.has("[PLAN-AWP-06]", messages_for(ecr, decl)) with data.plan.lib.instance_env as "security"
+}
+
+# image-registry の push の role の読み取りは、論理名ごとの完全な ARN だけ（決定13）。接頭辞の pattern、論理名の形に合わない名前、
+# push の role でない ecr- の名前は、dev でも落ちる。
+test_violation_image_registry_role_read_not_full_arn if {
+	every r in [
+		sprintf("%s:role/tabp-admin-ecr-*", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-*", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-App", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-abcdefghijklmnopqrstu", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-publish-app/x", [iam]),
+		sprintf("%s:role/tabp-admin-ecr-other", [iam]),
+	] {
+		rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": r}]))])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getrole を %s に許しています。用途ごと", [read_2_address, r]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "dev"
+	}
 }
 
 test_violation_plan_reads_moved_to_apply if {

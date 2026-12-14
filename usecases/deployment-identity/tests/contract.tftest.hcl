@@ -173,6 +173,7 @@ run "organization_policy_attach_role_arn_null_outside_admin" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -214,6 +215,7 @@ run "wiring" {
   variables {
     project                      = "t4bp"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -429,6 +431,7 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   variables {
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -459,6 +462,7 @@ run "image_registry_boundary_in_stg" {
 
   variables {
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -489,6 +493,7 @@ run "image_registry_boundary_in_prd" {
 
   variables {
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
