@@ -13,9 +13,11 @@ var (
 	errRegion   = xerrors.New("組の表の区間の印が想定の形ではありません")
 	errEvidence = xerrors.New("根拠の表と宣言の組が対応していません")
 
-	// sidTokenRe は、根拠の表のセルにバッククォートで書いた Sid の形の語。
-	sidTokenRe = regexp.MustCompile("`([A-Z][A-Za-z0-9]+)`")
-	markerRe   = regexp.MustCompile(`^([ \t]*)<!-- (BEGIN|END)_(WILDCARD_[A-Z0-9_]+) -->[ \t]*$`)
+	// sidTokenRe は、根拠の表のセルにバッククォートで書いた Sid の形の語（英字で始まる英数字）。
+	sidTokenRe = regexp.MustCompile("`([A-Za-z][A-Za-z0-9]*)`")
+	// separatorRe は、Markdown の表の見出しの下の区切りの行。
+	separatorRe = regexp.MustCompile(`^\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+$`)
+	markerRe    = regexp.MustCompile(`^([ \t]*)<!-- (BEGIN|END)_(WILDCARD_[A-Z0-9_]+) -->[ \t]*$`)
 )
 
 const (
@@ -87,6 +89,29 @@ func findRegions(lines []string) (map[string]region, error) {
 		return nil, xerrors.Wrapf(errRegion, "区間 %s に END がありません", open)
 	}
 
+	// 区間の中は、空行と1つの表だけを持つ。END を手書きの段落や別の表の後ろへ動かすと、apply がそれを消す。
+	for name, r := range found {
+		blocks, inTable := 0, false
+
+		for _, l := range lines[r.begin+1 : r.end] {
+			t := strings.TrimSpace(l)
+
+			switch {
+			case t == "":
+				inTable = false
+			case !strings.HasPrefix(t, "|"):
+				return nil, xerrors.Wrapf(errRegion, "区間 %s の中に表でない行があります: %q", name, t)
+			case !inTable:
+				blocks++
+				inTable = true
+			}
+		}
+
+		if blocks > 1 {
+			return nil, xerrors.Wrapf(errRegion, "区間 %s の中に表が %d つあります（1つを期待）", name, blocks)
+		}
+	}
+
 	for _, name := range []string{exceptionRegion, s3ObjectRegion} {
 		if _, ok := found[name]; !ok {
 			return nil, xerrors.Wrapf(errRegion, "区間 %s がありません", name)
@@ -113,11 +138,25 @@ func evidenceTable(lines []string, begin int, name string) ([][]string, error) {
 		return nil, xerrors.Wrapf(errEvidence, "区間 %s の直前に、本文の行を持つ根拠の表がありません", name)
 	}
 
-	rows := make([][]string, 0, len(table)-2)
-	for _, l := range table[2:] {
+	split := func(l string) []string {
 		cells := strings.Split(strings.Trim(strings.TrimSpace(l), "|"), "|")
 		for k := range cells {
 			cells[k] = strings.TrimSpace(cells[k])
+		}
+
+		return cells
+	}
+
+	width := len(split(table[0]))
+	if !separatorRe.MatchString(strings.TrimSpace(table[1])) || len(split(table[1])) != width {
+		return nil, xerrors.Wrapf(errEvidence, "区間 %s の直前の根拠の表の区切りの行が、見出しと揃った Markdown の区切りではありません", name)
+	}
+
+	rows := make([][]string, 0, len(table)-2)
+	for _, l := range table[2:] {
+		cells := split(l)
+		if len(cells) != width {
+			return nil, xerrors.Wrapf(errEvidence, "区間 %s の直前の根拠の表の行 %q の列の数が見出しと違います", name, strings.TrimSpace(l))
 		}
 
 		rows = append(rows, cells)
@@ -187,11 +226,12 @@ func s3Order(rows [][]string, d decl) ([]string, error) {
 	var order []string
 
 	for _, cells := range rows {
-		m := sidTokenRe.FindStringSubmatch(cells[0])
-		if m == nil {
-			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目に Sid がありません", cells[0])
+		ms := sidTokenRe.FindAllStringSubmatch(cells[0], -1)
+		if len(ms) != 1 {
+			return nil, xerrors.Wrapf(errEvidence, "S3 object の表の行 %q の1列目の Sid が %d 個です（1つを期待）", cells[0], len(ms))
 		}
 
+		m := ms[0]
 		if slices.Contains(order, m[1]) {
 			return nil, xerrors.Wrapf(errEvidence, "S3 object の表に %s の行が2つあります", m[1])
 		}

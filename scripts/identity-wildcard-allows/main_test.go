@@ -54,7 +54,7 @@ const s3Table = `    | 文（role または policy） | 理由 | 対象外 |
     | ` + "`WritePlanOutput`（plan の role）" + ` | PR ごとに分ける | ` + "`apply/`" + ` |
 `
 
-// adrWith は、例外表・候補の表・S3 object の表と、それぞれの直後の区間を持つ ADR。exBody・s3Body は区間の中身。
+// adrWith は、例外表・候補の表・S3 object の表を持ち、例外表と S3 object の表の直後に区間を置く ADR。exBody・s3Body は区間の中身。
 func adrWith(exTable, exBody, s3Body string) string {
 	return `# ADR
 
@@ -162,7 +162,7 @@ func Test_sync(t *testing.T) {
 	t.Run("apply は区間の中だけを書き、2回目は同じバイト列で、その後の check は通る", func(t *testing.T) {
 		t.Parallel()
 
-		root := writeRepo(t, soundDecl, adrWith(exceptionTable, "\n    古い行", ""))
+		root := writeRepo(t, soundDecl, adrWith(exceptionTable, "\n    | 古い表 |", ""))
 		require.NoError(t, sync(root, false, &bytes.Buffer{}))
 		assert.Equal(t, soundADR, readADR(t, root))
 		require.NoError(t, sync(root, false, &bytes.Buffer{}))

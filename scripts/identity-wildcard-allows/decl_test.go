@@ -2,8 +2,10 @@ package main
 
 import (
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,6 +29,7 @@ func Test_loadDecl(t *testing.T) {
 		"宣言のキーが無い":     `{"policy_plan": {}}`,
 		"JSON として読めない": `{`,
 		"組の形が誤っている":    declJSON(`{}`, `[`+planCombo+`]`),
+		"末尾に別の値がある":    soundDecl + ` x`,
 	} {
 		t.Run(name+"なら、宣言の形の誤り", func(t *testing.T) {
 			t.Parallel()
@@ -47,10 +50,12 @@ func Test_loadDecl(t *testing.T) {
 	})
 }
 
+// declOf は、健全な宣言の exception_rows と s3_object_statements を差し替える。
 func declOf(t *testing.T, rows, s3 string) decl {
 	t.Helper()
 
-	var d decl
+	d := soundDeclValue(t)
+	d.ExceptionRows, d.S3ObjectStatements = nil, nil
 	require.NoError(t, json.Unmarshal([]byte(`{"exception_rows": `+rows+`, "s3_object_statements": `+s3+`}`), &d))
 
 	return d
@@ -61,22 +66,54 @@ func Test_validate(t *testing.T) {
 
 	t.Run("組を持つ宣言は通る", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, validate(declOf(t, `{"R1": [`+keyCombo+`]}`, `[`+planCombo+`]`)))
+		require.NoError(t, validate(soundDeclValue(t)))
 	})
 
 	cases := map[string][2]string{
-		"例外の組が0件":              {`{}`, `[` + planCombo + `]`},
-		"S3 object の組が0件":      {`{"R1": [` + keyCombo + `]}`, `[]`},
-		"ID が組を持たない":           {`{"R1": [` + keyCombo + `], "G2": []}`, `[` + planCombo + `]`},
-		"ID の形が違う":             {`{"r1": [` + keyCombo + `]}`, `[` + planCombo + `]`},
-		"例外の組の形が誤っている":         {`{"R1": [` + strings.Replace(keyCombo, `"condition": null`, `"condition": {}`, 1) + `]}`, `[` + planCombo + `]`},
-		"S3 object の組の形が誤っている": {`{"R1": [` + keyCombo + `]}`, `[` + strings.Replace(planCombo, `"sid": "WritePlanOutput"`, `"sid": ""`, 1) + `]`},
+		"行の basis の ID が組を持たない": {`{"R1": [` + keyCombo + `, ` + eastCombo + `]}`, `[` + planCombo + `]`},
+		"例外の組が0件":               {`{}`, `[` + planCombo + `]`},
+		"S3 object の組が0件":       {`{"R1": [` + keyCombo + `]}`, `[]`},
+		"ID が組を持たない":            {`{"R1": [` + keyCombo + `], "G2": []}`, `[` + planCombo + `]`},
+		"ID の形が違う":              {`{"r1": [` + keyCombo + `]}`, `[` + planCombo + `]`},
+		"例外の組の形が誤っている":          {`{"R1": [` + strings.Replace(keyCombo, `"condition": null`, `"condition": {}`, 1) + `]}`, `[` + planCombo + `]`},
+		"S3 object の組の形が誤っている":  {`{"R1": [` + keyCombo + `]}`, `[` + strings.Replace(planCombo, `"sid": "WritePlanOutput"`, `"sid": ""`, 1) + `]`},
 	}
 
 	for name, tc := range cases {
 		t.Run(name+"なら、宣言の形の誤り", func(t *testing.T) {
 			t.Parallel()
 			require.ErrorIs(t, validate(declOf(t, tc[0], tc[1])), errShape)
+		})
+	}
+}
+
+func Test_validateStatements(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行が宣言の root と basis だけを名指せば通る", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, validateStatements(soundDeclValue(t)))
+	})
+
+	cases := map[string]func(*decl){
+		"roots が空":                    func(d *decl) { d.Roots = nil },
+		"statements が空":               func(d *decl) { d.Statements = nil },
+		"root_values に root が無い":      func(d *decl) { delete(d.RootValues, "env-b-identity") },
+		"行の roots が空":                 func(d *decl) { d.Statements[0].Roots = nil },
+		"行の root が roots に無い":         func(d *decl) { d.Statements[0].Roots = []string{"env-c-identity"} },
+		"行の basis が登録の無い ID":          func(d *decl) { d.Statements[0].Basis = "R9" },
+		"行の群が groups_in_progress に無い": func(d *decl) { d.GroupsInProgress = nil },
+	}
+
+	for name, mutate := range cases {
+		t.Run(name+"なら、宣言の形の誤り", func(t *testing.T) {
+			t.Parallel()
+
+			d := soundDeclValue(t)
+			d.Statements = slices.Clone(d.Statements)
+			d.RootValues = maps.Clone(d.RootValues)
+			mutate(&d)
+			require.ErrorIs(t, validateStatements(d), errShape)
 		})
 	}
 }

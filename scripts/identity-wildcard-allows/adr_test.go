@@ -17,32 +17,49 @@ func Test_findRegions(t *testing.T) {
 		exBegin = "    <!-- BEGIN_WILDCARD_EXCEPTION_COMBOS -->"
 		exEnd   = "    <!-- END_WILDCARD_EXCEPTION_COMBOS -->"
 		s3Begin = "    <!-- BEGIN_WILDCARD_S3_OBJECT_COMBOS -->"
+		s3End   = "    <!-- END_WILDCARD_S3_OBJECT_COMBOS -->"
 	)
 
-	cases := map[string]func(string) string{
-		"例外の区間の BEGIN が無い": func(s string) string { return strings.Replace(s, exBegin+"\n", "", 1) },
-		"例外の区間の END が無い":   func(s string) string { return strings.Replace(s, exEnd+"\n", "", 1) },
-		"S3 object の区間が無い": func(s string) string {
-			return strings.Replace(strings.Replace(s, s3Begin+"\n", "", 1), "    <!-- END_WILDCARD_S3_OBJECT_COMBOS -->\n", "", 1)
-		},
-		"区間が2対ある": func(s string) string {
-			return strings.Replace(s, "## 検証方法", exBegin+"\n"+exEnd+"\n\n## 検証方法", 1)
-		},
-		"END が BEGIN より前にある": func(s string) string {
-			return strings.Replace(strings.Replace(strings.Replace(s, exBegin, "@@", 1), exEnd, exBegin, 1), "@@", exEnd, 1)
-		},
-		"区間が入れ子になる": func(s string) string { return strings.Replace(s, exEnd+"\n", s3Begin+"\n"+exEnd+"\n", 1) },
-		"知らない名前の区間がある": func(s string) string {
-			return strings.Replace(s, "前置き。", "前置き。\n<!-- BEGIN_WILDCARD_OTHER -->", 1)
-		},
-		"区間が Decision の節の外にある": func(s string) string { return strings.Replace(s, "## Decision\n", "", 1) + "\n## Decision\n" },
+	type regionCase struct {
+		mutate func(string) string
+		want   string
 	}
 
-	for name, mutate := range cases {
+	cases := map[string]regionCase{
+		"例外の区間の BEGIN が無い":               {func(s string) string { return strings.Replace(s, exBegin+"\n", "", 1) }, "END に対応する BEGIN がありません"},
+		"例外の区間の END が無く、次の区間の BEGIN が来る": {func(s string) string { return strings.Replace(s, exEnd+"\n", "", 1) }, "BEGIN が入れ子か2つ目です"},
+		"最後の区間の END が無い":                 {func(s string) string { return strings.Replace(s, s3End+"\n", "", 1) }, "区間 WILDCARD_S3_OBJECT_COMBOS に END がありません"},
+		"S3 object の区間が無い": {func(s string) string {
+			return strings.Replace(strings.Replace(s, s3Begin+"\n", "", 1), s3End+"\n", "", 1)
+		}, "区間 WILDCARD_S3_OBJECT_COMBOS がありません"},
+		"区間が2対ある": {func(s string) string {
+			return strings.Replace(s, "## 検証方法", exBegin+"\n"+exEnd+"\n\n## 検証方法", 1)
+		}, "BEGIN が入れ子か2つ目です"},
+		"END が BEGIN より前にある": {func(s string) string {
+			return strings.Replace(strings.Replace(strings.Replace(s, exBegin, "@@", 1), exEnd, exBegin, 1), "@@", exEnd, 1)
+		}, "END に対応する BEGIN がありません"},
+		"区間が入れ子になる": {func(s string) string { return strings.Replace(s, exEnd+"\n", s3Begin+"\n"+exEnd+"\n", 1) }, "BEGIN が入れ子か2つ目です"},
+		"知らない名前の区間がある": {func(s string) string {
+			return strings.Replace(s, "前置き。", "前置き。\n<!-- BEGIN_WILDCARD_OTHER -->", 1)
+		}, "知らない区間 WILDCARD_OTHER"},
+		"区間が Decision の節の外にある": {func(s string) string { return strings.Replace(s, "## Decision\n", "", 1) + "\n## Decision\n" }, "の節の外にあります"},
+		"END を候補の段落と表の後ろへ動かす": {func(s string) string {
+			s = strings.Replace(s, exEnd+"\n", "", 1)
+
+			return strings.Replace(s, "| 掃除 |\n", "| 掃除 |\n"+exEnd+"\n", 1)
+		}, "表でない行があります"},
+		"区間の中に表が2つある": {func(s string) string { return strings.Replace(s, exEnd, "\n    | 2つ目 |\n"+exEnd, 1) }, "表が 2 つあります"},
+	}
+
+	for name, tc := range cases {
 		t.Run(name+"なら、区間の誤りで落とし、apply もファイルを書かない", func(t *testing.T) {
 			t.Parallel()
 
-			adr := mutate(soundADR)
+			_, err := findRegions(strings.Split(tc.mutate(soundADR), "\n"))
+			require.ErrorIs(t, err, errRegion)
+			assert.Contains(t, err.Error(), tc.want)
+
+			adr := tc.mutate(soundADR)
 
 			require.NotEqual(t, soundADR, adr)
 
@@ -91,8 +108,11 @@ func Test_evidenceTable(t *testing.T) {
 	})
 
 	for name, table := range map[string]string{
-		"表が無い":        "    表の代わりの段落。\n",
-		"見出しと区切りだけの表": "    | 行 | 文 | 用途 |\n    | --- | --- | --- |\n",
+		"表が無い": "    表の代わりの段落。\n",
+		"区切りの行が Markdown の区切りでない": strings.Replace(exceptionTable, "| --- | --- | --- |", "| 壊れた | 区切り | 行 |", 1),
+		"本文の行の列の数が見出しと違う":         strings.Replace(exceptionTable, "| 鍵を読む |", "| 鍵を読む | 余分 |", 1),
+		"区切りの列の数が見出しと違う":          strings.Replace(exceptionTable, "| --- | --- | --- |", "| --- | --- |", 1),
+		"見出しと区切りだけの表":             "    | 行 | 文 | 用途 |\n    | --- | --- | --- |\n",
 	} {
 		t.Run(name+"なら、根拠の対応の誤り", func(t *testing.T) {
 			t.Parallel()
@@ -139,6 +159,7 @@ func Test_exceptionOrder(t *testing.T) {
 		"表の行が名指す Sid が、その ID の組に無い":    {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts` `ReadKeys`"}},
 		"宣言の組の Sid を、その ID のどの行も名指さない": {{"R1", "`ReadKeys`"}, {"G2", "`MoveMemberAccounts`"}},
 		"行の列が足りない":                     {{"R1"}},
+		"小文字で始まる Sid を名指す":             {{"R1", "`ReadKeys` `ReadEastKeys` `otherSid`"}, {"G2", "`MoveMemberAccounts`"}},
 	}
 
 	for name, rows := range cases {
@@ -172,6 +193,7 @@ func Test_s3Order(t *testing.T) {
 		d    decl
 	}{
 		"1列目に Sid が無い":      {[][]string{{"plan の role", "理由"}}, d},
+		"1列目に Sid が2つある":    {[][]string{{"`WritePlanOutput` と `WriteOther`", "理由"}}, d},
 		"同じ Sid の行が2つある":    {[][]string{{"`WritePlanOutput`"}, {"`WritePlanOutput`"}}, d},
 		"表の Sid が宣言に無い":     {[][]string{{"`WritePlanOutput`"}, {"`WriteOther`"}}, d},
 		"宣言の Sid が表に無い":     {[][]string{}, d},
@@ -231,7 +253,7 @@ func Test_renderADR(t *testing.T) {
 	t.Run("区間の中だけを書き、区間の外の本文と字下げはそのまま残す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := renderADR(adrWith(exceptionTable, "\n    古い行\n    もう1行", "\n古い"), soundDeclValue(t))
+		got, err := renderADR(adrWith(exceptionTable, "\n    | 古い |\n    | 表 |", "\n\n| 古い |"), soundDeclValue(t))
 		require.NoError(t, err)
 		assert.Equal(t, soundADR, got)
 	})

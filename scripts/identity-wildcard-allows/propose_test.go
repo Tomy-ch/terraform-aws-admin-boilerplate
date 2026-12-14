@@ -127,7 +127,7 @@ func Test_propose(t *testing.T) {
 		},
 		"直す途中の行の文が root の間で違う": {
 			func(p map[string]map[string][]map[string]any) {
-				p["env-a-identity"][`aws_iam_policy.boundary["x"]`] = []map[string]any{allow("Publish", "sns:Publish", "arn:aws:sns:ap-northeast-1:111111111111:other")}
+				p["env-a-identity"][`aws_iam_policy.boundary["x"]`] = []map[string]any{allow("Publish", "sns:Publish", "arn:aws:sns:ap-northeast-1:111111111111:other-*")}
 			},
 			"Publish（直す途中（群9））: root の間で組が違います（env-a-identity と env-b-identity）",
 		},
@@ -196,10 +196,10 @@ func Test_template(t *testing.T) {
 func Test_readStatements(t *testing.T) {
 	t.Parallel()
 
-	t.Run("github-oidc の policy の文を、相対の address と Sid ごとに返し、ほかの資源と Statement が1つの object の文書も読む", func(t *testing.T) {
+	t.Run("github-oidc の policy の文を、相対の address と Sid ごとに返し、ほかの資源と消す変更を除き、Statement が1つの object の文書も読む", func(t *testing.T) {
 		t.Parallel()
 
-		// editorconfig-checker-disable -- raw string の fixture は埋め込んだ Markdown の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
+		// editorconfig-checker-disable -- raw string の fixture は埋め込んだ JSON の字下げを持つ。撤回: fixture を外部ファイルへ移したとき
 		dir := t.TempDir()
 		body := `{"resource_changes": [
   {"address": "` + policyPrefix + `aws_iam_policy.one", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": {\"Sid\": \"Only\", \"Effect\": \"Allow\", \"Action\": \"x:A\", \"Resource\": \"r\"}}"}}},
@@ -213,13 +213,18 @@ func Test_readStatements(t *testing.T) {
 		got, err := readStatements(dir, "env-a-identity")
 		require.NoError(t, err)
 		require.Len(t, got, 1)
+		require.Contains(t, got, "aws_iam_policy.one\x00Only")
 		assert.Equal(t, "Allow", got["aws_iam_policy.one\x00Only"][0].Effect)
 	})
 
 	for name, body := range map[string]string{
-		"plan が JSON でない":     `{`,
-		"policy が JSON でない":   `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{"}}}]}`,
-		"Statement が文として読めない": `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": 1}"}}}]}`,
+		"plan が JSON でない":      `{`,
+		"policy が JSON でない":    `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{"}}}]}`,
+		"resource_changes が無い": `{}`,
+		"policy が文字列でない":       `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": null}}}]}`,
+		"Statement が空の配列":      `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": []}"}}}]}`,
+		"Statement が null":     `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": null}"}}}]}`,
+		"Statement が文として読めない":  `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": 1}"}}}]}`,
 	} {
 		t.Run(name+"なら、入力の誤り", func(t *testing.T) {
 			t.Parallel()
@@ -273,10 +278,13 @@ func Test_replaceBounded(t *testing.T) {
 	t.Parallel()
 
 	for name, tc := range map[string][4]string{
-		"両端と区切りに挟まれた所だけを置き換える": {"a-ab-a:ba/a", "a", "X", "X-ab-X:ba/X"},
-		"区切りに挟まれない所は置き換えない":    {"dev2-devx", "dev", "X", "dev2-devx"},
-		"* も区切りに数える":           {"a*", "a", "X", "X*"},
-		"現れなければそのまま":           {"abc", "z", "X", "abc"},
+		"両端と区切りに挟まれた所だけを置き換える":     {"a-ab-a:ba/a", "a", "X", "X-ab-X:ba/X"},
+		"区切りに挟まれない所は置き換えない":        {"dev2-devx", "dev", "X", "dev2-devx"},
+		"見送った一致の直後も前の文字で判断する":      {"role/devdev-*", "dev", "X", "role/devdev-*"},
+		"重なった一致の後ろが区切りに挟まれれば置き換える": {"aa-a", "a", "X", "aa-X"},
+		"見送った一致に重なる後ろの一致を置き換える":    {"xa-a-a", "a-a", "X", "xa-X"},
+		"* も区切りに数える":               {"a*", "a", "X", "X*"},
+		"現れなければそのまま":               {"abc", "z", "X", "abc"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -386,7 +394,7 @@ func Test_confirmedRow(t *testing.T) {
 	d := soundDeclValue(t)
 
 	for basis, want := range map[string]bool{"R1": true, s3ObjectBasis: true, "直す途中（群9）": false, "R9": false} {
-		t.Run("basis "+basis, func(t *testing.T) {
+		t.Run("basis "+basis+" が確定した行かを返す", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, want, confirmedRow(d, row{Basis: basis}))
 		})
@@ -466,6 +474,15 @@ func Test_raw(t *testing.T) {
 		assert.Equal(t, combo{Address: "p", Sid: "S", Actions: []string{"x:a", "x:b"}, Resources: []string{"r1", "r2"}, Condition: json.RawMessage("null")}, got)
 	})
 
+	t.Run("Condition のキーが null の値を持てば、キーの無い文と区別し、同じ Resource は1つにする", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := raw(statement{Effect: "Allow", Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`["r", "r"]`), Condition: json.RawMessage(`null`)}, "p")
+		require.NoError(t, err)
+		assert.NotEqual(t, "null", string(got.Condition))
+		assert.Equal(t, []string{"r"}, got.Resources)
+	})
+
 	t.Run("Condition を持てばその値を、Allow でなければ null と一致しない値を持つ", func(t *testing.T) {
 		t.Parallel()
 
@@ -516,11 +533,23 @@ func Test_observeRow(t *testing.T) {
 			},
 			"env-a-identity の文が 0 件です",
 		},
+		"Allow でない": {
+			func(p map[string]map[string][]map[string]any) {
+				p["env-a-identity"][`aws_iam_policy.boundary["x"]`][0]["Effect"] = "Deny"
+			},
+			"env-a-identity の文が Condition の無い Allow ではありません",
+		},
+		"接頭辞の ARN を持たない": {
+			func(p map[string]map[string][]map[string]any) {
+				p["env-a-identity"][`aws_iam_policy.boundary["x"]`][0]["Resource"] = "arn:aws:sns:ap-northeast-1:111111111111:a-topic"
+			},
+			"env-a-identity の文が接頭辞の ARN を持ちません",
+		},
 		"記号へ戻せない": {
 			func(p map[string]map[string][]map[string]any) {
-				p["env-a-identity"][`aws_iam_policy.boundary["x"]`][0]["Resource"] = "arn:aws:sns:{env}"
+				p["env-a-identity"][`aws_iam_policy.boundary["x"]`][0]["Resource"] = "arn:aws:sns:{env}-*"
 			},
-			"env-a-identity: Resource arn:aws:sns:{env} を記号へ一意に戻せません",
+			"env-a-identity: Resource arn:aws:sns:{env}-* を記号へ一意に戻せません",
 		},
 	} {
 		t.Run(name+"なら理由を返す", func(t *testing.T) {

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -15,6 +16,7 @@ var (
 	errDrift = xerrors.New("組の表が宣言からずれています")
 
 	exceptionIDRe = regexp.MustCompile(`^[A-Z]+[0-9]+$`)
+	groupBasisRe  = regexp.MustCompile(`^直す途中（群([0-9]+)）$`)
 )
 
 // s3ObjectBasis は、repository-wide/ADR-0301 決定11 の S3 object の但し書きを根拠にする行の basis。
@@ -58,8 +60,7 @@ func loadDecl(root string) (decl, error) {
 		} `json:"policy_plan"`
 	}
 
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	if err := dec.Decode(&file); err != nil {
+	if err := json.Unmarshal(raw, &file); err != nil {
 		return decl{}, xerrors.Wrapf(errShape, "%s: %v", declPath, err)
 	}
 
@@ -99,6 +100,40 @@ func validate(d decl) error {
 	for _, c := range d.S3ObjectStatements {
 		if err := validateCombo(c); err != nil {
 			return xerrors.Wrap(err, "s3_object_statements")
+		}
+	}
+
+	return validateStatements(d)
+}
+
+// validateStatements は、propose が頼る行の形を検めます。行の roots と basis が宣言の外を名指すと、plan を読まずに差なしと出る。
+func validateStatements(d decl) error {
+	if len(d.Roots) == 0 || len(d.Statements) == 0 {
+		return xerrors.Wrap(errShape, "roots と statements は、どちらも空でないこと")
+	}
+
+	for _, r := range d.Roots {
+		if _, ok := d.RootValues[r]; !ok {
+			return xerrors.Wrapf(errShape, "root_values に root %s がありません", r)
+		}
+	}
+
+	for _, s := range d.Statements {
+		if len(s.Roots) == 0 {
+			return xerrors.Wrapf(errShape, "行 %s の %s の roots が空です", s.Address, s.Sid)
+		}
+
+		for _, r := range s.Roots {
+			if !slices.Contains(d.Roots, r) {
+				return xerrors.Wrapf(errShape, "行 %s の %s の root %s が roots にありません", s.Address, s.Sid, r)
+			}
+		}
+
+		_, exception := d.ExceptionRows[s.Basis]
+		m := groupBasisRe.FindStringSubmatch(s.Basis)
+
+		if !exception && s.Basis != s3ObjectBasis && (m == nil || !slices.Contains(d.GroupsInProgress, m[1])) {
+			return xerrors.Wrapf(errShape, "行 %s の %s の basis %q は、exception_rows の ID、S3 object、groups_in_progress の群のどれでもありません", s.Address, s.Sid, s.Basis)
 		}
 	}
 

@@ -30,7 +30,7 @@ type statement struct {
 }
 
 type planFile struct {
-	ResourceChanges []struct {
+	ResourceChanges *[]struct {
 		Address string `json:"address"`
 		Type    string `json:"type"`
 		Change  struct {
@@ -59,16 +59,25 @@ func readStatements(dir, root string) (map[string][]statement, error) {
 		return nil, xerrors.Wrapf(errInput, "%s: %v", path, err)
 	}
 
+	if plan.ResourceChanges == nil {
+		return nil, xerrors.Wrapf(errInput, "%s に resource_changes がありません", path)
+	}
+
 	out := map[string][]statement{}
 
-	for _, rc := range plan.ResourceChanges {
+	for _, rc := range *plan.ResourceChanges {
 		if (rc.Type != "aws_iam_policy" && rc.Type != "aws_iam_role_policy") || !strings.HasPrefix(rc.Address, policyPrefix) {
+			continue
+		}
+
+		// after の無い変更は消すか管理から外す変更で、文書を持たない。
+		if rc.Change.After == nil {
 			continue
 		}
 
 		doc, ok := rc.Change.After["policy"].(string)
 		if !ok {
-			continue
+			return nil, xerrors.Wrapf(errInput, "%s: %s の policy が文字列として読めません", path, rc.Address)
 		}
 
 		var parsed struct {
@@ -79,8 +88,8 @@ func readStatements(dir, root string) (map[string][]statement, error) {
 		}
 
 		var sts []statement
-		if err := unmarshalOneOrMany(parsed.Statement, &sts); err != nil {
-			return nil, xerrors.Wrapf(errInput, "%s: %s の Statement: %v", path, rc.Address, err)
+		if err := unmarshalOneOrMany(parsed.Statement, &sts); err != nil || len(sts) == 0 || string(parsed.Statement) == "null" {
+			return nil, xerrors.Wrapf(errInput, "%s: %s の Statement を文として読めません", path, rc.Address)
 		}
 
 		addr := strings.TrimPrefix(rc.Address, policyPrefix)
@@ -145,23 +154,25 @@ func template(arn string, values map[string]string) (string, bool) {
 func replaceBounded(s, old, repl string) string {
 	var b strings.Builder
 
-	for {
-		i := strings.Index(s, old)
-		if i < 0 {
-			b.WriteString(s)
-
-			return b.String()
+	last := 0
+	for pos := 0; pos <= len(s)-len(old); {
+		j := strings.Index(s[pos:], old)
+		if j < 0 {
+			break
 		}
 
-		end := i + len(old)
+		i, end := pos+j, pos+j+len(old)
 		if (i == 0 || strings.IndexByte(delimiters, s[i-1]) >= 0) && (end == len(s) || strings.IndexByte(delimiters, s[end]) >= 0) {
-			b.WriteString(s[:i] + repl)
+			b.WriteString(s[last:i] + repl)
+			last, pos = end, end
 		} else {
-			b.WriteString(s[:end])
+			pos = i + 1
 		}
-
-		s = s[end:]
 	}
+
+	b.WriteString(s[last:])
+
+	return b.String()
 }
 
 func expand(t string, values map[string]string) string {
@@ -214,7 +225,7 @@ func declaredCombo(d decl, r row) (combo, bool) {
 	return combo{}, false
 }
 
-// propose は、宣言の各行について、各 root の plan の文を組の案にして宣言の組と比べ、差と、直す途中の行の組の案を出します。
+// propose は、確定した行は宣言の組を root ごとに展開して plan の文と比べた差を、直す途中の行は plan の文を記号へ戻した組の案を出します。
 // 宣言は書かない。案を採るかは人が決める。
 func propose(root, inputs string, out io.Writer) error {
 	d, err := loadDecl(root)
@@ -348,10 +359,16 @@ func raw(st statement, address string) (combo, error) {
 	slices.Sort(actions)
 	slices.Sort(resources)
 	actions = slices.Compact(actions)
+	resources = slices.Compact(resources)
 
+	// キーの無い Condition だけを null にする。null の値を持つキーは、Policy Test がキーの欠けとして扱わない。
 	cond := json.RawMessage("null")
 	if len(st.Condition) > 0 {
 		cond = st.Condition
+	}
+
+	if string(st.Condition) == "null" {
+		cond = json.RawMessage(`"Condition のキーが null の値を持ちます"`)
 	}
 
 	if st.Effect != "Allow" {
@@ -374,6 +391,14 @@ func observeRow(d decl, plans map[string]map[string][]statement, r row) (combo, 
 		c, err := observed(sts[0], r.Address, d.RootValues[root])
 		if err != nil {
 			return combo{}, fmt.Sprintf("%s: %v", root, err)
+		}
+
+		if string(c.Condition) != "null" {
+			return combo{}, root + " の文が Condition の無い Allow ではありません（組にできない）"
+		}
+
+		if !slices.ContainsFunc(c.Resources, func(x string) bool { return x != "*" && strings.Contains(x, "*") }) {
+			return combo{}, root + " の文が接頭辞の ARN を持ちません（宣言から外す行）"
 		}
 
 		if i == 0 {
