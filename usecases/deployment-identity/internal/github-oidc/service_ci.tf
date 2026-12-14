@@ -161,11 +161,13 @@ locals {
 
   # boundary の上限を保ったまま文書サイズを抑える（deployment-identity/ADR-0003 決定5、ADR-0201 決定21）。
   service_boundary_groups = { for r, sts in local.service_ci_statements : r => {
-    for st in sts : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => flatten([st.Action])...
+    for st in sts : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => { sid = st.Sid, actions = flatten([st.Action]) }...
   } }
-  service_boundary_allow = { for r, g in local.service_boundary_groups : r => [for k, actions in g : merge(
+  # Sid は、まとめた role の文の Sid を辞書順に連ねて決める。Condition の無い接頭辞の ARN の Allow を宣言で名指すため
+  # （conftest/plan の deployment_identity_wildcard_allows）。
+  service_boundary_allow = { for r, g in local.service_boundary_groups : r => [for k, sts in g : merge(
     { for kk, v in jsondecode(k) : kk => v if v != null },
-    { Action = sort(distinct(flatten(actions))) },
+    { Sid = join("", sort(distinct([for st in sts : st.sid]))), Action = sort(distinct(flatten([for st in sts : st.actions]))) },
   )] }
   # Key Policy が role の ARN を名指す許可も boundary の暗黙の拒否に掛かるので、その role が使う Bucket の object の S3 経由の暗号操作を
   # boundary にだけ置く（object ごとの限定は鍵の Key Policy が持つ）。鍵の ARN を名指すと boundary が鍵の作成を待ち、鍵の Key Policy が
