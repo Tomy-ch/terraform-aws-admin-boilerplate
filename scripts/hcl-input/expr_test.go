@@ -72,6 +72,7 @@ func Test_exprOf(t *testing.T) {
 		"二項の演算子":       {`var.a + 1`, `{"kind":"other","syntax":"binary"}`},
 		"単項の演算子":       {`!var.a`, `{"kind":"other","syntax":"unary"}`},
 		"参照の後の属性の段":    {`foo(1).bar`, `{"kind":"other","syntax":"relative_traversal"}`},
+		"参照で添字した参照の段":  {`aws_iam_policy.p[each.key].arn`, `{"kind":"other","syntax":"indexed_traversal"}`},
 		"JSON に書けない値":  {`1 / 0`, `{"kind":"other","syntax":"binary"}`},
 		"%{for} の指示子":  {"\"%{for x in var.xs}${x}%{endfor}\"", `{"kind":"template","parts":[{"kind":"other","syntax":"template_join"}]}`},
 	}
@@ -198,14 +199,26 @@ func Test_syntaxName(t *testing.T) {
 		src  string
 		want string
 	}{
-		"for":      {`[for x in var.xs : x]`, "for"},
-		"splat":    {`var.a[*].b`, "splat"},
-		"式の添字":     {`var.m[var.k]`, "index"},
-		"条件":       {`var.c ? 1 : 2`, "conditional"},
-		"二項の演算子":   {`var.a + 1`, "binary"},
-		"単項の演算子":   {`!var.a`, "unary"},
-		"呼び出しの後の段": {`foo(1).bar`, "relative_traversal"},
-		"歩く型の外":    {`"a"`, ""},
+		"for":         {`[for x in var.xs : x]`, "for"},
+		"splat":       {`var.a[*].b`, "splat"},
+		"式の添字":        {`var.m[var.k]`, "index"},
+		"条件":          {`var.c ? 1 : 2`, "conditional"},
+		"二項の演算子":      {`var.a + 1`, "binary"},
+		"単項の演算子":      {`!var.a`, "unary"},
+		"呼び出しの後の段":    {`foo(1).bar`, "relative_traversal"},
+		"参照で添字した参照の段": {`aws_iam_policy.p[each.key].arn`, "indexed_traversal"},
+		"参照で添字した参照の添字の段":    {`x.a[y.b][0]`, "indexed_traversal"},
+		"括弧の object の段":     {`({ a = x.p[each.key].arn, b = "c" }).b`, "relative_traversal"},
+		"object の段":         {`{ a = x.p[each.key].arn, b = "c" }.b`, "relative_traversal"},
+		"呼び出しを添字した段":        {`f(x)[k.v].y`, "relative_traversal"},
+		"呼び出しの添字の段":         {`x.a[f(k.v)].y`, "relative_traversal"},
+		"括弧の添字の式の段":         {`(x.a[k.v]).y`, "relative_traversal"},
+		"括弧の参照を添字した段":       {`(x.a)[k.v].y`, "relative_traversal"},
+		"括弧の参照の添字の段":        {`x.a[(k.v)].y`, "relative_traversal"},
+		"リテラルの演算の添字の段":      {`x.a[0 + 1].y`, "relative_traversal"},
+		"補間のテンプレートの添字の段":    {`x.a["${k.v}"].y`, "relative_traversal"},
+		"添字した参照をさらに式で添字した段": {`x.a[k.v][j.w].y`, "relative_traversal"},
+		"歩く型の外":             {`"a"`, ""},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {

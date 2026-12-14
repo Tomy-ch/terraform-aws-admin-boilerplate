@@ -6,7 +6,7 @@ ly309(name) := with_id(denies(fx(name)), "LY309")
 
 ly309_msg(detail) := concat("", [sprintf("LY309 [policy の参照] modules/m/main.tf の aws_iam_role_policy_attachment.a の policy_arn が、同じ module の aws_iam_policy の参照と AWS managed policy の ARN だけに決まりません: %s（ADR-0301 決定21）→ 同じ module に aws_iam_policy を置いて参照するか、AWS managed policy の ARN をリテラルか partition だけ data.aws_partition から組むテンプレートで書く", [detail]), ly309_hint(detail)])
 
-ly309_hint(detail) := "。関数の呼び出しや条件式は値を決められないので、policy を aws_iam_policy.x[0].arn のように添字で参照する" if contains(detail, "値を決められない式")
+ly309_hint(detail) := "。関数の呼び出しや条件式は値を決められないので、policy を aws_iam_policy.x[0].arn のように添字で参照するか、for_each = aws_iam_policy.x の下で aws_iam_policy.x[each.key].arn と書く" if contains(detail, "値を決められない式")
 
 default ly309_hint(_) := ""
 
@@ -106,6 +106,39 @@ test_LY309_deny_each_from_call if {
 	ly309_denied("LY309_deny_each_from_call", "値を決められない式 toset()")
 }
 
+test_LY309_deny_each_index_on_other_policy_for_each if {
+	ly309_denied("LY309_deny_each_index_on_other_policy_for_each", "値を決められない式 indexed_traversal")
+}
+
+test_LY309_deny_policy_index_by_variable if {
+	ly309_denied("LY309_deny_policy_index_by_variable", "値を決められない式 indexed_traversal")
+}
+
+test_LY309_deny_policy_index_by_call_on_each_key if {
+	ly309_denied("LY309_deny_policy_index_by_call_on_each_key", "値を決められない式 relative_traversal")
+}
+
+test_LY309_deny_each_index_with_other_attribute if {
+	ly309_denied("LY309_deny_each_index_with_other_attribute", "値を決められない式 indexed_traversal")
+}
+
+test_LY309_deny_each_index_on_derived_for_each if {
+	ly309_denied("LY309_deny_each_index_on_derived_for_each", "値を決められない式 indexed_traversal")
+}
+
+# 添字の参照を値に使わず、括弧の object の別の属性を返す式は、同じ参照を持っても例外に当たらない。
+test_LY309_deny_each_index_with_object_selector if {
+	ly309_denied("LY309_deny_each_index_with_object_selector", "値を決められない式 relative_traversal")
+}
+
+test_LY309_deny_each_index_on_policy_in_other_module if {
+	ly309_denied("LY309_deny_each_index_on_policy_in_other_module", "参照 aws_iam_policy.p")
+}
+
+test_LY309_deny_each_index_on_other_resource_type if {
+	ly309_denied("LY309_deny_each_index_on_other_resource_type", "参照 aws_iam_role.p / 値を決められない式 indexed_traversal")
+}
+
 test_LY309_deny_empty_tuple if {
 	ly309_denied("LY309_deny_empty_tuple", "参照もリテラルもありません")
 }
@@ -133,6 +166,10 @@ test_LY309_allow_indexed_reference if {
 
 test_LY309_allow_reference_through_each if {
 	ly309_allowed("LY309_allow_reference_through_each")
+}
+
+test_LY309_allow_each_index_on_policy_for_each if {
+	ly309_allowed("LY309_allow_each_index_on_policy_for_each")
 }
 
 test_LY309_allow_each_value_with_literal_key if {

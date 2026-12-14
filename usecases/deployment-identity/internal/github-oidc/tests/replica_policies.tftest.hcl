@@ -818,14 +818,14 @@ run "replica_policies_in_sandbox" {
           Sid       = "CreateAuditReplicaLogGroups"
           Effect    = "Allow"
           Action    = "logs:CreateLogGroup"
-          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log"]
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
         },
         {
           Sid      = "TagAuditReplicaMonitors"
           Effect   = "Allow"
           Action   = ["cloudwatch:TagResource", "logs:TagResource"]
-          Resource = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
+          Resource = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log"]
           Condition = {
             StringLike                  = { "aws:RequestTag/tabp:run" = "itae*", "aws:ResourceTag/tabp:run" = "itae*" }
             StringEquals                = { "aws:RequestTag/tabp:usecase" = "audit-evidence", "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
@@ -845,14 +845,14 @@ run "replica_policies_in_sandbox" {
           Sid       = "ManageAuditReplicaResources"
           Effect    = "Allow"
           Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         {
           Sid       = "ReadAuditReplicaResources"
           Effect    = "Allow"
           Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
       ]
@@ -1803,7 +1803,7 @@ run "replica_policy_length" {
         ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"],
         concat(
           [for n in ["123456789012-us-isof-south-1-an-delivery-stalled", "cfg-replication-failed", "cfg-replication-delayed"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itaeitae*-sandbox-audit-${n}"],
-          [for s in ["", ":*"] : "arn:aws-us-gov:logs:us-isof-south-1:123456789012:log-group:itaeitae*-sandbox-audit-access-log${s}"],
+          ["arn:aws-us-gov:logs:us-isof-south-1:123456789012:log-group:itaeitae*-sandbox-audit-access-log"],
           ["arn:aws-us-gov:cloudtrail:us-isof-south-1:123456789012:trail/itaeitae*-sandbox-audit-it"],
         ),
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itaeitae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },

@@ -191,9 +191,11 @@ locals {
   org_root_arns        = var.organization == null ? [] : [var.organization.root_arn]
   org_existing_parents = concat(local.org_root_arns, local.org_existing_ous)
   # 作った直後の OU・アカウントと、使う型の policy の読み戻しは、組織 ID と Root ID を固定した pattern にする（決定13 の例外表）。
-  org_new_ou_arns                          = var.organization == null ? [] : ["${local.org_arn_prefix}:ou/${var.organization.id}/ou-${trimprefix(element(split("/", var.organization.root_arn), 2), "r-")}-*"]
-  org_new_account_arns                     = var.organization == null ? [] : ["${local.org_arn_prefix}:account/${var.organization.id}/*"]
-  org_new_policy_arns                      = var.organization == null ? [] : [for t in var.organization.policy_types : "${local.org_arn_prefix}:policy/${var.organization.id}/${lower(t)}/p-*"]
+  org_new_ou_arns      = var.organization == null ? [] : ["${local.org_arn_prefix}:ou/${var.organization.id}/ou-${trimprefix(element(split("/", var.organization.root_arn), 2), "r-")}-*"]
+  org_new_account_arns = var.organization == null ? [] : ["${local.org_arn_prefix}:account/${var.organization.id}/*"]
+  org_new_policy_arns  = var.organization == null ? [] : [for t in var.organization.policy_types : "${local.org_arn_prefix}:policy/${var.organization.id}/${lower(t)}/p-*"]
+  # 作成は、型の欄を推さず組織の policy の pattern にし、型は organizations:PolicyType で限る（決定4）。
+  org_create_policy_arns                   = var.organization == null || length(try(var.organization.policy_types, [])) == 0 ? [] : ["${local.org_arn_prefix}:policy/${var.organization.id}/*/p-*"]
   member_account_emails_parameter_arn      = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/member-account-emails"
   identity_center_principals_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/organization-baseline/identity-center-principals"
   # アカウントの ID の一覧は、organization-baseline が parameter に書き、RAM で組織へ共有する（repository-wide/ADR-0605）。
@@ -237,9 +239,11 @@ locals {
     local.stack_set_arns,
     [for n in local.stack_set_names : "arn:${data.aws_partition.current.partition}:cloudformation::${data.aws_caller_identity.current.account_id}:stackset-target/${n}:*"],
   )
-  stack_set_type_arn     = "arn:${data.aws_partition.current.partition}:cloudformation:*:*:type/resource/AWS-IAM-Role"
-  stack_set_write_arns   = concat(local.stack_instance_arns, [local.stack_set_type_arn])
-  stack_instance_actions = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
+  # 実際の要求の type の ARN は、region が `*` という字面で、アカウントを持たない（決定4、決定13 の例外表の S3）。
+  stack_set_type_arn = "arn:${data.aws_partition.current.partition}:cloudformation:*::type/resource/AWS-IAM-Role"
+  # stack instance の操作では、type の region は展開先（provider の region）になる（決定4）。
+  stack_instance_type_arn = "arn:${data.aws_partition.current.partition}:cloudformation:${data.aws_region.current.region}::type/resource/AWS-IAM-Role"
+  stack_instance_actions  = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
 
   governance_policy_name = "${var.name_prefix}-ci-apply-identity-governance"
   governance_policy_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${local.governance_policy_name}"
@@ -363,8 +367,14 @@ locals {
   # resource-level 権限を持たず、削除も同じ PutRegistryScanningConfiguration で BASIC に戻す。
   registry_scanning_read_statements   = local.management ? [] : [{ Sid = "ReadRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:GetRegistryScanningConfiguration", Resource = "*" }]
   registry_scanning_manage_statements = local.management ? [] : [{ Sid = "PutRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:PutRegistryScanningConfiguration", Resource = "*" }]
-  baseline_regional_read_statements = concat([
+  # Config の recorder は、それを作る env にだけ置く。sandbox の workload root は Config を構成しない（決定13、例外表の C3）。
+  config_recorder_read_statements = [for s in [
     { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_recorder_arn },
+  ] : s if var.env != "sandbox"]
+  config_recorder_manage_statements = [for s in [
+    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"], Resource = local.config_recorder_arn },
+  ] : s if var.env != "sandbox"]
+  baseline_regional_read_statements = concat(local.config_recorder_read_statements, [
     { Sid = "ReadAnalyzers", Effect = "Allow", Action = "access-analyzer:GetAnalyzer", Resource = local.analyzer_arn },
     { Sid = "ReadSsmServiceSettings", Effect = "Allow", Action = "ssm:GetServiceSetting", Resource = local.ssm_service_setting_arns },
     { Sid = "ReadDeliveryChannels", Effect = "Allow", Action = "config:DescribeDeliveryChannels", Resource = "*" },
@@ -372,6 +382,8 @@ locals {
     { Sid = "ReadEbsEncryptionByDefault", Effect = "Allow", Action = "ec2:GetEbsEncryptionByDefault", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "DescribeRegions", Effect = "Allow", Action = "ec2:DescribeRegions", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "ReadVpcBlockPublicAccess", Effect = "Allow", Action = "ec2:DescribeVpcBlockPublicAccessOptions", Resource = "*", Condition = local.ec2_region_condition },
+    # 既定の VPC が無いことの検査（account-baseline/ADR-0106 決定3）。削除の権限は与えない（同 決定5）。
+    { Sid = "ReadDefaultVpcs", Effect = "Allow", Action = "ec2:DescribeVpcs", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "ReadEmrBlockPublicAccess", Effect = "Allow", Action = "elasticmapreduce:GetBlockPublicAccessConfiguration", Resource = "*" },
   ], local.registry_scanning_read_statements)
   baseline_read_statements       = concat(local.baseline_account_read_statements, [for s in local.baseline_regional_read_statements : s if local.baseline_supported])
@@ -394,41 +406,72 @@ locals {
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     local.storage_read_statements,
   )
-  # CloudWatch Logs・metric alarm の構成物（決定13）。
-  workload_log_group_arns       = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:logs:${x}:log-group:${var.name_prefix}-*"]
-  workload_log_delivery_arns    = flatten([for x in local.workload_arn_suffixes : [for t in ["delivery-source", "delivery-destination"] : "arn:${data.aws_partition.current.partition}:logs:${x}:${t}:${var.name_prefix}-*"]])
-  workload_log_delivery_id_arns = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:logs:${x}:delivery:*"]
-  workload_alarm_arns           = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:cloudwatch:${x}:alarm:${var.name_prefix}-*"]
+  # CloudWatch Logs・metric alarm の構成物（決定13）。usecase の README の公開名と、identity root の入力から、構成物を置く env の
+  # provider の region の完全な ARN で組む。us-east-1 には置かない。Log Group は、末尾に `:*` を付けない
+  # `log-group:<名前>` だけにする。
+  logs_arn_prefix  = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}"
+  alarm_arn_prefix = "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm"
+  # security-tooling（security）: 組織の trail の Log Group と、その5つの事象の alarm、GuardDuty の finding の通知の4つの alarm。
+  security_trail_log_group = "${var.name_prefix}-sec-cloudtrail-logs"
+  security_log_group_names = local.security ? [local.security_trail_log_group] : []
+  security_alarm_names = local.security ? concat(
+    [for e in ["assume-root", "break-glass-assume-role", "break-glass-sign-in", "break-glass-switch-role", "root-usage"] : "${local.security_trail_log_group}-${e}"],
+    [for e in ["dlq-failed", "dlq-sent", "failed", "success-rate"] : "${var.name_prefix}-sec-guardduty-${e}"],
+  ) : []
+  # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
+  # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。
+  audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
+  audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log] : []
+  audit_delivery_sources      = local.object_lock_configurable ? [for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"] : []
+  audit_delivery_destinations = local.object_lock_configurable ? [local.audit_access_log] : []
+  audit_alarm_names = local.object_lock_configurable ? concat(
+    ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],
+    [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}cfg-replication-${k}"],
+  ) : []
+  # GuardDuty の受けの Bucket の複製の alarm は、所属アカウントを外す移行の配線を持つまで、接頭辞の pattern の別の文に置く。
+  # 決定11 の例外ではなく、全体を数える検査の宣言で直す途中（群7）として追う（決定13）。
+  workload_guardduty_alarm_arns          = local.object_lock_configurable ? ["${local.alarm_arn_prefix}:${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-*"] : []
+  workload_log_group_names               = concat(local.security_log_group_names, local.audit_log_group_names)
+  workload_log_group_arns                = [for n in local.workload_log_group_names : "${local.logs_arn_prefix}:log-group:${n}"]
+  workload_metric_filter_log_group_arns  = [for n in local.security_log_group_names : "${local.logs_arn_prefix}:log-group:${n}"]
+  workload_log_delivery_source_arns      = [for n in local.audit_delivery_sources : "${local.logs_arn_prefix}:delivery-source:${n}"]
+  workload_log_delivery_destination_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery-destination:${n}"]
+  # delivery の ID は作成で AWS が採る（例外表の L1）。配送を持つ env の provider の region だけに置く。
+  workload_log_delivery_id_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery:*"]
+  workload_alarm_arns           = [for n in concat(local.security_alarm_names, local.audit_alarm_names) : "${local.alarm_arn_prefix}:${n}"]
   object_lock_configurable      = var.env == "log-archive"
-  storage_read_statements = [
-    {
-      Sid      = "ReadWorkloadLogs"
-      Effect   = "Allow"
-      Action   = ["logs:GetDelivery", "logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]
-      Resource = concat(local.workload_log_group_arns, local.workload_log_delivery_arns, local.workload_log_delivery_id_arns)
-    },
-    { Sid = "DescribeWorkloadMetricFilters", Effect = "Allow", Action = "logs:DescribeMetricFilters", Resource = local.workload_log_group_arns },
-    { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
-    { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
-    { Sid = "ReadWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_alarm_arns },
-  ]
-  storage_manage_statements = [
-    {
-      Sid      = "ManageWorkloadLogGroups"
-      Effect   = "Allow"
-      Action   = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteMetricFilter", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutMetricFilter", "logs:PutRetentionPolicy"]
-      Resource = local.workload_log_group_arns
-    },
-    {
-      Sid      = "ManageWorkloadLogDeliveries"
-      Effect   = "Allow"
-      Action   = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"]
-      Resource = concat(local.workload_log_delivery_arns, local.workload_log_delivery_id_arns)
-    },
-    { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
-    { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
-    { Sid = "ManageWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_alarm_arns },
-  ]
+  storage_read_statements = concat(
+    [for st in [
+      { Sid = "ReadWorkloadLogGroups", Effect = "Allow", Action = "logs:ListTagsForResource", Resource = local.workload_log_group_arns },
+      { Sid = "DescribeWorkloadMetricFilters", Effect = "Allow", Action = "logs:DescribeMetricFilters", Resource = local.workload_metric_filter_log_group_arns },
+      { Sid = "ReadWorkloadLogDeliveries", Effect = "Allow", Action = ["logs:GetDeliverySource", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_source_arns },
+      { Sid = "ReadWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:GetDeliveryDestination", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_destination_arns },
+      { Sid = "ReadWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:GetDelivery", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_id_arns },
+      { Sid = "ReadWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_alarm_arns },
+      { Sid = "ReadGuardDutyReplicationAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_guardduty_alarm_arns },
+    ] : st if length(st.Resource) > 0],
+    [
+      { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
+      { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
+    ],
+  )
+  storage_manage_statements = concat(
+    [for st in [
+      { Sid = "ManageWorkloadLogGroups", Effect = "Allow", Action = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], Resource = local.workload_log_group_arns },
+      { Sid = "ManageWorkloadMetricFilters", Effect = "Allow", Action = ["logs:DeleteMetricFilter", "logs:PutMetricFilter"], Resource = local.workload_metric_filter_log_group_arns },
+      # DeleteDeliverySource の resource 型は、Service Authorization Reference が delivery-destination と書く（頁の誤記に見える）ので、
+      # 配送元と配送先の両方の文に置く。
+      { Sid = "ManageWorkloadLogDeliverySources", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliverySource", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_source_arns },
+      { Sid = "ManageWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_destination_arns },
+      { Sid = "ManageWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_id_arns },
+      { Sid = "ManageWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_alarm_arns },
+      { Sid = "ManageGuardDutyReplicationAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_guardduty_alarm_arns },
+    ] : st if length(st.Resource) > 0],
+    [
+      { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
+      { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
+    ],
+  )
   baseline_account_manage_statements = concat([
     # AlternateContactTypes は一覧のキーで、StringEquals は成り立たない。ForAllValues は空の一覧にも成り立つので、Null を外さない（決定4）。
     {
@@ -454,8 +497,7 @@ locals {
       { Sid = "DeleteAccountAlias", Effect = "Allow", Action = "iam:DeleteAccountAlias", Resource = "*" },
     ] : s if var.env == "sandbox"
   ])
-  baseline_regional_manage_statements = concat([
-    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"], Resource = local.config_recorder_arn },
+  baseline_regional_manage_statements = concat(local.config_recorder_manage_statements, [
     { Sid = "CreateAnalyzers", Effect = "Allow", Action = "access-analyzer:CreateAnalyzer", Resource = local.analyzer_arn },
     { Sid = "UpdateSsmServiceSettings", Effect = "Allow", Action = "ssm:UpdateServiceSetting", Resource = local.ssm_service_setting_arns },
     { Sid = "PutDeliveryChannels", Effect = "Allow", Action = "config:PutDeliveryChannel", Resource = "*" },
@@ -573,17 +615,17 @@ locals {
     Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns["audit-evidence"], local.boundary_policy_arns[local.audit_evidence_boundary_keys[k]]] } }
   }) if local.object_lock_configurable]
 
-  # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。CreateTrail の Resource の根拠と見直す条件は決定13 が持つ。
-  organization_trail_name       = "${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
-  organization_trail_arn        = var.management_account_id == null ? null : "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:${var.management_account_id}:trail/${local.organization_trail_name}"
-  organization_trail_create_arn = "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:*:trail/${local.organization_trail_name}"
+  # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。委任管理者の CreateTrail の認可も、管理アカウントの trail の
+  # ARN で評価される（決定13）。
+  organization_trail_name = "${trimsuffix(var.name_prefix, "-${var.env}")}-organization"
+  organization_trail_arn  = var.management_account_id == null ? null : "arn:${data.aws_partition.current.partition}:cloudtrail:${data.aws_region.current.region}:${var.management_account_id}:trail/${local.organization_trail_name}"
   # GuardDuty の finding の通知（決定13）。名前は security-tooling/ADR-0201 決定1 が決める。
   finding_notification_rule_arn  = "arn:${data.aws_partition.current.partition}:events:${local.regional_arn_suffix}:rule/${var.name_prefix}-sec-guardduty"
   finding_notification_queue_arn = "arn:${data.aws_partition.current.partition}:sqs:${local.regional_arn_suffix}:${var.name_prefix}-sec-guardduty-dlq"
-  # GuardDuty の finding の書き出し先（決定13、security-tooling/ADR-0104）。detector と書き出し先の ID は AWS が振るので ID の位置を
-  # `*` にし、region の位置も `*` にして DenyFindingExportOutsideUsedRegions で使うリージョンに限る（repository-wide/ADR-0209 決定4）。
-  finding_detector_arn    = "arn:${data.aws_partition.current.partition}:guardduty:${local.baseline_arn_suffix}:detector/*"
-  finding_destination_arn = "${local.finding_detector_arn}/publishingdestination/*"
+  # GuardDuty の finding の書き出し先（決定13、security-tooling/ADR-0104）。region は使うリージョンを列挙し、detector と書き出し先の
+  # ID の位置だけを `*` にする（決定13 の例外表の GD1・GD2）。
+  finding_detector_arns    = [for r in local.used_regions : "arn:${data.aws_partition.current.partition}:guardduty:${r}:${data.aws_caller_identity.current.account_id}:detector/*"]
+  finding_destination_arns = [for a in local.finding_detector_arns : "${a}/publishingdestination/*"]
   # Config の組織の aggregator（決定13・14・18）。ARN の末尾は AWS が振る ID で、名前で名指せない（Service Authorization Reference）。
   config_aggregator_arn      = "arn:${data.aws_partition.current.partition}:config:${local.regional_arn_suffix}:config-aggregator/*"
   config_aggregator_role_arn = "${local.iam_arn_prefix}:role/${local.usecase_iam_all["security-tooling"].prefix}config-org"
@@ -598,7 +640,7 @@ locals {
   # だけを持つので、customer managed policy の書き込みを置かない。
   security_tooling_manage_statements = concat(
     [
-      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = local.organization_trail_create_arn },
+      { Sid = "CreateOrganizationTrail", Effect = "Allow", Action = "cloudtrail:CreateTrail", Resource = local.organization_trail_arn },
       { Sid = "ManageOrganizationTrail", Effect = "Allow", Action = ["cloudtrail:StartLogging", "cloudtrail:UpdateTrail"], Resource = local.organization_trail_arn },
     ],
     # 組織の trail を作る主体の最小権限のうち、委任管理者の security に要る読み（CloudTrail User Guide「Prepare for creating a
@@ -629,7 +671,7 @@ locals {
     local.security_tooling_analyzer_manage_statements,
     [
       # aggregator の削除と tag の書き込みは与えない（決定18）。削除は、集めたデータも消す。
-      { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = local.config_aggregator_arn },
+      { Sid = "PutConfigAggregator", Effect = "Allow", Action = "config:PutConfigurationAggregator", Resource = local.config_aggregator_arn, Condition = { Null = { "aws:TagKeys" = "true" } } },
       # 委任管理者が Put を呼ぶと、Config が呼び手の資格情報で ListDelegatedAdministrators を呼び、委任を確かめる（AWS Config API
       # Reference の PutConfigurationAggregator）。resource 型を持たない（Service Authorization Reference）。
       { Sid = "ListConfigDelegatedAdministrators", Effect = "Allow", Action = "organizations:ListDelegatedAdministrators", Resource = "*" },
@@ -648,9 +690,9 @@ locals {
   # Guide「Exporting generated findings to Amazon S3」）。宛先の GuardDuty の受けの Bucket の Bucket Policy はこの role を許さない
   # （security-tooling/ADR-0104 決定4）。S3 の Action の aws:RequestedRegion は Bucket のリージョンなので、region の Deny に入れない。
   security_tooling_finding_export_manage_statements = [for s in [
-    { Sid = "GuarddutyCreatePublishingDestination", Effect = "Allow", Action = "guardduty:CreatePublishingDestination", Resource = "*" },
-    { Sid = "ManageFindingPublishingDestinations", Effect = "Allow", Action = ["guardduty:DeletePublishingDestination", "guardduty:UpdatePublishingDestination"], Resource = local.finding_destination_arn },
-  ] : s if local.baseline_supported]
+    { Sid = "GuarddutyCreatePublishingDestination", Effect = "Allow", Action = "guardduty:CreatePublishingDestination", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    { Sid = "ManageFindingPublishingDestinations", Effect = "Allow", Action = ["guardduty:DeletePublishingDestination", "guardduty:UpdatePublishingDestination"], Resource = local.finding_destination_arns },
+  ] : s if local.baseline_supported && length(local.used_regions) > 0]
   # audit-evidence の保管庫の名前（audit-evidence の README の公開契約）。
   audit_archive_bucket_arn = one([for id in compact([var.log_archive_account_id]) : "arn:${data.aws_partition.current.partition}:s3:::${trimsuffix(var.name_prefix, "-${var.env}")}-log-archive-audit-${id}-${data.aws_region.current.region}-an"])
   security_tooling_finding_export_destination_statements = flatten([for id in compact([var.log_archive_account_id]) : [for s in [
@@ -660,11 +702,11 @@ locals {
   # Provider は書き出し先の tag を DescribePublishingDestination の応答から取り、ListTagsForResource を呼ばない。作成の後も、
   # 状態が PUBLISHING になるまで DescribePublishingDestination で待つ。
   security_tooling_finding_export_read_statements = [for s in [
-    { Sid = "ReadFindingPublishingDestinations", Effect = "Allow", Action = "guardduty:DescribePublishingDestination", Resource = local.finding_destination_arn },
-    { Sid = "GetGuardDutyDetectors", Effect = "Allow", Action = "guardduty:GetDetector", Resource = local.finding_detector_arn },
+    { Sid = "ReadFindingPublishingDestinations", Effect = "Allow", Action = "guardduty:DescribePublishingDestination", Resource = local.finding_destination_arns },
+    { Sid = "GetGuardDutyDetectors", Effect = "Allow", Action = "guardduty:GetDetector", Resource = local.finding_detector_arns },
     # ListDetectors は resource 型を持たない（Service Authorization Reference）。
     { Sid = "GuarddutyListDetectors", Effect = "Allow", Action = "guardduty:ListDetectors", Resource = "*" },
-  ] : s if local.baseline_supported]
+  ] : s if local.baseline_supported && length(local.used_regions) > 0]
   # 書き出し先の Action は、使うリージョンの外を拒む（repository-wide/ADR-0209 決定4）。plan と apply の role の inline policy に置き、
   # boundary へ写さない（決定5 が boundary にも置くと名指す Deny の外。DenyBaseline* と同じ）。
   finding_export_region_deny = { for role, statements in {
@@ -867,8 +909,9 @@ locals {
     },
     # budgets:ModifyBudget は予算と通知の作成・更新・削除を1つの Action で許す（決定13・18）。
     { Sid = "ManageWorkloadBudgets", Effect = "Allow", Action = "budgets:ModifyBudget", Resource = local.workload_budget_arn },
-    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*" },
-    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*" },
+    # monitor と subscription に tag を付けないので、tag を伴う作成を拒む（決定13）。
+    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
     {
       Sid      = "ManageAnomalyDetection"
       Effect   = "Allow"
@@ -1284,14 +1327,16 @@ locals {
     [{ Sid = "CloudformationCreateStackSet", Effect = "Allow", Action = "cloudformation:CreateStackSet", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } }],
     [
       # StackSet と stack instance の削除は与えない。メンバーの break-glass と立ち上げの読み取りの role が消える（deployment-identity/ADR-0201「与えないもの」）。
-      { Sid = "UpdateMemberRoleStackSets", Effect = "Allow", Action = "cloudformation:UpdateStackSet", Resource = local.stack_set_write_arns },
+      # stackset・stackset-target と type は、残る範囲が違うので文を分ける（決定13 の例外表の S1〜S3）。
+      { Sid = "UpdateMemberRoleStackSets", Effect = "Allow", Action = "cloudformation:UpdateStackSet", Resource = local.stack_instance_arns },
+      { Sid = "UpdateMemberRoleStackSetType", Effect = "Allow", Action = "cloudformation:UpdateStackSet", Resource = [local.stack_set_type_arn] },
       { Sid = "ManageMemberRoleStackInstances", Effect = "Allow", Action = local.stack_instance_actions, Resource = local.stack_instance_arns },
       # TargetRegion は type の評価にだけ付くので、条件はこの文に置く。ForAllValues は空の一覧にも成り立つので、Null を外さない（deployment-identity/ADR-0201 決定4）。
       {
         Sid      = "LimitMemberRoleStackInstanceRegions"
         Effect   = "Allow"
         Action   = local.stack_instance_actions
-        Resource = [local.stack_set_type_arn]
+        Resource = [local.stack_instance_type_arn]
         Condition = {
           "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = data.aws_region.current.region }
           Null                        = { "cloudformation:TargetRegion" = "false" }
@@ -1356,6 +1401,13 @@ locals {
   # Organizations policy の更新・削除・付け外しと、作った policy の読み戻し（決定4、決定13 の例外表の G4）。作成は与えない（決定4）。
   organization_policy_statements = [for s in [
     { Sid = "ReadCreatedOrganizationPolicies", Effect = "Allow", Action = ["organizations:DescribePolicy", "organizations:ListTagsForResource"], Resource = local.org_new_policy_arns },
+    {
+      Sid       = "CreateOrganizationPolicies"
+      Effect    = "Allow"
+      Action    = "organizations:CreatePolicy"
+      Resource  = local.org_create_policy_arns
+      Condition = { StringEquals = { "organizations:PolicyType" = var.organization == null ? [] : sort(var.organization.policy_types) }, Null = { "aws:TagKeys" = "true" } }
+    },
     {
       Sid      = "ManageOrganizationPolicies"
       Effect   = "Allow"
@@ -1626,7 +1678,7 @@ locals {
   audit_evidence_replica_log_group         = "${local.audit_evidence_replica_logs_arn}:log-group:${local.audit_evidence_replica_name}-access-log"
   audit_evidence_replica_destination       = "${local.audit_evidence_replica_logs_arn}:delivery-destination:${local.audit_evidence_replica_name}-access-log"
   audit_evidence_replica_sources           = [for n in ["access-log", "cfg-access-log"] : "${local.audit_evidence_replica_logs_arn}:delivery-source:${local.audit_evidence_replica_name}-${n}"]
-  audit_evidence_replica_log_group_arns    = [local.audit_evidence_replica_log_group, "${local.audit_evidence_replica_log_group}:*"]
+  audit_evidence_replica_log_group_arns    = [local.audit_evidence_replica_log_group]
   audit_evidence_replica_delivery_end_arns = concat(local.audit_evidence_replica_sources, [local.audit_evidence_replica_destination])
   audit_evidence_replica_trail_arn         = "arn:${data.aws_partition.current.partition}:cloudtrail:${local.regional_arn_suffix}:trail/${local.audit_evidence_replica_name}-it"
   # image-registry の複製（決定23 の image-registry の項）。名前は usecases/image-registry の main.tf の導出に合わせる。

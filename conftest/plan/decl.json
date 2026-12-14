@@ -453,7 +453,7 @@
         "structure": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
         "policies": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]",
         "delegated_admin": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2[0]",
-        "policy_types": ["declarative_policy_ec2", "guardduty_policy", "inspector_policy", "resource_control_policy", "service_control_policy"]
+        "policy_types": ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
       },
       "management_only_policies": [
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance[0]",
@@ -918,8 +918,8 @@
     },
     "deployment_identity_wildcard_allows": {
       "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"],
-      "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4", "C1", "C2", "B1", "B2", "B3", "SP1"],
-      "groups_in_progress": ["4", "5", "6", "7", "8", "9", "11"],
+      "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4", "C1", "C2", "C3", "B1", "B2", "B3", "SP1", "L1", "S1", "CE1", "CE2", "AG2", "GD1", "GD2"],
+      "groups_in_progress": ["4", "7", "8", "9", "11"],
       "statements": [
         { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingBuckets", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
         { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingObjects", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
@@ -942,11 +942,11 @@
         { "address": "aws_iam_policy.governance_5[0]", "sid": "ReadCreatedMemberAccounts", "roots": ["env-admin-identity"], "basis": "G3" },
         { "address": "aws_iam_policy.governance_5[0]", "sid": "ReadCreatedOrganizationalUnits", "roots": ["env-admin-identity"], "basis": "G1" },
         { "address": "aws_iam_policy.governance_6[0]", "sid": "ReadCreatedOrganizationPolicies", "roots": ["env-admin-identity"], "basis": "G4" },
-        { "address": "aws_iam_policy.governance_read[0]", "sid": "ReadMemberRoleStackSets", "roots": ["env-admin-identity"], "basis": "直す途中（群5）" },
+        { "address": "aws_iam_policy.governance_read[0]", "sid": "ReadMemberRoleStackSets", "roots": ["env-admin-identity"], "basis": "S1" },
         { "address": "aws_iam_policy.governance_read_2[0]", "sid": "ReadIdentityCenterAssignments", "roots": ["env-admin-identity"], "basis": "直す途中（群11）" },
         { "address": "aws_iam_policy.governance_read_2[0]", "sid": "ReadIdentityCenterPermissionSets", "roots": ["env-admin-identity"], "basis": "直す途中（群11）" },
-        { "address": "aws_iam_policy.members[0]", "sid": "ManageMemberRoleStackInstances", "roots": ["env-admin-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.members[0]", "sid": "UpdateMemberRoleStackSets", "roots": ["env-admin-identity"], "basis": "直す途中（群5）" },
+        { "address": "aws_iam_policy.members[0]", "sid": "ManageMemberRoleStackInstances", "roots": ["env-admin-identity"], "basis": "S1" },
+        { "address": "aws_iam_policy.members[0]", "sid": "UpdateMemberRoleStackSets", "roots": ["env-admin-identity"], "basis": "S1" },
         { "address": "aws_iam_policy.replica[\"integration-audit-evidence\"]", "sid": "ManageAuditReplicaKeyAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
         { "address": "aws_iam_policy.replica[\"integration-audit-evidence-3\"]", "sid": "CloudwatchDescribeAlarms", "roots": ["env-sandbox-identity"], "basis": "直す途中（群4）" },
         { "address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ListRepositories", "roots": ["env-sandbox-identity"], "basis": "R3" },
@@ -956,23 +956,15 @@
         { "address": "aws_iam_policy.replica[\"integration-security-tooling-2\"]", "sid": "ManageFindingReplicaKeyAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
         { "address": "aws_iam_policy.replica[\"integration-state-backend\"]", "sid": "ManageReplicaBuckets", "roots": ["env-sandbox-identity"], "basis": "B1" },
         { "address": "aws_iam_policy.replica[\"integration-state-backend\"]", "sid": "ManageReplicaKeyAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
-        { "address": "aws_iam_policy.security_tooling[0]", "sid": "CreateOrganizationTrail", "roots": ["env-security-identity"], "basis": "直す途中（群6）" },
         { "address": "aws_iam_policy.security_tooling[0]", "sid": "FindingExportDestinationWrite", "roots": ["env-security-identity"], "basis": "S3 object" },
-        { "address": "aws_iam_policy.security_tooling[0]", "sid": "ManageFindingPublishingDestinations", "roots": ["env-security-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.security_tooling[0]", "sid": "PutConfigAggregator", "roots": ["env-security-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "GetGuardDutyDetectors", "roots": ["env-security-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadConfigAggregatorTags", "roots": ["env-security-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadFindingPublishingDestinations", "roots": ["env-security-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.workload", "sid": "ManageAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.workload_2", "sid": "ManageConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
-        { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadAlarms", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
-        { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadLogDeliveries", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
-        { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadLogGroups", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
-        { "address": "aws_iam_policy.workload_read", "sid": "ReadAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群5）" },
-        { "address": "aws_iam_policy.workload_read", "sid": "ReadConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
-        { "address": "aws_iam_policy.workload_read_2", "sid": "DescribeWorkloadMetricFilters", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
-        { "address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadAlarms", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
-        { "address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadLogs", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "直す途中（群7）" },
+        { "address": "aws_iam_policy.security_tooling[0]", "sid": "ManageFindingPublishingDestinations", "roots": ["env-security-identity"], "basis": "GD2" },
+        { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "GetGuardDutyDetectors", "roots": ["env-security-identity"], "basis": "GD1" },
+        { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadConfigAggregatorTags", "roots": ["env-security-identity"], "basis": "AG2" },
+        { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadFindingPublishingDestinations", "roots": ["env-security-identity"], "basis": "GD2" },
+        { "address": "aws_iam_policy.workload", "sid": "ManageAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "CE1" },
+        { "address": "aws_iam_policy.workload_2", "sid": "ManageConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
+        { "address": "aws_iam_policy.workload_read", "sid": "ReadAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "CE2" },
+        { "address": "aws_iam_policy.workload_read", "sid": "ReadConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
         { "address": "aws_iam_role_policy.apply_identity", "sid": "WriteApplyOutput", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.this[\"apply\"]", "sid": "WriteWorkloadApplyOutput", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.this[\"cleanup\"]", "sid": "DeleteReplicaAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
@@ -995,7 +987,11 @@
         { "address": "aws_iam_role_policy.service[\"plan\"]", "sid": "ReadServicePushRoles", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "SP1" },
         { "address": "aws_iam_role_policy.service[\"plan\"]", "sid": "WriteServicePlanOutput", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.service[\"resource\"]", "sid": "ListServicePushRoleInstanceProfiles", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "SP1" },
-        { "address": "aws_iam_role_policy.service[\"resource\"]", "sid": "ReadServicePushRoles", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "SP1" }
+        { "address": "aws_iam_role_policy.service[\"resource\"]", "sid": "ReadServicePushRoles", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "SP1" },
+        { "address": "aws_iam_policy.workload_3", "sid": "ManageGuardDutyReplicationAlarms", "roots": ["env-log-archive-identity"], "basis": "直す途中（群7）" },
+        { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadLogDeliveryIds", "roots": ["env-log-archive-identity"], "basis": "L1" },
+        { "address": "aws_iam_policy.workload_read_2", "sid": "ReadGuardDutyReplicationAlarms", "roots": ["env-log-archive-identity"], "basis": "直す途中（群7）" },
+        { "address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadLogDeliveryIds", "roots": ["env-log-archive-identity"], "basis": "L1" }
       ]
     },
     "guardduty_wiring": {
@@ -1750,7 +1746,7 @@
     },
     "audit_evidence_guardduty_findings": {
       "fixed": {"audit-evidence": ["444444444444", "666666666666"]},
-      "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"]}
+      "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"], "retired_envs": {"log-archive-workload": []}}
     },
     "audit_evidence": {
       "bucket": "module.audit_evidence.module.archive.aws_s3_bucket.this",
