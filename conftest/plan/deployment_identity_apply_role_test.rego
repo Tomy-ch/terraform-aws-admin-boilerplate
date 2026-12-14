@@ -281,6 +281,24 @@ test_violation_key_arn_unknown if {
 	fixture.has("[PLAN-APPLY-00] 鍵 module.state_backend.module.kms.aws_kms_key.this の ARN", messages_for(rcs, decl))
 }
 
+test_violation_type_envs_malformed if {
+	every d in [
+		with_type("aws_kms_key", {"class": "key", "envs": ["dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": []}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": "dev"}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["Dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": [""]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": [1]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "env": ["dev"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dve"]}),
+		with_type("aws_iam_openid_connect_provider", {"class": "target", "strict": "true"}),
+		with_type("aws_kms_key", {"class": "key", "strict": true}),
+	] {
+		fixture.has(malformed, messages_for(world(valid_statements), d))
+	}
+}
+
 test_violation_bootstrap_malformed if {
 	every d in [
 		with_bootstrap({"modules": []}),
@@ -353,9 +371,36 @@ test_violation_module_prefix_empty if {
 	fixture.has("[PLAN-APPLY-00] bootstrap の module \"module.renamed.\"", messages_for(world(valid_statements), d))
 }
 
+# strict を宣言した型の構成物は、読み取りを除く NotAction の Deny では足りず、すべての Action の Deny を求める（strict_targets）。
+strict_targets_for(d) := x if {
+	x := p.strict_targets with input as fixture.plan(world(valid_statements)) with data.policy_plan as object.union(object.remove(data.policy_plan, ["deployment_identity", "state_backend"]), d)
+}
+
+test_strict_type_targets if {
+	provider_arn in strict_targets_for(with_type("aws_iam_openid_connect_provider", {"class": "target", "strict": true}))
+	not provider_arn in strict_targets_for(with_type("aws_iam_openid_connect_provider", {"class": "target"}))
+}
+
 test_violation_target_type_absent if {
 	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
 	fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", messages_for(rcs, decl))
+}
+
+# env を限った型は、その env の instance では在ることを求め、ほかの env と正規の instance（instance_env が null）では求めない。
+test_violation_env_limited_type_absent if {
+	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
+	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "sandbox": [], "security": []}}])
+	msgs_dev := messages_for(rcs, d) with data.plan.lib.instance_env as "dev"
+	fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_dev)
+}
+
+test_no_violation_env_limited_type_outside_envs if {
+	rcs := without(world(valid_statements), sprintf("%saws_iam_openid_connect_provider.github", [g]))
+	d := json.patch(with_type("aws_iam_openid_connect_provider", {"class": "target", "envs": ["dev", "sandbox"]}), [{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"dev": [], "sandbox": [], "security": []}}])
+	msgs_security := messages_for(rcs, d) with data.plan.lib.instance_env as "security"
+	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", messages_for(rcs, d))
+	not fixture.has("[PLAN-APPLY-00] bootstrap の構成物の型 aws_iam_openid_connect_provider", msgs_security)
+	not fixture.has(malformed, msgs_security)
 }
 
 # 鍵が消えると組が無くなり、PLAN-APPLY-01 は何も見なくなる。
@@ -807,7 +852,6 @@ security_messages_for(rcs) := msgs if {
 	msgs := messages_for(rcs, with_two_workload_decl) with data.plan.lib.instance_env as "security"
 }
 
-# env security の instance では、apply の role に security-tooling の2つの policy も付く。
 test_pass_security_instance_attaches_security_tooling if {
 	count(security_messages_for(security_world(all_security_arns))) == 0
 }
@@ -818,7 +862,6 @@ test_violation_security_instance_without_security_tooling if {
 	fixture.has("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.security_tooling_read", security_messages_for(world))
 }
 
-# 正規の instance と env の違う instance は、security-tooling の policy を apply の role に付けない。
 test_violation_security_tooling_attached_outside_security if {
 	every env in [null, "dev", "log-archive"] {
 		msgs := messages_for(security_world(all_security_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -840,7 +883,6 @@ audit_messages_for(rcs) := msgs if {
 	msgs := messages_for(rcs, with_two_workload_decl) with data.plan.lib.instance_env as "log-archive"
 }
 
-# env log-archive の instance では、apply の role に audit-evidence の policy も付く。
 test_pass_log_archive_instance_attaches_audit_evidence if {
 	count(audit_messages_for(audit_world(all_audit_arns))) == 0
 }
@@ -851,7 +893,6 @@ test_violation_log_archive_instance_without_audit_evidence if {
 	fixture.has("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.audit_evidence", audit_messages_for(world))
 }
 
-# 正規の instance と env の違う instance は、audit-evidence の policy を apply の role に付けない。
 test_violation_audit_evidence_attached_outside_log_archive if {
 	every env in [null, "security", "sandbox"] {
 		msgs := messages_for(audit_world(all_audit_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -882,7 +923,6 @@ image_world(arns) := array.concat(
 
 image_registry_envs := ["dev", "stg", "prd", "sandbox"]
 
-# env dev・stg・prd・sandbox の instance では、apply の role に image-registry の2つの policy も付く。
 test_pass_image_registry_instances_attach_image_registry if {
 	every env in image_registry_envs {
 		msgs := messages_for(image_world(all_image_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -902,7 +942,6 @@ test_violation_image_registry_instance_without_image_registry if {
 	}
 }
 
-# 正規の instance と env の違う instance は、image-registry の policy を apply の role に付けない。
 test_violation_image_registry_attached_outside_its_envs if {
 	every env in [null, "security", "log-archive"] {
 		msgs := messages_for(image_world(all_image_arns), with_two_workload_decl) with data.plan.lib.instance_env as env
@@ -1470,7 +1509,6 @@ managed_policy(address, name, arn, statements) := res("aws_iam_policy", address,
 
 slr_world(apply_extra, workload, read, boundary, roles) := slr_world_2(apply_extra, workload, read, [], boundary, roles)
 
-# 基底の world の前提の service-linked role を外し、roles で置き直す。
 slr_world_2(apply_extra, workload, read, policy_2, boundary, roles) := array.concat(
 	with_after(without(world(array.concat(array.concat(valid_statements, [full_deny(array.concat(all_workload_arns, [boundary_arn]))]), apply_extra)), slr_address), exclusives[1].address, {"role_name": "ci-apply", "policy_arns": all_workload_arns}),
 	array.concat(
@@ -1960,7 +1998,6 @@ test_violation_provisioned_child_absent_with_module if {
 }
 
 test_violation_unprovisioned_child_absent if {
-	# 払い出しの module の外の子は、従来どおり入力に無ければ落ちる。
 	d := with_child("module.state_backend.module.extra.aws_s3_bucket.this", {"suffixes": ["/*"]})
 	fixture.has("[PLAN-APPLY-00] data.policy_plan.deployment_identity.apply_role.bootstrap.children の module.state_backend.module.extra.aws_s3_bucket.this が入力にありません", messages_for(world(valid_statements), d))
 }
@@ -1985,4 +2022,10 @@ test_pass_provisioned_bucket_all_denied if {
 	msgs := messages_for(array.concat(world(s), [svc_bucket_rc]), svc_child_decl)
 	not strict_msg(svc_bucket_arn) in msgs
 	not strict_msg(sprintf("%s/*", [svc_bucket_arn])) in msgs
+}
+
+# 宣言の契約の parameter の型は、払い出しの4つの env に限った strict の target（deployment-identity/ADR-0003 決定6・9）。env を1つ落とすか
+# strict を外すと、その env の parameter の欠落か読み取りの Deny の抜けが黙って通る。
+test_declared_contract_parameter_type if {
+	data.policy_plan.deployment_identity.apply_role.bootstrap.types.aws_ssm_parameter == {"class": "target", "envs": ["dev", "prd", "sandbox", "stg"], "strict": true}
 }

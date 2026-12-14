@@ -16,7 +16,7 @@ repository-wide/ADR-0604 (state-split-by-apply-role) 決定14-16 は、dev・stg
 1. dev・stg・prd・sandbox の identity root の本 usecase が、サービス基盤のリポジトリの state Bucket・plan の出力の Bucket・apply の出力の Bucket を1つずつと、state の鍵と出力の鍵を1本ずつ払い出す。管理・security・log-archive の identity root には置かない。
 2. 払い出しは専用の internal module が持つ。本リポジトリの3つの Bucket と2本の鍵を組み立てる構成を、2回呼ぶ形をとらない。出力の Bucket には既存の `internal/plan-output` を使ってよい。
 3. 払い出す Bucket と鍵には、state の暗号化と版の保持について state-backend/ADR-0101 (sse-kms-with-state-key)・ADR-0102 (no-mfa-delete-or-object-lock)・ADR-0103 (expire-noncurrent-state-versions)・ADR-0104 (state-object-write-deny) を、サーバーアクセスログについて state-backend/ADR-0105 (no-server-access-logs) を、出力の暗号化・保持・読み手について state-backend/ADR-0201 (plan-output-bucket) の該当する決定を当てる。本リポジトリの bootstrap の初回の例外と固定の key は当てない。
-4. サービス基盤のリポジトリが使う state と lock の object の範囲を払い出しの契約に明示し、払い出した state Bucket の bucket policy で、書き手・対象・操作を組で限る。lock の解除の role は state の本体を書けず、版の削除もできない。払い出した出力の Bucket の object の削除を拒む。本リポジトリの CI の role に、払い出した Bucket の object の読み書きを許さない。
+4. サービス基盤のリポジトリが使う state と lock の object の範囲を払い出しの契約に明示し、払い出した state Bucket の bucket policy で、書き手・対象・操作を組で限る。通常の apply で契約の state と lock の object を読み書きするのは、サービス基盤のリポジトリの CI の apply の backend の role（deployment-identity/ADR-0003 (service-ci-roles) 決定1）とする。lock の解除の role には、契約で特定した lock の object の一覧・読み取り・削除だけを許し、state の本体への書き込みと版の削除を許さない。払い出した plan の出力の書き手は plan の role、apply の出力の書き手は backend の role とし、それぞれの出力の object に限る。払い出した出力の Bucket の object の削除を拒む。サービス基盤の資源の role と本リポジトリの CI の role に、払い出した Bucket の object の読み書きを許さない。
 5. 名前で区別する対象は、Bucket の名前と鍵の alias とする。払い出す Bucket の名前と鍵の alias は、本リポジトリの Bucket の名前と鍵の alias と交わらない。
 6. 既存の環境では、払い出す state の鍵と出力の鍵を作る apply-identity の role の権限を、その鍵を作る時点までに有効にする。権限を足す変更と鍵を作る変更は、同じ昇格に入れてよい（deployment-identity/ADR-0201 決定3）。
 7. 決定1で払い出す state の鍵と出力の鍵は、決定2の専用 internal module が、`aws_kms_key.policy` に最終の Key Policy を指定して作る。最初の `CreateKey` からこの文書を持たせ、同じ鍵を指す `aws_kms_key_policy` を置かない。決定3が state-backend/ADR-0201 決定5から引き継ぐのは出力の暗号化の要件である。払い出す出力の鍵の作成方式は本決定が、alias の区別は決定5が定める。
@@ -26,12 +26,12 @@ repository-wide/ADR-0604 (state-split-by-apply-role) 決定14-16 は、dev・stg
     Key Policy の Allow は次の組に限る。
 
     - 本リポジトリの plan role と apply-identity role に、鍵を読む `kms:DescribeKey`、`kms:GetKeyPolicy`、`kms:GetKeyRotationStatus`、`kms:ListResourceTags` を許す。apply-identity role には、鍵の設定を管理する `kms:PutKeyPolicy`、`kms:EnableKeyRotation` と、alias 作成に必要な鍵側の `kms:CreateAlias` も許す。`kms:CreateKey` と alias 側の `kms:CreateAlias` は IAM 側で扱う。`kms:ListAliases` も既存の IAM の読み取りに従う。
-    - サービス基盤の plan role には、契約で読む state object の `kms:Decrypt` を許す。apply role には、契約で読み書きする state と lock の object の `kms:Decrypt` と `kms:GenerateDataKey` を許す。lock の解除 role には、契約で特定する lock object の `kms:Decrypt` だけを許す。
-    - 出力の鍵では、サービス基盤の plan role と apply role に、それぞれの出力 Bucket のうち、その role が書く object の `kms:GenerateDataKey` と `kms:Decrypt` を許す。人の読み手には、state-backend/ADR-0201 決定10の permission set の role に限り、両方の出力 Bucket の object の `kms:Decrypt` だけを許す。同決定の `kms:CallerAccount` と `aws:PrincipalArn` の条件を引き継ぐ。
+    - サービス基盤の plan role には、契約で読む state object の `kms:Decrypt` を許す。apply の backend role には、契約で読み書きする state と lock の object の `kms:Decrypt` と `kms:GenerateDataKey` を許す。lock の解除 role には、契約で特定する lock object の `kms:Decrypt` だけを許す。
+    - 出力の鍵では、サービス基盤の plan role と apply の backend role に、それぞれの出力 Bucket のうち、その role が書く object の `kms:GenerateDataKey` と `kms:Decrypt` を許す。人の読み手には、state-backend/ADR-0201 決定10の permission set の role に限り、両方の出力 Bucket の object の `kms:Decrypt` だけを許す。同決定の `kms:CallerAccount` と `aws:PrincipalArn` の条件を引き継ぐ。
     - 以上の暗号操作は `kms:ViaService` で当該リージョンの S3 経由に限り、`kms:EncryptionContext:aws:s3:arn` で契約の object に限る。出力の書き手と object の範囲は Bucket Policy と同じ宣言から組む。
     - 回復用には鍵のアカウントの root を Principal とする委任を1文だけ置く。`ArnEquals` の `aws:PrincipalArn` は同じアカウントの break-glass role の完全な ARN 1本とする。Key Policy の特定・読出し・修復に使う Action は `kms:DescribeKey`、`kms:GetKeyPolicy`、`kms:PutKeyPolicy` に限る。break-glass role の IAM 側にも対象の鍵でこの操作を許す。
 
-    条件のないアカウント委任は置かない。払い出した鍵について、本リポジトリの CI role に暗号操作を、いずれの CI role にも `kms:ScheduleKeyDeletion` を許さない。本リポジトリの workload の apply role と、その usecase の boundary が付く role に、払い出した鍵の管理を許さない。
+    条件のないアカウント委任は置かない。払い出した鍵について、サービス基盤の資源の role と本リポジトリの CI role に暗号操作を、いずれの CI role にも `kms:ScheduleKeyDeletion` を許さない。本リポジトリの workload の apply role と、その usecase の boundary が付く role に、払い出した鍵の管理を許さない。
 8. 決定7 を公式推奨からの逸脱として下に記録する（repository-wide/ADR-0207 (default-value-policy) 決定11）。
 9. 本 usecase の呼び出し元は、サービス基盤のリポジトリへ backend 一式を払い出すかを、既定値を持たず null を許さない真偽値の入力 `provision_service` で明示する。`true` は `env` が dev・stg・prd・sandbox のいずれかで、`service` が払い出し先を指定する場合に限る。`false` のとき `service` は null に限る。決定2の専用 internal module は `true` のときに1つだけ置く。その個数は `service` の属性および role の ARN に依存させない。払い出す名前に固有の制約は払い出す呼び出しに適用する。
 10. 決定1の4つの identity root は `provision_service` に `true` を、管理・security・log-archive の identity root と、本リポジトリ用の backend の作成と破棄を確かめる複製は `false` を指定する。複製は `env` に sandbox を使う。
@@ -53,7 +53,7 @@ Bucket と鍵が増えない。ただし本リポジトリの state の鍵の Ke
 
 ## 検証方法
 
-- Policy Test（未配線）: 払い出した state Bucket の bucket policy が、書き手・対象・操作の組を決定4 のとおりに限り、lock の解除の role の state の本体への書き込みと版の削除を拒むこと。払い出した出力の Bucket の object の削除を拒むこと。本リポジトリの CI の role に払い出した Bucket の object の読み書きが無く、払い出した state の鍵と出力の鍵の Key Policy の暗号の操作の許可先に、本リポジトリの CI の role が無いこと（決定4、repository-wide/ADR-0604 (state-split-by-apply-role) 決定16）
+- Policy Test（未配線）: 払い出した state Bucket の bucket policy が、書き手・対象・操作の組を決定4 のとおりに限り、lock の解除の role の state の本体への書き込みと版の削除を拒むこと。払い出した出力の Bucket の object の削除を拒むこと。本リポジトリの CI の role に払い出した Bucket の object の読み書きが無く、払い出した state の鍵と出力の鍵の Key Policy の暗号の操作の許可先に、本リポジトリの CI の role が無いこと（決定4、repository-wide/ADR-0604 (state-split-by-apply-role) 決定16）。資源の role に、払い出した Bucket の object の読み書きと、払い出した鍵の暗号の操作が無いこと（決定4・7）
 - Unit Test（未配線）: 払い出しの資源を dev・stg・prd・sandbox の identity root だけが持つこと、Bucket の名前と鍵の alias が本リポジトリのものと交わらないこと、暗号化・版の保持・保持日数（決定1・3・5）
 - Contract Test で決定9の入力の型・必須性と `env`・`provision_service`・`service` の許される組を検査する。Unit Test で決定10の4つの identity root に払い出しの3 Bucket・2鍵があり、ほかの3つの identity root と複製には払い出しの資源がないことを検査する。
 - 本リポジトリ用の backend の複製は、払い出した鍵の実環境試験を担わない。払い出した鍵の作成、許可と拒否、role の再作成後の挙動および break-glass role による Key Policy の回復は、常設の sandbox の払い出しを使う受け入れで確かめる。受け入れが済むまで、これらの実環境での成立は保証しない。
