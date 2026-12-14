@@ -1137,6 +1137,9 @@ func Test_passesAuditReader(t *testing.T) {
 		"ほかの local を引く式":      `a = local.reader`,
 		"12桁でないリテラル":          `a = "33333333333"`,
 		"env の名前でない key で引く式": `a = local.account_ids["Security!"]`,
+		"null を返す定数の条件式":      `a = true ? null : "333333333333"`,
+		"ID を返す定数の条件式":        `a = true ? "333333333333" : null`,
+		"補間を持つ文字列":            `a = "${"333333333333"}"`,
 	} {
 		t.Run(name+"なら errDeclShape", func(t *testing.T) {
 			t.Parallel()
@@ -1434,6 +1437,18 @@ func Test_landingWriter_retryDescription(t *testing.T) {
 
 func Test_checkAuditVault(t *testing.T) {
 	t.Parallel()
+
+	t.Run("audit_reader_account_id の有無を決められない式なら、AWS を呼ばずに errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		var out bytes.Buffer
+
+		root := auditModuleTF(`project = "tabp"`, `retention_days = 365`, `audit_reader_account_id = true ? null : "333333333333"`)
+		f := newFakeAWS(t, vaultResponses(t))
+		err := checkAuditVault(auditOptionsWith(root, auditReaderPolicyTF), testClient(f), &out)
+		require.ErrorIs(t, err, errDeclShape)
+		assert.Empty(t, rawCalls(f))
+	})
 
 	t.Run("audit_reader_account_id を渡し、保管庫に調査用の role の読み取りの2文が在れば通す", func(t *testing.T) {
 		t.Parallel()

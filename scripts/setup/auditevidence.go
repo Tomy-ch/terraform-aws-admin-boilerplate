@@ -422,17 +422,33 @@ func passesAuditReader(attr *hclsyntax.Attribute) (bool, error) {
 		return true, nil
 	}
 
-	v, diags := attr.Expr.Value(nil)
-
-	switch {
-	case diags.HasErrors() || !v.IsWhollyKnown():
-	case v.IsNull():
-		return false, nil
-	case v.Type() == cty.String && accountID.MatchString(v.AsString()):
-		return true, nil
+	// 式を評価せず、構文で null のリテラルか、補間の無い12桁の文字列のリテラルに限る（定数だけの条件式も受けない）。
+	switch e := attr.Expr.(type) {
+	case *hclsyntax.LiteralValueExpr:
+		if e.Val.IsNull() {
+			return false, nil
+		}
+	case *hclsyntax.TemplateExpr:
+		if lit, ok := singleLiteralPart(e); ok && accountID.MatchString(lit) {
+			return true, nil
+		}
 	}
 
 	return false, xerrors.Wrap(errDeclShape, "module "+auditModule+" の audit_reader_account_id が、null・12桁の ID のリテラル・local.account_ids[\"<env>\"] のどれでもありません")
+}
+
+// singleLiteralPart は、補間の無い文字列のテンプレートの字面。
+func singleLiteralPart(e *hclsyntax.TemplateExpr) (string, bool) {
+	if len(e.Parts) != 1 {
+		return "", false
+	}
+
+	lit, ok := e.Parts[0].(*hclsyntax.LiteralValueExpr)
+	if !ok || lit.Val.IsNull() || lit.Val.Type() != cty.String {
+		return "", false
+	}
+
+	return lit.Val.AsString(), true
 }
 
 // readPolicySids は、Bucket Policy の locals の names の文の、配信元ごとでない文の Sid と Effect を読む。文は Sid か
