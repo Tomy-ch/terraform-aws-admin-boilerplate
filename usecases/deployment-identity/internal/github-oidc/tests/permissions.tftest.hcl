@@ -8649,9 +8649,11 @@ run "identity_center_role_path_in_us_east_1" {
     condition = (
       toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) ==
       toset(["arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_tabp-*"]) &&
+      toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == toset([["sso.amazonaws.com"]]) &&
+      length([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == 3 &&
       one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == ["arn:aws:sso:::account/123456789012"]
     )
-    error_message = "us-east-1 の Identity Center の role の Resource が region の無い path になっていないか、メンバーを渡さないときの割当の Resource が管理アカウントだけになっていません。"
+    error_message = "us-east-1 の Identity Center の role の Resource が region の無い path になっていないか、role と SAML provider の3文が Identity Center を経た要求に限られていないか、メンバーを渡さないときの割当の Resource が管理アカウントだけになっていません。"
   }
 }
 

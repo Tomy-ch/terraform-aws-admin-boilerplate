@@ -141,7 +141,8 @@ func (r simRow) args(n names) []string {
 
 // simCheck は、行の評価の結果が、要求した actions と同じ action を同じ数だけ返し（多重集合として一致）、すべて want
 // であれば ok とする確認。context を与えた行（context か Bucket Policy を持つ行）は、どの結果にも足りない context が
-// 無いことも求める。与えない行は、足りない context を NG の理由に添えるだけで、判定には使わない。
+// 無いことも求める（行がわざと与えないキー omitted は、大文字小文字を問わず数えない）。与えない行は、足りない context を
+// NG の理由に添えるだけで、判定には使わない。
 func simCheck(r simRow, n names) check {
 	return check{desc: r.desc(), eval: func(q *query) (verdict, error) {
 		if r.unresolved != "" {
@@ -189,7 +190,9 @@ func simCheck(r simRow, n names) check {
 				keys = relevantMissing(r.contextDocs, action, r.resource, keys)
 			}
 
-			keys = slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(r.omitted, k) })
+			keys = slices.DeleteFunc(keys, func(k string) bool {
+				return slices.ContainsFunc(r.omitted, func(o string) bool { return strings.EqualFold(o, k) })
+			})
 			got = append(got, action)
 			missing = append(missing, keys...)
 

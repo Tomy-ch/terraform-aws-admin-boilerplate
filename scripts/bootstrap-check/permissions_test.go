@@ -1322,6 +1322,7 @@ func Test_simCheck(t *testing.T) {
 		"role の文書が nil なら絞らずに NG":            {nil, nil, missing("aws:unrelated"), verdict{reason: "評価に足りない context: aws:unrelated"}},
 		"role の文書が空の一覧なら、足りない context を数えない": {[]string{}, nil, missing("s3:prefix"), verdict{ok: true}},
 		"行に当たる文のキーでも、わざと与えないキーだけが足りなければ ok":  {[]string{omitDoc}, nil, missing("aws:omitted"), verdict{ok: true}},
+		"わざと与えないキーは、大文字小文字が違っても数えない":         {[]string{omitDoc}, nil, missing("AWS:Omitted"), verdict{ok: true}},
 		"文書を持つ行は、role の文書ではなく行の文書で絞る": {[]string{`{"Statement":[]}`}, []string{roleDoc}, missing("s3:prefix"),
 			verdict{reason: "評価に足りない context: s3:prefix"}},
 	} {
