@@ -502,6 +502,7 @@ run "accepts_security" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -1132,12 +1133,53 @@ run "rejects_security_without_management_account_id" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
 
   expect_failures = [var.management_account_id]
+}
+
+# organization_id は、env が security のときだけ、必ず渡す（deployment-identity/ADR-0201 決定15）。
+run "rejects_security_without_organization_id" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_outside_security" {
+  command = plan
+
+  variables {
+    organization_id = "o-abcdefghij"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_malformed_organization_id" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "abcdefghij"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
 }
 
 run "rejects_management_account_id_in_admin" {

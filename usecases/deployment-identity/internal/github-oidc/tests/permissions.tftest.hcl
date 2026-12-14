@@ -1300,7 +1300,7 @@ run "policies" {
   assert {
     condition = jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement == concat(
       [
-        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-*", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-*"] },
+        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = ["arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"] },
         {
           Sid       = "UseKeysViaSns"
           Effect    = "Allow"
@@ -2862,7 +2862,7 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-*", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-*"]
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification-us-east-1"]
     error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
   }
 
@@ -3059,7 +3059,7 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-*", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-*"]
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456-log-archive-ops-notification-us-east-1"]
     error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
   }
 
@@ -3191,6 +3191,7 @@ run "policy_length_security" {
     }
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -3411,6 +3412,7 @@ run "policy_length_security_aws" {
     }
     log_archive_account_id       = format("%012d", 21)
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -3511,7 +3513,7 @@ run "policy_length_security_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-*", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-*"]
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz0123456789-security-ops-notification-us-east-1"]
     error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
   }
 
@@ -3894,7 +3896,7 @@ run "policy_length_image_registry_aws" {
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz01234567-sandbox-ops-*", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz01234567-sandbox-ops-*"]
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st.Resource if(st.Effect == "Allow" && try(st.Action, "") == "sns:Publish")]) == ["arn:aws:sns:ap-southeast-2:123456789012:abcdefghijklmnopqrstuvwxyz01234567-sandbox-ops-notification", "arn:aws:sns:us-east-1:123456789012:abcdefghijklmnopqrstuvwxyz01234567-sandbox-ops-notification-us-east-1"]
     error_message = "aws の partition の境界の入力で、us-east-1 の ARN が足されていません。"
   }
 
@@ -4100,7 +4102,7 @@ run "role_arns_follow_data_sources" {
 
   assert {
     condition = [for s in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [s.Resource, try(s.Condition, null)] if s.Effect == "Allow" && s.Resource != "*"] == [
-      [["arn:aws-us-gov:sns:us-gov-west-1:210987654321:t4bp-dev-ops-*"], null],
+      [["arn:aws-us-gov:sns:us-gov-west-1:210987654321:t4bp-dev-ops-notification"], null],
       [["arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/*"], { StringEquals = { "kms:ViaService" = ["sns.us-gov-west-1.amazonaws.com"] } }],
       [["arn:aws-us-gov:cloudwatch:us-gov-west-1:210987654321:alarm:*"], null],
     ]
@@ -4643,6 +4645,7 @@ run "finding_notification_in_us_east_1" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -4838,6 +4841,7 @@ run "security_tooling_in_aws_cn" {
     }
     name_prefix                  = "tabp-security"
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -4930,6 +4934,7 @@ run "security_tooling_in_security" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "555555555555"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -5235,7 +5240,7 @@ run "security_tooling_in_security" {
       { for k, p in aws_iam_policy.boundary : k => p.name } == { "ops-notification" = "tabp-security-ci-boundary-ops-notification", "security-tooling" = "tabp-security-ci-boundary-security-tooling" } &&
       jsondecode(aws_iam_policy.boundary["security-tooling"].policy).Statement == concat(
         [
-          { Sid = "WriteTrailLogs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = "arn:aws:logs:ap-northeast-1:123456789012:log-group:tabp-security-sec-*:log-stream:*" },
+          { Sid = "WriteTrailLogs", Effect = "Allow", Action = ["logs:CreateLogStream", "logs:PutLogEvents"], Resource = ["arn:aws:logs:ap-northeast-1:123456789012:log-group:tabp-security-sec-cloudtrail-logs:log-stream:123456789012_CloudTrail_*", "arn:aws:logs:ap-northeast-1:123456789012:log-group:tabp-security-sec-cloudtrail-logs:log-stream:o-abcdefghij_*_CloudTrail_*"] },
           {
             Sid       = "UseKeysViaLogs"
             Effect    = "Allow"
@@ -5408,6 +5413,7 @@ run "security_tooling_other_account" {
     }
     name_prefix                  = "tabp-security"
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -5443,6 +5449,7 @@ run "organization_trail_follows_project" {
   variables {
     name_prefix                  = "acme-security"
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -5471,6 +5478,7 @@ run "security_tooling_without_log_archive" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     management_account_id        = "444444444444"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -7730,7 +7738,7 @@ run "workload_regions_in_us_east_1" {
 
   assert {
     condition = [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : [st.Resource, try(st.Condition, null)] if st.Effect == "Allow" && st.Resource != "*" && !contains(flatten([try(st.Action, [])]), "cloudwatch:DescribeAlarms")] == [
-      [["arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-*"], null],
+      [["arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-admin-ops-notification-us-east-1"], null],
       [["arn:aws:kms:us-east-1:123456789012:key/*"], { StringEquals = { "kms:ViaService" = ["sns.us-east-1.amazonaws.com"] } }],
     ]
     error_message = "provider の region が us-east-1 のとき、boundary の Resource と kms:ViaService が us-east-1 の1つになっていません。"
@@ -9182,6 +9190,7 @@ run "rejects_security_without_management_account_id" {
   variables {
     name_prefix                  = "tabp-security"
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]

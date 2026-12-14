@@ -259,6 +259,22 @@ variable "management_account_id" {
   }
 }
 
+variable "organization_id" {
+  description = "組織の ID（`o-` で始まる）。env が `security` のときだけ、必ず渡す。security の identity root が、組織の data source（DescribeOrganization）で読んで渡す。security-tooling の boundary の、組織の trail の CloudWatch Logs への配送の log stream を、組織の trail の stream 名の接頭辞 `<組織の ID>_` に限る（deployment-identity/ADR-0201 決定15）。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.organization_id == null || can(regex("^o-[a-z0-9]{10,32}$", var.organization_id))
+    error_message = "organization_id は組織の ID（o- と10-32文字の英小文字か数字）にしてください。"
+  }
+
+  validation {
+    condition     = (var.env == "security") == (var.organization_id != null)
+    error_message = "organization_id は、env が security のときだけ、必ず渡してください。"
+  }
+}
+
 variable "log_archive_account_id" {
   description = "log-archive のアカウントの ID（`organization-baseline` の `account_ids` の `log-archive`）。workload の plan と apply の role に、そのアカウントの鍵の `kms:DescribeKey` を与える。account-baseline が Config の配信先の鍵の ARN を、security では security-tooling が組織の trail の配信先の鍵の ARN を、alias の ARN から引くためである。null なら与えない。"
   type        = string

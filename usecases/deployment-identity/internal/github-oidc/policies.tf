@@ -873,7 +873,8 @@ locals {
   boundary_allow_statements = {
     "ops-notification" = concat(
       [
-        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:sns:${x}:${local.usecase_iam["ops-notification"].prefix}*"] },
+        # 心拍の role の publish 先の2つの Topic（ops-notification の README の公開名。心拍の role の policy と同じ組）。
+        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = local.workload_topic_arns },
         {
           Sid       = "UseKeysViaSns"
           Effect    = "Allow"
@@ -893,11 +894,14 @@ locals {
     )
     # CloudTrail が引き受ける role の、provider の region の自分の Log Group への配送（security-tooling/ADR-0101 決定5）。
     "security-tooling" = concat([
+      # Log Group は security-tooling の README の公開名。stream は CloudTrail が名前を決める2つの形（このアカウントの
+      # `<account>_CloudTrail_<region>` と、組織の trail の `<組織の ID>_<account>_CloudTrail_<region>`。量に応じて `_<n>` が付く）に限る
+      # （決定13 の例外表の R4）。
       {
         Sid      = "WriteTrailLogs"
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}:log-group:${local.usecase_iam_all["security-tooling"].prefix}*:log-stream:*"
+        Resource = [for p in concat(["${data.aws_caller_identity.current.account_id}_CloudTrail_*"], [for o in compact([var.organization_id]) : "${o}_*_CloudTrail_*"]) : "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}:log-group:${local.usecase_iam_all["security-tooling"].prefix}cloudtrail-logs:log-stream:${p}"]
       },
       # customer managed key で暗号化した Log Group への配送の上限（security-tooling/ADR-0101 決定5、決定16）。Action は
       # CloudWatch Logs User Guide の例の組を、鍵の Resource を持つものに限って列挙する。

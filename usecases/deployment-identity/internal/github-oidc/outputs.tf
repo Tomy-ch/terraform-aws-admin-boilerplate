@@ -41,6 +41,11 @@ output "governance_read_2_policy" {
   value       = one(aws_iam_policy.governance_read_2[*].policy)
 }
 
+output "boundary_policies" {
+  description = "permissions boundary の文書（JSON）。key は permissions_boundary_arns と同じ。呼び出し側のテストが、入力の配線を読む。"
+  value       = { for k, p in aws_iam_policy.boundary : k => p.policy }
+}
+
 output "workload_read_2_policy" {
   description = "plan と apply の role に付ける、env の root がユースケースへ渡す値の読み取りの customer managed policy の文書（JSON）。"
   value       = aws_iam_policy.workload_read_2.policy
