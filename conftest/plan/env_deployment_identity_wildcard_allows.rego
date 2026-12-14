@@ -89,8 +89,12 @@ well_formed_file(f) if {
 }
 
 # identity root の deployment_identity の下の github-oidc の module（その下の子 module を含む）からの相対の address。
-relative(address) := m[1] if {
-	m := regex.find_all_string_submatch_n(`^module\.deployment_identity\.module\.github_oidc\.((?:module\.[a-z0-9_]+(?:\[(?:"(?:[^"\\]|\\.)*"|[0-9]+)\])?\.)*aws_iam_(?:role_)?policy\.[a-z0-9_]+(?:\[(?:"(?:[^"\\]|\\.)*"|[0-9]+)\])?)$`, address, 1)[0]
+# address の形は問わない（形で絞ると、読めない形の address の policy が数えられないまま通る）。
+github_oidc_prefix := "module.deployment_identity.module.github_oidc."
+
+relative(address) := trim_prefix(address, github_oidc_prefix) if {
+	is_string(address)
+	startswith(address, github_oidc_prefix)
 }
 
 policy_changes contains {"root": root, "path": f.path, "address": relative(rc.address), "rc": rc} if {

@@ -114,6 +114,9 @@ test_violation_unwalkable_contents if {
 		managed("rr", [object.union(wildcard, {"Sid": "NullResource", "Resource": null})]),
 		{"address": sprintf("%s.aws_iam_policy.cnull", [prefix]), "type": "aws_iam_policy", "change": null},
 		{"address": sprintf("%s.aws_iam_policy.dd", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["delete", "create"]}},
+		{"address": sprintf("%s.aws_iam_policy.d2", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["delete", "delete"]}},
+		{"address": sprintf("%s.aws_iam_policy.df", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["delete", "forget"]}},
+		rc(sprintf("%s.aws_iam_policy.x[bad]", [prefix]), "aws_iam_policy", "not json"),
 	] {
 		has(deny_of(both([inline("cleanup", [wildcard]), x], []), [r1], []), "[PLAN-WCA-00]")
 	}
