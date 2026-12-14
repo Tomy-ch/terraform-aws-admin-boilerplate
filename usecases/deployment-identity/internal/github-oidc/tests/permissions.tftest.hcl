@@ -7517,6 +7517,8 @@ run "governance_follows_data_sources" {
       one([for s in jsondecode(aws_iam_policy.governance_read[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterPrincipals"]) == "arn:aws-us-gov:ssm:us-gov-west-1:210987654321:parameter/t4bp/organization-baseline/identity-center-principals" &&
       toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) == toset(["arn:aws-us-gov:iam::210987654321:role/aws-reserved/sso.amazonaws.com/us-gov-west-1/AWSReservedSSO_t4bp-*"]) &&
       one([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == "ManageIdentityCenterSamlProvider"]) == "arn:aws-us-gov:iam::210987654321:saml-provider/AWSSSO_*_DO_NOT_DELETE" &&
+      toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == toset([["sso.amazonaws.com"]]) &&
+      length([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == 3 &&
       one([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "AttachIdentityCenterRolePolicies"]) == [
         "arn:aws-us-gov:iam::aws:policy/ReadOnlyAccess",
         "arn:aws-us-gov:iam::aws:policy/job-function/Billing",
@@ -7525,7 +7527,7 @@ run "governance_follows_data_sources" {
       ] &&
       length(setsubtract(toset(["arn:aws-us-gov:iam::210987654321:role/aws-reserved/sso.amazonaws.com/*", "arn:aws-us-gov:iam::210987654321:saml-provider/AWSSSO_*"]), toset(one([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s.Resource if s.Effect == "Deny" && try(s.Action, "") == "*" && !can(s.Condition)])))) == 0
     )
-    error_message = "Identity Center の policy と Deny の Resource（アカウント・role の path・SAML provider・AWS managed policy）が、partition・region・アカウント・project から組まれていません。"
+    error_message = "Identity Center の policy と Deny の Resource（アカウント・role の path・SAML provider・AWS managed policy）が、partition・region・アカウント・project から組まれていないか、role と SAML provider の3文が Identity Center を経た要求に限られていません。"
   }
 
   assert {

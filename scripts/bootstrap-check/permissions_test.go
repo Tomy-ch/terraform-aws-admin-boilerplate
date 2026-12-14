@@ -255,6 +255,7 @@ var (
 		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/ReadOnlyAccess]: 1 件が allowed",
 		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/IAMFullAccess]: 1 件が implicitDeny",
 		"apply-identity $icrole [aws:CalledVia=cloudformation.amazonaws.com; aws:ViaAWSService=true; iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess]: 2 件が implicitDeny",
+		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess; aws:CalledVia なし]: 2 件が implicitDeny",
 		"apply-identity $icother [aws:CalledVia=sso.amazonaws.com]: 2 件が implicitDeny",
 		"apply-identity $icsaml [aws:CalledVia=sso.amazonaws.com]: 3 件が allowed",
 		"apply-identity $icsaml: 3 件が implicitDeny",
@@ -395,7 +396,7 @@ var (
 const (
 	// permissions の件数。条件つきの確認の有無で変わる。
 	permissionsBase     = 180
-	identityCenterGated = 43
+	identityCenterGated = 44
 	// governance-4 が付いていないときだけ評価する行の数と、付き方を決められないときの注記。
 	keyPropertyRows      = 2
 	keyPropertyGated     = 2
@@ -698,6 +699,7 @@ var permRowActions = []string{
 	"iam:AttachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/ReadOnlyAccess (string)",
 	"iam:AttachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/IAMFullAccess (string)",
 	"iam:AttachRolePolicy iam:DetachRolePolicy ; aws:CalledVia = cloudformation.amazonaws.com (stringList) ; aws:ViaAWSService = true (boolean) ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
+	"iam:AttachRolePolicy iam:DetachRolePolicy ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
 	"iam:CreateRole iam:PutRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	"iam:CreateSAMLProvider iam:GetSAMLProvider iam:UpdateSAMLProvider ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	"iam:CreateSAMLProvider iam:GetSAMLProvider iam:UpdateSAMLProvider",
@@ -1091,10 +1093,19 @@ func Test_simCtx(t *testing.T) {
 		simCtx(explicitDeny, "apply", "*", []string{"c"}, "a"))
 }
 
+func Test_simOmit(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, simRow{want: implicitDeny, role: "apply", resource: "*", context: []string{"c"}, omitted: []string{"k"}, actions: []string{"a"}},
+		simOmit(implicitDeny, "apply", "*", []string{"c"}, []string{"k"}, "a"))
+}
+
 func Test_simRow_desc(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, "plan arn:x: 2 件が allowed", sim(allowed, "plan", "arn:x", "a", "b").desc())
+	assert.Equal(t, "plan arn:x [k=v; aws:CalledVia なし]: 1 件が implicitDeny",
+		simOmit(implicitDeny, "plan", "arn:x", []string{ctxEntry("k", "v", "string")}, []string{"aws:CalledVia"}, "a").desc())
 
 	r := sim(explicitDeny, "apply", "arn:x", "a")
 	r.bucketPolicy = true
@@ -1292,6 +1303,8 @@ func Test_simCheck(t *testing.T) {
 	// s3:A に当たる文は s3:prefix を、当たらない文は aws:unrelated を条件に持つ。
 	roleDoc := `{"Statement":[{"Effect":"Allow","Action":"s3:A","Resource":"arn:x","Condition":{"StringLike":{"s3:prefix":"p/*"}}},` +
 		`{"Effect":"Allow","Action":"ec2:DescribeInstances","Resource":"*","Condition":{"Bool":{"aws:unrelated":"true"}}}]}`
+	// s3:A に当たる文が、行がわざと与えないキー aws:omitted を条件に持つ。
+	omitDoc := `{"Statement":[{"Effect":"Allow","Action":"s3:A","Resource":"arn:x","Condition":{"StringLike":{"aws:omitted":"x"}}}]}`
 	missing := func(k string) awsResult {
 		return okResult(`{"EvaluationResults":[{"EvalActionName":"s3:A","EvalDecision":"allowed","MissingContextValues":["` + k + `"]},` +
 			`{"EvalActionName":"s3:B","EvalDecision":"allowed"}]}`)
@@ -1308,13 +1321,14 @@ func Test_simCheck(t *testing.T) {
 			verdict{reason: "評価に足りない context: s3:prefix"}},
 		"role の文書が nil なら絞らずに NG":            {nil, nil, missing("aws:unrelated"), verdict{reason: "評価に足りない context: aws:unrelated"}},
 		"role の文書が空の一覧なら、足りない context を数えない": {[]string{}, nil, missing("s3:prefix"), verdict{ok: true}},
+		"行に当たる文のキーでも、わざと与えないキーだけが足りなければ ok":  {[]string{omitDoc}, nil, missing("aws:omitted"), verdict{ok: true}},
 		"文書を持つ行は、role の文書ではなく行の文書で絞る": {[]string{`{"Statement":[]}`}, []string{roleDoc}, missing("s3:prefix"),
 			verdict{reason: "評価に足りない context: s3:prefix"}},
 	} {
 		t.Run("context を与えた行で、"+name, func(t *testing.T) {
 			t.Parallel()
 
-			r := simCtx(allowed, "plan", "arn:x", []string{"c"}, "s3:A", "s3:B")
+			r := simOmit(allowed, "plan", "arn:x", []string{"c"}, []string{"aws:omitted"}, "s3:A", "s3:B")
 			r.contextDocs, r.docs = tc.contextDocs, tc.docs
 
 			f := verifyFake(t, map[string]awsResult{jsonKey(r.args(n)...): tc.r}, nil)

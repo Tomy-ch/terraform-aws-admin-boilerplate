@@ -37,6 +37,8 @@ type simRow struct {
 	docs         []string
 	contextDocs  []string
 	unresolved   string
+	// omitted は、要求に載らないことを表すために、わざと与えない条件キー。評価器が足りないと返しても数えない。
+	omitted []string
 }
 
 func ctxEntry(name, value, typ string) string {
@@ -76,6 +78,11 @@ func simCtx(want, role, resource string, context []string, actions ...string) si
 	return simRow{want: want, role: role, resource: resource, context: context, actions: actions}
 }
 
+// simOmit は、context を与え、条件キー omitted をわざと与えない行。
+func simOmit(want, role, resource string, context, omitted []string, actions ...string) simRow {
+	return simRow{want: want, role: role, resource: resource, context: context, omitted: omitted, actions: actions}
+}
+
 // desc は、行の説明。context を与える行は、同じ role と resource の行と区別できるように context を `[...]` で添える。
 func (r simRow) desc() string {
 	subject := r.role + " " + r.resource
@@ -84,9 +91,13 @@ func (r simRow) desc() string {
 	}
 
 	if len(r.context) > 0 {
-		parts := make([]string, 0, len(r.context))
+		parts := make([]string, 0, len(r.context)+len(r.omitted))
 		for _, c := range r.context {
 			parts = append(parts, ctxSummary(c))
+		}
+
+		for _, k := range r.omitted {
+			parts = append(parts, k+" なし")
 		}
 
 		subject += " [" + strings.Join(parts, "; ") + "]"
@@ -178,6 +189,7 @@ func simCheck(r simRow, n names) check {
 				keys = relevantMissing(r.contextDocs, action, r.resource, keys)
 			}
 
+			keys = slices.DeleteFunc(keys, func(k string) bool { return slices.Contains(r.omitted, k) })
 			got = append(got, action)
 			missing = append(missing, keys...)
 
@@ -755,6 +767,8 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 		simCtx(allowed, ai, icRole, withPolicy(viaSSO, "arn:aws:iam::aws:policy/ReadOnlyAccess"), "iam:AttachRolePolicy"),
 		simCtx(implicitDeny, ai, icRole, withPolicy(viaSSO, "arn:aws:iam::aws:policy/IAMFullAccess"), "iam:AttachRolePolicy"),
 		simCtx(implicitDeny, ai, icRole, withPolicy(viaCFN, admin), "iam:AttachRolePolicy", "iam:DetachRolePolicy"),
+		// 許した policy の直の付け外し。aws:CalledVia を欠く要求でも拒まれることを見る（ForAllValues に緩むと通る）。
+		simOmit(implicitDeny, ai, icRole, policyARN(admin), []string{"aws:CalledVia"}, "iam:AttachRolePolicy", "iam:DetachRolePolicy"),
 		simCtx(implicitDeny, ai, icOtherRole, viaSSO, "iam:CreateRole", "iam:PutRolePolicy"),
 		simCtx(allowed, ai, saml, viaSSO, samlWrites...),
 		sim(implicitDeny, ai, saml, samlWrites...),
