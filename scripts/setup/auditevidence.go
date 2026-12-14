@@ -225,7 +225,19 @@ func readAuditDecl(o options) (auditDecl, error) {
 	}
 
 	d := auditDecl{days: int(n), configSources: sources}
-	if d.vault, err = readPolicySids(vault, "", "deny_statements", "cloudtrail_statements"); err != nil {
+
+	vaultNames := []string{"deny_statements", "cloudtrail_statements"}
+
+	reader, err := passesAuditReader(attrs["audit_reader_account_id"])
+	if err != nil {
+		return auditDecl{}, err
+	}
+
+	if reader {
+		vaultNames = append(vaultNames, "reader_statements")
+	}
+
+	if d.vault, err = readPolicySids(vault, "", vaultNames...); err != nil {
 		return auditDecl{}, err
 	}
 
@@ -395,6 +407,48 @@ func configSourceEnvs(body *hclsyntax.Body) ([]string, error) {
 	}
 
 	return envs, nil
+}
+
+// passesAuditReader は、module の audit_reader_account_id を渡しているか。argument が無いか、リテラルの null なら
+// 渡していない。12桁の ID のリテラルか local.account_ids["<env>"] なら渡している。保管庫の Bucket Policy は、渡した
+// ときだけ調査用の role の読み取りの文（reader_statements）を持つ（usecases/audit-evidence/internal/archive-bucket/policy.tf）。
+// 実行時に null になりうる式（条件式など）は有無を決められないので errDeclShape。
+func passesAuditReader(attr *hclsyntax.Attribute) (bool, error) {
+	if attr == nil {
+		return false, nil
+	}
+
+	if _, ok := accountIDsLocalEnv(attr.Expr); ok {
+		return true, nil
+	}
+
+	// 式を評価せず、構文で null のリテラルか、補間の無い12桁の文字列のリテラルに限る（定数だけの条件式も受けない）。
+	switch e := attr.Expr.(type) {
+	case *hclsyntax.LiteralValueExpr:
+		if e.Val.IsNull() {
+			return false, nil
+		}
+	case *hclsyntax.TemplateExpr:
+		if lit, ok := singleLiteralPart(e); ok && accountID.MatchString(lit) {
+			return true, nil
+		}
+	}
+
+	return false, xerrors.Wrap(errDeclShape, "module "+auditModule+" の audit_reader_account_id が、null・12桁の ID のリテラル・local.account_ids[\"<env>\"] のどれでもありません")
+}
+
+// singleLiteralPart は、補間の無い文字列のテンプレートの字面。
+func singleLiteralPart(e *hclsyntax.TemplateExpr) (string, bool) {
+	if len(e.Parts) != 1 {
+		return "", false
+	}
+
+	lit, ok := e.Parts[0].(*hclsyntax.LiteralValueExpr)
+	if !ok || lit.Val.IsNull() || lit.Val.Type() != cty.String {
+		return "", false
+	}
+
+	return lit.Val.AsString(), true
 }
 
 // readPolicySids は、Bucket Policy の locals の names の文の、配信元ごとでない文の Sid と Effect を読む。文は Sid か
