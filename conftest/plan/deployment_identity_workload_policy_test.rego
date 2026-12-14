@@ -1361,6 +1361,19 @@ test_pass_audit_pairs_after_old_boundary_removed if {
 	count(audit_messages_for(stage3_world(stage3_audit_evidence), stage3_decl)) == 0
 }
 
+# 段3 の実際の plan は旧い boundary の削除を持つ。削除は通り、同じ policy が残れば（no-op）、宣言に無い boundary として落ちる。
+old_boundary_with(actions) := object.union(audit_boundary_rc(array.concat(audit_boundary_allow, bootstrap_denies)), {"change": {"actions": actions}})
+
+test_pass_audit_pairs_with_old_boundary_deleted if {
+	count(audit_messages_for(array.concat(stage3_world(stage3_audit_evidence), [old_boundary_with(["delete"])]), stage3_decl)) == 0
+}
+
+test_violation_audit_pairs_with_old_boundary_kept if {
+	msgs := audit_messages_for(array.concat(stage3_world(stage3_audit_evidence), [old_boundary_with(["no-op"])]), stage3_decl)
+	some m in msgs
+	startswith(m, "[PLAN-AWP-00]")
+}
+
 test_violation_audit_pairs_keep_old_boundary_after_removal if {
 	msgs := audit_messages_for(stage3_world(split_audit_evidence), stage3_decl)
 	some m in msgs
