@@ -2173,6 +2173,15 @@ run "ops_notification_in_aws_cn" {
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
   }
 
+  # 配送の許可の条件の ARN も、partition と region に従う。
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence"].policy).Statement : s.Condition if s.Sid == "AllowAuditReplicaLogDelivery"] == [{
+      StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
+      ArnLike      = { "s3:deliverySourceArn" = ["arn:aws-cn:logs:cn-north-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws-cn:logs:cn-north-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log"] }
+    }]
+    error_message = "aws-cn の instance の配送の許可の条件が、aws-cn と cn-north-1 の配送元の ARN になっていません。"
+  }
+
   assert {
     condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : [s.Resource, try(s.Condition, null)] if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "SchedulerListScheduleGroups", "SchedulerListSchedules"], s.Sid)] == [
       [["arn:aws-cn:sns:cn-north-1:111111111111:iton*-sandbox-ops-notification"], { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }],

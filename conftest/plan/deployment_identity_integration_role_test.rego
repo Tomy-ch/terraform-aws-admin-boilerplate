@@ -999,6 +999,8 @@ test_violation_statement_outside_list if {
 		["TagReplicaRoles", object.remove(tag_roles, ["Condition"])],
 		["ManageReplicaObjects", object.remove(objects_allow, ["Condition"])],
 		["ManageReplicaObjects", narrowed(objects_allow, "Condition", {"StringEquals": {"s3:ResourceAccount": "222222222222"}})],
+		["ManageReplicaObjects", narrowed(objects_allow, "Condition", {"StringLike": {"s3:ResourceAccount": "111111111111"}})],
+		["ManageReplicaObjects", narrowed(objects_allow, "Condition", {"StringEqualsIfExists": {"s3:ResourceAccount": "111111111111"}})],
 		["ManageReplicaObjects", narrowed(objects_allow, "Resource", array.concat(objects_allow.Resource, ["arn:aws:s3:::itsb*-sandbox-other-111111111111-ap-northeast-1-an/*"]))],
 		["CreateReplicaBuckets", object.remove(create_buckets, ["Condition"])],
 		["ManageReplicaKeyAliases", narrowed(alias_allow, "Resource", ["arn:aws:kms:us-east-1:111111111111:alias/itsb*-sandbox-tfstate", "arn:aws:kms:ap-northeast-1:111111111111:alias/itsb*-sandbox-tfoutput", replica_key])],
@@ -1364,6 +1366,9 @@ test_violation_page_1_statement_differs if {
 		["AllowAuditReplicaLogDelivery", {"Condition": {"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}}}],
 		["AllowAuditReplicaLogDelivery", {"Condition": {"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLike": {"s3:deliverySourceArn": concat("", [logs_arn, ":delivery-source:*"])}}}],
 		["AllowAuditReplicaLogDelivery", {"Condition": {"StringLike": {"s3:logType": "*"}, "ArnLike": {"s3:deliverySourceArn": sources}}}],
+		["AllowAuditReplicaLogDelivery", {"Condition": {"StringLike": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLike": {"s3:deliverySourceArn": sources}}}],
+		["AllowAuditReplicaLogDelivery", {"Condition": {"StringEqualsIfExists": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLike": {"s3:deliverySourceArn": sources}}}],
+		["AllowAuditReplicaLogDelivery", {"Condition": {"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLikeIfExists": {"s3:deliverySourceArn": sources}}}],
 	] {
 		page_statement_differs(0, c[0], c[1])
 	}

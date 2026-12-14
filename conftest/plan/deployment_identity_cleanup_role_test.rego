@@ -707,6 +707,8 @@ test_violation_required_statement_missing if {
 		["RemoveReplicaObjects", narrowed(remove_objects, "Action", ["s3:DeleteObject"])],
 		["RemoveReplicaObjects", object.remove(remove_objects, ["Condition"])],
 		["RemoveReplicaObjects", narrowed(remove_objects, "Condition", {"StringEquals": {"s3:ResourceAccount": "222222222222"}})],
+		["RemoveReplicaObjects", narrowed(remove_objects, "Condition", {"StringLike": {"s3:ResourceAccount": "111111111111"}})],
+		["RemoveReplicaObjects", narrowed(remove_objects, "Condition", {"StringEqualsIfExists": {"s3:ResourceAccount": "111111111111"}})],
 		["ReadReplicaBuckets", narrowed(read_buckets, "Resource", array.slice(replica_buckets, 0, 2))],
 		["RemoveReplicaRoles", object.remove(remove_roles, ["Condition"])],
 		["ReadReplicaRoles", narrowed(read_roles, "Condition", object.union(read_roles.Condition, {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itsbx*"}}))],
@@ -740,6 +742,9 @@ test_violation_statement_outside_list if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "s3:DeleteBucket", "Resource": replica_buckets[0]},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:DeleteRole", "Resource": "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"},
 		object.union(read_roles, {"Sid": "Extra", "Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}}}),
+		object.union(object.remove(remove_objects, ["Condition"]), {"Sid": "Extra"}),
+		object.union(remove_objects, {"Sid": "Extra", "Condition": {"StringLike": {"s3:ResourceAccount": "111111111111"}}}),
+		object.union(remove_objects, {"Sid": "Extra", "Condition": {"StringEqualsIfExists": {"s3:ResourceAccount": "111111111111"}}}),
 	] {
 		msgs := messages_for(input_with(array.concat(valid, [x])))
 		fixture.has(extra_message, msgs)
