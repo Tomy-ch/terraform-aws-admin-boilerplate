@@ -328,9 +328,11 @@ run "integration_role_in_sandbox" {
 
   assert {
     condition = alltrue([
-      for sid in ["ManageCiPolicies", "ReadCiPolicies"] : one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if st.Sid == sid]) == "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-*"
+      for p in [aws_iam_role_policy.apply_identity.policy, aws_iam_role_policy.this["plan"].policy] : alltrue([
+        for st in jsondecode(p).Statement : contains(st.Resource, "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-boundary") && contains(st.Resource, "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-state-backend") && !anytrue([for r in st.Resource : strcontains(r, "*")]) if contains(["ManageCiPolicies", "ReadCiPolicies"], try(st.Sid, ""))
+      ])
     ])
-    error_message = "apply-identity の role の CI の policy の管理が、boundary の名前を覆う pattern になっていません。"
+    error_message = "apply-identity の role の CI の policy の管理と plan の role の読み取りが、検証の role の boundary と policy の完全な ARN を列挙していないか、wildcard を含んでいます。"
   }
 
   # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。

@@ -1624,7 +1624,7 @@ test_pass_named_reads_other_uses if {
 	plan_only := [
 		{"Effect": "Allow", "Action": ["iam:GetRole", "iam:ListRolePolicies"], "Resource": [sprintf("%s:role/tabp-admin-ci-plan", [iam]), break_glass_role]},
 		{"Effect": "Allow", "Action": "iam:GetRole", "Resource": [sprintf("%s:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig", [iam]), sprintf("%s:role/AWSServiceRoleForAmazonGuardDuty", [iam])]},
-		{"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:ListPolicyVersions"], "Resource": sprintf("%s:policy/tabp-admin-ci-*", [iam])},
+		{"Effect": "Allow", "Action": ["iam:GetPolicy", "iam:ListPolicyVersions"], "Resource": [sprintf("%s:policy/tabp-admin-ci-apply-workload", [iam]), sprintf("%s:policy/tabp-admin-ci-boundary-ops-notification", [iam])]},
 		{"Effect": "Allow", "Action": ["s3:ListBucket", "s3:GetBucketPolicy"], "Resource": ["arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an"]},
 	]
 	count([m | some m in messages_for(plan_world(plan_only), plan_decl); contains(m, "PLAN-AWP-06")]) == 0
@@ -1652,6 +1652,11 @@ test_violation_named_reads_cross_use if {
 		["iam:GetRole", sprintf("%s:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS", [iam]), "iam:getrole"],
 		["iam:GetRole", sprintf("%s:role/ec2-report/tabp-ec2-report", [iam]), "iam:getrole"],
 		["s3:ListBucket", "arn:aws:s3:::tabp-ec2-report-123456789012-ap-northeast-1-an", "s3:listbucket"],
+		["iam:GetPolicy", sprintf("%s:policy/tabp-admin-ci-*", [iam]), "iam:getpolicy"],
+		["iam:GetPolicy", sprintf("%s:policy/tabp-admin-ci-", [iam]), "iam:getpolicy"],
+		["iam:GetPolicyVersion", sprintf("%s:policy/tabp-admin-ci-apply-?", [iam]), "iam:getpolicyversion"],
+		["iam:ListPolicyVersions", sprintf("%s:policy/tabp-admin-ci-x/y", [iam]), "iam:listpolicyversions"],
+		["iam:GetPolicy", sprintf("%s:policy/tabp-dev-ci-apply-workload", [iam]), "iam:getpolicy"],
 	] {
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が %s を %s に許しています", [plan_inline_address, c[2], c[1]]), messages_for(plan_world([{"Effect": "Allow", "Action": c[0], "Resource": c[1]}]), plan_decl))
 	}

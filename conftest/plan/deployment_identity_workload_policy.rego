@@ -1011,9 +1011,12 @@ pair_allowed("apply", a, r) if {
 	r == iam_arn("policy", sprintf("%s-ops-chat-read", [name_prefix]))
 }
 
+# plan の CI の policy の読み取りは、名前を書き切った完全な ARN に限る（deployment-identity/ADR-0201 決定7）。
 pair_allowed("plan", a, r) if {
 	a in pair_families.policy_read
-	r == iam_arn("policy", sprintf("%s-ci-*", [name_prefix]))
+	prefix := iam_arn("policy", sprintf("%s-ci-", [name_prefix]))
+	startswith(r, prefix)
+	regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, trim_prefix(r, prefix))
 }
 
 pair_allowed(_, a, r) if {
