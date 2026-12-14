@@ -654,8 +654,9 @@ deny contains msg if {
 }
 
 # pattern を宣言した usecase の名前の boundary は、サービス基盤のリポジトリが作る push の role 専用（決定15）。Allow は、ログインだけの
-# 文と、ほかの token の repository の範囲（repository/<token>-<env>/*）を、条件 ArnLike の aws:PrincipalArn で同じ範囲の push の role
-# （role/<token>-<env>-ecr-publish-*）に限った文だけにする。本リポジトリの repository に重なる Resource や条件の無い文を許すと、
+# 文と、push の語彙（image-registry/ADR-0102 決定1。PLAN-PUB-01 と同じ集合）のちょうど8つを、ほかの token の repository の範囲
+# （repository/<token>-<env>/*）に、条件 ArnLike の aws:PrincipalArn で同じ範囲の push の role（role/<token>-<env>-ecr-publish-*）に
+# 限って許す文だけにする。本リポジトリの repository に重なる Resource や条件の無い文を許すと、
 # 論理名ごとの boundary を付けない role が push できる。
 deny contains msg if {
 	some u, _ in boundary_patterns
@@ -670,6 +671,7 @@ deny contains msg if {
 
 service_publish(s) if {
 	not "NotAction" in object.keys(s)
+	{a | some a in actions(s)} == data.plan.image_registry_publisher.publish_actions
 	not "NotResource" in object.keys(s)
 	rs := resources(s)
 	count(rs) == 1

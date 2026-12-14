@@ -1989,7 +1989,7 @@ name_image_registry := [valid_image_registry[0]]
 
 # usecase の名前の boundary は、サービス基盤のリポジトリが作る push の role 専用（払い出しの token の範囲と registry へのログイン）。
 service_push_allow := [
-	{"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:UploadLayerPart"], "Resource": "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-admin/*", "Condition": {"ArnLike": {"aws:PrincipalArn": sprintf("%s:role/acmesvc-admin-ecr-publish-*", [iam])}}},
+	service_publish_stmt(service_scope, service_principal),
 	{"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
 ]
 
@@ -2057,7 +2057,13 @@ test_pass_image_registry_name_boundary_login if {
 # usecase の名前の boundary の Allow は、ログインだけの文と、ほかの token の範囲をその範囲の push の role に限った文だけ。本リポジトリの
 # repository に重なる Resource（接頭辞・ワイルドカード・範囲の中の ARN・token の位置のワイルドカード）、NotAction・NotResource、条件の
 # 欠落、別の範囲の role の条件、複数の Resource は落ちる。負例は、その性質のほかを正しい形に保つ。
-service_publish_stmt(resource, principal) := {"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:UploadLayerPart"], "Resource": resource, "Condition": {"ArnLike": {"aws:PrincipalArn": principal}}}
+# push の語彙の8つ（image-registry/ADR-0102 決定1）。期待値は字面で書く。
+service_push_actions := [
+	"ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImageScanFindings",
+	"ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart",
+]
+
+service_publish_stmt(resource, principal) := {"Effect": "Allow", "Action": service_push_actions, "Resource": resource, "Condition": {"ArnLike": {"aws:PrincipalArn": principal}}}
 
 service_principal := sprintf("%s:role/acmesvc-admin-ecr-publish-*", [iam])
 
@@ -2074,6 +2080,8 @@ test_violation_image_registry_usecase_boundary_shapes if {
 		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/acme*-admin/*", sprintf("%s:role/acme*-admin-ecr-publish-*", [iam])),
 		object.union(object.remove(service_publish_stmt(service_scope, service_principal), ["Action"]), {"NotAction": ["ecr:DeleteRepository"]}),
 		object.union(service_publish_stmt(service_scope, service_principal), {"NotResource": ecr_repositories}),
+		object.union(service_publish_stmt(service_scope, service_principal), {"Action": array.concat(service_push_actions, ["ecr:DeleteRepository"])}),
+		object.union(service_publish_stmt(service_scope, service_principal), {"Action": array.slice(service_push_actions, 1, 8)}),
 		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/*", sprintf("%s:role/tabp-admin-ecr-publish-*", [iam])),
 		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-dev/*", sprintf("%s:role/acmesvc-dev-ecr-publish-*", [iam])),
 		service_publish_stmt("arn:aws:ecr:eu-west-1:123456789012:repository/acmesvc-admin/*", service_principal),
