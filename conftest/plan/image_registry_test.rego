@@ -5,7 +5,6 @@ import data.plan.image_registry as p
 import data.plan.image_registry_fixture as real
 import data.plan.lib
 
-# 手で組んだ fixture は repository の module を1つだけ持つ。2つの module をそろえた入力は image_registry_fixture が持つ。
 one_module := [data.policy_plan.image_registry.repository_modules[0]]
 
 one_role := [data.policy_plan.publisher_trust.roles[0]]
@@ -621,7 +620,6 @@ test_violation_publisher_trust_roles_mismatch if {
 	}
 }
 
-# 追加の module の側だけの違反も、その address を名指して落とす。
 test_violation_project_module_only if {
 	rcs := [rc |
 		some r in real.resource_changes("no-op")
@@ -635,7 +633,7 @@ test_violation_project_module_only if {
 	}
 }
 
-# workload の root は project_repositories を省き、追加の module は展開されない。実際の宣言のまま、先頭の module だけの入力は通る。
+# project_repositories の省略を許すため、宣言を差し替えずに先頭の module だけの plan を通す。
 test_pass_first_module_only if {
 	every shape in real.shapes {
 		count(p.deny) == 0 with input as real.plan_of([rc | some rc in real.resource_changes(shape); not startswith(rc.address, project_prefix)])

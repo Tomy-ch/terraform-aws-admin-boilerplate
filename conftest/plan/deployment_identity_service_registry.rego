@@ -18,9 +18,8 @@ service_docs contains r if {
 	service_address(r.document.address)
 }
 
-# 所有の tag の対は、同じ module の4つの文書の条件に現れる <project>:registry-owner の対がただ1つであることから決める。契約の
-# parameter の値は role の ARN を含み、plan で決まらないので照らせない。値が払い出した token であることは、専用の接頭辞の照合
-# （PLAN-SRG-05）が repository の ARN の token と突き合わせる。
+# 払い出しの parameter は role の ARN を含み plan で値が決まらないため、同じ module の文書から所有の対を導く。PLAN-SRG-05 はその
+# 値を repository の ARN の token と照合する。
 owner_pairs(path, m) := {{"key": mm[2], "value": v} |
 	some r in service_docs
 	r.document.path == path
@@ -38,7 +37,6 @@ owner_pair(path, m) := pair if {
 	regex.match(`^[a-z0-9]{1,20}$`, pair.value)
 }
 
-# 払い出しの role を作る module（資源の role が在る module）。
 service_modules contains [c.path, module_of(c.rc.address)] if {
 	some c in lib.changes
 	regex.match(`^module\.deployment_identity[a-z_]*\.module\.github_oidc\.aws_iam_role\.service\["resource"\]$`, c.rc.address)
@@ -79,7 +77,6 @@ misplaced_provisioned contains [c.path, roots] if {
 	not lib.root_name(c.path) in roots
 }
 
-# 資源の role は、宣言した root のファイル（root が null なら入力のどこか）に、管理から外す変更のほかで在る。
 role_present(root, role) if {
 	some c in lib.changes
 	c.rc.address == role
@@ -116,7 +113,6 @@ ecr_statement(s) if {
 	startswith(a, "ecr:")
 }
 
-# 専用の範囲は <registry_project>-<env>/ の下（ADR-0003 決定7）。registry_project は所有の対の値と同じ。
 dedicated_arn(x, pair) if {
 	is_string(x)
 	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:ecr:[a-z0-9-]+:[0-9]{12}:repository/([a-z0-9]{1,20})-(dev|stg|prd|sandbox)/\*$`, x, 1)[0]
@@ -180,7 +176,7 @@ root_label(null) := ""
 
 root_label(root) := sprintf(" root %s の", [root]) if is_string(root)
 
-# 新規作成用の repository への Allow は、作成なら要求の所有の対を、それ以外は資源の所有の対を、払い出した key と value で持つ。
+# 作成と作成後の操作を同じ文に含める場合は、要求と資源の両方の所有条件を求める。
 deny contains msg if {
 	some [r, s, pair] in repository_allows
 	not create_only(s)
@@ -195,7 +191,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SRG-01] %s: %s の %s が、要求の所有の tag の対（aws:RequestTag/%s = %s）を条件にせずに repository の作成を許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), pair.key, pair.value])
 }
 
-# tag 付けは、要求と資源の両方の対を求める（要求の対だけでは、所有の対の無い既存の repository への後付けが通る）。
 deny contains msg if {
 	some [r, s, pair] in repository_allows
 	"ecr:tagresource" in lib.lower_all(s.Action)
@@ -216,7 +211,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SRG-03] %s: %s の %s が ecr:UntagResource を許します", [r.document.path, r.document.address, object.get(s, "Sid", "")])
 }
 
-# 各文書に、その role の Action（plan は読み取り、資源は読み取りと管理）がそろう。条件の形は PLAN-SRG-01・02 が見る。
+# 所有条件の形は PLAN-SRG-01・02 で検査する。
 deny contains msg if {
 	some r in service_docs
 	some want in allowed_actions(r.document.address)
@@ -230,7 +225,6 @@ allows_action(r, a) if {
 	a in lib.lower_all(s.Action)
 }
 
-# role ごとに許す Action（plan は読み取りだけ）と、払い出した接頭辞の範囲に限る。
 deny contains msg if {
 	some [r, s, _] in repository_allows
 	some a in lib.lower_all(s.Action)

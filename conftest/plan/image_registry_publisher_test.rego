@@ -4,7 +4,6 @@ import data.plan.fixture
 import data.plan.image_registry_fixture as real
 import data.plan.image_registry_publisher as p
 
-# 手で組んだ fixture は repository の module を1つだけ持つ。2つの module をそろえた入力は image_registry_fixture が持つ。
 one_module := [data.policy_plan.image_registry.repository_modules[0]]
 
 prefix := "module.image_registry.module.repository[\"api\"]"

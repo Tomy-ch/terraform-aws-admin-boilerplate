@@ -14,8 +14,8 @@ declared_keys := ["repository", "lifecycle_policy", "repository_policy", "key_po
 
 declared := [a | some k in declared_keys; a := cfg[k]]
 
-# 宣言の address は repository_modules の先頭の module の下に書き、同じ形のほかの module（provider の別名ごとに分けた呼び出し。
-# image-registry/ADR-0201 決定4）にも当てる。鍵の Key Policy のように先頭の module の下に無い address は、そのまま照らす。
+# repository の宣言は repository_modules の先頭の module の下に書く。先頭が変わると、ほかの module へ展開できなくなる。共有鍵の
+# Key Policy は宣言した address のまま照合する（provider の別名ごとに分けた呼び出し。image-registry/ADR-0201 決定4）。
 default modules := []
 
 modules := cfg.repository_modules if well_formed_modules(cfg.repository_modules)
@@ -89,8 +89,6 @@ deny contains msg if {
 	msg := "[PLAN-ECR-00] 宣言 data.policy_plan.image_registry.repository_modules が無いか、1件以上の文字列の配列ではありません"
 }
 
-# repository の module の下の宣言（鍵の Key Policy のほか）は、一覧の先頭の module の下に書く。順序を入れ替えるか先頭の module を
-# 外すと、宣言がほかの module へ展開されなくなる。
 deny contains msg if {
 	well_formed_modules(cfg.repository_modules)
 	some d in array.concat([cfg[k] | some k in declared_keys; k != "key_policy"], [cfg.publisher[k] | some k in ["role", "policy", "policies_exclusive", "attachments_exclusive"]])
@@ -99,7 +97,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ECR-00] 宣言 %s が、data.policy_plan.image_registry.repository_modules の先頭の module（%s）の下にありません", [d, modules[0]])
 }
 
-# push の role の信頼条件の対象（publisher_trust.roles）は、push の role の宣言をすべての module に当てたものと同じ。
 deny contains msg if {
 	well_formed_modules(cfg.repository_modules)
 	is_string(cfg.publisher.role)
@@ -108,7 +105,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ECR-00] 宣言 data.policy_plan.publisher_trust.roles %v が、push の role をすべての repository の module に当てたもの %v と一致しません", [got, variants(cfg.publisher.role)])
 }
 
-# 宣言した module の外の repository は、どの規則にも入らない（module の改名で検査が外れる）。
 deny contains msg if {
 	some m in managed
 	m.rc.type == "aws_ecr_repository"
@@ -116,7 +112,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-ECR-00] %s: %s が、宣言した repository（%v）のどれでもありません。address が変わったなら data.policy_plan.image_registry を直してください", [m.path, m.rc.address, variants(cfg.repository)])
 }
 
-# 入力に在る repository の module ごとに、宣言した address がそろって入力に在る。
 deny contains msg if {
 	some d in declared
 	some address in present_variants(d)

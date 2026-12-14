@@ -10,7 +10,6 @@ account := "123456789012"
 
 repository_module := "module.image_registry.module.repository[\"app\"]"
 
-# ほかの token の repository は、provider の別名ごとに分けた module に在る（image-registry/ADR-0201 決定4）。
 project_repository_module := "module.image_registry.module.project_repository[\"svc/api\"]"
 
 kms_module := "module.image_registry.module.kms"
@@ -112,7 +111,6 @@ key_document(shape) := json.marshal({"Version": "2012-10-17", "Statement": [
 ]})
 
 # 各 resource は、書く値（written）と、作成で決まらない computed な値（computed）と、書かない欄の読み戻しの値（unwritten）を持つ。
-# repository_resources は、repository の module の instance 1つの resource です。
 repository_resources(module, n, role) := [
 	{
 		"address": sprintf("%s.aws_ecr_repository.this", [module]),

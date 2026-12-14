@@ -54,8 +54,6 @@ locals {
   }
   # 作成後の鍵の側の許可は、鍵の4条件と所有の tag の対を持つ鍵に限る。この対の後付けは作成の要求に限る（TagResource は要求と資源の
   # 両方の対を求める）。tag の key の集合は閉じない（受け側の共通の tag と一緒に送れる）。
-  # 新規の範囲の repository の所有条件（deployment-identity/ADR-0003 決定4）。作成は要求の対、作成の要求に伴う tag 付けは要求と
-  # 資源の両方の対、作成後の操作は資源の対。所有の対を持たない既存の repository への後付けは、資源の対を求めることで拒まれる。
   service_registry_repo_request = { "aws:RequestTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value }
   service_registry_owned_repo   = { "ecr:ResourceTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value }
 
@@ -78,7 +76,7 @@ locals {
   ]
   service_registry_manage = [
     { Sid = "CreateServiceRepositories", Effect = "Allow", Action = "ecr:CreateRepository", Resource = local.service_registry_repo_arn, Condition = { StringEquals = local.service_registry_repo_request } },
-    # 所有の対を持つ repository に同じ対を含む要求なら、作成の後の tag の更新も通る。共通の tag だけの要求は通らない。
+    # 既存 repository の tag の更新でも、要求に資源と同じ所有の対を含める。共通の tag だけの更新は拒む（deployment-identity/ADR-0003 決定4）。
     { Sid = "TagServiceRepositories", Effect = "Allow", Action = "ecr:TagResource", Resource = local.service_registry_repo_arn, Condition = { StringEquals = merge(local.service_registry_repo_request, local.service_registry_owned_repo) } },
     {
       Sid    = "ManageServiceRepositories"

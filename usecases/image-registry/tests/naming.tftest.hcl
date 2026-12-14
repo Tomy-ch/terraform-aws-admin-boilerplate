@@ -150,7 +150,6 @@ run "key_uses_shared_key_provider" {
     error_message = "project の repository とほかの token の repository が、同じ1本の鍵で暗号化されていません。"
   }
 
-  # project の repository 本体は aws.repository、ほかの token の repository 本体は aws.project_repository で作る（決定4）。
   assert {
     condition     = output.repositories["api"].url == "repository-provider.example" && output.project_repositories["svc"]["api"].url == "project-repository-provider.example"
     error_message = "repository 本体が、project の分は aws.repository、ほかの token の分は aws.project_repository で作られていません。"

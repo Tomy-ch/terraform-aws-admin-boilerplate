@@ -820,7 +820,6 @@ run "service_ci_roles" {
     error_message = "サービス基盤の CI の role に、その役割の boundary が付いていません。"
   }
 
-  # どの boundary も、本リポジトリの3つの Bucket とその object と2本の鍵、CI の role と policy、OIDC provider、break-glass と、統制の操作と boundary の解除を拒む。
   assert {
     condition = alltrue([for _, b in aws_iam_policy.service_boundary : alltrue([for a in [
       "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an/*",

@@ -4,7 +4,6 @@ import data.plan.fixture
 import data.plan.image_registry_fixture as real
 import data.plan.publisher_trust as p
 
-# 手で組んだ fixture は push の role を1つだけ持つ。2つの module の role をそろえた入力は image_registry_fixture が持つ。
 one_role := [data.policy_plan.publisher_trust.roles[0]]
 
 provider_arn := "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
@@ -109,7 +108,6 @@ test_violation_real_plan_declared_role_absent if {
 	}
 }
 
-# 追加の module が展開されない入力では、その role を求めない。展開されていれば求める。
 test_pass_first_module_only if {
 	count(p.deny) == 0 with input as real.plan_of([rc | some rc in real.resource_changes("create"); not contains(rc.address, "module.project_repository[")])
 }

@@ -1,8 +1,7 @@
 locals {
   name_prefix = "${var.project}-${var.env}"
 
-  repositories = { for k, v in var.repositories : k => merge(v, { name_prefix = local.name_prefix, name = k }) }
-  # ほかの token の分は "<token>/<論理名>" のキーで区別する（論理名は / を含めない）。
+  repositories         = { for k, v in var.repositories : k => merge(v, { name_prefix = local.name_prefix, name = k }) }
   project_repositories = merge([for t, rs in var.project_repositories : { for k, v in rs : "${t}/${k}" => merge(v, { name_prefix = "${t}-${var.env}", name = k }) }]...)
 }
 
@@ -18,8 +17,7 @@ module "kms" {
   }
 }
 
-# project の repository は aws.repository、ほかの token の repository は aws.project_repository で作る（決定4）。所有の tag の対を
-# 足すかは呼び手が別名ごとに決めるので、2つの呼び出しに分ける。
+# 呼び手が別名ごとに所有の tag の対を付け分けられるよう、module の呼び出しを分ける（image-registry/ADR-0201 決定4）。
 module "repository" {
   source   = "./internal/repository"
   for_each = local.repositories

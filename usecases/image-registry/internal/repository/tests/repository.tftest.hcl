@@ -162,8 +162,6 @@ run "lifecycle_follows_retained_images" {
   }
 }
 
-# repository 本体だけを別名 aws.repository で作り、lifecycle・policy と push の role は通常の provider で作る
-# （image-registry/ADR-0201 決定4）。mock の値は provider ごとに違う。
 run "provider_assignment" {
   command = apply
 
@@ -182,8 +180,7 @@ run "provider_assignment" {
     error_message = "repository の lifecycle・policy か push の role とその inline policy が、通常の provider で作られていません。"
   }
 
-  # 排他の2つの resource は computed な値を持たず、mock の値で provider を見分けられないので、別名を使う定義が repository 本体の1つ
-  # だけであることを構成の本文で見る。
+  # 排他の2つの resource は、provider を誤って変えても computed な値による照合をすり抜ける。
   assert {
     condition     = length(aws_iam_role_policies_exclusive.publisher.policy_names) == 1 && length(regexall("provider\\s*=", join("\n", [for f in fileset(".", "*.tf") : file(f)]))) == 1 && length(regexall("resource \"aws_ecr_repository\" \"this\" \\{\\s*provider\\s*=\\s*aws\\.repository", join("\n", [for f in fileset(".", "*.tf") : file(f)]))) == 1
     error_message = "この module で provider を名指す定義が、aws.repository を使う repository 本体の1つだけではありません。"

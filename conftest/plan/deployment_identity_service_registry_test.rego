@@ -38,7 +38,6 @@ base := [role]
 
 good_docs := [doc(resource_role, [read, create, tag, manage]), doc(resource_boundary, [read, create, tag, manage]), doc(plan_role, [read]), doc(plan_boundary, [read])]
 
-# docs を、good_docs の同じ address の文書と入れ替える。
 with_docs(docs) := array.concat(array.concat(base, docs), [d | some d in good_docs; not d.address in {x.address | some x in docs}])
 
 msgs(rcs) := result if {
@@ -51,14 +50,12 @@ test_pass_owned_statements if {
 	count(msgs(array.concat(base, good_docs))) == 0
 }
 
-# 本リポジトリの role と、サービス基盤のほかの role（backend・unlock）は見ない。
 test_pass_other_addresses if {
 	other := doc(sprintf(`%saws_iam_role_policy.this["apply"]`, [m]), [object.remove(read, ["Condition"])])
 	backend := doc(sprintf(`%saws_iam_role_policy.service["backend"]`, [m]), [object.remove(read, ["Condition"])])
 	count(msgs(array.concat(array.concat(base, good_docs), [other, backend]))) == 0
 }
 
-# 払い出しの role を作らない入力（provision_service が false）では、何も求めない。
 test_pass_not_provisioned if {
 	count(msgs([fixture.role_policy([fixture.allow("s3:GetObject")])])) == 0
 }
@@ -92,7 +89,6 @@ test_violation_unconditioned_read_and_manage if {
 	count(ids(msgs(with_docs([doc(plan_role, [object.remove(read, ["Condition"])])])), "[PLAN-SRG-01]")) == 1
 }
 
-# 条件は、所有の対の key と value に完全に一致する。
 test_violation_wrong_condition_keys if {
 	every s in [
 		json.patch(read, [{"op": "replace", "path": "/Condition/StringEquals", "value": req}]),
@@ -135,7 +131,6 @@ test_violation_missing_create_or_tag if {
 	}
 }
 
-# plan の role は読み取りだけ。資源の role も、決めた Action の外（wildcard を含む）を許さない。
 test_violation_action_outside_role if {
 	every c in [
 		[plan_role, create],
@@ -163,7 +158,6 @@ test_violation_resource_outside_prefix if {
 provisioned_key := {"address": "module.state_backend_dev.module.service_backend.aws_kms_key.state", "type": "aws_kms_key", "change": {"actions": ["create"], "after": {"description": "state"}, "after_unknown": {}}}
 
 # 払い出しの state の module がある instance で、資源の role と4つの文書がそろって照合から外れると、ほかの規則はどれも黙る。
-# instance の対応と role を置く root（deployment-identity）は state_backend.instances の宣言から取る。
 role_absent := sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %saws_iam_role.service[\"resource\"] が root deployment-identity の入力にありません。address が変わったならこの Policy を直してください", [m])
 
 sb_file(rcs) := {"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": rcs}}
@@ -211,7 +205,6 @@ test_violation_document_unreadable if {
 	}
 }
 
-# 各文書から role の Action を1つずつ外すと、その address と Action を名指して落とす。
 test_violation_role_action_absent if {
 	every c in [
 		[plan_role, [object.union(read, {"Action": ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy"]})], "ecr:listtagsforresource"],
@@ -224,7 +217,6 @@ test_violation_role_action_absent if {
 	}
 }
 
-# 1文だけを崩すと、その文の Sid と崩した値を名指す1件だけが出る。
 test_violation_messages_name_the_statement if {
 	ms := msgs(with_docs([doc(resource_role, [read, create, tag, object.remove(manage, ["Condition"])])]))
 	ids(ms, "[PLAN-SRG-01]") == {sprintf("[PLAN-SRG-01] p.json: %s の ManageServiceRepositories が、資源の所有の tag の対（ecr:ResourceTag/tabp:registry-owner = acmesvc）を条件にせずに repository への操作を許します", [resource_role])}
@@ -249,8 +241,7 @@ test_violation_create_in_manage_statement if {
 	ids(msgs(with_docs([doc(resource_role, [read, tag, moved])])), "[PLAN-SRG-01]") == {sprintf("[PLAN-SRG-01] p.json: %s の ManageServiceRepositories が、要求の所有の tag の対（aws:RequestTag/tabp:registry-owner = acmesvc）を条件にせずに repository の作成を許します", [resource_role])}
 }
 
-# 所有の値は token の形（英小文字と数字の1〜20文字）に限り、ARN の token と文字列で比べる。正規表現の特殊文字を含む値で
-# 別の token に当たらない。
+# 所有の値を正規表現に埋め込むと、特殊文字を含む値が別の token に一致しうる。
 test_violation_owner_value_not_token if {
 	rq := {"aws:RequestTag/tabp:registry-owner": "acme.svc"}
 	rs := {"ecr:ResourceTag/tabp:registry-owner": "acme.svc"}
@@ -266,14 +257,12 @@ test_violation_owner_value_not_token if {
 	count(ids(msgs(array.concat(array.concat(base, docs), plan_docs)), "[PLAN-SRG-00]")) == 4
 }
 
-# ECR の Action を持つ Allow は、Resource を持たなければ必須の権限を満たさない。
 test_violation_ecr_statement_without_resource if {
 	every bare in [object.remove(create, ["Resource"]), object.union(create, {"Resource": []})] {
 		ids(msgs(with_docs([doc(resource_role, [read, tag, manage, bare])])), "[PLAN-SRG-05]") == {sprintf("[PLAN-SRG-05] p.json: %s の CreateServiceRepositories が、Resource を持たずに ECR の操作を許します", [resource_role])}
 	}
 }
 
-# 払い出しの state の module と資源の role をそろって管理から外す入力は求めない。role だけを外せば落とす。
 test_forget_provisioned_with_role if {
 	forgotten_key := object.union(provisioned_key, {"change": {"actions": ["forget"]}})
 	forgotten_role := object.union(role, {"change": {"actions": ["forget"]}})
@@ -283,13 +272,11 @@ test_forget_provisioned_with_role if {
 	role_absent in only_role
 }
 
-# 宣言した instance の払い出しの state の module が、宣言した root と違うファイルに在れば落とす。
 test_violation_provisioned_in_other_root if {
 	ms := ids(p.deny, "[PLAN-SRG-00]") with input as [sb_file([]), di_file(array.concat([provisioned_key], array.concat(base, good_docs)))]
 	ms == {`[PLAN-SRG-00] deployment-identity.json: 払い出しの state の module が、state_backend.instances が宣言する root（{"state-backend"}）と違うファイルに在ります`}
 }
 
-# 正規の instance（env の identity root）は、入力のどこかに資源の role を求める。
 canonical_key := object.union(provisioned_key, {"address": "module.state_backend.module.service_backend.aws_kms_key.state"})
 
 canonical_role := `module.deployment_identity.module.github_oidc.aws_iam_role.service["resource"]`
