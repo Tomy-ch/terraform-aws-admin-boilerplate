@@ -25,9 +25,10 @@ module "image_registry" {
   } }
 
   # 検証の role は IAM の OIDC provider を読めないので、ARN は partition とアカウントから組む。
-  github_oidc_provider_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
-  registry_manager_role_arn = var.integration_role_arn
-  permissions_boundary_arn  = var.permissions_boundary_arn
+  github_oidc_provider_arn             = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
+  registry_manager_role_arn            = var.integration_role_arn
+  permissions_boundary_arn             = var.permissions_boundary_arn
+  repository_permissions_boundary_arns = { for k in ["api", "worker"] : k => var.permissions_boundary_arn }
 }
 
 # ユースケースの公開 output は鍵を返さない。
