@@ -98,7 +98,7 @@ type retryEvidence struct {
 	Denials []retryDenial `json:"denials"`
 	// Pending は、初回の plan の作成と更新のうち、初回の apply が着手しなかったものと拒まれたものの address。
 	Pending []string `json:"pending"`
-	// Created は、初回の apply が作成を1回だけ完了した address と、その hook の id_value（aws_iam_policy では ARN）。
+	// Created は、初回の plan で作る管理 policy のうち、完了の記録が plan に合うものの address と ARN（retryCreated）。
 	Created map[string]string `json:"created"`
 }
 
@@ -303,12 +303,16 @@ func hookOnce(hooks []applyHook, action string) (applyHook, bool) {
 	return found[0], true
 }
 
-// created は、作成を1回だけ完了した address と、その id_value を返します。置換（delete と create）では create の側を読む。
-func (ev applyEvents) created() map[string]string {
+// retryCreated は、初回の plan で管理 policy を作る変更（作成か置換）のうち、完了の記録が plan の actions に合う
+// （retryCreateRecord）ものの address と、作成の完了の id_value（ARN）を返します。
+func retryCreated(plan retryPlan, ev applyEvents) map[string]string {
 	ids := map[string]string{}
-	for address, hooks := range ev.Completed {
-		if h, ok := hookOnce(hooks, "create"); ok {
-			ids[address] = h.ID
+	for _, rc := range plan.ResourceChanges {
+		if !retryCreatesPolicy(rc) {
+			continue
+		}
+		if h, ok := retryCreateRecord(rc, ev.Completed[rc.Address]); ok && strings.HasPrefix(h.ID, "arn:") {
+			ids[rc.Address] = h.ID
 		}
 	}
 
@@ -456,7 +460,7 @@ func retryEligible(s ciState, first, stream []byte) (retryEvidence, string) {
 	if len(ev.Errored) != len(ev.Denies) {
 		return retryEvidence{}, "拒否と失敗した resource の数が合いません"
 	}
-	evidence := retryEvidence{Grants: grants, Created: ev.created()}
+	evidence := retryEvidence{Grants: grants, Created: retryCreated(plan, ev)}
 	denied := map[string]bool{}
 	for _, deny := range ev.Denies {
 		if deny.Address == "" || denied[deny.Address] {
@@ -584,7 +588,7 @@ func retryAttachGrant(plan retryPlan, state map[string]retryStateResource, ev ap
 }
 
 // retryAttachedBefore は、付与 g の role と ARN の組が初回の prior_state に既にあれば、prior_state のその ARN の管理 policy
-// の本文を g の変更前の本文にします。組があるのに本文を1つに決められなければ理由を返す。
+// の本文を g の変更前の本文にします。組があるのに本文を1つに決められないか、本文が空なら理由を返す。
 func retryAttachedBefore(state map[string]retryStateResource, g retryGrant) (retryGrant, bool, string) {
 	if len(roleHasPolicy(state, g.Role, g.PolicyARN)) == 0 {
 		return g, true, ""
@@ -594,7 +598,7 @@ func retryAttachedBefore(state map[string]retryStateResource, g retryGrant) (ret
 		return retryGrant{}, false, "既に付いている管理 policy の変更前の本文を決められません"
 	}
 	before, ok := state[policies[0]].Values["policy"].(string)
-	if !ok {
+	if !ok || strings.TrimSpace(before) == "" {
 		return retryGrant{}, false, "既に付いている管理 policy の変更前の本文を決められません"
 	}
 	g.Before = before
@@ -606,22 +610,21 @@ func retryAttachedBefore(state map[string]retryStateResource, g retryGrant) (ret
 // 作成は作成の完了1つだけ、削除が先の置換は削除と作成の完了がこの順に1つずつ、作成が先の置換は作成の完了と、続く削除の
 // 完了（初回の apply が届いていなければ無い）に限る。外れれば false。
 func retryCreateRecord(c retryChange, hooks []applyHook) (applyHook, bool) {
-	actions := make([]string, 0, len(hooks))
+	got := make([]string, 0, len(hooks))
 	for _, h := range hooks {
-		actions = append(actions, h.Action)
+		got = append(got, h.Action)
 	}
-	got := strings.Join(actions, ",")
 	switch c.actions() {
 	case "create":
-		if got == "create" {
+		if slices.Equal(got, []string{"create"}) {
 			return hooks[0], true
 		}
 	case "delete,create":
-		if got == "delete,create" {
+		if slices.Equal(got, []string{"delete", "create"}) {
 			return hooks[1], true
 		}
 	case "create,delete":
-		if got == "create" || got == "create,delete" {
+		if slices.Equal(got, []string{"create"}) || slices.Equal(got, []string{"create", "delete"}) {
 			return hooks[0], true
 		}
 	}
@@ -1004,6 +1007,9 @@ func retryDirectRef(dir, resource, attr, key string) (string, bool) {
 	blocks := 0
 	var expr hclsyntax.Expression
 	for _, e := range entries {
+		if terraformIgnores(e.Name()) {
+			continue
+		}
 		if retryUnreadableConfig(e) {
 			return "", false
 		}
@@ -1037,6 +1043,12 @@ func retryDirectRef(dir, resource, attr, key string) (string, bool) {
 	}
 
 	return directPolicyARN(expr, key)
+}
+
+// terraformIgnores は、Terraform が module のディレクトリで構成として読まない名前（先頭が `.`、末尾が `~`、`#` で囲んだ
+// もの）かを返します。
+func terraformIgnores(name string) bool {
+	return strings.HasPrefix(name, ".") || strings.HasSuffix(name, "~") || (strings.HasPrefix(name, "#") && strings.HasSuffix(name, "#"))
 }
 
 // retryUnreadableConfig は、module のディレクトリの項目 e が、retryDirectRef が読まないのに Terraform が構成として読む
@@ -1521,7 +1533,7 @@ func retryValuesKept(p1 retryPlan, ev retryEvidence, state map[string]retryState
 		_, in1 := rc1.Change.After[k]
 		_, in2 := rc2.Change.After[k]
 		switch unknown1, unknown2 := u1[k] == true, u2[k] == true; {
-		case configured && retryConfiguredUnknown(expr, u2[k]):
+		case configured && retryConfiguredUnknown(expr, u2[k], false):
 			return "2回目の plan に、構成の書き込みの値で決まらないものがあります"
 		case unknown1 && unknown2:
 		case unknown1:
@@ -1553,10 +1565,13 @@ func retryValuesKept(p1 retryPlan, ev retryEvidence, state map[string]retryState
 }
 
 // retryConfiguredUnknown は、構成の式 expr（引数の式か、入れ子の block の引数ごとの式）で書いた位置のうち、未確定の位置 u
-// で未確定のものがあるかを返します。引数の式（`constant_value` か `references` を持つ object）はその下のどこかが未確定なら
-// 当たり、block は式を書いた子の鍵だけを辿る。block の配列は要素の数が after と同じときだけ添字で対応させる。形を読めない
-// 式と、block 全体の未確定は、未確定が残る限り当たる側に倒す。
-func retryConfiguredUnknown(expr json.RawMessage, u any) bool {
+// で未確定のものがあるかを返します。block は、配列の要素か、block の中の値として現れたときだけ block と読む（block が
+// true）。引数の式（`constant_value` か `references` を持つ object）はその下のどこかが未確定なら当たる。中身の無い object は、
+// 配列の要素なら引数を書いていない block、それ以外なら式を書いた引数（関数だけの式も同じ形になる）と区別できないので、
+// 未確定が残る限り当たる。block は式を書いた子の鍵だけを辿る。block の配列は set でも順が plan と一致する保証が無いので、
+// 要素を添字で対応させず、after の各要素の未確定を、どの構成の要素の式とも照らし、どれかで当たれば当たる。要素の数が違う、
+// 形を読めない式、block 全体の未確定は、未確定が残る限り当たる側に倒す。
+func retryConfiguredUnknown(expr json.RawMessage, u any, block bool) bool {
 	if !retryHasUnknown(u) {
 		return false
 	}
@@ -1566,9 +1581,11 @@ func retryConfiguredUnknown(expr json.RawMessage, u any) bool {
 		if !ok || len(items) != len(blocks) {
 			return true
 		}
-		for i, b := range blocks {
-			if retryConfiguredUnknown(b, items[i]) {
-				return true
+		for _, item := range items {
+			for _, b := range blocks {
+				if retryConfiguredUnknown(b, item, true) {
+					return true
+				}
 			}
 		}
 
@@ -1581,11 +1598,11 @@ func retryConfiguredUnknown(expr json.RawMessage, u any) bool {
 	_, constant := object["constant_value"]
 	_, references := object["references"]
 	children, isMap := u.(map[string]any)
-	if constant || references || !isMap {
+	if constant || references || !isMap || (len(object) == 0 && !block) {
 		return true
 	}
 	for k, child := range children {
-		if sub, ok := object[k]; ok && retryConfiguredUnknown(sub, child) {
+		if sub, ok := object[k]; ok && retryConfiguredUnknown(sub, child, false) {
 			return true
 		}
 	}
