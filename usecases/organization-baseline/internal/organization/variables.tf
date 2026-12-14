@@ -49,3 +49,14 @@ variable "used_regions" {
     error_message = "used_regions は空にできません。"
   }
 }
+
+variable "policy_attach_role_arn" {
+  description = "組織の policy を付け外す管理アカウントの CI の role の ARN。その付け外しの権限を role に付けた後に決まる。付けの作成をこの値の後に置く。"
+  type        = string
+  nullable    = false
+
+  validation {
+    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", var.policy_attach_role_arn))
+    error_message = "policy_attach_role_arn は IAM の role の ARN にしてください。"
+  }
+}
