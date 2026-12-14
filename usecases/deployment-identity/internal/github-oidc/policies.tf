@@ -86,6 +86,13 @@ locals {
   # audit-evidence の読み取り。log-archive の plan と apply の role に付ける（決定17）。
   audit_evidence_read_policy_name = "${var.name_prefix}-ci-apply-audit-evidence-read"
   audit_evidence_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.audit_evidence_read_policy_name}"] : a if local.object_lock_configurable]
+  # GuardDuty の受けの Bucket の複製の alarm の完全な ARN の管理と読み取り（決定13・17）。log-archive で、identity root 側の finding の
+  # 所属アカウントの集合が空でないときだけ作る。CI の policy の名前の一覧（ci_policy_arns）には、log-archive で常に載せる。
+  guardduty_alarm_policies          = local.object_lock_configurable && length(local.audit_evidence_sources.guardduty_finding_account_ids) > 0
+  audit_evidence_2_policy_name      = "${var.name_prefix}-ci-apply-audit-evidence-2"
+  audit_evidence_2_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.audit_evidence_2_policy_name}"] : a if local.guardduty_alarm_policies]
+  audit_evidence_read_2_policy_name = "${var.name_prefix}-ci-apply-audit-evidence-read-2"
+  audit_evidence_read_2_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.audit_evidence_read_2_policy_name}"] : a if local.guardduty_alarm_policies]
   # image-registry の管理と読み取り（決定13・17）。
   image_registry_policy_name      = "${var.name_prefix}-ci-apply-image-registry"
   image_registry_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_policy_name}"] : a if local.image_registry_policies]
@@ -168,6 +175,7 @@ locals {
     local.security_tooling_read_policy_arns,
     local.audit_evidence_policy_arns,
     local.audit_evidence_read_policy_arns,
+    [for n in [local.audit_evidence_2_policy_name, local.audit_evidence_read_2_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.object_lock_configurable],
     [for n in [local.image_registry_policy_name, local.image_registry_read_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.image_registry],
     local.service_read_policy_arns,
     local.replica_policy_arns.integration,
@@ -284,8 +292,8 @@ locals {
 
   managed_policy_arns = {
     apply_identity = concat(local.apply_identity_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_3_policy_arns : [], local.ec2_report ? local.governance_4_policy_arns : [], local.service_read_policy_arns)
-    apply          = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns)
-    plan           = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_read_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_read_2_policy_arns : [], local.service_read_policy_arns)
+    apply          = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_2_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns)
+    plan           = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_read_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_read_2_policy_arns : [], local.service_read_policy_arns)
     integration    = local.replica_policy_arns.integration
     cleanup        = local.replica_policy_arns.cleanup
   }
@@ -808,6 +816,19 @@ locals {
     { Sid = "ReadAuditEvidenceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["audit-evidence"] },
     { Sid = "ReadGuardDutyFolders", Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectTagging"], Resource = local.audit_evidence_folder_arn, Condition = local.own_account_bucket_condition },
   ]
+  # GuardDuty の受けの Bucket の複製の alarm は、identity root 側の finding の所属アカウントの ID ごとに2つ（audit-evidence/ADR-0106）。
+  # ARN の account と region は log-archive のもので、所属アカウントの ID は alarm の名前に入る（決定13・15）。
+  guardduty_alarm_arns = [for x in flatten([
+    for a in sort(tolist(local.audit_evidence_sources.guardduty_finding_account_ids)) : [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-${a}-${k}"]
+  ]) : "${local.alarm_arn_prefix}:${x}" if local.guardduty_alarm_policies]
+  audit_evidence_2_document = {
+    Version   = "2012-10-17"
+    Statement = [{ Sid = "ManageGuardDutyReplicationAlarmArns", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.guardduty_alarm_arns }]
+  }
+  audit_evidence_read_2_document = {
+    Version   = "2012-10-17"
+    Statement = [{ Sid = "ReadGuardDutyReplicationAlarmArns", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.guardduty_alarm_arns }]
+  }
 
   # ECR の repository と、その lifecycle policy・repository policy（決定13・18）。置かれるのは provider の region だけ。repository の
   # 削除と tag の書き込みは与えない。push の role は inline policy だけを持ち、どのサービスにも渡さないので、customer managed
@@ -1554,7 +1575,7 @@ locals {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = local.role_arns.apply
-      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns) } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_2_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns) } }
     },
     # plan の role は workload の読み取りを apply の role と、統制の読み取りを apply-identity の role と同じ policy で受ける（決定7・17）。
     {
@@ -1562,7 +1583,7 @@ locals {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = local.role_arns.plan
-      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_read_policy_arns, local.shared_read_policy_arns) } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_read_policy_arns, local.shared_read_policy_arns) } }
     },
   ]
   # 検証の role と掃除の role への付与は、role ごとの文に分ける。検証の role の policy を掃除の role に付けられないようにする。
