@@ -191,7 +191,7 @@ replace(rcs, rc) := array.concat([x | some x in rcs; x.address != rc.address], [
 reader_decl := {"fixed": {"p": "222222222222"}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "key": "security", "roots": ["log-archive-workload"]}, "optional_roots": ["p", "log-archive-workload"]}
 
 # finding のアカウントの期待。委任管理者 444444444444 とメンバー 666666666666。
-findings_decl := {"fixed": {"p": ["444444444444", "666666666666"]}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"]}}
+findings_decl := {"fixed": {"p": ["444444444444", "666666666666"]}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"], "retired_envs": {"log-archive-workload": []}}}
 
 policy_data := {"audit_evidence": decl, "audit_evidence_reader": reader_decl, "audit_evidence_guardduty_findings": findings_decl}
 
@@ -1335,6 +1335,9 @@ test_violation_vault_replication_deny_without_member_prefix if {
 # object.union は入れ子を混ぜるので、宣言を外してから足す。
 with_findings_decl(d) := object.union(object.remove(policy_data, ["audit_evidence_guardduty_findings"]), {"audit_evidence_guardduty_findings": d})
 
+# object.union は入れ子を混ぜるので、retired_envs は差し替える。
+with_retired_envs(v) := json.patch(findings_decl, [{"op": "replace", "path": "/shared/retired_envs", "value": v}])
+
 # 期待の集合が読めなければ、4箇所が揃っていても落とす。
 test_violation_guardduty_findings_declaration if {
 	every d in [
@@ -1342,6 +1345,14 @@ test_violation_guardduty_findings_declaration if {
 		{"fixed": {"p": []}, "shared": findings_decl.shared},
 		{"fixed": {"p": ["4444"]}, "shared": findings_decl.shared},
 		{"fixed": {"p": ["444444444444"]}},
+		{"fixed": findings_decl.fixed, "shared": object.remove(findings_decl.shared, ["retired_envs"])},
+		with_retired_envs({}),
+		with_retired_envs({"other": []}),
+		with_retired_envs({"log-archive-workload": [], "other": []}),
+		with_retired_envs({"log-archive-workload": ["dev", "dev"]}),
+		with_retired_envs({"log-archive-workload": "dev"}),
+		with_retired_envs({"log-archive-workload": ["Dev"]}),
+		with_retired_envs([]),
 	] {
 		found := p.deny with input as fixture.plan(valid_full) with data.policy_plan as with_findings_decl(d)
 		some m in found
@@ -1899,6 +1910,111 @@ test_violation_guardduty_findings_from_shared_account_ids if {
 		some m in findings_msgs(findings_plan(valid_full, pair[0], pair[1]))
 		read_failure(m)
 	}
+}
+
+# 宣言 shared.retired_envs のその root の env は、共有の一覧に在っても期待の集合から外す。
+retired_policy_data(envs) := with_findings_decl(with_retired_envs({"log-archive-workload": envs}))
+
+retired_msgs(rcs, ids, management, envs) := [m |
+	some m in p.deny with input as findings_plan(rcs, json.marshal(ids), management) with data.policy_plan as retired_policy_data(envs)
+	contains(m, "[PLAN-AUDIT-07]")
+]
+
+# 複製の role の2つの Action を別の文にし、one だけの宛先を one_accounts、other だけの宛先を other_accounts にした inline policy。
+split_role_policy(one, one_accounts, other, other_accounts) := change(decl.guardduty_replication_role_policy, {"policy": json.marshal({"Version": "2012-10-17", "Statement": [
+	{"Sid": "ReadSourceBucket", "Effect": "Allow", "Action": ["s3:GetReplicationConfiguration", "s3:ListBucket"], "Resource": guardduty_arn},
+	{"Sid": "ReadSourceObjects", "Effect": "Allow", "Action": ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging"], "Resource": sprintf("%s/*", [guardduty_arn])},
+	{"Sid": "ReplicateGuardDutyOne", "Effect": "Allow", "Action": one, "Resource": gd_notresources(one_accounts)},
+	{"Sid": "ReplicateGuardDutyOther", "Effect": "Allow", "Action": other, "Resource": gd_notresources(other_accounts)},
+]})})
+
+# 鍵の複製の role の文を、Action ごとの2つの文にしたもの。
+split_key_policy(one, one_accounts, other, other_accounts) := key_policy([
+	key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]),
+	object.union(key_gd_replication(one_accounts), {"Sid": "RolesViaS3ReplicationWrite0", "Action": one}),
+	object.union(key_gd_replication(other_accounts), {"Sid": "RolesViaS3ReplicationWrite1", "Action": other}),
+])
+
+# 外した env の ID が1つの Action の宛先にだけ残れば、その Action を名指し、実際と期待の宛先を出して落とす。もう一方の Action は落とさない。
+test_violation_retired_id_left_in_one_action if {
+	two := ["444444444444", "666666666666"]
+	three := ["444444444444", "666666666666", "777777777777"]
+	every c in [
+		{"rc": split_role_policy("s3:ReplicateObject", two, "s3:ReplicateTags", three), "addr": decl.guardduty_replication_role_policy, "left": "s3:replicatetags", "kept": "s3:replicateobject", "what": "%s が %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+		{"rc": split_role_policy("s3:ReplicateTags", two, "s3:ReplicateObject", three), "addr": decl.guardduty_replication_role_policy, "left": "s3:replicateobject", "kept": "s3:replicatetags", "what": "%s が %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+		{"rc": split_key_policy("kms:Encrypt", two, "kms:GenerateDataKey", three), "addr": decl.key_policy, "left": "kms:generatedatakey", "kept": "kms:encrypt", "what": "%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+		{"rc": split_key_policy("kms:GenerateDataKey", two, "kms:Encrypt", three), "addr": decl.key_policy, "left": "kms:encrypt", "kept": "kms:generatedatakey", "what": "%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+	] {
+		found := retired_audit_msgs(replace(valid_full, c.rc), retired_ids, "666666666666", ["stg"])
+		found == [sprintf(concat("", ["[PLAN-AUDIT-07] ", c.what]), [c.addr, c.left, sort(gd_notresources(three)), sort(gd_notresources(two))])]
+		every m in found {
+			not contains(m, sprintf(" %s を許す", [c.kept]))
+		}
+	}
+
+	# 区別のための対: 2つの文がどちらも外した ID を持たなければ通る。
+	count(retired_audit_msgs(replace(valid_full, split_role_policy("s3:ReplicateObject", two, "s3:ReplicateTags", two)), retired_ids, "666666666666", ["stg"])) == 0
+	count(retired_audit_msgs(replace(valid_full, split_key_policy("kms:Encrypt", two, "kms:GenerateDataKey", two)), retired_ids, "666666666666", ["stg"])) == 0
+}
+
+# PLAN-AUDIT-06 と 07 の両方の診断（保管庫の複製の Deny は 06 が見る）。
+retired_audit_msgs(rcs, ids, management, envs) := [m |
+	some m in p.deny with input as findings_plan(rcs, json.marshal(ids), management) with data.policy_plan as retired_policy_data(envs)
+	regex.match(`^\[PLAN-AUDIT-0[67]\]`, m)
+]
+
+# 外した stg（777777777777）のほかは valid_full の期待（444444444444・666666666666）と一致する世界。
+retired_ids := {"security": "444444444444", "dev": "666666666666", "stg": "777777777777"}
+
+test_pass_guardduty_findings_without_retired_envs if {
+	count(retired_audit_msgs(valid_full, retired_ids, "666666666666", ["stg"])) == 0
+}
+
+# 異なる2つの env を外し、管理アカウントは共有の一覧に無い ID でも期待に足す。
+test_pass_guardduty_findings_without_two_retired_envs if {
+	ids := {"security": "444444444444", "dev": "777777777777", "stg": "888888888888"}
+	count(retired_audit_msgs(valid_full, ids, "666666666666", ["dev", "stg"])) == 0
+	count(retired_audit_msgs(valid_full, ids, "666666666666", ["stg", "dev"])) == 0
+}
+
+# 外した env の ID が、複製の role・鍵の複製の宛先・保管庫の複製の Deny の例外のどれか1つに残れば落とす。
+test_violation_retired_id_left_in_permissions if {
+	three := ["444444444444", "666666666666", "777777777777"]
+
+	role := retired_audit_msgs(replace(valid_full, guardduty_role_policy(three)), retired_ids, "666666666666", ["stg"])
+	some m1 in role
+	contains(m1, sprintf("[PLAN-AUDIT-07] %s が s3:replicateobject を許す宛先", [decl.guardduty_replication_role_policy]))
+	every m in role {
+		contains(m, sprintf("[PLAN-AUDIT-07] %s が s3:replicate", [decl.guardduty_replication_role_policy]))
+	}
+
+	key := retired_audit_msgs(replace(valid_full, valid_full_key(three)), retired_ids, "666666666666", ["stg"])
+	some m2 in key
+	contains(m2, sprintf("[PLAN-AUDIT-07] %s が複製の role", [decl.key_policy]))
+	every m in key {
+		contains(m, sprintf("[PLAN-AUDIT-07] %s が複製の role", [decl.key_policy]))
+	}
+
+	deny := json.patch(replication_deny(["222222222222"]), [{"op": "replace", "path": "/NotResource", "value": array.concat(replication_deny(["222222222222"]).NotResource, gd_notresources(three))}])
+	vault := retired_audit_msgs(replace(valid_full, bucket_policy(array.concat(denies, [deny, trail_write]))), retired_ids, "666666666666", ["stg"])
+	some m3 in vault
+	startswith(m3, "[PLAN-AUDIT-06] ")
+	contains(m3, "DenyReplicationOutsideLandings")
+	count(vault) == 1
+}
+
+test_violation_guardduty_findings_without_retired_envs if {
+	# 外した env の規則が残る（期待は security と管理アカウントの 444444444444 だけ）
+	some m1 in retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666"}, "444444444444", ["dev"])
+	contains(m1, "finding のアカウント [\"444444444444\"] のそれぞれについて")
+
+	# 外す env が共有の一覧に無ければ、期待を読まない
+	some m2 in retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666"}, "666666666666", ["prd"])
+	read_failure(m2)
+
+	# 委任管理者の env を外すと、期待の集合が委任管理者を含まない
+	some m3 in retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666"}, "666666666666", ["security"])
+	contains(m3, "委任管理者のアカウント 444444444444 を含みません")
 }
 
 test_violation_guardduty_key_destinations if {

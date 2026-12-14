@@ -118,6 +118,17 @@ variable "management_account_id" {
   }
 }
 
+variable "organization_id" {
+  description = "組織の ID。env が security のとき、security-tooling の boundary の、組織の trail の log stream の接頭辞に使う。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.env != "security" || var.organization_id != null
+    error_message = "organization_id は、env が security のとき必ず渡してください（組織の trail の log stream を限る）。"
+  }
+}
+
 variable "log_archive_account_id" {
   description = "log-archive のアカウントの ID。null なら、その鍵の DescribeKey と、security の GuardDuty の finding の書き出し先（log-archive の GuardDuty の受けの Bucket）の S3 の権限を与えない。"
   type        = string
@@ -190,4 +201,16 @@ variable "audit_evidence_sources" {
     guardduty_finding_account_ids = set(string)
   })
   default = null
+}
+
+variable "image_registry_repositories" {
+  description = "image-registry の repository の論理名の集合。repository と push の role の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。"
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
+  }
 }

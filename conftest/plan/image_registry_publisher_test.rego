@@ -4,6 +4,8 @@ import data.plan.fixture
 import data.plan.image_registry_fixture as real
 import data.plan.image_registry_publisher as p
 
+one_module := [data.policy_plan.image_registry.repository_modules[0]]
+
 prefix := "module.image_registry.module.repository[\"api\"]"
 
 repo_arn := "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/api"
@@ -14,10 +16,13 @@ rc(type, name, after) := {
 	"change": {"actions": ["create"], "after": after, "after_unknown": {}},
 }
 
-publish := {"Effect": "Allow", "Action": [
-	"ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImageScanFindings",
-	"ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart",
-], "Resource": repo_arn}
+publish := {
+	"Effect": "Allow", "Action": [
+		"ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImageScanFindings",
+		"ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart",
+	],
+	"Resource": repo_arn,
+}
 
 login := {"Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"}
 
@@ -60,7 +65,7 @@ base := [
 with_policy(statements) := fixture.plan(array.concat(base, [policy(statements)]))
 
 test_pass_publish_vocabulary if {
-	count(p.deny) == 0 with input as with_policy([publish, login])
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with input as with_policy([publish, login])
 }
 
 test_violation_declared_address_absent if {
@@ -149,7 +154,7 @@ with_publisher(after) := fixture.plan(array.concat([base[0], publisher(after)], 
 
 # role の ARN が plan で決まらないときは、partition とアカウントの一致を見ない。
 test_pass_boundary_with_unknown_role_arn if {
-	count(p.deny) == 0 with input as with_publisher(object.remove(valid_publisher, ["arn"]))
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with input as with_publisher(object.remove(valid_publisher, ["arn"]))
 }
 
 pub05 := sprintf("[PLAN-PUB-05] p.json: %s.aws_iam_role.publisher の permissions_boundary", [prefix])

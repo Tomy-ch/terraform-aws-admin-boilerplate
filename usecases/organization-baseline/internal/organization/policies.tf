@@ -360,7 +360,7 @@ locals {
     }
     # 中身は account-baseline が決める（account-baseline/ADR-0201）。
     deny-baseline-stop = {
-      description = "account-baseline のアカウント単位の安全側の設定を、CI の apply の role の外が止めることと変えることを拒む。Config の Action だけは、sandbox の Config の検証の role も外す。"
+      description = "account-baseline のアカウント単位の安全側の設定を、CI の apply の role の外が止めることと変えることを拒む。Config の Action だけは、sandbox の Config の検証の role も外す。既定の VPC と既定の subnet の作成は、どの主体にも拒む。"
       statements = [{
         Sid    = "DenyBaselineStop"
         Effect = "Deny"
@@ -401,6 +401,12 @@ locals {
         Condition = {
           ArnNotLike = { "aws:PrincipalArn" = concat(local.baseline_apply_role_patterns, [local.baseline_config_integration_role_arn]) }
         }
+        }, {
+        # 既定の VPC は消したまま置く。作り直しは CI の apply の role にも開けない（account-baseline/ADR-0106 決定4）。
+        Sid      = "DenyDefaultVpcCreation"
+        Effect   = "Deny"
+        Action   = ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"]
+        Resource = "*"
       }]
     }
     # 中身は audit-evidence が決める（audit-evidence/ADR-0105）。

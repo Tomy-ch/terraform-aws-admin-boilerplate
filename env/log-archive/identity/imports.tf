@@ -28,7 +28,6 @@ locals {
   }
   boundary_policy_arns = {
     "ops-notification" = "${local.iam_arn}:policy/${local.name_prefix}-ci-boundary-ops-notification"
-    "audit-evidence"   = "${local.iam_arn}:policy/${local.name_prefix}-ci-boundary-audit-evidence"
   }
   attachments = {
     manage               = "${local.role_names.apply_identity}/${local.policy_arns.manage}"

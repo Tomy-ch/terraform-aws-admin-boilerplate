@@ -11,9 +11,9 @@ management := "444444444444"
 
 owner := "arn:aws:cloudtrail:ap-northeast-1:444444444444:trail/tabp-organization"
 
-create := "arn:aws:cloudtrail:ap-northeast-1:*:trail/tabp-organization"
+create := owner
 
-keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "image_registry", "image_registry_read"]
+keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]
 
 address(k) := sprintf("%saws_iam_policy.%s[0]", [g, k])
 
@@ -97,7 +97,7 @@ test_pass_security if {
 
 test_pass_security_aws_cn if {
 	cn_owner := "arn:aws-cn:cloudtrail:cn-north-1:444444444444:trail/tabp-organization"
-	cn_create := "arn:aws-cn:cloudtrail:cn-north-1:*:trail/tabp-organization"
+	cn_create := cn_owner
 	statements := {
 		"security_tooling": [object.union(create_statement, {"Resource": cn_create}), object.union(manage_statement, {"Resource": cn_owner})],
 		"security_tooling_read": [object.union(read_statement, {"Resource": cn_owner}), describe_statement],
@@ -128,7 +128,7 @@ test_violation_decl_name_not_organization if {
 # 宣言と IAM の一致だけを検査すると、実際の trail と異なる名前を見逃す。
 test_violation_decl_differs_from_trail if {
 	other_owner := "arn:aws:cloudtrail:ap-northeast-1:444444444444:trail/other-organization"
-	other_create := "arn:aws:cloudtrail:ap-northeast-1:*:trail/other-organization"
+	other_create := other_owner
 	statements := {
 		"security_tooling": [object.union(create_statement, {"Resource": other_create}), object.union(manage_statement, {"Resource": other_owner})],
 		"security_tooling_read": [object.union(read_statement, {"Resource": other_owner}), describe_statement],
@@ -150,7 +150,7 @@ test_violation_trail_region_differs if {
 # 宣言と IAM の region の一致だけを検査すると、trail の home の region と異なっていても通る。
 test_violation_decl_and_policy_region_differ_from_trail if {
 	east_owner := "arn:aws:cloudtrail:us-east-1:444444444444:trail/tabp-organization"
-	east_create := "arn:aws:cloudtrail:us-east-1:*:trail/tabp-organization"
+	east_create := east_owner
 	statements := {
 		"security_tooling": [object.union(create_statement, {"Resource": east_create}), object.union(manage_statement, {"Resource": east_owner})],
 		"security_tooling_read": [object.union(read_statement, {"Resource": east_owner}), describe_statement],
@@ -191,7 +191,17 @@ test_violation_unreadable_policy if {
 }
 
 test_violation_account_wildcard if {
-	has(security_messages(with_statements("security_tooling", [create_statement, object.union(manage_statement, {"Resource": create})])), "[PLAN-DIOT-01]")
+	has(security_messages(with_statements("security_tooling", [create_statement, object.union(manage_statement, {"Resource": "arn:aws:cloudtrail:ap-northeast-1:*:trail/tabp-organization"})])), "[PLAN-DIOT-01]")
+}
+
+# CreateTrail の認可は管理アカウントの trail の ARN で評価される（2026-12-14 の実測）。アカウントを * にした pattern と、
+# 呼び出し元（security）のアカウントの ARN は、どちらも許さない。
+test_violation_create_account_wildcard if {
+	has(security_messages(with_statements("security_tooling", [object.union(create_statement, {"Resource": "arn:aws:cloudtrail:ap-northeast-1:*:trail/tabp-organization"}), manage_statement])), "[PLAN-DIOT-01]")
+}
+
+test_violation_create_caller_account if {
+	has(security_messages(with_statements("security_tooling", [object.union(create_statement, {"Resource": "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/tabp-organization"}), manage_statement])), "[PLAN-DIOT-01]")
 }
 
 test_violation_caller_account if {
@@ -373,6 +383,14 @@ test_violation_each_denied_action if {
 	every a in ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:PutEventSelectors", "cloudtrail:PutInsightSelectors", "cloudtrail:AddTags", "cloudtrail:RemoveTags"] {
 		extra := {"Effect": "Allow", "Action": a, "Resource": owner}
 		has(security_messages(object.union(valid, {"security_tooling": array.concat(valid.security_tooling, [extra])})), sprintf("[PLAN-DIOT-01] %s の Allow が %s を", [address("security_tooling"), lower(a)]))
+	}
+}
+
+# 走査の対象は宣言 workload から導くので、宣言に足した GuardDuty の複製の alarm の2つの頁も見る。
+test_violation_denied_action_in_guardduty_alarm_pages if {
+	every k in ["audit_evidence_2", "audit_evidence_read_2"] {
+		extra := {"Effect": "Allow", "Action": "cloudtrail:StopLogging", "Resource": owner}
+		has(security_messages(object.union(valid, {k: [extra]})), sprintf("[PLAN-DIOT-01] %s の Allow が cloudtrail:stoplogging を", [address(k)]))
 	}
 }
 

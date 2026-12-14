@@ -1,0 +1,13 @@
+-- m/providers.tf --
+provider "runner" {
+  host = "x"
+  settings = { kind = "call", name = "file", parts = { kind = "traversal", root = "var" } }
+}
+-- m/versions.tf --
+terraform {
+  required_providers {
+    runner = {
+      source = "example/runner"
+    }
+  }
+}

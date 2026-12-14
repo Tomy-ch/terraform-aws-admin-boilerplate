@@ -39,6 +39,7 @@ SCP は管理アカウントに効かない。break-glass の role を SCP の�
 4. opt-in のリージョンの有効化（`account:EnableRegion`）を、`organization-baseline` の SCP `deny-enable-region` で、例外なしに拒む。opt-in のリージョンを使うときは、account-baseline/ADR-0101 (default-regions-per-partition) の集合を変える変更と同じ変更で、この SCP の文を改める。CI の apply の role にも開けると、集合を変える前にリージョンが有効になり、account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の検出でそのアカウントの plan が止まる。
 5. どちらの SCP も、organization-baseline/ADR-0101 (organizational-units-and-policies) 決定4 に従い PolicyStaging に付けて始め、確かめた後で Security・Workloads・Sandbox へ広げる。Sandbox にも付けるのは、sandbox も Config の外の設定を常駐させるからである。
 6. 管理アカウントには SCP が効かない。管理アカウントの設定の停止と opt-in のリージョンの有効化は、どちらの SCP も拒めない。opt-in のリージョンは account-baseline/ADR-0101 (default-regions-per-partition) 決定3 の plan の検出だけが事後に見る。
+7. 既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）を、`deny-baseline-stop` の、主体の例外を持たない別の文（Resource `"*"`）で拒む（account-baseline/ADR-0106 (no-default-vpc) 決定4）。決定2 の CI の apply の role の例外は、この文に置かない。このユースケースは既定の VPC を作らず、作り直しは CI の apply の経路でも戻す設定ではないからである。管理アカウントでは、決定6 のとおり拒めない。
 
 ## 検討した代替案
 
