@@ -163,15 +163,27 @@ test_violation_resource_outside_prefix if {
 provisioned_key := {"address": "module.state_backend_dev.module.service_backend.aws_kms_key.state", "type": "aws_kms_key", "change": {"actions": ["create"], "after": {"description": "state"}, "after_unknown": {}}}
 
 # 払い出しの state の module がある instance で、資源の role と4つの文書がそろって照合から外れると、ほかの規則はどれも黙る。
-# instance の対応は state_backend.instances の宣言で、root のファイル（state-backend・deployment-identity）がそろうときだけ数える。
+# instance の対応と role を置く root（deployment-identity）は state_backend.instances の宣言から取る。
+role_absent := sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %saws_iam_role.service[\"resource\"] が root deployment-identity の入力にありません。address が変わったならこの Policy を直してください", [m])
+
+sb_file(rcs) := {"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": rcs}}
+
+di_file(rcs) := {"path": "deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": rcs}}
+
 test_violation_provisioned_without_service_role if {
 	renamed := [object.union(d, {"address": replace(d.address, "module.github_oidc.", "module.oidc.")}) | some d in array.concat(base, good_docs)]
-	every rcs in [[], renamed] {
-		inp := [
-			{"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": [provisioned_key]}},
-			{"path": "deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": rcs}},
-		]
-		ids(p.deny, "[PLAN-SRG-00]") with input as inp == {sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %saws_iam_role.service[\"resource\"] が入力にありません。address が変わったならこの Policy を直してください", [m])}
+	plan_only := [object.union(role, {"address": replace(role.address, `["resource"]`, `["plan"]`)}), doc(plan_role, [read]), doc(plan_boundary, [read])]
+	forgotten := [object.union(role, {"change": {"actions": ["forget"]}})]
+	every inp in [
+		[sb_file([provisioned_key]), di_file([])],
+		[sb_file([provisioned_key]), di_file(renamed)],
+		[sb_file([provisioned_key]), di_file(plan_only)],
+		[sb_file([provisioned_key]), di_file(forgotten)],
+		[sb_file([provisioned_key])],
+		[sb_file(array.concat([provisioned_key], array.concat(base, good_docs)))],
+	] {
+		ms := ids(p.deny, "[PLAN-SRG-00]") with input as inp
+		role_absent in ms
 	}
 }
 
@@ -252,4 +264,11 @@ test_violation_owner_value_not_token if {
 	docs := [doc(a, statements) | some a in [resource_role, resource_boundary]]
 	plan_docs := [doc(a, [statements[0]]) | some a in [plan_role, plan_boundary]]
 	count(ids(msgs(array.concat(array.concat(base, docs), plan_docs)), "[PLAN-SRG-00]")) == 4
+}
+
+# ECR の Action を持つ Allow は、Resource を持たなければ必須の権限を満たさない。
+test_violation_ecr_statement_without_resource if {
+	every bare in [object.remove(create, ["Resource"]), object.union(create, {"Resource": []})] {
+		ids(msgs(with_docs([doc(resource_role, [read, tag, manage, bare])])), "[PLAN-SRG-05]") == {sprintf("[PLAN-SRG-05] p.json: %s の CreateServiceRepositories が、Resource を持たずに ECR の操作を許します", [resource_role])}
+	}
 }

@@ -46,18 +46,43 @@ service_modules contains [c.path, module_of(c.rc.address)] if {
 }
 
 # 払い出しの state の module（kms_key_policy.provisioned の鍵から導く）が入力に在る instance には、同じ instance の
-# deployment-identity の資源の role が要る。instance の対応は state_backend.instances の宣言から取り、state-backend と
-# deployment-identity が別のファイル（reference）に在ってもよい。address が変わって資源の role と4つの文書がそろって照合から
-# 外れても、ここで落とす。
-expected_service_roles contains role if {
+# deployment-identity の資源の role が要る。instance の対応と、role を置く root は state_backend.instances の宣言から取る
+# （reference では state-backend と deployment-identity が別のファイル）。address が変わって資源の role と4つの文書がそろって
+# 照合から外れても、role を置く root のファイルが入力に無くても、ここで落とす。
+expected_service_roles contains [m.deployment_identity_root, role] if {
+	some c in provisioned_changes
+	some m in lib.declared_members
+	lib.root_name(c.path) == m.root
+	startswith(c.prefix, m.state_backend)
+	role := sprintf(`%smodule.github_oidc.aws_iam_role.service["resource"]`, [m.deployment_identity])
+}
+
+# 正規の instance（env の identity root）は、同じ入力のどこかに資源の role を求める。
+expected_service_roles contains [null, role] if {
+	some c in provisioned_changes
+	startswith(c.prefix, lib.sb_module)
+	role := sprintf(`%smodule.github_oidc.aws_iam_role.service["resource"]`, [lib.di_module])
+}
+
+provisioned_changes contains {"path": c.path, "prefix": prefix} if {
 	some prefix in lib.provisioned_module_prefixes
 	some c in lib.changes
 	startswith(lib.strip_index(c.rc.address), prefix)
-	some i in lib.instances
-	is_string(i.state_backend)
-	startswith(prefix, i.state_backend)
-	is_string(i.deployment_identity)
-	role := sprintf(`%smodule.github_oidc.aws_iam_role.service["resource"]`, [i.deployment_identity])
+}
+
+# 資源の role は、宣言した root のファイル（root が null なら入力のどこか）に、管理から外す変更のほかで在る。
+role_present(root, role) if {
+	some c in lib.changes
+	c.rc.address == role
+	c.rc.change.actions != ["forget"]
+	root_matches(c.path, root)
+}
+
+root_matches(_, null)
+
+root_matches(path, root) if {
+	is_string(root)
+	lib.root_name(path) == root
 }
 
 expected_documents := [
@@ -132,10 +157,14 @@ deny contains msg if {
 }
 
 deny contains msg if {
-	some role in expected_service_roles
-	count({c | some c in lib.changes; lib.strip_index(c.rc.address) == lib.strip_index(role)}) == 0
-	msg := sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %s が入力にありません。address が変わったならこの Policy を直してください", [role])
+	some [root, role] in expected_service_roles
+	not role_present(root, role)
+	msg := sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %s が%s入力にありません。address が変わったならこの Policy を直してください", [role, root_label(root)])
 }
+
+root_label(null) := ""
+
+root_label(root) := sprintf(" root %s の", [root]) if is_string(root)
 
 # 新規作成用の repository への Allow は、作成なら要求の所有の対を、それ以外は資源の所有の対を、払い出した key と value で持つ。
 deny contains msg if {
@@ -193,6 +222,12 @@ deny contains msg if {
 	some a in lib.lower_all(s.Action)
 	not a in allowed_actions(r.document.address)
 	msg := sprintf("[PLAN-SRG-05] %s: %s の %s が、この role に与えない %s を新規作成用の repository に許します", [r.document.path, r.document.address, object.get(s, "Sid", ""), a])
+}
+
+deny contains msg if {
+	some [r, s, _] in repository_allows
+	count(lib.as_array(object.get(s, "Resource", []))) == 0
+	msg := sprintf("[PLAN-SRG-05] %s: %s の %s が、Resource を持たずに ECR の操作を許します", [r.document.path, r.document.address, object.get(s, "Sid", "")])
 }
 
 deny contains msg if {
