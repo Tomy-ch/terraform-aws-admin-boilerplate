@@ -158,10 +158,11 @@ run "integration_role_in_sandbox" {
           Resource = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an"]
         },
         {
-          Sid      = "ManageReplicaObjects"
-          Effect   = "Allow"
-          Action   = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
-          Resource = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an/*"]
+          Sid       = "ManageReplicaObjects"
+          Effect    = "Allow"
+          Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
+          Resource  = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an/*"]
+          Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
         },
         {
           Sid      = "ManageReplicaKeyAliases"

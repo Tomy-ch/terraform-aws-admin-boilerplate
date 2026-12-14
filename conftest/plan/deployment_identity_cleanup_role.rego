@@ -606,7 +606,7 @@ usecase_tag_condition(u, prefix) := {
 usecase_required("state-backend", prefix) := {
 	statement(["s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketTagging", "s3:ListBucket", "s3:ListBucketVersions"], buckets, {}),
 	statement(["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketLogging"], buckets, {}),
-	statement(["s3:DeleteObject", "s3:DeleteObjectVersion"], [sprintf("%s/*", [b]) | some b in buckets], {}),
+	statement(["s3:DeleteObject", "s3:DeleteObjectVersion"], [sprintf("%s/*", [b]) | some b in buckets], {"StringEquals": {"s3:ResourceAccount": account}}),
 	statement(["kms:ScheduleKeyDeletion"], [key_arn], usecase_tag_condition("state-backend", prefix)),
 	statement(["kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s*-%s-%s", [partition, region, account, prefix, cfg.env, n]) | some n in ["tfstate", "tfoutput"]], {}),
 	statement(["kms:DeleteAlias"], [key_arn], usecase_tag_condition("state-backend", prefix)),

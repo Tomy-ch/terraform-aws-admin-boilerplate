@@ -51,7 +51,7 @@ read_buckets := {"Sid": "ReadReplicaBuckets", "Effect": "Allow", "Action": ["s3:
 
 remove_buckets := {"Sid": "RemoveReplicaBuckets", "Effect": "Allow", "Action": ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketLogging"], "Resource": replica_buckets}
 
-remove_objects := {"Sid": "RemoveReplicaObjects", "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"], "Resource": [sprintf("%s/*", [b]) | some b in replica_buckets]}
+remove_objects := {"Sid": "RemoveReplicaObjects", "Effect": "Allow", "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"], "Resource": [sprintf("%s/*", [b]) | some b in replica_buckets], "Condition": {"StringEquals": {"s3:ResourceAccount": "111111111111"}}}
 
 schedule := {"Sid": "ScheduleReplicaKeyDeletion", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": replica_key, "Condition": tag_condition}
 
@@ -705,6 +705,8 @@ test_violation_required_statement_missing if {
 	}
 	every c in [
 		["RemoveReplicaObjects", narrowed(remove_objects, "Action", ["s3:DeleteObject"])],
+		["RemoveReplicaObjects", object.remove(remove_objects, ["Condition"])],
+		["RemoveReplicaObjects", narrowed(remove_objects, "Condition", {"StringEquals": {"s3:ResourceAccount": "222222222222"}})],
 		["ReadReplicaBuckets", narrowed(read_buckets, "Resource", array.slice(replica_buckets, 0, 2))],
 		["RemoveReplicaRoles", object.remove(remove_roles, ["Condition"])],
 		["ReadReplicaRoles", narrowed(read_roles, "Condition", object.union(read_roles.Condition, {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itsbx*"}}))],

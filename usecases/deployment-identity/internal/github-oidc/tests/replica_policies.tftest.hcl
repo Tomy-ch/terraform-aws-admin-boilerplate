@@ -643,6 +643,10 @@ run "replica_policies_in_sandbox" {
           Effect   = "Allow"
           Action   = "s3:AllowVendedLogDeliveryForResource"
           Resource = ["arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an", "arn:aws:s3:::itae*-sandbox-audit-cfg-111111111111-ap-northeast-1-an"]
+          Condition = {
+            StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
+            ArnLike      = { "s3:deliverySourceArn" = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log"] }
+          }
         },
         {
           Sid       = "ConfigureAuditReplicaVault"

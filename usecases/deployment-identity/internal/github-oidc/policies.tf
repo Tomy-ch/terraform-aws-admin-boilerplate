@@ -1557,6 +1557,8 @@ locals {
     Bool         = local.replica_key_property_condition.Bool
   }) }
 
+  # 複製の S3 の Resource は Bucket の名前の run の部分に * を含む。object の ARN ではほかの Bucket の同じ形の key にも当たるので、アカウントで限る。
+  replica_account_condition         = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id } }
   state_backend_replica_bucket_arns = [for n in ["tfstate", "tfplan", "tfapply"] : "arn:${data.aws_partition.current.partition}:s3:::${local.replica_name_prefix["state-backend"]}${n}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"]
   state_backend_replica_alias_arns  = [for n in ["tfstate", "tfoutput"] : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${local.replica_name_prefix["state-backend"]}${n}"]
   state_backend_replica_role_arn    = "${local.iam_arn_prefix}:role/${local.replica_name_prefix["state-backend"]}ci-*"
@@ -1592,8 +1594,6 @@ locals {
     "${local.audit_evidence_replica_name}-cfg-replication-failed",
     "${local.audit_evidence_replica_name}-cfg-replication-delayed",
   ] : "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm:${n}"]
-  # object の Resource は Bucket の名前の接頭辞に * を含み、ほかの Bucket の同じ形の key にも当たるので、アカウントで限る。
-  audit_evidence_replica_account_condition = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id } }
 
   # 1枚の policy に入らないので、頁を手で割る。1枚目は S3・KMS の alias・IAM、2枚目は CloudWatch Logs の配送、3枚目は CloudWatch・Log Group・CloudTrail、
   # 4枚目は KMS の鍵。
@@ -1611,24 +1611,33 @@ locals {
         Effect    = "Allow"
         Action    = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration", "s3:TagResource"]))
         Resource  = local.audit_evidence_replica_bucket_arns
-        Condition = local.audit_evidence_replica_account_condition
+        Condition = local.replica_account_condition
       },
-      # s3:AllowVendedLogDeliveryForResource は s3:ResourceAccount を受けないので、条件の無い別の文にする。
-      { Sid = "AllowAuditReplicaLogDelivery", Effect = "Allow", Action = "s3:AllowVendedLogDeliveryForResource", Resource = local.audit_evidence_replica_bucket_arns },
+      # s3:AllowVendedLogDeliveryForResource は s3:ResourceAccount を受けないので、配送元と log の種類で限る別の文にする。
+      {
+        Sid      = "AllowAuditReplicaLogDelivery"
+        Effect   = "Allow"
+        Action   = "s3:AllowVendedLogDeliveryForResource"
+        Resource = local.audit_evidence_replica_bucket_arns
+        Condition = {
+          StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
+          ArnLike      = { "s3:deliverySourceArn" = local.audit_evidence_replica_sources }
+        }
+      },
       {
         Sid       = "ConfigureAuditReplicaVault"
         Effect    = "Allow"
         Action    = ["s3:GetMetricsConfiguration", "s3:PutBucketObjectLockConfiguration", "s3:PutMetricsConfiguration"]
         Resource  = local.audit_evidence_replica_vault_arn
-        Condition = local.audit_evidence_replica_account_condition
+        Condition = local.replica_account_condition
       },
-      { Sid = "PutAuditReplicaReplication", Effect = "Allow", Action = "s3:PutReplicationConfiguration", Resource = local.audit_evidence_replica_landing_arn, Condition = local.audit_evidence_replica_account_condition },
+      { Sid = "PutAuditReplicaReplication", Effect = "Allow", Action = "s3:PutReplicationConfiguration", Resource = local.audit_evidence_replica_landing_arn, Condition = local.replica_account_condition },
       {
         Sid       = "ManageAuditReplicaObjects"
         Effect    = "Allow"
         Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectRetention", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
         Resource  = [for a in local.audit_evidence_replica_bucket_arns : "${a}/*"]
-        Condition = local.audit_evidence_replica_account_condition
+        Condition = local.replica_account_condition
       },
       # 保管庫の object にだけ与える（決定23 の audit-evidence の項）。
       {
@@ -1636,7 +1645,7 @@ locals {
         Effect    = "Allow"
         Action    = ["s3:BypassGovernanceRetention", "s3:PutObjectLegalHold", "s3:PutObjectRetention"]
         Resource  = "${local.audit_evidence_replica_vault_arn}/*"
-        Condition = local.audit_evidence_replica_account_condition
+        Condition = local.replica_account_condition
       },
       {
         Sid      = "ManageAuditReplicaKeyAliases"
@@ -2214,10 +2223,11 @@ locals {
           Resource = local.state_backend_replica_bucket_arns
         },
         {
-          Sid      = "ManageReplicaObjects"
-          Effect   = "Allow"
-          Action   = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
-          Resource = [for a in local.state_backend_replica_bucket_arns : "${a}/*"]
+          Sid       = "ManageReplicaObjects"
+          Effect    = "Allow"
+          Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
+          Resource  = [for a in local.state_backend_replica_bucket_arns : "${a}/*"]
+          Condition = local.replica_account_condition
         },
         { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = local.state_backend_replica_alias_arns },
         { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["state-backend"] },
@@ -2260,7 +2270,7 @@ locals {
         },
         # aws-nuke の S3Bucket の Remove は、中身を消す前に Bucket Policy と logging を外す。
         { Sid = "RemoveReplicaBuckets", Effect = "Allow", Action = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketLogging"], Resource = local.state_backend_replica_bucket_arns },
-        { Sid = "RemoveReplicaObjects", Effect = "Allow", Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource = [for a in local.state_backend_replica_bucket_arns : "${a}/*"] },
+        { Sid = "RemoveReplicaObjects", Effect = "Allow", Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource = [for a in local.state_backend_replica_bucket_arns : "${a}/*"], Condition = local.replica_account_condition },
         { Sid = "ScheduleReplicaKeyDeletion", Effect = "Allow", Action = "kms:ScheduleKeyDeletion", Resource = local.replica_key_arn, Condition = local.replica_key_tag_condition["state-backend"] },
         { Sid = "DeleteReplicaAliases", Effect = "Allow", Action = "kms:DeleteAlias", Resource = local.state_backend_replica_alias_arns },
         { Sid = "DeleteReplicaAliasesOfKeys", Effect = "Allow", Action = "kms:DeleteAlias", Resource = local.replica_key_arn, Condition = local.replica_key_tag_condition["state-backend"] },
@@ -2476,13 +2486,12 @@ locals {
         Action   = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration", "s3:TagResource"]))
         Resource = local.config_replica_bucket_arn
       },
-      # object の Resource は Bucket の名前の接頭辞に * を含み、ほかの Bucket の同じ形の key にも当たるので、アカウントで限る。
       {
         Sid       = "ManageReplicaObjects"
         Effect    = "Allow"
         Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
         Resource  = "${local.config_replica_bucket_arn}/*"
-        Condition = { StringEquals = { "s3:ResourceAccount" = data.aws_caller_identity.current.account_id } }
+        Condition = local.replica_account_condition
       },
       { Sid = "ManageReplicaKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias"], Resource = [local.config_replica_alias_arn] },
       { Sid = "ManageReplicaKeys", Effect = "Allow", Action = local.replica_key_manage_actions, Resource = local.replica_key_arn, Condition = local.replica_owned_key_condition["account-baseline"] },
