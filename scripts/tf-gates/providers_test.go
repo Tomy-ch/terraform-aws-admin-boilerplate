@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -102,6 +104,13 @@ func Test_requiredIn(t *testing.T) {
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
+
+	t.Run("configuration_aliases を持つ要求の source を読む", func(t *testing.T) {
+		t.Parallel()
+		got, err := requiredIn([]byte(requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws.shared_key] }`)), "x.tf")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"registry.terraform.io/hashicorp/aws"}, got)
+	})
 }
 
 func Test_providerAddr(t *testing.T) {
@@ -192,4 +201,149 @@ func Test_applyLock(t *testing.T) {
 		dir := tree(t, map[string]string{tflock.LockFile + "/x": ""})
 		require.Error(t, applyLock(lockPlan{path: filepath.Join(dir, tflock.LockFile)}, []byte(testLock)))
 	})
+}
+
+// entryAttr は src の required_providers の local の要求を返す。
+func entryAttr(t *testing.T, src, local string) *hclsyntax.Attribute {
+	t.Helper()
+	file, diags := hclsyntax.ParseConfig([]byte(src), "x.tf", hcl.InitialPos)
+	require.False(t, diags.HasErrors(), diags.Error())
+	body, ok := file.Body.(*hclsyntax.Body)
+	require.True(t, ok)
+	attr := body.Blocks[0].Body.Blocks[0].Body.Attributes[local]
+	require.NotNil(t, attr)
+	return attr
+}
+
+func requiredBlock(entry string) string {
+	return "terraform {\n  required_providers {\n    aws = " + entry + "\n  }\n}\n"
+}
+
+func Test_readEntry(t *testing.T) {
+	t.Parallel()
+
+	t.Run("source と configuration_aliases を読み、version は読まない", func(t *testing.T) {
+		t.Parallel()
+		e, err := readEntry("aws", entryAttr(t, requiredBlock(`{ source = "hashicorp/aws", version = ">= 6.0.0", configuration_aliases = [aws.shared_key, aws.east] }`), "aws"), "x.tf")
+		require.NoError(t, err)
+		assert.Equal(t, providerEntry{source: "hashicorp/aws", aliases: []string{"aws.shared_key", "aws.east"}}, e)
+	})
+
+	t.Run("引用符付きの項目の名前も読む", func(t *testing.T) {
+		t.Parallel()
+		e, err := readEntry("aws", entryAttr(t, requiredBlock(`{ "source" = "hashicorp/aws", "configuration_aliases" = [aws.shared_key] }`), "aws"), "x.tf")
+		require.NoError(t, err)
+		assert.Equal(t, providerEntry{source: "hashicorp/aws", aliases: []string{"aws.shared_key"}}, e)
+	})
+
+	t.Run("configuration_aliases が無ければ別名は空", func(t *testing.T) {
+		t.Parallel()
+		e, err := readEntry("aws", entryAttr(t, requiredBlock(`{ source = "hashicorp/aws" }`), "aws"), "x.tf")
+		require.NoError(t, err)
+		assert.Empty(t, e.aliases)
+	})
+
+	for name, entry := range map[string]string{
+		"source の無い要求":  `{ version = "6.0.0" }`,
+		"文字列だけの古い書き方":   `"6.0.0"`,
+		"評価できない source": `{ source = var.x }`,
+		"null の source": `{ source = null }`,
+		"読めない別名":        `{ source = "hashicorp/aws", configuration_aliases = [aws] }`,
+	} {
+		t.Run(name+"は errProviders", func(t *testing.T) {
+			t.Parallel()
+			_, err := readEntry("aws", entryAttr(t, requiredBlock(entry), "aws"), "x.tf")
+			require.ErrorIs(t, err, errProviders)
+		})
+	}
+}
+
+func Test_readAliases(t *testing.T) {
+	t.Parallel()
+
+	alias := func(t *testing.T, list string) hcl.Expression {
+		t.Helper()
+		expr, diags := hclsyntax.ParseExpression([]byte(list), "x.tf", hcl.InitialPos)
+		require.False(t, diags.HasErrors(), diags.Error())
+		return expr
+	}
+
+	t.Run("<local>.<別名> の並びを、その順で返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := readAliases("aws", alias(t, "[aws.b, aws.a]"), "x.tf")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"aws.b", "aws.a"}, got)
+	})
+
+	for name, list := range map[string]string{
+		"並びでない":            "aws.a",
+		"別名の無い参照":          "[aws]",
+		"別の provider への参照": "[google.a]",
+		"3段の参照":            "[aws.a.b]",
+		"添字の参照":            `[aws["a"]]`,
+		"文字列":              `["aws.a"]`,
+	} {
+		t.Run(name+"は errProviders", func(t *testing.T) {
+			t.Parallel()
+			_, err := readAliases("aws", alias(t, list), "x.tf")
+			require.ErrorIs(t, err, errProviders)
+		})
+	}
+}
+
+func Test_configurationAliases(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ディレクトリの .tf の別名を、重複を除いて辞書順で返す", func(t *testing.T) {
+		t.Parallel()
+		d := tree(t, map[string]string{
+			"a.tf":      requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws.z, aws.a] }`),
+			"b.tf":      requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = [aws.a] }`),
+			"c.tf.json": "{}",
+			"note.md":   "configuration_aliases",
+		})
+		got, err := configurationAliases(d)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"aws.a", "aws.z"}, got)
+	})
+
+	t.Run("別名を宣言しなければ空", func(t *testing.T) {
+		t.Parallel()
+		got, err := configurationAliases(tree(t, map[string]string{"main.tf": requiredBlock(`{ source = "hashicorp/aws" }`)}))
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	t.Run("壊れた HCL と読めない別名は errProviders", func(t *testing.T) {
+		t.Parallel()
+		for _, src := range []string{"terraform {\n", requiredBlock(`{ source = "hashicorp/aws", configuration_aliases = "aws.a" }`)} {
+			_, err := configurationAliases(tree(t, map[string]string{"main.tf": src}))
+			require.ErrorIs(t, err, errProviders)
+		}
+	})
+
+	t.Run("ディレクトリを読めなければエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := configurationAliases(filepath.Join(t.TempDir(), "none"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func Test_entryKey(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ src, want string }{
+		"裸の識別子":      {src: "source", want: "source"},
+		"引用符付きの文字列":  {src: `"source"`, want: "source"},
+		"数":          {src: "1", want: ""},
+		"参照の式":       {src: "var.x", want: ""},
+		"テンプレートの文字列": {src: `"${var.x}"`, want: ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			expr, diags := hclsyntax.ParseExpression([]byte(c.src), "x.tf", hcl.InitialPos)
+			require.False(t, diags.HasErrors(), diags.Error())
+			assert.Equal(t, c.want, entryKey(expr))
+		})
+	}
 }
