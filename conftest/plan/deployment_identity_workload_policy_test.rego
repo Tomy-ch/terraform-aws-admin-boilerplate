@@ -1837,10 +1837,10 @@ test_guardduty_folder_condition_and_apply_write if {
 	count([m | some m in audit_messages(write); contains(m, "PLAN-AWP-06")]) == 0
 }
 
-# サービス基盤のリポジトリの CI の3つの role の読み取りは、払い出しを持つ env の plan の role に、完全な ARN の3本だけ通る。
+# サービス基盤のリポジトリの CI の4つの role の読み取りは、払い出しを持つ env の plan の role に、完全な ARN の4本だけ通る。
 service_role(x) := sprintf("%s:role/tabp-admin-ci-service-%s", [iam, x])
 
-service_role_read := {"Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], "Resource": [service_role("plan"), service_role("apply"), service_role("unlock")]}
+service_role_read := {"Effect": "Allow", "Action": ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], "Resource": [service_role("plan"), service_role("backend"), service_role("resource"), service_role("unlock")]}
 
 test_pass_service_role_read_on_plan_in_provisioned_envs if {
 	every env in ["dev", "stg", "prd", "sandbox"] {
@@ -1860,8 +1860,16 @@ test_violation_service_role_read_other_name if {
 }
 
 test_violation_service_role_read_on_apply if {
-	rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": service_role("apply")}]))])
-	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getrole を %s に許しています", [read_2_address, service_role("apply")]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "dev"
+	every r in ["backend", "resource"] {
+		rcs := array.concat(without(valid_world, read_2_address), [read_2_rc(array.concat(valid_read_2, [{"Effect": "Allow", "Action": "iam:GetRole", "Resource": service_role(r)}]))])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が iam:getrole を %s に許しています", [read_2_address, service_role(r)]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "dev"
+	}
+}
+
+test_violation_service_resource_role_read_outside_provisioned_envs if {
+	every env in ["admin", "security", "log-archive"] {
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（plan の role）の Allow が iam:getrole を %s に許しています", [plan_inline_address, service_role("resource")]), messages_for(plan_world([{"Effect": "Allow", "Action": "iam:GetRole", "Resource": service_role("resource")}]), plan_decl)) with data.plan.lib.instance_env as env
+	}
 }
 
 # 払い出しの3つの Bucket の設定の読み取りは、払い出しを持つ env の plan の role に、完全な ARN の3本だけ通る。

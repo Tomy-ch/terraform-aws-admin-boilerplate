@@ -35,11 +35,11 @@ variable "ci_role_arns" {
 }
 
 variable "service_role_arns" {
-  description = "サービス基盤のリポジトリの CI の role の ARN。plan は契約の state を読み、plan の出力の Bucket の pr/ と branch/ に書く。apply は契約の state と lock を読み書きし、apply の出力の Bucket の apply/ に書く。unlock は契約の lock を消す（state-backend/ADR-0002 決定4・7）。"
+  description = "サービス基盤のリポジトリの CI の role の ARN。plan は契約の state を読み、plan の出力の Bucket の pr/ と branch/ に書く。backend（apply の backend の role）は契約の state と lock を読み書きし、apply の出力の Bucket の apply/ に書く。unlock は契約の lock を消す（state-backend/ADR-0002 決定4・7）。"
   type = object({
-    plan   = string
-    apply  = string
-    unlock = string
+    plan    = string
+    backend = string
+    unlock  = string
   })
   nullable = false
 
@@ -50,7 +50,7 @@ variable "service_role_arns" {
 
   validation {
     condition     = length(distinct(values(var.service_role_arns))) == 3
-    error_message = "service_role_arns の3つの role は別々にしてください。"
+    error_message = "service_role_arns の3つの role（plan・backend・unlock）は別々にしてください。"
   }
 
 }
@@ -108,5 +108,11 @@ variable "state_noncurrent_version_retention_days" {
 variable "plan_output_retention_days" {
   description = "plan と apply の出力を残す日数（state-backend/ADR-0201）。"
   type        = number
+  nullable    = false
+}
+
+variable "provisioning_grant" {
+  description = "apply-identity の role に払い出しの管理の policy を付けた付与の識別子。鍵と Bucket の作成の権限はこの付与で効くので、2本の鍵と3つの Bucket の作成をその後に置く（state-backend/ADR-0002 決定6）。"
+  type        = string
   nullable    = false
 }
