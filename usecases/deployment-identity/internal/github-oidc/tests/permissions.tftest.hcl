@@ -1176,7 +1176,17 @@ run "policies" {
           Sid      = "ManageWorkloadKeyAliases"
           Effect   = "Allow"
           Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-          Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-admin-*", "arn:aws:kms:us-east-1:123456789012:alias/tabp-admin-*", "arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+          Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-admin-ops-notification", "arn:aws:kms:us-east-1:123456789012:alias/tabp-admin-ops-notification-us-east-1"]
+        },
+        {
+          Sid      = "ManageWorkloadKeyAliasTargets"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+          Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"]
+          Condition = {
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" }
+          }
         },
         {
           Sid      = "ManageWorkloadTopics"
@@ -3970,9 +3980,10 @@ run "role_arns_follow_data_sources" {
       policy_arns              = {}
       policy_types             = []
     }
-    name_prefix    = "t4bp-dev"
-    state_key_arn  = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
-    output_key_arn = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
+    name_prefix            = "t4bp-dev"
+    log_archive_account_id = "222222222222"
+    state_key_arn          = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/abcdef01-2345-6789-abcd-ef0123456789"
+    output_key_arn         = "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/5678abcd-2345-6789-abcd-ef0123456789"
     break_glass_arns = [
       "arn:aws-us-gov:iam::210987654321:user/break-glass/break-glass-1",
       "arn:aws-us-gov:iam::210987654321:user/break-glass/break-glass-2",
@@ -4046,9 +4057,10 @@ run "role_arns_follow_data_sources" {
     error_message = "apply-identity が apply の role に付けてよい policy が、apply の role の workload の policy に限られていません。"
   }
   assert {
-    condition = { for s in jsondecode(aws_iam_policy.workload.policy).Statement : s.Sid => s.Resource if contains(["ManageWorkloadKeys", "ManageWorkloadKeyAliases", "ManageWorkloadTopics", "ManageChatConfigurations", "ManageBoundedRoles", "ManageWorkloadPolicies", "PassWorkloadRoles", "CreateChatbotServiceLinkedRole"], s.Sid) } == {
+    condition = { for s in jsondecode(aws_iam_policy.workload.policy).Statement : s.Sid => s.Resource if contains(["ManageWorkloadKeys", "ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets", "ManageWorkloadTopics", "ManageChatConfigurations", "ManageBoundedRoles", "ManageWorkloadPolicies", "PassWorkloadRoles", "CreateChatbotServiceLinkedRole"], s.Sid) } == {
       ManageWorkloadKeys             = ["arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/*"]
-      ManageWorkloadKeyAliases       = ["arn:aws-us-gov:kms:us-gov-west-1:210987654321:alias/t4bp-dev-*", "arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/*"]
+      ManageWorkloadKeyAliases       = ["arn:aws-us-gov:kms:us-gov-west-1:210987654321:alias/t4bp-dev-ops-notification"]
+      ManageWorkloadKeyAliasTargets  = ["arn:aws-us-gov:kms:us-gov-west-1:210987654321:key/*"]
       ManageWorkloadTopics           = ["arn:aws-us-gov:sns:us-gov-west-1:210987654321:t4bp-dev-ops-notification"]
       ManageChatConfigurations       = "arn:aws-us-gov:chatbot::210987654321:chat-configuration/slack-channel/t4bp-dev-ops-chat"
       ManageBoundedRoles             = ["arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ops-*"]
@@ -4143,6 +4155,11 @@ run "role_arns_follow_data_sources" {
     error_message = "集合を持たない partition の workload-2 が、アカウントに1つの設定の文だけになっていません（空の policy を作らない）。"
   }
 
+  # log-archive の鍵の DescribeKey は、入力のアカウントと provider の partition・region の key/* と、project から組んだ alias の名前を追う。
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws-us-gov:kms:us-gov-west-1:222222222222:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/t4bp-log-archive-audit" } } }])
+    error_message = "log-archive の鍵の DescribeKey が、入力のアカウント・partition・region と project から組まれていません。"
+  }
 }
 
 run "chatbot_slr_absent_outside_aws" {
@@ -4557,7 +4574,7 @@ run "no_governance_in_dev" {
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if contains(["ReadSecurityContactParameter", "ReadAccountIdsParameterForWorkload", "DescribeLogArchiveKeys", "DescribeOrganization"], s.Sid)] == [
       { Sid = "ReadSecurityContactParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/account-baseline/security-contact" },
-      { Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*" },
+      { Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } },
       { Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" },
     ]
     error_message = "dev の workload の2つ目の読み取りの policy の env の root が渡す値の読み取りが、代替の連絡先の parameter と log-archive の鍵の DescribeKey と組織の DescribeOrganization だけになっていません。"
@@ -4775,6 +4792,20 @@ run "finding_notification_in_us_east_1" {
     ]
     error_message = "provider の region が us-east-1 のとき、組織の analyzer の作成と読み取りの Resource が、us-east-1 の analyzer の ARN だけになっていません。"
   }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:us-east-1:123456789012:alias/tabp-security-ops-notification", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-sec-cloudtrail-logs", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-sec-guardduty-dlq", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "provider の region が us-east-1 の security の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:us-east-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
+    error_message = "provider の region が us-east-1 の security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+  }
 }
 # aws-cn の security の instance。使うリージョンの集合を持たない partition では、Macie の Allow と Deny を置かない。
 run "security_tooling_in_aws_cn" {
@@ -4849,6 +4880,20 @@ run "security_tooling_in_aws_cn" {
   assert {
     condition     = alltrue([for d in [aws_iam_policy.security_tooling[0].policy, aws_iam_policy.security_tooling_read[0].policy] : !strcontains(d, "access-analyzer:") && !strcontains(d, "organization-external")])
     error_message = "aws-cn で、使うリージョンを持たない partition の security-tooling の policy に、組織の analyzer の文があります。"
+  }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws-cn:kms:cn-north-1:123456789012:alias/tabp-security-ops-notification", "arn:aws-cn:kms:cn-north-1:123456789012:alias/tabp-security-sec-cloudtrail-logs", "arn:aws-cn:kms:cn-north-1:123456789012:alias/tabp-security-sec-guardduty-dlq"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws-cn:kms:cn-north-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "aws-cn の security の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws-cn:kms:cn-north-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
+    error_message = "aws-cn の security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
   }
 }
 
@@ -4956,10 +5001,11 @@ run "security_tooling_in_security" {
     error_message = "security に、統制の customer managed policy が作られています。"
   }
 
+  # apply-workload の alias 側の文は env の usecase の公開名を列挙するので、env ごとに違う。その文は上の assert が env ごとに見る。
   assert {
     # dev の払い出しの Bucket の Deny（払い出す env だけの1文）は、security には無い。
-    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if !strcontains(jsonencode(st), ":s3:::tabp-svc-")] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if try(st.Sid, "") != "ReadAccountIdsParameterForWorkload"] }) }
-    error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のもの（management_account_id を渡さない）と、name_prefix と共有の account-ids の parameter の読みのほかで違います。"
+    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && !strcontains(jsonencode(st), ":s3:::tabp-svc-")] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && try(st.Sid, "") != "ReadAccountIdsParameterForWorkload"] }) }
+    error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のもの（management_account_id を渡さない）と、name_prefix と、apply-workload の alias 側の文と、dev の払い出しの Bucket の Deny と、共有の account-ids の parameter の読みのほかで違います。"
   }
 
   assert {
@@ -5301,6 +5347,27 @@ run "security_tooling_in_security" {
       ]))
     }) == jsonencode({ for r in keys(aws_iam_role_policy_attachments_exclusive.this) : r => lookup(tomap({}), r, []) })
     error_message = "security_tooling_in_security: GuardDuty の SLR を名指す文が、role ごとの期待と違います。"
+  }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-sec-cloudtrail-logs", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-security-sec-guardduty-dlq", "arn:aws:kms:us-east-1:123456789012:alias/tabp-security-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "security の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
+    error_message = "security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+  }
+
+  # 上の Statement の比較と併せて、security-tooling の2つの policy と boundary の文書の全体を期待値と照合する（トップレベルは
+  # Version と Statement だけ）。
+  assert {
+    condition     = alltrue([for d in [aws_iam_policy.security_tooling[0].policy, aws_iam_policy.security_tooling_read[0].policy, aws_iam_policy.boundary["security-tooling"].policy] : jsonencode(sort(keys(jsondecode(d)))) == jsonencode(["Statement", "Version"]) && jsondecode(d).Version == "2012-10-17"])
+    error_message = "security-tooling の policy か boundary の文書のトップレベルが、Version（2012-10-17）と Statement だけではありません。"
   }
 }
 
@@ -5988,6 +6055,20 @@ run "audit_evidence_in_log_archive" {
     )
     error_message = "log-archive に、image-registry の policy か boundary か付与が在るか、apply-identity が付けてよい policy に image-registry の policy が載っています（dev・stg・prd・sandbox にだけ置く）。"
   }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-log-archive-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-log-archive-audit", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-log-archive-audit-access-log", "arn:aws:kms:us-east-1:123456789012:alias/tabp-log-archive-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "log-archive の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys" || (contains([for a in flatten([try(s.Action, [])]) : lower(a)], "kms:describekey") && (try(s.NotResource, null) != null || anytrue([for r in flatten([try(s.Resource, [])]) : !strcontains(r, ":123456789012:")])))]) == 0
+    error_message = "log_archive_account_id の無い log-archive に、log-archive の鍵の DescribeKey の文があります。"
+  }
 }
 
 # dev・stg・prd・sandbox だけが image-registry の policy と boundary を持つ（deployment-identity/ADR-0201 決定13・15・17・18）。
@@ -6416,6 +6497,20 @@ run "image_registry_in_dev" {
     ]
     error_message = "dev の role の managed policy の排他の一覧に、image-registry の管理（apply）と読み取り（apply と plan）が入っていないか、apply-identity の一覧に混ざっています。"
   }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-dev-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-dev-ecr", "arn:aws:kms:us-east-1:123456789012:alias/tabp-dev-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "dev の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
+    error_message = "dev の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+  }
 }
 
 run "image_registry_in_stg" {
@@ -6581,6 +6676,20 @@ run "image_registry_in_stg" {
     }) == jsonencode({ for r in keys(aws_iam_role_policy_attachments_exclusive.this) : r => lookup(tomap({}), r, []) })
     error_message = "image_registry_in_stg: GuardDuty の SLR を名指す文が、role ごとの期待と違います。"
   }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-stg-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-stg-ecr", "arn:aws:kms:us-east-1:123456789012:alias/tabp-stg-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "stg の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
+    error_message = "stg の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+  }
 }
 
 run "image_registry_in_prd" {
@@ -6729,6 +6838,20 @@ run "image_registry_in_prd" {
     }) == jsonencode({ for r in keys(aws_iam_role_policy_attachments_exclusive.this) : r => lookup(tomap({}), r, []) })
     error_message = "image_registry_in_prd: GuardDuty の SLR を名指す文が、role ごとの期待と違います。"
   }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-prd-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-prd-ecr", "arn:aws:kms:us-east-1:123456789012:alias/tabp-prd-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "prd の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
+    error_message = "prd の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+  }
 }
 
 run "image_registry_in_sandbox" {
@@ -6847,6 +6970,20 @@ run "image_registry_in_sandbox" {
       ]))
     }) == jsonencode({ for r in keys(aws_iam_role_policy_attachments_exclusive.this) : r => lookup(tomap({}), r, []) })
     error_message = "image_registry_in_sandbox: GuardDuty の SLR を名指す文が、role ごとの期待と違います。"
+  }
+
+  # workload の鍵の alias 操作は、alias 側を env の usecase の公開名の完全な ARN に、鍵側を4条件に限る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if contains(["ManageWorkloadKeyAliases", "ManageWorkloadKeyAliasTargets"], s.Sid)]) == jsonencode([
+      { Sid = "ManageWorkloadKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-sandbox-ops-notification", "arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-sandbox-ecr", "arn:aws:kms:us-east-1:123456789012:alias/tabp-sandbox-ops-notification-us-east-1"] },
+      { Sid = "ManageWorkloadKeyAliasTargets", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:123456789012:key/*", "arn:aws:kms:us-east-1:123456789012:key/*"], Condition = { Bool = { "kms:MultiRegion" = "false" }, StringEquals = { "kms:KeyOrigin" = "AWS_KMS", "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT" } } },
+    ])
+    error_message = "sandbox の workload の鍵の alias 操作の2文が、alias 側の公開名の列挙と鍵側の4条件になっていません。"
+  }
+
+  assert {
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
+    error_message = "sandbox の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
   }
 }
 
