@@ -702,7 +702,8 @@ run "service_ci_roles" {
       { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } } },
       { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
       { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*" },
-      { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
+      { Sid = "GetServicePushRoles", Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*", Condition = { StringEqualsIfExists = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } } },
+      { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
     ]
     error_message = "plan の role の inline policy が期待と違います。"
   }
@@ -725,7 +726,8 @@ run "service_ci_roles" {
       { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:MultiRegion" = "false" } } },
       { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
       { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = "arn:aws:ecr:ap-northeast-1:111111111111:repository/acmesvc-dev/*" },
-      { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
+      { Sid = "GetServicePushRoles", Effect = "Allow", Action = "iam:GetRole", Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*", Condition = { StringEqualsIfExists = { "iam:PermissionsBoundary" = "arn:aws:iam::111111111111:policy/tabp-dev-ci-boundary-image-registry" } } },
+      { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = "arn:aws:iam::111111111111:role/acmesvc-dev-ecr-publish-*" },
       {
         Sid      = "ManageServiceRepositories"
         Effect   = "Allow"
@@ -857,7 +859,6 @@ run "service_ci_roles" {
             StringLike   = { "kms:EncryptionContext:aws:s3:arn" = c[1] }
           }
       })],
-      # 資源の role の boundary だけが、共有鍵の ECR 経由の読み取りと grant の作成の上限を持つ（deployment-identity/ADR-0003 決定4）。
       k == "resource" ? [
         jsonencode({ Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" } } }),
         jsonencode({ Effect = "Allow", Action = "kms:CreateGrant", Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*", Condition = { StringEquals = { "kms:ViaService" = "ecr.ap-northeast-1.amazonaws.com", "aws:ResourceTag/tabp:registry-owner" = "acmesvc" }, Bool = { "kms:GrantIsForAWSResource" = "true" } } }),
