@@ -400,6 +400,13 @@ run "guardduty_finding_accounts_match_workload_root" {
     error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、postcondition の for の中で退役の env が一覧のキーに在ることを見ていないか、workload root が audit-evidence にその local を渡していません。"
   }
 
+  # 共有の一覧は、管理アカウント（mock の 999999999999）の parameter を完全な ARN で読む。workload root の同じ照合は
+  # env/log-archive/tests/wiring.tftest.hcl が持つ。
+  assert {
+    condition     = data.aws_ssm_parameter.account_ids.name == "arn:aws:ssm:ap-northeast-1:999999999999:parameter/tabp/organization-baseline/account-ids"
+    error_message = "identity root が、アカウントの ID の一覧の parameter を、管理アカウントの完全な ARN で読んでいません。"
+  }
+
   # 退役の一覧が空のとき、集合は共有の一覧のすべての値と管理アカウントになる（mock の sandbox を含む）。
   assert {
     condition     = length(local.guardduty_retired_envs) > 0 || local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])

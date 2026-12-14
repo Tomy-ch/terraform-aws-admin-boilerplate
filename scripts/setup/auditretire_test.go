@@ -75,18 +75,17 @@ func retireRemovalWorld(t *testing.T) map[string]awsResult {
 	t.Helper()
 
 	return map[string]awsResult{
-		callerIdentity:                callerOf(auditLA),
-		describeOrg:                   orgOf(auditOrgID),
-		accountIDsParam:               retireIDs(t),
-		gdDescribeAlarmsFor(auditDev): ok(`{"MetricAlarms":[]}`),
-		gdRetry(getReplication):       gdRules(t, retireRemaining...),
-		gdAlarmSetCall:                gdAlarmSetOf(t, gdAlarmSetBodies(retireRemaining...)...),
-		gdListPrefixes:                prefixesOf(auditSecurity, auditDev),
+		callerIdentity:          callerOf(auditLA),
+		describeOrg:             orgOf(auditOrgID),
+		accountIDsParam:         retireIDs(t),
+		gdRetry(getReplication): gdRules(t, retireRemaining...),
+		gdAlarmSetCall:          gdAlarmSetOf(t, gdAlarmSetBodies(retireRemaining...)...),
+		gdListPrefixes:          prefixesOf(auditSecurity, auditDev),
 	}
 }
 
 // gdAlarmSetCall は、GuardDuty の受けの Bucket の複製の alarm を名前の接頭辞ですべて読む describe-alarms。
-var gdAlarmSetCall = "cloudwatch describe-alarms --alarm-name-prefix tabp-log-archive-audit-gd-replication- --alarm-types MetricAlarm"
+var gdAlarmSetCall = "cloudwatch describe-alarms --alarm-name-prefix tabp-log-archive-audit-gd-replication- --alarm-types MetricAlarm CompositeAlarm LogAlarm"
 
 // gdAlarmBody は、account のルールの kind（failed・delayed）の metric を見る、GuardDuty の複製の alarm の describe-alarms の1件。
 func gdAlarmBody(account, kind string) map[string]any {
@@ -273,6 +272,23 @@ func Test_checkGuardDutyRetireDrain(t *testing.T) {
 		assert.NotContains(t, out, "（version v1")
 	})
 
+	t.Run("1頁目に FAILED の版が在っても、続きのページを読めなければ版ごとの行を出さずに errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		page1 := ok(`{"IsTruncated":true,"NextKeyMarker":"` + gdFindingKey + `","NextVersionIdMarker":"v1","Versions":[{"Key":"` + gdFindingKey + `","VersionId":"v1","Size":3,"IsLatest":true}]}`)
+		page2 := gdListVersionsFor(auditLA) + " --key-marker " + gdFindingKey + " --version-id-marker v1"
+		r := with(retireDrainWorld(t), gdListVersionsFor(auditLA), page1)
+		r[gdHeadFinding] = ok(`{"ReplicationStatus":"FAILED"}`)
+		r[page2] = fail(t, "An error occurred (AccessDenied) when calling the ListObjectVersions operation")
+		out, f, err := runRetireDrain(t, auditGDRootTF, "log-archive", r)
+		require.ErrorIs(t, err, errAWSFailed)
+		assert.Contains(t, f.joined(), page2)
+		assert.NotContains(t, out, "複製の状態 FAILED")
+		assert.NotContains(t, out, "（version v1")
+		assert.NotContains(t, out, "❌")
+		assert.NotContains(t, out, "✅")
+	})
+
 	t.Run("版が0件なら、対象の prefix を1回だけ読み、0件を行に出して通す", func(t *testing.T) {
 		t.Parallel()
 
@@ -361,27 +377,42 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 		out, f, err := runRetireRemoval(t, devRoot, "dev", retireRemovalWorld(t))
 		require.NoError(t, err)
 		assert.NotContains(t, out, "❌")
-		assert.Contains(t, out, "✅ GuardDuty の dev の複製の失敗と滞りの alarm（2つの完全な名前）が無い（0 件）")
+		assert.Contains(t, out, "✅ GuardDuty の dev の複製の失敗と滞りの alarm（2つの完全な名前）が、どの種類にも無い（0 件）")
 		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（3 件）")
 		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）")
 		assert.Contains(t, out, "  外した env のアカウントの prefix 1 件は数えていません（local.guardduty_retired_envs）")
-		assert.Contains(t, out, "✅ GuardDuty の複製の alarm に、残す finding のアカウントのほかの alarm が無い（0 件）")
+		assert.Contains(t, out, "✅ GuardDuty の複製の alarm に、残す finding のアカウントの metric alarm のほかの alarm が無い（0 件）")
 		assert.Contains(t, out, "✅ GuardDuty の security の複製の滞りの alarm が、そのアカウントのルールの複製の metric（AWS/S3 の RuleId・SourceBucket・DestinationBucket）を見て、通知先が ops-notification の Topic だけ")
 		assert.Contains(t, rawCalls(f), []string{
-			"cloudwatch", "describe-alarms", "--alarm-names",
-			"tabp-log-archive-audit-gd-replication-" + auditDev + "-failed", "tabp-log-archive-audit-gd-replication-" + auditDev + "-delayed",
-			"--alarm-types", "MetricAlarm",
+			"cloudwatch", "describe-alarms", "--alarm-name-prefix", "tabp-log-archive-audit-gd-replication-",
+			"--alarm-types", "MetricAlarm", "CompositeAlarm", "LogAlarm",
 		})
 		assert.NotContains(t, out, auditDev)
 	})
 
-	for kind, left := range map[string][]string{"失敗": gdAlarmNamesFor(auditDev)[:1], "滞り": gdAlarmNamesFor(auditDev)[1:]} {
-		t.Run("外した env の"+kind+"の alarm だけが残っても errNG", func(t *testing.T) {
+	for kind, left := range map[string]string{"失敗": "failed", "滞り": "delayed"} {
+		t.Run("外した env の"+kind+"の metric alarm だけが残っても errNG", func(t *testing.T) {
 			t.Parallel()
 
-			out, _, err := runRetireRemoval(t, devRoot, "dev", with(retireRemovalWorld(t), gdDescribeAlarmsFor(auditDev), replicationAlarmsOf(t, left, auditTopicARN)))
+			bodies := append(gdAlarmSetBodies(retireRemaining...), gdAlarmBody(auditDev, left))
+			out, _, err := runRetireRemoval(t, devRoot, "dev", with(retireRemovalWorld(t), gdAlarmSetCall, gdAlarmSetOf(t, bodies...)))
 			require.ErrorIs(t, err, errNG)
-			assert.Contains(t, out, "❌ GuardDuty の dev の複製の失敗と滞りの alarm（2つの完全な名前）が無い（1 件）")
+			assert.Contains(t, out, "❌ GuardDuty の dev の複製の失敗と滞りの alarm（2つの完全な名前）が、どの種類にも無い（1 件）")
+		})
+	}
+
+	for kind, field := range map[string]string{"composite": "CompositeAlarms", "log": "LogAlarms"} {
+		t.Run("外した env の名前の "+kind+" alarm が残れば、残りと余分の両方で errNG", func(t *testing.T) {
+			t.Parallel()
+
+			body := map[string]any{
+				"MetricAlarms": gdAlarmSetBodies(retireRemaining...),
+				field:          []map[string]any{{"AlarmName": "tabp-log-archive-audit-gd-replication-" + auditDev + "-failed"}},
+			}
+			out, _, err := runRetireRemoval(t, devRoot, "dev", with(retireRemovalWorld(t), gdAlarmSetCall, ok(auditJSON(t, body))))
+			require.ErrorIs(t, err, errNG)
+			assert.Contains(t, out, "❌ GuardDuty の dev の複製の失敗と滞りの alarm（2つの完全な名前）が、どの種類にも無い（1 件）")
+			assert.Contains(t, out, "❌ GuardDuty の複製の alarm に、残す finding のアカウントの metric alarm のほかの alarm が無い（1 件）")
 		})
 	}
 
@@ -420,7 +451,7 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 		bodies := append(gdAlarmSetBodies(retireRemaining...), gdAlarmBody("555555555555", "failed"))
 		out, _, err := runRetireRemoval(t, devRoot, "dev", with(retireRemovalWorld(t), gdAlarmSetCall, gdAlarmSetOf(t, bodies...)))
 		require.ErrorIs(t, err, errNG)
-		assert.Contains(t, out, "❌ GuardDuty の複製の alarm に、残す finding のアカウントのほかの alarm が無い（1 件）")
+		assert.Contains(t, out, "❌ GuardDuty の複製の alarm に、残す finding のアカウントの metric alarm のほかの alarm が無い（1 件）")
 		assert.NotContains(t, out, "555555555555")
 	})
 
@@ -465,7 +496,7 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 		t.Parallel()
 
 		r := maps.Clone(retireRemovalWorld(t))
-		r[gdDescribeAlarmsFor(auditDev)] = fail(t, "An error occurred (AccessDenied) when calling the DescribeAlarms operation")
+		r[gdAlarmSetCall] = fail(t, "An error occurred (AccessDenied) when calling the DescribeAlarms operation")
 		_, _, err := runRetireRemoval(t, devRoot, "dev", r)
 		require.ErrorIs(t, err, errAWSFailed)
 	})
@@ -578,7 +609,7 @@ func Test_checkGuardDutyAlarmSet(t *testing.T) {
 		var out bytes.Buffer
 
 		rep := newReport(&out, "x")
-		if err := checkGuardDutyAlarmSet(testClient(newFakeAWS(t, map[string]awsResult{gdAlarmSetCall: r})), rep, v); err != nil {
+		if err := checkGuardDutyAlarmSet(testClient(newFakeAWS(t, map[string]awsResult{gdAlarmSetCall: r})), rep, v, "dev", gdAlarmNamesFor(auditDev)); err != nil {
 			return out.String(), err
 		}
 
@@ -590,7 +621,7 @@ func Test_checkGuardDutyAlarmSet(t *testing.T) {
 
 		out, err := run(t, gdAlarmSetOf(t, gdAlarmSetBodies(auditAdmin, auditSecurity)...))
 		require.NoError(t, err)
-		assert.Equal(t, 1+4*2, strings.Count(out, "✅"))
+		assert.Equal(t, 2+4*2, strings.Count(out, "✅"))
 	})
 
 	t.Run("alarm が1つも無ければ、期待の名前ごとに NG", func(t *testing.T) {
@@ -621,7 +652,15 @@ func Test_checkGuardDutyAlarmSet(t *testing.T) {
 		assert.Contains(t, out, "❌ GuardDuty の admin の複製の失敗の alarm がただ1つ在る（2 件）")
 	})
 
-	t.Run("MetricAlarms の無い応答は errAWSResponse", func(t *testing.T) {
+	t.Run("metric の欄を省き composite の空の欄だけを返す応答は受け、宣言の alarm の欠けを NG にする", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, ok(`{"CompositeAlarms":[]}`))
+		require.ErrorIs(t, err, errNG)
+		assert.Equal(t, 4, strings.Count(out, "の alarm がただ1つ在る（0 件）"))
+	})
+
+	t.Run("種類の欄が1つも無い応答は errAWSResponse", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := run(t, ok(`{}`))

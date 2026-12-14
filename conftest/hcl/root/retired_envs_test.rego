@@ -147,7 +147,7 @@ test_RT303_deny_source_two_postconditions if {
 	retired_denies("RT303_deny_source_two_postconditions") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
 }
 
-# 文字列（heredoc）の中に写した postcondition は block でないので数えない。
+# 文字列（heredoc）の中に data source の block を丸ごと写しても block でないので数えず、lifecycle の無い本物を落とす。
 test_RT303_deny_source_heredoc_copy if {
 	retired_denies("RT303_deny_source_heredoc_copy") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
 	count(with_id(retired_all("RT303_deny_source_heredoc_copy"), "RT005")) == 0
@@ -159,4 +159,34 @@ test_RT001_deny_retired_envs_source_shape if {
 		some m in with_id(denies_decl(d), "RT001")
 		contains(m, "retired_envs")
 	}
+}
+
+test_RT303_deny_source_missing_subset if {
+	retired_denies("RT303_deny_source_missing_subset") == {"RT303 [外す env の一覧] env/mem/identity に data.aws_ssm_parameter.account_ids がちょうど1つではありません（0 個）（宣言 retired_envs.source）"}
+}
+
+# 参照する attribute が宣言の source.attribute（insecure_value）でなければ落とす。
+test_RT303_deny_source_other_attribute if {
+	retired_denies("RT303_deny_source_other_attribute") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+}
+
+# 正しい postcondition でも2つ在れば落とす。
+test_RT303_deny_source_two_correct_postconditions if {
+	retired_denies("RT303_deny_source_two_correct_postconditions") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+}
+
+test_RT303_deny_source_duplicate_block if {
+	retired_denies("RT303_deny_source_duplicate_block") == {"RT303 [外す env の一覧] env/mem に data.aws_ssm_parameter.account_ids がちょうど1つではありません（2 個）（宣言 retired_envs.source）"}
+}
+
+test_RT001_deny_retired_envs_source_extra_key if {
+	d := json.patch(retired_decl_fixture, [{"op": "add", "path": "/retired_envs/source/extra", "value": "x"}])
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "retired_envs")
+}
+
+test_RT001_deny_retired_envs_source_removed if {
+	d := json.patch(retired_decl_fixture, [{"op": "remove", "path": "/retired_envs/source"}])
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "retired_envs")
 }

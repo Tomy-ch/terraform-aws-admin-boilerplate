@@ -67,10 +67,14 @@ data "aws_ssm_parameter" "account_ids" {
 
 locals {
   parked = <<-EOT
-    lifecycle {
-      postcondition {
-        condition     = alltrue([for e in local.gd_retired : contains(keys(jsondecode(self.insecure_value)), e)])
-        error_message = "missing"
+    data "aws_ssm_parameter" "account_ids" {
+      name = "ids"
+
+      lifecycle {
+        postcondition {
+          condition     = alltrue([for e in local.gd_retired : contains(keys(jsondecode(self.insecure_value)), e)])
+          error_message = "missing"
+        }
       }
     }
   EOT
