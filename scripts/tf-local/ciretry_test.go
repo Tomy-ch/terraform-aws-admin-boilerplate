@@ -787,14 +787,22 @@ func Test_retryPolicyRef(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("policy_arn の式が式の形でなければ決められない", func(t *testing.T) {
-		t.Parallel()
-		var q retryPlan
-		require.NoError(t, json.Unmarshal([]byte(`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role_policy_attachment.r",`+
-			`"expressions":{"policy_arn":[{"references":["aws_iam_policy.a"]}]}}]}}}`), &q))
-		_, ok := retryPolicyRef(q, "aws_iam_role_policy_attachment.r")
-		assert.False(t, ok)
-	})
+	for name, expr := range map[string]string{
+		"policy_arn の式が配列なら決められない":                    `"policy_arn":[{"references":["aws_iam_policy.a"]}]`,
+		"policy_arn の参照に読めない要素が混じれば、読めた参照があっても決められない": `"policy_arn":{"references":["aws_iam_policy.a.arn",123]}`,
+		"policy_arn の式が null なら、別の引数の参照があっても決められない":   `"policy_arn":null,"role":{"references":["aws_iam_policy.a"]}`,
+		"policy_arn の式が無ければ、別の引数の参照があっても決められない":       `"role":{"references":["aws_iam_policy.a"]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			var q retryPlan
+			require.NoError(t, json.Unmarshal([]byte(`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role_policy_attachment.r",`+
+				`"expressions":{`+expr+`}}]}}}`), &q))
+			got, ok := retryPolicyRef(q, "aws_iam_role_policy_attachment.r")
+			assert.False(t, ok)
+			assert.Empty(t, got)
+		})
+	}
 
 	t.Run("each.key で引く参照は instance を1つに決められない", func(t *testing.T) {
 		t.Parallel()
@@ -1132,9 +1140,10 @@ func Test_retryPlanCheck(t *testing.T) {
 		assert.NotEmpty(t, retryPlanCheck(first, []byte(retryJSON(t, p)), target()))
 	})
 
-	t.Run("data の read は変更に数えない", func(t *testing.T) {
+	t.Run("data の read は変更に数えず、after_unknown 全体が true でも読む", func(t *testing.T) {
 		t.Parallel()
-		read := map[string]any{"address": "data.aws_iam_policy_document.x", "mode": "data", "type": "aws_iam_policy_document", "change": map[string]any{"actions": []string{"read"}}}
+		read := map[string]any{"address": "data.aws_iam_policy_document.x", "mode": "data", "type": "aws_iam_policy_document",
+			"change": map[string]any{"actions": []string{"read"}, "after_unknown": true}}
 		assert.Empty(t, retryPlanCheck(first, []byte(retrySecondPlan(t, newDoc, []any{read, attach(retryRoleName, retryNewARN)})), target()))
 	})
 
