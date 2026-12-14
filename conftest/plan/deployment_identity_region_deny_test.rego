@@ -976,3 +976,57 @@ test_violation_organization_analyzer_grant_without_region_set if {
 	extra := {"Sid": "Wide", "Effect": "Allow", "Action": "access-analyzer:GetAnalyzer", "Resource": "*"}
 	oa_only(messages_for(oa_world_named([extra], [], "tabp-security-ci-apply-security-tooling", cn_workload), di_oa, regions)) == {oa_unsupported_grant_msg("apply", st_address, "Wide")}
 }
+
+# --- PLAN-REGION-11 ---
+
+describe_vpcs := {"Sid": "ReadDefaultVpcs", "Effect": "Allow", "Action": "ec2:DescribeVpcs", "Resource": "*", "Condition": {"StringEquals": {"ec2:Region": all_regions}}}
+
+vpc_world(plan_extra, apply_extra) := world(
+	array.concat([region_deny(["config:DescribeConfigurationRecorders"], regions), region_deny(["ec2:DescribeVpcs"], all_regions)], plan_extra),
+	array.concat([region_deny(["config:DescribeConfigurationRecorders", "config:PutConfigurationRecorder"], regions), region_deny(["ec2:DescribeVpcs"], all_regions)], apply_extra),
+)
+
+region11(msgs) := {m | some m in msgs; contains(m, "[PLAN-REGION-11]")}
+
+test_pass_describe_vpcs_in_default_regions if {
+	count(region11(messages_for(vpc_world([describe_vpcs], [describe_vpcs]), di, regions))) == 0
+}
+
+test_violation_describe_vpcs_other_regions if {
+	narrow := object.union(describe_vpcs, {"Condition": {"StringEquals": {"ec2:Region": regions}}})
+	count(region11(messages_for(vpc_world([narrow], []), di, regions))) > 0
+}
+
+test_violation_describe_vpcs_without_condition if {
+	bare := object.remove(describe_vpcs, ["Condition"])
+	count(region11(messages_for(vpc_world([], [bare]), di, regions))) > 0
+}
+
+test_violation_describe_vpcs_by_wildcard_action if {
+	wide := object.union(object.remove(describe_vpcs, ["Condition"]), {"Action": "ec2:Describe*"})
+	count(region11(messages_for(vpc_world([wide], []), di, regions))) > 0
+}
+
+test_violation_describe_vpcs_without_region_deny if {
+	w := world(
+		[region_deny(["config:DescribeConfigurationRecorders"], regions), describe_vpcs],
+		[region_deny(["config:DescribeConfigurationRecorders", "config:PutConfigurationRecorder"], regions)],
+	)
+	fixture.has("[PLAN-REGION-11] p.json: plan の role の inline policy に、ec2:DescribeVpcs を既定で有効な集合の外で拒む", messages_for(w, di, regions))
+}
+
+test_violation_default_vpc_writes if {
+	every a in ["ec2:DeleteVpc", "ec2:DeleteSubnet", "ec2:DeleteInternetGateway", "ec2:DetachInternetGateway", "ec2:CreateDefaultVpc", "ec2:CreateDefaultSubnet", "ec2:Delete*", "ec2:*Default*"] {
+		w := vpc_world([], [{"Effect": "Allow", "Action": a, "Resource": "*"}])
+		count(region11(messages_for(w, di, regions))) > 0
+	}
+}
+
+test_violation_default_vpc_writes_by_not_action if {
+	w := vpc_world([{"Effect": "Allow", "NotAction": "s3:*", "Resource": "*"}], [])
+	count(region11(messages_for(w, di, regions))) > 0
+}
+
+test_pass_other_ec2_reads_not_checked if {
+	count(region11(messages_for(vpc_world([{"Effect": "Allow", "Action": "ec2:DescribeRegions", "Resource": "*"}], []), di, regions))) == 0
+}

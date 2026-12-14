@@ -502,3 +502,68 @@ deny contains msg if {
 	count({r | some r in lib.readable; r.document.attr == "policy"; r.document.address == address}) == 0
 	msg := sprintf("[PLAN-REGION-03] %s の role の policy %q が入力に無いか、読めません。address が変わったなら data.policy_plan.deployment_identity を直してください", [role, address])
 }
+
+# --- PLAN-REGION-11: 既定の VPC（account-baseline/ADR-0106 決定3・5） ---
+
+# 既定の VPC の削除と作成の Action。plan と apply の role は、どれも許さない（削除は所有者の一度だけの入口が持つ）。
+default_vpc_writes := {
+	"ec2:deletevpc", "ec2:deletesubnet", "ec2:deleteinternetgateway", "ec2:detachinternetgateway",
+	"ec2:createdefaultvpc", "ec2:createdefaultsubnet",
+}
+
+plan_apply_allows contains {"role": role, "path": r.document.path, "address": r.document.address, "s": s} if {
+	some role in ["plan", "apply"]
+	cfg := roles[role]
+	some r in lib.readable
+	r.document.attr == "policy"
+	r.document.address in array.concat([cfg.inline], cfg.managed)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+}
+
+covers_action(s, t) if {
+	some a in lib.lower_all(object.get(s, "Action", []))
+	lib.iam_match(a, t)
+}
+
+covers_action(s, t) if {
+	"NotAction" in object.keys(s)
+	not covers_not_action(s, t)
+}
+
+covers_not_action(s, t) if {
+	some a in lib.lower_all(object.get(s, "NotAction", []))
+	lib.iam_match(a, t)
+}
+
+# 既定の VPC の読み取りの Allow の形: Resource "*" だけで、条件は StringEquals の ec2:Region が既定で有効な集合ちょうど。
+describe_vpcs_shape(s) if {
+	well_formed_regions
+	lib.as_array(object.get(s, "Resource", [])) == ["*"]
+	not "NotResource" in object.keys(s)
+	object.keys(object.get(s, "Condition", {})) == {"StringEquals"}
+	object.keys(s.Condition.StringEquals) == {"ec2:Region"}
+	{v | some v in lib.as_array(s.Condition.StringEquals["ec2:Region"])} == declared_regions
+}
+
+deny contains msg if {
+	some x in plan_apply_allows
+	some t in default_vpc_writes
+	covers_action(x.s, t)
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の Allow が %s を許しています。既定の VPC の削除と作成は CI の role に与えません（account-baseline/ADR-0106 決定5）", [x.path, x.role, x.address, t])
+}
+
+deny contains msg if {
+	some x in plan_apply_allows
+	covers_action(x.s, "ec2:describevpcs")
+	not describe_vpcs_shape(x.s)
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の、ec2:DescribeVpcs を許す Allow が、Resource \"*\" と、ec2:Region を既定で有効な集合ちょうどに限る条件だけの形ではありません（account-baseline/ADR-0106 決定3、repository-wide/ADR-0209 決定4）", [x.path, x.role, x.address])
+}
+
+deny contains msg if {
+	well_formed_used_services
+	some x in plan_apply_allows
+	covers_action(x.s, "ec2:describevpcs")
+	not covered(x.role, "ec2:describevpcs")
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の inline policy に、ec2:DescribeVpcs を既定で有効な集合の外で拒む aws:RequestedRegion の Deny がありません（repository-wide/ADR-0209 決定4）", [x.path, x.role])
+}
