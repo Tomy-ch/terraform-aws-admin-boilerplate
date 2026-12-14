@@ -57,16 +57,18 @@ locals {
   # どのサービスにも渡さない（passed_to が空）ので、pass_roles の文を policy に結ばない。
   security       = var.env == "security"
   image_registry = contains(["dev", "stg", "prd", "sandbox"], var.env)
+  # 管理と読み取りの policy は、repository の論理名が在るときだけ置く（決定13）。boundary は env で決まる。
+  image_registry_policies = local.image_registry && length(var.image_registry_repositories) > 0
   usecase_iam_all = {
     "ops-notification" = { prefix = "${var.name_prefix}-ops-", passed_to = ["chatbot.amazonaws.com", "scheduler.amazonaws.com"], passed = ["*"], enabled = true, roles = ["chat", "heartbeat"], policies = ["chat-read"] }
     "security-tooling" = { prefix = "${var.name_prefix}-sec-", passed_to = ["cloudtrail.amazonaws.com"], passed = ["*"], enabled = local.security, roles = ["audit-reader", "cloudtrail-logs", "config-org"], policies = [] }
     "audit-evidence"   = { prefix = "${var.name_prefix}-audit-", passed_to = ["s3.amazonaws.com"], passed = ["cfg-replication", "gd-replication"], enabled = local.object_lock_configurable, roles = ["cfg-batch-replication", "cfg-replication", "gd-batch-replication", "gd-replication"], policies = [] }
-    "image-registry"   = { prefix = "${var.name_prefix}-ecr-", passed_to = [], passed = ["*"], enabled = local.image_registry, roles = null, policies = [] }
+    "image-registry"   = { prefix = "${var.name_prefix}-ecr-", passed_to = [], passed = ["*"], enabled = local.image_registry, roles = [for k in sort(var.image_registry_repositories) : "publish-${k}"], policies = [] }
   }
   usecase_iam = { for k, u in local.usecase_iam_all : k => u if u.enabled }
-  # 決定13。roles と policies は、usecase の README が公開する IAM の名前の、接頭辞の後ろ。image-registry の push の role の名前は
-  # workload root の入力で決まるので、接頭辞の pattern で書く。
-  usecase_role_arns = { for k, u in local.usecase_iam_all : k => u.roles == null ? ["${local.iam_arn_prefix}:role/${u.prefix}*"] : [for n in u.roles : "${local.iam_arn_prefix}:role/${u.prefix}${n}"] }
+  # 決定13。roles と policies は、usecase の README が公開する IAM の名前の、接頭辞の後ろ。image-registry の push の role は、入力の
+  # 論理名ごとに `publish-<論理名>` になる。
+  usecase_role_arns = { for k, u in local.usecase_iam_all : k => [for n in u.roles : "${local.iam_arn_prefix}:role/${u.prefix}${n}"] }
   ops_policy_arns   = [for n in local.usecase_iam_all["ops-notification"].policies : "${local.iam_arn_prefix}:policy/${local.usecase_iam_all["ops-notification"].prefix}${n}"]
   # audit-evidence は Config 用と GuardDuty 用の boundary を持つ（決定15）。移行の間は、旧い audit-evidence の boundary も残す（決定15
   # の経過措置）。
@@ -86,9 +88,9 @@ locals {
   audit_evidence_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.audit_evidence_read_policy_name}"] : a if local.object_lock_configurable]
   # image-registry の管理と読み取り（決定13・17）。
   image_registry_policy_name      = "${var.name_prefix}-ci-apply-image-registry"
-  image_registry_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_policy_name}"] : a if local.image_registry]
+  image_registry_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_policy_name}"] : a if local.image_registry_policies]
   image_registry_read_policy_name = "${var.name_prefix}-ci-apply-image-registry-read"
-  image_registry_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_read_policy_name}"] : a if local.image_registry]
+  image_registry_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_read_policy_name}"] : a if local.image_registry_policies]
 
   bucket_read_actions = [
     "s3:GetAccelerateConfiguration",
@@ -755,7 +757,7 @@ locals {
   # ECR の repository と、その lifecycle policy・repository policy（決定13・18）。置かれるのは provider の region だけ。repository の
   # 削除と tag の書き込みは与えない。push の role は inline policy だけを持ち、どのサービスにも渡さないので、customer managed
   # policy の付与と書き込みと PassRole を置かない。
-  image_registry_repository_arn = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/*"
+  image_registry_repository_arn = [for k in sort(var.image_registry_repositories) : "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/${k}"]
   image_registry_manage_statements = concat(
     [{
       Sid    = "ManageRepositories"
@@ -985,7 +987,8 @@ locals {
       "ecr:PutImage",
       "ecr:UploadLayerPart",
     ]
-    Resource = local.image_registry_repository_arn
+    # boundary の push の語彙は、repository の接頭辞で書く（決定15。論理名の完全な ARN は apply の role の文だけ）。
+    Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/*"
   }
   image_registry_login = { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" }
 
