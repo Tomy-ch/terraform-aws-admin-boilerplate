@@ -1028,14 +1028,14 @@ run "replica_policies_in_sandbox" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && length(setsubtract(flatten([s.Resource]), ["arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-plan", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply-identity"])) > 0] == [{
+    condition = [for s in concat([for d in concat([aws_iam_role_policy.apply_identity.policy, aws_iam_policy.manage.policy], aws_iam_policy.service_read[*].policy, aws_iam_policy.service_manage[*].policy) : jsondecode(d).Statement]...) : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && length(setsubtract(flatten([s.Resource]), ["arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-plan", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply-identity"])) > 0] == [{
       Sid       = "AttachIntegrationReplicaPolicies"
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-integration"
       Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
     }]
-    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文が、検証の role に器の13枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
+    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文（inline と付ける customer managed policy）が、検証の role に器の13枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
   }
 
   assert {
@@ -1164,6 +1164,15 @@ run "replica_policies_in_sandbox" {
     }]
     error_message = "器の managed policy の付け外しが、複製の channel role に、複製の読み取りの policy だけを、全拒否の boundary の条件で付ける1文ではありません。"
   }
+
+  # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、ほかの role への分は manage の policy に置く（決定21）。
+  assert {
+    condition = jsonencode([
+      sort([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+      sort([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+    ]) == jsonencode([["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachIntegrationReplicaPolicies", "AttachPlanReadPolicy"]])
+    error_message = "sandbox の付与の文が、inline の AttachApplyIdentityPolicies と、manage の policy の apply・plan・検証の role への3文に分かれていません。"
+  }
 }
 
 run "resident_denies_stay_inline" {
@@ -1269,8 +1278,8 @@ run "no_replica_policies_outside_sandbox" {
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && (strcontains(jsonencode(s.Resource), "*") || strcontains(jsonencode(s.Resource), "-ci-integration") || strcontains(jsonencode(s.Resource), "-ci-cleanup") || strcontains(jsonencode(try(s.Condition, {})), "-ci-integration-") || strcontains(jsonencode(try(s.Condition, {})), "-ci-cleanup-"))]) == 0
-    error_message = "dev の apply-identity の role が、検証の role か掃除の role への付与か、器の付与か、wildcard を含む Resource への付与を許す文を持っています。"
+    condition     = length([for s in concat(jsondecode(aws_iam_role_policy.apply_identity.policy).Statement, jsondecode(aws_iam_policy.manage.policy).Statement) : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && (strcontains(jsonencode(s.Resource), "*") || strcontains(jsonencode(s.Resource), "-ci-integration") || strcontains(jsonencode(s.Resource), "-ci-cleanup") || strcontains(jsonencode(try(s.Condition, {})), "-ci-integration-") || strcontains(jsonencode(try(s.Condition, {})), "-ci-cleanup-"))]) == 0
+    error_message = "dev の apply-identity の role（inline と manage の policy）が、検証の role か掃除の role への付与か、器の付与か、wildcard を含む Resource への付与を許す文を持っています。"
   }
 }
 
@@ -1879,7 +1888,7 @@ run "replica_policy_length" {
   }
 
   assert {
-    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : sort(s.Condition.ArnEquals["iam:PolicyARN"]) if s.Sid == "AttachIntegrationReplicaPolicies"]) == jsonencode([[
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.manage.policy).Statement : sort(s.Condition.ArnEquals["iam:PolicyARN"]) if s.Sid == "AttachIntegrationReplicaPolicies"]) == jsonencode([[
       for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
       "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
     ]])
