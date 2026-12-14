@@ -137,7 +137,7 @@ GuardDuty の受けの Bucket に、その prefix を運ぶ複製のルールが
 
 GuardDuty の finding の所属アカウントから env を外すとき（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定15）、log-archive の2つの root の `guardduty_retired_envs` に、workload root（`env/log-archive/main.tf`）、identity root（`env/log-archive/identity/main.tf`）の順に env を足す。identity root の一覧は workload root の一覧の部分集合でなければならず、委任管理者の env（security）はどちらにも置けない（`make root-check` の `RT303`）。この一覧は、稼働中のメンバーの監査を止める入口でも、組織からアカウントを外す入口でもない。
 
-外す env のアカウントの prefix の下に、複製の状態を持たない版（0 byte の版を含む）が在るときは、外す前に、`setup-audit-evidence-guardduty-retire-drain-check`、`setup-audit-evidence-guardduty-replication-backfill`、`setup-audit-evidence-guardduty-replication-backfill-check`、`setup-audit-evidence-guardduty-retire-drain-check`（同じ `ENV`）の順に回収して照らす。2つ目と3つ目は 5 の手順2・3 で、外す env の複製のルールが在る間に行う。3つ目で確かめられなかった候補が在れば、最後の確認の結果にかかわらず次へ進めない。
+外す env のアカウントの prefix の下に、複製の状態を持たない版（0 byte の版を含む）が在るときは、外す前に、`setup-audit-evidence-guardduty-retire-drain-check`、`setup-audit-evidence-guardduty-replication-backfill`、`setup-audit-evidence-guardduty-replication-backfill-check`、`setup-audit-evidence-guardduty-retire-drain-check`（同じ `ENV`）の順に回収して照らす。2つ目と3つ目は 5 の手順2・3 で、外す env の複製のルールが在る間に行う。3つ目は、2つ目がこの回の job を作ったときだけ行う（2つ目が候補0件で job を作らずに終わったときに3つ目を行うと、同じ checkout に残る前の回の記録を照らす）。2つ目が候補0件で終わり、1つ目で状態を持たなかった版が見えなくなっていれば、その版は回収を確かめられなかったものとして記録する。3つ目の結果は全部の候補について残し、外す env のアカウントの prefix の候補に確かめられなかったものが在れば、最後の確認の結果にかかわらず次へ進めない。
 
 管理アカウントが共有するアカウントの ID の一覧の、外す env とその ID の対応は、手順4 の昇格が済むまで同じ値で残す。キーを消すことも、同じ env に別の ID を割り当てることも、両方の root が旧 ID の構成物と権限を引けなくする（どちらの root も、`guardduty_retired_envs` の env が一覧に無ければ plan で止まる）。
 
