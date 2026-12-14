@@ -151,13 +151,31 @@ locals {
       Resource = local.identity_role_arns
     },
     { Sid = "ListKeyAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
-    {
-      Sid      = "ReadCiPolicies"
-      Effect   = "Allow"
-      Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
-      Resource = "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-*"
-    },
   ]
+
+  # この module が env ごとに作る CI の customer managed policy の完全な ARN（決定4・7）。名前から組み、resource の arn を
+  # 参照しない。入力で作るかが変わる policy（Identity Center・EC2 の report・image-registry）も、env で決まる名前を常に載せる。
+  ci_policy_read_actions = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
+  ci_policy_arns = sort(distinct(concat(
+    local.apply_identity_policy_arns,
+    local.governance_read_policy_arns,
+    local.governance_read_2_policy_arns,
+    local.governance_read_3_policy_arns,
+    local.governance_3_policy_arns,
+    local.governance_4_policy_arns,
+    local.workload_policy_arns,
+    local.security_tooling_policy_arns,
+    local.security_tooling_read_policy_arns,
+    local.audit_evidence_policy_arns,
+    local.audit_evidence_read_policy_arns,
+    [for n in [local.image_registry_policy_name, local.image_registry_read_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.image_registry],
+    local.service_read_policy_arns,
+    local.replica_policy_arns.integration,
+    local.replica_policy_arns.cleanup,
+    values(local.boundary_policy_arns),
+    [for a in [local.integration_boundary_arn] : a if local.integration],
+    [for a in values(local.service_boundary_arns) : a if local.service_provisioned],
+  )))
 
   # 統制の構成物（organization-baseline）は管理アカウントの identity root だけが持つ（deployment-identity/ADR-0201 決定3）。
   management = var.env == "admin"
@@ -1467,13 +1485,23 @@ locals {
   }] : s if local.baseline_supported && local.management] }
 
   ci_policy_management_statements = [
-    # 作成と削除は CI の policy の名前の pattern で限り、付与は role ごとに列挙した ARN の条件で限る（決定4）。
+    # 核に残す付与は apply-identity の role への分だけ（決定21）。
     {
       Sid      = "ManageCiPolicies"
       Effect   = "Allow"
-      Action   = ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"]
-      Resource = "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-*"
+      Action   = concat(local.ci_policy_read_actions, ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"])
+      Resource = local.ci_policy_arns
     },
+    {
+      Sid       = "AttachApplyIdentityPolicies"
+      Effect    = "Allow"
+      Action    = "iam:AttachRolePolicy"
+      Resource  = local.role_arns.apply_identity
+      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns) } }
+    },
+  ]
+  # apply・plan の role への付与は核の外（決定21）。
+  ci_policy_attach_statements = [
     {
       Sid       = "AttachApplyWorkloadPolicy"
       Effect    = "Allow"
@@ -1488,13 +1516,6 @@ locals {
       Action    = "iam:AttachRolePolicy"
       Resource  = local.role_arns.plan
       Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_read_policy_arns, local.shared_read_policy_arns) } }
-    },
-    {
-      Sid       = "AttachApplyIdentityPolicies"
-      Effect    = "Allow"
-      Action    = "iam:AttachRolePolicy"
-      Resource  = local.role_arns.apply_identity
-      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns) } }
     },
   ]
   # 検証の role と掃除の role への付与は、role ごとの文に分ける。検証の role の policy を掃除の role に付けられないようにする。
@@ -1540,6 +1561,8 @@ locals {
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     # メンバーアカウントの identity root は、log-archive の ID を共有の parameter から読む（repository-wide/ADR-0605 決定2）。
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
+    local.ci_policy_attach_statements,
+    local.replica_policy_attach_statements,
   )
 
   # 検証の role（deployment-identity/ADR-0201 決定23）と掃除の role（同 決定24）。
@@ -2633,6 +2656,7 @@ locals {
         { Sid = "SimulatePolicyDocuments", Effect = "Allow", Action = "iam:SimulateCustomPolicy", Resource = "*" },
       ],
       local.identity_read_statements,
+      [{ Sid = "ReadCiPolicies", Effect = "Allow", Action = local.ci_policy_read_actions, Resource = local.ci_policy_arns }],
       local.bootstrap_assume_statements.plan,
       local.baseline_region_deny.plan,
       local.delegated_admin_region_deny.plan,
@@ -2688,7 +2712,6 @@ locals {
       local.identity_read_statements,
       [{ Sid = "WriteApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.plan_output_bucket_arn}/apply/*" }],
       local.ci_policy_management_statements,
-      local.replica_policy_attach_statements,
       local.chatbot_slr_read_statements,
     )
 
