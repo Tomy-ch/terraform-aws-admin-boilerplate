@@ -153,7 +153,7 @@ retired_decl := object.get(decl, "retired_envs", null)
 
 retired_decl_ok if {
 	is_object(retired_decl)
-	object.keys(retired_decl) == {"superset", "subset", "name", "protected_envs"}
+	object.keys(retired_decl) == {"superset", "subset", "name", "protected_envs", "source"}
 	root_kind(retired_decl.superset)
 	root_kind(retired_decl.subset)
 	retired_decl.superset != retired_decl.subset
@@ -163,13 +163,19 @@ retired_decl_ok if {
 	every e in retired_decl.protected_envs {
 		env_token(e)
 	}
+	is_object(retired_decl.source)
+	object.keys(retired_decl.source) == {"type", "name", "attribute"}
+	every _, v in retired_decl.source {
+		is_string(v)
+		regex.match(`^[a-z][a-z0-9_]*$`, v)
+	}
 }
 
 deny contains msg if {
 	is_object(raw_decl)
 	"retired_envs" in object.keys(decl)
 	not retired_decl_ok
-	msg := "RT001 [宣言の形] data.root_decl.retired_envs が、superset と subset（違う2つの root のディレクトリ）と name（local の名前）と protected_envs（env の名前の配列）だけを持つオブジェクトではありません"
+	msg := "RT001 [宣言の形] data.root_decl.retired_envs が、superset と subset（違う2つの root のディレクトリ）と name（local の名前）と protected_envs（env の名前の配列）と source（共有の一覧の data source の type・name と、その JSON を持つ attribute）だけを持つオブジェクトではありません"
 }
 
 deny contains msg if {
@@ -583,6 +589,64 @@ deny contains msg if {
 	extra := {e | some e in retired_value(retired_roots.subset)} - {e | some e in retired_value(retired_roots.superset)}
 	count(extra) > 0
 	msg := sprintf("RT303 [外す env の一覧] %s の local.%s の %v が、%s の同じ local に無い（部分集合ではない）。上位の root から先に外します", [retired_roots.subset, retired_decl.name, sort(extra), retired_roots.superset])
+}
+
+# 2つの root の、共有の一覧の data source（宣言 retired_envs.source）は、ちょうど1つで、ちょうど1つの lifecycle の中にちょうど1つの
+# postcondition を持ち、その condition が alltrue([for ... in local.<name> : ...]) の形で、参照が local.<name> と self.<attribute> だけで
+# あること（外す env が共有の一覧に在ることを plan で見る）。for の中の式は hcl-input が other に畳むので、関数の名前までは見ない。
+
+retired_source_blocks(d) := [b |
+	some b in hcl.tf_blocks(doc, "data")
+	hcl.dir(b.file) == d
+	b.labels == [retired_decl.source.type, retired_decl.source.name]
+]
+
+retired_source_label := sprintf("data.%s.%s", [retired_decl.source.type, retired_decl.source.name])
+
+ref_address(r) := concat(".", array.concat([r.root], [s.name | some s in r.steps; s.kind == "attr"])) if {
+	every s in r.steps {
+		s.kind == "attr"
+	}
+}
+
+retired_condition_ok(b) if {
+	lifecycles := [i | some i, n in b.blocks; n.type == "lifecycle"; n.parent == -1]
+	count(lifecycles) == 1
+	count([n | some n in b.blocks; n.type == "lifecycle"]) == 1
+	posts := [j | some j, n in b.blocks; n.type == "postcondition"; n.parent == lifecycles[0]]
+	count(posts) == 1
+	count([n | some n in b.blocks; n.type == "postcondition"]) == 1
+	conds := [a | some a in b.attributes; a.parent == posts[0]; a.path == "lifecycle.postcondition.condition"]
+	count(conds) == 1
+	e := conds[0].expr
+	e.kind == "call"
+	e.name == "alltrue"
+	e.expand == false
+	count(e.args) == 1
+	e.args[0].kind == "other"
+	e.args[0].syntax == "for"
+	every r in conds[0].refs {
+		not r.filter
+	}
+	{ref_address(r) | some r in conds[0].refs} == {concat(".", ["local", retired_decl.name]), concat(".", ["self", retired_decl.source.attribute])}
+	count(conds[0].refs) == count({ref_address(r) | some r in conds[0].refs})
+}
+
+deny contains msg if {
+	hcl.input_ok
+	some _, d in retired_roots
+	n := count(retired_source_blocks(d))
+	n != 1
+	msg := sprintf("RT303 [外す env の一覧] %s に %s がちょうど1つではありません（%d 個）（宣言 retired_envs.source）", [d, retired_source_label, n])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	some _, d in retired_roots
+	blocks := retired_source_blocks(d)
+	count(blocks) == 1
+	not retired_condition_ok(blocks[0])
+	msg := sprintf("RT303 [外す env の一覧] %s の %s が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.%s : ...]) の形の、local.%s と self.%s だけを参照する condition を持ちません", [d, retired_source_label, retired_decl.name, retired_decl.name, retired_decl.source.attribute])
 }
 
 # --- サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003 決定9） ---
