@@ -572,6 +572,7 @@ run "no_service_in_security" {
     image_registry_repositories = []
     provision_service           = false
     service                     = null
+    organization_id             = "o-abcdefghij"
     state_bucket_arn            = "arn:aws:s3:::tabp-security-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn      = "arn:aws:s3:::tabp-security-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn     = "arn:aws:s3:::tabp-security-tfapply-111111111111-ap-northeast-1-an"

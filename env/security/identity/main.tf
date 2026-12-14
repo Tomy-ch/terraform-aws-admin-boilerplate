@@ -45,6 +45,7 @@ module "deployment_identity" {
   apply_output_bucket_arn = module.state_backend.apply_output_bucket_arn
   break_glass_arns        = [local.break_glass_arn]
   management_account_id   = data.aws_organizations_organization.this.master_account_id
+  organization_id         = data.aws_organizations_organization.this.id
   log_archive_account_id  = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
 }
 

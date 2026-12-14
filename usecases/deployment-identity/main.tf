@@ -36,6 +36,7 @@ module "github_oidc" {
 
   log_archive_account_id = var.log_archive_account_id
   management_account_id  = var.management_account_id
+  organization_id        = var.organization_id
   audit_evidence_sources = var.audit_evidence_sources
 
   image_registry_repositories = var.image_registry_repositories

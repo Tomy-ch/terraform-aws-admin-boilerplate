@@ -58,8 +58,9 @@ module "deployment_identity_security" {
     aws = aws.security
   }
 
-  project = "tabp"
-  env     = "security"
+  project         = "tabp"
+  env             = "security"
+  organization_id = "o-abcdefghij"
   github = {
     owner         = "Tomy-ch"
     owner_id      = "182787471"
