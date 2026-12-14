@@ -177,6 +177,7 @@ locals {
     local.audit_evidence_read_policy_arns,
     [for n in [local.audit_evidence_2_policy_name, local.audit_evidence_read_2_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.object_lock_configurable],
     [for n in [local.image_registry_policy_name, local.image_registry_read_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.image_registry],
+    local.image_registry_boundary_page_arns,
     local.service_read_policy_arns,
     local.replica_policy_arns.integration,
     local.replica_policy_arns.cleanup,
@@ -267,6 +268,11 @@ locals {
   members_policy_name        = "${var.name_prefix}-ci-apply-identity-members"
   members_policy_arns        = [for a in ["${local.iam_arn_prefix}:policy/${local.members_policy_name}"] : a if local.management]
   apply_identity_policy_arns = concat([local.manage_policy_arn], local.governance_policy_arns, local.members_policy_arns, local.service_manage_policy_arns)
+  # image-registry の論理名ごとの boundary の書き込みと読み取りの置き場（決定21）。その2つの policy の管理と apply-identity の
+  # role への付与は核に置き、作る前に許しておく。
+  manage_2_policy_name              = "${var.name_prefix}-ci-apply-identity-manage-2"
+  boundary_read_policy_name         = "${var.name_prefix}-ci-apply-identity-boundary-read"
+  image_registry_boundary_page_arns = [for n in [local.manage_2_policy_name, local.boundary_read_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.image_registry]
   # 統制の読み取りは、plan と apply-identity の role が共有する policy に置く（決定7・21）。
   governance_read_policy_name = "${var.name_prefix}-ci-governance-read"
   governance_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_policy_name}"] : a if local.management]
@@ -1548,7 +1554,7 @@ locals {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = local.role_arns.apply_identity
-      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns) } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns, local.image_registry_boundary_page_arns) } }
     },
   ]
   # apply・plan の role への付与は核の外（決定21）。
@@ -2740,10 +2746,11 @@ locals {
       [
         { Sid = "WriteIdentityState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = local.identity_state_key },
         { Sid = "LockIdentityState", Effect = "Allow", Action = ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"], Resource = "${local.identity_state_key}.tflock" },
+        # CI の role の読み取り（ReadCiRoles）は、Resource が同じなので書き込みと1文にまとめる（核の長さを抑える。決定21）。
         {
           Sid    = "ManageCiRoles"
           Effect = "Allow"
-          Action = [
+          Action = sort(concat([
             "iam:CreateRole",
             "iam:DeleteRole",
             "iam:DeleteRolePolicy",
@@ -2753,14 +2760,14 @@ locals {
             "iam:UpdateAssumeRolePolicy",
             "iam:UpdateRole",
             "iam:UpdateRoleDescription",
-          ]
+          ], one([for st in local.identity_read_statements : st.Action if st.Sid == "ReadCiRoles"])))
           Resource = local.identity_role_arns
         },
         { Sid = "ReadStateKey", Effect = "Allow", Action = local.state_key_read_actions, Resource = var.state_key_arn },
         { Sid = "ReadOutputKey", Effect = "Allow", Action = local.state_key_read_actions, Resource = var.output_key_arn },
         local.lockout_bypass_deny_statement,
       ],
-      local.identity_read_statements,
+      [for st in local.identity_read_statements : st if st.Sid != "ReadCiRoles"],
       [{ Sid = "WriteApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.plan_output_bucket_arn}/apply/*" }],
       local.ci_policy_management_statements,
       local.chatbot_slr_read_statements,
