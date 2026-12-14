@@ -95,8 +95,8 @@ boundary_usecase(b) := b if {
 
 # 論理名ごとの boundary（deployment-identity/ADR-0201 決定14・15）。boundary_patterns（省ける）は usecase を key にし、key_prefix で
 # 始まる boundary の instance を plan から見つける。key の残りが論理名で、その boundary は usecase の接頭辞の後ろが
-# role_prefix と論理名の role の組になる。組の role の書き込みは、その論理名の boundary と、在れば usecase の名前の boundary にだけ
-# 許す（PLAN-AWP-02）。宣言は見つけるだけで、可否は論理名の一致で決める。
+# role_prefix と論理名の role の組になる。組の role の書き込みは、その論理名の boundary にだけ許す（PLAN-AWP-02）。宣言は見つけるだけで、
+# 可否は論理名の一致で決める。
 default boundary_patterns := {}
 
 boundary_patterns := wl.boundary_patterns if "boundary_patterns" in object.keys(wl)
@@ -317,7 +317,7 @@ boundary_pairs[b] := {
 boundary_pairs[b] := {
 	"usecase": u,
 	"roles": {sprintf("arn:%s:iam::%s:role/%s%s%s", [partition, account, usecases[u].prefix, boundary_patterns[u].role_prefix, name])},
-	"allowed": {after(a).arn, after(declared_boundaries[u]).arn},
+	"allowed": {after(a).arn},
 } if {
 	some b, a in pattern_boundaries
 	some u, name in pattern_boundary_names(b)
@@ -599,8 +599,9 @@ deny contains msg if {
 	msg := sprintf("[PLAN-AWP-02] %s: %s の Allow が組 %s の role %s への %s を、その組の boundary %v でない %v を条件に許しています（deployment-identity/ADR-0201 決定14）", [x.path, x.address, b, r, a, sort(p.allowed), v])
 }
 
-# 組の各 role の管理（作成・boundary の差し替え・更新・削除・inline policy）は、組の許す boundary のすべてを条件に許す（usecase の
-# 名前の boundary を宣言していれば、それと組の boundary の2つ）。欠けると、その boundary を持つ role の差し替えか管理が止まる。数える文は、条件が
+# 組の各 role の管理（作成・boundary の差し替え・更新・削除・inline policy）は、組の許す boundary のすべてを条件に許す（boundary_usecases
+# の組で usecase の名前の boundary を宣言していれば、それと組の boundary の2つ）。欠けると、その boundary を持つ role の差し替えか管理が
+# 止まる。数える文は、条件が
 # iam:PermissionsBoundary の StringEquals だけのものに限る（ほかの条件が加わった文は、その条件を満たさない要求を許さない）。
 pair_role_manage := role_writes - {"iam:attachrolepolicy"}
 
@@ -619,8 +620,9 @@ granted_boundaries(r, a) := {v |
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
 }
 
-# 論理名ごとの boundary の Allow は、その論理名の repository の完全な ARN（provider の region とこのアカウント）と、Resource "*" の文
-# だけに置く（決定15）。別の論理名か別の region・アカウントの repository を許すと、その boundary を持つ role がそこへ push できる。
+# 論理名ごとの boundary の Allow は、その論理名の repository の完全な ARN（provider の region とこのアカウント）と、Action が
+# ecr:GetAuthorizationToken だけの文の Resource "*" に置く（決定15）。別の論理名か別の region・アカウントの repository を許すか、
+# push の Action を "*" か NotResource で許すと、その boundary を持つ role がそこへ push できる。
 deny contains msg if {
 	some b, address in pattern_boundaries
 	some u, logical in pattern_boundary_names(b)
@@ -631,6 +633,48 @@ deny contains msg if {
 	r != "*"
 	r != sprintf("arn:%s:ecr:%s:%s:repository/%s/%s", [partition, provider_region, account, name_prefix, logical])
 	msg := sprintf("[PLAN-AWP-02] %s: %s（組 %s の boundary）の Allow が、論理名 %s の repository（provider の region とこのアカウント）の外の %s を許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, b, logical, r])
+}
+
+deny contains msg if {
+	some b, address in pattern_boundaries
+	some s in lib.statements(doc(address).body)
+	s.Effect == "Allow"
+	some r in resources(s)
+	r == "*"
+	not login_only(s)
+	msg := sprintf("[PLAN-AWP-02] %s: %s（組 %s の boundary）の Allow が、ecr:GetAuthorizationToken だけでない文で Resource \"*\" を許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, b])
+}
+
+deny contains msg if {
+	some b, address in pattern_boundaries
+	some s in lib.statements(doc(address).body)
+	s.Effect == "Allow"
+	"NotResource" in object.keys(s)
+	msg := sprintf("[PLAN-AWP-02] %s: %s（組 %s の boundary）の Allow が NotResource で許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, b])
+}
+
+# pattern を宣言した usecase の名前の boundary は、サービス基盤のリポジトリが作る push の role 専用で、Allow に本リポジトリの repository
+# （<name_prefix>/ の下）を含めない（決定15）。含めると、論理名ごとの boundary を付けない role がその repository へ push できる。
+deny contains msg if {
+	some u, _ in boundary_patterns
+	address := declared_boundaries[u]
+	name_prefix
+	some s in lib.statements(doc(address).body)
+	s.Effect == "Allow"
+	not login_only(s)
+	some r in resources(s)
+	own_repository_overlap(r)
+	msg := sprintf("[PLAN-AWP-02] %s: %s（usecase %s の名前の boundary）の Allow が、本リポジトリの repository（%s/ の下）に当たる %s を許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, u, name_prefix, r])
+}
+
+# Resource が本リポジトリの repository の範囲に当たるか（範囲を覆うワイルドカードか、範囲の中の ARN）。
+own_repository_overlap(r) if glob.match(r, null, sprintf("arn:%s:ecr:%s:%s:repository/%s/x", [partition, provider_region, account, name_prefix]))
+
+own_repository_overlap(r) if glob.match(sprintf("arn:%s:ecr:%s:%s:repository/%s/*", [partition, provider_region, account, name_prefix]), null, r)
+
+login_only(s) if {
+	not "NotAction" in object.keys(s)
+	{a | some a in actions(s)} == {"ecr:getauthorizationtoken"}
 }
 
 deny contains msg if {
