@@ -312,6 +312,7 @@ fixture_cases := {
 	"RT402_deny_duplicate_item",
 	"RT402_deny_dynamic_key",
 	"RT402_deny_non_provisioning_root_missing_call",
+	"RT402_deny_provisioning_root_without_calls",
 	"svc_tree",
 	"RT002_deny_no_root",
 	"RT003_allow_override_outside_root",

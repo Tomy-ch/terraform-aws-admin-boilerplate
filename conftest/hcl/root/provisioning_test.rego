@@ -126,3 +126,12 @@ test_RT402_allow_non_provisioning_root_without_service if {
 		not contains(m, "env/mgmt/")
 	}
 }
+
+# 払い出す env の identity root から2つの呼び出しがともに消えると、それぞれの0回を挙げる（RT401 は対象を失うので RT402 が落とす）。
+test_RT402_deny_provisioning_root_without_calls if {
+	msgs := with_id(svc_denies(fx("RT402_deny_provisioning_root_without_calls")), "RT402")
+	msgs == {
+		"RT402 [払い出しの名前の出所] env/mem/identity が sb を 0 回呼びます（1回を期待）",
+		"RT402 [払い出しの名前の出所] env/mem/identity が di を 0 回呼びます（1回を期待）",
+	}
+}

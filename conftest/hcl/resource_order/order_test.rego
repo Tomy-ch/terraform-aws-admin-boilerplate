@@ -181,6 +181,8 @@ fixture_cases := {
 	"RO008_deny_call_other_value",
 	"RO008_deny_call_missing",
 	"RO008_deny_call_other_target",
+	"RO008_allow_attribute_value",
+	"RO008_deny_other_attribute_value",
 	"RO002_allow_tftest_not_listed",
 	"RO002_deny_read_but_not_listed",
 	"RO003_allow_module_in_nested_dir",
@@ -361,4 +363,23 @@ test_RO004_deny_resource_written_as_var if {
 test_RO001_allow_call_rule_unicode_names if {
 	r := object.union(call_rule_decl, {"input": "付与", "value": "var.付与"})
 	count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [r]), "RO001")) == 0
+}
+
+# 呼び出しの規則だけでも、呼び出し元の module が無ければ RO003 で落とす（RO008 は対象を失う）。
+test_RO003_deny_call_rule_module_missing if {
+	msgs := denies(fx("RO003_deny_module_missing"), ["n/main.tf"], [call_rule_decl])
+	some m in with_id(msgs, "RO003")
+	contains(m, "m に構成ファイルがありません")
+	count(with_id(msgs, "RO008")) == 0
+}
+
+attr_rule := object.union(call_rule_decl, {"value": "var.service.grant"})
+
+test_RO008_allow_attribute_value if {
+	count(denies(fx("RO008_allow_attribute_value"), ["m/main.tf"], [attr_rule])) == 0
+}
+
+test_RO008_deny_other_attribute_value if {
+	msgs := with_id(denies(fx("RO008_deny_other_attribute_value"), ["m/main.tf"], [attr_rule]), "RO008")
+	msgs == {"RO008 [呼び出しの入力] m/main.tf の module.s3 が create_after に var.service.grant をそのまま渡していません（docs/adr/x.md）"}
 }
