@@ -3014,7 +3014,16 @@ func Test_retryReplication(t *testing.T) {
 		f.responses[gdListVersionsFor(auditLA)] = emptyVersionsOf()
 		term, out := tty("tabp\n")
 		written := map[string]string{}
-		require.NoError(t, retryReplication(backfillOptions(nil, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		c := backfillClient(f)
+		inner := c.aws
+		c.aws = func(args ...string) awsResult {
+			if slices.Contains(args, "create-job") {
+				assert.JSONEq(t, gdCandidatesJSON, written[strings.TrimPrefix(gdCandidates, "tmp/setup/")], "create-job の時点で 0 byte の2つの版の記録ができている")
+			}
+
+			return inner(args...)
+		}
+		require.NoError(t, retryReplication(backfillOptions(nil, written), c, term, guarddutyLanding, noneBackfill))
 		assert.Contains(t, out.String(), "AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/2026/12/13/x.jsonl.gz（version v1、現行、0 byte）: 複製の状態 NONE")
 		assert.Contains(t, out.String(), "（version v0、非現行、0 byte）: 複製の状態 NONE")
 		assert.Equal(t, []string{backfillCreate}, f.writes())
