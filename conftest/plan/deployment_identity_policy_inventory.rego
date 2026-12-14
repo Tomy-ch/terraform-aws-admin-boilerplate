@@ -184,6 +184,19 @@ deny contains msg if {
 	msg := sprintf("[PLAN-CMP-02] %s: %s は、deployment_identity.replica_usecases の integration_policies の宣言に無い頁です", [p.path, p.address])
 }
 
+# 対の文の頁の2枚目からは env_only_policies に載せず（件数で無いことがある）、1枚目と同じ env の instance にだけ置ける。
+roles_page_list := lib.as_array(object.get(workload_decl, "image_registry_roles", []))
+
+deny contains msg if {
+	count(roles_page_list) > 0
+	some p in instance_policies
+	p.address in roles_page_list
+	p.address != roles_page_list[0]
+	envs := page_envs(roles_page_list[0])
+	not lib.instance_env in envs
+	msg := sprintf("[PLAN-CMP-02] %s: %s は、1枚目の頁 %s と同じ env %v に限った頁です。%sには置かないでください", [p.path, p.address, roles_page_list[0], sort([e | some e in envs]), instance_label])
+}
+
 instance_label := "正規の instance（管理アカウントの形）" if lib.instance_env == null
 
 else := sprintf("env %s の instance", [lib.instance_env])

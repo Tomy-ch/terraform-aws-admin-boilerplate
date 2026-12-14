@@ -136,7 +136,7 @@ deny contains msg if {
 	c.rc.change.actions != ["forget"]
 	not bounded(c)
 	got := [b | b := c.rc.change.after.permissions_boundary]
-	msg := sprintf("[PLAN-PUB-05] %s: %s の permissions_boundary %v が、同じ partition とアカウントの <鍵の name_prefix>-ci-boundary-image-registry-<論理名>（repository の name_prefix が鍵の name_prefix と同じとき）か <鍵の name_prefix>-ci-boundary-image-registry（ほかの project の token の repository のとき）ではないか、role の名前が <repository の name_prefix>-ecr- で始まりません（鍵の name_prefix は同じ usecase の instance の鍵の alias（alias/<name_prefix>-ecr）から、repository の name_prefix と論理名は同じ instance の repository の名前の / の前と後から取る。deployment-identity/ADR-0201 決定14・15）", [c.path, c.rc.address, got])
+	msg := sprintf("[PLAN-PUB-05] %s: %s の permissions_boundary %v が、同じ partition とアカウントの <鍵の name_prefix>-ci-boundary-image-registry-<論理名>（repository の name_prefix が鍵の name_prefix と同じとき）か <鍵の name_prefix>-ci-boundary-image-registry（ほかの project の token の repository のとき）ではないか、role の名前が <repository の name_prefix>-ecr- で始まらないか、鍵を持つ project の repository の role の名前が <name_prefix>-ecr-publish-<論理名> ではありません（鍵の name_prefix は同じ usecase の instance の鍵の alias（alias/<name_prefix>-ecr）から、repository の name_prefix と論理名は同じ instance の repository の名前の / の前と後から取る。deployment-identity/ADR-0201 決定14・15）", [c.path, c.rc.address, got])
 }
 
 # role の名前の name_prefix と論理名は repository の名前（<name_prefix>/<論理名>）から、boundary の name_prefix は鍵の alias から取る。
@@ -154,8 +154,18 @@ bounded(c) if {
 	count(parts) == 1
 	parts[0][3] == boundary_name(owner, prefix, name[1])
 	startswith(after.name, sprintf("%s-ecr-", [prefix]))
+	paired_role_name(after.name, owner, prefix, name[1])
 	same_owner(after, parts[0][1], parts[0][2])
 }
+
+# 鍵を持つ project の push の role は、identity root が論理名 <論理名> の role（<name_prefix>-ecr-publish-<論理名>）にだけ、その
+# 論理名の boundary を付けることを許す（deployment-identity/ADR-0201 決定14）。role の名前も同じ instance の repository の論理名に合わせる。
+paired_role_name(role, owner, prefix, logical) if {
+	prefix == owner
+	role == sprintf("%s-ecr-publish-%s", [prefix, logical])
+}
+
+paired_role_name(_, owner, prefix, _) if prefix != owner
 
 # 鍵を持つ project の repository の push の role は論理名ごとの boundary を、ほかの project の token の repository の push の role は
 # 鍵を持つ project の共有の boundary を付ける（validation が token に project と同じ値を許さないので、name_prefix で分かれる）。

@@ -324,7 +324,13 @@ boundary_pairs[b] := {
 	usecases[u]
 }
 
-paired_usecases := {p.usecase | some _, p in boundary_pairs}
+# pattern を宣言した usecase は、論理名ごとの boundary が入力に1つも無くても組を持つ usecase として扱う。論理名が空なら、その接頭辞の
+# role の書き込みは要らず、boundary が欠けた入力で接頭辞の書き込みが通らないようにする。
+paired_usecases := {p.usecase | some _, p in boundary_pairs} | {u |
+	some u, _ in boundary_patterns
+	declared_boundaries[u]
+	usecases[u]
+}
 
 usecase_prefixes := {u.prefix | some _, u in usecases}
 
@@ -611,6 +617,20 @@ granted_boundaries(r, a) := {v |
 	some r2 in resources(x.s)
 	r2 == r
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
+}
+
+# 論理名ごとの boundary の Allow は、その論理名の repository の完全な ARN と、Resource "*" の文だけに置く（決定15）。別の論理名の
+# repository を許すと、その boundary を持つ role が別の論理名に push できる。
+deny contains msg if {
+	some b, address in pattern_boundaries
+	some u, logical in pattern_boundary_names(b)
+	name_prefix
+	some s in lib.statements(doc(address).body)
+	s.Effect == "Allow"
+	some r in resources(s)
+	r != "*"
+	not endswith(r, sprintf(":repository/%s/%s", [name_prefix, logical]))
+	msg := sprintf("[PLAN-AWP-02] %s: %s（組 %s の boundary）の Allow が、論理名 %s の repository の外の %s を許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, b, logical, r])
 }
 
 deny contains msg if {
