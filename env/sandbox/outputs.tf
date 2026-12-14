@@ -14,7 +14,7 @@ output "image_registry_publisher_role_arns" {
 }
 
 output "image_registry_permissions_boundary_arn" {
-  description = "image-registry の permissions_boundary_arn に渡す（project_repositories の push の role に付ける）permissions boundary の ARN。deployment-identity の permissions_boundary_arns の image-registry と同じ名前の規則で組む。"
+  description = "image-registry の permissions_boundary_arn に渡す（project_repositories の push の role に付ける）permissions boundary の ARN。deployment-identity の permissions_boundary_arns の image-registry（払い出し専用）と同じ名前の規則で組む。"
   value       = local.image_registry_boundary_arn
 }
 

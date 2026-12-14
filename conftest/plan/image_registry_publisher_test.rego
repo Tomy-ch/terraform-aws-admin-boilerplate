@@ -31,7 +31,7 @@ policy(statements) := object.union(
 	{"change": {"actions": ["create"], "after": {"name": "publish", "policy": json.marshal({"Statement": statements})}, "after_unknown": {}}},
 )
 
-# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの project の token の repository の role は共有の boundary を付ける。
+# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの project の token の repository の role は払い出し専用の boundary を付ける。
 boundary := "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-api"
 
 shared_boundary := "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"
@@ -299,7 +299,7 @@ test_violation_other_project_of_other_env if {
 	count(pub05_of(named("svc-stg/api", after))) == 1
 }
 
-# 鍵を持つ project の repository の role は、共有の boundary でも、ほかの論理名の boundary でも落とす。
+# 鍵を持つ project の repository の role は、払い出し専用の boundary でも、ほかの論理名の boundary でも落とす。
 test_violation_logical_name_role_with_shared_or_other_name_boundary if {
 	every b in [shared_boundary, "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-web"] {
 		count(pub05_of(with_publisher(object.union(valid_publisher, {"permissions_boundary": b})))) == 1
