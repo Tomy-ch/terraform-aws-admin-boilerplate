@@ -28,7 +28,10 @@ provider_arn := sprintf("arn:aws:iam::%s:oidc-provider/token.actions.githubuserc
 
 account_root := sprintf("arn:aws:iam::%s:root", [account])
 
-boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry", [account])
+# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの token の repository の role は共有の boundary を付ける。
+boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry-app", [account])
+
+project_boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry", [account])
 
 key_id := "1234abcd-12ab-34cd-56ef-1234567890ab"
 
@@ -111,7 +114,7 @@ key_document(shape) := json.marshal({"Version": "2012-10-17", "Statement": [
 ]})
 
 # 各 resource は、書く値（written）と、作成で決まらない computed な値（computed）と、書かない欄の読み戻しの値（unwritten）を持つ。
-repository_resources(module, n, role) := [
+repository_resources(module, n, role, role_boundary) := [
 	{
 		"address": sprintf("%s.aws_ecr_repository.this", [module]),
 		"type": "aws_ecr_repository",
@@ -143,7 +146,7 @@ repository_resources(module, n, role) := [
 	{
 		"address": sprintf("%s.aws_iam_role.publisher", [module]),
 		"type": "aws_iam_role",
-		"written": {"name": role, "max_session_duration": 3600, "permissions_boundary": boundary, "assume_role_policy": trust_document},
+		"written": {"name": role, "max_session_duration": 3600, "permissions_boundary": role_boundary, "assume_role_policy": trust_document},
 		"computed": {"arn": arn_of_role(role), "id": role, "unique_id": "AROAEXAMPLEEXAMPLE", "create_date": "2026-12-01T00:00:00Z", "path": "/"},
 		"unwritten": {"description": "", "name_prefix": "", "force_detach_policies": false, "tags": {}, "tags_all": {}, "inline_policy": [], "managed_policy_arns": []},
 	},
@@ -171,7 +174,7 @@ repository_resources(module, n, role) := [
 ]
 
 resources(shape) := array.concat(
-	array.concat(repository_resources(repository_module, name, role_name), repository_resources(project_repository_module, "svc-dev/api", "svc-dev-ecr-publish-api")),
+	array.concat(repository_resources(repository_module, name, role_name, boundary), repository_resources(project_repository_module, "svc-dev/api", "svc-dev-ecr-publish-api", project_boundary)),
 	key_resources(shape),
 )
 

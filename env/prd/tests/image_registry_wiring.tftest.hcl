@@ -55,6 +55,16 @@ run "wires_image_registry" {
     condition     = module.image_registry.publisher_role_arns == { app = "arn:aws:iam::111111111111:role/tabp-prd-ecr-publish-app" }
     error_message = "image-registry の push の role が tabp-prd-ecr-publish-app の1つになっていません。"
   }
+
+  assert {
+    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry-app" }
+    error_message = "image-registry の論理名ごとの permissions boundary が tabp-prd-ci-boundary-image-registry-app の1つになっていません。"
+  }
+
+  assert {
+    condition     = output.image_registry_permissions_boundary_arn == "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry"
+    error_message = "image-registry の permissions_boundary_arn に渡す boundary が tabp-prd-ci-boundary-image-registry になっていません。"
+  }
 }
 
 run "forwards_image_registry_outputs" {

@@ -46,6 +46,11 @@ run "boundary_arn_is_built_from_the_account_and_partition" {
   }
 
   assert {
+    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws-cn:iam::222222222222:policy/tabp-dev-ci-boundary-image-registry-app" }
+    error_message = "論理名ごとの permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
+  }
+
+  assert {
     condition = [data.aws_ssm_parameter.account_ids.name, data.aws_kms_key.archive.key_id] == [
       "arn:aws-cn:ssm:cn-north-1:111111111111:parameter/tabp/organization-baseline/account-ids",
       "arn:aws-cn:kms:cn-north-1:111111111111:alias/tabp-log-archive-audit",

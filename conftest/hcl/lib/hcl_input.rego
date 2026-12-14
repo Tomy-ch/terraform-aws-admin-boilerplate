@@ -166,7 +166,8 @@ values_at(s, dotted) := array.concat(
 )
 
 # has_key_anywhere は、scope の任意の深さに、名前 key の属性か、種類かラベルが key の block か、属性の値の
-# オブジェクト（式でもリテラルでも）のキー key が在るかを返す。provider の設定は block を属性の形でも書ける。
+# オブジェクト（式でもリテラルでも。for の結果の式の中を含む）のキー key が在るかを返す。provider の設定は block を
+# 属性の形でも書ける。
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
 	parts := split(a.rel, ".")
@@ -185,7 +186,7 @@ has_key_anywhere(s, key) if {
 
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
-	some v in expr_nodes(a.expr)
+	some v in result_nodes(a.expr)
 	v.kind == "object"
 	some it in v.items
 	literal_string(it.key) == key
@@ -193,7 +194,14 @@ has_key_anywhere(s, key) if {
 
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
-	some v in expr_nodes(a.expr)
+	some v in result_nodes(a.expr)
+	v.kind == "for"
+	literal_string(v.key) == key
+}
+
+has_key_anywhere(s, key) if {
+	some a in attrs_in(s)
+	some v in result_nodes(a.expr)
 	v.kind == "literal"
 	walk(v.value, [q, _])
 	count(q) > 0
@@ -217,23 +225,52 @@ unresolved_expr(s) if {
 	not literal_string(k)
 }
 
-# expr_nodes は、式 e の木の節を返す。リテラルの値の中（値のオブジェクトは節でない）と for の中には入らず、for の
-# 節そのものは返す。for の中の反復変数の traversal は外の参照でなく、for の反復対象の値は for の値のキーにならない。
+# expr_nodes は、式 e の木の節（node_keys の種類のもの。traversal の段は節でない）を返す。リテラルの値の中（値の
+# オブジェクトは節でない）と for の中には入らず、for の節そのものは返す。for の中の反復変数の traversal は外の参照でない。
 expr_nodes(e) := [x |
 	m := {json.marshal(q): v | walk(e, [q, v])}
 	walk(e, [p, x])
-	is_object(x)
-	is_string(x.kind)
+	expr_node(x)
 	not under_opaque(m, p)
 ]
 
+# result_nodes は、expr_nodes に加えて for の結果の式（値と、オブジェクトの for のキー）の中の節を返す。for の反復対象と
+# 条件の中には入らない。その中のキーは for の結果のキーにならない。
+result_nodes(e) := [x |
+	m := {json.marshal(q): v | walk(e, [q, v])}
+	walk(e, [p, x])
+	expr_node(x)
+	not under_opaque_for_result(m, p)
+]
+
+expr_node(x) if {
+	is_object(x)
+	is_string(x.kind)
+	node_keys[x.kind]
+}
+
 under_opaque(m, p) if {
-	count(p) > 0
+	some a in ancestors(m, p)
+	a.node.kind in {"literal", "for"}
+}
+
+under_opaque_for_result(m, p) if {
+	some a in ancestors(m, p)
+	a.node.kind == "literal"
+}
+
+under_opaque_for_result(m, p) if {
+	some a in ancestors(m, p)
+	a.node.kind == "for"
+	a.field in {"collection", "cond"}
+}
+
+# ancestors は、path p の祖先の式の節と、p がそこから入った欄の名前を返す。
+ancestors(m, p) := [{"node": a, "field": p[k]} |
 	some k in numbers.range(0, count(p) - 1)
 	a := m[json.marshal(array.slice(p, 0, k))]
-	is_object(a)
-	a.kind in {"literal", "for"}
-}
+	expr_node(a)
+]
 
 # has_provisioner は、scope の直下に provisioner の block（dynamic を含む）が在るかを返す。
 has_provisioner(s) if {
