@@ -2180,6 +2180,7 @@ run "accepts_break_glass_role_name_with_underscore_outside_admin" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -3637,10 +3638,9 @@ run "policy_length_image_registry" {
       for r in [
         jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
         jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement[0].Resource,
-        one([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if try(st.Sid, "") == "Publish"]),
-      ] : r == "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/*"
-    ])
-    error_message = "image-registry の repository の ARN が、provider の partition と region と name_prefix から組まれていません。"
+      ] : r == [for k in sort(var.image_registry_repositories) : "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/${k}"]
+    ]) && one([for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if try(st.Sid, "") == "Publish"]) == "arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/${var.name_prefix}/*"
+    error_message = "image-registry の repository の ARN が、provider の partition と region と name_prefix と論理名から組まれていません。"
   }
 
   variables {
@@ -3654,8 +3654,10 @@ run "policy_length_image_registry" {
       policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
-    log_archive_account_id       = format("%012d", 21)
-    env                          = "sandbox"
+    log_archive_account_id = format("%012d", 21)
+    env                    = "sandbox"
+    # 論理名は20文字の上限で10件とする（境界の入力。repository の件数は入力で決まり、長さはその件数に比例する）。
+    image_registry_repositories  = [for i in range(10) : format("repository-name-%04d", i)]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -3832,6 +3834,7 @@ run "policy_length_image_registry_aws" {
     }
     log_archive_account_id       = format("%012d", 21)
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -4436,6 +4439,7 @@ run "no_governance_in_dev" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6500,6 +6504,7 @@ run "image_registry_in_dev" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6523,7 +6528,7 @@ run "image_registry_in_dev" {
           "ecr:PutLifecyclePolicy",
           "ecr:SetRepositoryPolicy",
         ]
-        Resource = "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/*"
+        Resource = ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app"]
       },
       {
         Sid    = "ManageBoundedRoles"
@@ -6542,9 +6547,9 @@ run "image_registry_in_dev" {
         Resource  = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-*"]
         Condition = { StringEquals = { "iam:PermissionsBoundary" = ["arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"] } }
       },
-      { Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-*"] },
+      { Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
     ] && aws_iam_policy.image_registry[0].name == "tabp-dev-ci-apply-image-registry"
-    error_message = "image-registry の管理の policy が、provider の region の repository の作成と設定・lifecycle policy と repository policy の書き込みと削除と、image-registry の接頭辞と boundary に限った role の書き込みと、その接頭辞の role の instance profile の一覧だけになっていません。"
+    error_message = "image-registry の管理の policy が、入力の論理名の repository（provider の region）の作成と設定・lifecycle policy と repository policy の書き込みと削除と、image-registry の接頭辞と boundary に限った role の書き込みと、論理名の push の role の instance profile の一覧だけになっていません。"
   }
 
   assert {
@@ -6553,11 +6558,11 @@ run "image_registry_in_dev" {
         Sid      = "ReadRepositories"
         Effect   = "Allow"
         Action   = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
-        Resource = "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/*"
+        Resource = ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app"]
       },
-      { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-*"] },
+      { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
     ] && aws_iam_policy.image_registry_read[0].name == "tabp-dev-ci-apply-image-registry-read"
-    error_message = "image-registry の読み取りの policy が、provider の region の repository・lifecycle policy・repository policy・tag の読み取りと、image-registry の接頭辞の role の読み取りだけになっていません。"
+    error_message = "image-registry の読み取りの policy が、入力の論理名の repository（provider の region）・lifecycle policy・repository policy・tag の読み取りと、論理名の push の role の読み取りだけになっていません。"
   }
 
   # 期待する語彙は字面で書く。image-registry の側の列挙を参照すると、同じ誤りを両側が持っても通る。
@@ -6656,6 +6661,110 @@ run "image_registry_in_dev" {
   }
 }
 
+
+# 論理名が空の dev では、repository と push の role への Allow を持つ管理と読み取りの policy を作らない（決定13）。boundary は env で
+# 決まり、残る。
+run "image_registry_without_repositories_in_dev" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-dev"
+    env                          = "dev"
+    image_registry_repositories  = []
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  assert {
+    condition = (
+      length(aws_iam_policy.image_registry) + length(aws_iam_policy.image_registry_read) == 0 &&
+      length(aws_iam_role_policy_attachment.image_registry) + length(aws_iam_role_policy_attachment.image_registry_read) + length(aws_iam_role_policy_attachment.plan_image_registry_read) == 0 &&
+      keys(aws_iam_policy.boundary) == ["image-registry", "ops-notification"]
+    )
+    error_message = "論理名が空の dev に、image-registry の管理か読み取りの policy か付与があるか、boundary がありません。"
+  }
+
+  assert {
+    condition = alltrue([
+      for d in concat(
+        [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy],
+        [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
+      ) : !strcontains(d, ":repository/tabp-dev/") && !strcontains(d, "role/tabp-dev-ecr-publish-")
+    ])
+    error_message = "論理名が空の dev の policy に、image-registry の repository か push の role の ARN があります。"
+  }
+
+  assert {
+    condition = length(flatten([
+      for d in concat(
+        [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy],
+        [for r in values(aws_iam_role_policy.this) : r.policy], [aws_iam_role_policy.apply_identity.policy],
+        ) : [
+        for st in jsondecode(d).Statement : st if st.Effect == "Allow" && (length(flatten([try(st.Resource, [])])) == 0 || length(setintersection(toset(flatten([try(st.Action, [])])), ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:DescribeRepositories", "ecr:ListTagsForResource"])) > 0)
+      ]
+    ])) == 0
+    error_message = "論理名が空の dev の policy に、Resource が空の Allow か、repository の管理と読み取りの Action を許す Allow があります。"
+  }
+}
+
+# 論理名ごとに repository と push の role の完全な ARN を組み、順は論理名の昇順にする。repository と push の role の Action を許す
+# すべての Allow（boundary を除く）の Resource の和が、その完全な ARN に限られることを見る。
+# 論理名が多く、管理と読み取りの policy が 6,144 文字を超えるなら、plan の前に止める。
+run "image_registry_policy_too_long_in_dev" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-dev"
+    env                          = "dev"
+    image_registry_repositories  = [for i in range(60) : format("repository-name-%04d", i)]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  expect_failures = [aws_iam_policy.image_registry, aws_iam_policy.image_registry_read]
+}
+
+run "image_registry_full_arns_in_dev" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-dev"
+    env                          = "dev"
+    image_registry_repositories  = ["web", "app"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  assert {
+    condition = toset(flatten([
+      for d in concat(aws_iam_policy.image_registry[*].policy, aws_iam_policy.image_registry_read[*].policy, [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy], [for r in values(aws_iam_role_policy.this) : r.policy]) : [
+        for st in jsondecode(d).Statement : flatten([st.Resource]) if st.Effect == "Allow" && length(setintersection(toset(flatten([try(st.Action, [])])), ["ecr:CreateRepository", "ecr:DeleteLifecyclePolicy", "ecr:DeleteRepositoryPolicy", "ecr:PutImageScanningConfiguration", "ecr:PutImageTagMutability", "ecr:PutLifecyclePolicy", "ecr:SetRepositoryPolicy", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"])) > 0
+      ]
+    ])) == toset(["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"])
+    error_message = "repository の作成・設定・読み取りを許す Allow の Resource の和が、dev の2つの論理名の repository の完全な ARN になっていません。"
+  }
+
+  assert {
+    condition = [
+      jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
+      one([for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource if st.Sid == "ListImageRegistryRoleInstanceProfiles"]),
+      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadImageRegistryRoles"]),
+      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadRepositories"]),
+      ] == [
+      ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"],
+      ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app", "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-web"],
+      ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app", "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-web"],
+      ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"],
+    ]
+    error_message = "repository と push の role の完全な ARN が、論理名の昇順で組まれていません。"
+  }
+}
 run "image_registry_in_stg" {
   command = apply
 
@@ -6735,6 +6844,7 @@ run "image_registry_in_stg" {
   variables {
     name_prefix                  = "tabp-stg"
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-stg-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-stg-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-stg-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-stg-tfstate", output = "alias/tabp-svc-stg-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6782,8 +6892,8 @@ run "image_registry_in_stg" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]
-    error_message = "stg に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が stg の repository と role の接頭辞になっていません。"
+    ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*"]]
+    error_message = "stg に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy の Resource が stg の論理名の repository と push の role になっていないか、boundary の push の語彙が stg の repository の接頭辞と払い出しの repository になっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -6906,6 +7016,7 @@ run "image_registry_in_prd" {
   variables {
     name_prefix                  = "tabp-prd"
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -6953,8 +7064,8 @@ run "image_registry_in_prd" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]
-    error_message = "prd に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が prd の repository と role の接頭辞になっていません。"
+    ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*"]]
+    error_message = "prd に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy の Resource が prd の論理名の repository と push の role になっていないか、boundary の push の語彙が prd の repository の接頭辞と払い出しの repository になっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -7021,6 +7132,7 @@ run "image_registry_in_sandbox" {
   variables {
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7095,8 +7207,8 @@ run "image_registry_in_sandbox" {
       [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : st.Resource if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
-    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]
-    error_message = "sandbox に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy と boundary の Resource が sandbox の repository と role の接頭辞になっていません。"
+    ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-*"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/*", "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*"]]
+    error_message = "sandbox に、image-registry の2つの policy と boundary と3つの付与が無いか、管理・読み取りの policy の Resource が sandbox の論理名の repository と push の role になっていないか、boundary の push の語彙が sandbox の repository の接頭辞と払い出しの repository になっていません。"
   }
 
   # role に実際に付く managed policy のすべてを、走査する customer managed policy の集合が名前で覆う（漏れた policy は下の数えに入らない）。
@@ -7277,6 +7389,7 @@ run "storage_permissions_in_dev" {
     }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7347,6 +7460,7 @@ run "storage_permissions_in_sandbox" {
     }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7478,6 +7592,7 @@ run "storage_permissions_in_prd" {
     }
     name_prefix                  = "tabp-prd"
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-prd-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -7609,6 +7724,7 @@ run "member_break_glass_empty" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8264,6 +8380,7 @@ run "baseline_partition_unsupported_member" {
     }
     name_prefix                  = "t4bp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8313,6 +8430,7 @@ run "registry_scanning_in_member" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8396,6 +8514,7 @@ run "rejects_bootstrap_read_role_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8409,12 +8528,13 @@ run "rejects_bootstrap_accounts_outside_admin" {
   command = plan
 
   variables {
-    name_prefix           = "tabp-dev"
-    env                   = "dev"
-    provision_service     = true
-    service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
-    service_state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    bootstrap_read_role   = null
+    name_prefix                 = "tabp-dev"
+    env                         = "dev"
+    image_registry_repositories = ["app"]
+    provision_service           = true
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn       = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    bootstrap_read_role         = null
   }
 
   expect_failures = [aws_iam_role_policy.apply_identity]
@@ -8798,6 +8918,7 @@ run "rejects_identity_center_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8864,6 +8985,7 @@ run "identity_center_absent_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8914,6 +9036,7 @@ run "account_alias_permissions_in_sandbox" {
     }
     name_prefix                  = "tabp-sandbox"
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -8976,6 +9099,7 @@ run "no_account_alias_permissions_in_dev" {
     }
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -9200,6 +9324,7 @@ run "rejects_ec2_report_outside_admin" {
   variables {
     name_prefix                  = "tabp-dev"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     provision_service            = true
     service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
     service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
