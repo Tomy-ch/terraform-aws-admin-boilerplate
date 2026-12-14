@@ -84,6 +84,14 @@ test_violation_not_resource if {
 	has(deny_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"cleanup\"] の Complement は NotResource")
 }
 
+# 別の親の下の github_oidc は数えない。index key に ] を含んでも数える。
+test_address_scope if {
+	other_parent := rc("module.other.module.github_oidc.aws_iam_policy.x", "aws_iam_policy", doc([object.union(wildcard, {"Sid": "OtherParent"})]))
+	count(deny_of(both([inline("cleanup", [wildcard]), other_parent], []), [r1], [])) == 0
+	odd_key := rc(sprintf("%s.aws_iam_policy.x[\"a]b\"]", [prefix]), "aws_iam_policy", doc([object.union(wildcard, {"Sid": "OddKey"})]))
+	has(deny_of(both([inline("cleanup", [wildcard]), odd_key], []), [r1], []), "[PLAN-WCA-01]")
+}
+
 test_violation_nested_module if {
 	nested := rc(sprintf("%s.module.child.aws_iam_policy.x", [prefix]), "aws_iam_policy", doc([object.union(wildcard, {"Sid": "Nested"})]))
 	has(deny_of(both([inline("cleanup", [wildcard]), nested], []), [r1], []), "[PLAN-WCA-01]")
@@ -100,6 +108,12 @@ test_violation_unwalkable_contents if {
 		managed("z", [null]),
 		managed("o", [object.union(wildcard, {"Sid": "Obj", "Resource": {"a": 1}})]),
 		managed("c", [object.union(wildcard, {"Sid": "Cond", "Condition": []})]),
+		managed("cn", [object.union(wildcard, {"Sid": "CondNull", "Condition": null})]),
+		managed("ef", [object.union(wildcard, {"Sid": "Upper", "Effect": "ALLOW"})]),
+		managed("rn", [object.union(wildcard, {"Sid": "Both", "NotResource": null})]),
+		managed("rr", [object.union(wildcard, {"Sid": "NullResource", "Resource": null})]),
+		{"address": sprintf("%s.aws_iam_policy.cnull", [prefix]), "type": "aws_iam_policy", "change": null},
+		{"address": sprintf("%s.aws_iam_policy.dd", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["delete", "create"]}},
 	] {
 		has(deny_of(both([inline("cleanup", [wildcard]), x], []), [r1], []), "[PLAN-WCA-00]")
 	}

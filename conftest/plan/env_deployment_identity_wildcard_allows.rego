@@ -90,7 +90,7 @@ well_formed_file(f) if {
 
 # identity root の deployment_identity の下の github-oidc の module（その下の子 module を含む）からの相対の address。
 relative(address) := m[1] if {
-	m := regex.find_all_string_submatch_n(`^module\.deployment_identity\.module\.github_oidc\.((?:module\.[a-z0-9_]+(?:\[[^\]]*\])?\.)*aws_iam_(?:role_)?policy\.[a-z0-9_]+(?:\[[^\]]*\])?)$`, address, 1)[0]
+	m := regex.find_all_string_submatch_n(`^module\.deployment_identity\.module\.github_oidc\.((?:module\.[a-z0-9_]+(?:\[(?:"(?:[^"\\]|\\.)*"|[0-9]+)\])?\.)*aws_iam_(?:role_)?policy\.[a-z0-9_]+(?:\[(?:"(?:[^"\\]|\\.)*"|[0-9]+)\])?)$`, address, 1)[0]
 }
 
 policy_changes contains {"root": root, "path": f.path, "address": relative(rc.address), "rc": rc} if {
@@ -104,17 +104,17 @@ policy_changes contains {"root": root, "path": f.path, "address": relative(rc.ad
 	relative(rc.address)
 }
 
-removing(rc) if {
-	actions := object.get(object.get(rc, "change", {}), "actions", [])
-	is_array(actions)
-	count(actions) > 0
-	every a in actions { a in {"delete", "forget"} }
-}
+change_of(rc) := c if {
+	c := object.get(rc, "change", null)
+	is_object(c)
+} else := {}
 
-documents contains {"root": c.root, "path": c.path, "address": c.address, "after": c.rc.change.after} if {
+removing(rc) if object.get(change_of(rc), "actions", null) in {["delete"], ["forget"]}
+
+documents contains {"root": c.root, "path": c.path, "address": c.address, "after": change_of(c.rc).after} if {
 	some c in policy_changes
 	not removing(c.rc)
-	is_object(c.rc.change.after)
+	is_object(object.get(change_of(c.rc), "after", null))
 }
 
 parsed(d) := body if {
@@ -127,7 +127,7 @@ parsed(d) := body if {
 deny contains msg if {
 	some c in policy_changes
 	not removing(c.rc)
-	not is_object(object.get(object.get(c.rc, "change", {}), "after", null))
+	not is_object(object.get(change_of(c.rc), "after", null))
 	msg := sprintf("[PLAN-WCA-00] %s: %s の変更の after がありません", [c.path, c.address])
 }
 
@@ -137,32 +137,32 @@ deny contains msg if {
 	msg := sprintf("[PLAN-WCA-00] %s: %s の policy が plan で決まらないか、JSON の文書として読めません", [d.path, d.address])
 }
 
+# Resource と NotResource は、値ではなくキーの有無で読む（null の値をキーの欠けとして通さない）。
 well_formed_statement_doc(s) if {
 	is_object(s)
-	is_string(s.Effect)
-	well_formed_resource(object.get(s, "Resource", null), object.get(s, "NotResource", null))
-	well_formed_condition(object.get(s, "Condition", null))
+	s.Effect in {"Allow", "Deny"}
+	count({k | some k in ["Resource", "NotResource"]; k in object.keys(s)}) == 1
+	resource_values(s)
+	well_formed_condition(s)
 }
 
-well_formed_resource(r, null) if is_string(r)
-
-well_formed_resource(r, null) if {
-	is_array(r)
-	count(r) > 0
-	every x in r { is_string(x) }
+resource_values(s) if {
+	some k in ["Resource", "NotResource"]
+	k in object.keys(s)
+	strings_or_string(s[k])
 }
 
-well_formed_resource(null, n) if is_string(n)
+strings_or_string(v) if is_string(v)
 
-well_formed_resource(null, n) if {
-	is_array(n)
-	count(n) > 0
-	every x in n { is_string(x) }
+strings_or_string(v) if {
+	is_array(v)
+	count(v) > 0
+	every x in v { is_string(x) }
 }
 
-well_formed_condition(null)
+well_formed_condition(s) if not "Condition" in object.keys(s)
 
-well_formed_condition(c) if is_object(c)
+well_formed_condition(s) if is_object(s.Condition)
 
 statements_of(body) := xs if {
 	xs := lib.as_array(body.Statement)
@@ -189,7 +189,7 @@ deny contains msg if {
 	some s in statements_of(parsed(d))
 	is_object(s)
 	s.Effect == "Allow"
-	object.get(s, "NotResource", null) != null
+	"NotResource" in object.keys(s)
 	msg := sprintf("[PLAN-WCA-01] %s: %s の %s は NotResource を持つ Allow です", [d.path, d.address, object.get(s, "Sid", "")])
 }
 
@@ -210,7 +210,7 @@ prefixed(r) if {
 	not region_only(r)
 }
 
-unconditioned(s) if object.get(s, "Condition", null) == null
+unconditioned(s) if not "Condition" in object.keys(s)
 
 unconditioned(s) if s.Condition == {}
 
