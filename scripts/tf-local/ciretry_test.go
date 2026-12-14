@@ -56,11 +56,27 @@ func retryRC(address, typ string, actions []string, before, after, unknown map[s
 		"change": map[string]any{"actions": actions, "before": before, "after": after, "after_unknown": unknown}}
 }
 
-var retryConfig = map[string]any{"root_module": map[string]any{"module_calls": map[string]any{"deployment_identity": map[string]any{
-	"module": map[string]any{"module_calls": map[string]any{"github_oidc": map[string]any{"module": map[string]any{"resources": []any{
-		map[string]any{"address": "aws_iam_role_policy_attachment.audit_evidence_read", "expressions": map[string]any{
-			"policy_arn": map[string]any{"references": []string{"aws_iam_policy.audit_evidence_read[0].arn", "aws_iam_policy.audit_evidence_read"}}}},
-	}}}}}}}}}
+// retryConfig は、初回と2回目の plan の configuration です。terraform show -json は入れ子の block を、nesting mode が list と
+// set なら配列、single なら object、map なら label を鍵にした object で表すので、その3つの形の式を持つ resource を並べる。
+var retryConfig = map[string]any{"root_module": map[string]any{"module_calls": map[string]any{
+	"state_backend": map[string]any{"module": map[string]any{"resources": []any{
+		map[string]any{"address": "aws_s3_bucket_lifecycle_configuration.this", "expressions": map[string]any{
+			"bucket": map[string]any{"references": []string{"aws_s3_bucket.this.id", "aws_s3_bucket.this"}},
+			"rule":   []any{map[string]any{"id": map[string]any{"constant_value": "expire"}, "expiration": []any{map[string]any{"days": map[string]any{"constant_value": 30}}}}},
+		}},
+		map[string]any{"address": "aws_s3_bucket_versioning.this", "expressions": map[string]any{
+			"versioning_configuration": map[string]any{"status": map[string]any{"constant_value": "Enabled"}},
+		}},
+		map[string]any{"address": "aws_example.map_block", "expressions": map[string]any{
+			"setting": map[string]any{"a": map[string]any{"value": map[string]any{"constant_value": "x"}}},
+		}},
+	}}},
+	"deployment_identity": map[string]any{
+		"module": map[string]any{"module_calls": map[string]any{"github_oidc": map[string]any{"module": map[string]any{"resources": []any{
+			map[string]any{"address": "aws_iam_role_policy_attachment.audit_evidence_read", "expressions": map[string]any{
+				"policy_arn": map[string]any{"references": []string{"aws_iam_policy.audit_evidence_read[0].arn", "aws_iam_policy.audit_evidence_read"}}}},
+		}}}}}},
+}}}
 
 // retryFirstPlan は、初回の plan です。inline policy を更新して新しい管理 policy の付与を許し、その管理 policy を作って付ける。
 func retryFirstPlan(t *testing.T) string {
@@ -748,6 +764,15 @@ func Test_retryPolicyRef(t *testing.T) {
 	t.Run("構成に無い module の付与は決められない", func(t *testing.T) {
 		t.Parallel()
 		_, ok := retryPolicyRef(p, "module.x.aws_iam_role_policy_attachment.audit_evidence_read[0]")
+		assert.False(t, ok)
+	})
+
+	t.Run("policy_arn の式が式の形でなければ決められない", func(t *testing.T) {
+		t.Parallel()
+		var q retryPlan
+		require.NoError(t, json.Unmarshal([]byte(`{"configuration":{"root_module":{"resources":[{"address":"aws_iam_role_policy_attachment.r",`+
+			`"expressions":{"policy_arn":[{"references":["aws_iam_policy.a"]}]}}]}}}`), &q))
+		_, ok := retryPolicyRef(q, "aws_iam_role_policy_attachment.r")
 		assert.False(t, ok)
 	})
 
