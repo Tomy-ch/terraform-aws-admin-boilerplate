@@ -1906,7 +1906,7 @@ run "policies" {
         Sid      = "LimitMemberRoleStackInstanceRegions"
         Effect   = "Allow"
         Action   = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
-        Resource = ["arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"]
+        Resource = ["arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role"]
         Condition = {
           "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = "ap-northeast-1" }
           Null                        = { "cloudformation:TargetRegion" = "false" }
@@ -7677,10 +7677,10 @@ run "governance_follows_data_sources" {
         "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-break-glass:*",
         "arn:aws-us-gov:cloudformation::210987654321:stackset-target/t4bp-bootstrap-read:*",
       ], null],
-      [["arn:aws-us-gov:cloudformation:*::type/resource/AWS-IAM-Role"], { "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = "us-gov-west-1" }, Null = { "cloudformation:TargetRegion" = "false" } }],
+      [["arn:aws-us-gov:cloudformation:us-gov-west-1::type/resource/AWS-IAM-Role"], { "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = "us-gov-west-1" }, Null = { "cloudformation:TargetRegion" = "false" } }],
       [["arn:aws-us-gov:iam::111111111111:role/OrganizationAccountAccessRole"], null],
     ]
-    error_message = "メンバーの role の StackSet の書き込みと、立ち上げの中のメンバーの引き受けの Resource と条件が、partition・region・アカウントと role の名前から組まれていません（stackset-target は region を空、type は region を `*`・アカウントを空にする）。"
+    error_message = "メンバーの role の StackSet の書き込みと、立ち上げの中のメンバーの引き受けの Resource と条件が、partition・region・アカウントと role の名前から組まれていません（stackset-target は region を空、type はアカウントを空にし、UpdateStackSet では region を `*`、stack instance の操作では provider の region にする）。"
   }
 
   assert {

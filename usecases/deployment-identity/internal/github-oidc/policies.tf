@@ -218,8 +218,10 @@ locals {
     [for n in local.stack_set_names : "arn:${data.aws_partition.current.partition}:cloudformation::${data.aws_caller_identity.current.account_id}:stackset-target/${n}:*"],
   )
   # 実際の要求の type の ARN は、region が `*` という字面で、アカウントを持たない（決定4、決定13 の例外表の S3）。
-  stack_set_type_arn     = "arn:${data.aws_partition.current.partition}:cloudformation:*::type/resource/AWS-IAM-Role"
-  stack_instance_actions = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
+  stack_set_type_arn = "arn:${data.aws_partition.current.partition}:cloudformation:*::type/resource/AWS-IAM-Role"
+  # stack instance の操作では、type の region は展開先（provider の region）になる（決定4）。
+  stack_instance_type_arn = "arn:${data.aws_partition.current.partition}:cloudformation:${data.aws_region.current.region}::type/resource/AWS-IAM-Role"
+  stack_instance_actions  = ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"]
 
   governance_policy_name = "${var.name_prefix}-ci-apply-identity-governance"
   governance_policy_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/${local.governance_policy_name}"
@@ -1273,7 +1275,7 @@ locals {
         Sid      = "LimitMemberRoleStackInstanceRegions"
         Effect   = "Allow"
         Action   = local.stack_instance_actions
-        Resource = [local.stack_set_type_arn]
+        Resource = [local.stack_instance_type_arn]
         Condition = {
           "ForAllValues:StringEquals" = { "cloudformation:TargetRegion" = data.aws_region.current.region }
           Null                        = { "cloudformation:TargetRegion" = "false" }
