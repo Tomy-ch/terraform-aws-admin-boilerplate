@@ -2056,7 +2056,7 @@ test_pass_image_registry_name_boundary_login if {
 
 # usecase の名前の boundary の Allow は、ログインだけの文と、ほかの token の範囲をその範囲の push の role に限った文だけ。本リポジトリの
 # repository に重なる Resource（接頭辞・ワイルドカード・範囲の中の ARN・token の位置のワイルドカード）、NotAction・NotResource、条件の
-# 欠落、別の範囲の role の条件、Resource の配列は落ちる。
+# 欠落、別の範囲の role の条件、複数の Resource は落ちる。負例は、その性質のほかを正しい形に保つ。
 service_publish_stmt(resource, principal) := {"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:UploadLayerPart"], "Resource": resource, "Condition": {"ArnLike": {"aws:PrincipalArn": principal}}}
 
 service_principal := sprintf("%s:role/acmesvc-admin-ecr-publish-*", [iam])
@@ -2071,7 +2071,9 @@ test_violation_image_registry_usecase_boundary_shapes if {
 		{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": "arn:aws:ecr:*:*:repository/*"},
 		{"Effect": "Allow", "Action": ["ecr:PutImage", "ecr:GetAuthorizationToken"], "Resource": "*"},
 		{"Effect": "Allow", "NotAction": ["ecr:DeleteRepository"], "Resource": "*"},
-		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-*/app", service_principal),
+		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/acme*-admin/*", sprintf("%s:role/acme*-admin-ecr-publish-*", [iam])),
+		object.union(object.remove(service_publish_stmt(service_scope, service_principal), ["Action"]), {"NotAction": ["ecr:DeleteRepository"]}),
+		object.union(service_publish_stmt(service_scope, service_principal), {"NotResource": ecr_repositories}),
 		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-admin/*", sprintf("%s:role/tabp-admin-ecr-publish-*", [iam])),
 		service_publish_stmt("arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-dev/*", sprintf("%s:role/acmesvc-dev-ecr-publish-*", [iam])),
 		service_publish_stmt("arn:aws:ecr:eu-west-1:123456789012:repository/acmesvc-admin/*", service_principal),
