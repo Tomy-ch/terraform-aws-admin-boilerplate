@@ -310,7 +310,8 @@ test_violation_logical_name_role_with_shared_or_other_name_boundary if {
 test_violation_logical_name_from_repository_name if {
 	web := "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-web"
 	count(pub05_of(named("tabp-dev/web", valid_publisher))) == 1
-	count(pub05_of(named("tabp-dev/web", object.union(valid_publisher, {"permissions_boundary": web})))) == 0
+	count(pub05_of(named("tabp-dev/web", object.union(valid_publisher, {"permissions_boundary": web})))) == 1
+	count(pub05_of(named("tabp-dev/web", object.union(valid_publisher, {"name": "tabp-dev-ecr-publish-web", "permissions_boundary": web})))) == 0
 }
 
 # ほかの project の token の repository の role は、鍵を持つ project の論理名ごとの boundary を付けても落とす。

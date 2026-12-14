@@ -2061,3 +2061,16 @@ test_violation_image_registry_boundary_patterns_shape if {
 		fixture.has("[PLAN-AWP-00] data.policy_plan.deployment_identity.workload が無いか", image_messages_for(name_world(valid_name_page), json.patch(name_decl, patch)))
 	}
 }
+
+# 論理名ごとの boundary が入力に1つも無くても、pattern を宣言した usecase の接頭辞の role の書き込みは通さない。
+test_violation_image_registry_role_pattern_without_name_boundaries if {
+	world := array.concat(image_world(name_image_registry), [roles_page_rc("roles", [pair_write([ecr_roles], [ecr_boundary_arn])])])
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s の Allow が usecase image-registry の role への", [roles_page_address("roles")]), name_messages(world))
+}
+
+# 論理名ごとの boundary が、別の論理名の repository を許すと落ちる。
+test_violation_image_registry_name_boundary_other_repository if {
+	bad := name_boundary_rc("app", name_allow("web"))
+	msgs := name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("app")), [bad]))
+	fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-app の boundary）の Allow が、論理名 app の repository の外の", [name_boundary_address("app")]), msgs)
+}

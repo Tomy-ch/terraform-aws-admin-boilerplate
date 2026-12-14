@@ -494,3 +494,14 @@ test_violation_image_registry_boundary_policies_outside_env if {
 test_violation_image_registry_boundary_policies_undeclared if {
 	not env_only_well_formed(object.union(object.remove(data.policy_plan.deployment_identity, ["image_registry_boundary_policies"]), {"env_only_policies": {"dev": [manage_2]}}))
 }
+
+# 2枚目からの頁は env_only_policies に載らないが、1枚目と同じ env の instance にだけ置ける。
+test_violation_image_registry_roles_page_2_outside_env if {
+	rcs := array.concat(valid, [policy("image_registry_roles[\"roles-2\"]")])
+	fixture.has(sprintf("[PLAN-CMP-02] p.json: %s は、1枚目の頁 %s と同じ env [\"dev\"] に限った頁です", [roles_pages[1], roles_pages[0]]), env_messages(rcs, roles_decl, "security"))
+	fixture.has(sprintf("[PLAN-CMP-02] p.json: %s は、1枚目の頁", [roles_pages[2]]), env_messages(array.concat(valid, [policy("image_registry_roles[\"roles-3\"]")]), roles_decl, null))
+}
+
+test_pass_image_registry_roles_page_2_in_env if {
+	count(env_messages(array.concat(roles_rcs, [policy("image_registry_roles[\"roles-2\"]")]), roles_decl, "dev")) == 0
+}
