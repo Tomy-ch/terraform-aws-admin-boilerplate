@@ -163,11 +163,13 @@ locals {
   service_boundary_groups = { for r, sts in local.service_ci_statements : r => {
     for st in sts : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => { sid = st.Sid, actions = flatten([st.Action]) }...
   } }
-  # Sid は、まとめた role の文の Sid を辞書順に連ねて決める。Condition の無い接頭辞の ARN の Allow を宣言で名指すため
-  # （conftest/plan の deployment_identity_wildcard_allows）。
+  # Condition の無い組には、まとめた role の文の Sid のうち辞書順で最初のものを Sid に付ける（conftest/plan の
+  # deployment_identity_wildcard_allows が名指す）。role の文はちょうど1つの組に入り、Sid は inline policy の中で一意なので、
+  # boundary の中でも一意である。文書の長さを抑えるため、Condition の有る組には付けない。
   service_boundary_allow = { for r, g in local.service_boundary_groups : r => [for k, sts in g : merge(
     { for kk, v in jsondecode(k) : kk => v if v != null },
-    { Sid = join("", sort(distinct([for st in sts : st.sid]))), Action = sort(distinct(flatten([for st in sts : st.actions]))) },
+    jsondecode(k).Condition == null ? { Sid = sort([for st in sts : st.sid])[0] } : {},
+    { Action = sort(distinct(flatten([for st in sts : st.actions]))) },
   )] }
   # Key Policy が role の ARN を名指す許可も boundary の暗黙の拒否に掛かるので、その role が使う Bucket の object の S3 経由の暗号操作を
   # boundary にだけ置く（object ごとの限定は鍵の Key Policy が持つ）。鍵の ARN を名指すと boundary が鍵の作成を待ち、鍵の Key Policy が
@@ -245,6 +247,17 @@ resource "aws_iam_policy" "service_boundary" {
     Version   = "2012-10-17"
     Statement = concat(local.service_boundary_allow[each.key], lookup(local.service_boundary_crypto, each.key, []), each.key == "resource" ? local.service_boundary_ecr_key : [], local.service_boundary_deny)
   })
+
+  # 入力の長さで伸びるので、IAM の上限（6,144 文字）を超える文書を plan で止める（deployment-identity/ADR-0201 決定21）。
+  lifecycle {
+    precondition {
+      condition = length(jsonencode({
+        Version   = "2012-10-17"
+        Statement = concat(local.service_boundary_allow[each.key], lookup(local.service_boundary_crypto, each.key, []), each.key == "resource" ? local.service_boundary_ecr_key : [], local.service_boundary_deny)
+      })) <= 6144
+      error_message = "サービス基盤の CI の boundary ${each.key} の文書が、customer managed policy の上限の 6,144 文字を超えます。"
+    }
+  }
 
   depends_on = [aws_iam_role_policy_attachment.service_manage]
 }
