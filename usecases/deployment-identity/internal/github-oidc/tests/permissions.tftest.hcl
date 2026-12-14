@@ -7051,22 +7051,9 @@ run "storage_permissions_in_log_archive" {
           "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-111111111111-ap-northeast-1-an-delivery-stalled",
           "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-cfg-replication-delayed",
           "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-cfg-replication-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-111111111111-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-111111111111-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-123456789012-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-123456789012-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-222222222222-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-222222222222-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-333333333333-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-333333333333-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-444444444444-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-444444444444-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-555555555555-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-555555555555-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-666666666666-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-666666666666-failed",
         ]
       },
+      { Sid = "ManageGuardDutyReplicationAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-*"] },
       { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
       { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
     ]
@@ -7089,22 +7076,9 @@ run "storage_permissions_in_log_archive" {
           "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-111111111111-ap-northeast-1-an-delivery-stalled",
           "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-cfg-replication-delayed",
           "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-cfg-replication-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-111111111111-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-111111111111-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-123456789012-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-123456789012-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-222222222222-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-222222222222-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-333333333333-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-333333333333-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-444444444444-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-444444444444-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-555555555555-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-555555555555-failed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-666666666666-delayed",
-          "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-666666666666-failed",
         ]
       },
+      { Sid = "ReadGuardDutyReplicationAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-*"] },
       { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
       { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
     ]
@@ -7138,7 +7112,7 @@ run "storage_permissions_in_log_archive" {
 }
 
 
-# GuardDuty の finding の所属アカウントが無ければ、GuardDuty の複製の alarm を組まない（決定13）。
+# GuardDuty の複製の alarm は、所属アカウントによらず接頭辞の pattern の別の文に置く（決定13）。
 run "log_alarms_without_guardduty_accounts_in_log_archive" {
   command = plan
 
@@ -7171,6 +7145,11 @@ run "log_alarms_without_guardduty_accounts_in_log_archive" {
   assert {
     condition     = [for st in concat(jsondecode(aws_iam_policy.workload_3.policy).Statement, jsondecode(aws_iam_policy.workload_read_2.policy).Statement) : st.Resource if contains(["ManageWorkloadAlarms", "ReadWorkloadAlarms"], st.Sid)] == [for _ in range(2) : ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-cfg-replication-delayed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-cfg-replication-failed"]]
     error_message = "GuardDuty の finding の所属アカウントが無い log-archive の alarm の Resource が、保管の途絶と Config の複製の3つの alarm になっていません。"
+  }
+
+  assert {
+    condition     = [for st in concat(jsondecode(aws_iam_policy.workload_3.policy).Statement, jsondecode(aws_iam_policy.workload_read_2.policy).Statement) : st.Resource if contains(["ManageGuardDutyReplicationAlarms", "ReadGuardDutyReplicationAlarms"], st.Sid)] == [["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-*"], ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:tabp-log-archive-audit-gd-replication-*"]]
+    error_message = "GuardDuty の finding の所属アカウントが無い log-archive に、GuardDuty の複製の alarm の接頭辞の文がありません（移行の配線ができるまでの未適合。決定13）。"
   }
 }
 run "storage_permissions_in_dev" {
