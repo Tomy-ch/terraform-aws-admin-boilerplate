@@ -160,6 +160,16 @@ func readDefaultVpc(c *client, region string) (defaultVpc, error) {
 		d.count(n, q.what)
 	}
 
+	// flow log は VPC と、消す既定の subnet のそれぞれに付きうる。
+	flow := dependencyQuery{what: "flow log", args: []string{"ec2", "describe-flow-logs", "--filter", "Name=resource-id,Values=" + strings.Join(append([]string{d.vpc}, d.subnets...), ",")}, key: "FlowLogs"}
+
+	n, err := countItems(c, region, flow)
+	if err != nil {
+		return d, err
+	}
+
+	d.count(n, flow.what)
+
 	nonMain, extra, err := routeTableCounts(c, region, d.vpc, d.igw)
 	if err != nil {
 		return d, err
@@ -207,7 +217,6 @@ func dependencyQueries(vpc string) []dependencyQuery {
 		{what: "VPN gateway の接続", args: []string{"ec2", "describe-vpn-gateways", "--filters", "Name=attachment.vpc-id,Values=" + vpc}, key: "VpnGateways", field: "State", skip: []string{"deleted"}},
 		{what: "Transit Gateway の接続", args: []string{"ec2", "describe-transit-gateway-vpc-attachments", "--filters", byVpc}, key: "TransitGatewayVpcAttachments", field: "State", skip: []string{"deleted", "failed", "rejected"}},
 		{what: "egress-only IGW", args: []string{"ec2", "describe-egress-only-internet-gateways"}, key: "EgressOnlyInternetGateways", vpcIn: "Attachments", vpc: vpc},
-		{what: "flow log", args: []string{"ec2", "describe-flow-logs", "--filter", "Name=resource-id,Values=" + vpc}, key: "FlowLogs"},
 	}
 }
 
@@ -248,8 +257,15 @@ func countItems(c *client, region string, q dependencyQuery) (int, error) {
 			continue
 		}
 
-		if q.vpcIn != "" && !vpcAttached(m, q.vpcIn, q.vpc) {
-			continue
+		if q.vpcIn != "" {
+			attached, ok := vpcAttached(m, q.vpcIn, q.vpc)
+			if !ok {
+				return 0, xerrors.Wrap(errAWSResponse, "aws "+op(q.args)+"（"+region+"）: "+q.vpcIn+" の VpcId を読めない要素があります")
+			}
+
+			if !attached {
+				continue
+			}
 		}
 
 		n++
@@ -276,17 +292,31 @@ func nestedString(m map[string]any, field string) string {
 	return s
 }
 
-// vpcAttached は、m の field の配列のどれかの要素の VpcId が vpc か。
-func vpcAttached(m map[string]any, field, vpc string) bool {
-	list, _ := m[field].([]any)
-
-	for _, x := range list {
-		if a, ok := x.(map[string]any); ok && a["VpcId"] == vpc {
-			return true
-		}
+// vpcAttached は、m の field の配列のどれかの要素の VpcId が vpc か。field が配列でないか、要素が object でないか、VpcId が
+// 文字列でなければ、2つ目が偽（所属を判定できない）。
+func vpcAttached(m map[string]any, field, vpc string) (bool, bool) {
+	list, ok := m[field].([]any)
+	if !ok {
+		return false, false
 	}
 
-	return false
+	found := false
+
+	for _, x := range list {
+		a, ok := x.(map[string]any)
+		if !ok {
+			return false, false
+		}
+
+		id, ok := a["VpcId"].(string)
+		if !ok {
+			return false, false
+		}
+
+		found = found || id == vpc
+	}
+
+	return found, true
 }
 
 // routeTableCounts は、vpc の経路表のうち、main の関連付けを持たないもの（関連付けの無いものを含む）の数と、main の経路表の
@@ -458,20 +488,44 @@ func deleteDefaultVpcs(o options, c *client, t *terminal) error {
 	return r.result()
 }
 
-// requireDefaultVpcAccount は、資格情報が -env のアカウントのものであることを確かめ、partition を返す。admin では組織の管理
-// アカウント、ほかの env では ACTIVE の <project>-<env> のアカウントであること。違えば errPrecondition（別のアカウントの
+// requireDefaultVpcAccount は、資格情報のアカウントが、組織の管理アカウントが共有するアカウントの ID の一覧（admin は管理
+// アカウント）の -env の ID と同じことを確かめ、partition を返す。違うか、一覧に -env が無ければ errPrecondition（別のアカウントの
 // 既定の VPC を消さない）。
 func requireDefaultVpcAccount(o options, c *client) (string, error) {
-	if o.env == managementEnv {
-		p, err := managementPartition(c)
-		if err != nil {
-			return "", quietAWS("資格情報の確認", err)
-		}
-
-		return p, nil
+	var caller struct {
+		Account string `json:"Account"`
+		Arn     string `json:"Arn"`
 	}
 
-	return memberAccountPartition(o, c)
+	if err := c.read(&caller, "sts", "get-caller-identity"); err != nil {
+		return "", quietAWS("sts get-caller-identity", err)
+	}
+
+	p := strings.Split(caller.Arn, ":")
+	if !accountID.MatchString(caller.Account) || len(p) < 6 || p[0] != "arn" || p[1] == "" {
+		return "", xerrors.Wrap(errAWSResponse, "sts get-caller-identity: Account か、ARN の partition を読めません")
+	}
+
+	org, err := readOrgIdentity(c)
+	if err != nil {
+		return "", err
+	}
+
+	ids, err := readAccountIDs(c, p[1], o.project, org.management)
+	if err != nil {
+		return "", err
+	}
+
+	want, ok := ids[o.env]
+	if !ok {
+		return "", xerrors.Wrap(errPrecondition, "共有のアカウントの ID の一覧に、env "+o.env+" がありません")
+	}
+
+	if caller.Account != want {
+		return "", xerrors.Wrap(errPrecondition, "資格情報のアカウントは、共有の一覧の env "+o.env+" のアカウントではありません。そのアカウントの profile を渡してください")
+	}
+
+	return p[1], nil
 }
 
 // removeDefaultVpc は、d.region を読み直し、同じ既定の VPC で依存が無いままなら、既定の subnet・IGW（外してから）・既定の
@@ -513,7 +567,7 @@ func removeDefaultVpc(c *client, r *report, d defaultVpc) error {
 			msg := d.region + ": " + op(w) + " が失敗（" + quietAWS(op(w), err).Error() + "）。make setup-account-baseline-default-vpc-check で残りを確かめる"
 			if op(w) == ec2DeleteInternetGateway {
 				// 外した IGW は、既定の VPC を手掛かりに読み直しても見つからない。ID を出して、人が消せるようにする。
-				msg += "。外した IGW " + d.igw + " が残っている"
+				msg += "。外した IGW が残っている（ID は空白を除いて " + splitID(d.igw) + "）"
 			}
 
 			r.ng(msg)
@@ -532,4 +586,17 @@ func removeDefaultVpc(c *client, r *report, d defaultVpc) error {
 	r.check(after.vpc == "", d.region+": 消した後に既定の VPC が無い")
 
 	return nil
+}
+
+// splitID は、id の後半を空白で2つに分ける。出力は12桁の数字を伏せるので、16進の部分が12桁の数字を含みうる ID を、伏せられない
+// 長さに割って出す。
+func splitID(id string) string {
+	prefix, rest, ok := strings.Cut(id, "-")
+	if !ok || len(rest) < 2 {
+		return id
+	}
+
+	half := len(rest) / 2
+
+	return prefix + "-" + rest[:half] + " " + rest[half:]
 }
