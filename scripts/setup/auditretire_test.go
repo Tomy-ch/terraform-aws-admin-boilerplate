@@ -267,8 +267,10 @@ func Test_checkGuardDutyRetireDrain(t *testing.T) {
 		out, f, err := runRetireDrain(t, auditGDRootTF, "log-archive", r)
 		require.ErrorIs(t, err, errAWSFailed)
 		assert.Contains(t, f.joined(), page2)
+		assert.NotContains(t, f.joined(), gdHeadReplica, "一覧を読み切る前に保管庫を読まない")
 		assert.NotContains(t, out, "✅")
 		assert.NotContains(t, out, "版 1 件")
+		assert.NotContains(t, out, "（version v1")
 	})
 
 	t.Run("版が0件なら、対象の prefix を1回だけ読み、0件を行に出して通す", func(t *testing.T) {

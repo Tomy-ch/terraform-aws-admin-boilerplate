@@ -40,6 +40,17 @@ locals {
   config_source_envs = ["admin", "mem"]
   gd_retired         = ["sec"]
 }
+
+data "aws_ssm_parameter" "account_ids" {
+  name = "ids"
+
+  lifecycle {
+    postcondition {
+      condition     = alltrue([for e in local.gd_retired : contains(keys(jsondecode(self.insecure_value)), e)])
+      error_message = "missing"
+    }
+  }
+}
 -- env/mem/main.tf --
 module "w" {
   source = "../../usecases/w"
@@ -48,6 +59,17 @@ module "w" {
 locals {
   config_source_envs = ["admin", "mem"]
   gd_retired         = ["dev", "sec"]
+}
+
+data "aws_ssm_parameter" "account_ids" {
+  name = "ids"
+
+  lifecycle {
+    postcondition {
+      condition     = alltrue([for e in local.gd_retired : contains(keys(jsondecode(self.insecure_value)), e)])
+      error_message = "missing"
+    }
+  }
 }
 -- env/mgmt/identity/backend.tf --
 terraform {

@@ -3165,6 +3165,24 @@ func Test_retryReplication(t *testing.T) {
 		assert.Equal(t, []string{gdRetry(createJob)}, f.writes())
 	})
 
+	t.Run("外した env と残す admin の prefix のどちらにも状態を持たない版が在れば、残す版だけを候補にして job を1つ作る", func(t *testing.T) {
+		t.Parallel()
+
+		f := gdBackfillWorld(t)
+		f.responses[gdRetry(getReplication)] = gdRules(t, auditAdmin, auditSecurity)
+		adminKey := "AWSLogs/" + auditAdmin + "/GuardDuty/ap-northeast-1/2026/12/13/a.jsonl.gz"
+		f.responses[gdListVersionsFor(auditAdmin)] = ok(`{"IsTruncated":false,"Versions":[{"Key":"` + adminKey + `","VersionId":"a1","Size":3,"IsLatest":true}]}`)
+		f.responses["s3api head-object --bucket "+gdRetry(auditLanding)+" --key "+adminKey+" --version-id a1"] = ok(`{}`)
+		term, _ := tty("tabp\n")
+		written := map[string]string{}
+		require.NoError(t, retryReplication(backfillOptions(map[string]string{gdRootPath: retireRootTF([]string{"log-archive"})}, written), backfillClient(f), term, guarddutyLanding, noneBackfill))
+		assert.NotContains(t, f.joined(), gdListVersionsFor(auditLA))
+		assert.NotContains(t, f.joined(), gdHeadFinding)
+		assert.NotContains(t, f.joined(), gdHeadFinding0)
+		assert.Equal(t, []string{backfillCreate}, f.writes())
+		assert.JSONEq(t, backfillRecordJSON(gdRetry(auditLanding), gdRun, `[{"key":"`+adminKey+`","versionId":"a1"}]`), written[strings.TrimPrefix(gdCandidates, "tmp/setup/")])
+	})
+
 	t.Run("複製の状態を持たない版が外した env の prefix にだけ在れば、その prefix を読まず、候補も job も作らない", func(t *testing.T) {
 		t.Parallel()
 

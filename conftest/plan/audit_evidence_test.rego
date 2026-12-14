@@ -1920,6 +1920,43 @@ retired_msgs(rcs, ids, management, envs) := [m |
 	contains(m, "[PLAN-AUDIT-07]")
 ]
 
+# 複製の role の2つの Action を別の文にし、one だけの宛先を one_accounts、other だけの宛先を other_accounts にした inline policy。
+split_role_policy(one, one_accounts, other, other_accounts) := change(decl.guardduty_replication_role_policy, {"policy": json.marshal({"Version": "2012-10-17", "Statement": [
+	{"Sid": "ReadSourceBucket", "Effect": "Allow", "Action": ["s3:GetReplicationConfiguration", "s3:ListBucket"], "Resource": guardduty_arn},
+	{"Sid": "ReadSourceObjects", "Effect": "Allow", "Action": ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging"], "Resource": sprintf("%s/*", [guardduty_arn])},
+	{"Sid": "ReplicateGuardDutyOne", "Effect": "Allow", "Action": one, "Resource": gd_notresources(one_accounts)},
+	{"Sid": "ReplicateGuardDutyOther", "Effect": "Allow", "Action": other, "Resource": gd_notresources(other_accounts)},
+]})})
+
+# 鍵の複製の role の文を、Action ごとの2つの文にしたもの。
+split_key_policy(one, one_accounts, other, other_accounts) := key_policy([
+	key_admin, key_trail, key_config, key_guardduty([detector]), describe_key(["222222222222"]),
+	object.union(key_gd_replication(one_accounts), {"Sid": "RolesViaS3ReplicationWrite0", "Action": one}),
+	object.union(key_gd_replication(other_accounts), {"Sid": "RolesViaS3ReplicationWrite1", "Action": other}),
+])
+
+# 外した env の ID が1つの Action の宛先にだけ残れば、その Action を名指し、実際と期待の宛先を出して落とす。もう一方の Action は落とさない。
+test_violation_retired_id_left_in_one_action if {
+	two := ["444444444444", "666666666666"]
+	three := ["444444444444", "666666666666", "777777777777"]
+	every c in [
+		{"rc": split_role_policy("s3:ReplicateObject", two, "s3:ReplicateTags", three), "addr": decl.guardduty_replication_role_policy, "left": "s3:replicatetags", "kept": "s3:replicateobject", "what": "%s が %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+		{"rc": split_role_policy("s3:ReplicateTags", two, "s3:ReplicateObject", three), "addr": decl.guardduty_replication_role_policy, "left": "s3:replicateobject", "kept": "s3:replicatetags", "what": "%s が %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+		{"rc": split_key_policy("kms:Encrypt", two, "kms:GenerateDataKey", three), "addr": decl.key_policy, "left": "kms:generatedatakey", "kept": "kms:encrypt", "what": "%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+		{"rc": split_key_policy("kms:GenerateDataKey", two, "kms:Encrypt", three), "addr": decl.key_policy, "left": "kms:encrypt", "kept": "kms:generatedatakey", "what": "%s が複製の role arn:aws:iam::123456789012:role/tabp-log-archive-audit-gd-replication に %s を許す宛先 %v が、finding のアカウントの保管庫の prefix %v と一致しません"},
+	] {
+		found := retired_audit_msgs(replace(valid_full, c.rc), retired_ids, "666666666666", ["stg"])
+		found == [sprintf(concat("", ["[PLAN-AUDIT-07] ", c.what]), [c.addr, c.left, sort(gd_notresources(three)), sort(gd_notresources(two))])]
+		every m in found {
+			not contains(m, sprintf(" %s を許す", [c.kept]))
+		}
+	}
+
+	# 区別のための対: 2つの文がどちらも外した ID を持たなければ通る。
+	count(retired_audit_msgs(replace(valid_full, split_role_policy("s3:ReplicateObject", two, "s3:ReplicateTags", two)), retired_ids, "666666666666", ["stg"])) == 0
+	count(retired_audit_msgs(replace(valid_full, split_key_policy("kms:Encrypt", two, "kms:GenerateDataKey", two)), retired_ids, "666666666666", ["stg"])) == 0
+}
+
 # PLAN-AUDIT-06 と 07 の両方の診断（保管庫の複製の Deny は 06 が見る）。
 retired_audit_msgs(rcs, ids, management, envs) := [m |
 	some m in p.deny with input as findings_plan(rcs, json.marshal(ids), management) with data.policy_plan as retired_policy_data(envs)

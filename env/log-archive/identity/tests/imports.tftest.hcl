@@ -380,23 +380,24 @@ run "audit_evidence_sources_from_shared_ids" {
 # GuardDuty の finding の所属アカウントの集合は、deployment-identity が複製の alarm の権限と boundary を組み、workload root が
 # audit-evidence の複製の rule と alarm を組む。どちらの root も、同じ共有の ID の一覧と管理アカウントの ID の対応から、自分の
 # guardduty_retired_envs の env を除いて引くことを、両方の root の字面で見る（terraform test は別の root の値を読めない）。
-# 2つの退役の一覧の形と包含は conftest/hcl/root の RT303 が見る。
+# 2つの退役の一覧の形と包含と、共有の一覧の data source の lifecycle の postcondition の形（block の数と condition の関数・参照）は、
+# conftest/hcl/root の RT303 が構文で見る。
 run "guardduty_finding_accounts_match_workload_root" {
   command = plan
 
-  # 字面はコメント（/* */・#・//）を除いてから見る。postcondition は data source の中の唯一の condition で、その式そのものであること
-  # （terraform test は root の local を差し替えられないので、空でない一覧の plan では確かめられない）。
+  # 字面はコメント（/* */・#・//）を除いてから見る。RT303 が見ない postcondition の for の中の式（共有の一覧の JSON のキーに
+  # 在ること）は、字面がちょうど1回在ることだけを見る（terraform test は root の local を差し替えられず、空でない一覧の plan で
+  # 確かめられない）。
   assert {
     condition = alltrue([
       for f in [for raw in [file("main.tf"), file("../main.tf")] : replace(replace(raw, "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", "")] : (
         length(regexall("(?m)^\\s*account_ids\\s*=\\s*merge\\(jsondecode\\(data\\.aws_ssm_parameter\\.account_ids\\.insecure_value\\), \\{ admin = data\\.aws_organizations_organization\\.this\\.master_account_id \\}\\)\\s*$", f)) == 1 &&
         length(regexall("(?m)^\\s*guardduty_finding_account_ids\\s*=\\s*toset\\(\\[for e, id in local\\.account_ids : id if !contains\\(local\\.guardduty_retired_envs, e\\)\\]\\)\\s*$", f)) == 1 &&
-        length(regexall("data \"aws_ssm_parameter\" \"account_ids\" \\{\\s*name\\s*=\\s*\"[^\"\\n]*\"\\s*lifecycle\\s*\\{\\s*postcondition\\s*\\{\\s*condition\\s*=\\s*alltrue\\(\\[for e in local\\.guardduty_retired_envs : contains\\(keys\\(jsondecode\\(self\\.insecure_value\\)\\), e\\)\\]\\)\\s*error_message\\s*=\\s*\"[^\"\\n]*\"\\s*\\}\\s*\\}\\s*\\}", f)) == 1 &&
-        length(regexall("postcondition", f)) == 1 &&
+        length(regexall("\\[for e in local\\.guardduty_retired_envs : contains\\(keys\\(jsondecode\\(self\\.insecure_value\\)\\), e\\)\\]", f)) == 1 &&
         length(regexall("organization-baseline/account-ids\"", f)) == 1
       )
     ]) && length(regexall("(?m)^\\s*finding_account_ids\\s*=\\s*local\\.guardduty_finding_account_ids\\s*$", replace(replace(file("../main.tf"), "/(?s)/\\*.*?\\*//", ""), "/(?m)(#|//).*$/", ""))) == 1 && local.guardduty_finding_account_ids == toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
-    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、退役の env が一覧に在ることを data source のただ1つの postcondition で見ていないか、workload root が audit-evidence にその local を渡していません。"
+    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、postcondition の for の中で退役の env が一覧のキーに在ることを見ていないか、workload root が audit-evidence にその local を渡していません。"
   }
 
   # 退役の一覧が空のとき、集合は共有の一覧のすべての値と管理アカウントになる（mock の sandbox を含む）。
@@ -408,8 +409,8 @@ run "guardduty_finding_accounts_match_workload_root" {
   # 2つの退役の一覧を RT303 が見ること。その宣言が、この root と workload root の guardduty_retired_envs を名指していること
   # （Rego のテストは実際の宣言を読まない）。
   assert {
-    condition     = length(local.guardduty_retired_envs) >= 0 && jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.retired_envs == { superset = "env/log-archive", subset = "env/log-archive/identity", name = "guardduty_retired_envs", protected_envs = ["security"] }
-    error_message = "conftest/hcl/root/decl.json の retired_envs が、log-archive の workload root を上位、identity root を部分集合とする guardduty_retired_envs と、外せない委任管理者の security を名指していません。"
+    condition     = length(local.guardduty_retired_envs) >= 0 && jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.retired_envs == { superset = "env/log-archive", subset = "env/log-archive/identity", name = "guardduty_retired_envs", protected_envs = ["security"], source = { type = "aws_ssm_parameter", name = "account_ids", attribute = "insecure_value" } }
+    error_message = "conftest/hcl/root/decl.json の retired_envs が、log-archive の workload root を上位、identity root を部分集合とする guardduty_retired_envs と、外せない委任管理者の security と、共有の一覧の data source（data.aws_ssm_parameter.account_ids の insecure_value）を名指していません。"
   }
 }
 

@@ -6,6 +6,7 @@ retired_decl_fixture := object.union(fixture_decl, {"retired_envs": {
 	"subset": "env/mem/identity",
 	"name": "gd_retired",
 	"protected_envs": ["sec"],
+	"source": {"type": "aws_ssm_parameter", "name": "account_ids", "attribute": "insecure_value"},
 }})
 
 retired_all(name) := denies_with(fx(name), listed_of(fx(name)), counts_of(fx(name)), retired_decl_fixture)
@@ -128,4 +129,34 @@ test_RT001_deny_retired_envs_not_object if {
 	some m in with_id(msgs, "RT001")
 	contains(m, "retired_envs")
 	count(with_id(msgs, "RT303")) == 0
+}
+
+test_RT303_deny_source_missing if {
+	retired_denies("RT303_deny_source_missing") == {"RT303 [外す env の一覧] env/mem に data.aws_ssm_parameter.account_ids がちょうど1つではありません（0 個）（宣言 retired_envs.source）"}
+}
+
+test_RT303_deny_source_missing_lifecycle if {
+	retired_denies("RT303_deny_source_missing_lifecycle") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+}
+
+test_RT303_deny_source_wrong_condition if {
+	retired_denies("RT303_deny_source_wrong_condition") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+}
+
+test_RT303_deny_source_two_postconditions if {
+	retired_denies("RT303_deny_source_two_postconditions") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+}
+
+# 文字列（heredoc）の中に写した postcondition は block でないので数えない。
+test_RT303_deny_source_heredoc_copy if {
+	retired_denies("RT303_deny_source_heredoc_copy") == {"RT303 [外す env の一覧] env/mem の data.aws_ssm_parameter.account_ids が、ちょうど1つの lifecycle の中のちょうど1つの postcondition で、alltrue([for e in local.gd_retired : ...]) の形の、local.gd_retired と self.insecure_value だけを参照する condition を持ちません"}
+	count(with_id(retired_all("RT303_deny_source_heredoc_copy"), "RT005")) == 0
+}
+
+test_RT001_deny_retired_envs_source_shape if {
+	every v in [null, {}, {"type": "aws_ssm_parameter", "name": "account_ids"}, {"type": "aws_ssm_parameter", "name": "account_ids", "attribute": "Insecure"}] {
+		d := json.patch(retired_decl_fixture, [{"op": "replace", "path": "/retired_envs/source", "value": v}])
+		some m in with_id(denies_decl(d), "RT001")
+		contains(m, "retired_envs")
+	}
 }
