@@ -240,13 +240,13 @@ run "wiring" {
   }
 
   assert {
-    condition     = output.permissions_boundary_arns == { "image-registry" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-image-registry", "image-registry-app" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-image-registry-app", "ops-notification" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-ops-notification" }
+    condition     = output.permissions_boundary_arns == { "image-registry-app" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-image-registry-app", "ops-notification" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-ops-notification" }
     error_message = "permissions_boundary_arns の boundary の名前が、project と env から組まれていません。"
   }
 
   # run "outputs" と同じ理由で、key と ARN の形を固定する。
   assert {
-    condition = keys(output.permissions_boundary_arns) == ["image-registry", "image-registry-app", "ops-notification"] && alltrue([
+    condition = keys(output.permissions_boundary_arns) == ["image-registry-app", "ops-notification"] && alltrue([
       for k, v in output.permissions_boundary_arns : can(regex("^arn:aws:iam::123456789012:policy/${var.project}-${var.env}-ci-boundary-${k}$", v))
     ])
     error_message = "permissions_boundary_arns の key が usecase の名前（dev では image-registry と ops-notification と、論理名 app の image-registry-app）でないか、値が arn:<partition>:iam::<account>:policy/<project>-<env>-ci-boundary-<usecase> の形ではありません。"
@@ -499,11 +499,10 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   assert {
     condition = output.permissions_boundary_arns == {
-      "image-registry"     = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-image-registry"
       "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-image-registry-app"
       "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-ops-notification"
     }
-    error_message = "env が sandbox の permissions_boundary_arns が、image-registry（共有と論理名 app）と ops-notification の boundary の ARN だけを返していません（audit-evidence の boundary は log-archive にだけ置く）。"
+    error_message = "env が sandbox の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない。audit-evidence の boundary は log-archive にだけ置く）。"
   }
 }
 
@@ -531,11 +530,10 @@ run "image_registry_boundary_in_stg" {
 
   assert {
     condition = output.permissions_boundary_arns == {
-      "image-registry"     = "arn:aws:iam::111111111111:policy/tabp-stg-ci-boundary-image-registry"
       "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-stg-ci-boundary-image-registry-app"
       "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-stg-ci-boundary-ops-notification"
     }
-    error_message = "env が stg の permissions_boundary_arns が、image-registry（共有と論理名 app）と ops-notification の boundary の ARN だけを返していません。"
+    error_message = "env が stg の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない）。"
   }
 }
 
@@ -563,10 +561,9 @@ run "image_registry_boundary_in_prd" {
 
   assert {
     condition = output.permissions_boundary_arns == {
-      "image-registry"     = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry"
       "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry-app"
       "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-ops-notification"
     }
-    error_message = "env が prd の permissions_boundary_arns が、image-registry（共有と論理名 app）と ops-notification の boundary の ARN だけを返していません。"
+    error_message = "env が prd の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない）。"
   }
 }
