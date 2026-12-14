@@ -2,6 +2,9 @@ mock_provider "aws" {
   mock_data "aws_regions" {
     defaults = { names = ["ap-northeast-1", "us-east-1"] }
   }
+  mock_data "aws_vpcs" {
+    defaults = { ids = [] }
+  }
 }
 
 variables {
@@ -49,6 +52,28 @@ run "every_region" {
     condition     = length(aws_ssm_service_setting.document_public_sharing) == 3 && length(aws_ssm_service_setting.automation_log_destination) == 3 && length(aws_emr_block_public_access_configuration.this) == 3
     error_message = "リージョンごとの設定の数が、regions の数と合いません。"
   }
+}
+
+# 既定の VPC を、宣言の集合のすべてのリージョンで読み、どれにも無ければ通す（account-baseline/ADR-0106 決定3）。
+run "no_default_vpc" {
+  command = plan
+
+  assert {
+    condition     = toset(keys(data.aws_vpcs.default)) == var.regions && alltrue([for k, d in data.aws_vpcs.default : d.region == k && length(d.ids) == 0])
+    error_message = "既定の VPC を、宣言の集合の各リージョンで読んでいません。"
+  }
+}
+
+# 1つのリージョンにでも既定の VPC が在れば、plan を止める。
+run "default_vpc_remains" {
+  command = plan
+
+  override_data {
+    target = data.aws_vpcs.default["us-west-2"]
+    values = { ids = ["vpc-0123456789abcdef0"] }
+  }
+
+  expect_failures = [data.aws_vpcs.default["us-west-2"]]
 }
 
 run "opt_in_region_enabled" {
