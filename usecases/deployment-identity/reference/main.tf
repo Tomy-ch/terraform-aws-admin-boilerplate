@@ -156,6 +156,7 @@ module "deployment_identity_dev" {
   apply_output_bucket_arn = "arn:aws:s3:::tabp-dev-tfapply-444444444444-ap-northeast-1-an"
   break_glass_arns        = ["arn:aws:iam::444444444444:role/break-glass/tabp-break-glass"]
   management_account_id   = "123456789012"
+  log_archive_account_id  = "222222222222"
 }
 
 provider "aws" {
