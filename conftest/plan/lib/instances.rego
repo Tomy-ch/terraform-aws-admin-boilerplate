@@ -435,6 +435,32 @@ env_policies(env) := {a |
 	is_string(a)
 } if is_object(env_only_policies)
 
+# env を限った policy のうち、入力によって組で無くなるもの（宣言 deployment_identity.env_optional_policies。key は env で、値は
+# その env の env_only_policies の部分集合）。評価している instance の env の組が入力に1つも無ければ、その組は在ることを求めず、
+# ほかの env の分と同じく除く。組の一部だけが在ることは plan.deployment_identity_policy_inventory が 02 で報告する。
+env_optional_policies := object.get(instance_di_cfg, "env_optional_policies", {})
+
+env_optional(env) := {a |
+	list := env_optional_policies[env]
+	is_array(list)
+	some a in list
+	is_string(a)
+	a in env_policies(env)
+} if is_object(env_optional_policies)
+
+input_has(address) if {
+	some f in input
+	some rc in f.contents.resource_changes
+	rc.address == address
+}
+
+optional_absent := {a | some a in env_optional(instance_env)} if {
+	is_string(instance_env)
+	every a in env_optional(instance_env) {
+		not input_has(a)
+	}
+} else := set()
+
 # 複数の env に限った policy は、そのどれかの env の instance では除かない。
 env_excluded := {a |
 	is_object(env_only_policies)
@@ -442,9 +468,9 @@ env_excluded := {a |
 	env != instance_env
 	some a in env_policies(env)
 	not a in env_required
-}
+} | optional_absent
 
 env_required := x if {
 	is_string(instance_env)
-	x := env_policies(instance_env)
+	x := env_policies(instance_env) - optional_absent
 } else := set()

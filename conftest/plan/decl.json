@@ -510,6 +510,24 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-state-backend\"]"
         ]
       },
+      "env_optional_policies": {
+        "dev": [
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
+        ],
+        "stg": [
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
+        ],
+        "prd": [
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
+        ],
+        "sandbox": [
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
+        ]
+      },
       "integration_role": {
         "env": "sandbox",
         "role": "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"integration\"]",
