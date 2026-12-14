@@ -106,10 +106,10 @@ type retryStateModule struct {
 
 type retryConfigModule struct {
 	Resources []struct {
-		Address     string `json:"address"`
-		Expressions map[string]struct {
-			References []string `json:"references"`
-		} `json:"expressions"`
+		Address string `json:"address"`
+		// Expressions は、引数ごとの式です。入れ子の block は nesting mode により配列にも object にもなるので、形を決めずに
+		// 持ち、読む引数（policy_arn）だけを retryPolicyRef で解く。
+		Expressions map[string]json.RawMessage `json:"expressions"`
 	} `json:"resources"`
 	ModuleCalls map[string]struct {
 		Module retryConfigModule `json:"module"`
@@ -517,9 +517,18 @@ func retryPolicyRef(plan retryPlan, address string) (string, bool) {
 	}
 	var refs []string
 	for _, r := range mod.Resources {
-		if r.Address == stripKey(resource) {
-			refs = r.Expressions["policy_arn"].References
+		if r.Address != stripKey(resource) {
+			continue
 		}
+		var expr struct {
+			References []string `json:"references"`
+		}
+		if raw, ok := r.Expressions["policy_arn"]; ok {
+			if err := json.Unmarshal(raw, &expr); err != nil {
+				return "", false
+			}
+		}
+		refs = expr.References
 	}
 	var indexed []string
 	names := map[string]bool{}
