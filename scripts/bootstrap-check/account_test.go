@@ -76,6 +76,10 @@ func (f *fakeAWS) fn(args ...string) awsResult {
 	}
 
 	if !ok {
+		r, ok = orgLookup(args)
+	}
+
+	if !ok {
 		f.t.Errorf("想定していない aws の呼び出し: %s", key)
 
 		return awsResult{err: &exec.ExitError{}}
@@ -1447,4 +1451,23 @@ func Test_nonEmpty(t *testing.T) {
 	assert.False(t, nonEmpty(""))
 	assert.False(t, nonEmpty(nil))
 	assert.False(t, nonEmpty(float64(1)))
+}
+
+// orgLookup は、permissions の段が組織の ARN を引く読み取り（organizationRef）の既定の応答。testOrg と同じ組織を返す。
+// 応答を responses に置いた test では、そちらが勝つ。
+func orgLookup(args []string) (awsResult, bool) {
+	if len(args) < 2 || args[0] != "organizations" {
+		return awsResult{}, false
+	}
+
+	switch {
+	case args[1] == "describe-organization":
+		return okResult(`{"Organization":{"Id":"o-exampleorg1","MasterAccountId":"` + testAccount + `","FeatureSet":"ALL"}}`), true
+	case args[1] == "list-accounts":
+		return okResult(`{"Accounts":[{"Name":"` + testProject + `-security","Id":"111111111111"},{"Name":"` + testProject + `-dev","Id":"222222222222"}]}`), true
+	case args[1] == "list-parents" && slices.Contains(args, "111111111111"):
+		return okResult(`{"Parents":[{"Id":"ou-ab12-10000001","Type":"ORGANIZATIONAL_UNIT"}]}`), true
+	}
+
+	return awsResult{}, false
 }
