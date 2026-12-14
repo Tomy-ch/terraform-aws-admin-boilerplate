@@ -55,6 +55,10 @@ module "account_ids" {
 module "access" {
   source = "./internal/access"
   count  = var.identity_center == null ? 0 : 1
+  providers = {
+    aws                      = aws
+    aws.permission_set_owner = aws.permission_set_owner
+  }
 
   project                = var.project
   partition              = data.aws_partition.current.partition
