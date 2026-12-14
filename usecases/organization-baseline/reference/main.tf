@@ -2,8 +2,22 @@ provider "aws" {
   region = "ap-northeast-1"
 }
 
+# permission set だけを作る provider。所有の tag は deployment-identity の出力 identity_center_owner_tag の値（organization-baseline/ADR-0204 決定1）。
+provider "aws" {
+  alias  = "permission_set_owner"
+  region = "ap-northeast-1"
+
+  default_tags {
+    tags = { "tabp:permission-set-owner" = "organization-baseline" }
+  }
+}
+
 module "organization_baseline" {
   source = "../"
+  providers = {
+    aws                      = aws
+    aws.permission_set_owner = aws.permission_set_owner
+  }
 
   project                      = "tabp"
   bootstrap_read_principal_arn = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
