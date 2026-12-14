@@ -387,3 +387,20 @@ variable "audit_evidence_sources" {
     error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
   }
 }
+
+variable "image_registry_repositories" {
+  description = "image-registry の repository の論理名の集合（deployment-identity/ADR-0201 決定13）。同じ env の workload root が image-registry の `repositories` に渡すキーと同じ集合で、repository `<project>-<env>/<論理名>` と push の role `<project>-<env>-ecr-publish-<論理名>` の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。空のときは image-registry の管理と読み取りの policy を作らない。"
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
+  }
+
+  validation {
+    condition     = alltrue([for k in var.image_registry_repositories : length(k) <= 20 && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", k))])
+    error_message = "image_registry_repositories の論理名は、image-registry の repositories のキーと同じく小文字・数字・ハイフンだけの20文字以内で、先頭と末尾を小文字か数字にしてください。"
+  }
+}

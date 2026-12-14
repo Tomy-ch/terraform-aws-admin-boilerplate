@@ -372,7 +372,7 @@ run "audit_evidence_sources_from_shared_ids" {
   # Config の送信元の env の一覧は workload root と同じ字面にし、conftest/hcl/root の RT301 が一致を見る。その宣言が、この root と
   # workload root の config_source_envs を名指していること（Rego のテストは実際の宣言を読まない）。
   assert {
-    condition     = length(local.config_source_envs) > 0 && jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals == { dirs = ["env/log-archive", "env/log-archive/identity"], names = { config_source_envs = "env_list" } }
+    condition     = length(local.config_source_envs) > 0 && contains(jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals, { dirs = ["env/log-archive", "env/log-archive/identity"], names = { config_source_envs = "env_list" } })
     error_message = "conftest/hcl/root/decl.json の shared_locals が、log-archive の2つの root の config_source_envs（env_list）を名指していません。"
   }
 }

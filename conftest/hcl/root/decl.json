@@ -9,15 +9,66 @@
     "workload_bound": {
       "security-tooling": "security"
     },
-    "shared_locals": {
-      "dirs": [
-        "env/log-archive",
-        "env/log-archive/identity"
-      ],
-      "names": {
-        "config_source_envs": "env_list"
+    "shared_locals": [
+      {
+        "dirs": [
+          "env/log-archive",
+          "env/log-archive/identity"
+        ],
+        "names": {
+          "config_source_envs": "env_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/dev",
+          "env/dev/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/prd",
+          "env/prd/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/sandbox",
+          "env/sandbox/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
+      },
+      {
+        "dirs": [
+          "env/stg",
+          "env/stg/identity"
+        ],
+        "names": {
+          "image_registry_repositories": "name_list"
+        }
       }
-    },
+    ],
+    "local_arguments": [
+      {
+        "dirs": [
+          "env/dev/identity",
+          "env/prd/identity",
+          "env/sandbox/identity",
+          "env/stg/identity"
+        ],
+        "module": "deployment_identity",
+        "argument": "image_registry_repositories",
+        "local": "image_registry_repositories"
+      }
+    ],
     "retired_envs": {
       "superset": "env/log-archive",
       "subset": "env/log-archive/identity",
