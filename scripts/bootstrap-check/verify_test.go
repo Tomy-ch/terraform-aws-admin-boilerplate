@@ -548,7 +548,7 @@ func Test_verifySteps(t *testing.T) {
 		}
 
 		assert.Equal(t, want, stepTexts(steps))
-		assert.Len(t, f.calls, 1+2+1+5+3+20, "表を組むときは、鍵と、5つの role の managed policy の一覧と policy の文書と、Identity Center のインスタンスだけを読む")
+		assert.Len(t, f.calls, 1+2+1+3+5+3+20, "表を組むときは、鍵と、5つの role の managed policy の一覧と policy の文書と、Identity Center のインスタンスと、組織の ARN（組織・アカウントの一覧・security の親）だけを読む")
 	})
 
 	t.Run("output-policy は、文書を読んで、その段の表を組む", func(t *testing.T) {
@@ -765,7 +765,7 @@ func Test_checkVerify(t *testing.T) {
 	permissionsNG := 16 + // S3 と IAM
 		12 + // state の鍵
 		18 + 22 + // 統制の構成物（条件つきを含む）
-		12 + // 委任管理者の指定（条件つきは走らない）
+		12 + 2 + // 委任管理者の指定（条件つきは走らない）。permissiveHandler の応答では組織の ARN を読めず、組織のアカウントと OU の読み取りの2行は評価しない
 		5 + // IAM Identity Center（条件つきは走らない）
 		3 + // Chatbot の service-linked role
 		15 + 15 + // workload（条件つきを含む）
@@ -779,7 +779,7 @@ func Test_checkVerify(t *testing.T) {
 		result string
 	}{
 		{verifyOptions{stage: "stage1"}, "# 結果: 4 件のうち NG 4 件"},
-		{verifyOptions{stage: "before-apply"}, "# 結果: 33 件のうち NG 33 件"},
+		{verifyOptions{stage: "before-apply"}, "# 結果: 35 件のうち NG 35 件"},
 		{verifyOptions{stage: "stage4"}, "# 結果: 29 件のうち NG 27 件"},
 		{verifyOptions{stage: "stage4", executor: "bob"}, "# 結果: 29 件のうち NG 28 件"},
 		{verifyOptions{stage: "permissions"}, "# 結果: " + strconv.Itoa(permissionsBase+governanceGated+workloadGatedCount+budgetsGatedCount) + " 件のうち NG " + strconv.Itoa(permissionsNG) + " 件（確かめていない区分 2）"},

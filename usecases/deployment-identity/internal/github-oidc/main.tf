@@ -115,6 +115,52 @@ resource "aws_iam_policy" "governance" {
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
+# 組織の型・OU・アカウントの構成（deployment-identity/ADR-0201 決定4・7）。管理アカウントの apply-identity の role にだけ付ける。
+resource "aws_iam_policy" "governance_5" {
+  count = local.management ? 1 : 0
+
+  name   = local.governance_5_policy_name
+  policy = jsonencode(local.governance_5_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    # 作った直後の pattern は、組織 ID と Root ID を入力から組む。別の組織の ARN が混ざると、その組織の資源にも届く。
+    precondition {
+      condition = var.organization == null || alltrue([
+        for a in concat(
+          [var.organization.root_arn, var.organization.management_account_arn],
+          values(var.organization.member_account_arns), values(var.organization.organizational_unit_arns), values(var.organization.policy_arns),
+        ) : startswith(a, "${local.org_arn_prefix}:") && strcontains(a, "/${var.organization.id}/")
+      ])
+      error_message = "organization の ARN が、この role と同じ partition の管理アカウントの、organization.id の組織のものではありません。organization-baseline の organization を渡してください。"
+    }
+
+    # customer managed policy の上限（空白を除いて 6,144 文字）。
+    precondition {
+      condition     = length(jsonencode(local.governance_5_document)) <= 6144
+      error_message = "governance-5 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
+}
+
+# Organizations policy の更新・削除・付け外し（deployment-identity/ADR-0201 決定4・7）。管理アカウントの apply-identity の role にだけ付ける。
+resource "aws_iam_policy" "governance_6" {
+  count = local.management ? 1 : 0
+
+  name   = local.governance_6_policy_name
+  policy = jsonencode(local.governance_6_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.governance_6_document)) <= 6144
+      error_message = "governance-6 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
+}
+
 # 委任管理者の指定と解除（deployment-identity/ADR-0201 決定7・21）。
 resource "aws_iam_policy" "governance_2" {
   count = local.management ? 1 : 0
@@ -171,6 +217,8 @@ resource "terraform_data" "policy_structures" {
   count = local.management ? 1 : 0
 
   input = {
+    governance_5      = local.governance_5_document
+    governance_6      = local.governance_6_document
     governance_read_3 = local.governance_read_3_document
   }
 }
@@ -402,6 +450,20 @@ resource "aws_iam_role_policy_attachment" "governance" {
   policy_arn = aws_iam_policy.governance[0].arn
 }
 
+resource "aws_iam_role_policy_attachment" "governance_5" {
+  count = local.management ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.governance_5[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "governance_6" {
+  count = local.management ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.governance_6[0].arn
+}
+
 resource "aws_iam_role_policy_attachment" "governance_2" {
   count = local.management ? 1 : 0
 
@@ -611,6 +673,8 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.manage,
     aws_iam_role_policy_attachment.governance,
     aws_iam_role_policy_attachment.governance_2,
+    aws_iam_role_policy_attachment.governance_5,
+    aws_iam_role_policy_attachment.governance_6,
     aws_iam_role_policy_attachment.governance_read,
     aws_iam_role_policy_attachment.governance_read_3,
     aws_iam_role_policy_attachment.governance_3,

@@ -17,6 +17,8 @@ module "organization" {
   bootstrap_read_role_name = local.bootstrap_read_role_name
   bootstrap_read_role_path = local.bootstrap_read_path
 
+  policy_attach_role_arn = var.organization_policy_attach_role_arn
+
   # partition は data.aws_partition.current の postcondition が限る。
   # 委任管理者の指定は、費用の掛かる検知の集合と同じ使うリージョンに置く（repository-wide/ADR-0209 決定1）。
   delegated_admin_regions = module.default_regions.used_by_partition[data.aws_partition.current.partition]
