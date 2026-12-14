@@ -99,7 +99,7 @@ module "config_landing" {
   vault_bucket_name          = module.archive.bucket_name
   config_source_accounts     = var.writers.config_source_accounts
   force_destroy              = var.env == "sandbox"
-  permissions_boundary_arn   = var.permissions_boundary_arn
+  permissions_boundary_arn   = var.permissions_boundary_arns.config
   access_log_source_name     = local.landing_access_log_name
   access_log_destination_arn = module.access_log.delivery_destination_arn
   notify_topic_arn           = var.notify_topic_arn
@@ -119,7 +119,7 @@ module "guardduty_landing" {
     folder_writer_role_arn = local.folder_writer_role_arn
   }
   force_destroy              = var.env == "sandbox"
-  permissions_boundary_arn   = var.permissions_boundary_arn
+  permissions_boundary_arn   = var.permissions_boundary_arns.guardduty
   access_log_source_name     = local.guardduty_landing_access_log_name
   access_log_destination_arn = module.access_log.delivery_destination_arn
   notify_topic_arn           = var.notify_topic_arn

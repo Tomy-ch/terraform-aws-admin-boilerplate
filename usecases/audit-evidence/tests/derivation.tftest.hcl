@@ -63,7 +63,10 @@ variables {
   }
   access_log_retention_days = 365
   notify_topic_arn          = "arn:aws:sns:ap-northeast-1:123456789012:tabp-log-archive-ops-notification"
-  permissions_boundary_arn  = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence"
+  permissions_boundary_arns = {
+    config    = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+    guardduty = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+  }
 }
 
 run "log_archive" {
@@ -147,6 +150,10 @@ run "guardduty_key_policy_wiring" {
   command = plan
 
   variables {
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::123456789012:policy/alt-config-boundary"
+      guardduty = "arn:aws:iam::123456789012:policy/alt-guardduty-boundary"
+    }
     writers = {
       cloudtrail_organization_trail = {
         trail_name         = "tabp-org"
@@ -203,14 +210,32 @@ run "guardduty_key_policy_wiring" {
     condition     = length(module.guardduty_landing) == 1 && length(module.config_landing) == 0
     error_message = "writers.guardduty を渡したときに、GuardDuty の受けの Bucket だけが置かれていません。"
   }
+
+  assert {
+    condition     = module.guardduty_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/alt-guardduty-boundary", "arn:aws:iam::123456789012:policy/alt-guardduty-boundary"]
+    error_message = "GuardDuty の組だけを作るときに、その2つの role が permissions_boundary_arns.guardduty を持っていません。"
+  }
 }
 
 run "guardduty_absent" {
   command = plan
 
+  # 既定の変数と違う ARN を渡し、各 role が入力に追従することを見る（固定値の直書きを落とす）。
+  variables {
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::123456789012:policy/alt-config-boundary"
+      guardduty = "arn:aws:iam::123456789012:policy/alt-guardduty-boundary"
+    }
+  }
+
   assert {
     condition     = length([for s in jsondecode(module.archive_key.key_policy).Statement : s if s.Sid == "GuardDutyEncrypt"]) == 0
     error_message = "writers.guardduty を渡さないのに、証跡の鍵に GuardDuty の文が出ています。"
+  }
+
+  assert {
+    condition     = module.config_landing[0].role_permissions_boundaries == ["arn:aws:iam::123456789012:policy/alt-config-boundary", "arn:aws:iam::123456789012:policy/alt-config-boundary"] && length(module.guardduty_landing) == 0
+    error_message = "Config の組だけを作るときに、その2つの role が permissions_boundary_arns.config を持っていないか、GuardDuty の組を置いています。"
   }
 }
 
@@ -373,5 +398,39 @@ run "audit_reader_absent" {
   assert {
     condition     = length([for s in jsondecode(module.archive_key.key_policy).Statement : s if startswith(s.Sid, "CrossAccountRolesViaS3Read")]) == 0 && length([for s in jsondecode(module.archive.bucket_policy).Statement : s if startswith(s.Sid, "AuditReader")]) == 0
     error_message = "audit_reader_account_id を渡さないのに、読み手の文が Key Policy か Bucket Policy に在ります。"
+  }
+}
+
+# 各組の2つの role は、その組の boundary を持つ（deployment-identity/ADR-0201 決定15）。取り違えると、組の boundary が
+# 許す受けの Bucket と保管庫の接頭辞が合わず、複製が拒まれる。
+run "boundaries_follow_pairs" {
+  command = plan
+
+  variables {
+    writers = {
+      cloudtrail_organization_trail = {
+        trail_name         = "tabp-org"
+        owner_account_id   = "111111111111"
+        creator_account_id = "111111111111"
+        organization_id    = "o-abcdefghij"
+        region             = "ap-northeast-1"
+      }
+      config_source_accounts = ["111111111111"]
+      guardduty = {
+        account_id          = "444444444444"
+        finding_account_ids = ["444444444444"]
+        detectors           = { "ap-northeast-1" = "aaaa" }
+      }
+    }
+  }
+
+  assert {
+    condition = concat(module.config_landing[0].role_permissions_boundaries, module.guardduty_landing[0].role_permissions_boundaries) == [
+      "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config",
+      "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config",
+      "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty",
+      "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty",
+    ]
+    error_message = "Config の組の2つの role が permissions_boundary_arns.config を、GuardDuty の組の2つの role が permissions_boundary_arns.guardduty を持っていません。"
   }
 }

@@ -63,7 +63,10 @@ variables {
   }
   access_log_retention_days = 365
   notify_topic_arn          = "arn:aws:sns:ap-northeast-1:123456789012:tabp-log-archive-ops-notification"
-  permissions_boundary_arn  = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence"
+  permissions_boundary_arns = {
+    config    = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+    guardduty = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+  }
 }
 
 run "rejects_project_with_hyphen" {
@@ -250,10 +253,13 @@ run "rejects_aws_managed_permissions_boundary" {
   command = plan
 
   variables {
-    permissions_boundary_arn = "arn:aws:iam::aws:policy/AdministratorAccess"
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+      guardduty = "arn:aws:iam::aws:policy/AdministratorAccess"
+    }
   }
 
-  expect_failures = [var.permissions_boundary_arn]
+  expect_failures = [var.permissions_boundary_arns]
 }
 
 run "rejects_bad_guardduty_account" {
@@ -366,4 +372,73 @@ run "rejects_guardduty_empty_finding_accounts" {
     writers = { cloudtrail_organization_trail = { trail_name = "tabp-org", owner_account_id = "111111111111", creator_account_id = "111111111111", organization_id = "o-abcdefghij", region = "ap-northeast-1" }, guardduty = { account_id = "444444444444", finding_account_ids = [], detectors = { "ap-northeast-1" = "aaaa" } } }
   }
   expect_failures = [var.writers]
+}
+
+# 受けの Bucket を置かない入力でも、2つの属性の ARN を入力の検証で見る（landing の検証に頼らない）。
+run "rejects_aws_managed_config_boundary" {
+  command = plan
+
+  variables {
+    writers = {
+      cloudtrail_organization_trail = {
+        trail_name         = "tabp-org"
+        owner_account_id   = "111111111111"
+        creator_account_id = "111111111111"
+        organization_id    = "o-abcdefghij"
+        region             = "ap-northeast-1"
+      }
+    }
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::aws:policy/AdministratorAccess"
+      guardduty = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+    }
+  }
+
+  expect_failures = [var.permissions_boundary_arns]
+}
+
+# 属性の null は object の nullable では拒まれないので、入力の検証が落とす。
+run "rejects_null_config_boundary" {
+  command = plan
+
+  variables {
+    writers = {
+      cloudtrail_organization_trail = {
+        trail_name         = "tabp-org"
+        owner_account_id   = "111111111111"
+        creator_account_id = "111111111111"
+        organization_id    = "o-abcdefghij"
+        region             = "ap-northeast-1"
+      }
+    }
+    permissions_boundary_arns = {
+      config    = null
+      guardduty = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+    }
+  }
+
+  expect_failures = [var.permissions_boundary_arns]
+}
+
+# guardduty 側の null も同じく落とす。
+run "rejects_null_guardduty_boundary" {
+  command = plan
+
+  variables {
+    writers = {
+      cloudtrail_organization_trail = {
+        trail_name         = "tabp-org"
+        owner_account_id   = "111111111111"
+        creator_account_id = "111111111111"
+        organization_id    = "o-abcdefghij"
+        region             = "ap-northeast-1"
+      }
+    }
+    permissions_boundary_arns = {
+      config    = "arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+      guardduty = null
+    }
+  }
+
+  expect_failures = [var.permissions_boundary_arns]
 }

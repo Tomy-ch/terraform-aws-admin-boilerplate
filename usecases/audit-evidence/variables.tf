@@ -120,14 +120,17 @@ variable "notify_topic_arn" {
   }
 }
 
-variable "permissions_boundary_arn" {
-  description = "Config の複製の role と Batch Replication の role に付ける permissions boundary の customer managed policy の ARN。deployment-identity の出力 permissions_boundary_arns[\"audit-evidence\"] を渡す。writers.config_source_accounts が空のときは role を作らないので使わないが、同じ形の値を渡す。"
-  type        = string
-  nullable    = false
+variable "permissions_boundary_arns" {
+  description = "複製の role と Batch Replication の role に付ける permissions boundary の customer managed policy の ARN。config は Config の組の2つの role に、guardduty は GuardDuty の組の2つの role に付ける。deployment-identity の出力 permissions_boundary_arns[\"audit-evidence-config\"] と [\"audit-evidence-guardduty\"] を渡す。その組の role を作らないときは使わないが、同じ形の値を渡す。"
+  type = object({
+    config    = string
+    guardduty = string
+  })
+  nullable = false
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$", var.permissions_boundary_arn))
-    error_message = "permissions_boundary_arn は customer managed policy の ARN（arn:<partition>:iam::<account>:policy/<name>）にしてください。AWS managed policy は受けません。"
+    condition     = alltrue([for a in [var.permissions_boundary_arns.config, var.permissions_boundary_arns.guardduty] : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$", a))])
+    error_message = "permissions_boundary_arns の config と guardduty は customer managed policy の ARN（arn:<partition>:iam::<account>:policy/<name>）にしてください。AWS managed policy は受けません。"
   }
 }
 

@@ -104,3 +104,11 @@ output "service_role_arns" {
   description = "サービス基盤のリポジトリの CI の4つの role の ARN（plan・backend・resource・unlock）。role の resource だけに依存し、払い出す鍵の Key Policy の主体に渡せる。provision_service が false なら null。"
   value       = local.service_provisioned ? local.service_handoff_role_arns : null
 }
+
+output "organization_policy_attach_role_arn" {
+  description = "組織の policy を付け外す role（apply-identity）の ARN。その権限を持つ統制の policy の本文の更新と role への付与の後に決まる。organization を受けないときは null。"
+  value       = var.organization == null ? null : local.role_arns["apply_identity"]
+
+  # 受け手の policy の付けを、統制の policy の本文の更新と付与の後に置く（deployment-identity/ADR-0201 決定4）。
+  depends_on = [aws_iam_policy.governance_6, aws_iam_role_policy_attachment.governance_6]
+}
