@@ -374,6 +374,39 @@ run "audit_evidence_sources_from_shared_ids" {
   }
 }
 
+# GuardDuty の finding の所属アカウントの集合は、deployment-identity が複製の alarm の権限と boundary を組み、workload root が
+# audit-evidence の複製の rule と alarm を組む。どちらの root も、同じ共有の ID の一覧と管理アカウントの ID の対応から、自分の
+# guardduty_retired_envs の env を除いて引くことを、両方の root の字面で見る（terraform test は別の root の値を読めない）。
+# 2つの退役の一覧の形と包含は conftest/hcl/root の RT303 が見る。
+run "guardduty_finding_accounts_match_workload_root" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for f in [file("main.tf"), file("../main.tf")] : (
+        length(regexall("(?m)^\\s*account_ids\\s*=\\s*merge\\(jsondecode\\(data\\.aws_ssm_parameter\\.account_ids\\.insecure_value\\), \\{ admin = data\\.aws_organizations_organization\\.this\\.master_account_id \\}\\)\\s*$", f)) == 1 &&
+        length(regexall("(?m)^\\s*guardduty_finding_account_ids\\s*=\\s*toset\\(\\[for e, id in local\\.account_ids : id if !contains\\(local\\.guardduty_retired_envs, e\\)\\]\\)\\s*$", f)) == 1 &&
+        length(regexall("(?m)^\\s*condition\\s*=\\s*alltrue\\(\\[for e in local\\.guardduty_retired_envs : contains\\(keys\\(jsondecode\\(self\\.insecure_value\\)\\), e\\)\\]\\)\\s*$", f)) == 1 &&
+        length(regexall("organization-baseline/account-ids\"", f)) == 1
+      )
+    ]) && length(regexall("(?m)^\\s*finding_account_ids\\s*=\\s*local\\.guardduty_finding_account_ids\\s*$", file("../main.tf"))) == 1 && local.guardduty_finding_account_ids == toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
+    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧から自分の guardduty_retired_envs を除く式で引いていないか、退役の env が一覧に在ることを data source の postcondition で見ていないか、workload root が audit-evidence にその local を渡していません。"
+  }
+
+  # 退役の一覧が空のとき、集合は共有の一覧のすべての値と管理アカウントになる（mock の sandbox を含む）。
+  assert {
+    condition     = local.guardduty_retired_envs == [] && local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
+    error_message = "退役の env の無い identity root の GuardDuty の finding の所属アカウントが、共有の一覧のすべての値と管理アカウントになっていません。"
+  }
+
+  # 2つの退役の一覧を RT303 が見ること。その宣言が、この root と workload root の guardduty_retired_envs を名指していること
+  # （Rego のテストは実際の宣言を読まない）。
+  assert {
+    condition     = length(local.guardduty_retired_envs) >= 0 && jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.retired_envs == { superset = "env/log-archive", subset = "env/log-archive/identity", name = "guardduty_retired_envs", protected_envs = ["security"] }
+    error_message = "conftest/hcl/root/decl.json の retired_envs が、log-archive の workload root を上位、identity root を部分集合とする guardduty_retired_envs と、外せない委任管理者の security を名指していません。"
+  }
+}
+
 # 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
 # 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
 run "no_service_provisioning" {

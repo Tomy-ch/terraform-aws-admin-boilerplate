@@ -191,7 +191,7 @@ replace(rcs, rc) := array.concat([x | some x in rcs; x.address != rc.address], [
 reader_decl := {"fixed": {"p": "222222222222"}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "key": "security", "roots": ["log-archive-workload"]}, "optional_roots": ["p", "log-archive-workload"]}
 
 # finding のアカウントの期待。委任管理者 444444444444 とメンバー 666666666666。
-findings_decl := {"fixed": {"p": ["444444444444", "666666666666"]}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"]}}
+findings_decl := {"fixed": {"p": ["444444444444", "666666666666"]}, "shared": {"address": "data.aws_ssm_parameter.account_ids", "organization_address": "data.aws_organizations_organization.this", "roots": ["log-archive-workload"], "retired_envs": {"log-archive-workload": []}}}
 
 policy_data := {"audit_evidence": decl, "audit_evidence_reader": reader_decl, "audit_evidence_guardduty_findings": findings_decl}
 
@@ -1335,6 +1335,9 @@ test_violation_vault_replication_deny_without_member_prefix if {
 # object.union は入れ子を混ぜるので、宣言を外してから足す。
 with_findings_decl(d) := object.union(object.remove(policy_data, ["audit_evidence_guardduty_findings"]), {"audit_evidence_guardduty_findings": d})
 
+# object.union は入れ子を混ぜるので、retired_envs は差し替える。
+with_retired_envs(v) := json.patch(findings_decl, [{"op": "replace", "path": "/shared/retired_envs", "value": v}])
+
 # 期待の集合が読めなければ、4箇所が揃っていても落とす。
 test_violation_guardduty_findings_declaration if {
 	every d in [
@@ -1342,6 +1345,14 @@ test_violation_guardduty_findings_declaration if {
 		{"fixed": {"p": []}, "shared": findings_decl.shared},
 		{"fixed": {"p": ["4444"]}, "shared": findings_decl.shared},
 		{"fixed": {"p": ["444444444444"]}},
+		{"fixed": findings_decl.fixed, "shared": object.remove(findings_decl.shared, ["retired_envs"])},
+		with_retired_envs({}),
+		with_retired_envs({"other": []}),
+		with_retired_envs({"log-archive-workload": [], "other": []}),
+		with_retired_envs({"log-archive-workload": ["dev", "dev"]}),
+		with_retired_envs({"log-archive-workload": "dev"}),
+		with_retired_envs({"log-archive-workload": ["Dev"]}),
+		with_retired_envs([]),
 	] {
 		found := p.deny with input as fixture.plan(valid_full) with data.policy_plan as with_findings_decl(d)
 		some m in found
@@ -1899,6 +1910,32 @@ test_violation_guardduty_findings_from_shared_account_ids if {
 		some m in findings_msgs(findings_plan(valid_full, pair[0], pair[1]))
 		read_failure(m)
 	}
+}
+
+# 宣言 shared.retired_envs のその root の env は、共有の一覧に在っても期待の集合から外す。
+retired_policy_data(envs) := with_findings_decl(with_retired_envs({"log-archive-workload": envs}))
+
+retired_msgs(rcs, ids, management, envs) := [m |
+	some m in p.deny with input as findings_plan(rcs, json.marshal(ids), management) with data.policy_plan as retired_policy_data(envs)
+	contains(m, "[PLAN-AUDIT-07]")
+]
+
+test_pass_guardduty_findings_without_retired_envs if {
+	count(retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666", "stg": "777777777777"}, "666666666666", ["stg"])) == 0
+}
+
+test_violation_guardduty_findings_without_retired_envs if {
+	# 外した env の規則が残る（期待は security と管理アカウントの 444444444444 だけ）
+	some m1 in retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666"}, "444444444444", ["dev"])
+	contains(m1, "finding のアカウント [\"444444444444\"] のそれぞれについて")
+
+	# 外す env が共有の一覧に無ければ、期待を読まない
+	some m2 in retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666"}, "666666666666", ["prd"])
+	read_failure(m2)
+
+	# 委任管理者の env を外すと、期待の集合が委任管理者を含まない
+	some m3 in retired_msgs(valid_full, {"security": "444444444444", "dev": "666666666666"}, "666666666666", ["security"])
+	contains(m3, "委任管理者のアカウント 444444444444 を含みません")
 }
 
 test_violation_guardduty_key_destinations if {

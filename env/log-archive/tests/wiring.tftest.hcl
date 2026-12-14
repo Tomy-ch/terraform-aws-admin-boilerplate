@@ -105,6 +105,17 @@ run "guardduty_finding_accounts_are_all_shared_accounts" {
   }
 }
 
+# plan の Policy Test（PLAN-AUDIT-07）は、期待の finding のアカウントから外す env を、この root の local ではなく宣言
+# audit_evidence_guardduty_findings.shared.retired_envs から読む。宣言の値がこの root の退役の一覧と同じであること。
+run "guardduty_retired_envs_match_plan_policy_decl" {
+  command = plan
+
+  assert {
+    condition     = jsondecode(file("../../conftest/plan/decl.json")).policy_plan.audit_evidence_guardduty_findings.shared.retired_envs == { "log-archive-workload" = local.guardduty_retired_envs }
+    error_message = "conftest/plan/decl.json の audit_evidence_guardduty_findings.shared.retired_envs が、log-archive の workload root の guardduty_retired_envs と同じではありません。"
+  }
+}
+
 # writers.guardduty が audit-evidence に渡ると、GuardDuty の受けの Bucket が置かれる（渡らなければ count が 0 で、名前は null）。
 # 名前は Bucket の ID から決まり plan では未知なので、Bucket の ID と ARN を plan で既知にする。
 run "guardduty_writer_reaches_audit_evidence" {

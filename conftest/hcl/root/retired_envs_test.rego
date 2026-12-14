@@ -1,0 +1,94 @@
+package root
+
+# RT303（外す env の一覧の包含）。fixture は env/mem の workload root を上位、identity root を部分集合とし、どちらも gd_retired を置く。
+retired_decl_fixture := object.union(fixture_decl, {"retired_envs": {
+	"superset": "env/mem",
+	"subset": "env/mem/identity",
+	"name": "gd_retired",
+	"protected_envs": ["sec"],
+}})
+
+retired_all(name) := denies_with(fx(name), listed_of(fx(name)), counts_of(fx(name)), retired_decl_fixture)
+
+retired_denies(name) := with_id(retired_all(name), "RT303")
+
+test_RT303_allow_subset if {
+	count(retired_all("RT303_allow_subset")) == 0
+}
+
+test_RT303_allow_empty if {
+	count(retired_all("RT303_allow_empty")) == 0
+}
+
+# 宣言に retired_envs が無ければ、RT303 は何も見ない（実際の宣言が2つの root を名指すことは env/log-archive/identity のテストが見る）。
+test_RT303_allow_without_decl if {
+	count(with_id(denies(fx("RT303_deny_not_subset")), "RT303")) == 0
+}
+
+test_RT303_deny_not_subset if {
+	retired_denies("RT303_deny_not_subset") == {"RT303 [外す env の一覧] env/mem/identity の local.gd_retired の [\"prd\", \"stg\"] が、env/mem の同じ local に無い（部分集合ではない）。上位の root から先に外します"}
+}
+
+test_RT303_deny_protected if {
+	retired_denies("RT303_deny_protected") == {
+		"RT303 [外す env の一覧] env/mem の local.gd_retired が、外せない env sec を含みます（宣言 retired_envs.protected_envs）",
+		"RT303 [外す env の一覧] env/mem/identity の local.gd_retired が、外せない env sec を含みます（宣言 retired_envs.protected_envs）",
+	}
+}
+
+test_RT303_deny_missing if {
+	retired_denies("RT303_deny_missing") == {"RT303 [外す env の一覧] env/mem/identity の locals に gd_retired がちょうど1つではありません（0 個）（宣言 retired_envs）"}
+}
+
+test_RT303_deny_duplicate_definition if {
+	retired_denies("RT303_deny_duplicate_definition") == {"RT303 [外す env の一覧] env/mem/identity の locals に gd_retired がちょうど1つではありません（2 個）（宣言 retired_envs）"}
+}
+
+# 参照を含む値は中身を読まずに落とし、包含は比べない。
+test_RT303_deny_not_literal if {
+	retired_denies("RT303_deny_not_literal") == {"RT303 [外す env の一覧] env/mem/identity の local.gd_retired が、重複の無い env の名前の配列（空でもよい）のリテラルではありません"}
+}
+
+test_RT303_deny_duplicate_env if {
+	retired_denies("RT303_deny_duplicate_env") == {"RT303 [外す env の一覧] env/mem の local.gd_retired が、重複の無い env の名前の配列（空でもよい）のリテラルではありません"}
+}
+
+test_RT303_deny_wrong_type if {
+	retired_denies("RT303_deny_wrong_type") == {
+		"RT303 [外す env の一覧] env/mem の local.gd_retired が、重複の無い env の名前の配列（空でもよい）のリテラルではありません",
+		"RT303 [外す env の一覧] env/mem/identity の local.gd_retired が、重複の無い env の名前の配列（空でもよい）のリテラルではありません",
+	}
+}
+
+test_RT001_deny_retired_envs_unknown_key if {
+	d := json.patch(retired_decl_fixture, [{"op": "add", "path": "/retired_envs/extra", "value": 1}])
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "retired_envs")
+}
+
+test_RT001_deny_retired_envs_same_root if {
+	d := json.patch(retired_decl_fixture, [{"op": "replace", "path": "/retired_envs/subset", "value": "env/mem"}])
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "retired_envs")
+}
+
+test_RT001_deny_retired_envs_not_root if {
+	d := json.patch(retired_decl_fixture, [{"op": "replace", "path": "/retired_envs/superset", "value": "usecases/w"}])
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "retired_envs")
+}
+
+test_RT001_deny_retired_envs_protected_not_env if {
+	d := json.patch(retired_decl_fixture, [{"op": "replace", "path": "/retired_envs/protected_envs", "value": ["Sec"]}])
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "retired_envs")
+}
+
+# 宣言の形が崩れていれば、RT303 は評価しない（RT001 だけで落ちる）。
+test_RT001_deny_retired_envs_not_object if {
+	d := object.union(fixture_decl, {"retired_envs": ["env/mem"]})
+	msgs := denies_with(fx("RT303_deny_not_subset"), listed_of(fx("RT303_deny_not_subset")), counts_of(fx("RT303_deny_not_subset")), d)
+	some m in with_id(msgs, "RT001")
+	contains(m, "retired_envs")
+	count(with_id(msgs, "RT303")) == 0
+}

@@ -296,6 +296,15 @@ test_RT005_deny_count_mismatch if {
 # fixture_cases は fixtures の txtar のケース名すべて。ケースが欠けるか空なら、それを使うテストが空振りしないよう、ここで落とす。
 fixture_cases := {
 	"RT301_deny_empty_list",
+	"RT303_allow_subset",
+	"RT303_allow_empty",
+	"RT303_deny_not_subset",
+	"RT303_deny_protected",
+	"RT303_deny_missing",
+	"RT303_deny_duplicate_definition",
+	"RT303_deny_not_literal",
+	"RT303_deny_duplicate_env",
+	"RT303_deny_wrong_type",
 	"RT301_allow_same_locals",
 	"RT301_deny_order_mismatch",
 	"RT301_deny_value_mismatch",
