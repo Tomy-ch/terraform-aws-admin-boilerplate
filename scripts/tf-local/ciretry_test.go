@@ -994,8 +994,9 @@ func Test_retryEligible(t *testing.T) {
 				After: retryDoc(t, retryOldARN, retryNewARN), Done: 2}},
 			Denials: []retryDenial{{Address: retryAttachAdr, Request: retryRequest{Action: attachAction, Resource: retryRoleArnValue,
 				ConditionKey: policyARNKey, ConditionValue: retryNewARN}, TargetRole: retryRoleName, ValueRef: retryPolicyAdr, Grant: retryInlineAdr}},
-			Pending: []string{retryAttachAdr},
-			Created: map[string]string{retryPolicyAdr: retryNewARN},
+			Pending:   []string{retryAttachAdr},
+			Created:   map[string]string{retryPolicyAdr: retryNewARN},
+			Completed: []string{retryInlineAdr, retryPolicyAdr},
 		}, got)
 	})
 
@@ -3476,7 +3477,7 @@ func memberFlowWith(t *testing.T, env, root string, knobs map[string]string) *fl
 }
 
 // driftFirst は、drift の説明の元になる初回の plan です。apply を行う role と別の role の inline policy の更新、付与の作成を
-// 持ち、pending は ev が決める。
+// 持ち、完了は ev（driftDone）が決める。
 func driftFirst(t *testing.T) retryPlan {
 	t.Helper()
 	inline := func(adr, role, name, doc string) retryChange {
@@ -3486,13 +3487,16 @@ func driftFirst(t *testing.T) retryPlan {
 		return rc
 	}
 	var attach retryChange
-	require.NoError(t, json.Unmarshal([]byte(retryJSON(t, retryRC("att", attachmentType, []string{"create"}, nil, map[string]any{"role": "r"}, map[string]any{"policy_arn": true}))), &attach))
+	require.NoError(t, json.Unmarshal([]byte(retryJSON(t, retryRC("att", attachmentType, []string{"create"}, nil, map[string]any{"role": "r", "policy_arn": "arn:new"}, nil))), &attach))
 	return retryPlan{ResourceChanges: []retryChange{
 		inline("own", "r", "own", `{"b":1, "a":2}`),
 		inline("other", "o", "apply", `{"c":3}`),
 		attach,
 	}}
 }
+
+// driftDone は、driftFirst の3つの書き込みがどれも完了した記録です。
+var driftDone = retryEvidence{Completed: []string{"own", "other", "att"}}
 
 func driftState() map[string]retryStateResource {
 	return map[string]retryStateResource{"att": {Address: "att", Mode: "managed", Type: attachmentType, Values: map[string]any{"role": "r", "policy_arn": "arn:new"}}}
@@ -3522,12 +3526,12 @@ func Test_retryDriftExplained(t *testing.T) {
 
 	t.Run("drift が無ければ空", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, retryDriftExplained(p1, nil, retryEvidence{}, st))
+		assert.Empty(t, retryDriftExplained(p1, nil, driftDone, st))
 	})
 
 	t.Run("apply を行う role と別の role でも、初回に完了したその role の inline policy で説明できれば空", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, retryDriftExplained(p1, []retryChange{ok}, retryEvidence{}, st))
+		assert.Empty(t, retryDriftExplained(p1, []retryChange{ok}, driftDone, st))
 	})
 
 	t.Run("説明できないものだけを、address と属性の名前で並べる", func(t *testing.T) {
@@ -3535,12 +3539,22 @@ func Test_retryDriftExplained(t *testing.T) {
 		bad := driftRC(t, "p", map[string]any{"assume_role_policy": "x", "inline_policy": nil}, map[string]any{"assume_role_policy": "y", "inline_policy": nil})
 		bad2 := driftRC(t, "q", map[string]any{"inline_policy": nil}, map[string]any{"inline_policy": []any{map[string]any{"name": "z", "policy": "{}"}}})
 		assert.Equal(t, "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: module.x.aws_iam_role.p（assume_role_policy）、module.x.aws_iam_role.q（inline_policy）",
-			retryDriftExplained(p1, []retryChange{ok, bad, bad2}, retryEvidence{}, st))
+			retryDriftExplained(p1, []retryChange{ok, bad, bad2}, driftDone, st))
 	})
 
-	t.Run("説明の元の書き込みが初回に完了していなければ（pending）理由を返す", func(t *testing.T) {
+	t.Run("address の key と schema の形でない属性の名前を伏せる", func(t *testing.T) {
 		t.Parallel()
-		assert.NotEmpty(t, retryDriftExplained(p1, []retryChange{ok}, retryEvidence{Pending: []string{"other"}}, st))
+		bad := driftRC(t, "p", map[string]any{"Weird Key": 1}, map[string]any{"Weird Key": 2})
+		bad.Address = `module.x.aws_iam_role.this["secret-name"]`
+		got := retryDriftExplained(p1, []retryChange{bad}, driftDone, st)
+		assert.NotContains(t, got, "secret-name")
+		assert.NotContains(t, got, "Weird Key")
+		assert.Contains(t, got, "<伏せた属性>")
+	})
+
+	t.Run("説明の元の書き込みに完了の記録が無ければ（開始だけで終わったものを含む）理由を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.NotEmpty(t, retryDriftExplained(p1, []retryChange{ok}, retryEvidence{Completed: []string{"own", "att"}}, st))
 	})
 }
 
@@ -3558,7 +3572,7 @@ func Test_retryOwnRoleDrift(t *testing.T) {
 	inlineOK := map[string]any{"inline_policy": []any{map[string]any{"name": "own", "policy": `{"a":2,"b":1}`}}}
 	inlineBefore := map[string]any{"inline_policy": []any{map[string]any{"name": "own", "policy": "{}"}}}
 	check := func(rc retryChange) bool {
-		return retryOwnRoleDrift(p1, rc, retryChangedAttrs(rc.Change.Before, rc.Change.After), retryEvidence{}, st)
+		return retryOwnRoleDrift(p1, rc, retryChangedAttrs(rc.Change.Before, rc.Change.After), driftDone, st)
 	}
 
 	t.Run("inline_policy の変わった要素が初回の変更後の本文と同じ（JSON として）なら真", func(t *testing.T) {
@@ -3611,24 +3625,43 @@ func Test_retryDoneRoleWrites(t *testing.T) {
 
 	t.Run("完了した inline policy の名前と本文、付与の state の ARN を、その role に限って集める", func(t *testing.T) {
 		t.Parallel()
-		inline, attached, ok := retryDoneRoleWrites(p1, retryEvidence{}, driftState(), "r")
+		inline, attached, ok := retryDoneRoleWrites(p1, driftDone, driftState(), "r")
 		require.True(t, ok)
 		assert.Equal(t, map[string]string{"own": `{"a":2,"b":1}`}, inline)
 		assert.Equal(t, map[string]bool{"arn:new": true}, attached)
 	})
 
-	t.Run("pending の書き込みは集めない", func(t *testing.T) {
+	t.Run("完了の記録の無い書き込みは集めない", func(t *testing.T) {
 		t.Parallel()
-		inline, attached, ok := retryDoneRoleWrites(p1, retryEvidence{Pending: []string{"own", "att"}}, driftState(), "r")
+		inline, attached, ok := retryDoneRoleWrites(p1, retryEvidence{}, driftState(), "r")
 		require.True(t, ok)
 		assert.Empty(t, inline)
 		assert.Empty(t, attached)
 	})
 
+	t.Run("付与の ARN が初回の plan と state で違えば（別の role の同じ ARN を含む）偽", func(t *testing.T) {
+		t.Parallel()
+		for _, st := range []map[string]retryStateResource{
+			{"att": {Type: attachmentType, Values: map[string]any{"role": "r", "policy_arn": "arn:other"}}},
+			{"att": {Type: attachmentType, Values: map[string]any{"role": "o", "policy_arn": "arn:new"}}},
+		} {
+			_, _, ok := retryDoneRoleWrites(p1, driftDone, st, "r")
+			assert.False(t, ok)
+		}
+	})
+
+	t.Run("付与の更新は説明の元にしないので偽", func(t *testing.T) {
+		t.Parallel()
+		q := driftFirst(t)
+		q.ResourceChanges[2].Change.Actions = []string{"update"}
+		_, _, ok := retryDoneRoleWrites(q, driftDone, driftState(), "r")
+		assert.False(t, ok)
+	})
+
 	t.Run("完了した付与の ARN を state で読めなければ偽", func(t *testing.T) {
 		t.Parallel()
 		st := map[string]retryStateResource{"att": {Type: attachmentType, Values: map[string]any{"role": "r"}}}
-		_, _, ok := retryDoneRoleWrites(p1, retryEvidence{}, st, "r")
+		_, _, ok := retryDoneRoleWrites(p1, driftDone, st, "r")
 		assert.False(t, ok)
 	})
 
@@ -3636,7 +3669,10 @@ func Test_retryDoneRoleWrites(t *testing.T) {
 		t.Parallel()
 		q := driftFirst(t)
 		q.ResourceChanges[0].Change.After["policy"] = nil
-		_, _, ok := retryDoneRoleWrites(q, retryEvidence{}, driftState(), "r")
+		_, _, ok := retryDoneRoleWrites(q, driftDone, driftState(), "r")
+		assert.False(t, ok)
+		q.ResourceChanges[0].Change.After["policy"] = "not json"
+		_, _, ok = retryDoneRoleWrites(q, driftDone, driftState(), "r")
 		assert.False(t, ok)
 	})
 }
@@ -3651,6 +3687,8 @@ func Test_retryInlineDriftExplained(t *testing.T) {
 	assert.False(t, retryInlineDriftExplained([]any{el("b", "{}")}, []any{el("b", `{"y":1}`)}, done), "完了していない名前の本文が変わる")
 	assert.False(t, retryInlineDriftExplained([]any{el("a", "{}")}, []any{el("a", `{"x":2}`)}, done), "本文が違う")
 	assert.False(t, retryInlineDriftExplained("x", nil, done))
+	assert.False(t, retryInlineDriftExplained(nil, []any{el("new", "")}, done), "完了の無い名前の空の本文")
+	assert.False(t, retryInlineDriftExplained([]any{map[string]any{"name": "a", "policy": `{"x":1}`, "extra": 1}}, []any{map[string]any{"name": "a", "policy": `{"x":1}`, "extra": 2}}, done), "未知の鍵だけの変化")
 }
 
 func Test_retryInlineEntries(t *testing.T) {
@@ -3694,5 +3732,69 @@ func Test_retryStringSet(t *testing.T) {
 	for _, v := range []any{"x", []any{1}, []any{""}} {
 		_, ok := retryStringSet(v)
 		assert.False(t, ok)
+	}
+}
+
+func Test_retryCompleted(t *testing.T) {
+	t.Parallel()
+	rc := func(adr string, actions ...string) retryChange {
+		return retryChange{Address: adr, Mode: "managed", Change: struct {
+			Actions      []string        `json:"actions"`
+			Before       map[string]any  `json:"before"`
+			After        map[string]any  `json:"after"`
+			AfterUnknown any             `json:"after_unknown"`
+			Importing    json.RawMessage `json:"importing"`
+		}{Actions: actions}}
+	}
+	plan := retryPlan{ResourceChanges: []retryChange{rc("done", "update"), rc("started", "update"), rc("twice", "create"), rc("other", "create"), rc("del", "delete")}}
+	ev := applyEvents{
+		Started:   map[string][]applyHook{"started": {{Action: "update"}}},
+		Completed: map[string][]applyHook{"done": {{Action: "update"}}, "twice": {{Action: "create"}, {Action: "create"}}, "other": {{Action: "update"}}, "del": {{Action: "delete"}}},
+	}
+	assert.Equal(t, []string{"done"}, retryCompleted(plan, ev))
+}
+
+func Test_retryPublicAttrs(t *testing.T) {
+	t.Parallel()
+	assert.Equal(t, []string{"inline_policy", "<伏せた属性>"}, retryPublicAttrs([]string{"inline_policy", "a b"}))
+	assert.Empty(t, retryPublicAttrs(nil))
+}
+
+func Test_retryDoneAttachARN(t *testing.T) {
+	t.Parallel()
+	p1 := driftFirst(t)
+	arn, ok := retryDoneAttachARN(p1, driftDone, p1.ResourceChanges[2])
+	require.True(t, ok)
+	assert.Equal(t, "arn:new", arn)
+
+	t.Run("初回に決まらず、未確定でもないなら偽", func(t *testing.T) {
+		t.Parallel()
+		q := driftFirst(t)
+		delete(q.ResourceChanges[2].Change.After, "policy_arn")
+		_, ok := retryDoneAttachARN(q, driftDone, q.ResourceChanges[2])
+		assert.False(t, ok)
+	})
+
+	t.Run("未確定なら、構成の参照が結ぶ管理 policy の作成の記録で決める", func(t *testing.T) {
+		t.Parallel()
+		named := retryNamedFirstPlan(t)
+		var p retryPlan
+		require.NoError(t, json.Unmarshal([]byte(named), &p))
+		p.dir = retrySourceDir(t)
+		at, found := p.change(retryAttachAdr)
+		require.True(t, found)
+		got, ok := retryDoneAttachARN(p, retryEvidence{Created: map[string]string{retryPolicyAdr: retryNewARN}}, at)
+		require.True(t, ok)
+		assert.Equal(t, retryNewARN, got)
+		_, ok = retryDoneAttachARN(p, retryEvidence{}, at)
+		assert.False(t, ok, "作成の記録が無い")
+	})
+}
+
+func Test_retryJSONObject(t *testing.T) {
+	t.Parallel()
+	assert.True(t, retryJSONObject(`{"a":1}`))
+	for _, doc := range []string{"", "null", "[1]", "x", `"s"`} {
+		assert.False(t, retryJSONObject(doc), doc)
 	}
 }
