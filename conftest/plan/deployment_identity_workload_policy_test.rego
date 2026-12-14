@@ -35,6 +35,10 @@ audit_evidence_address := sprintf("%saws_iam_policy.audit_evidence[0]", [g])
 
 audit_evidence_read_address := sprintf("%saws_iam_policy.audit_evidence_read[0]", [g])
 
+audit_evidence_2_address := sprintf("%saws_iam_policy.audit_evidence_2[0]", [g])
+
+audit_evidence_read_2_address := sprintf("%saws_iam_policy.audit_evidence_read_2[0]", [g])
+
 audit_boundary_address := sprintf("%saws_iam_policy.boundary[\"audit-evidence\"]", [g])
 
 image_registry_address := sprintf("%saws_iam_policy.image_registry[0]", [g])
@@ -188,7 +192,11 @@ valid_audit_evidence_read := [
 	{"Effect": "Allow", "Action": ["s3:GetObject", "s3:GetObjectTagging"], "Resource": guardduty_folder, "Condition": own_account},
 ]
 
-audit_world(audit_evidence) := array.concat(valid_world, [audit_evidence_rc(audit_evidence), audit_evidence_read_rc(valid_audit_evidence_read), audit_boundary_rc(array.concat(audit_boundary_allow, bootstrap_denies))])
+audit_evidence_2_rc := res("aws_iam_policy", audit_evidence_2_address, {"name": "tabp-admin-ci-apply-audit-evidence-2", "arn": sprintf("%s:policy/tabp-admin-ci-apply-audit-evidence-2", [iam]), "policy": json.marshal({"Statement": []})})
+
+audit_evidence_read_2_rc := res("aws_iam_policy", audit_evidence_read_2_address, {"name": "tabp-admin-ci-apply-audit-evidence-read-2", "arn": sprintf("%s:policy/tabp-admin-ci-apply-audit-evidence-read-2", [iam]), "policy": json.marshal({"Statement": []})})
+
+audit_world(audit_evidence) := array.concat(valid_world, [audit_evidence_rc(audit_evidence), audit_evidence_read_rc(valid_audit_evidence_read), audit_evidence_2_rc, audit_evidence_read_2_rc, audit_boundary_rc(array.concat(audit_boundary_allow, bootstrap_denies))])
 
 valid_audit_world := audit_world(valid_audit_evidence)
 
@@ -235,6 +243,8 @@ decl := {
 		"security_tooling_read": security_tooling_read_address,
 		"audit_evidence": audit_evidence_address,
 		"audit_evidence_read": audit_evidence_read_address,
+		"audit_evidence_2": audit_evidence_2_address,
+		"audit_evidence_read_2": audit_evidence_read_2_address,
 		"image_registry": image_registry_address,
 		"image_registry_read": image_registry_read_address,
 		"boundaries": {"ops-notification": boundary_address, "security-tooling": sec_boundary_address, "audit-evidence": audit_boundary_address, "image-registry": ecr_boundary_address},
@@ -253,7 +263,7 @@ decl := {
 	},
 	"env_only_policies": {
 		"security": [sec_boundary_address, security_tooling_address, security_tooling_read_address],
-		"log-archive": [audit_boundary_address, audit_evidence_address, audit_evidence_read_address],
+		"log-archive": [audit_boundary_address, audit_evidence_address, audit_evidence_read_address, audit_evidence_2_address, audit_evidence_read_2_address],
 		"dev": [ecr_boundary_address, image_registry_address, image_registry_read_address],
 		"stg": [ecr_boundary_address, image_registry_address, image_registry_read_address],
 		"prd": [ecr_boundary_address, image_registry_address, image_registry_read_address],
@@ -419,7 +429,7 @@ test_violation_input_missing if {
 	every address in [workload_address, security_tooling_address, security_tooling_read_address, sec_boundary_address, boundary_address] {
 		fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [address]), security_messages_for(without(valid_security_world, address), decl))
 	}
-	every address in [workload_address, audit_evidence_address, audit_evidence_read_address, audit_boundary_address, boundary_address] {
+	every address in [workload_address, audit_evidence_address, audit_evidence_read_address, audit_evidence_2_address, audit_evidence_read_2_address, audit_boundary_address, boundary_address] {
 		fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [address]), audit_messages_for(without(valid_audit_world, address), decl))
 	}
 	every address in [workload_address, image_registry_address, image_registry_read_address, ecr_boundary_address, boundary_address] {
@@ -1104,7 +1114,7 @@ test_pass_member_instance_of_other_env if {
 test_violation_env_only_policies_absent_requires_everything if {
 	every d in [object.remove(decl, ["env_only_policies"]), object.union(object.remove(decl, ["env_only_policies"]), {"env_only_policies": {}})] {
 		msgs := messages_for(valid_world, d)
-		every address in [security_tooling_address, security_tooling_read_address, sec_boundary_address, audit_evidence_address, audit_evidence_read_address, audit_boundary_address] {
+		every address in [security_tooling_address, security_tooling_read_address, sec_boundary_address, audit_evidence_address, audit_evidence_read_address, audit_evidence_2_address, audit_evidence_read_2_address, audit_boundary_address] {
 			fixture.has(sprintf("[PLAN-AWP-00] %s が入力にありません", [address]), msgs)
 		}
 	}

@@ -440,6 +440,18 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.audit_evidence_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-apply-audit-evidence-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.audit_evidence_read_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-apply-audit-evidence-read-2" }
+}
+
+override_resource {
   target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.boundary["audit-evidence"]
   override_during = plan
   values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-boundary-audit-evidence" }
