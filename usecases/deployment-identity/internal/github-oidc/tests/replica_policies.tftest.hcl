@@ -1128,11 +1128,13 @@ run "replica_policies_in_sandbox" {
     error_message = "security-tooling の器が、GuardDuty・IAM・購読・配信・message の送受信・rule の有効と無効・tag の削除・暗号の操作のどれかを与えています。"
   }
 
+  # 決定13 の例外表の R6。alarm の一覧は alarm の接頭辞の pattern では認可されないので、alarm:* の文を1つに限る。
   assert {
-    condition = [
-      for s in flatten([for p in values(aws_iam_policy.replica) : jsondecode(p.policy).Statement]) : [s.Action, s.Resource] if contains(flatten([s.Resource]), "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*")
-    ] == [["cloudwatch:DescribeAlarms", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"]]
-    error_message = "このリージョンの alarm のすべて（alarm:*）を Resource に取る文が、cloudwatch:DescribeAlarms だけの1つの文ではありません。"
+    condition = flatten([
+      for k, d in merge({ for r in ["integration", "cleanup", "integration_config"] : "inline-${r}" => aws_iam_role_policy.this[r].policy if contains(keys(aws_iam_role_policy.this), r) }, { for k, p in aws_iam_policy.replica : k => p.policy }) :
+      [for s in jsondecode(d).Statement : "${k} ${jsonencode(s)}" if anytrue([for r in flatten([try(s.Resource, [])]) : endswith(r, ":alarm:*")])]
+    ]) == ["integration-audit-evidence-3 ${jsonencode({ Sid = "CloudwatchDescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*" })}"]
+    error_message = "検証と掃除の role の inline policy と頁を通して、region のすべての alarm（alarm:*）を Resource に持つ文が、audit-evidence の3枚目の頁の CloudwatchDescribeAlarms（Effect・Action・Resource が決定13 の例外表の R6 のとおりで、条件の無い文）の1文だけではありません。"
   }
 
   assert {

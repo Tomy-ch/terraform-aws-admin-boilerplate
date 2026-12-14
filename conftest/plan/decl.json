@@ -913,8 +913,8 @@
     },
     "deployment_identity_wildcard_allows": {
       "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"],
-      "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4"],
-      "groups_in_progress": ["4", "5", "6", "7", "8", "9", "11", "12"],
+      "exception_rows": ["R1", "R2", "R3", "G1", "G2", "G3", "G4", "R6"],
+      "groups_in_progress": ["5", "6", "7", "8", "9", "11", "12"],
       "statements": [
         { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingBuckets", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
         { "address": "aws_iam_policy.boundary[\"audit-evidence\"]", "sid": "LandingObjects", "roots": ["env-log-archive-identity"], "basis": "直す途中（群8）" },
@@ -948,7 +948,7 @@
         { "address": "aws_iam_policy.members[0]", "sid": "UpdateMemberRoleStackSets", "roots": ["env-admin-identity"], "basis": "直す途中（群5）" },
         { "address": "aws_iam_policy.replica[\"integration-audit-evidence\"]", "sid": "AllowAuditReplicaLogDelivery", "roots": ["env-sandbox-identity"], "basis": "直す途中（群9）" },
         { "address": "aws_iam_policy.replica[\"integration-audit-evidence\"]", "sid": "ManageAuditReplicaKeyAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
-        { "address": "aws_iam_policy.replica[\"integration-audit-evidence-3\"]", "sid": "CloudwatchDescribeAlarms", "roots": ["env-sandbox-identity"], "basis": "直す途中（群4）" },
+        { "address": "aws_iam_policy.replica[\"integration-audit-evidence-3\"]", "sid": "CloudwatchDescribeAlarms", "roots": ["env-sandbox-identity"], "basis": "R6" },
         { "address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ListRepositories", "roots": ["env-sandbox-identity"], "basis": "R3" },
         { "address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ManageImageReplicaKeyAlias", "roots": ["env-sandbox-identity"], "basis": "R2" },
         { "address": "aws_iam_policy.replica[\"integration-ops-notification\"]", "sid": "ManageOpsReplicaSchedules", "roots": ["env-sandbox-identity"], "basis": "直す途中（群9）" },
