@@ -234,7 +234,7 @@ locals {
   manage_policy_arn          = "${local.iam_arn_prefix}:policy/${local.manage_policy_name}"
   members_policy_name        = "${var.name_prefix}-ci-apply-identity-members"
   members_policy_arns        = [for a in ["${local.iam_arn_prefix}:policy/${local.members_policy_name}"] : a if local.management]
-  apply_identity_policy_arns = concat([local.manage_policy_arn], local.governance_policy_arns, local.members_policy_arns)
+  apply_identity_policy_arns = concat([local.manage_policy_arn], local.governance_policy_arns, local.members_policy_arns, local.service_manage_policy_arns)
   # 統制の読み取りは、plan と apply-identity の role が共有する policy に置く（決定7・21）。
   governance_read_policy_name = "${var.name_prefix}-ci-governance-read"
   governance_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_policy_name}"] : a if local.management]
@@ -288,6 +288,17 @@ locals {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
   }
+  # workload の鍵の alias は、env の root が呼ぶ usecase の公開名から完全な ARN を組む（決定13）。
+  workload_alias_names = concat(
+    ["${var.name_prefix}-ops-notification"],
+    var.env == "log-archive" ? ["${var.name_prefix}-audit", "${var.name_prefix}-audit-access-log"] : [],
+    local.security ? ["${var.name_prefix}-sec-cloudtrail-logs", "${var.name_prefix}-sec-guardduty-dlq"] : [],
+    local.image_registry ? ["${var.name_prefix}-ecr"] : [],
+  )
+  workload_alias_arns = concat(
+    [for n in local.workload_alias_names : "arn:${data.aws_partition.current.partition}:kms:${local.regional_arn_suffix}:alias/${n}"],
+    data.aws_partition.current.partition == "aws" ? ["arn:aws:kms:us-east-1:${data.aws_caller_identity.current.account_id}:alias/${var.name_prefix}-ops-notification-us-east-1"] : [],
+  )
   # monitor と subscription の ARN は名前を含まないので、名前で限れない（決定13）。
   workload_budget_arn    = "arn:${data.aws_partition.current.partition}:budgets::${data.aws_caller_identity.current.account_id}:budget/${var.name_prefix}-monthly-cost"
   anomaly_detection_arns = [for t in ["anomalymonitor", "anomalysubscription"] : "arn:${data.aws_partition.current.partition}:ce::${data.aws_caller_identity.current.account_id}:${t}/*"]
@@ -351,9 +362,14 @@ locals {
     [{ Sid = "ReadSecurityContactParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.security_contact_parameter_arn }],
     [for s in [{ Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = local.account_ids_parameter_arn }] : s if local.management],
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameterForWorkload", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
-    # log-archive の鍵は、この provider のリージョンに在ることを前提にする。IAM の Resource に alias の ARN が効くかは公式に無いので、
-    # 鍵の ARN の pattern で限る（決定17）。
-    [for id in compact([var.log_archive_account_id]) : { Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${id}:key/*" }],
+    # log-archive の鍵は、この provider のリージョンに在ることを前提にする。鍵の ID は入力に持たないので、要求の alias の名前で限る（決定17）。
+    [for id in compact([var.log_archive_account_id]) : {
+      Sid       = "DescribeLogArchiveKeys"
+      Effect    = "Allow"
+      Action    = "kms:DescribeKey"
+      Resource  = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${id}:key/*"
+      Condition = { StringEquals = { "kms:RequestAlias" = "alias/${local.project}-log-archive-audit" } }
+    }],
     # メンバーアカウントの env の root は、組織の ID と管理アカウントの ID を data source で読む（repository-wide/ADR-0605 決定1）。
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     local.storage_read_statements,
@@ -787,7 +803,14 @@ locals {
       Sid      = "ManageWorkloadKeyAliases"
       Effect   = "Allow"
       Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource = concat([for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:kms:${x}:alias/${var.name_prefix}-*"], local.workload_key_arns)
+      Resource = local.workload_alias_arns
+    },
+    {
+      Sid       = "ManageWorkloadKeyAliasTargets"
+      Effect    = "Allow"
+      Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
+      Resource  = local.workload_key_arns
+      Condition = local.workload_key_conditions
     },
     {
       Sid      = "ManageWorkloadTopics"
@@ -936,25 +959,30 @@ locals {
     ]]), [local.audit_evidence_boundary_key_statement])
     # push の role の語彙（image-registry/ADR-0102）。KMS の暗号操作は置かない。push と pull の暗号操作は ECR が作る grant が持つ
     # （`modules/kms` の `via = "ecr"`）。
-    "image-registry" = [
-      {
-        Sid    = "Publish"
-        Effect = "Allow"
-        Action = [
-          "ecr:BatchCheckLayerAvailability",
-          "ecr:BatchGetImage",
-          "ecr:CompleteLayerUpload",
-          "ecr:DescribeImageScanFindings",
-          "ecr:DescribeImages",
-          "ecr:InitiateLayerUpload",
-          "ecr:PutImage",
-          "ecr:UploadLayerPart",
-        ]
-        Resource = local.image_registry_repository_arn
-      },
-      { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" },
-    ]
+    # サービス基盤のリポジトリが新しく作る push の role にも同じ boundary を付ける（deployment-identity/ADR-0003 決定5・7）。repository
+    # の範囲と push の role の範囲を対にし、新しい push の role に既存の範囲の repository を許さない。
+    "image-registry" = jsondecode(local.service_provisioned ? jsonencode(concat(
+      [merge(local.image_registry_publish, { Condition = { ArnNotLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
+      [merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
+      [local.image_registry_login],
+    )) : jsonencode([local.image_registry_publish, local.image_registry_login]))
   }
+  image_registry_publish = {
+    Sid    = "Publish"
+    Effect = "Allow"
+    Action = [
+      "ecr:BatchCheckLayerAvailability",
+      "ecr:BatchGetImage",
+      "ecr:CompleteLayerUpload",
+      "ecr:DescribeImageScanFindings",
+      "ecr:DescribeImages",
+      "ecr:InitiateLayerUpload",
+      "ecr:PutImage",
+      "ecr:UploadLayerPart",
+    ]
+    Resource = local.image_registry_repository_arn
+  }
+  image_registry_login = { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" }
 
   # Resource "*" でしか与えられない Action は、Action ごとの別の文にする（deployment-identity/ADR-0201 決定1）。
   governance_wildcard_read_actions = [
@@ -1504,7 +1532,6 @@ locals {
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     # メンバーアカウントの identity root は、log-archive の ID を共有の parameter から読む（repository-wide/ADR-0605 決定2）。
     [for a in local.shared_account_ids_parameter_arns : { Sid = "ReadAccountIdsParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = a }],
-    local.service_manage_statements,
   )
 
   # 検証の role（deployment-identity/ADR-0201 決定23）と掃除の role（同 決定24）。
@@ -2571,8 +2598,9 @@ locals {
     { Effect = "Deny", Action = local.state_key_administration_actions, Resource = [var.state_key_arn, var.output_key_arn] },
     { Effect = "Deny", Action = local.governance_change_actions, Resource = "*" },
     ],
-    # サービス基盤のリポジトリへ払い出した3つの Bucket とその object（repository-wide/ADR-0604 決定16）。払い出す env でだけ置く。
-    [for a in [flatten([for b in local.service_bucket_arns : [b, "${b}/*"]])] : { Effect = "Deny", Action = "*", Resource = a } if local.service_provisioned],
+    # サービス基盤のリポジトリへ払い出した3つの Bucket とその object（repository-wide/ADR-0604 決定16）と、払い出しの契約の parameter
+    # （書くのは apply-identity の role だけ。deployment-identity/ADR-0003 決定6）。払い出す env でだけ置く。
+    [for a in [concat(flatten([for b in local.service_bucket_arns : [b, "${b}/*"]]), [local.service_contract_parameter_arn])] : { Effect = "Deny", Action = "*", Resource = a } if local.service_provisioned],
   )
 
   statements = {

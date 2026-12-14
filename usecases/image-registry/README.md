@@ -50,7 +50,7 @@ AWS のマネージドサービス（ECR）だけで、コードを実行しな�
 
 ## 持つもの
 
-- 暗号化の鍵（`modules/kms`）。アカウントに1本で、`repositories` と `project_repositories` の全 repository が共有する。provider の別名 `aws.shared_key` で作る
+- 暗号化の鍵（`modules/kms`）。アカウントに1本で、`repositories` と `project_repositories` の全 repository が共有する。provider の別名 `aws.shared_key` で作る。alias `alias/<project>-<env>-ecr` は公開名であり、`deployment-identity` が apply の role の alias 操作をこの名前の完全な ARN に限る（deployment-identity/ADR-0201 決定13）ので、変えるとその許可が外れる（`tests/naming.tftest.hcl`）
 - `repositories` と `project_repositories` の項ごとに（`internal/repository/`）
   - private repository。不変タグ（`IMMUTABLE`、除外なし）、鍵による KMS 暗号化、push 時のスキャン、`force_delete = false`
   - lifecycle policy。タグ付きのイメージを `retained_images` 件残し、古い順に消す。untagged の規則を持たない（[image-registry/ADR-0203](docs/adr/0203-count-based-lifecycle.md)）

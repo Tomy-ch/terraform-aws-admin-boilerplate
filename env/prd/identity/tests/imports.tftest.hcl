@@ -342,3 +342,76 @@ run "account_ids_parameter_arn" {
     error_message = "アカウントの ID の一覧の parameter を、管理アカウントの完全な ARN で読んでいません。"
   }
 }
+
+# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8・9、state-backend/ADR-0002
+# 決定10）。role と鍵の ARN が plan で未確定でも、role の組と名前は provision_service と入力だけで決まる。払い出しの boundary と
+# 契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
+run "service_provisioning_counts" {
+  command = plan
+
+  assert {
+    condition = (
+      jsonencode(sort(keys(module.deployment_identity.service_role_arns))) == jsonencode(["backend", "plan", "resource", "unlock"]) &&
+      jsonencode(module.state_backend.service_bucket_names) == jsonencode({ state = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-prd-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-prd-tfapply-111111111111-ap-northeast-1-an" }) &&
+      jsonencode(module.state_backend.service_key_alias_names) == jsonencode({ state = "alias/tabp-svc-prd-tfstate", output = "alias/tabp-svc-prd-tfoutput" })
+    )
+    error_message = "prd の identity root に、払い出しの4つの role か、払い出しの Bucket と鍵の alias の名前がありません。"
+  }
+}
+
+# 引き渡しの値（契約の parameter と共通の5項目。repository-wide/ADR-0605 決定7・8）と付与の識別子。role と鍵の ARN を既知にして読む。
+run "service_handoff_value" {
+  command = plan
+
+  override_resource {
+    target          = module.deployment_identity.module.github_oidc.aws_iam_role.service["plan"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::111111111111:role/tabp-prd-ci-service-plan" }
+  }
+
+  override_resource {
+    target          = module.deployment_identity.module.github_oidc.aws_iam_role.service["backend"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::111111111111:role/tabp-prd-ci-service-backend" }
+  }
+
+  override_resource {
+    target          = module.deployment_identity.module.github_oidc.aws_iam_role.service["resource"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::111111111111:role/tabp-prd-ci-service-resource" }
+  }
+
+  override_resource {
+    target          = module.deployment_identity.module.github_oidc.aws_iam_role.service["unlock"]
+    override_during = plan
+    values          = { arn = "arn:aws:iam::111111111111:role/tabp-prd-ci-service-unlock" }
+  }
+
+  override_resource {
+    target          = module.state_backend.module.service_backend[0].aws_kms_key.state
+    override_during = plan
+    values          = { arn = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab" }
+  }
+
+  override_resource {
+    target          = module.deployment_identity.module.github_oidc.aws_iam_role_policy_attachment.service_manage[0]
+    override_during = plan
+    values          = { id = "tabp-prd-ci-apply-identity-20261214000000000000000001" }
+  }
+
+  assert {
+    condition = jsonencode(module.deployment_identity.service_handoff) == jsonencode({
+      account_id       = "111111111111"
+      role_arns        = { for r in ["plan", "backend", "resource", "unlock"] : r => "arn:aws:iam::111111111111:role/tabp-prd-ci-service-${r}" }
+      state_bucket     = "tabp-svc-prd-tfstate-111111111111-ap-northeast-1-an"
+      state_key_arn    = "arn:aws:kms:ap-northeast-1:111111111111:key/9999abcd-12ab-34cd-56ef-1234567890ab"
+      contract_version = "1"
+    })
+    error_message = "prd の引き渡しの値が期待と違います。"
+  }
+
+  assert {
+    condition     = module.deployment_identity.service_provisioning_grant == "tabp-prd-ci-apply-identity-20261214000000000000000001" && module.state_backend.service_state_key_arn == module.deployment_identity.service_handoff.state_key_arn
+    error_message = "prd の付与の識別子か、state-backend と deployment-identity の state の鍵の ARN が期待と違います。"
+  }
+}
