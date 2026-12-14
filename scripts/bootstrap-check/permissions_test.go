@@ -158,7 +158,7 @@ var (
 		"apply-identity $role/plan [iam:PolicyARN=$policy/governance-read-3]: 1 件が allowed",
 		"plan *: 1 件が allowed",
 		"apply-identity arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111: 1 件が allowed",
-		"apply-identity arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-exampl01: 1 件が allowed",
+		"apply-identity arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-10000001: 1 件が allowed",
 		"plan * [aws:RequestedRegion=ap-northeast-1]: 3 件が allowed",
 		"plan * [aws:RequestedRegion=af-south-1]: 3 件が explicitDeny",
 		"plan arn:aws:securityhub:ap-northeast-1:123456789012:hub/default [aws:RequestedRegion=ap-northeast-1]: 1 件が allowed",
@@ -841,7 +841,7 @@ func tableHandler(n names, rows []simRow) func(args []string) (awsResult, bool) 
 
 func allRows(n names, sk string) []simRow {
 	var rows []simRow
-	for _, s := range permissionSections(n, sk, "", testInstance) {
+	for _, s := range permissionSections(n, sk, "", testInstance, testOrg) {
 		rows = append(append(append(rows, s.rows...), s.gated...), s.absentRows...)
 	}
 
@@ -920,7 +920,7 @@ func permFake(t *testing.T, identity, apply awsResult) *fakeAWS {
 
 // keyPropertyGatedRows は、鍵の性質の条件の区分の、governance-4 が付いているときだけ評価する行。
 func keyPropertyGatedRows(n names) []simRow {
-	for _, s := range permissionSections(n, testKeyARN, "", testInstance) {
+	for _, s := range permissionSections(n, testKeyARN, "", testInstance, testOrg) {
 		if s.gate == gateEc2Report {
 			return s.gated
 		}
@@ -1629,11 +1629,17 @@ func Test_workloadGateOf(t *testing.T) {
 	}
 }
 
+// testOrg は、fake の組織の security のアカウントと、その親の OU の ARN。
+var testOrg = orgRef{
+	account: "arn:aws:organizations::" + testAccount + ":account/o-exampleorg1/111111111111",
+	ou:      "arn:aws:organizations::" + testAccount + ":ou/o-exampleorg1/ou-ab12-10000001",
+}
+
 func Test_permissionSections(t *testing.T) {
 	t.Parallel()
 
 	n := testNames("")
-	sections := permissionSections(n, testKeyARN, "", testInstance)
+	sections := permissionSections(n, testKeyARN, "", testInstance, testOrg)
 
 	t.Run("context の型は ContextKeyType の enum の値だけを使う（arn を使うと simulate-custom-policy が ValidationError で拒む）", func(t *testing.T) {
 		t.Parallel()
@@ -1768,7 +1774,7 @@ func Test_permissionSections(t *testing.T) {
 	t.Run("state の鍵を読めなければ、鍵の区分の先頭にその NG を置く", func(t *testing.T) {
 		t.Parallel()
 
-		got := permissionSections(n, "arn:unknown", "呼び出しが失敗: x", testInstance)
+		got := permissionSections(n, "arn:unknown", "呼び出しが失敗: x", testInstance, testOrg)
 
 		require.Len(t, got[1].lead, 1)
 		assert.Equal(t, "state の鍵の ARN（alias/tabp-admin-tfstate）を読めない", got[1].lead[0].check.desc)
@@ -1779,7 +1785,7 @@ func Test_permissionSections(t *testing.T) {
 		t.Parallel()
 
 		w := newNames(verifyOptions{project: testProject, region: "us-west-2"}, testAccount)
-		got := permissionSections(w, testKeyARN, "", testInstance)
+		got := permissionSections(w, testKeyARN, "", testInstance, testOrg)
 		byHeading := func(t *testing.T, prefix string) section {
 			t.Helper()
 
@@ -1851,7 +1857,7 @@ func Test_permissionSections(t *testing.T) {
 
 		var got []string
 
-		for _, s := range permissionSections(e, testKeyARN, "", testInstance) {
+		for _, s := range permissionSections(e, testKeyARN, "", testInstance, testOrg) {
 			for _, r := range append(slices.Clone(s.rows), s.gated...) {
 				if strings.Contains(r.resource, ":role/aws-reserved/") && !slices.Contains(got, r.resource) {
 					got = append(got, r.resource)
@@ -3051,5 +3057,78 @@ func Test_identityCenterInstance(t *testing.T) {
 		_, err := identityCenterInstance(newQuery(func(...string) awsResult { return awsResult{err: os.ErrNotExist} }, testRegion))
 
 		require.ErrorIs(t, err, errAWSStart)
+	})
+}
+
+func Test_organizationRef(t *testing.T) {
+	t.Parallel()
+
+	n := newNames(verifyOptions{project: testProject, region: testRegion}, testAccount)
+	key := func(args ...string) string { return jsonKey(append([]string{"organizations"}, args...)...) }
+	describeKey, accountsKey, parentsKey := key("describe-organization"), key("list-accounts"), key("list-parents", "--child-id", "111111111111")
+	org := okResult(`{"Organization":{"Id":"o-exampleorg1","MasterAccountId":"` + testAccount + `"}}`)
+	accounts := okResult(`{"Accounts":[{"Name":"tabp-security","Id":"111111111111"},{"Name":"tabp-dev","Id":"222222222222"}]}`)
+	parents := okResult(`{"Parents":[{"Id":"ou-ab12-10000001","Type":"ORGANIZATIONAL_UNIT"}]}`)
+	unread := func(reason string) orgRef {
+		return orgRef{account: unreadOrg.account, ou: unreadOrg.ou, reason: reason}
+	}
+
+	for name, tc := range map[string]struct {
+		r    map[string]awsResult
+		want orgRef
+	}{
+		"組織と security とその親の OU を読めば、その ARN": {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: parents}, testOrg},
+		"組織を読めなければ理由を持つ":                    {map[string]awsResult{describeKey: failed("denied")}, unread("組織を読めない: 呼び出しが失敗: denied")},
+		"組織 ID の形でなければ理由を持つ":                {map[string]awsResult{describeKey: okResult(`{"Organization":{"Id":"x","MasterAccountId":"` + testAccount + `"}}`)}, unread("組織の応答を読めない")},
+		"管理アカウントが12桁でなければ理由を持つ":             {map[string]awsResult{describeKey: okResult(`{"Organization":{"Id":"o-exampleorg1","MasterAccountId":"1"}}`)}, unread("組織の応答を読めない")},
+		"アカウントの一覧を読めなければ理由を持つ":              {map[string]awsResult{describeKey: org, accountsKey: failed("denied")}, unread("アカウントの一覧を読めない: 呼び出しが失敗: denied")},
+		"一覧が配列でなければ理由を持つ":                   {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":{}}`)}, unread("アカウントの一覧の応答を読めない")},
+		"security が無ければ理由を持つ":               {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":[{"Name":"tabp-dev","Id":"222222222222"}]}`)}, unread("アカウント tabp-security が 0 個")},
+		"security が2つなら理由を持つ": {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":[{"Name":"tabp-security","Id":"111111111111"},{"Name":"tabp-security","Id":"333333333333"}]}`)},
+			unread("アカウント tabp-security が 2 個")},
+		"security の ID が12桁でなければ数えない": {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":[{"Name":"tabp-security","Id":"x"}]}`)}, unread("アカウント tabp-security が 0 個")},
+		"親を読めなければ理由を持つ":               {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: failed("denied")}, unread("アカウント tabp-security の親を読めない: 呼び出しが失敗: denied")},
+		"親が2つなら理由を持つ":                 {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: okResult(`{"Parents":[{"Id":"ou-ab12-10000001"},{"Id":"ou-ab12-10000002"}]}`)}, unread("アカウント tabp-security の親の応答を読めない")},
+		"親が Root なら理由を持つ":             {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: okResult(`{"Parents":[{"Id":"r-ab12","Type":"ROOT"}]}`)}, unread("アカウント tabp-security の親が OU ではない")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := organizationRef(newQuery(verifyFake(t, tc.r, nil).fn, testRegion), n)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			// 理由に組織 ID とアカウント ID を入れない。
+			for _, id := range []string{"o-exampleorg1", testAccount, "111111111111", "333333333333", "ou-ab12-10000001"} {
+				assert.NotContains(t, got.reason, id)
+			}
+		})
+	}
+
+	t.Run("aws を起動できなければ errAWSStart", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := organizationRef(newQuery(func(...string) awsResult { return awsResult{err: os.ErrNotExist} }, testRegion), n)
+
+		require.ErrorIs(t, err, errAWSStart)
+	})
+
+	t.Run("組織の ARN を読めなければ、それを Resource にする行を評価しない", func(t *testing.T) {
+		t.Parallel()
+
+		var marked int
+
+		for _, s := range permissionSections(n, testKeyARN, "", testInstance, unread("組織を読めない: x")) {
+			for _, r := range slices.Concat(s.rows, s.gated) {
+				if r.resource == unreadOrg.account || r.resource == unreadOrg.ou {
+					assert.Equal(t, "組織の ARN を読めない: 組織を読めない: x", r.unresolved)
+
+					marked++
+				}
+			}
+		}
+
+		// 委任管理者の指定の6行と、組織のアカウントと OU の読み取りの2行。
+		assert.Equal(t, 8, marked)
 	})
 }

@@ -32,11 +32,29 @@ publisher(after) := rc("aws_iam_role", "publisher", after)
 
 valid_publisher := {"name": "tabp-dev-ecr-publish-api", "arn": "arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-api", "permissions_boundary": boundary}
 
+key_alias(name) := {
+	"address": "module.image_registry.module.kms.aws_kms_alias.this",
+	"type": "aws_kms_alias",
+	"change": {"actions": ["create"], "after": {"name": name}, "after_unknown": {}},
+}
+
+key_policy_at(module) := {
+	"address": sprintf("%s.aws_kms_key_policy.this", [module]),
+	"type": "aws_kms_key_policy",
+	"change": {"actions": ["create"], "after": {"policy": "{}"}, "after_unknown": {}},
+}
+
+alias_at(module, name) := object.union(key_alias(name), {"address": sprintf("%s.aws_kms_alias.this", [module])})
+
+kms := "module.image_registry.module.kms"
+
 base := [
 	rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}),
 	publisher(valid_publisher),
 	rc("aws_iam_role_policies_exclusive", "publisher", {"role_name": "tabp-dev-ecr-publish-api", "policy_names": ["publish"]}),
 	rc("aws_iam_role_policy_attachments_exclusive", "publisher", {"role_name": "tabp-dev-ecr-publish-api", "policy_arns": []}),
+	key_alias("alias/tabp-dev-ecr"),
+	key_policy_at(kms),
 ]
 
 with_policy(statements) := fixture.plan(array.concat(base, [policy(statements)]))
@@ -127,7 +145,7 @@ test_violation_publish_on_two_resources if {
 	fixture.has("[PLAN-PUB-02]", p.deny) with input as with_policy([s, login])
 }
 
-with_publisher(after) := fixture.plan(array.concat([base[0], publisher(after)], array.concat(array.slice(base, 2, 4), [policy([publish, login])])))
+with_publisher(after) := fixture.plan(array.concat([base[0], publisher(after)], array.concat(array.slice(base, 2, 6), [policy([publish, login])])))
 
 # role の ARN が plan で決まらないときは、partition とアカウントの一致を見ない。
 test_pass_boundary_with_unknown_role_arn if {
@@ -136,7 +154,9 @@ test_pass_boundary_with_unknown_role_arn if {
 
 pub05 := sprintf("[PLAN-PUB-05] p.json: %s.aws_iam_role.publisher の permissions_boundary", [prefix])
 
-named(repo, after) := fixture.plan([rc("aws_ecr_repository", "this", {"name": repo}), publisher(after)])
+named(repo, after) := named_with(repo, "alias/tabp-dev-ecr", after)
+
+named_with(repo, alias, after) := fixture.plan([rc("aws_ecr_repository", "this", {"name": repo}), publisher(after), key_alias(alias), key_policy_at(kms)])
 
 pub05_of(rcs) := msgs if {
 	deny := p.deny with input as rcs
@@ -146,7 +166,7 @@ pub05_of(rcs) := msgs if {
 # - を含む name_prefix と、aws でない partition。
 test_pass_boundary_with_hyphenated_prefix_in_other_partition if {
 	after := {"name": "my-app-dev-ecr-publish-api", "arn": "arn:aws-us-gov:iam::123456789012:role/my-app-dev-ecr-publish-api", "permissions_boundary": "arn:aws-us-gov:iam::123456789012:policy/my-app-dev-ci-boundary-image-registry"}
-	count(pub05_of(named("my-app-dev/api", after))) == 0
+	count(pub05_of(named_with("my-app-dev/api", "alias/my-app-dev-ecr", after))) == 0
 }
 
 test_violation_boundary if {
@@ -213,4 +233,60 @@ test_violation_real_plan_declared_address_absent if {
 			fixture.has(sprintf("[PLAN-PUB-00] push の role の %s が入力にありません", [address]), p.deny) with input as real.without(shape, address)
 		}
 	}
+}
+
+# ほかの project の token の repository の push の role は、鍵を持つ project の boundary を付け、名前は自分の token で始める
+# （image-registry/ADR-0201 決定5、deployment-identity/ADR-0003 決定5）。
+test_pass_boundary_of_key_owner_for_other_project if {
+	after := {"name": "svc-dev-ecr-publish-api", "arn": "arn:aws:iam::123456789012:role/svc-dev-ecr-publish-api", "permissions_boundary": boundary}
+	count(pub05_of(named("svc-dev/api", after))) == 0
+}
+
+test_violation_boundary_of_other_project_than_key_owner if {
+	after := {"name": "svc-dev-ecr-publish-api", "permissions_boundary": "arn:aws:iam::123456789012:policy/svc-dev-ci-boundary-image-registry"}
+	count(pub05_of(named("svc-dev/api", after))) == 1
+	count(pub05_of(named("svc-dev/api", object.union(after, {"name": "tabp-dev-ecr-publish-api", "permissions_boundary": boundary})))) == 1
+}
+
+# 鍵の alias が無いか、2つ以上か、形が合わなければ、boundary の name_prefix を決めない。
+test_violation_boundary_key_alias_undecided if {
+	repo := rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"})
+	count(pub05_of(fixture.plan([repo, publisher(valid_publisher), key_policy_at(kms)]))) == 1
+	two := [
+		key_policy_at(sprintf("%s[0]", [kms])), alias_at(sprintf("%s[0]", [kms]), "alias/tabp-dev-ecr"),
+		key_policy_at(sprintf("%s[1]", [kms])), alias_at(sprintf("%s[1]", [kms]), "alias/tabp-dev-ecr"),
+	]
+	count(pub05_of(fixture.plan(array.concat([repo, publisher(valid_publisher)], two)))) == 1
+	every alias in ["alias/tabp-dev-other", "alias/tabp-admin-ecr", "tabp-dev-ecr"] {
+		count(pub05_of(named_with("tabp-dev/api", alias, valid_publisher))) == 1
+	}
+}
+
+# Key Policy と別の module の instance の alias は、添字だけが違っても読まない。
+test_violation_boundary_alias_of_other_kms_instance if {
+	repo := rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"})
+	split := [key_policy_at(sprintf("%s[0]", [kms])), alias_at(sprintf("%s[1]", [kms]), "alias/tabp-dev-ecr")]
+	count(pub05_of(fixture.plan(array.concat([repo, publisher(valid_publisher)], split)))) == 1
+	count(pub05_of(fixture.plan([repo, publisher(valid_publisher), key_alias("alias/tabp-dev-ecr")]))) == 1
+}
+
+# 対照: 添字付きでも、Key Policy と alias が同じ instance に在れば読む。
+test_pass_boundary_alias_of_same_kms_instance if {
+	repo := rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"})
+	same := [key_policy_at(sprintf("%s[0]", [kms])), alias_at(sprintf("%s[0]", [kms]), "alias/tabp-dev-ecr")]
+	count(pub05_of(fixture.plan(array.concat([repo, publisher(valid_publisher)], same)))) == 0
+}
+
+# 別の子 module の alias は、鍵の alias の代わりにならない。並んでも鍵の alias だけを読む。
+test_violation_boundary_alias_of_other_module if {
+	other := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.other.aws_kms_alias.this"})
+	count(pub05_of(fixture.plan([rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}), publisher(valid_publisher), other, key_policy_at(kms)]))) == 1
+	wrong := object.union(key_alias("alias/svc-dev-ecr"), {"address": "module.image_registry.module.other.aws_kms_alias.this"})
+	count(pub05_of(fixture.plan([rc("aws_ecr_repository", "this", {"name": "tabp-dev/api"}), publisher(valid_publisher), key_alias("alias/tabp-dev-ecr"), wrong, key_policy_at(kms)]))) == 0
+}
+
+# ほかの token の repository と role が、鍵と別の env の名前を持てば落とす。
+test_violation_other_project_of_other_env if {
+	after := {"name": "svc-stg-ecr-publish-api", "permissions_boundary": boundary}
+	count(pub05_of(named("svc-stg/api", after))) == 1
 }
