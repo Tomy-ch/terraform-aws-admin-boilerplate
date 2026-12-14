@@ -731,7 +731,7 @@ named_families := {
 pair_families := {
 	"role_read": {"iam:getrole", "iam:getrolepolicy", "iam:listattachedrolepolicies", "iam:listrolepolicies"},
 	"instance_profiles": {"iam:listinstanceprofilesforrole"},
-	"policy_read": {"iam:getpolicy", "iam:getpolicyversion", "iam:listpolicyversions"},
+	"policy_read": {"iam:getpolicy", "iam:getpolicyversion", "iam:listpolicytags", "iam:listpolicyversions"},
 	"policy_write": {"iam:createpolicy", "iam:createpolicyversion", "iam:deletepolicy", "iam:deletepolicyversion", "iam:setdefaultpolicyversion"},
 	"bucket_read": {
 		"s3:getaccelerateconfiguration", "s3:getbucketacl", "s3:getbucketcors", "s3:getbucketlogging", "s3:getbucketobjectlockconfiguration",
@@ -858,8 +858,8 @@ project := trim_suffix(name_prefix, "-admin") if management
 
 iam_arn(kind, name) := sprintf("arn:%s:iam::%s:%s/%s", [partition, account, kind, name])
 
-# workload の role（README の公開名。usecase の接頭辞の後ろ）。image-registry の push の role は名前が workload root の入力で決まる
-# ので、接頭辞の pattern を認める（決定13）。
+# workload の role（README の公開名。usecase の接頭辞の後ろ）。image-registry の push の role は、論理名（identity root の入力）ごとの
+# `<name_prefix>-ecr-publish-<論理名>` の完全な ARN だけを認める（決定13）。
 workload_role_arn(r) if {
 	some n in ["chat", "heartbeat"]
 	r == iam_arn("role", sprintf("%s-ops-%s", [name_prefix, n]))
@@ -879,7 +879,11 @@ workload_role_arn(r) if {
 
 workload_role_arn(r) if {
 	sprintf("%v", [lib.instance_env]) in {"dev", "stg", "prd", "sandbox"}
-	r == iam_arn("role", sprintf("%s-ecr-*", [name_prefix]))
+	prefix := iam_arn("role", sprintf("%s-ecr-publish-", [name_prefix]))
+	startswith(r, prefix)
+	name := substring(r, count(prefix), -1)
+	count(name) <= 20
+	regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, name)
 }
 
 # この instance の CI の role（plan の入力に在る、名前が <name_prefix>-ci- で始まる role）。
@@ -1011,9 +1015,12 @@ pair_allowed("apply", a, r) if {
 	r == iam_arn("policy", sprintf("%s-ops-chat-read", [name_prefix]))
 }
 
+# plan の CI の policy の読み取りは、名前を書き切った完全な ARN に限る（deployment-identity/ADR-0201 決定7）。
 pair_allowed("plan", a, r) if {
 	a in pair_families.policy_read
-	r == iam_arn("policy", sprintf("%s-ci-*", [name_prefix]))
+	prefix := iam_arn("policy", sprintf("%s-ci-", [name_prefix]))
+	startswith(r, prefix)
+	regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, trim_prefix(r, prefix))
 }
 
 pair_allowed(_, a, r) if {
