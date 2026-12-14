@@ -415,3 +415,18 @@ run "service_handoff_value" {
     error_message = "stg の付与の識別子か、state-backend と deployment-identity の state の鍵の ARN が期待と違います。"
   }
 }
+
+# image-registry の論理名は workload root と同じ字面の local から渡す（deployment-identity/ADR-0201 決定13）。字面の一致（RT301）と、
+# local をそのまま module の引数に渡すこと（RT302）を見る宣言が、この root を名指していることを見る。
+run "image_registry_repositories_declared" {
+  command = plan
+
+  assert {
+    condition = (
+      local.image_registry_repositories != null &&
+      anytrue([for g in jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals : contains(g.dirs, "env/stg") && contains(g.dirs, "env/stg/identity") && try(g.names.image_registry_repositories, "") == "name_list"]) &&
+      anytrue([for g in jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.local_arguments : contains(g.dirs, "env/stg/identity") && g.module == "deployment_identity" && g.argument == "image_registry_repositories" && g.local == "image_registry_repositories"])
+    )
+    error_message = "conftest/hcl/root/decl.json が、stg の2つの root の image_registry_repositories（name_list）と、identity root の deployment_identity への受け渡しを名指していません。"
+  }
+}
