@@ -17,6 +17,8 @@ locals {
 }
 
 resource "aws_ecr_repository" "this" {
+  provider = aws.repository
+
   name                 = var.name
   image_tag_mutability = "IMMUTABLE"
   force_delete         = false
