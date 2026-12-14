@@ -272,3 +272,32 @@ test_violation_ecr_statement_without_resource if {
 		ids(msgs(with_docs([doc(resource_role, [read, tag, manage, bare])])), "[PLAN-SRG-05]") == {sprintf("[PLAN-SRG-05] p.json: %s の CreateServiceRepositories が、Resource を持たずに ECR の操作を許します", [resource_role])}
 	}
 }
+
+# 払い出しの state の module と資源の role をそろって管理から外す入力は求めない。role だけを外せば落とす。
+test_forget_provisioned_with_role if {
+	forgotten_key := object.union(provisioned_key, {"change": {"actions": ["forget"]}})
+	forgotten_role := object.union(role, {"change": {"actions": ["forget"]}})
+	both := ids(p.deny, "[PLAN-SRG-00]") with input as [sb_file([forgotten_key]), di_file([forgotten_role])]
+	not role_absent in both
+	only_role := ids(p.deny, "[PLAN-SRG-00]") with input as [sb_file([provisioned_key]), di_file([forgotten_role])]
+	role_absent in only_role
+}
+
+# 宣言した instance の払い出しの state の module が、宣言した root と違うファイルに在れば落とす。
+test_violation_provisioned_in_other_root if {
+	ms := ids(p.deny, "[PLAN-SRG-00]") with input as [sb_file([]), di_file(array.concat([provisioned_key], array.concat(base, good_docs)))]
+	ms == {`[PLAN-SRG-00] deployment-identity.json: 払い出しの state の module が、state_backend.instances が宣言する root（{"state-backend"}）と違うファイルに在ります`}
+}
+
+# 正規の instance（env の identity root）は、入力のどこかに資源の role を求める。
+canonical_key := object.union(provisioned_key, {"address": "module.state_backend.module.service_backend.aws_kms_key.state"})
+
+canonical_role := `module.deployment_identity.module.github_oidc.aws_iam_role.service["resource"]`
+
+test_canonical_instance_needs_service_role if {
+	ms := ids(p.deny, "[PLAN-SRG-00]") with input as fixture.plan([canonical_key])
+	ms == {sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %s が入力にありません。address が変わったならこの Policy を直してください", [canonical_role])}
+	canonical := [object.union(d, {"address": replace(d.address, "module.deployment_identity_dev.", "module.deployment_identity.")}) | some d in array.concat(base, good_docs)]
+	ok := p.deny with input as [{"path": "dev.json", "contents": {"plan_format_version": "1.2", "resource_changes": [canonical_key]}}, {"path": "other.json", "contents": {"plan_format_version": "1.2", "resource_changes": canonical}}]
+	count(ok) == 0
+}

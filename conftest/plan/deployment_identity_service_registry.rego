@@ -67,7 +67,16 @@ expected_service_roles contains [null, role] if {
 provisioned_changes contains {"path": c.path, "prefix": prefix} if {
 	some prefix in lib.provisioned_module_prefixes
 	some c in lib.changes
+	c.rc.change.actions != ["forget"]
 	startswith(lib.strip_index(c.rc.address), prefix)
+}
+
+# 宣言した instance の払い出しの state の module が、宣言した root と違うファイルに在ると、対応する role を求められない。
+misplaced_provisioned contains [c.path, roots] if {
+	some c in provisioned_changes
+	roots := {m.root | some m in lib.declared_members; startswith(c.prefix, m.state_backend)}
+	count(roots) > 0
+	not lib.root_name(c.path) in roots
 }
 
 # 資源の role は、宣言した root のファイル（root が null なら入力のどこか）に、管理から外す変更のほかで在る。
@@ -160,6 +169,11 @@ deny contains msg if {
 	some [root, role] in expected_service_roles
 	not role_present(root, role)
 	msg := sprintf("[PLAN-SRG-00] 払い出しの state の module があるのに、同じ instance のサービス基盤の資源の role %s が%s入力にありません。address が変わったならこの Policy を直してください", [role, root_label(root)])
+}
+
+deny contains msg if {
+	some [path, roots] in misplaced_provisioned
+	msg := sprintf("[PLAN-SRG-00] %s: 払い出しの state の module が、state_backend.instances が宣言する root（%v）と違うファイルに在ります", [path, roots])
 }
 
 root_label(null) := ""
