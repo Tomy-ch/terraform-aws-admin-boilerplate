@@ -8376,11 +8376,12 @@ run "governance_follows_data_sources" {
   assert {
     condition = (
       one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
-        "arn:aws-us-gov:sso:::instance/ssoins-fedcba0987654321",
-        "arn:aws-us-gov:sso:::permissionSet/ssoins-fedcba0987654321/*",
         "arn:aws-us-gov:sso:::account/210987654321",
         "arn:aws-us-gov:sso:::account/111111111111",
       ] &&
+      one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterInstance"]) == "arn:aws-us-gov:sso:::instance/ssoins-fedcba0987654321" &&
+      one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s if s.Sid == "ReadIdentityCenterPermissionSets"]).Resource == "arn:aws-us-gov:sso:::permissionSet/ssoins-fedcba0987654321/*" &&
+      one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s if s.Sid == "ReadIdentityCenterPermissionSets"]).Condition == { StringEquals = { "aws:ResourceTag/t4bp:permission-set-owner" = "organization-baseline" } } &&
       one([for s in jsondecode(aws_iam_policy.governance_read[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterPrincipals"]) == "arn:aws-us-gov:ssm:us-gov-west-1:210987654321:parameter/t4bp/organization-baseline/identity-center-principals" &&
       toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) == toset(["arn:aws-us-gov:iam::210987654321:role/aws-reserved/sso.amazonaws.com/us-gov-west-1/AWSReservedSSO_t4bp-*"]) &&
       one([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == "ManageIdentityCenterSamlProvider"]) == "arn:aws-us-gov:iam::210987654321:saml-provider/AWSSSO_*_DO_NOT_DELETE" &&
@@ -9281,26 +9282,27 @@ run "identity_center_policies" {
       Version = "2012-10-17"
       Statement = [
         {
-          Sid      = "ReadIdentityCenterPermissionSets"
+          Sid      = "ReadIdentityCenterInstance"
           Effect   = "Allow"
-          Action   = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
-          Resource = ["arn:aws:sso:::instance/ssoins-1234567890abcdef", "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"]
+          Action   = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
+          Resource = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
         },
         {
-          Sid    = "ReadIdentityCenterAssignments"
-          Effect = "Allow"
-          Action = "sso:ListAccountAssignments"
-          Resource = [
-            "arn:aws:sso:::instance/ssoins-1234567890abcdef",
-            "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*",
-            "arn:aws:sso:::account/123456789012",
-            "arn:aws:sso:::account/111111111111",
-            "arn:aws:sso:::account/333333333333",
-          ]
+          Sid       = "ReadIdentityCenterPermissionSets"
+          Effect    = "Allow"
+          Action    = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
+          Resource  = "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"
+          Condition = { StringEquals = { "aws:ResourceTag/tabp:permission-set-owner" = "organization-baseline" } }
+        },
+        {
+          Sid      = "ReadIdentityCenterAssignments"
+          Effect   = "Allow"
+          Action   = "sso:ListAccountAssignments"
+          Resource = ["arn:aws:sso:::account/123456789012", "arn:aws:sso:::account/111111111111", "arn:aws:sso:::account/333333333333"]
         },
       ]
     }
-    error_message = "Identity Center の読み取りの policy が、permission set と割当の読み取りになっていません。"
+    error_message = "Identity Center の読み取りの policy が、インスタンス・所有の tag を持つ permission set・アカウントの読み取りになっていません。"
   }
 
   assert {
@@ -9308,29 +9310,75 @@ run "identity_center_policies" {
       Version = "2012-10-17"
       Statement = [
         {
+          Sid    = "ManageIdentityCenterInstance"
+          Effect = "Allow"
+          Action = [
+            "sso:AttachManagedPolicyToPermissionSet",
+            "sso:CreateAccountAssignment",
+            "sso:CreatePermissionSet",
+            "sso:DeleteAccountAssignment",
+            "sso:DeleteInlinePolicyFromPermissionSet",
+            "sso:DetachManagedPolicyFromPermissionSet",
+            "sso:ProvisionPermissionSet",
+            "sso:PutInlinePolicyToPermissionSet",
+            "sso:UpdatePermissionSet",
+          ]
+          Resource = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+        },
+        {
+          Sid      = "TagIdentityCenterInstance"
+          Effect   = "Allow"
+          Action   = "sso:TagResource"
+          Resource = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+          Condition = {
+            StringEquals                = { "aws:RequestTag/tabp:permission-set-owner" = "organization-baseline" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:permission-set-owner"] }
+          }
+        },
+        {
+          Sid      = "CreateIdentityCenterPermissionSets"
+          Effect   = "Allow"
+          Action   = "sso:CreatePermissionSet"
+          Resource = "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"
+          Condition = {
+            StringEquals                = { "aws:RequestTag/tabp:permission-set-owner" = "organization-baseline" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:permission-set-owner"] }
+          }
+        },
+        {
+          Sid      = "TagIdentityCenterPermissionSets"
+          Effect   = "Allow"
+          Action   = "sso:TagResource"
+          Resource = "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"
+          Condition = {
+            StringEquals = {
+              "aws:RequestTag/tabp:permission-set-owner"  = "organization-baseline"
+              "aws:ResourceTag/tabp:permission-set-owner" = "organization-baseline"
+            }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:permission-set-owner"] }
+          }
+        },
+        {
           Sid    = "ManageIdentityCenterPermissionSets"
           Effect = "Allow"
           Action = [
             "sso:AttachManagedPolicyToPermissionSet",
-            "sso:CreatePermissionSet",
+            "sso:CreateAccountAssignment",
+            "sso:DeleteAccountAssignment",
             "sso:DeleteInlinePolicyFromPermissionSet",
             "sso:DetachManagedPolicyFromPermissionSet",
+            "sso:ProvisionPermissionSet",
             "sso:PutInlinePolicyToPermissionSet",
             "sso:UpdatePermissionSet",
           ]
-          Resource = ["arn:aws:sso:::instance/ssoins-1234567890abcdef", "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"]
+          Resource  = "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"
+          Condition = { StringEquals = { "aws:ResourceTag/tabp:permission-set-owner" = "organization-baseline" } }
         },
         {
-          Sid    = "ManageIdentityCenterAssignments"
-          Effect = "Allow"
-          Action = ["sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"]
-          Resource = [
-            "arn:aws:sso:::instance/ssoins-1234567890abcdef",
-            "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*",
-            "arn:aws:sso:::account/123456789012",
-            "arn:aws:sso:::account/111111111111",
-            "arn:aws:sso:::account/333333333333",
-          ]
+          Sid      = "ManageIdentityCenterAssignments"
+          Effect   = "Allow"
+          Action   = ["sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"]
+          Resource = ["arn:aws:sso:::account/123456789012", "arn:aws:sso:::account/111111111111", "arn:aws:sso:::account/333333333333"]
         },
         {
           Sid      = "ReadIdentityCenterOperationStatus"
@@ -9376,30 +9424,31 @@ run "identity_center_policies" {
         { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
         { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
         {
-          Sid      = "ReadIdentityCenterPermissionSets"
+          Sid      = "ReadIdentityCenterInstance"
           Effect   = "Allow"
-          Action   = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
-          Resource = ["arn:aws:sso:::instance/ssoins-1234567890abcdef", "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"]
+          Action   = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
+          Resource = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
         },
         {
-          Sid    = "ReadIdentityCenterAssignments"
-          Effect = "Allow"
-          Action = "sso:ListAccountAssignments"
-          Resource = [
-            "arn:aws:sso:::instance/ssoins-1234567890abcdef",
-            "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*",
-            "arn:aws:sso:::account/123456789012",
-            "arn:aws:sso:::account/111111111111",
-            "arn:aws:sso:::account/333333333333",
-          ]
+          Sid       = "ReadIdentityCenterPermissionSets"
+          Effect    = "Allow"
+          Action    = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
+          Resource  = "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*"
+          Condition = { StringEquals = { "aws:ResourceTag/tabp:permission-set-owner" = "organization-baseline" } }
+        },
+        {
+          Sid      = "ReadIdentityCenterAssignments"
+          Effect   = "Allow"
+          Action   = "sso:ListAccountAssignments"
+          Resource = ["arn:aws:sso:::account/123456789012", "arn:aws:sso:::account/111111111111", "arn:aws:sso:::account/333333333333"]
         },
       ]
     }
-    error_message = "governance-3 の文書が、permission set・付与・割当の作成と設定と読み取りと、管理アカウントの Identity Center の role と SAML provider への書き込みになっていません。"
+    error_message = "governance-3 の文書が、インスタンス・所有の tag を持つ permission set・アカウントの作成と設定と読み取りと、管理アカウントの Identity Center の role と SAML provider への書き込みになっていません。"
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s if contains(["ReadIdentityCenterPermissionSets", "ReadIdentityCenterAssignments"], s.Sid)] == jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement
+    condition     = [for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s if contains(["ReadIdentityCenterInstance", "ReadIdentityCenterPermissionSets", "ReadIdentityCenterAssignments"], s.Sid)] == jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement
     error_message = "apply-identity の governance-3 の Identity Center の読み取りが、plan の role の governance-read-2 と同じ文になっていません。"
   }
 
@@ -9475,11 +9524,7 @@ run "identity_center_role_path_in_us_east_1" {
     condition = (
       toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) ==
       toset(["arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_tabp-*"]) &&
-      one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
-        "arn:aws:sso:::instance/ssoins-1234567890abcdef",
-        "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*",
-        "arn:aws:sso:::account/123456789012",
-      ]
+      one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == ["arn:aws:sso:::account/123456789012"]
     )
     error_message = "us-east-1 の Identity Center の role の Resource が region の無い path になっていないか、メンバーを渡さないときの割当の Resource が管理アカウントだけになっていません。"
   }

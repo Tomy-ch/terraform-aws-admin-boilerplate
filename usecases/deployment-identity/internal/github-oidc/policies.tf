@@ -238,6 +238,21 @@ locals {
     local.identity_center_instance_arn,
     "arn:${data.aws_partition.current.partition}:sso:::permissionSet/${regex("[^/]+$", local.identity_center_instance_arn)}/*",
   ]
+  # permission set の所有の tag（deployment-identity/ADR-0201 決定3）。organization-baseline が permission set にだけ付ける。
+  identity_center_owner_tag       = { key = "${trimsuffix(var.name_prefix, "-${var.env}")}:permission-set-owner", value = "organization-baseline" }
+  identity_center_owner_condition = { StringEquals = { "aws:ResourceTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value } }
+  identity_center_read_actions    = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
+  identity_center_write_actions = [
+    "sso:AttachManagedPolicyToPermissionSet",
+    "sso:CreateAccountAssignment",
+    "sso:DeleteAccountAssignment",
+    "sso:DeleteInlinePolicyFromPermissionSet",
+    "sso:DetachManagedPolicyFromPermissionSet",
+    "sso:ProvisionPermissionSet",
+    "sso:PutInlinePolicyToPermissionSet",
+    "sso:UpdatePermissionSet",
+  ]
+  identity_center_account_actions = ["sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"]
   identity_center_account_arns = [
     for id in distinct(concat([data.aws_caller_identity.current.account_id], sort(values(var.identity_center_member_account_ids)))) :
     "arn:${data.aws_partition.current.partition}:sso:::account/${id}"
@@ -1129,37 +1144,58 @@ locals {
     ],
   ) : s if local.management]
 
+  # インスタンスとアカウントは完全な ARN に、permission set は所有の tag の対に限る（deployment-identity/ADR-0201 決定3）。
   identity_center_read_statements = [for s in [
-    {
-      Sid      = "ReadIdentityCenterPermissionSets"
-      Effect   = "Allow"
-      Action   = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
-      Resource = local.identity_center_scope_arns
-    },
-    { Sid = "ReadIdentityCenterAssignments", Effect = "Allow", Action = "sso:ListAccountAssignments", Resource = concat(local.identity_center_scope_arns, local.identity_center_account_arns) },
+    { Sid = "ReadIdentityCenterInstance", Effect = "Allow", Action = local.identity_center_read_actions, Resource = local.identity_center_instance_arn },
+    { Sid = "ReadIdentityCenterPermissionSets", Effect = "Allow", Action = local.identity_center_read_actions, Resource = local.identity_center_scope_arns[1], Condition = local.identity_center_owner_condition },
+    { Sid = "ReadIdentityCenterAssignments", Effect = "Allow", Action = "sso:ListAccountAssignments", Resource = local.identity_center_account_arns },
   ] : s if local.identity_center]
 
   # permission set の削除は与えない（deployment-identity/ADR-0201 決定3）。
   identity_center_manage_statements = [
     {
-      Sid    = "ManageIdentityCenterPermissionSets"
-      Effect = "Allow"
-      Action = [
-        "sso:AttachManagedPolicyToPermissionSet",
-        "sso:CreatePermissionSet",
-        "sso:DeleteInlinePolicyFromPermissionSet",
-        "sso:DetachManagedPolicyFromPermissionSet",
-        "sso:PutInlinePolicyToPermissionSet",
-        "sso:UpdatePermissionSet",
-      ]
-      Resource = local.identity_center_scope_arns
+      Sid      = "ManageIdentityCenterInstance"
+      Effect   = "Allow"
+      Action   = sort(concat(local.identity_center_write_actions, ["sso:CreatePermissionSet"]))
+      Resource = local.identity_center_instance_arn
+    },
+    # tag を付けた作成で、インスタンスの側も sso:TagResource の認可に掛かりうる。インスタンス自体への tag 付けを、所有の tag だけに限る。
+    {
+      Sid      = "TagIdentityCenterInstance"
+      Effect   = "Allow"
+      Action   = "sso:TagResource"
+      Resource = local.identity_center_instance_arn
+      Condition = {
+        StringEquals                = { "aws:RequestTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = [local.identity_center_owner_tag.key] }
+      }
+    },
+    # tag を付けた作成は sso:TagResource も要る。作成の tag は所有の tag の対だけで、tag の無い既存の permission set に対を付けられない。
+    {
+      Sid      = "CreateIdentityCenterPermissionSets"
+      Effect   = "Allow"
+      Action   = "sso:CreatePermissionSet"
+      Resource = local.identity_center_scope_arns[1]
+      Condition = {
+        StringEquals                = { "aws:RequestTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = [local.identity_center_owner_tag.key] }
+      }
     },
     {
-      Sid      = "ManageIdentityCenterAssignments"
+      Sid      = "TagIdentityCenterPermissionSets"
       Effect   = "Allow"
-      Action   = ["sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"]
-      Resource = concat(local.identity_center_scope_arns, local.identity_center_account_arns)
+      Action   = "sso:TagResource"
+      Resource = local.identity_center_scope_arns[1]
+      Condition = {
+        StringEquals = {
+          "aws:RequestTag/${local.identity_center_owner_tag.key}"  = local.identity_center_owner_tag.value
+          "aws:ResourceTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value
+        }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = [local.identity_center_owner_tag.key] }
+      }
     },
+    { Sid = "ManageIdentityCenterPermissionSets", Effect = "Allow", Action = local.identity_center_write_actions, Resource = local.identity_center_scope_arns[1], Condition = local.identity_center_owner_condition },
+    { Sid = "ManageIdentityCenterAssignments", Effect = "Allow", Action = local.identity_center_account_actions, Resource = local.identity_center_account_arns },
     {
       Sid      = "ReadIdentityCenterOperationStatus"
       Effect   = "Allow"

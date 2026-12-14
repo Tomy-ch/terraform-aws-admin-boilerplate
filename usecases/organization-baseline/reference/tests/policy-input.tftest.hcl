@@ -16,6 +16,25 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "permission_set_owner"
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+  }
+  override_during = plan
+
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111111111111" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-northeast-1" }
+  }
+}
+
 override_resource {
   target          = module.organization_baseline.module.organization.aws_organizations_organization.this
   override_during = plan

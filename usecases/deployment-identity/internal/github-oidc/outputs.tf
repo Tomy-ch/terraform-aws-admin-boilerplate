@@ -117,3 +117,8 @@ output "organization_policy_attach_role_arn" {
   # 受け手の policy の付けを、統制の policy の本文の更新と付与の後に置く（deployment-identity/ADR-0201 決定4）。
   depends_on = [aws_iam_policy.governance_6, aws_iam_role_policy_attachment.governance_6]
 }
+
+output "identity_center_owner_tag" {
+  description = "IAM Identity Center の permission set の所有の tag（key から値への1件の map）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。"
+  value       = { (local.identity_center_owner_tag.key) = local.identity_center_owner_tag.value }
+}
