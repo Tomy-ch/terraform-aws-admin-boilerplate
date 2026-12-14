@@ -202,14 +202,22 @@ has_key_anywhere(s, key) if {
 	q[count(q) - 1] == key
 }
 
-# unresolved_expr は、scope の任意の深さの属性の式が、中を構文として読めない式（条件・for・splat・演算子・式の
-# 添字。kind が other）か、キーがリテラルでないオブジェクトを含むかを返す。その中にどのキーが在るかは決められない。
+# unresolved_expr は、scope の任意の深さの属性の式が、中を構文として読めない式（条件・splat・演算子・式の添字。
+# kind が other）か、for か、キーがリテラルでないオブジェクトを含むかを返す。その中にどのキーが在るかは決められない。
 unresolved_expr(s) if {
 	some a in attrs_in(s)
 	walk(a.expr, [_, v])
 	is_object(v)
 	v.kind == "other"
 	is_string(v.syntax)
+}
+
+unresolved_expr(s) if {
+	some a in attrs_in(s)
+	walk(a.expr, [_, v])
+	is_object(v)
+	v.kind == "for"
+	is_string(v.value_var)
 }
 
 unresolved_expr(s) if {
@@ -645,6 +653,8 @@ children(e) := object.get(e, "items", []) if e.kind == "tuple"
 
 children(e) := [x | some it in object.get(e, "items", []); some x in [object.get(it, "key", null), object.get(it, "value", null)]] if e.kind == "object"
 
+children(e) := [x | some x in [e.collection, e.key, e.value, e.cond]; x != null] if e.kind == "for"
+
 children(e) := [] if e.kind in {"literal", "traversal", "other"}
 
 node_keys := {
@@ -654,6 +664,7 @@ node_keys := {
 	"traversal": {"kind", "root", "steps"},
 	"tuple": {"kind", "items"},
 	"object": {"kind", "items"},
+	"for": {"kind", "key_var", "value_var", "collection", "key", "value", "cond", "group"},
 	"other": {"kind", "syntax"},
 }
 
@@ -699,6 +710,22 @@ node_fields_ok(e) if {
 		{k | some k, _ in it} == {"key", "value"}
 	}
 }
+
+# for の反復変数は、for の中で根がその名前の traversal として現れる。属性の refs には入らない。
+node_fields_ok(e) if {
+	e.kind == "for"
+	is_string(e.key_var)
+	non_empty_string(e.value_var)
+	is_object(e.collection)
+	is_object(e.value)
+	null_or_object(e.key)
+	null_or_object(e.cond)
+	is_boolean(e.group)
+}
+
+null_or_object(x) if x == null
+
+null_or_object(x) if is_object(x)
 
 # 段の形。式の木の traversal の段と、層の検査が読む参照の列の段（conftest/hcl/layer/）が共に使う。
 # 添字の段は添字の式の形を持ち、literal だけが値（文字列か数）を持つ。
