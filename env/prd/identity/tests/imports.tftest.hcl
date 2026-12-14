@@ -342,3 +342,19 @@ run "account_ids_parameter_arn" {
     error_message = "アカウントの ID の一覧の parameter を、管理アカウントの完全な ARN で読んでいません。"
   }
 }
+
+# image-registry の論理名は workload root と同じ字面の local から渡す（deployment-identity/ADR-0201 決定13）。字面の一致（RT301）と、
+# local をそのまま module の引数に渡すこと（RT302）を見る宣言が、この root を名指していることを見る。
+run "image_registry_repositories_declared" {
+  command = plan
+
+  assert {
+    condition = (
+      local.image_registry_repositories != null &&
+      contains(jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.shared_locals, { dirs = ["env/prd", "env/prd/identity"], names = { image_registry_repositories = "name_list" } }) &&
+      anytrue([for g in jsondecode(file("../../../conftest/hcl/root/decl.json")).root_decl.local_arguments : contains(g.dirs, "env/prd/identity") && g.module == "deployment_identity" && g.argument == "image_registry_repositories" && g.local == "image_registry_repositories"])
+    )
+    error_message = "conftest/hcl/root/decl.json が、prd の2つの root の image_registry_repositories（name_list）と、identity root の deployment_identity への受け渡しを名指していません。"
+  }
+}
+

@@ -6398,6 +6398,23 @@ run "image_registry_without_repositories_in_dev" {
 
 # 論理名ごとに repository と push の role の完全な ARN を組み、順は論理名の昇順にする。repository と push の role の Action を許す
 # すべての Allow（boundary を除く）の Resource の和が、その完全な ARN に限られることを見る。
+# 論理名が多く、管理と読み取りの policy が 6,144 文字を超えるなら、plan の前に止める。
+run "image_registry_policy_too_long_in_dev" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-dev"
+    env                          = "dev"
+    image_registry_repositories  = [for i in range(60) : format("repository-name-%04d", i)]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    log_archive_account_id       = "333333333333"
+  }
+
+  expect_failures = [aws_iam_policy.image_registry, aws_iam_policy.image_registry_read]
+}
+
 run "image_registry_full_arns_in_dev" {
   command = apply
 
