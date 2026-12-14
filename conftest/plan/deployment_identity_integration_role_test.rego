@@ -266,7 +266,7 @@ audit_page_4 := [
 	key_tag("TagAuditReplicaKeys", "itae", "audit-evidence"),
 ]
 
-audit_log_groups := [log_group, concat("", [log_group, ":*"])]
+audit_log_groups := [log_group]
 
 audit_trail := "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"
 

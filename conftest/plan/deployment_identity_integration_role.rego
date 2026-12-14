@@ -1004,7 +1004,7 @@ page_expected("audit-evidence", 2, prefix) := {
 } if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	log_group := sprintf("arn:%s:logs:%s:%s:log-group:%s-access-log", [partition, region, account, name])
-	log_groups := [log_group, sprintf("%s:*", [log_group])]
+	log_groups := [log_group]
 	trail := sprintf("arn:%s:cloudtrail:%s:%s:trail/%s-it", [partition, region, account, name])
 	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s", [partition, region, account, n]) | some n in [
 		sprintf("%s-%s-%s-an-delivery-stalled", [name, account, region]),

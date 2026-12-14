@@ -389,3 +389,29 @@ run "no_service_provisioning" {
     error_message = "log-archive の identity root に、払い出しの構成物があります。"
   }
 }
+
+# GuardDuty の finding の所属アカウントの集合は、deployment-identity が複製の alarm の権限を組み（ADR-0201 決定13）、workload root が
+# audit-evidence の複製の rule と alarm を組む。どちらも同じ共有の ID の一覧と管理アカウントの ID から、同じ式で引くことを、両方の
+# root の字面で見る（terraform test は別の root の値を読めない）。集合がずれると、alarm を作れないか、権限が余る。
+run "guardduty_finding_accounts_match_workload_root" {
+  command = plan
+
+  assert {
+    condition = alltrue([
+      for f in [file("main.tf"), file("../main.tf")] : (
+        length(regexall("(?m)^\\s*account_ids\\s*=\\s*merge\\(jsondecode\\(data\\.aws_ssm_parameter\\.account_ids\\.insecure_value\\), \\{ admin = data\\.aws_organizations_organization\\.this\\.master_account_id \\}\\)\\s*$", f)) == 1 &&
+        length(regexall("(?m)^\\s*guardduty_finding_account_ids\\s*=\\s*toset\\(values\\(local\\.account_ids\\)\\)\\s*$", f)) == 1 &&
+        length(regexall("organization-baseline/account-ids\"", f)) == 1
+      )
+    ]) && length(regexall("(?m)^\\s*finding_account_ids\\s*=\\s*local\\.guardduty_finding_account_ids\\s*$", file("../main.tf"))) == 1 && local.guardduty_finding_account_ids == toset(values(local.account_ids))
+    error_message = "log-archive の identity root と workload root が、GuardDuty の finding の所属アカウントの集合を、同じ共有の ID の一覧と同じ式から引いていないか、workload root が audit-evidence にその local を渡していません。"
+  }
+
+  # 共有の一覧は、管理アカウント（mock の 999999999999）の parameter を完全な ARN で読む。workload root の同じ照合は
+  # env/log-archive/tests/wiring.tftest.hcl が持つ。
+  assert {
+    condition     = data.aws_ssm_parameter.account_ids.name == "arn:aws:ssm:ap-northeast-1:999999999999:parameter/tabp/organization-baseline/account-ids"
+    error_message = "identity root が、アカウントの ID の一覧の parameter を管理アカウントの完全な ARN で読んでいません。"
+  }
+}
+
