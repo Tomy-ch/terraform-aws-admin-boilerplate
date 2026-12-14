@@ -9701,3 +9701,42 @@ run "organization_read_without_members" {
     error_message = "メンバーが空のとき、アカウントの文が管理アカウントだけではないか、ほかの文が欠けています。"
   }
 }
+
+# repository の論理名が無いと image-registry の管理と読み取りの policy は作らないが、CI の policy の一覧には env で決まる名前を
+# 載せる（決定7）。入力を空にした昇格で、消す policy の読み取りと削除を一覧から先に外さない。
+run "ci_policies_keep_image_registry_names_without_repositories" {
+  command = apply
+
+  variables {
+    name_prefix                  = "tabp-stg"
+    env                          = "stg"
+    image_registry_repositories  = []
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    log_archive_account_id       = "222222222222"
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.image_registry) == 0 && length(aws_iam_policy.image_registry_read) == 0
+    error_message = "repository の論理名が無いのに、image-registry の管理か読み取りの policy を作っています。"
+  }
+
+  assert {
+    condition = jsonencode([
+      one([for s in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : s.Resource if s.Sid == "ReadCiPolicies"]),
+      one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiPolicies"]),
+      ]) == jsonencode([for i in [1, 2] : [for n in [
+        "apply-identity-manage",
+        "apply-image-registry",
+        "apply-image-registry-read",
+        "apply-workload",
+        "apply-workload-2",
+        "apply-workload-3",
+        "apply-workload-read",
+        "apply-workload-read-2",
+        "boundary-image-registry",
+        "boundary-ops-notification",
+    ] : "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-stg-ci-${n}"]])
+    error_message = "repository の論理名が無い stg の CI の policy の一覧が、image-registry の2つの名前を含む env で決まる一覧になっていません。"
+  }
+}

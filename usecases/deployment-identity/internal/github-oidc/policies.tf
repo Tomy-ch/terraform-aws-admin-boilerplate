@@ -154,7 +154,7 @@ locals {
   ]
 
   # この module が env ごとに作る CI の customer managed policy の完全な ARN（決定4・7）。名前から組み、resource の arn を
-  # 参照しない。入力で作るかが変わる policy（Identity Center・EC2 の report）も、env で決まる名前を常に載せる。
+  # 参照しない。入力で作るかが変わる policy（Identity Center・EC2 の report・image-registry）も、env で決まる名前を常に載せる。
   ci_policy_read_actions = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
   ci_policy_arns = sort(distinct(concat(
     local.apply_identity_policy_arns,
@@ -163,7 +163,12 @@ locals {
     local.governance_read_3_policy_arns,
     local.governance_3_policy_arns,
     local.governance_4_policy_arns,
-    local.managed_policy_arns.apply,
+    local.workload_policy_arns,
+    local.security_tooling_policy_arns,
+    local.security_tooling_read_policy_arns,
+    local.audit_evidence_policy_arns,
+    local.audit_evidence_read_policy_arns,
+    [for n in [local.image_registry_policy_name, local.image_registry_read_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.image_registry],
     local.service_read_policy_arns,
     local.replica_policy_arns.integration,
     local.replica_policy_arns.cleanup,
