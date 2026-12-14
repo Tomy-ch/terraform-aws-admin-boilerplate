@@ -55,7 +55,7 @@ replica_role := "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"
 
 create_buckets := {"Sid": "CreateReplicaBuckets", "Effect": "Allow", "Action": "s3:CreateBucket", "Resource": replica_buckets, "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}}
 
-s3_allow := {"Sid": "ManageReplicaBuckets", "Effect": "Allow", "Action": ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:TagResource"], "Resource": replica_buckets}
+s3_allow := {"Sid": "ManageReplicaBuckets", "Effect": "Allow", "Action": ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"], "Resource": replica_buckets}
 
 objects_allow := {"Sid": "ManageReplicaObjects", "Effect": "Allow", "Action": ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], "Resource": [sprintf("%s/*", [b]) | some b in replica_buckets], "Condition": {"StringEquals": {"s3:ResourceAccount": "111111111111"}}}
 
@@ -997,6 +997,7 @@ test_violation_statement_outside_list if {
 		["ManageReplicaRoles", narrowed(manage_roles, "Action", ["iam:DeleteRole", "iam:PutRolePolicy"])],
 		["ReadReplicaRoles", narrowed(read_roles, "Action", array.concat(read_roles.Action, ["iam:PassRole"]))],
 		["TagReplicaRoles", object.remove(tag_roles, ["Condition"])],
+		["ManageReplicaBuckets", narrowed(s3_allow, "Action", array.concat(s3_allow.Action, ["s3:TagResource"]))],
 		["ManageReplicaObjects", object.remove(objects_allow, ["Condition"])],
 		["ManageReplicaObjects", narrowed(objects_allow, "Condition", {"StringEquals": {"s3:ResourceAccount": "222222222222"}})],
 		["ManageReplicaObjects", narrowed(objects_allow, "Condition", {"StringLike": {"s3:ResourceAccount": "111111111111"}})],
@@ -1360,6 +1361,7 @@ test_violation_page_1_statement_differs if {
 		["ManageAuditReplicaObjects", {"Condition": {}}],
 		["ConfigureAuditReplicaVault", {"Resource": [vault, landing]}],
 		["ManageAuditReplicaBuckets", {"Condition": {}}],
+		["ManageAuditReplicaBuckets", {"Action": array.concat(s3_allow.Action, ["s3:TagResource"])}],
 		["AllowAuditReplicaLogDelivery", {"Condition": owned}],
 		["AllowAuditReplicaLogDelivery", {"Condition": {}}],
 		["AllowAuditReplicaLogDelivery", {"Condition": {"ArnLike": {"s3:deliverySourceArn": sources}}}],

@@ -916,7 +916,6 @@ state_backend_bucket_actions := [
 	"s3:PutBucketVersioning",
 	"s3:PutEncryptionConfiguration",
 	"s3:PutLifecycleConfiguration",
-	"s3:TagResource",
 ]
 
 # state-backend の複製の頁（決定23 の S3・KMS の alias・IAM の項）。

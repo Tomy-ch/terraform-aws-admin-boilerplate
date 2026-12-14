@@ -61,7 +61,7 @@ key_create_denial := {"Sid": "DenyKeyCreateOutsideRegion", "Effect": "Deny", "Ac
 
 alias_denial := {"Sid": "DenyResidentAliasChange", "Effect": "Deny", "Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], "Resource": "arn:aws:kms:*:111111111111:alias/tabp-*"}
 
-bucket_actions := ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:TagResource"]
+bucket_actions := ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
 
 wildcard_actions := {
 	"ListConfigRecorders": "config:ListConfigurationRecorders",
@@ -437,6 +437,7 @@ test_violation_statement_outside_list if {
 		["ManageReplicaKeyAliases", {"Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itab*-sandbox-config", "arn:aws:kms:ap-northeast-1:111111111111:key/*"]}],
 		["PassConfigServiceLinkedRole", {"Condition": {"StringEquals": {"iam:PassedToService": "ec2.amazonaws.com"}}}],
 		["ManageReplicaObjects", {"Condition": {"StringEquals": {"s3:ResourceAccount": "222222222222"}}}],
+		["ManageReplicaBuckets", {"Action": array.concat(bucket_actions, ["s3:TagResource"])}],
 		["CreateReplicaBuckets", {"Resource": "arn:aws:s3:::itab*-sandbox-config-111111111111-us-east-1-an"}],
 		["ManageReplicaKeys", {"Resource": "arn:aws:kms:*:111111111111:key/*"}],
 		["ManageReplicaKeys", {"Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion", "kms:TagResource"]}],

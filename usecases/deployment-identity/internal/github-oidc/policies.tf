@@ -1609,7 +1609,7 @@ locals {
       {
         Sid       = "ManageAuditReplicaBuckets"
         Effect    = "Allow"
-        Action    = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration", "s3:TagResource"]))
+        Action    = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration"]))
         Resource  = local.audit_evidence_replica_bucket_arns
         Condition = local.replica_account_condition
       },
@@ -2214,12 +2214,13 @@ locals {
           Resource  = local.state_backend_replica_bucket_arns
           Condition = { StringEquals = { "s3:x-amz-bucket-namespace" = "account-regional" } }
         },
-        # s3:TagResource は tag を伴う CreateBucket が、s3:PutLifecycleConfiguration は DeleteBucketLifecycle も、
-        # s3:ListBucketMultipartUploads は検証の driver が Bucket を空にする前の途中の upload の列挙が要する。
+        # s3:PutLifecycleConfiguration は DeleteBucketLifecycle も、s3:ListBucketMultipartUploads は検証の driver が Bucket を空にする
+        # 前の途中の upload の列挙が要する。s3:TagResource は与えない。Provider は、tag を伴う CreateBucket が s3:TagResource で
+        # 拒まれると、tag を外して作り直し、s3:PutBucketTagging で付ける。
         {
           Sid      = "ManageReplicaBuckets"
           Effect   = "Allow"
-          Action   = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration", "s3:TagResource"]))
+          Action   = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration"]))
           Resource = local.state_backend_replica_bucket_arns
         },
         {
@@ -2483,7 +2484,7 @@ locals {
       {
         Sid      = "ManageReplicaBuckets"
         Effect   = "Allow"
-        Action   = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration", "s3:TagResource"]))
+        Action   = sort(concat(local.bucket_read_actions, local.bucket_configure_actions, ["s3:DeleteBucket", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:PutBucketTagging", "s3:PutLifecycleConfiguration"]))
         Resource = local.config_replica_bucket_arn
       },
       {
