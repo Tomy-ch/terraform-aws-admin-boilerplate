@@ -2757,6 +2757,32 @@ func Test_retryPlanCheck(t *testing.T) {
 		assert.Equal(t, "2回目の plan の変更が初回に完了していない作成と更新に限られません", retryPlanCheck([]byte(named), []byte(retryJSON(t, p)), ev, retrySourceDir(t)))
 	})
 
+	t.Run("別の role の inline policy の更新が drift に写れば、初回の stream にその操作の完了の記録がちょうど1つあるときだけ許す", func(t *testing.T) {
+		t.Parallel()
+		const otherAdr = retryModule + "aws_iam_role_policy.other"
+		const otherRole = "tabp-log-archive-ci-other"
+		var fp map[string]any
+		require.NoError(t, json.Unmarshal([]byte(retryNamedFirstPlan(t)), &fp))
+		fp["resource_changes"] = append(fp["resource_changes"].([]any), retryRC(otherAdr, inlinePolicyType, []string{"update"},
+			map[string]any{"role": otherRole, "name": "other", "policy": "{}"}, map[string]any{"role": otherRole, "name": "other", "policy": `{"a":1}`}, nil))
+		withOther := retryJSON(t, fp)
+		var p map[string]any
+		require.NoError(t, json.Unmarshal([]byte(retrySecondPlan(t, newDoc, nil)), &p))
+		p["resource_drift"] = []any{retryRoleDrift(otherRole,
+			[]any{map[string]any{"name": "other", "policy": "{}"}}, []any{map[string]any{"name": "other", "policy": `{"a":1}`}}, nil, nil)}
+		second := retryJSON(t, p)
+		check := func(lines ...string) string {
+			ev, reason := retryEligible(retryState(t), []byte(withOther), []byte(strings.Join(lines, "\n")+"\n"+retryStream(t)))
+			require.Empty(t, reason)
+			return retryPlanCheck([]byte(withOther), []byte(second), ev, retrySourceDir(t))
+		}
+		unexplained := "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: " + retryModule + "aws_iam_role.x（inline_policy）"
+		start := retryHook("apply_start", otherAdr, "update")
+		assert.Equal(t, unexplained, check(start), "開始だけ")
+		assert.Empty(t, check(start, retryHook("apply_complete", otherAdr, "update")))
+		assert.Equal(t, unexplained, check(start, retryHook("apply_complete", otherAdr, "create")), "別の操作の完了")
+	})
+
 	t.Run("output が変われば理由を返す", func(t *testing.T) {
 		t.Parallel()
 		var p map[string]any
@@ -3602,6 +3628,31 @@ func Test_retryDriftExplained(t *testing.T) {
 		got = retryDriftExplained(p1, []retryChange{digits}, driftDone, st)
 		assert.NotRegexp(t, `[0-9]{12}`, got)
 		assert.Contains(t, got, "<伏せた address>")
+	})
+
+	t.Run("初回の付与の完了が別の role を対象にすれば、state と drift の role の同じ ARN でも理由を返す", func(t *testing.T) {
+		t.Parallel()
+		drift := driftRC(t, "r", map[string]any{"managed_policy_arns": []any{"arn:old"}}, map[string]any{"managed_policy_arns": []any{"arn:old", "arn:new"}})
+		require.Empty(t, retryDriftExplained(p1, []retryChange{drift}, driftDone, st))
+		q := driftFirst(t)
+		q.ResourceChanges[2].Change.After["role"] = "o"
+		assert.Equal(t, "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: module.x.aws_iam_role.r（managed_policy_arns）",
+			retryDriftExplained(q, []retryChange{drift}, driftDone, st))
+	})
+
+	t.Run("ARN が初回に決まらない付与は、参照する管理 policy の作成の記録だけで決め、別の policy の作成の記録が同じ ARN でも理由を返す", func(t *testing.T) {
+		t.Parallel()
+		var p retryPlan
+		require.NoError(t, json.Unmarshal([]byte(retryNamedFirstPlan(t)), &p))
+		p.dir = retrySourceDir(t)
+		state := map[string]retryStateResource{retryAttachAdr: {Address: retryAttachAdr, Mode: "managed", Type: attachmentType,
+			Values: map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}}}
+		drift := driftRC(t, retryRoleName, map[string]any{"managed_policy_arns": []any{retryOldARN}}, map[string]any{"managed_policy_arns": []any{retryOldARN, retryNewARN}})
+		done := []string{retryAttachAdr}
+		require.Empty(t, retryDriftExplained(p, []retryChange{drift}, retryEvidence{Completed: done, Created: map[string]string{retryPolicyAdr: retryNewARN}}, state))
+		other := retryEvidence{Completed: done, Created: map[string]string{retryModule + "aws_iam_policy.other[0]": retryNewARN}}
+		assert.Equal(t, "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: module.x.aws_iam_role."+retryRoleName+"（managed_policy_arns）",
+			retryDriftExplained(p, []retryChange{drift}, other, state))
 	})
 
 	t.Run("説明の元の書き込みに完了の記録が無ければ（開始だけで終わったものを含む）理由を返す", func(t *testing.T) {

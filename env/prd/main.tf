@@ -11,6 +11,9 @@ locals {
   image_registry_repositories   = ["app"]
   ops_notification_boundary_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-ops-notification"
   image_registry_boundary_arn   = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-image-registry"
+  image_registry_boundary_arns = {
+    for k in local.image_registry_repositories : k => "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-image-registry-${k}"
+  }
   # apply の role と OIDC provider の ARN は、送り側の公開の名前の規則と一致させる（ADR-0102 決定16）。
   registry_manager_role_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/tabp-${local.env}-ci-apply"
   github_oidc_provider_arn  = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:oidc-provider/token.actions.githubusercontent.com"
@@ -91,11 +94,12 @@ module "image_registry" {
     aws.project_repository = aws
   }
 
-  project                   = "tabp"
-  env                       = local.env
-  github_oidc_provider_arn  = local.github_oidc_provider_arn
-  registry_manager_role_arn = local.registry_manager_role_arn
-  permissions_boundary_arn  = local.image_registry_boundary_arn
+  project                              = "tabp"
+  env                                  = local.env
+  github_oidc_provider_arn             = local.github_oidc_provider_arn
+  registry_manager_role_arn            = local.registry_manager_role_arn
+  permissions_boundary_arn             = local.image_registry_boundary_arn
+  repository_permissions_boundary_arns = local.image_registry_boundary_arns
   repositories = { for k in local.image_registry_repositories : k => {
     retained_images = 30
     publisher = {

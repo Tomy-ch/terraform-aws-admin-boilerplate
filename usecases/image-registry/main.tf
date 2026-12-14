@@ -1,7 +1,12 @@
 locals {
   name_prefix = "${var.project}-${var.env}"
 
-  repositories         = { for k, v in var.repositories : k => merge(v, { name_prefix = local.name_prefix, name = k }) }
+  # boundary の無い論理名は作らない。過不足は output の precondition が落とす。
+  repositories = {
+    for k, v in var.repositories : k => merge(v, { name_prefix = local.name_prefix, name = k, permissions_boundary_arn = var.repository_permissions_boundary_arns[k] })
+    if contains(keys(var.repository_permissions_boundary_arns), k)
+  }
+
   project_repositories = merge([for t, rs in var.project_repositories : { for k, v in rs : "${t}/${k}" => merge(v, { name_prefix = "${t}-${var.env}", name = k }) }]...)
 }
 
@@ -32,7 +37,7 @@ module "repository" {
   retained_images          = each.value.retained_images
   publisher                = each.value.publisher
   github_oidc_provider_arn = var.github_oidc_provider_arn
-  permissions_boundary_arn = var.permissions_boundary_arn
+  permissions_boundary_arn = each.value.permissions_boundary_arn
 }
 
 module "project_repository" {

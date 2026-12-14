@@ -218,7 +218,8 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_2[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]"
         ]
       },
       "apply_role": {
@@ -444,12 +445,18 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_4[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.members[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
-          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]"
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]"
         ]
       },
       "service_read_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
       "service_boundary_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"backend\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"],
       "service_manage_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
+      "image_registry_boundary_policies": {
+        "manage": "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
+        "read": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]"
+      },
       "organization_policies": {
         "structure": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]",
         "policies": "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]",
@@ -486,6 +493,9 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles[\"roles\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"backend\"]",
@@ -497,6 +507,9 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles[\"roles\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"backend\"]",
@@ -508,6 +521,9 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles[\"roles\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"backend\"]",
@@ -520,6 +536,9 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles[\"roles\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"backend\"]",
@@ -615,6 +634,7 @@
         "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read_2",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_2",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_3",
@@ -626,8 +646,10 @@
         "module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read_3",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.integration_boundary",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.manage",
+        "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.members",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.replica",
         "module.deployment_identity.module.github_oidc.aws_iam_policy.security_tooling",
@@ -671,6 +693,12 @@
           "audit-evidence-config": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-config\"]",
           "audit-evidence-guardduty": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"audit-evidence-guardduty\"]",
           "image-registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary[\"image-registry\"]"
+        },
+        "boundary_patterns": {
+          "image-registry": {
+            "key_prefix": "image-registry-",
+            "role_prefix": "publish-"
+          }
         },
         "boundary_usecases": {
           "audit-evidence-config": {
@@ -755,7 +783,8 @@
         "audit_evidence_2": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_2[0]",
         "audit_evidence_read_2": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read_2[0]",
         "image_registry": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry[0]",
-        "image_registry_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]"
+        "image_registry_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_read[0]",
+        "image_registry_roles": ["module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles[\"roles\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles[\"roles-2\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.image_registry_roles[\"roles-3\"]"]
       },
       "organization_trail": {
         "region": "ap-northeast-1",

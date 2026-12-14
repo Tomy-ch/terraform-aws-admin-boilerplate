@@ -84,13 +84,20 @@ roles := {
 	},
 	"apply": {
 		"inline": object.get(object.get(di, "apply_role", {}), "policy", ""),
-		"managed": [p | some k in ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]; p := object.get(wl, k, ""); p != ""; not p in lib.env_excluded],
+		"managed": array.concat([p | some k in ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]; p := object.get(wl, k, ""); p != ""; not p in lib.env_excluded], roles_pages),
 	},
 	"apply_identity": {
 		"inline": object.get(object.get(di, "apply_identity_role", {}), "policy", ""),
 		"managed": [p | some p in lib.as_array(object.get(object.get(di, "apply_identity_role", {}), "managed_policies", [])); not p in lib.env_excluded],
 	},
 }
+
+# 対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものだけを apply の role の policy に数える。
+roles_pages := [p |
+	some p in lib.as_array(object.get(wl, "image_registry_roles", []))
+	some c in lib.changes
+	c.rc.address == p
+]
 
 # region の部分に * か ? を含む ARN（partition と service の形を問わない）。
 region_wildcard(arn) if {
