@@ -619,8 +619,8 @@ granted_boundaries(r, a) := {v |
 	some v in condition_values(x.s, "StringEquals", "iam:PermissionsBoundary")
 }
 
-# 論理名ごとの boundary の Allow は、その論理名の repository の完全な ARN と、Resource "*" の文だけに置く（決定15）。別の論理名の
-# repository を許すと、その boundary を持つ role が別の論理名に push できる。
+# 論理名ごとの boundary の Allow は、その論理名の repository の完全な ARN（provider の region とこのアカウント）と、Resource "*" の文
+# だけに置く（決定15）。別の論理名か別の region・アカウントの repository を許すと、その boundary を持つ role がそこへ push できる。
 deny contains msg if {
 	some b, address in pattern_boundaries
 	some u, logical in pattern_boundary_names(b)
@@ -629,8 +629,8 @@ deny contains msg if {
 	s.Effect == "Allow"
 	some r in resources(s)
 	r != "*"
-	not endswith(r, sprintf(":repository/%s/%s", [name_prefix, logical]))
-	msg := sprintf("[PLAN-AWP-02] %s: %s（組 %s の boundary）の Allow が、論理名 %s の repository の外の %s を許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, b, logical, r])
+	r != sprintf("arn:%s:ecr:%s:%s:repository/%s/%s", [partition, provider_region, account, name_prefix, logical])
+	msg := sprintf("[PLAN-AWP-02] %s: %s（組 %s の boundary）の Allow が、論理名 %s の repository（provider の region とこのアカウント）の外の %s を許しています（deployment-identity/ADR-0201 決定15）", [doc(address).document.path, address, b, logical, r])
 }
 
 deny contains msg if {
