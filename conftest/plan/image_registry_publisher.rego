@@ -168,7 +168,7 @@ paired_role_name(role, owner, prefix, logical) if {
 paired_role_name(_, owner, prefix, _) if prefix != owner
 
 # 鍵を持つ project の repository の push の role は論理名ごとの boundary を、ほかの project の token の repository の push の role は
-# 鍵を持つ project の共有の boundary を付ける（validation が token に project と同じ値を許さないので、name_prefix で分かれる）。
+# 鍵を持つ project の払い出し専用の boundary を付ける（validation が token に project と同じ値を許さないので、name_prefix で分かれる）。
 boundary_name(owner, prefix, logical) := sprintf("%s-ci-boundary-image-registry-%s", [owner, logical]) if prefix == owner
 
 boundary_name(owner, prefix, _) := sprintf("%s-ci-boundary-image-registry", [owner]) if prefix != owner
