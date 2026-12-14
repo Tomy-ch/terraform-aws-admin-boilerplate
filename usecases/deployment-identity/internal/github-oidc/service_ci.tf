@@ -54,6 +54,9 @@ locals {
   }
   # 作成後の鍵の側の許可は、鍵の4条件と所有の tag の対を持つ鍵に限る。この対の後付けは作成の要求に限る（TagResource は要求と資源の
   # 両方の対を求める）。tag の key の集合は閉じない（受け側の共通の tag と一緒に送れる）。
+  service_registry_repo_request = { "aws:RequestTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value }
+  service_registry_owned_repo   = { "ecr:ResourceTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value }
+
   service_registry_owned_key = {
     StringEquals = merge(local.service_registry_key_spec, { "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value })
     Bool         = { "kms:MultiRegion" = "false" }
@@ -64,7 +67,7 @@ locals {
   service_registry_read = [
     { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = local.service_registry_key_arn, Condition = local.service_registry_owned_key },
     { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
-    { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = local.service_registry_repo_arn },
+    { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = local.service_registry_repo_arn, Condition = { StringEquals = local.service_registry_owned_repo } },
     # iam:GetRole は iam:PermissionsBoundary を受けるので、別の boundary を持つ role を除く。IfExists は、作成の直後でまだ見えない
     # role と消えた role への要求を NoSuchEntity に届かせる（Provider は NoSuchEntity だけを待つ）。残る読み取りは tag の条件しか
     # 受けず、push の role は tag を持てないので、接頭辞だけで限る（deployment-identity/ADR-0201 決定13 の SP1）。
@@ -72,21 +75,22 @@ locals {
     { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.service_registry_push_arn },
   ]
   service_registry_manage = [
+    { Sid = "CreateServiceRepositories", Effect = "Allow", Action = "ecr:CreateRepository", Resource = local.service_registry_repo_arn, Condition = { StringEquals = local.service_registry_repo_request } },
+    # 既存 repository の tag の更新でも、要求に資源と同じ所有の対を含める。共通の tag だけの更新は拒む（deployment-identity/ADR-0003 決定4）。
+    { Sid = "TagServiceRepositories", Effect = "Allow", Action = "ecr:TagResource", Resource = local.service_registry_repo_arn, Condition = { StringEquals = merge(local.service_registry_repo_request, local.service_registry_owned_repo) } },
     {
       Sid    = "ManageServiceRepositories"
       Effect = "Allow"
       Action = [
-        "ecr:CreateRepository",
         "ecr:DeleteLifecyclePolicy",
         "ecr:DeleteRepositoryPolicy",
         "ecr:PutImageScanningConfiguration",
         "ecr:PutImageTagMutability",
         "ecr:PutLifecyclePolicy",
         "ecr:SetRepositoryPolicy",
-        "ecr:TagResource",
-        "ecr:UntagResource",
       ]
-      Resource = local.service_registry_repo_arn
+      Resource  = local.service_registry_repo_arn
+      Condition = { StringEquals = local.service_registry_owned_repo }
     },
     {
       Sid    = "ManageServicePushRoles"
@@ -238,8 +242,7 @@ locals {
         [for p in local.break_glass_arn_prefixes : "${p}*"],
       )
     },
-    { Effect = "Deny", Action = local.service_governance_deny_actions, Resource = "*" },
-    { Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+    { Effect = "Deny", Action = concat(local.service_governance_deny_actions, ["iam:DeleteRolePermissionsBoundary"]), Resource = "*" },
   ]
 }
 
@@ -308,7 +311,7 @@ resource "aws_ssm_parameter" "service_contract" {
       repository_prefix = "${local.service_registry_prefix}/"
       push_role_prefix  = local.service_registry_push_prefix
       key_alias_name    = local.service_registry_alias_name
-      key_owner_tag     = local.service_registry_owner_tag
+      owner_tag         = local.service_registry_owner_tag
     }
   })
 

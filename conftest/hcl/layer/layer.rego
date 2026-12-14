@@ -1070,9 +1070,11 @@ each_key_policy_node(c, at, x) if {
 }
 
 # each_key_policy は、policy_arn の式の全体が aws_iam_policy.<名前>[each.key].arn で、for_each がちょうど
-# aws_iam_policy.<名前> であるかを返す。each.key はその policy の instance のキーにしかならないので、式の添字を
-# 読まずに、同じ policy の instance の参照として読む。indexed_traversal の式の値は、参照の段（refs の先頭が添字を
-# 持つ参照、添字の形が each_key ならその中は each.key だけ）で決まる（scripts/hcl-input の syntaxName）。
+# aws_iam_policy.<名前> で、同じ module の aws_iam_policy.<名前> が自身の for_each を持つかを返す。each.key は
+# その policy の instance のキーにしかならないので、式の添字を読まずに、同じ policy の instance の参照として読む。
+# policy が for_each を持たなければ each.key はその instance のキーではないので、例外に当たらない。
+# indexed_traversal の式の値は、参照の段（refs の先頭が添字を持つ参照、添字の形が each_key ならその中は
+# each.key だけ）で決まる（scripts/hcl-input の syntaxName）。
 each_key_policy(c, at) if {
 	at.expr == {"kind": "other", "syntax": "indexed_traversal"}
 	p := at.refs[0]
@@ -1085,6 +1087,9 @@ each_key_policy(c, at) if {
 	]
 	[fe] := resource_attrs(c, "for_each")
 	fe.expr == {"kind": "traversal", "root": "aws_iam_policy", "steps": [{"kind": "attr", "name": name}]}
+	some pc in resources
+	pc.id == sprintf("%s#resource.aws_iam_policy.%s", [hcl.dir(c.path), name])
+	count(resource_attrs(pc, "for_each")) > 0
 }
 
 describe_opaque(x) := sprintf("%s()", [x.name]) if x.kind == "call"

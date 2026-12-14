@@ -67,7 +67,7 @@ module "deployment_identity" {
     }
     bucket_names     = module.state_backend.service_bucket_names
     key_alias_names  = module.state_backend.service_key_alias_names
-    contract_version = "1"
+    contract_version = "2"
     state_keys       = local.service_state_keys
     registry_project = "tasbp"
   }

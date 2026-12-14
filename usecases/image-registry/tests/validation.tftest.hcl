@@ -24,6 +24,22 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "repository"
+
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "repository-provider.example" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "project_repository"
+
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "project-repository-provider.example" }
+  }
+}
+
 variables {
   project                   = "tabp"
   env                       = "dev"

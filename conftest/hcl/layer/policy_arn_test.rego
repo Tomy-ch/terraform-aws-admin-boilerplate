@@ -136,13 +136,22 @@ test_LY309_deny_each_index_on_derived_for_each if {
 	ly309_denied("LY309_deny_each_index_on_derived_for_each", "値を決められない式 indexed_traversal")
 }
 
+test_LY309_deny_each_index_on_local_for_each if {
+	ly309_denied("LY309_deny_each_index_on_local_for_each", "値を決められない式 indexed_traversal")
+}
+
 # 添字の参照を値に使わず、括弧の object の別の属性を返す式は、同じ参照を持っても例外に当たらない。
 test_LY309_deny_each_index_with_object_selector if {
 	ly309_denied("LY309_deny_each_index_with_object_selector", "値を決められない式 relative_traversal")
 }
 
 test_LY309_deny_each_index_on_policy_in_other_module if {
-	ly309_denied("LY309_deny_each_index_on_policy_in_other_module", "参照 aws_iam_policy.p")
+	ly309_denied("LY309_deny_each_index_on_policy_in_other_module", "参照 aws_iam_policy.p / 値を決められない式 indexed_traversal")
+}
+
+# policy が for_each を持たなければ、each.key はその instance のキーではないので例外に当たらない。
+test_LY309_deny_each_index_on_policy_without_for_each if {
+	ly309_denied("LY309_deny_each_index_on_policy_without_for_each", "値を決められない式 indexed_traversal")
 }
 
 test_LY309_deny_each_index_on_other_resource_type if {

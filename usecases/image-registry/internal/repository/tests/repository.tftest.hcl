@@ -8,6 +8,41 @@ mock_provider "aws" {
   mock_data "aws_partition" {
     defaults = { partition = "aws" }
   }
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "default-provider.example", registry_id = "111111111111" }
+  }
+  mock_resource "aws_ecr_lifecycle_policy" {
+    defaults = { registry_id = "111111111111" }
+  }
+  mock_resource "aws_ecr_repository_policy" {
+    defaults = { registry_id = "111111111111" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { unique_id = "AROADEFAULTPROVIDER" }
+  }
+  mock_resource "aws_iam_role_policy" {
+    defaults = { id = "default-provider:publish" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "repository"
+
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "repository-provider.example", registry_id = "222222222222" }
+  }
+  mock_resource "aws_ecr_lifecycle_policy" {
+    defaults = { registry_id = "222222222222" }
+  }
+  mock_resource "aws_ecr_repository_policy" {
+    defaults = { registry_id = "222222222222" }
+  }
+  mock_resource "aws_iam_role" {
+    defaults = { unique_id = "AROAREPOSITORYPROVIDER" }
+  }
+  mock_resource "aws_iam_role_policy" {
+    defaults = { id = "repository-provider:publish" }
+  }
 }
 
 variables {
@@ -124,5 +159,30 @@ run "lifecycle_follows_retained_images" {
   assert {
     condition     = jsondecode(aws_ecr_lifecycle_policy.this.policy).rules[0].selection.countNumber == 2
     error_message = "lifecycle の countNumber が retained_images に従っていません。"
+  }
+}
+
+run "provider_assignment" {
+  command = apply
+
+  assert {
+    condition     = aws_ecr_repository.this.repository_url == "repository-provider.example"
+    error_message = "repository 本体が別名 aws.repository で作られていません。"
+  }
+
+  assert {
+    condition = (
+      aws_ecr_lifecycle_policy.this.registry_id == "111111111111" &&
+      aws_ecr_repository_policy.this.registry_id == "111111111111" &&
+      aws_iam_role.publisher.unique_id == "AROADEFAULTPROVIDER" &&
+      aws_iam_role_policy.publisher.id == "default-provider:publish"
+    )
+    error_message = "repository の lifecycle・policy か push の role とその inline policy が、通常の provider で作られていません。"
+  }
+
+  # 排他の2つの resource は、provider を誤って変えても computed な値による照合をすり抜ける。
+  assert {
+    condition     = length(aws_iam_role_policies_exclusive.publisher.policy_names) == 1 && length(regexall("provider\\s*=", join("\n", [for f in fileset(".", "*.tf") : file(f)]))) == 1 && length(regexall("resource \"aws_ecr_repository\" \"this\" \\{\\s*provider\\s*=\\s*aws\\.repository", join("\n", [for f in fileset(".", "*.tf") : file(f)]))) == 1
+    error_message = "この module で provider を名指す定義が、aws.repository を使う repository 本体の1つだけではありません。"
   }
 }
