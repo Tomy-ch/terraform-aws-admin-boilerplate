@@ -343,7 +343,7 @@ locals {
   # resource-level 権限を持たず、削除も同じ PutRegistryScanningConfiguration で BASIC に戻す。
   registry_scanning_read_statements   = local.management ? [] : [{ Sid = "ReadRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:GetRegistryScanningConfiguration", Resource = "*" }]
   registry_scanning_manage_statements = local.management ? [] : [{ Sid = "PutRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:PutRegistryScanningConfiguration", Resource = "*" }]
-  # Config の recorder は、それを作る env にだけ置く。sandbox の workload root は Config を構成しない（決定13、例外表の C1）。
+  # Config の recorder は、それを作る env にだけ置く。sandbox の workload root は Config を構成しない（決定13、例外表の C3）。
   config_recorder_read_statements = [for s in [
     { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_recorder_arn },
   ] : s if var.env != "sandbox"]
