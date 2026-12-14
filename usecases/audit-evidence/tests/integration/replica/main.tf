@@ -32,8 +32,9 @@ module "audit_evidence" {
   }
   access_log_retention_days = 365
   # 常駐の通知の Topic は渡さない（複製は常駐と識別子を共有しない）。実在しない Topic の ARN。
-  notify_topic_arn         = "arn:${data.aws_partition.current.partition}:sns:${local.region}:${local.account}:${local.name}-notify"
-  permissions_boundary_arn = var.permissions_boundary_arn
+  notify_topic_arn = "arn:${data.aws_partition.current.partition}:sns:${local.region}:${local.account}:${local.name}-notify"
+  # 検証の role の boundary は1つなので、2つの組に同じ ARN を渡す。
+  permissions_boundary_arns = { config = var.permissions_boundary_arn, guardduty = var.permissions_boundary_arn }
 }
 
 # 保管庫への書き手。組織の trail の代わりに、単独アカウントの trail を置く。組織の trail と同じく、すべてのリージョンと

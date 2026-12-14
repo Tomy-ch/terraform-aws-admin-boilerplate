@@ -49,6 +49,14 @@ run "boundary_arn_is_built_from_the_account_and_partition" {
     condition     = output.ops_notification_permissions_boundary_arn == "arn:aws-cn:iam::210987654321:policy/tabp-log-archive-ci-boundary-ops-notification"
     error_message = "permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
   }
+
+  assert {
+    condition = output.audit_evidence_permissions_boundary_arns == {
+      config    = "arn:aws-cn:iam::210987654321:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+      guardduty = "arn:aws-cn:iam::210987654321:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+    }
+    error_message = "audit-evidence の permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
+  }
 }
 
 run "trail_writer_follows_the_region_and_organization" {
