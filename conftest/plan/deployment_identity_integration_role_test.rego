@@ -494,6 +494,7 @@ ops_page_1 := [
 	{"Sid": "SnsListSubscriptions", "Effect": "Allow", "Action": "sns:ListSubscriptions", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "CreateOpsReplicaScheduleGroups", "Effect": "Allow", "Action": "scheduler:CreateScheduleGroup", "Resource": ops_groups, "Condition": ops_request_tags},
 	{"Sid": "ManageOpsReplicaSchedules", "Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"], "Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/iton*-sandbox-ops-us-east-1"]},
+	{"Sid": "DeleteOpsReplicaGroupSchedules", "Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/*"], "Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}},
 	{"Sid": "SchedulerListScheduleGroups", "Effect": "Allow", "Action": "scheduler:ListScheduleGroups", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "SchedulerListSchedules", "Effect": "Allow", "Action": "scheduler:ListSchedules", "Resource": "*", "Condition": ops_list_regions},
 ]
@@ -3899,5 +3900,59 @@ test_violation_audit_page_4_attachment_missing if {
 	fixture.has(any_attach_missing_message(6), msgs)
 	every k in [n | some n in numbers.range(0, 12); n != 6] {
 		not fixture.has(any_attach_missing_message(k), msgs)
+	}
+}
+
+# group の中のすべての schedule への削除（決定23 の ops-notification の複製の Scheduler の項）は、Action・Resource と、group の資源の
+# tag の対の条件がちょうどその形の文だけを、常駐の名前に届くと読まない。
+ops_group_schedules := [s | some s in ops_page_1; s.Sid == "DeleteOpsReplicaGroupSchedules"][0]
+
+ops_heartbeat_schedules := "arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*"
+
+test_pass_ops_group_schedules_deletion if {
+	not fixture.has("[PLAN-INTEG-04]", messages_for(ops_input(ops_page_1, ops_page_2)))
+}
+
+test_violation_ops_group_schedules_not_exact if {
+	every c in [
+		[object.union(ops_group_schedules, {"Action": ["scheduler:DeleteSchedule", "scheduler:GetSchedule"]}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Action": "scheduler:*"}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Resource": array.concat(ops_group_schedules.Resource, ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/*/*"])}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Resource": [ops_heartbeat_schedules]}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}), ops_heartbeat_schedules],
+		[object.remove(ops_group_schedules, ["Condition"]), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}}}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-chat/*", ops_group_schedules.Resource[1]]}), "arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-chat/*"],
+	] {
+		fixture.has(resource_message(c[1]), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", c[0]), ops_page_2)))
+	}
+}
+
+# 例外は ops-notification の頁の1枚目の Sid DeleteOpsReplicaGroupSchedules に結ぶ。同じ形の文を別の頁か別の usecase の1枚目へ
+# 移すか、Sid を変えるか、Action をほかの1つにすると、例外に当たらない。
+test_violation_ops_group_schedules_other_placement if {
+	moved := messages_for(ops_input(without(ops_page_1, "DeleteOpsReplicaGroupSchedules"), array.concat(ops_page_2, [ops_group_schedules])))
+	fixture.has(resource_message(ops_heartbeat_schedules), moved)
+
+	renamed := object.union(ops_group_schedules, {"Sid": "DeleteOpsReplicaGroupSchedules2"})
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", renamed), ops_page_2)))
+
+	swapped := object.union(ops_group_schedules, {"Action": "scheduler:GetSchedule"})
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", swapped), ops_page_2)))
+
+	other_usecase := messages_for(st_input(array.concat(st_page_1, [ops_group_schedules])))
+	fixture.has(resource_message(ops_heartbeat_schedules), other_usecase)
+}
+
+# aws の partition の外の instance では、例外の Resource は provider のリージョンの1本だけ。us-east-1 の Resource を残すと例外に当たらない。
+test_violation_ops_group_schedules_east_outside_aws_partition if {
+	first := array.concat(without(ops_without_east(ops_page_1), "DeleteOpsReplicaGroupSchedules"), [ops_group_schedules])
+	every partition in ["aws-cn", "aws-us-gov"] {
+		msgs := messages_for(outside_aws(first, partition))
+		fixture.has(resource_message(replace(ops_heartbeat_schedules, "arn:aws:", sprintf("arn:%s:", [partition]))), msgs)
 	}
 }

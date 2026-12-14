@@ -99,6 +99,12 @@ page_allows := [s | some pg in pages; some s in page_statements(pg.address); s.E
 # 届く範囲（04）と boundary の条件（05）は、inline policy と頁の Allow のすべてに掛ける。
 allows := array.concat(inline_allows, page_allows)
 
+# 04 の例外を置き場に結ぶため、Allow を置き場（inline policy は page が null、頁はその宣言）と組で持つ。
+located_allows := array.concat(
+	[{"page": null, "statement": s} | some s in inline_allows],
+	[{"page": pg, "statement": s} | some pg in pages; some s in page_statements(pg.address); s.Effect == "Allow"],
+)
+
 actions(s) := lib.as_array(object.get(s, "Action", []))
 
 resources(s) := lib.as_array(object.get(s, "Resource", []))
@@ -549,6 +555,25 @@ alarm_listing(s) if {
 	resources(s) == [alarm_listing_arn]
 }
 
+# 複製の schedule group の中のすべての schedule への削除の文（決定23 の ops-notification の複製の Scheduler の項）。この文の
+# Resource は常駐の名前の子にも当たりうるが、決定23 で許容したこの1文だけを検出の対象から外す。置き場は ops-notification の
+# 頁の1枚目の Sid DeleteOpsReplicaGroupSchedules に限り、Action・Resource の集合（partition の分岐どおり）・Condition の全体を
+# 完全一致で照らす。許容の理由と撤回条件の正本は、決定23 の同じ項と、検証方法の PLAN-INTEG-04 の行である。
+ops_group_schedules_arns := ops_arns(
+	sprintf("arn:%s:scheduler:%s:%s:schedule/%s*-%s-ops-heartbeat/*", [partition, region, account, usecases["ops-notification"].prefix, cfg.env]),
+	sprintf("arn:%s:scheduler:%s:%s:schedule/%s*-%s-ops-us-east-1/*", [partition, ops_east, account, usecases["ops-notification"].prefix, cfg.env]),
+)
+
+ops_group_schedules_deletion(a) if {
+	a.page.usecase == "ops-notification"
+	a.page.index == 0
+	s := a.statement
+	s.Sid == "DeleteOpsReplicaGroupSchedules"
+	actions(s) == ["scheduler:DeleteSchedule"]
+	resources(s) == ops_group_schedules_arns
+	s.Condition == resource_tag_condition("ops-notification", usecases["ops-notification"].prefix)
+}
+
 # policies.tf の ListRepositories の文に限って、届くと読まない。
 repository_listing_arn := sprintf("arn:%s:ecr:%s:%s:repository/*", [partition, region, account])
 
@@ -590,9 +615,11 @@ deny contains msg if {
 
 deny contains msg if {
 	is_string(project)
-	some s in allows
+	some a in located_allows
+	s := a.statement
 	not alarm_listing(s)
 	not repository_listing(s)
+	not ops_group_schedules_deletion(a)
 	some r in resources(s)
 	reaches_resident(r)
 	msg := sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が、常駐の名前（%s-）に届きます", [cfg.policy, r, project])
@@ -1105,6 +1132,15 @@ page_expected("ops-notification", 0, prefix) := {
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-us-east-1/%s-us-east-1", [partition, ops_east, account, name, name]),
 		),
 		{},
+	),
+	# group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される。group の資源の tag の対を必須にする（決定23 の Scheduler の項）。
+	statement(
+		["scheduler:DeleteSchedule"],
+		ops_arns(
+			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-heartbeat/*", [partition, region, account, name]),
+			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-us-east-1/*", [partition, ops_east, account, name]),
+		),
+		resource_tag_condition("ops-notification", prefix),
 	),
 } | {statement([a], ["*"], ops_list_regions) | some a in ["sns:ListTopics", "sns:ListSubscriptions", "scheduler:ListScheduleGroups", "scheduler:ListSchedules"]} if {
 	name := sprintf("%s*-%s-ops", [prefix, cfg.env])

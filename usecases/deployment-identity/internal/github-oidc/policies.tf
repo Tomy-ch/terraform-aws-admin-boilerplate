@@ -1763,6 +1763,12 @@ locals {
     "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/${local.ops_notification_replica_name}-heartbeat",
     "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/${local.ops_notification_replica_name}-us-east-1",
   ] : arn if i == 0 || local.ops_notification_replica_east]
+  # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可され、その評価の resource は文字どおり
+  # schedule/<group>/* である。group の資源の tag の対を必須にする（決定23 の Scheduler の項）。
+  ops_notification_replica_group_schedule_arns = [for i, arn in [
+    "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/*",
+    "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/*",
+  ] : arn if i == 0 || local.ops_notification_replica_east]
   ops_notification_replica_boundary_condition = { StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn } }
   ops_notification_replica_request_condition = {
     StringLike                  = { "aws:RequestTag/tabp:run" = "${var.replica_prefixes["ops-notification"]}*" }
@@ -1813,6 +1819,7 @@ locals {
         Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
         Resource = local.ops_notification_replica_schedule_arns
       },
+      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.ops_notification_replica_group_schedule_arns, Condition = local.replica_key_tag_condition["ops-notification"] },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
     ],
