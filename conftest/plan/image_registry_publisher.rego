@@ -22,6 +22,28 @@ declared_keys := ["role", "policy", "policies_exclusive", "attachments_exclusive
 
 declared := [a | some k in declared_keys; a := cfg.publisher[k]]
 
+# 鍵は usecase の instance（module.image_registry）に1つで、repository はその下の module の instance ごとに在る。
+usecase_instance(address) := regex.replace(address, `\.module\.[a-z0-9_]+(\[[^\]]*\])?\.[a-z0-9_]+\.[a-z0-9_]+$`, "")
+
+# 鍵の alias（alias/<name_prefix>-ecr）は project から導く（image-registry/ADR-0201 決定5）。同じ usecase の instance の、宣言した
+# Key Policy と同じ module の instance（添字を含む）の alias から読み、2つ以上か、形が合わなければ決めない。
+key_prefix(path, usecase) := m[1] if {
+	names := [object.get(a.rc.change.after, "name", null) |
+		some kp in lib.changes
+		kp.path == path
+		lib.strip_index(kp.rc.address) == cfg.key_policy
+		usecase_instance(kp.rc.address) == usecase
+		some a in lib.changes
+		a.path == path
+		a.rc.type == "aws_kms_alias"
+		is_object(a.rc.change.after)
+		a.rc.address == sprintf("%s.aws_kms_alias.this", [instance(kp.rc.address)])
+	]
+	count(names) == 1
+	is_string(names[0])
+	m := regex.find_all_string_submatch_n(`^alias/([a-z0-9-]+-(dev|stg|prd|sandbox))-ecr$`, names[0], 1)[0]
+}
+
 of(path, inst, address) := [c.rc | some c in lib.changes; c.path == path; lib.strip_index(c.rc.address) == address; instance(c.rc.address) == inst]
 
 policies contains r if {
@@ -112,19 +134,23 @@ deny contains msg if {
 	c.rc.change.actions != ["forget"]
 	not bounded(c)
 	got := [b | b := c.rc.change.after.permissions_boundary]
-	msg := sprintf("[PLAN-PUB-05] %s: %s の permissions_boundary %v が、同じ partition とアカウントの <name_prefix>-ci-boundary-image-registry ではないか、role の名前が <name_prefix>-ecr- で始まりません（<name_prefix> は同じ instance の repository の名前の / の前。deployment-identity/ADR-0201 決定14・15）", [c.path, c.rc.address, got])
+	msg := sprintf("[PLAN-PUB-05] %s: %s の permissions_boundary %v が、同じ partition とアカウントの <name_prefix>-ci-boundary-image-registry ではないか、role の名前が <name_prefix>-ecr- で始まりません（boundary の <name_prefix> は同じ usecase の instance の鍵の alias（alias/<name_prefix>-ecr）から、role の名前の <name_prefix> は同じ instance の repository の名前の / の前から取る。deployment-identity/ADR-0201 決定14・15）", [c.path, c.rc.address, got])
 }
 
-# name_prefix は repository の名前（<name_prefix>/<論理名>）から取る。boundary の名前から取ると、論理名に -ecr- を含む role で、
-# 別の名前の boundary が通る。
+# role の名前の name_prefix は repository の名前（<name_prefix>/<論理名>）から、boundary の name_prefix は鍵の alias から取る。
+# ほかの project の token の repository の push の role も、鍵を持つ project の boundary を付ける。boundary の名前から取ると、
+# 論理名に -ecr- を含む role で、別の名前の boundary が通る。
 bounded(c) if {
 	after := c.rc.change.after
 	name := split(repository_name(c.path, instance(c.rc.address)), "/")
 	count(name) == 2
 	prefix := name[0]
+	owner := key_prefix(c.path, usecase_instance(c.rc.address))
+	# token は違っても、env は鍵と同じである（名前は同じ env から導く）。
+	endswith(prefix, sprintf("-%s", [regex.replace(owner, `^.*-`, "")]))
 	parts := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):iam::([0-9]{12}):policy/(.+)$`, after.permissions_boundary, 1)
 	count(parts) == 1
-	parts[0][3] == sprintf("%s-ci-boundary-image-registry", [prefix])
+	parts[0][3] == sprintf("%s-ci-boundary-image-registry", [owner])
 	startswith(after.name, sprintf("%s-ecr-", [prefix]))
 	same_owner(after, parts[0][1], parts[0][2])
 }

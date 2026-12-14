@@ -12,8 +12,10 @@ ECR の暗号化の既定は AES256 で、FSBP と CIS AWS Foundations Benchmark
 ## Decision
 
 1. repository を `encryption_type = "KMS"` で、このユースケースが持つ CMK（`modules/kms`）で暗号化する。暗号化方式を入力にしない。
-2. 鍵はアカウントに1本とし、全 repository が共有する。
+2. 鍵はアカウントに1本とし、この呼び出しが作るすべての repository（決定5 のほかの project の token の repository を含む）が共有する。
 3. 鍵の Key Policy は、ECR 経由（`kms:ViaService = ecr.<region>.amazonaws.com`）の `kms:CreateGrant`・`kms:DescribeKey` を、入力 `registry_manager_role_arn` の role だけに許す（`modules/kms` の `via = "ecr"`）。ECR は repository の作成者の権限で grant を作る（Amazon ECR User Guide「Encryption at rest」）。repository の削除で ECR が送る grant の廃止（`kms:RetireGrant`）は、Key Policy では効かないので Key Policy に置かず、repository を消す主体の IAM の側に ECR 経由で要る（AWS KMS Developer Guide「Retiring and revoking grants」）。
+4. 鍵（`modules/kms` の呼び出し）だけを、provider の別名 `aws.shared_key` で作る。呼び手は、通常の provider と同じアカウント・リージョン・role の provider を渡し、共通の tag を両方に同じ値で付ける。権限の条件として払い出された所有の tag の対は、`aws.shared_key` の既定の tag にだけ足す（repository-wide/ADR-0204 決定5 の所有の tag）。この別名で作る資源は、鍵・Key Policy・alias に限る。repository と push の role は通常の provider で作る。
+5. 1つの呼び出しが、`project` の token の repository に加えて、入力 `project_repositories` に渡した、ほかの project の token の repository を持てる。repository の名前は `<token>-<env>/<論理名>`、push の role の名前は `<token>-<env>-ecr-publish-<論理名>` とし、鍵と alias の名前は `project` から導く（決定2 の1本）。token は `project` と同じ規則とし、`project` と異ならせる。鍵を外から受ける入力は置かない。移管の後に新しい token の repository を足すときは、移管した鍵を持つ呼び出しに足す（鍵と alias の書き手を1つに保つ）。
 
 ## 検討した代替案
 
@@ -29,14 +31,27 @@ Checkov は通るが、KICS は CMK の ID を要求する。鍵を使う主体�
 
 費用が repository の数に比例し、保証は増えない。
 
+### 案D: 既存の鍵を外から受ける入力
+
+鍵の ARN、または鍵を持つ側の token から alias を引く形。鍵の書き手が1つであることと、Key Policy が grant を許す role が呼び出しの間で食い違いうる。鍵を持つ呼び出しを誤って受ける側に切り替えると、state の鍵・alias・Key Policy が削除の対象になる。
+
+### 案E: 鍵に tag を渡す変数
+
+image-registry と `modules/kms` に tags の変数を足す形。repository-wide/ADR-0204 決定5 の、種別単位の tag の入力に当たる。
+
 ## 保証範囲
 
 - 保証すること: repository が CMK で暗号化され、その鍵の grant を作れるのが apply の role の ECR 経由の要求だけであること
+- 保証すること: `project_repositories` の repository も、`project` の repository と同じ1本の鍵で暗号化されること。`aws.shared_key` で作る資源が鍵・Key Policy・alias に限られること
 - 保証しないこと: workload root の apply の role の要求で、ECR が Key Policy のこの形で grant を作れること。Integration（sandbox の複製）が見るのは、検証の role での grant の作成と廃止である
+- 保証しないこと: 呼び手が `aws.shared_key` に通常の provider と同じアカウント・リージョン・role を渡すこと、その provider でほかの用途の鍵を作らないこと
 
 ## 検証方法
 
 - Unit Test: `modules/kms/tests/policy.tftest.hcl` の `roles_via_ecr` が Key Policy の文を見る
+- Unit Test: `tests/naming.tftest.hcl` が、2つの token の repository が同じ鍵の ARN で暗号化され、鍵と alias が1つで、alias が `project` から導かれることを見る
+- Contract Test: `tests/contract.tftest.hcl` が、provider の別名を渡す呼び出しと、`project_repositories` を省いたときの既存の出力の形を固定する
+- Policy Test（`plan.image_registry` の PLAN-ECR-13）: grant を許す role の名前の接頭辞を、同じ instance の鍵の alias から取る
 - Policy Test（`plan.kms_key_policy`）: Key Policy の委任と Principal の形（`PLAN-KMS-*`）
 - Security: Checkov CKV_AWS_136、KICS 0e32d561、Trivy AVD-AWS-0033
 - Integration（sandbox の複製）: `grants` が repository の作成の後に repository ごとの grant が在ることを、`grants-retired` が repository の削除の後に grant が残っていないことを見る。作り手は検証の role で、IAM の側に `kms:CreateGrant` を持たず、ECR 経由の `kms:RetireGrant` を持つ

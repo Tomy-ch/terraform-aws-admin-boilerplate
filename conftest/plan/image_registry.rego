@@ -204,7 +204,7 @@ deny contains msg if {
 deny contains msg if {
 	some c in principal_changes(cfg.key_policy)
 	not names_only_manager(c)
-	msg := sprintf("[PLAN-ECR-13] %s: %s の RolesViaEcrGrant と RolesViaEcr の文がちょうど1つずつ在り、kms:ViaService が ECR の文のどれもが Principal の AWS に arn:<partition>:iam::<account>:role/<name_prefix>-ci-apply だけを名指す形になっていません（<partition> と <account> は AccountKeyAdministration の値、<name_prefix> は同じ instance の repository の名前の / の前で、<env>-workload の root ではその env で終わる）", [c.path, c.rc.address])
+	msg := sprintf("[PLAN-ECR-13] %s: %s の RolesViaEcrGrant と RolesViaEcr の文がちょうど1つずつ在り、kms:ViaService が ECR の文のどれもが Principal の AWS に arn:<partition>:iam::<account>:role/<name_prefix>-ci-apply だけを名指す形になっていません（<partition> と <account> は AccountKeyAdministration の値、<name_prefix> は同じ鍵の module の alias（alias/<name_prefix>-ecr）から読み、<env>-workload の root ではその env で終わる）", [c.path, c.rc.address])
 }
 
 deny contains msg if {
@@ -265,15 +265,20 @@ principal_changes(address) := {c |
 # 鍵は usecase の instance に1つで、repository はその下の module の instance ごとに在る。
 usecase_instance(address) := regex.replace(address, `\.module\.[a-z0-9_]+(\[[^\]]*\])?\.[a-z0-9_]+\.[a-z0-9_]+$`, "")
 
+# 鍵の alias（alias/<name_prefix>-ecr）は project から導き、ほかの project の token の repository の名前には依らない
+# （image-registry/ADR-0201 決定5）。同じ鍵の module の instance の alias から読み、2つ以上か、形が合わなければ決めない。
 name_prefix(c) := prefix if {
-	prefixes := {split(r.name, "/")[0] |
-		some r in declared_repositories
-		r.path == c.path
-		usecase_instance(r.address) == usecase_instance(c.rc.address)
-	}
-	count(prefixes) == 1
-	some prefix in prefixes
-	prefix != ""
+	names := [object.get(m.rc.change.after, "name", null) |
+		some m in managed
+		m.path == c.path
+		m.rc.type == "aws_kms_alias"
+		instance(m.rc.address) == instance(c.rc.address)
+	]
+	count(names) == 1
+	name := names[0]
+	is_string(name)
+	m := regex.find_all_string_submatch_n(`^alias/([a-z0-9-]+-(dev|stg|prd|sandbox))-ecr$`, name, 1)[0]
+	prefix := m[1]
 }
 
 # CI が渡す plan のファイルの名前 <env>-workload.json に依る。名前を変えるときは workload_env も合わせる。
