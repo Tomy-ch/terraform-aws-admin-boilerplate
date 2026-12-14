@@ -2141,6 +2141,42 @@ func Test_retryDirectRef(t *testing.T) {
 }
 `
 
+	// github-oidc の module の管理 policy の付与は、どれも policy_arn を管理 policy の instance の arn への直接の参照で書く。
+	// each.value のように参照を結べない式だと、初回に ARN が決まらない付与の拒否と drift を、やり直しが説明できずに止まる。
+	t.Run("github-oidc の module のすべての付与の policy_arn を、管理 policy の instance に結べる", func(t *testing.T) {
+		t.Parallel()
+		dir := filepath.Join("..", "..", "usecases", "deployment-identity", "internal", "github-oidc")
+		entries, err := os.ReadDir(dir)
+		require.NoError(t, err)
+		found := 0
+		for _, e := range entries {
+			if !strings.HasSuffix(e.Name(), ".tf") {
+				continue
+			}
+			src, err := os.ReadFile(filepath.Join(dir, e.Name()))
+			require.NoError(t, err)
+			file, diags := hclsyntax.ParseConfig(src, e.Name(), hcl.InitialPos)
+			require.False(t, diags.HasErrors(), diags.Error())
+			for _, b := range file.Body.(*hclsyntax.Body).Blocks {
+				if b.Type != "resource" || len(b.Labels) != 2 || b.Labels[0] != attachmentType {
+					continue
+				}
+				found++
+				key := ""
+				switch {
+				case b.Body.Attributes["for_each"] != nil:
+					key = `["k"]`
+				case b.Body.Attributes["count"] != nil:
+					key = "[0]"
+				}
+				got, ok := retryDirectRef(dir, attachmentType+"."+b.Labels[1]+key, "policy_arn", key)
+				assert.True(t, ok, b.Labels[1])
+				assert.True(t, strings.HasPrefix(got, managedPolicyType+"."), "%s: %s", b.Labels[1], got)
+			}
+		}
+		assert.Positive(t, found)
+	})
+
 	t.Run("each.key の index を instance の key に置き換える", func(t *testing.T) {
 		t.Parallel()
 		got, ok := retryDirectRef(write(t, map[string]string{"main.tf": role, "other.tf": `resource "aws_iam_role" "x" {}`}), `aws_iam_role.service["plan"]`, "permissions_boundary", `["plan"]`)
