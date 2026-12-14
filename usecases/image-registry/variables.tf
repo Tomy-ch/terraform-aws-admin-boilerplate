@@ -101,12 +101,23 @@ variable "registry_manager_role_arn" {
 }
 
 variable "permissions_boundary_arn" {
-  description = "push の role に付ける permissions boundary の customer managed policy の ARN（`deployment-identity` の `permissions_boundary_arns` の `image-registry`）。このアカウントの policy にする。"
+  description = "project_repositories の push の role に付ける permissions boundary の customer managed policy の ARN（`deployment-identity` の `permissions_boundary_arns` の `image-registry`）。このアカウントの policy にする。"
   type        = string
   nullable    = false
 
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$", var.permissions_boundary_arn))
     error_message = "permissions_boundary_arn は customer managed policy の ARN（arn:<partition>:iam::<account>:policy/<name>）にしてください。AWS managed policy は受けません。"
+  }
+}
+
+variable "repository_permissions_boundary_arns" {
+  description = "repositories の論理名ごとの、push の role に付ける permissions boundary の customer managed policy の ARN（`deployment-identity` の `permissions_boundary_arns` の `image-registry-<論理名>`）。キーは repositories のキーと同じ集合にする。このアカウントの policy にする。"
+  type        = map(string)
+  nullable    = false
+
+  validation {
+    condition     = alltrue([for _, v in var.repository_permissions_boundary_arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:policy/[A-Za-z0-9+=,.@_/-]+$", v))])
+    error_message = "repository_permissions_boundary_arns の値は customer managed policy の ARN（arn:<partition>:iam::<account>:policy/<name>）にしてください。AWS managed policy は受けません。"
   }
 }

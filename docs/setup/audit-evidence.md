@@ -141,7 +141,7 @@ GuardDuty の finding の所属アカウントから env を外すとき（[depl
 
 管理アカウントが共有するアカウントの ID の一覧の、外す env とその ID の対応は、手順4 の昇格が済むまで同じ値で残す。キーを消すことも、同じ env に別の ID を割り当てることも、両方の root が旧 ID の構成物と権限を引けなくする（どちらの root も、`guardduty_retired_envs` の env が一覧に無ければ plan で止まる）。
 
-1. 外す env が今後 finding の配送元にならないことを確かめてから、log-archive の read-only の profile で、受けの Bucket のその env のアカウントの prefix（`AWSLogs/<アカウント>/GuardDuty/`）の下の現行・非現行の版を、0 byte の版も含めて終わりまで読み、どの版も複製の状態が `COMPLETED` で、保管庫に同じ key と version ID の replica が、保管庫の既定の保持の mode（`COMPLIANCE`）と、確かめた時刻より後の期限を持つことを確かめる。照らせない版は、版ごとの行と、状態ごと（`PENDING`・`FAILED`・状態なし・ほかの状態・replica を照らせない）の件数で出す。`PENDING` は時間を置いて実行し直し、`FAILED` は 4 の GuardDuty の入口で、状態なしは 5 で運んでから実行し直す。`✅` になるまで次へ進めない
+1. 外す env が今後 finding の配送元にならないことを確かめてから、log-archive の read-only の profile で、受けの Bucket のその env のアカウントの prefix（`AWSLogs/<アカウント>/GuardDuty/`）の下の現行・非現行の版を、0 byte の版も含めて終わりまで読み、どの版も複製の状態が `COMPLETED` で、保管庫に同じ key と version ID の replica が、保管庫の既定の保持の mode（`COMPLIANCE`）と、最後の保管庫の読み取りの後に読んだ時刻より後の期限を持つことを確かめる。照らせない版は、版ごとの行と、状態ごと（`PENDING`・`FAILED`・状態なし・ほかの状態・replica を照らせない）の件数で出す。`PENDING` は時間を置いて実行し直し、`FAILED` は 4 の GuardDuty の入口で、状態なしは 5 で運んでから実行し直す。`✅` になるまで次へ進めない
 
    ```sh
    make setup-audit-evidence-guardduty-retire-drain-check PROFILE=<log-archive の read-only の profile> ENV=<外す env>

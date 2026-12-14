@@ -31,7 +31,10 @@ policy(statements) := object.union(
 	{"change": {"actions": ["create"], "after": {"name": "publish", "policy": json.marshal({"Statement": statements})}, "after_unknown": {}}},
 )
 
-boundary := "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"
+# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの project の token の repository の role は共有の boundary を付ける。
+boundary := "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-api"
+
+shared_boundary := "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"
 
 publisher(after) := rc("aws_iam_role", "publisher", after)
 
@@ -170,7 +173,7 @@ pub05_of(rcs) := msgs if {
 
 # - を含む name_prefix と、aws でない partition。
 test_pass_boundary_with_hyphenated_prefix_in_other_partition if {
-	after := {"name": "my-app-dev-ecr-publish-api", "arn": "arn:aws-us-gov:iam::123456789012:role/my-app-dev-ecr-publish-api", "permissions_boundary": "arn:aws-us-gov:iam::123456789012:policy/my-app-dev-ci-boundary-image-registry"}
+	after := {"name": "my-app-dev-ecr-publish-api", "arn": "arn:aws-us-gov:iam::123456789012:role/my-app-dev-ecr-publish-api", "permissions_boundary": "arn:aws-us-gov:iam::123456789012:policy/my-app-dev-ci-boundary-image-registry-api"}
 	count(pub05_of(named_with("my-app-dev/api", "alias/my-app-dev-ecr", after))) == 0
 }
 
@@ -178,10 +181,10 @@ test_violation_boundary if {
 	every b in [
 		null,
 		"arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-ops-notification",
-		"arn:aws:iam::210987654321:policy/tabp-dev-ci-boundary-image-registry",
-		"arn:aws-us-gov:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry",
-		"arn:aws:iam::123456789012:policy/tabp-stg-ci-boundary-image-registry",
-		"arn:aws:iam::123456789012:policy/path/tabp-dev-ci-boundary-image-registry",
+		"arn:aws:iam::210987654321:policy/tabp-dev-ci-boundary-image-registry-api",
+		"arn:aws-us-gov:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-api",
+		"arn:aws:iam::123456789012:policy/tabp-stg-ci-boundary-image-registry-api",
+		"arn:aws:iam::123456789012:policy/path/tabp-dev-ci-boundary-image-registry-api",
 		"arn:aws:iam::aws:policy/AdministratorAccess",
 	] {
 		msgs := p.deny with input as with_publisher(object.union(valid_publisher, {"permissions_boundary": b}))
@@ -198,7 +201,7 @@ test_violation_boundary_absent if {
 test_violation_boundary_named_after_role_prefix if {
 	after := {"name": "tabp-dev-ecr-publish-foo-ecr-bar", "permissions_boundary": "arn:aws:iam::123456789012:policy/tabp-dev-ecr-publish-foo-ci-boundary-image-registry"}
 	count(pub05_of(named("tabp-dev/foo-ecr-bar", after))) == 1
-	count(pub05_of(named("tabp-dev/foo-ecr-bar", object.union(after, {"permissions_boundary": boundary})))) == 0
+	count(pub05_of(named("tabp-dev/foo-ecr-bar", object.union(after, {"permissions_boundary": "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-foo-ecr-bar"})))) == 0
 }
 
 test_violation_boundary_undecided if {
@@ -243,14 +246,14 @@ test_violation_real_plan_declared_address_absent if {
 # ほかの project の token の repository の push の role は、鍵を持つ project の boundary を付け、名前は自分の token で始める
 # （image-registry/ADR-0201 決定5、deployment-identity/ADR-0003 決定5）。
 test_pass_boundary_of_key_owner_for_other_project if {
-	after := {"name": "svc-dev-ecr-publish-api", "arn": "arn:aws:iam::123456789012:role/svc-dev-ecr-publish-api", "permissions_boundary": boundary}
+	after := {"name": "svc-dev-ecr-publish-api", "arn": "arn:aws:iam::123456789012:role/svc-dev-ecr-publish-api", "permissions_boundary": shared_boundary}
 	count(pub05_of(named("svc-dev/api", after))) == 0
 }
 
 test_violation_boundary_of_other_project_than_key_owner if {
 	after := {"name": "svc-dev-ecr-publish-api", "permissions_boundary": "arn:aws:iam::123456789012:policy/svc-dev-ci-boundary-image-registry"}
 	count(pub05_of(named("svc-dev/api", after))) == 1
-	count(pub05_of(named("svc-dev/api", object.union(after, {"name": "tabp-dev-ecr-publish-api", "permissions_boundary": boundary})))) == 1
+	count(pub05_of(named("svc-dev/api", object.union(after, {"name": "tabp-dev-ecr-publish-api", "permissions_boundary": shared_boundary})))) == 1
 }
 
 # 鍵の alias が無いか、2つ以上か、形が合わなければ、boundary の name_prefix を決めない。
@@ -292,6 +295,28 @@ test_violation_boundary_alias_of_other_module if {
 
 # ほかの token の repository と role が、鍵と別の env の名前を持てば落とす。
 test_violation_other_project_of_other_env if {
-	after := {"name": "svc-stg-ecr-publish-api", "permissions_boundary": boundary}
+	after := {"name": "svc-stg-ecr-publish-api", "permissions_boundary": shared_boundary}
 	count(pub05_of(named("svc-stg/api", after))) == 1
+}
+
+# 鍵を持つ project の repository の role は、共有の boundary でも、ほかの論理名の boundary でも落とす。
+test_violation_logical_name_role_with_shared_or_other_name_boundary if {
+	every b in [shared_boundary, "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-web"] {
+		count(pub05_of(with_publisher(object.union(valid_publisher, {"permissions_boundary": b})))) == 1
+	}
+}
+
+# 論理名は role の名前でなく、同じ instance の repository の名前から取る。
+test_violation_logical_name_from_repository_name if {
+	web := "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-web"
+	count(pub05_of(named("tabp-dev/web", valid_publisher))) == 1
+	count(pub05_of(named("tabp-dev/web", object.union(valid_publisher, {"permissions_boundary": web})))) == 1
+	count(pub05_of(named("tabp-dev/web", object.union(valid_publisher, {"name": "tabp-dev-ecr-publish-web", "permissions_boundary": web})))) == 0
+}
+
+# ほかの project の token の repository の role は、鍵を持つ project の論理名ごとの boundary を付けても落とす。
+test_violation_project_role_with_per_name_boundary if {
+	every b in [boundary, "arn:aws:iam::123456789012:policy/svc-dev-ci-boundary-image-registry-api"] {
+		count(pub05_of(named("svc-dev/api", {"name": "svc-dev-ecr-publish-api", "permissions_boundary": b}))) == 1
+	}
 }

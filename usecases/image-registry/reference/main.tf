@@ -26,6 +26,9 @@ module "image_registry" {
   github_oidc_provider_arn  = "${local.account_arn}:oidc-provider/token.actions.githubusercontent.com"
   registry_manager_role_arn = "${local.account_arn}:role/tabp-dev-ci-apply"
   permissions_boundary_arn  = "${local.account_arn}:policy/tabp-dev-ci-boundary-image-registry"
+  repository_permissions_boundary_arns = {
+    api = "${local.account_arn}:policy/tabp-dev-ci-boundary-image-registry-api"
+  }
   repositories = {
     api = {
       retained_images = 30

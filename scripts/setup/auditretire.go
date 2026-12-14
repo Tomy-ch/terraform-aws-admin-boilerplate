@@ -68,8 +68,8 @@ func readRetireTarget(o options, c *client) (retireTarget, error) {
 // checkGuardDutyRetireDrain は、log-archive のアカウントの資格情報で、GuardDuty の finding のアカウントから -env を外す前に、
 // GuardDuty の受けの Bucket の AWSLogs/<その env のアカウント>/GuardDuty/ の下の現行・非現行の版（0 byte の版を含む）を一覧の
 // 終わりまで読み、どの版も複製の状態が COMPLETED で、保管庫に同じ key と version ID の replica が、保管庫の既定の保持の mode
-// （COMPLIANCE。audit-evidence/ADR-0101）と、確かめた時刻より後の期限を持つことを確かめる（docs/setup/audit-evidence.md の 6 の
-// 手順1）。照らせない版は状態ごとの数と版の行に出す。版が0件のときも件数を行に出して通す。
+// （COMPLIANCE。audit-evidence/ADR-0101）と、最後の保管庫の読み取りの後に読んだ時刻より後の期限を持つことを確かめる
+// （docs/setup/audit-evidence.md の 6 の手順1）。照らせない版は状態ごとの数と版の行に出す。版が0件のときも件数を行に出して通す。
 func checkGuardDutyRetireDrain(o options, c *client, w io.Writer) error {
 	t, err := readRetireTarget(o, c)
 	if err != nil {
@@ -86,7 +86,13 @@ func checkGuardDutyRetireDrain(o options, c *client, w io.Writer) error {
 
 	r := newReport(w, "GuardDuty の finding のアカウント "+t.env+" を外す前の、受けの Bucket の AWSLogs/<"+t.env+">/GuardDuty/ の版")
 	counts := map[string]int{}
-	now := o.now()
+
+	type held struct {
+		label, until string
+		at           time.Time
+	}
+
+	var kept []held
 
 	for _, ver := range versions {
 		state := "非現行"
@@ -115,9 +121,22 @@ func checkGuardDutyRetireDrain(o options, c *client, w io.Writer) error {
 		}
 
 		until, perr := time.Parse(time.RFC3339Nano, replica.Until)
-		if !found || replica.ReplicationStatus != "REPLICA" || replica.Mode != auditRetentionMode || perr != nil || !until.After(now) {
+		if !found || replica.ReplicationStatus != "REPLICA" || replica.Mode != auditRetentionMode || perr != nil {
 			counts["replica"]++
 			fmt.Fprintf(w, "%s: 保管庫の replica（在る %t、状態 %s、mode %s、期限 %s）\n", label, found, replica.ReplicationStatus, replica.Mode, replica.Until)
+
+			continue
+		}
+
+		kept = append(kept, held{label: label, until: replica.Until, at: until})
+	}
+
+	now := o.now()
+
+	for _, h := range kept {
+		if !h.at.After(now) {
+			counts["replica"]++
+			fmt.Fprintf(w, "%s: 保管庫の replica（在る true、状態 REPLICA、mode %s、期限 %s）\n", h.label, auditRetentionMode, h.until)
 
 			continue
 		}
@@ -183,13 +202,15 @@ type alarmSet struct {
 	Log *[]struct {
 		Name string `json:"AlarmName"`
 	} `json:"LogAlarms"`
+	Next string `json:"NextToken"`
 }
 
 // checkGuardDutyAlarmSet は、GuardDuty の受けの Bucket の複製の alarm を名前の接頭辞（<受けの Bucket の名前の頭>-replication-）で
 // metric・composite・log の3つの種類とも読み、外した env（env）の2つの完全な名前 gone の alarm がどの種類にも無く、宣言から
 // 組んだ v.replicationAlarms のほかの alarm（metric でない alarm はすべて）が無く、宣言の各名前の metric alarm がただ1つ在り、
 // その alarm が名前のアカウントのルールの metric（AWS/S3、RuleId・SourceBucket・DestinationBucket）を見て、通知先が
-// ops-notification の Topic だけであることを確かめる。種類の欄が1つも無い応答は、無いことの根拠にせず errAWSResponse。
+// ops-notification の Topic だけであることを確かめる。種類の欄が1つも無い応答、続きの token が残る応答、名前の欠けた alarm を
+// 含む応答は、無いことの根拠にせず、どの行も出さずに errAWSResponse。
 func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone []string) error {
 	prefix := v.landingBase + "-replication-"
 
@@ -202,6 +223,11 @@ func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone
 
 	if resp.Metric == nil && resp.Composite == nil && resp.Log == nil {
 		return xerrors.Wrap(errAWSResponse, "cloudwatch describe-alarms: MetricAlarms・CompositeAlarms・LogAlarms のどれもありません")
+	}
+
+	// aws は頁をたどって1つの応答にまとめる。続きの token が残る応答は、一覧の全部ではない。
+	if resp.Next != "" {
+		return xerrors.Wrap(errAWSResponse, "cloudwatch describe-alarms: 一覧の続きが残っています")
 	}
 
 	var metrics []metricAlarm
@@ -232,6 +258,10 @@ func checkGuardDutyAlarmSet(c *client, r *report, v auditVault, env string, gone
 		if !slices.Contains(v.replicationAlarms, a.Name) {
 			extra++
 		}
+	}
+
+	if slices.Contains(names, "") {
+		return xerrors.Wrap(errAWSResponse, "cloudwatch describe-alarms: 名前の欠けた alarm があります")
 	}
 
 	left := 0
