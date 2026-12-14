@@ -13,8 +13,14 @@ var (
 	errRegion   = xerrors.New("組の表の区間の印が想定の形ではありません")
 	errEvidence = xerrors.New("根拠の表と宣言の組が対応していません")
 
-	// sidTokenRe は、根拠の表のセルにバッククォートで書いた Sid の形の語（英字で始まる英数字）。
-	sidTokenRe = regexp.MustCompile("`([A-Za-z][A-Za-z0-9]*)`")
+	// sidTokenRe は、根拠の表のセルにバッククォートで書いた Sid の形の語。英大文字で始まる英数字か、英大文字を含む
+	// 英小文字で始まる英数字（`otherSid`）で、`aws` のような小文字だけの語は Sid として読まない。
+	sidTokenRe = regexp.MustCompile("`([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)`")
+	// generatedRowRe は、生成した表の本文の行。区間の中に、これに当たらない行があれば手書きとみなす。
+	generatedRowRe = map[string]*regexp.Regexp{
+		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
+		s3ObjectRegion:  regexp.MustCompile("^\\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
+	}
 	// separatorRe は、Markdown の表の見出しの下の区切りの行。
 	separatorRe = regexp.MustCompile(`^\|(?:[ \t]*:?-{3,}:?[ \t]*\|)+$`)
 	markerRe    = regexp.MustCompile(`^([ \t]*)<!-- (BEGIN|END)_(WILDCARD_[A-Z0-9_]+) -->[ \t]*$`)
@@ -89,26 +95,10 @@ func findRegions(lines []string) (map[string]region, error) {
 		return nil, xerrors.Wrapf(errRegion, "区間 %s に END がありません", open)
 	}
 
-	// 区間の中は、空行と1つの表だけを持つ。END を手書きの段落や別の表の後ろへ動かすと、apply がそれを消す。
+	// 区間の中は、空か、生成した形の表1つだけを持つ。END を手書きの段落や表の後ろへ動かすと、apply がそれを消す。
 	for name, r := range found {
-		blocks, inTable := 0, false
-
-		for _, l := range lines[r.begin+1 : r.end] {
-			t := strings.TrimSpace(l)
-
-			switch {
-			case t == "":
-				inTable = false
-			case !strings.HasPrefix(t, "|"):
-				return nil, xerrors.Wrapf(errRegion, "区間 %s の中に表でない行があります: %q", name, t)
-			case !inTable:
-				blocks++
-				inTable = true
-			}
-		}
-
-		if blocks > 1 {
-			return nil, xerrors.Wrapf(errRegion, "区間 %s の中に表が %d つあります（1つを期待）", name, blocks)
+		if err := generatedShape(name, lines[r.begin+1:r.end]); err != nil {
+			return nil, err
 		}
 	}
 
@@ -119,6 +109,64 @@ func findRegions(lines []string) (map[string]region, error) {
 	}
 
 	return found, nil
+}
+
+// generatedShape は、区間の中身が空か、見出しと区切りが生成の形で、本文の各行が生成した行の形である1つの表かを検めます。
+func generatedShape(name string, body []string) error {
+	var rows []string
+
+	for _, l := range body {
+		if t := strings.TrimSpace(l); t != "" {
+			rows = append(rows, t)
+		}
+	}
+
+	if len(rows) == 0 {
+		return nil
+	}
+
+	header := renderExceptions(nil, decl{})
+	if name == s3ObjectRegion {
+		header = renderS3(nil, decl{})
+	}
+
+	if len(rows) < 2 || rows[0] != header[0] || rows[1] != header[1] {
+		return xerrors.Wrapf(errRegion, "区間 %s の中身が生成した表の見出しで始まりません", name)
+	}
+
+	for _, t := range rows[2:] {
+		if !generatedRowRe[name].MatchString(t) {
+			return xerrors.Wrapf(errRegion, "区間 %s の中に生成した形でない行があります: %q", name, t)
+		}
+	}
+
+	return nil
+}
+
+// splitCells は、表の行をセルに分けます。エスケープした `\|` は境界にしない。
+func splitCells(l string) []string {
+	t := strings.TrimSpace(l)
+	t = strings.TrimPrefix(t, "|")
+	t = strings.TrimSuffix(t, "|")
+
+	var cells []string
+
+	var cur strings.Builder
+
+	for i := 0; i < len(t); i++ {
+		switch {
+		case t[i] == '\\' && i+1 < len(t) && t[i+1] == '|':
+			cur.WriteString(`\|`)
+			i++
+		case t[i] == '|':
+			cells = append(cells, strings.TrimSpace(cur.String()))
+			cur.Reset()
+		default:
+			cur.WriteByte(t[i])
+		}
+	}
+
+	return append(cells, strings.TrimSpace(cur.String()))
 }
 
 // evidenceTable は、区間の BEGIN の直前（空行を挟んでよい）の表の本文の行を、セルの並びで返します。
@@ -138,14 +186,7 @@ func evidenceTable(lines []string, begin int, name string) ([][]string, error) {
 		return nil, xerrors.Wrapf(errEvidence, "区間 %s の直前に、本文の行を持つ根拠の表がありません", name)
 	}
 
-	split := func(l string) []string {
-		cells := strings.Split(strings.Trim(strings.TrimSpace(l), "|"), "|")
-		for k := range cells {
-			cells[k] = strings.TrimSpace(cells[k])
-		}
-
-		return cells
-	}
+	split := splitCells
 
 	width := len(split(table[0]))
 	if !separatorRe.MatchString(strings.TrimSpace(table[1])) || len(split(table[1])) != width {

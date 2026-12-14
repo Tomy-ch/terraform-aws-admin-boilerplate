@@ -22,11 +22,13 @@ const (
 
 // statement は、plan の policy 文書の1文のうち、組と比べる欄だけを持つ。
 type statement struct {
-	Sid       string          `json:"Sid"`
-	Effect    string          `json:"Effect"`
-	Action    json.RawMessage `json:"Action"`
-	Resource  json.RawMessage `json:"Resource"`
-	Condition json.RawMessage `json:"Condition"`
+	Sid         string          `json:"Sid"`
+	Effect      string          `json:"Effect"`
+	Action      json.RawMessage `json:"Action"`
+	NotAction   json.RawMessage `json:"NotAction"`
+	Resource    json.RawMessage `json:"Resource"`
+	NotResource json.RawMessage `json:"NotResource"`
+	Condition   json.RawMessage `json:"Condition"`
 }
 
 type planFile struct {
@@ -34,7 +36,8 @@ type planFile struct {
 		Address string `json:"address"`
 		Type    string `json:"type"`
 		Change  struct {
-			After map[string]any `json:"after"`
+			Actions []string       `json:"actions"`
+			After   map[string]any `json:"after"`
 		} `json:"change"`
 	} `json:"resource_changes"`
 }
@@ -70,8 +73,8 @@ func readStatements(dir, root string) (map[string][]statement, error) {
 			continue
 		}
 
-		// after の無い変更は消すか管理から外す変更で、文書を持たない。
-		if rc.Change.After == nil {
+		// 消す変更と管理から外す変更だけは、文書を持たない。
+		if slices.Equal(rc.Change.Actions, []string{"delete"}) || slices.Equal(rc.Change.Actions, []string{"forget"}) {
 			continue
 		}
 
@@ -331,6 +334,8 @@ func compareRow(d decl, plans map[string]map[string][]statement, r row) []string
 
 		slices.Sort(exp.Actions)
 		slices.Sort(exp.Resources)
+		exp.Actions = slices.Compact(exp.Actions)
+		exp.Resources = slices.Compact(exp.Resources)
 
 		if !sameCombo(exp, got) {
 			line, _ := json.Marshal(got)
@@ -343,12 +348,16 @@ func compareRow(d decl, plans map[string]map[string][]statement, r row) []string
 
 // raw は、文を記号へ戻さずに比べる形にします。
 func raw(st statement, address string) (combo, error) {
+	if len(st.NotAction) > 0 || len(st.NotResource) > 0 {
+		return combo{}, xerrors.Wrapf(errInput, "%s は NotAction か NotResource を持ち、組にできません", st.Sid)
+	}
+
 	var actions, resources []string
-	if err := unmarshalOneOrMany(st.Action, &actions); err != nil {
+	if err := unmarshalOneOrMany(st.Action, &actions); err != nil || len(actions) == 0 {
 		return combo{}, xerrors.Wrapf(errInput, "%s の Action: %v", st.Sid, err)
 	}
 
-	if err := unmarshalOneOrMany(st.Resource, &resources); err != nil {
+	if err := unmarshalOneOrMany(st.Resource, &resources); err != nil || len(resources) == 0 {
 		return combo{}, xerrors.Wrapf(errInput, "%s の Resource: %v", st.Sid, err)
 	}
 
@@ -378,6 +387,20 @@ func raw(st statement, address string) (combo, error) {
 	return combo{Address: address, Sid: st.Sid, Actions: actions, Resources: resources, Condition: cond}, nil
 }
 
+// prefixed は、Policy Test が数える接頭辞の ARN か（単独の * でなく * を含み、region の欄だけが * のものを除く）を返します。
+func prefixed(r string) bool {
+	if r == "*" || !strings.Contains(r, "*") {
+		return false
+	}
+
+	parts := strings.Split(r, ":")
+	regionOnly := len(parts) >= 6 && parts[0] == "arn" && parts[3] == "*" &&
+		!strings.Contains(strings.Join(append(slices.Clone(parts[:3]), parts[4]), ":"), "*") &&
+		!strings.Contains(strings.Join(parts[5:], ":"), "*")
+
+	return !regionOnly
+}
+
 // observeRow は、行の全 root の文から組の案を作ります。root の間で組が違うか、文がちょうど1つでなければ、理由を返す。
 func observeRow(d decl, plans map[string]map[string][]statement, r row) (combo, string) {
 	var first combo
@@ -397,7 +420,7 @@ func observeRow(d decl, plans map[string]map[string][]statement, r row) (combo, 
 			return combo{}, root + " の文が Condition の無い Allow ではありません（組にできない）"
 		}
 
-		if !slices.ContainsFunc(c.Resources, func(x string) bool { return x != "*" && strings.Contains(x, "*") }) {
+		if !slices.ContainsFunc(c.Resources, prefixed) {
 			return combo{}, root + " の文が接頭辞の ARN を持ちません（宣言から外す行）"
 		}
 

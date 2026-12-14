@@ -162,7 +162,7 @@ func Test_sync(t *testing.T) {
 	t.Run("apply は区間の中だけを書き、2回目は同じバイト列で、その後の check は通る", func(t *testing.T) {
 		t.Parallel()
 
-		root := writeRepo(t, soundDecl, adrWith(exceptionTable, "\n    | 古い表 |", ""))
+		root := writeRepo(t, soundDecl, adrWith(exceptionTable, strings.Replace(generatedExceptions, "`kms:DescribeKey`", "`kms:Old`", 1), ""))
 		require.NoError(t, sync(root, false, &bytes.Buffer{}))
 		assert.Equal(t, soundADR, readADR(t, root))
 		require.NoError(t, sync(root, false, &bytes.Buffer{}))

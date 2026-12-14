@@ -47,8 +47,14 @@ func Test_findRegions(t *testing.T) {
 			s = strings.Replace(s, exEnd+"\n", "", 1)
 
 			return strings.Replace(s, "| 掃除 |\n", "| 掃除 |\n"+exEnd+"\n", 1)
-		}, "表でない行があります"},
-		"区間の中に表が2つある": {func(s string) string { return strings.Replace(s, exEnd, "\n    | 2つ目 |\n"+exEnd, 1) }, "表が 2 つあります"},
+		}, "生成した形でない行があります"},
+		"区間の中に表が2つある": {func(s string) string { return strings.Replace(s, exEnd, "\n    | 2つ目 |\n"+exEnd, 1) }, "生成した形でない行があります"},
+		"生成した表に手書きの行が直に続く": {func(s string) string {
+			return strings.Replace(s, "| なし |\n\n"+exEnd, "| なし |\n    | R1 | 手書きの補足 |\n\n"+exEnd, 1)
+		}, "生成した形でない行があります"},
+		"区間の中身が見出しで始まらない": {func(s string) string {
+			return strings.Replace(s, exBegin+"\n", exBegin+"\n    | 行 | 文 |\n", 1)
+		}, "生成した表の見出しで始まりません"},
 	}
 
 	for name, tc := range cases {
@@ -127,6 +133,43 @@ func Test_evidenceTable(t *testing.T) {
 	}
 }
 
+func Test_splitCells(t *testing.T) {
+	t.Parallel()
+
+	t.Run("両端の縦線を外してセルに分け、エスケープした縦線は境界にしない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a", "b \\| c", "d"}, splitCells("    | a | b \\| c | d |"))
+	})
+}
+
+func Test_generatedShape(t *testing.T) {
+	t.Parallel()
+
+	t.Run("空の区間と、生成した表だけの区間は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, generatedShape(exceptionRegion, []string{"", "  "}))
+		require.NoError(t, generatedShape(exceptionRegion, strings.Split(generatedExceptions, "\n")))
+		require.NoError(t, generatedShape(s3ObjectRegion, strings.Split(generatedS3, "\n")))
+	})
+
+	for name, tc := range map[string]struct {
+		region string
+		body   string
+	}{
+		"S3 object の区間に例外の表":     {s3ObjectRegion, generatedExceptions},
+		"見出しだけで区切りが無い":           {exceptionRegion, "| 行 | policy（github-oidc からの address） | Sid | Action | Resource | 条件 |"},
+		"見出しの字面だけが違う":            {exceptionRegion, strings.Replace(generatedExceptions, "| 条件 |", "| 条件の欄 |", 1)},
+		"本文の行の条件がなしでない":          {exceptionRegion, strings.Replace(generatedExceptions, "| なし |", "| あり |", 1)},
+		"本文の行の ID が例外の ID の形でない": {exceptionRegion, strings.Replace(generatedExceptions, "| R1 |", "| R1 候補 |", 1)},
+	} {
+		t.Run(name+"なら、区間の誤り", func(t *testing.T) {
+			t.Parallel()
+			require.ErrorIs(t, generatedShape(tc.region, strings.Split(tc.body, "\n")), errRegion)
+		})
+	}
+}
+
 func Test_sidsOf(t *testing.T) {
 	t.Parallel()
 
@@ -141,12 +184,12 @@ func Test_exceptionOrder(t *testing.T) {
 
 	d := soundDeclValue(t)
 
-	t.Run("表に現れた ID の順を返し、同じ ID の行が複数あっても全体で Sid を名指せば通る", func(t *testing.T) {
+	t.Run("表に現れた ID の順を返し、同じ ID の行が複数あっても全体で Sid を名指せば通る。小文字だけの語は Sid と読まない", func(t *testing.T) {
 		t.Parallel()
 
 		order, err := exceptionOrder([][]string{
 			{"G2", "`MoveMemberAccounts`"},
-			{"R1", "`ReadKeys`"},
+			{"R1", "`ReadKeys`。`aws` の partition に限る"},
 			{"R1", "`ReadEastKeys`。`<project>-x` は Sid でない"},
 		}, d)
 		require.NoError(t, err)
@@ -159,7 +202,7 @@ func Test_exceptionOrder(t *testing.T) {
 		"表の行が名指す Sid が、その ID の組に無い":    {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts` `ReadKeys`"}},
 		"宣言の組の Sid を、その ID のどの行も名指さない": {{"R1", "`ReadKeys`"}, {"G2", "`MoveMemberAccounts`"}},
 		"行の列が足りない":                     {{"R1"}},
-		"小文字で始まる Sid を名指す":             {{"R1", "`ReadKeys` `ReadEastKeys` `otherSid`"}, {"G2", "`MoveMemberAccounts`"}},
+		"英大文字を含む小文字で始まる Sid を名指す":      {{"R1", "`ReadKeys` `ReadEastKeys` `otherSid`"}, {"G2", "`MoveMemberAccounts`"}},
 	}
 
 	for name, rows := range cases {
@@ -253,7 +296,7 @@ func Test_renderADR(t *testing.T) {
 	t.Run("区間の中だけを書き、区間の外の本文と字下げはそのまま残す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := renderADR(adrWith(exceptionTable, "\n    | 古い |\n    | 表 |", "\n\n| 古い |"), soundDeclValue(t))
+		got, err := renderADR(adrWith(exceptionTable, strings.Replace(generatedExceptions, "`kms:DescribeKey`", "`kms:Old`", 1), "\n"), soundDeclValue(t))
 		require.NoError(t, err)
 		assert.Equal(t, soundADR, got)
 	})

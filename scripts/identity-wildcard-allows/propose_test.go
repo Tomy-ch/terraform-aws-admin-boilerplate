@@ -3,8 +3,10 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -205,7 +207,8 @@ func Test_readStatements(t *testing.T) {
   {"address": "` + policyPrefix + `aws_iam_policy.one", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": {\"Sid\": \"Only\", \"Effect\": \"Allow\", \"Action\": \"x:A\", \"Resource\": \"r\"}}"}}},
   {"address": "module.other.aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": []}"}}},
   {"address": "` + policyPrefix + `aws_iam_role.r", "type": "aws_iam_role", "change": {"after": {"name": "r"}}},
-  {"address": "` + policyPrefix + `aws_iam_policy.gone", "type": "aws_iam_policy", "change": {"after": null}}
+  {"address": "` + policyPrefix + `aws_iam_policy.gone", "type": "aws_iam_policy", "change": {"actions": ["delete"], "after": null}},
+  {"address": "` + policyPrefix + `aws_iam_policy.left", "type": "aws_iam_policy", "change": {"actions": ["forget"]}}
 ]}`
 		// editorconfig-checker-enable
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "env-a-identity.json"), []byte(body), 0o600))
@@ -220,6 +223,8 @@ func Test_readStatements(t *testing.T) {
 	for name, body := range map[string]string{
 		"plan が JSON でない":      `{`,
 		"policy が JSON でない":    `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{"}}}]}`,
+		"更新で after が null":     `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"actions": ["update"], "after": null}}]}`,
+		"消して作り直す変更で after が無い": `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"actions": ["delete", "create"]}}]}`,
 		"resource_changes が無い": `{}`,
 		"policy が文字列でない":       `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": null}}}]}`,
 		"Statement が空の配列":      `{"resource_changes": [{"address": "` + policyPrefix + `aws_iam_policy.x", "type": "aws_iam_policy", "change": {"after": {"policy": "{\"Statement\": []}"}}}]}`,
@@ -444,6 +449,18 @@ func Test_compareRow(t *testing.T) {
 		assert.Contains(t, got[1], "env-b-identity の plan の文が組と違います")
 	})
 
+	t.Run("宣言の2つの Resource が展開して同じ ARN になっても、集合として比べる", func(t *testing.T) {
+		t.Parallel()
+
+		dup := soundDeclValue(t)
+		dup.ExceptionRows = maps.Clone(dup.ExceptionRows)
+		dup.ExceptionRows["R1"] = slices.Clone(dup.ExceptionRows["R1"])
+		c := dup.ExceptionRows["R1"][0]
+		c.Resources = []string{"arn:{partition}:kms:{region}:{account_id}:key/*", "arn:aws:kms:ap-northeast-1:{account_id}:key/*"}
+		dup.ExceptionRows["R1"][0] = c
+		assert.Empty(t, compareRow(dup, plansOf(t, soundPlans(t)), keys))
+	})
+
 	t.Run("宣言に組が無ければそう出す", func(t *testing.T) {
 		t.Parallel()
 
@@ -495,12 +512,39 @@ func Test_raw(t *testing.T) {
 		assert.NotEqual(t, "null", string(deny.Condition))
 	})
 
-	t.Run("Resource が読めなければ入力の誤り", func(t *testing.T) {
-		t.Parallel()
+	for name, st := range map[string]statement{
+		"Resource が読めない":    {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`{}`)},
+		"Action が空":         {Action: json.RawMessage(`[]`), Resource: json.RawMessage(`"r"`)},
+		"Resource が空":       {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`[]`)},
+		"NotAction を併せ持つ":   {Action: json.RawMessage(`"a"`), NotAction: json.RawMessage(`"b"`), Resource: json.RawMessage(`"r"`)},
+		"NotResource を併せ持つ": {Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`"r"`), NotResource: json.RawMessage(`"s"`)},
+	} {
+		t.Run(name+"なら、組にできない入力の誤り", func(t *testing.T) {
+			t.Parallel()
 
-		_, err := raw(statement{Action: json.RawMessage(`"a"`), Resource: json.RawMessage(`{}`)}, "p")
-		require.ErrorIs(t, err, errInput)
-	})
+			_, err := raw(st, "p")
+			require.ErrorIs(t, err, errInput)
+		})
+	}
+}
+
+func Test_prefixed(t *testing.T) {
+	t.Parallel()
+
+	for r, want := range map[string]bool{
+		"arn:aws:kms:ap-northeast-1:111111111111:key/*": true,
+		"arn:aws:s3:::a-*":                          true,
+		"arn:aws:logs:*:111111111111:log-group:a-*": true,
+		"arn:*:logs:*:111111111111:log-group:a":     true,
+		"arn:aws:logs:*:111111111111:log-group:a":   false,
+		"*": false,
+		"arn:aws:kms:ap-northeast-1:111111111111:key/abcd": false,
+	} {
+		t.Run(r+" を数えるかを返す", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, want, prefixed(r))
+		})
+	}
 }
 
 func Test_observeRow(t *testing.T) {
@@ -542,6 +586,12 @@ func Test_observeRow(t *testing.T) {
 		"接頭辞の ARN を持たない": {
 			func(p map[string]map[string][]map[string]any) {
 				p["env-a-identity"][`aws_iam_policy.boundary["x"]`][0]["Resource"] = "arn:aws:sns:ap-northeast-1:111111111111:a-topic"
+			},
+			"env-a-identity の文が接頭辞の ARN を持ちません",
+		},
+		"region の欄だけが * の ARN": {
+			func(p map[string]map[string][]map[string]any) {
+				p["env-a-identity"][`aws_iam_policy.boundary["x"]`][0]["Resource"] = "arn:aws:sns:*:111111111111:a-topic"
 			},
 			"env-a-identity の文が接頭辞の ARN を持ちません",
 		},
