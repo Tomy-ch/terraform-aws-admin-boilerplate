@@ -387,7 +387,7 @@ locals {
     [for e in ["dlq-failed", "dlq-sent", "failed", "success-rate"] : "${var.name_prefix}-sec-guardduty-${e}"],
   ) : []
   # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
-  # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。
+  # Config の受けの Bucket の複製の alarm。送信元の集合が空でも置く（集合を空にする昇格で、旧い構成物を消す前に権限を外さない）。
   audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
   audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log] : []
   audit_delivery_sources      = local.object_lock_configurable ? [for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"] : []
@@ -395,8 +395,11 @@ locals {
   audit_alarm_names = local.object_lock_configurable ? concat(
     ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],
     [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}cfg-replication-${k}"],
-    flatten([for i in sort(tolist(try(var.audit_evidence_sources.guardduty_finding_account_ids, []))) : [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-${i}-${k}"]]),
   ) : []
+  # GuardDuty の複製の alarm は finding の所属アカウントごとに在り、その集合は両方の root が同じ共有の一覧から同じ昇格で読む。
+  # 所属アカウントを外す昇格で旧い alarm を消す前に権限を外さないよう、名前の接頭辞の pattern で書く（例外表の L2）。送信元の
+  # 集合が空でも置く。
+  audit_alarm_patterns                   = local.object_lock_configurable ? ["${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-*"] : []
   workload_log_group_names               = concat(local.security_log_group_names, local.audit_log_group_names)
   workload_log_group_arns                = flatten([for n in local.workload_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
   workload_metric_filter_log_group_arns  = flatten([for n in local.security_log_group_names : ["${local.logs_arn_prefix}:log-group:${n}", "${local.logs_arn_prefix}:log-group:${n}:*"]])
@@ -404,7 +407,7 @@ locals {
   workload_log_delivery_destination_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery-destination:${n}"]
   # delivery の ID は作成で AWS が採る（例外表の L1）。配送を持つ env の provider の region だけに置く。
   workload_log_delivery_id_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery:*"]
-  workload_alarm_arns           = [for n in concat(local.security_alarm_names, local.audit_alarm_names) : "${local.alarm_arn_prefix}:${n}"]
+  workload_alarm_arns           = [for n in concat(local.security_alarm_names, local.audit_alarm_names, local.audit_alarm_patterns) : "${local.alarm_arn_prefix}:${n}"]
   object_lock_configurable      = var.env == "log-archive"
   storage_read_statements = concat(
     [for st in [
