@@ -50,13 +50,13 @@ call_rule(r) if {
 		is_string(r[k])
 		r[k] != ""
 	}
-	not contains(r.call, ".")
-	not contains(r.input, ".")
+	hcl_identifier(r.call)
+	hcl_identifier(r.input)
 	parts := split(r.value, ".")
 	count(parts) >= 2
 	parts[0] == "var"
-	every p in parts {
-		p != ""
+	every p in array.slice(parts, 1, count(parts)) {
+		hcl_identifier(p)
 	}
 }
 
@@ -216,3 +216,6 @@ passes_value(b, r) if {
 	e := hcl.direct_attr(hcl.scope_of(b), r.input)
 	hcl.address_of(e) == r.value
 }
+
+# hcl_identifier は、HCL の識別子（Unicode の文字か _ で始まり、文字・数字・_・- が続く）かを返す。
+hcl_identifier(s) if regex.match(`^[\p{L}_][\p{L}\p{N}_-]*$`, s)

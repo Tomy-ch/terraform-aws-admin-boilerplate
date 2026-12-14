@@ -310,6 +310,8 @@ test_RO001_deny_call_rule_shapes if {
 		object.union(call_rule_decl, {"value": "var..grant"}),
 		object.union(call_rule_decl, {"call": "module.s3"}),
 		object.union(call_rule_decl, {"input": "a.b"}),
+		object.union(call_rule_decl, {"value": "var.service[0].grant"}),
+		object.union(call_rule_decl, {"value": "var.a b"}),
 		object.union(call_rule_decl, {"resource": "aws_s3_bucket.this"}),
 	] {
 		count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [r]), "RO001")) == 1
@@ -354,4 +356,9 @@ test_RO004_deny_resource_written_as_var if {
 	r := {"module": "m", "resource": "var.wait", "after": "var.wait", "adr": "docs/adr/x.md"}
 	some m in with_id(denies(fx("RO004_allow_var_after"), ["m/main.tf"], [r]), "RO004")
 	contains(m, "resource var.wait が 0 件です")
+}
+
+test_RO001_allow_call_rule_unicode_names if {
+	r := object.union(call_rule_decl, {"input": "付与", "value": "var.付与"})
+	count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [r]), "RO001")) == 0
 }
