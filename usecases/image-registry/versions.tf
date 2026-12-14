@@ -5,6 +5,9 @@ terraform {
     aws = {
       source  = "hashicorp/aws"
       version = ">= 6.68.0, < 7.0.0"
+
+      # 共有鍵（鍵・Key Policy・alias）だけを作る provider（image-registry/ADR-0201 決定4）。
+      configuration_aliases = [aws.shared_key]
     }
   }
 }

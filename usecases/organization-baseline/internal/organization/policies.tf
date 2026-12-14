@@ -800,6 +800,14 @@ resource "aws_organizations_policy_attachment" "this" {
   target_id = each.value.target_id
 
   depends_on = [aws_guardduty_organization_admin_account.this, aws_inspector2_delegated_admin_account.this]
+
+  lifecycle {
+    # 付けは、CI の role に付け外しの権限が付いた後に作る（deployment-identity/ADR-0201 決定4）。
+    precondition {
+      condition     = var.policy_attach_role_arn != ""
+      error_message = "policy_attach_role_arn が空です。"
+    }
+  }
 }
 
 # GuardDuty の policy が管理アカウントで GuardDuty を有効にする前提の role（organization-baseline/ADR-0101 決定14）。
@@ -818,6 +826,14 @@ resource "aws_organizations_policy_attachment" "management" {
   target_id = aws_organizations_organization.this.master_account_id
 
   depends_on = [aws_iam_service_linked_role.guardduty, aws_guardduty_organization_admin_account.this]
+
+  lifecycle {
+    # 付けは、CI の role に付け外しの権限が付いた後に作る（deployment-identity/ADR-0201 決定4）。
+    precondition {
+      condition     = var.policy_attach_role_arn != ""
+      error_message = "policy_attach_role_arn が空です。"
+    }
+  }
 }
 
 # 広げても PolicyStaging に残る付けの、広げる前の address。

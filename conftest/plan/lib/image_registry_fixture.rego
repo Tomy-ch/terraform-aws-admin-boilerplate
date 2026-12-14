@@ -175,6 +175,13 @@ resources(shape) := [
 		"computed": {"id": key_id, "key_id": key_id},
 		"unwritten": {},
 	},
+	{
+		"address": sprintf("%s.aws_kms_alias.this", [kms_module]),
+		"type": "aws_kms_alias",
+		"written": {"name": "alias/tabp-dev-ecr"},
+		"computed": {"arn": sprintf("arn:aws:kms:ap-northeast-1:%s:alias/tabp-dev-ecr", [account]), "id": "alias/tabp-dev-ecr", "target_key_id": key_id, "target_key_arn": key_arn},
+		"unwritten": {"name_prefix": ""},
+	},
 ]
 
 # 作成では computed な値が決まらず、書かない欄は null で出る。
