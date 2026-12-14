@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -406,6 +407,70 @@ func svcPolicyUpdateStream(t *testing.T) string {
 		retryHook("apply_errored", svcRoleAdr, "create"),
 		retryDiag(t, svcRoleAdr, svcSDKDeny),
 	}, "\n") + "\n"
+}
+
+const (
+	svcBackendRoleAdr     = retryModule + `aws_iam_role.service["backend"]`
+	svcBackendBoundaryAdr = retryModule + `aws_iam_policy.service_boundary["backend"]`
+	svcBackendRoleName    = "tabp-log-archive-ci-service-backend"
+	svcBackendRoleARN     = "arn:aws:iam::123456789012:role/" + svcBackendRoleName
+	svcParamAdr           = retryModule + "aws_ssm_parameter.service_contract[0]"
+)
+
+// svcBackendRoleRC は、backend の役割の role の作成です。boundary が空なら、初回の plan のように未確定にする。
+func svcBackendRoleRC(boundary string) map[string]any {
+	rc := svcRoleRC(boundary)
+	rc["address"] = svcBackendRoleAdr
+	rc["change"].(map[string]any)["after"].(map[string]any)["name"] = svcBackendRoleName
+	return rc
+}
+
+// svcParamRC は、払い出しの契約の parameter の変更です。
+func svcParamRC(actions []string) map[string]any {
+	before := map[string]any{"id": "p", "name": "/x", "value": "a", "tier": "Standard", "tags": map[string]any{"k": "v"}, "rule": []any{map[string]any{"days": 1.0}}}
+	after := map[string]any{"id": "p", "name": "/x", "value": "b", "tier": "Standard", "tags": map[string]any{"k": "v"}, "rule": []any{map[string]any{"days": 1.0}}}
+	return retryRC(svcParamAdr, "aws_ssm_parameter", actions, before, after, map[string]any{})
+}
+
+// svcTwoRoles は、plan と backend の2つの役割の role を、それぞれの boundary を付けて作り、2つとも拒まれる初回の plan と
+// apply の stream です。
+func svcTwoRoles(t *testing.T) (string, string) {
+	t.Helper()
+	doc := svcDoc(t, svcRoleARN, svcBoundaryARN, map[string]any{"Sid": "CreateServiceBackendRole", "Effect": "Allow",
+		"Action": []string{"iam:CreateRole", "iam:PutRolePermissionsBoundary"}, "Resource": svcBackendRoleARN,
+		"Condition": map[string]any{"StringEquals": map[string]any{"iam:PermissionsBoundary": svcOtherARN}}})
+	plan := svcFirstPlan(t, "",
+		retryRC(svcPolicyAdr, managedPolicyType, []string{"create"}, nil, map[string]any{"name": "service", "policy": doc}, map[string]any{"arn": true, "id": true}),
+		retryRC(svcAttachAdr, attachmentType, []string{"create"}, nil, map[string]any{"role": retryProfile}, map[string]any{"policy_arn": true, "id": true}),
+		retryRC(svcBoundaryAdr, managedPolicyType, []string{"create"}, nil, map[string]any{"name": "boundary", "policy": "{}"}, map[string]any{"arn": true, "id": true}),
+		retryRC(svcBackendBoundaryAdr, managedPolicyType, []string{"create"}, nil, map[string]any{"name": "backend", "policy": "{}"}, map[string]any{"arn": true, "id": true}),
+		svcRoleRC(""),
+		svcBackendRoleRC(""),
+	)
+	backendDeny := strings.ReplaceAll(svcSDKDeny, svcRoleName, svcBackendRoleName)
+	stream := strings.Join([]string{
+		retryHookID(svcPolicyAdr, svcPolicyARN),
+		retryHookID(svcAttachAdr, retryProfile+"-20261214"),
+		retryHookID(svcBoundaryAdr, svcBoundaryARN),
+		retryHookID(svcBackendBoundaryAdr, svcOtherARN),
+		retryHook("apply_start", svcRoleAdr, "create"),
+		retryHook("apply_start", svcBackendRoleAdr, "create"),
+		retryHook("apply_errored", svcRoleAdr, "create"),
+		retryHook("apply_errored", svcBackendRoleAdr, "create"),
+		retryDiag(t, svcRoleAdr, svcSDKDeny),
+		retryDiag(t, svcBackendRoleAdr, backendDeny),
+	}, "\n") + "\n"
+	return plan, stream
+}
+
+// svcTwoRolesPrior は、svcTwoRoles の2回目の plan の prior_state です。backend の boundary の ARN が backend。
+func svcTwoRolesPrior(t *testing.T, backend string) []any {
+	t.Helper()
+	var plan map[string]any
+	first, _ := svcTwoRoles(t)
+	require.NoError(t, json.Unmarshal([]byte(first), &plan))
+	doc := plan["resource_changes"].([]any)[0].(map[string]any)["change"].(map[string]any)["after"].(map[string]any)["policy"].(string)
+	return append(svcSecondPrior(t, doc, svcBoundaryARN), retryRes(svcBackendBoundaryAdr, managedPolicyType, map[string]any{"arn": backend}))
 }
 
 // retryRemote は、ls-remote の応答です。
@@ -1710,6 +1775,30 @@ func Test_retryDenialOf(t *testing.T) {
 		assert.Equal(t, "拒まれた resource が、拒まれた操作に当たる作成ではありません", reason)
 	})
 
+	t.Run("拒まれた作成の resource の型だけが Action に対応しなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		q := retryParsePlan(t, svcFirstPlan(t, svcDoc(t, svcRoleARN, svcBoundaryARN)))
+		require.Equal(t, svcRoleAdr, q.ResourceChanges[3].Address)
+		q.ResourceChanges[3].Type = attachmentType
+		_, reason := retryDenialOf(q, q.state(), ev, retryProfile, grants, deny)
+		assert.Equal(t, "拒まれた resource が、拒まれた操作に当たる作成ではありません", reason)
+	})
+
+	t.Run("Allow を足す変更が先にあっても、別の変更の前の本文が既に要求を許していれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		others := append(slices.Clone(grants), retryGrant{Kind: grantInline, Address: retryInlineAdr, Role: retryProfile, Done: 1,
+			Before: svcDoc(t, svcRoleARN, svcBoundaryARN), After: svcDoc(t, svcRoleARN, svcBoundaryARN)})
+		_, reason := retryDenialOf(p, p.state(), ev, retryProfile, others, deny)
+		assert.Equal(t, "拒まれた操作は、権限の変更の前から許されています", reason)
+	})
+
+	t.Run("Allow を足す変更が先にあっても、別の変更の前の本文を評価できなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		others := append(slices.Clone(grants), retryGrant{Kind: grantInline, Address: retryInlineAdr, Role: retryProfile, Done: 1, Before: "{", After: svcKeysDoc(t)})
+		_, reason := retryDenialOf(p, p.state(), ev, retryProfile, others, deny)
+		assert.Equal(t, "変更前の policy の許可を評価できません", reason)
+	})
+
 	t.Run("Allow を足す変更が無ければ理由を返す", func(t *testing.T) {
 		t.Parallel()
 		_, reason := retryDenialOf(p, p.state(), ev, retryProfile, nil, deny)
@@ -1828,6 +1917,9 @@ func Test_retryNotAllowedBefore(t *testing.T) {
 	assert.Empty(t, retryNotAllowedBefore([]retryGrant{{Before: ""}, {Before: svcKeysDoc(t)}}, req))
 	assert.Equal(t, "拒まれた操作は、権限の変更の前から許されています", retryNotAllowedBefore([]retryGrant{{Before: svcDoc(t, svcRoleARN, svcBoundaryARN)}}, req))
 	assert.Equal(t, "変更前の policy の許可を評価できません", retryNotAllowedBefore([]retryGrant{{Before: "{"}}, req))
+	assert.Equal(t, "拒まれた操作は、権限の変更の前から許されています", retryNotAllowedBefore([]retryGrant{{Before: ""}, {Before: svcDoc(t, svcRoleARN, svcBoundaryARN)}}, req),
+		"先の変更が許さなくても、後の変更の前の本文を評価する")
+	assert.Equal(t, "変更前の policy の許可を評価できません", retryNotAllowedBefore([]retryGrant{{Before: ""}, {Before: "{"}}, req))
 }
 
 func Test_retryPending(t *testing.T) {
@@ -2138,6 +2230,29 @@ func Test_policyTraversal(t *testing.T) {
 func Test_retryPolicyRef(t *testing.T) {
 	t.Parallel()
 	p := retryParsePlan(t, retryFirstPlan(t))
+
+	t.Run("HCL で直接の参照を確かめられる例でも、構成の参照だけが曖昧なら決められない", func(t *testing.T) {
+		t.Parallel()
+		_, ok := retryPolicyRef(p, retryAttachAdr, "policy_arn")
+		require.True(t, ok, "変える前は決まる")
+		_, ok = retryPolicyRef(p, svcRoleAdr, "permissions_boundary")
+		require.True(t, ok, "変える前は決まる")
+		attach := `"aws_iam_policy.audit_evidence_read[0].arn","aws_iam_policy.audit_evidence_read"`
+		boundary := `"aws_iam_policy.service_boundary","each.key"`
+		for name, c := range map[string]struct{ old, new, address, attr string }{
+			"同じ resource の別の index が並ぶ":  {attach, `"aws_iam_policy.audit_evidence_read[0].arn","aws_iam_policy.audit_evidence_read[1].arn","aws_iam_policy.audit_evidence_read"`, retryAttachAdr, "policy_arn"},
+			"別の管理 policy の resource が並ぶ": {attach, attach + `,"aws_iam_policy.other"`, retryAttachAdr, "policy_arn"},
+			"var の参照が混じる":                {attach, attach + `,"var.x"`, retryAttachAdr, "policy_arn"},
+			"each.key と固定の index が並ぶ":    {boundary, `"aws_iam_policy.service_boundary[\"plan\"]",` + boundary, svcRoleAdr, "permissions_boundary"},
+			"each.value が混じる":            {boundary, boundary + `,"each.value"`, svcRoleAdr, "permissions_boundary"},
+		} {
+			raw := retryFirstPlan(t)
+			changed := strings.Replace(raw, c.old, c.new, 1)
+			require.NotEqual(t, raw, changed, name)
+			_, ok := retryPolicyRef(retryParsePlan(t, changed), c.address, c.attr)
+			assert.False(t, ok, name)
+		}
+	})
 
 	t.Run("HCL の式が each.key に関数を掛けていれば、構成の参照が同じでも決められない", func(t *testing.T) {
 		t.Parallel()
@@ -2647,6 +2762,42 @@ func Test_retryPlanCheck_service(t *testing.T) {
 		})
 	}
 
+	t.Run("2つの role の作成が拒まれれば2件とも根拠に残し、2件とも残る2回目の plan を通す", func(t *testing.T) {
+		t.Parallel()
+		p1, stream := svcTwoRoles(t)
+		ev := retryEvidenceOf(t, p1, stream)
+		require.Len(t, ev.Denials, 2)
+		assert.ElementsMatch(t, []string{svcRoleAdr, svcBackendRoleAdr}, []string{ev.Denials[0].Address, ev.Denials[1].Address})
+		second := svcSecondPlan(t, []any{svcRoleRC(svcBoundaryARN), svcBackendRoleRC(svcOtherARN)}, svcTwoRolesPrior(t, svcOtherARN))
+		assert.Empty(t, retryPlanCheck([]byte(p1), []byte(second), ev, retrySourceDir(t)))
+	})
+
+	t.Run("2件目の拒否の boundary だけが state で違えば、その role を書き込まない2回目の plan でも理由を返す", func(t *testing.T) {
+		t.Parallel()
+		p1, stream := svcTwoRoles(t)
+		ev := retryEvidenceOf(t, p1, stream)
+		second := svcSecondPlan(t, []any{svcRoleRC(svcBoundaryARN)}, svcTwoRolesPrior(t, svcBoundaryARN+"-x"))
+		assert.Equal(t, "条件の値の管理 policy の ARN が、state と初回の apply の記録で違います", retryPlanCheck([]byte(p1), []byte(second), ev, retrySourceDir(t)))
+	})
+
+	t.Run("着手されなかった更新は2回目の plan で書き込め、開始の記録だけがあれば書き込ませない", func(t *testing.T) {
+		t.Parallel()
+		update := svcParamRC([]string{"update"})
+		var plan map[string]any
+		require.NoError(t, json.Unmarshal(first, &plan))
+		plan["resource_changes"] = append(plan["resource_changes"].([]any), update)
+		p1 := retryJSON(t, plan)
+		second := svcSecondPlan(t, []any{svcRoleRC(svcBoundaryARN), svcParamRC([]string{"update"})}, nil)
+
+		untouched := retryEvidenceOf(t, p1, svcStream(t))
+		assert.Contains(t, untouched.Pending, svcParamAdr)
+		assert.Empty(t, retryPlanCheck([]byte(p1), []byte(second), untouched, retrySourceDir(t)))
+
+		started := retryEvidenceOf(t, p1, retryHook("apply_start", svcParamAdr, "update")+"\n"+svcStream(t))
+		assert.NotContains(t, started.Pending, svcParamAdr)
+		assert.Equal(t, "2回目の plan の変更が初回に完了していない作成と更新に限られません", retryPlanCheck([]byte(p1), []byte(second), started, retrySourceDir(t)))
+	})
+
 	t.Run("付いている管理 policy の本文の更新では、更新後の本文が state にあれば空", func(t *testing.T) {
 		t.Parallel()
 		p1 := svcPolicyUpdatePlan(t, svcKeysDoc(t), doc)
@@ -2667,6 +2818,34 @@ func Test_retryAllowInEffect(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, retryAllowInEffect(state, ev))
 	})
+
+	t.Run("Allow を足した変更の後に並ぶ別の変更の前の本文が既に要求を許していれば理由を返す", func(t *testing.T) {
+		t.Parallel()
+		e := ev
+		e.Grants = append(slices.Clone(ev.Grants), retryGrant{Kind: grantInline, Address: "x", Before: svcDoc(t, svcRoleARN, svcBoundaryARN)})
+		e.Pending = append(slices.Clone(ev.Pending), "x")
+		assert.Equal(t, "拒まれた操作は、権限の変更の前から許されています", retryAllowInEffect(state, e))
+	})
+
+	t.Run("Allow を足した変更の後に並ぶ別の変更の前の本文を評価できなければ理由を返す", func(t *testing.T) {
+		t.Parallel()
+		e := ev
+		e.Grants = append(slices.Clone(ev.Grants), retryGrant{Kind: grantInline, Address: "x", Before: "{"})
+		e.Pending = append(slices.Clone(ev.Pending), "x")
+		assert.Equal(t, "変更前の policy の許可を評価できません", retryAllowInEffect(state, e))
+	})
+
+	for name, created := range map[string]map[string]string{
+		"作成の記録に条件の値の管理 policy が無ければ理由を返す":      {svcPolicyAdr: svcPolicyARN},
+		"作成の記録の条件の値の管理 policy の ARN が違えば理由を返す": {svcPolicyAdr: svcPolicyARN, svcBoundaryAdr: svcOtherARN},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			e := ev
+			e.Created = created
+			assert.Equal(t, "条件の値の管理 policy の ARN が、state と初回の apply の記録で違います", retryAllowInEffect(state, e))
+		})
+	}
 
 	t.Run("拒否が結ぶ変更の記録が無ければ理由を返す", func(t *testing.T) {
 		t.Parallel()
@@ -2920,6 +3099,20 @@ func Test_retryValuesKept(t *testing.T) {
 	t.Run("構成に resource が無ければ理由を返す", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, "書き込む resource の構成を初回の plan から読めません", retryValuesKept(retryPlan{}, retryEvidence{}, nil, first, first))
+	})
+
+	t.Run("初回に未確定だった boundary は、作成の記録だけが欠けるか違っても理由を返す", func(t *testing.T) {
+		t.Parallel()
+		sp1 := retryParsePlan(t, svcFirstPlan(t, svcDoc(t, svcRoleARN, svcBoundaryARN)))
+		sp2 := retryParsePlan(t, svcSecondPlan(t, nil, nil))
+		rc1, _ := sp1.change(svcRoleAdr)
+		rc2, _ := sp2.change(svcRoleAdr)
+		state := sp2.state()
+		assert.Empty(t, retryValuesKept(sp1, retryEvidence{Created: map[string]string{svcBoundaryAdr: svcBoundaryARN}}, state, rc1, rc2))
+		for _, created := range []map[string]string{{}, {svcBoundaryAdr: svcOtherARN}} {
+			assert.Equal(t, "初回に決まっていなかった値を、初回の参照と apply の記録に照らせません",
+				retryValuesKept(sp1, retryEvidence{Created: created}, state, rc1, rc2))
+		}
 	})
 
 	t.Run("構成の resource の式が null なら、未確定を許さず理由を返す", func(t *testing.T) {
