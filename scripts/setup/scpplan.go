@@ -16,6 +16,7 @@ const (
 	reasonNotYet         = "存在しない名前を名指して何も変えない形は在りうるが、一覧に要求をまだ足していない。拒否は試していない"
 	reasonKMSKey         = "kms:ResourceAliases の条件に当たる alias の付いた鍵が要り、仮の鍵を作る要求は何かを変える。広げた後も実環境では確かめず、PLAN-ORG-12 と Unit Test の文の完全一致だけが見る（security-tooling/ADR-0201）"
 	reasonAlias          = "kms:DeleteAlias と kms:UpdateAlias は alias と鍵の両方の resource を要し、存在しない alias への要求は鍵の ARN を持たない。広げた後も実環境では確かめず、PLAN-ORG-12 と Unit Test の文の完全一致だけが見る（security-tooling/ADR-0201）"
+	reasonDefaultVpc     = "拒まれなければ既定の VPC か既定の subnet を作る（作成）。文の形は PLAN-ORG-09 と Unit Test の文の完全一致が見る（account-baseline/ADR-0201 決定7）"
 	reasonQueue          = "守る queue はまだ無く、存在しない queue への要求が SCP の評価まで届くことを確かめていない。届かなければ、拒否でない応答を拒否の欠落と読み違える。文の形は PLAN-ORG-12 と Unit Test の文の完全一致が、sts:AssumeRoot の回復の Action を root のセッションに拒まないことは PLAN-ORG-04 が見る（security-tooling/ADR-0201）"
 	reasonGDStop         = "deny-guardduty-stop の DenyGuardDutyStop も同じ Action を拒み、拒否の出どころを見分けられない"
 	reasonRoleRest       = "ほかの iam:Delete* の Action（DeleteRole・DeleteRolePermissionsBoundary など）は、role が在れば消すか外すので打たない"
@@ -409,6 +410,7 @@ var scpProbePlan = scpPlan{
 		{baselineStopPolicy, "DenyBaselineStop", []string{"ec2:ModifyVpcBlockPublicAccessOptions"}, ec2DeniedQuote},
 		{baselineStopPolicy, "DenyBaselineStop", []string{"iam:CreateAccountAlias"}, "今の alias と同じ名前で打ったときに何も変えないことを、公式の文書で確かめられない（IAM API Reference の CreateAccountAlias は EntityAlreadyExists を「already exists」の一般の文で述べるだけである）"},
 		{baselineStopPolicy, "DenyBaselineStop", []string{"ssm:ResetServiceSetting"}, "拒まれなければ既定へ戻す。公開共有の既定は Enable である（既定へ戻す）"},
+		{baselineStopPolicy, "DenyDefaultVpcCreation", []string{"ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"}, reasonDefaultVpc},
 	},
 		governanceRoleReasons("DenyBreakGlassRoleChange", false),
 		governanceRoleReasons("DenyStackSetsExecutionRoleChange", true),
@@ -427,6 +429,7 @@ var scpProbePlan = scpPlan{
 		{detectionPolicy, "DenyGuardDutyNotificationKeyChange", reasonKMSKey},
 		{detectionPolicy, "DenyGuardDutyNotificationAliasChange", reasonAlias},
 		{"deny-leave-and-close", "DenyLeaveOrganizationAndCloseAccount", "拒まれなければアカウントを閉じるか、組織から離れる"},
+		{baselineStopPolicy, "DenyDefaultVpcCreation", reasonDefaultVpc},
 		{"deny-bootstrap-role", "DenyOrganizationAccountAccessRole", "Condition の主体（OrganizationAccountAccessRole と立ち上げの読み取りの role）にだけ当たり、試しの主体（break-glass の role）は当たらない"},
 		{"deny-state-write", "DenyStateWriteExceptCi", "例外が break-glass の role を含み、試しの主体では拒否を見られない"},
 		{governancePolicy, "DenyIdentityCenterRoleChange", reasonIdentityCenter},

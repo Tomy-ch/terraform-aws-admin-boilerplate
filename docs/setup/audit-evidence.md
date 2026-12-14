@@ -2,18 +2,18 @@
 
 ## 1. 設定の概要
 
-log-archive のアカウントの証跡の保管庫と Config の受けの Bucket（[`usecases/audit-evidence/README.md`](../../usecases/audit-evidence/README.md)）は、log-archive の workload root（`env/log-archive`）を CI が apply して作る。人が行うのは、Plan と Unit Test が見られない実 API の応答の確認と、受けの Bucket から保管庫への複製に失敗した版を運ぶ job の作成である。確認は、書き手（組織の trail と Config）が配信を始める前と後に1回ずつ行う。job は複製の失敗の alarm が鳴ったときに作る。
+log-archive のアカウントの証跡の保管庫と Config の受けの Bucket（[`usecases/audit-evidence/README.md`](../../usecases/audit-evidence/README.md)）は、log-archive の workload root（`env/log-archive`）を CI が apply して作る。人が行うのは、Plan と Unit Test が見られない実 API の応答の確認と、受けの Bucket から保管庫への複製に失敗した版を運ぶ job（4）と、GuardDuty の複製の状態を持たない版を運ぶ job（5）の作成である。確認は、書き手（組織の trail と Config）が配信を始める前と後に1回ずつ行う。4 の job は複製の失敗の alarm が鳴ったときに、5 の job は複製のルールが無い間に届いた版や、finding のアカウントを外す前に複製の状態を持たない版が見つかったときに作る。
 
 | 実施者 | 担当 |
 | --- | --- |
 | リポジトリの管理者 | 書き手の前と後の確認、結果の Pull Request への記録 |
-| break-glass の資格情報を持つ人 | 複製に失敗した版を運ぶ job の作成（4） |
+| break-glass の資格情報を持つ人 | 複製に失敗した版を運ぶ job の作成（4）、複製の状態を持たない GuardDuty の版を運ぶ job の作成（5） |
 
 前提:
 
 - log-archive の workload root が apply されていること
 - 手元の端末に、IAM Identity Center の `<project>-read-only` の permission set の profile が、管理アカウントと log-archive のアカウントの2つ在ること。管理アカウントの profile は [`organization-baseline.md`](organization-baseline.md) の 3.12 で作る。log-archive の profile は、`aws configure sso` を管理アカウントと同じ SSO の session で実行し、アカウントに log-archive、role に `<project>-read-only` を選んで作る
-- この手順書の make の入口は、4 の job の作成を除いて読み取りだけである。どれも profile（`PROFILE`）を受け、region を log-archive の workload root の provider の region から読む
+- この手順書の make の入口は、4 と 5 の job の作成を除いて読み取りだけである。どれも profile（`PROFILE`）を受け、region を log-archive の workload root の provider の region から読む
 
 ## 2. 書き手の前の確認
 
@@ -32,9 +32,9 @@ log-archive のアカウントの証跡の保管庫と Config の受けの Bucke
    - `env/log-archive/main.tf` の `audit_evidence_writers` が `guardduty` を持てば、GuardDuty の受けの Bucket（`<project>-log-archive-audit-gd-<アカウント ID>-<region>-an`）について、行の頭に `GuardDuty の` を付けて次も出す（持たなければ、確かめていないと1行出す）
      - Object Lock が有効でないこと
      - Bucket Policy の文の Sid と Effect が、`usecases/audit-evidence/internal/landing/policy.tf` の TLS・書き込み・削除の Deny、folder を書く role の Deny、GuardDuty の文とちょうど一致すること
-     - 複製のルールが、管理アカウントが共有するアカウントの ID の一覧の全アカウント（finding のアカウント）ごとの `guardduty-to-vault-<アカウント>` とちょうど一致し、どれも Enabled で、送り先が保管庫であること
+     - 複製のルールが、管理アカウントが共有するアカウントの ID の一覧と管理アカウントから、`env/log-archive/main.tf` の `guardduty_retired_envs` の env を除いたアカウント（finding のアカウント）ごとの `guardduty-to-vault-<アカウント>` とちょうど一致し、どれも Enabled で、送り先が保管庫であること。`guardduty_retired_envs` が委任管理者の env か、一覧に無い env を含めば、受けの Bucket を読む前に 1 で止まる
      - finding のアカウントごとの複製の失敗と滞りの alarm（`<project>-log-archive-audit-gd-replication-<アカウント>-failed`・`-delayed`）が、Config の受けの Bucket と同じ形であること
-     - 受けの Bucket の `AWSLogs/` の直下のアカウントの prefix が、どれも Enabled で保管庫へ送る複製のルールに運ばれること（ルールの無いアカウントの finding は、保管庫に入らないまま受けの Bucket の失効で消えうる。この件数から、既に消えた版は分からない）
+     - 受けの Bucket の `AWSLogs/` の直下のアカウントの prefix が、どれも Enabled で保管庫へ送る複製のルールに運ばれること（ルールの無いアカウントの finding は、保管庫に入らないまま受けの Bucket の失効で消えうる。この件数から、既に消えた版は分からない）。`guardduty_retired_envs` の env のアカウントの prefix は数えず、その件数を別の行に出す（6 の手順1 が版を照らしている）
      - `guardduty` の `detectors` のリージョンごとに、folder（`AWSLogs/<委任管理者のアカウント>/GuardDuty/<リージョン>/`）が 0 byte で在ること。委任管理者のアカウントは、`account_id` が引く env を、管理アカウントが共有するアカウントの ID の一覧で引く（組織の読み取りと、その一覧の読み取りを使う）
 
    ```sh
@@ -106,7 +106,7 @@ job を作るには、log-archive のアカウントで `s3:CreateJob` と、Bat
 
 job は完了の report を保存しないので、版ごとの失敗の理由は残らない。失敗した task が在れば、原因を CloudTrail と複製の metrics から探し、直してから 2 からやり直す。job の ID の12桁の数字の並びは出力で伏せられうる。
 
-GuardDuty の受けの Bucket の複製の失敗（alarm `<project>-log-archive-audit-gd-replication-<アカウント>-failed`）も、同じ手順で行う。Batch Replication の role は `<project>-log-archive-audit-gd-batch-replication`、複製のルールは finding のアカウントごとの `guardduty-to-vault-<アカウント>` で、入口は次の2つである。
+GuardDuty の受けの Bucket の複製の失敗（alarm `<project>-log-archive-audit-gd-replication-<アカウント>-failed`）も、同じ手順で行う。Batch Replication の role は `<project>-log-archive-audit-gd-batch-replication`、複製のルールは finding のアカウント（`guardduty_retired_envs` の env を除く）ごとの `guardduty-to-vault-<アカウント>` で、入口は次の2つである。
 
 ```sh
 make setup-audit-evidence-guardduty-replication-retry PROFILE=<log-archive の break-glass の role の profile>
@@ -118,7 +118,7 @@ make setup-audit-evidence-guardduty-replication-retry-check PROFILE=<log-archive
 GuardDuty の受けの Bucket に、その prefix を運ぶ複製のルールが無い間に届いた finding の版は、複製の状態を持たない。複製の状態が `PENDING`・`FAILED` の版と違い、受けの Bucket の lifecycle の失効・削除が保留されないので、運ぶ前に消えうる（[audit-evidence/ADR-0106](../../usecases/audit-evidence/docs/adr/0106-config-landing-bucket-and-replication.md) 決定5・8）。2 の確認がルールの無い prefix を数えたとき、そのアカウントのルールを足す変更を log-archive に昇格してから行う。権限と profile は 4 と同じである。
 
 1. そのアカウントの複製のルールを足す変更が log-archive に昇格していることを、2 の確認（ルールの無い prefix が0件）で確かめる。ルールに当たらない版は、job の manifest に入らない
-2. log-archive の break-glass の role の profile で job を作る。入口は、資格情報が log-archive の `<project>-break-glass` の role のセッションであることと、4 の 2 と同じ確かめの後、finding のアカウントの prefix の下の 0 byte を超える版を現行・非現行ともに列挙し、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・複製の状態を出す。列挙か状態の読み取りが落ちるか、複製の状態を持たない版（候補）が無ければ、job を作らずに終わる。候補が在れば、作る job を示し、project の名前の打ち込みを受けて、候補の key と version ID を `tmp/setup/<受けの Bucket の名前>-backfill-candidates.json` に残してから作る。残せなければ job を作らない
+2. log-archive の break-glass の role の profile で job を作る。入口は、資格情報が log-archive の `<project>-break-glass` の role のセッションであることと、4 の 2 と同じ確かめの後、finding のアカウントごとの複製のルールの prefix（`AWSLogs/<アカウント>/GuardDuty/`）の下の版を、0 byte の版（委任管理者の folder を含む）も含め、現行・非現行ともに終わりまで列挙し、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・大きさ・複製の状態を出す。delete marker と、どのルールの prefix にも当たらない key（ちょうど `AWSLogs/` や、外した env のアカウントの prefix）は列挙しない。列挙か状態の読み取りが落ちるか、複製の状態を持たない版（候補）が無ければ、job を作らずに終わる。候補が在れば、作る job を示し、project の名前の打ち込みを受けて、候補の key と version ID を `tmp/setup/<受けの Bucket の名前>-backfill-candidates.json` に残してから作る。残せなければ job を作らない
 
    ```sh
    make setup-audit-evidence-guardduty-replication-backfill PROFILE=<log-archive の break-glass の role の profile>
@@ -131,4 +131,29 @@ GuardDuty の受けの Bucket に、その prefix を運ぶ複製のルールが
    make setup-audit-evidence-guardduty-replication-backfill-check PROFILE=<log-archive の read-only の profile>
    ```
 
-4. 2 で出した版の一覧と、3 の `✅`・`❌` の行を issue か Pull Request に記録する。非現行の版の結果は、2 で非現行だった版の key と version ID の行を使う。2 の前に消えた版は、どちらの入口にも出ない。消えたことが分かった版は、その旨を記録する
+4. 2 で出した版の一覧と、3 の `✅`・`❌` の行を issue か Pull Request に記録する。2 の一覧の複製の状態が `NONE` の行が候補で、3 はその組ごとに1組の `✅`・`❌` を出す。0 byte の版も、現行・非現行を問わずほかの版と同じく1組として照らす。非現行の版の結果は、2 で非現行だった版の key と version ID の行を使う。2 の前に消えた版は、どちらの入口にも出ない。消えたことが分かった版は、その旨を記録する
+
+## 6. GuardDuty の finding のアカウントを外す
+
+GuardDuty の finding の所属アカウントから env を外すとき（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定15）、log-archive の2つの root の `guardduty_retired_envs` に、workload root（`env/log-archive/main.tf`）、identity root（`env/log-archive/identity/main.tf`）の順に env を足す。identity root の一覧は workload root の一覧の部分集合でなければならず、委任管理者の env（security）はどちらにも置けない（`make root-check` の `RT303`）。この一覧は、稼働中のメンバーの監査を止める入口でも、組織からアカウントを外す入口でもない。
+
+外す env のアカウントの prefix の下に、複製の状態を持たない版（0 byte の版を含む）が在るときは、外す前に、`setup-audit-evidence-guardduty-retire-drain-check`、`setup-audit-evidence-guardduty-replication-backfill`、`setup-audit-evidence-guardduty-replication-backfill-check`、`setup-audit-evidence-guardduty-retire-drain-check`（同じ `ENV`）の順に回収して照らす。2つ目と3つ目は 5 の手順2・3 で、外す env の複製のルールが在る間に行う。3つ目は、2つ目がこの回の job を作ったときだけ行う（2つ目が候補0件で job を作らずに終わったときに3つ目を行うと、同じ checkout に残る前の回の記録を照らす）。2つ目が候補0件で終わり、1つ目で状態を持たなかった版が見えなくなっていれば、その版は回収を確かめられなかったものとして記録する。3つ目の結果は全部の候補について残し、外す env のアカウントの prefix の候補に確かめられなかったものが在れば、最後の確認の結果にかかわらず次へ進めない。
+
+管理アカウントが共有するアカウントの ID の一覧の、外す env とその ID の対応は、手順4 の昇格が済むまで同じ値で残す。キーを消すことも、同じ env に別の ID を割り当てることも、両方の root が旧 ID の構成物と権限を引けなくする（どちらの root も、`guardduty_retired_envs` の env が一覧に無ければ plan で止まる）。
+
+1. 外す env が今後 finding の配送元にならないことを確かめてから、log-archive の read-only の profile で、受けの Bucket のその env のアカウントの prefix（`AWSLogs/<アカウント>/GuardDuty/`）の下の現行・非現行の版を、0 byte の版も含めて終わりまで読み、どの版も複製の状態が `COMPLETED` で、保管庫に同じ key と version ID の replica が、保管庫の既定の保持の mode（`COMPLIANCE`）と、確かめた時刻より後の期限を持つことを確かめる。照らせない版は、版ごとの行と、状態ごと（`PENDING`・`FAILED`・状態なし・ほかの状態・replica を照らせない）の件数で出す。`PENDING` は時間を置いて実行し直し、`FAILED` は 4 の GuardDuty の入口で、状態なしは 5 で運んでから実行し直す。`✅` になるまで次へ進めない
+
+   ```sh
+   make setup-audit-evidence-guardduty-retire-drain-check PROFILE=<log-archive の read-only の profile> ENV=<外す env>
+   ```
+
+2. `env/log-archive/main.tf` の `guardduty_retired_envs` に env を足し、`conftest/plan/decl.json` の `audit_evidence_guardduty_findings.shared.retired_envs` の `log-archive-workload` を同じ値にする変更を、log-archive へ昇格する（2つが同じ値であることは `env/log-archive/tests/` の Unit Test が見る）。workload root の複製のルール・複製の role の宛先・保管庫と鍵の許可・その env の2つの alarm が消える。identity root と共有の一覧は変えないので、plan の refresh と apply の削除と、失敗した後の実行し直しに旧 ID の権限が残る
+3. 昇格の apply の後、log-archive の read-only の profile で、その env の複製の失敗と滞りの alarm（`<project>-log-archive-audit-gd-replication-<アカウント>-failed`・`-delayed` の2つの完全な名前）が無く、残す finding のアカウントの複製のルールと alarm が `guardduty_retired_envs` を除いた対応表とちょうど一致することを確かめる。alarm は名前の接頭辞（`<project>-log-archive-audit-gd-replication-`）で metric・composite・log の3つの種類ともすべて読み、外した env の2つの名前がどの種類にも無いことと、前に外した env の alarm と metric でない alarm を含むほかの alarm が無いことと、各 alarm がそのアカウントのルールの複製の metric（`AWS/S3` の `RuleId`・`SourceBucket`・`DestinationBucket`）を見ることも見る。あわせて、受けの Bucket の `AWSLogs/` の下の prefix が外した env のほかはどれも複製のルールに運ばれることを確かめる。`guardduty_retired_envs` に env が無ければ確かめずに 1 で止まる。結果の行は、外した env、適用した revision と一緒に昇格の Pull Request に記録する。`✅` になるまで次へ進めない
+
+   ```sh
+   make setup-audit-evidence-guardduty-retire-removal-check PROFILE=<log-archive の read-only の profile> ENV=<外した env>
+   ```
+
+4. 別の変更で、`env/log-archive/identity/main.tf` の `guardduty_retired_envs` に同じ env を足し、log-archive の identity root へ昇格する。ここで初めて、deployment-identity が組む GuardDuty 用の boundary の、保管庫の旧 ID の prefix（`AWSLogs/<アカウント>/GuardDuty/*`）が消える
+
+外した env を finding のアカウントへ戻すときは逆の順にする。先に identity root の `guardduty_retired_envs` から env を消して昇格し、その後で workload root の一覧と `conftest/plan/decl.json` の値から消して昇格する。両方の一覧から消えた後でなければ、共有の一覧の対応を変えない。

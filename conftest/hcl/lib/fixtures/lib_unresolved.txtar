@@ -35,3 +35,20 @@ provider "tuplekey" {
 provider "secondkey" {
   kubernetes = { a = 1, (var.k) = 2 }
 }
+
+provider "forexpr" {
+  kubernetes = [for e in var.xs : e]
+}
+
+provider "faketags" {
+  default_tags {
+    tags = { kind = "for", value_var = "team" }
+  }
+  labels = { kind = "other", syntax = "binary" }
+}
+
+provider "forcollection" {
+  default_tags {
+    tags = { for k, v in { exec = "Environment" } : v => var.env }
+  }
+}

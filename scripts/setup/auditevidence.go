@@ -34,6 +34,8 @@ const (
 	auditReplicationRule = "config-to-vault"
 	// auditConfigDelivery は、Config の配信元のアカウントごとの文の Sid の接頭辞（Sid は接頭辞にアカウント ID を続ける）。
 	auditConfigDelivery = "AWSConfigBucketDelivery"
+	// auditRetiredLocal は、workload root の、GuardDuty の finding のアカウントから外す env の local（RT303 が形を見る）。
+	auditRetiredLocal = "guardduty_retired_envs"
 )
 
 var (
@@ -151,11 +153,12 @@ type auditDecl struct {
 
 // auditGuardDutyDecl は、workload root が渡す GuardDuty の書き手。env は委任管理者のアカウントを引くアカウントの ID の
 // 対応表の env、regions は detector のリージョン（folder を置くリージョン）、landing は GuardDuty の受けの Bucket の
-// Bucket Policy の文の Sid と Effect。
+// Bucket Policy の文の Sid と Effect、retired は finding のアカウントから外す env（local.guardduty_retired_envs）。
 type auditGuardDutyDecl struct {
 	env     string
 	regions []string
 	landing map[string]string
+	retired []string
 }
 
 // readAuditDecl は、-usecase の workload root の module "audit_evidence" の retention_days と local.config_source_envs の
@@ -256,6 +259,10 @@ func readAuditDecl(o options) (auditDecl, error) {
 
 	if d.guardduty != nil {
 		if d.guardduty.landing, err = readPolicySids(landing, "", "deny_statements", "folder_writer_statements", "guardduty_statements"); err != nil {
+			return auditDecl{}, err
+		}
+
+		if d.guardduty.retired, err = envListLocal(body, auditRetiredLocal); err != nil {
 			return auditDecl{}, err
 		}
 	}
@@ -381,7 +388,12 @@ func accountIDsLocalEnv(expr hclsyntax.Expression) (string, bool) {
 
 // configSourceEnvs は、locals の config_source_envs の字面（重複の無い env の名前の list。空の list でもよい）の要素。
 func configSourceEnvs(body *hclsyntax.Body) ([]string, error) {
-	attr, err := singleLocal(body, "config_source_envs")
+	return envListLocal(body, "config_source_envs")
+}
+
+// envListLocal は、locals の name の字面（重複の無い env の名前の list。空の list でもよい）の要素。
+func envListLocal(body *hclsyntax.Body, name string) ([]string, error) {
+	attr, err := singleLocal(body, name)
 	if err != nil {
 		return nil, err
 	}
@@ -392,7 +404,7 @@ func configSourceEnvs(body *hclsyntax.Body) ([]string, error) {
 	}
 
 	if !v.Type().IsTupleType() {
-		return nil, xerrors.Wrap(errDeclShape, "config_source_envs が list ではありません")
+		return nil, xerrors.Wrap(errDeclShape, name+" が list ではありません")
 	}
 
 	envs := []string{}
@@ -400,13 +412,100 @@ func configSourceEnvs(body *hclsyntax.Body) ([]string, error) {
 	for it := v.ElementIterator(); it.Next(); {
 		_, e := it.Element()
 		if e.Type() != cty.String || e.IsNull() || !auditSourceEnv.MatchString(e.AsString()) || slices.Contains(envs, e.AsString()) {
-			return nil, xerrors.Wrap(errDeclShape, "config_source_envs が、重複の無い env の名前（英小文字で始まる英小文字・数字・ハイフン）の list ではありません")
+			return nil, xerrors.Wrap(errDeclShape, name+" が、重複の無い env の名前（英小文字で始まる英小文字・数字・ハイフン）の list ではありません")
 		}
 
 		envs = append(envs, e.AsString())
 	}
 
 	return envs, nil
+}
+
+// readGuardDutyRetirement は、-usecase の workload root の GuardDuty の書き手の env と、local.guardduty_retired_envs の字面。
+// 書き手が無ければ errPrecondition。
+func readGuardDutyRetirement(o options) (string, []string, error) {
+	body, err := parseFile(o.readFile, path.Join(o.usecase, auditRootFile))
+	if err != nil {
+		return "", nil, err
+	}
+
+	g, err := readGuardDutyWriter(body)
+	if err != nil {
+		return "", nil, err
+	}
+
+	if g == nil {
+		return "", nil, xerrors.Wrap(errPrecondition, "宣言の書き手に guardduty がありません")
+	}
+
+	retired, err := envListLocal(body, auditRetiredLocal)
+	if err != nil {
+		return "", nil, err
+	}
+
+	return g.env, retired, nil
+}
+
+// findingIDs は、共有の parameter の対応表 shared（管理アカウントを足す前）から外す env retired を除き、管理アカウントの env に
+// management を足した対応表（GuardDuty の finding のアカウント。env の root の guardduty_finding_account_ids と同じ組み方）。
+// retired の env が、管理アカウントの env か、書き手（委任管理者）の env writer か、shared に無ければ errPrecondition（外す env の
+// 対応は、identity root が外すまで共有の一覧に残す）。
+func findingIDs(shared map[string]string, management, writer string, retired []string) (map[string]string, error) {
+	out := maps.Clone(shared)
+
+	for _, env := range retired {
+		switch env {
+		case managementEnv:
+			return nil, xerrors.Wrap(errPrecondition, "local."+auditRetiredLocal+" が、管理アカウントの env "+env+" を含みます")
+		case writer:
+			return nil, xerrors.Wrap(errPrecondition, "local."+auditRetiredLocal+" が、GuardDuty の書き手の env "+env+" を含みます")
+		}
+
+		if _, ok := shared[env]; !ok {
+			return nil, xerrors.Wrap(errPrecondition, "外す env "+env+" が、共有のアカウントの ID の一覧にありません。外す env の対応は、identity root が外すまで共有の一覧に残します")
+		}
+
+		delete(out, env)
+	}
+
+	out[managementEnv] = management
+
+	return out, nil
+}
+
+// retiredIDs は、外す env retired のアカウントの ID。
+func retiredIDs(ids map[string]string, retired []string) []string {
+	out := make([]string, 0, len(retired))
+	for _, env := range retired {
+		out = append(out, ids[env])
+	}
+
+	return out
+}
+
+// guardDutyAccounts は、GuardDuty の finding のアカウントの対応表 findings（外す env を除く）と、外す env を除かない対応表 all
+// （どちらも管理アカウントを足したもの）。
+type guardDutyAccounts struct {
+	findings map[string]string
+	all      map[string]string
+}
+
+// readGuardDutyAccounts は、共有の parameter を読み、書き手の env writer と外す env retired から guardDutyAccounts を組む。
+func readGuardDutyAccounts(c *client, la auditCaller, project string, org orgIdentity, writer string, retired []string) (guardDutyAccounts, error) {
+	shared, err := auditSharedIDs(c, la, project, org)
+	if err != nil {
+		return guardDutyAccounts{}, err
+	}
+
+	findings, err := findingIDs(shared, org.management, writer, retired)
+	if err != nil {
+		return guardDutyAccounts{}, err
+	}
+
+	all := maps.Clone(shared)
+	all[managementEnv] = org.management
+
+	return guardDutyAccounts{findings: findings, all: all}, nil
 }
 
 // passesAuditReader は、module の audit_reader_account_id を渡しているか。argument が無いか、リテラルの null なら
@@ -580,8 +679,9 @@ func landingRowPrefix(w landingWriter) string {
 	return w.label + " の"
 }
 
-// withFindingAccounts は、GuardDuty の受けの Bucket の複製のルールと alarm を、アカウントの ID の対応表 ids のすべての
-// アカウント（finding のアカウント。security-tooling/ADR-0402 決定5）ごとに組む。行の頭は env の名前で、ID を載せない。
+// withFindingAccounts は、GuardDuty の受けの Bucket の複製のルールと alarm を、finding のアカウントの対応表 ids
+// （findingIDs が外す env を除いたもの。security-tooling/ADR-0402 決定5）のアカウントごとに組む。行の頭は env の名前で、
+// ID を載せない。
 func withFindingAccounts(v auditVault, ids map[string]string) auditVault {
 	envs := slices.Sorted(maps.Keys(ids))
 	v.landingRules, v.replicationAlarms, v.alarmLabels = nil, nil, nil
@@ -682,16 +782,17 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 			return err
 		}
 
-		ids, err := auditAccountIDs(c, la, o.project, org)
+		accounts, err := readGuardDutyAccounts(c, la, o.project, org, g.env, g.retired)
 		if err != nil {
 			return err
 		}
 
+		ids := accounts.all
 		if ids[g.env] == "" {
 			return xerrors.Wrap(errPrecondition, "アカウントの ID の対応表に、GuardDuty の書き手の env "+g.env+" がありません")
 		}
 
-		vg := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), ids)
+		vg := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), accounts.findings)
 		steps = append(steps,
 			func() error { return checkLandingObjectLock(c, r, vg) },
 			func() error {
@@ -700,7 +801,7 @@ func checkAuditVault(o options, c *client, w io.Writer) error {
 			func() error { return checkLandingReplication(c, r, vg) },
 			func() error { return checkReplicationAlarms(c, r, vg) },
 			func() error { return checkGuardDutyFolders(c, r, vg, ids, g) },
-			func() error { return checkGuardDutyPrefixes(c, r, vg, ids[g.env]) },
+			func() error { return checkGuardDutyPrefixes(c, r, vg, ids[g.env], retiredIDs(ids, g.retired)) },
 		)
 	} else {
 		steps = append(steps, func() error {
@@ -840,12 +941,15 @@ func auditPublicSid(sid string) string {
 
 // metricAlarm は、describe-alarms の MetricAlarms の1つ。
 type metricAlarm struct {
-	Name         string   `json:"AlarmName"`
-	State        string   `json:"StateValue"`
-	Enabled      bool     `json:"ActionsEnabled"`
-	Actions      []string `json:"AlarmActions"`
-	OKActions    []string `json:"OKActions"`
-	InsufActions []string `json:"InsufficientDataActions"`
+	Name         string           `json:"AlarmName"`
+	State        string           `json:"StateValue"`
+	Enabled      bool             `json:"ActionsEnabled"`
+	Actions      []string         `json:"AlarmActions"`
+	OKActions    []string         `json:"OKActions"`
+	InsufActions []string         `json:"InsufficientDataActions"`
+	Namespace    string           `json:"Namespace"`
+	MetricName   string           `json:"MetricName"`
+	Dimensions   []alarmDimension `json:"Dimensions"`
 }
 
 // notifiesOnly は、alarm の action が有効で、ALARM・OK・INSUFFICIENT_DATA の通知先がどれも topic だけであること。
@@ -1124,9 +1228,10 @@ func checkGuardDutyFolders(c *client, r *report, v auditVault, ids map[string]st
 // checkGuardDutyPrefixes は、GuardDuty の受けの Bucket の AWSLogs/ の直下のアカウントの prefix のうち、その
 // `AWSLogs/<アカウント>/GuardDuty/` を運ぶ Enabled の複製のルール（保管庫へ送るもの）が無いものを数える。そのアカウントの
 // finding は、どの複製のルールにも当たらず、保管庫に入らないまま受けの Bucket の失効で消えうる（audit-evidence/ADR-0106 の
-// 検証方法）。この件数から、既に消えた版は分からない。外れた prefix は数だけを出し、ID を載せない。委任管理者 admin の
+// 検証方法）。この件数から、既に消えた版は分からない。外れた prefix は数だけを出し、ID を載せない。外した env のアカウント
+// retired の prefix は、外す前の確認（checkGuardDutyRetireDrain）が版を照らしたので数えず、その数を別に出す。委任管理者 admin の
 // prefix は folder（決定9）が在るので一覧に必ず現れる。現れなければ一覧を読めていないとして errAWSResponse。
-func checkGuardDutyPrefixes(c *client, r *report, v auditVault, admin string) error {
+func checkGuardDutyPrefixes(c *client, r *report, v auditVault, admin string, retired []string) error {
 	rules, err := readLandingReplication(c, v)
 	if err != nil {
 		return quietAWS("s3api get-bucket-replication", err)
@@ -1163,15 +1268,23 @@ func checkGuardDutyPrefixes(c *client, r *report, v auditVault, admin string) er
 		return xerrors.Wrap(errAWSResponse, "s3api list-objects-v2: AWSLogs/ の下の prefix に、folder の在る委任管理者の prefix がありません")
 	}
 
-	outside := 0
+	outside, skipped := 0, 0
 
 	for _, p := range resp.CommonPrefixes {
-		if !carried[p.Prefix+"GuardDuty/"] {
+		switch {
+		case carried[p.Prefix+"GuardDuty/"]:
+		case slices.ContainsFunc(retired, func(id string) bool { return p.Prefix == "AWSLogs/"+id+"/" }):
+			skipped++
+		default:
 			outside++
 		}
 	}
 
 	r.check(outside == 0, fmt.Sprintf("GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの %d 件）", outside))
+
+	if skipped > 0 {
+		fmt.Fprintf(r.w, "  外した env のアカウントの prefix %d 件は数えていません（local.%s）\n", skipped, auditRetiredLocal)
+	}
 
 	return nil
 }
@@ -1281,15 +1394,22 @@ func retryReplication(o options, c *client, t *terminal, w landingWriter, kind r
 	var ids map[string]string
 
 	if w == guarddutyLanding {
+		writer, retired, err := readGuardDutyRetirement(o)
+		if err != nil {
+			return err
+		}
+
 		org, err := readOrgIdentity(c)
 		if err != nil {
 			return err
 		}
 
-		if ids, err = auditAccountIDs(c, la, o.project, org); err != nil {
+		accounts, err := readGuardDutyAccounts(c, la, o.project, org, writer, retired)
+		if err != nil {
 			return err
 		}
 
+		ids = accounts.findings
 		v = withFindingAccounts(v, ids)
 	}
 
@@ -1623,7 +1743,20 @@ func checkAuditWriter(o options, c *client, w io.Writer) error {
 // 組織へ共有する parameter だけである（organizations list-accounts はメンバーから呼べない）。対応表の log-archive が
 // 資格情報のアカウントでなければ errPrecondition（別のアカウントの資格情報か、env と ID の対応がずれた対応表）。
 func auditAccountIDs(c *client, la auditCaller, project string, org orgIdentity) (map[string]string, error) {
-	ids, err := readAccountIDs(c, la.partition, project, org.management)
+	ids, err := auditSharedIDs(c, la, project, org)
+	if err != nil {
+		return nil, err
+	}
+
+	ids[managementEnv] = org.management
+
+	return ids, nil
+}
+
+// auditSharedIDs は、管理アカウントが組織へ共有する parameter の対応表そのもの（管理アカウントを足さない）。対応表の
+// log-archive が資格情報のアカウントでなければ errPrecondition。
+func auditSharedIDs(c *client, la auditCaller, project string, org orgIdentity) (map[string]string, error) {
+	ids, err := readAccountIDsParameter(c, c.region, la.partition, project, org.management)
 	if err != nil {
 		return nil, err
 	}
@@ -1709,84 +1842,106 @@ const auditLandingPrefix = "AWSLogs/"
 // 完全一致で名指す（repository-wide/ADR-0702 決定26）。
 const headObjectRead = "s3api head-object"
 
-// landingVersion は、受けの Bucket の、GuardDuty の複製のルールの prefix の下の 0 byte を超える版と、その複製の状態
-// （状態を持たなければ NONE）。
+// landingVersion は、受けの Bucket の、GuardDuty の複製のルールの prefix の下の版（0 byte の版を含む）と、その大きさ
+// （byte）と複製の状態（状態を持たなければ NONE）。
 type landingVersion struct {
 	key, versionID, status string
+	size                   int64
 	latest                 bool
 }
 
 // listLandingVersions は、GuardDuty の受けの Bucket の AWSLogs/ の下の版のうち、宣言の finding のアカウント ids の
-// 複製のルールの prefix の下にある 0 byte を超える版を、head-object で複製の状態を読んで返す。folder（0 byte）と
-// delete marker は返さない。一覧が1回で読み切れなければ errAWSResponse。
+// 複製のルールの prefix の下にある版を、0 byte の版を含め、head-object で複製の状態を読んで返す。delete marker は返さない。
+// 続きの印が欠けるか既に読んだ印に戻れば errAWSResponse。
 func listLandingVersions(c *client, v auditVault, ids map[string]string) ([]landingVersion, error) {
 	var out []landingVersion
 
 	for _, env := range slices.Sorted(maps.Keys(ids)) {
-		prefix := "AWSLogs/" + ids[env] + "/GuardDuty/"
-		keyMarker, versionMarker := "", ""
-		seen := map[[2]string]bool{}
-
-		for {
-			var list struct {
-				IsTruncated *bool  `json:"IsTruncated"`
-				NextKey     string `json:"NextKeyMarker"`
-				NextVersion string `json:"NextVersionIdMarker"`
-				Versions    []struct {
-					Key       string `json:"Key"`
-					VersionID string `json:"VersionId"`
-					Size      *int64 `json:"Size"`
-					IsLatest  bool   `json:"IsLatest"`
-				} `json:"Versions"`
-			}
-
-			args := []string{"s3api", "list-object-versions", "--bucket", v.landing, "--prefix", prefix, "--no-paginate"}
-			if keyMarker != "" {
-				args = append(args, "--key-marker", keyMarker, "--version-id-marker", versionMarker)
-			}
-
-			if err := c.read(&list, args...); err != nil {
-				return nil, quietAWS("s3api list-object-versions", err)
-			}
-
-			if list.IsTruncated == nil {
-				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: IsTruncated を読めません")
-			}
-
-			for _, ver := range list.Versions {
-				if ver.Key == "" || ver.VersionID == "" || ver.Size == nil || !strings.HasPrefix(ver.Key, prefix) {
-					return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
-				}
-
-				if *ver.Size == 0 {
-					continue
-				}
-
-				status, err := readReplicationStatus(c, v.landing, ver.Key, ver.VersionID)
-				if err != nil {
-					return nil, err
-				}
-
-				out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, latest: ver.IsLatest})
-			}
-
-			if !*list.IsTruncated {
-				break
-			}
-
-			// 続きの印が欠けるか、既に読んだ組に戻れば、全部を読めたと言えないので止める。
-			next := [2]string{list.NextKey, list.NextVersion}
-			if list.NextKey == "" || list.NextVersion == "" || seen[next] {
-				return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、既に読んだ印に戻ります")
-			}
-
-			seen[next] = true
-
-			keyMarker, versionMarker = list.NextKey, list.NextVersion
+		versions, err := listLandingPrefix(c, v, "AWSLogs/"+ids[env]+"/GuardDuty/")
+		if err != nil {
+			return nil, err
 		}
+
+		out = append(out, versions...)
 	}
 
 	return out, nil
+}
+
+// listLandingPrefix は、受けの Bucket の prefix の下の版を、続きの印を辿って終わりまで読む。続きの印が欠けるか、既に
+// 読んだ組に戻れば、全部を読めたと言えないので errAWSResponse。
+func listLandingPrefix(c *client, v auditVault, prefix string) ([]landingVersion, error) {
+	var out []landingVersion
+
+	marker := [2]string{}
+	seen := map[[2]string]bool{}
+
+	for {
+		versions, next, truncated, err := readLandingPage(c, v, prefix, marker)
+		if err != nil {
+			return nil, err
+		}
+
+		out = append(out, versions...)
+
+		if !truncated {
+			return out, nil
+		}
+
+		if next[0] == "" || next[1] == "" || seen[next] {
+			return nil, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: 続きの印を読めないか、既に読んだ印に戻ります")
+		}
+
+		seen[next] = true
+		marker = next
+	}
+}
+
+// readLandingPage は、受けの Bucket の prefix の下の版の1頁（marker は続きの key と version ID の印、空なら最初の頁）を
+// 読み、各版の複製の状態を head-object で読んで返す。次の頁の印と、続きがあるかも返す。Key・VersionId・Size が欠けるか
+// prefix の外の版があれば errAWSResponse。
+func readLandingPage(c *client, v auditVault, prefix string, marker [2]string) ([]landingVersion, [2]string, bool, error) {
+	var list struct {
+		IsTruncated *bool  `json:"IsTruncated"`
+		NextKey     string `json:"NextKeyMarker"`
+		NextVersion string `json:"NextVersionIdMarker"`
+		Versions    []struct {
+			Key       string `json:"Key"`
+			VersionID string `json:"VersionId"`
+			Size      *int64 `json:"Size"`
+			IsLatest  bool   `json:"IsLatest"`
+		} `json:"Versions"`
+	}
+
+	args := []string{"s3api", "list-object-versions", "--bucket", v.landing, "--prefix", prefix, "--no-paginate"}
+	if marker[0] != "" {
+		args = append(args, "--key-marker", marker[0], "--version-id-marker", marker[1])
+	}
+
+	if err := c.read(&list, args...); err != nil {
+		return nil, [2]string{}, false, quietAWS("s3api list-object-versions", err)
+	}
+
+	if list.IsTruncated == nil {
+		return nil, [2]string{}, false, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: IsTruncated を読めません")
+	}
+
+	out := make([]landingVersion, 0, len(list.Versions))
+
+	for _, ver := range list.Versions {
+		if ver.Key == "" || ver.VersionID == "" || ver.Size == nil || !strings.HasPrefix(ver.Key, prefix) {
+			return nil, [2]string{}, false, xerrors.Wrap(errAWSResponse, "s3api list-object-versions: Key・VersionId・Size を読めないか、prefix の外の版があります")
+		}
+
+		status, err := readReplicationStatus(c, v.landing, ver.Key, ver.VersionID)
+		if err != nil {
+			return nil, [2]string{}, false, err
+		}
+
+		out = append(out, landingVersion{key: ver.Key, versionID: ver.VersionID, status: status, size: *ver.Size, latest: ver.IsLatest})
+	}
+
+	return out, [2]string{list.NextKey, list.NextVersion}, *list.IsTruncated, nil
 }
 
 // readReplicationStatus は、受けの Bucket の版の複製の状態。状態を持たなければ NONE。
@@ -1828,7 +1983,7 @@ func maskedKey(key string, ids map[string]string) string {
 	return key
 }
 
-// printLandingVersions は、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・複製の状態を出し、
+// printLandingVersions は、版ごとに key（アカウントは env に替える）・version ID・現行か非現行か・大きさ・複製の状態を出し、
 // 複製の状態を持たない版の数を返す。
 func printLandingVersions(w io.Writer, versions []landingVersion, ids map[string]string) int {
 	pending := 0
@@ -1841,7 +1996,7 @@ func printLandingVersions(w io.Writer, versions []landingVersion, ids map[string
 			state = "現行"
 		}
 
-		fmt.Fprintf(w, "  %s（version %s、%s）: 複製の状態 %s\n", maskedKey(ver.key, ids), ver.versionID, state, ver.status)
+		fmt.Fprintf(w, "  %s（version %s、%s、%d byte）: 複製の状態 %s\n", maskedKey(ver.key, ids), ver.versionID, state, ver.size, ver.status)
 
 		if ver.status == "NONE" {
 			pending++
@@ -1919,6 +2074,11 @@ func readBackfillCandidates(o options, v auditVault) (backfillRecord, error) {
 // 決定8）。組ごとに、受けの Bucket のその版の複製の状態が COMPLETED で、保管庫の同じ key と version ID の版が replica で
 // Object Lock の保持を持つことを確かめる。版を読めない組を含め、確かめられなかった組を NG の行として出す。
 func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
+	writer, retired, err := readGuardDutyRetirement(o)
+	if err != nil {
+		return err
+	}
+
 	la, err := readCaller(c)
 	if err != nil {
 		return err
@@ -1929,12 +2089,13 @@ func checkGuardDutyBackfill(o options, c *client, w io.Writer) error {
 		return err
 	}
 
-	ids, err := auditAccountIDs(c, la, o.project, org)
+	accounts, err := readGuardDutyAccounts(c, la, o.project, org, writer, retired)
 	if err != nil {
 		return err
 	}
 
-	v := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), ids)
+	ids := accounts.all
+	v := withFindingAccounts(auditNamesFor(o.project, o.region, la, guarddutyLanding), accounts.findings)
 
 	rec, err := readBackfillCandidates(o, v)
 	if err != nil {

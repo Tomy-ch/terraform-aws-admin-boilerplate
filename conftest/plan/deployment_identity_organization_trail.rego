@@ -19,10 +19,8 @@ well_formed if {
 	regex.match(`^[a-z][a-z0-9-]*-organization$`, cfg.name)
 }
 
-policy_keys := {
-	"policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read",
-	"audit_evidence", "image_registry", "image_registry_read",
-}
+# 宣言 deployment_identity.workload の、apply の role に付く policy の key（値が address の文字列のもの）。宣言に頁を足せば走査にも入る。
+policy_keys := {k | some k, a in wl; is_string(a)}
 
 workload_addresses := {a | some k in policy_keys; a := object.get(wl, k, null); is_string(a)}
 
@@ -95,22 +93,12 @@ owner_arn := sprintf("arn:%s:cloudtrail:%s:%s:trail/%s", [partition, cfg.region,
 	regex.match(`^[0-9]{12}$`, management)
 }
 
-create_arn := sprintf("arn:%s:cloudtrail:%s:*:trail/%s", [partition, cfg.region, cfg.name]) if well_formed
-
 default owner_shown := "（組めない）"
 
 owner_shown := owner_arn
 
-default create_shown := "（組めない）"
-
-create_shown := create_arn
-
-allowed_resource(t) := create_arn if t == "cloudtrail:createtrail"
-
-allowed_resource(t) := owner_arn if {
-	placement[t]
-	t != "cloudtrail:createtrail"
-}
+# 委任管理者（security）の CreateTrail の認可も、管理アカウントの trail の ARN で評価される（deployment-identity/ADR-0201 決定13）。
+allowed_resource(t) := owner_arn if placement[t]
 
 covers(s, t) if {
 	some a in lib.lower_all(object.get(s, "Action", []))
@@ -228,7 +216,7 @@ deny contains msg if {
 	some t, _ in placement
 	covers(x.s, t)
 	not resource_ok(x.s, t)
-	msg := sprintf("[PLAN-DIOT-01] %s の Allow が %s を %v に許しています。StartLogging・UpdateTrail・GetTrailStatus・ListTags は管理アカウントの組織の trail（%s）、CreateTrail は %s に限ってください（deployment-identity/ADR-0201 決定13）", [x.address, t, object.get(x.s, "Resource", object.get(x.s, "NotResource", null)), owner_shown, create_shown])
+	msg := sprintf("[PLAN-DIOT-01] %s の Allow が %s を %v に許しています。CreateTrail・StartLogging・UpdateTrail・GetTrailStatus・ListTags は管理アカウントの組織の trail（%s）に限ってください（deployment-identity/ADR-0201 決定13）", [x.address, t, object.get(x.s, "Resource", object.get(x.s, "NotResource", null)), owner_shown])
 }
 
 # --- PLAN-DIOT-02: 文と policy の分け方 ---
@@ -260,7 +248,7 @@ deny contains msg if {
 
 required := {
 	"security_tooling": [
-		{"actions": ["cloudtrail:createtrail"], "resource": create_arn},
+		{"actions": ["cloudtrail:createtrail"], "resource": owner_arn},
 		{"actions": ["cloudtrail:startlogging", "cloudtrail:updatetrail"], "resource": owner_arn},
 	],
 	"security_tooling_read": [

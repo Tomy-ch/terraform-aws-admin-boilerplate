@@ -808,6 +808,14 @@ audit_evidence_read_address := sprintf("%saws_iam_policy.audit_evidence_read[0]"
 
 audit_evidence_read_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-audit-evidence-read", [account])
 
+audit_evidence_2_address := sprintf("%saws_iam_policy.audit_evidence_2[0]", [g])
+
+audit_evidence_2_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-audit-evidence-2", [account])
+
+audit_evidence_read_2_address := sprintf("%saws_iam_policy.audit_evidence_read_2[0]", [g])
+
+audit_evidence_read_2_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-audit-evidence-read-2", [account])
+
 image_registry_address := sprintf("%saws_iam_policy.image_registry[0]", [g])
 
 image_registry_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-image-registry", [account])
@@ -820,8 +828,8 @@ image_registry_read_arn := sprintf("arn:aws:iam::%s:policy/ci-apply-image-regist
 # instance にだけ、image-registry の2つの policy は env dev・stg・prd・sandbox の instance にだけ在る
 # （deployment_identity.env_only_policies）。
 with_two_workload_decl := json.patch(with_type("aws_iam_policy", {"class": "target"}), [
-	{"op": "add", "path": "/deployment_identity/workload", "value": {"policy": workload_policy_address, "read_policy": read_policy_address, "read_policy_2": read_2_policy_address, "policy_2": policy_2_address, "policy_3": policy_3_address, "security_tooling": security_tooling_address, "security_tooling_read": security_tooling_read_address, "audit_evidence": audit_evidence_address, "audit_evidence_read": audit_evidence_read_address, "image_registry": image_registry_address, "image_registry_read": image_registry_read_address, "service_linked_roles": [slr_service]}},
-	{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"security": [security_tooling_address, security_tooling_read_address], "log-archive": [audit_evidence_address, audit_evidence_read_address], "dev": [image_registry_address, image_registry_read_address], "stg": [image_registry_address, image_registry_read_address], "prd": [image_registry_address, image_registry_read_address], "sandbox": [image_registry_address, image_registry_read_address]}},
+	{"op": "add", "path": "/deployment_identity/workload", "value": {"policy": workload_policy_address, "read_policy": read_policy_address, "read_policy_2": read_2_policy_address, "policy_2": policy_2_address, "policy_3": policy_3_address, "security_tooling": security_tooling_address, "security_tooling_read": security_tooling_read_address, "audit_evidence": audit_evidence_address, "audit_evidence_read": audit_evidence_read_address, "audit_evidence_2": audit_evidence_2_address, "audit_evidence_read_2": audit_evidence_read_2_address, "image_registry": image_registry_address, "image_registry_read": image_registry_read_address, "service_linked_roles": [slr_service]}},
+	{"op": "add", "path": "/deployment_identity/env_only_policies", "value": {"security": [security_tooling_address, security_tooling_read_address], "log-archive": [audit_evidence_address, audit_evidence_read_address, audit_evidence_2_address, audit_evidence_read_2_address], "dev": [image_registry_address, image_registry_read_address], "stg": [image_registry_address, image_registry_read_address], "prd": [image_registry_address, image_registry_read_address], "sandbox": [image_registry_address, image_registry_read_address]}},
 ])
 
 all_workload_arns := [workload_policy_arn, read_policy_arn, read_2_policy_arn, policy_2_arn, policy_3_arn]
@@ -869,13 +877,15 @@ test_violation_security_tooling_attached_outside_security if {
 	}
 }
 
-all_audit_arns := array.concat(all_workload_arns, [audit_evidence_arn, audit_evidence_read_arn])
+all_audit_arns := array.concat(all_workload_arns, [audit_evidence_arn, audit_evidence_read_arn, audit_evidence_2_arn, audit_evidence_read_2_arn])
 
 audit_world(arns) := array.concat(
 	with_after(world(array.concat(valid_statements, [full_deny(all_audit_arns)])), exclusives[1].address, {"role_name": "ci-apply", "policy_arns": arns}),
 	array.concat([r | some r in two_workload_world(all_workload_arns); r.type == "aws_iam_policy"; startswith(r.address, g)], [
 		res("aws_iam_policy", audit_evidence_address, {"name": "ci-apply-audit-evidence", "arn": audit_evidence_arn, "policy": json.marshal({"Statement": []})}),
 		res("aws_iam_policy", audit_evidence_read_address, {"name": "ci-apply-audit-evidence-read", "arn": audit_evidence_read_arn, "policy": json.marshal({"Statement": []})}),
+		res("aws_iam_policy", audit_evidence_2_address, {"name": "ci-apply-audit-evidence-2", "arn": audit_evidence_2_arn, "policy": json.marshal({"Statement": []})}),
+		res("aws_iam_policy", audit_evidence_read_2_address, {"name": "ci-apply-audit-evidence-read-2", "arn": audit_evidence_read_2_arn, "policy": json.marshal({"Statement": []})}),
 	]),
 )
 
@@ -908,6 +918,17 @@ test_violation_audit_evidence_read_alone if {
 	every env in [null, "security", "sandbox"] {
 		msgs := messages_for(audit_world(read_only), with_two_workload_decl) with data.plan.lib.instance_env as env
 		fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), msgs)
+	}
+}
+
+# GuardDuty の複製の alarm の2つの頁は、どちらを欠いても、付与から外しても落ちる。
+test_violation_log_archive_instance_without_guardduty_alarm_pages if {
+	every k, a in {"audit_evidence_2": audit_evidence_2_address, "audit_evidence_read_2": audit_evidence_read_2_address} {
+		world := [r | some r in audit_world(all_audit_arns); r.address != a]
+		fixture.has(sprintf("[PLAN-APPLY-05] data.policy_plan.deployment_identity.workload.%s", [k]), audit_messages_for(world))
+	}
+	every arn in [audit_evidence_2_arn, audit_evidence_read_2_arn] {
+		fixture.has(sprintf("[PLAN-APPLY-05] p.json: %s の policy_arns", [exclusives[1].address]), audit_messages_for(audit_world([x | some x in all_audit_arns; x != arn])))
 	}
 }
 
