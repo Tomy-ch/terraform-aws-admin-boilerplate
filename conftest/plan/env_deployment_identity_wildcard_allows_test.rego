@@ -35,7 +35,7 @@ r1 := row("aws_iam_role_policy.this[\"cleanup\"]", "ReadKeys", ["env-a-identity"
 
 both(rcs_a, rcs_b) := [file("env-a-identity", rcs_a), file("env-b-identity", rcs_b)]
 
-deny_of(inp, statements, groups) := msgs if {
+msgs_of(inp, statements, groups) := msgs if {
 	msgs := p.deny with input as inp with data.policy_plan as decl_with(statements, groups)
 }
 
@@ -45,7 +45,7 @@ has(msgs, code) if {
 }
 
 test_pass_declared_statement if {
-	count(deny_of(both([inline("cleanup", [wildcard])], []), [r1], [])) == 0
+	count(msgs_of(both([inline("cleanup", [wildcard])], []), [r1], [])) == 0
 }
 
 test_pass_statements_out_of_scope if {
@@ -57,7 +57,7 @@ test_pass_statements_out_of_scope if {
 		object.union(wildcard, {"Sid": "Deny", "Effect": "Deny"}),
 	]
 	outside := rc("module.other.aws_iam_policy.x", "aws_iam_policy", doc([object.union(wildcard, {"Sid": "Outside"})]))
-	count(deny_of(both([inline("cleanup", array.concat([wildcard], ignored)), outside], []), [r1], [])) == 0
+	count(msgs_of(both([inline("cleanup", array.concat([wildcard], ignored)), outside], []), [r1], [])) == 0
 }
 
 # region の欄がちょうど * でも、ほかの欄に * があるか、region の欄が部分一致の * なら数える。
@@ -70,31 +70,31 @@ test_violation_region_boundaries if {
 		"arn:aws:s3:::tabp-*",
 	] {
 		s := object.union(wildcard, {"Sid": "Boundary", "Resource": r})
-		has(deny_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01]")
+		has(msgs_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01]")
 	}
 }
 
 test_violation_empty_condition if {
 	s := object.union(wildcard, {"Sid": "EmptyCondition", "Condition": {}})
-	has(deny_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01]")
+	has(msgs_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01]")
 }
 
 test_violation_not_resource if {
 	s := object.remove(object.union(wildcard, {"Sid": "Complement", "NotResource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"}), ["Resource"])
-	has(deny_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"cleanup\"] の Complement は NotResource")
+	has(msgs_of(both([inline("cleanup", [wildcard, s])], []), [r1], []), "[PLAN-WCA-01] tmp/tf-policy/env/inputs/env-a-identity.json: aws_iam_role_policy.this[\"cleanup\"] の Complement は NotResource")
 }
 
 # 別の親の下の github_oidc は数えない。index key に ] を含んでも数える。
 test_address_scope if {
 	other_parent := rc("module.other.module.github_oidc.aws_iam_policy.x", "aws_iam_policy", doc([object.union(wildcard, {"Sid": "OtherParent"})]))
-	count(deny_of(both([inline("cleanup", [wildcard]), other_parent], []), [r1], [])) == 0
+	count(msgs_of(both([inline("cleanup", [wildcard]), other_parent], []), [r1], [])) == 0
 	odd_key := rc(sprintf("%s.aws_iam_policy.x[\"a]b\"]", [prefix]), "aws_iam_policy", doc([object.union(wildcard, {"Sid": "OddKey"})]))
-	has(deny_of(both([inline("cleanup", [wildcard]), odd_key], []), [r1], []), "[PLAN-WCA-01]")
+	has(msgs_of(both([inline("cleanup", [wildcard]), odd_key], []), [r1], []), "[PLAN-WCA-01]")
 }
 
 test_violation_nested_module if {
 	nested := rc(sprintf("%s.module.child.aws_iam_policy.x", [prefix]), "aws_iam_policy", doc([object.union(wildcard, {"Sid": "Nested"})]))
-	has(deny_of(both([inline("cleanup", [wildcard]), nested], []), [r1], []), "[PLAN-WCA-01]")
+	has(msgs_of(both([inline("cleanup", [wildcard]), nested], []), [r1], []), "[PLAN-WCA-01]")
 }
 
 # ファイルが在っても、文書や文の形が読めなければ、その文は数えられないので落とす。
@@ -118,21 +118,21 @@ test_violation_unwalkable_contents if {
 		{"address": sprintf("%s.aws_iam_policy.df", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["delete", "forget"]}},
 		rc(sprintf("%s.aws_iam_policy.x[bad]", [prefix]), "aws_iam_policy", "not json"),
 	] {
-		has(deny_of(both([inline("cleanup", [wildcard]), x], []), [r1], []), "[PLAN-WCA-00]")
+		has(msgs_of(both([inline("cleanup", [wildcard]), x], []), [r1], []), "[PLAN-WCA-00]")
 	}
 	f := file("env-b-identity", [])
 	not_array := object.union(f, {"contents": object.union(f.contents, {"resource_changes": {}})})
-	has(deny_of([file("env-a-identity", [inline("cleanup", [wildcard])]), not_array], [r1], []), "[PLAN-WCA-00]")
+	has(msgs_of([file("env-a-identity", [inline("cleanup", [wildcard])]), not_array], [r1], []), "[PLAN-WCA-00]")
 }
 
 # 消す変更と管理から外す変更は、文書を持たなくてよい。
 test_pass_removing_policy if {
 	removed := {"address": sprintf("%s.aws_iam_policy.old", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["delete"], "after": null}}
-	count(deny_of(both([inline("cleanup", [wildcard]), removed], []), [r1], [])) == 0
+	count(msgs_of(both([inline("cleanup", [wildcard]), removed], []), [r1], [])) == 0
 }
 
 test_violation_undeclared_statement if {
-	msgs := deny_of(both([inline("cleanup", [wildcard]), managed("boundary[\"x\"]", [object.union(wildcard, {"Sid": "Publish"})])], []), [r1], [])
+	msgs := msgs_of(both([inline("cleanup", [wildcard]), managed("boundary[\"x\"]", [object.union(wildcard, {"Sid": "Publish"})])], []), [r1], [])
 	some m in msgs
 	contains(m, "[PLAN-WCA-01]")
 	contains(m, "aws_iam_policy.boundary[\"x\"] の Publish")
@@ -141,52 +141,52 @@ test_violation_undeclared_statement if {
 # Resource に完全な ARN と接頭辞の ARN が混ざっても数える。Resource が文字列でも、Statement が1つの object でも読む。
 test_violation_mixed_resource_and_shapes if {
 	mixed := object.union(wildcard, {"Sid": "Mixed", "Resource": ["arn:aws:kms:ap-northeast-1:111111111111:key/abcd", "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-*"]})
-	has(deny_of(both([inline("cleanup", [wildcard, mixed])], []), [r1], []), "[PLAN-WCA-01]")
+	has(msgs_of(both([inline("cleanup", [wildcard, mixed])], []), [r1], []), "[PLAN-WCA-01]")
 	single := rc(sprintf("%s.aws_iam_policy.single", [prefix]), "aws_iam_policy", json.marshal({"Statement": object.union(wildcard, {"Sid": "Single"})}))
-	has(deny_of(both([inline("cleanup", [wildcard]), single], []), [r1], []), "[PLAN-WCA-01]")
+	has(msgs_of(both([inline("cleanup", [wildcard]), single], []), [r1], []), "[PLAN-WCA-01]")
 }
 
 test_violation_inline_index if {
-	msgs := deny_of(both([inline("apply", [wildcard])], []), [r1], [])
+	msgs := msgs_of(both([inline("apply", [wildcard])], []), [r1], [])
 	has(msgs, "[PLAN-WCA-01]")
 	has(msgs, "[PLAN-WCA-02]")
 }
 
 test_violation_root_mismatch if {
-	msgs := deny_of(both([], [inline("cleanup", [wildcard])]), [r1], [])
+	msgs := msgs_of(both([], [inline("cleanup", [wildcard])]), [r1], [])
 	has(msgs, "[PLAN-WCA-01]")
 	has(msgs, "[PLAN-WCA-02]")
 }
 
 test_violation_declared_but_absent if {
-	msgs := deny_of(both([inline("cleanup", [object.union(wildcard, {"Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"})])], []), [r1], [])
+	msgs := msgs_of(both([inline("cleanup", [object.union(wildcard, {"Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/abcd"})])], []), [r1], [])
 	has(msgs, "[PLAN-WCA-02]")
 	not has(msgs, "[PLAN-WCA-01]")
 }
 
 test_violation_missing_sid if {
-	has(deny_of(both([inline("cleanup", [wildcard, object.remove(wildcard, ["Sid"])])], []), [r1], []), "[PLAN-WCA-01]")
+	has(msgs_of(both([inline("cleanup", [wildcard, object.remove(wildcard, ["Sid"])])], []), [r1], []), "[PLAN-WCA-01]")
 }
 
 test_violation_input_missing_or_duplicated if {
-	has(deny_of([file("env-a-identity", [inline("cleanup", [wildcard])])], [r1], []), "[PLAN-WCA-00] identity root env-b-identity の入力が 0 件")
+	has(msgs_of([file("env-a-identity", [inline("cleanup", [wildcard])])], [r1], []), "[PLAN-WCA-00] identity root env-b-identity の入力が 0 件")
 	dup := array.concat(both([inline("cleanup", [wildcard])], []), [file("env-b-identity", [])])
-	has(deny_of(dup, [r1], []), "[PLAN-WCA-00] identity root env-b-identity の入力が 2 件")
-	has(deny_of([], [r1], []), "[PLAN-WCA-00]")
+	has(msgs_of(dup, [r1], []), "[PLAN-WCA-00] identity root env-b-identity の入力が 2 件")
+	has(msgs_of([], [r1], []), "[PLAN-WCA-00]")
 }
 
 test_violation_unreadable_document if {
 	unknown := {"address": sprintf("%s.aws_iam_policy.u", [prefix]), "type": "aws_iam_policy", "change": {"actions": ["create"], "after": {}, "after_unknown": {"policy": true}}}
 	broken := rc(sprintf("%s.aws_iam_policy.b", [prefix]), "aws_iam_policy", "not json")
 	every x in [unknown, broken] {
-		has(deny_of(both([inline("cleanup", [wildcard]), x], []), [r1], []), "[PLAN-WCA-00]")
+		has(msgs_of(both([inline("cleanup", [wildcard]), x], []), [r1], []), "[PLAN-WCA-00]")
 	}
 }
 
 test_violation_plan_format_version if {
 	f := file("env-b-identity", [])
 	old := object.union(f, {"contents": object.union(f.contents, {"plan_format_version": "1.1"})})
-	has(deny_of([file("env-a-identity", [inline("cleanup", [wildcard])]), old], [r1], []), "[PLAN-WCA-00]")
+	has(msgs_of([file("env-a-identity", [inline("cleanup", [wildcard])]), old], [r1], []), "[PLAN-WCA-00]")
 }
 
 test_violation_declaration_absent if {
@@ -227,17 +227,17 @@ test_violation_malformed_row if {
 		object.union(r1, {"roots": ["env-c-identity"]}),
 		object.union(r1, {"extra": 1}),
 	] {
-		has(deny_of(inp, [bad], []), "[PLAN-WCA-00]")
+		has(msgs_of(inp, [bad], []), "[PLAN-WCA-00]")
 	}
 }
 
 test_violation_duplicate_rows if {
-	has(deny_of(both([inline("cleanup", [wildcard])], []), [r1, r1], []), "[PLAN-WCA-03] 宣言に aws_iam_role_policy.this[\"cleanup\"] の ReadKeys の行が2つあります")
+	has(msgs_of(both([inline("cleanup", [wildcard])], []), [r1, r1], []), "[PLAN-WCA-03] 宣言に aws_iam_role_policy.this[\"cleanup\"] の ReadKeys の行が2つあります")
 }
 
 test_violation_basis if {
 	every basis in ["R2 候補", "R9", "直す途中", "直す途中（群x）", ""] {
-		msgs := deny_of(both([inline("cleanup", [wildcard])], []), [object.union(r1, {"basis": basis})], [])
+		msgs := msgs_of(both([inline("cleanup", [wildcard])], []), [object.union(r1, {"basis": basis})], [])
 		some m in msgs
 		startswith(m, "[PLAN-WCA-03] 宣言の")
 		contains(m, "のどれでもありません")
@@ -248,8 +248,8 @@ test_violation_basis if {
 test_exception_rows if {
 	inp := both([inline("cleanup", [wildcard])], [])
 	s3 := object.union(r1, {"basis": "S3 object"})
-	has(deny_of(inp, [s3], []), "[PLAN-WCA-03] exception_rows の R1")
-	not has(deny_of(inp, [s3], []), "[PLAN-WCA-03] 宣言の")
+	has(msgs_of(inp, [s3], []), "[PLAN-WCA-03] exception_rows の R1")
+	not has(msgs_of(inp, [s3], []), "[PLAN-WCA-03] 宣言の")
 	bad_ids := object.union(decl_with([r1], []), {"deployment_identity_wildcard_allows": object.union(decl_with([r1], []).deployment_identity_wildcard_allows, {"exception_rows": ["R1", "r2"]})})
 	not_ids := p.deny with input as inp with data.policy_plan as bad_ids
 	has(not_ids, "[PLAN-WCA-00]")
@@ -258,11 +258,11 @@ test_exception_rows if {
 test_violation_groups_in_progress if {
 	inp := both([inline("cleanup", [wildcard])], [])
 	progress := object.union(r1, {"basis": "直す途中（群9）"})
-	ok := deny_of(inp, [progress], ["9"])
+	ok := msgs_of(inp, [progress], ["9"])
 	not has(ok, "[PLAN-WCA-01]")
 	not has(ok, "[PLAN-WCA-02]")
 	not has(ok, "[PLAN-WCA-03] 宣言の")
 	not has(ok, "[PLAN-WCA-03] groups_in_progress")
-	has(deny_of(inp, [progress], []), "[PLAN-WCA-03] 宣言の aws_iam_role_policy.this[\"cleanup\"] の ReadKeys は群 9")
-	has(deny_of(inp, [r1], ["9"]), "[PLAN-WCA-03] groups_in_progress の群 9")
+	has(msgs_of(inp, [progress], []), "[PLAN-WCA-03] 宣言の aws_iam_role_policy.this[\"cleanup\"] の ReadKeys は群 9")
+	has(msgs_of(inp, [r1], ["9"]), "[PLAN-WCA-03] groups_in_progress の群 9")
 }
