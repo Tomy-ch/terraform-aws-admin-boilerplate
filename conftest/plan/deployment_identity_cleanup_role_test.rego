@@ -743,8 +743,8 @@ test_violation_statement_outside_list if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "iam:DeleteRole", "Resource": "arn:aws:iam::111111111111:role/itsb*-sandbox-ci-*"},
 		object.union(read_roles, {"Sid": "Extra", "Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "*"}}}),
 		object.union(object.remove(remove_objects, ["Condition"]), {"Sid": "Extra"}),
-		object.union(remove_objects, {"Sid": "Extra", "Condition": {"StringLike": {"s3:ResourceAccount": "111111111111"}}}),
-		object.union(remove_objects, {"Sid": "Extra", "Condition": {"StringEqualsIfExists": {"s3:ResourceAccount": "111111111111"}}}),
+		object.union(narrowed(remove_objects, "Condition", {"StringLike": {"s3:ResourceAccount": "111111111111"}}), {"Sid": "Extra"}),
+		object.union(narrowed(remove_objects, "Condition", {"StringEqualsIfExists": {"s3:ResourceAccount": "111111111111"}}), {"Sid": "Extra"}),
 	] {
 		msgs := messages_for(input_with(array.concat(valid, [x])))
 		fixture.has(extra_message, msgs)

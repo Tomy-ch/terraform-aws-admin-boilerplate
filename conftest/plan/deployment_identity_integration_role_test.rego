@@ -1369,6 +1369,7 @@ test_violation_page_1_statement_differs if {
 		["AllowAuditReplicaLogDelivery", {"Condition": {"StringLike": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLike": {"s3:deliverySourceArn": sources}}}],
 		["AllowAuditReplicaLogDelivery", {"Condition": {"StringEqualsIfExists": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLike": {"s3:deliverySourceArn": sources}}}],
 		["AllowAuditReplicaLogDelivery", {"Condition": {"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLikeIfExists": {"s3:deliverySourceArn": sources}}}],
+		["AllowAuditReplicaLogDelivery", {"Condition": {"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLike": {"s3:deliverySourceArn": [sources[0], "arn:aws:logs:us-east-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log"]}}}],
 	] {
 		page_statement_differs(0, c[0], c[1])
 	}
