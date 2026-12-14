@@ -18,6 +18,7 @@ variables {
   replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
   name_prefix                  = "tabp-sandbox"
   env                          = "sandbox"
+  image_registry_repositories  = ["app"]
   github                       = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
   state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
   state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -119,7 +120,7 @@ run "config_role_in_sandbox" {
         {
           Sid      = "ManageReplicaBuckets"
           Effect   = "Allow"
-          Action   = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:TagResource"]
+          Action   = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
           Resource = "arn:aws:s3:::itab*-sandbox-config-111111111111-ap-northeast-1-an"
         },
         {
@@ -258,7 +259,7 @@ run "config_role_follows_inputs" {
   }
 
   assert {
-    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
+    condition = jsonencode({ for s in jsondecode(aws_iam_role_policy.this["integration_config"].policy).Statement : s.Sid => s.Resource if contains(["CreateReplicaBuckets", "ManageReplicaBuckets", "ManageReplicaObjects", "ManageReplicaKeyAliases", "ManageReplicaKeys", "ManageConfigRecorders", "ReadConfigRecorders", "ReadConfigServiceLinkedRole", "ReadAbsentConfigServiceLinkedRole", "DenyResidentIam"], s.Sid) }) == jsonencode({
       CreateReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
       DenyResidentIam                   = ["arn:aws:iam::222222222222:role/other-*", "arn:aws:iam::222222222222:policy/other-*"]
       ManageConfigRecorders             = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
@@ -267,6 +268,8 @@ run "config_role_follows_inputs" {
       ReadConfigServiceLinkedRole       = "arn:aws:iam::222222222222:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig"
       ReadAbsentConfigServiceLinkedRole = "arn:aws:iam::222222222222:role/AWSServiceRoleForConfig"
       ManageReplicaObjects              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an/*"
+      ManageReplicaBuckets              = "arn:aws:s3:::zzcfg*-sandbox-config-222222222222-us-west-2-an"
+      ReadConfigRecorders               = ["arn:aws:config:us-east-1:222222222222:configuration-recorder/zzcfg*-sandbox/*", "arn:aws:config:us-west-2:222222222222:configuration-recorder/zzcfg*-sandbox/*"]
     })
     error_message = "Config の検証の role の Resource が、入力の接頭辞・project・アカウント・リージョンから組まれていません。"
   }
@@ -319,14 +322,15 @@ run "no_config_role_outside_sandbox" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-dev"
-    env                     = "dev"
-    provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
-    service_state_key_arn   = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    state_bucket_arn        = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-dev"
+    env                         = "dev"
+    image_registry_repositories = ["app"]
+    provision_service           = true
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn       = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    state_bucket_arn            = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
   }
 
   assert {
@@ -346,6 +350,7 @@ run "no_config_role_in_admin" {
   variables {
     name_prefix                  = "tabp-admin"
     env                          = "admin"
+    image_registry_repositories  = []
     provision_service            = false
     service                      = null
     state_bucket_arn             = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
@@ -439,6 +444,12 @@ run "config_policy_length" {
   assert {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 10240
     error_message = "境界の入力で、sandbox の apply-identity の role の inline policy が 10,240 文字を超えています: ${length(aws_iam_role_policy.apply_identity.policy)}"
+  }
+
+  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
+  assert {
+    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
+    error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
   }
 }
 

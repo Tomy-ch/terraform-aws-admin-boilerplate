@@ -38,7 +38,7 @@ refs contains {"item": item, "component": c, "arg": arg, "value": v} if {
 # category は値を4つに分ける（conftest/hcl/infra_code/README.md の「値の読み方」）。
 category(v) := "literal_string" if hcl.literal_string(v.expr)
 
-category(v) := "expression" if v.expr.kind in {"template", "call", "traversal", "other"}
+category(v) := "expression" if v.expr.kind in {"template", "call", "traversal", "for", "other"}
 
 category(v) := "list" if v.expr.kind == "tuple"
 
