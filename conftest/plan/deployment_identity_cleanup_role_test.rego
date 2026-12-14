@@ -618,8 +618,11 @@ test_violation_tag_condition_keyed_by_project if {
 	count(messages_for(fixture.plan([role_with(other), other_policy, integration_policy(other_denials), plan_policy, other_exclusive, other_inline]))) == 0
 
 	project_keyed := {"StringLike": {"aws:ResourceTag/other:run": "itsb*"}, "StringEquals": {"aws:ResourceTag/other:usecase": "state-backend"}}
-	msgs := messages_for(fixture.plan([role_with(other), policy(replaced(other_valid, "ScheduleReplicaKeyDeletion", conditioned(schedule, project_keyed))), integration_policy(other_denials), plan_policy]))
+	keyed_policy := change(decl.cleanup_role.policy, "aws_iam_role_policy", {"name": "cleanup", "role": "other-sandbox-ci-cleanup", "policy": json.marshal({"Statement": replaced(other_valid, "ScheduleReplicaKeyDeletion", conditioned(schedule, project_keyed))})})
+	msgs := messages_for(fixture.plan([role_with(other), keyed_policy, integration_policy(other_denials), plan_policy, other_exclusive, other_inline]))
 	fixture.has(condition_message("kms:ScheduleKeyDeletion"), msgs)
+	not fixture.has("[PLAN-CLEAN-11]", msgs)
+	not fixture.has("[PLAN-CLEAN-10]", msgs)
 }
 
 # alias の ARN への削除は名前の形で限るので、tag の条件を求めない。
