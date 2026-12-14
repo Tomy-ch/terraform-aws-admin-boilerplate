@@ -156,4 +156,6 @@ GuardDuty の finding の所属アカウントから env を外すとき（[depl
 
 4. 別の変更で、`env/log-archive/identity/main.tf` の `guardduty_retired_envs` に同じ env を足し、log-archive の identity root へ昇格する。ここで初めて、deployment-identity が組む GuardDuty 用の boundary の、保管庫の旧 ID の prefix（`AWSLogs/<アカウント>/GuardDuty/*`）が消える
 
+GuardDuty の finding の所属アカウントの集合は、委任管理者を含めて8件までである（deployment-identity の `audit_evidence_sources.guardduty_finding_account_ids`）。件数は identity root の集合で数えるので、手順2・3 の後も手順4 の昇格が済むまでは、外す env の ID も1件に数える。集合が8件のときに新しい finding のアカウントを足すのは、外す env の手順4 の昇格が済んだ後にする。手順4 より前に足すと、identity root の集合が9件になり plan で止まる。9件以上を要するときは、boundary の設計の見直しが要る（#1787）。
+
 外した env を finding のアカウントへ戻すときは逆の順にする。先に identity root の `guardduty_retired_envs` から env を消して昇格し、その後で workload root の一覧と `conftest/plan/decl.json` の値から消して昇格する。両方の一覧から消えた後でなければ、共有の一覧の対応を変えない。

@@ -417,6 +417,39 @@ run "guardduty_finding_accounts_match_workload_root" {
   }
 }
 
+# 退役の中間状態（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。共有の一覧に、workload root だけが
+# guardduty_retired_envs に足した env（legacy）を置く。identity root は自分の退役の一覧の env だけを除くので、legacy の ID を保持し、
+# workload root と同じ一覧から引く集合（legacy も除く）との差はその ID だけになる。workload root の値はこの root のテストから
+# 読めないので、両 root が同じ式で引くことは guardduty_finding_accounts_match_workload_root が、退役の一覧の包含は
+# conftest/hcl/root の RT303 が見る。9件になる入力の拒否は、子 module の variable を expect_failures に置けないので、
+# usecases/deployment-identity/tests/validation.tftest.hcl が見る。
+run "guardduty_retiring_account_at_cap" {
+  command = plan
+
+  override_data {
+    target = data.aws_ssm_parameter.account_ids
+    values = { insecure_value = "{\"security\":\"222222222222\",\"log-archive\":\"111111111111\",\"dev\":\"444444444444\",\"stg\":\"555555555555\",\"prd\":\"666666666666\",\"sandbox\":\"777777777777\",\"legacy\":\"888888888888\"}" }
+  }
+
+  # identity root の集合は、共有の一覧と管理アカウントから自分の退役の一覧の env を除いたもので、legacy の ID を含む。
+  assert {
+    condition = local.guardduty_finding_account_ids == toset([
+      for e, id in { admin = "999999999999", security = "222222222222", "log-archive" = "111111111111", dev = "444444444444", stg = "555555555555", prd = "666666666666", sandbox = "777777777777", legacy = "888888888888" } : id if !contains(local.guardduty_retired_envs, e)
+    ]) && contains(local.guardduty_finding_account_ids, "888888888888") && contains(local.guardduty_finding_account_ids, "222222222222")
+    error_message = "identity root の GuardDuty の集合が、共有の一覧と管理アカウントから自分の guardduty_retired_envs を除いたものでないか、workload root だけが外した env の ID か委任管理者の ID を含んでいません。"
+  }
+
+  # 同じ一覧から legacy も除いた集合（workload root が引く集合）との差は、legacy の ID だけである。退役の一覧が空なら、
+  # identity root の集合は上限の8件で、deployment-identity の validation を通って plan が成功する。
+  assert {
+    condition = (
+      setsubtract(local.guardduty_finding_account_ids, toset([for e, id in local.account_ids : id if !contains(concat(local.guardduty_retired_envs, ["legacy"]), e)])) == toset(["888888888888"]) &&
+      length(local.guardduty_finding_account_ids) == 8 - length(local.guardduty_retired_envs)
+    )
+    error_message = "identity root の集合と、同じ一覧から legacy も除いた集合の差が legacy の ID だけになっていないか、件数が退役の一覧を除いた8件になっていません。"
+  }
+}
+
 # 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
 # 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
 run "no_service_provisioning" {
