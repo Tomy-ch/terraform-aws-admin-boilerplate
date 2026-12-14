@@ -654,7 +654,7 @@ deny contains msg if {
 }
 
 # pattern を宣言した usecase の名前の boundary は、サービス基盤のリポジトリが作る push の role 専用（決定15）。Allow は、ログインだけの
-# 文と、push の語彙（image-registry/ADR-0102 決定1。PLAN-PUB-01 と同じ集合）のちょうど8つを、ほかの token の repository の範囲
+# 文と、push の語彙（image-registry/ADR-0102 決定1。plan.image_registry_publisher の publish_actions）のちょうど8つを、ほかの token の repository の範囲
 # （repository/<token>-<env>/*）に、条件 ArnLike の aws:PrincipalArn で同じ範囲の push の role（role/<token>-<env>-ecr-publish-*）に
 # 限って許す文だけにする。本リポジトリの repository に重なる Resource や条件の無い文を許すと、
 # 論理名ごとの boundary を付けない role が push できる。
