@@ -1,0 +1,5 @@
+-- u/internal/fn/main.tf --
+variable "lines" {}
+resource "aws_cloudfront_function" "c" {
+  code = [for e in var.lines : e]
+}

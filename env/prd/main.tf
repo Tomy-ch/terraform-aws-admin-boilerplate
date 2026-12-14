@@ -5,7 +5,10 @@ data "aws_caller_identity" "current" {}
 data "aws_partition" "current" {}
 
 locals {
-  env                           = "prd"
+  env = "prd"
+  # image-registry の repository の論理名。identity root（env/prd/identity/main.tf）の同じ local と同じ字面にする。identity root が
+  # この集合から apply の role の権限を組むので、足すときは identity root の apply を先に終える（deployment-identity/ADR-0201 決定13）。
+  image_registry_repositories   = ["app"]
   ops_notification_boundary_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-ops-notification"
   image_registry_boundary_arn   = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-image-registry"
   # apply の role と OIDC provider の ARN は、送り側の公開の名前の規則と一致させる（ADR-0102 決定16）。
@@ -82,8 +85,10 @@ module "account_baseline" {
 module "image_registry" {
   source = "../../usecases/image-registry"
   providers = {
-    aws            = aws
-    aws.shared_key = aws
+    aws                    = aws
+    aws.shared_key         = aws
+    aws.repository         = aws
+    aws.project_repository = aws
   }
 
   project                   = "tabp"
@@ -91,16 +96,14 @@ module "image_registry" {
   github_oidc_provider_arn  = local.github_oidc_provider_arn
   registry_manager_role_arn = local.registry_manager_role_arn
   permissions_boundary_arn  = local.image_registry_boundary_arn
-  repositories = {
-    app = {
-      retained_images = 30
-      publisher = {
-        owner         = "Tomy-ch"
-        owner_id      = "182787471"
-        repository    = "go-boilerplate"
-        repository_id = "1012007660"
-        environment   = "${local.env}-publish"
-      }
+  repositories = { for k in local.image_registry_repositories : k => {
+    retained_images = 30
+    publisher = {
+      owner         = "Tomy-ch"
+      owner_id      = "182787471"
+      repository    = "go-boilerplate"
+      repository_id = "1012007660"
+      environment   = "${local.env}-publish"
     }
-  }
+  } }
 }

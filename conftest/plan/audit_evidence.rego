@@ -962,8 +962,9 @@ deny contains msg if {
 }
 
 # 期待の finding のアカウントは、照らす policy と独立した値から取る。root ごとの固定の宣言（audit_evidence_guardduty_findings.fixed。
-# reference の root）か、同じ root の plan が読んだ共有のアカウントの一覧の data source のすべての値と、組織の data source の
-# 管理アカウント（audit_evidence_guardduty_findings.shared。env の root）。どちらも読めなければ落とす。
+# reference の root）か、同じ root の plan が読んだ共有のアカウントの一覧の data source の、宣言 shared.retired_envs のその root の
+# env を除く値と、組織の data source の管理アカウント（audit_evidence_guardduty_findings.shared。env の root）。どちらも読めないか、
+# 外す env が共有の一覧に無ければ落とす。
 findings_decl := object.get(data.policy_plan, "audit_evidence_guardduty_findings", null)
 
 findings_decl_ok if {
@@ -979,17 +980,32 @@ findings_decl_ok if {
 		}
 	}
 	is_object(findings_decl.shared)
-	object.keys(findings_decl.shared) == {"address", "organization_address", "roots"}
+	object.keys(findings_decl.shared) == {"address", "organization_address", "roots", "retired_envs"}
 	is_string(findings_decl.shared.address)
 	is_string(findings_decl.shared.organization_address)
 	is_array(findings_decl.shared.roots)
 	every r in findings_decl.shared.roots { is_string(r) }
+	retired_envs_ok(findings_decl.shared.retired_envs, findings_decl.shared.roots)
+}
+
+# retired_envs は、shared.roots のすべての root の名前から、外す env の名前の重複の無い配列（空でもよい）へ。
+retired_envs_ok(retired, roots) if {
+	is_object(retired)
+	object.keys(retired) == {r | some r in roots}
+	every _, envs in retired {
+		is_array(envs)
+		count({e | some e in envs}) == count(envs)
+		every e in envs {
+			is_string(e)
+			regex.match(`^[a-z][a-z0-9-]*$`, e)
+		}
+	}
 }
 
 deny contains msg if {
 	after("guardduty_replication_configuration")
 	not findings_decl_ok
-	msg := "[PLAN-AUDIT-07] 宣言 audit_evidence_guardduty_findings が無いか、root の名前から 12 桁のアカウントの ID の空でない配列への fixed と、address・organization_address・roots を持つ shared だけを持つ object ではありません"
+	msg := "[PLAN-AUDIT-07] 宣言 audit_evidence_guardduty_findings が無いか、root の名前から 12 桁のアカウントの ID の空でない配列への fixed と、address・organization_address・roots・retired_envs（roots の各 root から外す env の名前の重複の無い配列へ）を持つ shared だけを持つ object ではありません"
 }
 
 prior_data(address) := [r |
@@ -1026,8 +1042,10 @@ expected_finding_accounts := shared | {management} if {
 	json.is_valid(value)
 	ids := json.unmarshal(value)
 	is_object(ids)
-	shared := {v | some _, v in ids}
-	every v in shared {
+	retired := {e | some e in findings_decl.shared.retired_envs[policy_root]}
+	every e in retired { e in object.keys(ids) }
+	shared := {v | some k, v in ids; not k in retired}
+	every _, v in ids {
 		is_string(v)
 		regex.match(`^[0-9]{12}$`, v)
 	}
@@ -1042,7 +1060,7 @@ deny contains msg if {
 	after("guardduty_replication_configuration")
 	findings_decl_ok
 	not expected_finding_accounts
-	msg := sprintf("[PLAN-AUDIT-07] root %s の期待の finding のアカウント（宣言 audit_evidence_guardduty_findings の固定値か、共有のアカウントの一覧と管理アカウントの値）を読めません", [policy_root])
+	msg := sprintf("[PLAN-AUDIT-07] root %s の期待の finding のアカウント（宣言 audit_evidence_guardduty_findings の固定値か、共有のアカウントの一覧から宣言の外す env を除いた値と管理アカウントの値。外す env は共有の一覧に在ること）を読めません", [policy_root])
 }
 
 deny contains msg if {

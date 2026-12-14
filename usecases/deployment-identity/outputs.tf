@@ -29,7 +29,7 @@ output "github_oidc_provider_arn" {
 }
 
 output "permissions_boundary_arns" {
-  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty で、移行の間は旧い audit-evidence も持つ）。その usecase が作るすべての role に付ける（deployment-identity/ADR-0201 決定15）。"
+  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty）。各 role には対応する ARN を1つ付ける。audit-evidence は Config と GuardDuty の組ごとに、その組の ARN を付ける（deployment-identity/ADR-0201 決定15）。"
   value       = module.github_oidc.permissions_boundary_arns
 }
 

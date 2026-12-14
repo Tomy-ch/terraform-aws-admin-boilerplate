@@ -174,6 +174,7 @@ run "organization_policy_attach_role_arn_null_outside_admin" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -215,6 +216,7 @@ run "wiring" {
   variables {
     project                      = "t4bp"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -370,6 +372,7 @@ run "security_tooling_boundary_wiring" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-contract0123"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -393,6 +396,15 @@ run "security_tooling_boundary_wiring" {
       "security-tooling" = "arn:aws:iam::111111111111:policy/tabp-security-ci-boundary-security-tooling"
     }
     error_message = "env が security の permissions_boundary_arns が、ops-notification と security-tooling の boundary の ARN を返していません。"
+  }
+
+  # 公開入力 organization_id は、security-tooling の boundary の、組織の trail の log stream の接頭辞に届く（deployment-identity/ADR-0201 決定15）。
+  assert {
+    condition = one([for s in jsondecode(module.github_oidc.boundary_policies["security-tooling"]).Statement : s.Resource if try(s.Sid, "") == "WriteTrailLogs"]) == [
+      "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-security-sec-cloudtrail-logs:log-stream:111111111111_CloudTrail_*",
+      "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-security-sec-cloudtrail-logs:log-stream:o-contract0123_*_CloudTrail_*",
+    ]
+    error_message = "organization_id が、security-tooling の boundary の WriteTrailLogs の、組織の trail の log stream に届いていません。"
   }
 }
 
@@ -420,8 +432,8 @@ run "audit_evidence_boundary_wiring" {
   }
 
   assert {
-    condition     = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == { for k in ["audit-evidence", "audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
-    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と、audit-evidence の Config 用・GuardDuty 用と移行の間の旧い boundary の ARN を、その key で返していません（deployment-identity/ADR-0201 決定15）。"
+    condition     = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == { for k in ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
+    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と、audit-evidence の Config 用・GuardDuty 用の boundary の ARN を、その key で返していません（旧い audit-evidence の key を返さない）（deployment-identity/ADR-0201 決定15）。"
   }
 }
 
@@ -430,6 +442,7 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   variables {
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -460,6 +473,7 @@ run "image_registry_boundary_in_stg" {
 
   variables {
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -490,6 +504,7 @@ run "image_registry_boundary_in_prd" {
 
   variables {
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
