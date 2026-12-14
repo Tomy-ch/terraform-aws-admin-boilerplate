@@ -1004,7 +1004,7 @@ page_expected("audit-evidence", 2, prefix) := {
 } if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	log_group := sprintf("arn:%s:logs:%s:%s:log-group:%s-access-log", [partition, region, account, name])
-	log_groups := [log_group, sprintf("%s:*", [log_group])]
+	log_groups := [log_group]
 	trail := sprintf("arn:%s:cloudtrail:%s:%s:trail/%s-it", [partition, region, account, name])
 	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s", [partition, region, account, n]) | some n in [
 		sprintf("%s-%s-%s-an-delivery-stalled", [name, account, region]),
@@ -1106,7 +1106,7 @@ page_expected("ops-notification", 0, prefix) := {
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-heartbeat/%s-heartbeat", [partition, region, account, name, name]),
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-us-east-1/%s-us-east-1", [partition, ops_east, account, name, name]),
 		),
-		{},
+		resource_tag_condition("ops-notification", prefix),
 	),
 } | {statement([a], ["*"], ops_list_regions) | some a in ["sns:ListTopics", "sns:ListSubscriptions", "scheduler:ListScheduleGroups", "scheduler:ListSchedules"]} if {
 	name := sprintf("%s*-%s-ops", [prefix, cfg.env])

@@ -322,8 +322,8 @@ run "integration_role_in_sandbox" {
 
   # apply-identity は CI の role と CI の policy の名前の pattern で、検証の role と boundary を作り管理する（決定4・7・23）。
   assert {
-    condition = alltrue([
-      for sid in ["ManageCiRoles", "ReadCiRoles"] : contains(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if st.Sid == sid]), "arn:aws:iam::111111111111:role/tabp-sandbox-ci-integration")
+    condition = one([
+      for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : contains(st.Resource, "arn:aws:iam::111111111111:role/tabp-sandbox-ci-integration") && length(setsubtract(["iam:CreateRole", "iam:GetRole", "iam:GetRolePolicy", "iam:PutRolePolicy"], st.Action)) == 0 if st.Sid == "ManageCiRoles"
     ])
     error_message = "apply-identity の role が、検証の role を作り読む権限を持っていません。"
   }
@@ -333,10 +333,15 @@ run "integration_role_in_sandbox" {
       sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"])),
       sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])),
       ]) == jsonencode([for i in [1, 2] : [for n in [
+        "apply-identity-boundary-read",
         "apply-identity-manage",
+        "apply-identity-manage-2",
         "apply-identity-service",
         "apply-image-registry",
         "apply-image-registry-read",
+        "apply-image-registry-roles",
+        "apply-image-registry-roles-2",
+        "apply-image-registry-roles-3",
         "apply-workload",
         "apply-workload-2",
         "apply-workload-3",

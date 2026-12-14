@@ -1,0 +1,8 @@
+-- m/main.tf --
+variable "env" {}
+
+provider "aws" {
+  default_tags {
+    tags = { for k, v in { exec = "Environment" } : v => var.env }
+  }
+}

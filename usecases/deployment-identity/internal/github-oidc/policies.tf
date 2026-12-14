@@ -57,8 +57,12 @@ locals {
   # どのサービスにも渡さない（passed_to が空）ので、pass_roles の文を policy に結ばない。
   security       = var.env == "security"
   image_registry = contains(["dev", "stg", "prd", "sandbox"], var.env)
-  # 管理と読み取りの policy は、repository の論理名が在るときだけ置く（決定13）。boundary は env で決まる。
+  # 管理と読み取りの policy は、repository の論理名が在るときだけ置く（決定13）。サービス基盤のリポジトリが作る push の role 専用の
+  # boundary（image-registry）は、払い出しを持つ env だけに置く（決定15）。
   image_registry_policies = local.image_registry && length(var.image_registry_repositories) > 0
+  # 論理名ごとの boundary の key（決定15）。usecase の名前の boundary の key（image-registry）と別に持ち、usecase の名前の boundary の
+  # 一覧に入れない。
+  image_registry_boundary_keys = { for k in sort(var.image_registry_repositories) : k => "image-registry-${k}" if local.image_registry }
   usecase_iam_all = {
     "ops-notification" = { prefix = "${var.name_prefix}-ops-", passed_to = ["chatbot.amazonaws.com", "scheduler.amazonaws.com"], passed = ["*"], enabled = true, roles = ["chat", "heartbeat"], policies = ["chat-read"] }
     "security-tooling" = { prefix = "${var.name_prefix}-sec-", passed_to = ["cloudtrail.amazonaws.com"], passed = ["*"], enabled = local.security, roles = ["audit-reader", "cloudtrail-logs", "config-org"], policies = [] }
@@ -70,11 +74,14 @@ locals {
   # 論理名ごとに `publish-<論理名>` になる。
   usecase_role_arns = { for k, u in local.usecase_iam_all : k => [for n in u.roles : "${local.iam_arn_prefix}:role/${u.prefix}${n}"] }
   ops_policy_arns   = [for n in local.usecase_iam_all["ops-notification"].policies : "${local.iam_arn_prefix}:policy/${local.usecase_iam_all["ops-notification"].prefix}${n}"]
-  # audit-evidence は Config 用と GuardDuty 用の boundary を持つ（決定15）。移行の間は、旧い audit-evidence の boundary も残す（決定15
-  # の経過措置）。
+  # audit-evidence は Config 用と GuardDuty 用の boundary を持ち、usecase の名前の boundary を持たない（決定15）。
   audit_evidence_boundary_keys = { config = "audit-evidence-config", guardduty = "audit-evidence-guardduty" }
-  boundary_policy_names        = { for k in concat(keys(local.usecase_iam), local.object_lock_configurable ? values(local.audit_evidence_boundary_keys) : []) : k => "${var.name_prefix}-ci-boundary-${k}" }
+  usecase_boundary_keys        = { for k in keys(local.usecase_iam) : k => k == "audit-evidence" ? values(local.audit_evidence_boundary_keys) : k == "image-registry" ? [for x in [k] : x if local.service_provisioned] : [k] }
+  boundary_policy_names        = { for k in concat(flatten(values(local.usecase_boundary_keys)), values(local.image_registry_boundary_keys)) : k => "${var.name_prefix}-ci-boundary-${k}" }
   boundary_policy_arns         = { for k, n in local.boundary_policy_names : k => "${local.iam_arn_prefix}:policy/${n}" }
+  # 論理名ごとの boundary の ARN。管理は manage-2、読み取りは boundary-read が持ち、核の CI の policy の一覧に載せない（決定21）。
+  image_registry_boundary_arns = { for k, b in local.image_registry_boundary_keys : k => local.boundary_policy_arns[b] }
+  core_boundary_policy_arns    = [for k, a in local.boundary_policy_arns : a if !contains(values(local.image_registry_boundary_keys), k)]
   # security-tooling の管理と読み取り（決定13・17）。
   security_tooling_policy_name      = "${var.name_prefix}-ci-apply-security-tooling"
   security_tooling_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.security_tooling_policy_name}"] : a if local.security]
@@ -86,11 +93,25 @@ locals {
   # audit-evidence の読み取り。log-archive の plan と apply の role に付ける（決定17）。
   audit_evidence_read_policy_name = "${var.name_prefix}-ci-apply-audit-evidence-read"
   audit_evidence_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.audit_evidence_read_policy_name}"] : a if local.object_lock_configurable]
+  # GuardDuty の受けの Bucket の複製の alarm の完全な ARN の管理と読み取り（決定13・17）。log-archive で、identity root 側の finding の
+  # 所属アカウントの集合が空でないときだけ作る。CI の policy の名前の一覧（ci_policy_arns）には、log-archive で常に載せる。
+  guardduty_alarm_policies          = local.object_lock_configurable && length(local.audit_evidence_sources.guardduty_finding_account_ids) > 0
+  audit_evidence_2_policy_name      = "${var.name_prefix}-ci-apply-audit-evidence-2"
+  audit_evidence_2_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.audit_evidence_2_policy_name}"] : a if local.guardduty_alarm_policies]
+  audit_evidence_read_2_policy_name = "${var.name_prefix}-ci-apply-audit-evidence-read-2"
+  audit_evidence_read_2_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.audit_evidence_read_2_policy_name}"] : a if local.guardduty_alarm_policies]
   # image-registry の管理と読み取り（決定13・17）。
   image_registry_policy_name      = "${var.name_prefix}-ci-apply-image-registry"
   image_registry_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_policy_name}"] : a if local.image_registry_policies]
   image_registry_read_policy_name = "${var.name_prefix}-ci-apply-image-registry-read"
   image_registry_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_read_policy_name}"] : a if local.image_registry_policies]
+  # push の role の書き込みの、論理名ごとの対の文の頁（決定14・17）。1枚に8件。apply の role の managed policy は頁を除いて7枚なので、頁は3枚まで（論理名は24件まで）。名前は3枚分を
+  # 常に核と付与の条件に載せ、件数が減って消える頁も核が消せるようにする。
+  image_registry_roles_page_size     = 8
+  image_registry_roles_page_suffixes = ["roles", "roles-2", "roles-3"]
+  image_registry_roles_page_arns     = [for x in local.image_registry_roles_page_suffixes : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-apply-image-registry-${x}" if local.image_registry]
+  # key は名前の `<name_prefix>-ci-apply-image-registry-` の後ろ。
+  image_registry_roles_pages = { for i, ks in chunklist(keys(local.image_registry_boundary_keys), local.image_registry_roles_page_size) : local.image_registry_roles_page_suffixes[i] => ks if i < length(local.image_registry_roles_page_suffixes) }
 
   bucket_read_actions = [
     "s3:GetAccelerateConfiguration",
@@ -168,11 +189,14 @@ locals {
     local.security_tooling_read_policy_arns,
     local.audit_evidence_policy_arns,
     local.audit_evidence_read_policy_arns,
+    [for n in [local.audit_evidence_2_policy_name, local.audit_evidence_read_2_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.object_lock_configurable],
     [for n in [local.image_registry_policy_name, local.image_registry_read_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.image_registry],
+    local.image_registry_boundary_page_arns,
+    local.image_registry_roles_page_arns,
     local.service_read_policy_arns,
     local.replica_policy_arns.integration,
     local.replica_policy_arns.cleanup,
-    values(local.boundary_policy_arns),
+    local.core_boundary_policy_arns,
     [for a in [local.integration_boundary_arn] : a if local.integration],
     [for a in values(local.service_boundary_arns) : a if local.service_provisioned],
   )))
@@ -214,6 +238,21 @@ locals {
     local.identity_center_instance_arn,
     "arn:${data.aws_partition.current.partition}:sso:::permissionSet/${regex("[^/]+$", local.identity_center_instance_arn)}/*",
   ]
+  # permission set の所有の tag（deployment-identity/ADR-0201 決定3）。organization-baseline が permission set にだけ付ける。
+  identity_center_owner_tag       = { key = "${trimsuffix(var.name_prefix, "-${var.env}")}:permission-set-owner", value = "organization-baseline" }
+  identity_center_owner_condition = { StringEquals = { "aws:ResourceTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value } }
+  identity_center_read_actions    = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
+  identity_center_write_actions = [
+    "sso:AttachManagedPolicyToPermissionSet",
+    "sso:CreateAccountAssignment",
+    "sso:DeleteAccountAssignment",
+    "sso:DeleteInlinePolicyFromPermissionSet",
+    "sso:DetachManagedPolicyFromPermissionSet",
+    "sso:ProvisionPermissionSet",
+    "sso:PutInlinePolicyToPermissionSet",
+    "sso:UpdatePermissionSet",
+  ]
+  identity_center_account_actions = ["sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"]
   identity_center_account_arns = [
     for id in distinct(concat([data.aws_caller_identity.current.account_id], sort(values(var.identity_center_member_account_ids)))) :
     "arn:${data.aws_partition.current.partition}:sso:::account/${id}"
@@ -259,6 +298,14 @@ locals {
   members_policy_name        = "${var.name_prefix}-ci-apply-identity-members"
   members_policy_arns        = [for a in ["${local.iam_arn_prefix}:policy/${local.members_policy_name}"] : a if local.management]
   apply_identity_policy_arns = concat([local.manage_policy_arn], local.governance_policy_arns, local.members_policy_arns, local.service_manage_policy_arns)
+  # image-registry の論理名ごとの boundary の書き込みと読み取りの置き場（決定21）。その2つの policy の管理と apply-identity の
+  # role への付与は核に置き、作る前に許しておく。
+  manage_2_policy_name              = "${var.name_prefix}-ci-apply-identity-manage-2"
+  boundary_read_policy_name         = "${var.name_prefix}-ci-apply-identity-boundary-read"
+  image_registry_boundary_page_arns = [for n in [local.manage_2_policy_name, local.boundary_read_policy_name] : "${local.iam_arn_prefix}:policy/${n}" if local.image_registry]
+  # 2つの policy は、論理名が在るときだけ作って付ける。
+  manage_2_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.manage_2_policy_name}"] : a if local.image_registry_policies]
+  boundary_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.boundary_read_policy_name}"] : a if local.image_registry_policies]
   # 統制の読み取りは、plan と apply-identity の role が共有する policy に置く（決定7・21）。
   governance_read_policy_name = "${var.name_prefix}-ci-governance-read"
   governance_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_policy_name}"] : a if local.management]
@@ -283,9 +330,9 @@ locals {
   governance_4_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_4_policy_name}"] : a if local.management]
 
   managed_policy_arns = {
-    apply_identity = concat(local.apply_identity_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_3_policy_arns : [], local.ec2_report ? local.governance_4_policy_arns : [], local.service_read_policy_arns)
-    apply          = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns)
-    plan           = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_read_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_read_2_policy_arns : [], local.service_read_policy_arns)
+    apply_identity = concat(local.apply_identity_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_3_policy_arns : [], local.ec2_report ? local.governance_4_policy_arns : [], local.service_read_policy_arns, local.manage_2_policy_arns, local.boundary_read_policy_arns)
+    apply          = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_2_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns, [for x in keys(local.image_registry_roles_pages) : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-apply-image-registry-${x}"])
+    plan           = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_read_policy_arns, local.governance_read_policy_arns, local.governance_read_3_policy_arns, local.identity_center ? local.governance_read_2_policy_arns : [], local.service_read_policy_arns, local.boundary_read_policy_arns)
     integration    = local.replica_policy_arns.integration
     cleanup        = local.replica_policy_arns.cleanup
   }
@@ -367,8 +414,14 @@ locals {
   # resource-level 権限を持たず、削除も同じ PutRegistryScanningConfiguration で BASIC に戻す。
   registry_scanning_read_statements   = local.management ? [] : [{ Sid = "ReadRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:GetRegistryScanningConfiguration", Resource = "*" }]
   registry_scanning_manage_statements = local.management ? [] : [{ Sid = "PutRegistryScanningConfiguration", Effect = "Allow", Action = "ecr:PutRegistryScanningConfiguration", Resource = "*" }]
-  baseline_regional_read_statements = concat([
+  # Config の recorder は、それを作る env にだけ置く。sandbox の workload root は Config を構成しない（決定13、例外表の C3）。
+  config_recorder_read_statements = [for s in [
     { Sid = "ReadConfigRecorders", Effect = "Allow", Action = ["config:DescribeConfigurationRecorderStatus", "config:DescribeConfigurationRecorders"], Resource = local.config_recorder_arn },
+  ] : s if var.env != "sandbox"]
+  config_recorder_manage_statements = [for s in [
+    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"], Resource = local.config_recorder_arn },
+  ] : s if var.env != "sandbox"]
+  baseline_regional_read_statements = concat(local.config_recorder_read_statements, [
     { Sid = "ReadAnalyzers", Effect = "Allow", Action = "access-analyzer:GetAnalyzer", Resource = local.analyzer_arn },
     { Sid = "ReadSsmServiceSettings", Effect = "Allow", Action = "ssm:GetServiceSetting", Resource = local.ssm_service_setting_arns },
     { Sid = "ReadDeliveryChannels", Effect = "Allow", Action = "config:DescribeDeliveryChannels", Resource = "*" },
@@ -376,6 +429,8 @@ locals {
     { Sid = "ReadEbsEncryptionByDefault", Effect = "Allow", Action = "ec2:GetEbsEncryptionByDefault", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "DescribeRegions", Effect = "Allow", Action = "ec2:DescribeRegions", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "ReadVpcBlockPublicAccess", Effect = "Allow", Action = "ec2:DescribeVpcBlockPublicAccessOptions", Resource = "*", Condition = local.ec2_region_condition },
+    # 既定の VPC が無いことの検査（account-baseline/ADR-0106 決定3）。削除の権限は与えない（同 決定5）。
+    { Sid = "ReadDefaultVpcs", Effect = "Allow", Action = "ec2:DescribeVpcs", Resource = "*", Condition = local.ec2_region_condition },
     { Sid = "ReadEmrBlockPublicAccess", Effect = "Allow", Action = "elasticmapreduce:GetBlockPublicAccessConfiguration", Resource = "*" },
   ], local.registry_scanning_read_statements)
   baseline_read_statements       = concat(local.baseline_account_read_statements, [for s in local.baseline_regional_read_statements : s if local.baseline_supported])
@@ -398,41 +453,67 @@ locals {
     [for s in [{ Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" }] : s if !local.management],
     local.storage_read_statements,
   )
-  # CloudWatch Logs・metric alarm の構成物（決定13）。
-  workload_log_group_arns       = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:logs:${x}:log-group:${var.name_prefix}-*"]
-  workload_log_delivery_arns    = flatten([for x in local.workload_arn_suffixes : [for t in ["delivery-source", "delivery-destination"] : "arn:${data.aws_partition.current.partition}:logs:${x}:${t}:${var.name_prefix}-*"]])
-  workload_log_delivery_id_arns = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:logs:${x}:delivery:*"]
-  workload_alarm_arns           = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:cloudwatch:${x}:alarm:${var.name_prefix}-*"]
+  # CloudWatch Logs・metric alarm の構成物（決定13）。usecase の README の公開名と、identity root の入力から、構成物を置く env の
+  # provider の region の完全な ARN で組む。us-east-1 には置かない。Log Group は、末尾に `:*` を付けない
+  # `log-group:<名前>` だけにする。
+  logs_arn_prefix  = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}"
+  alarm_arn_prefix = "arn:${data.aws_partition.current.partition}:cloudwatch:${local.regional_arn_suffix}:alarm"
+  # security-tooling（security）: 組織の trail の Log Group と、その5つの事象の alarm、GuardDuty の finding の通知の4つの alarm。
+  security_trail_log_group = "${var.name_prefix}-sec-cloudtrail-logs"
+  security_log_group_names = local.security ? [local.security_trail_log_group] : []
+  security_alarm_names = local.security ? concat(
+    [for e in ["assume-root", "break-glass-assume-role", "break-glass-sign-in", "break-glass-switch-role", "root-usage"] : "${local.security_trail_log_group}-${e}"],
+    [for e in ["dlq-failed", "dlq-sent", "failed", "success-rate"] : "${var.name_prefix}-sec-guardduty-${e}"],
+  ) : []
+  # audit-evidence（log-archive）: アクセスログの Log Group と配送先、保管庫と2つの受けの Bucket の配送元、保管庫の途絶の alarm、
+  # 受けの Bucket の複製の alarm（GuardDuty は finding の所属アカウントごと）。
+  audit_access_log            = "${local.usecase_iam_all["audit-evidence"].prefix}access-log"
+  audit_log_group_names       = local.object_lock_configurable ? [local.audit_access_log] : []
+  audit_delivery_sources      = local.object_lock_configurable ? [for k in ["", "cfg-", "gd-"] : "${local.usecase_iam_all["audit-evidence"].prefix}${k}access-log"] : []
+  audit_delivery_destinations = local.object_lock_configurable ? [local.audit_access_log] : []
+  audit_alarm_names = local.object_lock_configurable ? concat(
+    ["${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an-delivery-stalled"],
+    [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}cfg-replication-${k}"],
+  ) : []
+  workload_log_group_names               = concat(local.security_log_group_names, local.audit_log_group_names)
+  workload_log_group_arns                = [for n in local.workload_log_group_names : "${local.logs_arn_prefix}:log-group:${n}"]
+  workload_metric_filter_log_group_arns  = [for n in local.security_log_group_names : "${local.logs_arn_prefix}:log-group:${n}"]
+  workload_log_delivery_source_arns      = [for n in local.audit_delivery_sources : "${local.logs_arn_prefix}:delivery-source:${n}"]
+  workload_log_delivery_destination_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery-destination:${n}"]
+  # delivery の ID は作成で AWS が採る（例外表の L1）。配送を持つ env の provider の region だけに置く。
+  workload_log_delivery_id_arns = [for n in local.audit_delivery_destinations : "${local.logs_arn_prefix}:delivery:*"]
+  workload_alarm_arns           = [for n in concat(local.security_alarm_names, local.audit_alarm_names) : "${local.alarm_arn_prefix}:${n}"]
   object_lock_configurable      = var.env == "log-archive"
-  storage_read_statements = [
-    {
-      Sid      = "ReadWorkloadLogs"
-      Effect   = "Allow"
-      Action   = ["logs:GetDelivery", "logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]
-      Resource = concat(local.workload_log_group_arns, local.workload_log_delivery_arns, local.workload_log_delivery_id_arns)
-    },
-    { Sid = "DescribeWorkloadMetricFilters", Effect = "Allow", Action = "logs:DescribeMetricFilters", Resource = local.workload_log_group_arns },
-    { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
-    { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
-    { Sid = "ReadWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_alarm_arns },
-  ]
-  storage_manage_statements = [
-    {
-      Sid      = "ManageWorkloadLogGroups"
-      Effect   = "Allow"
-      Action   = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteMetricFilter", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutMetricFilter", "logs:PutRetentionPolicy"]
-      Resource = local.workload_log_group_arns
-    },
-    {
-      Sid      = "ManageWorkloadLogDeliveries"
-      Effect   = "Allow"
-      Action   = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"]
-      Resource = concat(local.workload_log_delivery_arns, local.workload_log_delivery_id_arns)
-    },
-    { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
-    { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
-    { Sid = "ManageWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_alarm_arns },
-  ]
+  storage_read_statements = concat(
+    [for st in [
+      { Sid = "ReadWorkloadLogGroups", Effect = "Allow", Action = "logs:ListTagsForResource", Resource = local.workload_log_group_arns },
+      { Sid = "DescribeWorkloadMetricFilters", Effect = "Allow", Action = "logs:DescribeMetricFilters", Resource = local.workload_metric_filter_log_group_arns },
+      { Sid = "ReadWorkloadLogDeliveries", Effect = "Allow", Action = ["logs:GetDeliverySource", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_source_arns },
+      { Sid = "ReadWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:GetDeliveryDestination", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_destination_arns },
+      { Sid = "ReadWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:GetDelivery", "logs:ListTagsForResource"], Resource = local.workload_log_delivery_id_arns },
+      { Sid = "ReadWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.workload_alarm_arns },
+    ] : st if length(st.Resource) > 0],
+    [
+      { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
+      { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
+    ],
+  )
+  storage_manage_statements = concat(
+    [for st in [
+      { Sid = "ManageWorkloadLogGroups", Effect = "Allow", Action = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], Resource = local.workload_log_group_arns },
+      { Sid = "ManageWorkloadMetricFilters", Effect = "Allow", Action = ["logs:DeleteMetricFilter", "logs:PutMetricFilter"], Resource = local.workload_metric_filter_log_group_arns },
+      # DeleteDeliverySource の resource 型は、Service Authorization Reference が delivery-destination と書く（頁の誤記に見える）ので、
+      # 配送元と配送先の両方の文に置く。
+      { Sid = "ManageWorkloadLogDeliverySources", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliverySource", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_source_arns },
+      { Sid = "ManageWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_destination_arns },
+      { Sid = "ManageWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:UpdateDeliveryConfiguration"], Resource = local.workload_log_delivery_id_arns },
+      { Sid = "ManageWorkloadAlarms", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.workload_alarm_arns },
+    ] : st if length(st.Resource) > 0],
+    [
+      { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
+      { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
+    ],
+  )
   baseline_account_manage_statements = concat([
     # AlternateContactTypes は一覧のキーで、StringEquals は成り立たない。ForAllValues は空の一覧にも成り立つので、Null を外さない（決定4）。
     {
@@ -458,8 +539,7 @@ locals {
       { Sid = "DeleteAccountAlias", Effect = "Allow", Action = "iam:DeleteAccountAlias", Resource = "*" },
     ] : s if var.env == "sandbox"
   ])
-  baseline_regional_manage_statements = concat([
-    { Sid = "ManageConfigRecorders", Effect = "Allow", Action = ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder"], Resource = local.config_recorder_arn },
+  baseline_regional_manage_statements = concat(local.config_recorder_manage_statements, [
     { Sid = "CreateAnalyzers", Effect = "Allow", Action = "access-analyzer:CreateAnalyzer", Resource = local.analyzer_arn },
     { Sid = "UpdateSsmServiceSettings", Effect = "Allow", Action = "ssm:UpdateServiceSetting", Resource = local.ssm_service_setting_arns },
     { Sid = "PutDeliveryChannels", Effect = "Allow", Action = "config:PutDeliveryChannel", Resource = "*" },
@@ -535,7 +615,7 @@ locals {
         "iam:UpdateRoleDescription",
       ]
       Resource  = ["${local.iam_arn_prefix}:role/${u.prefix}*"]
-      Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns[k]] } }
+      Condition = { StringEquals = { "iam:PermissionsBoundary" = [for b in local.usecase_boundary_keys[k] : local.boundary_policy_arns[b]] } }
     }
     attach_policies = {
       Sid      = "AttachWorkloadPolicies"
@@ -543,7 +623,7 @@ locals {
       Action   = "iam:AttachRolePolicy"
       Resource = ["${local.iam_arn_prefix}:role/${u.prefix}*"]
       Condition = {
-        StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns[k]] }
+        StringEquals = { "iam:PermissionsBoundary" = [for b in local.usecase_boundary_keys[k] : local.boundary_policy_arns[b]] }
         ArnLike      = { "iam:PolicyARN" = ["${local.iam_arn_prefix}:policy/${u.prefix}*"] }
       }
     }
@@ -570,11 +650,11 @@ locals {
   } }
   ops_notification_iam = local.usecase_iam_statements["ops-notification"]
   # audit-evidence の role の管理は、Config と GuardDuty の組ごとに、複製の role と Batch Replication の role の完全な ARN と、その組の
-  # boundary の ARN を対にする（決定14）。移行の間は、旧い audit-evidence の boundary の ARN も許す（決定15 の経過措置）。
+  # boundary の ARN を対にする（決定14）。
   audit_evidence_manage_role_statements = [for k, t in { config = "Config", guardduty = "GuardDuty" } : merge(local.usecase_iam_statements["audit-evidence"].manage_roles, {
     Sid       = "Manage${t}BoundedRoles"
     Resource  = local.audit_evidence_pair_roles[k]
-    Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns["audit-evidence"], local.boundary_policy_arns[local.audit_evidence_boundary_keys[k]]] } }
+    Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns[local.audit_evidence_boundary_keys[k]]] } }
   }) if local.object_lock_configurable]
 
   # 組織の trail（決定13・18）。名前は audit-evidence の公開契約。委任管理者の CreateTrail の認可も、管理アカウントの trail の
@@ -722,8 +802,6 @@ locals {
   # region を持つ。log-archive の identity root と workload root は同じ region に在る（決定13）。
   audit_evidence_bucket_arns         = { for k in ["", "cfg-", "gd-"] : k => "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${k}${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an" }
   audit_evidence_landing_bucket_arns = [for k in ["cfg-", "gd-"] : local.audit_evidence_bucket_arns[k]]
-  # 移行の間だけ残す旧い boundary の受けの Bucket の文（決定15 の経過措置）は pattern のまま置く。
-  audit_evidence_landing_bucket_patterns = [for k in ["cfg", "gd"] : "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${k}-*"]
   # Config 用と GuardDuty 用の boundary の Resource（決定15）。受けの Bucket と保管庫の名前は audit-evidence/ADR-0106 決定1 の規則から
   # 完全に組み（上の audit_evidence_bucket_arns）、送信元の ID で保管庫の接頭辞を固定する。送信元が無い組は3文を置かない。
   audit_evidence_sources = coalesce(var.audit_evidence_sources, { config_account_ids = toset([]), guardduty_finding_account_ids = toset([]) })
@@ -770,6 +848,19 @@ locals {
     { Sid = "ReadAuditEvidenceRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["audit-evidence"] },
     { Sid = "ReadGuardDutyFolders", Effect = "Allow", Action = ["s3:GetObject", "s3:GetObjectTagging"], Resource = local.audit_evidence_folder_arn, Condition = local.own_account_bucket_condition },
   ]
+  # GuardDuty の受けの Bucket の複製の alarm は、identity root 側の finding の所属アカウントの ID ごとに2つ（audit-evidence/ADR-0106）。
+  # ARN の account と region は log-archive のもので、所属アカウントの ID は alarm の名前に入る（決定13・15）。
+  guardduty_alarm_arns = [for x in flatten([
+    for a in sort(tolist(local.audit_evidence_sources.guardduty_finding_account_ids)) : [for k in ["delayed", "failed"] : "${local.usecase_iam_all["audit-evidence"].prefix}gd-replication-${a}-${k}"]
+  ]) : "${local.alarm_arn_prefix}:${x}" if local.guardduty_alarm_policies]
+  audit_evidence_2_document = {
+    Version   = "2012-10-17"
+    Statement = [{ Sid = "ManageGuardDutyReplicationAlarmArns", Effect = "Allow", Action = ["cloudwatch:DeleteAlarms", "cloudwatch:PutMetricAlarm"], Resource = local.guardduty_alarm_arns }]
+  }
+  audit_evidence_read_2_document = {
+    Version   = "2012-10-17"
+    Statement = [{ Sid = "ReadGuardDutyReplicationAlarmArns", Effect = "Allow", Action = ["cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], Resource = local.guardduty_alarm_arns }]
+  }
 
   # ECR の repository と、その lifecycle policy・repository policy（決定13・18）。置かれるのは provider の region だけ。repository の
   # 削除と tag の書き込みは与えない。push の role は inline policy だけを持ち、どのサービスにも渡さないので、customer managed
@@ -790,7 +881,6 @@ locals {
       ]
       Resource = local.image_registry_repository_arn
     }],
-    [for k, s in local.usecase_iam_statements : s.manage_roles if k == "image-registry"],
     [{ Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = local.usecase_role_arns["image-registry"] }],
   )
   image_registry_read_statements = [
@@ -802,6 +892,23 @@ locals {
     },
     { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["image-registry"] },
   ]
+  # push の role の書き込みは、論理名ごとに role の完全な ARN とその論理名の boundary を対にした文にする（決定14）。role の一覧と
+  # boundary の一覧を1文に並べると、ある論理名の role に別の論理名の boundary を付ける要求も通る。文の数を抑えるため Sid を置かない。
+  image_registry_role_pair_statements = { for k, b in local.image_registry_boundary_arns : k => {
+    Effect    = "Allow"
+    Action    = local.usecase_iam_statements["image-registry"].manage_roles.Action
+    Resource  = "${local.iam_arn_prefix}:role/${local.usecase_iam_all["image-registry"].prefix}publish-${k}"
+    Condition = { StringEquals = { "iam:PermissionsBoundary" = b } }
+  } }
+  image_registry_roles_page_documents = { for n, ks in local.image_registry_roles_pages : n => { Version = "2012-10-17", Statement = [for k in ks : local.image_registry_role_pair_statements[k]] } }
+  # 論理名ごとの boundary の作成・版の更新・削除（manage-2）と読み取り（boundary-read）（決定21）。対の文の頁の apply の role への付与と、
+  # boundary-read の plan の role への付与も manage-2 に置く（manage の policy の長さ）。付け外しは核の ManageCiRoles が持つ。
+  manage_2_document = { Version = "2012-10-17", Statement = [
+    { Sid = "ManageImageRegistryBoundaries", Effect = "Allow", Action = ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], Resource = values(local.image_registry_boundary_arns) },
+    { Sid = "AttachApplyImageRegistryRolesPolicies", Effect = "Allow", Action = "iam:AttachRolePolicy", Resource = local.role_arns.apply, Condition = { ArnEquals = { "iam:PolicyARN" = [for x in keys(local.image_registry_roles_pages) : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-apply-image-registry-${x}"] } } },
+    { Sid = "AttachPlanBoundaryReadPolicy", Effect = "Allow", Action = "iam:AttachRolePolicy", Resource = local.role_arns.plan, Condition = { ArnEquals = { "iam:PolicyARN" = local.boundary_read_policy_arns } } },
+  ] }
+  boundary_read_document = { Version = "2012-10-17", Statement = [{ Sid = "ReadImageRegistryBoundaries", Effect = "Allow", Action = local.ci_policy_read_actions, Resource = values(local.image_registry_boundary_arns) }] }
 
   # apply の role の workload の管理（決定13・14・18）。鍵と Topic の削除は与えない。
   workload_manage_statements = [
@@ -897,10 +1004,11 @@ locals {
   }) }
 
   # role を作る usecase ごとの boundary の Allow（決定15・16）。Deny は bootstrap_deny_statements を足す。
-  boundary_allow_statements = {
+  boundary_allow_statements = merge({
     "ops-notification" = concat(
       [
-        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = [for x in local.workload_arn_suffixes : "arn:${data.aws_partition.current.partition}:sns:${x}:${local.usecase_iam["ops-notification"].prefix}*"] },
+        # 心拍の role の publish 先の2つの Topic（ops-notification の README の公開名。心拍の role の policy と同じ組）。
+        { Sid = "PublishTopics", Effect = "Allow", Action = "sns:Publish", Resource = local.workload_topic_arns },
         {
           Sid       = "UseKeysViaSns"
           Effect    = "Allow"
@@ -920,11 +1028,14 @@ locals {
     )
     # CloudTrail が引き受ける role の、provider の region の自分の Log Group への配送（security-tooling/ADR-0101 決定5）。
     "security-tooling" = concat([
+      # Log Group は security-tooling の README の公開名。stream は CloudTrail が名前を決める2つの形（このアカウントの
+      # `<account>_CloudTrail_<region>` と、組織の trail の `<組織の ID>_<account>_CloudTrail_<region>`。量に応じて `_<n>` が付く）に限る
+      # （決定13 の例外表の R4）。
       {
         Sid      = "WriteTrailLogs"
         Effect   = "Allow"
         Action   = ["logs:CreateLogStream", "logs:PutLogEvents"]
-        Resource = "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}:log-group:${local.usecase_iam_all["security-tooling"].prefix}*:log-stream:*"
+        Resource = [for p in concat(["${data.aws_caller_identity.current.account_id}_CloudTrail_*"], [for o in compact([var.organization_id]) : "${o}_*_CloudTrail_*"]) : "arn:${data.aws_partition.current.partition}:logs:${local.regional_arn_suffix}:log-group:${local.usecase_iam_all["security-tooling"].prefix}cloudtrail-logs:log-stream:${p}"]
       },
       # customer managed key で暗号化した Log Group への配送の上限（security-tooling/ADR-0101 決定5、決定16）。Action は
       # CloudWatch Logs User Guide の例の組を、鍵の Resource を持つものに限って列挙する。
@@ -952,25 +1063,6 @@ locals {
         },
       ]]),
     )
-    # Config の受けの Bucket から保管庫への複製の role と、Batch Replication の role（audit-evidence/ADR-0106 決定4・8）。
-    # 保管庫の名前は受けの Bucket と違い、接頭辞の直後にアカウントの ID を置く。
-    # 移行の間だけ残す旧い boundary（決定15 の経過措置）。
-    "audit-evidence" = [
-      { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = local.audit_evidence_landing_bucket_patterns },
-      {
-        Sid      = "LandingObjects"
-        Effect   = "Allow"
-        Action   = ["s3:GetObjectLegalHold", "s3:GetObjectRetention", "s3:GetObjectVersionAcl", "s3:GetObjectVersionForReplication", "s3:GetObjectVersionTagging", "s3:InitiateReplication"]
-        Resource = [for a in local.audit_evidence_landing_bucket_patterns : "${a}/*"]
-      },
-      {
-        Sid      = "ReplicateToVault"
-        Effect   = "Allow"
-        Action   = ["s3:ReplicateObject", "s3:ReplicateTags"]
-        Resource = [for w in ["Config", "GuardDuty"] : "arn:${data.aws_partition.current.partition}:s3:::${local.usecase_iam_all["audit-evidence"].prefix}${data.aws_caller_identity.current.account_id}-*/AWSLogs/*/${w}/*"]
-      },
-      local.audit_evidence_boundary_key_statement,
-    ]
     # Config 用と GuardDuty 用の boundary（決定15）。3文は、その組の送信元があるときだけ置く。
     "audit-evidence-config" = concat(flatten([for x in local.audit_evidence_boundary_s3["config"] : [
       { Sid = "LandingBuckets", Effect = "Allow", Action = ["s3:GetReplicationConfiguration", "s3:ListBucket", "s3:PutInventoryConfiguration"], Resource = [x.landing] },
@@ -984,14 +1076,16 @@ locals {
     ]]), [local.audit_evidence_boundary_key_statement])
     # push の role の語彙（image-registry/ADR-0102）。KMS の暗号操作は置かない。push と pull の暗号操作は ECR が作る grant が持つ
     # （`modules/kms` の `via = "ecr"`）。
-    # サービス基盤のリポジトリが新しく作る push の role にも同じ boundary を付ける（deployment-identity/ADR-0003 決定5・7）。repository
-    # の範囲と push の role の範囲を対にし、新しい push の role に既存の範囲の repository を許さない。
-    "image-registry" = jsondecode(local.service_provisioned ? jsonencode(concat(
-      [merge(local.image_registry_publish, { Condition = { ArnNotLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
-      [merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
-      [local.image_registry_login],
-    )) : jsonencode([local.image_registry_publish, local.image_registry_login]))
-  }
+    # サービス基盤のリポジトリが作る push の role 専用（deployment-identity/ADR-0003 決定5・7）。払い出しの token の repository の範囲と
+    # push の role の範囲を対にし、本リポジトリの repository を許さない。払い出しの無い env では boundary を作らない。
+    "image-registry" = [
+      merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } }),
+      local.image_registry_login,
+    ]
+    },
+    # 論理名ごとの boundary（決定15）。push の語彙を、その論理名の repository の完全な ARN だけに置く。
+    { for k, b in local.image_registry_boundary_keys : b => [merge(local.image_registry_publish, { Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/${k}" }), local.image_registry_login] },
+  )
   image_registry_publish = {
     Sid    = "Publish"
     Effect = "Allow"
@@ -1005,7 +1099,7 @@ locals {
       "ecr:PutImage",
       "ecr:UploadLayerPart",
     ]
-    # boundary の push の語彙は、repository の接頭辞で書く（決定15。論理名の完全な ARN は apply の role の文だけ）。
+    # Resource は、使う boundary ごとに、論理名の repository の完全な ARN か払い出しの token の範囲に替える（決定15）。
     Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/*"
   }
   image_registry_login = { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" }
@@ -1050,37 +1144,58 @@ locals {
     ],
   ) : s if local.management]
 
+  # インスタンスとアカウントは完全な ARN に、permission set は所有の tag の対に限る（deployment-identity/ADR-0201 決定3）。
   identity_center_read_statements = [for s in [
-    {
-      Sid      = "ReadIdentityCenterPermissionSets"
-      Effect   = "Allow"
-      Action   = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
-      Resource = local.identity_center_scope_arns
-    },
-    { Sid = "ReadIdentityCenterAssignments", Effect = "Allow", Action = "sso:ListAccountAssignments", Resource = concat(local.identity_center_scope_arns, local.identity_center_account_arns) },
+    { Sid = "ReadIdentityCenterInstance", Effect = "Allow", Action = local.identity_center_read_actions, Resource = local.identity_center_instance_arn },
+    { Sid = "ReadIdentityCenterPermissionSets", Effect = "Allow", Action = local.identity_center_read_actions, Resource = local.identity_center_scope_arns[1], Condition = local.identity_center_owner_condition },
+    { Sid = "ReadIdentityCenterAssignments", Effect = "Allow", Action = "sso:ListAccountAssignments", Resource = local.identity_center_account_arns },
   ] : s if local.identity_center]
 
   # permission set の削除は与えない（deployment-identity/ADR-0201 決定3）。
   identity_center_manage_statements = [
     {
-      Sid    = "ManageIdentityCenterPermissionSets"
-      Effect = "Allow"
-      Action = [
-        "sso:AttachManagedPolicyToPermissionSet",
-        "sso:CreatePermissionSet",
-        "sso:DeleteInlinePolicyFromPermissionSet",
-        "sso:DetachManagedPolicyFromPermissionSet",
-        "sso:PutInlinePolicyToPermissionSet",
-        "sso:UpdatePermissionSet",
-      ]
-      Resource = local.identity_center_scope_arns
+      Sid      = "ManageIdentityCenterInstance"
+      Effect   = "Allow"
+      Action   = sort(concat(local.identity_center_write_actions, ["sso:CreatePermissionSet"]))
+      Resource = local.identity_center_instance_arn
+    },
+    # tag を付けた作成で、インスタンスの側も sso:TagResource の認可に掛かりうる。インスタンス自体への tag 付けを、所有の tag だけに限る。
+    {
+      Sid      = "TagIdentityCenterInstance"
+      Effect   = "Allow"
+      Action   = "sso:TagResource"
+      Resource = local.identity_center_instance_arn
+      Condition = {
+        StringEquals                = { "aws:RequestTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = [local.identity_center_owner_tag.key] }
+      }
+    },
+    # tag を付けた作成は sso:TagResource も要る。作成の tag は所有の tag の対だけで、tag の無い既存の permission set に対を付けられない。
+    {
+      Sid      = "CreateIdentityCenterPermissionSets"
+      Effect   = "Allow"
+      Action   = "sso:CreatePermissionSet"
+      Resource = local.identity_center_scope_arns[1]
+      Condition = {
+        StringEquals                = { "aws:RequestTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = [local.identity_center_owner_tag.key] }
+      }
     },
     {
-      Sid      = "ManageIdentityCenterAssignments"
+      Sid      = "TagIdentityCenterPermissionSets"
       Effect   = "Allow"
-      Action   = ["sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"]
-      Resource = concat(local.identity_center_scope_arns, local.identity_center_account_arns)
+      Action   = "sso:TagResource"
+      Resource = local.identity_center_scope_arns[1]
+      Condition = {
+        StringEquals = {
+          "aws:RequestTag/${local.identity_center_owner_tag.key}"  = local.identity_center_owner_tag.value
+          "aws:ResourceTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value
+        }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = [local.identity_center_owner_tag.key] }
+      }
     },
+    { Sid = "ManageIdentityCenterPermissionSets", Effect = "Allow", Action = local.identity_center_write_actions, Resource = local.identity_center_scope_arns[1], Condition = local.identity_center_owner_condition },
+    { Sid = "ManageIdentityCenterAssignments", Effect = "Allow", Action = local.identity_center_account_actions, Resource = local.identity_center_account_arns },
     {
       Sid      = "ReadIdentityCenterOperationStatus"
       Effect   = "Allow"
@@ -1506,7 +1621,7 @@ locals {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = local.role_arns.apply_identity
-      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns) } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns, local.image_registry_boundary_page_arns) } }
     },
   ]
   # apply・plan の role への付与は核の外（決定21）。
@@ -1516,7 +1631,7 @@ locals {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = local.role_arns.apply
-      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns) } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_policy_arns, local.security_tooling_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_2_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_policy_arns, local.image_registry_read_policy_arns) } }
     },
     # plan の role は workload の読み取りを apply の role と、統制の読み取りを apply-identity の role と同じ policy で受ける（決定7・17）。
     {
@@ -1524,7 +1639,7 @@ locals {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = local.role_arns.plan
-      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.image_registry_read_policy_arns, local.shared_read_policy_arns) } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_read_policy_arns, local.shared_read_policy_arns) } }
     },
   ]
   # 検証の role と掃除の role への付与は、role ごとの文に分ける。検証の role の policy を掃除の role に付けられないようにする。
@@ -1640,7 +1755,7 @@ locals {
   audit_evidence_replica_log_group         = "${local.audit_evidence_replica_logs_arn}:log-group:${local.audit_evidence_replica_name}-access-log"
   audit_evidence_replica_destination       = "${local.audit_evidence_replica_logs_arn}:delivery-destination:${local.audit_evidence_replica_name}-access-log"
   audit_evidence_replica_sources           = [for n in ["access-log", "cfg-access-log"] : "${local.audit_evidence_replica_logs_arn}:delivery-source:${local.audit_evidence_replica_name}-${n}"]
-  audit_evidence_replica_log_group_arns    = [local.audit_evidence_replica_log_group, "${local.audit_evidence_replica_log_group}:*"]
+  audit_evidence_replica_log_group_arns    = [local.audit_evidence_replica_log_group]
   audit_evidence_replica_delivery_end_arns = concat(local.audit_evidence_replica_sources, [local.audit_evidence_replica_destination])
   audit_evidence_replica_trail_arn         = "arn:${data.aws_partition.current.partition}:cloudtrail:${local.regional_arn_suffix}:trail/${local.audit_evidence_replica_name}-it"
   # image-registry の複製（決定23 の image-registry の項）。名前は usecases/image-registry の main.tf の導出に合わせる。
@@ -1886,7 +2001,7 @@ locals {
     "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule-group/${local.ops_notification_replica_name}-heartbeat",
     "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule-group/${local.ops_notification_replica_name}-us-east-1",
   ] : arn if i == 0 || local.ops_notification_replica_east]
-  # schedule は、同じ名前の group の中に在る。tag を持たず、作成を要求の tag で限れないので、名前の形が唯一の境界になる。
+  # schedule は、同じ名前の group の中に在る。
   ops_notification_replica_schedule_arns = [for i, arn in [
     "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/${local.ops_notification_replica_name}-heartbeat",
     "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/${local.ops_notification_replica_name}-us-east-1",
@@ -1935,11 +2050,13 @@ locals {
       { Sid = "SnsListTopics", Effect = "Allow", Action = "sns:ListTopics", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SnsListSubscriptions", Effect = "Allow", Action = "sns:ListSubscriptions", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "CreateOpsReplicaScheduleGroups", Effect = "Allow", Action = "scheduler:CreateScheduleGroup", Resource = local.ops_notification_replica_group_arns, Condition = local.replica_request_tag_condition["ops-notification"] },
+      # schedule は tag を持てないが、この4つの要求は schedule を入れる group の tag を aws:ResourceTag として評価する。
       {
-        Sid      = "ManageOpsReplicaSchedules"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource = local.ops_notification_replica_schedule_arns
+        Sid       = "ManageOpsReplicaSchedules"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
+        Resource  = local.ops_notification_replica_schedule_arns
+        Condition = local.replica_key_tag_condition["ops-notification"]
       },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
@@ -2698,10 +2815,11 @@ locals {
       [
         { Sid = "WriteIdentityState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = local.identity_state_key },
         { Sid = "LockIdentityState", Effect = "Allow", Action = ["s3:DeleteObject", "s3:GetObject", "s3:PutObject"], Resource = "${local.identity_state_key}.tflock" },
+        # CI の role の読み取り（ReadCiRoles）は、Resource が同じなので書き込みと1文にまとめる（核の長さを抑える。決定21）。
         {
           Sid    = "ManageCiRoles"
           Effect = "Allow"
-          Action = [
+          Action = sort(concat([
             "iam:CreateRole",
             "iam:DeleteRole",
             "iam:DeleteRolePolicy",
@@ -2711,14 +2829,14 @@ locals {
             "iam:UpdateAssumeRolePolicy",
             "iam:UpdateRole",
             "iam:UpdateRoleDescription",
-          ]
+          ], one([for st in local.identity_read_statements : st.Action if st.Sid == "ReadCiRoles"])))
           Resource = local.identity_role_arns
         },
         { Sid = "ReadStateKey", Effect = "Allow", Action = local.state_key_read_actions, Resource = var.state_key_arn },
         { Sid = "ReadOutputKey", Effect = "Allow", Action = local.state_key_read_actions, Resource = var.output_key_arn },
         local.lockout_bypass_deny_statement,
       ],
-      local.identity_read_statements,
+      [for st in local.identity_read_statements : st if st.Sid != "ReadCiRoles"],
       [{ Sid = "WriteApplyOutput", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.plan_output_bucket_arn}/apply/*" }],
       local.ci_policy_management_statements,
       local.chatbot_slr_read_statements,

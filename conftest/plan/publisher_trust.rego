@@ -31,8 +31,18 @@ deny contains msg if {
 	msg := "[PLAN-PUBTRUST-00] 宣言 data.policy_plan.publisher_trust.roles が無いか、1件以上の文字列の配列ではありません"
 }
 
+# 先頭の role はいつも求め、ほかの role は、その module の instance が入力に在るときだけ求める（任意の入力が空なら展開されない）。
+required_role(i) if i == 0
+
+required_role(i) if {
+	module := regex.replace(roles[i], `\.aws_iam_role\.[a-z0-9_]+$`, ".")
+	some c in lib.changes
+	startswith(lib.strip_index(c.rc.address), module)
+}
+
 deny contains msg if {
-	some role in roles
+	some i, role in roles
+	required_role(i)
 	count({d | some d in lib.documents; d.type == "aws_iam_role"; lib.strip_index(d.address) == role}) == 0
 	msg := sprintf("[PLAN-PUBTRUST-00] 信頼条件の対象 %s が入力にありません。address が変わったなら data.policy_plan.publisher_trust を直してください", [role])
 }

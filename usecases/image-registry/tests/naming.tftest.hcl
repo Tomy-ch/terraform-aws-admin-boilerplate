@@ -36,12 +36,31 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "repository"
+
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "repository-provider.example" }
+  }
+}
+
+mock_provider "aws" {
+  alias = "project_repository"
+
+  mock_resource "aws_ecr_repository" {
+    defaults = { repository_url = "project-repository-provider.example" }
+  }
+}
+
 variables {
   project                   = "tabp"
   env                       = "dev"
   github_oidc_provider_arn  = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com"
   registry_manager_role_arn = "arn:aws:iam::123456789012:role/tabp-dev-ci-apply"
   permissions_boundary_arn  = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry"
+  repository_permissions_boundary_arns = {
+    api = "arn:aws:iam::123456789012:policy/tabp-dev-ci-boundary-image-registry-api"
+  }
   repositories = {
     api = {
       retained_images = 30
@@ -82,6 +101,9 @@ run "longest_names_fit" {
   variables {
     project = "abcdefghijklmnopqrst"
     env     = "sandbox"
+    repository_permissions_boundary_arns = {
+      abcdefghijklmnopqrst = "arn:aws:iam::123456789012:policy/abcdefghijklmnopqrst-sandbox-ci-boundary-image-registry-abcdefghijklmnopqrst"
+    }
     repositories = {
       abcdefghijklmnopqrst = {
         retained_images = 2
@@ -130,14 +152,13 @@ run "key_uses_shared_key_provider" {
   }
 
   assert {
-    condition     = module.repository["api"].kms_key_arn == module.kms.key_arn && module.repository["svc/api"].kms_key_arn == module.kms.key_arn
+    condition     = module.repository["api"].kms_key_arn == module.kms.key_arn && module.project_repository["svc/api"].kms_key_arn == module.kms.key_arn
     error_message = "project の repository とほかの token の repository が、同じ1本の鍵で暗号化されていません。"
   }
 
-  # repository と push の role は同じ module で、通常の provider で作る。所有の tag は付かない。
   assert {
-    condition     = output.repositories["api"].url == "default-provider.example" && output.project_repositories["svc"]["api"].url == "default-provider.example"
-    error_message = "repository が通常の provider で作られていません。"
+    condition     = output.repositories["api"].url == "repository-provider.example" && output.project_repositories["svc"]["api"].url == "project-repository-provider.example"
+    error_message = "repository 本体が、project の分は aws.repository、ほかの token の分は aws.project_repository で作られていません。"
   }
 }
 
@@ -183,7 +204,7 @@ run "project_repositories_names" {
   }
 
   assert {
-    condition     = toset(keys(module.repository)) == toset(["api", "svc/api"])
+    condition     = toset(keys(module.repository)) == toset(["api"]) && toset(keys(module.project_repository)) == toset(["svc/api"])
     error_message = "repository の instance のキーが、project の分の論理名と、ほかの token の分の <token>/<論理名> になっていません。"
   }
 }

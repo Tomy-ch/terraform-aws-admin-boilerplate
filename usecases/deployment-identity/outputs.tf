@@ -29,7 +29,7 @@ output "github_oidc_provider_arn" {
 }
 
 output "permissions_boundary_arns" {
-  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty で、移行の間は旧い audit-evidence も持つ）。その usecase が作るすべての role に付ける（deployment-identity/ADR-0201 決定15）。"
+  description = "IAM の role を作る workload root の usecase ごとの permissions boundary の ARN（key は usecase の名前。audit-evidence は Config 用と GuardDuty 用の audit-evidence-config・audit-evidence-guardduty）。各 role には対応する ARN を1つ付ける。audit-evidence は Config と GuardDuty の組ごとに、その組の ARN を付ける。image-registry は、image_registry_repositories の論理名ごとの image-registry-<論理名> を、その論理名の push の role に付ける。image-registry の key は、provision_service が true のときだけ在る、サービス基盤のリポジトリが作る push の role 専用の boundary（deployment-identity/ADR-0201 決定15）。"
   value       = module.github_oidc.permissions_boundary_arns
 }
 
@@ -66,4 +66,9 @@ output "service_role_arns" {
 output "organization_policy_attach_role_arn" {
   description = "組織の policy を付け外す role（apply-identity）の ARN。その権限を持つ統制の policy の本文の更新と role への付与の後に決まる。`organization` が null なら null。`organization-baseline` の `organization_policy_attach_role_arn` に渡す。"
   value       = module.github_oidc.organization_policy_attach_role_arn
+}
+
+output "identity_center_owner_tag" {
+  description = "IAM Identity Center の permission set の所有の tag（key から値への1件の map）。管理アカウントの CI は、この tag を持つ permission set だけを管理できる。`organization-baseline` の provider の別名 `aws.permission_set_owner` の既定の tag にそのまま渡す（deployment-identity/ADR-0201 決定3）。"
+  value       = module.github_oidc.identity_center_owner_tag
 }

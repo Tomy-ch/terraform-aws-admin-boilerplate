@@ -24,6 +24,34 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "permission_set_owner"
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111111111111" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-northeast-1" }
+  }
+  mock_resource "aws_organizations_organization" {
+    defaults = {
+      id                = "o-exampleorg1"
+      master_account_id = "111111111111"
+      roots             = [{ id = "r-exam", arn = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+    }
+  }
+  # OU の ID は子の OU の parent_id の検査を通る形にする。
+  mock_resource "aws_organizations_organizational_unit" {
+    defaults = { id = "ou-exam-abcdefgh" }
+  }
+}
+
 variables {
   project                             = "tabp"
   bootstrap_read_principal_arn        = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
