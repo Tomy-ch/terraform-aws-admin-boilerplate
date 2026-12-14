@@ -348,16 +348,19 @@ run "break_glass_arn" {
 }
 
 # audit-evidence の boundary の送信元（deployment-identity/ADR-0201 決定15）。共有の ID の一覧と管理アカウントの ID から、Config は
-# sandbox を除く6つの env を、GuardDuty の finding の所属アカウントは sandbox を含む全部を引く。
+# sandbox を除く6つの env を、GuardDuty の finding の所属アカウントは sandbox を含む全部から、この root の guardduty_retired_envs の env を
+# 除いて引く（期待は mock の env と ID の対応から組む）。
 run "audit_evidence_sources_from_shared_ids" {
   command = plan
 
   assert {
     condition = local.audit_evidence_sources == {
-      config_account_ids            = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
-      guardduty_finding_account_ids = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
+      config_account_ids = toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666"])
+      guardduty_finding_account_ids = toset([
+        for e, id in { admin = "999999999999", security = "222222222222", "log-archive" = "111111111111", dev = "444444444444", stg = "555555555555", prd = "666666666666", sandbox = "777777777777" } : id if !contains(local.guardduty_retired_envs, e)
+      ])
     }
-    error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は sandbox を含む全部になっていません。"
+    error_message = "audit-evidence の boundary の送信元が、Config は管理アカウントと共有の ID の一覧の sandbox を除く6つの env、GuardDuty は sandbox を含む全部から guardduty_retired_envs の env を除いたものになっていません。"
   }
 
   # module の呼び出しは、送信元の local をそのまま渡す（terraform test は子 module の resource を読めないので、渡し方を字面で見る）。
@@ -395,7 +398,7 @@ run "guardduty_finding_accounts_match_workload_root" {
 
   # 退役の一覧が空のとき、集合は共有の一覧のすべての値と管理アカウントになる（mock の sandbox を含む）。
   assert {
-    condition     = local.guardduty_retired_envs == [] && local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
+    condition     = length(local.guardduty_retired_envs) > 0 || local.guardduty_finding_account_ids == toset(["999999999999", "222222222222", "111111111111", "444444444444", "555555555555", "666666666666", "777777777777"])
     error_message = "退役の env の無い identity root の GuardDuty の finding の所属アカウントが、共有の一覧のすべての値と管理アカウントになっていません。"
   }
 

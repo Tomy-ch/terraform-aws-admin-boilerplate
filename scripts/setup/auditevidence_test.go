@@ -4587,6 +4587,7 @@ func gdOptionsWith(root string) options {
 	o := testOptions()
 	o.usecase = testUsecase
 	o.readFile = readFiles(map[string]string{path.Join(testUsecase, auditRootFile): root})
+	o.now = func() time.Time { return testNow }
 
 	return o
 }
@@ -4631,7 +4632,7 @@ func Test_listLandingVersions(t *testing.T) {
 		t.Helper()
 
 		f := newFakeAWS(t, r)
-		got, err := listLandingVersions(namedClient(f, headObjectRead), v, gdFindingIDs())
+		got, err := listLandingVersions(namedClient(f, headObjectRead), v, gdFindingIDs(), false)
 
 		return got, f, err
 	}
@@ -4642,6 +4643,17 @@ func Test_listLandingVersions(t *testing.T) {
 		return r
 	}
 	page2 := gdListVersionsFor(auditLA) + " --key-marker " + gdFindingKey + " --version-id-marker v1"
+
+	t.Run("withEmpty なら、0 byte の版（folder を含む）も状態を読んで返す", func(t *testing.T) {
+		t.Parallel()
+
+		folderHead := "s3api head-object --bucket " + gdRetry(auditLanding) + " --key " + gdFolderKey("ap-northeast-1") + " --version-id f1"
+		f := newFakeAWS(t, world(versionsOf(), map[string]awsResult{gdHeadFinding: ok(`{}`), gdHeadFinding0: ok(`{}`), folderHead: ok(`{"ReplicationStatus":"COMPLETED"}`)}))
+		got, err := listLandingVersions(namedClient(f, headObjectRead), v, gdFindingIDs(), true)
+		require.NoError(t, err)
+		assert.Contains(t, got, landingVersion{key: gdFolderKey("ap-northeast-1"), versionID: "f1", status: "COMPLETED", latest: true})
+		assert.Len(t, got, 3)
+	})
 
 	t.Run("finding のアカウントの prefix ごとに、0 byte を超える現行と非現行の版を、状態を読んで返す（状態が無ければ NONE）", func(t *testing.T) {
 		t.Parallel()

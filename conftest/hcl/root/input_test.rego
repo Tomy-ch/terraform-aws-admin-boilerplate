@@ -298,6 +298,7 @@ fixture_cases := {
 	"RT301_deny_empty_list",
 	"RT303_allow_subset",
 	"RT303_allow_empty",
+	"RT303_deny_account_id",
 	"RT303_deny_not_subset",
 	"RT303_deny_protected",
 	"RT303_deny_missing",

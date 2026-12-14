@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"maps"
 	"path"
 	"strings"
@@ -74,14 +75,51 @@ func retireRemovalWorld(t *testing.T) map[string]awsResult {
 	t.Helper()
 
 	return map[string]awsResult{
-		callerIdentity:                          callerOf(auditLA),
-		describeOrg:                             orgOf(auditOrgID),
-		accountIDsParam:                         retireIDs(t),
-		gdDescribeAlarmsFor(auditDev):           ok(`{"MetricAlarms":[]}`),
-		gdRetry(getReplication):                 gdRules(t, retireRemaining...),
-		gdDescribeAlarmsFor(retireRemaining...): replicationAlarmsOf(t, gdAlarmNamesFor(retireRemaining...), auditTopicARN),
-		gdListPrefixes:                          prefixesOf(auditSecurity, auditDev),
+		callerIdentity:                callerOf(auditLA),
+		describeOrg:                   orgOf(auditOrgID),
+		accountIDsParam:               retireIDs(t),
+		gdDescribeAlarmsFor(auditDev): ok(`{"MetricAlarms":[]}`),
+		gdRetry(getReplication):       gdRules(t, retireRemaining...),
+		gdAlarmSetCall:                gdAlarmSetOf(t, gdAlarmSetBodies(retireRemaining...)...),
+		gdListPrefixes:                prefixesOf(auditSecurity, auditDev),
 	}
+}
+
+// gdAlarmSetCall は、GuardDuty の受けの Bucket の複製の alarm を名前の接頭辞ですべて読む describe-alarms。
+var gdAlarmSetCall = "cloudwatch describe-alarms --alarm-name-prefix tabp-log-archive-audit-gd-replication- --alarm-types MetricAlarm"
+
+// gdAlarmBody は、account のルールの kind（failed・delayed）の metric を見る、GuardDuty の複製の alarm の describe-alarms の1件。
+func gdAlarmBody(account, kind string) map[string]any {
+	return map[string]any{
+		"AlarmName": "tabp-log-archive-audit-gd-replication-" + account + "-" + kind, "StateValue": "INSUFFICIENT_DATA", "ActionsEnabled": true,
+		"AlarmActions": []string{auditTopicARN}, "OKActions": []string{auditTopicARN}, "InsufficientDataActions": []string{auditTopicARN},
+		"Namespace": "AWS/S3", "MetricName": replicationMetrics[kind],
+		"Dimensions": []map[string]string{
+			{"Name": "SourceBucket", "Value": gdRetry(auditLanding)},
+			{"Name": "DestinationBucket", "Value": auditBucket},
+			{"Name": "RuleId", "Value": "guardduty-to-vault-" + account},
+		},
+	}
+}
+
+// gdAlarmSetBodies は、accounts のそれぞれの失敗と滞りの alarm。
+func gdAlarmSetBodies(accounts ...string) []map[string]any {
+	var out []map[string]any
+	for _, a := range accounts {
+		out = append(out, gdAlarmBody(a, "failed"), gdAlarmBody(a, "delayed"))
+	}
+
+	return out
+}
+
+func gdAlarmSetOf(t *testing.T, bodies ...map[string]any) awsResult {
+	t.Helper()
+
+	if bodies == nil {
+		bodies = []map[string]any{}
+	}
+
+	return ok(auditJSON(t, map[string]any{"MetricAlarms": bodies}))
 }
 
 func runRetireRemoval(t *testing.T, root, env string, r map[string]awsResult) (string, *fakeAWS, error) {
@@ -118,7 +156,10 @@ func Test_readRetireTarget(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, retireTarget{
 			la: auditCaller{account: auditLA, partition: "aws"}, env: "dev", id: auditDev, writer: "security", retired: []string{"dev"},
-			ids: map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity, "dev": auditDev},
+			accounts: guardDutyAccounts{
+				findings: map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity},
+				all:      map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity, "dev": auditDev},
+			},
 		}, got)
 	})
 
@@ -152,6 +193,24 @@ func Test_readRetireTarget(t *testing.T) {
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Contains(t, err.Error(), "対応表に env prd がありません")
 	})
+
+	// -env のほかの外す env も、共有の parameter で確かめる。管理アカウントの env は、管理アカウントを足した後の対応表に在っても受けない。
+	for name, c := range map[string]struct {
+		retired []string
+		message string
+	}{
+		"管理アカウントの env": {[]string{"admin", "dev"}, "管理アカウントの env admin"},
+		"書き手の env":     {[]string{"dev", "security"}, "書き手の env security"},
+		"共有の一覧に無い env": {[]string{"dev", "prd"}, "外す env prd"},
+	} {
+		t.Run("外す env の一覧が"+name+"を含めば errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := run(t, retireRootTF(c.retired), "dev")
+			require.ErrorIs(t, err, errPrecondition)
+			assert.Contains(t, err.Error(), c.message)
+		})
+	}
 }
 
 func Test_checkGuardDutyRetireDrain(t *testing.T) {
@@ -164,11 +223,25 @@ func Test_checkGuardDutyRetireDrain(t *testing.T) {
 
 		out, f, err := runRetireDrain(t, auditGDRootTF, "log-archive", retireDrainWorld(t))
 		require.NoError(t, err)
-		assert.Contains(t, out, "✅ 版 2 件がどれも COMPLETED で、保管庫に同じ key と version ID の replica が保持付きで在る（照らせた版 2、PENDING 0、FAILED 0、状態なし 0、ほかの状態 0、COMPLETED で replica を照らせない版 0）")
+		assert.Contains(t, out, "✅ 版 2 件がどれも COMPLETED で、保管庫に同じ key と version ID の replica が COMPLIANCE の期限内の保持付きで在る（照らせた版 2、PENDING 0、FAILED 0、状態なし 0、ほかの状態 0、COMPLETED で replica を照らせない版 0）")
 		assert.Contains(t, f.joined(), gdListVersionsFor(auditLA))
 		assert.NotContains(t, f.joined(), gdListVersionsFor(auditDev))
 		assert.NotContains(t, f.joined(), gdListVersionsFor(auditSecurity))
 		assert.NotContains(t, out, auditLA)
+	})
+
+	t.Run("0 byte の版も照らし、複製されていなければ errNG", func(t *testing.T) {
+		t.Parallel()
+
+		const empty = "AWSLogs/" + auditLA + "/GuardDuty/ap-northeast-1/"
+		list := ok(`{"IsTruncated":false,"Versions":[{"Key":"` + empty + `","VersionId":"e1","Size":0,"IsLatest":true}]}`)
+		r := with(retireDrainWorld(t), gdListVersionsFor(auditLA), list)
+		r["s3api head-object --bucket "+gdRetry(auditLanding)+" --key "+empty+" --version-id e1"] = ok(`{}`)
+		out, _, err := runRetireDrain(t, auditGDRootTF, "log-archive", r)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ 版 1 件がどれも COMPLETED")
+		assert.Contains(t, out, "状態なし 1")
+		assert.Contains(t, out, "  AWSLogs/<log-archive>/GuardDuty/ap-northeast-1/（version e1、現行）: 複製の状態 NONE")
 	})
 
 	t.Run("版が0件なら、0件を行に出して通す", func(t *testing.T) {
@@ -194,17 +267,21 @@ func Test_checkGuardDutyRetireDrain(t *testing.T) {
 
 			out, f, err := runRetireDrain(t, auditGDRootTF, "log-archive", with(retireDrainWorld(t), gdHeadFinding0, ok(c.status)))
 			require.ErrorIs(t, err, errNG)
-			assert.Contains(t, out, "❌ 版 2 件がどれも COMPLETED で、保管庫に同じ key と version ID の replica が保持付きで在る（照らせた版 1、"+c.count+"、COMPLETED で replica を照らせない版 0）")
+			assert.Contains(t, out, "❌ 版 2 件がどれも COMPLETED で、保管庫に同じ key と version ID の replica が COMPLIANCE の期限内の保持付きで在る（照らせた版 1、"+c.count+"、COMPLETED で replica を照らせない版 0）")
 			assert.Contains(t, out, "  "+key+"（version v0、非現行）: 複製の状態 ")
 			assert.NotContains(t, f.joined(), gdHeadReplica0, "COMPLETED でない版の replica は読まない")
 		})
 	}
 
 	replicas := map[string]awsResult{
-		"保管庫に replica が無い":   fail(t, "An error occurred (404) when calling the HeadObject operation: Not Found"),
-		"保管庫の版が replica でない": ok(`{"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`),
-		"replica が保持を持たない":   ok(`{"ReplicationStatus":"REPLICA"}`),
-		"replica の期限が無い":     ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE"}`),
+		"保管庫に replica が無い":            fail(t, "An error occurred (404) when calling the HeadObject operation: Not Found"),
+		"保管庫の版が replica でない":          ok(`{"ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`),
+		"replica が保持を持たない":            ok(`{"ReplicationStatus":"REPLICA"}`),
+		"replica の期限が無い":              ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE"}`),
+		"replica の mode が GOVERNANCE": ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"GOVERNANCE","ObjectLockRetainUntilDate":"2027-12-13T08:09:01+00:00"}`),
+		"replica の期限が過ぎた":             ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2026-11-25T23:59:59+00:00"}`),
+		"replica の期限が確かめた時刻と同じ":       ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"2026-11-26T00:00:00+00:00"}`),
+		"replica の期限を時刻として読めない":       ok(`{"ReplicationStatus":"REPLICA","ObjectLockMode":"COMPLIANCE","ObjectLockRetainUntilDate":"someday"}`),
 	}
 
 	for name, r := range replicas {
@@ -257,6 +334,8 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の複製のルールが、finding のアカウントごとの 3 件とちょうど一致する（3 件）")
 		assert.Contains(t, out, "✅ GuardDuty の受けの Bucket の AWSLogs/ の下のアカウントの prefix が、どれも複製のルールに運ばれる（ルールの無いもの 0 件）")
 		assert.Contains(t, out, "  外した env のアカウントの prefix 1 件は数えていません（local.guardduty_retired_envs）")
+		assert.Contains(t, out, "✅ GuardDuty の複製の alarm に、残す finding のアカウントのほかの alarm が無い（0 件）")
+		assert.Contains(t, out, "✅ GuardDuty の security の複製の滞りの alarm が、そのアカウントのルールの複製の metric（AWS/S3 の RuleId・SourceBucket・DestinationBucket）を見て、通知先が ops-notification の Topic だけ")
 		assert.Contains(t, rawCalls(f), []string{
 			"cloudwatch", "describe-alarms", "--alarm-names",
 			"tabp-log-archive-audit-gd-replication-" + auditDev + "-failed", "tabp-log-archive-audit-gd-replication-" + auditDev + "-delayed",
@@ -285,11 +364,31 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 	t.Run("残すアカウントの alarm が欠ければ errNG", func(t *testing.T) {
 		t.Parallel()
 
-		names := gdAlarmNamesFor(retireRemaining...)
-		r := with(retireRemovalWorld(t), gdDescribeAlarmsFor(retireRemaining...), replicationAlarmsOf(t, names[:len(names)-1], auditTopicARN))
+		bodies := gdAlarmSetBodies(retireRemaining...)
+		r := with(retireRemovalWorld(t), gdAlarmSetCall, gdAlarmSetOf(t, bodies[:len(bodies)-1]...))
 		out, _, err := runRetireRemoval(t, devRoot, "dev", r)
 		require.ErrorIs(t, err, errNG)
 		assert.Contains(t, out, "❌ GuardDuty の security の複製の滞りの alarm がただ1つ在る（0 件）")
+	})
+
+	t.Run("前に外した env の alarm が残れば、件数を出して errNG", func(t *testing.T) {
+		t.Parallel()
+
+		bodies := append(gdAlarmSetBodies(retireRemaining...), gdAlarmBody("555555555555", "failed"))
+		out, _, err := runRetireRemoval(t, devRoot, "dev", with(retireRemovalWorld(t), gdAlarmSetCall, gdAlarmSetOf(t, bodies...)))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ GuardDuty の複製の alarm に、残す finding のアカウントのほかの alarm が無い（1 件）")
+		assert.NotContains(t, out, "555555555555")
+	})
+
+	t.Run("残すアカウントの alarm が別のルールを見れば errNG", func(t *testing.T) {
+		t.Parallel()
+
+		bodies := gdAlarmSetBodies(retireRemaining...)
+		bodies[0]["Dimensions"] = gdAlarmBody(auditSecurity, "failed")["Dimensions"]
+		out, _, err := runRetireRemoval(t, devRoot, "dev", with(retireRemovalWorld(t), gdAlarmSetCall, gdAlarmSetOf(t, bodies...)))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ GuardDuty の admin の複製の失敗の alarm が、そのアカウントのルールの複製の metric")
 	})
 
 	t.Run("外した env でないアカウントの prefix がルールに運ばれなければ、外した env の分を除いて数えて errNG", func(t *testing.T) {
@@ -332,31 +431,206 @@ func Test_checkGuardDutyRetireRemoval(t *testing.T) {
 func Test_findingIDs(t *testing.T) {
 	t.Parallel()
 
-	ids := map[string]string{"admin": auditAdmin, "security": auditSecurity, "dev": auditDev}
+	shared := map[string]string{"security": auditSecurity, "dev": auditDev}
 
-	t.Run("外す env を除き、元の対応表を変えない", func(t *testing.T) {
+	t.Run("外す env を除いて管理アカウントを足し、元の対応表を変えない", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := findingIDs(ids, []string{"dev"})
+		got, err := findingIDs(shared, auditAdmin, "security", []string{"dev"})
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{"admin": auditAdmin, "security": auditSecurity}, got)
-		assert.Len(t, ids, 3)
+		assert.Len(t, shared, 2)
 	})
 
-	t.Run("外す env が無ければ、対応表をそのまま返す", func(t *testing.T) {
+	t.Run("外す env が無ければ、対応表に管理アカウントを足して返す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := findingIDs(ids, nil)
+		got, err := findingIDs(shared, auditAdmin, "security", nil)
 		require.NoError(t, err)
-		assert.Equal(t, ids, got)
+		assert.Equal(t, map[string]string{"admin": auditAdmin, "security": auditSecurity, "dev": auditDev}, got)
 	})
 
-	t.Run("外す env が対応表に無ければ errPrecondition", func(t *testing.T) {
+	for name, c := range map[string]struct {
+		retired []string
+		message string
+	}{
+		"共有の一覧に無い env": {[]string{"dev", "prd"}, "外す env prd"},
+		"管理アカウントの env": {[]string{"admin", "dev"}, "管理アカウントの env admin"},
+		"書き手の env":     {[]string{"security"}, "書き手の env security"},
+	} {
+		t.Run("外す env が"+name+"なら errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := findingIDs(shared, auditAdmin, "security", c.retired)
+			require.ErrorIs(t, err, errPrecondition)
+			assert.Contains(t, err.Error(), c.message)
+		})
+	}
+}
+
+func Test_readGuardDutyAccounts(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, retired []string) (guardDutyAccounts, error) {
+		t.Helper()
+
+		f := newFakeAWS(t, map[string]awsResult{accountIDsParam: retireIDs(t)})
+
+		return readGuardDutyAccounts(testClient(f), auditCaller{account: auditLA, partition: "aws"}, testProject, orgIdentity{id: auditOrgID, management: auditAdmin}, "security", retired)
+	}
+
+	t.Run("finding のアカウントと、外す env を除かない対応表を、どちらも管理アカウントを足して返す", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := findingIDs(ids, []string{"dev", "prd"})
+		got, err := run(t, []string{"dev"})
+		require.NoError(t, err)
+		assert.Equal(t, guardDutyAccounts{
+			findings: map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity},
+			all:      map[string]string{"admin": auditAdmin, "log-archive": auditLA, "security": auditSecurity, "dev": auditDev},
+		}, got)
+	})
+
+	t.Run("外す env の一覧が管理アカウントの env を含めば errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, []string{"admin"})
 		require.ErrorIs(t, err, errPrecondition)
-		assert.Contains(t, err.Error(), "外す env prd")
+	})
+}
+
+func Test_auditSharedIDs(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, account string) (map[string]string, error) {
+		t.Helper()
+
+		f := newFakeAWS(t, map[string]awsResult{accountIDsParam: retireIDs(t)})
+
+		return auditSharedIDs(testClient(f), auditCaller{account: account, partition: "aws"}, testProject, orgIdentity{id: auditOrgID, management: auditAdmin})
+	}
+
+	t.Run("共有の parameter の対応表を、管理アカウントを足さずに返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := run(t, auditLA)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"log-archive": auditLA, "security": auditSecurity, "dev": auditDev}, got)
+	})
+
+	t.Run("資格情報のアカウントが対応表の log-archive でなければ errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, auditSecurity)
+		require.ErrorIs(t, err, errPrecondition)
+	})
+}
+
+func Test_checkGuardDutyAlarmSet(t *testing.T) {
+	t.Parallel()
+
+	v := withFindingAccounts(auditNamesFor(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}, guarddutyLanding), map[string]string{"admin": auditAdmin, "security": auditSecurity})
+	run := func(t *testing.T, r awsResult) (string, error) {
+		t.Helper()
+
+		var out bytes.Buffer
+
+		rep := newReport(&out, "x")
+		if err := checkGuardDutyAlarmSet(testClient(newFakeAWS(t, map[string]awsResult{gdAlarmSetCall: r})), rep, v); err != nil {
+			return out.String(), err
+		}
+
+		return out.String(), rep.result()
+	}
+
+	t.Run("接頭辞で読んだ alarm が期待の名前とちょうど一致し、どれもそのルールの metric を見れば通す", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, gdAlarmSetOf(t, gdAlarmSetBodies(auditAdmin, auditSecurity)...))
+		require.NoError(t, err)
+		assert.Equal(t, 1+4*2, strings.Count(out, "✅"))
+	})
+
+	t.Run("alarm が1つも無ければ、期待の名前ごとに NG", func(t *testing.T) {
+		t.Parallel()
+
+		out, err := run(t, gdAlarmSetOf(t))
+		require.ErrorIs(t, err, errNG)
+		assert.Equal(t, 4, strings.Count(out, "の alarm がただ1つ在る（0 件）"))
+	})
+
+	t.Run("同じ名前の alarm が2つ在れば NG", func(t *testing.T) {
+		t.Parallel()
+
+		bodies := append(gdAlarmSetBodies(auditAdmin, auditSecurity), gdAlarmBody(auditAdmin, "failed"))
+		out, err := run(t, gdAlarmSetOf(t, bodies...))
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "❌ GuardDuty の admin の複製の失敗の alarm がただ1つ在る（2 件）")
+	})
+
+	t.Run("MetricAlarms の無い応答は errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, ok(`{}`))
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+
+	t.Run("読めなければ errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := run(t, fail(t, "An error occurred (AccessDenied) when calling the DescribeAlarms operation"))
+		require.ErrorIs(t, err, errAWSFailed)
+	})
+}
+
+func Test_watchesReplicationRule(t *testing.T) {
+	t.Parallel()
+
+	v := auditNamesFor(testProject, testRegion, auditCaller{account: auditLA, partition: "aws"}, guarddutyLanding)
+	alarm := func(t *testing.T, edit func(m map[string]any)) metricAlarm {
+		t.Helper()
+
+		m := gdAlarmBody(auditSecurity, "delayed")
+		if edit != nil {
+			edit(m)
+		}
+
+		var a metricAlarm
+		require.NoError(t, json.Unmarshal([]byte(auditJSON(t, m)), &a))
+
+		return a
+	}
+	suffix := auditSecurity + "-delayed"
+
+	t.Run("名前のアカウントのルールの、名前の種類の metric を、受けの Bucket から保管庫への複製について見れば真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, watchesReplicationRule(alarm(t, nil), v, suffix))
+	})
+
+	for name, edit := range map[string]func(m map[string]any){
+		"別の metric":       func(m map[string]any) { m["MetricName"] = "OperationsFailedReplication" },
+		"別の namespace":    func(m map[string]any) { m["Namespace"] = "Custom" },
+		"別のルール":           func(m map[string]any) { m["Dimensions"] = gdAlarmBody(auditAdmin, "delayed")["Dimensions"] },
+		"dimension が足りない": func(m map[string]any) { m["Dimensions"] = m["Dimensions"].([]map[string]string)[:2] },
+		"余分な dimension": func(m map[string]any) {
+			m["Dimensions"] = append(append([]map[string]string{}, m["Dimensions"].([]map[string]string)...), map[string]string{"Name": "StorageType", "Value": "x"})
+		},
+		"別の送り先": func(m map[string]any) {
+			m["Dimensions"] = []map[string]string{{"Name": "SourceBucket", "Value": gdRetry(auditLanding)}, {"Name": "DestinationBucket", "Value": "other"}, {"Name": "RuleId", "Value": "guardduty-to-vault-" + auditSecurity}}
+		},
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, watchesReplicationRule(alarm(t, edit), v, suffix))
+		})
+	}
+
+	t.Run("名前の末尾が知らない種類なら偽", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, watchesReplicationRule(alarm(t, nil), v, auditSecurity+"-other"))
+		assert.False(t, watchesReplicationRule(alarm(t, nil), v, "nodash"))
 	})
 }
 
@@ -371,19 +645,27 @@ func Test_retiredIDs(t *testing.T) {
 	})
 }
 
-func Test_readRetiredEnvs(t *testing.T) {
+func Test_readGuardDutyRetirement(t *testing.T) {
 	t.Parallel()
 
-	t.Run("workload root の local.guardduty_retired_envs の字面を読む", func(t *testing.T) {
+	t.Run("workload root の GuardDuty の書き手の env と、local.guardduty_retired_envs の字面を読む", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := readRetiredEnvs(gdOptionsWith(retireRootTF([]string{"dev", "stg"})))
+		writer, got, err := readGuardDutyRetirement(gdOptionsWith(retireRootTF([]string{"dev", "stg"})))
 		require.NoError(t, err)
+		assert.Equal(t, "security", writer)
 		assert.Equal(t, []string{"dev", "stg"}, got)
 
-		empty, err := readRetiredEnvs(gdOptions())
+		_, empty, err := readGuardDutyRetirement(gdOptions())
 		require.NoError(t, err)
 		assert.Empty(t, empty)
+	})
+
+	t.Run("書き手の無い root なら errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := readGuardDutyRetirement(gdOptionsWith(auditModuleTF(`project = "tabp"`, `retention_days = 365`)))
+		require.ErrorIs(t, err, errPrecondition)
 	})
 
 	for name, root := range map[string]string{
@@ -391,11 +673,12 @@ func Test_readRetiredEnvs(t *testing.T) {
 		"参照を含む":        strings.Replace(auditGDRootTF, "guardduty_retired_envs = []", "guardduty_retired_envs = local.x", 1),
 		"同じ env が2回":   retireRootTF([]string{"dev", "dev"}),
 		"env の名前の形でない": retireRootTF([]string{"Dev"}),
+		"数字だけの値":       retireRootTF([]string{"123456789012"}),
 	} {
 		t.Run(name+"なら errDeclShape", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readRetiredEnvs(gdOptionsWith(root))
+			_, _, err := readGuardDutyRetirement(gdOptionsWith(root))
 			require.ErrorIs(t, err, errDeclShape)
 		})
 	}

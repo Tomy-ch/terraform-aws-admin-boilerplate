@@ -60,6 +60,25 @@ test_RT303_deny_wrong_type if {
 	}
 }
 
+# 数字だけの値（アカウントの ID）は env の名前でない。両方の root で同じ値でも落とし、値をメッセージに出さない。
+test_RT303_deny_account_id if {
+	msgs := retired_denies("RT303_deny_account_id")
+	msgs == {
+		"RT303 [外す env の一覧] env/mem の local.gd_retired が、重複の無い env の名前の配列（空でもよい）のリテラルではありません",
+		"RT303 [外す env の一覧] env/mem/identity の local.gd_retired が、重複の無い env の名前の配列（空でもよい）のリテラルではありません",
+	}
+	every m in retired_all("RT303_deny_account_id") {
+		not contains(m, "123456789012")
+	}
+}
+
+# 鍵が在って値が null なら、省いたことにせず RT001 で落とす。
+test_RT001_deny_retired_envs_null if {
+	d := object.union(fixture_decl, {"retired_envs": null})
+	some m in with_id(denies_decl(d), "RT001")
+	contains(m, "retired_envs")
+}
+
 test_RT001_deny_retired_envs_unknown_key if {
 	d := json.patch(retired_decl_fixture, [{"op": "add", "path": "/retired_envs/extra", "value": 1}])
 	some m in with_id(denies_decl(d), "RT001")
