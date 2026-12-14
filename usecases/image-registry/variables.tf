@@ -101,7 +101,7 @@ variable "registry_manager_role_arn" {
 }
 
 variable "permissions_boundary_arn" {
-  description = "project_repositories の push の role に付ける permissions boundary の customer managed policy の ARN（`deployment-identity` の `permissions_boundary_arns` の `image-registry`）。このアカウントの policy にする。"
+  description = "project_repositories の push の role に付ける permissions boundary の customer managed policy の ARN（`deployment-identity` の `permissions_boundary_arns` の `image-registry`。払い出しの token の repository と push の role だけを許す）。このアカウントの policy にする。"
   type        = string
   nullable    = false
 

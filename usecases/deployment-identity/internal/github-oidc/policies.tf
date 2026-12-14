@@ -57,9 +57,11 @@ locals {
   # どのサービスにも渡さない（passed_to が空）ので、pass_roles の文を policy に結ばない。
   security       = var.env == "security"
   image_registry = contains(["dev", "stg", "prd", "sandbox"], var.env)
-  # 管理と読み取りの policy は、repository の論理名が在るときだけ置く（決定13）。共有の boundary は env で決まる。
+  # 管理と読み取りの policy は、repository の論理名が在るときだけ置く（決定13）。サービス基盤のリポジトリが作る push の role 専用の
+  # boundary（image-registry）は、払い出しを持つ env だけに置く（決定15）。
   image_registry_policies = local.image_registry && length(var.image_registry_repositories) > 0
-  # 論理名ごとの boundary の key（決定15）。共有の boundary の key（image-registry）と別に持ち、usecase の名前の boundary の一覧に入れない。
+  # 論理名ごとの boundary の key（決定15）。usecase の名前の boundary の key（image-registry）と別に持ち、usecase の名前の boundary の
+  # 一覧に入れない。
   image_registry_boundary_keys = { for k in sort(var.image_registry_repositories) : k => "image-registry-${k}" if local.image_registry }
   usecase_iam_all = {
     "ops-notification" = { prefix = "${var.name_prefix}-ops-", passed_to = ["chatbot.amazonaws.com", "scheduler.amazonaws.com"], passed = ["*"], enabled = true, roles = ["chat", "heartbeat"], policies = ["chat-read"] }
@@ -74,7 +76,7 @@ locals {
   ops_policy_arns   = [for n in local.usecase_iam_all["ops-notification"].policies : "${local.iam_arn_prefix}:policy/${local.usecase_iam_all["ops-notification"].prefix}${n}"]
   # audit-evidence は Config 用と GuardDuty 用の boundary を持ち、usecase の名前の boundary を持たない（決定15）。
   audit_evidence_boundary_keys = { config = "audit-evidence-config", guardduty = "audit-evidence-guardduty" }
-  usecase_boundary_keys        = { for k in keys(local.usecase_iam) : k => k == "audit-evidence" ? values(local.audit_evidence_boundary_keys) : [k] }
+  usecase_boundary_keys        = { for k in keys(local.usecase_iam) : k => k == "audit-evidence" ? values(local.audit_evidence_boundary_keys) : k == "image-registry" ? [for x in [k] : x if local.service_provisioned] : [k] }
   boundary_policy_names        = { for k in concat(flatten(values(local.usecase_boundary_keys)), values(local.image_registry_boundary_keys)) : k => "${var.name_prefix}-ci-boundary-${k}" }
   boundary_policy_arns         = { for k, n in local.boundary_policy_names : k => "${local.iam_arn_prefix}:policy/${n}" }
   # 論理名ごとの boundary の ARN。管理は manage-2、読み取りは boundary-read が持ち、核の CI の policy の一覧に載せない（決定21）。
@@ -103,8 +105,7 @@ locals {
   image_registry_policy_arns      = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_policy_name}"] : a if local.image_registry_policies]
   image_registry_read_policy_name = "${var.name_prefix}-ci-apply-image-registry-read"
   image_registry_read_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.image_registry_read_policy_name}"] : a if local.image_registry_policies]
-  # push の role の書き込みの、論理名ごとの対の文の頁（決定14・17）。1枚に8件（移行中に共有の boundary も条件に持つ文で、入力の境界の
-  # 5,529 文字に収まる件数）。apply の role の managed policy は頁を除いて7枚なので、頁は3枚まで（論理名は24件まで）。名前は3枚分を
+  # push の role の書き込みの、論理名ごとの対の文の頁（決定14・17）。1枚に8件。apply の role の managed policy は頁を除いて7枚なので、頁は3枚まで（論理名は24件まで）。名前は3枚分を
   # 常に核と付与の条件に載せ、件数が減って消える頁も核が消せるようにする。
   image_registry_roles_page_size     = 8
   image_registry_roles_page_suffixes = ["roles", "roles-2", "roles-3"]
@@ -877,13 +878,12 @@ locals {
     { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["image-registry"] },
   ]
   # push の role の書き込みは、論理名ごとに role の完全な ARN とその論理名の boundary を対にした文にする（決定14）。role の一覧と
-  # boundary の一覧を1文に並べると、ある論理名の role に別の論理名の boundary を付ける要求も通る。移行中は、既存の role が持つ共有の
-  # boundary も条件に許す（決定15 の経過措置）。文の数を抑えるため Sid を置かない。
+  # boundary の一覧を1文に並べると、ある論理名の role に別の論理名の boundary を付ける要求も通る。文の数を抑えるため Sid を置かない。
   image_registry_role_pair_statements = { for k, b in local.image_registry_boundary_arns : k => {
     Effect    = "Allow"
     Action    = local.usecase_iam_statements["image-registry"].manage_roles.Action
     Resource  = "${local.iam_arn_prefix}:role/${local.usecase_iam_all["image-registry"].prefix}publish-${k}"
-    Condition = { StringEquals = { "iam:PermissionsBoundary" = [local.boundary_policy_arns["image-registry"], b] } }
+    Condition = { StringEquals = { "iam:PermissionsBoundary" = b } }
   } }
   image_registry_roles_page_documents = { for n, ks in local.image_registry_roles_pages : n => { Version = "2012-10-17", Statement = [for k in ks : local.image_registry_role_pair_statements[k]] } }
   # 論理名ごとの boundary の作成・版の更新・削除（manage-2）と読み取り（boundary-read）（決定21）。対の文の頁の apply の role への付与と、
@@ -1061,13 +1061,12 @@ locals {
     ]]), [local.audit_evidence_boundary_key_statement])
     # push の role の語彙（image-registry/ADR-0102）。KMS の暗号操作は置かない。push と pull の暗号操作は ECR が作る grant が持つ
     # （`modules/kms` の `via = "ecr"`）。
-    # サービス基盤のリポジトリが新しく作る push の role にも同じ boundary を付ける（deployment-identity/ADR-0003 決定5・7）。repository
-    # の範囲と push の role の範囲を対にし、新しい push の role に既存の範囲の repository を許さない。
-    "image-registry" = jsondecode(local.service_provisioned ? jsonencode(concat(
-      [merge(local.image_registry_publish, { Condition = { ArnNotLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
-      [merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } })],
-      [local.image_registry_login],
-    )) : jsonencode([local.image_registry_publish, local.image_registry_login]))
+    # サービス基盤のリポジトリが作る push の role 専用（deployment-identity/ADR-0003 決定5・7）。払い出しの token の repository の範囲と
+    # push の role の範囲を対にし、本リポジトリの repository を許さない。払い出しの無い env では boundary を作らない。
+    "image-registry" = [
+      merge(local.image_registry_publish, { Sid = "PublishServiceRegistry", Resource = local.service_registry_repo_arn, Condition = { ArnLike = { "aws:PrincipalArn" = local.service_registry_push_arn } } }),
+      local.image_registry_login,
+    ]
     },
     # 論理名ごとの boundary（決定15）。push の語彙を、その論理名の repository の完全な ARN だけに置く。
     { for k, b in local.image_registry_boundary_keys : b => [merge(local.image_registry_publish, { Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/${k}" }), local.image_registry_login] },
@@ -1085,7 +1084,7 @@ locals {
       "ecr:PutImage",
       "ecr:UploadLayerPart",
     ]
-    # 共有の boundary は repository の接頭辞で書く。論理名ごとの boundary は、この文の Resource を論理名の完全な ARN に替える（決定15）。
+    # Resource は、使う boundary ごとに、論理名の repository の完全な ARN か払い出しの token の範囲に替える（決定15）。
     Resource = "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/*"
   }
   image_registry_login = { Sid = "RegistryLogin", Effect = "Allow", Action = "ecr:GetAuthorizationToken", Resource = "*" }
