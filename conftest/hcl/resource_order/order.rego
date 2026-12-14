@@ -127,8 +127,7 @@ deny contains msg if {
 	msg := sprintf("RO004 [resource が無い] %s の resource %s が %d 件です（1件を期待）。address を変えたなら resource_order の宣言を直してください", [r.module, address, n])
 }
 
-# resource_addresses は、規則が resource として名指す address。after が var.<名前> なら、after は variable として RO004 の別の
-# 規則が見る。
+# after が var.<名前> の場合、その variable の宣言は別の RO004 が検査する。
 resource_addresses(r) := {r.resource} if startswith(r.after, "var.")
 
 resource_addresses(r) := {r.resource, r.after} if not startswith(r.after, "var.")

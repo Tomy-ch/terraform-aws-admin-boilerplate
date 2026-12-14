@@ -195,9 +195,7 @@ deny contains msg if {
 	msg := sprintf("RT001 [宣言の形] %s を usecases と workload_bound の両方に宣言しています", [u])
 }
 
-# サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定10）。envs は払い出す env、
-# backend と identity は払い出しの真偽値と名前を渡し合う2つの bootstrap の usecase。
-# 宣言から消すと RT401・RT402 が何も見ないまま通るので、無ければ落とす。
+# 払い出す env の根拠は deployment-identity/ADR-0003 決定9 と state-backend/ADR-0002 決定10。
 deny contains msg if {
 	is_object(raw_decl)
 	not is_object(provisioning)
@@ -506,7 +504,7 @@ deny contains msg if {
 
 # --- サービス基盤のリポジトリへの払い出し（deployment-identity/ADR-0003 決定9） ---
 #
-# identity root が払い出しの2つの usecase に渡す provision_service は、宣言の env でだけ真偽値のリテラル true、ほかでは false。
+# identity root が渡す provision_service は、参照や関数呼び出しを含まず、宣言の env では true、ほかでは false に評価される値を求める。
 
 provisioning_usecases := {provisioning.backend, provisioning.identity} if provisioning_envs_ok
 
@@ -537,7 +535,7 @@ call_scope(c) := hcl.scope_of(b) if {
 	b.labels == [c.name]
 }
 
-# どの identity root も払い出しの2つの usecase をちょうど1回ずつ呼ぶ（真偽値の照合が、呼び出しの欠けで黙って減らないように）。
+# 呼び出しが欠けると、RT401 はその usecase の真偽値を照合できない。
 deny contains msg if {
 	hcl.input_ok
 	provisioning_envs_ok
@@ -549,8 +547,6 @@ deny contains msg if {
 	msg := sprintf("RT402 [払い出しの名前の出所] %s が %s を %d 回呼びます（1回を期待）", [d, provisioning[u], n])
 }
 
-# 払い出す env の identity root では、identity の usecase の service の Bucket と鍵の alias の名前は同じ root の backend の
-# usecase の出力を、backend の usecase の service の付与の識別子は同じ root の identity の usecase の出力を参照する。
 service_refs := {
 	"identity": {"bucket_names": "service_bucket_names", "key_alias_names": "service_key_alias_names"},
 	"backend": {"provisioning_grant": "service_provisioning_grant"},

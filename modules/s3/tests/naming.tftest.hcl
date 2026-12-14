@@ -35,8 +35,6 @@ run "account_regional_name" {
   }
 }
 
-# create_after は既定で null（既存の呼び出し側は渡さない）。渡しても Bucket の名前と、Bucket を参照する policy と暗号化の
-# 設定の計画は変わらない（README「持つもの」の create_after）。
 run "create_after_default_null" {
   command = plan
 

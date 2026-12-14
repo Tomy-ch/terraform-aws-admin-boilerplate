@@ -343,7 +343,6 @@ test_RO008_deny_call_missing if {
 	msgs == {"RO008 [呼び出しの入力] m の module.s3 が 0 件です（1件を期待）（docs/adr/x.md）"}
 }
 
-# value は var.<名前> の属性でもよい。
 test_RO001_allow_call_rule_value_attribute if {
 	count(with_id(denies(fx("RO008_allow_call_passes_value"), ["m/main.tf"], [object.union(call_rule_decl, {"value": "var.grant.id"})]), "RO001")) == 0
 }

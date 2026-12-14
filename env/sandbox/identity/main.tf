@@ -82,7 +82,6 @@ data "aws_ssm_parameter" "account_ids" {
 
 # organization-baseline の member_break_glass_role（name と path）と同じ形。メンバーの root は organization-baseline を呼べない。
 locals {
-  # サービス基盤のリポジトリの state の object の key（払い出しの契約。state-backend と deployment-identity に同じ値を渡す）。
   service_state_keys = ["service/terraform.tfstate"]
   break_glass_arn    = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/break-glass/${local.project}-break-glass"
 }

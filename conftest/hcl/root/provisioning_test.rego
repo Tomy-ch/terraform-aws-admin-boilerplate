@@ -73,7 +73,6 @@ test_RT401_deny_provision_values if {
 	}
 }
 
-# 宣言の env を入れ替えると、同じ木の4つの呼び出しがすべて落ちる。
 test_RT401_deny_when_envs_swapped if {
 	msgs := with_id(svc_denies_decl(with_provisioning({"envs": ["mgmt"], "backend": "sb", "identity": "di"})), "RT401")
 	count(msgs) == 4
@@ -114,20 +113,18 @@ test_RT402_deny_dynamic_key if {
 	msgs == {"RT402 [払い出しの名前の出所] env/mem/identity/main.tf の module.deployment_identity の service が、リテラルでない key を持ちます（名前の出所を判定できません）"}
 }
 
-# 払い出さない env の identity root でも、2つの usecase の呼び出しが欠ければ落ちる。
 test_RT402_deny_non_provisioning_root_missing_call if {
 	msgs := with_id(svc_denies(fx("RT402_deny_non_provisioning_root_missing_call")), "RT402")
 	msgs == {"RT402 [払い出しの名前の出所] env/mgmt/identity が di を 0 回呼びます（1回を期待）"}
 }
 
-# 払い出さない env の identity root は、service を持たなくても RT402 にならない。
 test_RT402_allow_non_provisioning_root_without_service if {
 	every m in with_id(svc_denies(svc_tree), "RT402") {
 		not contains(m, "env/mgmt/")
 	}
 }
 
-# 払い出す env の identity root から2つの呼び出しがともに消えると、それぞれの0回を挙げる（RT401 は対象を失うので RT402 が落とす）。
+# 両方の呼び出しが無いと RT401 は照合対象を失う。
 test_RT402_deny_provisioning_root_without_calls if {
 	msgs := with_id(svc_denies(fx("RT402_deny_provisioning_root_without_calls")), "RT402")
 	msgs == {

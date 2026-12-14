@@ -1198,7 +1198,7 @@ run "service_without_provision_rejected" {
   expect_failures = [var.service]
 }
 
-# 付与の識別子は必ず渡す（鍵と Bucket の作成をその後に置くため。state-backend/ADR-0002 決定6）。
+# 鍵を作る時点までに作成権限を有効にするため、付与の識別子で順序を結ぶ（state-backend/ADR-0002 決定6）。
 run "service_provisioning_grant_null_rejected" {
   command = plan
 
