@@ -8673,11 +8673,17 @@ run "account_alias_permissions_in_sandbox" {
     error_message = "sandbox の workload の読み取り（plan と apply の role に付く）に、account alias の一覧の読み取りがありません。"
   }
 
-  # sandbox の workload root は Config を構成しないので、常駐の recorder の Allow を置かない（決定13、例外表の C3）。
+  # sandbox の workload root は Config を構成しないので、常駐の recorder の Allow を置かない（決定13、例外表の C3）。Action の
+  # wildcard と大小文字の違いも、IAM と同じく照らす。
   assert {
     condition = length(flatten([
       for d in [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy, aws_iam_policy.workload_3.policy, aws_iam_policy.workload_read.policy, aws_iam_policy.workload_read_2.policy, aws_iam_role_policy.this["plan"].policy, aws_iam_role_policy.this["apply"].policy] : [
-        for st in jsondecode(d).Statement : st if st.Effect == "Allow" && length(setintersection(toset(flatten([try(st.Action, [])])), ["config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:DescribeConfigurationRecorders", "config:DescribeConfigurationRecorderStatus"])) > 0
+        for st in jsondecode(d).Statement : st if st.Effect == "Allow" && anytrue([
+          for a in flatten([try(st.Action, [])]) : anytrue([
+            for t in ["config:putconfigurationrecorder", "config:startconfigurationrecorder", "config:describeconfigurationrecorders", "config:describeconfigurationrecorderstatus"] :
+            can(regex("^${replace(replace(replace(lower(a), ".", "\\."), "*", ".*"), "?", ".")}$", t))
+          ])
+        ])
       ]
     ])) == 0
     error_message = "sandbox の apply と plan の role の workload の頁か inline policy に、Config の recorder の Allow があります。"
