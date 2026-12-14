@@ -479,7 +479,7 @@ resource "aws_iam_role_policy_attachment" "image_registry_roles" {
   for_each = aws_iam_policy.image_registry_roles
 
   role       = aws_iam_role.this["apply"].name
-  policy_arn = each.value.arn
+  policy_arn = aws_iam_policy.image_registry_roles[each.key].arn
 
   # 付与の権限は manage-2 が持つ。
   depends_on = [aws_iam_role_policy_attachment.manage_2]
