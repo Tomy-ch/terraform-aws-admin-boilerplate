@@ -30,6 +30,11 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 | `state_key_arn` | `string`（KMS の鍵の ARN。alias を受けない） | 管理アカウントの state の鍵（`state-backend` の出力）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる |
 | `output_key_arn` | `string`（KMS の鍵の ARN。alias を受けない） | 管理アカウントの plan と apply の出力の鍵（`state-backend` の出力）。`organization_admin` の permission set に、この鍵の変更と暗号操作を拒ませる |
 
+| provider | 意味 |
+| --- | --- |
+| `aws` | permission set のほかのすべての資源を作る |
+| `aws.permission_set_owner` | IAM Identity Center の permission set だけを作る。`aws` と同じアカウント・リージョン・role の provider に、`deployment-identity` の出力 `identity_center_owner_tag` の key と値を既定の tag として持たせて渡す。管理アカウントの CI は、この tag を持つ permission set だけを管理できる（[organization-baseline/ADR-0204](docs/adr/0204-identity-center-permission-sets.md) 決定1） |
+
 | 出力 | 使う側 |
 | --- | --- |
 | `break_glass_arns` | 管理アカウントの break-glass の IAM user 2つ・group・role の ARN。管理アカウントの identity root が `deployment-identity` へ渡し、apply の role にこれらの変更を拒ませる |
@@ -174,6 +179,7 @@ unsupported:
 - account status report の出力を、呼び手と同じアカウントの Bucket に identity policy だけで書く形と、書き込みに `s3:PutObject` と鍵の生成が要ること（AWS Organizations User Guide。鍵は Key Policy が名指す。[organization-baseline/ADR-0102](docs/adr/0102-ec2-account-status-report.md) 決定1・3）
 - `ec2:StartDeclarativePoliciesReport`・`ec2:DescribeDeclarativePoliciesReports` を Resource `"*"` で、要約の読み取りと取り消しを `declarative-policies-report` の resource で与える（Service Authorization Reference）
 - `deny-baseline-stop` を1つの SCP のまま2つの文に分け、Config の Action の文にだけ sandbox の Config の検証の role の例外を足す（[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) 決定2）。明示の Deny は1つでも当たれば Deny になるので、同じ Action を両方の文に置かない（IAM User Guide「How AWS enforcement code logic evaluates requests to allow or deny access」）。否定の演算子に並べた値は NOR で評価され、ARN の演算子は ARN を成分ごとに比べるので、アカウントの欄を ID に固定した値は、ほかのアカウントの同じ名前の role に当たらない（同「Conditions with multiple context keys or values」「IAM JSON policy elements: Condition operators」）。`aws:PrincipalArn` には role の ARN を書き、引き受けたセッションの ARN を書かない（同「AWS global condition context keys」）。Config の7つの Action の名前（Service Authorization Reference の AWS Config）。SCP の文の変更は付いているすべてのアカウントに直ちに効き、SCP は権限を与えない（AWS Organizations User Guide「Updating organization policies with AWS Organizations」「Service control policies (SCPs)」）
+- `deny-baseline-stop` の3つ目の文で、既定の VPC と既定の subnet の作成（`ec2:CreateDefaultVpc`・`ec2:CreateDefaultSubnet`）を、CI の apply の role を含むどの主体にも拒む（[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) 決定7、[account-baseline/ADR-0106](../account-baseline/docs/adr/0106-no-default-vpc.md) 決定4）。主体の例外の条件を持たない
 - 条件キーの ARN は ID に変換されず、同じ名前で作り直した role にも当たる（IAM User Guide「AWS JSON policy elements: Principal」）。例外が role の在る無しと引き受けられる主体を見ないことを、[account-baseline/ADR-0201](../account-baseline/docs/adr/0201-baseline-settings-changed-only-by-ci-apply.md) の保証しないことに書く
 - `deny-baseline-stop` が拒む `access-analyzer:DeleteAnalyzer`・`access-analyzer:CreateArchiveRule`・`access-analyzer:UpdateArchiveRule` は、IAM の Action として載っている（Service Authorization Reference「Actions, resources, and condition keys for AWS IAM Access Analyzer」の Actions の表。service prefix は `access-analyzer`、どれも Access level は Write）
 - 使うリージョンの外への要求を拒む SCP の形（`Effect: Deny`・`NotAction` で global のサービスを外す・`Resource: "*"`・`StringNotEquals aws:RequestedRegion`・`ArnNotLike aws:PrincipalARN` の例外）と `NotAction` の一覧（aws-samples/service-control-policy-examples の `Region-controls/Deny-access-to-AWS-based-on-the-requested-AWS-region.json`、commit `d6e8a4312360`。42件を原文と照らして一致。AWS Organizations User Guide の SCP の例の頁は、この repository を案内する）。一覧は `config:*`・`kms:*`・`sts:*` を含む。それらを外す理由は原文に無い

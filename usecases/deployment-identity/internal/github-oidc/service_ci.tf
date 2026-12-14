@@ -54,6 +54,9 @@ locals {
   }
   # 作成後の鍵の側の許可は、鍵の4条件と所有の tag の対を持つ鍵に限る。この対の後付けは作成の要求に限る（TagResource は要求と資源の
   # 両方の対を求める）。tag の key の集合は閉じない（受け側の共通の tag と一緒に送れる）。
+  service_registry_repo_request = { "aws:RequestTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value }
+  service_registry_owned_repo   = { "ecr:ResourceTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value }
+
   service_registry_owned_key = {
     StringEquals = merge(local.service_registry_key_spec, { "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/${local.service_registry_owner_tag.key}" = local.service_registry_owner_tag.value })
     Bool         = { "kms:MultiRegion" = "false" }
@@ -64,25 +67,30 @@ locals {
   service_registry_read = [
     { Sid = "ReadServiceRegistryKey", Effect = "Allow", Action = ["kms:DescribeKey", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:ListResourceTags"], Resource = local.service_registry_key_arn, Condition = local.service_registry_owned_key },
     { Sid = "ListServiceRegistryAliases", Effect = "Allow", Action = "kms:ListAliases", Resource = "*" },
-    { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = local.service_registry_repo_arn },
-    { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.service_registry_push_arn },
+    { Sid = "ReadServiceRepositories", Effect = "Allow", Action = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"], Resource = local.service_registry_repo_arn, Condition = { StringEquals = local.service_registry_owned_repo } },
+    # iam:GetRole は iam:PermissionsBoundary を受けるので、別の boundary を持つ role を除く。IfExists は、作成の直後でまだ見えない
+    # role と消えた role への要求を NoSuchEntity に届かせる（Provider は NoSuchEntity だけを待つ）。残る読み取りは tag の条件しか
+    # 受けず、push の role は tag を持てないので、接頭辞だけで限る（deployment-identity/ADR-0201 決定13 の SP1）。
+    { Sid = "GetServicePushRoles", Effect = "Allow", Action = "iam:GetRole", Resource = local.service_registry_push_arn, Condition = { StringEqualsIfExists = { "iam:PermissionsBoundary" = lookup(local.boundary_policy_arns, "image-registry", "") } } },
+    { Sid = "ReadServicePushRoles", Effect = "Allow", Action = ["iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.service_registry_push_arn },
   ]
   service_registry_manage = [
+    { Sid = "CreateServiceRepositories", Effect = "Allow", Action = "ecr:CreateRepository", Resource = local.service_registry_repo_arn, Condition = { StringEquals = local.service_registry_repo_request } },
+    # 既存 repository の tag の更新でも、要求に資源と同じ所有の対を含める。共通の tag だけの更新は拒む（deployment-identity/ADR-0003 決定4）。
+    { Sid = "TagServiceRepositories", Effect = "Allow", Action = "ecr:TagResource", Resource = local.service_registry_repo_arn, Condition = { StringEquals = merge(local.service_registry_repo_request, local.service_registry_owned_repo) } },
     {
       Sid    = "ManageServiceRepositories"
       Effect = "Allow"
       Action = [
-        "ecr:CreateRepository",
         "ecr:DeleteLifecyclePolicy",
         "ecr:DeleteRepositoryPolicy",
         "ecr:PutImageScanningConfiguration",
         "ecr:PutImageTagMutability",
         "ecr:PutLifecyclePolicy",
         "ecr:SetRepositoryPolicy",
-        "ecr:TagResource",
-        "ecr:UntagResource",
       ]
-      Resource = local.service_registry_repo_arn
+      Resource  = local.service_registry_repo_arn
+      Condition = { StringEquals = local.service_registry_owned_repo }
     },
     {
       Sid    = "ManageServicePushRoles"
@@ -163,13 +171,13 @@ locals {
   service_boundary_groups = { for r, sts in local.service_ci_statements : r => {
     for st in sts : jsonencode({ Effect = st.Effect, Resource = st.Resource, Condition = lookup(st, "Condition", null) }) => { sid = st.Sid, actions = flatten([st.Action]) }...
   } }
-  # Condition の無い組には、まとめた role の文の Sid のうち辞書順で最初のものを Sid に付ける（conftest/plan の
-  # deployment_identity_wildcard_allows が名指す）。role の文はちょうど1つの組に入り、Sid は inline policy の中で一意なので、
-  # boundary の中でも一意である。文書の長さを抑えるため、Condition の有る組には付けない。
+  # Condition が無く、Resource に接頭辞の pattern を持つ組には、まとめた role の文の Sid のうち辞書順で最初のものを Sid に付ける
+  # （conftest/plan の deployment_identity_wildcard_allows が名指す）。role の文はちょうど1つの組に入り、Sid は inline policy の中で
+  # 一意なので、boundary の中でも一意である。文書の長さを抑えるため、ほかの組には Sid を付けず、1つだけの Action は文字列にする。
   service_boundary_allow = { for r, g in local.service_boundary_groups : r => [for k, sts in g : merge(
     { for kk, v in jsondecode(k) : kk => v if v != null },
-    jsondecode(k).Condition == null ? { Sid = sort([for st in sts : st.sid])[0] } : {},
-    { Action = sort(distinct(flatten([for st in sts : st.actions]))) },
+    jsondecode(k).Condition == null && anytrue([for res in flatten([jsondecode(k).Resource]) : res != "*" && strcontains(res, "*")]) ? { Sid = sort([for st in sts : st.sid])[0] } : {},
+    { Action = jsondecode(length(distinct(flatten([for st in sts : st.actions]))) == 1 ? jsonencode(one(distinct(flatten([for st in sts : st.actions])))) : jsonencode(sort(distinct(flatten([for st in sts : st.actions]))))) },
   )] }
   # Key Policy が role の ARN を名指す許可も boundary の暗黙の拒否に掛かるので、その role が使う Bucket の object の S3 経由の暗号操作を
   # boundary にだけ置く（object ごとの限定は鍵の Key Policy が持つ）。鍵の ARN を名指すと boundary が鍵の作成を待ち、鍵の Key Policy が
@@ -223,19 +231,20 @@ locals {
     "account:CloseAccount", "cloudformation:*OrganizationsAccess", "cloudformation:*StackInstances", "cloudformation:*StackSet*",
     "iam:*AccountPasswordPolicy", "iam:*OrganizationsRoot*", "organizations:*", "sso:*", "sts:AssumeRoot",
   ]
+  # identity の3つの Bucket は、名前の後ろに * を付けた1件で Bucket とその object を拒む。拒む範囲が広がるのは、その完全な名前で
+  # 始まる Bucket だけである。
   service_boundary_deny = [
     {
       Effect = "Deny"
       Action = "*"
       Resource = concat(
-        [var.state_bucket_arn, "${var.state_bucket_arn}/*", var.plan_output_bucket_arn, "${var.plan_output_bucket_arn}/*", var.apply_output_bucket_arn, "${var.apply_output_bucket_arn}/*"],
+        [for b in [var.state_bucket_arn, var.plan_output_bucket_arn, var.apply_output_bucket_arn] : "${b}*"],
         [var.state_key_arn, var.output_key_arn],
         local.ci_arn_patterns, [aws_iam_openid_connect_provider.github.arn],
         [for p in local.break_glass_arn_prefixes : "${p}*"],
       )
     },
-    { Effect = "Deny", Action = local.service_governance_deny_actions, Resource = "*" },
-    { Effect = "Deny", Action = "iam:DeleteRolePermissionsBoundary", Resource = "*" },
+    { Effect = "Deny", Action = concat(local.service_governance_deny_actions, ["iam:DeleteRolePermissionsBoundary"]), Resource = "*" },
   ]
 }
 
@@ -304,7 +313,7 @@ resource "aws_ssm_parameter" "service_contract" {
       repository_prefix = "${local.service_registry_prefix}/"
       push_role_prefix  = local.service_registry_push_prefix
       key_alias_name    = local.service_registry_alias_name
-      key_owner_tag     = local.service_registry_owner_tag
+      owner_tag         = local.service_registry_owner_tag
     }
   })
 

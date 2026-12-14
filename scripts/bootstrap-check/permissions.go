@@ -673,7 +673,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 	admin := "arn:aws:iam::aws:policy/AdministratorAccess"
 	slr := iam + ":role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot"
 	serviceName := func(svc string) []string { return []string{ctxEntry("iam:AWSServiceName", svc, "string")} }
-	ss, _, _ := stackSetARNs(n, n.project+"-break-glass")
+	ss, _, _, _ := stackSetARNs(n, n.project+"-break-glass")
 
 	// IAM Identity Center（deployment-identity/ADR-0201 決定3・4・5・7・21）。permission set と管理アカウントの role の名前の
 	// 末尾の ID は作るまで決まらないので、ダミーにする。
@@ -693,18 +693,49 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 	icOtherRole := icPath + "AWSReservedSSO_other-read-only_0123456789abcdef"
 	saml := iam + ":saml-provider/AWSSSO_0123456789abcdef_DO_NOT_DELETE"
 	psReads := []string{"sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"}
+	// permission set の側は所有の tag で限る（deployment-identity/ADR-0201 決定3）。所有の tag を持つ permission set と、持たないか別の値の
+	// permission set を、資源の tag の context で区別する。
+	ownerKey := n.project + ":permission-set-owner"
+	owned := []string{ctxEntry("aws:ResourceTag/"+ownerKey, "organization-baseline", "string")}
+	otherOwner := []string{ctxEntry("aws:ResourceTag/"+ownerKey, "other", "string")}
+	createTags := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey)}
+	createExtraKey := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey, "extra")}
+	createOtherValue := []string{ctxEntry("aws:RequestTag/"+ownerKey, "other", "string"), ctxList("aws:TagKeys", ownerKey)}
+	tagOwned := append(append([]string{}, createTags...), owned...)
+	// 別の所有の permission set へ所有の tag を付けて取り込む要求。tag の無い permission set は、資源の tag の context を欠く要求に
+	// なり評価器が欠けた context として返すので、別の値の資源の tag で表す。
+	tagOtherOwner := append(append([]string{}, createTags...), otherOwner...)
+	otherInstance := "arn:aws:sso:::instance/ssoins-fedcba9876543210"
+	psWrites := []string{"sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet", "sso:DetachManagedPolicyFromPermissionSet",
+		"sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"}
 	icGated := []simRow{
-		sim(allowed, plan, permSet, psReads...),
+		simCtx(allowed, plan, permSet, owned, psReads...),
+		sim(implicitDeny, plan, permSet, psReads...),
 		sim(allowed, plan, ssoAccount, "sso:ListAccountAssignments"),
-		sim(implicitDeny, plan, permSet, "sso:CreatePermissionSet", "sso:PutInlinePolicyToPermissionSet"),
+		simCtx(implicitDeny, plan, permSet, createTags, "sso:CreatePermissionSet"),
+		simCtx(implicitDeny, plan, permSet, owned, "sso:PutInlinePolicyToPermissionSet"),
 		sim(implicitDeny, plan, ssoAccount, "sso:CreateAccountAssignment"),
 		sim(implicitDeny, plan, principals, "ssm:PutParameter"),
-		sim(allowed, ai, permSet, psReads...),
+		simCtx(allowed, ai, permSet, owned, psReads...),
+		sim(implicitDeny, ai, permSet, psReads...),
+		simCtx(implicitDeny, ai, permSet, otherOwner, psReads...),
 		sim(allowed, ai, ssoAccount, "sso:ListAccountAssignments"),
 		sim(implicitDeny, ai, principals, "ssm:PutParameter"),
-		sim(allowed, ai, permSet, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet",
-			"sso:DetachManagedPolicyFromPermissionSet", "sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"),
-		sim(implicitDeny, ai, permSet, "sso:DeletePermissionSet"),
+		simCtx(allowed, ai, permSet, createTags, "sso:CreatePermissionSet"),
+		sim(implicitDeny, ai, permSet, "sso:CreatePermissionSet", "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet", "sso:TagResource", "sso:UntagResource"),
+		simCtx(implicitDeny, ai, permSet, createExtraKey, "sso:CreatePermissionSet"),
+		simCtx(implicitDeny, ai, permSet, createOtherValue, "sso:CreatePermissionSet"),
+		simCtx(allowed, ai, permSet, tagOwned, "sso:TagResource"),
+		simCtx(implicitDeny, ai, permSet, tagOtherOwner, "sso:TagResource"),
+		simCtx(allowed, ai, ic.arn, createTags, "sso:TagResource"),
+		sim(implicitDeny, ai, ic.arn, "sso:TagResource"),
+		simCtx(implicitDeny, ai, ic.arn, createExtraKey, "sso:TagResource"),
+		sim(allowed, ai, ic.arn, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:CreateAccountAssignment", "sso:ProvisionPermissionSet"),
+		sim(implicitDeny, ai, otherInstance, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:CreateAccountAssignment"),
+		simCtx(allowed, ai, permSet, owned, psWrites...),
+		sim(implicitDeny, ai, permSet, psWrites...),
+		simCtx(implicitDeny, ai, permSet, owned, "sso:DeletePermissionSet", "sso:UntagResource"),
+		simCtx(allowed, ai, permSet, owned, "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"),
 		sim(allowed, ai, ssoAccount, "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"),
 		sim(implicitDeny, ai, "arn:aws:sso:::account/000000000000", "sso:CreateAccountAssignment"),
 		sim(allowed, ai, ic.arn, "sso:DescribeAccountAssignmentCreationStatus", "sso:DescribeAccountAssignmentDeletionStatus", "sso:DescribePermissionSetProvisioningStatus"),
@@ -1144,28 +1175,33 @@ func otherRegion(n names) string {
 	return "us-west-2"
 }
 
-// stackSetARNs は、name の StackSet の stack instance の操作が当たる3つの resource（stackset・stackset-target・type）の
-// ARN。stackset-target は region を持たず、type は region が `*` でアカウントを持たない（deployment-identity/ADR-0201 決定4）。
+// stackSetARNs は、name の StackSet の UpdateStackSet と stack instance の操作が当たる resource（stackset・stackset-target・
+// UpdateStackSet の type・stack instance の操作の type）の ARN。stackset-target は region を持たない。type はアカウントを持たず、
+// region は UpdateStackSet では `*` という字面、stack instance の操作では展開先になる（deployment-identity/ADR-0201 決定4）。
 // 末尾の ID は作るまで決まらないので、ダミーにする。
-func stackSetARNs(n names, name string) (string, string, string) {
+func stackSetARNs(n names, name string) (string, string, string, string) {
 	id := name + ":00000000-0000-0000-0000-0000000000b0"
 
 	return "arn:aws:cloudformation:" + n.region + ":" + n.account + ":stackset/" + id,
 		"arn:aws:cloudformation::" + n.account + ":stackset-target/" + id + "/r-abcd",
-		"arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"
+		"arn:aws:cloudformation:*::type/resource/AWS-IAM-Role",
+		"arn:aws:cloudformation:" + n.region + "::type/resource/AWS-IAM-Role"
 }
 
 // stackInstanceRows は、apply-identity が break-glass と立ち上げの読み取りの stack instance を provider の region にだけ作り・更新でき、削除
 // できず、別の名前の StackSet には及ばないことの行（名前の prefix を共有する名前は、Resource を名前の prefix へ広げた policy を
 // 見つける）。1つの要求が3つの resource に当たり、simCheck は返った action を数えるので、resource ごとに行を分ける。
 func stackInstanceRows(n names, other string) []simRow {
-	ss, st, ty := stackSetARNs(n, n.project+"-break-glass")
-	// policy の type の Resource はアカウントが `*` で StackSet の名前を含まないので、type には別の名前の行を持たない。
-	xss, xst, _ := stackSetARNs(n, n.project+"-other")
-	yss, yst, _ := stackSetARNs(n, n.project+"-break-glass-x")
+	ss, st, ty, ity := stackSetARNs(n, n.project+"-break-glass")
+	// policy の type の Resource は StackSet の名前を含まないので、type には別の名前の行を持たない。
+	xss, xst, _, _ := stackSetARNs(n, n.project+"-other")
+	yss, yst, _, _ := stackSetARNs(n, n.project+"-break-glass-x")
 	// 立ち上げの読み取りの role の StackSet も、同じ文で作り・更新でき、削除できない（organization-baseline/ADR-0203）。
-	rss, rst, _ := stackSetARNs(n, n.project+"-bootstrap-read")
-	zss, zst, _ := stackSetARNs(n, n.project+"-bootstrap-read-x")
+	rss, rst, _, _ := stackSetARNs(n, n.project+"-bootstrap-read")
+	zss, zst, _, _ := stackSetARNs(n, n.project+"-bootstrap-read-x")
+	// 別の region を展開先にした type。TargetRegion は条件に合う provider の region にし、stack instance の操作の type の文が
+	// Resource で provider の region の ARN に限ることを、条件と切り離して見る。
+	oty := "arn:aws:cloudformation:" + other + "::type/resource/AWS-IAM-Role"
 	ai := n.applyIdentity
 	inst := []string{"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"}
 	// TargetRegion は type の評価にだけ付く（deployment-identity/ADR-0201 決定4）。付かないキーを context に与える行は、IAM が見ないものを確かめる。
@@ -1182,11 +1218,12 @@ func stackInstanceRows(n names, other string) []simRow {
 		// キーの無い stackset と stackset-target の行は、条件がこの2つへ戻ったときに implicitDeny になる。
 		sim(allowed, ai, ss, inst...),
 		sim(allowed, ai, st, inst...),
-		simCtx(allowed, ai, ty, tr(n.region), inst...),
-		simCtx(allowed, ai, ty, tr(n.region, n.region), inst...),
-		simCtx(implicitDeny, ai, ty, tr(n.region, other), inst...),
-		simCtx(implicitDeny, ai, ty, tr(other), inst...),
-		sim(implicitDeny, ai, ty, inst...),
+		simCtx(allowed, ai, ity, tr(n.region), inst...),
+		simCtx(allowed, ai, ity, tr(n.region, n.region), inst...),
+		simCtx(implicitDeny, ai, ity, tr(n.region, other), inst...),
+		simCtx(implicitDeny, ai, ity, tr(other), inst...),
+		sim(implicitDeny, ai, ity, inst...),
+		simCtx(implicitDeny, ai, oty, tr(n.region), inst...),
 		sim(allowed, ai, ss, upd),
 		sim(allowed, ai, st, upd),
 		sim(allowed, ai, ty, upd),

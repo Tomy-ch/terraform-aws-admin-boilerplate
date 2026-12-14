@@ -85,6 +85,7 @@ variables {
   replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
   name_prefix                  = "tabp-sandbox"
   env                          = "sandbox"
+  image_registry_repositories  = ["app"]
   github                       = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
   state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
   state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -181,6 +182,7 @@ run "replica_policies_in_sandbox" {
             "arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat",
             "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/iton*-sandbox-ops-us-east-1",
           ]
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
         { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
         { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
@@ -637,7 +639,7 @@ run "replica_policies_in_sandbox" {
         {
           Sid       = "ManageAuditReplicaBuckets"
           Effect    = "Allow"
-          Action    = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration", "s3:TagResource"]
+          Action    = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"]
           Resource  = ["arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an", "arn:aws:s3:::itae*-sandbox-audit-cfg-111111111111-ap-northeast-1-an"]
           Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
         },
@@ -646,6 +648,10 @@ run "replica_policies_in_sandbox" {
           Effect   = "Allow"
           Action   = "s3:AllowVendedLogDeliveryForResource"
           Resource = ["arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an", "arn:aws:s3:::itae*-sandbox-audit-cfg-111111111111-ap-northeast-1-an"]
+          Condition = {
+            StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
+            ArnLike      = { "s3:deliverySourceArn" = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log"] }
+          }
         },
         {
           Sid       = "ConfigureAuditReplicaVault"
@@ -813,14 +819,14 @@ run "replica_policies_in_sandbox" {
           Sid       = "CreateAuditReplicaLogGroups"
           Effect    = "Allow"
           Action    = "logs:CreateLogGroup"
-          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log"]
           Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itae*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "audit-evidence" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
         },
         {
           Sid      = "TagAuditReplicaMonitors"
           Effect   = "Allow"
           Action   = ["cloudwatch:TagResource", "logs:TagResource"]
-          Resource = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*"]
+          Resource = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log"]
           Condition = {
             StringLike                  = { "aws:RequestTag/tabp:run" = "itae*", "aws:ResourceTag/tabp:run" = "itae*" }
             StringEquals                = { "aws:RequestTag/tabp:usecase" = "audit-evidence", "aws:ResourceTag/tabp:usecase" = "audit-evidence" }
@@ -840,14 +846,14 @@ run "replica_policies_in_sandbox" {
           Sid       = "ManageAuditReplicaResources"
           Effect    = "Allow"
           Action    = ["cloudtrail:DeleteTrail", "cloudtrail:StartLogging", "cloudwatch:DeleteAlarms", "logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
         {
           Sid       = "ReadAuditReplicaResources"
           Effect    = "Allow"
           Action    = ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"]
-          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log:*", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
+          Resource  = ["arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-111111111111-ap-northeast-1-an-delivery-stalled", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-failed", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:itae*-sandbox-audit-cfg-replication-delayed", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-access-log", "arn:aws:cloudtrail:ap-northeast-1:111111111111:trail/itae*-sandbox-audit-it"]
           Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } }
         },
       ]
@@ -1023,14 +1029,14 @@ run "replica_policies_in_sandbox" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && length(setsubtract(flatten([s.Resource]), ["arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-plan", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply-identity"])) > 0] == [{
+    condition = [for s in concat([for d in concat([aws_iam_role_policy.apply_identity.policy, aws_iam_policy.manage.policy], aws_iam_policy.service_read[*].policy, aws_iam_policy.service_manage[*].policy) : jsondecode(d).Statement]...) : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && length(setsubtract(flatten([s.Resource]), ["arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-plan", "arn:aws:iam::111111111111:role/tabp-sandbox-ci-apply-identity"])) > 0] == [{
       Sid       = "AttachIntegrationReplicaPolicies"
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-integration"
       Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
     }]
-    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文が、検証の role に器の13枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
+    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文（inline と付ける customer managed policy）が、検証の role に器の13枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
   }
 
   assert {
@@ -1128,11 +1134,13 @@ run "replica_policies_in_sandbox" {
     error_message = "security-tooling の器が、GuardDuty・IAM・購読・配信・message の送受信・rule の有効と無効・tag の削除・暗号の操作のどれかを与えています。"
   }
 
+  # 決定13 の例外表の R6。alarm の一覧は alarm の接頭辞の pattern では認可されないので、alarm:* の文を1つに限る。
   assert {
-    condition = [
-      for s in flatten([for p in values(aws_iam_policy.replica) : jsondecode(p.policy).Statement]) : [s.Action, s.Resource] if contains(flatten([s.Resource]), "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*")
-    ] == [["cloudwatch:DescribeAlarms", "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*"]]
-    error_message = "このリージョンの alarm のすべて（alarm:*）を Resource に取る文が、cloudwatch:DescribeAlarms だけの1つの文ではありません。"
+    condition = flatten([
+      for k, d in merge({ for r in ["integration", "cleanup", "integration_config"] : "inline-${r}" => aws_iam_role_policy.this[r].policy }, { for k, p in aws_iam_policy.replica : k => p.policy }) :
+      [for s in jsondecode(d).Statement : "${k} ${jsonencode(s)}" if anytrue([for r in flatten([try(s.Resource, [])]) : endswith(r, ":alarm:*")])]
+    ]) == ["integration-audit-evidence-3 ${jsonencode({ Sid = "CloudwatchDescribeAlarms", Effect = "Allow", Action = "cloudwatch:DescribeAlarms", Resource = "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*" })}"]
+    error_message = "検証と掃除の role の inline policy と頁を通して、region のすべての alarm（alarm:*）を Resource に持つ文が、audit-evidence の3枚目の頁の CloudwatchDescribeAlarms（Effect・Action・Resource が決定13 の例外表の R6 のとおりで、条件の無い文）の1文だけではありません。"
   }
 
   assert {
@@ -1158,6 +1166,15 @@ run "replica_policies_in_sandbox" {
         }
     }]
     error_message = "器の managed policy の付け外しが、複製の channel role に、複製の読み取りの policy だけを、全拒否の boundary の条件で付ける1文ではありません。"
+  }
+
+  # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、ほかの role への分は manage の policy に置く（決定21）。
+  assert {
+    condition = jsonencode([
+      sort([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+      sort([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+    ]) == jsonencode([["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachIntegrationReplicaPolicies", "AttachPlanReadPolicy"]])
+    error_message = "sandbox の付与の文が、inline の AttachApplyIdentityPolicies と、manage の policy の apply・plan・検証の role への3文に分かれていません。"
   }
 }
 
@@ -1247,14 +1264,15 @@ run "no_replica_policies_outside_sandbox" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-dev"
-    env                     = "dev"
-    provision_service       = true
-    service                 = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
-    service_state_key_arn   = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    state_bucket_arn        = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-dev"
+    env                         = "dev"
+    image_registry_repositories = ["app"]
+    provision_service           = true
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn       = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    state_bucket_arn            = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
   }
 
   assert {
@@ -1263,8 +1281,8 @@ run "no_replica_policies_outside_sandbox" {
   }
 
   assert {
-    condition     = length([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && (strcontains(jsonencode(s.Resource), "*") || strcontains(jsonencode(s.Resource), "-ci-integration") || strcontains(jsonencode(s.Resource), "-ci-cleanup") || strcontains(jsonencode(try(s.Condition, {})), "-ci-integration-") || strcontains(jsonencode(try(s.Condition, {})), "-ci-cleanup-"))]) == 0
-    error_message = "dev の apply-identity の role が、検証の role か掃除の role への付与か、器の付与か、wildcard を含む Resource への付与を許す文を持っています。"
+    condition     = length([for s in concat(jsondecode(aws_iam_role_policy.apply_identity.policy).Statement, jsondecode(aws_iam_policy.manage.policy).Statement) : s if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy") && (strcontains(jsonencode(s.Resource), "*") || strcontains(jsonencode(s.Resource), "-ci-integration") || strcontains(jsonencode(s.Resource), "-ci-cleanup") || strcontains(jsonencode(try(s.Condition, {})), "-ci-integration-") || strcontains(jsonencode(try(s.Condition, {})), "-ci-cleanup-"))]) == 0
+    error_message = "dev の apply-identity の role（inline と manage の policy）が、検証の role か掃除の role への付与か、器の付与か、wildcard を含む Resource への付与を許す文を持っています。"
   }
 }
 
@@ -1540,10 +1558,11 @@ run "ops_notification_follows_inputs" {
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
       },
       {
-        Sid      = "ManageOpsReplicaSchedules"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource = ["arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-heartbeat/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-us-east-1/zzopszz*-sandbox-ops-us-east-1"]
+        Sid       = "ManageOpsReplicaSchedules"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
+        Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-heartbeat/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-us-east-1/zzopszz*-sandbox-ops-us-east-1"]
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
@@ -1788,7 +1807,7 @@ run "replica_policy_length" {
         ["cloudtrail:GetTrailStatus", "cloudtrail:ListTags", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource", "logs:ListTagsForResource"],
         concat(
           [for n in ["123456789012-us-isof-south-1-an-delivery-stalled", "cfg-replication-failed", "cfg-replication-delayed"] : "arn:aws-us-gov:cloudwatch:us-isof-south-1:123456789012:alarm:itaeitae*-sandbox-audit-${n}"],
-          [for s in ["", ":*"] : "arn:aws-us-gov:logs:us-isof-south-1:123456789012:log-group:itaeitae*-sandbox-audit-access-log${s}"],
+          ["arn:aws-us-gov:logs:us-isof-south-1:123456789012:log-group:itaeitae*-sandbox-audit-access-log"],
           ["arn:aws-us-gov:cloudtrail:us-isof-south-1:123456789012:trail/itaeitae*-sandbox-audit-it"],
         ),
         { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itaeitae*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "audit-evidence" } },
@@ -1873,7 +1892,7 @@ run "replica_policy_length" {
   }
 
   assert {
-    condition = jsonencode([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : sort(s.Condition.ArnEquals["iam:PolicyARN"]) if s.Sid == "AttachIntegrationReplicaPolicies"]) == jsonencode([[
+    condition = jsonencode([for s in jsondecode(aws_iam_policy.manage.policy).Statement : sort(s.Condition.ArnEquals["iam:PolicyARN"]) if s.Sid == "AttachIntegrationReplicaPolicies"]) == jsonencode([[
       for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
       "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
     ]])
@@ -2018,10 +2037,11 @@ run "replica_policy_length" {
         Condition = { StringLike = { "aws:RequestTag/tabp:run" = "iton*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-notification" }, "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] } }
       },
       {
-        Sid      = "ManageOpsReplicaSchedules"
-        Effect   = "Allow"
-        Action   = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
-        Resource = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat"]
+        Sid       = "ManageOpsReplicaSchedules"
+        Effect    = "Allow"
+        Action    = ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"]
+        Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat"]
+        Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
@@ -2173,6 +2193,15 @@ run "ops_notification_in_aws_cn" {
       ]
     )
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
+  }
+
+  # 配送の許可の条件の ARN も、partition と region に従う。
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-audit-evidence"].policy).Statement : s.Condition if s.Sid == "AllowAuditReplicaLogDelivery"] == [{
+      StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }
+      ArnLike      = { "s3:deliverySourceArn" = ["arn:aws-cn:logs:cn-north-1:111111111111:delivery-source:itae*-sandbox-audit-access-log", "arn:aws-cn:logs:cn-north-1:111111111111:delivery-source:itae*-sandbox-audit-cfg-access-log"] }
+    }]
+    error_message = "aws-cn の instance の配送の許可の条件が、aws-cn と cn-north-1 の配送元の ARN になっていません。"
   }
 
   assert {

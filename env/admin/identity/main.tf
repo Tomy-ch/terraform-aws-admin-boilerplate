@@ -62,6 +62,10 @@ module "deployment_identity" {
 
 module "organization_baseline" {
   source = "../../../usecases/organization-baseline"
+  providers = {
+    aws                      = aws
+    aws.permission_set_owner = aws.permission_set_owner
+  }
 
   project                      = "tabp"
   bootstrap_read_principal_arn = module.deployment_identity.plan_role_arn

@@ -111,3 +111,31 @@ make setup-organization-baseline-deny-probe PROFILE=<sandbox の break-glass の
   | `ecr:PutRegistryScanningConfiguration` | #1235 |
 
 - 打たない Action は、理由とともに「# 試さないもの」の下に出る
+
+### 3.6 既定の VPC を一度だけ消す
+
+各アカウントの、既定で有効な全リージョン（`usecases/account-baseline` の module `regional_controls` の `regions` が引く集合）の既定の VPC を、依存の無いものだけ一度だけ消す（[account-baseline/ADR-0106](../../usecases/account-baseline/docs/adr/0106-no-default-vpc.md) 決定2、[ADR-0601](../adr/0601-change-delivery-path.md) 決定11 の例外）。所有者が行う。メンバーアカウントでは、使うリージョンの外への要求を SCP が拒み、例外になる人の主体はメンバーの break-glass の role だけなので、その role の profile で行い、使った日と目的を Pull Request に書く。管理アカウントでは、EC2 に書ける profile で行う。
+
+1. 確かめだけを打ち、リージョンごとに「無い」「消す」「書かない（依存の数）」「読めない」を見る。この入口は書かない
+
+   ```sh
+   make setup-account-baseline-default-vpc-check PROFILE=<profile> ENV=<env>
+   ```
+
+   - 依存として数えるのは、ENI・instance・VPC endpoint・NAT gateway・peering（要求側と受け側）・既定でない subnet・既定でない security group・既定でない network ACL・VPN gateway の接続・Transit Gateway の接続・egress-only IGW・flow log・main でない経路表（関連付けの無いものを含む）・2つ目からの IGW と、main の経路表の local と既定の経路（IGW へ）のほかの経路である。どれかが在るリージョンは「書かない」
+   - 資格情報のアカウントが、管理アカウントが共有するアカウントの ID の一覧（parameter `/<project>/organization-baseline/account-ids`）の `ENV` の ID（admin は管理アカウント）でなければ、EC2 を読まずに止まる。profile は、その parameter を `ssm:GetParameter` で読めること。一覧で2つの env が同じアカウントに解けるときも止まる
+   - 「書かない」か「読めない」リージョンが在れば NG で終わる。どちらも消さない
+   - 既定の subnet を暗黙に使う起動設定（launch template ほか）は、この数には現れない。使っていないことを、利用者に確かめる
+
+2. 「書かない」のリージョンは、依存を外して（サービスが管理する ENI は親のサービスで外す）から 1 をやり直す
+3. 消す。入口は「消す」のリージョンを示し、project の名前の打ち込みを受けてから、リージョンごとに読み直して同じなら、既定の subnet・IGW（外してから）・既定の VPC の順に消し、読み直して無いことを確かめる
+
+   ```sh
+   make setup-account-baseline-default-vpc-delete PROFILE=<profile> ENV=<env>
+   ```
+
+   - 読み直すと変わっていたリージョンは書かずに `❌` にする
+   - 書き込みが途中で失敗したら止め、残りのリージョンを出す。1 で残りを確かめてからやり直す。IGW を外した後の削除が失敗したときは、外した IGW の ID を出す。外した IGW は 1 では見えないので、その ID の IGW を人が消す
+   - 消してあるリージョンは何もしない。作り直しても、元の VPC と subnet の ID には戻らない
+
+4. 1 をもう一度打ち、すべてのリージョンが「無い」ことを確かめる

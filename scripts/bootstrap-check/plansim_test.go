@@ -1117,7 +1117,7 @@ func Test_canaryRow(t *testing.T) {
 			got, ok := canaryRow(n, stackInstanceRows(n, otherRegion(n)))
 
 			require.True(t, ok)
-			assert.Equal(t, simCtx(allowed, "apply-identity", "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role",
+			assert.Equal(t, simCtx(allowed, "apply-identity", "arn:aws:cloudformation:"+region+"::type/resource/AWS-IAM-Role",
 				[]string{"ContextKeyName=cloudformation:TargetRegion,ContextKeyValues=" + region + ",ContextKeyType=stringList"},
 				"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"), got)
 			assert.NotContains(t, got.context[0], other)
@@ -1498,7 +1498,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 			assert.True(t, slices.ContainsFunc(lines(out), func(l string) bool {
 				return strings.HasPrefix(l, "NG  IAM Identity Center のインスタンスの ARN を読めない（")
 			}))
-			assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal+1)+" 件のうち NG 7 件", lines(out)[len(lines(out))-1])
+			assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal+1)+" 件のうち NG 23 件", lines(out)[len(lines(out))-1])
 			assert.Contains(t, f.calls, listInstancesKey)
 		})
 	}
@@ -1725,8 +1725,8 @@ func Test_checkPlanPermissions(t *testing.T) {
 		require.NoError(t, checkPlanPermissions(opts, &bytes.Buffer{}, d))
 
 		canary := `iam simulate-custom-policy --policy-input-list ["{\"Statement\":[{\"Action\":[\"cloudformation:CreateStackInstances\",\"cloudformation:UpdateStackInstances\"],` +
-			`\"Condition\":{\"StringEquals\":{\"cloudformation:TargetRegion\":\"ap-northeast-1\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:cloudformation:*::type/resource/AWS-IAM-Role\"}],` +
-			`\"Version\":\"2012-10-17\"}"] --resource-arns arn:aws:cloudformation:*::type/resource/AWS-IAM-Role ` +
+			`\"Condition\":{\"StringEquals\":{\"cloudformation:TargetRegion\":\"ap-northeast-1\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role\"}],` +
+			`\"Version\":\"2012-10-17\"}"] --resource-arns arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role ` +
 			`--context-entries ContextKeyName=cloudformation:TargetRegion,ContextKeyValues=ap-northeast-1,ContextKeyType=stringList ` +
 			`--action-names cloudformation:CreateStackInstances cloudformation:UpdateStackInstances --output json --region ap-northeast-1`
 		withContext := `iam simulate-custom-policy --policy-input-list ["{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"unlockidentity\",\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"*\"}]}"] ` +

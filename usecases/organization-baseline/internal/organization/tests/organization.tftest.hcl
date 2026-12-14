@@ -678,8 +678,14 @@ run "baseline_scps" {
           "arn:aws:iam::444444444444:role/tabp-sandbox-ci-integration-config",
         ] } }
       },
+      {
+        Sid      = "DenyDefaultVpcCreation"
+        Effect   = "Deny"
+        Action   = ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"]
+        Resource = "*"
+      },
     ]
-    error_message = "deny-baseline-stop が、そのほかの Action の文（例外は CI の apply の role）と Config の Action の文（例外に sandbox の Config の検証の role を足す）の2つになっていません（account-baseline/ADR-0201。break-glass は例外にしない。PLAN-ORG-05）。"
+    error_message = "deny-baseline-stop が、そのほかの Action の文（例外は CI の apply の role）と Config の Action の文（例外に sandbox の Config の検証の role を足す）と、既定の VPC の作成の文（例外なし）の3つになっていません（account-baseline/ADR-0201。break-glass は例外にしない。PLAN-ORG-05）。"
   }
 
   assert {
@@ -754,6 +760,12 @@ run "baseline_scps_project" {
           "arn:aws:iam::*:role/other-prd-ci-apply",
           "arn:aws:iam::555555555555:role/other-sandbox-ci-integration-config",
         ] } }
+      },
+      {
+        Sid      = "DenyDefaultVpcCreation"
+        Effect   = "Deny"
+        Action   = ["ec2:CreateDefaultSubnet", "ec2:CreateDefaultVpc"]
+        Resource = "*"
       },
     ]
     error_message = "deny-baseline-stop の例外が、project と sandbox のアカウントの ID から組まれていません。"

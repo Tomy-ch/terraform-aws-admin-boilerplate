@@ -41,7 +41,7 @@ run "sender" {
       github           = { owner = "Tomy-ch", owner_id = "182787471", repository = "terraform-aws-service-boilerplate", repository_id = "1494671082" }
       bucket_names     = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }
       key_alias_names  = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }
-      contract_version = "1"
+      contract_version = "2"
       state_keys       = ["service/terraform.tfstate"]
       registry_project = "tasbp"
     }
@@ -60,6 +60,8 @@ run "sender" {
     plan_output_bucket_arn  = "arn:aws:s3:::tabp-sandbox-tfplan-123456789012-ap-northeast-1-an"
     apply_output_bucket_arn = "arn:aws:s3:::tabp-sandbox-tfapply-123456789012-ap-northeast-1-an"
     break_glass_arns        = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+    # 論理名ごとの boundary は、この root の local.image_registry_repositories と同じ字面から作る。
+    image_registry_repositories = ["app"]
   }
 }
 
@@ -74,6 +76,11 @@ run "receiver_matches_the_sender" {
   assert {
     condition     = output.image_registry_permissions_boundary_arn == run.sender.permissions_boundary_arns["image-registry"]
     error_message = "root が組んだ permissions boundary の ARN が、deployment-identity の permissions_boundary_arns[\"image-registry\"] と一致しません。"
+  }
+
+  assert {
+    condition     = output.image_registry_permissions_boundary_arns == { for k in local.image_registry_repositories : k => run.sender.permissions_boundary_arns["image-registry-${k}"] }
+    error_message = "root が組んだ論理名ごとの permissions boundary の ARN が、deployment-identity の permissions_boundary_arns[\"image-registry-<論理名>\"] と一致しません。"
   }
 
   assert {

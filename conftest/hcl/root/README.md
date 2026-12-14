@@ -23,7 +23,7 @@ Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tal
 
 | ID | 意味 | 直し方 |
 | --- | --- | --- |
-| `RT001` | 宣言（`decl.json`）の形が違う。`management_env` が env の名前でない、`usecases` がオブジェクトでない、値が `bootstrap` と `control` のどちらでもない、`bootstrap` の usecase が無い、`workload_bound` がオブジェクトでないか空か値が env の名前でない、同じ usecase を `usecases` と `workload_bound` の両方に置く、`shared_locals` が無いか、`dirs`（2つ以上の重複の無い root のディレクトリ）と `names`（local の名前から `env` か `env_list` への空でない対応）だけを持つオブジェクトでない、未知の鍵を持つ | 宣言を直す |
+| `RT001` | 宣言（`decl.json`）の形が違う。`management_env` が env の名前でない、`usecases` がオブジェクトでない、値が `bootstrap` と `control` のどちらでもない、`bootstrap` の usecase が無い、`workload_bound` がオブジェクトでないか空か値が env の名前でない、同じ usecase を `usecases` と `workload_bound` の両方に置く、`shared_locals` が無いか、空でない配列でないか、その組が `dirs`（2つ以上の重複の無い root のディレクトリ）と `names`（local の名前から `env` か `env_list` か `name_list` への空でない対応）だけを持つオブジェクトでない、`local_arguments` が在るのに空でない配列でないか、組の形が違う、`retired_envs` の鍵が在って（値が `null` でも）`superset`・`subset`（違う2つの root のディレクトリ）と `name`（local の名前）と `protected_envs`（env の名前の配列）と `source`（共有の一覧の data source の `type`・`name` と、その JSON を持つ `attribute`）だけを持つオブジェクトでない、未知の鍵を持つ | 宣言を直す |
 | `RT002` | 構成ファイルか root が0件。入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う。ファイルの `module` block の数が独立の数え方と違う | 差のファイルを実体のファイルにするか、行頭に `module "` が来ないように書く。symlink は hcl-input が先に落とす |
 | `RT003` | JSON の構成（`.tf.json`）か、root の中の override のファイル（`override.tf`、`*_override.tf`）が在る。検査はどちらも解釈しない | HCL（`.tf`）の元のファイルに書く |
 | `RT004` | 宣言の usecase の `usecases/<名前>/` に `.tf` が無い。`management_env` の identity root に `.tf` が無い。`workload_bound` の env の workload root（`env/<env>/`）に `.tf` が無い | 宣言を直す |
@@ -33,7 +33,9 @@ Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tal
 | `RT103` | workload root が、宣言した usecase を呼ぶ（決定4） | identity root から呼ぶ |
 | `RT104` | root の module の `source` が、走査の root の中を指す相対パスのリテラルでない。呼ぶ先を判定できない | リポジトリ内の相対パスにする（層の検査の `LY201`・`LY202` も同じ入力で落ちる） |
 | `RT105` | workload root が、`workload_bound` で別の env に縛った usecase を呼ぶ | 宣言した env の workload root（`env/<env>/`）から呼ぶ |
-| `RT301` | 宣言 `shared_locals` の root のトップレベルの locals に、名前がちょうど1つでない（無い、2つ以上ある）。値が種類のリテラルでない（`env` は env の名前の文字列、`env_list` は重複の無い env の名前の空でない配列。参照・関数の呼び出しを含む値はリテラルでない）。値の字面が root の間で違う（配列は順序も見る） | 宣言の root の locals を同じ字面にそろえる |
+| `RT301` | 宣言 `shared_locals` の root のトップレベルの locals に、名前がちょうど1つでない（無い、2つ以上ある）。値が種類のリテラルでない（`env` は env の名前の文字列、`env_list` は重複の無い env の名前の空でない配列、`name_list` は重複の無い、小文字・数字・ハイフンの20文字以内の論理名の配列で空でよい。参照・関数の呼び出しを含む値はリテラルでない）。値の字面が root の間で違う（配列は順序も見る） | 宣言の root の locals を同じ字面にそろえる |
+| `RT302` | 宣言 `local_arguments` の root に、名前の合う `module` block がちょうど1つでない。その引数が無いか、`local.<名前>` の参照そのもの（関数・添字・変換・リテラルを含まない）でない | 引数に local をそのまま渡す |
+| `RT303` | 宣言 `retired_envs` の2つの root（`superset`・`subset`）のトップレベルの locals に、`name` の local がちょうど1つでない。値が重複の無い env の名前（英小文字で始まる英小文字・数字・ハイフン。数字だけのアカウントの ID は受けない）の配列（空でもよい）のリテラルでない（形の違う値はメッセージに出さない）。`protected_envs` の env を含む。`subset` の root の値が `superset` の root の値の部分集合でない。各 root に `data "<source.type>" "<source.name>"` がちょうど1つでないか、その block がちょうど1つの `lifecycle` の中にちょうど1つの `postcondition` を持たないか、その `condition` が `alltrue([for <変数> in local.<name> : contains(keys(jsondecode(self.<source.attribute>)), <変数>)])` の式の木（for は反復変数を1つだけ持ち、`if`・キー・`...` を持たない）で、式の中の参照が `local.<name>` と `self.<source.attribute>` だけ、でない（文字列の中の写しは block として数えない）（deployment-identity/ADR-0201 決定15） | 外す env は `superset` の root から先に足し、`subset` の root には `superset` に在る env だけを置く。`protected_envs` の env は置かない。共有の一覧の data source に、外す env がその JSON のキーに在ることを見る postcondition を置く |
 | `RT401` | 払い出しの2つの usecase（宣言 `service_provisioning` の `backend`・`identity`）を呼ぶ identity root の `provision_service` が、参照や関数の呼び出しを含まない値として、宣言の `envs` の env で `true`、ほかで `false` になっていない（定数の式は hcl-input が値に畳むので、字面ではなく値を見る。deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定10） | 宣言の env の identity root では `provision_service = true`、ほかでは `false` を書く |
 | `RT402` | identity root が払い出しの2つの usecase をそれぞれちょうど1回呼ばない。宣言の `envs` の identity root で、`identity` の usecase の `service` の `bucket_names`・`key_alias_names` が同じ root の `backend` の usecase の出力 `service_bucket_names`・`service_key_alias_names` の、`backend` の usecase の `service` の `provisioning_grant` が同じ root の `identity` の usecase の出力 `service_provisioning_grant` の、ただ1つの参照でない。`service` がリテラルでない key を持つ（deployment-identity/ADR-0003 決定9、state-backend/ADR-0002 決定6） | 同じ root の出力を1回だけ参照する |
 | `RT201` | root の backend が1つでない、`backend.tf` に無い、`s3` でない、`cloud` block が在る | root の `backend.tf` に `backend "s3"` を1つ置く |
@@ -68,10 +70,12 @@ apply の job と Pull Request の必須検査が両方の検査を走らせる�
 - `workload_bound`: usecase のディレクトリ名から、それを呼べる唯一の workload root の env の名前へ。usecase の ADR が呼び出し元を
   1つの env の workload root に限ると決めたものを置く。ほかの workload root からの呼び出しは `RT105` が、identity root からの
   呼び出しは `RT101` が落とす（ここに置く usecase は `usecases` に置けないので、identity root は呼べない）
-- `shared_locals`（必須）: 同じ字面を持つべき locals の組。宣言から消すと、`RT301` が何も比べないまま通らないよう `RT001` で落とす。`dirs` は root のディレクトリ（2つ以上）、`names` は local の名前から値の種類
-  （`env` か `env_list`）へ。log-archive の workload root と identity root が、audit-evidence の送信元の env
-  （`config_source_envs`）を同じ字面で持つことを `RT301` が見る（deployment-identity/ADR-0201 決定15）。
-  env の下に共有の module を置けない（ADR-0102 決定17）ので、2つの root に同じ一覧を書き、その一致をここで見る
+- `shared_locals`（必須）: 同じ字面を持つべき locals の組の、空でない配列。宣言から消すと、`RT301` が何も比べないまま通らないよう `RT001` で落とす。組の `dirs` は root のディレクトリ（2つ以上）、`names` は local の名前から値の種類
+  （`env`・`env_list`・`name_list`）へ。env の下に共有の module を置けない（ADR-0102 決定17）ので、2つの root に同じ一覧を書き、その一致をここで見る。
+  - log-archive の workload root と identity root が、audit-evidence の送信元の env（`config_source_envs`）を同じ字面で持つこと（deployment-identity/ADR-0201 決定15）
+  - dev・stg・prd・sandbox の workload root と identity root が、image-registry の repository の論理名（`image_registry_repositories`）を同じ字面で持つこと（deployment-identity/ADR-0201 決定13）
+- `local_arguments`（任意。在れば空でない配列）: root の `module` の引数に local をそのまま渡すべき組。組の `dirs` は root のディレクトリ、`module` は module の名前、`argument` は引数の名前、`local` は渡す local の名前。`shared_locals` が字面の一致を見る local を、引数が変換も除外もせずに受けることを `RT302` が見る。dev・stg・prd・sandbox の identity root が `deployment_identity` の `image_registry_repositories` に local をそのまま渡すこと（deployment-identity/ADR-0201 決定13）。宣言から外したときに黙って比べなくならないよう、その env の identity root のテスト（`tests/imports.tftest.hcl`）がこの宣言と `shared_locals` の組を名指して見る。workload root の側は、`image-registry` の repository のキーが local と同じ集合であることを、その env の `tests/image_registry_wiring.tftest.hcl` が見る
+- `retired_envs`（省ける）: 2つの root が同じ名前の local で持つ、外す env の一覧の組。`superset` と `subset` は root のディレクトリ、`name` は local の名前、`protected_envs` はどちらの一覧にも置けない env、`source` は外す env の実在を postcondition で見る共有の一覧の data source（`data.aws_ssm_parameter.account_ids` の `insecure_value`）。log-archive の workload root（`superset`）と identity root（`subset`）が、GuardDuty の finding の所属アカウントから外す env（`guardduty_retired_envs`）を持ち、identity root の一覧が workload root の一覧の部分集合で、委任管理者の security を含まないことを `RT303` が見る（deployment-identity/ADR-0201 決定15、[`docs/setup/audit-evidence.md`](../../../docs/setup/audit-evidence.md) の 6）。宣言に無ければ `RT303` は何も見ない。実際の宣言がこの2つの root と local を名指すことは `env/log-archive/identity/tests/imports.tftest.hcl` が見る
 
 - `service_provisioning`（必須）: サービス基盤のリポジトリへ払い出す env（`envs`）と、払い出しの真偽値と名前と付与の識別子を渡し合う
   2つの bootstrap の usecase（`backend` は state-backend、`identity` は deployment-identity）。`RT401`・`RT402` が見る。宣言から消すと、
@@ -86,10 +90,11 @@ ADR-0602 決定1 は構成物の種類を定義し、どの usecase がどれに
 
 ## HCL の読み方
 
-読むのは block の種類（`module`、`terraform` の `backend` と `cloud`、`locals`）と、`module` の `source` と `backend` の属性と、
-宣言 `shared_locals` が名指す locals のリテラルの値だけである。式の中の参照は読まない。リテラルでない値（補間を含むテンプレート、変数、関数の呼び出し）は、
+読むのは block の種類（`module`、`terraform` の `backend` と `cloud`、`locals`、宣言 `retired_envs.source` の `data` と、その中の
+`lifecycle` と `postcondition`）と、`module` の `source` と `backend` の属性と、宣言 `shared_locals` と `retired_envs` が名指す locals の
+リテラルの値と、宣言 `local_arguments` が名指す module の引数の式の形と、その `postcondition` の `condition` の式の形と参照だけである。ほかの式の中の参照は読まない。リテラルでない値（補間を含むテンプレート、変数、関数の呼び出し）は、
 中身を読まずにリテラルでないものとして扱い、`source` なら `RT104`、`key`・`use_lockfile`・`encrypt` なら `RT202`-`RT204`
-で落とし、`shared_locals` の local なら `RT301` で落とす。hcl-input の JSON の形に触れるのは `root.rego` の「入力の読み方」の節と `lib.hcl_input` だけである。
+で落とし、`shared_locals` の local なら `RT301` で、`retired_envs` の local なら `RT303` で落とす。hcl-input の JSON の形に触れるのは `root.rego` の「入力の読み方」の節と `lib.hcl_input` だけである。
 
 ## 保証しないこと
 
@@ -103,4 +108,6 @@ ADR-0602 決定1 は構成物の種類を定義し、どの usecase がどれに
   段2-4 の `-missing sse-s3`）は鍵を渡さない
 - 行頭の `module "` とトップレベルの block の頭を数える独立の経路は、ヒアドキュメントやブロックコメントの中の行も
   数える。そのときは `RT005` か `RT002` で落ちる（通す向きには壊れない）
+- `RT303` の postcondition の condition の値。`RT303` は式の木の形を見て、`local.<name>` と共有の一覧の実際の値で condition が真になるかは評価しない（それは plan の postcondition が見る）
+- `shared_locals` と `retired_envs` の local の字面。hcl-input は参照も関数の呼び出しも含まない定数式（`true ? ["dev"] : ["prd"]` など）を値に畳んで渡すので、`RT301`・`RT303` は畳んだ後の値を見て、配列と文字列の構文で書いたかは見ない
 - 走査の root の外の `.tf`。root の外に構成ファイルを置くことは `make infra-code-gate` が落とす

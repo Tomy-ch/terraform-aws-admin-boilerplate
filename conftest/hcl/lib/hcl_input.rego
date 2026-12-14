@@ -166,7 +166,8 @@ values_at(s, dotted) := array.concat(
 )
 
 # has_key_anywhere は、scope の任意の深さに、名前 key の属性か、種類かラベルが key の block か、属性の値の
-# オブジェクト（式でもリテラルでも）のキー key が在るかを返す。provider の設定は block を属性の形でも書ける。
+# オブジェクト（式でもリテラルでも。for の結果の式の中を含む）のキー key が在るかを返す。provider の設定は block を
+# 属性の形でも書ける。
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
 	parts := split(a.rel, ".")
@@ -185,8 +186,7 @@ has_key_anywhere(s, key) if {
 
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
+	some v in result_nodes(a.expr)
 	v.kind == "object"
 	some it in v.items
 	literal_string(it.key) == key
@@ -194,33 +194,83 @@ has_key_anywhere(s, key) if {
 
 has_key_anywhere(s, key) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
+	some v in result_nodes(a.expr)
+	v.kind == "for"
+	literal_string(v.key) == key
+}
+
+has_key_anywhere(s, key) if {
+	some a in attrs_in(s)
+	some v in result_nodes(a.expr)
 	v.kind == "literal"
 	walk(v.value, [q, _])
 	count(q) > 0
 	q[count(q) - 1] == key
 }
 
-# unresolved_expr は、scope の任意の深さの属性の式が、中を構文として読めない式（条件・for・splat・演算子・式の
-# 添字。kind が other）か、キーがリテラルでないオブジェクトを含むかを返す。その中にどのキーが在るかは決められない。
+# unresolved_expr は、scope の任意の深さの属性の式が、中を構文として読めない式（条件・splat・演算子・式の添字。
+# kind が other）か、for か、キーがリテラルでないオブジェクトを含むかを返す。その中にどのキーが在るかは決められない。
 unresolved_expr(s) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
-	v.kind == "other"
-	is_string(v.syntax)
+	some v in expr_nodes(a.expr)
+	v.kind in {"other", "for"}
 }
 
 unresolved_expr(s) if {
 	some a in attrs_in(s)
-	walk(a.expr, [_, v])
-	is_object(v)
+	some v in expr_nodes(a.expr)
 	v.kind == "object"
 	some it in v.items
 	k := it.key
 	not literal_string(k)
 }
+
+# expr_nodes は、式 e の木の節（node_keys の種類のもの。traversal の段は節でない）を返す。リテラルの値の中（値の
+# オブジェクトは節でない）と for の中には入らず、for の節そのものは返す。for の中の反復変数の traversal は外の参照でない。
+expr_nodes(e) := [x |
+	m := {json.marshal(q): v | walk(e, [q, v])}
+	walk(e, [p, x])
+	expr_node(x)
+	not under_opaque(m, p)
+]
+
+# result_nodes は、expr_nodes に加えて for の結果の式（値と、オブジェクトの for のキー）の中の節を返す。for の反復対象と
+# 条件の中には入らない。その中のキーは for の結果のキーにならない。
+result_nodes(e) := [x |
+	m := {json.marshal(q): v | walk(e, [q, v])}
+	walk(e, [p, x])
+	expr_node(x)
+	not under_opaque_for_result(m, p)
+]
+
+expr_node(x) if {
+	is_object(x)
+	is_string(x.kind)
+	node_keys[x.kind]
+}
+
+under_opaque(m, p) if {
+	some a in ancestors(m, p)
+	a.node.kind in {"literal", "for"}
+}
+
+under_opaque_for_result(m, p) if {
+	some a in ancestors(m, p)
+	a.node.kind == "literal"
+}
+
+under_opaque_for_result(m, p) if {
+	some a in ancestors(m, p)
+	a.node.kind == "for"
+	a.field in {"collection", "cond"}
+}
+
+# ancestors は、path p の祖先の式の節と、p がそこから入った欄の名前を返す。
+ancestors(m, p) := [{"node": a, "field": p[k]} |
+	some k in numbers.range(0, count(p) - 1)
+	a := m[json.marshal(array.slice(p, 0, k))]
+	expr_node(a)
+]
 
 # has_provisioner は、scope の直下に provisioner の block（dynamic を含む）が在るかを返す。
 has_provisioner(s) if {
@@ -645,6 +695,8 @@ children(e) := object.get(e, "items", []) if e.kind == "tuple"
 
 children(e) := [x | some it in object.get(e, "items", []); some x in [object.get(it, "key", null), object.get(it, "value", null)]] if e.kind == "object"
 
+children(e) := [x | some x in [e.collection, e.key, e.value, e.cond]; x != null] if e.kind == "for"
+
 children(e) := [] if e.kind in {"literal", "traversal", "other"}
 
 node_keys := {
@@ -654,6 +706,7 @@ node_keys := {
 	"traversal": {"kind", "root", "steps"},
 	"tuple": {"kind", "items"},
 	"object": {"kind", "items"},
+	"for": {"kind", "key_var", "value_var", "collection", "key", "value", "cond", "group"},
 	"other": {"kind", "syntax"},
 }
 
@@ -699,6 +752,22 @@ node_fields_ok(e) if {
 		{k | some k, _ in it} == {"key", "value"}
 	}
 }
+
+# for の反復変数は、for の中で根がその名前の traversal として現れる。属性の refs には入らない。
+node_fields_ok(e) if {
+	e.kind == "for"
+	is_string(e.key_var)
+	non_empty_string(e.value_var)
+	is_object(e.collection)
+	is_object(e.value)
+	null_or_object(e.key)
+	null_or_object(e.cond)
+	is_boolean(e.group)
+}
+
+null_or_object(x) if x == null
+
+null_or_object(x) if is_object(x)
 
 # 段の形。式の木の traversal の段と、層の検査が読む参照の列の段（conftest/hcl/layer/）が共に使う。
 # 添字の段は添字の式の形を持ち、literal だけが値（文字列か数）を持つ。
