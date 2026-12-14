@@ -1051,8 +1051,19 @@ locals {
     {
       Sid      = "ManageIdentityCenterInstance"
       Effect   = "Allow"
-      Action   = sort(concat(local.identity_center_write_actions, ["sso:CreatePermissionSet", "sso:TagResource"]))
+      Action   = sort(concat(local.identity_center_write_actions, ["sso:CreatePermissionSet"]))
       Resource = local.identity_center_instance_arn
+    },
+    # tag を付けた作成で、インスタンスの側も sso:TagResource の認可に掛かりうる。インスタンス自体への tag 付けを、所有の tag だけに限る。
+    {
+      Sid      = "TagIdentityCenterInstance"
+      Effect   = "Allow"
+      Action   = "sso:TagResource"
+      Resource = local.identity_center_instance_arn
+      Condition = {
+        StringEquals                = { "aws:RequestTag/${local.identity_center_owner_tag.key}" = local.identity_center_owner_tag.value }
+        "ForAllValues:StringEquals" = { "aws:TagKeys" = [local.identity_center_owner_tag.key] }
+      }
     },
     # tag を付けた作成は sso:TagResource も要る。作成の tag は所有の tag の対だけで、tag の無い既存の permission set に対を付けられない。
     {

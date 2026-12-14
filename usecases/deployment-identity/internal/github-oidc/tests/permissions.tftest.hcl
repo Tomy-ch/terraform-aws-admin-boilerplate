@@ -8439,10 +8439,19 @@ run "identity_center_policies" {
             "sso:DetachManagedPolicyFromPermissionSet",
             "sso:ProvisionPermissionSet",
             "sso:PutInlinePolicyToPermissionSet",
-            "sso:TagResource",
             "sso:UpdatePermissionSet",
           ]
           Resource = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+        },
+        {
+          Sid      = "TagIdentityCenterInstance"
+          Effect   = "Allow"
+          Action   = "sso:TagResource"
+          Resource = "arn:aws:sso:::instance/ssoins-1234567890abcdef"
+          Condition = {
+            StringEquals                = { "aws:RequestTag/tabp:permission-set-owner" = "organization-baseline" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:permission-set-owner"] }
+          }
         },
         {
           Sid      = "CreateIdentityCenterPermissionSets"

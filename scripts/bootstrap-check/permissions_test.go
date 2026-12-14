@@ -217,16 +217,27 @@ var (
 		"apply $icsaml: 2 件が explicitDeny",
 	}
 	permIdentityCenterGatedDescs = []string{
-		"plan $icps: 4 件が allowed",
+		"plan $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 4 件が allowed",
+		"plan $icps: 4 件が implicitDeny",
 		"plan $icacct: 1 件が allowed",
-		"plan $icps: 2 件が implicitDeny",
+		"plan $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner]: 1 件が implicitDeny",
+		"plan $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 1 件が implicitDeny",
 		"plan $icacct: 1 件が implicitDeny",
 		"plan $principals: 1 件が implicitDeny",
-		"apply-identity $icps: 4 件が allowed",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 4 件が allowed",
+		"apply-identity $icps: 4 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=other]: 4 件が implicitDeny",
 		"apply-identity $icacct: 1 件が allowed",
 		"apply-identity $principals: 1 件が implicitDeny",
-		"apply-identity $icps: 6 件が allowed",
-		"apply-identity $icps: 1 件が implicitDeny",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner]: 1 件が allowed",
+		"apply-identity $icps: 2 件が implicitDeny",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner,extra]: 1 件が implicitDeny",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner; aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 1 件が allowed",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner]: 1 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 5 件が allowed",
+		"apply-identity $icps: 5 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 2 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 3 件が allowed",
 		"apply-identity $icacct: 3 件が allowed",
 		"apply-identity arn:aws:sso:::account/000000000000: 1 件が implicitDeny",
 		"apply-identity $icins: 3 件が allowed",
@@ -373,7 +384,7 @@ var (
 const (
 	// permissions の件数。条件つきの確認の有無で変わる。
 	permissionsBase     = 180
-	identityCenterGated = 21
+	identityCenterGated = 32
 	// governance-4 が付いていないときだけ評価する行の数と、付き方を決められないときの注記。
 	keyPropertyRows      = 2
 	keyPropertyGated     = 2
@@ -638,16 +649,27 @@ var permRowActions = []string{
 	"iam:CreatePolicyVersion",
 	"iam:CreateRole iam:PutRolePolicy iam:AttachRolePolicy iam:DeleteRole",
 	"iam:UpdateSAMLProvider iam:DeleteSAMLProvider",
+	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource",
 	"sso:ListAccountAssignments",
-	"sso:CreatePermissionSet sso:PutInlinePolicyToPermissionSet",
+	"sso:CreatePermissionSet ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList)",
+	"sso:PutInlinePolicyToPermissionSet ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:CreateAccountAssignment",
 	"ssm:PutParameter",
+	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource",
+	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource ; aws:ResourceTag/tabp:permission-set-owner = other (string)",
 	"sso:ListAccountAssignments",
 	"ssm:PutParameter",
-	"sso:CreatePermissionSet sso:UpdatePermissionSet sso:AttachManagedPolicyToPermissionSet sso:DetachManagedPolicyFromPermissionSet sso:PutInlinePolicyToPermissionSet sso:DeleteInlinePolicyFromPermissionSet",
-	"sso:DeletePermissionSet",
+	"sso:CreatePermissionSet ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList)",
+	"sso:CreatePermissionSet sso:CreateAccountAssignment",
+	"sso:CreatePermissionSet ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner,extra (stringList)",
+	"sso:TagResource ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList) ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
+	"sso:TagResource ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList)",
+	"sso:UpdatePermissionSet sso:AttachManagedPolicyToPermissionSet sso:DetachManagedPolicyFromPermissionSet sso:PutInlinePolicyToPermissionSet sso:DeleteInlinePolicyFromPermissionSet ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
+	"sso:UpdatePermissionSet sso:AttachManagedPolicyToPermissionSet sso:DetachManagedPolicyFromPermissionSet sso:PutInlinePolicyToPermissionSet sso:DeleteInlinePolicyFromPermissionSet",
+	"sso:DeletePermissionSet sso:UntagResource ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
+	"sso:CreateAccountAssignment sso:DeleteAccountAssignment sso:ProvisionPermissionSet ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:CreateAccountAssignment sso:DeleteAccountAssignment sso:ProvisionPermissionSet",
 	"sso:CreateAccountAssignment",
 	"sso:DescribeAccountAssignmentCreationStatus sso:DescribeAccountAssignmentDeletionStatus sso:DescribePermissionSetProvisioningStatus",
@@ -2114,9 +2136,9 @@ func Test_permissionsSteps(t *testing.T) {
 		i := slices.Index(lines, "# IAM Identity Center の permission set と割当（deployment-identity/ADR-0201 決定3・4・5・7・21）")
 		require.GreaterOrEqual(t, i, 0)
 		assert.Equal(t, "NG  IAM Identity Center のインスタンスの ARN を読めない（インスタンスが 0 個）", lines[i+1])
-		// インスタンスを読めない NG 1 と、インスタンスに当たる行（permission set の plan の2行と apply-identity の3行、
+		// インスタンスを読めない NG 1 と、インスタンスに当たる行（permission set の plan の4行と apply-identity の12行、
 		// インスタンスの1行）。
-		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 7 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 18 件", lines[len(lines)-1])
 
 		for _, c := range f.calls {
 			assert.NotContains(t, c, "ssoins-0000000000000000")
@@ -2136,7 +2158,7 @@ func Test_permissionsSteps(t *testing.T) {
 		i := slices.Index(lines, "# IAM Identity Center の permission set と割当（deployment-identity/ADR-0201 決定3・4・5・7・21）")
 		require.GreaterOrEqual(t, i, 0)
 		assert.Equal(t, "NG  IAM Identity Center のインスタンスの ARN を読めない（呼び出しが失敗: denied）", lines[i+1])
-		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 7 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 18 件", lines[len(lines)-1])
 	})
 
 	for name, identity := range map[string]awsResult{

@@ -693,18 +693,38 @@ func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef
 	icOtherRole := icPath + "AWSReservedSSO_other-read-only_0123456789abcdef"
 	saml := iam + ":saml-provider/AWSSSO_0123456789abcdef_DO_NOT_DELETE"
 	psReads := []string{"sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"}
+	// permission set の側は所有の tag で限る（deployment-identity/ADR-0201 決定3）。所有の tag を持つ permission set と、持たないか別の値の
+	// permission set を、資源の tag の context で区別する。
+	ownerKey := n.project + ":permission-set-owner"
+	owned := []string{ctxEntry("aws:ResourceTag/"+ownerKey, "organization-baseline", "string")}
+	otherOwner := []string{ctxEntry("aws:ResourceTag/"+ownerKey, "other", "string")}
+	createTags := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey)}
+	createExtraKey := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey, "extra")}
+	tagOwned := append(append([]string{}, createTags...), owned...)
+	psWrites := []string{"sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet", "sso:DetachManagedPolicyFromPermissionSet",
+		"sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"}
 	icGated := []simRow{
-		sim(allowed, plan, permSet, psReads...),
+		simCtx(allowed, plan, permSet, owned, psReads...),
+		sim(implicitDeny, plan, permSet, psReads...),
 		sim(allowed, plan, ssoAccount, "sso:ListAccountAssignments"),
-		sim(implicitDeny, plan, permSet, "sso:CreatePermissionSet", "sso:PutInlinePolicyToPermissionSet"),
+		simCtx(implicitDeny, plan, permSet, createTags, "sso:CreatePermissionSet"),
+		simCtx(implicitDeny, plan, permSet, owned, "sso:PutInlinePolicyToPermissionSet"),
 		sim(implicitDeny, plan, ssoAccount, "sso:CreateAccountAssignment"),
 		sim(implicitDeny, plan, principals, "ssm:PutParameter"),
-		sim(allowed, ai, permSet, psReads...),
+		simCtx(allowed, ai, permSet, owned, psReads...),
+		sim(implicitDeny, ai, permSet, psReads...),
+		simCtx(implicitDeny, ai, permSet, otherOwner, psReads...),
 		sim(allowed, ai, ssoAccount, "sso:ListAccountAssignments"),
 		sim(implicitDeny, ai, principals, "ssm:PutParameter"),
-		sim(allowed, ai, permSet, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet",
-			"sso:DetachManagedPolicyFromPermissionSet", "sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"),
-		sim(implicitDeny, ai, permSet, "sso:DeletePermissionSet"),
+		simCtx(allowed, ai, permSet, createTags, "sso:CreatePermissionSet"),
+		sim(implicitDeny, ai, permSet, "sso:CreatePermissionSet", "sso:CreateAccountAssignment"),
+		simCtx(implicitDeny, ai, permSet, createExtraKey, "sso:CreatePermissionSet"),
+		simCtx(allowed, ai, permSet, tagOwned, "sso:TagResource"),
+		simCtx(implicitDeny, ai, permSet, createTags, "sso:TagResource"),
+		simCtx(allowed, ai, permSet, owned, psWrites...),
+		sim(implicitDeny, ai, permSet, psWrites...),
+		simCtx(implicitDeny, ai, permSet, owned, "sso:DeletePermissionSet", "sso:UntagResource"),
+		simCtx(allowed, ai, permSet, owned, "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"),
 		sim(allowed, ai, ssoAccount, "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"),
 		sim(implicitDeny, ai, "arn:aws:sso:::account/000000000000", "sso:CreateAccountAssignment"),
 		sim(allowed, ai, ic.arn, "sso:DescribeAccountAssignmentCreationStatus", "sso:DescribeAccountAssignmentDeletionStatus", "sso:DescribePermissionSetProvisioningStatus"),
