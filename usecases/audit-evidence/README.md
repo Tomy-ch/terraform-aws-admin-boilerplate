@@ -28,16 +28,17 @@
 
 すべての入力は既定値を持たない（`writers` の `config_source_accounts` と `guardduty` を除く）。
 
-固定の名前。次の4つは公開契約であり、ほかのアカウントの root が名前から組んで指すので、変えるとその参照が切れる。どちらも入力と provider のアカウント・region だけから決まり、作成の plan で読める（`tests/contract.tftest.hcl`・`tests/naming.tftest.hcl`）。
+固定の名前。次の5つは公開契約であり、ほかの root が名前から組んで指すので、変えるとその参照が切れる。どちらも入力と provider のアカウント・region だけから決まり、作成の plan で読める（`tests/contract.tftest.hcl`・`tests/naming.tftest.hcl`）。
 
 | 名前 | 値 | 使う側 |
 | --- | --- | --- |
-| 証跡の鍵の alias | `alias/<project>-<env>-audit`（出力 `kms_alias_name`） | Config の配信元のアカウントと組織の trail を作るアカウント（鍵のアカウント自身を除く）の root。alias の ARN `arn:<partition>:kms:<region>:<log-archive のアカウント>:alias/<project>-<env>-audit` への `kms:DescribeKey` で鍵の ARN を引く（[audit-evidence/ADR-0201](docs/adr/0201-archive-key-cross-account-services.md) 決定5） |
+| 証跡の鍵の alias | `alias/<project>-<env>-audit`（出力 `kms_alias_name`） | Config の配信元のアカウントと組織の trail を作るアカウント（鍵のアカウント自身を除く）の root。alias の ARN `arn:<partition>:kms:<region>:<log-archive のアカウント>:alias/<project>-<env>-audit` への `kms:DescribeKey` で鍵の ARN を引く（[audit-evidence/ADR-0201](docs/adr/0201-archive-key-cross-account-services.md) 決定5）。`deployment-identity` は、入力 `log_archive_account_id` を渡す env の plan と apply の role のこの読み取りを `kms:RequestAlias` でこの名前に限り、log-archive の apply の role の alias 操作をこの名前の完全な ARN に限る（deployment-identity/ADR-0201 決定13・17） |
+| アクセスログの鍵の alias | `alias/<project>-<env>-audit-access-log` | `deployment-identity`。log-archive の apply の role の alias 操作を、この名前の完全な ARN に限る（deployment-identity/ADR-0201 決定13） |
 | 保管の Bucket の名前 | `<project>-<env>-audit-<account_id>-<region>-an`（出力 `bucket_name`・`bucket_arn`） | 組織の trail の `s3_bucket_name` |
 | Config の受けの Bucket の名前 | `<project>-<env>-audit-cfg-<account_id>-<region>-an`（出力 `config_bucket_name`） | Config の delivery channel の `s3_bucket_name`（Config の配信元のアカウントの root が名前から組む） |
 | GuardDuty の受けの Bucket の名前 | `<project>-<env>-audit-gd-<account_id>-<region>-an`（出力 `guardduty_bucket_name`） | GuardDuty の finding の書き出し先の宛先（GuardDuty の委任管理者のアカウントの root が名前から組む） |
 
-Bucket の完全な名前が63文字を超えると plan で落ちる。`env = log-archive`・region が `ap-northeast-1` のとき、`project` は Config の受けの Bucket を置くとき（`config_source_accounts` が1件以上）10文字まで、GuardDuty の受けの Bucket だけを置くとき11文字まで、どちらも置かないとき14文字までになる。アクセスログの Log Group と鍵の alias は `<project>-<env>-audit-access-log`、受けの Bucket の delivery source は `<project>-<env>-audit-cfg-access-log`、複製の role は `<project>-<env>-audit-cfg-replication`、Batch Replication の role は `<project>-<env>-audit-cfg-batch-replication`、複製の alarm は `<project>-<env>-audit-cfg-replication-failed`・`-delayed` である。GuardDuty の受けの Bucket の分は、同じ規則で `cfg` を `gd` に替えた名前である。
+Bucket の完全な名前が63文字を超えると plan で落ちる。`env = log-archive`・region が `ap-northeast-1` のとき、`project` は Config の受けの Bucket を置くとき（`config_source_accounts` が1件以上）10文字まで、GuardDuty の受けの Bucket だけを置くとき11文字まで、どちらも置かないとき14文字までになる。アクセスログの Log Group は `<project>-<env>-audit-access-log`、受けの Bucket の delivery source は `<project>-<env>-audit-cfg-access-log`、複製の role は `<project>-<env>-audit-cfg-replication`、Batch Replication の role は `<project>-<env>-audit-cfg-batch-replication`、複製の alarm は `<project>-<env>-audit-cfg-replication-failed`・`-delayed` である。GuardDuty の受けの Bucket の分は、同じ規則で `cfg` を `gd` に替えた名前である。
 
 | 出力 | 使う側 |
 | --- | --- |
@@ -101,7 +102,7 @@ unsupported:
 - 書き手: 組織の trail（#473、`security-tooling`）、Config（#22）、GuardDuty の finding の書き出し（#361、`security-tooling`）。trail の所有者と置き場が変わると `writers` の値が変わる
 - GuardDuty の detector の ID は、ほかの値から組めないので `writers.guardduty.detectors` に値で渡す。detector が作り直されると ID が変わり、値を直して log-archive へ当てるまで、そのリージョンの書き出しは GuardDuty の受けの Bucket の Bucket Policy と Key Policy に当たらず落ちる
 - 組織の trail の名前は `<project>-organization` とする（env の token を持たず、trail を作る root が管理アカウントでも security でも変わらない）。#473 はこの名前で作る。所有は管理アカウントで、`writers.cloudtrail_organization_trail` にこの名前と管理アカウントの ID を渡す。別の名前で作ると、Bucket Policy と Key Policy の `aws:SourceArn` に当たらず、直すまで trail の配信が落ちる
-- 鍵を引く側（Config の配信元のアカウントと、組織の trail を作るアカウント）: その IAM は `kms:DescribeKey` を、log-archive のアカウントの provider の region の鍵の ARN の pattern（`arn:<partition>:kms:<region>:<log-archive のアカウント>:key/*`）に許し、alias の ARN（`kms_alias_name` から組む）で呼ぶ。Key Policy は `kms:RequestAlias` で alias を介した呼び出しに限るので、key ARN での呼び出しは拒まれる。alias は1つの鍵を指し続ける。鍵の置換は `PLAN-STATE-*` が CI の plan で止める
+- 鍵を引く側（Config の配信元のアカウントと、組織の trail を作るアカウント）: その IAM は `kms:DescribeKey` を、log-archive のアカウントの provider の region の鍵の ARN の pattern（`arn:<partition>:kms:<region>:<log-archive のアカウント>:key/*`）に許し、alias の ARN（`kms_alias_name` から組む）で呼ぶ。`deployment-identity` は、入力 `log_archive_account_id` を渡す env の plan と apply の role の IAM を、`kms:RequestAlias` でこの alias の名前に限る（deployment-identity/ADR-0201 決定17）。Key Policy は `kms:RequestAlias` で alias を介した呼び出しに限るので、key ARN での呼び出しは拒まれる。alias は1つの鍵を指し続ける。鍵の置換は `PLAN-STATE-*` が CI の plan で止める
 - 通知の Topic: `ops-notification`（#25）
 - 証跡の読み手: security のアカウントの `security-tooling` の調査用の role（[security-tooling/ADR-0501](../security-tooling/docs/adr/0501-audit-evidence-reader-role.md)）。人がその role を引き受ける permission set は `organization-baseline` が持つ
 - アカウント: log-archive のアカウント。log-archive の workload root（`env/log-archive/`）が呼ぶ
