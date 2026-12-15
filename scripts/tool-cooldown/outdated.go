@@ -138,7 +138,8 @@ func evaluate(ctx context.Context, client *http.Client, t tool, now time.Time) c
 
 	major := majorOf(t.version)
 	for _, r := range releases {
-		if majorOf(r.version) != major {
+		// mise の版は暦（年.月.連番）で、先頭は major ではなく年である。年を跨いだ版を major 跨ぎとして待たせない。
+		if !t.self && majorOf(r.version) != major {
 			continue
 		}
 		if ageDays(r.at, now) < c.window {
@@ -402,8 +403,12 @@ func outdatedReport(cands []candidate, now time.Time) string {
 	} else {
 		b.WriteString("| ツール | 現在 | 上流最新 | 齢 | 窓 |\n| --- | --- | --- | --- | --- |\n")
 		for _, c := range held {
-			fmt.Fprintf(&b, "| `%s` | %s | %s | %dd | %dd |\n",
-				c.tool.key, c.tool.version, c.latest, c.latestAge, c.window)
+			key := "`" + c.tool.key + "`"
+			if c.tool.self {
+				key += "（`min_version`。上げるときは `make pin-mise-resolve` で写しを書く）"
+			}
+			fmt.Fprintf(&b, "| %s | %s | %s | %dd | %dd |\n",
+				key, c.tool.version, c.latest, c.latestAge, c.window)
 		}
 		b.WriteString("\n上流の最新が窓の内側にあるものです。齢が窓に届けば次回から上の表へ移ります。\n")
 		b.WriteString("major 跨ぎもここに出ます（同じ major に窓を満たす新版が無いため）。\n\n")
