@@ -260,6 +260,9 @@ locals {
   # 管理アカウントへの割当で Identity Center が呼び手の権限で作る role（IAM Identity Center User Guide「Referencing permission
   # sets in resource policies」）。identity source が us-east-1 のとき path に region が無い。
   identity_center_role_arn = "${local.iam_arn_prefix}:role/aws-reserved/sso.amazonaws.com/${data.aws_region.current.region == "us-east-1" ? "" : "${data.aws_region.current.region}/"}AWSReservedSSO_${trimsuffix(var.name_prefix, "-${var.env}")}-*"
+  # 管理アカウントへの割当で、Identity Center が呼び手の権限で行う IAM の要求（forward access sessions）だけに限る条件
+  # （deployment-identity/ADR-0201 決定3・4）。
+  identity_center_via_sso = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] } }
   # permission set に付ける AWS managed policy の閉じた一覧（organization-baseline/ADR-0204）。
   identity_center_managed_policy_arns = [for p in ["ReadOnlyAccess", "job-function/Billing", "AWSSupportAccess", "AdministratorAccess"] : "arn:${data.aws_partition.current.partition}:iam::aws:policy/${p}"]
 
@@ -1204,7 +1207,6 @@ locals {
     },
     # 付与と inline policy の書き込みが要る、resource 型を持たない Action（Service Authorization Reference）。
     { Sid = "SsoPutPermissionsPolicy", Effect = "Allow", Action = "sso:PutPermissionsPolicy", Resource = "*" },
-    # aws:ViaAWSService は付けない（deployment-identity/ADR-0201 決定4）。
     {
       Sid    = "ManageIdentityCenterRoles"
       Effect = "Allow"
@@ -1219,16 +1221,23 @@ locals {
         "iam:UpdateRole",
         "iam:UpdateRoleDescription",
       ]
-      Resource = local.identity_center_role_arn
+      Resource  = local.identity_center_role_arn
+      Condition = local.identity_center_via_sso
     },
     {
       Sid       = "AttachIdentityCenterRolePolicies"
       Effect    = "Allow"
       Action    = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
       Resource  = local.identity_center_role_arn
-      Condition = { ArnEquals = { "iam:PolicyARN" = local.identity_center_managed_policy_arns } }
+      Condition = merge(local.identity_center_via_sso, { ArnEquals = { "iam:PolicyARN" = local.identity_center_managed_policy_arns } })
     },
-    { Sid = "ManageIdentityCenterSamlProvider", Effect = "Allow", Action = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"], Resource = "${local.iam_arn_prefix}:saml-provider/AWSSSO_*_DO_NOT_DELETE" },
+    {
+      Sid       = "ManageIdentityCenterSamlProvider"
+      Effect    = "Allow"
+      Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
+      Resource  = "${local.iam_arn_prefix}:saml-provider/AWSSSO_*_DO_NOT_DELETE"
+      Condition = local.identity_center_via_sso
+    },
     { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
     { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
   ]
