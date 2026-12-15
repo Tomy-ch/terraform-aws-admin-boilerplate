@@ -25,6 +25,7 @@ Set up:
 
 ```sh
 RT=<go|node>
+PLATFORM=<os-arch>     # the host mise installs for: go darwin-arm64 / linux-amd64, node darwin-arm64 / linux-x64
 CAND=<candidate>       # e.g. 1.27.5 / 26.14.0
 BASE=<baseline>        # see below — never read it from a mise.toml that already carries CAND
 WORK="$SCRATCH/rt-$RT-$CAND"; mkdir -p "$WORK"
@@ -58,11 +59,11 @@ gh api "repos/golang/go/commits/go$BASE" -q '{author: .commit.author.name, commi
 ### Axis A — artifact versus source
 
 ```sh
-FILE="go$CAND.$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz"   # what mise fetches on this host
-curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$FILE" '.[].files[] | select(.filename == $f) | .sha256' > want.sha256
+FILE="go$CAND.$PLATFORM.tar.gz"   # what mise fetches on this host
+curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$FILE" '.[].files[] | select(.filename == $f) | .sha256' > "$WORK/want.sha256"
 curl -fsSLo "$WORK/$FILE" "https://dl.google.com/go/$FILE"
-shasum -a 256 "$WORK/$FILE"; cat want.sha256
-curl -fsS "https://sum.golang.org/lookup/golang.org/toolchain@v0.0.1-go$CAND.$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
+shasum -a 256 "$WORK/$FILE"; cat "$WORK/want.sha256"
+curl -fsS "https://sum.golang.org/lookup/golang.org/toolchain@v0.0.1-go$CAND.$PLATFORM"
 gh api "repos/golang/go/compare/release-branch.go${CAND%.*}...go$CAND" -q '.status, .behind_by'
 ```
 
@@ -85,10 +86,12 @@ git clone -q --filter=blob:none --no-checkout --single-branch -b "release-branch
 cd "$WORK/go"
 git log --oneline "go$BASE..go$CAND"
 git diff --stat "go$BASE" "go$CAND" | tail -5
-git diff "go$BASE" "go$CAND" -- . ':(exclude)src/vendor' ':(exclude)src/cmd/vendor' > "$WORK/go.diff"; wc -l "$WORK/go.diff"
+git diff "go$BASE" "go$CAND" > "$WORK/go.diff" && wc -l "$WORK/go.diff"   # a non-zero exit means D is ?
 ```
 
-- Read `go.diff` in full; it is the evidence D is scored on. A diff too large to read is `?`, not `0`.
+- Read `go.diff` in full, vendored trees included; it is the evidence D is scored on. If `git diff`
+  failed (a tag that does not resolve, a blob that could not be fetched), or the diff is too large to
+  read, D is `?`, not `0`.
   Search it for the compromise signatures in `SKILL.md` as well.
 - A minor release is a list of cherry-picks, each `[release-branch.goX.Y]` with a `Fixes #N`/
   `Updates #N` line. Match them against the release page's line for the candidate and its milestone
@@ -111,17 +114,18 @@ git diff --stat "go$BASE" "go$CAND" -- 'src/go.mod' 'src/cmd/go.mod' 'src/vendor
 
 ```sh
 gh api "repos/nodejs/node/releases/tags/v$CAND" -q '{author: .author.login, published_at}'
-gh api "repos/nodejs/node/releases?per_page=100" -q '.[] | select(.tag_name | startswith("v'"${CAND%%.*}"'.")) | .author.login' | sort | uniq -c
+AT=<published_at of the candidate>
+gh api --paginate "repos/nodejs/node/releases?per_page=100" -q '.[] | select((.tag_name | startswith("v'"${CAND%%.*}"'.")) and .published_at < "'"$AT"'") | .author.login' | sort
 ```
 
-- The Release author should be one who has cut earlier releases on the same major line. A login that
-  has never cut one is the finding; read A before scoring it, because the signing key is what ties a
-  person to the release team. If the earlier releases cannot be listed, P is `?`.
+- The Release author should be one who cut a release on the same major line before the candidate.
+  A login that never did is the finding; read A before scoring it, because the signing key is what
+  ties a person to the release team. If the listing fails part way, P is `?`.
 
 ### Axis A — artifact versus source
 
 ```sh
-FILE="node-v$CAND-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/').tar.gz"   # what mise fetches on this host
+FILE="node-v$CAND-$PLATFORM.tar.gz"   # what mise fetches on this host
 curl -fsSLo "$WORK/pubring.kbx" https://github.com/nodejs/release-keys/raw/HEAD/gpg/pubring.kbx
 curl -fsSLo "$WORK/SHASUMS256.txt.asc" "https://nodejs.org/dist/v$CAND/SHASUMS256.txt.asc"
 curl -fsSLo "$WORK/$FILE" "https://nodejs.org/dist/v$CAND/$FILE"
@@ -145,13 +149,11 @@ cd "$WORK/node"
 gh api "repos/nodejs/node/releases/tags/v$CAND" -q .body > "$WORK/notes.md"
 git log --oneline "v$BASE..v$CAND"
 git diff --stat "v$BASE" "v$CAND" | tail -5
-git diff "v$BASE" "v$CAND" -- . ':(exclude)deps' ':(exclude)test' ':(exclude)doc' > "$WORK/node.diff"; wc -l "$WORK/node.diff"
-git diff --stat "v$BASE" "v$CAND" -- deps tools .github
+git diff "v$BASE" "v$CAND" > "$WORK/node.diff" && wc -l "$WORK/node.diff"   # a non-zero exit means D is ?
 ```
 
-- Read `node.diff` and `notes.md` in full. A diff too large to read is `?`, not `0`. Vendored
-  `deps/` updates are read by name and version against the notes rather than line by line; read
-  the patch of any `deps/` file the notes do not name.
+- Read `node.diff` and `notes.md` in full, `deps/` included. If `git diff` failed, or the diff is
+  too large to read (a minor release with a V8 or OpenSSL update usually is), D is `?`, not `0`.
 - Read the release notes against the commit list. Updates under `deps/` (V8, OpenSSL, npm, undici)
   are normal; a `deps/` change the notes do not name, or a change under `tools/` touching the
   release or signing scripts, is the D finding.
