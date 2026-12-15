@@ -1442,6 +1442,8 @@ test_violation_page_3_statement_differs if {
 		["CreateAuditReplicaAlarms", {"Condition": object.remove(audit_alarm_request, ["StringEquals"])}],
 		["CreateAuditReplicaAlarms", {"Condition": object.union(audit_alarm_request, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
 		["CreateAuditReplicaAlarms", {"Condition": object.union(object.remove(audit_alarm_request, ["ForAllValues:StringEquals"]), {"ForAnyValue:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})}],
+		["TagAuditReplicaMonitors", {"Resource": array.concat(audit_alarms, audit_log_groups)}],
+		["TagAuditReplicaMonitors", {"Resource": array.concat(array.concat(audit_alarms, audit_log_groups), [sprintf("%s:*", [log_group]), "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-other"])}],
 	] {
 		page_statement_differs(5, c[0], c[1])
 	}
