@@ -193,6 +193,12 @@ func fixedCheck(desc string, v verdict) check {
 func runChecks(q *query, out io.Writer, steps []step) error {
 	total, fails, skipped := 0, 0, 0
 
+	var calls [][]string
+	for _, s := range steps {
+		calls = append(calls, s.check.calls...)
+	}
+	q.prefetch(calls)
+
 	for _, s := range steps {
 		if s.skipped {
 			skipped++
