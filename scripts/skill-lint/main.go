@@ -253,8 +253,7 @@ func checkTree(root string, t tree, skills, roots map[string]bool, targets targe
 }
 
 type env struct {
-	root string
-	// skillsDir は、検査している環境のスキルの置き場（.claude/skills か .codex/skills）です。
+	root      string
 	skillsDir string
 	roots     map[string]bool
 	targets   targetSet
@@ -331,8 +330,6 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 			default:
 				base := dir
 				path, ok := asRepoPath(span, e.roots, base, e.root)
-				// references/ などの入れ子の文書は、スキルのディレクトリから見たパスでも書く。
-				// 隣で解決しないものをパスでないとして外すと、壊れた参照が黙って通る。
 				if !ok && home != "" && home != dir && headOnlyIn(span, e.roots, e.root, dir, home) {
 					base = home
 					path, ok = asRepoPath(span, e.roots, base, e.root)
@@ -357,8 +354,7 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 	return findings, refs, nil
 }
 
-// skillDir は、doc が属するスキルのディレクトリ（skillsDir/<名前>）を返します。skillsDir の下の
-// スキルのディレクトリの中に無ければ空を返します。
+// skillDir は、doc が属するスキルのディレクトリ（skillsDir/<名前>）を返します。無ければ空。
 func skillDir(skillsDir, doc string) string {
 	if skillsDir == "" {
 		return ""
@@ -374,10 +370,8 @@ func skillDir(skillsDir, doc string) string {
 	return skillsDir + "/" + name
 }
 
-// headOnlyIn は、span の先頭セグメントがリポジトリ直下にも参照元の隣にも無く、home にだけ在るかを返します。
-//
-// asRepoPath が false を返すのは、先頭が見つからないときだけでなく、パスでない（パッケージのシンボルなど）と
-// 判定したときでもある。後者を home から判定し直すと、外したはずの記述が違反になる。
+// headOnlyIn は、span の先頭セグメントが home にだけ在るかを返します。asRepoPath は隣で解決したパッケージの
+// シンボルも外すので、それを home から判定し直すと、存在しないパスとして誤って違反にする。
 func headOnlyIn(span string, roots map[string]bool, root, dir, home string) bool {
 	head, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(span), "./"), "/")
 	return !roots[head] && !existsIn(filepath.Join(root, dir), head) && existsIn(filepath.Join(root, home), head)
