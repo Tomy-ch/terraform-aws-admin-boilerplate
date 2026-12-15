@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"strconv"
 
+	"terraform-aws-boilerplate/scripts/lib/ghactions"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -24,7 +25,7 @@ type request struct {
 
 // gate は、admin 宛の Pull Request の受付を判定します（L1・L2・L3・L1′・L4）。成功のときだけ評価した組を返す。
 func gate(a api, r request) (verdict, error) {
-	t, err := tip(a, r.branch)
+	t, err := ghactions.Tip(a, r.branch)
 	if err != nil {
 		return verdict{}, err
 	}
@@ -38,7 +39,7 @@ func gate(a api, r request) (verdict, error) {
 	if err := soleOpen(a, r.branch, r.pr, r.head); err != nil {
 		return verdict{}, xerrors.Wrap(err, "L3")
 	}
-	again, err := tip(a, r.branch)
+	again, err := ghactions.Tip(a, r.branch)
 	if err != nil {
 		return verdict{}, err
 	}
@@ -73,7 +74,7 @@ func applyState(a api, r request, base string) (string, applyAttempt, error) {
 // mergeCheck は、merge の直前に、受付で評価した組が今も成り立つかを照らします（M1〜M5）。
 func mergeCheck(a api, r request) (verdict, error) {
 	var p pull
-	if err := a.one("/pulls/"+strconv.Itoa(r.pr), &p); err != nil {
+	if err := a.One("/pulls/"+strconv.Itoa(r.pr), &p); err != nil {
 		return verdict{}, err
 	}
 	if p.State != "open" || p.Draft == nil || *p.Draft || p.Base.Ref != r.branch || p.Head.SHA != r.head {
@@ -86,7 +87,7 @@ func mergeCheck(a api, r request) (verdict, error) {
 	if v.PR != r.pr || v.HeadSHA != r.head {
 		return verdict{}, xerrors.Wrapf(errLock, "M1: 受付の組（#%d、head %s）が、照らす Pull Request と違います", v.PR, v.HeadSHA)
 	}
-	t, err := tip(a, r.branch)
+	t, err := ghactions.Tip(a, r.branch)
 	if err != nil {
 		return verdict{}, err
 	}
@@ -139,7 +140,7 @@ func sameAttempt(a api, r request, v verdict) error {
 // gateVerdict は、head の sha の gate の run のうち最も新しいものの最新の attempt で、受付の job が成功していれば、その attempt
 // の artifact から受付の組を読みます。
 func gateVerdict(a api, r request) (verdict, error) {
-	rs, err := runs(a, gateWorkflow, url.Values{"event": {"pull_request"}, "head_sha": {r.head}})
+	rs, err := ghactions.Runs(a, gateWorkflow, url.Values{"event": {"pull_request"}, "head_sha": {r.head}})
 	if err != nil {
 		return verdict{}, err
 	}
@@ -155,7 +156,7 @@ func gateVerdict(a api, r request) (verdict, error) {
 	if last == nil || last.RunAttempt < 1 {
 		return verdict{}, xerrors.Wrapf(errLock, "M1: head %s の受付の run がありません", r.head)
 	}
-	ok, err := jobSucceeded(a, last.ID, last.RunAttempt, gateJob)
+	ok, err := ghactions.JobSucceeded(a, last.ID, last.RunAttempt, gateJob)
 	if err != nil {
 		return verdict{}, err
 	}
@@ -163,36 +164,6 @@ func gateVerdict(a api, r request) (verdict, error) {
 		return verdict{}, xerrors.Wrapf(errLock, "M1: 受付の run %d・attempt %d の %s が成功していません", last.ID, last.RunAttempt, gateJob)
 	}
 	return readArtifact(a, last.ID, last.RunAttempt)
-}
-
-// jobSucceeded は、run の attempt で、name の job が success であるかを返します。name の job が2つ以上在るか、その attempt
-// が問いと違えば、どれが対象かを決められないので読めない誤りにする（承認で置き換えられる不成功と区別する）。
-func jobSucceeded(a api, runID int64, attempt int, name string) (bool, error) {
-	var p jobsPage
-	path := fmt.Sprintf("/actions/runs/%d/attempts/%d/jobs?per_page=100", runID, attempt)
-	if err := a.one(path, &p); err != nil {
-		return false, err
-	}
-	if p.TotalCount == nil || p.Jobs == nil || *p.TotalCount != len(*p.Jobs) {
-		return false, xerrors.Wrapf(errAPI, "%s の job を読み切れません", path)
-	}
-	n, ok := 0, false
-	for _, j := range *p.Jobs {
-		if j.Name == "" || j.RunAttempt < 1 || j.Status == "" || (j.Status == "completed" && j.Conclusion == "") {
-			return false, xerrors.Wrapf(errAPI, "%s の job の記録が欠けています", path)
-		}
-		if j.Name == name {
-			if j.RunAttempt != attempt {
-				return false, xerrors.Wrapf(errAPI, "%s の %s の attempt が %d です", path, name, j.RunAttempt)
-			}
-			n++
-			ok = j.Status == "completed" && j.Conclusion == "success"
-		}
-	}
-	if n > 1 {
-		return false, xerrors.Wrapf(errAPI, "%s に %s が %d 件あります", path, name, n)
-	}
-	return n == 1 && ok, nil
 }
 
 // readArtifact は、run の attempt の受付の artifact を1つだけ読み、中の組を decode します。
@@ -209,7 +180,7 @@ func readArtifact(a api, runID int64, attempt int) (verdict, error) {
 			} `json:"workflow_run"`
 		} `json:"artifacts"`
 	}
-	if err := a.one(fmt.Sprintf("/actions/runs/%d/artifacts?%s", runID, url.Values{"name": {name}, "per_page": {"100"}}.Encode()), &list); err != nil {
+	if err := a.One(fmt.Sprintf("/actions/runs/%d/artifacts?%s", runID, url.Values{"name": {name}, "per_page": {"100"}}.Encode()), &list); err != nil {
 		return verdict{}, err
 	}
 	if list.TotalCount == nil || list.Artifacts == nil || *list.TotalCount != len(*list.Artifacts) {
@@ -225,7 +196,7 @@ func readArtifact(a api, runID int64, attempt int) (verdict, error) {
 	if art.Name != name || *art.Expired || art.WorkflowRun.ID != runID {
 		return verdict{}, xerrors.Wrapf(errLock, "M1: run %d の artifact %s を使えません（期限切れか、別の run のもの）", runID, name)
 	}
-	body, err := a.raw(fmt.Sprintf("/actions/artifacts/%d/zip", art.ID))
+	body, err := a.Raw(fmt.Sprintf("/actions/artifacts/%d/zip", art.ID))
 	if err != nil {
 		return verdict{}, err
 	}

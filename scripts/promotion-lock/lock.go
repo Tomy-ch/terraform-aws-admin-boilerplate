@@ -4,8 +4,8 @@ import (
 	"net/url"
 	"regexp"
 	"strconv"
-	"strings"
 
+	"terraform-aws-boilerplate/scripts/lib/ghactions"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -28,9 +28,17 @@ const (
 // applyJobs は、apply の run が成功とみなされるのに、最新の attempt で success であるべき job。
 var applyJobs = []string{"apply-admin-identity", "apply-admin-workload"}
 
+// api・getter・workflowRun は、GitHub の REST の読み手（scripts/lib/ghactions）。
+type (
+	api         = ghactions.API
+	getter      = ghactions.Getter
+	workflowRun = ghactions.Run
+)
+
 var (
+	errAPI  = ghactions.ErrAPI
+	fullSHA = ghactions.FullSHA
 	errLock = xerrors.New("admin への昇格を受け付けません")
-	fullSHA = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// recoveryTitle は、承認の workflow の run-name（.github/workflows/admin-recovery-approve.yaml）。
 	recoveryTitle = regexp.MustCompile(`^admin-recovery base=([0-9a-f]{40}) run=([1-9][0-9]*) attempt=([1-9][0-9]*) pr=([1-9][0-9]*) head=([0-9a-f]{40})$`)
 )
@@ -58,37 +66,6 @@ type verdict struct {
 	Mode string `json:"mode"` // normal か recovery
 }
 
-type workflowRun struct {
-	ID           int64  `json:"id"`
-	RunAttempt   int    `json:"run_attempt"`
-	RunNumber    int    `json:"run_number"`
-	HeadSHA      string `json:"head_sha"`
-	HeadBranch   string `json:"head_branch"`
-	Event        string `json:"event"`
-	Path         string `json:"path"`
-	Status       string `json:"status"`
-	Conclusion   string `json:"conclusion"`
-	DisplayTitle string `json:"display_title"`
-	Actor        *struct {
-		Login string `json:"login"`
-	} `json:"triggering_actor"`
-}
-
-type runsPage struct {
-	TotalCount *int           `json:"total_count"`
-	Runs       *[]workflowRun `json:"workflow_runs"`
-}
-
-type jobsPage struct {
-	TotalCount *int `json:"total_count"`
-	Jobs       *[]struct {
-		Name       string `json:"name"`
-		Status     string `json:"status"`
-		Conclusion string `json:"conclusion"`
-		RunAttempt int    `json:"run_attempt"`
-	} `json:"jobs"`
-}
-
 type pull struct {
 	Number int    `json:"number"`
 	State  string `json:"state"`
@@ -101,126 +78,23 @@ type pull struct {
 	} `json:"base"`
 }
 
-// tip は、deploy branch の今の先頭の sha を読みます。
-func tip(a api, branch string) (string, error) {
-	var ref struct {
-		Object struct {
-			SHA  string `json:"sha"`
-			Type string `json:"type"`
-		} `json:"object"`
-	}
-	if err := a.one("/git/ref/heads/"+url.PathEscape(branch), &ref); err != nil {
-		return "", err
-	}
-	if ref.Object.Type != "commit" || !fullSHA.MatchString(ref.Object.SHA) {
-		return "", xerrors.Wrapf(errAPI, "%s の先頭を読めません（type %q、sha %q）", branch, ref.Object.Type, ref.Object.SHA)
-	}
-	return ref.Object.SHA, nil
-}
-
-// runs は、workflow の run の一覧を、すべての頁を読んで返します。次の読み切れない応答は失敗にする: workflow_runs か
-// total_count が無い、頁の間で total_count が変わる、同じ run が2回現れる、件数が total_count と合わない、次の頁の URL が
-// 同じ一覧の問いでない・既に読んだ URL である・行の無い頁や件数に達した後に次の頁がある、id・attempt・path・status の
-// 欠けた行。GitHub は次の頁を /repositories/<id>/ の形で返すことがあり、id が同じリポジトリのものなら同じ一覧と読む。
-func runs(a api, workflow string, q url.Values) ([]workflowRun, error) {
-	q.Set("per_page", "100")
-	rel := "/actions/workflows/" + workflow + "/runs?"
-	path := rel + q.Encode()
-	prefix := a.base + rel
-	idPrefix := ""
-	first := q.Encode()
-	var all []workflowRun
-	seen, visited := map[int64]bool{}, map[string]bool{}
-	total := -1
-	for u := a.base + path; u != ""; {
-		if idPrefix == "" && a.root != "" && strings.HasPrefix(u, a.root+"/repositories/") {
-			b, err := a.idBase()
-			if err != nil {
-				return nil, err
-			}
-			idPrefix = b + rel
-		}
-		same := samePagedQuery(u, prefix, first) || (idPrefix != "" && samePagedQuery(u, idPrefix, first))
-		if visited[u] || !same {
-			return nil, xerrors.Wrapf(errAPI, "%s の次の頁の URL を使えません: %s", path, u)
-		}
-		visited[u] = true
-		var p runsPage
-		next, err := a.page(u, &p)
-		if err != nil {
-			return nil, err
-		}
-		if p.TotalCount == nil || p.Runs == nil || (total >= 0 && *p.TotalCount != total) {
-			return nil, xerrors.Wrapf(errAPI, "%s の run の一覧の形が違います", path)
-		}
-		total = *p.TotalCount
-		for _, r := range *p.Runs {
-			if r.ID < 1 || r.RunAttempt < 1 || r.Path != ".github/workflows/"+workflow || r.Status == "" || seen[r.ID] {
-				return nil, xerrors.Wrapf(errAPI, "%s の run %d の記録が欠けているか重なっています", path, r.ID)
-			}
-			seen[r.ID] = true
-			all = append(all, r)
-		}
-		if next != "" && (len(*p.Runs) == 0 || len(all) >= total) {
-			return nil, xerrors.Wrapf(errAPI, "%s が、読み切った後か行の無い頁で次の頁を示します", path)
-		}
-		u = next
-	}
-	if total != len(all) {
-		return nil, xerrors.Wrapf(errAPI, "%s の run の一覧を読み切れません（%d 件のうち %d 件）", path, total, len(all))
-	}
-	return all, nil
-}
-
-// samePagedQuery は、u が prefix の一覧の URL で、頁の番号（page）を除く問いが first と同じかを返します。
-func samePagedQuery(u, prefix, first string) bool {
-	if !strings.HasPrefix(u, prefix) {
-		return false
-	}
-	parsed, err := url.Parse(u)
-	if err != nil || parsed.Fragment != "" || strings.Contains(u, "#") {
-		return false
-	}
-	q, err := url.ParseQuery(parsed.RawQuery)
-	if err != nil {
-		return false
-	}
-	q.Del("page")
-	return q.Encode() == first
-}
-
-// latestApply は、branch の sha に対応する唯一の push の apply の run の、最新の attempt を返します。
+// latestApply は、branch の sha に対応する唯一の push の apply の run の、最新の attempt を返します。run が0件か2件以上なら
+// 受け付けない。
 func latestApply(a api, branch, sha string) (applyAttempt, error) {
-	rs, err := runs(a, applyWorkflow, url.Values{"event": {"push"}, "branch": {branch}, "head_sha": {sha}})
-	if err != nil {
+	at, err := ghactions.LatestApply(a, applyWorkflow, branch, sha, applyJobs)
+	switch {
+	case xerrors.Is(err, ghactions.ErrNoApply), xerrors.Is(err, ghactions.ErrManyApplies):
+		return applyAttempt{}, xerrors.Wrapf(errLock, "%s の %s の push の apply の run が1件ではありません: %v", branch, sha, err)
+	case err != nil:
 		return applyAttempt{}, err
 	}
-	if len(rs) != 1 {
-		return applyAttempt{}, xerrors.Wrapf(errLock, "%s の %s の push の apply の run が %d 件です（1件であるべき）", branch, sha, len(rs))
-	}
-	r := rs[0]
-	if r.HeadSHA != sha || r.Event != "push" || r.HeadBranch != branch {
-		return applyAttempt{}, xerrors.Wrapf(errAPI, "apply の run %d の記録が問いと合いません", r.ID)
-	}
-	at := applyAttempt{attemptRef: attemptRef{RunID: r.ID, Attempt: r.RunAttempt, HeadSHA: r.HeadSHA}, Completed: r.Status == "completed"}
-	if !at.Completed {
-		return at, nil
-	}
-	at.Successful = true
-	for _, name := range applyJobs {
-		ok, err := jobSucceeded(a, r.ID, r.RunAttempt, name)
-		if err != nil {
-			return applyAttempt{}, err
-		}
-		at.Successful = at.Successful && ok
-	}
-	return at, nil
+	return applyAttempt{attemptRef: attemptRef{RunID: at.RunID, Attempt: at.Attempt, HeadSHA: at.HeadSHA}, Completed: at.Completed, Successful: at.Successful}, nil
 }
 
 // openPulls は、branch を宛先にする open な Pull Request を読みます。
 func openPulls(a api, branch string) ([]pull, error) {
 	var ps []pull
-	if err := a.one("/pulls?"+url.Values{"state": {"open"}, "base": {branch}, "per_page": {"100"}}.Encode(), &ps); err != nil {
+	if err := a.One("/pulls?"+url.Values{"state": {"open"}, "base": {branch}, "per_page": {"100"}}.Encode(), &ps); err != nil {
 		return nil, err
 	}
 	for _, p := range ps {
@@ -264,7 +138,7 @@ func soleOpen(a api, branch string, pr int, head string) error {
 // recoveryApproved は、base・run・attempt・Pull Request・head が一致する成功した承認の run を、所有者がちょうど1件起動した
 // ときだけ真を返します。
 func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr int, head string) (bool, error) {
-	rs, err := runs(a, recoveryWorkflow, url.Values{"event": {"workflow_dispatch"}, "status": {"success"}})
+	rs, err := ghactions.Runs(a, recoveryWorkflow, url.Values{"event": {"workflow_dispatch"}, "status": {"success"}})
 	if err != nil {
 		return false, err
 	}
@@ -301,7 +175,7 @@ func recoveryApproved(a api, owner string, failed applyAttempt, base string, pr 
 // 絞らずに1つの一覧として読み、各行の status を見る（状態ごとに分けて問うと、問いの間に状態を移った run を見落とす）。
 // それより前に作られた run は、状態ごとの問いで、run が進む向きの順に拾う。
 func noActiveApply(a api, since string) error {
-	rs, err := runs(a, applyWorkflow, url.Values{"created": {">=" + since}})
+	rs, err := ghactions.Runs(a, applyWorkflow, url.Values{"created": {">=" + since}})
 	if err != nil {
 		return err
 	}
@@ -311,7 +185,7 @@ func noActiveApply(a api, since string) error {
 		}
 	}
 	for _, s := range activeStatuses {
-		rs, err := runs(a, applyWorkflow, url.Values{"status": {s}})
+		rs, err := ghactions.Runs(a, applyWorkflow, url.Values{"status": {s}})
 		if err != nil {
 			return err
 		}

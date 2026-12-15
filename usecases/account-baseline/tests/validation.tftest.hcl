@@ -5,6 +5,9 @@ mock_provider "aws" {
   mock_data "aws_regions" {
     defaults = { names = ["ap-northeast-1"] }
   }
+  mock_data "aws_vpcs" {
+    defaults = { ids = [] }
+  }
   mock_data "aws_region" {
     defaults = { region = "ap-northeast-1" }
   }

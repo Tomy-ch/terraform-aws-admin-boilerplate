@@ -11,6 +11,9 @@ mock_provider "aws" {
   mock_data "aws_regions" {
     defaults = { names = ["ap-northeast-1", "us-east-1"] }
   }
+  mock_data "aws_vpcs" {
+    defaults = { ids = [] }
+  }
   mock_resource "aws_iam_service_linked_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig" }
   }
@@ -38,6 +41,11 @@ run "workload_account" {
   assert {
     condition     = length(module.regional_controls.regions) == 17 && contains(module.regional_controls.regions, "ap-northeast-1") && !contains(module.regional_controls.regions, "af-south-1")
     error_message = "リージョンごとの設定が、aws の partition の既定で有効な17のリージョンに置かれていません。"
+  }
+
+  assert {
+    condition     = module.regional_controls.default_vpc_regions == module.regional_controls.regions
+    error_message = "既定の VPC を、リージョンごとの設定と同じ17のリージョンのすべてで読んでいません（account-baseline/ADR-0106 決定3）。"
   }
 
   assert {

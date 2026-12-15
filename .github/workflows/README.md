@@ -656,9 +656,11 @@ step の出力を直に指すこと、待つ job と入口の step が skip
   だけを出す
 
 残った資源の特定: 公開のログは件数しか出さないので、所有者は手元から
-`make leftovers-report-sandbox-state-backend PROFILE=<sandbox を読める profile>` を走らせる。照合と同じ列挙と分類を
-読み取りだけで行い、消してよい余剰（種類ごとの識別子と、alias の参照先）と消さない余剰の識別子と理由（名前の形・run の tag・
-予定日の経過・run ごとの本数の超過・alias の参照先・宣言の消し方が `none` の種類）を `tmp/leftovers-report/sandbox-state-backend/leftovers-report.json`（置き場は 0700、報告は 0600）に
+`make leftovers-report-sandbox USECASE=<use case> PROFILE=<sandbox を読める profile>` を走らせる。期待残存の宣言の在る
+どの use case も受け、掃除の job を持たない use case の、止まった run の余剰もこれで特定する。照合と同じ列挙と分類を、宣言の
+すべての置き場で読み取りだけで行い、置き場ごとに、消してよい余剰（種類ごとの識別子と、alias の参照先）と消さない余剰の識別子と
+理由（名前の形・run の tag・予定日の経過・run ごとの本数の超過・alias の参照先・宣言の消し方が `none` の種類）を
+`tmp/leftovers-report/sandbox-<use case>/leftovers-report.json`（置き場は 0700、報告は 0600）に
 書き、端末には件数と報告の path だけを出す。報告の中身は会話・issue・Pull Request へ写さない。報告は、呼び出し元の
 アカウントの account alias が `<project>-sandbox-<アカウントの ID>` の1つだけのときだけ列挙し、列挙の前に前の報告を消し、
 列挙と分類がすべて通ったときだけ書く。multi-Region の鍵は、掃除の driver が予約しないので、状態を問わず消さない余剰に
@@ -685,7 +687,7 @@ step の出力を直に指すこと、待つ job と入口の step が skip
 
 - **余剰がすべて消えること。** 掃除の role は Object Lock の保持の迂回も role の policy の付け外しも持たない
   （deployment-identity/ADR-0201 決定24）ので、保持中の object を持つ Bucket と policy を持つ role は残りうる。消せなかった
-  資源は削除の後の照合が赤にし、人が `make leftovers-report-sandbox-state-backend` で特定して消す
+  資源は削除の後の照合が赤にし、人が `make leftovers-report-sandbox` で特定して消す
 - **予約した鍵の取り消し。** 掃除の role は `kms:CancelKeyDeletion` を持たない。取り消しは、その権限を持つ別の主体が30日の
   待機の間に行う
 - **削除の途中で打ち切られた run の後始末。** job が timeout か session の期限で打ち切られると、一部だけ消えた状態が残る。

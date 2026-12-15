@@ -404,6 +404,9 @@ hosts = ["ssm.{default-regions}.amazonaws.com"]
 [type.aws_vpc_]
 hosts = ["ec2.{default-regions}.amazonaws.com"]
 
+[type.aws_vpcs]
+hosts = ["ec2.{default-regions}.amazonaws.com"]
+
 [type.aws_vpc]
 hosts = ["ec2.ap-northeast-1.amazonaws.com"]
 
