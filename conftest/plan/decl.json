@@ -1984,7 +1984,7 @@
         "module.audit_evidence.module.guardduty_landing.": {
           "usecase": "audit-evidence-guardduty",
           "iam_prefix": "audit-",
-          "roots": ["audit-evidence", "log-archive-workload"]
+          "roots": ["audit-evidence"]
         }
       }
     }

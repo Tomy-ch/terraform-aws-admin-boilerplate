@@ -181,6 +181,24 @@ real_roles := {
 	"audit-evidence": ["cfg", "gd"],
 }
 
+# root ごとに、呼べば必ず role を作る module。log-archive の GuardDuty の組は、writers.guardduty を鍵を作る apply の後で渡すので
+# （audit-evidence/ADR-0102 の影響）、role の無い plan が在り、存在を求めない（在れば PLAN-WRB-01 が boundary を見る）。
+real_required := object.union(real_roles, {"log-archive-workload": ["ops", "cfg"]})
+
+# 宣言の roots は、ここに挙げた root の名前だけを使う。綴りを誤った root は、その root の入力に存在を求めないまま通る。
+test_real_declaration_roots_known if {
+	every _, d in data.policy_plan.workload_role_boundary.modules {
+		every r in d.roots {
+			r in object.keys(real_roles)
+		}
+	}
+}
+
+# GuardDuty の組を渡す前の log-archive の plan は通る。
+test_pass_real_declaration_log_archive_before_guardduty if {
+	count(real_messages("log-archive-workload", ["ops", "cfg"])) == 0
+}
+
 real_env(root) := trim_suffix(root, "-workload") if endswith(root, "-workload")
 
 real_env(root) := "sandbox" if not endswith(root, "-workload")
@@ -206,7 +224,7 @@ test_pass_real_declaration_per_root if {
 
 # どの root も、呼ぶ module の role が1つ欠ければ落ちる（address が変わったときを含む）。
 test_violation_real_declaration_role_missing_per_root if {
-	every root, kinds in real_roles {
+	every root, kinds in real_required {
 		every k in kinds {
 			rest := [x | some x in kinds; x != k]
 			msgs := real_messages(root, rest)
