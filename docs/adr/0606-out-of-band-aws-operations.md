@@ -37,10 +37,10 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 
 ### 範囲
 
-1. Terraform の宣言の外の AWS の書き込みは、`ops-migrate`（運用機構。ADR-0702 決定1）の plan と apply で行う。対象は、どの root の宣言にも無い資源と、`removed` で state から外した資源に限る。
+1. Terraform の宣言の外の AWS の書き込みは、`ops-migrate`（運用機構。ADR-0702 (repository-operations-substrate) 決定1）の plan と apply で行う。対象は、どの root の宣言にも無い資源と、`removed` で state から外した資源に限る。
    - 移行のファイルは、対象が宣言の外である根拠を必須の欄に持つ（state から外した Pull Request、または Terraform が作らない理由）。
-   - Terraform の宣言で持てる資源の変更と、drift の解消（ADR-0601 決定13）に使わない。
-2. 実環境テストの検証と掃除（ADR-0401 (testing-policy) 決定14、ADR-0702 決定26 の driver）と、`scripts/setup` の入口（ADR-0702 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 を改める。
+   - Terraform の宣言で持てる資源の変更と、drift の解消（ADR-0601 (change-delivery-path) 決定13）に使わない。
+2. 実環境テストの検証と掃除（ADR-0401 (testing-policy) 決定14、ADR-0702 (repository-operations-substrate) 決定26 の driver）と、`scripts/setup` の入口（ADR-0702 (repository-operations-substrate) 決定26・27）は、この ADR の対象外とする。`scripts/setup` の書き込みの入口をこの機構へ移すときは、入口ごとにこの ADR と ADR-0702 (repository-operations-substrate) を改める。
 
 ### plan と manifest
 
@@ -72,7 +72,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
    - SDK は、機構が組んだ設定だけを使う：資格情報、region、再試行とページングの回数を機構が数える設定。
    - 共有の設定ファイルと credentials のファイルと、`credential_process` を読まない。
    - 資格情報を受ける段（決定19）だけは、人の設定を読む。
-   - SDK の依存は `scripts/go.mod` で固定し、ADR-0501 (development-tooling-composition) 決定3 と ADR-0702 決定8・9 の検討を経る。
+   - SDK の依存は `scripts/go.mod` で固定し、ADR-0501 (development-tooling-composition) 決定3 と ADR-0702 (repository-operations-substrate) 決定8・9 の検討を経る。
 8. 再試行とページングによって、1つの行は複数の AWS の要求になりうる。機構は、行ごとの要求を数えて記録する。
 
 ### 制御ファイル
@@ -112,8 +112,10 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 ### 承認と保証
 
 12. CI の経路
-    - plan は、読み取りだけを許す用途の role で、environment `<env>-ops-plan` で実行する。apply は、書き込みの用途の role で、承認者を持つ environment `<env>-ops` で実行する。2つの role の信頼条件は、それぞれの environment で限る（ADR-0602 (bootstrap-and-ci-authentication) 決定14）。承認の前に、apply の role を引き受けられない。
-    - environment の承認者は、宣言（`.github/settings/environments.json`）と、その適用と実態の照合が持つ。いまの宣言は承認者を受けず、適用は承認者を外す。そのため、CI の経路を入れる変更で、ADR-0603 (branch-protection-and-required-checks) と、その宣言と適用を改める。所有者1人の運用では、`<env>-ops` と `<env>-ops-approve` の承認者は所有者本人で、自己レビューの防止は有効にしない（有効にすると誰も承認できない）。この承認は二者承認ではなく、決定15 の「本人による再確認」と同じ扱いとする。
+    - plan は、読み取りだけを許す用途の role で、environment `<env>-ops-plan` で実行する。apply は、書き込みの用途の role で、承認者を持つ environment `<env>-ops` で実行する。2つの role の信頼条件は、それぞれの environment で限る（ADR-0602 (bootstrap-and-ci-authentication) 決定14）。承認の前に、apply の role を引き受けられない。apply の role を引き受けられる ref は、宣言したブランチから workflow_dispatch で起動した run に限る。
+    - plan の role は、読み取りのほかに、証跡の Bucket の、その実行 ID の manifest の key への `s3:PutObject` だけを持つ（ADR-0602 (bootstrap-and-ci-authentication) 決定13 の、plan の出力の書き込みと同じ形）。ほかの変更系の権限を持たない。
+    - environment の承認者は、宣言（`.github/settings/environments.json`）と、その適用と実態の照合が持つ。いまの宣言は承認者を受けず、適用は承認者を外す。そのため、CI の経路を入れる変更で、ADR-0603 (branch-protection-and-required-checks) と、その宣言と適用を改める。所有者1人の運用では、`<env>-ops` と `<env>-ops-approve` の承認者は所有者本人で、自己レビューの防止は有効にしない（有効にすると誰も承認できない）。この承認は二者承認ではなく、決定15 の「本人による再確認」と同じ扱いとする。両 environment の承認者の ID と、自己レビューの防止の設定と、管理者による迂回の禁止を、宣言と実態で照らす。
+    - 承認の記録（environment の承認を受けた run の ID と承認者、`approve` の行の再確認の記録）を、manifest の digest と版 ID の組に結び付けて証跡の Bucket に置く。apply は、その記録が在ることを書き込みの前提にする。入力の digest と Bucket の中身が一致するだけでは、承認済みとしない。
     - manifest の本体は、plan が証跡の Bucket に置く（決定16）。workflow の artifact と起動の入力には、manifest の digest と、置いた object の版 ID だけを渡す（決定18）。
     - apply は、書き込みの前に、次をすべて確かめる。1つでも違えば、何も実行しない。
       - 証跡の Bucket から版 ID で読んだ manifest の digest が、起動の入力の digest と一致する。
@@ -133,7 +135,9 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
     - 送った後に応答か記録を失った行は「結果不明」とし、後続を止める。
     - 初回と再開
       - apply の起動は、実行 ID の下に `attempt-<k>` を `If-None-Match: *` で書いて取る（k は記録の最後の試行の次）。2つの起動が同じ k を取ろうとすれば、1つだけが通る。
+      - 試行の開始の記録に、その試行の主体（session の ARN と access key の ID）、開始の時刻、資格情報の失効の時刻を、AWS へ送る前に書く。試行の終わりに、終了の時刻を書く。
       - 初回は k が1の起動である。再開は、前の試行の記録が在る起動である。
+      - 再開は、前のすべての試行が、終了を記録したか、資格情報の失効の時刻を過ぎて、もう送れないときに限る。どちらでもなければ、何も送らずに終える。
       - 再開では、結果の在る行を飛ばし、意図だけが在る行を、下の再開の型で扱う。
     - 再開は、planner が操作ごとに宣言した型で行う。
       - `token`：承認の時に固定した冪等のトークンで、同じ要求を送り直す
@@ -149,7 +153,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
     - 書き込みは `If-None-Match: *` を Bucket Policy で強制する。
     - 記録は版 ID を添えて読み、最新版だけを読まない。key の衝突を成功とみなさず、既存の内容を照らす。
     - state Bucket と、audit-evidence の保管庫には置かない。
-17. 照合（verify）は、CloudTrail の管理 event を、主体の session と時刻の窓で引き、両方向で行う。
+17. 照合（verify）は、CloudTrail の管理 event を、試行ごとの主体の session と時刻の窓（決定14 の試行の開始の記録の時刻から、終了の時刻か、それが無ければ資格情報の失効の時刻まで）で引き、両方向で行う。plan の session も同じ形で記録して引く。
     - 承認行に対応する要求
     - AWS にあって承認行の無い要求
     状態は、一致・要求 ID の欠け・照合待ち（配信の前）・候補が複数・承認行の無い要求に分ける。時刻の近さだけで一致と決めない。記録の Put（S3 の data event）の照合は、この ADR の対象外とする。
@@ -157,13 +161,15 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 
 ### 手元の経路
 
-19. 手元の経路の対象は、決定1 の範囲（宣言の外の資源）のうち、次のどちらかに当たる作業に限る。主体は、そのアカウントの break-glass の role（ADR-0301 決定19）に限る。
-    - CI の用途の role では SCP に拒まれ、break-glass の role が ADR-0301 決定19 の SCP の例外の中で行える作業
+19. 手元の経路の対象は、決定1 の範囲（宣言の外の資源）のうち、次のどちらかに当たる作業に限る。主体は、そのアカウントの break-glass の role（ADR-0301 (least-privilege-policy) 決定19）に限る。
+    - CI の用途の role では SCP に拒まれ、break-glass の role が ADR-0301 (least-privilege-policy) 決定19 の SCP の例外の中で行える作業
     - そのアカウントのどの CI の role も引き受けられない間に行う作業
-    ADR-0602 決定9 の回復の対象（bootstrap の構成物。宣言の中に在る）は、この経路の対象にしない。その回復は、同 決定9 の手元の apply で行う。
-    - plan は、契機（上のどちらか）を manifest に書く。apply は、資格情報の主体が、そのアカウントの break-glass の role であることを確かめてから実行する。主体が違えば何も実行しない。
+    ADR-0602 (bootstrap-and-ci-authentication) 決定9 の回復の対象（bootstrap の構成物。宣言の中に在る）は、この経路の対象にしない。その回復は、同 決定9 の手元の apply で行う。
+    - 機械で判定する条件：apply は、資格情報の主体が、そのアカウントの break-glass の role であることを確かめてから実行する。主体が違えば何も実行しない。
+    - 人が根拠を確かめて記録する条件：plan は、契機（上のどちらか）と、その根拠（CI の用途の role の要求が SCP で拒まれた CloudTrail の event か、どの CI の role も引き受けられないことの記録）を manifest に書く。所有者は、apply の確認の打ち込みで、その根拠を確かめたことを記録する。根拠の正しさは、機械では判定しない。
+    - break-glass の使用は、ADR-0301 (least-privilege-policy) 決定19 のとおり通知される。
     - 資格情報は2つの段に分ける。1つ目の起動が人の profile から短命の資格情報を得る。2つ目の起動が、人の設定を読まずに、承認した manifest を実行する。
-    - 標準入力が端末でなければ書かない（ADR-0702 決定27 と同じ）。
+    - 標準入力が端末でなければ書かない（ADR-0702 (repository-operations-substrate) 決定27 と同じ）。
     - `approve` の行の直前に、その行の digest の先頭と project の名前の打ち込みを求める。
     - 記録と照合は CI の経路と同じとする。
 20. エージェントは、この機構の plan と apply を起動しない（AGENTS.md のトリップワイヤ8 と同じ理由。plan も実環境を読む）。
@@ -224,7 +230,7 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
   - AWS へ送る前に、各行の意図が、書き換えと削除のできない記録として残ること（Object Lock の保持の期間の間。期間は `ops-ledger` の ADR が定める）
   - 結果を記録できた行の結果が、同じく残ること
   - 結果不明の行で後続が止まること
-  - manifest の主体の session（CI は run の session、手元は break-glass の session）と、manifest の時刻の窓の中で、承認行の無い要求が、CloudTrail の管理 event の照合で挙がること（配信された event に限る）
+  - 試行ごとに記録した主体の session と時刻の窓の中で、承認行の無い要求が、CloudTrail の管理 event の照合で挙がること（配信された event に限る）
 - 保証しないこと
   - 手元の経路で、承認した列の外の要求が実行されないこと（検出と説明だけを保証する）
   - AWS が受理した後に止まった行の、結果の記録（その行は「結果不明」として意図だけが残る）
@@ -241,19 +247,21 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 
 | 決定 | 検証 |
 | --- | --- |
-| 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる |
+| 1 | Unit Test：移行のファイルの根拠の欄が空なら `check` と plan が落ちる。根拠の中身の正しさ（対象が本当に宣言の外か）は、移行のファイルを足す Pull Request のレビューが見る（機械の検査を持たない） |
+| 2 | 対象外の機構を定める決定で、検査を持たない。`scripts/setup` の入口を移すときは、決定2 のとおり ADR を改める |
 | 3・5 | Unit Test：planner が作る行が型付きの操作だけで、前提・再開の型・公開の要約を欠けば落ちる |
 | 4 | Unit Test：manifest の符号化が決定的で、要素の境界の違う argv が別の digest になる |
 | 6 | Unit Test：argv の生成し直しの不一致、制御ファイルの照合の不一致、前提の変化、失効の過ぎた manifest で、書き込みを1つも送らない |
 | 7・8 | Unit Test：機構が外部のプログラムを起動しないこと（起動の口を持たない）、SDK が共有の設定ファイルを読まないこと、1つの行の要求の数を記録すること |
-| 9・10 | Unit Test：`ops-migrate check` の各条件の落ちる例と通る例（未知の項目、重複した JSON の鍵、必須の欠け、空の `reason`、期限切れ、正規表現の解釈の失敗、`match` の形、死んだルール、`allow` と `approve` の部分的な重なり、規則0件）。plan の段で書き込みの操作を拒むこと。`check` の入力は制御ファイルの path で、同じ起動の中で、本走査の前に落ちるべき制御ファイルの canary を当てる（ADR-0702 決定25）。静的な検査として、`check` を CI の必須検査に入れる（ADR-0702 決定5・19） |
+| 9・10 | Unit Test：同じ読み取りの操作が、`phase: plan` のルールだけで許されているとき、plan の段では許され、apply の段（書き込みの直前の読み直し）では拒まれる。逆も同じ。`ops-migrate check` の各条件の落ちる例と通る例（未知の項目、重複した JSON の鍵、必須の欠け、空の `reason`、期限切れ、正規表現の解釈の失敗、`match` の形、死んだルール、`allow` と `approve` の部分的な重なり、規則0件）。plan の段で書き込みの操作を拒むこと。`check` の入力は制御ファイルの path で、同じ起動の中で、本走査の前に落ちるべき制御ファイルの canary を当てる（ADR-0702 (repository-operations-substrate) 決定25）。静的な検査として、`check` を CI の必須検査に入れる（ADR-0702 (repository-operations-substrate) 決定5・19） |
 | 11 | Unit Test：組み込みの拒否の一覧の各要素が、制御ファイルの `allow` に当たっても拒まれる |
-| 12 | Policy Test（identity root の reference の plan）：apply の用途の role の Allow の Action が、宣言した許可リストの操作の集合に含まれること（許す形で照らす）。記録先・鍵・trail・role 自身の権限を変える Action を含まないこと。2つの role の信頼条件が、それぞれの environment に限られること。repository の設定の検査：`<env>-ops` が承認者を持つこと |
-| 12・14 | Unit Test：apply の書き込みの前の照合（manifest の digest、主体・account・partition・region、binary と制御ファイルの digest）のどれかが違えば、書き込みを送らない。`attempt-<k>` を同時に取る2つの起動の片方だけが進む |
+| 12 | Policy Test（identity root の reference の plan）：apply の用途の role の Allow の Action が、宣言した許可リストの操作の集合に含まれること（許す形で照らす）。記録先・鍵・trail・role 自身の権限を変える Action を含まないこと。2つの role の信頼条件が、それぞれの environment に限られること。repository の設定の検査：`<env>-ops` と `<env>-ops-approve` の承認者の ID・自己レビューの防止の設定・管理者による迂回の禁止が宣言と一致すること。plan の role の書き込みが、証跡の Bucket の manifest の key への `s3:PutObject` だけであること。apply の role の信頼条件が、宣言したブランチの workflow_dispatch と environment に限られること |
+| 13 | 決定12・14・17・19 の検査の組で見る（CI の経路の保証は決定12 の検査、手元の経路の検出は決定17 の照合）。保証の書き分けそのものは、検査を持たない |
+| 12・14 | Unit Test：apply の書き込みの前の照合（manifest の digest、主体・account・partition・region、binary と制御ファイルの digest）のどれかが違えば、書き込みを送らない。`attempt-<k>` を同時に取る2つの起動の片方だけが進む。前の試行が終了も失効もしていないとき、次の k の起動が何も送らずに終える。承認の記録が無い manifest の apply が書き込みを送らない |
 | 14 | Unit Test：再開の各型（`token` は同じトークンで送り直す、`postcondition` は送らずに読み取りで確かめる、`replan` は送らずに止まる）と、結果不明の停止 |
 | 15・19 | Unit Test：手元の経路で、標準入力が端末でなければ書かない。`approve` の行の打ち込みが合わなければ送らない。主体が break-glass の role でなければ送らない |
 | 16 | `ops-ledger` のテストと Policy Test：Object Lock の COMPLIANCE、`s3:if-none-match` の強制、削除の拒否 |
-| 17 | Unit Test：照合の状態の分け方（一致・要求 ID の欠け・照合待ち・候補が複数・承認行の無い要求）を、偽の CloudTrail の event で |
+| 17 | Unit Test：照合の状態の分け方（一致・要求 ID の欠け・照合待ち・候補が複数・承認行の無い要求）を、偽の CloudTrail の event で。初回と再開の両方の試行の session を引くこと、窓の境界の event、記録の無い session の event を除くこと |
 | 18 | Unit Test：公開の出力が、公開してよい要約と照合の状態の数のほかを含めば落ちる（`scripts/lib/publicdiag` の文法） |
 | 20 | 人の規律（AGENTS.md のトリップワイヤ8）。機械の検査を持たない |
 
@@ -265,9 +273,9 @@ state Bucket は role ごとの key だけの書き込みを許し（state-backe
 
 ## 影響
 
-- ADR-0601 決定11 の閉じた一覧に、この経路を足す。
-- ADR-0702 決定24・26・27 に、この機構の扱いを足す。決定24：SDK を使い、外部の道具を起動しない。決定26・27：手順の実行との関係と、CI での書き込み。
-- この2つの改めは、CI の経路を入れる変更で、この ADR を Accepted にするのと同じ変更で行う。それまで、この ADR が定める経路は使わない。
+- ADR-0601 (change-delivery-path) 決定11 の閉じた一覧に、この経路を足す。
+- ADR-0702 (repository-operations-substrate) 決定24・26・27 に、この機構の扱いを足す。決定24：SDK を使い、外部の道具を起動しない。決定26・27：手順の実行との関係と、CI での書き込み。
+- ADR-0601 (change-delivery-path)・ADR-0603 (branch-protection-and-required-checks)・ADR-0702 (repository-operations-substrate) の改めと、この ADR の Accepted は、CI の経路を入れる1つの変更で行う。それまで、この ADR が定める経路は使わない。
 - `scripts/go.mod` に AWS SDK for Go v2 の依存が入る。go-cooldown の窓と脆弱性の走査の対象になる。
 - log-archive のアカウントに、証跡の Bucket と鍵を持つユースケース `ops-ledger` が増える。
 - identity root（deployment-identity）に、env ごとの用途の role と boundary が増える。
