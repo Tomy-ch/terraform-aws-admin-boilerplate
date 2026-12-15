@@ -1399,6 +1399,44 @@ test_violation_audit_pairs_keep_old_boundary_after_removal if {
 	startswith(m, "[PLAN-AWP-02]")
 }
 
+# 共有の Deny を持たない boundary（boundary_usecases の shared_deny。deployment-identity/ADR-0201 決定15）は、Deny が無いことを求める。
+unshared_decl := json.patch(split_decl, [
+	{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": false},
+	{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-guardduty/shared_deny", "value": false},
+])
+
+unshared_boundaries(cfg_statements) := [
+	res("aws_iam_policy", audit_cfg_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-config", "arn": audit_cfg_boundary_arn, "policy": json.marshal({"Statement": cfg_statements})}),
+	res("aws_iam_policy", audit_gd_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-guardduty", "arn": audit_gd_boundary_arn, "policy": json.marshal({"Statement": audit_boundary_allow})}),
+]
+
+unshared_messages(cfg_statements, d) := audit_messages_for(array.concat(audit_world(split_audit_evidence), unshared_boundaries(cfg_statements)), d)
+
+unshared_kept := sprintf("[PLAN-AWP-05] p.json: %s は共有の Deny を持たない boundary", [audit_cfg_boundary_address])
+
+test_pass_audit_pairs_without_shared_deny if {
+	count(unshared_messages(audit_boundary_allow, unshared_decl)) == 0
+}
+
+# 宣言した boundary が共有の Deny を持てば、全部でも1文でも落ちる。
+test_violation_audit_pair_without_shared_deny_keeps_deny if {
+	every statements in [array.concat(audit_boundary_allow, bootstrap_denies), array.concat(audit_boundary_allow, [bootstrap_denies[0]])] {
+		fixture.has(unshared_kept, unshared_messages(statements, unshared_decl))
+	}
+}
+
+# 宣言の無い組の boundary は、今までどおり共有の Deny を求める。
+test_violation_audit_pair_without_declaration_lacks_deny if {
+	fixture.has(sprintf("[PLAN-AWP-05] p.json: %s の Deny が、apply の role", [audit_cfg_boundary_address]), unshared_messages(audit_boundary_allow, split_decl))
+}
+
+# shared_deny は false だけを書ける。
+test_violation_boundary_usecases_shared_deny_malformed if {
+	every v in [true, "false", null] {
+		fixture.has(malformed, messages_for(valid_world, json.patch(split_decl, [{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": v}])))
+	}
+}
+
 test_violation_boundary_usecases_malformed if {
 	every patch in [
 		[{"op": "add", "path": "/workload/boundary_usecases", "value": []}],
