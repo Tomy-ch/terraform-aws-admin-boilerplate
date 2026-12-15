@@ -71,7 +71,7 @@ output "identity_center_manage_role_arn" {
   value       = local.identity_center ? local.role_arns["apply_identity"] : null
 
   # 受け手の permission set の作成を付与の後に置く（organization-baseline/ADR-0204 決定11）。
-  depends_on = [aws_iam_role_policy_attachment.governance_3]
+  depends_on = [aws_iam_role_policy_attachment.governance_3, aws_iam_policy.governance_5]
 }
 
 output "ec2_report_manage_role_arn" {

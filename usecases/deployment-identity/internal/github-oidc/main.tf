@@ -250,7 +250,8 @@ resource "aws_iam_policy" "governance_3" {
     Statement = concat(local.identity_center_manage_statements, local.identity_center_read_statements)
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 文を governance-5 へ移すときに権限が途切れないよう、governance-5 の更新の後に更新する（決定7）。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.governance_5]
 }
 
 # EC2 の account status report の Bucket と role の作成と設定（deployment-identity/ADR-0201 決定3・7）。
@@ -297,7 +298,8 @@ resource "aws_iam_policy" "workload_read" {
     Statement = local.workload_read_statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 文を workload-read-2 へ移すときに権限が途切れないよう、workload-read-2 の更新の後に更新する（決定17）。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.workload_read_2]
 }
 
 # env の root がユースケースへ渡す値と、S3 の Bucket・CloudWatch Logs・metric alarm の読み取り（deployment-identity/ADR-0201 決定17・21）。
@@ -305,7 +307,7 @@ resource "aws_iam_policy" "workload_read_2" {
   name = local.workload_read_2_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.workload_read_2_statements
+    Statement = concat(local.workload_read_2_statements, local.finops_read_statements)
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
