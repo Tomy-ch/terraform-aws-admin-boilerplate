@@ -885,13 +885,10 @@ func retryCompleted(plan retryPlan, ev applyEvents) []string {
 	return done
 }
 
-// canonicalJSON は、JSON の文書を、空白とキーの順によらない形にします。読めないか、値の後に続きがあればそのまま返す。
+// canonicalJSON は、JSON の文書を、空白とキーの順によらない形にします。読めなければそのまま返す。
 func canonicalJSON(doc string) string {
-	// 数は丸めずに字面で比べる（float64 へ読むと、違う数が同じになる）。
-	dec := json.NewDecoder(strings.NewReader(doc))
-	dec.UseNumber()
 	var v any
-	if err := dec.Decode(&v); err != nil || dec.More() {
+	if err := json.Unmarshal([]byte(doc), &v); err != nil {
 		return doc
 	}
 	raw, err := json.Marshal(v)

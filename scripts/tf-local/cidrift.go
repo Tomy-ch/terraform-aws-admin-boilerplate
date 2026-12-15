@@ -484,7 +484,7 @@ type roleChildSet struct {
 }
 
 // roleChildren は、refresh した state の role と、その子（inline policy と付与）を module ごとに集めたものです。
-// Roles は module と名前ごとの role の数、Broken は読めない子か、同じ module の role に当たらない子を持つ module。
+// Roles は module と名前ごとの role の数、Broken は読めない子を持つ module。
 type roleChildren struct {
 	Sets   map[roleKey]*roleChildSet
 	Roles  map[roleKey]int
@@ -508,8 +508,7 @@ func collectRoleChildren(m driftStateModule) roleChildren {
 				continue
 			}
 			role, _ := r.Values["role"].(string)
-			k := roleKey{Module: m.Address, Role: role}
-			if role == "" || out.Roles[k] == 0 || !out.at(k).add(r.Type, r.Values) {
+			if role == "" || !out.at(roleKey{Module: m.Address, Role: role}).add(r.Type, r.Values) {
 				out.Broken[m.Address] = true
 			}
 		}
@@ -555,7 +554,7 @@ func (s *roleChildSet) add(typ string, v map[string]any) bool {
 // roleCopyStale は、drift の r が、role（aws_iam_role）の inline_policy と managed_policy_arns だけの update で、変わった
 // それぞれについて、refresh した値が同じ module の同じ名前の role の子の集合にちょうど一致し、前回の値のどの要素もその
 // 集合に在るかを返します。そのとき差は Terraform 自身の写しの古さで、実態の変化は子の resource の側の差に残る（ADR-0601
-// 決定12）。前回の値にだけ在る子の無い要素は、Terraform の外での削除でありうるので外さない。module に読めない子か、
+// 決定12）。前回の値にだけ在る子の無い要素は、Terraform の外での削除でありうるので外さない。module に読めない子が在るか、
 // 同じ名前の role が2つ以上在れば外さない。
 func roleCopyStale(r resourceDrift, attrs []string, children roleChildren) bool {
 	if r.Mode != "managed" || r.Type != roleType || len(attrs) == 0 {
