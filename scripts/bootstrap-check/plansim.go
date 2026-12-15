@@ -632,6 +632,14 @@ func planNGLine(it planItem, v verdict) string {
 func runPlanChecks(q *query, out io.Writer, groups []planGroup) error {
 	total, fails := 0, 0
 
+	var calls [][]string
+	for _, g := range groups {
+		for _, it := range g.items {
+			calls = append(calls, it.check.calls...)
+		}
+	}
+	q.prefetch(calls)
+
 	for _, g := range groups {
 		var lines []string
 

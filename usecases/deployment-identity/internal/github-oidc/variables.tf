@@ -15,12 +15,13 @@ variable "env" {
 }
 
 variable "github" {
-  description = "role を assume してよい GitHub のリポジトリの名前と、変わらない数値の ID。"
+  description = "role を assume してよい GitHub のリポジトリの名前と、変わらない数値の ID。previous_repository は改名の前の名前で、null でなければ sub に並べる。"
   type = object({
-    owner         = string
-    owner_id      = string
-    repository    = string
-    repository_id = string
+    owner               = string
+    owner_id            = string
+    repository          = string
+    repository_id       = string
+    previous_repository = optional(string)
   })
 }
 

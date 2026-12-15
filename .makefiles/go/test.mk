@@ -10,11 +10,11 @@ GO_TEST_GIT_POISON := env GIT_DIR=/dev/null/git-isolation-required GIT_INDEX_FIL
 
 .PHONY: go-test ## 運用機構のテストを実行
 go-test:
-	@$(GO_TOOL) $(GO_TEST_GIT_POISON) go -C scripts test ./...
+	@$(GO_TOOL) $(GO_TEST_GIT_POISON) GOWORK=off go -C scripts test ./...
 
 .PHONY: go-test-cover ## カバレッジ付きでテストを実行
 go-test-cover:
-	@$(GO_TOOL) $(GO_TEST_GIT_POISON) go -C scripts test -race -coverprofile=../coverage.out -covermode=atomic -count=1 ./...
+	@$(GO_TOOL) $(GO_TEST_GIT_POISON) GOWORK=off go -C scripts test -race -coverprofile=../coverage.out -covermode=atomic -count=1 ./...
 
 .PHONY: cover-gate ## 総カバレッジが下限以上かを検査
 ##
@@ -38,7 +38,7 @@ replica-decl-check:
 
 .PHONY: go-tidy-check ## go.mod / go.sum が整っていることを検査
 go-tidy-check:
-	@$(GO_TOOL) sh -c 'go -C scripts mod tidy && git diff --exit-code scripts/go.mod scripts/go.sum'
+	@$(GO_TOOL) sh -c 'GOWORK=off go -C scripts mod tidy && git diff --exit-code scripts/go.mod scripts/go.sum'
 
 .PHONY: go-test-fails ## go test のログから失敗だけを抜き出す（LOG= でログ指定、LOG=- で標準入力）
 ##

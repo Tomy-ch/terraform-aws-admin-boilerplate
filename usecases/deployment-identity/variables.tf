@@ -33,12 +33,13 @@ variable "env" {
 }
 
 variable "github" {
-  description = "role を assume してよい GitHub のリポジトリ。所有者とリポジトリの名前と、変わらない数値の ID（`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`）を受ける。"
+  description = "role を assume してよい GitHub のリポジトリ。所有者とリポジトリの名前と、変わらない数値の ID（`gh api repos/<owner>/<repo> --jq '.owner.id, .id'`）を受ける。`previous_repository` は、同じリポジトリの改名の前の名前で、改名の間だけ渡す（deployment-identity/ADR-0101 決定8）。既定は `null`。"
   type = object({
-    owner         = string
-    owner_id      = string
-    repository    = string
-    repository_id = string
+    owner               = string
+    owner_id            = string
+    repository          = string
+    repository_id       = string
+    previous_repository = optional(string)
   })
 
   # 信頼条件の sub に `*` `?` `:` が入らないよう、GitHub が名前に許す文字に限る。
@@ -50,6 +51,11 @@ variable "github" {
   validation {
     condition     = length(var.github.repository) <= 100 && can(regex("^[A-Za-z0-9._-]+$", var.github.repository))
     error_message = "github.repository は英数字・ピリオド・アンダースコア・ハイフンだけの100文字以内にしてください。"
+  }
+
+  validation {
+    condition     = var.github.previous_repository == null ? true : length(var.github.previous_repository) <= 100 && can(regex("^[A-Za-z0-9._-]+$", var.github.previous_repository)) && var.github.previous_repository != var.github.repository
+    error_message = "github.previous_repository は英数字・ピリオド・アンダースコア・ハイフンだけの100文字以内で、github.repository と異なる名前にしてください。"
   }
 
   validation {
