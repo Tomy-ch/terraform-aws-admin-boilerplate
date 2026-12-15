@@ -31,21 +31,17 @@ import (
 )
 
 var (
-	errUsage = xerrors.New("使い方: moved-check base -out <dir> | moved-check bundle -doc <file> -counts <file> -out <file>")
-	// errBundle は、まとめる JSON を読めないか、形が違うことを表します。
+	errUsage  = xerrors.New("使い方: moved-check base -out <dir> | moved-check bundle -doc <file> -counts <file> -out <file>")
 	errBundle = xerrors.New("比べる木の JSON をまとめられません")
-	// errParent は、検査する commit の最初の親を、手元の commit として読めないことを表します。
 	errParent = xerrors.New("検査する commit の最初の親を、手元の commit として読めません")
-	// errGit は、git の起動が失敗したことを表します。
-	errGit = xerrors.New("git が失敗しました")
+	errGit    = xerrors.New("git が失敗しました")
 
 	shaPattern = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 )
 
-// treePaths は、比べる木の範囲。
 var treePaths = []string{"usecases", "modules", "env"}
 
-// gitFunc は、env で git を args で起動し、stdout を返します。
+// gitFunc の戻り値のバイト列は Git の標準出力です。
 type gitFunc func(env []string, args ...string) ([]byte, error)
 
 func main() {
@@ -100,8 +96,7 @@ func run(args, environ []string, git gitFunc, out io.Writer) error {
 	return xerrors.Wrap(err, "出力")
 }
 
-// firstParent は、HEAD の commit の object の、最初の parent の行の SHA を返します。浅い clone でも、commit の object は
-// 親の SHA を持つ。parent の行が無い（最初の commit）か、SHA の形でなければ落とす。
+// firstParent は、浅い checkout でも HEAD のコミットヘッダから最初の親の SHA を読みます。親オブジェクトの有無は呼び出し側が確認します。
 func firstParent(env []string, git gitFunc) (string, error) {
 	raw, err := git(env, "cat-file", "-p", "HEAD")
 	if err != nil {
@@ -126,9 +121,7 @@ func firstParent(env []string, git gitFunc) (string, error) {
 	return "", xerrors.Wrap(errParent, "HEAD に parent の行が無い")
 }
 
-// bundle は、doc（hcl-input の JSON）と counts（hcl-counts.json）を {"moved_base": {"doc", "hcl_parsed_files",
-// "hcl_block_counts"}} として out へ書きます。中身の形の検査は Rego（conftest/hcl/moved）が持ち、ここは JSON として
-// 読めることと、counts の2つの鍵が在ることだけを見る。
+// bundle がまとめた入力の構造と件数は、conftest/hcl/moved/moved.rego が検証します。
 func bundle(docPath, countsPath, outPath string, out io.Writer) error {
 	var doc json.RawMessage
 	if err := readJSON(docPath, &doc); err != nil {

@@ -1,8 +1,4 @@
-## 内部の resource address の変更が、同じ変更で moved か removed を持つことの検査（ADR-0202 決定6 と検証方法）
-##
-## 判定は conftest/hcl/moved/ の Rego が持つ（規則は conftest/hcl/moved/README.md）。比べる相手は、検査する commit の
-## 最初の親の木で、scripts/moved-check が手元の commit から取り出す（fetch しない。checkout の fetch-depth を2にする）。
-## ここが持つのは、道具を起動する順だけである。前の段が落ちれば、make はそこで止まり Conftest を起動しない。
+## 判定の規則は conftest/hcl/moved/README.md を参照（ADR-0202 決定6）。
 
 include .makefiles/terraform/hcl-input.mk
 

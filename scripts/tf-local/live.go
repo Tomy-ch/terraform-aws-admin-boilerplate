@@ -370,7 +370,6 @@ func liveGit(d deps, env []string, step, stdin string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// untar は、git archive の tar を dir へ展開します（gittree.Untar）。失敗は、評価できないこととして返す。
 func untar(data []byte, dir string) error {
 	if err := gittree.Untar(data, dir); err != nil {
 		return errors.Join(errCILiveRun, err)

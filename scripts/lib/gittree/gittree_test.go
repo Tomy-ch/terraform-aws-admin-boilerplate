@@ -12,7 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// tarOf は、entries（名前と中身。中身が空ならディレクトリ、"->" で始まれば symlink）の tar を返す。
+// tarOf の各項目は名前と内容の組です。内容が空ならディレクトリ、先頭が "->" なら残りをリンク先とする symlink になります。
 func tarOf(t *testing.T, entries ...[2]string) []byte {
 	t.Helper()
 

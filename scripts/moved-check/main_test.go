@@ -31,7 +31,6 @@ func tarOf(t *testing.T, name, body string) []byte {
 	return b.Bytes()
 }
 
-// fakeGit は、cat-file -p・cat-file -e・archive の応答を返す git。呼ばれた引数を calls に積む。
 type fakeGit struct {
 	commit  string
 	present bool

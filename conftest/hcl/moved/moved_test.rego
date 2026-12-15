@@ -2,7 +2,7 @@ package moved
 
 import data.lib.hcl_input as hcl
 
-# fixture は1つの txtar に、比べる2つの木を base/ と head/ の接頭辞で置く。split が接頭辞で分けて外す。
+# 1つの txtar に、比較する木を base/ と head/ 以下に置く。
 fx(name) := data.fixtures[name]
 
 strip(p, prefix) := substring(p, count(prefix), -1)
@@ -31,7 +31,6 @@ with_id(msgs, id) := {m | some m in msgs; startswith(m, concat("", [id, " "]))}
 
 ok := "MV101_allow_moved_in_module"
 
-# fixture_cases は fixtures の txtar のケース名すべて。欠けるか空なら、それを使うテストが空振りしないよう、ここで落とす。
 fixture_cases := {
 	"MV101_allow_moved_in_module",
 	"MV101_deny_resource_renamed_without_moved",
@@ -57,8 +56,6 @@ test_fixture_cases_exist if {
 	}
 	{k | some k, _ in data.fixtures; not startswith(k, "lib_")} == fixture_cases
 }
-
-# --- MV101 ---
 
 test_MV101_allow_moved_in_module if {
 	count(denies("MV101_allow_moved_in_module")) == 0
@@ -88,7 +85,7 @@ test_MV101_allow_module_dir_deleted_with_removed_call if {
 	count(denies("MV101_allow_module_dir_deleted_with_removed_call")) == 0
 }
 
-# 見ないもの: 宣言が同じで instance の key だけが変わる（count から for_each）。
+# 宣言が同じまま instance の key だけが変わる場合は対象外。
 test_MV101_allow_count_to_for_each if {
 	count(denies("MV101_allow_count_to_for_each")) == 0
 }
@@ -129,8 +126,6 @@ test_MV101_deny_moved_to_hidden_file if {
 	contains(m, "usecases/u の aws_sqs_queue.a が消えました")
 }
 
-# --- MV102 ---
-
 test_MV102_allow_traversal_from if {
 	count(with_id(denies(ok), "MV102")) == 0
 }
@@ -142,8 +137,6 @@ test_MV102_deny_unresolvable_from if {
 	contains(m, "usecases/u/main.tf:2 の moved の from を、属性と添字の traversal として読めません")
 }
 
-# --- MV002 ---
-
 test_MV002_allow_base_has_declarations if {
 	count(with_id(denies(ok), "MV002")) == 0
 }
@@ -151,8 +144,6 @@ test_MV002_allow_base_has_declarations if {
 test_MV002_deny_empty_base if {
 	with_id(denies("MV002_deny_empty_base"), "MV002") == {"MV002 [比べる宣言が0件] 最初の親の木の usecases・modules・env に resource と module の宣言がありません。取り出しの範囲が空です"}
 }
-
-# --- MV001 ---
 
 test_MV001_allow_bundled_base if {
 	count(with_id(denies(ok), "MV001")) == 0
@@ -173,8 +164,6 @@ test_MV001_deny_base_missing_or_malformed if {
 	}
 }
 
-# --- MV005 ---
-
 test_MV005_allow_head_input if {
 	count(with_id(denies(ok), "MV005")) == 0
 }
@@ -185,8 +174,6 @@ test_MV005_deny_head_malformed if {
 	count(with_id(msgs, "MV005")) > 0
 	count(with_id(msgs, "MV101")) == 0
 }
-
-# --- from_address ---
 
 test_from_address_drops_index_and_rejects_splat if {
 	from_address({"kind": "traversal", "root": "aws_x", "steps": [{"kind": "attr", "name": "a"}, {"kind": "index", "index": "k"}]}) == "aws_x.a"

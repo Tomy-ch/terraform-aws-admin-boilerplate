@@ -17,8 +17,8 @@ import (
 // ErrTree は、木を取り出せないことを表します。
 var ErrTree = xerrors.New("版の木を取り出せません")
 
-// Untar は、git archive の tar を dir へ展開します。通常のファイルとディレクトリだけを置き、dir の外を指す名前と
-// ほかの種類（symlink を含む）は落とします。書き込みは dir を根とする os.Root を通し、外へ出さない。ファイルが0件なら落とす。
+// Untar は、git archive の tar を dir に展開します。通常ファイルとディレクトリを展開し、dir の外を指す名前、symlink などの
+// 非対応の項目、通常ファイルが0件の tar はエラーにします。
 func Untar(data []byte, dir string) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return xerrors.Wrap(ErrTree, err.Error())
@@ -70,7 +70,6 @@ func Untar(data []byte, dir string) error {
 	return nil
 }
 
-// mkdirAllIn は、root の下に name のディレクトリを、途中も含めて作ります。
 func mkdirAllIn(root *os.Root, name string) error {
 	if name == "." {
 		return nil
@@ -86,7 +85,6 @@ func mkdirAllIn(root *os.Root, name string) error {
 	return nil
 }
 
-// writeEntry は、root の下の name に r の中身を書きます。同じ名前を2度書かず、group と other の権限を落とす。
 func writeEntry(root *os.Root, name string, r io.Reader, perm os.FileMode) error {
 	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm&0o700|0o600)
 	if err != nil {

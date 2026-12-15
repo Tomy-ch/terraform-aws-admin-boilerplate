@@ -1,12 +1,7 @@
-# 内部の resource address の変更が、同じ変更で moved か removed を持つことの検査（ADR-0202 決定6 と検証方法）。
-#
-# input は検査する commit（HEAD）の木、data.moved_base は、その最初の親の木（scripts/moved-check が取り出してまとめる）。
-# deny contains は行頭に置く。tf-local policy-result が行頭の deny contains を数える（README「検査」）。
+# ADR-0202 決定6 の検査。tf-local policy-result が規則を数えられるよう、deny contains は行頭に置く。
 package moved
 
 import data.lib.hcl_input as hcl
-
-# --- 入力の読み方 ---
 
 head := input if hcl.input_ok
 
@@ -38,10 +33,7 @@ deny contains msg if {
 	msg := sprintf("MV001 [比べる木の形] 最初の親の木: %s → make moved-check から起動する", [e])
 }
 
-# --- 宣言 ---
-#
-# 比べるのは usecases・modules・env の .tf の、resource と module の宣言（block の単位）。tests と reference の木は
-# state を持たないので見ない。Terraform が構成として読まないファイル（configs.IsIgnoredFile）も見ない。
+# state を持たない tests・reference は対象外。ファイル名の除外は Terraform の configs.IsIgnoredFile に沿う。
 
 in_scope(path) if {
 	hcl.is_tf(path)
@@ -92,10 +84,6 @@ deny contains msg if {
 	msg := "MV002 [比べる宣言が0件] 最初の親の木の usecases・modules・env に resource と module の宣言がありません。取り出しの範囲が空です"
 }
 
-# --- moved と removed の from ---
-#
-# from は traversal の属性と添字の段で書く。添字は外して、宣言の単位にする。
-
 from_address(e) := concat(".", array.concat([e.root], [s.name | some s in e.steps; s.kind == "attr"])) if {
 	e.kind == "traversal"
 	every s in e.steps {
@@ -118,7 +106,6 @@ deny contains msg if {
 	msg := sprintf("MV102 [解けない from] %s:%d の %s の from を、属性と添字の traversal として読めません", [b.file, b.line, b.type])
 }
 
-# a を前に持つ address（a そのものか、a. で始まるもの）を from が覆う。module.m は module.m.<何か> も覆う。
 covers(from, a) if from == a
 
 covers(from, a) if startswith(a, concat("", [from, "."]))
@@ -129,10 +116,7 @@ covered_in(d, a) if {
 	covers(f, a)
 }
 
-# --- 呼び手 ---
-#
-# D の呼び手は、HEAD の木で D を source に解く module の呼び出し。HEAD に無ければ（呼び出しごと消した）、最初の親の木の
-# 呼び出しを使う。Rego は再帰を持たないので、呼び手を4段まで辿る（env の root → usecase → internal → modules の3段に余裕）。
+# Rego では再帰できないため、env の root → usecase → internal → modules の3段に1段の余裕を持たせ、呼び手を4段まで辿る。
 
 edges(doc) := {[c.dir, c.name, t] |
 	some c in hcl.module_calls(doc)
