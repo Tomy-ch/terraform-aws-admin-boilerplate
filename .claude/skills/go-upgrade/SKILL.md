@@ -61,22 +61,37 @@ git switch -c feature/go-upgrade-<TARGET> "origin/$BASE"
 go = "<TARGET>"
 ```
 
-**版の正本はここだけである**（ADR-0501 決定19）。他はすべて写しで、次の段が反映する。
+**版の正本はここだけである**（ADR-0501 決定19）。他はすべて写しで、段4 が反映する。
 
-### 3. 写しへ反映する
+### 3. ローカルの Go を入れ替える —— **ユーザーの仕事**
+
+段4 以降の make はホストの go（mise の shim が mise.toml の版を指す）で道具を組むので、この段を先に終える。
+
+```sh
+mise install go
+go version
+```
+
+**エージェントは `mise install` を実行しない**（`AGENTS.md` *道具の導入*: 自分の判断で install しない）。
+ユーザーに依頼し、`go version` が `<TARGET>` を返すことを確認してもらう。
+
+### 4. 写しへ反映する
 
 ```sh
 make versions-apply
+make mise-lock
 make versions-check
 ```
 
 `scripts/go.mod` の `go` ディレクティブと `docker/tools/Dockerfile` の `FROM golang:` 2件が揃う。
 **手で直さない** —— 対応表は `scripts/versions/main.go` の `rules` が持つ。
 
+`mise.lock` も go の版を持つ。`make mise-lock` が書き、`versions-check` の lock-check が照らす。手で直さない。
+
 CI は `actions/setup-go` に `go-version-file: scripts/go.mod` を渡しているので、**workflow の編集は
 要らない**。どこかが版を文字列で直書きしていたら、それは `versions` の対応表に足すべき写しである。
 
-### 4. ベースイメージの digest を貼り直す —— **ここが結合点**
+### 5. ベースイメージの digest を貼り直す —— **ここが結合点**
 
 前段でタグが変わったが、**`@sha256:...` は古いイメージを指したままである**。Docker は digest を
 優先するので、このままではビルドが黙って古いイメージを引く。
@@ -102,16 +117,6 @@ make pin-images-check
 
 **`resolve` を無理に通さない。タグと digest がずれたまま木に残さない。** どちらも「古いイメージで
 ビルドしているのに新しい版に上げたつもり」を作る。
-
-### 5. ローカルの Go を入れ替える —— **ユーザーの仕事**
-
-```sh
-mise install go
-go version
-```
-
-**エージェントは `mise install` を実行しない**（`AGENTS.md` *道具の導入*: 自分の判断で install しない）。
-ユーザーに依頼し、`go version` が `<TARGET>` を返すことを確認してもらう。
 
 ### 6. 依存を整える
 
@@ -168,10 +173,11 @@ make pin-images-check
 - [ ] `<TARGET>` を `AskUserQuestion` で確認した
 - [ ] リリースノートを読んだ
 - [ ] `mise.toml` の `[tools] go` を直した
-- [ ] `make versions-apply` + `versions-check` が通った
+- [ ] ローカルの Go の入れ替えを、写しへ反映する前にユーザーへ依頼した（エージェントは install しない）
+- [ ] `make versions-apply` が通った
+- [ ] `make mise-lock` で `mise.lock` を書き直し、`versions-check` が通った
 - [ ] digest を貼り直した。**rule 3 で閉じたなら、それが新しいイメージに対する期待される結果である**
       —— 待つか `days=0` かを人へ返し、無理に通さず、タグと digest のずれを残していない
-- [ ] ローカルの Go の入れ替えをユーザーへ依頼した（エージェントは install しない）
 - [ ] `go -C scripts mod tidy` + `make go-tidy-check`
 - [ ] （任意）依存の更新を `AskUserQuestion` で確認し、`go-cooldown-gate` の判定を報告した
 - [ ] `go-fmt-check` / `go-lint` / `go-test` / `versions-check` / `pin-images-check` を走らせ、
