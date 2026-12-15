@@ -7,12 +7,14 @@
 .PHONY: pin-mise-resolve ## mise.toml の min_version の mise 本体の版と配布物の sha256 を Dockerfile と setup-mise へ書く
 .PHONY: pin-mise-check ## Dockerfile と setup-mise の mise 本体の版と照合値が宣言どおりか検証（書き換えなし・CI/hook用）
 
+## コンテナを経由しない。コンテナの経路は起動の前にイメージを組み直し、その build はベースイメージの Go を mise.toml と
+## 照らすので、mise.toml の go を上げた後は照合で落ちて、写しを直す・照らすここまで届かない。
 versions-apply:
-	@$(call RUN_SCRIPT,versions,apply)
+	@$(call RUN_SCRIPT_HOST,versions,apply)
 
 versions-check:
-	@$(call RUN_SCRIPT,versions,check)
-	@$(call RUN_SCRIPT,versions,lock-check)
+	@$(call RUN_SCRIPT_HOST,versions,check)
+	@$(call RUN_SCRIPT_HOST,versions,lock-check)
 
 mise-lock:
 	@$(call RUN_SCRIPT_HOST,versions,lock)
