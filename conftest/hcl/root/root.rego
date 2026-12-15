@@ -282,7 +282,6 @@ deny contains msg if {
 	msg := "RT001 [宣言の形] data.root_decl.required_callers がオブジェクトではありません"
 }
 
-# 空の宣言は RT106 を黙って何も見なくする。
 deny contains msg if {
 	is_object(required)
 	count(required) == 0
@@ -296,7 +295,7 @@ deny contains msg if {
 	msg := sprintf("RT001 [宣言の形] required_callers.%s が、except（重複の無い env の名前の配列）だけを持つオブジェクトではありません", [u])
 }
 
-# identity root が呼ぶ usecase を、すべての workload root に求めると、RT103 と RT106 が同じ root を両側から落とす。
+# 二重宣言すると、同じ usecase の呼び出しを RT103 が禁じ、RT106 が求める。
 deny contains msg if {
 	is_object(required)
 	is_object(declared)
@@ -518,8 +517,7 @@ bound_env(t) := bound[usecase_of(t)] if is_object(bound)
 
 # --- すべての workload root が呼ぶ usecase（宣言 required_callers） ---
 #
-# 呼ぶ先は source の解決先で数えるので、module の名前もファイルも問わない。count・for_each を持つ呼び出しは、
-# 評価の後に0個になりうるので数えない。
+# count・for_each は、評価後に0個になりうるため、呼び出し件数とは別に検査する。
 
 required_roots(v) := {d | some d in roots; root_kind(d) == "workload"; not env_of(d) in {e | some e in v.except}}
 
@@ -548,7 +546,6 @@ deny contains msg if {
 	msg := sprintf("RT106 [求める呼び出し] %s の module.%s が usecases/%s を %s つきで呼びます。評価の後に0個になりうるので、無条件に呼ぶ", [c.path, c.name, u, a])
 }
 
-# except がすべての workload root を外すと、RT106 は何も見ない。
 deny contains msg if {
 	hcl.input_ok
 	is_object(required)
