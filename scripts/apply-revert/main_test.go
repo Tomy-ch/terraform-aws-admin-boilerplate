@@ -36,6 +36,10 @@ const (
 
 var errFake = xerrors.New("fake command failed")
 
+// worktreeMu は、worktree の add と remove を直列にする。並行する add は、作りかけか外しかけの兄弟の worktree の
+// commondir を読んで落ちる。
+var worktreeMu sync.Mutex
+
 // fakeExit は、終了コードを持つ失敗（*exec.ExitError の代わり）。
 type fakeExit struct{ code int }
 
@@ -64,13 +68,13 @@ func (f *fake) runner() runner {
 			}
 			return out, nil
 		}
+		if name == "git" && len(args) > 0 && args[0] == "worktree" {
+			worktreeMu.Lock()
+			defer worktreeMu.Unlock()
+		}
 		cmd := exec.CommandContext(context.Background(), name, args...)
 		cmd.Dir = f.dir
-		out, err := cmd.Output()
-		if err != nil {
-			return "", xerrors.Wrap(err, call)
-		}
-		return string(out), nil
+		return commandOutput(cmd)
 	}}
 }
 
@@ -642,8 +646,6 @@ func Test_touchesWorkflows(t *testing.T) {
 
 	h := newHistory(t)
 	r := (&fake{dir: h.dir}).runner()
-	// 並行する worktree add は、作りかけの他の worktree の commondir を読んで落ちることがある。
-	var worktreeMu sync.Mutex
 	worktree := func(t *testing.T, args ...string) {
 		t.Helper()
 		worktreeMu.Lock()
