@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/zclconf/go-cty/cty"
+
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -20,6 +22,13 @@ const (
 	opsVariablesFile = "variables.tf"
 	opsChatFile      = "internal/chat-slack/main.tf"
 	chatResource     = "aws_chatbot_slack_channel_configuration"
+	// opsEnvRoots は -usecase から見た env の root の親、opsEnvMainFile はその env の workload root で ops-notification を
+	// 呼ぶファイル。opsSource はその module の source、opsGlobalInput は us-east-1 の Topic を置くかの入力
+	// （ops-notification/ADR-0001 決定1。root-check の RT107 がリテラルの真偽値を求める）。
+	opsEnvRoots    = "../../env"
+	opsEnvMainFile = "main.tf"
+	opsSource      = "../../usecases/ops-notification"
+	opsGlobalInput = "notify_global_metric_alarms"
 )
 
 // opsTopic は、Chatbot が購読する Topic の1つ。
@@ -29,11 +38,16 @@ type opsTopic struct {
 }
 
 // opsShape は、ops-notification の Terraform から読む、手順が守るべき形。topics は provider の region の Topic、
-// us-east-1 の Topic の順。
+// env の root が us-east-1 の Topic を置くなら us-east-1 の Topic の順。
 type opsShape struct {
 	topics     []opsTopic
 	chat       string
 	chatRegion string
+	// usEast1Topic・usEast1Group は us-east-1 の Topic と心拍の schedule group の名前、placed は env の root がそれを置くか。
+	// 置かない env でも名前は出す（ops-us-east-1-retire が撤去の対象を名指す）。
+	usEast1Topic string
+	usEast1Group string
+	placed       bool
 }
 
 // readOpsShape は、-usecase の Terraform から、Topic と Chatbot の構成の名前と、Chatbot の API の region を読む。
@@ -63,6 +77,11 @@ func readOpsShape(o options) (opsShape, error) {
 		return opsShape{}, err
 	}
 
+	group, err := localItemString(body, "heartbeat_args", "us_east_1_name", ctx)
+	if err != nil {
+		return opsShape{}, err
+	}
+
 	chatBody, err := parseFile(o.readFile, path.Join(o.usecase, opsChatFile))
 	if err != nil {
 		return opsShape{}, err
@@ -78,11 +97,50 @@ func readOpsShape(o options) (opsShape, error) {
 		return opsShape{}, err
 	}
 
+	placed, err := readGlobalAlarms(o)
+	if err != nil {
+		return opsShape{}, err
+	}
+
+	topics := []opsTopic{{locals["topic_name"], o.region}}
+	if placed {
+		topics = append(topics, opsTopic{locals["us_east_1_topic_name"], usEast1Region})
+	}
+
 	return opsShape{
-		topics:     []opsTopic{{locals["topic_name"], o.region}, {locals["us_east_1_topic_name"], usEast1Region}},
-		chat:       chat,
-		chatRegion: region,
+		topics:       topics,
+		chat:         chat,
+		chatRegion:   region,
+		usEast1Topic: locals["us_east_1_topic_name"],
+		usEast1Group: group,
+		placed:       placed,
 	}, nil
+}
+
+// readGlobalAlarms は、-env の workload root が ops-notification に渡す notify_global_metric_alarms を読む。module が
+// ちょうど1つでないか、入力が無いかリテラルの真偽値でなければ errDeclShape。
+func readGlobalAlarms(o options) (bool, error) {
+	body, err := parseFile(o.readFile, path.Join(o.usecase, opsEnvRoots, o.env, opsEnvMainFile))
+	if err != nil {
+		return false, err
+	}
+
+	module, err := moduleBySource(body, opsSource)
+	if err != nil {
+		return false, err
+	}
+
+	attr, ok := module.Body.Attributes[opsGlobalInput]
+	if !ok {
+		return false, xerrors.Wrapf(errDeclShape, "env %s の module %s に %s がありません", o.env, module.Labels[0], opsGlobalInput)
+	}
+
+	v, d := attr.Expr.Value(nil)
+	if d.HasErrors() || v.Type() != cty.Bool || !v.IsKnown() || v.IsNull() {
+		return false, xerrors.Wrapf(errDeclShape, "env %s の module %s の %s がリテラルの真偽値ではありません", o.env, module.Labels[0], opsGlobalInput)
+	}
+
+	return v.True(), nil
 }
 
 // checkChatbotRole は、1 の前提: Chatbot の service-linked role が在る。

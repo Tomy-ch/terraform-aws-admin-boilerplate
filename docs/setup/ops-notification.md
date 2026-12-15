@@ -25,7 +25,7 @@ make setup-ops-notification-chatbot-role-check PROFILE=<そのアカウントの
 - アカウントの Chatbot に、通知先の Slack の workspace が認可されている
 - アカウントごとに、通知を受ける Slack の channel が1つある
 - env の値に、その workspace の ID（`T` で始まる）と channel の ID（`C` で始まる）が書かれている
-- 毎日 9時（Asia/Tokyo）の心拍が、その channel に2通届く。provider の region の Topic と us-east-1 の Topic から1通ずつで、title と本文の region で区別する（`usecases/ops-notification/internal/heartbeat/main.tf` の `schedule_expression`）
+- 毎日 9時（Asia/Tokyo）の心拍が、その channel に届く。provider の region の Topic から1通と、us-east-1 の Topic を置くアカウント（env の root が `notify_global_metric_alarms = true` を渡す。us-east-1 にしか出ない metric の alarm を持つ usecase を呼ぶ root だけ）では us-east-1 の Topic からも1通で、title と本文の region で区別する（`usecases/ops-notification/internal/heartbeat/main.tf` の `schedule_expression`）
 
 ## 3. 手順
 
@@ -64,7 +64,7 @@ v1.0.0 まで、メンバーのアカウントでも、同じ手順をそのア�
 
 ### 3.4 apply の後に確かめる
 
-1. apply の直後に、2つの Topic のそれぞれに Chatbot の購読が1つずつあることを確かめる。apply の成功は、Chatbot が Topic を購読したことを保証しない。購読は Chatbot の service-linked role が構成の作成と更新の中で作り、作れなかったときも構成の作成は成功で返る。次の入口が、provider の region の Topic と us-east-1 の Topic のそれぞれで、Chatbot の https の購読がちょうど1つであることを確かめる
+1. apply の直後に、置いた Topic のそれぞれに Chatbot の購読が1つずつあることを確かめる。apply の成功は、Chatbot が Topic を購読したことを保証しない。購読は Chatbot の service-linked role が構成の作成と更新の中で作り、作れなかったときも構成の作成は成功で返る。次の入口が、provider の region の Topic と、env の root が置くなら us-east-1 の Topic のそれぞれで、Chatbot の https の購読がちょうど1つであることを確かめる（置くかは env の root の `notify_global_metric_alarms` から読む）
 
    ```sh
    make setup-ops-notification-subscriptions-check PROFILE=<そのアカウントの profile> ENV=<env>
@@ -77,6 +77,25 @@ v1.0.0 まで、メンバーのアカウントでも、同じ手順をそのア�
    ```
 
    API で保存し直したときに Chatbot が購読し直すかは文書に無い。入口が購読を確かめられずに終わったときは、Amazon Q Developer in chat applications のコンソールで、構成 `<project>-<env>-ops-chat` の SNS topics からその Topic だけを外して保存し、もう一度足して保存する。そのあと 1 をやり直す
-3. 次の 9時（Asia/Tokyo）に、channel に心拍が2通届くことを確かめ、結果を Pull Request に書く。title の region が provider の region のものと `us-east-1` のものが1通ずつ来る
-4. 2通とも届かなければ、3.2 の認可と、3.3 の ID と招待を見直す
-5. 片方だけ届かなければ、届かない region の Topic・鍵・schedule を見る。手順は [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md) の「心拍が来なかったときに見るもの」
+3. 次の 9時（Asia/Tokyo）に、channel に、置いた Topic の数（1通か2通）の心拍が届くことを確かめ、結果を Pull Request に書く。title の region が provider の region のものと、us-east-1 の Topic を置くアカウントでは `us-east-1` のものが1通ずつ来る
+4. 1通も届かなければ、3.2 の認可と、3.3 の ID と招待を見直す
+5. 2通のうち片方だけ届かなければ、届かない region の Topic・鍵・schedule を見る。手順は [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md) の「心拍が来なかったときに見るもの」
+
+## 4. us-east-1 の Topic を置かなくなったアカウントの撤去
+
+us-east-1 の Topic・鍵・心拍は、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（[ops-notification/ADR-0001](../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md) 決定1）。置いていたアカウントが置かなくなると、CI の apply は us-east-1 の心拍の schedule と Chatbot の購読を消し、us-east-1 の Topic・Topic Policy・鍵・Key Policy・alias を、消さずに state から外す。CI の apply の role は鍵と Topic を消せない（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）。残った資源は、所有者が各アカウントの break-glass の role で消す。
+
+1. 対象のアカウントの workload root の CI の apply が済み、state から外れたことを確かめる。apply の結果の全文で、us-east-1 の Topic・鍵・Key Policy が `forget`、心拍の us-east-1 の schedule と schedule group が削除になっていることを見る
+2. 次の入口で、各アカウントの対象を読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる
+
+   ```sh
+   make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile> sandbox=<profile>"
+   ```
+
+   入口は、アカウントごとに次を確かめてから、us-east-1 の Topic と alias の有無と、鍵の状態を出す。どれかに外れれば、そのアカウントで止まる
+   - env の root が us-east-1 の Topic を置かない（`notify_global_metric_alarms = false`）
+   - 資格情報が、そのアカウントの `<project>-break-glass` の role のセッションである
+   - 資格情報のアカウントが、組織のメンバーアカウントの ID の一覧で env に当たるアカウントで、provider の region の Topic が在る
+   - CI の apply が済んでいる（心拍の us-east-1 の schedule group が無く、Chatbot の構成が us-east-1 の Topic を購読していない）
+3. 出た対象を確かめてから、同じ入口に `APPLY=1` を付けて打つ。アカウントごとに project の名前の入力を求め、us-east-1 の Topic の暗号化の鍵の削除を 30 日の待ちで予約し、Topic を消し、alias を消す。alias が Topic の鍵と別の鍵を指していれば、何も消さずに止まる。PROFILES の組に1つでも形の誤りがあれば、どのアカウントにも打たない。途中で止まれば、同じ入口をやり直す（鍵の予約を先に、alias を最後にするので、やり直しが残った Topic か alias から鍵を引ける。30 日の待ちを過ぎて鍵が消えた後のやり直しも、残った Topic と alias を消す）
+4. break-glass の role を使ったことを Pull Request に記録する。鍵は 30 日の後に消える。削除の待ちの間は課金されない

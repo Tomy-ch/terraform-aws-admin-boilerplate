@@ -28,8 +28,8 @@ var (
 
 // awsProfile は、aws に使わせる profile。静的な資格情報が環境に在るか、AWS_PROFILE が空なら、aws を起動せずに止める。
 func awsProfile(getenv func(string) string) (string, error) {
-	if found := awsenv.Found(getenv); len(found) > 0 {
-		return "", xerrors.Wrap(errStaticCredentials, strings.Join(found, "・"))
+	if err := noStaticCredentials(getenv); err != nil {
+		return "", err
 	}
 
 	profile := getenv("AWS_PROFILE")
@@ -38,6 +38,15 @@ func awsProfile(getenv func(string) string) (string, error) {
 	}
 
 	return profile, nil
+}
+
+// noStaticCredentials は、環境変数の静的な資格情報を拒む。
+func noStaticCredentials(getenv func(string) string) error {
+	if found := awsenv.Found(getenv); len(found) > 0 {
+		return xerrors.Wrap(errStaticCredentials, strings.Join(found, "・"))
+	}
+
+	return nil
 }
 
 // awsResult は、aws の1回の起動の結果。err は終了の失敗（*exec.ExitError）か起動の失敗。

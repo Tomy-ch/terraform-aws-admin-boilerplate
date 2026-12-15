@@ -49,6 +49,12 @@ variable "chat" {
   }
 }
 
+variable "notify_global_metric_alarms" {
+  description = "同じアカウントに、us-east-1 にしか出ない metric（Route 53 の DNSSEC など、global のサービスの metric）の alarm を置くか。true のとき、その alarm の通知先の Topic と鍵と心拍を置く。どの root が true にするかは、root が呼ぶ usecase から決まり、root-check（RT107）が照らす（ops-notification/ADR-0001 決定1）。"
+  type        = bool
+  nullable    = false
+}
+
 variable "permissions_boundary_arn" {
   description = "このユースケースが作る IAM role のすべてに付ける permissions boundary の customer managed policy の ARN。同じアカウントの policy にする。"
   type        = string

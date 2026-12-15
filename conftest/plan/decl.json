@@ -1348,7 +1348,43 @@
         "aws_iam_account_password_policy",
         "aws_ssoadmin_permission_set"
       ],
-      "allow": {},
+      "allow": {
+        "admin-workload": [
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
+        ],
+        "security-workload": [
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
+        ],
+        "log-archive-workload": [
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
+        ],
+        "dev-workload": [
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
+        ],
+        "stg-workload": [
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
+        ],
+        "prd-workload": [
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
+        ],
+        "sandbox-workload": [
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"},
+          {"address": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", "reason": "ops-notification の us-east-1 の Topic と鍵を、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（ops-notification/ADR-0001 決定1、所有者の決定 2026-12-15）。この root は持たないので、CI の apply は removed（destroy = false）で state から外すだけにし、資源は所有者が break-glass の role で消す（deployment-identity/ADR-0201 決定18）。適用の後に、この許可を外す"}
+        ]
+      },
       "shorten_allow": {}
     },
     "inline_arguments": {
@@ -1751,10 +1787,13 @@
       }
     },
     "ops_notification": {
-      "module": "module.ops_notification.",
-      "topic": "module.ops_notification.module.sns.aws_sns_topic.this",
-      "topic_policy": "module.ops_notification.module.sns.aws_sns_topic_policy.this",
-      "key_policy": "module.ops_notification.module.kms.aws_kms_key_policy.this",
+      "calls": {
+        "module.ops_notification.": { "us_east_1": true },
+        "module.ops_notification_without_global_alarms.": { "us_east_1": false }
+      },
+      "topic": "module.sns.aws_sns_topic.this",
+      "topic_policy": "module.sns.aws_sns_topic_policy.this",
+      "key_policy": "module.kms.aws_kms_key_policy.this",
       "publishers": [
         "budgets.amazonaws.com",
         "cloudwatch.amazonaws.com",
@@ -1762,28 +1801,28 @@
         "events.amazonaws.com"
       ],
       "us_east_1": {
-        "topic": "module.ops_notification.module.us_east_1_topic.aws_sns_topic.this",
-        "topic_policy": "module.ops_notification.module.us_east_1_topic.aws_sns_topic_policy.this",
-        "key": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this",
-        "alias": "module.ops_notification.module.us_east_1_topic.aws_kms_alias.this",
-        "key_policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this",
+        "topic": "module.us_east_1_alarm_topic[0].aws_sns_topic.this",
+        "topic_policy": "module.us_east_1_alarm_topic[0].aws_sns_topic_policy.this",
+        "key": "module.us_east_1_alarm_topic[0].aws_kms_key.this",
+        "alias": "module.us_east_1_alarm_topic[0].aws_kms_alias.this",
+        "key_policy": "module.us_east_1_alarm_topic[0].aws_kms_key_policy.this",
         "publishers": [
           "cloudwatch.amazonaws.com"
         ]
       },
       "heartbeat": {
-        "role": "module.ops_notification.module.heartbeat.aws_iam_role.this",
-        "policy": "module.ops_notification.module.heartbeat.aws_iam_role_policy.this",
-        "schedule_group": "module.ops_notification.module.heartbeat.aws_scheduler_schedule_group.this",
-        "schedule": "module.ops_notification.module.heartbeat.aws_scheduler_schedule.this",
-        "us_east_1_schedule_group": "module.ops_notification.module.heartbeat.aws_scheduler_schedule_group.us_east_1",
-        "us_east_1_schedule": "module.ops_notification.module.heartbeat.aws_scheduler_schedule.us_east_1"
+        "role": "module.heartbeat.aws_iam_role.this",
+        "policy": "module.heartbeat.aws_iam_role_policy.this",
+        "schedule_group": "module.heartbeat.aws_scheduler_schedule_group.this",
+        "schedule": "module.heartbeat.aws_scheduler_schedule.this",
+        "us_east_1_schedule_group": "module.heartbeat.aws_scheduler_schedule_group.us_east_1[0]",
+        "us_east_1_schedule": "module.heartbeat.aws_scheduler_schedule.us_east_1[0]"
       },
       "chat": {
-        "role": "module.ops_notification.module.chat.aws_iam_role.this",
-        "policy": "module.ops_notification.module.chat.aws_iam_policy.read",
-        "attachments": "module.ops_notification.module.chat.aws_iam_role_policy_attachments_exclusive.this",
-        "configuration": "module.ops_notification.module.chat.aws_chatbot_slack_channel_configuration.this",
+        "role": "module.chat.aws_iam_role.this",
+        "policy": "module.chat.aws_iam_policy.read",
+        "attachments": "module.chat.aws_iam_role_policy_attachments_exclusive.this",
+        "configuration": "module.chat.aws_chatbot_slack_channel_configuration.this",
         "read_actions": [
           "cloudwatch:DescribeAlarmHistory",
           "cloudwatch:DescribeAlarms",
@@ -1821,7 +1860,6 @@
       "log-archive-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
           {"target": "module.audit_evidence.module.archive.aws_s3_bucket.this", "policy": "module.audit_evidence.module.archive.aws_s3_bucket_policy.this"},
           {"target": "module.audit_evidence.module.config_landing[0].aws_s3_bucket.this", "policy": "module.audit_evidence.module.config_landing[0].aws_s3_bucket_policy.this"},
           {"target": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket.this", "policy": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_policy.this"},
@@ -1832,28 +1870,24 @@
       "dev-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
           {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
         ]
       },
       "stg-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
           {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
         ]
       },
       "prd-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
           {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
         ]
       },
       "sandbox-workload": {
         "resource_policies": [
           {"target": "module.ops_notification.module.kms.aws_kms_key.this", "policy": "module.ops_notification.module.kms.aws_kms_key_policy.this"},
-          {"target": "module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "policy": "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"},
           {"target": "module.image_registry.module.kms.aws_kms_key.this", "policy": "module.image_registry.module.kms.aws_kms_key_policy.this"}
         ]
       }
