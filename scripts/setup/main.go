@@ -951,12 +951,16 @@ func parseArgs(args []string) (options, entry, error) {
 		return options{}, entry{}, xerrors.Wrap(errUsage, err.Error())
 	}
 
+	// 空の値で渡された flag も、渡されたものとして数える。
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+
 	switch {
 	case fs.NArg() != 0:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "余分な引数があります")
 	case o.project == "", o.region == "" && !e.perProfile:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-project と -region は必須です")
-	case e.perProfile && (o.region != "" || o.env != ""):
+	case e.perProfile && (given["region"] || given["env"]):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "ops-us-east-1-retire は -region と -env を受けず、env と region を -profiles の env から決めます")
 	case e.perProfile != (o.profiles != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-profiles は ops-us-east-1-retire にだけ必ず渡します")

@@ -3,6 +3,8 @@ package main
 import (
 	"maps"
 	"path"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -388,6 +390,47 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 		assert.Contains(t, out.String(), "# 書き込む先: profile bg-dev、region "+testRegion)
 	})
 
+	t.Run("2組を、それぞれの env の region と profile で、並びの順に回る", func(t *testing.T) {
+		t.Parallel()
+
+		dev := retireWithProfile(retireWorld(t, nil), "bg-dev")
+		stg := retireWithProfile(retireWorld(t, nil), "bg-stg")
+		maps.Copy(dev.responses, stg.responses)
+		dev.responses[strings.Replace(accountIDsParam, testRegion, "eu-west-1", 1)+" --profile bg-stg"] = accountIDsOf(t, `{"dev":"111111111111","stg":"222222222222"}`)
+
+		files := retireFiles()
+		files[path.Join(testUsecase, opsEnvRoots, "stg", opsEnvMainFile)] = opsEnvMainTF("false")
+		files[path.Join(testUsecase, opsEnvRoots, "stg", "providers.tf")] = "provider \"aws\" {\n  region = \"eu-west-1\"\n}\n"
+
+		o := opsOptions(files)
+		o.apply, o.env, o.profiles = true, "", "dev=bg-dev stg=bg-stg"
+		term, _ := tty("tabp\ntabp\n")
+		err := retireOpsUsEast1All(o, retireClient(dev), term)
+
+		// stg の世界は dev のアカウントと名前で組まれているので、stg はアカウントの照合で止まる。dev を書き終えてから
+		// stg に進み、stg の client が stg の region と profile で起動したことを見る。
+		require.ErrorIs(t, err, errPrecondition)
+		assert.Equal(t, []string{retireSchedule + " --profile bg-dev", retireDelTopic + " --profile bg-dev", retireDelAlias + " --profile bg-dev"}, dev.writes())
+
+		var stgRegions []string
+
+		for _, c := range dev.calls {
+			if slices.Contains(c, "bg-stg") && !slices.Contains(c, "us-east-1") && !slices.Contains(c, "us-west-2") {
+				stgRegions = append(stgRegions, lastRegion(c))
+			}
+
+			if slices.Contains(c, "bg-dev") && op(c) == "sts get-caller-identity" {
+				assert.Equal(t, testRegion, lastRegion(c))
+			}
+		}
+
+		require.NotEmpty(t, stgRegions)
+
+		for _, r := range stgRegions {
+			assert.Equal(t, "eu-west-1", r)
+		}
+	})
+
 	t.Run("並びの組の形の誤りは、aws を起動する前に errUsage", func(t *testing.T) {
 		t.Parallel()
 
@@ -408,5 +451,34 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 		term, _ := tty("")
 		require.ErrorIs(t, retireOpsUsEast1All(o, retireClient(f), term), errDeclShape)
 		assert.Empty(t, f.calls)
+	})
+}
+
+func Test_parseArgs_retire(t *testing.T) {
+	t.Parallel()
+
+	base := []string{"ops-us-east-1-retire", "-project", "tabp", "-usecase", testUsecase, "-profiles", "dev=bg-dev"}
+
+	t.Run("-profiles だけで受ける", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := parseArgs(base)
+		require.NoError(t, err)
+	})
+
+	for _, extra := range [][]string{{"-region="}, {"-env="}, {"-region", testRegion}, {"-env", "dev"}} {
+		t.Run(strings.Join(extra, " ")+" を渡せば errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			_, _, err := parseArgs(append(slices.Clone(base), extra...))
+			require.ErrorIs(t, err, errUsage)
+		})
+	}
+
+	t.Run("-profiles が無ければ errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := parseArgs(base[:5])
+		require.ErrorIs(t, err, errUsage)
 	})
 }
