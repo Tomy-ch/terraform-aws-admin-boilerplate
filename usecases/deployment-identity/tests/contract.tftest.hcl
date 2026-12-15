@@ -58,8 +58,7 @@ run "outputs" {
     error_message = "5つの role の ARN が互いに異なっていません。"
   }
 
-  # ops-migrate の role の ARN は、名前の契約 `<project>-<env>-ci-ops-{plan,apply,verify}` で、log-archive の ops-ledger の書き手と
-  # 読み手が受ける（deployment-identity/ADR-0201 決定27）。
+  # log-archive の ops-ledger は、この出力から書き手と読み手の role ARN を受ける（deployment-identity/ADR-0201 決定27）。
   assert {
     condition = output.ops_role_arns == {
       plan   = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan"

@@ -56,9 +56,8 @@ module "service_linked_roles" {
 data "aws_partition" "current" {}
 data "aws_region" "current" {}
 
-# 段2 で、記録の鍵の完全な ARN を、記録の鍵の alias の ARN から引く（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0605
-# 決定10）。alias が無いか DescribeKey が拒まれれば data source のエラーで、返った鍵が log-archive のアカウントの有効な鍵でなければ
-# postcondition で、plan が止まる。
+# 段2の plan には、log-archive の記録鍵 alias が存在し、identity root の role にその alias 経由の `DescribeKey`
+# が許可されていることが必要（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0605 決定10）。
 data "aws_kms_key" "ops_ledger" {
   count = var.ops_ledger_key_lookup ? 1 : 0
 

@@ -475,7 +475,6 @@ test_violation_ecr_grant_outside_resource_boundary_or_other_shapes if {
 	}
 }
 
-# ops-migrate の role の記録の鍵の文（deployment-identity/ADR-0201 決定27）。
 ops_apply_address := "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_apply\"]"
 
 ops_plan_address := "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_plan\"]"
@@ -508,7 +507,6 @@ ops_manifest_key_user := object.union(ops_key_user, {
 	"Condition": object.union(ops_key_user.Condition, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": concat("", [ops_bucket, "/dev/*/manifest.json"])}}),
 })
 
-# ops_doc は、role の名前を持つ ops-migrate の role の inline policy。
 ops_doc(address, role, statements) := json.patch(fixture.doc("aws_iam_role_policy", address, "policy", {"Statement": statements}), [{"op": "add", "path": "/change/after/role", "value": role}])
 
 ops_apply_doc(statements) := ops_doc(ops_apply_address, "tabp-dev-ci-ops-apply", statements)
@@ -558,17 +556,13 @@ test_violation_ops_ledger_key_user_outside_its_shape if {
 		ops_context(ops_key_user, concat("", [ops_bucket, "/*"])),
 		ops_context(ops_key_user, "arn:aws:s3:::tabp-log-archive-audit-222222222222-ap-northeast-1-an/dev/*"),
 		ops_context(ops_key_user, concat("", [ops_bucket, "/*/manifest.json"])),
-		# 宣言の context と違う末尾（apply の文に manifest だけ）。
 		ops_context(ops_key_user, concat("", [ops_bucket, "/dev/*/manifest.json"])),
-		# 別の env の接頭辞。
 		ops_context(ops_key_user, concat("", [ops_bucket, "/stg/*"])),
 		ops_context(ops_key_user, concat("", [ops_bucket, "/dev-x/*"])),
-		# 別の project・アカウント・region の Bucket。
 		ops_context(ops_key_user, "arn:aws:s3:::other-log-archive-ops-ledger-222222222222-ap-northeast-1-an/dev/*"),
 		ops_context(ops_key_user, "arn:aws:s3:::tabp-log-archive-ops-ledger-333333333333-ap-northeast-1-an/dev/*"),
 		ops_context(ops_key_user, "arn:aws:s3:::tabp-log-archive-ops-ledger-222222222222-us-east-1-an/dev/*"),
 		ops_context(ops_key_user, "arn:aws-us-gov:s3:::tabp-log-archive-ops-ledger-222222222222-ap-northeast-1-an/dev/*"),
-		# 鍵の region と ViaService の region の食い違い。
 		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringEquals": {"kms:ViaService": "s3.us-east-1.amazonaws.com"}})}),
 		object.union(ops_key_user, {"Resource": "arn:aws:kms:us-east-1:222222222222:key/1234abcd-12ab-34cd-56ef-1234567890ab"}),
 		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringEquals": {"kms:ViaService": ["s3.ap-northeast-1.amazonaws.com"]}})}),
@@ -578,7 +572,6 @@ test_violation_ops_ledger_key_user_outside_its_shape if {
 }
 
 test_violation_ops_ledger_key_user_without_role_or_ledger_env if {
-	# role の名前が無いか形が違う。
 	every rc in [
 		fixture.doc("aws_iam_role_policy", ops_apply_address, "policy", {"Statement": [ops_key_user]}),
 		ops_doc(ops_apply_address, "tabp-dev-ci-apply", [ops_key_user]),
@@ -587,7 +580,6 @@ test_violation_ops_ledger_key_user_without_role_or_ledger_env if {
 		ops_violation(rc)
 	}
 
-	# 記録を置く env の宣言が無いか違う。
 	every r in [{"ledger_env": null}, {"ledger_env": "security"}, {"ledger_env": 1}] {
 		d := json.patch(data.policy_plan.deployment_identity, [{"op": "replace", "path": "/ops_roles", "value": r}])
 		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([ops_apply_doc([ops_key_user])]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as ops_users with data.policy_plan.deployment_identity as d
@@ -602,10 +594,8 @@ test_violation_ops_ledger_key_user_outside_declaration if {
 		ops_violation(rc)
 	}
 
-	# plan の文の暗号化コンテキストを manifest から env の接頭辞の全体へ広げれば外さない。
 	ops_violation(ops_doc(ops_plan_address, "tabp-dev-ci-ops-plan", [ops_context(ops_manifest_key_user, concat("", [ops_bucket, "/dev/*"]))]))
 
-	# 宣言の Action の組と違う文（plan の書き手の復号）は外さない。
 	ops_violation(ops_doc(ops_plan_address, "tabp-dev-ci-ops-plan", [ops_key_user]))
 }
 

@@ -57,8 +57,7 @@ func fixture(entries ...[3]string) string {
 	return b.String()
 }
 
-// allEntries は登録簿のすべての種別の入口を組む。root の種類の種別は env の identity と workload、use case を対象とする
-// 種別は、対象の env（限らなければ env）の use case uc-x、env を対象とする種別は env。
+// allEntries は登録簿のすべての種別の入口を組む。
 func allEntries(env string) [][3]string {
 	var out [][3]string
 	for _, k := range Kinds() {

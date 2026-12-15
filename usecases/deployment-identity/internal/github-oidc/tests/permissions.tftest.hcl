@@ -4388,7 +4388,6 @@ run "policy_length_image_registry_max" {
     error_message = "論理名の上限の境界で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 
-  # apply の role は頁を含めて10枚、plan の role は5枚、apply-identity の role は manage-3 を含めて6枚（決定17・21）。
   assert {
     condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 6]
     error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・6 ではありません。"
@@ -4741,7 +4740,6 @@ run "policy_length_image_registry_aws_max" {
     error_message = "論理名の上限の境界で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 
-  # apply の role は頁を含めて10枚、plan の role は5枚、apply-identity の role は manage-3 を含めて6枚（決定17・21）。
   assert {
     condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 6]
     error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・6 ではありません。"
@@ -7988,8 +7986,6 @@ run "image_registry_in_sandbox" {
   }
 
 
-  # 核の CI の role の管理は、読み取りの5つの Action と書き込みの9つの Action の和を、11の role の完全な ARN に1文で持つ
-  # （Resource が同じ2文をまとめた形。決定21）。plan の role は読み取りの文を別に持つ。
   assert {
     condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st if contains(["ManageCiRoles", "ReadCiRoles"], st.Sid)] == [{
       Sid      = "ManageCiRoles"
@@ -8635,8 +8631,6 @@ run "storage_permissions_in_sandbox" {
     error_message = "sandbox の apply か apply-identity の role の文書が、audit-evidence の role の名前（tabp-sandbox-audit-）を名指しています。"
   }
 
-  # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、apply と plan の role への分は manage の policy に、
-  # 検証の role への分は manage-3 に置く（決定21）。
   assert {
     condition = jsonencode([
       sort([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),

@@ -299,8 +299,8 @@ func printSummaries(out io.Writer, lines []manifestLine) error {
 	return nil
 }
 
-// checkRegions は、regions のすべてが、ops の role の region の Deny と同じ集合（deployment-identity/ADR-0201 決定27）に在る
-// ことを確かめます。集合の外を manifest に置くと、照合の LookupEvents がその Deny に当たる。
+// checkRegions は照合時の `LookupEvents` が ops role のリージョン Deny に当たらないよう、manifest
+// のリージョンを制限する（deployment-identity/ADR-0201 決定27）。
 func checkRegions(workdir string, f planFlags, regions []string) error {
 	if f.AllowedRegionsFile == "" {
 		return xerrors.Wrap(errUsage, "-allowed-regions-file がありません")

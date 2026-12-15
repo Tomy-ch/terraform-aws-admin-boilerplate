@@ -22,15 +22,14 @@ const (
 	// OpsStageLocal は、identity root が記録の鍵を引くか（段2 なら true）の local の名前。
 	OpsStageLocal = "ops_ledger_key_lookup"
 	// LedgerEnv は、記録の Bucket と鍵を置く env。
-	LedgerEnv = "log-archive"
-	// opsStageModule は、identity root で段を受け取る module の名前。
+	LedgerEnv      = "log-archive"
 	opsStageModule = "deployment_identity"
 )
 
 var (
-	// ErrStageParse は identity root の段を読めない場合のエラー。
+	// ErrStageParse は段を読めないエラー。
 	ErrStageParse = xerrors.New("identity root の ops-migrate の段を解釈できません")
-	// ErrStage は identity root の段が登録簿の拒否を確かめ始める時点と合わない場合のエラー。
+	// ErrStage は段が登録簿と合わないエラー。
 	ErrStage = xerrors.New("identity root の ops-migrate の段が登録簿と一致しません")
 )
 

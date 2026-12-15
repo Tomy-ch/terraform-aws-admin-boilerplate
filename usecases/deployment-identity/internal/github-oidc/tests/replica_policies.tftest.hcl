@@ -1170,8 +1170,6 @@ run "replica_policies_in_sandbox" {
     error_message = "器の managed policy の付け外しが、複製の channel role に、複製の読み取りの policy だけを、全拒否の boundary の条件で付ける1文ではありません。"
   }
 
-  # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、apply と plan の role への分は manage の policy に、
-  # 検証の role への分は manage-3 に置く（決定21）。
   assert {
     condition = jsonencode([
       sort([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),

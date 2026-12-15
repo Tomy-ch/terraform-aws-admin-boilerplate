@@ -57,7 +57,6 @@ role(k, env) := {
 
 policy(k, statements) := policy_in(k, "dev", statements)
 
-# policy_in は、env の role（role(k, env) の名前）に付く inline policy。
 policy_in(k, env, statements) := json.patch(
 	fixture.doc("aws_iam_role_policy", sprintf("%saws_iam_role_policy.this[\"%s\"]", [gh, k]), "policy", {"Version": "2012-10-17", "Statement": statements}),
 	[{"op": "add", "path": "/change/after/role", "value": sprintf("tabp-%s-ci-%s", [env, replace(k, "_", "-")])}],
@@ -71,7 +70,6 @@ exclusive_in(k, env, arns) := {
 	"change": {"actions": ["create"], "after": {"role_name": sprintf("tabp-%s-ci-%s", [env, replace(k, "_", "-")]), "policy_arns": arns}, "after_unknown": {}},
 }
 
-# statements は role の key から文の並びへ。
 input_of(env, statements) := fixture.plan([rc |
 	some k in ["ops_plan", "ops_apply", "ops_verify"]
 	some rc in [role(k, env), policy_in(k, env, statements[k]), exclusive_in(k, env, [])]
@@ -201,11 +199,9 @@ test_violation_exclusive_missing_or_duplicated if {
 	]
 	fixture.has("[PLAN-OPS-06] ops-migrate の role module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_verify\"] を名指す aws_iam_role_policy_attachments_exclusive が、ちょうど1つではありません（0 件）", p.deny) with input as fixture.plan(others)
 
-	# 別の address でも、同じ role を名指す2つ目は落とす。
 	second := object.union(exclusive("ops_plan", []), {"address": "module.x.aws_iam_role_policy_attachments_exclusive.other"})
 	fixture.has("[PLAN-OPS-06] ops-migrate の role module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_plan\"] を名指す", p.deny) with input as array.concat(input_of("dev", dev_statements), fixture.plan([second]))
 
-	# 削除だけで置き換えの無い排他は数えない。
 	deleted := object.union(exclusive("ops_apply", []), {"change": {"actions": ["delete"], "after": null, "after_unknown": {}}})
 	removed := [rc |
 		some rc in input_of("dev", dev_statements)[0].contents.resource_changes
@@ -252,7 +248,6 @@ test_pass_reads_in_read_only_roles if {
 	count(p.deny) == 0 with input as input_of("dev", ss) with data.policy_plan as with_ops_roles(declared)
 }
 
-# fix_deny は、region の Deny に Action を足す。
 fix_deny(x, a) := object.union(x, {"Action": array.concat(x.Action, [a])}) if x.Sid == "DenyOpsOutsideRegions"
 
 fix_deny(x, _) := x if x.Sid != "DenyOpsOutsideRegions"

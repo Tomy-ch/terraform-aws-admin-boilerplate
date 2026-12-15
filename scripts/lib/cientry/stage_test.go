@@ -98,7 +98,6 @@ func TestOpsStageRepo(t *testing.T) {
 
 		t.Run("記録を置く env の root が段を持てば弾く", func(t *testing.T) {
 			t.Parallel()
-			// module は段を受け取らず、local だけが違反する。
 			_, err := OpsStageRepo(write(t, map[string]string{"dev": off, LedgerEnv: "locals {\n  ops_ledger_key_lookup = false\n}\nmodule \"deployment_identity\" {}\n"}))
 			require.ErrorIs(t, err, ErrStageParse)
 			assert.Contains(t, err.Error(), "記録を置く env の identity root は ops_ledger_key_lookup を持ちません")
@@ -151,7 +150,6 @@ func TestOpsStageRepo(t *testing.T) {
 
 		t.Run("段を読めなければ弾く", func(t *testing.T) {
 			t.Parallel()
-			// 配線は正しく、local の値だけが違反する。
 			_, err := OpsStageRepo(write(t, map[string]string{"dev": "locals {\n  ops_ledger_key_lookup = 1\n}\n" + wiring}))
 			require.ErrorIs(t, err, ErrStageParse)
 			assert.Contains(t, err.Error(), "true か false のリテラルではありません")

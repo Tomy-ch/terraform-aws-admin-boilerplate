@@ -94,7 +94,6 @@ base_roles := {
 	},
 }
 
-# ops-migrate の3つの role は、権限の全体を inline policy に置く（deployment-identity/ADR-0201 決定27）。
 ops_roles := {k: {"inline": object.get(r, "policy", ""), "managed": []} |
 	some k, r in object.get(object.get(di, "ops_roles", {}), "roles", {})
 	is_object(r)

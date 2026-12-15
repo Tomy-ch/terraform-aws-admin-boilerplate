@@ -1060,8 +1060,6 @@ test_pass_other_ec2_reads_not_checked if {
 	count(region11(messages_for(vpc_world([{"Effect": "Allow", "Action": "ec2:DescribeRegions", "Resource": "*"}], []), di, regions))) == 0
 }
 
-# ops-migrate の role の region の Deny は、既定で有効な集合で限る（deployment-identity/ADR-0201 決定27）。3つの role の address を
-# それぞれ確かめる。
 ops_doc(k, deny_regions) := fixture.doc("aws_iam_role_policy", sprintf("module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"%s\"]", [k]), "policy", {"Statement": [
 	{"Sid": "LookupTrailEvents", "Effect": "Allow", "Action": "cloudtrail:LookupEvents", "Resource": "*"},
 	region_deny(["cloudtrail:LookupEvents"], deny_regions),

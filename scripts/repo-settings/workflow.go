@@ -38,8 +38,6 @@ func isUsecaseSuffix(suffix string) bool {
 	})
 }
 
-// isEnvRoleSuffix は、root も use case も持たず env を対象とする種別（ops-migrate の入口）の role の environment の
-// 接尾辞かを返します。
 func isEnvRoleSuffix(suffix string) bool {
 	return slices.ContainsFunc(cientry.Kinds(), func(k cientry.Kind) bool {
 		return k.EnvOnly() && suffix == "-"+k.EnvRole

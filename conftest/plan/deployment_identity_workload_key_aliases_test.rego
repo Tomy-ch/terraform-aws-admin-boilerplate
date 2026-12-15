@@ -460,7 +460,6 @@ test_pass_same_address_in_two_files_counted_per_file if {
 	not fixture.has("[PLAN-WLKEYALIAS-04]", msgs)
 }
 
-# log-archive の ops-ledger の2本の鍵の alias は、workload-3 の1文が、その2つの完全な ARN だけに持つ（deployment-identity/ADR-0201 決定27）。
 ops_ledger_aliases := {"Sid": "ManageOpsLedgerKeyAliases", "Effect": "Allow", "Action": alias_actions, "Resource": [alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger"), alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger-access-log")]}
 
 test_pass_ops_ledger_aliases_in_log_archive_workload_3 if {

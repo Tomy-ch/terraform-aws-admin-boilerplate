@@ -1,4 +1,3 @@
-# ops-migrate の3つの role（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0606 決定12・17）。
 mock_provider "aws" {
   # attachment の policy_arn は ARN の形を検証するので、mock の policy の ARN を ARN の形にする。
   mock_resource "aws_iam_policy" {
@@ -50,8 +49,7 @@ variables {
   ]
 }
 
-# 信頼条件は、env ごとの environment `<env>-ops-{plan,apply,verify}` に限る（決定27、repository-wide/ADR-0606 決定12）。provider の
-# ARN は plan では決まらないので、mock の apply で確かめる。
+# provider の ARN が plan では決まらないため、信頼条件は mock の apply で確かめる。
 run "ops_roles_trust_and_attachments" {
   command = apply
 
@@ -79,19 +77,17 @@ run "ops_roles_trust_and_attachments" {
     error_message = "ops-migrate の role の名前・セッションの上限・信頼条件が、tabp-dev-ci-ops-{plan,apply,verify} と environment dev-ops-{plan,apply,verify} の1文になっていません。"
   }
 
-  # 権限の全体を inline policy に置き、managed policy を付けない（決定21）。
   assert {
     condition     = [for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [0, 0, 0] && [for k in ["ops_plan", "ops_apply", "ops_verify"] : aws_iam_role_policies_exclusive.this[k].policy_names] == [toset(["ops_plan"]), toset(["ops_apply"]), toset(["ops_verify"])]
     error_message = "ops-migrate の role に managed policy が付くか、inline policy がその role の1つだけではありません。"
   }
-  # inline policy の名前と付与先。文書が正しくても、別の役割の role に付けば権限が入れ替わる。
+  # 文書が正しくても、別の役割の role に付けば権限が入れ替わる。
   assert {
     condition     = { for k in ["ops_plan", "ops_apply", "ops_verify"] : k => [aws_iam_role_policy.this[k].name, aws_iam_role_policy.this[k].role] } == { for k, e in { ops_plan = "ops-plan", ops_apply = "ops-apply", ops_verify = "ops-verify" } : k => [k, "tabp-dev-ci-${e}"] }
     error_message = "ops-migrate の inline policy の名前か付与先の role が、同じ役割の ops_{plan,apply,verify} と tabp-dev-ci-ops-{plan,apply,verify} になっていません。"
   }
 }
 
-# 段2（記録の鍵の ARN を受けた）の log-archive の外の env。鍵の文は完全な ARN を名指し、S3 を経た自分の env の接頭辞の暗号化に限る。
 run "ops_policies_with_ledger_key" {
   command = plan
 
@@ -160,8 +156,7 @@ run "ops_policies_with_ledger_key" {
     error_message = "ops-verify の role の文が、自分の env の記録の版での読み取りと一覧・記録の鍵の復号・LookupEvents・region の Deny になっていません。"
   }
 
-  # identity root が記録の鍵の ARN を alias の ARN から引くための DescribeKey（決定27）。apply-identity は manage に、plan は
-  # workload-read-2 の DescribeLogArchiveKeys に持つ。
+  # identity root が記録の鍵を alias から解決するための `DescribeKey`（決定27）。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s if s.Sid == "DescribeOpsLedgerKey"] == [{
       Sid       = "DescribeOpsLedgerKey"
@@ -175,7 +170,6 @@ run "ops_policies_with_ledger_key" {
     error_message = "apply-identity の manage か plan の workload-read-2 に、記録の鍵の alias に限った log-archive の鍵の DescribeKey がありません。"
   }
 
-  # ops-migrate の role は AWS の書き込みの操作と、記録先・鍵・trail・IAM を変える Action を持たない（決定27、repository-wide/ADR-0606 決定12）。
   assert {
     condition = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : alltrue([
       for st in jsondecode(aws_iam_role_policy.this[k].policy).Statement : st.Effect == "Deny" || alltrue([
@@ -186,7 +180,7 @@ run "ops_policies_with_ledger_key" {
   }
 }
 
-# 段1（記録の鍵の ARN をまだ受けない）。鍵の文を置かず、記録の書き込みは AccessDenied で止まる（安全側）。
+# 段1では記録の書き込みが `AccessDenied` で止まる。
 run "ops_policies_without_ledger_key" {
   command = plan
 
@@ -262,7 +256,7 @@ run "ops_policies_in_log_archive" {
   }
 }
 
-# 記録のアカウントを受けない（管理アカウントの立ち上げの初め）。記録の文を置かず、region の Deny は残す（決定27）。
+# 管理アカウントの初回ブートストラップでは、記録先アカウント ID を渡さない（決定27）。
 run "ops_policies_without_log_archive" {
   command = plan
 
@@ -298,7 +292,6 @@ run "ops_policies_without_log_archive" {
   }
 }
 
-# us-east-1 の provider では、S3 の ViaService と読み取りの region が us-east-1 の1つになる。
 run "ops_policies_in_us_east_1" {
   command = plan
 
@@ -324,7 +317,6 @@ run "ops_policies_in_us_east_1" {
   }
 }
 
-# repository-wide/ADR-0209 の集合を持たない partition では、region の Deny は provider の region だけを許す。
 run "ops_policies_in_aws_cn" {
   command = plan
 
@@ -411,7 +403,6 @@ run "rejects_ledger_key_in_log_archive" {
   expect_failures = [aws_iam_role_policy.this]
 }
 
-# 記録のアカウントと鍵の ARN が揃っていても、log-archive の role は IAM の鍵の文を持てない（env だけが違反する）。
 run "rejects_ledger_key_in_log_archive_with_matching_account" {
   command = plan
 
@@ -426,8 +417,7 @@ run "rejects_ledger_key_in_log_archive_with_matching_account" {
   expect_failures = [aws_iam_role_policy.this]
 }
 
-# ops-migrate の role の inline policy を、入力の境界（33文字の project、最も長い partition と region、記録の鍵を受けた段2）で、
-# 決定21 の 90%（9,216 文字）に収める。
+# project、partition、リージョンの長さが境界になる入力を組み合わせ、記録鍵を使う段2で測る。
 run "ops_policy_length" {
   command = apply
 

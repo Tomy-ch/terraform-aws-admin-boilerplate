@@ -1047,7 +1047,6 @@ audit_bucket(r, kind) if {
 	regex.match(sprintf(`^arn:%s:s3:::%s-audit-%s%s-%s-an$`, [partition, name_prefix, kind, account, provider_region]), r)
 }
 
-# ops-migrate の記録の Bucket は log-archive の instance にだけ在る（deployment-identity/ADR-0201 決定27）。
 ops_ledger_bucket(r) if {
 	sprintf("%v", [lib.instance_env]) == "log-archive"
 	r == sprintf("arn:%s:s3:::%s-ops-ledger-%s-%s-an", [partition, name_prefix, account, provider_region])

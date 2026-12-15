@@ -28,14 +28,13 @@ const Makefile = ".makefiles/terraform/operation/ci.mk"
 
 // 種別の名前。
 const (
-	Plan    = "plan"
-	Apply   = "apply"
-	Unlock  = "unlock"
-	Hold    = "hold"
-	Drift   = "drift"
-	Test    = "test"
-	Cleanup = "cleanup"
-	// ops-migrate の plan・apply・verify（ADR-0606 決定12）。
+	Plan      = "plan"
+	Apply     = "apply"
+	Unlock    = "unlock"
+	Hold      = "hold"
+	Drift     = "drift"
+	Test      = "test"
+	Cleanup   = "cleanup"
 	OpsPlan   = "opsplan"
 	OpsApply  = "opsapply"
 	OpsVerify = "opsverify"
@@ -87,12 +86,11 @@ const (
 // DenyStage は、plan の job が、種別の role の assume の拒否を確かめ始める時点です（[DeniedRoles]）。
 type DenyStage int
 
-// 拒否を確かめ始める時点。
 const (
 	// DeniedAlways は、role を作る identity root の段によらず確かめる。
 	DeniedAlways DenyStage = iota
-	// DeniedAfterStage2 は、ops-migrate の role を作る identity root が段2（`ops_ledger_key_lookup = true`。
-	// deployment-identity/ADR-0201 決定27）に入ってから確かめる。段1 では、role をまだ作っていないアカウントがある。
+	// DeniedAfterStage2 は、identity root が段2（`ops_ledger_key_lookup = true`）に入ってから拒否を確かめる
+	// （deployment-identity/ADR-0201 決定27）。
 	DeniedAfterStage2
 )
 
@@ -261,7 +259,6 @@ func (r registry) reservedEnv(env string) bool {
 	})
 }
 
-// reservedEnvWords は、roles のうち末尾が別の role と同じ role の、その前の部分を、重複を除いて返します。
 func reservedEnvWords(roles []string) []string {
 	var out []string
 	for _, a := range roles {
@@ -326,8 +323,7 @@ var std = func() registry {
 		// 決定16）。terraform を呼ばない。
 		Kind{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch},
 			UsecaseRole: "cleanup", Envs: []string{"sandbox"}},
-		// Terraform の外の AWS の書き込みの plan・apply・照合（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定27）。
-		// terraform を呼ばず、資格情報は ops-migrate が引き受ける。
+		// 資格情報は ops-migrate が引き受ける（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定27）。
 		Kind{Name: OpsPlan, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch},
 			EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAfterStage2},
 		Kind{Name: OpsApply, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch},
@@ -514,10 +510,8 @@ func (r registry) opsRoles() []string {
 	return r.rolesFor(func(k Kind) bool { return slices.Contains(opsKinds, k.Name) })
 }
 
-// DeniedRoles は、env の role（[RolesFor]）から、pull_request で起動する種別が取る role と、拒否を確かめ始める時点が
-// まだ来ていない種別（[DeniedAfterStage2]）の role を除いたものを、重複を除いて登録簿の順で返します。plan の job は、
-// 同じ OIDC token でこれらの assume がすべて拒否されることを確かめます（.github/workflows/README.md の plan の job）。
-// env に作らない role は、assume が拒否されても何も確かめないので含めません。
+// DeniedRoles は、plan job が同じ OIDC token で assume の拒否を確かめる role を返します。env に作らない role は、
+// 拒否を確認しても信頼条件を検証できないため含めません。
 func DeniedRoles(env string) []string {
 	return std.deniedRoles(env)
 }

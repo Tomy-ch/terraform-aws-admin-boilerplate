@@ -185,13 +185,8 @@ cross_account_key_reader(r, s) if {
 	regex.match(`^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]/[^*?$\{\}]+/\*$`, s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
 }
 
-# ops-migrate の role の記録の鍵の文（deployment-identity/ADR-0201 決定27）は、log-archive の記録の鍵の Key Policy に名指された role の、
-# 名指しの写しなので外す（ADR-0301 決定12 の但し書き）。宣言（ops_ledger_key_users）の address と Sid に一致し、Action は宣言の組、
-# Resource は wildcard の無い鍵の ARN 1つ、Not* 無し。Condition は StringEquals の kms:ViaService と StringLike の
-# kms:EncryptionContext:aws:s3:arn だけで、どちらも期待の値と一致する。期待の値は、鍵の ARN の partition・region・アカウントと、文を持つ
-# inline policy の role の名前（`<project>-<env>-ci-ops-<役割>`）の project と env と、記録を置く env（deployment_identity.ops_roles の
-# ledger_env）と、宣言の context（env の接頭辞の下の object の key の pattern）から組む: ViaService は `s3.<region>.amazonaws.com`、
-# 暗号化コンテキストは `<記録の Bucket の ARN>/<env>/<context>`。instance ごとの文は、宣言の address を instance の接頭辞へ付け替えて読む。
+# log-archive の記録鍵の Key Policy が名指す role への同じ鍵の許可を、ADR-0301 決定12の但し書きに従い `PLAN-IAM-04`
+# の対象外とする。
 ops_ledger_key_users contains [lib.rebase(d.address, i), d.sid, {a | some a in d.actions}, d.context] if {
 	v := object.get(data.policy_plan, "ops_ledger_key_users", [])
 	is_array(v)

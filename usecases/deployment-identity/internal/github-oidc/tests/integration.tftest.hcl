@@ -562,8 +562,6 @@ run "policy_length_sandbox" {
     error_message = "境界の入力で、複製の role の boundary が 6,144 文字を超えています。"
   }
 
-  # 付与の文を manage と manage-3 の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。記録の鍵の DescribeKey と
-  # ops-migrate の3つの role を含めて測る。
   assert {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_role_policy.this["plan"].policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529 && length(aws_iam_policy.manage_3[0].policy) <= 5529 && strcontains(aws_iam_policy.manage.policy, "DescribeOpsLedgerKey") && strcontains(aws_iam_role_policy.apply_identity.policy, "-ci-ops-verify")
     error_message = "境界の入力で、sandbox の apply-identity か plan の inline policy が 9,216 文字か、manage か manage-3 の policy が 5,529 文字（決定21 の 90%）を超えるか、測る文書に記録の鍵の DescribeKey か ops-migrate の role がありません: inline=${length(aws_iam_role_policy.apply_identity.policy)} plan=${length(aws_iam_role_policy.this["plan"].policy)} manage=${length(aws_iam_policy.manage.policy)} manage-3=${length(aws_iam_policy.manage_3[0].policy)}"
@@ -645,8 +643,6 @@ run "policy_length_sandbox_aws" {
     error_message = "aws の partition の境界の入力で、検証の role の inline policy が us-east-1 の鍵の読み取りを持たないか、10,240 文字を超えています。"
   }
 
-  # 付与の文を manage と manage-3 の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。記録の鍵の DescribeKey と
-  # ops-migrate の3つの role を含めて測る。
   assert {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_role_policy.this["plan"].policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529 && length(aws_iam_policy.manage_3[0].policy) <= 5529 && strcontains(aws_iam_policy.manage.policy, "DescribeOpsLedgerKey") && strcontains(aws_iam_role_policy.apply_identity.policy, "-ci-ops-verify")
     error_message = "境界の入力で、sandbox の apply-identity か plan の inline policy が 9,216 文字か、manage か manage-3 の policy が 5,529 文字（決定21 の 90%）を超えるか、測る文書に記録の鍵の DescribeKey か ops-migrate の role がありません: inline=${length(aws_iam_role_policy.apply_identity.policy)} plan=${length(aws_iam_role_policy.this["plan"].policy)} manage=${length(aws_iam_policy.manage.policy)} manage-3=${length(aws_iam_policy.manage_3[0].policy)}"

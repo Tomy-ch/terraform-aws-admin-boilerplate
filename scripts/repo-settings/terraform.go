@@ -256,8 +256,7 @@ func identityBase(name string) (string, bool) {
 	return base, ok
 }
 
-// splitIdentity は、environment 名を env と identitySuffixes の接尾辞に分けます。切り方は登録簿の
-// cientry.SplitEnvironment に従う（長い role から当て、予約した末尾の env を読まない）。
+// splitIdentity は、`cientry.SplitEnvironment` が分けた role を `-<role>` の接尾辞として返す。
 func splitIdentity(name string) (string, string, bool) {
 	base, role, ok := cientry.SplitEnvironment(name)
 	if !ok {

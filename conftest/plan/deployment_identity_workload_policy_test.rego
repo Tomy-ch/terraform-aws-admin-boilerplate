@@ -2375,8 +2375,6 @@ test_violation_action_and_not_action_allow_on_apply_role if {
 	not fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が sns:deletetopic", [workload_address]), msgs)
 }
 
-# --- ops-migrate の記録の Bucket（deployment-identity/ADR-0201 決定27） ---
-
 ops_ledger_bucket := "arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an"
 
 ops_ledger_statements := [

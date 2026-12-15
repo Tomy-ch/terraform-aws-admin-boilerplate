@@ -2856,7 +2856,7 @@ locals {
     ], local.baseline_region_deny.apply, local.finding_export_region_deny.apply, local.macie_region_deny.apply)
 
     apply_identity = concat(
-      # 3つの Bucket の一覧（ListBuckets）は、Resource が同じなので設定の読み取りと1文にまとめる（核の長さを抑える。決定21）。
+      # 同じ Resource を使う読み取り操作を1文にまとめ、inline policy の文字数を抑える（決定21）。
       [{ Sid = "ReadBucketConfiguration", Effect = "Allow", Action = concat(["s3:ListBucket"], local.bucket_read_actions), Resource = local.bucket_arns }],
       [
         { Sid = "WriteIdentityState", Effect = "Allow", Action = ["s3:GetObject", "s3:PutObject"], Resource = local.identity_state_key },

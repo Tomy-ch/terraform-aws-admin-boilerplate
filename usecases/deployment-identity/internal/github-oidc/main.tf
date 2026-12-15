@@ -30,10 +30,9 @@ locals {
     cleanup         = { name = "${var.name_prefix}-ci-cleanup", environment = "${var.env}-cleanup", envs = ["sandbox"] }
     # Config の検証の role（deployment-identity/ADR-0201 決定25）。
     integration_config = { name = "${var.name_prefix}-ci-integration-config", environment = "${var.env}-integration-config", envs = ["sandbox"] }
-    # ops-migrate の plan・apply・照合の role（deployment-identity/ADR-0201 決定27）。
-    ops_plan   = { name = "${var.name_prefix}-ci-ops-plan", environment = "${var.env}-ops-plan" }
-    ops_apply  = { name = "${var.name_prefix}-ci-ops-apply", environment = "${var.env}-ops-apply" }
-    ops_verify = { name = "${var.name_prefix}-ci-ops-verify", environment = "${var.env}-ops-verify" }
+    ops_plan           = { name = "${var.name_prefix}-ci-ops-plan", environment = "${var.env}-ops-plan" }
+    ops_apply          = { name = "${var.name_prefix}-ci-ops-apply", environment = "${var.env}-ops-apply" }
+    ops_verify         = { name = "${var.name_prefix}-ci-ops-verify", environment = "${var.env}-ops-verify" }
   }
 
   # envs を持つ役割は、その env でだけ作る（deployment-identity/ADR-0001 決定1、ADR-0201 決定23-25）。
@@ -807,7 +806,7 @@ resource "aws_iam_role_policy_attachment" "plan_governance_read_2" {
   policy_arn = aws_iam_policy.governance_read_2[0].arn
 }
 
-# 常駐を守る Deny（inline policy）が入ってから、Allow の頁を付ける。付与の権限は manage-3 が持つ。
+# Allow の頁を付ける前に、常駐リソースを守る inline Deny を有効にする。
 resource "aws_iam_role_policy_attachment" "replica" {
   for_each = aws_iam_policy.replica
 

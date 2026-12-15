@@ -1,5 +1,3 @@
-# ops-migrate の role の段と記録の鍵の読み（deployment-identity/ADR-0201 決定27）。段2 は記録の鍵の alias の ARN から鍵を引き、
-# 返った鍵が log-archive のアカウントの有効な鍵でなければ plan で止まる。段1 は鍵を引かず、鍵の文を置かない。
 mock_provider "aws" {
   # attachment の policy_arn は ARN の形を検証するので、mock の policy の ARN を ARN の形にする。
   mock_resource "aws_iam_policy" {

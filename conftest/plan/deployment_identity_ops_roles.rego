@@ -1,8 +1,5 @@
-# deployment-identity の ops-migrate の3つの role（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0606 決定12・17。
-# conftest/plan/README.md の plan.deployment_identity_ops_roles）。role ごとの Allow の Action の閉じた集合、記録の Bucket の
-# 自分の env の接頭辞、記録を置く env の IAM の鍵の文の不在、LookupEvents の単独の文、region の Deny、managed policy の不在、plan と
-# 照合の role の書き込みの不在を見る。
-# env は role の名前（`<project>-<env>-ci-ops-<role>`）から読む。
+# deployment-identity の ops-migrate の3つの role（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0606
+# 決定12・17）。検査の一覧は `conftest/plan/README.md` の `plan.deployment_identity_ops_roles` を参照。
 package plan.deployment_identity_ops_roles
 
 import data.plan.lib
@@ -83,7 +80,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-00] ops-migrate の role の inline policy %s の付与先が role %s ではありません", [r.policy, name])
 }
 
-# role の名前の env。
 env_of(k) := m[1] if {
 	name := after(decl.roles[k].role).name
 	is_string(name)
@@ -115,8 +111,6 @@ allowed_actions(k) := {a |
 	some a in actions(s)
 }
 
-# 01: Allow の Action は role ごとの宣言の閉じた集合の中に限る。AWS の書き込みの操作と、記録先・鍵・trail・IAM を変える Action を
-# 持たない。補集合で許す Not* を使わない。
 deny contains msg if {
 	well_formed_decl
 	some k, r in decl.roles
@@ -134,9 +128,8 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-01] %s: ops-migrate の role の文が %s を持ちます", [r.policy, key])
 }
 
-# 07: plan と照合の role は AWS を書き換えない（repository-wide/ADR-0606 決定12・17）。Allow の Action は、読み取りの動詞（Get・Describe・
-# List・Lookup で始まる操作）と、記録の操作（plan は manifest の s3:PutObject と記録の鍵の kms:GenerateDataKey、照合は記録の復号の
-# kms:Decrypt）に限る。宣言（actions）を書き換えても広がらないよう、上限は宣言から導かずにここに固定する。
+# 宣言の `actions` を広げても plan と照合の権限の上限が広がらないよう、ここで独立に制限する（repository-wide/ADR-0606
+# 決定12・17）。
 read_only_ledger_actions := {
 	"ops_plan": {"s3:putobject", "kms:generatedatakey"},
 	"ops_verify": {"kms:decrypt"},
@@ -158,8 +151,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-07] %s: 書き換えない ops-migrate の role の Allow に、読み取りでも記録の操作 %v でもない %s があります", [decl.roles[k].policy, sort(ledger), a])
 }
 
-# 02: S3 の Allow は、記録の Bucket の自分の env の接頭辞の下の object か、Bucket そのものへの s3:ListBucketVersions（s3:prefix を
-# `<env>/*` に StringLike で限る）だけ。3つの role の記録の Bucket は1つに揃う。
 ledger_bucket_pattern := `^arn:aws[a-z-]*:s3:::[a-z0-9]+-log-archive-ops-ledger-[0-9]{12}-[a-z0-9-]+-an$`
 
 s3_allows(k) := [s |
@@ -250,7 +241,6 @@ lookup_only(s) if {
 	not "Condition" in object.keys(s)
 }
 
-# 05: aws:RequestedRegion の Deny（Resource "*"、条件は StringNotEquals の aws:RequestedRegion だけ）が、Allow の Action をすべて拒む。
 region_denies(k) := [s |
 	some s in statements(k)
 	s.Effect == "Deny"
@@ -274,8 +264,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-05] %s: ops-migrate の role の Allow の %s を、aws:RequestedRegion が集合の外のとき拒む Deny がありません", [r.policy, a])
 }
 
-# 06: 権限の全体を inline policy に置き、managed policy を付けない（deployment-identity/ADR-0201 決定21）。role の名前を名指す
-# aws_iam_role_policy_attachments_exclusive がちょうど1つ在り、policy_arns が空であること。帯域外で付いた policy を剥がす。
+# 空の排他設定で、帯域外で付いた managed policy を剥がす（deployment-identity/ADR-0201 決定21）。
 exclusives(k) := [x |
 	some c in lib.changes
 	c.rc.type == "aws_iam_role_policy_attachments_exclusive"
