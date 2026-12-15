@@ -43,9 +43,11 @@ type reconfirmation struct {
 }
 
 // AWS へ要求を送る前に試行開始を記録する（ADR-0606 決定14）。
+// RunID は、その試行を起動した workflow の run です。
 type attemptStartRecord struct {
 	Attempt          int    `json:"attempt"`
 	ManifestDigest   string `json:"manifest_digest"`
+	RunID            string `json:"run_id"`
 	SessionARN       string `json:"session_arn"`
 	AccessKeyID      string `json:"access_key_id"`
 	Started          string `json:"started"`
@@ -67,13 +69,15 @@ type intentRecord struct {
 }
 
 // resultRecord は、行の結果の記録です。Requests は再試行とページングを含む要求の数、RequestIDs は応答から取れた要求 ID、
-// ErrorCode は AWS のエラーの code（成功なら空）。エラーの文と応答の本体は公開しない（ADR-0606 決定18）。
+// ErrorCode は AWS のエラーの code（成功なら空）。エラーの文と応答の本体は公開しない（ADR-0606 決定18）。Resolution は、
+// 前の試行で結果を失った行を、送り直さずに事後の読み取りで達成と確かめたとき postcondition で、そのとき Requests は 0。
 type resultRecord struct {
 	Attempt    int      `json:"attempt"`
 	Line       int      `json:"line"`
 	Requests   int      `json:"requests"`
 	RequestIDs []string `json:"request_ids"`
 	ErrorCode  string   `json:"error_code,omitempty"`
+	Resolution string   `json:"resolution,omitempty"`
 	Written    string   `json:"written"`
 }
 

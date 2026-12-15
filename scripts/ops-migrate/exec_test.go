@@ -1,0 +1,186 @@
+package main
+
+import (
+	"context"
+	"math"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/sns"
+	"github.com/aws/smithy-go/middleware"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_observe(t *testing.T) {
+	t.Parallel()
+
+	key := func(id string) operation { return operation{"kms", "describe-key", map[string]any{"key-id": id}} }
+	topic := func(arn string) operation {
+		return operation{"sns", "get-topic-attributes", map[string]any{"topic-arn": arn}}
+	}
+
+	for name, c := range map[string]struct {
+		op   operation
+		want string
+	}{
+		"鍵の状態":        {key("k1"), "key-state=Enabled"},
+		"無い鍵は absent": {key("k9"), observedAbsent},
+		"在る topic":    {topic(testTopic), observedPresent},
+		"無い topic":    {topic("t9"), observedAbsent},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			got, err := observe(context.Background(), services{kms: w.kms, sns: w.sns}, c.op)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	t.Run("not found でない AWS のエラーは errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := observe(context.Background(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, key("k1"))
+		require.ErrorIs(t, err, errAWS)
+	})
+
+	t.Run("SNS の not found でない AWS のエラーは errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := observe(context.Background(), services{sns: errSNS{apiErr{code: "AuthorizationError", status: 403}}}, topic(testTopic))
+		require.ErrorIs(t, err, errAWS)
+	})
+
+	t.Run("読み取りを送れない操作は errUnknownOp", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := observe(context.Background(), services{}, operation{"kms", "list-aliases", nil})
+		require.ErrorIs(t, err, errUnknownOp)
+	})
+}
+
+func Test_send(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		op   operation
+		want string
+		id   string
+	}{
+		"鍵の削除の予約":          {operation{"kms", "schedule-key-deletion", map[string]any{"key-id": "k1", "pending-window-in-days": float64(7)}}, "ScheduleKeyDeletion k1 7", "req-kms"},
+		"待ちの日数を省いた鍵の削除の予約": {operation{"kms", "schedule-key-deletion", map[string]any{"key-id": "k1"}}, "ScheduleKeyDeletion k1 0", "req-kms"},
+		"alias の削除":        {operation{"kms", "delete-alias", map[string]any{"alias-name": "alias/a"}}, "DeleteAlias alias/a", "req-alias"},
+		"topic の削除":        {operation{"sns", "delete-topic", map[string]any{"topic-arn": testTopic}}, "DeleteTopic " + testTopic, "req-sns"},
+	} {
+		t.Run(name+"を1回送り、応答の要求 ID を返す", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			md, err := send(context.Background(), services{kms: w.kms, sns: w.sns}, c.op)
+			require.NoError(t, err)
+			assert.Equal(t, c.id, classify(nil, md).RequestID)
+			assert.Equal(t, []string{c.want}, append(w.kms.sends, w.sns.sends...))
+		})
+	}
+
+	t.Run("SDK のエラーをそのまま返す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.sns.sendErr = apiErr{code: "AuthorizationError", status: 403}
+		_, err := send(context.Background(), services{sns: w.sns}, operation{"sns", "delete-topic", map[string]any{"topic-arn": testTopic}})
+		assert.Equal(t, "AuthorizationError", classify(err, middleware.Metadata{}).Code)
+	})
+
+	t.Run("int32 に収まらない待ちの日数は、送らずに errOpArgs", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		_, err := send(context.Background(), services{kms: w.kms}, operation{"kms", "schedule-key-deletion", map[string]any{"key-id": "k1", "pending-window-in-days": float64(1 << 40)}})
+		require.ErrorIs(t, err, errOpArgs)
+		assert.Empty(t, w.kms.sends)
+	})
+
+	t.Run("書き込みを送れない操作は errUnknownOp", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := send(context.Background(), services{}, operation{"kms", "describe-key", nil})
+		require.ErrorIs(t, err, errUnknownOp)
+	})
+
+	for name, op := range map[string]operation{
+		"alias の削除": {"kms", "delete-alias", map[string]any{"alias-name": "a"}},
+		"topic の削除": {"sns", "delete-topic", map[string]any{"topic-arn": "t"}},
+	} {
+		t.Run(name+"の SDK のエラーをそのまま返す", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.kms.sendErr, w.sns.sendErr = errNoResponse, errNoResponse
+			_, err := send(context.Background(), services{kms: w.kms, sns: w.sns}, op)
+			require.ErrorIs(t, err, errNoResponse)
+		})
+	}
+}
+
+func Test_argString(t *testing.T) {
+	t.Parallel()
+
+	t.Run("文字列の引数はその値、無いか文字列でなければ nil", func(t *testing.T) {
+		t.Parallel()
+
+		op := operation{Args: map[string]any{"a": "x", "n": 1}}
+		assert.Equal(t, aws.String("x"), argString(op, "a"))
+		assert.Nil(t, argString(op, "n"))
+		assert.Nil(t, argString(op, "none"))
+	})
+}
+
+func Test_argInt32(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		v    any
+		want int32
+	}{
+		"int":                {7, 7},
+		"整数の float64":        {float64(7), 7},
+		"int32 の上限ちょうど":      {float64(math.MaxInt32), math.MaxInt32},
+		"int32 の下限ちょうど（int）": {math.MinInt32, math.MinInt32},
+	} {
+		t.Run(name+"は通る", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := argInt32(c.v)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, v := range map[string]any{
+		"int32 の上限の1つ上": float64(math.MaxInt32) + 1,
+		"int32 の下限の1つ下": math.MinInt32 - 1,
+		"小数":            7.5,
+		"文字列":           "7",
+	} {
+		t.Run(name+"は errOpArgs", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := argInt32(v)
+			require.ErrorIs(t, err, errOpArgs)
+		})
+	}
+}
+
+// errSNS は、どの呼び出しにも err を返す SNS の偽物です。
+type errSNS struct{ err error }
+
+func (e errSNS) GetTopicAttributes(context.Context, *sns.GetTopicAttributesInput, ...func(*sns.Options)) (*sns.GetTopicAttributesOutput, error) {
+	return nil, e.err
+}
+
+func (e errSNS) DeleteTopic(context.Context, *sns.DeleteTopicInput, ...func(*sns.Options)) (*sns.DeleteTopicOutput, error) {
+	return nil, e.err
+}

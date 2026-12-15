@@ -50,11 +50,13 @@ type sentLine struct {
 	Requests   int
 }
 
-// `PlanRules` に plan のルールを含める。`Lag` は CloudTrail の配信を待つ猶予とする。
+// `PlanRules` に plan のルールを含める。`Lag` は CloudTrail の配信を待つ猶予とする。`Reads` は manifest の前提と事後の
+// 読み取りの argv で、apply の session のその要求は承認行に伴う読み取りとする。
 type verifyInput struct {
 	Sessions  []trailSession
 	Lines     []sentLine
 	Events    []trailEvent
+	Reads     [][]string
 	PlanRules []compiledRule
 	Env       string
 	Now       time.Time
@@ -78,15 +80,21 @@ type verifyResult struct {
 //
 // 行の候補は、その試行の session の event のうち、要求の対象（targetOf）が行と同じものです。要求 ID を持つ行の候補は
 // その要求 ID の event に限る。どの行かの要求 ID を持つ event は、その行と対象が違えば矛盾であり、どの行の候補にも
-// しない。要求 ID の無い行の候補は、どの行の要求 ID でもない event です。候補を先にすべての行について挙げ、それから
-// 状態と対応付けを決める（lineState）。1つの event が満たせるのは1つの要求だけで、どれに対応するか決められない
-// event は、どの行にも対応付けない。時刻の近さだけで一致と決めない。
+// しない。要求 ID の無い行の候補は、どの行の要求 ID でもなく、requestParameters から組んだ argv が行の argv と同じ
+// event です。候補を先にすべての行について挙げ、それから状態と対応付けを決める（lineState）。1つの event が満たせる
+// のは1つの要求だけで、どれに対応するか決められない event は、どの行にも対応付けない。時刻の近さだけで一致と決めない。
 //
-// 記録の無い session と窓の外の event は除く。plan の session の event は、plan の段のルールが allow するものを除いて
-// 承認行の無い要求とする。apply の session の event は、どの行にも対応付かなければ承認行の無い要求とする。
+// 同じ EventID の event は1つに数える。記録の無い session と窓の外の event は除く。plan の session の event は、plan の
+// 段のルールが allow するものを除いて承認行の無い要求とする。apply の session の event は、どの行にも対応付かず、
+// manifest の読み取り（Reads）でもなければ承認行の無い要求とする。
 func verify(in verifyInput) verifyResult {
 	var events []*placedEvent
+	seen := map[string]bool{}
 	for _, ev := range in.Events {
+		if seen[ev.EventID] {
+			continue
+		}
+		seen[ev.EventID] = true
 		if s, ok := sessionOf(in.Sessions, ev); ok {
 			events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
 		}
@@ -108,7 +116,7 @@ func verify(in verifyInput) verifyResult {
 			if !inAttempt(p, l) || !sameTarget(p, l) {
 				continue
 			}
-			if (len(l.RequestIDs) > 0 && slices.Contains(l.RequestIDs, p.ev.RequestID)) || (len(l.RequestIDs) == 0 && !listedID(p)) {
+			if (len(l.RequestIDs) > 0 && slices.Contains(l.RequestIDs, p.ev.RequestID)) || (len(l.RequestIDs) == 0 && !listedID(p) && slices.Equal(p.ev.Argv, l.Argv)) {
 				candidates[i] = append(candidates[i], p)
 				p.owners++
 			}
@@ -143,6 +151,9 @@ func verify(in verifyInput) verifyResult {
 		if p.session.Phase == phasePlan && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
 			continue
 		}
+		if p.session.Phase == phaseApply && len(p.ev.Argv) > 0 && slices.ContainsFunc(in.Reads, func(r []string) bool { return slices.Equal(r, p.ev.Argv) }) {
+			continue
+		}
 		res.Unapproved = append(res.Unapproved, p.ev.EventID)
 	}
 	res.Counts[stateUnapproved] = len(res.Unapproved)
@@ -167,10 +178,18 @@ type placedEvent struct {
 	assigned bool
 }
 
-// `pending` は CloudTrail の配信猶予内を表す。1つの event は1つの要求だけに対応付ける。候補を一意に割り当てられない場合は、逆方向の照合で未承認として扱えるよう、対応付けを行わない。
+// `pending` は CloudTrail の配信猶予内を表す。1つの event は1つの要求だけに対応付ける。ほかの行と分け合う候補が在れば
+// 候補が複数とし、分け合う候補は逆方向の照合で未承認として扱えるよう対応付けず、この行だけの候補は対応付ける。
 func lineState(l sentLine, candidates []*placedEvent, pending bool) (verifyState, []*placedEvent) {
 	if slices.ContainsFunc(candidates, func(p *placedEvent) bool { return p.owners > 1 }) {
-		return stateMultiple, nil
+		var unique []*placedEvent
+		for _, p := range candidates {
+			if p.owners == 1 {
+				unique = append(unique, p)
+			}
+		}
+
+		return stateMultiple, unique
 	}
 
 	if len(l.RequestIDs) == 0 {

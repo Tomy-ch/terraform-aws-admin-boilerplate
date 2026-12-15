@@ -73,7 +73,7 @@ func Test_recordKey(t *testing.T) {
 			},
 		},
 		"試行の開始の記録": {
-			`{"attempt":1,"manifest_digest":"d","session_arn":"s","access_key_id":"k","started":"t0","credential_expiry":"t1"}`,
+			`{"attempt":1,"manifest_digest":"d","run_id":"","session_arn":"s","access_key_id":"k","started":"t0","credential_expiry":"t1"}`,
 			attemptStartRecord{Attempt: 1, ManifestDigest: "d", SessionARN: "s", AccessKeyID: "k", Started: "t0", CredentialExpiry: "t1"},
 		},
 		"試行の終わりの記録": {`{"attempt":1,"ended":"t2"}`, attemptEndRecord{Attempt: 1, Ended: "t2"}},

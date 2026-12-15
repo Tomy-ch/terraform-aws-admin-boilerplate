@@ -71,3 +71,27 @@ func Test_publicReport(t *testing.T) {
 		}, lines)
 	})
 }
+
+func Test_camelName(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{"schedule-key-deletion": "ScheduleKeyDeletion", "delete--topic": "DeleteTopic", "": ""} {
+		t.Run(in+"は "+want, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, want, camelName(in))
+		})
+	}
+}
+
+func Test_serviceID(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{"kms": "KMS", "sns": "SNS", "s3api": "S3", "cloudtrail": "CloudTrail"} {
+		t.Run(in+"は "+want, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, want, serviceID(in))
+		})
+	}
+}

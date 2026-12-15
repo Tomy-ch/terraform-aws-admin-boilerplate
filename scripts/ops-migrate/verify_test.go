@@ -249,6 +249,59 @@ func Test_verify(t *testing.T) {
 		assert.Equal(t, []string{"e1"}, got.Unapproved, "どちらに対応するか決められない event は対応付けない")
 	})
 
+	t.Run("要求 ID の無い行は、明示の引数が行の argv と違う同じ対象の event を候補にせず、承認行の無い要求とする", func(t *testing.T) {
+		t.Parallel()
+
+		week := []string{"kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "7"}
+		month := []string{"kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "30"}
+		got := verify(verifyIn(t,
+			[]sentLine{{Attempt: 1, Line: 1, Argv: week, Requests: 2}},
+			ev("e1", "AK1", in1, "r1", week), ev("e2", "AK1", in1, "r2", month),
+		))
+		assert.Equal(t, []lineVerdict{{1, 1, stateMissingID, []string{"e1"}}}, got.Lines)
+		assert.Equal(t, []string{"e2"}, got.Unapproved)
+	})
+
+	t.Run("一部の候補だけを分け合う行は候補が複数とし、その行だけの候補は対応付ける", func(t *testing.T) {
+		t.Parallel()
+
+		lines := []sentLine{{Attempt: 1, Line: 1, Argv: delArgv, RequestIDs: []string{"r1", "r2"}, Requests: 2}, {Attempt: 1, Line: 2, Argv: delArgv, RequestIDs: []string{"r2"}, Requests: 1}}
+		got := verify(verifyIn(t, lines, ev("unique", "AK1", in1, "r1", delArgv), ev("both", "AK1", in1, "r2", delArgv)))
+		assert.Equal(t, stateMultiple, got.Lines[0].State)
+		assert.Equal(t, stateMultiple, got.Lines[1].State)
+		assert.Equal(t, []string{"both"}, got.Unapproved, "その行だけの候補 unique は対応付け、承認行の無い要求にしない")
+	})
+
+	t.Run("同じ EventID の event は1つに数える", func(t *testing.T) {
+		t.Parallel()
+
+		got := verify(verifyIn(t, []sentLine{sent(1, 1, delArgv, "r1")},
+			ev("e1", "AK1", in1, "r1", delArgv), ev("e1", "AK1", in1, "r1", delArgv),
+		))
+		assert.Equal(t, []lineVerdict{{1, 1, stateMatched, []string{"e1"}}}, got.Lines)
+		assert.Empty(t, got.Unapproved)
+	})
+
+	t.Run("apply の session の manifest の読み取りは、承認行の無い要求にしない", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, []sentLine{sent(1, 1, delArgv, "r1")},
+			ev("e1", "AK1", in1, "r1", delArgv), ev("read", "AK1", in1, "r2", readArgv), ev("other", "AK1", in1, "r3", []string{"kms", "describe-key", "--key-id", "k"}),
+		)
+		in.Reads = [][]string{readArgv}
+		got := verify(in)
+		assert.Equal(t, []string{"other"}, got.Unapproved)
+	})
+
+	t.Run("plan の session の event は、manifest の読み取りでも plan の段のルールで照らす", func(t *testing.T) {
+		t.Parallel()
+
+		other := []string{"kms", "describe-key", "--key-id", "k"}
+		in := verifyIn(t, nil, ev("p", "AKPLAN", planSession.Start, "r1", other))
+		in.Reads = [][]string{other}
+		assert.Equal(t, []string{"p"}, verify(in).Unapproved)
+	})
+
 	t.Run("行を試行と行の番号の順に返す", func(t *testing.T) {
 		t.Parallel()
 
@@ -281,7 +334,8 @@ func Test_lineState(t *testing.T) {
 		want     verifyState
 		assigned int
 	}{
-		"ほかの行と分け合う候補は候補が複数で、対応付けない": {sent(1, 1, delArgv, "r1"), shared, false, stateMultiple, 0},
+		"ほかの行と分け合う候補は候補が複数で、対応付けない":          {sent(1, 1, delArgv, "r1"), shared, false, stateMultiple, 0},
+		"分け合う候補とこの行だけの候補を持てば、この行だけの候補を対応付ける": {sentLine{Requests: 2}, append(c("r9"), shared...), false, stateMultiple, 1},
 		"要求 ID が揃えば一致":                              {sent(1, 1, delArgv, "r1", "r2"), c("r1", "r2"), false, stateMatched, 2},
 		"重複した要求 ID を1つの event で2要求分に数えない":           {sentLine{RequestIDs: []string{"r1", "r1"}, Requests: 2}, c("r1"), false, stateMissingID, 1},
 		"要求 ID の無い要求が在れば、配信を待つ間でも要求IDの欠け":           {sentLine{RequestIDs: []string{"r1"}, Requests: 3}, c("r1"), true, stateMissingID, 1},

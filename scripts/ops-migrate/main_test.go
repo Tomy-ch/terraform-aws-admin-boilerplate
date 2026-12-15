@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,6 +19,11 @@ var testNow = time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC)
 const soundControl = `{"version":1,"rules":[
 {"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵の状態を読む"}
 ]}`
+
+// fixedDeps は、時刻だけを持つ deps です。AWS と GitHub に触れる口は持たない。
+func fixedDeps() deps {
+	return deps{now: func() time.Time { return testNow }}
+}
 
 func writeControl(t *testing.T, body string) (dir, name string) {
 	t.Helper()
@@ -36,7 +42,7 @@ func Test_run(t *testing.T) {
 
 		dir, name := writeControl(t, soundControl)
 		var out, errOut bytes.Buffer
-		assert.Equal(t, 0, run([]string{"check", "-control", name}, &out, &errOut, dir, testNow))
+		assert.Equal(t, 0, run(context.Background(), []string{"check", "-control", name}, &out, &errOut, dir, fixedDeps()))
 		assert.Contains(t, out.String(), "ルール 1 件を検査しました")
 		assert.Empty(t, errOut.String())
 	})
@@ -46,7 +52,7 @@ func Test_run(t *testing.T) {
 
 		dir, name := writeControl(t, `{"version":1,"rules":[{"id":"a","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":""}]}`)
 		var out, errOut bytes.Buffer
-		assert.Equal(t, 1, run([]string{"check", "-control", name}, &out, &errOut, dir, testNow))
+		assert.Equal(t, 1, run(context.Background(), []string{"check", "-control", name}, &out, &errOut, dir, fixedDeps()))
 		assert.Contains(t, errOut.String(), "❌ ops-migrate: control.json: 1 件: 制御ファイルの検査が落ちました")
 	})
 
@@ -54,7 +60,7 @@ func Test_run(t *testing.T) {
 		t.Parallel()
 
 		var out, errOut bytes.Buffer
-		assert.Equal(t, 2, run(nil, &out, &errOut, t.TempDir(), testNow))
+		assert.Equal(t, 2, run(context.Background(), nil, &out, &errOut, t.TempDir(), fixedDeps()))
 		assert.Contains(t, errOut.String(), errUsage.Error())
 	})
 }
@@ -63,25 +69,49 @@ func Test_dispatch(t *testing.T) {
 	t.Parallel()
 
 	for name, args := range map[string][]string{
-		"サブコマンドが無い":    nil,
-		"知らないサブコマンド":   {"plan"},
-		"知らない flag":    {"check", "-no-such-flag"},
-		"-control が無い": {"check"},
-		"-control が空":  {"check", "-control", ""},
-		"余分な位置の引数が在る":  {"check", "-control", "a.json", "b.json"},
+		"サブコマンドが無い":         nil,
+		"知らないサブコマンド":        {"delete"},
+		"plan の共通の値が無い":     {"plan", "-migration", "m.json"},
+		"apply の env の形が違う": {"apply", "-env", "Sandbox", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", applyRole},
+		"verify の余分な位置の引数":  {"verify", "-env", "sandbox", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", verifyRole, "x"},
+		"verify の猶予が時間でない":  {"verify", "-lag", "x"},
+		"知らない flag":         {"check", "-no-such-flag"},
+		"-control が無い":      {"check"},
+		"-control が空":       {"check", "-control", ""},
+		"余分な位置の引数が在る":       {"check", "-control", "a.json", "b.json"},
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, dispatch(args, &bytes.Buffer{}, t.TempDir(), testNow), errUsage)
+			require.ErrorIs(t, dispatch(context.Background(), args, &bytes.Buffer{}, t.TempDir(), fixedDeps()), errUsage)
 		})
 	}
+
+	t.Run("plan・apply・verify は flag の値を各段へ渡す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		common := []string{"-env", "sandbox", "-execution-id", "e-1", "-control", "control.json", "-ledger-bucket", testBucket, "-region", testRegion}
+		var out bytes.Buffer
+		require.NoError(t, dispatch(context.Background(), append(append([]string{"plan"}, common...), "-role-arn", planRole,
+			"-migration", "migration.json", "-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit), &out, w.dir, w.deps()))
+		w.approveTitle(t)
+		digest := digestOf(w.ledger.body(t, "sandbox/e-1/manifest.json"))
+		assert.Contains(t, out.String(), "manifest_digest="+digest+"\nmanifest_version_id=v1\n")
+		require.NoError(t, dispatch(context.Background(), append(append([]string{"apply"}, common...), "-role-arn", applyRole,
+			"-digest", digest, "-version-id", "v1", "-repository", testRepo, "-run-id", applyRun, "-approve-run-id", approveRun), &out, w.dir, w.deps()))
+		assert.Contains(t, out.String(), "試行 1: 送った行 2 / 2")
+		w.advance(time.Hour + time.Minute)
+		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-lag", "1m"), &out, w.dir, w.deps())
+		require.ErrorIs(t, err, errVerifyFindings, "event の無い2行は、猶予の1分を過ぎれば要求IDの欠け")
+		assert.Contains(t, out.String(), "照合: 一致=0; 要求IDの欠け=2;")
+	})
 
 	t.Run("check は作業ディレクトリから相対の path を読む", func(t *testing.T) {
 		t.Parallel()
 
 		dir, name := writeControl(t, soundControl)
-		require.NoError(t, dispatch([]string{"check", "-control", name}, &bytes.Buffer{}, dir, testNow))
+		require.NoError(t, dispatch(context.Background(), []string{"check", "-control", name}, &bytes.Buffer{}, dir, fixedDeps()))
 	})
 }
 
@@ -99,6 +129,10 @@ func Test_exitCode(t *testing.T) {
 		"読めない入力は 2":       {xerrors.Wrap(errRead, "x"), 2},
 		"解釈できない制御ファイルは 2": {xerrors.Wrap(errShape, "x"), 2},
 		"ルール0件は 2":        {xerrors.Wrap(errNoRules, "x"), 2},
+		"照合の所見は 1":        {xerrors.Wrap(errVerifyFindings, "x"), 1},
+		"結果不明の停止は 3":      {xerrors.Wrap(errResultUnknown, "x"), 3},
+		"AWS のエラーは 2":     {xerrors.Wrap(errAWS, "x"), 2},
+		"承認の欠けは 2":        {xerrors.Wrap(errNotApproved, "x"), 2},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -106,4 +140,20 @@ func Test_exitCode(t *testing.T) {
 			assert.Equal(t, c.want, exitCode(c.err))
 		})
 	}
+}
+
+func Test_selfDigest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("実行している binary の SHA-256 を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := selfDigest()
+		require.NoError(t, err)
+		exe, err := os.Executable()
+		require.NoError(t, err)
+		b, err := os.ReadFile(exe)
+		require.NoError(t, err)
+		assert.Equal(t, digestOf(b), got)
+	})
 }

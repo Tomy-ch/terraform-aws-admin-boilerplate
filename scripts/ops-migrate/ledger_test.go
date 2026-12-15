@@ -1,0 +1,246 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"strconv"
+	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
+	s3types "github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// scriptedLedger は、一覧と読み取りの応答を台本で返す証跡の Bucket の偽物です。
+type scriptedLedger struct {
+	fakeLedger
+	lists   []*s3.ListObjectVersionsOutput
+	listErr error
+	get     *s3.GetObjectOutput
+	put     *s3.PutObjectOutput
+	calls   int
+}
+
+func (s *scriptedLedger) ListObjectVersions(_ context.Context, in *s3.ListObjectVersionsInput, _ ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error) {
+	if s.listErr != nil {
+		return nil, s.listErr
+	}
+	i := s.calls
+	s.calls++
+	if aws.ToString(in.KeyMarker) != "" && aws.ToString(in.KeyMarker) != "m"+strconv.Itoa(i-1) {
+		return nil, apiErr{code: "BadMarker", status: 400}
+	}
+
+	return s.lists[i%len(s.lists)], nil
+}
+
+func (s *scriptedLedger) GetObject(ctx context.Context, in *s3.GetObjectInput, opts ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
+	if s.get != nil {
+		return s.get, nil
+	}
+
+	return s.fakeLedger.GetObject(ctx, in, opts...)
+}
+
+func (s *scriptedLedger) PutObject(ctx context.Context, in *s3.PutObjectInput, opts ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
+	if s.put != nil {
+		return s.put, nil
+	}
+
+	return s.fakeLedger.PutObject(ctx, in, opts...)
+}
+
+func version(key, id string) s3types.ObjectVersion {
+	return s3types.ObjectVersion{Key: aws.String(key), VersionId: aws.String(id)}
+}
+
+func Test_ledger_put(t *testing.T) {
+	t.Parallel()
+
+	t.Run("If-None-Match で置き、版 ID で読み直して版 ID を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{}
+		v, err := ledger{api: f, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+		require.NoError(t, err)
+		assert.Equal(t, "v1", v)
+		assert.Equal(t, []byte("a"), f.body(t, "k"))
+	})
+
+	t.Run("既に在る key は errRecordExists で、上書きしない", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{}
+		l := ledger{api: f, bucket: testBucket}
+		_, err := l.put(context.Background(), "k", []byte("a"))
+		require.NoError(t, err)
+		_, err = l.put(context.Background(), "k", []byte("a"))
+		require.ErrorIs(t, err, errRecordExists, "同じ中身でも成功とみなさない")
+		assert.Equal(t, []byte("a"), f.body(t, "k"))
+	})
+
+	t.Run("条件の衝突（409）も errRecordExists", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{failPut: func(string) error { return apiErr{code: "ConditionalRequestConflict", status: 409} }}
+		_, err := ledger{api: f, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+		require.ErrorIs(t, err, errRecordExists)
+	})
+
+	t.Run("ほかの失敗は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{failPut: func(string) error { return apiErr{code: "AccessDenied", status: 403} }}
+		_, err := ledger{api: f, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+		require.ErrorIs(t, err, errRecord)
+	})
+
+	t.Run("版 ID が返らなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		s := &scriptedLedger{put: &s3.PutObjectOutput{}}
+		_, err := ledger{api: s, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+		require.ErrorIs(t, err, errRecord)
+	})
+
+	t.Run("読み直した中身が違えば errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		s := &scriptedLedger{get: &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader([]byte("b"))), VersionId: aws.String("v1")}}
+		_, err := ledger{api: s, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+func Test_ledger_putJSON(t *testing.T) {
+	t.Parallel()
+
+	t.Run("空白の無い JSON で置く", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{}
+		require.NoError(t, ledger{api: f, bucket: testBucket}.putJSON(context.Background(), "k", attemptEndRecord{Attempt: 1, Ended: "t"}))
+		assert.JSONEq(t, `{"attempt":1,"ended":"t"}`, string(f.body(t, "k")))
+		assert.Equal(t, `{"attempt":1,"ended":"t"}`, string(f.body(t, "k")))
+	})
+
+	t.Run("符号化できない値は errEncode", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, ledger{api: &fakeLedger{}, bucket: testBucket}.putJSON(context.Background(), "k", func() {}), errEncode)
+	})
+}
+
+func Test_ledger_get(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		out *s3.GetObjectOutput
+		ok  bool
+	}{
+		"名指した版の中身":   {&s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader([]byte("a"))), VersionId: aws.String("v1")}, true},
+		"上限ちょうどの大きさ": {&s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(make([]byte, maxRecord))), VersionId: aws.String("v1")}, true},
+		"上限を1バイト超える": {&s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader(make([]byte, maxRecord+1))), VersionId: aws.String("v1")}, false},
+		"違う版が返る":     {&s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader([]byte("a"))), VersionId: aws.String("v2")}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ledger{api: &scriptedLedger{get: c.out}, bucket: testBucket}.get(context.Background(), "k", "v1")
+			if c.ok {
+				require.NoError(t, err)
+
+				return
+			}
+			require.ErrorIs(t, err, errRecord)
+		})
+	}
+
+	t.Run("読めなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := ledger{api: &fakeLedger{}, bucket: testBucket}.get(context.Background(), "k", "v1")
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+func Test_ledger_versions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("頁を続きの印で辿り、key と唯一の版の組を返す", func(t *testing.T) {
+		t.Parallel()
+
+		s := &scriptedLedger{lists: []*s3.ListObjectVersionsOutput{
+			{Versions: []s3types.ObjectVersion{version("p/a", "1")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0")},
+			{Versions: []s3types.ObjectVersion{version("p/b", "2")}},
+		}}
+		got, err := ledger{api: s, bucket: testBucket}.versions(context.Background(), "p/")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]string{"p/a": "1", "p/b": "2"}, got)
+		assert.Equal(t, 2, s.calls)
+	})
+
+	for name, lists := range map[string][]*s3.ListObjectVersionsOutput{
+		"版が2つの key":      {{Versions: []s3types.ObjectVersion{version("p/a", "1"), version("p/a", "2")}}},
+		"削除マーカー":         {{DeleteMarkers: []s3types.DeleteMarkerEntry{{Key: aws.String("p/a")}}}},
+		"接頭辞の外の key":     {{Versions: []s3types.ObjectVersion{version("q/a", "1")}}},
+		"続きがあるのに続きの印が無い": {{IsTruncated: aws.Bool(true)}},
+		"続きの印が尽きない":      {{IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0")}},
+	} {
+		t.Run(name+"は errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ledger{api: loopLedger{&scriptedLedger{lists: lists}}, bucket: testBucket}.versions(context.Background(), "p/")
+			require.ErrorIs(t, err, errRecord)
+		})
+	}
+
+	t.Run("一覧の AWS のエラーは errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := ledger{api: &scriptedLedger{listErr: apiErr{code: "AccessDenied", status: 403}}, bucket: testBucket}.versions(context.Background(), "p/")
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+// loopLedger は、台本の一覧を、続きの印を問わずに返します。
+type loopLedger struct{ *scriptedLedger }
+
+func (l loopLedger) ListObjectVersions(context.Context, *s3.ListObjectVersionsInput, ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error) {
+	return l.lists[0], nil
+}
+
+func Test_ledger_only(t *testing.T) {
+	t.Parallel()
+
+	t.Run("key の唯一の版を読む", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{}
+		l := ledger{api: f, bucket: testBucket}
+		_, err := l.put(context.Background(), "p/a", []byte("a"))
+		require.NoError(t, err)
+		_, err = l.put(context.Background(), "p/ab", []byte("b"))
+		require.NoError(t, err)
+		body, err := l.only(context.Background(), "p/a")
+		require.NoError(t, err)
+		assert.Equal(t, []byte("a"), body)
+	})
+
+	t.Run("key が無ければ errRecordMissing", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := ledger{api: &fakeLedger{}, bucket: testBucket}.only(context.Background(), "p/a")
+		require.ErrorIs(t, err, errRecordMissing)
+	})
+
+	t.Run("削除マーカーが在れば errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := ledger{api: &fakeLedger{markers: true}, bucket: testBucket}.only(context.Background(), "p/a")
+		require.ErrorIs(t, err, errRecord)
+	})
+}

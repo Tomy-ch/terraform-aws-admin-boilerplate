@@ -1,23 +1,37 @@
-// ops-migrate は、Terraform の宣言の外の AWS の書き込みを、承認した manifest だけで行い記録する機構の芯です
-// （ADR-0606）。AWS へ要求を送らずに決まる部分 —— 制御ファイルの読みと検査、argv の照合、組み込みの拒否、型付きの
-// 操作からの argv の生成、manifest の符号化と digest、記録の key、照合（verify）の判定、公開の要約 —— を持ちます。
+// ops-migrate は、Terraform の宣言の外の AWS の書き込みを、承認した manifest だけで行い記録する機構です（ADR-0606）。
 //
 //	ops-migrate check -control <path>
+//	ops-migrate plan   <共通> -migration <path> -apply-role-arn <arn> -repository <owner/repo> -commit <sha>
+//	ops-migrate apply  <共通> -digest <hex> -version-id <id> -repository <owner/repo> -run-id <id> [-approve-run-id <id>]
+//	ops-migrate verify <共通> [-lag <duration>]
+//
+// 共通は -env・-execution-id・-control・-ledger-bucket・-region・-role-arn（引き受ける role）です。
 //
 // check は、制御ファイルを読み、ADR-0606 決定9-11 の静的な検査を掛けます。本検査の前に、同じ起動の中で、落ちるべき
 // 制御ファイル（canary）に同じ検査を当て、落ちなければ本検査を行わずに失敗します（ADR-0702 決定25）。
+// plan は読み取りだけを行い、manifest を証跡の Bucket に置いて digest と版 ID を出す。apply は承認した digest の manifest
+// の行を、意図・送信・結果の記録とともに実行する。verify は CloudTrail の管理 event を記録と照らす。plan・apply・verify
+// は GitHub Actions の OIDC の token で role を引き受け、AWS を aws-sdk-go-v2 で呼ぶ。
 //
-// 終了コードは、通れば 0、違反か canary の不成立は 1、使い方の誤り・読めない入力・ルールの0件と、制御ファイルを
-// 解釈できない（JSON の誤り・未知の項目・重複した鍵・必須の欠け）ときは 2 です。
+// 終了コードは、通れば 0、違反・canary の不成立・照合の所見は 1、結果不明の停止は 3、それ以外の失敗（使い方の誤り・
+// 読めない入力・解釈できない制御ファイル・承認や照合の不一致・AWS のエラー）は 2 です。
 // 機構は外部のプログラムを起動しません（ADR-0606 決定7）。
 package main
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"flag"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
+	"path/filepath"
 	"time"
+
+	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/sts"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -45,7 +59,40 @@ var (
 	errRecordKey  = xerrors.New("記録の key を組めません")
 	errEncode     = xerrors.New("符号化できません")
 	errNoArgvHead = xerrors.New("argv にサービスと操作がありません")
+
+	errMigration       = xerrors.New("移行のファイルの形が誤っています")
+	errManifest        = xerrors.New("manifest を読めません")
+	errDenied          = xerrors.New("制御ファイルが許しません")
+	errPrecondition    = xerrors.New("前提が成り立ちません")
+	errOIDC            = xerrors.New("OIDC の token を取れません")
+	errAssume          = xerrors.New("role を引き受けられません")
+	errAWS             = xerrors.New("AWS がエラーを返しました")
+	errRecord          = xerrors.New("記録を読み書きできません")
+	errRecordExists    = xerrors.New("記録の key が既に在ります")
+	errRecordMissing   = xerrors.New("記録がありません")
+	errMismatch        = xerrors.New("manifest が実行の値と一致しません")
+	errManifestExpired = xerrors.New("manifest が失効しています")
+	errGitHub          = xerrors.New("GitHub の REST を読めません")
+	errNotApproved     = xerrors.New("承認がありません")
+	errAttemptActive   = xerrors.New("前の試行が終わっていません")
+	errAttemptTaken    = xerrors.New("試行の番号をほかの起動が取りました")
+	errManifestEnded   = xerrors.New("この manifest は前の試行の AWS のエラーで終わっています")
+	errReplan          = xerrors.New("再計画と再承認が要ります")
+	errResultUnknown   = xerrors.New("結果不明のため後続を止めました")
+	errTrail           = xerrors.New("CloudTrail を引けません")
+	errVerifyFindings  = xerrors.New("照合に所見があります")
 )
+
+// deps は、run が外界に触れる口です。テストは偽物に差し替える。
+type deps struct {
+	now        func() time.Time
+	getenv     func(string) string
+	http       *http.Client
+	sts        func(region string) stsAPI
+	services   func(region string, s session) services
+	selfDigest func() (string, error)
+	sleep      func(context.Context, time.Duration) error
+}
 
 func main() {
 	wd, err := os.Getwd()
@@ -53,11 +100,48 @@ func main() {
 		fmt.Fprintf(os.Stderr, "❌ %s: %v\n", toolName, err)
 		os.Exit(2)
 	}
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, wd, time.Now()))
+	// プロキシの環境変数も読まない。SDK の既定の client を使わず、機構が組んだ client だけで送る。
+	client := &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}, Timeout: time.Minute}
+	d := deps{
+		now:    time.Now,
+		getenv: os.Getenv,
+		http:   client,
+		sts: func(region string) stsAPI {
+			return sts.NewFromConfig(awsConfig(region, aws.AnonymousCredentials{}, client))
+		},
+		services:   func(region string, s session) services { return newServices(region, s, client) },
+		selfDigest: selfDigest,
+		sleep: func(ctx context.Context, wait time.Duration) error {
+			t := time.NewTimer(wait)
+			defer t.Stop()
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-t.C:
+				return nil
+			}
+		},
+	}
+	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, wd, d))
 }
 
-func run(args []string, stdout, stderr io.Writer, workdir string, now time.Time) int {
-	err := dispatch(args, stdout, workdir, now)
+// selfDigest は、実行している機構の binary の SHA-256 です。
+func selfDigest() (string, error) {
+	exe, err := os.Executable()
+	if err != nil {
+		return "", xerrors.Wrapf(errRead, "%v", err)
+	}
+	b, err := os.ReadFile(filepath.Clean(exe))
+	if err != nil {
+		return "", xerrors.Wrapf(errRead, "%v", err)
+	}
+	sum := sha256.Sum256(b)
+
+	return hex.EncodeToString(sum[:]), nil
+}
+
+func run(ctx context.Context, args []string, stdout, stderr io.Writer, workdir string, d deps) int {
+	err := dispatch(ctx, args, stdout, workdir, d)
 	if err != nil {
 		fmt.Fprintf(stderr, "❌ %s: %s\n", toolName, oneLine(err.Error()))
 	}
@@ -65,32 +149,96 @@ func run(args []string, stdout, stderr io.Writer, workdir string, now time.Time)
 	return exitCode(err)
 }
 
-func dispatch(args []string, stdout io.Writer, workdir string, now time.Time) error {
+func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir string, d deps) error {
 	if len(args) == 0 {
-		return xerrors.Wrap(errUsage, "サブコマンドがありません（check）")
-	}
-	if args[0] != "check" {
-		return xerrors.Wrapf(errUsage, "知らないサブコマンド %q", args[0])
+		return xerrors.Wrap(errUsage, "サブコマンドがありません（check・plan・apply・verify）")
 	}
 
-	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	path := fs.String("control", "", "制御ファイルの path")
-	if err := fs.Parse(args[1:]); err != nil {
-		return xerrors.Wrapf(errUsage, "%v", err)
+	var c commonFlags
+	common := func() {
+		fs.StringVar(&c.Env, "env", "", "env の名前")
+		fs.StringVar(&c.ExecutionID, "execution-id", "", "一回限りの実行 ID")
+		fs.StringVar(&c.Control, "control", "", "制御ファイルの path")
+		fs.StringVar(&c.Bucket, "ledger-bucket", "", "証跡の Bucket の名前")
+		fs.StringVar(&c.Region, "region", "", "region")
+		fs.StringVar(&c.RoleARN, "role-arn", "", "引き受ける role の ARN")
 	}
-	if *path == "" || fs.NArg() != 0 {
-		return xerrors.Wrap(errUsage, "check -control <path>")
+	parse := func(validate bool) error {
+		if err := fs.Parse(args[1:]); err != nil {
+			return xerrors.Wrapf(errUsage, "%v", err)
+		}
+		if fs.NArg() != 0 {
+			return xerrors.Wrapf(errUsage, "余分な引数 %q", fs.Args())
+		}
+		if validate {
+			return c.validate()
+		}
+
+		return nil
 	}
 
-	return runCheck(workdir, *path, stdout, now, builtinCanary)
+	switch args[0] {
+	case "check":
+		path := fs.String("control", "", "制御ファイルの path")
+		if err := parse(false); err != nil {
+			return err
+		}
+		if *path == "" {
+			return xerrors.Wrap(errUsage, "check -control <path>")
+		}
+
+		return runCheck(workdir, *path, stdout, d.now(), builtinCanary)
+	case "plan":
+		var f planFlags
+		common()
+		fs.StringVar(&f.Migration, "migration", "", "移行のファイルの path")
+		fs.StringVar(&f.ApplyRoleARN, "apply-role-arn", "", "apply を実行する role の ARN")
+		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
+		fs.StringVar(&f.Commit, "commit", "", "commit の SHA")
+		if err := parse(true); err != nil {
+			return err
+		}
+		f.commonFlags = c
+
+		return runPlan(ctx, f, workdir, stdout, d)
+	case "apply":
+		var f applyFlags
+		common()
+		fs.StringVar(&f.Digest, "digest", "", "manifest の digest")
+		fs.StringVar(&f.VersionID, "version-id", "", "manifest の版 ID")
+		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
+		fs.StringVar(&f.RunID, "run-id", "", "apply を起動した run の ID")
+		fs.StringVar(&f.ApproveRunID, "approve-run-id", "", "approve の行の再確認を受けた run の ID")
+		if err := parse(true); err != nil {
+			return err
+		}
+		f.commonFlags = c
+
+		return runApply(ctx, f, workdir, stdout, d)
+	case "verify":
+		var f verifyFlags
+		common()
+		fs.DurationVar(&f.Lag, "lag", 15*time.Minute, "CloudTrail の配信を待つ猶予")
+		if err := parse(true); err != nil {
+			return err
+		}
+		f.commonFlags = c
+
+		return runVerify(ctx, f, workdir, stdout, d)
+	}
+
+	return xerrors.Wrapf(errUsage, "知らないサブコマンド %q", args[0])
 }
 
 func exitCode(err error) int {
 	switch {
 	case err == nil:
 		return 0
-	case xerrors.Is(err, errViolation), xerrors.Is(err, errCanary):
+	case xerrors.Is(err, errResultUnknown):
+		return 3
+	case xerrors.Is(err, errViolation), xerrors.Is(err, errCanary), xerrors.Is(err, errVerifyFindings):
 		return 1
 	default:
 		return 2

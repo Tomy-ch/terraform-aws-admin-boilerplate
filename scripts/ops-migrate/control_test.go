@@ -109,7 +109,7 @@ func Test_scanKeys(t *testing.T) {
 	t.Parallel()
 
 	scan := func(src string) error {
-		return scanKeys(json.NewDecoder(bytes.NewReader([]byte(src))), "$")
+		return scanKeys(json.NewDecoder(bytes.NewReader([]byte(src))), "$", controlKeysAt)
 	}
 
 	for name, src := range map[string]string{
@@ -186,4 +186,53 @@ func Test_derefSlice(t *testing.T) {
 		assert.NotNil(t, derefSlice(&empty))
 		assert.Equal(t, []string{"dev"}, derefSlice(&one))
 	})
+}
+
+func Test_controlKeysAt(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		path string
+		want map[string]bool
+		ok   bool
+	}{
+		"最上位はファイルの鍵":    {"$", controlKeys, true},
+		"ルールはルールの鍵":     {"$.rules[3]", ruleKeys, true},
+		"ルールの中の値は置けない":  {"$.rules[3].env", nil, false},
+		"rules の値は置けない": {"$.rules", nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := controlKeysAt(c.path)
+			assert.Equal(t, c.ok, ok)
+			assert.Equal(t, c.want, got)
+		})
+	}
+}
+
+func Test_readFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ファイルの中身を読む", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, soundControl)
+		got, err := readFile(filepath.Join(dir, name))
+		require.NoError(t, err)
+		assert.Equal(t, soundControl, string(got))
+	})
+
+	for name, path := range map[string]func(t *testing.T) string{
+		"無いファイル":     func(t *testing.T) string { return filepath.Join(t.TempDir(), "none.json") },
+		"無いディレクトリの中": func(t *testing.T) string { return filepath.Join(t.TempDir(), "none", "c.json") },
+		"ディレクトリ":     func(t *testing.T) string { return t.TempDir() },
+	} {
+		t.Run(name+"は errRead", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := readFile(path(t))
+			require.ErrorIs(t, err, errRead)
+		})
+	}
 }

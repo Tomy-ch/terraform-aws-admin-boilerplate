@@ -11,18 +11,36 @@ import (
 // 決定18）。argv の全体・AWS のエラーの文・応答は出さない。
 
 func lineSummary(op operation) string {
+	line, _ := publicdiag.Format(
+		publicdiag.Field{Name: "service", Value: op.Service},
+		publicdiag.Field{Name: "operation", Value: camelName(op.Operation)},
+	)
+
+	return line
+}
+
+// camelName は、CLI の操作の名前（schedule-key-deletion）を API の操作の名前（ScheduleKeyDeletion）にします。
+func camelName(op string) string {
 	var name strings.Builder
-	for word := range strings.SplitSeq(op.Operation, "-") {
+	for word := range strings.SplitSeq(op, "-") {
 		if word != "" {
 			name.WriteString(strings.ToUpper(word[:1]) + word[1:])
 		}
 	}
-	line, _ := publicdiag.Format(
-		publicdiag.Field{Name: "service", Value: op.Service},
-		publicdiag.Field{Name: "operation", Value: name.String()},
-	)
 
-	return line
+	return name.String()
+}
+
+// serviceID は、型付きの操作のサービスの、SDK の service ID です。
+func serviceID(service string) string {
+	switch service {
+	case "s3api":
+		return "S3"
+	case "cloudtrail":
+		return "CloudTrail"
+	}
+
+	return strings.ToUpper(service)
 }
 
 func publicReport(m manifest, r verifyResult) (lines []string, masked int) {
