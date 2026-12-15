@@ -77,7 +77,6 @@ var jobResults = []string{"success", "failure", "cancelled", "skipped"}
 
 var (
 	shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	// ghStatusPattern は、gh が失敗の行（`gh: ` で始まる）の末尾に書く HTTP の状態。
 	ghStatusPattern = regexp.MustCompile(`^gh: .*\(HTTP ([0-9]{3})\)$`)
 	repoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	jobPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -636,8 +635,8 @@ func output(name string, args ...string) (string, error) {
 	return commandOutput(exec.CommandContext(ctx, name, args...)) //nolint:gosec // 引数はこのファイルで組み立てた固定の形
 }
 
-// commandOutput は、cmd を走らせて標準出力を返します。失敗の文には stderrDetail が stderr から取ったものを載せ、
-// 失敗そのもの（*exec.ExitError）を cause に残す。
+// commandOutput は、cmd を走らせて標準出力を返します。終了の失敗の文には stderrDetail の診断を足し、元の失敗を
+// cause に残す。
 func commandOutput(cmd *exec.Cmd) (string, error) {
 	out, err := cmd.Output()
 	if err == nil {
@@ -653,9 +652,8 @@ func commandOutput(cmd *exec.Cmd) (string, error) {
 	return "", xerrors.Wrap(err, call)
 }
 
-// stderrDetail は、失敗したコマンドの stderr を、公開の run のログへ出せる publicdiag の1行にします（ADR-0602 決定13）。
-// stderr の文は出さずに masked に数え、gh は最後の行（CR か LF の後）が `gh: ` で始まるときだけ、その末尾の HTTP の状態を出す。
-// stderr が空なら空を返す。
+// stderrDetail は、stderr の文を伏せてその数を publicdiag の1行で返します（ADR-0602 決定13）。gh は、最後の行
+// （CR か LF の後）が `gh: ` で始まるときだけ、その末尾の HTTP の状態も出す。stderr が空白だけなら空を返す。
 func stderrDetail(name string, stderr []byte) string {
 	text := strings.TrimSpace(string(stderr))
 	if text == "" {

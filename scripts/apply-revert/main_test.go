@@ -37,8 +37,7 @@ const (
 
 var errFake = xerrors.New("fake command failed")
 
-// worktreeMu は、worktree の add と remove を直列にする。並行する add は、作りかけか外しかけの兄弟の worktree の
-// commondir を読んで落ちる。
+// worktreeMu は、git worktree add が並行して作りかけか外しかけの兄弟の commondir を読んで落ちるのを防ぐ。
 var worktreeMu sync.Mutex
 
 // fakeExit は、終了コードを持つ失敗（*exec.ExitError の代わり）。
@@ -80,8 +79,7 @@ func (f *fake) runner() runner {
 	}}
 }
 
-// withLocalStderr は、手元の実行（onCI が偽）でだけ、失敗した git の生の stderr を失敗の文に足します。CI のテストの
-// 失敗の文は公開の面へ出る（ADR-0602 決定13）。
+// withLocalStderr は、手元の実行でだけ生の stderr を失敗の文に足します。CI では stderrDetail の診断だけにする。
 func withLocalStderr(err error, onCI bool) error {
 	var exit *exec.ExitError
 	if onCI || !xerrors.As(err, &exit) || len(bytes.TrimSpace(exit.Stderr)) == 0 {
