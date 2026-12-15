@@ -51,12 +51,26 @@ const (
 	getChatRole   = "iam get-role --role-name AWSServiceRoleForAWSChatbot"
 )
 
+// opsEnvMainTF は、-env（dev）の workload root が ops-notification を呼ぶ形。notify は notify_global_metric_alarms の値。
+func opsEnvMainTF(notify string) string {
+	return "module \"ops_notification\" {\n  source = \"../../usecases/ops-notification\"\n\n  notify_global_metric_alarms = " + notify + "\n}\n"
+}
+
+var opsEnvPath = path.Join(testUsecase, opsEnvRoots, "dev", opsEnvMainFile)
+
+// opsFiles は、usecase の3つのファイルと、テストが -env に渡すどの env の root も us-east-1 の Topic を置く形。
 func opsFiles() map[string]string {
-	return map[string]string{
+	files := map[string]string{
 		path.Join(testUsecase, opsVariablesFile): opsVariablesTF,
 		path.Join(testUsecase, opsMainFile):      opsMainTF,
 		path.Join(testUsecase, opsChatFile):      opsChatTF,
 	}
+
+	for _, env := range []string{"dev", "stg", managementEnv} {
+		files[path.Join(testUsecase, opsEnvRoots, env, opsEnvMainFile)] = opsEnvMainTF("true")
+	}
+
+	return files
 }
 
 func opsOptions(files map[string]string) options {
@@ -144,6 +158,44 @@ func Test_readOpsShape(t *testing.T) {
 		_, err := readOpsShape(o)
 		require.ErrorIs(t, err, errEnvName)
 	})
+
+	t.Run("env の root が us-east-1 の Topic を置かなければ provider の region の Topic だけ", func(t *testing.T) {
+		t.Parallel()
+
+		files := opsFiles()
+		files[opsEnvPath] = opsEnvMainTF("false")
+		got, err := readOpsShape(opsOptions(files))
+		require.NoError(t, err)
+		assert.Equal(t, []opsTopic{{"tabp-dev-ops-notification", testRegion}}, got.topics)
+	})
+
+	t.Run("env の root を読めなければ errHCL", func(t *testing.T) {
+		t.Parallel()
+
+		files := opsFiles()
+		delete(files, opsEnvPath)
+		_, err := readOpsShape(opsOptions(files))
+		require.ErrorIs(t, err, errHCL)
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+
+	for name, src := range map[string]string{
+		"入力が無ければ":                  "module \"ops_notification\" {\n  source = \"../../usecases/ops-notification\"\n}\n",
+		"入力が参照なら":                  opsEnvMainTF("local.notify"),
+		"入力が文字列なら":                 opsEnvMainTF("\"true\""),
+		"入力が null なら":              opsEnvMainTF("null"),
+		"ops-notification を呼ばなければ": "module \"other\" {\n  source = \"../../usecases/other\"\n}\n",
+		"ops-notification を2回呼べば":  opsEnvMainTF("true") + strings.Replace(opsEnvMainTF("true"), "\"ops_notification\"", "\"again\"", 1),
+	} {
+		t.Run("env の root の"+name+" errDeclShape", func(t *testing.T) {
+			t.Parallel()
+
+			files := opsFiles()
+			files[opsEnvPath] = src
+			_, err := readOpsShape(opsOptions(files))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
 
 	for _, name := range []string{opsVariablesFile, opsMainFile, opsChatFile} {
 		t.Run(name+" を読めなければ errHCL", func(t *testing.T) {

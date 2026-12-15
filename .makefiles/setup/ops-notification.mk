@@ -21,7 +21,7 @@ setup-ops-notification-chatbot-role-check:
 setup-ops-notification-workspace-check:
 	$(call SETUP_OPS_RUN,ops-workspace-check,-usecase "$(SETUP_OPS_USECASE)")
 
-.PHONY: setup-ops-notification-subscriptions-check ## 3.4 手順1: provider の region と us-east-1 の Topic のそれぞれに Chatbot の購読がちょうど1つ在る（PROFILE=<profile> ENV=<env>）
+.PHONY: setup-ops-notification-subscriptions-check ## 3.4 手順1: provider の region の Topic と、env の root が置くなら us-east-1 の Topic のそれぞれに Chatbot の購読がちょうど1つ在る（PROFILE=<profile> ENV=<env>）
 setup-ops-notification-subscriptions-check:
 	$(call SETUP_OPS_RUN,ops-subscriptions-check,-usecase "$(SETUP_OPS_USECASE)")
 
