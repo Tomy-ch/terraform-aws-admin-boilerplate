@@ -52,8 +52,11 @@ func readHistory(ctx context.Context, l ledger, env, executionID string) ([]atte
 	if err != nil {
 		return nil, err
 	}
+	if err := checkResolutionLinks(out); err != nil {
+		return nil, err
+	}
 
-	return out, checkResolutionLinks(out)
+	return out, nil
 }
 
 // loadAttempts は、試行の記録の key と版 ID の組 vs を、key の順に読み、試行の番号ごとの記録にします。prefix は実行 ID の
@@ -148,68 +151,95 @@ func (a *attemptLog) add(kind string, k, line int, body []byte) error {
 
 // addRead は、読み取りの記録（idx は `<i>` か `<i>.result`）を読み、番号・試行・行が key と合うことを確かめて足します。
 func (a *attemptLog) addRead(idx string, k, line int, body []byte) error {
-	var index, gotAttempt, gotLine int
 	if i, ok := strings.CutSuffix(idx, ".result"); ok {
 		var r readResultRecord
 		if err := strictJSON(body, &r); err != nil {
 			return err
 		}
-		a.ReadResults[line] = r
-		idx, index, gotAttempt, gotLine = i, r.Index, r.Attempt, r.Line
-	} else {
-		var r readRecord
-		if err := strictJSON(body, &r); err != nil {
-			return err
+		if strconv.Itoa(r.Index) != i {
+			return xerrors.Wrap(errRecord, "読み取りの結果の記録の番号が key と合いません")
 		}
-		a.Reads[line] = append(a.Reads[line], r)
-		index, gotAttempt, gotLine = r.Index, r.Attempt, r.Line
+		if r.Attempt != k || r.Line != line {
+			return xerrors.Wrap(errRecord, "読み取りの結果の記録の試行か行が key と合いません")
+		}
+		a.ReadResults[line] = r
+
+		return nil
 	}
-	if strconv.Itoa(index) != idx || gotAttempt != k || gotLine != line {
-		return xerrors.Wrap(errRecord, "読み取りの記録の番号か試行か行が key と合いません")
+	var r readRecord
+	if err := strictJSON(body, &r); err != nil {
+		return err
 	}
+	if strconv.Itoa(r.Index) != idx {
+		return xerrors.Wrap(errRecord, "読み取りの記録の番号が key と合いません")
+	}
+	if r.Attempt != k || r.Line != line {
+		return xerrors.Wrapf(errRecord, "中身の試行 %d・行 %d が key の試行 %d・行 %d と合いません", r.Attempt, r.Line, k, line)
+	}
+	a.Reads[line] = append(a.Reads[line], r)
 
 	return nil
 }
 
 // decode は、試行 k の行 line の、種類 kind の記録を読んで足し、中身の試行と行の番号を返します。
 func (a *attemptLog) decode(kind string, k, line int, body []byte) (int, int, error) {
-	var err error
 	switch kind {
 	case "approval":
 		var r approvalRecord
-		if err = strictJSON(body, &r); err == nil {
-			a.Approval, a.ApprovalDigest = &r, digestOf(body)
+		if err := strictJSON(body, &r); err != nil {
+			return 0, 0, err
 		}
+		a.Approval, a.ApprovalDigest = &r, digestOf(body)
 
-		return k, 0, err
+		return k, 0, nil
 	case "start":
-		err = strictJSON(body, &a.Start)
+		var r attemptStartRecord
+		if err := strictJSON(body, &r); err != nil {
+			return 0, 0, err
+		}
+		a.Start = r
 
-		return a.Start.Attempt, 0, err
+		return r.Attempt, 0, nil
 	case "end":
-		var e attemptEndRecord
-		err = strictJSON(body, &e)
-		a.End = &e
+		var r attemptEndRecord
+		if err := strictJSON(body, &r); err != nil {
+			return 0, 0, err
+		}
+		a.End = &r
 
-		return e.Attempt, 0, err
+		return r.Attempt, 0, nil
+	}
+
+	return a.decodeLine(kind, line, body)
+}
+
+// decodeLine は、行 line の意図・結果・解決の記録を読んで足し、中身の試行と行の番号を返します。読めなければ足さない。
+func (a *attemptLog) decodeLine(kind string, line int, body []byte) (int, int, error) {
+	switch kind {
 	case "intent":
 		var r intentRecord
-		err = strictJSON(body, &r)
+		if err := strictJSON(body, &r); err != nil {
+			return 0, 0, err
+		}
 		a.Intents[line] = r
 
-		return r.Attempt, r.Line, err
+		return r.Attempt, r.Line, nil
 	case "result":
 		var r resultRecord
-		err = strictJSON(body, &r)
+		if err := strictJSON(body, &r); err != nil {
+			return 0, 0, err
+		}
 		a.Results[line] = r
 
-		return r.Attempt, r.Line, err
+		return r.Attempt, r.Line, nil
 	}
 	var r resolutionRecord
-	err = strictJSON(body, &r)
+	if err := strictJSON(body, &r); err != nil {
+		return 0, 0, err
+	}
 	a.Resolutions[line] = r
 
-	return r.Attempt, r.Line, err
+	return r.Attempt, r.Line, nil
 }
 
 func strictJSON(body []byte, v any) error {
@@ -315,8 +345,8 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 		case stopped:
 			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の記録が、済まなかった前の行の後にあります", k, n)
 		}
-		if err := checkLineRecords(prior, m.Lines[n-1], n, r, within); err != nil {
-			return xerrors.Wrapf(err, "試行 %d の行 %d", k, n)
+		if err := checkLineRecords(prior, m.Lines[n-1], k, n, r, within); err != nil {
+			return err
 		}
 		stopped = !r.completed()
 	}
@@ -409,20 +439,22 @@ func (r lineRecords) completed() bool {
 }
 
 // checkLineRecords は、1行の記録を、読み取り・読み取りの結果・意図・結果・解決の形と、それらの間の対応に照らします。
-func checkLineRecords(prior []attemptLog, l manifestLine, n int, r lineRecords, within func(string) bool) error {
+func checkLineRecords(prior []attemptLog, l manifestLine, k, n int, r lineRecords, within func(string) bool) error {
 	switch {
 	case !validReads(l, r.reads, within):
-		return xerrors.Wrap(errRecord, "読み取りの記録が番号・argv・窓と合いません")
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の読み取りの記録が番号・argv・窓と合いません", k, n)
 	case r.hasRR && !validReadResult(r, within):
-		return xerrors.Wrap(errRecord, "読み取りの結果の記録が欠けるか誤っています")
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の読み取りの結果の記録が欠けるか誤っています", k, n)
 	case r.hasIntent && (!slices.Equal(r.intent.Argv, l.Argv) || !within(r.intent.Written)):
-		return xerrors.Wrap(errMismatch, "意図が manifest の行か試行の窓と合いません")
+		return xerrors.Wrapf(errMismatch, "試行 %d の行 %d の意図が manifest の行か試行の窓と合いません", k, n)
 	case r.hasIntent && !resendsToken(prior, l, n) && (len(r.reads) != 1 || !r.hasRR || r.rr.RequestID == ""):
-		return xerrors.Wrap(errRecord, "書き込みの意図の前に、応答を得た前提の読み取りがありません")
-	case r.hasRes && (!r.hasIntent || !validResult(r.res, within)):
-		return xerrors.Wrap(errRecord, "結果が意図を持たないか、値が欠けるか誤っています")
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の書き込みの意図の前に、応答を得た前提の読み取りがありません", k, n)
+	case r.hasRes && !r.hasIntent:
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d は意図の無い結果です", k, n)
 	case r.hasRsl && (r.hasIntent || !validResolution(prior, r.rsl, l, n, r.reads, r.rr, r.hasRR, within)):
-		return xerrors.Wrap(errRecord, "解決が、事後の読み取りと達成の条件に合いません")
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の解決が、事後の読み取りと達成の条件に合いません", k, n)
+	case r.hasRes && !validResult(r.res, within):
+		return xerrors.Wrapf(errRecord, "試行 %d の行 %d の結果の値が欠けるか誤っています", k, n)
 	}
 
 	return nil

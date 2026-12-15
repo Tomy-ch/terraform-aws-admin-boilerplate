@@ -1297,6 +1297,12 @@ func Test_freshness(t *testing.T) {
 		require.NoError(t, fresh(m.Lines[1].Argv, actionApprove, ""), "rule が空なら action だけを見る")
 	})
 
+	t.Run("allow のルールに当たる形でも、URI の scheme で始まる値は組み込みの拒否で errDenied", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, fresh([]string{"kms", "describe-key", "--key-id", "s3://bucket/k"}, actionAllow, ""), errDenied)
+	})
+
 	t.Run("ルールの action か rule が違えば errDenied", func(t *testing.T) {
 		t.Parallel()
 

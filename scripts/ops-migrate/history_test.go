@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +67,17 @@ func Test_readHistory(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, resolutionRecord{Attempt: 2, Line: 1, IntentAttempt: 1, Observed: "absent", Written: "t"}, got[1].Resolutions[1])
 		assert.Empty(t, got[1].Results)
+	})
+
+	t.Run("解決の結び付きが誤っていれば、記録を返さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := readHistory(context.Background(), putRecords(t, map[string]string{
+			"sandbox/e-1/attempt-1/start.json": start(1), "sandbox/e-1/attempt-1/line-1/intent.json": `{"attempt":1,"line":1}`,
+			"sandbox/e-1/attempt-1/line-1/resolution.json": `{"attempt":1,"line":1,"intent_attempt":1}`,
+		}), "sandbox", "e-1")
+		require.ErrorIs(t, err, errRecord)
+		assert.Nil(t, got)
 	})
 
 	for name, records := range map[string]map[string]string{
@@ -630,15 +643,26 @@ func Test_attemptLog_addRead(t *testing.T) {
 		assert.Equal(t, "r", a.ReadResults[2].RequestID)
 	})
 
-	for name, c := range map[string]struct{ idx, body string }{
-		"番号が key と違う":    {"2", `{"attempt":1,"line":2,"index":1}`},
-		"結果の試行が key と違う": {"1.result", `{"attempt":2,"line":2,"index":1}`},
-		"読めない":           {"1", `x`},
+	for name, c := range map[string]struct{ idx, body, msg string }{
+		"読み取りの番号が key と違う": {"2", `{"attempt":1,"line":2,"index":1}`, "読み取りの記録の番号が key と合いません"},
+		"読み取りの試行が key と違う": {"1", `{"attempt":2,"line":2,"index":1}`, "中身の試行 2・行 2 が key の試行 1・行 2 と合いません"},
+		"結果の番号が key と違う":   {"2.result", `{"attempt":1,"line":2,"index":1}`, "読み取りの結果の記録の番号が key と合いません"},
+		"結果の試行が key と違う":   {"1.result", `{"attempt":2,"line":2,"index":1}`, "読み取りの結果の記録の試行か行が key と合いません"},
+		"読めない":             {"1", `x`, "読めません"},
 	} {
-		t.Run(name+"なら errRecord", func(t *testing.T) {
+		t.Run(name+"なら errRecord で、元の診断の文を持ち、記録を変えない", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, newAttemptLog().addRead(c.idx, 1, 2, []byte(c.body)), errRecord)
+			a := newAttemptLog()
+			require.NoError(t, a.addRead("1", 1, 2, []byte(`{"attempt":1,"line":2,"index":1,"written":"t"}`)))
+			require.NoError(t, a.addRead("1.result", 1, 2, []byte(`{"attempt":1,"line":2,"index":1,"request_id":"old"}`)))
+			before := *a
+			beforeReads := slices.Clone(a.Reads[2])
+			err := a.addRead(c.idx, 1, 2, []byte(c.body))
+			require.ErrorIs(t, err, errRecord)
+			assert.Contains(t, err.Error(), c.msg)
+			assert.Equal(t, beforeReads, a.Reads[2])
+			assert.Equal(t, before.ReadResults[2], a.ReadResults[2])
 		})
 	}
 }
@@ -667,12 +691,31 @@ func Test_attemptLog_decode(t *testing.T) {
 		})
 	}
 
-	t.Run("読めない記録は errRecord", func(t *testing.T) {
-		t.Parallel()
+	for _, kind := range []string{"approval", "start", "end", "intent", "result", "resolution"} {
+		t.Run("読めない "+kind+" の記録は errRecord で、記録を変えない", func(t *testing.T) {
+			t.Parallel()
 
-		_, _, err := newAttemptLog().decode("intent", 1, 1, []byte(`x`))
-		require.ErrorIs(t, err, errRecord)
-	})
+			a := newAttemptLog()
+			a.Start = attemptStartRecord{Attempt: 1, RunID: "1"}
+			a.End = &attemptEndRecord{Attempt: 1, Ended: "t"}
+			a.Approval, a.ApprovalDigest = &approvalRecord{RunID: "1"}, "d"
+			a.Intents[1] = intentRecord{Line: 1, Written: "t"}
+			a.Results[1] = resultRecord{Line: 1, Requests: 1}
+			a.Resolutions[1] = resolutionRecord{Line: 1, Observed: "absent"}
+			before := *a
+			beforeEnd, beforeApproval := *a.End, *a.Approval
+			intents, results, resolutions := maps.Clone(a.Intents), maps.Clone(a.Results), maps.Clone(a.Resolutions)
+			_, _, err := a.decode(kind, 1, 1, []byte(`{"attempt":"x"}`))
+			require.ErrorIs(t, err, errRecord)
+			assert.Equal(t, before.Start, a.Start)
+			assert.Equal(t, beforeEnd, *a.End)
+			assert.Equal(t, beforeApproval, *a.Approval)
+			assert.Equal(t, "d", a.ApprovalDigest)
+			assert.Equal(t, intents, a.Intents)
+			assert.Equal(t, results, a.Results)
+			assert.Equal(t, resolutions, a.Resolutions)
+		})
+	}
 }
 
 func Test_checkAttemptHead(t *testing.T) {
@@ -803,16 +846,32 @@ func Test_checkLineRecords(t *testing.T) {
 	t.Run("apply が置いた行の記録は通る", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, checkLineRecords(nil, m.Lines[0], 1, a.lineRecords(1), within))
+		require.NoError(t, checkLineRecords(nil, m.Lines[0], 1, 1, a.lineRecords(1), within))
 	})
 
-	t.Run("意図の無い結果は errRecord", func(t *testing.T) {
-		t.Parallel()
+	for name, c := range map[string]struct {
+		mutate func(*lineRecords)
+		msg    string
+	}{
+		"意図の無い結果":   {func(r *lineRecords) { r.hasIntent = false }, "試行 1 の行 1 は意図の無い結果です"},
+		"要求の数の無い結果": {func(r *lineRecords) { r.res.Requests = 0 }, "試行 1 の行 1 の結果の値が欠けるか誤っています"},
+		"結果の値と解決の両方が誤っていれば、解決を先に挙げる": {func(r *lineRecords) {
+			r.res.Requests = 0
+			r.hasRsl = true
+		}, "試行 1 の行 1 の解決が、事後の読み取りと達成の条件に合いません"},
+		"読み取りの番号が違う":    {func(r *lineRecords) { r.reads = []readRecord{{Index: 2}} }, "試行 1 の行 1 の読み取りの記録が番号・argv・窓と合いません"},
+		"読み取りの結果の値が欠ける": {func(r *lineRecords) { r.rr.RequestID = "" }, "試行 1 の行 1 の読み取りの結果の記録が欠けるか誤っています"},
+	} {
+		t.Run(name+"は errRecord で、元の診断の文を持つ", func(t *testing.T) {
+			t.Parallel()
 
-		r := a.lineRecords(1)
-		r.hasIntent = false
-		require.ErrorIs(t, checkLineRecords(nil, m.Lines[0], 1, r, within), errRecord)
-	})
+			r := a.lineRecords(1)
+			c.mutate(&r)
+			err := checkLineRecords(nil, m.Lines[0], 1, 1, r, within)
+			require.ErrorIs(t, err, errRecord)
+			assert.Contains(t, err.Error(), c.msg)
+		})
+	}
 }
 
 func Test_validReads(t *testing.T) {
@@ -886,5 +945,28 @@ func Test_validResult(t *testing.T) {
 		t.Parallel()
 
 		assert.False(t, validResult(resultRecord{Requests: 1}, func(string) bool { return false }))
+	})
+}
+
+func Test_attemptLog_decodeLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行の記録を足し、中身の試行と行を返す", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		gotAttempt, gotLine, err := a.decodeLine("result", 2, []byte(`{"attempt":1,"line":2,"requests":1}`))
+		require.NoError(t, err)
+		assert.Equal(t, [2]int{1, 2}, [2]int{gotAttempt, gotLine})
+		assert.Equal(t, 1, a.Results[2].Requests)
+	})
+
+	t.Run("読めない記録は足さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		_, _, err := a.decodeLine("resolution", 2, []byte(`x`))
+		require.ErrorIs(t, err, errRecord)
+		assert.Empty(t, a.Resolutions)
 	})
 }

@@ -121,8 +121,11 @@ func (l ledger) versions(ctx context.Context, prefix string) (map[string]string,
 			return nil, err
 		}
 		more, err := advanceMarkers(in, out)
-		if err != nil || !more {
-			return found, err
+		if err != nil {
+			return nil, err
+		}
+		if !more {
+			return found, nil
 		}
 	}
 

@@ -277,6 +277,27 @@ func Test_ledger_versions(t *testing.T) {
 		assert.Equal(t, maxPages, e.calls)
 	})
 
+	t.Run("前の頁で版を見た後に続きの印が進まなければ、版を返さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		s := &scriptedLedger{lists: []*s3.ListObjectVersionsOutput{
+			{Versions: []s3types.ObjectVersion{version("p/a", "1")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0"), NextVersionIdMarker: aws.String("vm0")},
+			{Versions: []s3types.ObjectVersion{version("p/b", "2")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0"), NextVersionIdMarker: aws.String("vm0")},
+		}}
+		got, err := ledger{api: s, bucket: testBucket}.versions(context.Background(), "p/")
+		require.ErrorIs(t, err, errRecord)
+		assert.Nil(t, got)
+	})
+
+	t.Run("続きの有無の無い頁は、版を返さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		s := &scriptedLedger{lists: []*s3.ListObjectVersionsOutput{{Versions: []s3types.ObjectVersion{version("p/a", "1")}}}}
+		got, err := ledger{api: s, bucket: testBucket}.versions(context.Background(), "p/")
+		require.ErrorIs(t, err, errRecord)
+		assert.Nil(t, got)
+	})
+
 	t.Run("一覧の AWS のエラーは errRecord", func(t *testing.T) {
 		t.Parallel()
 
