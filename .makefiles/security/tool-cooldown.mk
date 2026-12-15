@@ -16,6 +16,17 @@ tool-cooldown-gate:
 	@test -n "$(BASE)" || { echo "❌ BASE が要ります: make tool-cooldown-gate BASE=origin/<make -s base-branch の出力>"; exit 1; }
 	@$(TOOL_COOLDOWN_ENV) $(call RUN_SCRIPT_HOST,tool-cooldown,gate --base=$(BASE) $(COOLDOWN_REPORT))
 
+.PHONY: tool-cooldown-candidate ## 宣言を書き換える前に、TOOL（mise.toml の鍵）の候補の版 VERSION が cooldown を満たすか検査（違反で fail）
+## mise.toml の版を上げてから照らすと、mise の shim が新しい版を入れて走らせうる。上げる前の手元から照らす。
+## make がコマンドラインの値を recipe の環境へ渡すときに展開しないよう、TOOL と VERSION を unexport する。
+## make 3.81 は target ごとの unexport を持たない。
+unexport TOOL VERSION
+tool-cooldown-candidate: export COOLDOWN_TOOL = $(call literal_value,TOOL)
+tool-cooldown-candidate: export COOLDOWN_VERSION = $(call literal_value,VERSION)
+tool-cooldown-candidate:
+	@test -n "$$COOLDOWN_TOOL" && test -n "$$COOLDOWN_VERSION" || { echo "❌ TOOL と VERSION が要ります: make tool-cooldown-candidate TOOL=go VERSION=<候補の版>"; exit 1; }
+	@$(TOOL_COOLDOWN_ENV) $(call RUN_SCRIPT_HOST_ARGS,tool-cooldown) candidate --tool="$$COOLDOWN_TOOL" --version="$$COOLDOWN_VERSION"
+
 .PHONY: tool-cooldown-audit ## 宣言全件の cooldown 状況を棚卸し（警告のみ・ゲートしない）
 ## バイパスの期限切れだけは失敗させる。**期限は宣言が変わらなくても訪れる**ため、
 ## このターゲットは定期実行にも載せる（ADR-0702 決定18）。
