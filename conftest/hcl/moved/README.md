@@ -15,20 +15,22 @@
 
 ## 比べるもの
 
-- 宣言: `usecases`・`modules`・`env` の `.tf` の、`resource "<型>" "<名前>"` と `module "<名前>"` の block（ディレクトリごと、key を除いた address の単位）
-- 消えた宣言: 親の木のディレクトリ D に在り、HEAD の木の同じ D に無いもの
-- 覆うもの: HEAD の木の `moved`・`removed` の `from`（属性と添字の traversal。添字は外して宣言の単位にする）が、消えた宣言 a を前に持つ（a そのものか、`a.` で始まる）とき
-  - D の中の `from`
-  - D を呼ぶ module（その `module "m"` の source が D に解ける）の中の、`module.m.` を前に足した address の `from`。呼び手が複数なら、そのすべてに要る。呼び手は4段まで辿る
-  - D の呼び出しが HEAD の木から消えていれば、親の木の呼び出しで呼び手を決める
+- 宣言: `usecases`・`modules`・`env` の `.tf` の、`resource "<型>" "<名前>"` と `module "<名前>"` の block（ディレクトリごと、key を除いた address の単位）。module のディレクトリの直下の `tests`・`reference` と、Terraform が構成として読まないファイル（名前が `.` で始まる、`~` で終わる、`#` で始まり `#` で終わる）は見ない
+- 消えた宣言: 親の木のディレクトリ D に在り、HEAD の木の同じ D に無いもの（address を a とする）
+- 覆うもの（HEAD の木の `moved`・`removed` の `from`。添字の無い address だけを数える。添字つきの `from` は1つの instance を移すだけなので、宣言を覆わない）
+  - `from` が a と同じ address（`moved` でも `removed` でもよい）
+  - `removed` の `from` が a の祖先の module（たとえば `from = module.m` が `module.m.aws_x.a` を覆う）
+  - `moved` の `from` が a の祖先の module で、`to` が `module.<名前>` のとき、その移った先の module のディレクトリに、a と同じ宣言が在る（移った先に無い宣言は、別に `removed` が要る）
+- 探す場所: D の中と、D のすべての呼び手。呼び手は、親の木で D を source に解く module の呼び出し（`tests`・`reference`・Terraform が読まないファイルの呼び出しを除く）で、`module.<呼び出しの名前>.` を前に足した address で探す。呼び手は4段まで辿る
+- 範囲の確かめ: 2つの木のそれぞれに `usecases`・`modules`・`env` の `.tf` が在り、`resource` は label が2つ、`module` は1つであること
 
 ## 失敗の読み方
 
 | ID | 意味 | 直し方 |
 | --- | --- | --- |
-| `MV001` | `data.moved_base` が無いか、形が崩れているか、独立の数え（hcl-tally）と食い違う | `make moved-check` から起動する |
-| `MV002` | 親の木の `usecases`・`modules`・`env` に、比べる宣言が1つも無い（取り出しの範囲が空） | 取り出しを確かめる |
-| `MV005` | HEAD の木の入力（hcl-input の JSON）の形が崩れているか、独立の数えと食い違う | `make moved-check` から起動する |
+| `MV001` | `data.moved_base` が無いか、形が崩れているか、独立の数え（hcl-tally）と食い違う。親の木の `resource`・`module` の label の数が違う | `make moved-check` から起動する |
+| `MV002` | 親の木の `usecases`・`modules`・`env` に、比べる宣言が1つも無い。どちらかの木に `usecases`・`modules`・`env` のどれかの `.tf` が無い（走査の root の欠け） | 取り出しと走査の root を確かめる |
+| `MV005` | HEAD の木の入力（hcl-input の JSON）の形が崩れているか、独立の数えと食い違う。HEAD の木の `resource`・`module` の label の数が違う | `make moved-check` から起動する |
 | `MV101` | 消えた宣言を覆う `moved` か `removed` が、D にも、そのすべての呼び手にも無い | 同じ変更に `moved { from = <古い address>  to = <新しい address> }` か、意図した削除なら `removed { from = <古い address> }` を置く |
 | `MV102` | `moved`・`removed` の `from` を、属性と添字の traversal として読めない（文字列、splat など） | `from` を traversal で書く |
 
@@ -36,6 +38,7 @@
 
 - `for_each`・`count` の key の集合の変更（宣言が同じで instance の key だけが変わるもの。`count` から `for_each` への切り替えを含む）。HCL から key の集合が決まらないことがある
 - `data` の宣言と、`tests`・`reference` の木（state を持たない）
-- `moved` の `to` が正しい先を指すこと
+- `moved` の `to` が正しい先を指すこと（祖先の module の `moved` で、移った先の宣言を確かめる場合を除く）
+- 1つの instance ずつ移す `moved`（添字つきの `from`）で、すべての instance を移したこと。宣言を覆うのは、添字の無い `from` だけである
 - 比べる相手は検査する commit の最初の親なので、`moved` を足した変更が線へ入った後、まだその変更を apply していないデプロイブランチ（env）が在る間に、後の変更でその `moved` を消しても落ちない（親の木に古い宣言が無い）。その env の昇格は、古い address の削除と新しい address の作成になる
 - 呼び手を4段より深く辿る構成

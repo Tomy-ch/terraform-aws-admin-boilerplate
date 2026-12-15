@@ -1,3 +1,5 @@
+-- base/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
 -- base/env/dev/main.tf --
 module "u" {
   source = "../../usecases/u"
@@ -8,6 +10,8 @@ resource "aws_sqs_queue" "a" {}
 resource "aws_sqs_queue" "b" {}
 -- base/usecases/u/reference/main.tf --
 resource "aws_sqs_queue" "b" {}
+-- head/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
 -- head/env/dev/main.tf --
 module "u" {
   source = "../../usecases/u"

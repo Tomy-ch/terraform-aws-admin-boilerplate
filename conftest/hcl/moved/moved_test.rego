@@ -32,22 +32,29 @@ with_id(msgs, id) := {m | some m in msgs; startswith(m, concat("", [id, " "]))}
 ok := "MV101_allow_moved_in_module"
 
 fixture_cases := {
-	"MV101_allow_moved_in_module",
-	"MV101_deny_resource_renamed_without_moved",
-	"MV101_allow_moved_in_caller",
-	"MV101_deny_moved_in_one_of_two_callers",
-	"MV101_allow_moved_in_every_caller",
-	"MV101_deny_module_call_renamed_without_moved",
-	"MV101_allow_module_call_renamed_with_moved",
-	"MV101_allow_removed",
-	"MV101_deny_removed_missing",
-	"MV101_allow_moved_with_index",
-	"MV101_allow_module_dir_deleted_with_removed_call",
-	"MV101_allow_count_to_for_each",
-	"MV101_allow_tests_and_reference_ignored",
-	"MV101_deny_moved_to_hidden_file",
-	"MV102_deny_unresolvable_from",
 	"MV002_deny_empty_base",
+	"MV002_deny_root_missing",
+	"MV101_allow_count_to_for_each",
+	"MV101_allow_module_call_renamed_with_moved",
+	"MV101_allow_module_dir_deleted_with_removed_call",
+	"MV101_allow_module_moved_child_kept",
+	"MV101_allow_moved_in_caller",
+	"MV101_allow_moved_in_every_caller",
+	"MV101_allow_moved_in_module",
+	"MV101_allow_reference_caller_ignored",
+	"MV101_allow_removed",
+	"MV101_allow_tests_and_reference_ignored",
+	"MV101_allow_whole_resource_moved_with_for_each",
+	"MV101_deny_indexed_moved_only",
+	"MV101_deny_module_call_renamed_without_moved",
+	"MV101_deny_module_dir_named_tests",
+	"MV101_deny_module_moved_child_dropped",
+	"MV101_deny_moved_in_one_of_two_callers",
+	"MV101_deny_moved_to_hidden_file",
+	"MV101_deny_other_caller_source_switched",
+	"MV101_deny_removed_missing",
+	"MV101_deny_resource_renamed_without_moved",
+	"MV102_deny_unresolvable_from",
 }
 
 test_fixture_cases_exist if {
@@ -77,8 +84,44 @@ test_MV101_allow_removed if {
 	count(denies("MV101_allow_removed")) == 0
 }
 
-test_MV101_allow_moved_with_index if {
-	count(denies("MV101_allow_moved_with_index")) == 0
+test_MV101_allow_whole_resource_moved_with_for_each if {
+	count(denies("MV101_allow_whole_resource_moved_with_for_each")) == 0
+}
+
+test_MV101_allow_module_moved_child_kept if {
+	count(denies("MV101_allow_module_moved_child_kept")) == 0
+}
+
+test_MV101_allow_reference_caller_ignored if {
+	count(denies("MV101_allow_reference_caller_ignored")) == 0
+}
+
+test_MV101_deny_indexed_moved_only if {
+	msgs := with_id(denies("MV101_deny_indexed_moved_only"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u の aws_sqs_queue.a が消えました")
+}
+
+test_MV101_deny_module_moved_child_dropped if {
+	msgs := with_id(denies("MV101_deny_module_moved_child_dropped"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u の aws_sqs_queue.a が消えました")
+}
+
+test_MV101_deny_other_caller_source_switched if {
+	msgs := with_id(denies("MV101_deny_other_caller_source_switched"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u の aws_sqs_queue.a が消えました")
+}
+
+test_MV101_deny_module_dir_named_tests if {
+	msgs := with_id(denies("MV101_deny_module_dir_named_tests"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u/internal/tests の aws_sqs_queue.a が消えました")
 }
 
 test_MV101_allow_module_dir_deleted_with_removed_call if {
@@ -141,6 +184,14 @@ test_MV002_allow_base_has_declarations if {
 	count(with_id(denies(ok), "MV002")) == 0
 }
 
+test_MV002_deny_root_missing if {
+	msgs := with_id(denies("MV002_deny_root_missing"), "MV002")
+	msgs == {
+		"MV002 [比べる範囲の欠け] 最初の親の木 に modules/ の .tf がありません。走査の root が欠けています",
+		"MV002 [比べる範囲の欠け] HEAD の木 に modules/ の .tf がありません。走査の root が欠けています",
+	}
+}
+
 test_MV002_deny_empty_base if {
 	with_id(denies("MV002_deny_empty_base"), "MV002") == {"MV002 [比べる宣言が0件] 最初の親の木の usecases・modules・env に resource と module の宣言がありません。取り出しの範囲が空です"}
 }
@@ -168,6 +219,26 @@ test_MV005_allow_head_input if {
 	count(with_id(denies(ok), "MV005")) == 0
 }
 
+test_MV001_deny_base_label_count if {
+	head := tree_of(fx(ok), "head/")
+	base := tree_of(fx(ok), "base/")
+	broken := json.patch(base, [{"op": "replace", "path": "/blocks/0/labels", "value": []}])
+	msgs := with_id(denies_with(head, bundle_of(broken)), "MV001")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "label の数が違います")
+}
+
+test_MV005_deny_head_label_count if {
+	head := tree_of(fx(ok), "head/")
+	base := tree_of(fx(ok), "base/")
+	broken := json.patch(head, [{"op": "replace", "path": "/blocks/0/labels", "value": []}])
+	msgs := with_id(denies_with(broken, bundle_of(base)), "MV005")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "label の数が違います")
+}
+
 test_MV005_deny_head_malformed if {
 	base := bundle_of(tree_of(fx(ok), "base/"))
 	msgs := denies_with({"files": "x"}, base)
@@ -175,17 +246,30 @@ test_MV005_deny_head_malformed if {
 	count(with_id(msgs, "MV101")) == 0
 }
 
-test_from_address_drops_index_and_rejects_splat if {
-	from_address({"kind": "traversal", "root": "aws_x", "steps": [{"kind": "attr", "name": "a"}, {"kind": "index", "index": "k"}]}) == "aws_x.a"
-	not from_address({"kind": "traversal", "root": "aws_x", "steps": [{"kind": "splat"}]})
-	not from_address({"kind": "literal", "value": "aws_x.a"})
+test_plain_rejects_index_and_splat if {
+	plain({"kind": "traversal", "root": "aws_x", "steps": [{"kind": "attr", "name": "a"}]}) == "aws_x.a"
+	not plain({"kind": "traversal", "root": "aws_x", "steps": [{"kind": "attr", "name": "a"}, {"kind": "index", "index": "k"}]})
+	resolvable({"kind": "traversal", "root": "aws_x", "steps": [{"kind": "attr", "name": "a"}, {"kind": "index", "index": "k"}]})
+	not resolvable({"kind": "traversal", "root": "aws_x", "steps": [{"kind": "splat"}]})
+	not resolvable({"kind": "literal", "value": "aws_x.a"})
 }
 
-test_covers_prefix_but_not_partial_name if {
-	covers("module.u", "module.u.aws_x.a")
+test_below_is_a_strict_prefix_by_segment if {
+	below("module.u", "module.u.aws_x.a")
+	not below("module.u", "module.uu.aws_x.a")
+	not below("module.u.aws_x.a", "module.u")
+	not below("aws_x.a", "aws_x.a")
 	covers("aws_x.a", "aws_x.a")
-	not covers("module.u", "module.uu.aws_x.a")
-	not covers("module.u.aws_x.a", "module.u")
+}
+
+test_outside_state_only_directly_under_module if {
+	outside_state("usecases/u/tests/a.tf")
+	outside_state("usecases/u/reference/a.tf")
+	outside_state("usecases/u/internal/i/tests/a.tf")
+	outside_state("env/dev/tests/a.tf")
+	outside_state("env/dev/identity/tests/a.tf")
+	not outside_state("usecases/u/internal/tests/a.tf")
+	not outside_state("usecases/u/a.tf")
 }
 
 test_hcl_lib_is_tf_used if {
