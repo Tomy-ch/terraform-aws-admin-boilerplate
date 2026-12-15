@@ -106,7 +106,9 @@ func failedOrRerun(a ghactions.API, r result, at ghactions.Apply) result {
 	switch {
 	case err != nil:
 		return r.with(stateUnknown, err.Error())
-	case len(rs) != 1:
+	case len(rs) == 0:
+		return r.with(stateRunning, "失敗を読んだ後に apply の run が見つかりません")
+	case len(rs) > 1:
 		return r.with(stateUnknown, fmt.Sprintf("失敗を読んだ後の apply の run が %d 件です", len(rs)))
 	case rs[0].HeadSHA != r.tip || rs[0].HeadBranch != r.branch || rs[0].Event != "push" || rs[0].ID != at.RunID:
 		return r.with(stateUnknown, fmt.Sprintf("失敗を読んだ後の apply の run %d の記録が問いと合いません", rs[0].ID))

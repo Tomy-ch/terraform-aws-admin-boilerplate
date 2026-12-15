@@ -62,6 +62,22 @@ func Test_run(t *testing.T) {
 		assertSoleVerdict(t, out.String(), "stop")
 	})
 
+	t.Run("失敗を読んだ直後に再実行が始まれば 1 で、verdict は wait", func(t *testing.T) {
+		t.Parallel()
+		dir := writeDecl(t)
+		w := okWorld().withStaging("completed", "failure", "skipped")
+		w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 2, status: "completed", identity: "success", workload: "failure"}}
+		w.onJobs = func(w *world) {
+			if w.jobReads == 2 { // develop の2つ目の job の応答の直後
+				w.rerun("develop", devTip, 3, "queued")
+			}
+		}
+		var out bytes.Buffer
+		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
+		assertStates(t, out.String(), map[string]string{"develop": stateRunning, "staging": stateFailed})
+		assertSoleVerdict(t, out.String(), "wait")
+	})
+
 	t.Run("入力の誤りは 2", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer

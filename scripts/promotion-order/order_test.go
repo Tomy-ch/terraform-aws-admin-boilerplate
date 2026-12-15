@@ -185,11 +185,11 @@ func Test_failedOrRerun(t *testing.T) {
 		assert.Equal(t, stateUnknown, failedOrRerun(w.api(), base, at).state)
 	})
 
-	t.Run("run が0件なら unknown", func(t *testing.T) {
+	t.Run("run が0件なら running（judge・confirm の0件と同じ）", func(t *testing.T) {
 		t.Parallel()
 		w := failedWorld()
 		w.applies["develop/"+devTip] = []run1{}
-		assert.Equal(t, stateUnknown, failedOrRerun(w.api(), base, at).state)
+		assert.Equal(t, stateRunning, failedOrRerun(w.api(), base, at).state)
 	})
 
 	t.Run("別の head の run を返せば unknown", func(t *testing.T) {
