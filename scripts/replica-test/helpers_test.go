@@ -118,6 +118,8 @@ var ciCaller = replicatest.Result{Out: `{"Account":"111111111111","Arn":"arn:aws
 func newHarness(t *testing.T, responses map[string]replicatest.Result, steps ...replicatest.TFStep) *harness {
 	t.Helper()
 
+	// 並列のケースが同じ map を渡すので、harness ごとに複製してから既定の応答を足す（呼び手の map を書き換えない）。
+	responses = maps.Clone(responses)
 	if responses == nil {
 		responses = map[string]replicatest.Result{}
 	}

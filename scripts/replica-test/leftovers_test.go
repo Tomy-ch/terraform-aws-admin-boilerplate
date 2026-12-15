@@ -85,16 +85,17 @@ func Test_readAliasList(t *testing.T) {
 	})
 
 	for name, r := range map[string]replicatest.Result{
-		"空の一覧":                {Out: `{"Aliases":[]}`},
-		"一覧の欄が無い":             {Out: `{}`},
-		"一覧が null":            {Out: `{"Aliases":null}`},
-		"JSON でない":            {Out: `x`},
-		"AliasName が無い要素":     {Out: `{"Aliases":[{"TargetKeyId":"x"}]}`},
-		"AliasName が空の要素":     {Out: `{"Aliases":[{"AliasName":"","TargetKeyId":"x"},{"AliasName":"alias/aws/s3"}]}`},
-		"AliasName が空白の要素":    {Out: `{"Aliases":[{"AliasName":" "},{"AliasName":"alias/aws/s3"}]}`},
-		"続きの頁が在る（Truncated）":  {Out: `{"Aliases":[{"AliasName":"alias/aws/s3"}],"Truncated":true}`},
-		"続きの頁が在る（NextMarker）": {Out: `{"Aliases":[{"AliasName":"alias/aws/s3"}],"NextMarker":"m"}`},
-		"同じ名前の alias が2つ在る":   {Out: `{"Aliases":[{"AliasName":"alias/tabp-x","TargetKeyId":"a"},{"AliasName":"alias/tabp-x","TargetKeyId":"b"}]}`},
+		"空の一覧":                    {Out: `{"Aliases":[]}`},
+		"一覧の欄が無い":                 {Out: `{}`},
+		"一覧が null":                {Out: `{"Aliases":null}`},
+		"JSON でない":                {Out: `x`},
+		"AliasName が無い要素":         {Out: `{"Aliases":[{"TargetKeyId":"x"}]}`},
+		"AliasName が空の要素":         {Out: `{"Aliases":[{"AliasName":"","TargetKeyId":"x"},{"AliasName":"alias/aws/s3"}]}`},
+		"AliasName が空白の要素":        {Out: `{"Aliases":[{"AliasName":" "},{"AliasName":"alias/aws/s3"}]}`},
+		"続きの頁が在る（Truncated）":      {Out: `{"Aliases":[{"AliasName":"alias/aws/s3"}],"Truncated":true}`},
+		"続きの頁が在る（NextMarker）":     {Out: `{"Aliases":[{"AliasName":"alias/aws/s3"}],"NextMarker":"m"}`},
+		"同じ名前の alias が2つ在る":       {Out: `{"Aliases":[{"AliasName":"alias/tabp-x","TargetKeyId":"a"},{"AliasName":"alias/tabp-x","TargetKeyId":"b"}]}`},
+		"同じ名前・同じ参照先の alias が2つ在る": {Out: `{"Aliases":[{"AliasName":"alias/other-x","TargetKeyId":"a"},{"AliasName":"alias/other-x","TargetKeyId":"a"}]}`},
 	} {
 		t.Run(name+"なら、0件と読まずに replica.ErrResponse", func(t *testing.T) {
 			t.Parallel()
@@ -385,6 +386,36 @@ func Test_job_leftovers(t *testing.T) {
 		assert.NotContains(t, h.fs.Files, filepath.Join(work, leftover.File))
 	})
 
+	for name, body := range map[string]string{
+		"TargetKeyId が無い":    `{"Aliases":[{"AliasName":"alias/tabp-sandbox-tfstate"},{"AliasName":"alias/aws/s3"}]}`,
+		"TargetKeyId が null": `{"Aliases":[{"AliasName":"alias/tabp-sandbox-tfstate","TargetKeyId":null},{"AliasName":"alias/aws/s3"}]}`,
+		"TargetKeyId が空":     `{"Aliases":[{"AliasName":"alias/tabp-sandbox-tfstate","TargetKeyId":""},{"AliasName":"alias/aws/s3"}]}`,
+	} {
+		t.Run("常駐の alias の"+name+"なら、鍵を読まず作業ファイルを書かずに replica.ErrResponse", func(t *testing.T) {
+			t.Parallel()
+
+			r := stranded(t)
+			r["kms list-aliases"] = replicatest.Result{Out: body}
+			h := newHarness(t, r)
+			var out bytes.Buffer
+			require.ErrorIs(t, h.job(t, opts, &out).leftovers(), replica.ErrResponse)
+			assert.NotContains(t, strings.Join(h.aws.Calls, "\n"), "kms list-keys")
+			assert.NotContains(t, h.fs.Files, filepath.Join(work, leftover.File))
+		})
+	}
+
+	t.Run("参照先の無い AWS 管理の alias だけなら、照合は止まらない（対照）", func(t *testing.T) {
+		t.Parallel()
+
+		r := stranded(t)
+		r["kms list-aliases"] = replicatest.Result{Out: `{"Aliases":[{"AliasName":"alias/aws/ebs"},{"AliasName":"alias/aws/s3","TargetKeyId":"` + awsKey + `"}]}`}
+		h := newHarness(t, r)
+		var out bytes.Buffer
+		_ = h.job(t, opts, &out).leftovers()
+		assert.Contains(t, strings.Join(h.aws.Calls, "\n"), "kms list-keys")
+		assert.Contains(t, h.fs.Files, filepath.Join(work, leftover.File))
+	})
+
 	t.Run("作業ファイルを書けなければ replica.ErrPrecondition", func(t *testing.T) {
 		t.Parallel()
 
@@ -428,7 +459,7 @@ func Test_job_leftovers(t *testing.T) {
 		o, err := parseArgs([]string{"leftovers", "-decl", "decl.json", "-region", region, "-work", work, "-resident", residentName}, func(string) string { return "" })
 		require.NoError(t, err)
 		assert.Equal(t, leftover.Step, o.step())
-		_, err = parseArgs([]string{"leftovers", "-decl", "decl.json", "-region", region, "-work", work, "-run", thisRun}, func(string) string { return "" })
+		_, err = parseArgs([]string{"leftovers", "-decl", "decl.json", "-region", region, "-work", work, "-resident", residentName, "-run", thisRun}, func(string) string { return "" })
 		require.ErrorIs(t, err, errUsage)
 	})
 }

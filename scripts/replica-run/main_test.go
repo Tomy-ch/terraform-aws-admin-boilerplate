@@ -866,6 +866,22 @@ func Test_plan_stepArgs(t *testing.T) {
 
 	p := testPlan(t)
 
+	t.Run("present と residue には、渡された -resident をそのまま渡す（tabp に固定しない）", func(t *testing.T) {
+		t.Parallel()
+
+		args := slices.Clone(validArgs)
+		args[slices.Index(args, "-resident")+1] = "acme"
+		q, err := prepare(args, newHarness(versionsDecl, versionsSteps).deps())
+		require.NoError(t, err)
+
+		for _, step := range []string{"present", "residue"} {
+			_, got := q.stepArgs(step, thisRun)
+			i := slices.Index(got, "-resident")
+			require.GreaterOrEqual(t, i, 0, step)
+			assert.Equal(t, "acme", got[i+1], step)
+		}
+	})
+
 	t.Run("driver の段は driver を、検証の中身の段は usecase の binary を起動する", func(t *testing.T) {
 		t.Parallel()
 

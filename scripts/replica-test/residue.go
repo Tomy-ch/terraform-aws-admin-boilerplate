@@ -664,7 +664,8 @@ func requireResidentCaller(aws replica.AWSFunc, resident string) error {
 		return xerrors.Wrap(replica.ErrResponse, "sts get-caller-identity: 引き受けた role のセッションでない")
 	}
 
-	if resident == "" || !strings.HasPrefix(m[1], resident+"-"+replicaEnv+"-ci-") {
+	prefix := resident + "-" + replicaEnv + "-ci-"
+	if resident == "" || !strings.HasPrefix(m[1], prefix) || len(m[1]) == len(prefix) {
 		return xerrors.Wrap(replica.ErrPrecondition, "呼び出し元の role が、-resident の project の検証の器の CI の role でない")
 	}
 

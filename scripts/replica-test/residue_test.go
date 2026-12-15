@@ -266,6 +266,20 @@ func Test_truncated_lenient(t *testing.T) {
 	}
 }
 
+// 呼び手の応答の map を、harness が書き換えない（並列のケースが同じ map を共有する）。
+func Test_newHarness_doesNotMutateResponses(t *testing.T) {
+	t.Parallel()
+
+	r := map[string]replicatest.Result{"kms list-keys": listKeys(t, ownKey)}
+	h1, h2 := newHarness(t, r), newHarness(t, r)
+	h1.aws.Responses["x"] = replicatest.Result{Out: "1"}
+
+	assert.NotContains(t, r, callerKey)
+	assert.NotContains(t, h2.aws.Responses, "x")
+	assert.Contains(t, h1.aws.Responses, callerKey)
+	assert.Contains(t, h2.aws.Responses, callerKey)
+}
+
 func Test_requireResidentCaller(t *testing.T) {
 	t.Parallel()
 
@@ -292,6 +306,8 @@ func Test_requireResidentCaller(t *testing.T) {
 		"別の project の role":               {"arn:aws:sts::111111111111:assumed-role/other-sandbox-ci-integration/s", residentName},
 		"-resident の続く名前の project の role": {"arn:aws:sts::111111111111:assumed-role/tabpx-sandbox-ci-integration/s", residentName},
 		"検証の器でない env の role":              {"arn:aws:sts::111111111111:assumed-role/tabp-dev-ci-apply/s", residentName},
+		"名前の空な role":                      {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-/s", residentName},
+		"前に別の語が付く role":                   {"arn:aws:sts::111111111111:assumed-role/prefix-tabp-sandbox-ci-integration/s", residentName},
 		"-resident が空":                    {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s", ""},
 	} {
 		t.Run(name+"なら replica.ErrPrecondition", func(t *testing.T) {
@@ -333,6 +349,13 @@ func Test_job_requireKeyCaller(t *testing.T) {
 		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
 	})
 
+	t.Run("-resident の project の role なら、別の名前の project でも通る", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, map[string]replicatest.Result{callerKey: {Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/acme-sandbox-ci-integration/s"}`}})
+		require.NoError(t, newJob(options{mode: "present", resident: "acme"}, testDecl(t), h.d, &bytes.Buffer{}).requireKeyCaller())
+	})
+
 	t.Run("鍵を宣言しない宣言では、呼び出し元を読まない", func(t *testing.T) {
 		t.Parallel()
 
@@ -360,6 +383,17 @@ func Test_residentKeys(t *testing.T) {
 			{name: "alias/tabpx-sandbox-tfstate", target: otherKey},
 			{name: "alias/aws/ebs"},
 		}, d, residentName)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{residentKey: true}, got)
+	})
+
+	t.Run("常駐の project が別の名前でも、その名前の alias の参照先だけを返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := residentKeys([]aliasEntry{
+			{name: "alias/acme-sandbox-tfstate", target: residentKey},
+			{name: "alias/tabp-sandbox-tfstate", target: otherKey},
+		}, d, "acme")
 		require.NoError(t, err)
 		assert.Equal(t, map[string]bool{residentKey: true}, got)
 	})

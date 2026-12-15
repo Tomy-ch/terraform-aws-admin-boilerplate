@@ -593,6 +593,19 @@ func Test_job_survey(t *testing.T) {
 		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
 	})
 
+	t.Run("記録との矛盾は置き場ごとの記録で照らす（別の置き場の記録の鍵を指す常駐の alias では止めない）", func(t *testing.T) {
+		t.Parallel()
+
+		responses := spreadApplied(t)
+		responses[aliasesKeyIn(east)] = aliases(t, [2]string{"alias/tabp-sandbox-x", ownKey}, [2]string{"alias/aws/s3", awsKey})
+		rec := spreadRecord()
+
+		sites, err := survey(t, spreadHarness(t, responses), region, &rec)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{ownKey: true}, sites[1].inv.resident)
+		assert.True(t, slices.ContainsFunc(sites[0].inv.keys, func(k replicaKey) bool { return k.id == ownKey }), "run の region では記録の鍵を読んで集める")
+	})
+
 	t.Run("記録したこの run の鍵が常駐の alias の参照先なら、replica.ErrResponse", func(t *testing.T) {
 		t.Parallel()
 
@@ -1385,6 +1398,26 @@ func Test_job_residue_unprovenFirstPlace(t *testing.T) {
 
 	r := map[string]replicatest.Result{topicsKeyIn(region): topicsIn(t, region, "tabp-x"), aliasesKeyIn(east): aliases(t, [2]string{"alias/aws/s3", awsKey}), keysKeyIn(east): listKeys(t, eastKey)}
 	key(t, r, eastKey, "CUSTOMER", "PendingDeletion", now.Add(30*24*time.Hour), spreadTags(spreadRun))
+
+	t.Run("鍵だけを宣言した置き場でも alias の一覧を1回読み、読めない常駐の鍵を読まずに、読める鍵を集める", func(t *testing.T) {
+		t.Parallel()
+
+		rr := map[string]replicatest.Result{
+			topicsKeyIn(region): topicsIn(t, region, "tabp-x"),
+			aliasesKeyIn(east):  aliases(t, [2]string{"alias/tabp-sandbox-east", residentKey}, [2]string{"alias/aws/s3", awsKey}),
+			keysKeyIn(east):     listKeys(t, residentKey, eastKey),
+		}
+		key(t, rr, eastKey, "CUSTOMER", "PendingDeletion", now.Add(30*24*time.Hour), spreadTags(spreadRun))
+		rr["kms describe-key "+residentKey] = replicatest.Result{Err: replica.ErrAWS}
+		h := newHarness(t, rr).withRecord(t, rec)
+
+		sites, err := newJob(spreadOpts("residue", region), d, h.d, &bytes.Buffer{}).survey(&rec, nil)
+		require.NoError(t, err)
+		require.Len(t, sites, 2)
+		assert.Equal(t, []string{east}, calledRegions(h.aws, "kms list-aliases"))
+		assert.NotContains(t, strings.Join(h.aws.Calls, "\n"), "describe-key --region "+east+" --key-id "+residentKey)
+		assert.True(t, slices.ContainsFunc(sites[1].inv.keys, func(k replicaKey) bool { return k.id == eastKey }))
+	})
 
 	run := func(t *testing.T, proven bool) (string, *harness, error) {
 		t.Helper()
