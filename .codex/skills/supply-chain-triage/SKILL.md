@@ -1,7 +1,7 @@
 ---
 name: supply-chain-triage
 description: >-
-  Assess one quarantined Go module, GitHub Action, Docker image or npm release before a human decides whether to wait or override the cooldown. Use when a pin, tool or Go gate, or pnpm minimumReleaseAge blocks an urgent candidate. Report evidence only.
+  Assess one quarantined Go module, GitHub Action, Docker image, npm release or language runtime before a human decides whether to wait or override the cooldown. Use when a pin, tool or Go gate, or pnpm minimumReleaseAge blocks an urgent candidate, or when `make tool-cooldown-candidate` holds a runtime candidate. Report evidence only.
 ---
 
 # Supply-chain Triage
@@ -32,7 +32,8 @@ skill reports "unanswerable" explicitly and refuses to launder silence into a lo
   classified a release 窓待ち, `$dep-vuln-upgrade` hit the 7-day window on a fix,
   `$actions-pin` had to step back or hold, `$images-pin` hit rule 2 / rule 3.
   Record which gate or resolver caught the candidate.
-- `make tool-cooldown-gate` が `mise.toml` の宣言か `providers/` の正本の lock の provider の版を、`make go-cooldown-gate` が `scripts/go.mod` の直接要求を塞いだとき。That gate *does* fail
+- `make tool-cooldown-candidate` が `mise.toml` の言語ランタイムの候補の版を、
+  `make tool-cooldown-gate` が `mise.toml` の宣言か `providers/` の正本の lock の provider の版を、`make go-cooldown-gate` が `scripts/go.mod` の直接要求を塞いだとき。That gate *does* fail
   the build, so the question is not whether an override slipped through but whether waiting is
   protective — which is what this skill answers, and what the bypass entry's `reason` needs.
 - Before any deliberate window override (`days=0`, `--min-release-age=0`, a pnpm
@@ -66,7 +67,7 @@ Do NOT use this skill for:
   install script *is* the attack for npm, so read the registry tarball directly, never
   `npm install`; if a resolve is unavoidable add `--ignore-scripts --dry-run`. Never `docker run` a
   quarantined image, never execute a downloaded binary, never `go build` / `go generate` a candidate
-  module you are about to accuse.
+  module you are about to accuse. 署名とチェックサムの検証には `gpgv` と `shasum` を使ってよい（配布物は実行しない）。
 - **Work outside the repo tree.** Extract artifacts into the session scratchpad (or `tmp/`), never
   into the working tree, so nothing you fetched can be committed by accident.
 - **Cite or drop.** Every axis score carries the command and the observation it rests on. An
@@ -165,7 +166,7 @@ Fix these before gathering anything, from the arguments, the calling skill's con
 
 | Field | Note |
 | --- | --- |
-| ecosystem | `go` / `github-actions` / `docker-image` / `npm` — selects the reference file |
+| ecosystem | `go` / `github-actions` / `docker-image` / `npm` / `runtime` — selects the reference file |
 | name + candidate version | The exact thing under consideration (tag, version, digest) |
 | baseline version | What the caller keeps if this is declined; the diff's other end |
 | window `N` and how it was caught | Which disposition fired (`blocked` / `pending` / rule 2 …), and when the candidate ages out |
@@ -179,7 +180,7 @@ its other end and is `?` unless the ecosystem offers another comparison.
 Read the reference matching the candidate. Resolve its relative links from that shared reference directory. Read repository paths from the project root, including after entering the temporary extraction directory. Each gives the commands per axis and states which axes that
 ecosystem cannot answer:
 
-**このリポジトリに在るのは4つだけである。** PyPI のエコシステムは対象を持たないので、
+**このリポジトリに在るのは5つだけである。** PyPI のエコシステムは対象を持たないので、
 対応する reference も置いていない —— 対象の無い手順書は、読んだ人を無い場所へ送る。
 PyPI は将来 uv を入れるときに足す。
 
@@ -187,8 +188,9 @@ PyPI は将来 uv を入れるときに足す。
 - `.claude/skills/supply-chain-triage/references/github-actions.md` — `uses:` references (richest evidence: a real commit range)
 - `.claude/skills/supply-chain-triage/references/docker-images.md` — Dockerfile `FROM` / compose `image:` digests (thinnest evidence)
 - `.claude/skills/supply-chain-triage/references/npm.md` — the `node_tools` image's npm packages（`docker/tools/node/` の package.json と pnpm-lock.yaml）
+- `.claude/skills/supply-chain-triage/references/language-runtimes.md` — mise.toml の言語ランタイム（core:go・core:node）
 
-For a gate finding outside these four ecosystems, report the missing recipe and leave the gate in force.
+For a gate finding outside these five ecosystems, report the missing recipe and leave the gate in force.
 
 Also read `scripts/README.md` の該当ツールの行 — it records what the
 toolchain already guarantees, which decides whether an axis is free (Go's transparency log) or
