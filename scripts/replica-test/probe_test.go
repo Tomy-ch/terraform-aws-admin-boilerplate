@@ -25,7 +25,7 @@ const (
 )
 
 func awsOpts(mode string) options {
-	return options{mode: mode, decl: "decl.json", region: region, run: thisRun, work: work}
+	return options{mode: mode, decl: "decl.json", region: region, run: thisRun, work: work, resident: residentName}
 }
 
 func s3Denied(op, action string) replicatest.Result {

@@ -14,6 +14,10 @@ const (
 	workloadJob = "apply-sandbox-workload"
 )
 
+// gateJobs は apply の前提の検査です。照合の成功で前提の検査の成功を代えないよう、apply を省く形でも、needs にある検査の
+// 結果を確かめる。
+var gateJobs = []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
+
 var (
 	errSandbox = xerrors.New("sandbox の apply の判定が合格ではありません")
 	decimal    = regexp.MustCompile(`^[1-9][0-9]*$`)
@@ -26,12 +30,40 @@ var (
 //   - 省いた形: 照合が success で decision=reuse、成功元の run・attempt・Pull Request（数字）と完全な SHA（head と一致）が
 //     そろい、identity と workload の apply の job がどちらも skipped
 //
-// needs はちょうどこの3つの job で、ほかの形（照合の失敗・取り消し・skip、出力の欠落、指示と結果の不一致）はすべて
-// 不合格にする。apply の job の skip を成功に数えるのは、省いた形の中だけである。
+// needs にはこの3つの job が要る。gateJobs を含めるなら、すべてがそろい、すべて success であることを求める。apply の job の
+// skip を成功に数えるのは、省いた形の中だけである。
 func judgeSandbox(needs map[string]need, headSHA string) ([]row, error) {
-	if err := sameSet([]string{reuseJob, identityJob, workloadJob}, nil, needs); err != nil {
+	if err := sameSet([]string{reuseJob, identityJob, workloadJob}, gateJobs, needs); err != nil {
 		return nil, err
 	}
+	var gates []row
+	failed := ""
+	for _, name := range gateJobs {
+		n, ok := needs[name]
+		if !ok {
+			continue
+		}
+		gates = append(gates, row{Name: name, Required: true, Should: true, Result: n.Result, OK: n.Result == "success"})
+		if n.Result != "success" && failed == "" {
+			failed = name
+		}
+	}
+	if len(gates) != 0 && len(gates) != len(gateJobs) {
+		return nil, xerrors.Wrapf(errNeeds, "前提の検査の job を一部だけ持ちます（%d 件のうち %d 件）", len(gateJobs), len(gates))
+	}
+	rows, err := judgeSandboxResult(needs, headSHA)
+	rows = append(rows, gates...)
+	if err != nil {
+		return rows, err
+	}
+	if failed != "" {
+		return rows, xerrors.Wrapf(errSandbox, "前提の検査の job %s が %q です", failed, needs[failed].Result)
+	}
+
+	return rows, nil
+}
+
+func judgeSandboxResult(needs map[string]need, headSHA string) ([]row, error) {
 	reuse, id, wl := needs[reuseJob], needs[identityJob], needs[workloadJob]
 	decision := reuse.Outputs["decision"]
 	rows := []row{
