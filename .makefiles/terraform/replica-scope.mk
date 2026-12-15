@@ -20,3 +20,10 @@ replica-scope:
 replica-scope-all:
 	@mkdir -p $(RS_OUT)
 	@$(call RUN_SCRIPT_HOST,replica-scope,all -decls $(RS_DECLS) -out $(RS_OUT)/targets.json)
+
+.PHONY: replica-scope-ci ## [CI] 比べる相手（この workflow が最後に成功した run の head）を読み、走らせる use case を選んで GITHUB_OUTPUT の targets へ書く。相手が無いか比べられなければ、すべての use case
+replica-scope-ci:
+	@mkdir -p $(RS_OUT)
+	@$(call RUN_SCRIPT_HOST,replica-scope,pick -out $(RS_OUT)/base.txt)
+	@if [ -s $(RS_OUT)/base.txt ]; then $(MAKE) --no-print-directory replica-scope BASE="$$(cat $(RS_OUT)/base.txt)" || $(MAKE) --no-print-directory replica-scope-all; else $(MAKE) --no-print-directory replica-scope-all; fi
+	@$(call RUN_SCRIPT_HOST,replica-scope,publish -in $(RS_OUT)/targets.json)

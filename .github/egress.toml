@@ -1108,6 +1108,11 @@ classes = ["mise", "aws-state"]
 [job."terraform-test-sandbox.yaml:test-infra-code-gate"]
 classes = ["mise"]
 
+# 走らせる use case を選ぶ job は、Actions の REST（api.github.com。mise の class が持つ）で最後に成功した run を読み、
+# hcl-input と hcl-tally を scripts/ からビルドする。AWS は呼ばない。
+[job."terraform-test-sandbox.yaml:test-scope"]
+classes = ["mise"]
+
 # 検証の driver（scripts/replica-test）は aws CLI で S3・KMS・IAM を呼び、複製の Bucket Policy が TLS でない要求を拒む
 # ことを http の S3 の endpoint で確かめる。この宣言はドメインだけを持ち scheme と port を書けないので、http の要求の宛先も
 # aws-state が許す S3 の endpoint である。

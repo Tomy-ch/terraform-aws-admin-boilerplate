@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -381,5 +383,154 @@ func Test_execGit(t *testing.T) {
 		_, err = execGit(append(os.Environ(), "GIT_DIR="+filepath.Join(dir, ".git")), "cat-file", "-e", sha+"^{commit}")
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "git cat-file -e")
+	})
+}
+
+func envOf(kv map[string]string) func(string) string { return func(k string) string { return kv[k] } }
+
+func Test_getenvOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名前の値を返し、無ければ空文字", func(t *testing.T) {
+		t.Parallel()
+
+		get := getenvOf([]string{"A=b=c", "AB=d"})
+		assert.Equal(t, "b=c", get("A"))
+		assert.Empty(t, get("X"))
+	})
+}
+
+func Test_pick(t *testing.T) {
+	t.Parallel()
+
+	pushEnv := map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "o/r", "GITHUB_REF_NAME": "release/v0.2.0"}
+
+	t.Run("push なら、同じブランチで最後に成功した run の head を書く", func(t *testing.T) {
+		t.Parallel()
+
+		var asked string
+		get := func(u string) ([]byte, error) {
+			asked = u
+			return []byte(`{"workflow_runs":[{"head_sha":"` + sha + `"}]}`), nil
+		}
+		out := filepath.Join(t.TempDir(), "base.txt")
+		require.NoError(t, pick(envOf(pushEnv), get, out, io.Discard))
+		raw, _ := os.ReadFile(out)
+		assert.Equal(t, sha, string(raw))
+		assert.Equal(t, apiRoot+"/repos/o/r/actions/workflows/terraform-test-sandbox.yaml/runs?status=success&branch=release%2Fv0.2.0&per_page=1", asked)
+	})
+
+	for name, c := range map[string]struct {
+		env  map[string]string
+		body string
+	}{
+		"手動の起動":        {map[string]string{"GITHUB_EVENT_NAME": "workflow_dispatch"}, ""},
+		"成功した run が無い": {pushEnv, `{"workflow_runs":[]}`},
+	} {
+		t.Run(name+"なら、空のファイルを書く", func(t *testing.T) {
+			t.Parallel()
+
+			get := func(string) ([]byte, error) {
+				if c.body == "" {
+					t.Error("REST を読んだ")
+				}
+				return []byte(c.body), nil
+			}
+			out := filepath.Join(t.TempDir(), "base.txt")
+			require.NoError(t, pick(envOf(c.env), get, out, io.Discard))
+			raw, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.Empty(t, raw)
+		})
+	}
+
+	for name, c := range map[string]struct {
+		env  map[string]string
+		body string
+		err  error
+		want error
+	}{
+		"起動の名前が無い":       {map[string]string{}, "", nil, errEnv},
+		"リポジトリの形でない":     {map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "x", "GITHUB_REF_NAME": "r"}, "", nil, errEnv},
+		"REST の失敗":       {pushEnv, "", errAPI, errAPI},
+		"一覧の形でない":        {pushEnv, `{}`, nil, errAPI},
+		"head_sha の形でない": {pushEnv, `{"workflow_runs":[{"head_sha":"HEAD"}]}`, nil, errAPI},
+	} {
+		t.Run(name+"なら、何も書かずに落とす", func(t *testing.T) {
+			t.Parallel()
+
+			get := func(string) ([]byte, error) { return []byte(c.body), c.err }
+			out := filepath.Join(t.TempDir(), "base.txt")
+			require.ErrorIs(t, pick(envOf(c.env), get, out, io.Discard), c.want)
+			assert.NoFileExists(t, out)
+		})
+	}
+}
+
+func Test_publish(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T, body string) (string, string) {
+		t.Helper()
+
+		dir := t.TempDir()
+		in, gh := filepath.Join(dir, "t.json"), filepath.Join(dir, "out")
+		require.NoError(t, os.WriteFile(in, []byte(body), 0o600))
+		require.NoError(t, os.WriteFile(gh, []byte("x=1\n"), 0o600))
+
+		return in, gh
+	}
+
+	t.Run("配列を GITHUB_OUTPUT の targets に足す", func(t *testing.T) {
+		t.Parallel()
+
+		in, gh := setup(t, "[\"a\", \"b\"]\n")
+		require.NoError(t, publish(envOf(map[string]string{"GITHUB_OUTPUT": gh}), in, io.Discard))
+		raw, _ := os.ReadFile(gh)
+		assert.Equal(t, "x=1\ntargets=[\"a\",\"b\"]\n", string(raw))
+	})
+
+	for name, body := range map[string]string{"配列でない": `{}`, "null": `null`, "名前の形でない": `["A B"]`} {
+		t.Run(name+"なら errInput", func(t *testing.T) {
+			t.Parallel()
+
+			in, gh := setup(t, body)
+			require.ErrorIs(t, publish(envOf(map[string]string{"GITHUB_OUTPUT": gh}), in, io.Discard), errInput)
+		})
+	}
+
+	t.Run("GITHUB_OUTPUT が無いか開けなければ errEnv", func(t *testing.T) {
+		t.Parallel()
+
+		in, _ := setup(t, `["a"]`)
+		require.ErrorIs(t, publish(envOf(nil), in, io.Discard), errEnv)
+		require.ErrorIs(t, publish(envOf(map[string]string{"GITHUB_OUTPUT": filepath.Join(t.TempDir(), "none")}), in, io.Discard), errEnv)
+	})
+}
+
+func Test_httpGet(t *testing.T) {
+	t.Parallel()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer tok" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte("ok"))
+	}))
+	t.Cleanup(srv.Close)
+
+	t.Run("token を付けて読み、200 でなければ errAPI", func(t *testing.T) {
+		t.Parallel()
+
+		body, err := httpGet("tok")(srv.URL)
+		require.NoError(t, err)
+		assert.Equal(t, "ok", string(body))
+
+		_, err = httpGet("bad")(srv.URL)
+		require.ErrorIs(t, err, errAPI)
+
+		_, err = httpGet("tok")("http://127.0.0.1:1/x")
+		require.ErrorIs(t, err, errAPI)
 	})
 }

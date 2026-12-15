@@ -5,11 +5,16 @@
 //	replica-scope base -sha <SHA> -out <dir>
 //	replica-scope compare -base <base の hcl-input.json> -head <HEAD の hcl-input.json> -base-decls <dir> -head-decls <dir> -out <file>
 //	replica-scope all -decls <dir> -out <file>
+//	replica-scope pick -out <file>
+//	replica-scope publish -in <file>
 //
 // base は、手元に在る commit の usecases・modules・期待残存の宣言を data として取り出す（fetch しない。無ければ落とす）。
 // compare は、HEAD の期待残存の宣言の在る use case のうち、宣言か依存の変わった use case の名前を JSON の配列で書く。
 // modules の宣言か依存が変われば、すべての use case を選ぶ。base に宣言の無い use case も選ぶ。all は、比べずにすべての
 // use case を書く（手動の起動と、比べる相手を決められない起動）。どれも、読めない入力は落とし、配列を書かない。
+// pick は、push の起動のとき、この workflow が同じブランチで最後に成功した run の head の SHA を、Actions の REST から読んで
+// 書く（GH_TOKEN・GITHUB_EVENT_NAME・GITHUB_REPOSITORY・GITHUB_REF_NAME）。publish は、選んだ配列を GITHUB_OUTPUT の
+// targets へ書く。
 package main
 
 import (
@@ -37,7 +42,7 @@ import (
 const declDir = "scripts/replica-test/expected"
 
 var (
-	errUsage = xerrors.New("使い方: replica-scope base -sha <SHA> -out <dir> | compare -base <json> -head <json> -base-decls <dir> -head-decls <dir> -out <file> | all -decls <dir> -out <file>")
+	errUsage = xerrors.New("使い方: replica-scope base -sha <SHA> -out <dir> | compare -base <json> -head <json> -base-decls <dir> -head-decls <dir> -out <file> | all -decls <dir> -out <file> | pick -out <file> | publish -in <file>")
 	errBase  = xerrors.New("比べる相手の commit を、手元の commit として読めません")
 	errGit   = xerrors.New("git が失敗しました")
 	errInput = xerrors.New("比べる入力を読めません")
@@ -71,6 +76,7 @@ func run(args, environ []string, git gitFunc, out io.Writer) error {
 	values := map[string]*string{}
 	for _, name := range map[string][]string{
 		"base": {"sha", "out"}, "compare": {"base", "head", "base-decls", "head-decls", "out"}, "all": {"decls", "out"},
+		"pick": {"out"}, "publish": {"in"},
 	}[args[0]] {
 		values[name] = fs.String(name, "", "")
 	}
@@ -90,6 +96,10 @@ func run(args, environ []string, git gitFunc, out io.Writer) error {
 		return base(environ, git, *values["sha"], *values["out"], out)
 	case "compare":
 		return compare(*values["base"], *values["head"], *values["base-decls"], *values["head-decls"], *values["out"], out)
+	case "pick":
+		return pick(getenvOf(environ), httpGet(getenvOf(environ)("GH_TOKEN")), *values["out"], out)
+	case "publish":
+		return publish(getenvOf(environ), *values["in"], out)
 	}
 
 	usecases, err := declared(*values["decls"])
@@ -98,6 +108,19 @@ func run(args, environ []string, git gitFunc, out io.Writer) error {
 	}
 
 	return write(*values["out"], usecases, "比べずに、すべての use case", out)
+}
+
+// getenvOf は、`名前=値` の並び environ を読む getenv を返します。
+func getenvOf(environ []string) func(string) string {
+	return func(name string) string {
+		for _, kv := range environ {
+			if k, v, ok := strings.Cut(kv, "="); ok && k == name {
+				return v
+			}
+		}
+
+		return ""
+	}
 }
 
 // base は、手元に在る commit sha の treePaths を dir へ取り出します。
