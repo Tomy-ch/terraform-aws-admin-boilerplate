@@ -1405,29 +1405,46 @@ unshared_decl := json.patch(split_decl, [
 	{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-guardduty/shared_deny", "value": false},
 ])
 
-unshared_boundaries(cfg_statements) := [
+unshared_boundaries(cfg_statements, gd_statements) := [
 	res("aws_iam_policy", audit_cfg_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-config", "arn": audit_cfg_boundary_arn, "policy": json.marshal({"Statement": cfg_statements})}),
-	res("aws_iam_policy", audit_gd_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-guardduty", "arn": audit_gd_boundary_arn, "policy": json.marshal({"Statement": audit_boundary_allow})}),
+	res("aws_iam_policy", audit_gd_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-guardduty", "arn": audit_gd_boundary_arn, "policy": json.marshal({"Statement": gd_statements})}),
 ]
 
-unshared_messages(cfg_statements, d) := audit_messages_for(array.concat(audit_world(split_audit_evidence), unshared_boundaries(cfg_statements)), d)
+unshared_messages(cfg_statements, gd_statements, d) := audit_messages_for(array.concat(audit_world(split_audit_evidence), unshared_boundaries(cfg_statements, gd_statements)), d)
 
-unshared_kept := sprintf("[PLAN-AWP-05] p.json: %s は共有の Deny を持たない boundary", [audit_cfg_boundary_address])
+unshared_kept(address) := sprintf("[PLAN-AWP-05] p.json: %s は共有の Deny を持たない boundary", [address])
+
+unshared_lacks(address) := sprintf("[PLAN-AWP-05] p.json: %s の Deny が、apply の role", [address])
 
 test_pass_audit_pairs_without_shared_deny if {
-	count(unshared_messages(audit_boundary_allow, unshared_decl)) == 0
+	count(unshared_messages(audit_boundary_allow, audit_boundary_allow, unshared_decl)) == 0
 }
 
-# 宣言した boundary が共有の Deny を持てば、全部でも1文でも落ちる。
+# 宣言した boundary は、共有の Deny の全部でも1文でも、共有でない独自の Deny でも、Deny を持てばその boundary だけが落ちる。
+own_deny := {"Effect": "Deny", "Action": "s3:DeleteBucket", "Resource": "*"}
+
 test_violation_audit_pair_without_shared_deny_keeps_deny if {
-	every statements in [array.concat(audit_boundary_allow, bootstrap_denies), array.concat(audit_boundary_allow, [bootstrap_denies[0]])] {
-		fixture.has(unshared_kept, unshared_messages(statements, unshared_decl))
+	every extra in [bootstrap_denies, [bootstrap_denies[0]], [own_deny]] {
+		cfg := unshared_messages(array.concat(audit_boundary_allow, extra), audit_boundary_allow, unshared_decl)
+		fixture.has(unshared_kept(audit_cfg_boundary_address), cfg)
+		not fixture.has(unshared_kept(audit_gd_boundary_address), cfg)
+		gd := unshared_messages(audit_boundary_allow, array.concat(audit_boundary_allow, extra), unshared_decl)
+		fixture.has(unshared_kept(audit_gd_boundary_address), gd)
+		not fixture.has(unshared_kept(audit_cfg_boundary_address), gd)
 	}
 }
 
-# 宣言の無い組の boundary は、今までどおり共有の Deny を求める。
+# 片方の宣言だけを外すと、その boundary だけが今までどおり共有の Deny を求められて落ちる（片方の宣言で両方を免除しない）。
 test_violation_audit_pair_without_declaration_lacks_deny if {
-	fixture.has(sprintf("[PLAN-AWP-05] p.json: %s の Deny が、apply の role", [audit_cfg_boundary_address]), unshared_messages(audit_boundary_allow, split_decl))
+	every c in [
+		{"remove": "audit-evidence-config", "fails": audit_cfg_boundary_address, "passes": audit_gd_boundary_address},
+		{"remove": "audit-evidence-guardduty", "fails": audit_gd_boundary_address, "passes": audit_cfg_boundary_address},
+	] {
+		d := json.patch(unshared_decl, [{"op": "remove", "path": sprintf("/workload/boundary_usecases/%s/shared_deny", [c.remove])}])
+		msgs := unshared_messages(audit_boundary_allow, audit_boundary_allow, d)
+		fixture.has(unshared_lacks(c.fails), msgs)
+		not fixture.has(unshared_lacks(c.passes), msgs)
+	}
 }
 
 # shared_deny は false だけを書ける。

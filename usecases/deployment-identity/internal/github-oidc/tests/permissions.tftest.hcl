@@ -2935,8 +2935,8 @@ run "policy_length_outside_admin" {
   # 公開入力の上限（各16件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
   # 保管庫の複製は各 ID の完全な接頭辞だけを許す（deployment-identity/ADR-0201 決定15・21）。
   assert {
-    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529])
-    error_message = "Config と GuardDuty が各16件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています。"
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529]) && [for p in [aws_iam_policy.audit_evidence_2[0], aws_iam_policy.audit_evidence_read_2[0]] : length(one(jsondecode(p.policy).Statement).Resource)] == [32, 32]
+    error_message = "Config と GuardDuty が各16件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えているか、長さを測る alarm の専用の頁が 32 の ARN を持っていません。"
   }
 
   # audit-evidence の2つの boundary は共有の Deny を持たず、Allow のどの文も、apply の role の共有の Deny（Sid の無い Deny）の
@@ -2947,6 +2947,10 @@ run "policy_length_outside_admin" {
     condition = (
       [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Effect]] == [for k in range(2) : ["Allow", "Allow", "Allow", "Allow"]] &&
       length([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")]) == 6 &&
+      # 照合が空振りしないよう、Allow は具体名の Action と空でない Resource を持ち、Deny は空でない Resource と、Action か NotAction の
+      # どちらか一方だけを空でなく持つ。
+      alltrue(flatten([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : length(flatten([try(a.Action, [])])) > 0 && length(flatten([try(a.Resource, [])])) > 0 && alltrue([for x in flatten([try(a.Action, [])]) : can(regex("^[a-z0-9-]+:[A-Za-z0-9]+$", x))])]])) &&
+      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : length(flatten([try(d.Resource, [])])) > 0 && (length(flatten([try(d.Action, [])])) > 0) != (length(flatten([try(d.NotAction, [])])) > 0)]) &&
       alltrue(flatten([
         for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [
           for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : [
@@ -2958,7 +2962,7 @@ run "policy_length_outside_admin" {
         ]
       ]))
     )
-    error_message = "audit-evidence の boundary が Allow の4文だけでないか、apply の role の共有の Deny が6文でないか、boundary の Allow のどれかが共有の Deny のどれかと Action と Resource の両方で重なりえます（決定15。重なるなら共有の Deny を boundary に戻すかを決め直す）。"
+    error_message = "audit-evidence の boundary が Allow の4文だけでないか、apply の role の共有の Deny が6文でないか、照合する文の Action・Resource が空か wildcard を含むか、boundary の Allow のどれかが共有の Deny のどれかと Action と Resource の両方で重なりえます（決定15。重なるなら共有の Deny を boundary に戻すかを決め直す）。"
   }
 
   assert {
@@ -3437,8 +3441,8 @@ run "policy_length_outside_admin_aws" {
   # 公開入力の上限（各16件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
   # 保管庫の複製は各 ID の完全な接頭辞だけを許す（deployment-identity/ADR-0201 決定15・21）。
   assert {
-    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529])
-    error_message = "Config と GuardDuty が各16件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています。"
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529]) && [for p in [aws_iam_policy.audit_evidence_2[0], aws_iam_policy.audit_evidence_read_2[0]] : length(one(jsondecode(p.policy).Statement).Resource)] == [32, 32]
+    error_message = "Config と GuardDuty が各16件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えているか、長さを測る alarm の専用の頁が 32 の ARN を持っていません。"
   }
 
   # audit-evidence の2つの boundary は共有の Deny を持たず、Allow のどの文も、apply の role の共有の Deny（Sid の無い Deny）の
@@ -3449,6 +3453,10 @@ run "policy_length_outside_admin_aws" {
     condition = (
       [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Effect]] == [for k in range(2) : ["Allow", "Allow", "Allow", "Allow"]] &&
       length([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")]) == 6 &&
+      # 照合が空振りしないよう、Allow は具体名の Action と空でない Resource を持ち、Deny は空でない Resource と、Action か NotAction の
+      # どちらか一方だけを空でなく持つ。
+      alltrue(flatten([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : length(flatten([try(a.Action, [])])) > 0 && length(flatten([try(a.Resource, [])])) > 0 && alltrue([for x in flatten([try(a.Action, [])]) : can(regex("^[a-z0-9-]+:[A-Za-z0-9]+$", x))])]])) &&
+      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : length(flatten([try(d.Resource, [])])) > 0 && (length(flatten([try(d.Action, [])])) > 0) != (length(flatten([try(d.NotAction, [])])) > 0)]) &&
       alltrue(flatten([
         for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [
           for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : [
@@ -3460,7 +3468,7 @@ run "policy_length_outside_admin_aws" {
         ]
       ]))
     )
-    error_message = "audit-evidence の boundary が Allow の4文だけでないか、apply の role の共有の Deny が6文でないか、boundary の Allow のどれかが共有の Deny のどれかと Action と Resource の両方で重なりえます（決定15。重なるなら共有の Deny を boundary に戻すかを決め直す）。"
+    error_message = "audit-evidence の boundary が Allow の4文だけでないか、apply の role の共有の Deny が6文でないか、照合する文の Action・Resource が空か wildcard を含むか、boundary の Allow のどれかが共有の Deny のどれかと Action と Resource の両方で重なりえます（決定15。重なるなら共有の Deny を boundary に戻すかを決め直す）。"
   }
 
   assert {
