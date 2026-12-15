@@ -34,6 +34,42 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "permission_set_owner"
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "123456789012", arn = "arn:aws:sts::123456789012:assumed-role/tabp-admin-ci-plan/session" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-northeast-1" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  # 子の OU の parent_id の検査を通す形にする。
+  mock_resource "aws_organizations_organization" {
+    defaults = {
+      id                 = "o-exampleorg1"
+      master_account_id  = "123456789012"
+      master_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+    }
+  }
+  # deployment-identity の入力 organization の validation を通すため、ARN を形のある値にする。
+  mock_resource "aws_organizations_organizational_unit" {
+    defaults = { id = "ou-exam-abcdefgh", arn = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-exam-abcdefgh" }
+  }
+  mock_resource "aws_organizations_account" {
+    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+  }
+  mock_resource "aws_organizations_policy" {
+    defaults = { id = "p-abcdefgh", arn = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-abcdefgh" }
+  }
+}
+
 # Identity Center のインスタンスと主体の ID は、人が有効にして置くもので、mock の provider は持たない。
 override_data {
   target = module.organization_baseline.module.access[0].data.aws_ssoadmin_instances.this
@@ -167,9 +203,7 @@ run "admin_identity_center" {
 
   # organization-baseline のインスタンスと、割当を置くメンバーアカウントだけが、deployment-identity の Identity Center の権限へ届くこと。
   assert {
-    condition = one([for s in jsondecode(module.deployment_identity.identity_center_read_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
-      "arn:aws:sso:::instance/ssoins-0000000000000000",
-      "arn:aws:sso:::permissionSet/ssoins-0000000000000000/*",
+    condition = one([for s in jsondecode(module.deployment_identity.identity_center_read_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterInstance"]) == "arn:aws:sso:::instance/ssoins-0000000000000000" && one([for s in jsondecode(module.deployment_identity.identity_center_read_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterPermissionSets"]) == "arn:aws:sso:::permissionSet/ssoins-0000000000000000/*" && one([for s in jsondecode(module.deployment_identity.identity_center_read_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
       "arn:aws:sso:::account/123456789012",
       "arn:aws:sso:::account/111111111111",
       "arn:aws:sso:::account/222222222222",
@@ -177,6 +211,12 @@ run "admin_identity_center" {
       "arn:aws:sso:::account/444444444444",
     ]
     error_message = "organization-baseline の Identity Center のインスタンスとメンバーアカウントが、deployment-identity の Identity Center の権限の Resource へ渡っていません。"
+  }
+
+  # permission set の provider の別名の既定の tag は、deployment-identity が払い出す所有の tag である（deployment-identity/ADR-0201 決定3）。
+  assert {
+    condition     = module.deployment_identity.identity_center_owner_tag == { "tabp:permission-set-owner" = "organization-baseline" }
+    error_message = "deployment-identity が払い出す permission set の所有の tag が、tabp:permission-set-owner = organization-baseline ではありません。"
   }
 
   # メンバーアカウントの ID は作るまで決まらないので、plan で決まる値にする。
@@ -255,4 +295,20 @@ run "without_identity_center" {
 # 判定はそのツールが持つので、ここでは assert を置かない。
 run "check_plan" {
   command = plan
+}
+
+# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
+# 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
+run "no_service_provisioning" {
+  command = plan
+
+  assert {
+    condition = (
+      module.deployment_identity.service_role_arns == null && module.deployment_identity.service_handoff == null &&
+      module.deployment_identity.service_provisioning_grant == null && module.state_backend.service_bucket_names == null &&
+      module.state_backend.service_key_alias_names == null && module.state_backend.service_state_key_arn == null &&
+      module.state_backend.service_output_key_arn == null
+    )
+    error_message = "admin の identity root に、払い出しの構成物があります。"
+  }
 }

@@ -33,13 +33,14 @@ func hoValue(t *testing.T, edit func(m map[string]any)) []byte {
 
 	m := map[string]any{
 		"account_id":             hoAccount,
-		"role_arns":              map[string]any{"plan": hoRole("plan"), "apply": hoRole("apply"), "unlock": hoRole("unlock")},
+		"role_arns":              map[string]any{"plan": hoRole("plan"), "backend": hoRole("backend"), "resource": hoRole("resource"), "unlock": hoRole("unlock")},
 		"state_bucket":           hoBucket,
 		"state_key_arn":          hoKeyARN,
 		"contract_version":       "1",
 		"oidc_provider_arn":      "arn:aws:iam::111111111111:oidc-provider/token.actions.githubusercontent.com",
 		"push_role_boundary_arn": "arn:aws:iam::111111111111:policy/tabp-dev-ci-service-boundary",
 		"output_buckets":         map[string]any{"plan": "p", "apply": "a"},
+		"image_registry":         map[string]any{"project": "acmesvc", "repository_prefix": "acmesvc-dev/"},
 	}
 	if edit != nil {
 		edit(m)
@@ -87,15 +88,14 @@ func newHandoffGH(t *testing.T) *handoffGH {
 		staleOne: map[string]bool{}, failList: map[int]bool{}}
 }
 
-// filled は、env の3つの environment に、管理する5つと OTHER を at の時刻で置く。
 func (g *handoffGH) filled(env string, at time.Time) *handoffGH {
-	for _, r := range handoffRoles {
+	for _, ev := range handoffEnvironments {
 		m := map[string]time.Time{"OTHER": at}
-		for _, n := range handoffNames {
+		for _, n := range handoffEnvNames(ev) {
 			m[n] = at
 		}
 
-		g.secrets[handoffEnvironment(env, r)] = m
+		g.secrets[handoffEnvironment(env, ev.name)] = m
 	}
 
 	return g
@@ -202,27 +202,28 @@ func Test_parseHandoff(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, serviceHandoff{
 			AccountID:       hoAccount,
-			RoleARNs:        map[string]string{"plan": hoRole("plan"), "apply": hoRole("apply"), "unlock": hoRole("unlock")},
+			RoleARNs:        map[string]string{"plan": hoRole("plan"), "backend": hoRole("backend"), "resource": hoRole("resource"), "unlock": hoRole("unlock")},
 			StateBucket:     hoBucket,
 			StateKeyARN:     hoKeyARN,
 			ContractVersion: "1",
 		}, serviceHandoff{AccountID: h.AccountID, RoleARNs: h.RoleARNs, StateBucket: h.StateBucket, StateKeyARN: h.StateKeyARN, ContractVersion: h.ContractVersion})
 	})
 
-	t.Run("引き渡しに使わない3つの項目が無くても読む", func(t *testing.T) {
+	t.Run("引き渡しに使わない4つの項目が無くても読む", func(t *testing.T) {
 		t.Parallel()
 
 		_, err := parseHandoff(hoValue(t, func(m map[string]any) {
 			delete(m, "oidc_provider_arn")
 			delete(m, "push_role_boundary_arn")
 			delete(m, "output_buckets")
+			delete(m, "image_registry")
 		}), "dev")
 		require.NoError(t, err)
 	})
 
-	roles := func(plan, apply, unlock string) func(m map[string]any) {
+	roles := func(plan, backend, resource, unlock string) func(m map[string]any) {
 		return func(m map[string]any) {
-			m["role_arns"] = map[string]any{"plan": plan, "apply": apply, "unlock": unlock}
+			m["role_arns"] = map[string]any{"plan": plan, "backend": backend, "resource": resource, "unlock": unlock}
 		}
 	}
 
@@ -231,17 +232,24 @@ func Test_parseHandoff(t *testing.T) {
 		"account_id が数字でない": func(m map[string]any) { m["account_id"] = "11111111111a" },
 		"知らない項目がある":         func(m map[string]any) { m["extra"] = "x" },
 		"role_arns に unlock が無い": func(m map[string]any) {
-			m["role_arns"] = map[string]any{"plan": hoRole("plan"), "apply": hoRole("apply")}
+			m["role_arns"] = map[string]any{"plan": hoRole("plan"), "backend": hoRole("backend"), "resource": hoRole("resource")}
 		},
-		"role_arns に4つ目のキーがある": func(m map[string]any) {
-			m["role_arns"] = map[string]any{"plan": hoRole("plan"), "apply": hoRole("apply"), "unlock": hoRole("unlock"), "push": hoRole("push")}
+		"role_arns に5つ目のキーがある": func(m map[string]any) {
+			m["role_arns"] = map[string]any{"plan": hoRole("plan"), "backend": hoRole("backend"), "resource": hoRole("resource"), "unlock": hoRole("unlock"), "push": hoRole("push")}
 		},
-		"role_arns の plan と apply が入れ替わっている": roles(hoRole("apply"), hoRole("plan"), hoRole("unlock")),
-		"role_arns の unlock が plan の role":   roles(hoRole("plan"), hoRole("apply"), hoRole("plan")),
-		"role_arns の plan がほかの env の role":   roles("arn:aws:iam::111111111111:role/tabp-stg-ci-service-plan", hoRole("apply"), hoRole("unlock")),
-		"role_arns の plan がほかのアカウント":         roles("arn:aws:iam::222222222222:role/tabp-dev-ci-service-plan", hoRole("apply"), hoRole("unlock")),
-		"role_arns の partition がそろわない":       roles("arn:aws-cn:iam::111111111111:role/tabp-dev-ci-service-plan", hoRole("apply"), hoRole("unlock")),
-		"role_arns の plan が role の ARN でない":  roles("arn:aws:iam::111111111111:user/tabp-dev-ci-service-plan", hoRole("apply"), hoRole("unlock")),
+		"role_arns が3つの役割の形（apply を持つ）": func(m map[string]any) {
+			m["role_arns"] = map[string]any{"plan": hoRole("plan"), "apply": hoRole("apply"), "unlock": hoRole("unlock")}
+		},
+		"role_arns の resource が無く apply がある": func(m map[string]any) {
+			m["role_arns"] = map[string]any{"plan": hoRole("plan"), "backend": hoRole("backend"), "apply": hoRole("apply"), "unlock": hoRole("unlock")}
+		},
+		"role_arns の plan と backend が入れ替わっている":     roles(hoRole("backend"), hoRole("plan"), hoRole("resource"), hoRole("unlock")),
+		"role_arns の backend と resource が入れ替わっている": roles(hoRole("plan"), hoRole("resource"), hoRole("backend"), hoRole("unlock")),
+		"role_arns の unlock が plan の role":         roles(hoRole("plan"), hoRole("backend"), hoRole("resource"), hoRole("plan")),
+		"role_arns の plan がほかの env の role":         roles("arn:aws:iam::111111111111:role/tabp-stg-ci-service-plan", hoRole("backend"), hoRole("resource"), hoRole("unlock")),
+		"role_arns の resource がほかのアカウント":           roles(hoRole("plan"), hoRole("backend"), "arn:aws:iam::222222222222:role/tabp-dev-ci-service-resource", hoRole("unlock")),
+		"role_arns の partition がそろわない":             roles("arn:aws-cn:iam::111111111111:role/tabp-dev-ci-service-plan", hoRole("backend"), hoRole("resource"), hoRole("unlock")),
+		"role_arns の plan が role の ARN でない":        roles("arn:aws:iam::111111111111:user/tabp-dev-ci-service-plan", hoRole("backend"), hoRole("resource"), hoRole("unlock")),
 		"state_key_arn が alias": func(m map[string]any) {
 			m["state_key_arn"] = "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-svc-dev-tfstate"
 		},
@@ -331,23 +339,45 @@ func Test_parseHandoff(t *testing.T) {
 	})
 }
 
+func Test_handoffEnvNames(t *testing.T) {
+	t.Parallel()
+
+	t.Run("apply だけが AWS_RESOURCE_ROLE_ARN を持ち、どれも AWS_ACCOUNT_ID から同じ順に並ぶ", func(t *testing.T) {
+		t.Parallel()
+
+		five := []string{"AWS_ACCOUNT_ID", "AWS_ROLE_ARN", "TF_STATE_BUCKET", "TF_STATE_KEY_ARN", "SERVICE_CONTRACT_VERSION"}
+		got := map[string][]string{}
+
+		for _, e := range handoffEnvironments {
+			got[e.name] = handoffEnvNames(e)
+		}
+
+		assert.Equal(t, map[string][]string{
+			"plan":   five,
+			"apply":  {"AWS_ACCOUNT_ID", "AWS_ROLE_ARN", "AWS_RESOURCE_ROLE_ARN", "TF_STATE_BUCKET", "TF_STATE_KEY_ARN", "SERVICE_CONTRACT_VERSION"},
+			"unlock": five,
+		}, got)
+	})
+}
+
 func Test_handoffSecrets(t *testing.T) {
 	t.Parallel()
 
-	t.Run("3つの environment に5つずつ置き、AWS_ROLE_ARN だけが役割の role になる", func(t *testing.T) {
+	t.Run("plan と unlock に5つ、apply に backend と resource の role を含む6つを置く", func(t *testing.T) {
 		t.Parallel()
 
-		got := handoffSecrets(hoParsed(t), "dev")
-		want := map[string]map[string]string{}
+		common := func(extra map[string]string) map[string]string {
+			m := map[string]string{"AWS_ACCOUNT_ID": hoAccount, "TF_STATE_BUCKET": hoBucket, "TF_STATE_KEY_ARN": hoKeyARN, "SERVICE_CONTRACT_VERSION": "1"}
+			maps.Copy(m, extra)
 
-		for _, r := range handoffRoles {
-			want["dev-service-"+r] = map[string]string{
-				"AWS_ACCOUNT_ID": hoAccount, "AWS_ROLE_ARN": hoRole(r), "TF_STATE_BUCKET": hoBucket,
-				"TF_STATE_KEY_ARN": hoKeyARN, "SERVICE_CONTRACT_VERSION": "1",
-			}
+			return m
 		}
 
-		assert.Equal(t, want, got)
+		assert.Equal(t, map[string]map[string]string{
+			"dev-service-plan":   common(map[string]string{"AWS_ROLE_ARN": hoRole("plan")}),
+			"dev-service-apply":  common(map[string]string{"AWS_ROLE_ARN": hoRole("backend"), "AWS_RESOURCE_ROLE_ARN": hoRole("resource")}),
+			"dev-service-unlock": common(map[string]string{"AWS_ROLE_ARN": hoRole("unlock")}),
+		}, handoffSecrets(hoParsed(t), "dev"))
 	})
 }
 
@@ -418,7 +448,7 @@ func Test_setServiceHandoff(t *testing.T) {
 		return out.String(), err
 	}
 
-	t.Run("3つの environment に5つずつ、値を標準入力で置き、置くたびに更新を読み直す", func(t *testing.T) {
+	t.Run("3つの environment に5つずつ（apply は6つ）、値を標準入力で置き、置くたびに更新を読み直す", func(t *testing.T) {
 		t.Parallel()
 
 		g := newHandoffGH(t).filled("dev", hoOld)
@@ -428,16 +458,22 @@ func Test_setServiceHandoff(t *testing.T) {
 
 		var wantCalls, wantStdins []string
 
-		for _, r := range handoffRoles {
+		envs := []string{"plan", "apply", "unlock"}
+		for _, r := range envs {
 			wantCalls = append(wantCalls, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
 			wantStdins = append(wantStdins, "")
 		}
 
 		values := handoffSecrets(hoParsed(t), "dev")
+		names := map[string][]string{
+			"plan":   {"AWS_ACCOUNT_ID", "AWS_ROLE_ARN", "TF_STATE_BUCKET", "TF_STATE_KEY_ARN", "SERVICE_CONTRACT_VERSION"},
+			"apply":  {"AWS_ACCOUNT_ID", "AWS_ROLE_ARN", "AWS_RESOURCE_ROLE_ARN", "TF_STATE_BUCKET", "TF_STATE_KEY_ARN", "SERVICE_CONTRACT_VERSION"},
+			"unlock": {"AWS_ACCOUNT_ID", "AWS_ROLE_ARN", "TF_STATE_BUCKET", "TF_STATE_KEY_ARN", "SERVICE_CONTRACT_VERSION"},
+		}
 
-		for _, r := range handoffRoles {
+		for _, r := range envs {
 			e := "dev-service-" + r
-			for _, n := range handoffNames {
+			for _, n := range names[r] {
 				wantCalls = append(wantCalls, "secret set "+n+" --repo "+testRepo+" --env "+e, "secret list --repo "+testRepo+" --env "+e+" --json name,updatedAt")
 				wantStdins = append(wantStdins, values[e][n], "")
 			}
@@ -448,8 +484,9 @@ func Test_setServiceHandoff(t *testing.T) {
 		assert.Equal(t, hoOld, g.secrets["dev-service-plan"]["OTHER"])
 		assert.Contains(t, out, "確認の基準の時刻: "+testNow.Add(time.Second).Format(time.RFC3339))
 		assert.Contains(t, out, "末尾 1111")
-		assert.Equal(t, 15, strings.Count(out, "✅"))
+		assert.Equal(t, 16, strings.Count(out, "✅"))
 		assert.NotContains(t, out, hoKeyARN)
+		assert.NotContains(t, out, hoRole("resource"))
 		assert.NotContains(t, out, hoRole("plan"))
 		assert.NotContains(t, out, hoBucket)
 		assert.NotContains(t, out, hoAccount)
@@ -547,15 +584,15 @@ func Test_setServiceHandoff(t *testing.T) {
 		assert.Contains(t, err.Error(), "1 件（dev-service-plan AWS_ACCOUNT_ID）")
 		assert.NotContains(t, err.Error(), "LEAK-MARKER")
 		assert.NotContains(t, out, "LEAK-MARKER")
-		assert.Len(t, g.sets(), 15)
-		assert.Equal(t, 14, strings.Count(out, "✅"))
+		assert.Len(t, g.sets(), 16)
+		assert.Equal(t, 15, strings.Count(out, "✅"))
 	})
 
 	t.Run("項目ごとに前の時刻が違っても、その項目の前の時刻と比べ、進まなかった1件だけを失敗にする", func(t *testing.T) {
 		t.Parallel()
 
 		g := newHandoffGH(t).filled("dev", hoOld)
-		for i, n := range handoffNames {
+		for i, n := range handoffEnvNames(handoffEnvironments[2]) {
 			g.secrets["dev-service-unlock"][n] = hoOld.Add(time.Duration(i) * time.Hour)
 		}
 		g.staleOne["dev-service-unlock TF_STATE_BUCKET"] = true
@@ -563,7 +600,7 @@ func Test_setServiceHandoff(t *testing.T) {
 		out, err := run(t, hoOptions(), g, "tabp\n")
 		require.ErrorIs(t, err, errHandoffWrite)
 		assert.Contains(t, err.Error(), "1 件（dev-service-unlock TF_STATE_BUCKET）")
-		assert.Equal(t, 14, strings.Count(out, "✅"))
+		assert.Equal(t, 15, strings.Count(out, "✅"))
 	})
 
 	t.Run("set が出した基準の時刻を check に渡せば成功し、1件でも置けなければ基準の時刻を出さない", func(t *testing.T) {
@@ -601,19 +638,19 @@ func Test_setServiceHandoff(t *testing.T) {
 		t.Parallel()
 
 		g := newHandoffGH(t).filled("dev", hoOld)
-		g.failSet["dev-service-apply AWS_ROLE_ARN"] = true
+		g.failSet["dev-service-apply AWS_RESOURCE_ROLE_ARN"] = true
 
 		out, err := run(t, hoOptions(), g, "tabp\n")
 		require.ErrorIs(t, err, errHandoffWrite)
-		assert.Contains(t, err.Error(), "1 件（dev-service-apply AWS_ROLE_ARN）")
+		assert.Contains(t, err.Error(), "1 件（dev-service-apply AWS_RESOURCE_ROLE_ARN）")
 		assert.NotContains(t, err.Error(), "LEAK-MARKER")
-		assert.NotContains(t, err.Error(), hoRole("apply"))
-		assert.Contains(t, out, "❌ dev-service-apply の AWS_ROLE_ARN を置けませんでした")
+		assert.NotContains(t, err.Error(), hoRole("resource"))
+		assert.Contains(t, out, "❌ dev-service-apply の AWS_RESOURCE_ROLE_ARN を置けませんでした")
 		assert.NotContains(t, out, "LEAK-MARKER")
-		assert.NotContains(t, out, hoRole("apply"))
-		assert.Len(t, g.sets(), 15)
-		assert.Equal(t, 14, strings.Count(out, "✅"))
-		assert.Equal(t, hoOld, g.secrets["dev-service-apply"]["AWS_ROLE_ARN"])
+		assert.NotContains(t, out, hoRole("resource"))
+		assert.Len(t, g.sets(), 16)
+		assert.Equal(t, 15, strings.Count(out, "✅"))
+		assert.Equal(t, hoOld, g.secrets["dev-service-apply"]["AWS_RESOURCE_ROLE_ARN"])
 	})
 
 	t.Run("置いた後に更新の時刻が進まなければ、errHandoffWrite", func(t *testing.T) {
@@ -624,7 +661,7 @@ func Test_setServiceHandoff(t *testing.T) {
 
 		out, err := run(t, hoOptions(), g, "tabp\n")
 		require.ErrorIs(t, err, errHandoffWrite)
-		assert.Contains(t, err.Error(), "15 件")
+		assert.Contains(t, err.Error(), "16 件")
 		assert.Contains(t, out, "❌ dev-service-plan の AWS_ACCOUNT_ID を置いた後に、更新の時刻を確かめられませんでした")
 		assert.Zero(t, strings.Count(out, "✅"))
 		assert.NotContains(t, out, "確認の基準の時刻")
@@ -636,7 +673,7 @@ func Test_checkServiceHandoff(t *testing.T) {
 
 	since := testNow.Add(-time.Hour)
 
-	t.Run("3つの environment に5つがそろい since 以後に更新されていれば成功し、ほかの secret は問わない", func(t *testing.T) {
+	t.Run("3つの environment に管理する secret（apply は6つ）がそろい since 以後に更新されていれば成功し、ほかの secret は問わない", func(t *testing.T) {
 		t.Parallel()
 
 		g := newHandoffGH(t).filled("dev", testNow)
@@ -645,7 +682,7 @@ func Test_checkServiceHandoff(t *testing.T) {
 		var out bytes.Buffer
 
 		require.NoError(t, checkServiceHandoff(hoOptions(), &out, g.fn(), "dev", since))
-		assert.Equal(t, 15, strings.Count(out.String(), " 在る（更新 "))
+		assert.Equal(t, 16, strings.Count(out.String(), " 在る（更新 "))
 		assert.Contains(t, out.String(), "値の一致は確かめていません")
 		assert.Empty(t, g.sets())
 	})
@@ -662,14 +699,25 @@ func Test_checkServiceHandoff(t *testing.T) {
 		assert.Equal(t, 1, strings.Count(err.Error(), "が無い"))
 	})
 
-	t.Run("environment に secret が1つも無ければ、15 件を挙げて errHandoffMissing", func(t *testing.T) {
+	t.Run("apply に AWS_RESOURCE_ROLE_ARN が無ければ、その1件を挙げて errHandoffMissing", func(t *testing.T) {
+		t.Parallel()
+
+		g := newHandoffGH(t).filled("dev", since)
+		delete(g.secrets["dev-service-apply"], "AWS_RESOURCE_ROLE_ARN")
+
+		err := checkServiceHandoff(hoOptions(), &bytes.Buffer{}, g.fn(), "dev", since)
+		require.ErrorIs(t, err, errHandoffMissing)
+		assert.Equal(t, "dev-service-apply AWS_RESOURCE_ROLE_ARN が無い: "+errHandoffMissing.Error(), err.Error())
+	})
+
+	t.Run("environment に secret が1つも無ければ、16 件を挙げて errHandoffMissing", func(t *testing.T) {
 		t.Parallel()
 
 		g := newHandoffGH(t)
 
 		err := checkServiceHandoff(hoOptions(), &bytes.Buffer{}, g.fn(), "dev", since)
 		require.ErrorIs(t, err, errHandoffMissing)
-		assert.Equal(t, 15, strings.Count(err.Error(), "が無い"))
+		assert.Equal(t, 16, strings.Count(err.Error(), "が無い"))
 	})
 
 	t.Run("since と同じ時刻の更新は、以後の更新として成功する", func(t *testing.T) {
@@ -784,7 +832,7 @@ func Test_setServiceHandoffEntry(t *testing.T) {
 
 		require.NoError(t, run(t, f, g))
 		assert.Contains(t, f.joined(), hoParam)
-		assert.Len(t, g.sets(), 15)
+		assert.Len(t, g.sets(), 16)
 	})
 
 	t.Run("parameter の account_id が資格情報のアカウントと違えば、gh を起動せずに errHandoff", func(t *testing.T) {
@@ -878,7 +926,7 @@ func Test_checkServiceHandoffEntry(t *testing.T) {
 
 		err := checkServiceHandoffEntry(o, &bytes.Buffer{})
 		require.ErrorIs(t, err, errHandoffMissing)
-		assert.Equal(t, 15, strings.Count(err.Error(), "より前のまま"))
+		assert.Equal(t, 16, strings.Count(err.Error(), "より前のまま"))
 	})
 
 	t.Run("-since の時刻以後の更新なら成功する", func(t *testing.T) {

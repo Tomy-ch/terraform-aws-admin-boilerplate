@@ -27,6 +27,7 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  provision_service            = false
   organization = {
     id                       = "o-exampleorg1"
     root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
@@ -105,9 +106,7 @@ run "identity_center_wiring" {
   }
 
   assert {
-    condition = one([for s in jsondecode(module.github_oidc.governance_read_2_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
-      "arn:aws:sso:::instance/ssoins-1234567890abcdef",
-      "arn:aws:sso:::permissionSet/ssoins-1234567890abcdef/*",
+    condition = one([for s in jsondecode(module.github_oidc.governance_read_2_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterInstance"]) == "arn:aws:sso:::instance/ssoins-1234567890abcdef" && one([for s in jsondecode(module.github_oidc.governance_read_2_policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == [
       "arn:aws:sso:::account/123456789012",
       "arn:aws:sso:::account/222222222222",
     ]
@@ -122,6 +121,11 @@ run "identity_center_wiring" {
   assert {
     condition     = output.identity_center_manage_role_arn == "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity" && output.identity_center_manage_role_arn == output.apply_identity_role_arn
     error_message = "identity_center_manage_role_arn が、apply-identity の role の ARN を返していません。"
+  }
+
+  assert {
+    condition     = output.identity_center_owner_tag == { "tabp:permission-set-owner" = "organization-baseline" }
+    error_message = "identity_center_owner_tag が、1件の map（tabp:permission-set-owner = organization-baseline）になっていません。"
   }
 }
 
@@ -161,6 +165,28 @@ run "organization_wiring" {
     }
     error_message = "organization の OU・管理アカウントとメンバー・policy の ARN が、内部の module の read-3 へ渡っていません。"
   }
+
+  assert {
+    condition     = output.organization_policy_attach_role_arn == "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity" && output.organization_policy_attach_role_arn == output.apply_identity_role_arn
+    error_message = "organization_policy_attach_role_arn が、apply-identity の role の ARN を返していません。"
+  }
+}
+
+run "organization_policy_attach_role_arn_null_outside_admin" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    image_registry_repositories  = ["app"]
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = output.organization_policy_attach_role_arn == null
+    error_message = "organization が null なのに、organization_policy_attach_role_arn が null ではありません。"
+  }
 }
 
 run "ec2_report_manage_role_arn_null_without_input" {
@@ -193,6 +219,7 @@ run "wiring" {
   variables {
     project                      = "t4bp"
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -216,16 +243,16 @@ run "wiring" {
   }
 
   assert {
-    condition     = output.permissions_boundary_arns == { "image-registry" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-image-registry", "ops-notification" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-ops-notification" }
+    condition     = output.permissions_boundary_arns == { "image-registry-app" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-image-registry-app", "ops-notification" = "arn:aws:iam::123456789012:policy/t4bp-dev-ci-boundary-ops-notification" }
     error_message = "permissions_boundary_arns の boundary の名前が、project と env から組まれていません。"
   }
 
   # run "outputs" と同じ理由で、key と ARN の形を固定する。
   assert {
-    condition = keys(output.permissions_boundary_arns) == ["image-registry", "ops-notification"] && alltrue([
+    condition = keys(output.permissions_boundary_arns) == ["image-registry-app", "ops-notification"] && alltrue([
       for k, v in output.permissions_boundary_arns : can(regex("^arn:aws:iam::123456789012:policy/${var.project}-${var.env}-ci-boundary-${k}$", v))
     ])
-    error_message = "permissions_boundary_arns の key が usecase の名前（dev では image-registry と ops-notification）でないか、値が arn:<partition>:iam::<account>:policy/<project>-<env>-ci-boundary-<usecase> の形ではありません。"
+    error_message = "permissions_boundary_arns の key が usecase の名前（dev では image-registry と ops-notification と、論理名 app の image-registry-app）でないか、値が arn:<partition>:iam::<account>:policy/<project>-<env>-ci-boundary-<usecase> の形ではありません。"
   }
 
   assert {
@@ -277,6 +304,7 @@ run "object_lock_wiring" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -318,6 +346,7 @@ run "management_account_id_wiring" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -346,6 +375,7 @@ run "security_tooling_boundary_wiring" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-contract0123"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -370,6 +400,15 @@ run "security_tooling_boundary_wiring" {
     }
     error_message = "env が security の permissions_boundary_arns が、ops-notification と security-tooling の boundary の ARN を返していません。"
   }
+
+  # 公開入力 organization_id は、security-tooling の boundary の、組織の trail の log stream の接頭辞に届く（deployment-identity/ADR-0201 決定15）。
+  assert {
+    condition = one([for s in jsondecode(module.github_oidc.boundary_policies["security-tooling"]).Statement : s.Resource if try(s.Sid, "") == "WriteTrailLogs"]) == [
+      "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-security-sec-cloudtrail-logs:log-stream:111111111111_CloudTrail_*",
+      "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-security-sec-cloudtrail-logs:log-stream:o-contract0123_*_CloudTrail_*",
+    ]
+    error_message = "organization_id が、security-tooling の boundary の WriteTrailLogs の、組織の trail の log stream に届いていません。"
+  }
 }
 
 # env が log-archive のときだけ、audit-evidence の boundary が permissions_boundary_arns に加わる（deployment-identity/ADR-0201 決定15）。
@@ -378,6 +417,7 @@ run "audit_evidence_boundary_wiring" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -395,11 +435,46 @@ run "audit_evidence_boundary_wiring" {
   }
 
   assert {
-    condition = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == {
-      "audit-evidence"   = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-audit-evidence"
-      "ops-notification" = "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-ops-notification"
-    }
-    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と audit-evidence の boundary の ARN を返していません。"
+    condition     = output.permissions_boundary_arns == module.github_oidc.permissions_boundary_arns && output.permissions_boundary_arns == { for k in ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
+    error_message = "env が log-archive の permissions_boundary_arns が、ops-notification と、audit-evidence の Config 用・GuardDuty 用の boundary の ARN を、その key で返していません（旧い audit-evidence の key を返さない）（deployment-identity/ADR-0201 決定15）。"
+  }
+}
+
+# 各集合は独立に8件まで受け付け、両方が上限でも同じ boundary の ARN を返す（deployment-identity/ADR-0201 決定15・21）。
+run "audit_evidence_boundary_wiring_at_cap" {
+  command = apply
+
+  variables {
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
+    state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/abcdef01-2345-6789-abcd-ef0123456789"
+    output_key_arn               = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-2345-6789-abcd-ef0123456789"
+    plan_output_bucket_arn       = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
+    break_glass_arns             = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
+  }
+
+  override_data {
+    target = module.github_oidc.data.aws_caller_identity.current
+    values = { account_id = "111111111111" }
+  }
+
+  assert {
+    condition     = output.permissions_boundary_arns == { for k in ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] : k => "arn:aws:iam::111111111111:policy/tabp-log-archive-ci-boundary-${k}" }
+    error_message = "Config と GuardDuty がそれぞれ8件のとき、permissions_boundary_arns が audit-evidence の2つの boundary の ARN を返していません。"
+  }
+
+  # Config だけの ID（777777777777）と GuardDuty だけの ID（888888888888）で、2つの集合を取り違えずに渡すことを見る。
+  assert {
+    condition = (
+      one([for s in jsondecode(module.github_oidc.boundary_policies["audit-evidence-config"]).Statement : s.Resource if try(s.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"] : "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an/AWSLogs/${a}/Config/*"] &&
+      one([for s in jsondecode(module.github_oidc.boundary_policies["audit-evidence-guardduty"]).Statement : s.Resource if try(s.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] : "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an/AWSLogs/${a}/GuardDuty/*"]
+    )
+    error_message = "Config と GuardDuty がそれぞれ8件のとき、各 boundary の ReplicateToVault の Resource が、その集合の8件の ID の保管庫の完全な ARN になっていません。"
   }
 }
 
@@ -408,6 +483,7 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   variables {
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -426,10 +502,10 @@ run "no_audit_evidence_boundary_in_sandbox" {
 
   assert {
     condition = output.permissions_boundary_arns == {
-      "image-registry"   = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-image-registry"
-      "ops-notification" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-ops-notification"
+      "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-image-registry-app"
+      "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-boundary-ops-notification"
     }
-    error_message = "env が sandbox の permissions_boundary_arns が、image-registry と ops-notification の boundary の ARN だけを返していません（audit-evidence の boundary は log-archive にだけ置く）。"
+    error_message = "env が sandbox の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない。audit-evidence の boundary は log-archive にだけ置く）。"
   }
 }
 
@@ -438,6 +514,7 @@ run "image_registry_boundary_in_stg" {
 
   variables {
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -456,10 +533,10 @@ run "image_registry_boundary_in_stg" {
 
   assert {
     condition = output.permissions_boundary_arns == {
-      "image-registry"   = "arn:aws:iam::111111111111:policy/tabp-stg-ci-boundary-image-registry"
-      "ops-notification" = "arn:aws:iam::111111111111:policy/tabp-stg-ci-boundary-ops-notification"
+      "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-stg-ci-boundary-image-registry-app"
+      "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-stg-ci-boundary-ops-notification"
     }
-    error_message = "env が stg の permissions_boundary_arns が、image-registry と ops-notification の boundary の ARN だけを返していません。"
+    error_message = "env が stg の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない）。"
   }
 }
 
@@ -468,6 +545,7 @@ run "image_registry_boundary_in_prd" {
 
   variables {
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -486,9 +564,9 @@ run "image_registry_boundary_in_prd" {
 
   assert {
     condition = output.permissions_boundary_arns == {
-      "image-registry"   = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry"
-      "ops-notification" = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-ops-notification"
+      "image-registry-app" = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry-app"
+      "ops-notification"   = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-ops-notification"
     }
-    error_message = "env が prd の permissions_boundary_arns が、image-registry と ops-notification の boundary の ARN だけを返していません。"
+    error_message = "env が prd の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない）。"
   }
 }

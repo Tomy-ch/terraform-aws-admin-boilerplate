@@ -5,6 +5,10 @@ import data.plan.image_registry as p
 import data.plan.image_registry_fixture as real
 import data.plan.lib
 
+one_module := [data.policy_plan.image_registry.repository_modules[0]]
+
+one_role := [data.policy_plan.publisher_trust.roles[0]]
+
 prefix := "module.image_registry.module.repository[\"api\"]"
 
 rc(address, type, after) := {
@@ -90,12 +94,16 @@ valid_key_policy := key_policy([administration, ecr_grant({"AWS": [manager]}), e
 
 registry(rcs) := fixture.plan(rcs)
 
-valid := [valid_repository, valid_lifecycle, valid_repository_policy, role, valid_key_policy]
+alias_address := "module.image_registry.module.kms.aws_kms_alias.this"
+
+key_alias(name) := rc(alias_address, "aws_kms_alias", {"name": name, "target_key_id": "k"})
+
+valid := [valid_repository, valid_lifecycle, valid_repository_policy, role, valid_key_policy, key_alias("alias/tabp-dev-ecr")]
 
 replace(i, x) := array.concat(array.concat(array.slice(valid, 0, i), [x]), array.slice(valid, i + 1, count(valid)))
 
 test_pass_registry if {
-	count(p.deny) == 0 with input as registry(valid)
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as registry(valid)
 }
 
 test_violation_declared_address_absent if {
@@ -166,7 +174,7 @@ test_violation_repository_name_unknown if {
 }
 
 test_pass_two_retained_images if {
-	count(p.deny) == 0 with input as registry(replace(1, lifecycle(lifecycle_doc([count_rule(2)]))))
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as registry(replace(1, lifecycle(lifecycle_doc([count_rule(2)]))))
 }
 
 test_violation_lifecycle_policy_unknown if {
@@ -253,7 +261,7 @@ web_rcs(policy_role) := [
 ]
 
 test_pass_two_instances if {
-	count(p.deny) == 0 with input as registry(array.concat(valid, web_rcs("tabp-dev-ecr-publish-web")))
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as registry(array.concat(valid, web_rcs("tabp-dev-ecr-publish-web")))
 }
 
 test_violation_write_deny_names_role_of_other_instance if {
@@ -285,10 +293,10 @@ gov_writes := object.union(writes_denial, {
 
 gov_deletion := object.union(deletion_denial, {"Principal": {"AWS": "arn:aws-us-gov:iam::210987654321:root"}})
 
-gov(statements) := registry([valid_repository, valid_lifecycle, repository_policy(statements), gov_role, gov_key_policy])
+gov(statements) := registry([valid_repository, valid_lifecycle, repository_policy(statements), gov_role, gov_key_policy, key_alias("alias/tabp-dev-ecr")])
 
 test_pass_other_partition_and_account if {
-	count(p.deny) == 0 with input as gov([gov_writes, gov_deletion])
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as gov([gov_writes, gov_deletion])
 }
 
 test_violation_principal_of_other_account_than_boundary if {
@@ -304,7 +312,7 @@ test_violation_extra_statement_with_resource if {
 		object.union(deletion_denial, {"Sid": "Extra", "NotResource": "*"}),
 		object.union(writes_denial, {"Sid": "Extra", "Resource": null}),
 	] {
-		msgs := p.deny with input as registry(replace(2, repository_policy([writes_denial, deletion_denial, extra])))
+		msgs := p.deny with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as registry(replace(2, repository_policy([writes_denial, deletion_denial, extra])))
 		fixture.has("[PLAN-ECR-11]", msgs)
 		not fixture.has("[PLAN-ECR-08]", msgs)
 		not fixture.has("[PLAN-ECR-09]", msgs)
@@ -317,9 +325,9 @@ test_extra_statement_without_resource_not_ecr_11 if {
 		object.union(deletion_denial, {"Sid": "Extra"}),
 		object.union(writes_denial, {"Sid": "Extra"}),
 	] {
-		msgs := p.deny with input as registry(replace(2, repository_policy([writes_denial, deletion_denial, extra])))
+		msgs := p.deny with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as registry(replace(2, repository_policy([writes_denial, deletion_denial, extra])))
 		count(msgs) == 0
-		with_key := p.deny with input as registry(replace(2, repository_policy([writes_denial, deletion_denial, object.union(extra, {"Resource": "*"})])))
+		with_key := p.deny with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as registry(replace(2, repository_policy([writes_denial, deletion_denial, object.union(extra, {"Resource": "*"})])))
 		{m | some m in with_key; not startswith(m, "[PLAN-ECR-11]")} == set()
 		count(with_key) == 1
 	}
@@ -413,7 +421,7 @@ test_violation_empty_input if {
 # 照合の元を求めるのは、宣言した image-registry の resource を持つファイルだけである。
 test_pass_file_without_image_registry if {
 	other := {"path": "other.json", "contents": {"format_version": "1.2", "resource_changes": [rc("module.x.aws_s3_bucket.this", "aws_s3_bucket", {"bucket": "b"})]}}
-	count(p.deny) == 0 with input as array.concat(registry(valid), [other])
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as array.concat(registry(valid), [other])
 }
 
 ecr13 := sprintf("[PLAN-ECR-13] p.json: %s", [key_policy_address])
@@ -421,7 +429,7 @@ ecr13 := sprintf("[PLAN-ECR-13] p.json: %s", [key_policy_address])
 ecr14 := sprintf("[PLAN-ECR-14] p.json: %s.aws_iam_role.publisher", [prefix])
 
 test_pass_key_policy_principal_as_string if {
-	count(p.deny) == 0 with input as registry(replace(4, key_policy([administration, ecr_grant({"AWS": manager}), ecr_describe({"AWS": manager})])))
+	count(p.deny) == 0 with data.policy_plan.image_registry.repository_modules as one_module with data.policy_plan.publisher_trust.roles as one_role with input as registry(replace(4, key_policy([administration, ecr_grant({"AWS": manager}), ecr_describe({"AWS": manager})])))
 }
 
 test_violation_key_policy_principal if {
@@ -467,10 +475,10 @@ test_pass_key_policy_other_service_statement if {
 	not fixture.has("[PLAN-ECR-13]", msgs)
 }
 
-# repository と鍵の主体が同じ誤った env を指す入力にし、両者の一致だけでは通らないことを確かめる。
+# alias と鍵の主体が同じ誤った env を指す入力にし、両者の一致だけでは通らないことを確かめる。
 test_violation_env_of_root if {
 	stg := "arn:aws:iam::123456789012:role/tabp-stg-ci-apply"
-	rcs := [repository({"name": "tabp-stg/api", "force_delete": false}), lifecycle(lifecycle_doc([count_rule(30)])), valid_repository_policy, role, key_policy([administration, ecr_grant({"AWS": [stg]}), ecr_describe({"AWS": [stg]})])]
+	rcs := [repository({"name": "tabp-stg/api", "force_delete": false}), lifecycle(lifecycle_doc([count_rule(30)])), valid_repository_policy, role, key_policy([administration, ecr_grant({"AWS": [stg]}), ecr_describe({"AWS": [stg]})]), key_alias("alias/tabp-stg-ecr")]
 	as_dev := [{"path": "dev-workload.json", "contents": registry(rcs)[0].contents}]
 	fixture.has(sprintf("[PLAN-ECR-13] dev-workload.json: %s", [key_policy_address]), p.deny) with input as as_dev
 	as_stg := [{"path": "stg-workload.json", "contents": registry(rcs)[0].contents}]
@@ -490,11 +498,30 @@ test_violation_key_policy_unreadable if {
 	fixture.has(ecr13, p.deny) with input as registry(replace(4, unknown))
 }
 
-# name_prefix は同じ usecase の instance の repository の名前から取り、2つに割れれば決めない。
+# name_prefix は同じ鍵の module の alias から取る。ほかの project の token の repository が在っても割れない（image-registry/ADR-0201 決定5）。
+test_pass_key_policy_name_prefix_with_other_project_repository if {
+	web := "module.image_registry.module.repository[\"svc/api\"]"
+	others := [
+		rc(sprintf("%s.aws_ecr_repository.this", [web]), "aws_ecr_repository", {"name": "svc-dev/api", "force_delete": false}),
+		rc(sprintf("%s.aws_ecr_lifecycle_policy.this", [web]), "aws_ecr_lifecycle_policy", {"repository": "svc-dev/api", "policy": lifecycle_doc([count_rule(30)])}),
+	]
+	msgs := p.deny with input as registry(array.concat(valid, others))
+	not fixture.has("[PLAN-ECR-13]", msgs)
+}
+
+# alias が無いか、2つ以上か、形が合わなければ name_prefix を決めない。alias が鍵の主体と別の接頭辞を指しても落とす。
 test_violation_key_policy_name_prefix_undecided if {
-	split_names := array.concat(valid, [rc("module.image_registry.module.repository[\"web\"].aws_ecr_repository.this", "aws_ecr_repository", {"name": "tabp-stg/web", "force_delete": false})])
-	fixture.has(ecr13, p.deny) with input as registry(split_names)
-	fixture.has(ecr13, p.deny) with input as registry(array.concat([repository({"name": "other/api", "force_delete": false})], array.slice(valid, 1, 5)))
+	fixture.has(ecr13, p.deny) with input as registry(array.slice(valid, 0, 5))
+	second := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.kms.aws_kms_alias.second"})
+	fixture.has(ecr13, p.deny) with input as registry(array.concat(valid, [second]))
+	every name in ["alias/tabp-dev-other", "alias/tabp-admin-ecr", "alias/Tabp-dev-ecr", "tabp-dev-ecr", "alias/-dev-ecr"] {
+		fixture.has(ecr13, p.deny) with input as registry(replace(5, key_alias(name)))
+	}
+	unknown := json.patch(key_alias("alias/tabp-dev-ecr"), [{"op": "remove", "path": "/change/after/name"}, {"op": "replace", "path": "/change/after_unknown", "value": {"name": true}}])
+	fixture.has(ecr13, p.deny) with input as registry(replace(5, unknown))
+	fixture.has(ecr13, p.deny) with input as registry(replace(5, key_alias("alias/svc-dev-ecr")))
+	other := object.union(key_alias("alias/tabp-dev-ecr"), {"address": "module.image_registry.module.other.aws_kms_alias.this"})
+	fixture.has(ecr13, p.deny) with input as registry(replace(5, other))
 }
 
 test_violation_federated if {
@@ -573,4 +600,48 @@ test_workload_roots_declare_image_registry_key if {
 	every e in ["dev", "stg", "prd", "sandbox"] {
 		pair in data.policy_plan.workload_roots[sprintf("%s-workload", [e])].resource_policies
 	}
+}
+
+modules_decl := data.policy_plan.image_registry.repository_modules
+
+project_prefix := "module.image_registry.module.project_repository[\"svc/api\"]"
+
+# 宣言の repository の module の一覧が欠けるか、形が違うか、順序が違えば、追加の module の検査が消えるので落とす。
+test_violation_repository_modules_malformed if {
+	every v in [null, [], "module.image_registry.module.repository", [1], [modules_decl[0]], [modules_decl[1], modules_decl[0]]] {
+		fixture.has("[PLAN-ECR-00] 宣言", p.deny) with data.policy_plan.image_registry.repository_modules as v with input as real.plan("create")
+	}
+	not fixture.has("[PLAN-ECR-00] 宣言", p.deny) with input as real.plan("create")
+}
+
+test_violation_publisher_trust_roles_mismatch if {
+	every roles in [[data.policy_plan.publisher_trust.roles[0]], [data.policy_plan.publisher_trust.roles[1]], array.concat(data.policy_plan.publisher_trust.roles, ["module.x.aws_iam_role.publisher"])] {
+		fixture.has("[PLAN-ECR-00] 宣言 data.policy_plan.publisher_trust.roles", p.deny) with data.policy_plan.publisher_trust.roles as roles with input as real.plan("create")
+	}
+}
+
+test_violation_project_module_only if {
+	rcs := [rc |
+		some r in real.resource_changes("no-op")
+		rc := {true: object.union(r, {"change": {"after": {"force_delete": true}}}), false: r}[r.address == sprintf("%s.aws_ecr_repository.this", [project_prefix])]
+	]
+	ids := {m | some m in p.deny with input as real.plan_of(rcs); startswith(m, "[PLAN-ECR-06]")}
+	ids == {sprintf("[PLAN-ECR-06] dev-workload.json: %s.aws_ecr_repository.this の force_delete が false ではありません", [project_prefix])}
+	every k in ["lifecycle_policy", "repository_policy"] {
+		gone := strings.replace_n({modules_decl[0]: modules_decl[1]}, data.policy_plan.image_registry[k])
+		fixture.has(sprintf("[PLAN-ECR-00] %s が入力にありません", [gone]), p.deny) with input as real.without("create", gone)
+	}
+}
+
+# project_repositories の省略を許すため、宣言を差し替えずに先頭の module だけの plan を通す。
+test_pass_first_module_only if {
+	every shape in real.shapes {
+		count(p.deny) == 0 with input as real.plan_of([rc | some rc in real.resource_changes(shape); not startswith(rc.address, project_prefix)])
+	}
+}
+
+# 宣言した module の外の repository（module の改名）は、どの規則にも入らないので落とす。
+test_violation_repository_outside_declared_modules if {
+	renamed := [object.union(rc, {"address": strings.replace_n({"module.project_repository[": "module.extra_repository["}, rc.address)}) | some rc in real.resource_changes("create")]
+	fixture.has("[PLAN-ECR-00] dev-workload.json: module.image_registry.module.extra_repository[\"svc/api\"].aws_ecr_repository.this が、宣言した repository", p.deny) with input as real.plan_of(renamed)
 }

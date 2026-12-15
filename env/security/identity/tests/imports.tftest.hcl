@@ -10,7 +10,7 @@ mock_provider "aws" {
     defaults = { partition = "aws" }
   }
   mock_data "aws_organizations_organization" {
-    defaults = { master_account_id = "999999999999" }
+    defaults = { master_account_id = "999999999999", id = "o-abcdefghij" }
   }
   mock_data "aws_ssm_parameter" {
     defaults = { insecure_value = "{\"log-archive\":\"333333333333\",\"security\":\"111111111111\"}" }
@@ -368,5 +368,21 @@ run "account_ids_parameter_arn" {
   assert {
     condition     = data.aws_ssm_parameter.account_ids.name == "arn:aws:ssm:ap-northeast-1:999999999999:parameter/tabp/organization-baseline/account-ids"
     error_message = "アカウントの ID の一覧の parameter を、管理アカウントの完全な ARN で読んでいません。"
+  }
+}
+
+# 払い出しは dev・stg・prd・sandbox の identity root だけが持つ（deployment-identity/ADR-0003 決定1・6・8、state-backend/ADR-0002
+# 決定10）。払い出しの boundary と契約の parameter の有無は、env の plan に掛ける Policy（PLAN-CMP-02 と parameter の型の envs）が見る。
+run "no_service_provisioning" {
+  command = plan
+
+  assert {
+    condition = (
+      module.deployment_identity.service_role_arns == null && module.deployment_identity.service_handoff == null &&
+      module.deployment_identity.service_provisioning_grant == null && module.state_backend.service_bucket_names == null &&
+      module.state_backend.service_key_alias_names == null && module.state_backend.service_state_key_arn == null &&
+      module.state_backend.service_output_key_arn == null
+    )
+    error_message = "security の identity root に、払い出しの構成物があります。"
   }
 }

@@ -543,9 +543,9 @@ type planGroup struct {
 // planPermissionGroups は、permissions の表の行に plan の文書を与えた確認の表。条件つきの区分は、前提の policy が
 // plan で付いていなければ、注記で通さずに NG を1件置く（absentOK の区分は ok を1件置く）。sk は state の鍵の ARN で、
 // skReason が空でなければ読めなかった理由。ic は IAM Identity Center のインスタンス。icPlanned は planGates と同じ。
-func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned bool, sk, skReason string, ic instanceRef) []planGroup {
+func planPermissionGroups(n names, policies map[string]rolePolicies, icPlanned bool, sk, skReason string, ic instanceRef, org orgRef) []planGroup {
 	gates := planGates(n, policies, icPlanned)
-	sections := permissionSections(n, sk, skReason, ic)
+	sections := permissionSections(n, sk, skReason, ic, org)
 	groups := make([]planGroup, 0, len(sections))
 
 	for _, s := range sections {
@@ -677,7 +677,7 @@ func runPlanChecks(q *query, out io.Writer, groups []planGroup) error {
 // canaryRow は、rows（stackInstanceRows の行）のうち、type に provider の region だけの TargetRegion の一覧で allowed を
 // 期待する行。
 func canaryRow(n names, rows []simRow) (simRow, bool) {
-	_, _, ty := stackSetARNs(n, n.project+"-break-glass")
+	_, _, _, ty := stackSetARNs(n, n.project+"-break-glass")
 	want := []string{ctxList(canaryTargetRegionKey, n.region)}
 
 	i := slices.IndexFunc(rows, func(r simRow) bool {
@@ -845,7 +845,12 @@ func checkPlanPermissions(o planPermOptions, out io.Writer, d deps) (err error) 
 		}
 	}
 
-	return runPlanChecks(q, out, planPermissionGroups(n, policies, icPlanned, sk, skReason, ic))
+	org, err := organizationRef(q, n)
+	if err != nil {
+		return err
+	}
+
+	return runPlanChecks(q, out, planPermissionGroups(n, policies, icPlanned, sk, skReason, ic, org))
 }
 
 // relevantMissing は、keys（simulate-custom-policy が返した足りない context）のうち、docs の文のうち action と

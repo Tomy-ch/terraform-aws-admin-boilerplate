@@ -23,6 +23,8 @@ module "state_backend" {
 module "deployment_identity" {
   source = "../../../usecases/deployment-identity"
 
+  provision_service = false
+
   project = "tabp"
   env     = "admin"
   github = {
@@ -60,6 +62,10 @@ module "deployment_identity" {
 
 module "organization_baseline" {
   source = "../../../usecases/organization-baseline"
+  providers = {
+    aws                      = aws
+    aws.permission_set_owner = aws.permission_set_owner
+  }
 
   project                      = "tabp"
   bootstrap_read_principal_arn = module.deployment_identity.plan_role_arn
@@ -76,7 +82,9 @@ module "organization_baseline" {
   identity_center_manage_role_arn = module.deployment_identity.identity_center_manage_role_arn
   ec2_report_manage_role_arn      = module.deployment_identity.ec2_report_manage_role_arn
   ec2_report_plan_role_arn        = module.deployment_identity.plan_role_arn
-  bootstrap_executor_user_name    = local.bootstrap_executor_user_name
+
+  organization_policy_attach_role_arn = module.deployment_identity.organization_policy_attach_role_arn
+  bootstrap_executor_user_name        = local.bootstrap_executor_user_name
 }
 
 locals {

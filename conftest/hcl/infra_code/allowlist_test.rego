@@ -188,6 +188,12 @@ test_IC032_deny_external_item_pointing_into_repository_exactly if {
 	denies(fx("IC032_external_item_repository_path"), d) == {"IC032 [path] u/internal/fn/main.tf: 外部所有の項目 u/internal/fn#resource.aws_lambda_function.f の filename がリポジトリ内のパスを指しています"}
 }
 
+# for の値は式として読み、パスでもインラインのコードでもないとする（中を読まない）。
+test_IC030_deny_for_inline_code if {
+	d := lambda_decl([repo_item("u/internal/fn#resource.aws_cloudfront_function.c", "u/internal/fn/main.tf")])
+	denies(fx("IC030_deny_for_inline_code"), d) == {"IC030 [path] u/internal/fn/main.tf: u/internal/fn#resource.aws_cloudfront_function.c の code は、静的に確定するリポジトリ内のパスでもインラインのコードでもありません（3 行目）"}
+}
+
 test_IC030_deny_file_function_with_reference if {
 	d := lambda_decl([repo_item("u/internal/fn#resource.aws_cloudfront_function.c", "u/internal/fn/src")])
 	some m in with_id(denies(fx("IC030_deny_file_function_with_reference"), d), "IC030")

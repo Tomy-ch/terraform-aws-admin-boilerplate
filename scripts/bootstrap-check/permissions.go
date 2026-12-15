@@ -4,8 +4,23 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
+)
+
+// IAM の simulate に渡す Action と context のキー。
+const (
+	keyCalledVia             = "aws:CalledVia"
+	actAttachRolePolicy      = "iam:AttachRolePolicy"
+	actDetachRolePolicy      = "iam:DetachRolePolicy"
+	actUpdateRole            = "iam:UpdateRole"
+	actUpdateRoleDescription = "iam:UpdateRoleDescription"
+	actDeleteRole            = "iam:DeleteRole"
+	actGetRole               = "iam:GetRole"
+	actCreateRole            = "iam:CreateRole"
+	actPutRolePolicy         = "iam:PutRolePolicy"
+	actUpdateSAMLProvider    = "iam:UpdateSAMLProvider"
 )
 
 const (
@@ -36,6 +51,8 @@ type simRow struct {
 	docs         []string
 	contextDocs  []string
 	unresolved   string
+	// omitted は、要求に載らないことを表すために、わざと与えない条件キー。評価器が足りないと返しても数えない。
+	omitted []string
 }
 
 func ctxEntry(name, value, typ string) string {
@@ -75,6 +92,11 @@ func simCtx(want, role, resource string, context []string, actions ...string) si
 	return simRow{want: want, role: role, resource: resource, context: context, actions: actions}
 }
 
+// simOmit は、context を与え、条件キー omitted をわざと与えない行。
+func simOmit(want, role, resource string, context, omitted []string, actions ...string) simRow {
+	return simRow{want: want, role: role, resource: resource, context: context, omitted: omitted, actions: actions}
+}
+
 // desc は、行の説明。context を与える行は、同じ role と resource の行と区別できるように context を `[...]` で添える。
 func (r simRow) desc() string {
 	subject := r.role + " " + r.resource
@@ -83,9 +105,13 @@ func (r simRow) desc() string {
 	}
 
 	if len(r.context) > 0 {
-		parts := make([]string, 0, len(r.context))
+		parts := make([]string, 0, len(r.context)+len(r.omitted))
 		for _, c := range r.context {
 			parts = append(parts, ctxSummary(c))
+		}
+
+		for _, k := range r.omitted {
+			parts = append(parts, k+" なし")
 		}
 
 		subject += " [" + strings.Join(parts, "; ") + "]"
@@ -129,7 +155,8 @@ func (r simRow) args(n names) []string {
 
 // simCheck は、行の評価の結果が、要求した actions と同じ action を同じ数だけ返し（多重集合として一致）、すべて want
 // であれば ok とする確認。context を与えた行（context か Bucket Policy を持つ行）は、どの結果にも足りない context が
-// 無いことも求める。与えない行は、足りない context を NG の理由に添えるだけで、判定には使わない。
+// 無いことも求める（行がわざと与えないキー omitted は、大文字小文字を問わず数えない）。与えない行は、足りない context を
+// NG の理由に添えるだけで、判定には使わない。
 func simCheck(r simRow, n names) check {
 	return check{desc: r.desc(), eval: func(q *query) (verdict, error) {
 		if r.unresolved != "" {
@@ -177,6 +204,9 @@ func simCheck(r simRow, n names) check {
 				keys = relevantMissing(r.contextDocs, action, r.resource, keys)
 			}
 
+			keys = slices.DeleteFunc(keys, func(k string) bool {
+				return slices.ContainsFunc(r.omitted, func(o string) bool { return strings.EqualFold(o, k) })
+			})
 			got = append(got, action)
 			missing = append(missing, keys...)
 
@@ -290,6 +320,100 @@ func identityCenterInstance(q *query) (instanceRef, error) {
 	}
 
 	return instanceRef{arn: arn}, nil
+}
+
+// orgRef は、委任管理者の指定が呼び手の権限で読むアカウントと OU の、実際の組織の ARN。reason が空でなければ
+// 読めなかった理由。統制の権限は組織 ID を固定した完全な ARN なので、架空の組織の ARN では評価できない
+// （deployment-identity/ADR-0201 決定4）。値はログに出さない。
+type orgRef struct {
+	account string
+	ou      string
+	reason  string
+}
+
+// unreadOrg は、組織の ARN を読めないときに置く ARN。行は reason で NG になり、評価しない。
+var unreadOrg = orgRef{
+	account: "arn:aws:organizations::000000000000:account/o-0000000000/000000000000",
+	ou:      "arn:aws:organizations::000000000000:ou/o-0000000000/ou-0000-00000000",
+}
+
+var (
+	orgIDPattern     = regexp.MustCompile(`^o-[a-z0-9]{10,32}$`)
+	accountIDPattern = regexp.MustCompile(`^[0-9]{12}$`)
+	ouIDPattern      = regexp.MustCompile(`^ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}$`)
+)
+
+// organizationRef は、組織 ID と管理アカウント、security のメンバー（名前 <project>-security）とその親の OU を読み、
+// その2つの ARN を返します。どれかを読めなければ、その理由を持つ（ID を理由に入れない）。
+func organizationRef(q *query, n names) (orgRef, error) {
+	unread := func(reason string) (orgRef, error) {
+		return orgRef{account: unreadOrg.account, ou: unreadOrg.ou, reason: reason}, nil
+	}
+
+	v, reason, err := q.object("organizations", "describe-organization")
+	if err != nil {
+		return orgRef{}, err
+	}
+
+	if reason != "" {
+		return unread("組織を読めない: " + reason)
+	}
+
+	orgID, _ := at(v, "Organization", "Id").(string)
+	mgmt, _ := at(v, "Organization", "MasterAccountId").(string)
+	if !orgIDPattern.MatchString(orgID) || !accountIDPattern.MatchString(mgmt) {
+		return unread("組織の応答を読めない")
+	}
+
+	v, reason, err = q.object("organizations", "list-accounts")
+	if err != nil {
+		return orgRef{}, err
+	}
+
+	if reason != "" {
+		return unread("アカウントの一覧を読めない: " + reason)
+	}
+
+	list, ok := items(get(v, "Accounts"))
+	if !ok {
+		return unread("アカウントの一覧の応答を読めない")
+	}
+
+	var member []string
+	for _, a := range list {
+		if name, _ := at(a, "Name").(string); name == n.project+"-security" {
+			if id, _ := at(a, "Id").(string); accountIDPattern.MatchString(id) {
+				member = append(member, id)
+			}
+		}
+	}
+
+	if len(member) != 1 {
+		return unread(fmt.Sprintf("アカウント %s-security が %d 個", n.project, len(member)))
+	}
+
+	v, reason, err = q.object("organizations", "list-parents", "--child-id", member[0])
+	if err != nil {
+		return orgRef{}, err
+	}
+
+	if reason != "" {
+		return unread("アカウント " + n.project + "-security の親を読めない: " + reason)
+	}
+
+	parents, ok := items(get(v, "Parents"))
+	if !ok || len(parents) != 1 {
+		return unread("アカウント " + n.project + "-security の親の応答を読めない")
+	}
+
+	ou, _ := at(parents[0], "Id").(string)
+	if !ouIDPattern.MatchString(ou) {
+		return unread("アカウント " + n.project + "-security の親が OU ではない")
+	}
+
+	prefix := "arn:aws:organizations::" + mgmt + ":"
+
+	return orgRef{account: prefix + "account/" + orgID + "/" + member[0], ou: prefix + "ou/" + orgID + "/" + ou}, nil
 }
 
 // attachedNames は、role に付く managed policy の名前（並べ替えたもの）。読めなければ理由を返す。
@@ -518,8 +642,9 @@ func workloadGateOf(n names, got []string) gateResult {
 }
 
 // permissionSections は、permissions の確認の表。sk は state の鍵の ARN で、skReason が空でなければ読めなかった理由。
-// ic は IAM Identity Center のインスタンス（Identity Center の区分を評価するときだけ読む）。
-func permissionSections(n names, sk, skReason string, ic instanceRef) []section {
+// ic は IAM Identity Center のインスタンス（Identity Center の区分を評価するときだけ読む）。org は実際の組織の
+// アカウントと OU の ARN。
+func permissionSections(n names, sk, skReason string, ic instanceRef, org orgRef) []section {
 	reads := []string{"s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketWebsite", "s3:GetAccelerateConfiguration", "s3:GetBucketRequestPayment",
 		"s3:GetBucketLogging", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:GetBucketObjectLockConfiguration",
 		"s3:GetBucketTagging", "s3:GetBucketPolicy", "s3:GetBucketVersioning", "s3:GetEncryptionConfiguration",
@@ -550,8 +675,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	gp3 := n.policyARN(ai + "-governance-3")
 	gp4 := n.policyARN(ai + "-governance-4")
 	principals := "arn:aws:ssm:" + n.region + ":" + n.account + ":parameter/" + n.project + "/organization-baseline/identity-center-principals"
-	orgAccount := "arn:aws:organizations::" + n.account + ":account/o-exampleorg1/111111111111"
-	orgOU := "arn:aws:organizations::" + n.account + ":ou/o-exampleorg1/ou-ab12-exampl01"
+	orgAccount, orgOU := org.account, org.ou
 	principal := func(svc string) []string { return []string{ctxEntry("organizations:ServicePrincipal", svc, "string")} }
 	ctslr := iam + ":role/aws-service-role/cloudtrail.amazonaws.com/AWSServiceRoleForCloudTrail"
 	ctslrByName := iam + ":role/AWSServiceRoleForCloudTrail"
@@ -563,7 +687,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	gdslr := iam + ":role/aws-service-role/guardduty.amazonaws.com/AWSServiceRoleForAmazonGuardDuty"
 	gdslrByName := iam + ":role/AWSServiceRoleForAmazonGuardDuty"
 	// どの role にも与えない、GuardDuty の SLR の更新・tag・削除（deployment-identity/ADR-0201 決定3）。
-	gdslrWrites := []string{"iam:UpdateRole", "iam:UpdateRoleDescription", "iam:TagRole", "iam:UntagRole", "iam:DeleteServiceLinkedRole", "iam:GetServiceLinkedRoleDeletionStatus"}
+	gdslrWrites := []string{actUpdateRole, actUpdateRoleDescription, "iam:TagRole", "iam:UntagRole", "iam:DeleteServiceLinkedRole", "iam:GetServiceLinkedRoleDeletionStatus"}
 	delegatedRegional := []string{"guardduty:EnableOrganizationAdminAccount", "guardduty:DisableOrganizationAdminAccount", "inspector2:EnableDelegatedAdminAccount", "inspector2:DisableDelegatedAdminAccount", "macie2:EnableOrganizationAdminAccount", "macie2:DisableOrganizationAdminAccount"}
 	delegatedLists := []string{"guardduty:ListOrganizationAdminAccounts", "inspector2:ListDelegatedAdminAccounts", "macie2:ListOrganizationAdminAccounts"}
 	// 委任管理者の指定の読み取りは、plan と apply-identity の role が共有する governance-read-3 に置く（deployment-identity/ADR-0201 決定7・21）。
@@ -578,7 +702,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	admin := "arn:aws:iam::aws:policy/AdministratorAccess"
 	slr := iam + ":role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot"
 	serviceName := func(svc string) []string { return []string{ctxEntry("iam:AWSServiceName", svc, "string")} }
-	ss, _, _ := stackSetARNs(n, n.project+"-break-glass")
+	ss, _, _, _ := stackSetARNs(n, n.project+"-break-glass")
 
 	// IAM Identity Center（deployment-identity/ADR-0201 決定3・4・5・7・21）。permission set と管理アカウントの role の名前の
 	// 末尾の ID は作るまで決まらないので、ダミーにする。
@@ -598,30 +722,75 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	icOtherRole := icPath + "AWSReservedSSO_other-read-only_0123456789abcdef"
 	saml := iam + ":saml-provider/AWSSSO_0123456789abcdef_DO_NOT_DELETE"
 	psReads := []string{"sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"}
+	// permission set の側は所有の tag で限る（deployment-identity/ADR-0201 決定3）。所有の tag を持つ permission set と、持たないか別の値の
+	// permission set を、資源の tag の context で区別する。
+	ownerKey := n.project + ":permission-set-owner"
+	owned := []string{ctxEntry("aws:ResourceTag/"+ownerKey, "organization-baseline", "string")}
+	otherOwner := []string{ctxEntry("aws:ResourceTag/"+ownerKey, "other", "string")}
+	createTags := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey)}
+	createExtraKey := []string{ctxEntry("aws:RequestTag/"+ownerKey, "organization-baseline", "string"), ctxList("aws:TagKeys", ownerKey, "extra")}
+	createOtherValue := []string{ctxEntry("aws:RequestTag/"+ownerKey, "other", "string"), ctxList("aws:TagKeys", ownerKey)}
+	tagOwned := append(append([]string{}, createTags...), owned...)
+	// 別の所有の permission set へ所有の tag を付けて取り込む要求。tag の無い permission set は、資源の tag の context を欠く要求に
+	// なり評価器が欠けた context として返すので、別の値の資源の tag で表す。
+	tagOtherOwner := append(append([]string{}, createTags...), otherOwner...)
+	otherInstance := "arn:aws:sso:::instance/ssoins-fedcba9876543210"
+	// 管理アカウントへの割当で Identity Center が呼び手の権限で行う IAM の要求（forward access sessions）と、ほかのサービスだけを
+	// 経た要求。context の無い行は、CI の role が IAM を直に呼ぶ要求を表す。
+	viaSSO := []string{ctxList(keyCalledVia, "sso.amazonaws.com")}
+	viaCFN := []string{ctxList(keyCalledVia, "cloudformation.amazonaws.com"), ctxEntry("aws:ViaAWSService", "true", "boolean")}
+	withPolicy := func(ctx []string, arn string) []string { return append(append([]string{}, ctx...), policyARN(arn)...) }
+	icRoleWrites := []string{actCreateRole, actDeleteRole, "iam:DeleteRolePolicy", actGetRole, "iam:ListAttachedRolePolicies",
+		"iam:ListRolePolicies", actPutRolePolicy, actUpdateRole, actUpdateRoleDescription}
+	samlWrites := []string{"iam:CreateSAMLProvider", "iam:GetSAMLProvider", actUpdateSAMLProvider}
+	psWrites := []string{"sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet", "sso:DetachManagedPolicyFromPermissionSet",
+		"sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"}
 	icGated := []simRow{
-		sim(allowed, plan, permSet, psReads...),
+		simCtx(allowed, plan, permSet, owned, psReads...),
+		sim(implicitDeny, plan, permSet, psReads...),
 		sim(allowed, plan, ssoAccount, "sso:ListAccountAssignments"),
-		sim(implicitDeny, plan, permSet, "sso:CreatePermissionSet", "sso:PutInlinePolicyToPermissionSet"),
+		simCtx(implicitDeny, plan, permSet, createTags, "sso:CreatePermissionSet"),
+		simCtx(implicitDeny, plan, permSet, owned, "sso:PutInlinePolicyToPermissionSet"),
 		sim(implicitDeny, plan, ssoAccount, "sso:CreateAccountAssignment"),
 		sim(implicitDeny, plan, principals, "ssm:PutParameter"),
-		sim(allowed, ai, permSet, psReads...),
+		simCtx(allowed, ai, permSet, owned, psReads...),
+		sim(implicitDeny, ai, permSet, psReads...),
+		simCtx(implicitDeny, ai, permSet, otherOwner, psReads...),
 		sim(allowed, ai, ssoAccount, "sso:ListAccountAssignments"),
 		sim(implicitDeny, ai, principals, "ssm:PutParameter"),
-		sim(allowed, ai, permSet, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:AttachManagedPolicyToPermissionSet",
-			"sso:DetachManagedPolicyFromPermissionSet", "sso:PutInlinePolicyToPermissionSet", "sso:DeleteInlinePolicyFromPermissionSet"),
-		sim(implicitDeny, ai, permSet, "sso:DeletePermissionSet"),
+		simCtx(allowed, ai, permSet, createTags, "sso:CreatePermissionSet"),
+		sim(implicitDeny, ai, permSet, "sso:CreatePermissionSet", "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet", "sso:TagResource", "sso:UntagResource"),
+		simCtx(implicitDeny, ai, permSet, createExtraKey, "sso:CreatePermissionSet"),
+		simCtx(implicitDeny, ai, permSet, createOtherValue, "sso:CreatePermissionSet"),
+		simCtx(allowed, ai, permSet, tagOwned, "sso:TagResource"),
+		simCtx(implicitDeny, ai, permSet, tagOtherOwner, "sso:TagResource"),
+		simCtx(allowed, ai, ic.arn, createTags, "sso:TagResource"),
+		sim(implicitDeny, ai, ic.arn, "sso:TagResource"),
+		simCtx(implicitDeny, ai, ic.arn, createExtraKey, "sso:TagResource"),
+		sim(allowed, ai, ic.arn, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:CreateAccountAssignment", "sso:ProvisionPermissionSet"),
+		sim(implicitDeny, ai, otherInstance, "sso:CreatePermissionSet", "sso:UpdatePermissionSet", "sso:CreateAccountAssignment"),
+		simCtx(allowed, ai, permSet, owned, psWrites...),
+		sim(implicitDeny, ai, permSet, psWrites...),
+		simCtx(implicitDeny, ai, permSet, owned, "sso:DeletePermissionSet", "sso:UntagResource"),
+		simCtx(allowed, ai, permSet, owned, "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"),
 		sim(allowed, ai, ssoAccount, "sso:CreateAccountAssignment", "sso:DeleteAccountAssignment", "sso:ProvisionPermissionSet"),
 		sim(implicitDeny, ai, "arn:aws:sso:::account/000000000000", "sso:CreateAccountAssignment"),
 		sim(allowed, ai, ic.arn, "sso:DescribeAccountAssignmentCreationStatus", "sso:DescribeAccountAssignmentDeletionStatus", "sso:DescribePermissionSetProvisioningStatus"),
 		sim(allowed, ai, "*", "sso:PutPermissionsPolicy", "iam:ListRoles", "iam:ListPolicies"),
-		sim(allowed, ai, icRole, "iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:GetRole", "iam:ListAttachedRolePolicies",
-			"iam:ListRolePolicies", "iam:PutRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"),
-		simCtx(allowed, ai, icRole, policyARN(admin), "iam:AttachRolePolicy", "iam:DetachRolePolicy"),
-		simCtx(allowed, ai, icRole, policyARN("arn:aws:iam::aws:policy/ReadOnlyAccess"), "iam:AttachRolePolicy"),
-		simCtx(implicitDeny, ai, icRole, policyARN("arn:aws:iam::aws:policy/IAMFullAccess"), "iam:AttachRolePolicy"),
-		sim(implicitDeny, ai, icOtherRole, "iam:CreateRole", "iam:PutRolePolicy"),
-		sim(allowed, ai, saml, "iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"),
-		sim(implicitDeny, ai, saml, "iam:DeleteSAMLProvider"),
+		simCtx(allowed, ai, icRole, viaSSO, icRoleWrites...),
+		sim(implicitDeny, ai, icRole, icRoleWrites...),
+		simCtx(implicitDeny, ai, icRole, viaCFN, actCreateRole, actPutRolePolicy),
+		simCtx(allowed, ai, icRole, withPolicy(viaSSO, admin), actAttachRolePolicy, actDetachRolePolicy),
+		simCtx(allowed, ai, icRole, withPolicy(viaSSO, "arn:aws:iam::aws:policy/ReadOnlyAccess"), actAttachRolePolicy),
+		simCtx(implicitDeny, ai, icRole, withPolicy(viaSSO, "arn:aws:iam::aws:policy/IAMFullAccess"), actAttachRolePolicy),
+		simCtx(implicitDeny, ai, icRole, withPolicy(viaCFN, admin), actAttachRolePolicy, actDetachRolePolicy),
+		// 許した policy の直の付け外し。aws:CalledVia を欠く要求でも拒まれることを見る（ForAllValues に緩むと通る）。
+		simOmit(implicitDeny, ai, icRole, policyARN(admin), []string{keyCalledVia}, actAttachRolePolicy, actDetachRolePolicy),
+		simCtx(implicitDeny, ai, icOtherRole, viaSSO, actCreateRole, actPutRolePolicy),
+		simCtx(allowed, ai, saml, viaSSO, samlWrites...),
+		sim(implicitDeny, ai, saml, samlWrites...),
+		simCtx(implicitDeny, ai, saml, viaCFN, "iam:CreateSAMLProvider", actUpdateSAMLProvider),
+		simCtx(implicitDeny, ai, saml, viaSSO, "iam:DeleteSAMLProvider"),
 	}
 	for i := range icGated {
 		if ic.reason != "" && strings.Contains(icGated[i].resource, instanceID) {
@@ -682,12 +851,12 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 	wlock := wkey + ".tflock"
 	prefix := func(p string) []string { return []string{ctxEntry("s3:prefix", p, "string")} }
 
-	return []section{
+	sections := []section{
 		{heading: "# S3 と IAM", rows: []simRow{
 			sim(allowed, plan, b, reads...),
 			sim(allowed, ai, b, with("s3:PutBucketPolicy", "s3:PutLifecycleConfiguration")...),
 			sim(allowed, ai, key, "s3:PutObject"),
-			sim(allowed, ai, n.roleARN(plan), "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy"),
+			sim(allowed, ai, n.roleARN(plan), actPutRolePolicy, "iam:UpdateAssumeRolePolicy"),
 			sim(allowed, plan, pb, reads...),
 			sim(allowed, plan, pb+"/pr/1/x", "s3:PutObject"),
 			sim(allowed, ai, pb, with("s3:PutLifecycleConfiguration")...),
@@ -698,14 +867,14 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			sim(implicitDeny, plan, ab, "s3:CreateBucket", "s3:PutBucketPolicy"),
 			sim(allowed, apply, b, "s3:ListBucket", "s3:GetEncryptionConfiguration"),
 			sim(implicitDeny, plan, key, "s3:PutObject"),
-			sim(implicitDeny, plan, n.roleARN(plan), "iam:PutRolePolicy"),
+			sim(implicitDeny, plan, n.roleARN(plan), actPutRolePolicy),
 			// CI の plan の job が plan の文書を評価する（plan-permissions）。
 			sim(allowed, plan, "*", "iam:SimulateCustomPolicy"),
 			sim(implicitDeny, plan, pb+"/pr/1/x", "s3:DeleteObject", "s3:DeleteObjectVersion"),
 			sim(implicitDeny, plan, pb+"/x", "s3:PutObject"),
 			sim(implicitDeny, ai, pb+"/pr/1/x", "s3:PutObject", "s3:DeleteObject"),
 			sim(implicitDeny, ai, pb+"/apply/1/x", "s3:DeleteObject", "s3:DeleteObjectVersion"),
-			sim(explicitDeny, apply, n.roleARN(ai), "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "sts:AssumeRole"),
+			sim(explicitDeny, apply, n.roleARN(ai), actPutRolePolicy, "iam:UpdateAssumeRolePolicy", "sts:AssumeRole"),
 			sim(explicitDeny, apply, b, "s3:PutBucketPolicy", "s3:DeleteBucketPolicy", "s3:PutLifecycleConfiguration", "s3:PutBucketTagging", "s3:TagResource"),
 			sim(explicitDeny, apply, key, "s3:PutObject", "s3:DeleteObject"),
 			sim(explicitDeny, apply, pb, "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration", "s3:GetBucketPolicy"),
@@ -739,15 +908,15 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			rows: []simRow{
 				sim(allowed, ai, gp, manage...),
 				sim(implicitDeny, ai, iam+":policy/other", "iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:GetPolicy"),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(ai), policyARN(admin), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(ai), policyARN(admin), actAttachRolePolicy),
 				sim(allowed, ai, mp, manage...),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(mp), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(apply), policyARN(mp), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(mp), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(apply), policyARN(mp), actAttachRolePolicy),
 				sim(allowed, plan, mp, "iam:GetPolicy", "iam:GetPolicyVersion"),
 				sim(explicitDeny, apply, mp, "iam:CreatePolicyVersion"),
 				sim(allowed, ai, mbp, manage...),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(mbp), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(mbp), actAttachRolePolicy),
 				sim(allowed, plan, mbp, "iam:GetPolicy", "iam:GetPolicyVersion"),
 				sim(explicitDeny, apply, mbp, "iam:CreatePolicyVersion"),
 				// plan の role は立ち上げの読み取りの role だけを引き受ける。apply の role は引き受けない（deployment-identity/ADR-0201 決定22）。
@@ -761,13 +930,13 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 					"iam:EnableOrganizationsRootSessions", "iam:UpdateAccountPasswordPolicy", "sso:CreatePermissionSet", "sso:AttachManagedPolicyToPermissionSet",
 					"sso:DeleteAccountAssignment", "sso:PutPermissionsPolicy", "sts:AssumeRoot"),
 				sim(implicitDeny, apply, "*", "sso:DescribePermissionSet", "sso:GetPermissionSet", "sso:ListAccountAssignments", "sso:ListInstances"),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp3), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp3), actAttachRolePolicy),
 				// account status report の policy（deployment-identity/ADR-0201 決定7）。
 				sim(allowed, ai, gp4, manage...),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp4), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(gp4), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp4), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(gp4), actAttachRolePolicy),
 				sim(explicitDeny, apply, gp4, "iam:CreatePolicyVersion"),
-				sim(explicitDeny, apply, bg, "iam:UpdateAssumeRolePolicy", "iam:AttachRolePolicy"),
+				sim(explicitDeny, apply, bg, "iam:UpdateAssumeRolePolicy", actAttachRolePolicy),
 				// EC2 の account status report の Bucket と role（deployment-identity/ADR-0201 決定5）。
 				sim(explicitDeny, apply, rb, "s3:PutBucketPolicy"),
 				sim(explicitDeny, apply, rr, "iam:UpdateAssumeRolePolicy"),
@@ -780,14 +949,14 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			gate: gateGovernance,
 			gated: append([]simRow{
 				sim(allowed, ai, "*", "organizations:CreateOrganization", "organizations:DescribeOrganization", "iam:UpdateAccountPasswordPolicy"),
-				simCtx(allowed, ai, bg, policyARN(admin), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, bg, policyARN(admin), actAttachRolePolicy),
 				sim(implicitDeny, ai, "*", "organizations:DeleteOrganization"),
-				sim(implicitDeny, ai, bg, "iam:DeleteRole"),
+				sim(implicitDeny, ai, bg, actDeleteRole),
 				// EC2 の account status report の Bucket・鍵・role の作成と設定（deployment-identity/ADR-0201 決定3・4）。削除は与えない。
 				sim(allowed, ai, rb, "s3:CreateBucket", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"),
 				sim(implicitDeny, ai, rb, "s3:DeleteBucket"),
-				sim(allowed, ai, rr, "iam:CreateRole", "iam:PutRolePolicy"),
-				sim(implicitDeny, ai, rr, "iam:DeleteRole"),
+				sim(allowed, ai, rr, actCreateRole, actPutRolePolicy),
+				sim(implicitDeny, ai, rr, actDeleteRole),
 				simCtx(allowed, ai, rk, bypassOffCtx("SYMMETRIC_DEFAULT", "ENCRYPT_DECRYPT"), "kms:PutKeyPolicy"),
 				simCtx(allowed, ai, rk, keyCtx("SYMMETRIC_DEFAULT", "ENCRYPT_DECRYPT"), "kms:EnableKeyRotation", "kms:CreateAlias"),
 				sim(implicitDeny, ai, rk, "kms:ScheduleKeyDeletion"),
@@ -800,10 +969,10 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			heading: "# 委任管理者の指定（deployment-identity/ADR-0201 決定7・21、repository-wide/ADR-0209 決定4）",
 			rows: []simRow{
 				sim(allowed, ai, gp2, manage...),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp2), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(gp2), actAttachRolePolicy),
 				sim(allowed, ai, gr3, manage...),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(gr3), "iam:AttachRolePolicy"),
-				simCtx(allowed, ai, n.roleARN(plan), policyARN(gr3), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(gr3), actAttachRolePolicy),
+				simCtx(allowed, ai, n.roleARN(plan), policyARN(gr3), actAttachRolePolicy),
 				sim(allowed, plan, "*", "organizations:ListDelegatedAdministrators"),
 				// GuardDuty・Inspector・Security Hub・Macie の指定が呼び手の権限で読むアカウントと OU。inline policy の読み取りが覆う。
 				sim(allowed, ai, orgAccount, "organizations:DescribeAccount"),
@@ -818,11 +987,11 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 				sim(explicitDeny, apply, orgAccount, "organizations:RegisterDelegatedAdministrator", "organizations:DeregisterDelegatedAdministrator"),
 				sim(explicitDeny, apply, gp2, "iam:CreatePolicyVersion"),
 				sim(explicitDeny, apply, gr3, "iam:CreatePolicyVersion"),
-				sim(allowed, plan, gdslr, "iam:GetRole"),
-				sim(allowed, ai, gdslr, "iam:GetRole"),
+				sim(allowed, plan, gdslr, actGetRole),
+				sim(allowed, ai, gdslr, actGetRole),
 				simCtx(implicitDeny, plan, gdslr, serviceName("guardduty.amazonaws.com"), "iam:CreateServiceLinkedRole"),
-				sim(allowed, plan, gdslrByName, "iam:GetRole"),
-				sim(allowed, ai, gdslrByName, "iam:GetRole"),
+				sim(allowed, plan, gdslrByName, actGetRole),
+				sim(allowed, ai, gdslrByName, actGetRole),
 				simCtx(implicitDeny, apply, gdslr, serviceName("guardduty.amazonaws.com"), "iam:CreateServiceLinkedRole"),
 				sim(implicitDeny, ai, gdslr, gdslrWrites...),
 				sim(implicitDeny, plan, gdslr, gdslrWrites...),
@@ -846,7 +1015,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 				sim(allowed, ai, "*", "cloudtrail:RegisterOrganizationDelegatedAdmin", "cloudtrail:DeregisterOrganizationDelegatedAdmin"),
 				simCtx(allowed, ai, ctslr, serviceName("cloudtrail.amazonaws.com"), "iam:CreateServiceLinkedRole"),
 				simCtx(implicitDeny, ai, ctslr, serviceName("guardduty.amazonaws.com"), "iam:CreateServiceLinkedRole"),
-				sim(allowed, ai, ctslrByName, "iam:GetRole"),
+				sim(allowed, ai, ctslrByName, actGetRole),
 				simCtx(allowed, ai, inslr, serviceName("inspector2.amazonaws.com"), "iam:CreateServiceLinkedRole"),
 				simCtx(implicitDeny, ai, inslr, serviceName("guardduty.amazonaws.com"), "iam:CreateServiceLinkedRole"),
 				simCtx(allowed, ai, inAgentlessSlr, serviceName("agentless.inspector2.amazonaws.com"), "iam:CreateServiceLinkedRole"),
@@ -864,13 +1033,13 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			rows: []simRow{
 				sim(allowed, ai, gp3, manage...),
 				sim(allowed, ai, gr2, manage...),
-				simCtx(allowed, ai, n.roleARN(ai), policyARN(gr2), "iam:AttachRolePolicy"),
-				simCtx(allowed, ai, n.roleARN(plan), policyARN(gr2), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(gp3), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(ai), policyARN(gr2), actAttachRolePolicy),
+				simCtx(allowed, ai, n.roleARN(plan), policyARN(gr2), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(gp3), actAttachRolePolicy),
 				sim(explicitDeny, apply, gp3, "iam:CreatePolicyVersion"),
 				sim(explicitDeny, apply, gr2, "iam:CreatePolicyVersion"),
-				sim(explicitDeny, apply, icRole, "iam:CreateRole", "iam:PutRolePolicy", "iam:AttachRolePolicy", "iam:DeleteRole"),
-				sim(explicitDeny, apply, saml, "iam:UpdateSAMLProvider", "iam:DeleteSAMLProvider"),
+				sim(explicitDeny, apply, icRole, actCreateRole, actPutRolePolicy, actAttachRolePolicy, actDeleteRole),
+				sim(explicitDeny, apply, saml, actUpdateSAMLProvider, "iam:DeleteSAMLProvider"),
 			},
 			gate:       gateIdentityCenter,
 			gated:      icGated,
@@ -881,10 +1050,10 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 		{heading: "# Chatbot の service-linked role（deployment-identity/ADR-0201 決定3）", rows: []simRow{
 			simCtx(allowed, ai, slr, serviceName("management.chatbot.amazonaws.com"), "iam:CreateServiceLinkedRole"),
 			simCtx(implicitDeny, ai, slr, serviceName("config.amazonaws.com"), "iam:CreateServiceLinkedRole"),
-			sim(allowed, ai, slr, "iam:GetRole", "iam:UpdateRole"),
-			sim(implicitDeny, ai, slr, "iam:DeleteServiceLinkedRole", "iam:TagRole", "iam:UntagRole", "iam:UpdateRoleDescription", "iam:ListRoleTags"),
-			sim(allowed, plan, slr, "iam:GetRole"),
-			sim(implicitDeny, plan, slr, "iam:UpdateRole", "iam:CreateServiceLinkedRole"),
+			sim(allowed, ai, slr, actGetRole, actUpdateRole),
+			sim(implicitDeny, ai, slr, "iam:DeleteServiceLinkedRole", "iam:TagRole", "iam:UntagRole", actUpdateRoleDescription, "iam:ListRoleTags"),
+			sim(allowed, plan, slr, actGetRole),
+			sim(implicitDeny, plan, slr, actUpdateRole, "iam:CreateServiceLinkedRole"),
 		}},
 		{
 			heading: "# workload の権限の policy と permissions boundary（deployment-identity/ADR-0201 決定5・13-17）",
@@ -895,18 +1064,18 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 				sim(allowed, ai, wr2p, manage...),
 				sim(allowed, ai, w3p, manage...),
 				sim(allowed, ai, bp, manage...),
-				simCtx(allowed, ai, n.roleARN(apply), policyARN(wp), "iam:AttachRolePolicy"),
-				simCtx(allowed, ai, n.roleARN(apply), policyARN(wrp), "iam:AttachRolePolicy"),
-				simCtx(allowed, ai, n.roleARN(apply), policyARN(w2p), "iam:AttachRolePolicy"),
-				simCtx(allowed, ai, n.roleARN(apply), policyARN(wr2p), "iam:AttachRolePolicy"),
-				simCtx(allowed, ai, n.roleARN(apply), policyARN(w3p), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(apply), policyARN(bp), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(apply), policyARN(wp), actAttachRolePolicy),
+				simCtx(allowed, ai, n.roleARN(apply), policyARN(wrp), actAttachRolePolicy),
+				simCtx(allowed, ai, n.roleARN(apply), policyARN(w2p), actAttachRolePolicy),
+				simCtx(allowed, ai, n.roleARN(apply), policyARN(wr2p), actAttachRolePolicy),
+				simCtx(allowed, ai, n.roleARN(apply), policyARN(w3p), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(apply), policyARN(bp), actAttachRolePolicy),
 				// plan の role に付けてよいのは読み取りの policy だけ。
-				simCtx(allowed, ai, n.roleARN(plan), policyARN(wrp), "iam:AttachRolePolicy"),
-				simCtx(allowed, ai, n.roleARN(plan), policyARN(wr2p), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(wp), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(w2p), "iam:AttachRolePolicy"),
-				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(w3p), "iam:AttachRolePolicy"),
+				simCtx(allowed, ai, n.roleARN(plan), policyARN(wrp), actAttachRolePolicy),
+				simCtx(allowed, ai, n.roleARN(plan), policyARN(wr2p), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(wp), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(w2p), actAttachRolePolicy),
+				simCtx(implicitDeny, ai, n.roleARN(plan), policyARN(w3p), actAttachRolePolicy),
 				sim(allowed, plan, wp, "iam:GetPolicy", "iam:GetPolicyVersion"),
 				sim(allowed, plan, wrp, "iam:GetPolicy", "iam:GetPolicyVersion"),
 				sim(allowed, plan, wr2p, "iam:GetPolicy", "iam:GetPolicyVersion"),
@@ -922,7 +1091,7 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 				sim(explicitDeny, apply, wr2p, "iam:CreatePolicyVersion", "iam:DeletePolicy"),
 				sim(explicitDeny, apply, w3p, "iam:CreatePolicyVersion", "iam:DeletePolicy"),
 				sim(explicitDeny, apply, bp, "iam:CreatePolicyVersion", "iam:DeletePolicy"),
-				sim(explicitDeny, apply, n.roleARN("other"), "iam:CreateRole", "iam:PassRole"),
+				sim(explicitDeny, apply, n.roleARN("other"), actCreateRole, "iam:PassRole"),
 				sim(explicitDeny, apply, "*", "iam:DeleteRolePermissionsBoundary"),
 				simCtx(explicitDeny, apply, "*", bypass, "kms:CreateKey", "kms:PutKeyPolicy"),
 			},
@@ -931,15 +1100,15 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 				// env の root が account-baseline へ渡す値の読み取り（deployment-identity/ADR-0201 決定17）。
 				sim(allowed, plan, contact, "ssm:GetParameter"),
 				sim(allowed, apply, contact, "ssm:GetParameter"),
-				simCtx(allowed, apply, or, boundary, "iam:CreateRole", "iam:PutRolePolicy", "iam:DeleteRole"),
-				sim(implicitDeny, apply, or, "iam:CreateRole", "iam:PutRolePolicy"),
-				simCtx(implicitDeny, apply, iam+":role/"+n.prefix+"-OPS-heartbeat", boundary, "iam:CreateRole"),
+				simCtx(allowed, apply, or, boundary, actCreateRole, actPutRolePolicy, actDeleteRole),
+				sim(implicitDeny, apply, or, actCreateRole, actPutRolePolicy),
+				simCtx(implicitDeny, apply, iam+":role/"+n.prefix+"-OPS-heartbeat", boundary, actCreateRole),
 				simCtx(allowed, apply, or, passed("scheduler.amazonaws.com"), "iam:PassRole"),
 				simCtx(implicitDeny, apply, or, passed("lambda.amazonaws.com"), "iam:PassRole"),
 				sim(allowed, apply, topic, "sns:CreateTopic", "sns:SetTopicAttributes"),
 				sim(implicitDeny, apply, topic, "sns:DeleteTopic", "sns:Subscribe"),
 				sim(implicitDeny, apply, wk, "kms:ScheduleKeyDeletion"),
-				sim(allowed, apply, slr, "iam:GetRole"),
+				sim(allowed, apply, slr, actGetRole),
 				// account-baseline の構成物（決定13・17）。削除と停止は与えない。
 				simCtx(allowed, apply, rec, inCtx, "config:PutConfigurationRecorder", "config:StartConfigurationRecorder", "config:DescribeConfigurationRecorders"),
 				simCtx(explicitDeny, apply, recOut, outCtx, "config:PutConfigurationRecorder", "config:DescribeConfigurationRecorders"),
@@ -1026,6 +1195,18 @@ func permissionSections(n names, sk, skReason string, ic instanceRef) []section 
 			unknownNote:  "  apply-identity の role の managed policy を確かめられないので（上の NG）、鍵の性質の条件で限った作成と設定を確かめない",
 		},
 	}
+	// 組織の ARN を読めなければ、それを Resource にする行を評価しない。
+	for _, sec := range sections {
+		for _, rows := range [][]simRow{sec.rows, sec.gated} {
+			for i := range rows {
+				if org.reason != "" && (rows[i].resource == org.account || rows[i].resource == org.ou) {
+					rows[i].unresolved = "組織の ARN を読めない: " + org.reason
+				}
+			}
+		}
+	}
+
+	return sections
 }
 
 // otherRegion は、workload の権限が及ばない region。権限は provider の region と us-east-1 に及ぶ（ADR-0208 決定4）。
@@ -1037,28 +1218,33 @@ func otherRegion(n names) string {
 	return "us-west-2"
 }
 
-// stackSetARNs は、name の StackSet の stack instance の操作が当たる3つの resource（stackset・stackset-target・type）の
-// ARN。stackset-target は region を持たず、type は region が `*` でアカウントを持たない（deployment-identity/ADR-0201 決定4）。
+// stackSetARNs は、name の StackSet の UpdateStackSet と stack instance の操作が当たる resource（stackset・stackset-target・
+// UpdateStackSet の type・stack instance の操作の type）の ARN。stackset-target は region を持たない。type はアカウントを持たず、
+// region は UpdateStackSet では `*` という字面、stack instance の操作では展開先になる（deployment-identity/ADR-0201 決定4）。
 // 末尾の ID は作るまで決まらないので、ダミーにする。
-func stackSetARNs(n names, name string) (string, string, string) {
+func stackSetARNs(n names, name string) (string, string, string, string) {
 	id := name + ":00000000-0000-0000-0000-0000000000b0"
 
 	return "arn:aws:cloudformation:" + n.region + ":" + n.account + ":stackset/" + id,
 		"arn:aws:cloudformation::" + n.account + ":stackset-target/" + id + "/r-abcd",
-		"arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"
+		"arn:aws:cloudformation:*::type/resource/AWS-IAM-Role",
+		"arn:aws:cloudformation:" + n.region + "::type/resource/AWS-IAM-Role"
 }
 
 // stackInstanceRows は、apply-identity が break-glass と立ち上げの読み取りの stack instance を provider の region にだけ作り・更新でき、削除
 // できず、別の名前の StackSet には及ばないことの行（名前の prefix を共有する名前は、Resource を名前の prefix へ広げた policy を
 // 見つける）。1つの要求が3つの resource に当たり、simCheck は返った action を数えるので、resource ごとに行を分ける。
 func stackInstanceRows(n names, other string) []simRow {
-	ss, st, ty := stackSetARNs(n, n.project+"-break-glass")
-	// policy の type の Resource はアカウントが `*` で StackSet の名前を含まないので、type には別の名前の行を持たない。
-	xss, xst, _ := stackSetARNs(n, n.project+"-other")
-	yss, yst, _ := stackSetARNs(n, n.project+"-break-glass-x")
+	ss, st, ty, ity := stackSetARNs(n, n.project+"-break-glass")
+	// policy の type の Resource は StackSet の名前を含まないので、type には別の名前の行を持たない。
+	xss, xst, _, _ := stackSetARNs(n, n.project+"-other")
+	yss, yst, _, _ := stackSetARNs(n, n.project+"-break-glass-x")
 	// 立ち上げの読み取りの role の StackSet も、同じ文で作り・更新でき、削除できない（organization-baseline/ADR-0203）。
-	rss, rst, _ := stackSetARNs(n, n.project+"-bootstrap-read")
-	zss, zst, _ := stackSetARNs(n, n.project+"-bootstrap-read-x")
+	rss, rst, _, _ := stackSetARNs(n, n.project+"-bootstrap-read")
+	zss, zst, _, _ := stackSetARNs(n, n.project+"-bootstrap-read-x")
+	// 別の region を展開先にした type。TargetRegion は条件に合う provider の region にし、stack instance の操作の type の文が
+	// Resource で provider の region の ARN に限ることを、条件と切り離して見る。
+	oty := "arn:aws:cloudformation:" + other + "::type/resource/AWS-IAM-Role"
 	ai := n.applyIdentity
 	inst := []string{"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"}
 	// TargetRegion は type の評価にだけ付く（deployment-identity/ADR-0201 決定4）。付かないキーを context に与える行は、IAM が見ないものを確かめる。
@@ -1075,11 +1261,12 @@ func stackInstanceRows(n names, other string) []simRow {
 		// キーの無い stackset と stackset-target の行は、条件がこの2つへ戻ったときに implicitDeny になる。
 		sim(allowed, ai, ss, inst...),
 		sim(allowed, ai, st, inst...),
-		simCtx(allowed, ai, ty, tr(n.region), inst...),
-		simCtx(allowed, ai, ty, tr(n.region, n.region), inst...),
-		simCtx(implicitDeny, ai, ty, tr(n.region, other), inst...),
-		simCtx(implicitDeny, ai, ty, tr(other), inst...),
-		sim(implicitDeny, ai, ty, inst...),
+		simCtx(allowed, ai, ity, tr(n.region), inst...),
+		simCtx(allowed, ai, ity, tr(n.region, n.region), inst...),
+		simCtx(implicitDeny, ai, ity, tr(n.region, other), inst...),
+		simCtx(implicitDeny, ai, ity, tr(other), inst...),
+		sim(implicitDeny, ai, ity, inst...),
+		simCtx(implicitDeny, ai, oty, tr(n.region), inst...),
 		sim(allowed, ai, ss, upd),
 		sim(allowed, ai, st, upd),
 		sim(allowed, ai, ty, upd),
@@ -1140,6 +1327,11 @@ func permissionsSteps(q *query, n names) ([]step, error) {
 		}
 	}
 
+	org, err := organizationRef(q, n)
+	if err != nil {
+		return nil, err
+	}
+
 	var steps []step
 
 	// role の文書を読めなければ、その role の行は足りない context を絞らずに数え、読めないことを NG として数える。
@@ -1174,7 +1366,7 @@ func permissionsSteps(q *query, n names) ([]step, error) {
 		}
 	}
 
-	for _, s := range permissionSections(n, sk, skReason, ic) {
+	for _, s := range permissionSections(n, sk, skReason, ic, org) {
 		steps = append(append(steps, noteStep(s.heading)), s.lead...)
 		rowSteps(s.rows)
 

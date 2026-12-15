@@ -728,10 +728,10 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("前提の policy がすべて付けば、permissions の表のすべての行を role の文書で評価する", func(t *testing.T) {
 		t.Parallel()
 
-		groups := planPermissionGroups(n, resolved, true, testKeyARN, "", testInstance)
+		groups := planPermissionGroups(n, resolved, true, testKeyARN, "", testInstance, testOrg)
 
 		var headings []string
-		for _, s := range permissionSections(n, testKeyARN, "", testInstance) {
+		for _, s := range permissionSections(n, testKeyARN, "", testInstance, testOrg) {
 			headings = append(headings, s.heading)
 		}
 
@@ -766,7 +766,7 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("governance-4 が plan で付いていなければ、鍵の性質の条件で限った作成と設定を許さない行を評価する", func(t *testing.T) {
 		t.Parallel()
 
-		g := keyPropertyGroup(t, planPermissionGroups(n, resolved, true, testKeyARN, "", testInstance))
+		g := keyPropertyGroup(t, planPermissionGroups(n, resolved, true, testKeyARN, "", testInstance, testOrg))
 
 		require.Len(t, g.items, keyPropertyRows)
 
@@ -788,7 +788,7 @@ func Test_planPermissionGroups(t *testing.T) {
 		ai.managed = append(slices.Clone(ai.managed), "tabp-admin-ci-apply-identity-governance-4")
 		p[n.applyIdentity] = ai
 
-		g := keyPropertyGroup(t, planPermissionGroups(n, p, true, testKeyARN, "", testInstance))
+		g := keyPropertyGroup(t, planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg))
 
 		require.Len(t, g.items, keyPropertyGated+1)
 
@@ -822,7 +822,7 @@ func Test_planPermissionGroups(t *testing.T) {
 
 		p[n.applyIdentity] = rolePolicies{docs: []string{"{}"}, managed: []string{"tabp-admin-ci-apply-identity-governance-3", "tabp-admin-ci-apply-identity-manage"}}
 
-		groups := planPermissionGroups(n, p, true, testKeyARN, "", testInstance)
+		groups := planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg)
 
 		var fixed []string
 
@@ -859,7 +859,7 @@ func Test_planPermissionGroups(t *testing.T) {
 
 		var got []string
 
-		for _, g := range planPermissionGroups(n, p, false, testKeyARN, "", unreadInstance) {
+		for _, g := range planPermissionGroups(n, p, false, testKeyARN, "", unreadInstance, testOrg) {
 			for _, it := range g.items {
 				if it.row == nil {
 					v, _ := it.check.eval(nil)
@@ -891,7 +891,7 @@ func Test_planPermissionGroups(t *testing.T) {
 
 		var got []string
 
-		for _, g := range planPermissionGroups(n, p, true, testKeyARN, "", unreadInstance) {
+		for _, g := range planPermissionGroups(n, p, true, testKeyARN, "", unreadInstance, testOrg) {
 			for _, it := range g.items {
 				if it.row == nil {
 					v, _ := it.check.eval(nil)
@@ -917,7 +917,7 @@ func Test_planPermissionGroups(t *testing.T) {
 
 		p[n.applyIdentity] = rolePolicies{unresolved: "x の文書が plan で決まらない"}
 
-		groups := planPermissionGroups(n, p, true, testKeyARN, "", testInstance)
+		groups := planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg)
 
 		var fixed []string
 
@@ -962,7 +962,7 @@ func Test_planPermissionGroups(t *testing.T) {
 
 			var got []int
 
-			for _, g := range planPermissionGroups(n, p, true, testKeyARN, "", testInstance) {
+			for _, g := range planPermissionGroups(n, p, true, testKeyARN, "", testInstance, testOrg) {
 				if !slices.Contains(workloadHeadings, g.heading) {
 					continue
 				}
@@ -988,7 +988,7 @@ func Test_planPermissionGroups(t *testing.T) {
 	t.Run("state の鍵を読めなければ、鍵の区分の先頭にその NG を置き、鍵の行は理由を持つ", func(t *testing.T) {
 		t.Parallel()
 
-		groups := planPermissionGroups(n, resolved, true, "arn:unknown", "呼び出しが失敗: x", testInstance)
+		groups := planPermissionGroups(n, resolved, true, "arn:unknown", "呼び出しが失敗: x", testInstance, testOrg)
 
 		require.Nil(t, groups[1].items[0].row)
 		assert.Equal(t, "state の鍵の ARN（alias/tabp-admin-tfstate）を読めない", groups[1].items[0].check.desc)
@@ -1117,7 +1117,7 @@ func Test_canaryRow(t *testing.T) {
 			got, ok := canaryRow(n, stackInstanceRows(n, otherRegion(n)))
 
 			require.True(t, ok)
-			assert.Equal(t, simCtx(allowed, "apply-identity", "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role",
+			assert.Equal(t, simCtx(allowed, "apply-identity", "arn:aws:cloudformation:"+region+"::type/resource/AWS-IAM-Role",
 				[]string{"ContextKeyName=cloudformation:TargetRegion,ContextKeyValues=" + region + ",ContextKeyType=stringList"},
 				"cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"), got)
 			assert.NotContains(t, got.context[0], other)
@@ -1238,7 +1238,7 @@ func planSimHandlerOf(t *testing.T, n names, policies map[string]rolePolicies, o
 	canary.docs = []string{canaryDocument(canary, n.region)}
 	wants := map[string]string{strings.Join(canary.args(n), " "): implicitDeny}
 
-	for _, g := range planPermissionGroups(n, policies, true, testKeyARN, "", testInstance) {
+	for _, g := range planPermissionGroups(n, policies, true, testKeyARN, "", testInstance, testOrg) {
 		for _, it := range g.items {
 			if it.row == nil {
 				continue
@@ -1289,6 +1289,24 @@ func Test_checkPlanPermissions(t *testing.T) {
 		return strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
 	}
 
+	t.Run("組織の ARN を読めなければ、それを Resource にする行を simulate せずに NG にして落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		f, d := setup(t, identityPlanChanges(), nil)
+		f.responses[jsonKey("organizations", "list-parents", "--child-id", "111111111111")] = okResult(`{"Parents":[]}`)
+
+		var out bytes.Buffer
+
+		require.ErrorIs(t, checkPlanPermissions(opts, &out, d), errMismatch)
+		assert.Contains(t, out.String(), "組織の ARN を読めない: アカウント "+testProject+"-security の親の応答を読めない")
+		assert.Contains(t, out.String(), "件のうち NG 8 件\n")
+
+		for _, c := range f.calls {
+			assert.NotContains(t, c, unreadOrg.account, "読めなかった組織の行を simulate しない")
+			assert.NotContains(t, c, unreadOrg.ou, "読めなかった組織の行を simulate しない")
+		}
+	})
+
 	t.Run("すべて期待どおりなら、区分ごとの件数と結果の行だけを出し、resource の ARN と context の値を出さない", func(t *testing.T) {
 		t.Parallel()
 
@@ -1302,7 +1320,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 		assert.Equal(t, "# plan-permissions（profile: tabp-admin、region: "+testRegion+"）", got[0])
 		assert.Equal(t, "# 評価器の確認: 落ちるべき文書が NG になった", got[1])
 		assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal)+" 件のうち NG 0 件", got[len(got)-1])
-		assert.Len(t, got, 3+len(permissionSections(n, testKeyARN, "", unreadInstance)))
+		assert.Len(t, got, 3+len(permissionSections(n, testKeyARN, "", unreadInstance, testOrg)))
 
 		for _, l := range got[2 : len(got)-1] {
 			assert.Regexp(t, `^# .+: ok [0-9]+ 件、NG 0 件$`, l)
@@ -1480,7 +1498,7 @@ func Test_checkPlanPermissions(t *testing.T) {
 			assert.True(t, slices.ContainsFunc(lines(out), func(l string) bool {
 				return strings.HasPrefix(l, "NG  IAM Identity Center のインスタンスの ARN を読めない（")
 			}))
-			assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal+1)+" 件のうち NG 7 件", lines(out)[len(lines(out))-1])
+			assert.Equal(t, "# 結果: "+strconv.Itoa(planPermTotal+1)+" 件のうち NG 23 件", lines(out)[len(lines(out))-1])
 			assert.Contains(t, f.calls, listInstancesKey)
 		})
 	}
@@ -1707,8 +1725,8 @@ func Test_checkPlanPermissions(t *testing.T) {
 		require.NoError(t, checkPlanPermissions(opts, &bytes.Buffer{}, d))
 
 		canary := `iam simulate-custom-policy --policy-input-list ["{\"Statement\":[{\"Action\":[\"cloudformation:CreateStackInstances\",\"cloudformation:UpdateStackInstances\"],` +
-			`\"Condition\":{\"StringEquals\":{\"cloudformation:TargetRegion\":\"ap-northeast-1\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:cloudformation:*::type/resource/AWS-IAM-Role\"}],` +
-			`\"Version\":\"2012-10-17\"}"] --resource-arns arn:aws:cloudformation:*::type/resource/AWS-IAM-Role ` +
+			`\"Condition\":{\"StringEquals\":{\"cloudformation:TargetRegion\":\"ap-northeast-1\"}},\"Effect\":\"Allow\",\"Resource\":\"arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role\"}],` +
+			`\"Version\":\"2012-10-17\"}"] --resource-arns arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role ` +
 			`--context-entries ContextKeyName=cloudformation:TargetRegion,ContextKeyValues=ap-northeast-1,ContextKeyType=stringList ` +
 			`--action-names cloudformation:CreateStackInstances cloudformation:UpdateStackInstances --output json --region ap-northeast-1`
 		withContext := `iam simulate-custom-policy --policy-input-list ["{\"Version\":\"2012-10-17\",\"Statement\":[{\"Sid\":\"unlockidentity\",\"Effect\":\"Allow\",\"Action\":\"s3:GetObject\",\"Resource\":\"*\"}]}"] ` +
@@ -2337,8 +2355,8 @@ func Test_planPermissionGroups_outputKey(t *testing.T) {
 
 	n := testNames("")
 	policies := planDocuments(mustChanges(t, outputKeyChanges(`["create"]`)), n, true, structureDecl{})
-	groups := planPermissionGroups(n, policies, true, testKeyARN, "", testInstance)
-	all := planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance)
+	groups := planPermissionGroups(n, policies, true, testKeyARN, "", testInstance, testOrg)
+	all := planPermissionGroups(n, planDocuments(mustChanges(t, identityPlanChanges()), n, false, structureDecl{}), true, testKeyARN, "", testInstance, testOrg)
 
 	t.Run("deferred の role の行は評価せず、区分ごとに確かめない行の数を注記し、ほかの role の行は評価する", func(t *testing.T) {
 		t.Parallel()

@@ -5,8 +5,10 @@ fx(name) := data.fixtures[name]
 
 fixture_decl := {
 	"management_env": "mgmt",
-	"usecases": {"b": "bootstrap", "c": "control"},
+	"usecases": {"b": "bootstrap", "b2": "bootstrap", "c": "control"},
 	"workload_bound": {"w": "mem"},
+	"shared_locals": [{"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}}],
+	"service_provisioning": {"envs": ["mem"], "backend": "b", "identity": "b2"},
 }
 
 ok_tree := fx("ok_tree")
@@ -151,10 +153,10 @@ without_path(paths, p) := [q | some q in paths; q != p]
 
 # module block の取り出しが0件になっても、独立の走査の件数と食い違って落ちる。
 test_RT002_deny_module_count_mismatch if {
-	counts := object.union(counts_of(ok_tree), {"env/mgmt/identity/main.tf": 3})
+	counts := object.union(counts_of(ok_tree), {"env/mgmt/identity/main.tf": 4})
 	msgs := denies_with(ok_tree, listed_of(ok_tree), counts, fixture_decl)
 	some m in with_id(msgs, "RT002")
-	contains(m, "env/mgmt/identity/main.tf の module block を 2 件読みましたが、独立の走査は 3 件です")
+	contains(m, "env/mgmt/identity/main.tf の module block を 3 件読みましたが、独立の走査は 4 件です")
 }
 
 test_RT002_deny_module_count_missing if {
@@ -237,7 +239,7 @@ test_RT001_deny_kind_not_string if {
 
 # 取り出しが空になっても allow のテストは通るので、ok_tree から読む数をここで固定する。
 test_RT002_allow_reads_every_module_and_backend if {
-	count(module_calls) == 4 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
+	count(module_calls) == 6 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
 	count(backends) == 3 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
 	count(roots) == 3 with input as ok_tree with data.hcl_parsed_files as parsed_of(ok_tree) with data.hcl_block_counts as blocks_of(ok_tree)
 	doc := fx("RT002_allow_reads_every_module_and_backend")
@@ -293,7 +295,65 @@ test_RT005_deny_count_mismatch if {
 
 # fixture_cases は fixtures の txtar のケース名すべて。ケースが欠けるか空なら、それを使うテストが空振りしないよう、ここで落とす。
 fixture_cases := {
+	"RT301_deny_empty_list",
+	"RT303_allow_subset",
+	"RT303_allow_empty",
+	"RT303_deny_source_missing_subset",
+	"RT303_deny_source_other_attribute",
+	"RT303_deny_source_two_correct_postconditions",
+	"RT303_deny_source_duplicate_block",
+	"RT303_deny_source_missing",
+	"RT303_deny_source_missing_lifecycle",
+	"RT303_deny_source_wrong_condition",
+	"RT303_deny_source_empty_collection",
+	"RT303_deny_source_literal_member",
+	"RT303_allow_renamed_iterator",
+	"RT303_deny_source_always_true",
+	"RT303_deny_source_swapped_collection",
+	"RT303_deny_source_wrong_function",
+	"RT303_deny_source_for_cond",
+	"RT303_deny_source_for_key_var",
+	"RT303_deny_source_two_postconditions",
+	"RT303_deny_source_heredoc_copy",
+	"RT303_allow_superset_only",
+	"RT303_allow_subset_reordered",
+	"RT303_deny_missing_superset",
+	"RT303_deny_duplicate_definition_superset",
+	"RT303_deny_account_id",
+	"RT303_deny_not_subset",
+	"RT303_deny_protected",
+	"RT303_deny_missing",
+	"RT303_deny_duplicate_definition",
+	"RT303_deny_not_literal",
+	"RT303_deny_duplicate_env",
+	"RT303_deny_wrong_type",
+	"RT301_allow_same_locals",
+	"RT301_deny_order_mismatch",
+	"RT301_deny_value_mismatch",
+	"RT301_deny_missing",
+	"RT301_deny_duplicate_definition",
+	"RT301_deny_not_literal",
+	"RT301_deny_duplicate_env",
+	"RT301_deny_wrong_type",
+	"RT301_allow_name_list",
+	"RT301_allow_empty_name_list",
+	"RT301_deny_name_list_mismatch",
+	"RT301_deny_name_list_invalid",
+	"RT302_allow_local_argument",
+	"RT302_deny_missing_argument",
+	"RT302_deny_transformed_argument",
+	"RT302_deny_literal_argument",
+	"RT302_deny_other_local",
 	"RT002_allow_reads_every_module_and_backend",
+	"RT401_deny_provision_values",
+	"RT402_deny_names_not_from_backend",
+	"RT402_deny_no_service",
+	"RT402_deny_two_backends",
+	"RT402_deny_duplicate_item",
+	"RT402_deny_dynamic_key",
+	"RT402_deny_non_provisioning_root_missing_call",
+	"RT402_deny_provisioning_root_without_calls",
+	"svc_tree",
 	"RT002_deny_no_root",
 	"RT003_allow_override_outside_root",
 	"RT003_deny_override",

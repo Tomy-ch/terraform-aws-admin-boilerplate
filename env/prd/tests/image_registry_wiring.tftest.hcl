@@ -39,6 +39,13 @@ override_module {
 run "wires_image_registry" {
   command = plan
 
+  # identity root は同じ字面の local から apply の role の権限を組む（conftest/hcl/root の RT301）。repository のキーがこの local
+  # と同じ集合であることを見る（deployment-identity/ADR-0201 決定13）。
+  assert {
+    condition     = toset(keys(module.image_registry.repositories)) == toset(local.image_registry_repositories)
+    error_message = "image-registry の repository のキーが、local.image_registry_repositories と同じ集合になっていません。"
+  }
+
   assert {
     condition     = keys(module.image_registry.repositories) == ["app"] && module.image_registry.repositories["app"].arn == "arn:aws:ecr:ap-northeast-1:111111111111:repository/tabp-prd/app"
     error_message = "image-registry の repository が tabp-prd/app の1つになっていません。"
@@ -47,6 +54,16 @@ run "wires_image_registry" {
   assert {
     condition     = module.image_registry.publisher_role_arns == { app = "arn:aws:iam::111111111111:role/tabp-prd-ecr-publish-app" }
     error_message = "image-registry の push の role が tabp-prd-ecr-publish-app の1つになっていません。"
+  }
+
+  assert {
+    condition     = output.image_registry_permissions_boundary_arns == { app = "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry-app" }
+    error_message = "image-registry の論理名ごとの permissions boundary が tabp-prd-ci-boundary-image-registry-app の1つになっていません。"
+  }
+
+  assert {
+    condition     = output.image_registry_permissions_boundary_arn == "arn:aws:iam::111111111111:policy/tabp-prd-ci-boundary-image-registry"
+    error_message = "image-registry の permissions_boundary_arn に渡す boundary が tabp-prd-ci-boundary-image-registry になっていません。"
   }
 }
 

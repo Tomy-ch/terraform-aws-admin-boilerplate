@@ -84,13 +84,20 @@ roles := {
 	},
 	"apply": {
 		"inline": object.get(object.get(di, "apply_role", {}), "policy", ""),
-		"managed": [p | some k in ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "image_registry", "image_registry_read"]; p := object.get(wl, k, ""); p != ""; not p in lib.env_excluded],
+		"managed": array.concat([p | some k in ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]; p := object.get(wl, k, ""); p != ""; not p in lib.env_excluded], roles_pages),
 	},
 	"apply_identity": {
 		"inline": object.get(object.get(di, "apply_identity_role", {}), "policy", ""),
 		"managed": [p | some p in lib.as_array(object.get(object.get(di, "apply_identity_role", {}), "managed_policies", [])); not p in lib.env_excluded],
 	},
 }
+
+# 対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものだけを apply の role の policy に数える。
+roles_pages := [p |
+	some p in lib.as_array(object.get(wl, "image_registry_roles", []))
+	some c in lib.changes
+	c.rc.address == p
+]
 
 # region の部分に * か ? を含む ARN（partition と service の形を問わない）。
 region_wildcard(arn) if {
@@ -501,4 +508,93 @@ deny contains msg if {
 	some address in array.concat([cfg.inline], cfg.managed)
 	count({r | some r in lib.readable; r.document.attr == "policy"; r.document.address == address}) == 0
 	msg := sprintf("[PLAN-REGION-03] %s の role の policy %q が入力に無いか、読めません。address が変わったなら data.policy_plan.deployment_identity を直してください", [role, address])
+}
+
+# --- PLAN-REGION-11: 既定の VPC（account-baseline/ADR-0106 決定3・5） ---
+
+# 既定の VPC の削除と作成の Action。plan と apply の role は、どれも許さない（削除は所有者の一度だけの入口が持つ）。
+default_vpc_writes := {
+	"ec2:deletevpc", "ec2:deletesubnet", "ec2:deleteinternetgateway", "ec2:detachinternetgateway",
+	"ec2:createdefaultvpc", "ec2:createdefaultsubnet",
+}
+
+plan_apply_allows contains {"role": role, "path": r.document.path, "address": r.document.address, "s": s} if {
+	some role in ["plan", "apply"]
+	cfg := roles[role]
+	some r in lib.readable
+	r.document.attr == "policy"
+	r.document.address in array.concat([cfg.inline], cfg.managed)
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+}
+
+covers_action(s, t) if {
+	some a in lib.lower_all(object.get(s, "Action", []))
+	lib.iam_match(a, t)
+}
+
+covers_action(s, t) if {
+	"NotAction" in object.keys(s)
+	not covers_not_action(s, t)
+}
+
+covers_not_action(s, t) if {
+	some a in lib.lower_all(object.get(s, "NotAction", []))
+	lib.iam_match(a, t)
+}
+
+# 既定の VPC の読み取りの Allow の形: Resource "*" だけで、条件は StringEquals の ec2:Region が既定で有効な集合ちょうど。
+describe_vpcs_shape(s) if {
+	well_formed_regions
+	lib.as_array(object.get(s, "Resource", [])) == ["*"]
+	not "NotResource" in object.keys(s)
+	object.keys(object.get(s, "Condition", {})) == {"StringEquals"}
+	object.keys(s.Condition.StringEquals) == {"ec2:Region"}
+	{v | some v in lib.as_array(s.Condition.StringEquals["ec2:Region"])} == declared_regions
+}
+
+deny contains msg if {
+	some x in plan_apply_allows
+	some t in default_vpc_writes
+	covers_action(x.s, t)
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の Allow が %s を許しています。既定の VPC の削除と作成は CI の role に与えません（account-baseline/ADR-0106 決定5）", [x.path, x.role, x.address, t])
+}
+
+deny contains msg if {
+	some x in plan_apply_allows
+	covers_action(x.s, "ec2:describevpcs")
+	not describe_vpcs_shape(x.s)
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の %s の、ec2:DescribeVpcs を許す Allow が、Resource \"*\" と、ec2:Region を既定で有効な集合ちょうどに限る条件だけの形ではありません（account-baseline/ADR-0106 決定3、repository-wide/ADR-0209 決定4）", [x.path, x.role, x.address])
+}
+
+deny contains msg if {
+	well_formed_used_services
+	some x in plan_apply_allows
+	covers_action(x.s, "ec2:describevpcs")
+	not covered(x.role, "ec2:describevpcs")
+	msg := sprintf("[PLAN-REGION-11] %s: %s の role の inline policy に、ec2:DescribeVpcs を既定で有効な集合の外で拒む aws:RequestedRegion の Deny がありません（repository-wide/ADR-0209 決定4）", [x.path, x.role])
+}
+
+# account-baseline のリージョンごとの読み取り（EBS の既定の暗号化）を持つ role には、既定の VPC の読み取りも在る
+# （account-baseline/ADR-0106 決定3）。文が消えると、Allow とそれを拒む Deny がともに消え、上の2つの規則は何も見ない。
+baseline_reader(role) if {
+	some x in plan_apply_allows
+	x.role == role
+	covers_action(x.s, "ec2:getebsencryptionbydefault")
+}
+
+describe_vpcs_ready(role) if {
+	some x in plan_apply_allows
+	x.role == role
+	covers_action(x.s, "ec2:describevpcs")
+	describe_vpcs_shape(x.s)
+	covered(role, "ec2:describevpcs")
+}
+
+deny contains msg if {
+	well_formed_used_services
+	some role in ["plan", "apply"]
+	baseline_reader(role)
+	not describe_vpcs_ready(role)
+	msg := sprintf("[PLAN-REGION-11] %s の role が account-baseline のリージョンごとの読み取りを持つのに、ec2:DescribeVpcs を既定で有効な集合に限って許す Allow と、集合の外で拒む Deny の組がありません（account-baseline/ADR-0106 決定3）", [role])
 }

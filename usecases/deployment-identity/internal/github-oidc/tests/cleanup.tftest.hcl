@@ -18,6 +18,7 @@ variables {
   replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
   name_prefix                  = "tabp-sandbox"
   env                          = "sandbox"
+  image_registry_repositories  = ["app"]
   github                       = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789" }
   state_bucket_arn             = "arn:aws:s3:::tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"
   state_key_arn                = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
@@ -28,6 +29,9 @@ variables {
   bootstrap_member_account_ids = {}
   break_glass_arns             = ["arn:aws:iam::111111111111:role/break-glass/tabp-break-glass"]
   management_account_id        = "222222222222"
+  provision_service            = true
+  service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-sandbox-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-sandbox-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-sandbox-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-sandbox-tfstate", output = "alias/tabp-svc-sandbox-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+  service_state_key_arn        = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
 }
 
 run "cleanup_role_in_sandbox" {
@@ -75,6 +79,32 @@ run "cleanup_role_in_sandbox" {
     error_message = "掃除の role の Allow の Resource が、複製の名前の形・この region の鍵と alias・共有の parameter の外を含みます。"
   }
 
+  # S3 の3文は、決定13 の例外表の行の組に一致する。object の文は、ほかの Bucket の同じ形の key に当たらないようアカウントで限る。
+  assert {
+    condition = jsonencode([for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st if contains(["ReadReplicaBuckets", "RemoveReplicaBuckets", "RemoveReplicaObjects"], st.Sid)]) == jsonencode([
+      {
+        Sid      = "ReadReplicaBuckets"
+        Effect   = "Allow"
+        Action   = ["s3:GetBucketLocation", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketTagging", "s3:ListBucket", "s3:ListBucketVersions"]
+        Resource = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an"]
+      },
+      {
+        Sid      = "RemoveReplicaBuckets"
+        Effect   = "Allow"
+        Action   = ["s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:PutBucketLogging"]
+        Resource = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an"]
+      },
+      {
+        Sid       = "RemoveReplicaObjects"
+        Effect    = "Allow"
+        Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
+        Resource  = ["arn:aws:s3:::itsb*-sandbox-tfstate-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfplan-111111111111-ap-northeast-1-an/*", "arn:aws:s3:::itsb*-sandbox-tfapply-111111111111-ap-northeast-1-an/*"]
+        Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
+      },
+    ])
+    error_message = "掃除の role の S3 の3文が、決定13 の例外表の組（Action・複製の Bucket の名前の形・object のアカウントの条件）と一致しません。"
+  }
+
   assert {
     condition = toset(flatten([
       for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st.Resource if st.Sid == "DeleteReplicaAliases"
@@ -100,12 +130,16 @@ run "no_cleanup_outside_sandbox" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-dev"
-    env                     = "dev"
-    state_bucket_arn        = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
-    state_key_arn           = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-dev"
+    env                         = "dev"
+    image_registry_repositories = ["app"]
+    provision_service           = true
+    service                     = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-111111111111-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-111111111111-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-111111111111-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn       = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    state_bucket_arn            = "arn:aws:s3:::tabp-dev-tfstate-111111111111-ap-northeast-1-an"
+    state_key_arn               = "arn:aws:kms:ap-northeast-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
   }
 
   assert {
@@ -141,6 +175,9 @@ run "no_cleanup_in_admin" {
   variables {
     name_prefix                  = "tabp-admin"
     env                          = "admin"
+    image_registry_repositories  = []
+    provision_service            = false
+    service                      = null
     state_bucket_arn             = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
     plan_output_bucket_arn       = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn      = "arn:aws:s3:::tabp-admin-tfapply-111111111111-ap-northeast-1-an"
@@ -160,11 +197,15 @@ run "no_cleanup_in_log_archive" {
   command = plan
 
   variables {
-    name_prefix             = "tabp-log-archive"
-    env                     = "log-archive"
-    state_bucket_arn        = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
-    plan_output_bucket_arn  = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
-    apply_output_bucket_arn = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
+    name_prefix                 = "tabp-log-archive"
+    env                         = "log-archive"
+    image_registry_repositories = []
+    provision_service           = false
+    service                     = null
+    audit_evidence_sources      = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    state_bucket_arn            = "arn:aws:s3:::tabp-log-archive-tfstate-111111111111-ap-northeast-1-an"
+    plan_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-tfplan-111111111111-ap-northeast-1-an"
+    apply_output_bucket_arn     = "arn:aws:s3:::tabp-log-archive-tfapply-111111111111-ap-northeast-1-an"
   }
 
   assert {

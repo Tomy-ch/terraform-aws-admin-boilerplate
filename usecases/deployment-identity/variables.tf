@@ -72,7 +72,7 @@ variable "state_key_arn" {
   description = "このアカウントの state の鍵の ARN（`state-backend` の `state_key_arn`）。plan と apply-identity の role の鍵の Action と、apply の role の鍵の Deny をこの鍵に絞る。"
   type        = string
 
-  # 多リージョンの鍵（mrk-）を受けないのは、modules/kms が多リージョンの鍵を作らないからである。
+  # state と出力の鍵は、生成元の modules/kms が作る単一リージョンの鍵に限る。多リージョンの鍵（mrk-）は受けない。
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.state_key_arn))
     error_message = "state_key_arn は KMS の鍵の ARN（arn:<partition>:kms:<region>:<account>:key/<key-id>）にしてください。alias の ARN と多リージョンの鍵は受けません。"
@@ -83,7 +83,7 @@ variable "output_key_arn" {
   description = "このアカウントの plan と apply の出力の鍵の ARN（`state-backend` の `output_key_arn`）。plan と apply-identity の role の鍵の Action と、apply の role の鍵の Deny をこの鍵に絞る。"
   type        = string
 
-  # 多リージョンの鍵（mrk-）を受けないのは、modules/kms が多リージョンの鍵を作らないからである。
+  # 多リージョンの鍵を受けない理由は variable.state_key_arn を参照。
   validation {
     condition     = can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.output_key_arn))
     error_message = "output_key_arn は KMS の鍵の ARN（arn:<partition>:kms:<region>:<account>:key/<key-id>）にしてください。alias の ARN と多リージョンの鍵は受けません。"
@@ -259,6 +259,22 @@ variable "management_account_id" {
   }
 }
 
+variable "organization_id" {
+  description = "組織の ID（`o-` で始まる）。env が `security` のときだけ、必ず渡す。security の identity root が、組織の data source（DescribeOrganization）で読んで渡す。security-tooling の boundary の、組織の trail の CloudWatch Logs への配送の log stream を、組織の trail の stream 名の接頭辞 `<組織の ID>_` に限る（deployment-identity/ADR-0201 決定15）。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.organization_id == null || can(regex("^o-[a-z0-9]{10,32}$", var.organization_id))
+    error_message = "organization_id は組織の ID（o- と10-32文字の英小文字か数字）にしてください。"
+  }
+
+  validation {
+    condition     = (var.env == "security") == (var.organization_id != null)
+    error_message = "organization_id は、env が security のときだけ、必ず渡してください。"
+  }
+}
+
 variable "log_archive_account_id" {
   description = "log-archive のアカウントの ID（`organization-baseline` の `account_ids` の `log-archive`）。workload の plan と apply の role に、そのアカウントの鍵の `kms:DescribeKey` を与える。account-baseline が Config の配信先の鍵の ARN を、security では security-tooling が組織の trail の配信先の鍵の ARN を、alias の ARN から引くためである。null なら与えない。"
   type        = string
@@ -267,5 +283,150 @@ variable "log_archive_account_id" {
   validation {
     condition     = var.log_archive_account_id == null || can(regex("^[0-9]{12}$", var.log_archive_account_id))
     error_message = "log_archive_account_id は12桁のアカウント ID にしてください。"
+  }
+}
+
+variable "provision_service" {
+  description = "サービス基盤のリポジトリへの払い出しの CI の4つの role・役割ごとの boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
+  type        = bool
+  nullable    = false
+
+  validation {
+    condition     = !var.provision_service || contains(["dev", "stg", "prd", "sandbox"], var.env)
+    error_message = "provision_service を true にできるのは、env が dev・stg・prd・sandbox のときだけです。"
+  }
+}
+
+variable "service" {
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID（ワイルドカードを含めない）、bucket_names と key_alias_names は state-backend の出力 service_bucket_names・service_key_alias_names、contract_version は払い出しの契約の版（正の整数の文字列）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token（所有者が割り当てる。英小文字と数字の1〜20文字で、本リポジトリの project と異なり、実環境テストの複製の接頭辞で始まらない。deployment-identity/ADR-0003 決定7）、state_keys は払い出しの契約の state の object の key（state-backend の service.state_keys と同じ値）。provision_service が true なら必ず渡し、false なら渡さない。"
+  type = object({
+    github = object({
+      owner         = string
+      owner_id      = string
+      repository    = string
+      repository_id = string
+    })
+    bucket_names = object({
+      state = string
+      plan  = string
+      apply = string
+    })
+    key_alias_names = object({
+      state  = string
+      output = string
+    })
+    contract_version = string
+    state_keys       = set(string)
+    registry_project = string
+  })
+  default = null
+
+  validation {
+    condition     = (var.service != null) == var.provision_service
+    error_message = "service は provision_service が true のときだけ、必ず渡してください。"
+  }
+
+  validation {
+    condition = var.service == null ? true : (
+      can(regex("^[A-Za-z0-9-]+$", var.service.github.owner)) && can(regex("^[0-9]+$", var.service.github.owner_id)) &&
+      can(regex("^[A-Za-z0-9_.-]+$", var.service.github.repository)) && can(regex("^[0-9]+$", var.service.github.repository_id))
+    )
+    error_message = "service.github の owner と repository は名前（ワイルドカードを含めない）、owner_id と repository_id は数字にしてください。"
+  }
+
+  validation {
+    condition     = var.service == null ? true : can(regex("^[a-z0-9]{1,20}$", var.service.registry_project))
+    error_message = "service.registry_project は英小文字と数字の1〜20文字にしてください（image-registry の project の形）。"
+  }
+  # 権限と boundary はこの token から範囲を組むので、本リポジトリと複製の範囲に重ならないことを、資源を作る前に見る。
+  validation {
+    condition     = var.service == null ? true : (var.service.registry_project != var.project && alltrue([for p in values(local.replica_prefixes) : !startswith(var.service.registry_project, p)]))
+    error_message = "service.registry_project は、project と同じにせず、実環境テストの複製の名前の接頭辞（${join("・", sort(values(local.replica_prefixes)))}）で始めないでください。"
+  }
+
+  validation {
+    condition     = var.service == null ? true : can(regex("^[1-9][0-9]*$", var.service.contract_version))
+    error_message = "service.contract_version は正の整数の文字列にしてください。"
+  }
+
+  # 名前と key は IAM の Resource へそのまま展開するので、ワイルドカードと policy 変数の文字を受けない。
+  validation {
+    condition = var.service == null ? true : alltrue(concat(
+      [for n in values(var.service.bucket_names) : can(regex("^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$", n))],
+      [for n in values(var.service.key_alias_names) : can(regex("^alias/[A-Za-z0-9/_-]+$", n)) && !startswith(n, "alias/aws/")],
+    ))
+    error_message = "service.bucket_names は S3 の Bucket の名前、service.key_alias_names は alias/ で始まる名前（alias/aws/ を除く）にし、ワイルドカードを含めないでください。"
+  }
+
+  validation {
+    condition     = var.service == null ? true : length(var.service.state_keys) >= 1 && alltrue([for k in var.service.state_keys : can(regex("^([A-Za-z0-9_.-]+/)*[A-Za-z0-9_.-]+\\.tfstate$", k))])
+    error_message = "service.state_keys に1つ以上の key を渡し、key は / で始めず、ワイルドカードと IAM の policy 変数の文字を含めず、空の区切り（//）を作らず、.tfstate で終わる形にしてください。"
+  }
+}
+
+variable "service_state_key_arn" {
+  description = "払い出した state の鍵の ARN（state-backend の出力 service_state_key_arn）。契約の parameter と引き渡しの値にだけ載せ、role・boundary・inline policy は参照しない（鍵の Key Policy がそれらの role を名指すため、参照すると依存が循環する）。provision_service が true なら必ず渡し、false なら渡さない。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = (var.service_state_key_arn != null) == var.provision_service
+    error_message = "service_state_key_arn は provision_service が true のときだけ、必ず渡してください。"
+  }
+
+  validation {
+    condition     = var.service_state_key_arn == null ? true : can(regex("^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", var.service_state_key_arn))
+    error_message = "service_state_key_arn は、単一リージョンの KMS の鍵の ARN（alias と mrk- の鍵を除く）にしてください。"
+  }
+}
+
+variable "audit_evidence_sources" {
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元（deployment-identity/ADR-0201 決定15）。`config_account_ids` は AWS Config が配信するアカウントの ID の集合（空でよい）、`guardduty_finding_account_ids` は GuardDuty が書き出す finding の所属アカウントの ID の集合（空でよい。構成するときは委任管理者を含み、平常時は audit-evidence の `writers.guardduty.finding_account_ids` と同じ集合、finding のアカウントを外す途中はその集合を含む集合）。2つの集合はそれぞれ独立に0件以上8件以下とし、GuardDuty は委任管理者も1件に数える。退役中は identity root が渡す集合（workload root が先に外した ID を含む）で数える。この上限は、最も長い入力でも2つの boundary を 5,529 文字以下に収めるためのもので（各9件では Config 5,608 文字・GuardDuty 5,633 文字）、9件以上には設計の見直しが要る（#1787）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が `log-archive` のときは必須で、ほかの env では渡さない。"
+  type = object({
+    config_account_ids            = set(string)
+    guardduty_finding_account_ids = set(string)
+  })
+  default = null
+
+  validation {
+    condition     = (var.env == "log-archive") == (var.audit_evidence_sources != null)
+    error_message = "audit_evidence_sources は、env が log-archive のときは渡し、ほかの env では渡さないでください。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.config_account_ids != null && alltrue([for a in var.audit_evidence_sources.config_account_ids : can(regex("^[0-9]{12}$", a))]), false)
+    error_message = "audit_evidence_sources.config_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(var.audit_evidence_sources.guardduty_finding_account_ids != null && alltrue([for a in var.audit_evidence_sources.guardduty_finding_account_ids : can(regex("^[0-9]{12}$", a))]), false)
+    error_message = "audit_evidence_sources.guardduty_finding_account_ids は、12桁のアカウント ID の集合（空でよい）にしてください。null は渡せません。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(length(var.audit_evidence_sources.config_account_ids) <= 8, true)
+    error_message = "audit_evidence_sources.config_account_ids は8件以下にしてください。最も長い入力でも Config 用の boundary を 5,529 文字以下に収めるための上限で（9件では 5,608 文字）、9件以上には設計の見直しが要ります（#1787）。"
+  }
+
+  validation {
+    condition     = var.audit_evidence_sources == null || try(length(var.audit_evidence_sources.guardduty_finding_account_ids) <= 8, true)
+    error_message = "audit_evidence_sources.guardduty_finding_account_ids は委任管理者と、identity root が外していない退役中の ID を含めて8件以下にしてください。最も長い入力でも GuardDuty 用の boundary を 5,529 文字以下に収めるための上限で（9件では 5,633 文字）、9件以上には設計の見直しが要ります（#1787）。"
+  }
+}
+
+variable "image_registry_repositories" {
+  description = "image-registry の repository の論理名の集合（deployment-identity/ADR-0201 決定13）。同じ env の workload root が image-registry の `repositories` に渡すキーと同じ集合で、repository `<project>-<env>/<論理名>` と push の role `<project>-<env>-ecr-publish-<論理名>` の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。空のときは image-registry の管理と読み取りの policy を作らない。"
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
+  }
+
+  validation {
+    condition     = alltrue([for k in var.image_registry_repositories : length(k) <= 20 && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", k))])
+    error_message = "image_registry_repositories の論理名は、image-registry の repositories のキーと同じく小文字・数字・ハイフンだけの20文字以内で、先頭と末尾を小文字か数字にしてください。"
   }
 }

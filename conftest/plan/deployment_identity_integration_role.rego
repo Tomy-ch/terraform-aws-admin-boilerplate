@@ -947,14 +947,13 @@ state_backend_bucket_actions := [
 	"s3:PutBucketVersioning",
 	"s3:PutEncryptionConfiguration",
 	"s3:PutLifecycleConfiguration",
-	"s3:TagResource",
 ]
 
 # state-backend の複製の頁（決定23 の S3・KMS の alias・IAM の項）。
 page_expected("state-backend", 0, prefix) := {
 	statement(["s3:CreateBucket"], buckets, {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}),
 	statement(state_backend_bucket_actions, buckets, {}),
-	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [b]) | some b in buckets], {}),
+	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [b]) | some b in buckets], {"StringEquals": {"s3:ResourceAccount": account}}),
 	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s*-%s-%s", [partition, region, account, prefix, cfg.env, n]) | some n in ["tfstate", "tfoutput"]], {}),
 	statement(key_manage_actions, [key_arn], owned_key_condition("state-backend", prefix)),
 	statement(["kms:TagResource"], [key_arn], create_key_condition("state-backend", prefix)),
@@ -972,7 +971,10 @@ page_expected("state-backend", 0, prefix) := {
 page_expected("audit-evidence", 0, prefix) := {
 	statement(["s3:CreateBucket"], buckets, {"StringEquals": {"s3:ResourceAccount": account, "s3:x-amz-bucket-namespace": "account-regional"}}),
 	statement(state_backend_bucket_actions, buckets, owned),
-	statement(["s3:AllowVendedLogDeliveryForResource"], buckets, {}),
+	statement(["s3:AllowVendedLogDeliveryForResource"], buckets, {
+		"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"},
+		"ArnLike": {"s3:deliverySourceArn": [sprintf("arn:%s:logs:%s:%s:delivery-source:%s-%s", [partition, region, account, name, n]) | some n in ["access-log", "cfg-access-log"]]},
+	}),
 	statement(["s3:GetMetricsConfiguration", "s3:PutBucketObjectLockConfiguration", "s3:PutMetricsConfiguration"], [vault], owned),
 	statement(["s3:PutReplicationConfiguration"], [landing], owned),
 	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectRetention", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [sprintf("%s/*", [b]) | some b in buckets], owned),
@@ -1033,7 +1035,7 @@ page_expected("audit-evidence", 2, prefix) := {
 } if {
 	name := sprintf("%s*-%s-audit", [prefix, cfg.env])
 	log_group := sprintf("arn:%s:logs:%s:%s:log-group:%s-access-log", [partition, region, account, name])
-	log_groups := [log_group, sprintf("%s:*", [log_group])]
+	log_groups := [log_group]
 	trail := sprintf("arn:%s:cloudtrail:%s:%s:trail/%s-it", [partition, region, account, name])
 	alarms := [sprintf("arn:%s:cloudwatch:%s:%s:alarm:%s", [partition, region, account, n]) | some n in [
 		sprintf("%s-%s-%s-an-delivery-stalled", [name, account, region]),
@@ -1135,7 +1137,7 @@ page_expected("ops-notification", 0, prefix) := {
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-heartbeat/%s-heartbeat", [partition, region, account, name, name]),
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-us-east-1/%s-us-east-1", [partition, ops_east, account, name, name]),
 		),
-		{},
+		resource_tag_condition("ops-notification", prefix),
 	),
 	# group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される。group の資源の tag の対を必須にする（決定23 の Scheduler の項）。
 	statement(

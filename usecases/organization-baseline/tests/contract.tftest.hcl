@@ -43,17 +43,64 @@ mock_provider "aws" {
   }
 }
 
+mock_provider "aws" {
+  alias = "permission_set_owner"
+
+  mock_data "aws_ssm_parameter" {
+    defaults = { value = "{\"security\":\"security@example.com\",\"log-archive\":\"log-archive@example.com\",\"dev\":\"dev@example.com\",\"stg\":\"stg@example.com\",\"prd\":\"prd@example.com\",\"sandbox\":\"sandbox@example.com\"}" }
+  }
+  mock_data "aws_caller_identity" {
+    defaults = { account_id = "111111111111" }
+  }
+  mock_data "aws_partition" {
+    defaults = { partition = "aws" }
+  }
+  mock_data "aws_region" {
+    defaults = { region = "ap-northeast-1" }
+  }
+  # 管理アカウントの ID を、caller と入力の ARN の 111111111111 と変え、組織から引く配線を見分ける。
+  mock_resource "aws_organizations_organization" {
+    defaults = {
+      id                 = "o-exampleorg1"
+      arn                = "arn:aws:organizations::444444444444:organization/o-exampleorg1"
+      master_account_id  = "444444444444"
+      master_account_arn = "arn:aws:organizations::444444444444:account/o-exampleorg1/444444444444"
+      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::444444444444:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+    }
+  }
+  # OU の ID は子の OU の parent_id の検査を通る形にする。
+  mock_resource "aws_organizations_organizational_unit" {
+    defaults = { id = "ou-exam-abcdefgh" }
+  }
+  # 委任管理者の指定は、Provider がアカウントの ID を12桁の数字として検査する。
+  mock_resource "aws_organizations_account" {
+    defaults = { id = "111111111111" }
+  }
+  # RAM の関連付けは、Provider が resource と共有と principal を ARN として検査する。
+  mock_resource "aws_ssm_parameter" {
+    defaults = { arn = "arn:aws:ssm:ap-northeast-1:111111111111:parameter/tabp/organization-baseline/account-ids" }
+  }
+  mock_resource "aws_ram_resource_share" {
+    defaults = { arn = "arn:aws:ram:ap-northeast-1:111111111111:resource-share/00000000-0000-0000-0000-000000000000" }
+  }
+  # 付与と割当は、Provider が permission set の ARN の形を検査する。
+  mock_resource "aws_ssoadmin_permission_set" {
+    defaults = { arn = "arn:aws:sso:::permissionSet/ssoins-0000000000000000/ps-0000000000000000" }
+  }
+}
+
 variables {
-  project                         = "tabp"
-  bootstrap_read_principal_arn    = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
-  state_bucket_arn                = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
-  plan_output_bucket_arn          = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"
-  apply_output_bucket_arn         = "arn:aws:s3:::tabp-admin-tfapply-111111111111-ap-northeast-1-an"
-  state_key_arn                   = "arn:aws:kms:ap-northeast-1:111111111111:key/00000000-0000-0000-0000-000000000000"
-  output_key_arn                  = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-0000-0000-0000-000000000000"
-  identity_center_manage_role_arn = "arn:aws:iam::444444444444:role/tabp-admin-ci-apply-identity"
-  ec2_report_manage_role_arn      = "arn:aws:iam::111111111111:role/tabp-admin-ci-apply-identity"
-  ec2_report_plan_role_arn        = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
+  project                             = "tabp"
+  bootstrap_read_principal_arn        = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
+  state_bucket_arn                    = "arn:aws:s3:::tabp-admin-tfstate-111111111111-ap-northeast-1-an"
+  plan_output_bucket_arn              = "arn:aws:s3:::tabp-admin-tfplan-111111111111-ap-northeast-1-an"
+  apply_output_bucket_arn             = "arn:aws:s3:::tabp-admin-tfapply-111111111111-ap-northeast-1-an"
+  state_key_arn                       = "arn:aws:kms:ap-northeast-1:111111111111:key/00000000-0000-0000-0000-000000000000"
+  output_key_arn                      = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-0000-0000-0000-000000000000"
+  identity_center_manage_role_arn     = "arn:aws:iam::444444444444:role/tabp-admin-ci-apply-identity"
+  ec2_report_manage_role_arn          = "arn:aws:iam::111111111111:role/tabp-admin-ci-apply-identity"
+  ec2_report_plan_role_arn            = "arn:aws:iam::111111111111:role/tabp-admin-ci-plan"
+  organization_policy_attach_role_arn = "arn:aws:iam::111111111111:role/tabp-admin-ci-apply-identity"
 }
 
 override_data {

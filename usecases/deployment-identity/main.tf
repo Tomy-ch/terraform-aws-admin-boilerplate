@@ -36,8 +36,16 @@ module "github_oidc" {
 
   log_archive_account_id = var.log_archive_account_id
   management_account_id  = var.management_account_id
+  organization_id        = var.organization_id
+  audit_evidence_sources = var.audit_evidence_sources
+
+  image_registry_repositories = var.image_registry_repositories
 
   replica_prefixes = local.replica_prefixes
+
+  provision_service     = var.provision_service
+  service               = var.service
+  service_state_key_arn = var.service_state_key_arn
 }
 
 module "service_linked_roles" {

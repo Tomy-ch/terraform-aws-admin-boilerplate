@@ -124,11 +124,12 @@ var (
 		"apply-identity arn:aws:kms:ap-northeast-1:123456789012:alias/tabp-ec2-report: 1 件が allowed",
 		"apply-identity $ss: 2 件が allowed",
 		"apply-identity $st: 2 件が allowed",
-		"apply-identity $ty [cloudformation:TargetRegion=ap-northeast-1]: 2 件が allowed",
-		"apply-identity $ty [cloudformation:TargetRegion=ap-northeast-1,ap-northeast-1]: 2 件が allowed",
-		"apply-identity $ty [cloudformation:TargetRegion=ap-northeast-1,us-west-2]: 2 件が implicitDeny",
-		"apply-identity $ty [cloudformation:TargetRegion=us-west-2]: 2 件が implicitDeny",
-		"apply-identity $ty: 2 件が implicitDeny",
+		"apply-identity $ity [cloudformation:TargetRegion=ap-northeast-1]: 2 件が allowed",
+		"apply-identity $ity [cloudformation:TargetRegion=ap-northeast-1,ap-northeast-1]: 2 件が allowed",
+		"apply-identity $ity [cloudformation:TargetRegion=ap-northeast-1,us-west-2]: 2 件が implicitDeny",
+		"apply-identity $ity [cloudformation:TargetRegion=us-west-2]: 2 件が implicitDeny",
+		"apply-identity $ity: 2 件が implicitDeny",
+		"apply-identity $oty [cloudformation:TargetRegion=ap-northeast-1]: 2 件が implicitDeny",
 		"apply-identity $ss: 1 件が allowed",
 		"apply-identity $st: 1 件が allowed",
 		"apply-identity $ty: 1 件が allowed",
@@ -158,7 +159,7 @@ var (
 		"apply-identity $role/plan [iam:PolicyARN=$policy/governance-read-3]: 1 件が allowed",
 		"plan *: 1 件が allowed",
 		"apply-identity arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111: 1 件が allowed",
-		"apply-identity arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-exampl01: 1 件が allowed",
+		"apply-identity arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-10000001: 1 件が allowed",
 		"plan * [aws:RequestedRegion=ap-northeast-1]: 3 件が allowed",
 		"plan * [aws:RequestedRegion=af-south-1]: 3 件が explicitDeny",
 		"plan arn:aws:securityhub:ap-northeast-1:123456789012:hub/default [aws:RequestedRegion=ap-northeast-1]: 1 件が allowed",
@@ -217,27 +218,50 @@ var (
 		"apply $icsaml: 2 件が explicitDeny",
 	}
 	permIdentityCenterGatedDescs = []string{
-		"plan $icps: 4 件が allowed",
+		"plan $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 4 件が allowed",
+		"plan $icps: 4 件が implicitDeny",
 		"plan $icacct: 1 件が allowed",
-		"plan $icps: 2 件が implicitDeny",
+		"plan $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner]: 1 件が implicitDeny",
+		"plan $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 1 件が implicitDeny",
 		"plan $icacct: 1 件が implicitDeny",
 		"plan $principals: 1 件が implicitDeny",
-		"apply-identity $icps: 4 件が allowed",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 4 件が allowed",
+		"apply-identity $icps: 4 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=other]: 4 件が implicitDeny",
 		"apply-identity $icacct: 1 件が allowed",
 		"apply-identity $principals: 1 件が implicitDeny",
-		"apply-identity $icps: 6 件が allowed",
-		"apply-identity $icps: 1 件が implicitDeny",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner]: 1 件が allowed",
+		"apply-identity $icps: 6 件が implicitDeny",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner,extra]: 1 件が implicitDeny",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=other; aws:TagKeys=tabp:permission-set-owner]: 1 件が implicitDeny",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner; aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 1 件が allowed",
+		"apply-identity $icps [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner; aws:ResourceTag/tabp:permission-set-owner=other]: 1 件が implicitDeny",
+		"apply-identity $icins [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner]: 1 件が allowed",
+		"apply-identity $icins: 1 件が implicitDeny",
+		"apply-identity $icins [aws:RequestTag/tabp:permission-set-owner=organization-baseline; aws:TagKeys=tabp:permission-set-owner,extra]: 1 件が implicitDeny",
+		"apply-identity $icins: 4 件が allowed",
+		"apply-identity arn:aws:sso:::instance/ssoins-fedcba9876543210: 3 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 5 件が allowed",
+		"apply-identity $icps: 5 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 2 件が implicitDeny",
+		"apply-identity $icps [aws:ResourceTag/tabp:permission-set-owner=organization-baseline]: 3 件が allowed",
 		"apply-identity $icacct: 3 件が allowed",
 		"apply-identity arn:aws:sso:::account/000000000000: 1 件が implicitDeny",
 		"apply-identity $icins: 3 件が allowed",
 		"apply-identity *: 3 件が allowed",
-		"apply-identity $icrole: 9 件が allowed",
-		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess]: 2 件が allowed",
-		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/ReadOnlyAccess]: 1 件が allowed",
-		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/IAMFullAccess]: 1 件が implicitDeny",
-		"apply-identity $icother: 2 件が implicitDeny",
-		"apply-identity $icsaml: 3 件が allowed",
-		"apply-identity $icsaml: 1 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com]: 9 件が allowed",
+		"apply-identity $icrole: 9 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=cloudformation.amazonaws.com; aws:ViaAWSService=true]: 2 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess]: 2 件が allowed",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/ReadOnlyAccess]: 1 件が allowed",
+		"apply-identity $icrole [aws:CalledVia=sso.amazonaws.com; iam:PolicyARN=arn:aws:iam::aws:policy/IAMFullAccess]: 1 件が implicitDeny",
+		"apply-identity $icrole [aws:CalledVia=cloudformation.amazonaws.com; aws:ViaAWSService=true; iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess]: 2 件が implicitDeny",
+		"apply-identity $icrole [iam:PolicyARN=arn:aws:iam::aws:policy/AdministratorAccess; aws:CalledVia なし]: 2 件が implicitDeny",
+		"apply-identity $icother [aws:CalledVia=sso.amazonaws.com]: 2 件が implicitDeny",
+		"apply-identity $icsaml [aws:CalledVia=sso.amazonaws.com]: 3 件が allowed",
+		"apply-identity $icsaml: 3 件が implicitDeny",
+		"apply-identity $icsaml [aws:CalledVia=cloudformation.amazonaws.com; aws:ViaAWSService=true]: 2 件が implicitDeny",
+		"apply-identity $icsaml [aws:CalledVia=sso.amazonaws.com]: 1 件が implicitDeny",
 	}
 	permSLRDescs = []string{
 		"apply-identity $slr [iam:AWSServiceName=management.chatbot.amazonaws.com]: 1 件が allowed",
@@ -373,14 +397,14 @@ var (
 const (
 	// permissions の件数。条件つきの確認の有無で変わる。
 	permissionsBase     = 180
-	identityCenterGated = 21
+	identityCenterGated = 44
 	// governance-4 が付いていないときだけ評価する行の数と、付き方を決められないときの注記。
 	keyPropertyRows      = 2
 	keyPropertyGated     = 2
 	keyPropertyAttached  = "  account status report の policy が付いているので、鍵の性質の条件で限った作成とほかの鍵の設定を許さないことは確かめない（report の鍵の設定は統制の区分の条件つきの行が見る）"
 	keyPropertyUnknown   = "  apply-identity の role の managed policy を確かめられないので（上の NG）、鍵の性質の条件で限った作成と設定を確かめない"
 	identityCenterAbsent = "  IAM Identity Center の2つの policy が付いていないので（identity_center が null か、その policy を作る apply の前）、permission set と割当の権限は確かめない"
-	governanceGated      = 39
+	governanceGated      = 40
 	delegatedGated       = 24
 	delegatedAbsent      = "  委任管理者の policy がまだ付いていないので、指定と解除の権限は確かめない（委任管理者の policy を作って付ける apply の後にもう一度走らせる）"
 	delegatedUnknown     = "  apply-identity の role の managed policy を確かめられないので（上の NG）、委任管理者の指定と解除の権限は確かめない"
@@ -438,6 +462,8 @@ var permExpand = strings.NewReplacer(
 	"$ss", "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0",
 	"$st", "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd",
 	"$ty", "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role",
+	"$ity", "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role",
+	"$oty", "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role",
 	"$rss", "arn:aws:cloudformation:ap-northeast-1:"+testAccount+":stackset/tabp-bootstrap-read:00000000-0000-0000-0000-0000000000b0",
 	"$rst", "arn:aws:cloudformation::"+testAccount+":stackset-target/tabp-bootstrap-read:00000000-0000-0000-0000-0000000000b0/r-abcd",
 	"$oaar", "arn:aws:iam::"+testAccount+":role/OrganizationAccountAccessRole",
@@ -556,6 +582,7 @@ var permRowActions = []string{
 	"$inst ; cloudformation:TargetRegion = ap-northeast-1,us-west-2 (stringList)",
 	"$inst ; cloudformation:TargetRegion = us-west-2 (stringList)",
 	"$inst",
+	"$inst ; cloudformation:TargetRegion = ap-northeast-1 (stringList)",
 	"cloudformation:UpdateStackSet",
 	"cloudformation:UpdateStackSet",
 	"cloudformation:UpdateStackSet",
@@ -638,27 +665,50 @@ var permRowActions = []string{
 	"iam:CreatePolicyVersion",
 	"iam:CreateRole iam:PutRolePolicy iam:AttachRolePolicy iam:DeleteRole",
 	"iam:UpdateSAMLProvider iam:DeleteSAMLProvider",
+	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource",
 	"sso:ListAccountAssignments",
-	"sso:CreatePermissionSet sso:PutInlinePolicyToPermissionSet",
+	"sso:CreatePermissionSet ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList)",
+	"sso:PutInlinePolicyToPermissionSet ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:CreateAccountAssignment",
 	"ssm:PutParameter",
+	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource",
+	"sso:DescribePermissionSet sso:GetInlinePolicyForPermissionSet sso:ListManagedPoliciesInPermissionSet sso:ListTagsForResource ; aws:ResourceTag/tabp:permission-set-owner = other (string)",
 	"sso:ListAccountAssignments",
 	"ssm:PutParameter",
-	"sso:CreatePermissionSet sso:UpdatePermissionSet sso:AttachManagedPolicyToPermissionSet sso:DetachManagedPolicyFromPermissionSet sso:PutInlinePolicyToPermissionSet sso:DeleteInlinePolicyFromPermissionSet",
-	"sso:DeletePermissionSet",
+	"sso:CreatePermissionSet ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList)",
+	"sso:CreatePermissionSet sso:CreateAccountAssignment sso:DeleteAccountAssignment sso:ProvisionPermissionSet sso:TagResource sso:UntagResource",
+	"sso:CreatePermissionSet ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner,extra (stringList)",
+	"sso:CreatePermissionSet ; aws:RequestTag/tabp:permission-set-owner = other (string) ; aws:TagKeys = tabp:permission-set-owner (stringList)",
+	"sso:TagResource ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList) ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
+	"sso:TagResource ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList) ; aws:ResourceTag/tabp:permission-set-owner = other (string)",
+	"sso:TagResource ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner (stringList)",
+	"sso:TagResource",
+	"sso:TagResource ; aws:RequestTag/tabp:permission-set-owner = organization-baseline (string) ; aws:TagKeys = tabp:permission-set-owner,extra (stringList)",
+	"sso:CreatePermissionSet sso:UpdatePermissionSet sso:CreateAccountAssignment sso:ProvisionPermissionSet",
+	"sso:CreatePermissionSet sso:UpdatePermissionSet sso:CreateAccountAssignment",
+	"sso:UpdatePermissionSet sso:AttachManagedPolicyToPermissionSet sso:DetachManagedPolicyFromPermissionSet sso:PutInlinePolicyToPermissionSet sso:DeleteInlinePolicyFromPermissionSet ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
+	"sso:UpdatePermissionSet sso:AttachManagedPolicyToPermissionSet sso:DetachManagedPolicyFromPermissionSet sso:PutInlinePolicyToPermissionSet sso:DeleteInlinePolicyFromPermissionSet",
+	"sso:DeletePermissionSet sso:UntagResource ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
+	"sso:CreateAccountAssignment sso:DeleteAccountAssignment sso:ProvisionPermissionSet ; aws:ResourceTag/tabp:permission-set-owner = organization-baseline (string)",
 	"sso:CreateAccountAssignment sso:DeleteAccountAssignment sso:ProvisionPermissionSet",
 	"sso:CreateAccountAssignment",
 	"sso:DescribeAccountAssignmentCreationStatus sso:DescribeAccountAssignmentDeletionStatus sso:DescribePermissionSetProvisioningStatus",
 	"sso:PutPermissionsPolicy iam:ListRoles iam:ListPolicies",
+	"iam:CreateRole iam:DeleteRole iam:DeleteRolePolicy iam:GetRole iam:ListAttachedRolePolicies iam:ListRolePolicies iam:PutRolePolicy iam:UpdateRole iam:UpdateRoleDescription ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	"iam:CreateRole iam:DeleteRole iam:DeleteRolePolicy iam:GetRole iam:ListAttachedRolePolicies iam:ListRolePolicies iam:PutRolePolicy iam:UpdateRole iam:UpdateRoleDescription",
+	"iam:CreateRole iam:PutRolePolicy ; aws:CalledVia = cloudformation.amazonaws.com (stringList) ; aws:ViaAWSService = true (boolean)",
+	"iam:AttachRolePolicy iam:DetachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
+	"iam:AttachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/ReadOnlyAccess (string)",
+	"iam:AttachRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList) ; iam:PolicyARN = arn:aws:iam::aws:policy/IAMFullAccess (string)",
+	"iam:AttachRolePolicy iam:DetachRolePolicy ; aws:CalledVia = cloudformation.amazonaws.com (stringList) ; aws:ViaAWSService = true (boolean) ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
 	"iam:AttachRolePolicy iam:DetachRolePolicy ; iam:PolicyARN = arn:aws:iam::aws:policy/AdministratorAccess (string)",
-	"iam:AttachRolePolicy ; iam:PolicyARN = arn:aws:iam::aws:policy/ReadOnlyAccess (string)",
-	"iam:AttachRolePolicy ; iam:PolicyARN = arn:aws:iam::aws:policy/IAMFullAccess (string)",
-	"iam:CreateRole iam:PutRolePolicy",
+	"iam:CreateRole iam:PutRolePolicy ; aws:CalledVia = sso.amazonaws.com (stringList)",
+	"iam:CreateSAMLProvider iam:GetSAMLProvider iam:UpdateSAMLProvider ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	"iam:CreateSAMLProvider iam:GetSAMLProvider iam:UpdateSAMLProvider",
-	"iam:DeleteSAMLProvider",
+	"iam:CreateSAMLProvider iam:UpdateSAMLProvider ; aws:CalledVia = cloudformation.amazonaws.com (stringList) ; aws:ViaAWSService = true (boolean)",
+	"iam:DeleteSAMLProvider ; aws:CalledVia = sso.amazonaws.com (stringList)",
 	// Chatbot の service-linked role
 	"iam:CreateServiceLinkedRole ; iam:AWSServiceName = management.chatbot.amazonaws.com (string)",
 	"iam:CreateServiceLinkedRole ; iam:AWSServiceName = config.amazonaws.com (string)",
@@ -841,7 +891,7 @@ func tableHandler(n names, rows []simRow) func(args []string) (awsResult, bool) 
 
 func allRows(n names, sk string) []simRow {
 	var rows []simRow
-	for _, s := range permissionSections(n, sk, "", testInstance) {
+	for _, s := range permissionSections(n, sk, "", testInstance, testOrg) {
 		rows = append(append(append(rows, s.rows...), s.gated...), s.absentRows...)
 	}
 
@@ -920,7 +970,7 @@ func permFake(t *testing.T, identity, apply awsResult) *fakeAWS {
 
 // keyPropertyGatedRows は、鍵の性質の条件の区分の、governance-4 が付いているときだけ評価する行。
 func keyPropertyGatedRows(n names) []simRow {
-	for _, s := range permissionSections(n, testKeyARN, "", testInstance) {
+	for _, s := range permissionSections(n, testKeyARN, "", testInstance, testOrg) {
 		if s.gate == gateEc2Report {
 			return s.gated
 		}
@@ -1047,10 +1097,19 @@ func Test_simCtx(t *testing.T) {
 		simCtx(explicitDeny, "apply", "*", []string{"c"}, "a"))
 }
 
+func Test_simOmit(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, simRow{want: implicitDeny, role: "apply", resource: "*", context: []string{"c"}, omitted: []string{"k"}, actions: []string{"a"}},
+		simOmit(implicitDeny, "apply", "*", []string{"c"}, []string{"k"}, "a"))
+}
+
 func Test_simRow_desc(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, "plan arn:x: 2 件が allowed", sim(allowed, "plan", "arn:x", "a", "b").desc())
+	assert.Equal(t, "plan arn:x [k=v; aws:CalledVia なし]: 1 件が implicitDeny",
+		simOmit(implicitDeny, "plan", "arn:x", []string{ctxEntry("k", "v", "string")}, []string{"aws:CalledVia"}, "a").desc())
 
 	r := sim(explicitDeny, "apply", "arn:x", "a")
 	r.bucketPolicy = true
@@ -1248,6 +1307,8 @@ func Test_simCheck(t *testing.T) {
 	// s3:A に当たる文は s3:prefix を、当たらない文は aws:unrelated を条件に持つ。
 	roleDoc := `{"Statement":[{"Effect":"Allow","Action":"s3:A","Resource":"arn:x","Condition":{"StringLike":{"s3:prefix":"p/*"}}},` +
 		`{"Effect":"Allow","Action":"ec2:DescribeInstances","Resource":"*","Condition":{"Bool":{"aws:unrelated":"true"}}}]}`
+	// s3:A に当たる文が、行がわざと与えないキー aws:omitted を条件に持つ。
+	omitDoc := `{"Statement":[{"Effect":"Allow","Action":"s3:A","Resource":"arn:x","Condition":{"StringLike":{"aws:omitted":"x"}}}]}`
 	missing := func(k string) awsResult {
 		return okResult(`{"EvaluationResults":[{"EvalActionName":"s3:A","EvalDecision":"allowed","MissingContextValues":["` + k + `"]},` +
 			`{"EvalActionName":"s3:B","EvalDecision":"allowed"}]}`)
@@ -1264,13 +1325,15 @@ func Test_simCheck(t *testing.T) {
 			verdict{reason: "評価に足りない context: s3:prefix"}},
 		"role の文書が nil なら絞らずに NG":            {nil, nil, missing("aws:unrelated"), verdict{reason: "評価に足りない context: aws:unrelated"}},
 		"role の文書が空の一覧なら、足りない context を数えない": {[]string{}, nil, missing("s3:prefix"), verdict{ok: true}},
+		"行に当たる文のキーでも、わざと与えないキーだけが足りなければ ok":  {[]string{omitDoc}, nil, missing("aws:omitted"), verdict{ok: true}},
+		"わざと与えないキーは、大文字小文字が違っても数えない":         {[]string{omitDoc}, nil, missing("AWS:Omitted"), verdict{ok: true}},
 		"文書を持つ行は、role の文書ではなく行の文書で絞る": {[]string{`{"Statement":[]}`}, []string{roleDoc}, missing("s3:prefix"),
 			verdict{reason: "評価に足りない context: s3:prefix"}},
 	} {
 		t.Run("context を与えた行で、"+name, func(t *testing.T) {
 			t.Parallel()
 
-			r := simCtx(allowed, "plan", "arn:x", []string{"c"}, "s3:A", "s3:B")
+			r := simOmit(allowed, "plan", "arn:x", []string{"c"}, []string{"aws:omitted"}, "s3:A", "s3:B")
 			r.contextDocs, r.docs = tc.contextDocs, tc.docs
 
 			f := verifyFake(t, map[string]awsResult{jsonKey(r.args(n)...): tc.r}, nil)
@@ -1629,11 +1692,17 @@ func Test_workloadGateOf(t *testing.T) {
 	}
 }
 
+// testOrg は、fake の組織の security のアカウントと、その親の OU の ARN。
+var testOrg = orgRef{
+	account: "arn:aws:organizations::" + testAccount + ":account/o-exampleorg1/111111111111",
+	ou:      "arn:aws:organizations::" + testAccount + ":ou/o-exampleorg1/ou-ab12-10000001",
+}
+
 func Test_permissionSections(t *testing.T) {
 	t.Parallel()
 
 	n := testNames("")
-	sections := permissionSections(n, testKeyARN, "", testInstance)
+	sections := permissionSections(n, testKeyARN, "", testInstance, testOrg)
 
 	t.Run("context の型は ContextKeyType の enum の値だけを使う（arn を使うと simulate-custom-policy が ValidationError で拒む）", func(t *testing.T) {
 		t.Parallel()
@@ -1768,7 +1837,7 @@ func Test_permissionSections(t *testing.T) {
 	t.Run("state の鍵を読めなければ、鍵の区分の先頭にその NG を置く", func(t *testing.T) {
 		t.Parallel()
 
-		got := permissionSections(n, "arn:unknown", "呼び出しが失敗: x", testInstance)
+		got := permissionSections(n, "arn:unknown", "呼び出しが失敗: x", testInstance, testOrg)
 
 		require.Len(t, got[1].lead, 1)
 		assert.Equal(t, "state の鍵の ARN（alias/tabp-admin-tfstate）を読めない", got[1].lead[0].check.desc)
@@ -1779,7 +1848,7 @@ func Test_permissionSections(t *testing.T) {
 		t.Parallel()
 
 		w := newNames(verifyOptions{project: testProject, region: "us-west-2"}, testAccount)
-		got := permissionSections(w, testKeyARN, "", testInstance)
+		got := permissionSections(w, testKeyARN, "", testInstance, testOrg)
 		byHeading := func(t *testing.T, prefix string) section {
 			t.Helper()
 
@@ -1806,7 +1875,8 @@ func Test_permissionSections(t *testing.T) {
 
 			ss := "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0"
 			st := "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd"
-			ty := "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"
+			ity := "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role"
+			oty := "arn:aws:cloudformation:eu-west-1::type/resource/AWS-IAM-Role"
 			xss := "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-other:00000000-0000-0000-0000-0000000000b0"
 			xst := "arn:aws:cloudformation::123456789012:stackset-target/tabp-other:00000000-0000-0000-0000-0000000000b0/r-abcd"
 			yss := "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-break-glass-x:00000000-0000-0000-0000-0000000000b0"
@@ -1836,8 +1906,9 @@ func Test_permissionSections(t *testing.T) {
 
 			assert.Equal(t, []row{
 				{allowed, ss, ""}, {allowed, st, ""},
-				{allowed, ty, "us-west-2"}, {allowed, ty, "us-west-2,us-west-2"},
-				{implicitDeny, ty, "us-west-2,eu-west-1"}, {implicitDeny, ty, "eu-west-1"}, {implicitDeny, ty, ""},
+				{allowed, ity, "us-west-2"}, {allowed, ity, "us-west-2,us-west-2"},
+				{implicitDeny, ity, "us-west-2,eu-west-1"}, {implicitDeny, ity, "eu-west-1"}, {implicitDeny, ity, ""},
+				{implicitDeny, oty, "us-west-2"},
 				{implicitDeny, xss, ""}, {implicitDeny, xst, ""}, {implicitDeny, yss, ""}, {implicitDeny, yst, ""},
 				{allowed, rss, ""}, {allowed, rst, ""}, {implicitDeny, zss, ""}, {implicitDeny, zst, ""},
 			}, rows)
@@ -1851,7 +1922,7 @@ func Test_permissionSections(t *testing.T) {
 
 		var got []string
 
-		for _, s := range permissionSections(e, testKeyARN, "", testInstance) {
+		for _, s := range permissionSections(e, testKeyARN, "", testInstance, testOrg) {
 			for _, r := range append(slices.Clone(s.rows), s.gated...) {
 				if strings.Contains(r.resource, ":role/aws-reserved/") && !slices.Contains(got, r.resource) {
 					got = append(got, r.resource)
@@ -1891,34 +1962,37 @@ func Test_otherRegion(t *testing.T) {
 func Test_stackSetARNs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("stackset は provider の region を持ち、stackset-target は region を持たず、type は region が * でアカウントを持たない", func(t *testing.T) {
+	t.Run("stackset は provider の region を持ち、stackset-target は region を持たず、type はアカウントを持たず、UpdateStackSet では region が *、stack instance の操作では provider の region", func(t *testing.T) {
 		t.Parallel()
 
-		ss, st, ty := stackSetARNs(testNames(""), "tabp-break-glass")
+		ss, st, ty, ity := stackSetARNs(testNames(""), "tabp-break-glass")
 
 		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0", ss)
 		assert.Equal(t, "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd", st)
 		assert.Equal(t, "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role", ty)
+		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role", ity)
 	})
 
-	t.Run("region が us-west-2 なら、stackset だけが us-west-2 を持つ", func(t *testing.T) {
+	t.Run("region が us-west-2 なら、stackset と stack instance の操作の type が us-west-2 を持つ", func(t *testing.T) {
 		t.Parallel()
 
-		ss, st, ty := stackSetARNs(newNames(verifyOptions{project: testProject, region: "us-west-2"}, testAccount), "tabp-break-glass")
+		ss, st, ty, ity := stackSetARNs(newNames(verifyOptions{project: testProject, region: "us-west-2"}, testAccount), "tabp-break-glass")
 
 		assert.Equal(t, "arn:aws:cloudformation:us-west-2:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0", ss)
 		assert.Equal(t, "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd", st)
 		assert.Equal(t, "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role", ty)
+		assert.Equal(t, "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role", ity)
 	})
 
 	t.Run("名前は stackset と stackset-target にだけ入り、type には入らない", func(t *testing.T) {
 		t.Parallel()
 
-		ss, st, ty := stackSetARNs(testNames(""), "tabp-other")
+		ss, st, ty, ity := stackSetARNs(testNames(""), "tabp-other")
 
 		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-other:00000000-0000-0000-0000-0000000000b0", ss)
 		assert.Equal(t, "arn:aws:cloudformation::123456789012:stackset-target/tabp-other:00000000-0000-0000-0000-0000000000b0/r-abcd", st)
 		assert.Equal(t, "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role", ty)
+		assert.Equal(t, "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role", ity)
 	})
 }
 
@@ -1931,6 +2005,8 @@ func Test_stackInstanceRows(t *testing.T) {
 	ss := "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass:00000000-0000-0000-0000-0000000000b0"
 	st := "arn:aws:cloudformation::123456789012:stackset-target/tabp-break-glass:00000000-0000-0000-0000-0000000000b0/r-abcd"
 	ty := "arn:aws:cloudformation:*::type/resource/AWS-IAM-Role"
+	ity := "arn:aws:cloudformation:ap-northeast-1::type/resource/AWS-IAM-Role"
+	oty := "arn:aws:cloudformation:us-west-2::type/resource/AWS-IAM-Role"
 	xss := "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-other:00000000-0000-0000-0000-0000000000b0"
 	xst := "arn:aws:cloudformation::123456789012:stackset-target/tabp-other:00000000-0000-0000-0000-0000000000b0/r-abcd"
 	yss := "arn:aws:cloudformation:ap-northeast-1:123456789012:stackset/tabp-break-glass-x:00000000-0000-0000-0000-0000000000b0"
@@ -1956,11 +2032,12 @@ func Test_stackInstanceRows(t *testing.T) {
 		assert.Equal(t, []simRow{
 			row(allowed, ss, nil, inst...),
 			row(allowed, st, nil, inst...),
-			row(allowed, ty, tr("ap-northeast-1"), inst...),
-			row(allowed, ty, tr("ap-northeast-1,ap-northeast-1"), inst...),
-			row(implicitDeny, ty, tr("ap-northeast-1,us-west-2"), inst...),
-			row(implicitDeny, ty, tr("us-west-2"), inst...),
-			row(implicitDeny, ty, nil, inst...),
+			row(allowed, ity, tr("ap-northeast-1"), inst...),
+			row(allowed, ity, tr("ap-northeast-1,ap-northeast-1"), inst...),
+			row(implicitDeny, ity, tr("ap-northeast-1,us-west-2"), inst...),
+			row(implicitDeny, ity, tr("us-west-2"), inst...),
+			row(implicitDeny, ity, nil, inst...),
+			row(implicitDeny, oty, tr("ap-northeast-1"), inst...),
 			row(allowed, ss, nil, "cloudformation:UpdateStackSet"),
 			row(allowed, st, nil, "cloudformation:UpdateStackSet"),
 			row(allowed, ty, nil, "cloudformation:UpdateStackSet"),
@@ -1990,7 +2067,7 @@ func Test_stackInstanceRows(t *testing.T) {
 		require.NotEmpty(t, rows)
 
 		for _, r := range rows {
-			if r.resource != ty {
+			if r.resource != ity && r.resource != oty {
 				assert.Empty(t, r.context, r.resource)
 			}
 		}
@@ -2108,9 +2185,9 @@ func Test_permissionsSteps(t *testing.T) {
 		i := slices.Index(lines, "# IAM Identity Center の permission set と割当（deployment-identity/ADR-0201 決定3・4・5・7・21）")
 		require.GreaterOrEqual(t, i, 0)
 		assert.Equal(t, "NG  IAM Identity Center のインスタンスの ARN を読めない（インスタンスが 0 個）", lines[i+1])
-		// インスタンスを読めない NG 1 と、インスタンスに当たる行（permission set の plan の2行と apply-identity の3行、
+		// インスタンスを読めない NG 1 と、インスタンスに当たる行（permission set の plan の4行と apply-identity の12行、
 		// インスタンスの1行）。
-		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 7 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 23 件", lines[len(lines)-1])
 
 		for _, c := range f.calls {
 			assert.NotContains(t, c, "ssoins-0000000000000000")
@@ -2130,7 +2207,7 @@ func Test_permissionsSteps(t *testing.T) {
 		i := slices.Index(lines, "# IAM Identity Center の permission set と割当（deployment-identity/ADR-0201 決定3・4・5・7・21）")
 		require.GreaterOrEqual(t, i, 0)
 		assert.Equal(t, "NG  IAM Identity Center のインスタンスの ARN を読めない（呼び出しが失敗: denied）", lines[i+1])
-		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 7 件", lines[len(lines)-1])
+		assert.Equal(t, "# 結果: "+strconv.Itoa(permissionsBase+governanceGated+delegatedGated+identityCenterGated+workloadGatedCount+budgetsGatedCount+1)+" 件のうち NG 23 件", lines[len(lines)-1])
 	})
 
 	for name, identity := range map[string]awsResult{
@@ -3051,5 +3128,78 @@ func Test_identityCenterInstance(t *testing.T) {
 		_, err := identityCenterInstance(newQuery(func(...string) awsResult { return awsResult{err: os.ErrNotExist} }, testRegion))
 
 		require.ErrorIs(t, err, errAWSStart)
+	})
+}
+
+func Test_organizationRef(t *testing.T) {
+	t.Parallel()
+
+	n := newNames(verifyOptions{project: testProject, region: testRegion}, testAccount)
+	key := func(args ...string) string { return jsonKey(append([]string{"organizations"}, args...)...) }
+	describeKey, accountsKey, parentsKey := key("describe-organization"), key("list-accounts"), key("list-parents", "--child-id", "111111111111")
+	org := okResult(`{"Organization":{"Id":"o-exampleorg1","MasterAccountId":"` + testAccount + `"}}`)
+	accounts := okResult(`{"Accounts":[{"Name":"tabp-security","Id":"111111111111"},{"Name":"tabp-dev","Id":"222222222222"}]}`)
+	parents := okResult(`{"Parents":[{"Id":"ou-ab12-10000001","Type":"ORGANIZATIONAL_UNIT"}]}`)
+	unread := func(reason string) orgRef {
+		return orgRef{account: unreadOrg.account, ou: unreadOrg.ou, reason: reason}
+	}
+
+	for name, tc := range map[string]struct {
+		r    map[string]awsResult
+		want orgRef
+	}{
+		"組織と security とその親の OU を読めば、その ARN": {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: parents}, testOrg},
+		"組織を読めなければ理由を持つ":                    {map[string]awsResult{describeKey: failed("denied")}, unread("組織を読めない: 呼び出しが失敗: denied")},
+		"組織 ID の形でなければ理由を持つ":                {map[string]awsResult{describeKey: okResult(`{"Organization":{"Id":"x","MasterAccountId":"` + testAccount + `"}}`)}, unread("組織の応答を読めない")},
+		"管理アカウントが12桁でなければ理由を持つ":             {map[string]awsResult{describeKey: okResult(`{"Organization":{"Id":"o-exampleorg1","MasterAccountId":"1"}}`)}, unread("組織の応答を読めない")},
+		"アカウントの一覧を読めなければ理由を持つ":              {map[string]awsResult{describeKey: org, accountsKey: failed("denied")}, unread("アカウントの一覧を読めない: 呼び出しが失敗: denied")},
+		"一覧が配列でなければ理由を持つ":                   {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":{}}`)}, unread("アカウントの一覧の応答を読めない")},
+		"security が無ければ理由を持つ":               {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":[{"Name":"tabp-dev","Id":"222222222222"}]}`)}, unread("アカウント tabp-security が 0 個")},
+		"security が2つなら理由を持つ": {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":[{"Name":"tabp-security","Id":"111111111111"},{"Name":"tabp-security","Id":"333333333333"}]}`)},
+			unread("アカウント tabp-security が 2 個")},
+		"security の ID が12桁でなければ数えない": {map[string]awsResult{describeKey: org, accountsKey: okResult(`{"Accounts":[{"Name":"tabp-security","Id":"x"}]}`)}, unread("アカウント tabp-security が 0 個")},
+		"親を読めなければ理由を持つ":               {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: failed("denied")}, unread("アカウント tabp-security の親を読めない: 呼び出しが失敗: denied")},
+		"親が2つなら理由を持つ":                 {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: okResult(`{"Parents":[{"Id":"ou-ab12-10000001"},{"Id":"ou-ab12-10000002"}]}`)}, unread("アカウント tabp-security の親の応答を読めない")},
+		"親が Root なら理由を持つ":             {map[string]awsResult{describeKey: org, accountsKey: accounts, parentsKey: okResult(`{"Parents":[{"Id":"r-ab12","Type":"ROOT"}]}`)}, unread("アカウント tabp-security の親が OU ではない")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := organizationRef(newQuery(verifyFake(t, tc.r, nil).fn, testRegion), n)
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+			// 理由に組織 ID とアカウント ID を入れない。
+			for _, id := range []string{"o-exampleorg1", testAccount, "111111111111", "333333333333", "ou-ab12-10000001"} {
+				assert.NotContains(t, got.reason, id)
+			}
+		})
+	}
+
+	t.Run("aws を起動できなければ errAWSStart", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := organizationRef(newQuery(func(...string) awsResult { return awsResult{err: os.ErrNotExist} }, testRegion), n)
+
+		require.ErrorIs(t, err, errAWSStart)
+	})
+
+	t.Run("組織の ARN を読めなければ、それを Resource にする行を評価しない", func(t *testing.T) {
+		t.Parallel()
+
+		var marked int
+
+		for _, s := range permissionSections(n, testKeyARN, "", testInstance, unread("組織を読めない: x")) {
+			for _, r := range slices.Concat(s.rows, s.gated) {
+				if r.resource == unreadOrg.account || r.resource == unreadOrg.ou {
+					assert.Equal(t, "組織の ARN を読めない: 組織を読めない: x", r.unresolved)
+
+					marked++
+				}
+			}
+		}
+
+		// 委任管理者の指定の6行と、組織のアカウントと OU の読み取りの2行。
+		assert.Equal(t, 8, marked)
 	})
 }

@@ -22,6 +22,7 @@ variables {
   break_glass_arns             = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:user/break-glass/break-glass-2", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   bootstrap_read_role          = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
   bootstrap_member_account_ids = { dev = "111111111111" }
+  provision_service            = false
   organization = {
     id                       = "o-exampleorg1"
     root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
@@ -39,6 +40,7 @@ run "accepts_boundary_inputs" {
   variables {
     project                      = "abcdefghijklmnopqrstuvwxyz0123456"
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -59,6 +61,7 @@ run "rejects_organization_outside_admin" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
@@ -176,6 +179,7 @@ run "accepts_dev" {
 
   variables {
     env                          = "dev"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -187,6 +191,7 @@ run "accepts_stg" {
 
   variables {
     env                          = "stg"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -198,6 +203,7 @@ run "accepts_prd" {
 
   variables {
     env                          = "prd"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -500,6 +506,7 @@ run "accepts_security" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -517,6 +524,7 @@ run "accepts_log_archive" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -533,6 +541,7 @@ run "accepts_sandbox" {
 
   variables {
     env                          = "sandbox"
+    image_registry_repositories  = ["app"]
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -740,7 +749,6 @@ run "rejects_project_with_image_registry_replica_prefix" {
   expect_failures = [var.project]
 }
 
-# 接頭辞の一部だけを持つ project は、複製の名前の空間に入らない。
 run "accepts_project_with_part_of_replica_prefix" {
   command = plan
 
@@ -1111,6 +1119,7 @@ run "rejects_management_account_id_11_digits" {
 
   variables {
     env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
@@ -1129,12 +1138,112 @@ run "rejects_security_without_management_account_id" {
 
   variables {
     env                          = "security"
+    organization_id              = "o-abcdefghij"
     organization                 = null
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
   }
 
   expect_failures = [var.management_account_id]
+}
+
+# organization_id は、env が security のときだけ、必ず渡す（deployment-identity/ADR-0201 決定15）。
+run "rejects_security_without_organization_id" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_outside_security" {
+  command = plan
+
+  variables {
+    organization_id = "o-abcdefghij"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_malformed_organization_id" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "abcdefghij"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+# o- を持っても、長さか文字が組織の ID の形でなければ拒む（ARN に埋め込む値の制約）。
+run "rejects_organization_id_too_short" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghi"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_too_long" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghijabcdefghijabcdefghijabc"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "rejects_organization_id_with_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghi*"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
+
+  expect_failures = [var.organization_id]
+}
+
+run "accepts_organization_id_at_32_characters" {
+  command = plan
+
+  variables {
+    env                          = "security"
+    organization_id              = "o-abcdefghijabcdefghijabcdefghijab"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    management_account_id        = "444444444444"
+  }
 }
 
 run "rejects_management_account_id_in_admin" {
@@ -1297,6 +1406,634 @@ run "rejects_multi_region_output_key" {
   expect_failures = [var.output_key_arn]
 }
 
+# --- provision_service と service の許される組（deployment-identity/ADR-0003 決定8） ---
+
+run "provision_service_in_dev" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  assert {
+    condition = output.service_role_arns == { for k in ["plan", "backend", "resource", "unlock"] : k => "arn:aws:iam::123456789012:role/tabp-dev-ci-service-${k}" } && output.service_handoff == {
+      account_id       = "123456789012"
+      role_arns        = { for k in ["plan", "backend", "resource", "unlock"] : k => "arn:aws:iam::123456789012:role/tabp-dev-ci-service-${k}" }
+      state_bucket     = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an"
+      state_key_arn    = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+      contract_version = "1"
+    }
+    error_message = "provision_service が true の dev で、サービス基盤の CI の4つの role か引き渡しの値が出力にありません。"
+  }
+}
+
+run "no_provision_service_outputs" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = output.service_role_arns == null && output.service_handoff == null && output.service_provisioning_grant == null
+    error_message = "provision_service が false で、サービス基盤の CI の role か引き渡しの値が出力にあります。"
+  }
+}
+
+run "provision_service_outside_provisioning_envs" {
+  command = plan
+
+  variables {
+    provision_service     = true
+    service               = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.provision_service]
+}
+
+run "provision_service_without_service" {
+  command = plan
+
+  variables {
+    env                          = "sandbox"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+  }
+
+  expect_failures = [var.service, var.service_state_key_arn]
+}
+
+run "service_without_provision_service" {
+  command = plan
+
+  variables {
+    env                          = "stg"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service, var.service_state_key_arn]
+}
+
+run "service_github_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "serv*", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_contract_version_zero" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "0", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_malformed" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "Acme_Svc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_uppercase" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "Acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_underscore" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acme_svc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_empty" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_21_chars" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "aaaaaaaaaaaaaaaaaaaaa" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_1_char" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "a" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  assert {
+    condition     = length(output.service_role_arns) == 4
+    error_message = "形の境界の token で、払い出しの4つの role が計画されていません。"
+  }
+}
+
+run "service_registry_project_20_chars" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-tfstate-123456789012-ap-northeast-1-an", plan = "tabp-svc-dev-tfplan-123456789012-ap-northeast-1-an", apply = "tabp-svc-dev-tfapply-123456789012-ap-northeast-1-an" }, key_alias_names = { state = "alias/tabp-svc-dev-tfstate", output = "alias/tabp-svc-dev-tfoutput" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "aaaaaaaaaaaaaaaaaaaa" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  assert {
+    condition     = length(output.service_role_arns) == 4
+    error_message = "形の境界の token で、払い出しの4つの role が計画されていません。"
+  }
+}
+
+run "service_registry_project_same_as_project" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "tabp" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_registry_project_replica_prefix" {
+  command = plan
+
+  variables {
+    env                          = "prd"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "itirsvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_names_with_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "tabp-svc-dev-*", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_alias_aws_managed" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/aws/s3", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_alias_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/tabp-*" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_wildcard" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/*.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_empty" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = [], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_leading_slash" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["/service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_empty_segment" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service//terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_wrong_suffix" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.json"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_keys_policy_variable" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["$${aws:username}/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service]
+}
+
+run "service_state_key_arn_without_provision" {
+  command = plan
+
+  variables {
+    service_state_key_arn = "arn:aws:kms:ap-northeast-1:123456789012:key/aaaa1111-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [var.service_state_key_arn]
+}
+
+run "service_state_key_arn_alias" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = "svc-state", plan = "svc-plan", apply = "svc-apply" }, key_alias_names = { state = "alias/a", output = "alias/b" }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvc" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:alias/a"
+  }
+
+  expect_failures = [var.service_state_key_arn]
+}
+
+# audit_evidence_sources は、env が log-archive のときだけ渡す（deployment-identity/ADR-0201 決定15）。
+run "rejects_log_archive_without_audit_evidence_sources" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_audit_evidence_sources_outside_log_archive" {
+  command = plan
+
+  variables {
+    audit_evidence_sources = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = [] }
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_short_config_account_id" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["11111111111"], guardduty_finding_account_ids = [] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_null_config_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = null, guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_short_guardduty_finding_account_id" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = [], guardduty_finding_account_ids = ["22222222222"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "accepts_log_archive_without_any_audit_evidence_source" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = [], guardduty_finding_account_ids = [] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+}
+
+run "rejects_null_guardduty_finding_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = null }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+# 2つの集合はそれぞれ独立に8件までで、一方だけが9件でも拒否する（deployment-identity/ADR-0201 決定15）。件数は集合の要素で数え、
+# 重ねて渡した ID は1件になる。
+run "accepts_both_audit_evidence_sources_at_cap" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "111111111111"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888", "222222222222"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+}
+
+run "rejects_nine_config_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "999999999999"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+run "rejects_nine_guardduty_finding_account_ids" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888", "999999999999"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+# もう一方の集合が空でも、9件の集合を拒否する（2つの件数の合計では判定しない）。
+run "rejects_nine_config_account_ids_without_guardduty" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "999999999999"], guardduty_finding_account_ids = [] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+# もう一方の集合が空でも、9件の集合を拒否する（2つの件数の合計では判定しない）。
+run "rejects_nine_guardduty_finding_account_ids_without_config" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = [], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777", "999999999999"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
+# 退役の途中に上限の8件にいる identity root が、workload root が先に外した ID（888888888888）を保持したまま新しい ID を足すと
+# 9件になり拒否する（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。委任管理者（222222222222）は残す。
+run "rejects_guardduty_new_account_while_retiring_at_cap" {
+  command = plan
+
+  variables {
+    env                          = "log-archive"
+    organization                 = null
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888", "999999999999"] }
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [var.audit_evidence_sources]
+}
+
 # 欠けた集合や崩れた ARN で validation の式が失敗しても、拒否として扱う。
 run "rejects_organization_with_null_map" {
   command = plan
@@ -1332,4 +2069,74 @@ run "rejects_organization_with_malformed_root_arn" {
   }
 
   expect_failures = [var.organization]
+}
+
+# 決定13。image-registry の repository の論理名は、dev・stg・prd・sandbox だけが渡す（空でよい）。
+run "rejects_image_registry_repositories_outside_image_envs" {
+  command = plan
+
+  variables {
+    image_registry_repositories = ["app"]
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "accepts_empty_image_registry_repositories_in_dev" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = []
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  assert {
+    condition     = length(module.github_oidc.permissions_boundary_arns) > 0
+    error_message = "論理名が空の dev の plan が通りません。"
+  }
+}
+
+run "rejects_image_registry_repository_name_with_upper_case" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["App"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "rejects_image_registry_repository_name_longer_than_20" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["abcdefghijklmnopqrstu"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
+run "rejects_image_registry_repository_name_with_trailing_hyphen" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    organization                 = null
+    image_registry_repositories  = ["app-"]
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
 }

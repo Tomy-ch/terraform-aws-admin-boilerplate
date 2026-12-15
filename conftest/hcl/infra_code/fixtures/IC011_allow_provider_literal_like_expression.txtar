@@ -1,0 +1,6 @@
+-- m/main.tf --
+provider "aws" {
+  default_tags {
+    tags = { kind = "for", value_var = "team" }
+  }
+}

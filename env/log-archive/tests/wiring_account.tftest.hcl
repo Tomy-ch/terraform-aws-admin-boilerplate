@@ -13,7 +13,7 @@ mock_provider "aws" {
     defaults = { id = "o-abcdefghij", master_account_id = "222222222222" }
   }
   mock_data "aws_ssm_parameter" {
-    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\"}" }
+    defaults = { insecure_value = "{\"log-archive\":\"111111111111\",\"security\":\"333333333333\",\"dev\":\"111111111111\",\"stg\":\"222222222222\",\"prd\":\"111111111111\",\"sandbox\":\"777777777777\"}" }
   }
 }
 
@@ -48,6 +48,14 @@ run "boundary_arn_is_built_from_the_account_and_partition" {
   assert {
     condition     = output.ops_notification_permissions_boundary_arn == "arn:aws-cn:iam::210987654321:policy/tabp-log-archive-ci-boundary-ops-notification"
     error_message = "permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
+  }
+
+  assert {
+    condition = output.audit_evidence_permissions_boundary_arns == {
+      config    = "arn:aws-cn:iam::210987654321:policy/tabp-log-archive-ci-boundary-audit-evidence-config"
+      guardduty = "arn:aws-cn:iam::210987654321:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty"
+    }
+    error_message = "audit-evidence の permissions boundary の ARN が、apply するアカウントと partition から組まれていません。"
   }
 }
 

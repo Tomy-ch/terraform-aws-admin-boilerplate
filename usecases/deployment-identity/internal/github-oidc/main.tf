@@ -115,6 +115,52 @@ resource "aws_iam_policy" "governance" {
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
+# 組織の型・OU・アカウントの構成（deployment-identity/ADR-0201 決定4・7）。管理アカウントの apply-identity の role にだけ付ける。
+resource "aws_iam_policy" "governance_5" {
+  count = local.management ? 1 : 0
+
+  name   = local.governance_5_policy_name
+  policy = jsonencode(local.governance_5_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    # 作った直後の pattern は、組織 ID と Root ID を入力から組む。別の組織の ARN が混ざると、その組織の資源にも届く。
+    precondition {
+      condition = var.organization == null || alltrue([
+        for a in concat(
+          [var.organization.root_arn, var.organization.management_account_arn],
+          values(var.organization.member_account_arns), values(var.organization.organizational_unit_arns), values(var.organization.policy_arns),
+        ) : startswith(a, "${local.org_arn_prefix}:") && strcontains(a, "/${var.organization.id}/")
+      ])
+      error_message = "organization の ARN が、この role と同じ partition の管理アカウントの、organization.id の組織のものではありません。organization-baseline の organization を渡してください。"
+    }
+
+    # customer managed policy の上限（空白を除いて 6,144 文字）。
+    precondition {
+      condition     = length(jsonencode(local.governance_5_document)) <= 6144
+      error_message = "governance-5 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
+}
+
+# Organizations policy の更新・削除・付け外し（deployment-identity/ADR-0201 決定4・7）。管理アカウントの apply-identity の role にだけ付ける。
+resource "aws_iam_policy" "governance_6" {
+  count = local.management ? 1 : 0
+
+  name   = local.governance_6_policy_name
+  policy = jsonencode(local.governance_6_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.governance_6_document)) <= 6144
+      error_message = "governance-6 の本文が 6,144 文字を超えます。organization の ARN が多すぎます。"
+    }
+  }
+}
+
 # 委任管理者の指定と解除（deployment-identity/ADR-0201 決定7・21）。
 resource "aws_iam_policy" "governance_2" {
   count = local.management ? 1 : 0
@@ -171,6 +217,8 @@ resource "terraform_data" "policy_structures" {
   count = local.management ? 1 : 0
 
   input = {
+    governance_5      = local.governance_5_document
+    governance_6      = local.governance_6_document
     governance_read_3 = local.governance_read_3_document
   }
 }
@@ -333,9 +381,43 @@ resource "aws_iam_policy" "audit_evidence_read" {
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
+# GuardDuty の受けの Bucket の複製の alarm の完全な ARN の管理（apply の role）と読み取り（plan と apply の role）（deployment-identity/ADR-0201 決定13・17）。
+# 長さは finding の所属アカウントの件数で伸びるので、IAM の上限（6,144 文字）を超える文書を plan で止める（決定21）。
+resource "aws_iam_policy" "audit_evidence_2" {
+  count = local.guardduty_alarm_policies ? 1 : 0
+
+  name   = local.audit_evidence_2_policy_name
+  policy = jsonencode(local.audit_evidence_2_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.audit_evidence_2_document)) <= 6144
+      error_message = "audit-evidence-2 の文書が ${length(jsonencode(local.audit_evidence_2_document))} 文字で、customer managed policy の上限の 6,144 文字を超えます。audit_evidence_sources.guardduty_finding_account_ids が多すぎます。"
+    }
+  }
+}
+
+resource "aws_iam_policy" "audit_evidence_read_2" {
+  count = local.guardduty_alarm_policies ? 1 : 0
+
+  name   = local.audit_evidence_read_2_policy_name
+  policy = jsonencode(local.audit_evidence_read_2_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode(local.audit_evidence_read_2_document)) <= 6144
+      error_message = "audit-evidence-read-2 の文書が ${length(jsonencode(local.audit_evidence_read_2_document))} 文字で、customer managed policy の上限の 6,144 文字を超えます。audit_evidence_sources.guardduty_finding_account_ids が多すぎます。"
+    }
+  }
+}
+
 # image-registry の管理と読み取り。dev・stg・prd・sandbox の apply の role と、読み取りは plan の role にも付ける（deployment-identity/ADR-0201 決定13・17）。
 resource "aws_iam_policy" "image_registry" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   name = local.image_registry_policy_name
   policy = jsonencode({
@@ -344,10 +426,17 @@ resource "aws_iam_policy" "image_registry" {
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.image_registry_manage_statements })) <= 6144
+      error_message = "image-registry の本文が 6,144 文字を超えます。image_registry_repositories の論理名が多すぎます。"
+    }
+  }
 }
 
 resource "aws_iam_policy" "image_registry_read" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   name = local.image_registry_read_policy_name
   policy = jsonencode({
@@ -356,6 +445,87 @@ resource "aws_iam_policy" "image_registry_read" {
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(jsonencode({ Version = "2012-10-17", Statement = local.image_registry_read_statements })) <= 6144
+      error_message = "image-registry-read の本文が 6,144 文字を超えます。image_registry_repositories の論理名が多すぎます。"
+    }
+  }
+}
+
+# push の role の書き込みの、論理名ごとの対の文の頁。apply の role に付ける（deployment-identity/ADR-0201 決定14・17）。
+resource "aws_iam_policy" "image_registry_roles" {
+  for_each = local.image_registry_roles_page_documents
+
+  name   = "${var.name_prefix}-ci-apply-image-registry-${each.key}"
+  policy = jsonencode(each.value)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+
+  lifecycle {
+    precondition {
+      condition     = length(var.image_registry_repositories) <= length(local.image_registry_roles_page_suffixes) * local.image_registry_roles_page_size
+      error_message = "image_registry_repositories の論理名が ${length(var.image_registry_repositories)} 件で、apply の role に付ける対の文の頁が3枚（${length(local.image_registry_roles_page_suffixes) * local.image_registry_roles_page_size} 件）を超えます。apply の role の managed policy は10枚までです。"
+    }
+    precondition {
+      condition     = length(jsonencode(each.value)) <= 6144
+      error_message = "image-registry-${each.key} の文書が ${length(jsonencode(each.value))} 文字で、customer managed policy の上限の 6,144 文字を超えます。"
+    }
+  }
+}
+
+resource "aws_iam_role_policy_attachment" "image_registry_roles" {
+  for_each = aws_iam_policy.image_registry_roles
+
+  role       = aws_iam_role.this["apply"].name
+  policy_arn = aws_iam_policy.image_registry_roles[each.key].arn
+
+  # 付与の権限は manage-2 が持つ。
+  depends_on = [aws_iam_role_policy_attachment.manage_2]
+}
+
+# image-registry の論理名ごとの boundary の作成・版の更新・削除（manage-2）と読み取り（boundary-read）。manage-2 は apply-identity の
+# role に、boundary-read は apply-identity と plan の role に付ける（deployment-identity/ADR-0201 決定21）。
+resource "aws_iam_policy" "manage_2" {
+  count = local.image_registry_policies ? 1 : 0
+
+  name   = local.manage_2_policy_name
+  policy = jsonencode(local.manage_2_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+}
+
+resource "aws_iam_policy" "boundary_read" {
+  count = local.image_registry_policies ? 1 : 0
+
+  name   = local.boundary_read_policy_name
+  policy = jsonencode(local.boundary_read_document)
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+}
+
+resource "aws_iam_role_policy_attachment" "manage_2" {
+  count = local.image_registry_policies ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.manage_2[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "boundary_read" {
+  count = local.image_registry_policies ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.boundary_read[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "plan_boundary_read" {
+  count = local.image_registry_policies ? 1 : 0
+
+  role       = aws_iam_role.this["plan"].name
+  policy_arn = aws_iam_policy.boundary_read[0].arn
+
+  depends_on = [aws_iam_role_policy_attachment.manage_2]
 }
 
 # 検証の role と掃除の role の、usecase ごとの文（deployment-identity/ADR-0201 決定7・21・23・24）。
@@ -375,13 +545,19 @@ resource "aws_iam_policy" "replica" {
 resource "aws_iam_policy" "boundary" {
   for_each = local.boundary_policy_names
 
-  name = each.value
-  policy = jsonencode({
-    Version   = "2012-10-17"
-    Statement = concat(local.boundary_allow_statements[each.key], local.bootstrap_deny_statements)
-  })
+  name   = each.value
+  policy = local.boundary_documents[each.key]
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 送信元の集合は入力で増やせるので、IAM の上限（6,144 文字）を超える文書を plan で止める（deployment-identity/ADR-0201 決定21）。
+  lifecycle {
+    precondition {
+      condition     = length(local.boundary_documents[each.key]) <= 6144
+      error_message = "boundary ${each.key} の文書が ${length(local.boundary_documents[each.key])} 文字で、customer managed policy の上限の 6,144 文字を超えます。"
+    }
+  }
+
+  # 論理名ごとの boundary は、apply-identity の role が manage-2 と boundary-read を持ってから作る。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_role_policy_attachment.manage_2, aws_iam_role_policy_attachment.boundary_read]
 }
 
 # 付け外しは policy ごとの attachment に持たせ、policy_arn で policy を参照する（repository-wide/ADR-0301 決定21、deployment-identity/ADR-0201 決定7）。
@@ -395,6 +571,20 @@ resource "aws_iam_role_policy_attachment" "governance" {
 
   role       = aws_iam_role.apply_identity.name
   policy_arn = aws_iam_policy.governance[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "governance_5" {
+  count = local.management ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.governance_5[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "governance_6" {
+  count = local.management ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.governance_6[0].arn
 }
 
 resource "aws_iam_role_policy_attachment" "governance_2" {
@@ -492,15 +682,29 @@ resource "aws_iam_role_policy_attachment" "audit_evidence_read" {
   policy_arn = aws_iam_policy.audit_evidence_read[0].arn
 }
 
+resource "aws_iam_role_policy_attachment" "audit_evidence_2" {
+  count = local.guardduty_alarm_policies ? 1 : 0
+
+  role       = aws_iam_role.this["apply"].name
+  policy_arn = aws_iam_policy.audit_evidence_2[0].arn
+}
+
+resource "aws_iam_role_policy_attachment" "audit_evidence_read_2" {
+  count = local.guardduty_alarm_policies ? 1 : 0
+
+  role       = aws_iam_role.this["apply"].name
+  policy_arn = aws_iam_policy.audit_evidence_read_2[0].arn
+}
+
 resource "aws_iam_role_policy_attachment" "image_registry" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   role       = aws_iam_role.this["apply"].name
   policy_arn = aws_iam_policy.image_registry[0].arn
 }
 
 resource "aws_iam_role_policy_attachment" "image_registry_read" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   role       = aws_iam_role.this["apply"].name
   policy_arn = aws_iam_policy.image_registry_read[0].arn
@@ -531,8 +735,15 @@ resource "aws_iam_role_policy_attachment" "plan_audit_evidence_read" {
   policy_arn = aws_iam_policy.audit_evidence_read[0].arn
 }
 
+resource "aws_iam_role_policy_attachment" "plan_audit_evidence_read_2" {
+  count = local.guardduty_alarm_policies ? 1 : 0
+
+  role       = aws_iam_role.this["plan"].name
+  policy_arn = aws_iam_policy.audit_evidence_read_2[0].arn
+}
+
 resource "aws_iam_role_policy_attachment" "plan_image_registry_read" {
-  count = local.image_registry ? 1 : 0
+  count = local.image_registry_policies ? 1 : 0
 
   role       = aws_iam_role.this["plan"].name
   policy_arn = aws_iam_policy.image_registry_read[0].arn
@@ -564,7 +775,7 @@ resource "aws_iam_role_policy_attachment" "replica" {
   for_each = aws_iam_policy.replica
 
   role       = aws_iam_role.this[local.replica_policies[each.key].role].name
-  policy_arn = each.value.arn
+  policy_arn = aws_iam_policy.replica[each.key].arn
 
   depends_on = [aws_iam_role_policy.this]
 }
@@ -589,6 +800,25 @@ resource "aws_iam_role_policy_attachment" "service_read" {
   policy_arn = aws_iam_policy.service_read[0].arn
 }
 
+resource "aws_iam_policy" "service_manage" {
+  count = local.service_provisioned ? 1 : 0
+
+  name = local.service_manage_policy_name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.service_manage_statements
+  })
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+}
+
+resource "aws_iam_role_policy_attachment" "service_manage" {
+  count = local.service_provisioned ? 1 : 0
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.service_manage[0].arn
+}
+
 resource "aws_iam_role_policy_attachment" "plan_service_read" {
   count = local.service_provisioned ? 1 : 0
 
@@ -606,6 +836,8 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.manage,
     aws_iam_role_policy_attachment.governance,
     aws_iam_role_policy_attachment.governance_2,
+    aws_iam_role_policy_attachment.governance_5,
+    aws_iam_role_policy_attachment.governance_6,
     aws_iam_role_policy_attachment.governance_read,
     aws_iam_role_policy_attachment.governance_read_3,
     aws_iam_role_policy_attachment.governance_3,
@@ -620,18 +852,26 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.security_tooling_read,
     aws_iam_role_policy_attachment.audit_evidence,
     aws_iam_role_policy_attachment.audit_evidence_read,
+    aws_iam_role_policy_attachment.audit_evidence_2,
+    aws_iam_role_policy_attachment.audit_evidence_read_2,
     aws_iam_role_policy_attachment.image_registry,
     aws_iam_role_policy_attachment.image_registry_read,
+    aws_iam_role_policy_attachment.image_registry_roles,
+    aws_iam_role_policy_attachment.manage_2,
+    aws_iam_role_policy_attachment.boundary_read,
+    aws_iam_role_policy_attachment.plan_boundary_read,
     aws_iam_role_policy_attachment.plan_workload_read,
     aws_iam_role_policy_attachment.plan_workload_read_2,
     aws_iam_role_policy_attachment.plan_security_tooling_read,
     aws_iam_role_policy_attachment.plan_audit_evidence_read,
+    aws_iam_role_policy_attachment.plan_audit_evidence_read_2,
     aws_iam_role_policy_attachment.plan_image_registry_read,
     aws_iam_role_policy_attachment.plan_governance_read,
     aws_iam_role_policy_attachment.plan_governance_read_3,
     aws_iam_role_policy_attachment.plan_governance_read_2,
     aws_iam_role_policy_attachment.service_read,
     aws_iam_role_policy_attachment.plan_service_read,
+    aws_iam_role_policy_attachment.service_manage,
     aws_iam_role_policy_attachment.replica,
   ]
 }

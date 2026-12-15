@@ -7,7 +7,10 @@ data "aws_partition" "current" {}
 locals {
   env                           = "log-archive"
   ops_notification_boundary_arn = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-ops-notification"
-  audit_evidence_boundary_arn   = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence"
+  audit_evidence_boundary_arns = {
+    config    = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence-config"
+    guardduty = "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:policy/tabp-${local.env}-ci-boundary-audit-evidence-guardduty"
+  }
 }
 
 module "ops_notification" {
@@ -32,14 +35,26 @@ data "aws_organizations_organization" "this" {
 # （repository-wide/ADR-0605 決定2・5）。
 data "aws_ssm_parameter" "account_ids" {
   name = "arn:${data.aws_partition.current.partition}:ssm:${data.aws_region.current.region}:${data.aws_organizations_organization.this.master_account_id}:parameter/tabp/organization-baseline/account-ids"
+
+  lifecycle {
+    # 退役の env の ID は、identity root の退役が済むまで共有の一覧から引く（docs/setup/audit-evidence.md の 6）。
+    postcondition {
+      condition     = alltrue([for e in local.guardduty_retired_envs : contains(keys(jsondecode(self.insecure_value)), e)])
+      error_message = "local.guardduty_retired_envs の env が、共有のアカウントの ID の一覧にありません。退役の env は、identity root の退役が済むまで一覧に残します。"
+    }
+  }
 }
 
 locals {
   account_ids = merge(jsondecode(data.aws_ssm_parameter.account_ids.insecure_value), { admin = data.aws_organizations_organization.this.master_account_id })
-  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。
+  # Config の配信先にこの保管庫を使うアカウントの env。account-baseline を配線したメンバーの env を足す。identity root の同じ local と、
+  # conftest/hcl/root の検査が字面の一致を見る。
   config_source_envs = ["admin", "security", "log-archive", "dev", "stg", "prd"]
+  # GuardDuty の finding の所属アカウントから外す env（docs/setup/audit-evidence.md の 6）。identity root の
+  # 同じ名前の local はこの部分集合にする。conftest/hcl/root の RT303 が字面の形と包含を見る。
+  guardduty_retired_envs = []
   # GuardDuty の書き出しの key は finding のアカウントの prefix を持つ。組織のすべてのアカウントがメンバー（security-tooling/ADR-0402 決定5）。
-  guardduty_finding_account_ids = toset(values(local.account_ids))
+  guardduty_finding_account_ids = toset([for e, id in local.account_ids : id if !contains(local.guardduty_retired_envs, e)])
 
   audit_evidence_writers = {
     # 組織の trail の名前は audit-evidence の README の依存が持つ。
@@ -74,7 +89,7 @@ module "audit_evidence" {
   writers                   = local.audit_evidence_writers
   access_log_retention_days = 365
   notify_topic_arn          = module.ops_notification.topic_arn
-  permissions_boundary_arn  = local.audit_evidence_boundary_arn
+  permissions_boundary_arns = local.audit_evidence_boundary_arns
   # 証跡を読む調査用の role は、security のアカウントの security-tooling が作る（security-tooling/ADR-0501）。
   audit_reader_account_id = local.account_ids["security"]
 }

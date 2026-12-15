@@ -340,5 +340,10 @@ func checkLivePermissions(o liveOptions, out io.Writer, d deps) (err error) {
 		}
 	}
 
-	return runPlanChecks(q, out, planPermissionGroups(n, policies, icPlanned, sk, skReason, ic))
+	org, err := organizationRef(q, n)
+	if err != nil {
+		return err
+	}
+
+	return runPlanChecks(q, out, planPermissionGroups(n, policies, icPlanned, sk, skReason, ic, org))
 }

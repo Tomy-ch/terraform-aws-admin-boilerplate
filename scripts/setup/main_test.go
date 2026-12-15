@@ -97,12 +97,15 @@ func Test_entries(t *testing.T) {
 			"audit-guardduty-replication-retry-check":    nil,
 			"audit-guardduty-replication-backfill":       {"s3control create-job"},
 			"audit-guardduty-replication-backfill-check": nil,
+			"audit-guardduty-retire-drain-check":         nil,
+			"audit-guardduty-retire-removal-check":       nil,
 			"staging-placement-check":                    nil,
 			"staging-probe":                              scpWritesWant,
 			"organization-baseline-deny-probe":           scpWritesWant,
 			"account-baseline-preflight-check":           nil,
 			"finops-preflight-check":                     nil,
 			"account-baseline-security-contact":          {"ssm put-parameter"},
+			"account-baseline-default-vpc":               {"ec2 delete-subnet", "ec2 detach-internet-gateway", "ec2 delete-internet-gateway", "ec2 delete-vpc"},
 			"dns-delegation-values":                      nil,
 			"dns-signing-check":                          nil,
 			"dns-ksk-activate":                           {"route53 activate-key-signing-key"},
@@ -146,7 +149,7 @@ func Test_entries(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, 40, checks)
+		assert.Equal(t, 42, checks)
 	})
 
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {
@@ -157,6 +160,7 @@ func Test_entries(t *testing.T) {
 			"inspector-check":                            {"inspector2 batch-get-account-status"},
 			"audit-guardduty-replication-backfill":       {"s3api head-object"},
 			"audit-guardduty-replication-backfill-check": {"s3api head-object"},
+			"audit-guardduty-retire-drain-check":         {"s3api head-object"},
 		}
 
 		for name, e := range entries {
@@ -304,17 +308,23 @@ func Test_entries(t *testing.T) {
 				listJobs:       jobsOf(t, retryJob("j", auditRetryDescription, "Complete", "2026-11-20T00:00:00+00:00", 1, 0)),
 			})
 		}, "", listJobs},
-		"audit-guardduty-replication-retry": {nil, gdRetryWorld, "tabp\n", gdRetry(createJob)},
+		"audit-guardduty-replication-retry": {[]string{"-usecase", testUsecase}, gdRetryWorld, "tabp\n", gdRetry(createJob)},
 		"audit-guardduty-replication-retry-check": {nil, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, map[string]awsResult{
 				callerIdentity: callerOf(auditLA),
 				listJobs:       jobsOf(t, retryJob("j", guarddutyLanding.retryDescription(gdRetry(auditLanding)), "Complete", "2026-11-20T00:00:00+00:00", 1, 0)),
 			})
 		}, "", listJobs},
-		"audit-guardduty-replication-backfill": {nil, gdBackfillWorld, "tabp\n", backfillCreate},
-		"audit-guardduty-replication-backfill-check": {nil, func(t *testing.T) *fakeAWS {
+		"audit-guardduty-replication-backfill": {[]string{"-usecase", testUsecase}, gdBackfillWorld, "tabp\n", backfillCreate},
+		"audit-guardduty-replication-backfill-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, gdBackfillCheckWorld(t))
 		}, "", gdHeadReplica},
+		"audit-guardduty-retire-drain-check": {[]string{"-usecase", testUsecase, "-env", "log-archive"}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, retireDrainWorld(t))
+		}, "", gdHeadReplica},
+		"audit-guardduty-retire-removal-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, retireRemovalWorld(t))
+		}, "", gdListPrefixes},
 		"staging-placement-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
 			return stagingPlacementWorld(t, "ou-staging", stagedSCPs, stagedRCPs)
 		}, "", "organizations list-parents --child-id " + stagingAccount},
@@ -351,6 +361,9 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", putContactParam},
+		"account-baseline-default-vpc": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, dvMerge(dvMember(t), dvClean()))
+		}, "", describeVpcs},
 		"dns-delegation-values": {[]string{"-usecase", testUsecase, "-env", "dev", "-zone", devZone}, func(t *testing.T) *fakeAWS {
 			return zoneWorld(t, devZone, serveSigning, testKSK(kskActive))
 		}, "", getZoneNS},
@@ -443,13 +456,18 @@ func Test_entries(t *testing.T) {
 	}
 
 	runFiles := map[string]map[string]string{
-		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON},
+		"audit-guardduty-replication-backfill-check": {gdCandidates: gdCandidatesJSON, gdRootPath: auditGDRootTF},
+		"audit-guardduty-replication-retry":          {gdRootPath: auditGDRootTF},
+		"audit-guardduty-replication-backfill":       {gdRootPath: auditGDRootTF},
+		"audit-guardduty-retire-drain-check":         {gdRootPath: auditGDRootTF},
+		"audit-guardduty-retire-removal-check":       {gdRootPath: retireRootTF([]string{"dev"})},
 		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
 		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
 		"audit-writer-check":               auditFiles(auditRootTF, auditPolicyTF),
 		"account-baseline-preflight-check": abFiles(), "account-baseline-security-contact": abFiles(),
+		"account-baseline-default-vpc":     dvFiles(),
 		"organization-baseline-deny-probe": denyFiles(t, denyPoliciesTF(t)),
 		"finops-preflight-check":           opsFiles(),
 		"staging-placement-check":          stagingFiles(stagingPoliciesTF), "staging-probe": stagingFiles(detectionStagedTF(t)),
@@ -516,13 +534,13 @@ func Test_entries(t *testing.T) {
 
 				defer func() {
 					if name == "service-handoff-set" {
-						assert.Len(t, hg.sets(), 15)
+						assert.Len(t, hg.sets(), 16)
 
 						return
 					}
 
 					var lists []string
-					for _, r := range handoffRoles {
+					for _, r := range []string{"plan", "apply", "unlock"} {
 						lists = append(lists, "secret list --repo "+testRepo+" --env dev-service-"+r+" --json name,updatedAt")
 					}
 
@@ -840,6 +858,7 @@ func Test_parseArgs(t *testing.T) {
 		"member-env-secrets に -repo が無い":            {[]string{"member-env-secrets", "-project", "p", "-region", "r", "-environments", "x"}, "-environments と -repo は"},
 		"ほかの入口に -repo だけ":                           {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-repo", "a/b"}, "-environments と -repo は"},
 		"ほかの入口に -replace":                           {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-replace"}, "-replace は"},
+		"ほかの入口に -apply":                             {[]string{"bootstrap-contacts", "-project", "p", "-region", "r", "-apply"}, "-apply は"},
 		"member-accounts-check でない入口に -ids":         {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-ids"}, "-ids は"},
 		"dns-delegation-values でない dns- の入口に -ids":  {[]string{"dns-signing-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-zone", "z", "-ids"}, "-ids は"},
 		"ops- の入口に -env が無い":                        {[]string{"ops-chatbot-role-check", "-project", "p", "-region", "r"}, "-env は"},
@@ -867,7 +886,7 @@ func Test_parseArgs(t *testing.T) {
 		"ec2-defaults-check に -org-profile が無い":     {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-org-profile は"},
 		"ec2-defaults-check に -ou":                  {[]string{"ec2-defaults-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-org-profile", "o", "-ou", "Sandbox"}, "-ou は"},
 		"output-read-check に -deny-profiles が無い":    {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev"}, "-deny-profiles は"},
-		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff- の入口"},
+		"output-read-check に -env が無い":              {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff-・audit-guardduty-retire- の入口"},
 		"output-read-check に -usecase が無い":          {[]string{"output-read-check", "-project", "p", "-region", "r", "-env", "dev", "-deny-profiles", "x"}, "-usecase は"},
 		"output-read-check に -ids":                  {[]string{"output-read-check", "-project", "p", "-region", "r", "-usecase", "a", "-env", "dev", "-deny-profiles", "x", "-ids"}, "-ids は"},
 		"ほかの入口に -deny-profiles":                     {[]string{"member-emails-check", "-project", "p", "-region", "r", "-usecase", "a", "-deny-profiles", "x"}, "-deny-profiles は"},
@@ -957,6 +976,18 @@ func Test_parseArgs(t *testing.T) {
 		assert.Equal(t, options{entry: "dns-registrar-ds", project: "p", region: "r", usecase: "u", env: "prd", zone: "example.com"}, o)
 		assert.True(t, e.account)
 		assert.True(t, e.terraform)
+	})
+
+	t.Run("account-baseline-default-vpc は -apply を受け、無ければ apply が偽", func(t *testing.T) {
+		t.Parallel()
+
+		o, _, err := parseArgs([]string{"account-baseline-default-vpc", "-project", "p", "-region", "r", "-usecase", "u", "-env", "dev", "-apply"})
+		require.NoError(t, err)
+		assert.True(t, o.apply)
+
+		o, _, err = parseArgs([]string{"account-baseline-default-vpc", "-project", "p", "-region", "r", "-usecase", "u", "-env", "dev"})
+		require.NoError(t, err)
+		assert.False(t, o.apply)
 	})
 
 	t.Run("bootstrap-env-secrets は -environments・-repo・-replace を受ける", func(t *testing.T) {

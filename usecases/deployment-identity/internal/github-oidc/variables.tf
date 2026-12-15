@@ -118,6 +118,17 @@ variable "management_account_id" {
   }
 }
 
+variable "organization_id" {
+  description = "組織の ID。env が security のとき、security-tooling の boundary の、組織の trail の log stream の接頭辞に使う。"
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.env != "security" || var.organization_id != null
+    error_message = "organization_id は、env が security のとき必ず渡してください（組織の trail の log stream を限る）。"
+  }
+}
+
 variable "log_archive_account_id" {
   description = "log-archive のアカウントの ID。null なら、その鍵の DescribeKey と、security の GuardDuty の finding の書き出し先（log-archive の GuardDuty の受けの Bucket）の S3 の権限を与えない。"
   type        = string
@@ -143,5 +154,63 @@ variable "replica_prefixes" {
   validation {
     condition     = alltrue([for ka, a in var.replica_prefixes : alltrue([for kb, b in var.replica_prefixes : ka == kb || !startswith(a, b)])])
     error_message = "replica_prefixes の接頭辞は、互いの前方一致にしないでください（同じ値も受けません）。"
+  }
+}
+
+variable "provision_service" {
+  description = "サービス基盤のリポジトリへの払い出しの CI の role・boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。"
+  type        = bool
+  nullable    = false
+}
+
+variable "service" {
+  description = "払い出しの入力（deployment-identity/ADR-0003）。github はサービス基盤のリポジトリと所有者の名前と ID、bucket_names と key_alias_names は state-backend が払い出した Bucket と鍵の alias の名前、contract_version は払い出しの契約の版、state_keys は払い出しの契約の state の object の key（lock の key はそれぞれに `.tflock` を付けたもの）、registry_project はサービス基盤のリポジトリが新しく作る image-registry の project の token。provision_service が true のときだけ渡す。"
+  type = object({
+    github = object({
+      owner         = string
+      owner_id      = string
+      repository    = string
+      repository_id = string
+    })
+    bucket_names = object({
+      state = string
+      plan  = string
+      apply = string
+    })
+    key_alias_names = object({
+      state  = string
+      output = string
+    })
+    contract_version = string
+    state_keys       = set(string)
+    registry_project = string
+  })
+  default = null
+}
+
+variable "service_state_key_arn" {
+  description = "払い出した state の鍵の ARN（契約の parameter と引き渡しの値に載せる）。鍵の Key Policy が CI の role を名指すので、role・boundary・inline policy はこの入力を参照しない。provision_service が true のときだけ渡す。"
+  type        = string
+  default     = null
+}
+
+variable "audit_evidence_sources" {
+  description = "log-archive の audit-evidence の保管庫へ複製する送信元。config_account_ids は AWS Config が配信するアカウントの ID、guardduty_finding_account_ids は GuardDuty が書き出す finding の所属アカウントの ID の集合（委任管理者を含む）。audit-evidence の Config 用と GuardDuty 用の boundary の、受けの Bucket と保管庫の複製の Resource をこの値から組む。env が log-archive のときは必須で、ほかの env では渡さない。"
+  type = object({
+    config_account_ids            = set(string)
+    guardduty_finding_account_ids = set(string)
+  })
+  default = null
+}
+
+variable "image_registry_repositories" {
+  description = "image-registry の repository の論理名の集合。repository と push の role の完全な ARN をこの値から組む。env が dev・stg・prd・sandbox のときだけ渡す（空でよい）。"
+  type        = set(string)
+  default     = []
+  nullable    = false
+
+  validation {
+    condition     = contains(["dev", "stg", "prd", "sandbox"], var.env) || length(var.image_registry_repositories) == 0
+    error_message = "image_registry_repositories は、env が dev・stg・prd・sandbox のときだけ渡してください。"
   }
 }

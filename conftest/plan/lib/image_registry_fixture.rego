@@ -10,13 +10,17 @@ account := "123456789012"
 
 repository_module := "module.image_registry.module.repository[\"app\"]"
 
+project_repository_module := "module.image_registry.module.project_repository[\"svc/api\"]"
+
 kms_module := "module.image_registry.module.kms"
 
 name := "tabp-dev/app"
 
 role_name := "tabp-dev-ecr-publish-app"
 
-role_arn := sprintf("arn:aws:iam::%s:role/%s", [account, role_name])
+role_arn := arn_of_role(role_name)
+
+arn_of_role(n) := sprintf("arn:aws:iam::%s:role/%s", [account, n])
 
 manager := sprintf("arn:aws:iam::%s:role/tabp-dev-ci-apply", [account])
 
@@ -24,13 +28,18 @@ provider_arn := sprintf("arn:aws:iam::%s:oidc-provider/token.actions.githubuserc
 
 account_root := sprintf("arn:aws:iam::%s:root", [account])
 
-boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry", [account])
+# 鍵を持つ project の repository の role は論理名ごとの boundary を、ほかの token の repository の role は払い出し専用の boundary を付ける。
+boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry-app", [account])
+
+project_boundary := sprintf("arn:aws:iam::%s:policy/tabp-dev-ci-boundary-image-registry", [account])
 
 key_id := "1234abcd-12ab-34cd-56ef-1234567890ab"
 
 key_arn := sprintf("arn:aws:kms:ap-northeast-1:%s:key/%s", [account, key_id])
 
-repository_arn := sprintf("arn:aws:ecr:ap-northeast-1:%s:repository/%s", [account, name])
+repository_arn := arn_of_repository(name)
+
+arn_of_repository(n) := sprintf("arn:aws:ecr:ap-northeast-1:%s:repository/%s", [account, n])
 
 # 読み戻しでは、1要素の配列が文字列で返る。
 one(shape, x) := x if shape == "readback"
@@ -44,13 +53,15 @@ lifecycle_document := json.marshal({"rules": [{
 	"action": {"type": "expire"},
 }]})
 
-repository_document := json.marshal({"Version": "2012-10-17", "Statement": [
+repository_document := repository_document_of(role_arn)
+
+repository_document_of(publisher) := json.marshal({"Version": "2012-10-17", "Statement": [
 	{
 		"Sid": "DenyWriteExceptPublisher",
 		"Effect": "Deny",
 		"Principal": {"AWS": account_root},
 		"Action": ["ecr:CompleteLayerUpload", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart"],
-		"Condition": {"ArnNotEquals": {"aws:PrincipalArn": role_arn}},
+		"Condition": {"ArnNotEquals": {"aws:PrincipalArn": publisher}},
 	},
 	{"Sid": "DenyImageDeletion", "Effect": "Deny", "Principal": {"AWS": account_root}, "Action": "ecr:BatchDeleteImage"},
 ]})
@@ -67,7 +78,9 @@ trust_document := json.marshal({"Version": "2012-10-17", "Statement": [{
 	}},
 }]})
 
-publisher_document := json.marshal({"Version": "2012-10-17", "Statement": [
+publisher_document := publisher_document_of(repository_arn)
+
+publisher_document_of(repository) := json.marshal({"Version": "2012-10-17", "Statement": [
 	{
 		"Sid": "Publish",
 		"Effect": "Allow",
@@ -75,7 +88,7 @@ publisher_document := json.marshal({"Version": "2012-10-17", "Statement": [
 			"ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImageScanFindings",
 			"ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart",
 		],
-		"Resource": repository_arn,
+		"Resource": repository,
 	},
 	{"Sid": "RegistryLogin", "Effect": "Allow", "Action": "ecr:GetAuthorizationToken", "Resource": "*"},
 ]})
@@ -101,63 +114,71 @@ key_document(shape) := json.marshal({"Version": "2012-10-17", "Statement": [
 ]})
 
 # 各 resource は、書く値（written）と、作成で決まらない computed な値（computed）と、書かない欄の読み戻しの値（unwritten）を持つ。
-resources(shape) := [
+repository_resources(module, n, role, role_boundary) := [
 	{
-		"address": sprintf("%s.aws_ecr_repository.this", [repository_module]),
+		"address": sprintf("%s.aws_ecr_repository.this", [module]),
 		"type": "aws_ecr_repository",
 		"written": {
-			"name": name, "image_tag_mutability": "IMMUTABLE", "force_delete": false,
+			"name": n, "image_tag_mutability": "IMMUTABLE", "force_delete": false,
 			"image_scanning_configuration": [{"scan_on_push": true}],
 		},
 		"computed": {
-			"arn": repository_arn, "id": name, "registry_id": account,
-			"repository_url": sprintf("%s.dkr.ecr.ap-northeast-1.amazonaws.com/%s", [account, name]),
+			"arn": arn_of_repository(n), "id": n, "registry_id": account,
+			"repository_url": sprintf("%s.dkr.ecr.ap-northeast-1.amazonaws.com/%s", [account, n]),
 			"encryption_configuration": [{"encryption_type": "KMS", "kms_key": key_arn}],
 		},
 		"unwritten": {"tags": {}, "tags_all": {}, "timeouts": null},
 	},
 	{
-		"address": sprintf("%s.aws_ecr_lifecycle_policy.this", [repository_module]),
+		"address": sprintf("%s.aws_ecr_lifecycle_policy.this", [module]),
 		"type": "aws_ecr_lifecycle_policy",
-		"written": {"repository": name, "policy": lifecycle_document},
-		"computed": {"id": name, "registry_id": account},
+		"written": {"repository": n, "policy": lifecycle_document},
+		"computed": {"id": n, "registry_id": account},
 		"unwritten": {},
 	},
 	{
-		"address": sprintf("%s.aws_ecr_repository_policy.this", [repository_module]),
+		"address": sprintf("%s.aws_ecr_repository_policy.this", [module]),
 		"type": "aws_ecr_repository_policy",
-		"written": {"repository": name, "policy": repository_document},
-		"computed": {"id": name, "registry_id": account},
+		"written": {"repository": n, "policy": repository_document_of(arn_of_role(role))},
+		"computed": {"id": n, "registry_id": account},
 		"unwritten": {},
 	},
 	{
-		"address": sprintf("%s.aws_iam_role.publisher", [repository_module]),
+		"address": sprintf("%s.aws_iam_role.publisher", [module]),
 		"type": "aws_iam_role",
-		"written": {"name": role_name, "max_session_duration": 3600, "permissions_boundary": boundary, "assume_role_policy": trust_document},
-		"computed": {"arn": role_arn, "id": role_name, "unique_id": "AROAEXAMPLEEXAMPLE", "create_date": "2026-12-01T00:00:00Z", "path": "/"},
+		"written": {"name": role, "max_session_duration": 3600, "permissions_boundary": role_boundary, "assume_role_policy": trust_document},
+		"computed": {"arn": arn_of_role(role), "id": role, "unique_id": "AROAEXAMPLEEXAMPLE", "create_date": "2026-12-01T00:00:00Z", "path": "/"},
 		"unwritten": {"description": "", "name_prefix": "", "force_detach_policies": false, "tags": {}, "tags_all": {}, "inline_policy": [], "managed_policy_arns": []},
 	},
 	{
-		"address": sprintf("%s.aws_iam_role_policy.publisher", [repository_module]),
+		"address": sprintf("%s.aws_iam_role_policy.publisher", [module]),
 		"type": "aws_iam_role_policy",
-		"written": {"name": "publish", "role": role_name, "policy": publisher_document},
-		"computed": {"id": sprintf("%s:publish", [role_name])},
+		"written": {"name": "publish", "role": role, "policy": publisher_document_of(arn_of_repository(n))},
+		"computed": {"id": sprintf("%s:publish", [role])},
 		"unwritten": {"name_prefix": ""},
 	},
 	{
-		"address": sprintf("%s.aws_iam_role_policies_exclusive.publisher", [repository_module]),
+		"address": sprintf("%s.aws_iam_role_policies_exclusive.publisher", [module]),
 		"type": "aws_iam_role_policies_exclusive",
-		"written": {"role_name": role_name, "policy_names": ["publish"]},
+		"written": {"role_name": role, "policy_names": ["publish"]},
 		"computed": {},
 		"unwritten": {},
 	},
 	{
-		"address": sprintf("%s.aws_iam_role_policy_attachments_exclusive.publisher", [repository_module]),
+		"address": sprintf("%s.aws_iam_role_policy_attachments_exclusive.publisher", [module]),
 		"type": "aws_iam_role_policy_attachments_exclusive",
-		"written": {"role_name": role_name, "policy_arns": []},
+		"written": {"role_name": role, "policy_arns": []},
 		"computed": {},
 		"unwritten": {},
 	},
+]
+
+resources(shape) := array.concat(
+	array.concat(repository_resources(repository_module, name, role_name, boundary), repository_resources(project_repository_module, "svc-dev/api", "svc-dev-ecr-publish-api", project_boundary)),
+	key_resources(shape),
+)
+
+key_resources(shape) := [
 	{
 		"address": sprintf("%s.aws_kms_key.this", [kms_module]),
 		"type": "aws_kms_key",
@@ -174,6 +195,13 @@ resources(shape) := [
 		"written": {"policy": key_document(shape), "bypass_policy_lockout_safety_check": false},
 		"computed": {"id": key_id, "key_id": key_id},
 		"unwritten": {},
+	},
+	{
+		"address": sprintf("%s.aws_kms_alias.this", [kms_module]),
+		"type": "aws_kms_alias",
+		"written": {"name": "alias/tabp-dev-ecr"},
+		"computed": {"arn": sprintf("arn:aws:kms:ap-northeast-1:%s:alias/tabp-dev-ecr", [account]), "id": "alias/tabp-dev-ecr", "target_key_id": key_id, "target_key_arn": key_arn},
+		"unwritten": {"name_prefix": ""},
 	},
 ]
 

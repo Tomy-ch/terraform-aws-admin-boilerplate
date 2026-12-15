@@ -57,9 +57,28 @@ nonempty_string(x) if {
 well_formed_type(t) if {
 	is_object(t)
 	t.class == "target"
-	object.keys(t) - {"class", "children"} == set()
+	object.keys(t) - {"class", "children", "envs", "strict"} == set()
 	is_boolean(object.get(t, "children", false))
+	is_boolean(object.get(t, "strict", false))
+	well_formed_envs(object.get(t, "envs", null))
 }
+
+# envs は、その型が在るメンバーの env（払い出しのように env を限った構成物）。無ければすべての instance に在る。
+well_formed_envs(null)
+
+well_formed_envs(envs) if {
+	is_array(envs)
+	count(envs) > 0
+	count({e | some e in envs}) == count(envs)
+	every e in envs {
+		is_string(e)
+		regex.match(`^[a-z][a-z0-9-]*$`, e)
+		e in declared_envs
+	}
+}
+
+# 綴りを誤った env は、その env の instance を作らず、型の存在の要求を黙って消す。env を限った policy の宣言の env に限る。
+declared_envs := {e | some e, _ in object.get(object.get(data.policy_plan, "deployment_identity", {}), "env_only_policies", {})}
 
 well_formed_type(t) if {
 	is_object(t)
@@ -167,7 +186,12 @@ class_of(type) := types[type].class
 
 instances(type) := {r | some r in resources; r.type == type}
 
-# 型の名前の前までが module の path（module.a.module.b.）。
+# env を限った型は、その env の instance にだけ在ることを求める（env を限った policy の lib.env_excluded と同じ。正規の instance と env
+# の root は instance_env が null で、メンバーの分を求めない）。
+type_expected(t) if not is_array(object.get(t, "envs", null))
+
+type_expected(t) if lib.instance_env in t.envs
+
 module_of(r) := substring(r.address, 0, indexof(r.address, sprintf("%s.", [r.type])))
 
 writer_roots := [root |
@@ -227,6 +251,14 @@ strict_targets contains arn if {
 	arn_shaped(r.change.after.arn)
 	provisioned_child(r.address)
 	some arn in {r.change.after.arn, sprintf("%s/*", [r.change.after.arn])}
+}
+
+# strict を宣言した型（払い出しの契約の parameter）は、読み取りを含むすべての Action を拒む（deployment-identity/ADR-0003 決定6）。
+strict_targets contains r.change.after.arn if {
+	some r in resources
+	class_of(r.type) == "target"
+	object.get(types[r.type], "strict", false) == true
+	arn_shaped(r.change.after.arn)
 }
 
 version_deletion_targets contains sprintf("%s/*", [r.change.after.arn]) if {
@@ -548,6 +580,7 @@ deny contains msg if {
 	well_formed_bootstrap
 	some type, t in types
 	t.class in {"target", "key"}
+	type_expected(t)
 	count(instances(type)) == 0
 	msg := sprintf("[PLAN-APPLY-00] bootstrap の構成物の型 %s の resource が入力にありません", [type])
 }
@@ -764,7 +797,6 @@ service_linked_create(s, a, service) if {
 	service_linked_resources(s, service)
 }
 
-# Resource は、そのサービスの service-linked role の ARN（plan の値）と完全一致する要素だけを持つ。
 service_linked_resources(s, service) if {
 	not "NotResource" in object.keys(s)
 	resources := lib.as_array(object.get(s, "Resource", []))
@@ -874,7 +906,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-APPLY-05] %s: %s が apply の role に付ける policy が %v のどれでもありません", [a.path, a.address, expected_managed])
 }
 
-# workload の policy の ARN が plan で決まらないとき、expected_managed は [null] になる。null を一致と数えない。
+# expected_managed に未確定の ARN を表す null が入っても、付与の一致と数えない。
 declared_attachment(a) if {
 	p := object.get(a.after, "policy_arn", null)
 	is_string(p)
@@ -910,7 +942,7 @@ deny contains msg if {
 
 # apply の role に付いてよい managed policy は、宣言した workload の policy だけ（deployment-identity/ADR-0201 決定17・21）。
 # 評価している instance の env でない env に限った policy（lib.env_excluded）は除く。
-workload_keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "image_registry", "image_registry_read"]
+workload_keys := ["policy", "read_policy", "read_policy_2", "policy_2", "policy_3", "security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]
 
 workload_policies := [p |
 	some key in workload_keys
@@ -919,7 +951,13 @@ workload_policies := [p |
 	not p in lib.env_excluded
 ]
 
-expected_managed := [object.get(after(p), "arn", null) | some p in workload_policies]
+# 対の文の頁（workload.image_registry_roles）は、宣言した address のうち入力に在るものを足す（deployment-identity/ADR-0201 決定14・17）。
+roles_pages := [p |
+	some p in lib.as_array(object.get(object.get(di, "workload", {}), "image_registry_roles", []))
+	after(p)
+]
+
+expected_managed := array.concat([object.get(after(p), "arn", null) | some p in workload_policies], [object.get(after(p), "arn", null) | some p in roles_pages])
 
 # workload を宣言したら、workload_keys の policy の address を持ち、どれも入力に在る。欠けると期待が黙って縮む。
 deny contains msg if {
@@ -936,7 +974,6 @@ after_defined(address) if {
 	after(address)
 }
 
-# policy_arns は set なので、順序を問わずに比べる。
 deny contains msg if {
 	some a in exclusive("aws_iam_role_policy_attachments_exclusive")
 	not same_arns(object.get(a.after, "policy_arns", null))

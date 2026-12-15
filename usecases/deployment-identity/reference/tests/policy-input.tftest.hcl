@@ -158,6 +158,18 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_5[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-5" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_6[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-apply-identity-governance-6" }
+}
+
+override_resource {
   target          = module.deployment_identity.module.github_oidc.aws_iam_policy.governance_read[0]
   override_during = plan
   values          = { arn = "arn:aws:iam::123456789012:policy/tabp-admin-ci-governance-read" }
@@ -428,9 +440,27 @@ override_resource {
 }
 
 override_resource {
-  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.boundary["audit-evidence"]
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.audit_evidence_2[0]
   override_during = plan
-  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-boundary-audit-evidence" }
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-apply-audit-evidence-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.audit_evidence_read_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-apply-audit-evidence-read-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.boundary["audit-evidence-config"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-boundary-audit-evidence-config" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_policy.boundary["audit-evidence-guardduty"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:policy/tabp-log-archive-ci-boundary-audit-evidence-guardduty" }
 }
 
 override_resource {
@@ -560,9 +590,93 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.service["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.service["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-backend" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.service["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-resource" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.service["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-service-unlock" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-backend-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-resource-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-service-unlock-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_ssm_parameter.service_contract[0]
+  override_during = plan
+  values          = { arn = "arn:aws:ssm:ap-northeast-1:333333333333:parameter/tabp/deployment-identity/service-contract" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.service_manage[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-identity-service" }
+}
+
+override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-boundary-image-registry" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-identity-boundary-read" }
 }
 
 override_resource {
@@ -746,9 +860,93 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_role.service["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_role.service["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-backend" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_role.service["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-resource" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_role.service["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:role/tabp-dev-ci-service-unlock" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-backend-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-resource-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-service-unlock-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_ssm_parameter.service_contract[0]
+  override_during = plan
+  values          = { arn = "arn:aws:ssm:ap-northeast-1:444444444444:parameter/tabp/deployment-identity/service-contract" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.service_manage[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-apply-identity-service" }
+}
+
+override_resource {
   target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-boundary-image-registry" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:policy/tabp-dev-ci-apply-identity-boundary-read" }
 }
 
 override_resource {
@@ -854,9 +1052,93 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_role.service["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:role/tabp-stg-ci-service-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_role.service["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:role/tabp-stg-ci-service-backend" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_role.service["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:role/tabp-stg-ci-service-resource" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_role.service["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:role/tabp-stg-ci-service-unlock" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-backend-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-resource-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-service-unlock-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_ssm_parameter.service_contract[0]
+  override_during = plan
+  values          = { arn = "arn:aws:ssm:ap-northeast-1:555555555555:parameter/tabp/deployment-identity/service-contract" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.service_manage[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-apply-identity-service" }
+}
+
+override_resource {
   target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-boundary-image-registry" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:policy/tabp-stg-ci-apply-identity-boundary-read" }
 }
 
 override_resource {
@@ -962,9 +1244,93 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_role.service["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:role/tabp-prd-ci-service-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_role.service["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:role/tabp-prd-ci-service-backend" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_role.service["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:role/tabp-prd-ci-service-resource" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_role.service["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:role/tabp-prd-ci-service-unlock" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary["plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-plan-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary["backend"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-backend-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary["resource"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-resource-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_boundary["unlock"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-service-unlock-boundary" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_ssm_parameter.service_contract[0]
+  override_during = plan
+  values          = { arn = "arn:aws:ssm:ap-northeast-1:666666666666:parameter/tabp/deployment-identity/service-contract" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.service_manage[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-identity-service" }
+}
+
+override_resource {
   target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.boundary["image-registry"]
   override_during = plan
   values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-boundary-image-registry" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.boundary["image-registry-app"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-boundary-image-registry-app" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.image_registry_roles["roles"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-image-registry-roles" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.manage_2[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-identity-manage-2" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_policy.boundary_read[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:policy/tabp-prd-ci-apply-identity-boundary-read" }
 }
 
 override_resource {

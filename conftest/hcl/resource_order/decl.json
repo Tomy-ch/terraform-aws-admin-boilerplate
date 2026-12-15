@@ -111,6 +111,18 @@
       },
       {
         "module": "usecases/deployment-identity/internal/github-oidc",
+        "resource": "aws_iam_policy.audit_evidence_2",
+        "after": "aws_iam_role_policy.apply_identity",
+        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
+      },
+      {
+        "module": "usecases/deployment-identity/internal/github-oidc",
+        "resource": "aws_iam_policy.audit_evidence_read_2",
+        "after": "aws_iam_role_policy.apply_identity",
+        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
+      },
+      {
+        "module": "usecases/deployment-identity/internal/github-oidc",
         "resource": "aws_iam_policy.image_registry",
         "after": "aws_iam_role_policy.apply_identity",
         "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
@@ -244,6 +256,18 @@
       {
         "module": "usecases/deployment-identity/internal/github-oidc",
         "resource": "aws_iam_role_policy_attachments_exclusive.this",
+        "after": "aws_iam_role_policy_attachment.audit_evidence_2",
+        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
+      },
+      {
+        "module": "usecases/deployment-identity/internal/github-oidc",
+        "resource": "aws_iam_role_policy_attachments_exclusive.this",
+        "after": "aws_iam_role_policy_attachment.audit_evidence_read_2",
+        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
+      },
+      {
+        "module": "usecases/deployment-identity/internal/github-oidc",
+        "resource": "aws_iam_role_policy_attachments_exclusive.this",
         "after": "aws_iam_role_policy_attachment.image_registry",
         "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
       },
@@ -275,6 +299,12 @@
         "module": "usecases/deployment-identity/internal/github-oidc",
         "resource": "aws_iam_role_policy_attachments_exclusive.this",
         "after": "aws_iam_role_policy_attachment.plan_audit_evidence_read",
+        "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
+      },
+      {
+        "module": "usecases/deployment-identity/internal/github-oidc",
+        "resource": "aws_iam_role_policy_attachments_exclusive.this",
+        "after": "aws_iam_role_policy_attachment.plan_audit_evidence_read_2",
         "adr": "usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md"
       },
       {
@@ -426,6 +456,62 @@
         "resource": "aws_s3_bucket_lifecycle_configuration.this",
         "after": "aws_s3_bucket_replication_configuration.this",
         "adr": "usecases/audit-evidence/docs/adr/0106-config-landing-bucket-and-replication.md"
+      },
+      {
+        "module": "modules/s3",
+        "resource": "aws_s3_bucket.this",
+        "after": "var.create_after",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/plan-output",
+        "resource": "aws_s3_bucket.this",
+        "after": "var.create_after",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "resource": "aws_kms_key.state",
+        "after": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "resource": "aws_kms_key.output",
+        "after": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "call": "s3",
+        "target": "modules/s3",
+        "input": "create_after",
+        "value": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "call": "plan_output",
+        "target": "usecases/state-backend/internal/plan-output",
+        "input": "create_after",
+        "value": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend/internal/service-backend",
+        "call": "apply_output",
+        "target": "usecases/state-backend/internal/plan-output",
+        "input": "create_after",
+        "value": "var.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/state-backend",
+        "call": "service_backend",
+        "target": "usecases/state-backend/internal/service-backend",
+        "input": "provisioning_grant",
+        "value": "var.service.provisioning_grant",
+        "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
       }
     ]
   }
