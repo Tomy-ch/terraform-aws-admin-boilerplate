@@ -1109,7 +1109,7 @@ func Test_runPlanChecks(t *testing.T) {
 	t.Run("最初の評価の前に行の calls を起動し終え、応答が逆の順に返っても、評価と出力は行の順のまま", func(t *testing.T) {
 		t.Parallel()
 
-		// 先の行ほど応答を遅らせる（fakeAWS は呼び出しを直列にするので、遅らせるのはその外で行う）。
+		// fakeAWS.fn は handler を直列に走らせるので、待ちはその外に置く。
 		var calls atomic.Int32
 		inner := &fakeAWS{t: t, handler: func(args []string) (awsResult, bool) {
 			return simResult(simActions(args), allowed), true

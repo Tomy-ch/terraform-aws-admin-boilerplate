@@ -41,12 +41,10 @@ var (
 
 	readOnlyPrefixes = []string{"get-", "list-", "describe-", "head-", "simulate-"}
 
-	// awsRetryEnv は、aws の再試行。IAM の API の request rate の上限は公表されておらず、prefetch の並行で throttling に
-	// 当たりうる。standard の試行を増やして吸収し、使い切れば呼び出しの失敗として NG にする（偽の合格にしない）。
+	// awsRetryEnv は、prefetch の並行で当たりうる IAM の API の throttling を吸収する。
 	awsRetryEnv = []string{"AWS_RETRY_MODE=standard", "AWS_MAX_ATTEMPTS=8"}
 )
 
-// prefetchWorkers は、prefetch が同時に起動する aws の上限。
 const prefetchWorkers = 8
 
 // awsProfile は、aws に使わせる profile。静的な資格情報が環境に在るか、AWS_PROFILE が空なら、aws を起動せずに止める。
@@ -244,23 +242,21 @@ func (q *query) call(output string, args ...string) (awsResult, error) {
 	return r, nil
 }
 
-// full は、aws に渡す引数と、cache の鍵。
 func (q *query) full(output string, args []string) ([]string, string) {
 	full := append(append([]string{}, args...), "--output", output, "--region", q.region)
 
 	return full, strings.Join(full, "\x00")
 }
 
-// started は、aws が起動して終了したか（終了の失敗を含む）。
+// started は、起動と後片付けの失敗を、正常の終了と非ゼロの終了から分けます。
 func started(r awsResult) bool {
 	var exitErr *exec.ExitError
 
 	return r.err == nil || xerrors.As(r.err, &exitErr)
 }
 
-// prefetch は、calls（JSON の応答を読む aws の引数）を、上限 prefetchWorkers の並行で先に起動し、call と同じ鍵で
-// cache に入れる。判定と出力は、その後の call が cache を読んで今までどおりの順で行う。起動と後片付けの失敗も入れ、call は
-// その行の順で起動の失敗として返す（起動し直して最初の失敗を隠さない）。読む動詞でないものと cache に在るものは起動しない。
+// prefetch は、JSON の応答を読む aws の呼び出しを並行に起動し、起動と後片付けの失敗も cache に入れます。call は失敗した
+// 呼び出しを起動し直さず、その行に達したときに失敗を返す。
 func (q *query) prefetch(calls [][]string) {
 	if len(calls) == 0 {
 		return
@@ -393,7 +389,7 @@ type verdict struct {
 type check struct {
 	desc string
 	eval func(q *query) (verdict, error)
-	// calls は、eval が最初に起動する aws の引数（JSON の応答を読むもの）。runner が prefetch に渡す。
+	// calls には、eval が前提の確認なしに起動する、JSON の応答を読む aws の引数だけを並べる。
 	calls [][]string
 }
 
