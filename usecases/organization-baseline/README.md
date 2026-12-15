@@ -80,7 +80,7 @@ AWS Organizations の組織と OU、SCP・RCP・declarative policy・有効化�
 supported:
 
 - 管理アカウントが1つの組織で、7つのアカウント（管理・security・log-archive・sandbox・dev・stg・prd）を持つ構成（[scope.md 第10.1節](../../docs/v1.0-plan/scope.md)）
-- 組織をこの usecase の apply で作る構成
+- 組織をこの usecase の apply で作る構成。deployment-identity と組み合わせるときは、AWS が払い出す ID が [deployment-identity/ADR-0201](../deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定21 の入力 `organization` の境界に収まる必要がある（収まらないときは deployment-identity の validation が plan を止める）
 
 unsupported:
 
