@@ -69,14 +69,16 @@ func TestOpsStageRepo(t *testing.T) {
 		}
 		return dir
 	}
-	const off = "locals {\n  ops_ledger_key_lookup = false\n}\n"
+	const wiring = "module \"deployment_identity\" {\n  ops_ledger_key_lookup = local.ops_ledger_key_lookup\n}\n"
+	const off = "locals {\n  ops_ledger_key_lookup = false\n}\n" + wiring
+	const ledger = "locals {}\nmodule \"deployment_identity\" {}\n"
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
 		t.Run("記録を置く env のほかの env の段を読む", func(t *testing.T) {
 			t.Parallel()
-			got, err := OpsStageRepo(write(t, map[string]string{"dev": off, "prd": "locals {\n  ops_ledger_key_lookup = true\n}\n", LedgerEnv: "locals {}\n"}))
+			got, err := OpsStageRepo(write(t, map[string]string{"dev": off, "prd": "locals {\n  ops_ledger_key_lookup = true\n}\n" + wiring, LedgerEnv: ledger}))
 			require.NoError(t, err)
 			assert.Equal(t, map[string]bool{"dev": false, "prd": true}, got)
 		})
@@ -101,14 +103,27 @@ func TestOpsStageRepo(t *testing.T) {
 
 		t.Run("ほかの env の root が段を持たなければ弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := OpsStageRepo(write(t, map[string]string{"dev": off, "prd": "locals {}\n"}))
+			_, err := OpsStageRepo(write(t, map[string]string{"dev": off, "prd": "locals {}\n" + wiring}))
 			require.ErrorIs(t, err, ErrStageParse)
 			assert.Contains(t, err.Error(), "env/prd/identity/main.tf")
 		})
 
 		t.Run("記録を置く env のほかに root が無ければ弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := OpsStageRepo(write(t, map[string]string{LedgerEnv: "locals {}\n"}))
+			_, err := OpsStageRepo(write(t, map[string]string{LedgerEnv: ledger}))
+			require.ErrorIs(t, err, ErrStageParse)
+		})
+
+		t.Run("段2 の local が module に届かなければ弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := OpsStageRepo(write(t, map[string]string{"dev": "locals {\n  ops_ledger_key_lookup = true\n}\nmodule \"deployment_identity\" {}\n"}))
+			require.ErrorIs(t, err, ErrStageParse)
+			assert.Contains(t, err.Error(), "env/dev/identity/main.tf")
+		})
+
+		t.Run("記録を置く env の module が段を受け取れば弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := OpsStageRepo(write(t, map[string]string{"dev": off, LedgerEnv: "module \"deployment_identity\" {\n  ops_ledger_key_lookup = false\n}\n"}))
 			require.ErrorIs(t, err, ErrStageParse)
 		})
 
@@ -123,6 +138,57 @@ func TestOpsStageRepo(t *testing.T) {
 			_, err := OpsStageRepo(filepath.Join(t.TempDir(), "none"))
 			require.Error(t, err)
 		})
+	})
+}
+
+func Test_checkOpsStageWiring(t *testing.T) {
+	t.Parallel()
+
+	const local = "local.ops_ledger_key_lookup"
+	mod := func(arg string) string {
+		if arg == "" {
+			return "module \"deployment_identity\" {\n  project = \"x\"\n}\n"
+		}
+		return "module \"deployment_identity\" {\n  ops_ledger_key_lookup = " + arg + "\n}\n"
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("段を持つ root の module が同名の local を渡す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkOpsStageWiring([]byte("module \"other\" {}\n"+mod(local)), "main.tf", true))
+		})
+
+		t.Run("記録を置く env の module が段を受け取らない", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkOpsStageWiring([]byte(mod("")), "main.tf", false))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, c := range map[string]struct {
+			src   string
+			wired bool
+		}{
+			"段を持つ root の module に引数が無い": {mod(""), true},
+			"リテラルを渡す":                   {mod("true"), true},
+			"別の local を渡す":              {mod("local.x"), true},
+			"local の属性を辿る":              {mod(local + ".y"), true},
+			"var を渡す":                   {mod("var.ops_ledger_key_lookup"), true},
+			"条件式で包む":                    {mod(local + " ? true : false"), true},
+			"module が無い":                {"locals {}\n", true},
+			"module が2つ":                {mod(local) + mod(local), true},
+			"記録を置く env の module が引数を持つ": {mod("false"), false},
+			"HCL として読めない":               {"module \"deployment_identity\" {\n", true},
+		} {
+			t.Run(name+"なら弾く", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, checkOpsStageWiring([]byte(c.src), "main.tf", c.wired), ErrStageParse)
+			})
+		}
 	})
 }
 

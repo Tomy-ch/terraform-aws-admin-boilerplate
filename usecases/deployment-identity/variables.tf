@@ -303,7 +303,7 @@ variable "log_archive_account_id" {
 }
 
 variable "ops_ledger_key_lookup" {
-  description = "ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。true（段2）なら、log-archive の記録の鍵の alias の ARN（`arn:<partition>:kms:<region>:<log_archive_account_id>:alias/<project>-log-archive-ops-ledger`）から記録の鍵を引き、ops-migrate の role に、その鍵の完全な ARN を名指す鍵の文を置く。false（段1）なら鍵を引かず、鍵の文を置かない（記録の書き込みは拒まれる）。true は、env が log-archive でなく、log_archive_account_id を渡すときに限る。"
+  description = "ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。true（段2）なら、log-archive の記録の鍵の alias の ARN（`arn:<partition>:kms:<region>:<log_archive_account_id>:alias/<project>-log-archive-ops-ledger`）から記録の鍵を引き、ops-migrate の role に、その鍵の完全な ARN を名指す鍵の文を置く。false（段1）なら鍵を引かず、鍵の文を置かない（log-archive の外の env では、記録の鍵の暗号化を伴う書き込みと読み取りが拒まれる）。true は、env が log-archive でなく、log_archive_account_id を渡すときに限る（log-archive の role は記録の鍵の Key Policy が名指す）。"
   type        = bool
   default     = false
   nullable    = false

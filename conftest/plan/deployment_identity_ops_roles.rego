@@ -1,6 +1,7 @@
 # deployment-identity の ops-migrate の3つの role（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0606 決定12・17。
 # conftest/plan/README.md の plan.deployment_identity_ops_roles）。role ごとの Allow の Action の閉じた集合、記録の Bucket の
-# 自分の env の接頭辞、記録を置く env の IAM の鍵の文の不在、LookupEvents の単独の文、region の Deny、managed policy の不在を見る。
+# 自分の env の接頭辞、記録を置く env の IAM の鍵の文の不在、LookupEvents の単独の文、region の Deny、managed policy の不在、plan と
+# 照合の role の書き込みの不在を見る。
 # env は role の名前（`<project>-<env>-ci-ops-<role>`）から読む。
 package plan.deployment_identity_ops_roles
 
@@ -123,6 +124,30 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-01] %s: ops-migrate の role の文が %s を持ちます", [r.policy, key])
 }
 
+# 07: plan と照合の role は AWS を書き換えない（repository-wide/ADR-0606 決定12・17）。Allow の Action は、読み取りの動詞（Get・Describe・
+# List・Lookup で始まる操作）と、記録の操作（plan は manifest の s3:PutObject と記録の鍵の kms:GenerateDataKey、照合は記録の復号の
+# kms:Decrypt）に限る。宣言（actions）を書き換えても広がらないよう、上限は宣言から導かずにここに固定する。
+read_only_ledger_actions := {
+	"ops_plan": {"s3:putobject", "kms:generatedatakey"},
+	"ops_verify": {"kms:decrypt"},
+}
+
+read_action(a) if {
+	parts := split(a, ":")
+	count(parts) == 2
+	some verb in ["get", "describe", "list", "lookup"]
+	startswith(parts[1], verb)
+}
+
+deny contains msg if {
+	well_formed_decl
+	some k, ledger in read_only_ledger_actions
+	some a in allowed_actions(k)
+	not read_action(a)
+	not a in ledger
+	msg := sprintf("[PLAN-OPS-07] %s: 書き換えない ops-migrate の role の Allow に、読み取りでも記録の操作 %v でもない %s があります", [decl.roles[k].policy, sort(ledger), a])
+}
+
 # 02: S3 の Allow は、記録の Bucket の自分の env の接頭辞の下の object か、Bucket そのものへの s3:ListBucketVersions（s3:prefix を
 # `<env>/*` に StringLike で限る）だけ。3つの role の記録の Bucket は1つに揃う。
 ledger_bucket_pattern := `^arn:aws[a-z-]*:s3:::[a-z0-9]+-log-archive-ops-ledger-[0-9]{12}-[a-z0-9-]+-an$`
@@ -236,15 +261,30 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-05] %s: ops-migrate の role の Allow の %s を、aws:RequestedRegion が集合の外のとき拒む Deny がありません", [r.policy, a])
 }
 
-# 06: 権限の全体を inline policy に置き、managed policy を付けない（deployment-identity/ADR-0201 決定21）。
-exclusive_address(k) := replace(decl.roles[k].role, "aws_iam_role.this", "aws_iam_role_policy_attachments_exclusive.this")
+# 06: 権限の全体を inline policy に置き、managed policy を付けない（deployment-identity/ADR-0201 決定21）。role の名前を名指す
+# aws_iam_role_policy_attachments_exclusive がちょうど1つ在り、policy_arns が空であること。帯域外で付いた policy を剥がす。
+exclusives(k) := [x |
+	some c in lib.changes
+	c.rc.type == "aws_iam_role_policy_attachments_exclusive"
+	x := object.get(c.rc.change, "after", null)
+	is_object(x)
+	object.get(x, "role_name", null) == after(decl.roles[k].role).name
+]
 
 deny contains msg if {
 	well_formed_decl
-	some k, _ in decl.roles
-	x := after(exclusive_address(k))
-	count(object.get(x, "policy_arns", [])) > 0
-	msg := sprintf("[PLAN-OPS-06] %s: ops-migrate の role に managed policy が付いています", [exclusive_address(k)])
+	some k, r in decl.roles
+	after(r.role)
+	count(exclusives(k)) != 1
+	msg := sprintf("[PLAN-OPS-06] ops-migrate の role %s を名指す aws_iam_role_policy_attachments_exclusive が、ちょうど1つではありません（%d 件）", [r.role, count(exclusives(k))])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some k, r in decl.roles
+	some x in exclusives(k)
+	object.get(x, "policy_arns", null) != []
+	msg := sprintf("[PLAN-OPS-06] ops-migrate の role %s の aws_iam_role_policy_attachments_exclusive の policy_arns が空ではありません", [r.role])
 }
 
 deny contains msg if {

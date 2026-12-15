@@ -57,16 +57,18 @@ role(k, env) := {
 
 policy(k, statements) := fixture.doc("aws_iam_role_policy", sprintf("%saws_iam_role_policy.this[\"%s\"]", [gh, k]), "policy", {"Version": "2012-10-17", "Statement": statements})
 
-exclusive(k, arns) := {
+exclusive(k, arns) := exclusive_in(k, "dev", arns)
+
+exclusive_in(k, env, arns) := {
 	"address": sprintf("%saws_iam_role_policy_attachments_exclusive.this[\"%s\"]", [gh, k]),
 	"type": "aws_iam_role_policy_attachments_exclusive",
-	"change": {"actions": ["create"], "after": {"policy_arns": arns}, "after_unknown": {}},
+	"change": {"actions": ["create"], "after": {"role_name": sprintf("tabp-%s-ci-%s", [env, replace(k, "_", "-")]), "policy_arns": arns}, "after_unknown": {}},
 }
 
 # statements は role の key から文の並びへ。
 input_of(env, statements) := fixture.plan([rc |
 	some k in ["ops_plan", "ops_apply", "ops_verify"]
-	some rc in [role(k, env), policy(k, statements[k]), exclusive(k, [])]
+	some rc in [role(k, env), policy(k, statements[k]), exclusive_in(k, env, [])]
 ])
 
 dev_statements := {"ops_plan": plan_statements("dev"), "ops_apply": apply_statements("dev"), "ops_verify": verify_statements("dev")}
@@ -182,6 +184,69 @@ test_violation_managed_policy if {
 	attachment := {"address": "module.x.aws_iam_role_policy_attachment.this", "type": "aws_iam_role_policy_attachment", "change": {"actions": ["create"], "after": {"role": "tabp-dev-ci-ops-verify", "policy_arn": "arn:aws:iam::111111111111:policy/x"}, "after_unknown": {}}}
 	fixture.has("[PLAN-OPS-06]", p.deny) with input as array.concat(input_of("dev", dev_statements), fixture.plan([attachment]))
 }
+
+test_violation_exclusive_missing_or_duplicated if {
+	others := [rc |
+		some rc in input_of("dev", dev_statements)[0].contents.resource_changes
+		rc.address != sprintf("%saws_iam_role_policy_attachments_exclusive.this[\"ops_verify\"]", [gh])
+	]
+	fixture.has("[PLAN-OPS-06] ops-migrate の role module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_verify\"] を名指す aws_iam_role_policy_attachments_exclusive が、ちょうど1つではありません（0 件）", p.deny) with input as fixture.plan(others)
+
+	# 別の address でも、同じ role を名指す2つ目は落とす。
+	second := object.union(exclusive("ops_plan", []), {"address": "module.x.aws_iam_role_policy_attachments_exclusive.other"})
+	fixture.has("[PLAN-OPS-06] ops-migrate の role module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_plan\"] を名指す", p.deny) with input as array.concat(input_of("dev", dev_statements), fixture.plan([second]))
+
+	# 削除だけで置き換えの無い排他は数えない。
+	deleted := object.union(exclusive("ops_apply", []), {"change": {"actions": ["delete"], "after": null, "after_unknown": {}}})
+	removed := [rc |
+		some rc in input_of("dev", dev_statements)[0].contents.resource_changes
+		rc.address != deleted.address
+	]
+	fixture.has("[PLAN-OPS-06] ops-migrate の role module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_apply\"] を名指す", p.deny) with input as fixture.plan(array.concat(removed, [deleted]))
+}
+
+test_violation_exclusive_policy_arns_not_empty if {
+	every arns in [["arn:aws:iam::111111111111:policy/x"], null] {
+		changed := [rc |
+			some rc in input_of("dev", dev_statements)[0].contents.resource_changes
+			rc.address != sprintf("%saws_iam_role_policy_attachments_exclusive.this[\"ops_plan\"]", [gh])
+		]
+		fixture.has("[PLAN-OPS-06] ops-migrate の role module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_plan\"] の aws_iam_role_policy_attachments_exclusive の policy_arns が空ではありません", p.deny) with input as fixture.plan(array.concat(changed, [exclusive("ops_plan", arns)]))
+	}
+}
+
+test_violation_write_in_read_only_role_even_if_declared if {
+	roles := data.policy_plan.deployment_identity.ops_roles.roles
+	every pr in [
+		["ops_verify", "sns:deletetopic", {"Sid": "X", "Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-x"}],
+		["ops_verify", "s3:putobject", {"Sid": "X", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/dev/*", [bucket])}],
+		["ops_plan", "kms:schedulekeydeletion", {"Sid": "X", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:key/*"}],
+		["ops_plan", "kms:decrypt", {"Sid": "X", "Effect": "Allow", "Action": "kms:Decrypt", "Resource": key, "Condition": key_condition(sprintf("%s/dev/*", [bucket]))}],
+		["ops_plan", "s3:*", {"Sid": "X", "Effect": "Allow", "Action": "s3:*", "Resource": sprintf("%s/dev/*/manifest.json", [bucket])}],
+	] {
+		declared := object.union(data.policy_plan.deployment_identity.ops_roles, {"roles": object.union(roles, {pr[0]: object.union(roles[pr[0]], {"actions": array.concat(roles[pr[0]].actions, [pr[1]])})})})
+		statements := with_statement(pr[0], pr[2])
+		ss := object.union(statements, {pr[0]: [fix_deny(x, pr[2].Action) | some x in statements[pr[0]]]})
+		msgs := p.deny with input as input_of("dev", ss) with data.policy_plan as with_ops_roles(declared)
+		fixture.has("[PLAN-OPS-07]", msgs)
+		not fixture.has("[PLAN-OPS-01]", msgs)
+		not fixture.has("[PLAN-OPS-05]", msgs)
+	}
+}
+
+test_pass_reads_in_read_only_roles if {
+	roles := data.policy_plan.deployment_identity.ops_roles.roles
+	declared := object.union(data.policy_plan.deployment_identity.ops_roles, {"roles": object.union(roles, {"ops_verify": object.union(roles.ops_verify, {"actions": array.concat(roles.ops_verify.actions, ["sns:gettopicattributes"])})})})
+	s := {"Sid": "X", "Effect": "Allow", "Action": "sns:GetTopicAttributes", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-x"}
+	statements := with_statement("ops_verify", s)
+	ss := object.union(statements, {"ops_verify": [fix_deny(x, s.Action) | some x in statements.ops_verify]})
+	count(p.deny) == 0 with input as input_of("dev", ss) with data.policy_plan as with_ops_roles(declared)
+}
+
+# fix_deny は、region の Deny に Action を足す。
+fix_deny(x, a) := object.union(x, {"Action": array.concat(x.Action, [a])}) if x.Sid == "DenyOpsOutsideRegions"
+
+fix_deny(x, _) := x if x.Sid != "DenyOpsOutsideRegions"
 
 test_violation_missing_role_or_policy if {
 	no_verify := fixture.plan([rc |

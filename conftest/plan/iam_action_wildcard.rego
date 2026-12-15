@@ -187,15 +187,23 @@ cross_account_key_reader(r, s) if {
 
 # ops-migrate の role の記録の鍵の文（deployment-identity/ADR-0201 決定27）は、log-archive の記録の鍵の Key Policy に名指された role の、
 # 名指しの写しなので外す（ADR-0301 決定12 の但し書き）。宣言（ops_ledger_key_users）の address と Sid に一致し、Action は宣言の組、
-# Resource は wildcard の無い鍵の ARN 1つ、Condition は StringEquals の kms:ViaService（s3 の1つ）と、StringLike の
-# kms:EncryptionContext:aws:s3:arn（記録の Bucket の、env の接頭辞の下の object か manifest）だけ、Not* 無し。instance ごとの文は、
-# 宣言の address を instance の接頭辞へ付け替えて読む。
-ops_ledger_key_users contains [lib.rebase(d.address, i), d.sid, {a | some a in d.actions}] if {
+# Resource は wildcard の無い鍵の ARN 1つ、Not* 無し。Condition は StringEquals の kms:ViaService と StringLike の
+# kms:EncryptionContext:aws:s3:arn だけで、どちらも期待の値と一致する。期待の値は、鍵の ARN の partition・region・アカウントと、文を持つ
+# inline policy の role の名前（`<project>-<env>-ci-ops-<役割>`）の project と env と、記録を置く env（deployment_identity.ops_roles の
+# ledger_env）と、宣言の context（env の接頭辞の下の object の key の pattern）から組む: ViaService は `s3.<region>.amazonaws.com`、
+# 暗号化コンテキストは `<記録の Bucket の ARN>/<env>/<context>`。instance ごとの文は、宣言の address を instance の接頭辞へ付け替えて読む。
+ops_ledger_key_users contains [lib.rebase(d.address, i), d.sid, {a | some a in d.actions}, d.context] if {
 	v := object.get(data.policy_plan, "ops_ledger_key_users", [])
 	is_array(v)
 	some d in v
 	well_formed_key_user(d)
 	some i in lib.instances
+}
+
+ops_ledger_env := e if {
+	e := object.get(object.get(object.get(data.policy_plan, "deployment_identity", {}), "ops_roles", {}), "ledger_env", null)
+	is_string(e)
+	regex.match(`^[a-z0-9]+(-[a-z0-9]+)*$`, e)
 }
 
 ops_ledger_key_user(r, s) if {
@@ -206,14 +214,15 @@ ops_ledger_key_user(r, s) if {
 	object.keys(s) == {"Sid", "Effect", "Action", "Resource", "Condition"}
 	{a | some a in lib.lower_all(s.Action)} == u[2]
 	is_string(s.Resource)
-	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+$`, s.Resource)
-	object.keys(s.Condition) == {"StringEquals", "StringLike"}
-	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
-	is_string(s.Condition.StringEquals["kms:ViaService"])
-	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
-	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
-	is_string(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
-	regex.match(`^arn:aws[a-z-]*:s3:::[a-z0-9]+-log-archive-ops-ledger-[0-9]{12}-[a-z0-9-]+-an/[a-z0-9-]+/\*(/manifest\.json)?$`, s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+	key := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):kms:([a-z0-9-]+):([0-9]{12}):key/[0-9a-f-]+$`, s.Resource, 1)[0]
+	role := object.get(object.get(r.document.change, "after", {}), "role", null)
+	is_string(role)
+	name := regex.find_all_string_submatch_n(`^([a-z0-9]+)-([a-z0-9]+(?:-[a-z0-9]+)*)-ci-ops-(?:plan|apply|verify)$`, role, 1)[0]
+	bucket := sprintf("arn:%s:s3:::%s-%s-ops-ledger-%s-%s-an", [key[1], name[1], ops_ledger_env, key[3], key[2]])
+	s.Condition == {
+		"StringEquals": {"kms:ViaService": sprintf("s3.%s.amazonaws.com", [key[2]])},
+		"StringLike": {"kms:EncryptionContext:aws:s3:arn": sprintf("%s/%s/%s", [bucket, name[2], u[3]])},
+	}
 }
 
 deny contains msg if {
@@ -227,7 +236,7 @@ deny contains msg if {
 	is_array(v)
 	some i, d in v
 	not well_formed_key_user(d)
-	msg := sprintf("[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users[%d] が、空でない文字列の address と sid と、KMS の暗号操作の小文字の重複の無い空でない配列の actions だけを持つ object ではありません", [i])
+	msg := sprintf("[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users[%d] が、空でない文字列の address と sid と、KMS の暗号操作の小文字の重複の無い空でない配列の actions と、`*` で始まる context だけを持つ object ではありません", [i])
 }
 
 deny contains msg if {
@@ -239,7 +248,9 @@ deny contains msg if {
 
 well_formed_key_user(d) if {
 	is_object(d)
-	object.keys(d) == {"address", "sid", "actions"}
+	object.keys(d) == {"address", "sid", "actions", "context"}
+	is_string(d.context)
+	regex.match(`^\*(/[a-z0-9._-]+)*$`, d.context)
 	is_string(d.address)
 	d.address != ""
 	is_string(d.sid)

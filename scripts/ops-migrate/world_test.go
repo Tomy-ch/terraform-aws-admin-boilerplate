@@ -391,6 +391,14 @@ const testControl = `{"version":1,"rules":[
 {"id":"del-topic","match":["sns","delete-topic","--topic-arn","*"],"action":"approve","phase":"apply","reason":"topic を消す"}
 ]}`
 
+// testRegionSet は、modules/default-regions の outputs.tf の形の、リージョンの集合の宣言です。
+const testRegionSet = `output "by_partition" {
+  value = {
+    aws = toset(["` + testRegion + `", "us-east-1"])
+  }
+}
+`
+
 const testMigration = `{"version":1,"basis":{"removed_by":12},"lines":[
 ["kms","schedule-key-deletion","--key-id","k1","--pending-window-in-days","7"],
 ["sns","delete-topic","--topic-arn","` + testTopic + `"]
@@ -419,6 +427,7 @@ func newWorld(t *testing.T) *world {
 	}
 	w.write(t, "control.json", testControl)
 	w.write(t, "migration.json", testMigration)
+	w.write(t, "regions.tf", testRegionSet)
 
 	return w
 }
@@ -488,7 +497,7 @@ func (w *world) planFlags() planFlags {
 		regions = testRegion
 	}
 
-	return planFlags{commonFlags: w.common(planRole), Regions: regions, Migration: "migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
+	return planFlags{commonFlags: w.common(planRole), Regions: regions, AllowedRegionsFile: "regions.tf", Migration: "migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
 }
 
 func (w *world) plan(t *testing.T) (digest, version string) {

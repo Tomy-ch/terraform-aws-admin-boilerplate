@@ -41,6 +41,10 @@ const (
 	OpsVerify = "opsverify"
 )
 
+// opsKinds は ops-migrate の種別。role は ops-migrate だけが引き受け（[OpsRoles]）、拒否を段2 から確かめられるのも
+// この種別だけ（[DeniedAfterStage2]）。
+var opsKinds = []string{OpsPlan, OpsApply, OpsVerify}
+
 // 種別の起動として許すイベント。
 const (
 	EventPullRequest      = "pull_request"
@@ -408,12 +412,27 @@ func newRegistry(kinds ...Kind) (registry, error) {
 		if k.AssumeDeniedFrom != DeniedAlways && slices.Contains(k.Events, EventPullRequest) {
 			return nil, xerrors.Wrapf(errRegistry, "種別 %s: pull_request で起動する種別の role は拒否を確かめないので、確かめ始める時点を持てません", k.Name)
 		}
+		if k.AssumeDeniedFrom == DeniedAfterStage2 && !slices.Contains(opsKinds, k.Name) {
+			return nil, xerrors.Wrapf(errRegistry, "種別 %s: 段2 から拒否を確かめられるのは ops-migrate の種別だけです", k.Name)
+		}
 		for _, role := range k.Roles() {
 			if !roleRe.MatchString(role) {
 				return nil, xerrors.Wrapf(errRegistry, "種別 %s: role %q を読めません", k.Name, role)
 			}
 			if !slices.Contains(roles, role) {
 				roles = append(roles, role)
+			}
+		}
+	}
+	// ops-migrate の role を汎用の資格情報の入口が拒む（[OpsRoles]）ので、ほかの種別と共有させない。
+	reg := registry(kinds)
+	for _, k := range kinds {
+		if slices.Contains(opsKinds, k.Name) {
+			continue
+		}
+		for _, role := range k.Roles() {
+			if slices.Contains(reg.opsRoles(), role) {
+				return nil, xerrors.Wrapf(errRegistry, "種別 %s: role %s は ops-migrate の種別の role です", k.Name, role)
 			}
 		}
 	}
@@ -482,6 +501,17 @@ func (r registry) rolesFor(match func(Kind) bool) []string {
 		}
 	}
 	return out
+}
+
+// OpsRoles は ops-migrate の種別が取る role を、重複を除いて登録簿の順で返します。資格情報は ops-migrate が実行 ID を
+// session 名にして引き受けるので、汎用の資格情報の入口（ci-aws-credentials）はこの role を拒みます。段2 からは、
+// 拒否の確認（[DeniedRoles]）がこの role の引き受けも試みます。
+func OpsRoles() []string {
+	return std.opsRoles()
+}
+
+func (r registry) opsRoles() []string {
+	return r.rolesFor(func(k Kind) bool { return slices.Contains(opsKinds, k.Name) })
 }
 
 // DeniedRoles は、env の role（[RolesFor]）から、pull_request で起動する種別が取る role と、拒否を確かめ始める時点が

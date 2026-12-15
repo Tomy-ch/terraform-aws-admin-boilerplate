@@ -288,6 +288,38 @@ func TestDeniedRoles(t *testing.T) {
 	})
 }
 
+func TestOpsRoles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("登録簿の ops-migrate の3種別の role を返し、ほかの種別の role を含めない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"ops-plan", "ops-apply", "ops-verify"}, OpsRoles())
+		for _, role := range OpsRoles() {
+			assert.Contains(t, RolesFor("dev"), role)
+		}
+	})
+}
+
+func Test_registry_opsRoles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ops-migrate の種別の role だけを登録簿の順で返す", func(t *testing.T) {
+		t.Parallel()
+		r := registry{
+			{Name: OpsVerify, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "v"},
+			{Name: "b", Lock: LockRelease, Events: []string{EventPush}, IdentityRole: "b-identity", WorkloadRole: "b"},
+			{Name: OpsPlan, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "p"},
+		}
+		assert.Equal(t, []string{"v", "p"}, r.opsRoles())
+	})
+
+	t.Run("ops-migrate の種別が無ければ空", func(t *testing.T) {
+		t.Parallel()
+		r := registry{{Name: "b", Lock: LockRelease, Events: []string{EventPush}, IdentityRole: "b-identity", WorkloadRole: "b"}}
+		assert.Empty(t, r.opsRoles())
+	})
+}
+
 func Test_registry_deniedRoles(t *testing.T) {
 	t.Parallel()
 
@@ -1083,7 +1115,7 @@ func Test_newRegistry(t *testing.T) {
 
 		t.Run("role の末尾が別の role と同じでも持てる", func(t *testing.T) {
 			t.Parallel()
-			e := Kind{Name: "e", Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "x-a", AssumeDeniedFrom: DeniedAfterStage2}
+			e := Kind{Name: OpsPlan, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "x-a", AssumeDeniedFrom: DeniedAfterStage2}
 			r, err := newRegistry(valid(), e)
 			require.NoError(t, err)
 			assert.Equal(t, []string{"a-identity", "a", "x-a"}, r.roles())
@@ -1175,6 +1207,25 @@ func Test_newRegistry(t *testing.T) {
 					require.ErrorIs(t, err, errRegistry)
 					assert.Contains(t, err.Error(), "予約した末尾")
 				}
+			}
+		})
+
+		t.Run("ops-migrate でない種別が段2 から確かめれば弾く", func(t *testing.T) {
+			t.Parallel()
+			k := valid()
+			k.Events, k.AssumeDeniedFrom = []string{EventWorkflowDispatch}, DeniedAfterStage2
+			_, err := newRegistry(k)
+			require.ErrorIs(t, err, errRegistry)
+			assert.Contains(t, err.Error(), "ops-migrate の種別だけ")
+		})
+
+		t.Run("ops-migrate の role をほかの種別が持てば、種別の順を問わず弾く", func(t *testing.T) {
+			t.Parallel()
+			o := Kind{Name: OpsApply, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "a"}
+			for _, kinds := range [][]Kind{{valid(), o}, {o, valid()}} {
+				_, err := newRegistry(kinds...)
+				require.ErrorIs(t, err, errRegistry)
+				assert.Contains(t, err.Error(), "ops-migrate の種別の role")
 			}
 		})
 

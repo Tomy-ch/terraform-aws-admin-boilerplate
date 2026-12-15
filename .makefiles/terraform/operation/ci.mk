@@ -204,11 +204,11 @@ endef
 CI_OPS_ROLE_ARN = arn:$$CI_OPS_PARTITION:iam::$$CI_ACCOUNT_ID:role/$(call CI_PROFILE,$(1),$(2))
 CI_OPS_COMMON = -env $(1) -role-arn "$(call CI_OPS_ROLE_ARN,$(1),$(2))" -execution-id "$$CI_OPS_EXECUTION_ID" -control $(OPS_CONTROL) -ledger-bucket "$$CI_OPS_LEDGER_BUCKET" -region "$$CI_OPS_REGION"
 
-# $(1)=env。読み取りだけを行い、manifest を記録の Bucket に置く。CI_OPS_REGIONS は照合で CloudTrail を引くリージョン、
-# CI_OPS_MIGRATION は移行のファイルの path。
+# $(1)=env。読み取りだけを行い、manifest を記録の Bucket に置く。CI_OPS_REGIONS は照合で CloudTrail を引くリージョンで、
+# ops の role の region の Deny と同じ集合（modules/default-regions）の中に限る。CI_OPS_MIGRATION は移行のファイルの path。
 define CI_OPSPLAN
 @$(call BUILD_SCRIPT_HOST,ops-migrate)
-@./$(SCRIPT_BIN)/ops-migrate plan $(call CI_OPS_COMMON,$(1),ops-plan) -regions "$$CI_OPS_REGIONS" -migration "$$CI_OPS_MIGRATION" -apply-role-arn "$(call CI_OPS_ROLE_ARN,$(1),ops-apply)" -repository "$$GITHUB_REPOSITORY" -commit "$$GITHUB_SHA"
+@./$(SCRIPT_BIN)/ops-migrate plan $(call CI_OPS_COMMON,$(1),ops-plan) -regions "$$CI_OPS_REGIONS" -allowed-regions-file "$(TF_BASE)/modules/default-regions/outputs.tf" -migration "$$CI_OPS_MIGRATION" -apply-role-arn "$(call CI_OPS_ROLE_ARN,$(1),ops-apply)" -repository "$$GITHUB_REPOSITORY" -commit "$$GITHUB_SHA"
 endef
 
 # $(1)=env。承認した digest と版 ID の manifest だけを実行する。CI_OPS_DIGEST・CI_OPS_VERSION_ID は plan の出力、

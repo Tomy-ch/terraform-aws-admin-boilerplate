@@ -23,6 +23,8 @@ const (
 	OpsStageLocal = "ops_ledger_key_lookup"
 	// LedgerEnv は、記録の Bucket と鍵を置く env。
 	LedgerEnv = "log-archive"
+	// opsStageModule は、identity root で段を受け取る module の名前。
+	opsStageModule = "deployment_identity"
 )
 
 var (
@@ -65,7 +67,8 @@ func ParseOpsStage(src []byte, filename string) (value, found bool, err error) {
 }
 
 // OpsStageRepo は、リポジトリ repo の `env/<env>/identity/main.tf` から、[LedgerEnv] のほかの env の段を読みます。
-// [LedgerEnv] の root が段を持つか、ほかの root が段を持たなければ [ErrStageParse] です。identity root が1つも無いか、
+// [LedgerEnv] の root が段を持つか、ほかの root が段を持たないか、段が module に届かなければ（checkOpsStageWiring）
+// [ErrStageParse] です。identity root が1つも無いか、
 // [LedgerEnv] のほかに無ければ [ErrStageParse] です。
 func OpsStageRepo(repo string) (map[string]bool, error) {
 	r, err := os.OpenRoot(repo)
@@ -85,6 +88,9 @@ func OpsStageRepo(repo string) (map[string]bool, error) {
 			return nil, xerrors.Wrap(err, "read "+f)
 		}
 		value, found, err := ParseOpsStage(src, f)
+		if err == nil {
+			err = checkOpsStageWiring(src, f, env != LedgerEnv)
+		}
 		switch {
 		case err != nil:
 			return nil, err
@@ -116,7 +122,7 @@ func (r registry) checkOpsStage(stages map[string]bool) error {
 	}
 	var ops []Kind
 	for _, k := range r {
-		if slices.Contains([]string{OpsPlan, OpsApply, OpsVerify}, k.Name) {
+		if slices.Contains(opsKinds, k.Name) {
 			ops = append(ops, k)
 		}
 	}
@@ -138,4 +144,39 @@ func (r registry) checkOpsStage(stages map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// checkOpsStageWiring は、src の module "deployment_identity" の [OpsStageLocal] の引数を見ます。wired なら同名の local
+// （`local.ops_ledger_key_lookup`）の参照に限り、そうでなければ引数を置かない。local の段を変えても module が既定の段1 の
+// まま動く配線を拒む。module がちょうど1つでなければ [ErrStageParse] です。
+func checkOpsStageWiring(src []byte, filename string, wired bool) error {
+	file, diags := hclsyntax.ParseConfig(src, filename, hcl.InitialPos)
+	if diags.HasErrors() {
+		return xerrors.Wrap(ErrStageParse, diags.Error())
+	}
+	var mods []*hclsyntax.Block
+	for _, block := range file.Body.(*hclsyntax.Body).Blocks {
+		if block.Type == "module" && len(block.Labels) == 1 && block.Labels[0] == opsStageModule {
+			mods = append(mods, block)
+		}
+	}
+	if len(mods) != 1 {
+		return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s: module %q が %d 個です（1個を期待）", filename, opsStageModule, len(mods)))
+	}
+	attr, ok := mods[0].Body.Attributes[OpsStageLocal]
+	switch {
+	case !wired && ok:
+		return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s: 記録を置く env の module.%s は %s を持ちません", filename, opsStageModule, OpsStageLocal))
+	case !wired:
+		return nil
+	case !ok:
+		return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s: module.%s に %s がありません", filename, opsStageModule, OpsStageLocal))
+	}
+	trav, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr)
+	if ok && len(trav.Traversal) == 2 && trav.Traversal.RootName() == "local" {
+		if step, isAttr := trav.Traversal[1].(hcl.TraverseAttr); isAttr && step.Name == OpsStageLocal {
+			return nil
+		}
+	}
+	return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s %d 行目: module.%s の %s が local.%s ではありません", filename, attr.SrcRange.Start.Line, opsStageModule, OpsStageLocal, OpsStageLocal))
 }
