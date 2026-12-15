@@ -281,6 +281,21 @@ func Test_checkTree(t *testing.T) {
 			assert.Equal(t, 3, refs)
 		})
 
+		for _, tr := range []tree{claudeTree, codexTree} {
+			t.Run(tr.skillsDir+" の入れ子の文書は、スキルのディレクトリから見たパスと見出しを解決する", func(t *testing.T) {
+				t.Parallel()
+				root := fixture(t, map[string]string{
+					tr.skillsDir + "/commit/SKILL.md":        "`make md-lint`\n",
+					tr.skillsDir + "/commit/references/a.md": "`references/b.md` の `## 手順`\n",
+					tr.skillsDir + "/commit/references/b.md": "## 手順\n",
+				})
+				findings, _, refs, err := checkTree(root, tr, skills, map[string]bool{}, targets)
+				require.NoError(t, err)
+				assert.Empty(t, findings)
+				assert.Equal(t, 3, refs)
+			})
+		}
+
 		// 環境ごとに索引を分ける。Claude Code の側は `$` をスキルの参照として読まない。
 		t.Run("Claude Code の側は $ をスキルの参照として数えない", func(t *testing.T) {
 			t.Parallel()
@@ -303,6 +318,35 @@ func Test_checkTree(t *testing.T) {
 			require.Len(t, findings, 1)
 			assert.Contains(t, findings[0].Message, "`$no-such`")
 		})
+
+		for _, tr := range []tree{claudeTree, codexTree} {
+			t.Run(tr.skillsDir+" の入れ子の文書が、スキルのディレクトリから見た無いパスを名指せば違反にする", func(t *testing.T) {
+				t.Parallel()
+				root := fixture(t, map[string]string{
+					tr.skillsDir + "/commit/SKILL.md":        "`make md-lint`\n",
+					tr.skillsDir + "/commit/references/a.md": "`references/no-such.md`\n",
+				})
+				findings, _, refs, err := checkTree(root, tr, skills, map[string]bool{}, targets)
+				require.NoError(t, err)
+				require.Len(t, findings, 1)
+				assert.Equal(t, tr.skillsDir+"/commit/references/a.md", findings[0].File)
+				assert.Contains(t, findings[0].Message, "存在しないパスを参照しています: `references/no-such.md`")
+				assert.Equal(t, 2, refs)
+			})
+
+			t.Run(tr.skillsDir+" の入れ子の文書が、スキルのディレクトリから見たパスの無い見出しを名指せば違反にする", func(t *testing.T) {
+				t.Parallel()
+				root := fixture(t, map[string]string{
+					tr.skillsDir + "/commit/SKILL.md":        "`make md-lint`\n",
+					tr.skillsDir + "/commit/references/a.md": "`references/b.md` の `## 無い`\n",
+					tr.skillsDir + "/commit/references/b.md": "## 手順\n",
+				})
+				findings, _, _, err := checkTree(root, tr, skills, map[string]bool{}, targets)
+				require.NoError(t, err)
+				require.Len(t, findings, 1)
+				assert.Contains(t, findings[0].Message, "の `## 無い`")
+			})
+		}
 
 		t.Run("文書が1件も無ければ番兵で返す", func(t *testing.T) {
 			t.Parallel()
@@ -1550,4 +1594,28 @@ func Test_literalParent(t *testing.T) {
 			})
 		}
 	})
+}
+
+func Test_skillDir(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		skillsDir string
+		doc       string
+		want      string
+	}{
+		"入れ子の文書はスキルのディレクトリを返す":  {skillsDir: ".claude/skills", doc: ".claude/skills/commit/references/a.md", want: ".claude/skills/commit"},
+		"Codex の側の入れ子の文書も同じに返す": {skillsDir: ".codex/skills", doc: ".codex/skills/commit/prompts/x/y.md", want: ".codex/skills/commit"},
+		"SKILL.md は自分の置き場を返す":   {skillsDir: ".claude/skills", doc: ".claude/skills/commit/SKILL.md", want: ".claude/skills/commit"},
+		"スキルの置き場の直下の文書は空":       {skillsDir: ".claude/skills", doc: ".claude/skills/README.md", want: ""},
+		"スキルの置き場の外の文書は空":        {skillsDir: ".claude/skills", doc: "docs/a/b.md", want: ""},
+		"名前が前方一致するだけの置き場は外":     {skillsDir: ".claude/skills", doc: ".claude/skillsx/commit/a.md", want: ""},
+		"置き場が空なら空":              {skillsDir: "", doc: ".claude/skills/commit/references/a.md", want: ""},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, skillDir(tt.skillsDir, tt.doc))
+		})
+	}
 }
