@@ -716,3 +716,29 @@ func Test_quietAWS(t *testing.T) {
 		assert.Same(t, in, quietAWS("s3api list-objects-v2", in))
 	})
 }
+
+func Test_noStaticCredentials(t *testing.T) {
+	t.Parallel()
+
+	t.Run("静的な資格情報が無ければ通す（AWS_PROFILE は問わない）", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, noStaticCredentials(func(string) string { return "" }))
+	})
+
+	for _, k := range awsenv.StaticCredentials {
+		t.Run(k+" が在れば errStaticCredentials で、名前を出す", func(t *testing.T) {
+			t.Parallel()
+
+			err := noStaticCredentials(func(name string) string {
+				if name == k {
+					return "x"
+				}
+
+				return ""
+			})
+			require.ErrorIs(t, err, errStaticCredentials)
+			assert.Contains(t, err.Error(), k)
+		})
+	}
+}

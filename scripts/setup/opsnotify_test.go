@@ -921,3 +921,48 @@ func Test_requireSameConfiguration(t *testing.T) {
 		assert.Contains(t, err.Error(), "保存した後の構成")
 	})
 }
+
+func Test_readGlobalAlarms(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		notify string
+		want   bool
+	}{{"true", true}, {"false", false}} {
+		t.Run("リテラルの "+tc.notify+" を読む", func(t *testing.T) {
+			t.Parallel()
+
+			files := opsFiles()
+			files[opsEnvPath] = opsEnvMainTF(tc.notify)
+			got, err := readGlobalAlarms(opsOptions(files))
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+
+	t.Run("env の root が無ければ errHCL", func(t *testing.T) {
+		t.Parallel()
+
+		files := opsFiles()
+		delete(files, opsEnvPath)
+		_, err := readGlobalAlarms(opsOptions(files))
+		require.ErrorIs(t, err, errHCL)
+	})
+
+	for name, src := range map[string]string{
+		"入力が無い":      "module \"ops_notification\" {\n  source = \"../../usecases/ops-notification\"\n}\n",
+		"参照":         opsEnvMainTF("local.notify"),
+		"文字列":        opsEnvMainTF("\"true\""),
+		"null":       opsEnvMainTF("null"),
+		"module が無い": "module \"x\" {\n  source = \"../../usecases/x\"\n}\n",
+	} {
+		t.Run(name+"なら errDeclShape", func(t *testing.T) {
+			t.Parallel()
+
+			files := opsFiles()
+			files[opsEnvPath] = src
+			_, err := readGlobalAlarms(opsOptions(files))
+			require.ErrorIs(t, err, errDeclShape)
+		})
+	}
+}

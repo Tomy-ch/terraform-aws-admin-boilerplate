@@ -484,3 +484,260 @@ func Test_parseArgs_retire(t *testing.T) {
 		require.ErrorIs(t, err, errUsage)
 	})
 }
+
+var retireCallerAcct = auditCaller{account: "111111111111", partition: "aws"}
+
+func Test_presence(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "在る", presence(true))
+	assert.Equal(t, "無い", presence(false))
+}
+
+func Test_requireBreakGlass(t *testing.T) {
+	t.Parallel()
+
+	t.Run("そのアカウントの <project>-break-glass のセッションなら通す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, callerResult("111111111111", retireCaller))
+		require.NoError(t, requireBreakGlass(opsOptions(retireFiles()), testClient(f), retireCallerAcct))
+	})
+
+	for name, arn := range map[string]string{
+		"別の role":              roleCaller,
+		"別のアカウントの break-glass": "arn:aws:sts::222222222222:assumed-role/tabp-break-glass/s",
+		"名前の接頭辞だけが合う role":     "arn:aws:sts::111111111111:assumed-role/tabp-break-glass-x/s",
+	} {
+		t.Run(name+"なら errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeAWS(t, callerResult("111111111111", arn))
+			require.ErrorIs(t, requireBreakGlass(opsOptions(retireFiles()), testClient(f), retireCallerAcct), errPrecondition)
+		})
+	}
+
+	t.Run("読めなければ errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{"sts get-caller-identity": fail(t, "An error occurred (ExpiredToken)")})
+		require.ErrorIs(t, requireBreakGlass(opsOptions(retireFiles()), testClient(f), retireCallerAcct), errAWSFailed)
+	})
+}
+
+func Test_requireEnvAccount(t *testing.T) {
+	t.Parallel()
+
+	world := func(t *testing.T, ids string) *fakeAWS {
+		t.Helper()
+
+		return newFakeAWS(t, map[string]awsResult{
+			describeOrg:     ok(`{"Organization":{"Id":"` + auditOrgID + `","MasterAccountId":"` + auditAdmin + `"}}`),
+			accountIDsParam: accountIDsOf(t, ids),
+		})
+	}
+
+	t.Run("env のアカウントが資格情報のアカウントなら通す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, requireEnvAccount(opsOptions(retireFiles()), testClient(world(t, `{"dev":"111111111111"}`)), retireCallerAcct))
+	})
+
+	for name, ids := range map[string]string{"別のアカウント": `{"dev":"222222222222"}`, "env が無い": `{"stg":"111111111111"}`} {
+		t.Run(name+"なら errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, requireEnvAccount(opsOptions(retireFiles()), testClient(world(t, ids)), retireCallerAcct), errPrecondition)
+		})
+	}
+
+	t.Run("組織を読めなければ errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{describeOrg: fail(t, "An error occurred (AccessDeniedException)")})
+		require.ErrorIs(t, requireEnvAccount(opsOptions(retireFiles()), testClient(f), retireCallerAcct), errAWSFailed)
+	})
+}
+
+func Test_requireApplied(t *testing.T) {
+	t.Parallel()
+
+	shape := func(t *testing.T) opsShape {
+		t.Helper()
+
+		s, err := readOpsShape(opsOptions(retireFiles()))
+		require.NoError(t, err)
+
+		return s
+	}
+
+	world := func(t *testing.T, over map[string]awsResult) *fakeAWS {
+		t.Helper()
+
+		cfg := testChatConfig()
+		cfg.SnsTopicArns = []string{opsTopicARN}
+		m := map[string]awsResult{
+			retireGetGroup: fail(t, "An error occurred (ResourceNotFoundException) when calling the GetScheduleGroup operation"),
+			describeChats:  chatsJSON(cfg),
+		}
+		maps.Copy(m, over)
+
+		return newFakeAWS(t, m)
+	}
+
+	t.Run("schedule group が無く、Chatbot が us-east-1 の Topic を購読していなければ通す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, requireApplied(testClient(world(t, nil)), shape(t), opsUSTopicARN))
+	})
+
+	t.Run("schedule group が在れば errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		f := world(t, map[string]awsResult{retireGetGroup: ok(`{"Name":"tabp-dev-ops-us-east-1"}`)})
+		require.ErrorIs(t, requireApplied(testClient(f), shape(t), opsUSTopicARN), errPrecondition)
+	})
+
+	t.Run("schedule group を NotFound のほかで読めなければ errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := world(t, map[string]awsResult{retireGetGroup: fail(t, "An error occurred (AccessDeniedException)")})
+		require.ErrorIs(t, requireApplied(testClient(f), shape(t), opsUSTopicARN), errAWSFailed)
+	})
+
+	t.Run("Chatbot が us-east-1 の Topic を購読していれば errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		f := world(t, map[string]awsResult{describeChats: chatsJSON(testChatConfig())})
+		require.ErrorIs(t, requireApplied(testClient(f), shape(t), opsUSTopicARN), errPrecondition)
+	})
+
+	t.Run("Chatbot の構成の SnsTopicArns が無ければ errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := testChatConfig()
+		cfg.SnsTopicArns = nil
+		f := world(t, map[string]awsResult{describeChats: chatsJSON(cfg)})
+		require.ErrorIs(t, requireApplied(testClient(f), shape(t), opsUSTopicARN), errAWSResponse)
+	})
+}
+
+func Test_usEast1Topic(t *testing.T) {
+	t.Parallel()
+
+	t.Run("在れば、Topic の暗号化の鍵の ARN を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{retireGetTopic: retireTopicJSON(retireKeyARN)})
+		found, key, err := usEast1Topic(testClient(f), opsUSTopicARN)
+		require.NoError(t, err)
+		assert.True(t, found)
+		assert.Equal(t, retireKeyARN, key)
+	})
+
+	t.Run("NotFound なら無い", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{retireGetTopic: fail(t, "An error occurred (NotFound) when calling the GetTopicAttributes operation")})
+		found, key, err := usEast1Topic(testClient(f), opsUSTopicARN)
+		require.NoError(t, err)
+		assert.False(t, found)
+		assert.Empty(t, key)
+	})
+
+	for name, r := range map[string]awsResult{
+		"TopicArn が違う":           ok(`{"Attributes":{"TopicArn":"` + opsTopicARN + `","KmsMasterKeyId":"` + retireKeyARN + `"}}`),
+		"KmsMasterKeyId が無い":     topicAttributes(opsUSTopicARN),
+		"KmsMasterKeyId が alias": retireTopicJSON("alias/x"),
+	} {
+		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeAWS(t, map[string]awsResult{retireGetTopic: r})
+			_, _, err := usEast1Topic(testClient(f), opsUSTopicARN)
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+
+	t.Run("NotFound のほかの失敗は errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{retireGetTopic: fail(t, "An error occurred (AuthorizationError)")})
+		_, _, err := usEast1Topic(testClient(f), opsUSTopicARN)
+		require.ErrorIs(t, err, errAWSFailed)
+	})
+}
+
+func Test_usEast1Key(t *testing.T) {
+	t.Parallel()
+
+	t.Run("alias の参照先の鍵を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{retireDescribe: retireKeyJSON("Enabled", "CUSTOMER")})
+		key, found, err := usEast1Key(testClient(f), retireAlias)
+		require.NoError(t, err)
+		assert.True(t, found)
+		assert.Equal(t, retireKey{id: "k1", arn: retireKeyARN, state: "Enabled"}, key)
+	})
+
+	t.Run("alias が無ければ無い", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{retireDescribe: fail(t, retireNotFoundKM)})
+		_, found, err := usEast1Key(testClient(f), retireAlias)
+		require.NoError(t, err)
+		assert.False(t, found)
+	})
+}
+
+func Test_describeRetireKey(t *testing.T) {
+	t.Parallel()
+
+	byARN := "kms describe-key --key-id " + retireKeyARN
+
+	t.Run("customer managed の鍵を読み、ID・ARN・状態を返す", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{byARN: retireKeyJSON("PendingDeletion", "CUSTOMER")})
+		key, found, err := describeRetireKey(testClient(f), retireKeyARN)
+		require.NoError(t, err)
+		assert.True(t, found)
+		assert.Equal(t, retireKey{id: "k1", arn: retireKeyARN, state: "PendingDeletion"}, key)
+
+		for _, c := range f.calls {
+			assert.Equal(t, "us-east-1", lastRegion(c))
+		}
+	})
+
+	t.Run("NotFound なら無い", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{byARN: fail(t, retireNotFoundKM)})
+		_, found, err := describeRetireKey(testClient(f), retireKeyARN)
+		require.NoError(t, err)
+		assert.False(t, found)
+	})
+
+	for name, r := range map[string]awsResult{
+		"AWS managed の鍵": retireKeyJSON("Enabled", "AWS"),
+		"Arn が無い":        ok(`{"KeyMetadata":{"KeyId":"k1","KeyState":"Enabled","KeyManager":"CUSTOMER"}}`),
+		"状態が無い":          ok(`{"KeyMetadata":{"KeyId":"k1","Arn":"` + retireKeyARN + `","KeyManager":"CUSTOMER"}}`),
+	} {
+		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
+			t.Parallel()
+
+			f := newFakeAWS(t, map[string]awsResult{byARN: r})
+			_, _, err := describeRetireKey(testClient(f), retireKeyARN)
+			require.ErrorIs(t, err, errAWSResponse)
+		})
+	}
+
+	t.Run("NotFound のほかの失敗は errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, map[string]awsResult{byARN: fail(t, "An error occurred (AccessDeniedException)")})
+		_, _, err := describeRetireKey(testClient(f), retireKeyARN)
+		require.ErrorIs(t, err, errAWSFailed)
+	})
+}
