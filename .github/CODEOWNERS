@@ -117,6 +117,10 @@ usecases/*/reference/tests/policy-input.tftest.hcl  @Tomy-ch
 # 同じ検査が導いて求める。起動の定義は Makefile と .makefiles/ の2行で覆い、読み込む定義がその外に無いことも同じ検査が見る。
 Makefile                                   @Tomy-ch
 .makefiles/                                @Tomy-ch
+# 道具のビルド・起動を定めるファイル（go_tool_runner の service とイメージ）。道具の版の mise.toml と、module の解決の
+# scripts/go.mod・scripts/go.sum は上に行があり、同じ検査が対象として求める。
+docker-compose.yaml                        @Tomy-ch
+docker/tools/Dockerfile                    @Tomy-ch
 conftest/hcl/                              @Tomy-ch
 scripts/infra-code-gate/                   @Tomy-ch
 scripts/hcl-input/                         @Tomy-ch
