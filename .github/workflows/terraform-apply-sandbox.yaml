@@ -692,7 +692,7 @@ jobs:
 
   # 同じ head の commit の信頼できる成功を、資格情報を持たずに照合する（ADR-0601 決定4。README.md の「sandbox の apply の job」）。
   sandbox-apply-reuse:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check]
+    needs: [sandbox-source-check]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -1445,7 +1445,7 @@ jobs:
 
   # required の context。apply の job の skip と失敗を、成功と数えさせない（README.md の「sandbox の apply の job」）。
   sandbox-apply:
-    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
+    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15

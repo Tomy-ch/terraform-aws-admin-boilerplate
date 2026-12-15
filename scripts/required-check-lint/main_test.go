@@ -216,7 +216,7 @@ func Test_run(t *testing.T) {
 
 		t.Run("判定の job が apply の job を1つ待たなければ落ちる", func(t *testing.T) {
 			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n", "    needs: [sandbox-apply-reuse, apply-sandbox-workload]\n")
+			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]\n", "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-workload]\n")
 			var out bytes.Buffer
 			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "の needs: に `apply-sandbox-identity` がありません")

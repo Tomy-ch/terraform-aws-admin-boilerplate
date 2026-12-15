@@ -109,7 +109,8 @@ func checkRecordName(job workflow.Job, finding func(int, string, ...any) lintrep
 }
 
 // checkReuseJob は、照合の job の形を検査します。permissions は読み取りだけ（[reusePermissions]）で、environment と
-// skip・失敗の無視を持たず、needs は apply の job の前提の検査の job と同じ集合である。step は、egress が生成した
+// skip・失敗の無視を持たず、needs は apply の job の前提の検査の job のうち出所の検査の job（make deploy-source-check）
+// だけである（ADR-0601 決定4 が照合の前に求めるのは出所の検査。木の検査の成功は、apply の job と判定の job が求める）。step は、egress が生成した
 // bullfrog の三つ組、拒否の2つ、base の commit の checkout、setup-go、go-modules と同じ download、照合の step だけを
 // 置ける。拒否の step は照合の step より前に在る。
 func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
@@ -128,15 +129,15 @@ func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, 
 			findings = append(findings, finding(l, "照合の job %s に %s: を置かないでください", reuse.ID, key))
 		}
 	}
-	var gates []string
+	var sources []string
 	for _, n := range needs(apply) {
 		i := slices.IndexFunc(w.jobs, func(j workflow.Job) bool { return j.ID == n })
-		if i >= 0 && !runsReuse(w.jobs[i]) && !upstreamApply(apply, w.jobs[i]) {
-			gates = append(gates, n)
+		if i >= 0 && !runsReuse(w.jobs[i]) && !upstreamApply(apply, w.jobs[i]) && runsGate(w.jobs[i], sourceGate) {
+			sources = append(sources, n)
 		}
 	}
-	if got, want := slices.Sorted(slices.Values(needs(reuse))), slices.Sorted(slices.Values(gates)); !slices.Equal(got, want) {
-		findings = append(findings, finding(reuse.Number, "照合の job %s の needs は、apply の job の前提の検査の job（%s）と同じにしてください。出所の検査を経ずに照合します", reuse.ID, strings.Join(want, ", ")))
+	if got, want := slices.Sorted(slices.Values(needs(reuse))), slices.Sorted(slices.Values(sources)); len(want) == 0 || !slices.Equal(got, want) {
+		findings = append(findings, finding(reuse.Number, "照合の job %s の needs は、apply の job の前提の検査の job のうち出所の検査の job（%s）だけにしてください。出所の検査を経ずに照合するか、木の検査を照合の前に待ちます", reuse.ID, strings.Join(want, ", ")))
 	}
 	findings = append(findings, checkoutAt(reuse, sandboxBaseSHA, finding)...)
 	findings = append(findings, checkReuseSteps(reuse, w, finding)...)

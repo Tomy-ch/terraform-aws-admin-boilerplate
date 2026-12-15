@@ -146,20 +146,30 @@ func Test_checkReuseJob(t *testing.T) {
 		assert.Empty(t, check(t, sandboxTree()))
 	})
 	for name, c := range map[string]struct{ from, to, want string }{
-		"permissions に id-token を足す":     {"      pull-requests: read\n    outputs:", "      pull-requests: read\n      id-token: write\n    outputs:", "permissions は actions: read・contents: read・deployments: read・pull-requests: read だけ"},
-		"permissions から deployments を外す": {"      deployments: read\n      pull-requests: read\n    outputs:", "      pull-requests: read\n    outputs:", "permissions は"},
-		"permissions を書き込みにする":           {"      pull-requests: read\n    outputs:", "      pull-requests: write\n    outputs:", "permissions は"},
-		"environment を置く":                {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    environment: sandbox-apply\n", "environment: を置かないで"},
-		"if: を置く":                        {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    if: ${{ always() }}\n", "if: を置かないで"},
-		"continue-on-error を置く":          {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    continue-on-error: true\n", "continue-on-error: を置かないで"},
-		"needs から出所の検査を外す":               {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check, ", "  sandbox-apply-reuse:\n    needs: [", "needs は、apply の job の前提の検査の job"},
-		"checkout を head にする":            {"      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n" + sandboxfixture.DownloadStep + "      - name: Check for", "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n" + sandboxfixture.DownloadStep + "      - name: Check for", "ref: ${{ github.event.pull_request.base.sha }} を置いて"},
+		"permissions に id-token を足す":         {"      pull-requests: read\n    outputs:", "      pull-requests: read\n      id-token: write\n    outputs:", "permissions は actions: read・contents: read・deployments: read・pull-requests: read だけ"},
+		"permissions から deployments を外す":     {"      deployments: read\n      pull-requests: read\n    outputs:", "      pull-requests: read\n    outputs:", "permissions は"},
+		"permissions を書き込みにする":               {"      pull-requests: read\n    outputs:", "      pull-requests: write\n    outputs:", "permissions は"},
+		"environment を置く":                    {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    environment: sandbox-apply\n", "environment: を置かないで"},
+		"if: を置く":                            {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    if: ${{ always() }}\n", "if: を置かないで"},
+		"continue-on-error を置く":              {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    continue-on-error: true\n", "continue-on-error: を置かないで"},
+		"needs から出所の検査を外す":                   {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: [sandbox-root-check]", "needs は、apply の job の前提の検査の job のうち出所の検査の job（sandbox-source-check）だけ"},
+		"needs に木の検査を足す":                     {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: [sandbox-source-check, sandbox-layer-check]", "出所の検査の job（sandbox-source-check）だけ"},
+		"needs を空にする":                        {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: []", "出所の検査の job（sandbox-source-check）だけ"},
+		"needs に apply の job の前提でない出所の検査を置く": {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: [sandbox-source-check, unlock-infra-code-gate]", "出所の検査の job（sandbox-source-check）だけ"},
+		"checkout を head にする":                {"      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n" + sandboxfixture.DownloadStep + "      - name: Check for", "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n" + sandboxfixture.DownloadStep + "      - name: Check for", "ref: ${{ github.event.pull_request.base.sha }} を置いて"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
 			t.Parallel()
 			assert.Contains(t, check(t, sandboxSource(t, c.from, c.to)), c.want)
 		})
 	}
+	t.Run("apply の job の前提に出所の検査の job が無ければ、照合の needs が空でも違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+			"    needs: [sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]")
+		src = strings.Replace(src, "  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: []", 1)
+		assert.Contains(t, check(t, src), "出所の検査の job（）だけ")
+	})
 	t.Run("permissions が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxSource(t, "    permissions:\n      contents: read\n      actions: read\n      deployments: read\n      pull-requests: read\n", "")
