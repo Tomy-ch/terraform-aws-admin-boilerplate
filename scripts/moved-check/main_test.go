@@ -116,6 +116,14 @@ func Test_run(t *testing.T) {
 			})
 		}
 
+		t.Run("親が手元に無ければ、archive を起動せずに落とす", func(t *testing.T) {
+			t.Parallel()
+			g := &fakeGit{commit: commitWith(parentSHA)}
+			err := run([]string{"base", "-out", t.TempDir()}, os.Environ(), g.run, io.Discard)
+			require.ErrorIs(t, err, errParent)
+			assert.Equal(t, []string{"cat-file -p HEAD", "cat-file -e " + parentSHA + "^{commit}"}, g.calls)
+		})
+
 		for name, args := range map[string][]string{
 			"引数が無い":             nil,
 			"サブコマンドが違う":         {"head", "-out", "x"},

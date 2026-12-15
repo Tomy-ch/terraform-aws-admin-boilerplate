@@ -37,6 +37,18 @@ func tarOf(t *testing.T, entries ...[2]string) []byte {
 	return b.Bytes()
 }
 
+// withGlobalHeader は、git archive が先頭に置く pax の global header を body の tar の前へ足します。
+func withGlobalHeader(t *testing.T, body []byte) []byte {
+	t.Helper()
+
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	require.NoError(t, w.WriteHeader(&tar.Header{Typeflag: tar.TypeXGlobalHeader, Name: "pax_global_header", PAXRecords: map[string]string{"comment": "0123456789abcdef"}}))
+	require.NoError(t, w.Flush())
+
+	return append(b.Bytes(), body...)
+}
+
 func TestUntar(t *testing.T) {
 	t.Parallel()
 
@@ -52,6 +64,15 @@ func TestUntar(t *testing.T) {
 			assert.Equal(t, "x", string(raw))
 		})
 
+		t.Run("git archive の global header を読み飛ばして、ファイルを置く", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			require.NoError(t, Untar(withGlobalHeader(t, tarOf(t, [2]string{"a.tf", "x"})), dir))
+			got, err := os.ReadFile(filepath.Join(dir, "a.tf"))
+			require.NoError(t, err)
+			assert.Equal(t, "x", string(got))
+		})
+
 		t.Run("親のディレクトリの行が無くても置く", func(t *testing.T) {
 			t.Parallel()
 			dir := t.TempDir()
@@ -64,12 +85,18 @@ func TestUntar(t *testing.T) {
 		t.Parallel()
 
 		for name, data := range map[string]func(t *testing.T) []byte{
-			"外を指す名前":      func(t *testing.T) []byte { return tarOf(t, [2]string{"../x", "y"}) },
-			"絶対パス":        func(t *testing.T) []byte { return tarOf(t, [2]string{"/x", "y"}) },
-			"symlink":     func(t *testing.T) []byte { return tarOf(t, [2]string{"a", "->/etc/passwd"}) },
-			"ファイルが無い":     func(t *testing.T) []byte { return tarOf(t, [2]string{"env/", ""}) },
-			"tar として読めない": func(*testing.T) []byte { return []byte("not a tar") },
-			"同じ名前が2度在る":   func(t *testing.T) []byte { return tarOf(t, [2]string{"a", "x"}, [2]string{"a", "y"}) },
+			"外を指す名前":           func(t *testing.T) []byte { return tarOf(t, [2]string{"../x", "y"}) },
+			"絶対パス":             func(t *testing.T) []byte { return tarOf(t, [2]string{"/x", "y"}) },
+			"symlink":          func(t *testing.T) []byte { return tarOf(t, [2]string{"a", "->/etc/passwd"}) },
+			"ファイルが無い":          func(t *testing.T) []byte { return tarOf(t, [2]string{"env/", ""}) },
+			"tar として読めない":      func(*testing.T) []byte { return []byte("not a tar") },
+			"同じ名前が2度在る":        func(t *testing.T) []byte { return tarOf(t, [2]string{"a", "x"}, [2]string{"a", "y"}) },
+			"global header だけ": func(t *testing.T) []byte { return withGlobalHeader(t, tarOf(t)) },
+			"ファイルの本文が途中で切れている": func(t *testing.T) []byte {
+				full := tarOf(t, [2]string{"a.tf", strings.Repeat("x", 2048)})
+
+				return full[:512+100]
+			},
 		} {
 			t.Run(name+"なら落とす", func(t *testing.T) {
 				t.Parallel()

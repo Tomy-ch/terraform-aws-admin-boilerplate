@@ -20,4 +20,4 @@ moved {
 }
 resource "aws_sqs_queue" "a" {}
 -- head/usecases/w/main.tf --
-resource "aws_sqs_queue" "b" {}
+resource "aws_sqs_queue" "a" {}
