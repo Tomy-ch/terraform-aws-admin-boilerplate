@@ -158,11 +158,13 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 	_, ref, _ := strings.Cut(t.backend, ":")
 	switch backendKind(t.backend) {
 	case "github":
-		return githubReleases(ctx, client, ref)
+		return githubReleases(ctx, client, ref, t.version)
 	case "go":
 		return goModuleReleases(ctx, client, ref)
 	case "npm":
 		return npmReleases(ctx, client, ref)
+	case "core":
+		return coreReleases(ctx, client, ref, t.version)
 	case providerBackend:
 		return registryProviderReleases(ctx, client, ref)
 	default:
@@ -170,32 +172,57 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 	}
 }
 
-func githubReleases(ctx context.Context, client *http.Client, repo string) ([]release, error) {
-	var body []struct {
-		//nolint:tagliatelle // GitHub API の応答フィールド名
-		TagName string `json:"tag_name"`
-		//nolint:tagliatelle // GitHub API の応答フィールド名
-		PublishedAt time.Time `json:"published_at"`
-		Prerelease  bool      `json:"prerelease"`
-		Draft       bool      `json:"draft"`
-	}
-	if err := getJSON(ctx, client, githubAPI+repo+"/releases?per_page=100", &body); err != nil {
-		return nil, err
-	}
+const githubReleasePages = 30
 
-	out := make([]release, 0, len(body))
-	for _, r := range body {
-		if r.Prerelease || r.Draft {
-			continue
+// githubReleases は、いまの版 pinned を含む頁か一覧の終わりまで辿ります。上限の頁までに pinned が無く、次の頁にも
+// 版が在ればエラー。
+func githubReleases(ctx context.Context, client *http.Client, repo, pinned string) ([]release, error) {
+	var out []release
+	for page := 1; ; page++ {
+		var body *[]struct {
+			//nolint:tagliatelle // GitHub API の応答フィールド名
+			TagName string `json:"tag_name"`
+			//nolint:tagliatelle // GitHub API の応答フィールド名
+			PublishedAt time.Time `json:"published_at"`
+			Prerelease  bool      `json:"prerelease"`
+			Draft       bool      `json:"draft"`
 		}
-		v := strings.TrimPrefix(r.TagName, "v")
-		if !stableVersion(v) {
-			continue
+		url := githubAPI + repo + "/releases?per_page=100"
+		if page > 1 {
+			url += "&page=" + strconv.Itoa(page)
 		}
-		out = append(out, release{version: v, at: r.PublishedAt})
-	}
+		if err := getJSON(ctx, client, url, &body); err != nil {
+			return nil, err
+		}
+		if body == nil {
+			return nil, xerrors.Wrap(errMissingTime, repo+" の Release の一覧が null です")
+		}
+		if page > githubReleasePages {
+			if len(*body) == 0 {
+				return out, nil
+			}
 
-	return out, nil
+			return nil, xerrors.Wrapf(errNotFound, "%s の Release の %d 頁までに %s がありません", repo, githubReleasePages, pinned)
+		}
+		found := false
+		for _, r := range *body {
+			if r.Prerelease || r.Draft {
+				continue
+			}
+			v := strings.TrimPrefix(r.TagName, "v")
+			if !stableVersion(v) {
+				continue
+			}
+			if r.PublishedAt.IsZero() {
+				return nil, xerrors.Wrap(errMissingTime, repo+"@"+r.TagName+" の published_at")
+			}
+			found = found || v == pinned
+			out = append(out, release{version: v, at: r.PublishedAt})
+		}
+		if len(*body) < 100 || found {
+			return out, nil
+		}
+	}
 }
 
 // goModuleReleases は module proxy の版一覧を新しい方から maxGoProxyProbes 件だけ日付付きにします（上限の理由は
@@ -421,7 +448,7 @@ func outdatedReport(cands []candidate, now time.Time) string {
 // 失敗させるのは本文と件数を書いた後です —— 何を確認できなかったかは本文が持ちます。
 func reportOutdated(client *http.Client, declared []tool, opt options, now time.Time, launch toolFunc) error {
 	ctx := context.Background()
-	resolved, skipped, err := resolveBackends(ctx, launch, declared)
+	resolved, err := resolveBackends(ctx, launch, declared)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ backend の解決")
 	}
@@ -441,8 +468,8 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		}
 	}
 
-	log.Printf("ℹ️ tool-cooldown outdated: 対象 %d 件 / ランタイム除外 %d 件 / 窓 GitHub %d 日・レジストリ %d 日",
-		len(resolved), len(skipped), releaseWindowDays, registryWindowDays)
+	log.Printf("ℹ️ tool-cooldown outdated: 対象 %d 件 / 窓 リリース %d 日・レジストリ %d 日",
+		len(resolved), releaseWindowDays, registryWindowDays)
 	log.Printf("ℹ️ 今すぐ上げられる %d 件 / 窓待ち %d 件 / 上流を確認できず %d 件", actionable, held, failed)
 
 	if opt.summaryOut != "" {
