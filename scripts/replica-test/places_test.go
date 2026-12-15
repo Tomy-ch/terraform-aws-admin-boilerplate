@@ -1947,7 +1947,6 @@ func Test_job_places(t *testing.T) {
 	})
 }
 
-// onlyAt は、報告がちょうど1つの節を持ち、その節が region の置き場であることを確かめて、その節を返す。
 func onlyAt(t *testing.T, r leftoversReport, region string) placeReport {
 	t.Helper()
 

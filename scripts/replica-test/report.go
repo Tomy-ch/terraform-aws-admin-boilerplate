@@ -22,7 +22,6 @@ type leftoversReport struct {
 	Places []placeReport `json:"places"`
 }
 
-// placeReport は、1つの置き場の、消してよい余剰と、消さない余剰の識別子と理由です。
 type placeReport struct {
 	Region      string       `json:"region"`
 	Leftovers   leftover.Set `json:"leftovers"`
@@ -48,7 +47,6 @@ func (j *job) leftoversReport() error {
 		return err
 	}
 
-	// 報告は、宣言のすべての置き場の列挙と分類で組む。どれかの置き場を読めなければ、報告を書かない。
 	sites, err := j.places(nil, memberVPCs(nil, ""))
 	if err != nil {
 		return err

@@ -1274,8 +1274,8 @@ func (j *job) survey(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site
 	return j.places(rec, vpcs)
 }
 
-// places は、survey の、呼び出し元の role を確かめない列挙です。所有者の手元の報告（leftovers-report）は、引き受けた role の
-// セッションでない profile で起動するので、呼び出し元を sandboxCaller で確かめてからこれを呼ぶ。
+// places は、survey の呼び出し元の確認を除いた列挙です。CI の鍵の列挙は survey を通す。手元の報告では、places を呼ぶ前に
+// sandboxCaller でアカウントを確認する。
 func (j *job) places(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site, error) {
 	var sites []site
 
