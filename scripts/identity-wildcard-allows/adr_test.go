@@ -235,7 +235,7 @@ func Test_s3Order(t *testing.T) {
 
 	multi := d
 	multi.S3ObjectStatements = slices.Clone(d.S3ObjectStatements)
-	for _, a := range []string{`aws_iam_policy.boundary["plan"]`, `module.child["a.b"].aws_iam_policy.boundary["plan-2"]`} {
+	for _, a := range []string{`aws_iam_policy.boundary["plan"]`, `module.child["a].b"].aws_iam_policy.boundary["plan-2"]`} {
 		c := d.S3ObjectStatements[0]
 		c.Address = a
 		multi.S3ObjectStatements = append(multi.S3ObjectStatements, c)
@@ -245,12 +245,12 @@ func Test_s3Order(t *testing.T) {
 		t.Parallel()
 
 		order, err := s3Order([][]string{
-			{"`WritePlanOutput`（`module.child[\"a.b\"].aws_iam_policy.boundary[\"plan-2\"]`・`aws_iam_policy.boundary[\"plan\"]`。`log_archive_account_id` は address でない）", "上限"},
+			{"`WritePlanOutput`（`module.child[\"a].b\"].aws_iam_policy.boundary[\"plan-2\"]`・`aws_iam_policy.boundary[\"plan\"]`。`log_archive_account_id` は address でない）", "上限"},
 			{"`WritePlanOutput`（`aws_iam_role_policy.this[\"plan\"]`）", "理由"},
 		}, multi)
 		require.NoError(t, err)
 		assert.Equal(t, []s3Pair{
-			{address: `module.child["a.b"].aws_iam_policy.boundary["plan-2"]`, sid: "WritePlanOutput"},
+			{address: `module.child["a].b"].aws_iam_policy.boundary["plan-2"]`, sid: "WritePlanOutput"},
 			{address: `aws_iam_policy.boundary["plan"]`, sid: "WritePlanOutput"},
 			{address: `aws_iam_role_policy.this["plan"]`, sid: "WritePlanOutput"},
 		}, order)
@@ -375,6 +375,7 @@ func Test_withoutComboRow(t *testing.T) {
 	t.Run("借りる先を第4列で名指し、その組の Sid だけを名指せば通る。借りる先の無い行は第4列の Action と ARN で通る", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, withoutComboRow("S2", []string{"S2", "`MoveMemberAccounts` の target", "用途", "target。組は G2 の組"}, &g2, d))
+		require.NoError(t, withoutComboRow("S2", []string{"S2", "`MoveMemberAccounts`", "用途", "組は G2 の組。EC2 は行の ID でない"}, &g2, d))
 		require.NoError(t, withoutComboRow("S3", []string{"S3", "`UpdateType`", "用途", "`cloudformation:UpdateStackSet`、`arn:aws:cloudformation:*::type/x`"}, nil, d))
 	})
 
@@ -407,8 +408,9 @@ func Test_rowIDs(t *testing.T) {
 
 	t.Run("前後が英数字でない行の ID を、重ねずに現れた順で返す", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, []string{"S1", "G2"}, rowIDs("組は S1 の組（G2・S1 と同じ。AG10x と xS3 と `aws` は数えない）"))
-		assert.Empty(t, rowIDs("組は表に無い"))
+		d := soundDeclValue(t)
+		assert.Equal(t, []string{"S2", "G2"}, rowIDs("組は S2 の組（G2・S2 と同じ。EC2 と G2x と xS3 と `aws` は数えない）", d))
+		assert.Empty(t, rowIDs("組は表に無い", d))
 	})
 }
 

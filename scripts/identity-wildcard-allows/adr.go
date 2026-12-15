@@ -17,7 +17,7 @@ var (
 	// 英小文字で始まる英数字（`otherSid`）で、`aws` のような小文字だけの語は Sid として読まない。
 	sidTokenRe = regexp.MustCompile("`([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)`")
 	// addressTokenRe は、根拠の表のセルにバッククォートで書いた、github-oidc からの policy の address。
-	addressTokenRe = regexp.MustCompile("`((?:module\\.[A-Za-z0-9_-]+(?:\\[[^\\]`]*\\])?\\.)*aws_iam_(?:role_)?policy\\.[^`]+)`")
+	addressTokenRe = regexp.MustCompile("`((?:module\\.[A-Za-z0-9_-]+(?:\\[(?:\"[^\"`]*\"|[0-9]+)\\])?\\.)*aws_iam_(?:role_)?policy\\.[^`]+)`")
 	// actionTokenRe は、組を持たない例外表の行の第4列に書いた Action の形の語。全体の条件キー（`aws:TagKeys` など）は hasAction が除く。
 	actionTokenRe = regexp.MustCompile("`([a-z0-9-]+):[A-Za-z*]+`")
 	// rowIDRe は、例外表のセルの中の行の ID の形の語。前後が英数字でないことは rowIDs が確かめる。
@@ -304,7 +304,7 @@ func withoutComboRow(id string, cells []string, ref *string, d decl) error {
 		return nil
 	}
 
-	if named := rowIDs(cells[3]); len(named) != 1 || named[0] != *ref {
+	if named := rowIDs(cells[3], d); len(named) != 1 || named[0] != *ref {
 		return xerrors.Wrapf(errEvidence, "例外表の行 %s の第4列が名指す行 %v が、宣言の借りる先 %s だけではありません", id, named, *ref)
 	}
 
@@ -322,8 +322,9 @@ func withoutComboRow(id string, cells []string, ref *string, d decl) error {
 	return nil
 }
 
-// rowIDs は、セルが名指す行の ID を、重ねずに現れた順で返します。
-func rowIDs(cell string) []string {
+// rowIDs は、セルが名指す宣言の行の ID（組を持つ行と持たない行）を、重ねずに現れた順で返します。`EC2` のような
+// 行の ID でない同じ形の語は数えない。
+func rowIDs(cell string, d decl) []string {
 	var ids []string
 
 	alnum := func(i int) bool {
@@ -337,7 +338,11 @@ func rowIDs(cell string) []string {
 	}
 
 	for _, loc := range rowIDRe.FindAllStringIndex(cell, -1) {
-		if id := cell[loc[0]:loc[1]]; !alnum(loc[0]-1) && !alnum(loc[1]) && !slices.Contains(ids, id) {
+		id := cell[loc[0]:loc[1]]
+		_, withCombos := d.ExceptionRows[id]
+		_, without := d.withoutCombos()[id]
+
+		if (withCombos || without) && !alnum(loc[0]-1) && !alnum(loc[1]) && !slices.Contains(ids, id) {
 			ids = append(ids, id)
 		}
 	}
