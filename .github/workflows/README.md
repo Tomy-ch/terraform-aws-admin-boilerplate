@@ -1306,7 +1306,7 @@ GitHub API に問い合わせない —— 問い合わせると、並ぶ Pull R
 `make actions-mise-pin-lint` が、action の版・digest・キャッシュキーの三点の不一致を拒む。mise 自身を
 更新するときは、`mise.toml` の `min_version` を上げて `make pin-mise-resolve` を走らせる —— action と
 `docker/tools/Dockerfile` の版と照合値を書き、宣言とのずれは `make pin-mise-check` が落とす。
-上げた版は `[tools]` の道具と同じく `make tool-cooldown-gate` の窓（GitHub Release の14日）に掛かる。
+上げた版には、`make tool-cooldown-gate` が `github:jdx/mise` の Release の公開時刻に14日の窓を掛ける。
 
 ### Go のモジュールの取得
 
