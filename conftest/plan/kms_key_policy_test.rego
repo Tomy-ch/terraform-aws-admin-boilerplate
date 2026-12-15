@@ -1940,6 +1940,59 @@ test_violation_declared_cross_account_reader_bucket_wide_prefix if {
 	"[PLAN-KMS-12]" in cross_ids([root, s], readers_decl)
 }
 
+# 別のアカウントの role の S3 を経た書き込み（repository-wide/ADR-0301 決定12 の但し書き。modules/kms の CrossAccountRolesViaS3Write）。
+writer_statement := object.union(reader_statement, {
+	"Sid": "CrossAccountRolesViaS3Write0",
+	"Principal": {"AWS": ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"]},
+	"Action": ["kms:Encrypt", "kms:GenerateDataKey"],
+	"Condition": {
+		"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"},
+		"StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/dev/*", [key_account])]},
+	},
+})
+
+writers_decl := {"cross_account_writers": [declared]}
+
+test_pass_declared_cross_account_writer if {
+	count(cross_ids([root, writer_statement], writers_decl)) == 0
+}
+
+# 読み手の宣言は書き手の文を通さない。逆も同じ。
+test_violation_cross_account_writer_not_declared if {
+	every decl in [{}, {"cross_account_writers": []}, {"cross_account_writers": ["module.other.aws_kms_key_policy.this"]}, readers_decl] {
+		"[PLAN-KMS-03]" in cross_ids([root, writer_statement], decl)
+	}
+	"[PLAN-KMS-03]" in cross_ids([root, reader_statement], writers_decl)
+}
+
+test_violation_cross_account_writers_not_array if {
+	"[PLAN-KMS-03]" in cross_ids([root], {"cross_account_writers": declared})
+}
+
+test_violation_declared_cross_account_writer_outside_its_shape if {
+	every s in [
+		object.union(writer_statement, {"Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]}),
+		object.union(writer_statement, {"Action": ["kms:GenerateDataKey"]}),
+		object.union(writer_statement, {"Action": "kms:*"}),
+		object.union(writer_statement, {"Principal": {"AWS": ["arn:aws:iam::222222222222:role/a", "arn:aws:iam::222222222222:role/b"]}}),
+		object.union(writer_statement, {"Principal": {"AWS": "arn:aws:iam::222222222222:role/*"}}),
+		object.union(writer_statement, {"Principal": {"AWS": "arn:aws:iam::222222222222:user/u"}}),
+		object.union(writer_statement, {"Principal": {"AWS": "arn:aws-cn:iam::222222222222:role/tabp-dev-ci-ops"}}),
+		object.union(writer_statement, {"Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/x"}),
+		object.union(object.remove(writer_statement, ["Condition"]), {"Condition": {"StringLike": writer_statement.Condition.StringLike}}),
+		object.union(object.remove(writer_statement, ["Condition"]), {"Condition": {"StringEquals": {"kms:ViaService": "sns.ap-northeast-1.amazonaws.com"}, "StringLike": writer_statement.Condition.StringLike}}),
+		object.union(writer_statement, {"NotAction": "kms:Decrypt"}),
+	] {
+		"[PLAN-KMS-03]" in cross_ids([root, s], writers_decl)
+	}
+}
+
+# 例外は 03 だけで、object の値は 12 が見る。
+test_violation_declared_cross_account_writer_foreign_object if {
+	s := object.union(writer_statement, {"Condition": {"StringEquals": writer_statement.Condition.StringEquals, "StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::tabp-x-222222222222-ap-northeast-1-an/dev/*"]}}})
+	"[PLAN-KMS-12]" in cross_ids([root, s], writers_decl)
+}
+
 # 区別のための対: 宣言の外の Key Policy では、同じ文の接頭辞も 12 で落ちる。
 test_violation_reader_prefix_outside_declaration if {
 	"[PLAN-KMS-12]" in cross_ids([root, reader_statement], {})
