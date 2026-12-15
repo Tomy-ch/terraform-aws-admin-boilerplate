@@ -2531,3 +2531,35 @@ func Test_scheduledTriggerFindings(t *testing.T) {
 		})
 	})
 }
+
+func Test_dailySchedule(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		src  string
+		want bool
+	}{
+		"1日1回の cron がちょうど1つなら真": {src: "- cron: '7 3 * * *'\n", want: true},
+		"境界の 0 0 と 59 23 は真":    {src: "- cron: '59 23 * * *'\n", want: true},
+		"引用符なしでも真":              {src: "- cron: 0 0 * * *\n", want: true},
+		"日を指定した cron は偽":        {src: "- cron: '7 3 1 * *'\n", want: false},
+		"分が範囲の外なら偽":             {src: "- cron: '60 3 * * *'\n", want: false},
+		"時が範囲の外なら偽":             {src: "- cron: '7 24 * * *'\n", want: false},
+		"cron が2つなら偽":           {src: "- cron: '7 3 * * *'\n- cron: '7 15 * * *'\n", want: false},
+		"空の列なら偽":                {src: "[]\n", want: false},
+		"マッピングなら偽":              {src: "cron: '7 3 * * *'\n", want: false},
+		"要素が cron 以外の鍵も持てば偽":    {src: "- cron: '7 3 * * *'\n  timezone: x\n", want: false},
+		"要素の鍵が cron でなければ偽":     {src: "- at: '7 3 * * *'\n", want: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, dailySchedule(yamlNode(t, tt.src)))
+		})
+	}
+
+	t.Run("値が無ければ偽", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, dailySchedule(nil))
+	})
+}
