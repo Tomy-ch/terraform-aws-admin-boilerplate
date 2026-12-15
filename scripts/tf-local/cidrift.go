@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -386,9 +387,11 @@ func ciRunDrift(s *ciState, d deps) error {
 }
 
 type resourceDrift struct {
-	Address string `json:"address"`
-	Type    string `json:"type"`
-	Change  *struct {
+	Address       string `json:"address"`
+	ModuleAddress string `json:"module_address"`
+	Mode          string `json:"mode"`
+	Type          string `json:"type"`
+	Change        *struct {
 		Actions []string        `json:"actions"`
 		Before  json.RawMessage `json:"before"`
 		After   json.RawMessage `json:"after"`
@@ -398,11 +401,16 @@ type resourceDrift struct {
 // driftItems は、plan の JSON の resource_drift（前回の state と、refresh した実態の差）を項目にします。update の
 // 項目のうち、変わった最上位の属性が1つ以上あり、そのすべてが owned の組（resource type と属性）であるものだけを外す。
 // 削除（after が null）・置換・作成と、変わった属性を読めない update は外さない。no-op は変化ではないので数えない。
-// 値は比べるだけで項目に入れない。
+// role の写しの古さ（roleCopyStale）も外す（ADR-0601 決定12）。値は比べるだけで項目に入れない。
 func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 	var p struct {
 		FormatVersion string          `json:"format_version"`
 		ResourceDrift []resourceDrift `json:"resource_drift"`
+		PriorState    *struct {
+			Values struct {
+				RootModule driftStateModule `json:"root_module"`
+			} `json:"values"`
+		} `json:"prior_state"`
 	}
 	if err := json.Unmarshal(data, &p); err != nil {
 		return nil, errDriftJSON
@@ -410,6 +418,10 @@ func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 	// resource_drift の形は major の版が決める。読み方を確かめていない major は、0件と読まずに失敗する。
 	if major, _, _ := strings.Cut(p.FormatVersion, "."); major != "1" {
 		return nil, xerrors.Wrapf(errDriftJSON, "format_version %q は major が 1 ではありません", p.FormatVersion)
+	}
+	var children roleChildren
+	if p.PriorState != nil {
+		children = collectRoleChildren(p.PriorState.Values.RootModule)
 	}
 	var out []driftItem
 	for _, r := range p.ResourceDrift {
@@ -432,6 +444,9 @@ func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 			if len(attrs) > 0 && !slices.ContainsFunc(attrs, func(a string) bool { return !owned.Has(r.Type, a) }) {
 				continue
 			}
+			if roleCopyStale(r, attrs, children) {
+				continue
+			}
 			// schema の属性の名前の形でない key は伏せる。
 			for _, a := range attrs {
 				if !attrPattern.MatchString(a) {
@@ -444,6 +459,121 @@ func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 	}
 
 	return out, nil
+}
+
+type driftStateModule struct {
+	Address   string `json:"address"`
+	Resources []struct {
+		Mode   string         `json:"mode"`
+		Type   string         `json:"type"`
+		Values map[string]any `json:"values"`
+	} `json:"resources"`
+	ChildModules []driftStateModule `json:"child_modules"`
+}
+
+// roleKey は、module の address（root は空）と role の名前の組です。
+type roleKey struct {
+	Module string
+	Role   string
+}
+
+// roleChildSet は、1つの role の inline policy（名前から正規化した本文）と付与の ARN です。Broken は、読めない形の子が
+// あったことで、そのとき写しの古さとは決めない。
+type roleChildSet struct {
+	Inline   map[string]string
+	Attached map[string]bool
+	Broken   bool
+}
+
+type roleChildren map[roleKey]*roleChildSet
+
+// collectRoleChildren は、refresh した state（plan の prior_state）の、管理下の inline policy と付与を、module と role の
+// 名前ごとに集めます。
+func collectRoleChildren(m driftStateModule) roleChildren {
+	out := roleChildren{}
+	var walk func(m driftStateModule)
+	walk = func(m driftStateModule) {
+		for _, r := range m.Resources {
+			if r.Mode != "managed" || (r.Type != inlinePolicyType && r.Type != attachmentType) {
+				continue
+			}
+			role, _ := r.Values["role"].(string)
+			set := out.at(roleKey{Module: m.Address, Role: role})
+			if role == "" {
+				set.Broken = true
+				continue
+			}
+			if r.Type == attachmentType {
+				arn, ok := r.Values["policy_arn"].(string)
+				if !ok || arn == "" {
+					set.Broken = true
+				}
+				set.Attached[arn] = true
+				continue
+			}
+			name, okName := r.Values["name"].(string)
+			doc, okDoc := r.Values["policy"].(string)
+			if _, dup := set.Inline[name]; !okName || !okDoc || name == "" || dup || !retryJSONObject(doc) {
+				set.Broken = true
+				continue
+			}
+			set.Inline[name] = canonicalJSON(doc)
+		}
+		for _, c := range m.ChildModules {
+			walk(c)
+		}
+	}
+	walk(m)
+
+	return out
+}
+
+func (c roleChildren) at(k roleKey) *roleChildSet {
+	if c[k] == nil {
+		c[k] = &roleChildSet{Inline: map[string]string{}, Attached: map[string]bool{}}
+	}
+
+	return c[k]
+}
+
+// roleCopyStale は、drift の r が、role（aws_iam_role）の inline_policy と managed_policy_arns だけの update で、変わった
+// それぞれの refresh した値が、同じ module の同じ名前の role の inline policy と付与の集合（children）にちょうど一致するか
+// を返します。一致すれば、Terraform 自身の写しが古いだけの差である（ADR-0601 決定12）。実態の変化は子の resource の側の
+// 差に残る。
+func roleCopyStale(r resourceDrift, attrs []string, children roleChildren) bool {
+	if r.Mode != "managed" || r.Type != roleType || len(attrs) == 0 {
+		return false
+	}
+	var before, after map[string]any
+	if json.Unmarshal(r.Change.Before, &before) != nil || json.Unmarshal(r.Change.After, &after) != nil {
+		return false
+	}
+	role, _ := after["name"].(string)
+	if role == "" || before["name"] != role {
+		return false
+	}
+	set := children[roleKey{Module: r.ModuleAddress, Role: role}]
+	if set == nil || set.Broken {
+		return false
+	}
+	for _, a := range attrs {
+		switch a {
+		case "inline_policy":
+			got, ok := retryInlineEntries(after[a])
+			if !ok || !maps.Equal(got, set.Inline) {
+				return false
+			}
+		case "managed_policy_arns":
+			got, ok := retryStringSet(after[a])
+			if !ok || !maps.Equal(got, set.Attached) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+
+	return true
 }
 
 // changedAttrs は、before と after の最上位の key のうち、値が違うものを名前の順で返します。どちらかが object で

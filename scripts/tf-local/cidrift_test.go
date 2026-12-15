@@ -38,6 +38,38 @@ func drifted(address, typ, actions, before, after string) string {
 	return `{"address":"` + address + `","type":"` + typ + `","change":{"actions":[` + actions + `],"before":` + before + `,"after":` + after + `}}`
 }
 
+// roleDriftPlan は、resource_drift の drift と、refresh した state の root と module.hb の resource（JSON の配列の中身）を持つ
+// plan を組む。
+func roleDriftPlan(drift, root, hb string) string {
+	return `{"format_version":"1.2","resource_drift":[` + drift + `],"prior_state":{"values":{"root_module":{"resources":[` + root +
+		`],"child_modules":[{"address":"module.hb","resources":[` + hb + `]}]}}}}`
+}
+
+// roleDrift は、module（root は空）の role の update の drift。before と after は JSON の object。
+func roleDrift(module, before, after string) string {
+	address := "aws_iam_role.this"
+	if module != "" {
+		address = module + "." + address
+	}
+	return `{"address":"` + address + `","module_address":"` + module + `","mode":"managed","type":"aws_iam_role","change":{"actions":["update"],"before":` +
+		before + `,"after":` + after + `}}`
+}
+
+// inlineChild は、role の inline policy の state。policy は JSON の文字列の中身（引用符を escape したもの）。
+func inlineChild(role, name, policy string) string {
+	return `{"mode":"managed","type":"aws_iam_role_policy","values":{"role":"` + role + `","name":"` + name + `","policy":"` + policy + `"}}`
+}
+
+// attachChild は、role への付与の state。
+func attachChild(role, arn string) string {
+	return `{"mode":"managed","type":"aws_iam_role_policy_attachment","values":{"role":"` + role + `","policy_arn":"` + arn + `"}}`
+}
+
+// roleState は、名前 r の role の inline_policy と managed_policy_arns の値（JSON）を持つ object。
+func roleState(name, inline, arns string) string {
+	return `{"name":"` + name + `","inline_policy":` + inline + `,"managed_policy_arns":` + arns + `}`
+}
+
 // driftMakefile は、roots（<env>-<root>）の drift の入口を持つ ci.mk を組む。
 func driftMakefile(roots ...string) string {
 	var b strings.Builder
@@ -740,6 +772,112 @@ func Test_driftItems(t *testing.T) {
 		})
 	})
 
+	t.Run("role の写しの古さ", func(t *testing.T) {
+		t.Parallel()
+
+		oldInline := `[{"name":"publish","policy":"{\"a\":1}"}]`
+		newInline := `[{"name":"publish","policy":"{\"b\": 2, \"a\": [1]}"}]`
+		publish := inlineChild("r", "publish", `{\"a\":[1],\"b\":2}`)
+		plan := func(t *testing.T, in string) []driftItem {
+			t.Helper()
+			got, err := driftItems([]byte(in), owned)
+			require.NoError(t, err)
+			return got
+		}
+		stale := func(attrs ...string) []driftItem {
+			return []driftItem{{Op: "update", Address: "module.hb.aws_iam_role.this", Attrs: attrs}}
+		}
+
+		t.Run("inline_policy が同じ module の inline policy の集合と JSON として一致すれば外す", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, plan(t, roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), "", publish)))
+		})
+
+		t.Run("managed_policy_arns が同じ module の付与の集合と一致すれば外す", func(t *testing.T) {
+			t.Parallel()
+			got := plan(t, roleDriftPlan(roleDrift("module.hb", roleState("r", `null`, `["arn:p1"]`), roleState("r", `null`, `["arn:p2","arn:p1"]`)), "",
+				attachChild("r", "arn:p1")+","+attachChild("r", "arn:p2")))
+			assert.Empty(t, got)
+		})
+
+		t.Run("両方が変わり、両方が一致すれば外す", func(t *testing.T) {
+			t.Parallel()
+			got := plan(t, roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `["arn:p1"]`)), "",
+				publish+","+attachChild("r", "arn:p1")))
+			assert.Empty(t, got)
+		})
+
+		t.Run("root の role は root の子の集合と照らす", func(t *testing.T) {
+			t.Parallel()
+			got := plan(t, roleDriftPlan(roleDrift("", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), publish, ""))
+			assert.Empty(t, got)
+		})
+
+		t.Run("role を外しても、子と一覧を排他的に持つ resource の側の drift は残す", func(t *testing.T) {
+			t.Parallel()
+			child := `{"address":"module.hb.aws_iam_role_policy.this","module_address":"module.hb","mode":"managed","type":"aws_iam_role_policy","change":{"actions":["update"],"before":{"policy":"{}"},"after":{"policy":"{\"a\":1}"}}}`
+			exclusive := `{"address":"module.hb.aws_iam_role_policies_exclusive.this","module_address":"module.hb","mode":"managed","type":"aws_iam_role_policies_exclusive","change":{"actions":["update"],"before":{"policy_names":["publish"]},"after":{"policy_names":["publish","x"]}}}`
+			got := plan(t, roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`))+","+child+","+exclusive, "", publish))
+			assert.Equal(t, []driftItem{
+				{Op: "update", Address: "module.hb.aws_iam_role_policy.this", Attrs: []string{"policy"}},
+				{Op: "update", Address: "module.hb.aws_iam_role_policies_exclusive.this", Attrs: []string{"policy_names"}},
+			}, got)
+		})
+
+		for name, c := range map[string]struct {
+			in   string
+			want []driftItem
+		}{
+			"prior_state が無い": {
+				driftPlan("", roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`))), stale("inline_policy"),
+			},
+			"inline policy が state に無い": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), "", ""), stale("inline_policy"),
+			},
+			"本文が違う": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), "", inlineChild("r", "publish", `{\"a\":1}`)),
+				stale("inline_policy"),
+			},
+			"refresh した値に、state に無い inline policy が在る": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", `[{"name":"publish","policy":"{\"a\":[1],\"b\":2}"},{"name":"x","policy":"{}"}]`, `[]`)), "", publish),
+				stale("inline_policy"),
+			},
+			"refresh した値に、state の inline policy が欠ける": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), "", publish+","+inlineChild("r", "other", `{}`)),
+				stale("inline_policy"),
+			},
+			"ほかの属性が混ざる": {
+				roleDriftPlan(roleDrift("module.hb", `{"name":"r","inline_policy":null,"assume_role_policy":"{}"}`, `{"name":"r","inline_policy":`+newInline+`,"assume_role_policy":"{\"x\":1}"}`), "", publish),
+				stale("assume_role_policy", "inline_policy"),
+			},
+			"子が別の module に在る": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), publish, ""), stale("inline_policy"),
+			},
+			"子が別の role のもの": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), "", inlineChild("q", "publish", `{\"a\":[1],\"b\":2}`)),
+				stale("inline_policy"),
+			},
+			"子の本文が JSON でない": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), "", publish+","+inlineChild("r", "bad", `x`)),
+				stale("inline_policy"),
+			},
+			"付与の ARN が state に無い": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", `null`, `[]`), roleState("r", `null`, `["arn:p1","arn:x"]`)), "", attachChild("r", "arn:p1")),
+				stale("managed_policy_arns"),
+			},
+			"子が data source": {
+				roleDriftPlan(roleDrift("module.hb", roleState("r", oldInline, `[]`), roleState("r", newInline, `[]`)), "",
+					`{"mode":"data","type":"aws_iam_role_policy","values":{"role":"r","name":"publish","policy":"{\"a\":[1],\"b\":2}"}}`),
+				stale("inline_policy"),
+			},
+		} {
+			t.Run(name+"なら外さない", func(t *testing.T) {
+				t.Parallel()
+				assert.Equal(t, c.want, plan(t, c.in))
+			})
+		}
+	})
+
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -1422,4 +1560,111 @@ func Test_reportSummary(t *testing.T) {
 			assert.Equal(t, "- admin-identity: drift（2 件）\n- admin-workload: failure（drift-target-admin）\n- security-identity: unpromoted\n\n昇格の前の root: 1 件\n\nissue: keep、通知: failure、通知の後の issue: 書かない\n", got)
 		})
 	})
+}
+
+func Test_collectRoleChildren(t *testing.T) {
+	t.Parallel()
+
+	read := func(t *testing.T, root, hb string) roleChildren {
+		t.Helper()
+		var m driftStateModule
+		require.NoError(t, json.Unmarshal([]byte(`{"resources":[`+root+`],"child_modules":[{"address":"module.hb","resources":[`+hb+`]}]}`), &m))
+		return collectRoleChildren(m)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("module と role の名前ごとに、正規化した本文と付与の ARN を集める", func(t *testing.T) {
+			t.Parallel()
+			got := read(t, inlineChild("r", "a", `{\"y\": 1, \"x\": 2}`), inlineChild("r", "a", `{}`)+","+attachChild("r", "arn:p")+","+attachChild("q", "arn:q"))
+			assert.Equal(t, roleChildren{
+				{Module: "", Role: "r"}:          {Inline: map[string]string{"a": `{"x":2,"y":1}`}, Attached: map[string]bool{}},
+				{Module: "module.hb", Role: "r"}: {Inline: map[string]string{"a": "{}"}, Attached: map[string]bool{"arn:p": true}},
+				{Module: "module.hb", Role: "q"}: {Inline: map[string]string{}, Attached: map[string]bool{"arn:q": true}},
+			}, got)
+		})
+
+		t.Run("data source とほかの type は集めない", func(t *testing.T) {
+			t.Parallel()
+			got := read(t, `{"mode":"data","type":"aws_iam_role_policy","values":{"role":"r","name":"a","policy":"{}"}}`,
+				`{"mode":"managed","type":"aws_iam_role","values":{"name":"r"}}`)
+			assert.Empty(t, got)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, hb := range map[string]string{
+			"inline policy の role が無い": `{"mode":"managed","type":"aws_iam_role_policy","values":{"name":"a","policy":"{}"}}`,
+			"付与の ARN が空":               attachChild("r", ""),
+			"inline policy の名前が重複する":   inlineChild("r", "a", `{}`) + "," + inlineChild("r", "a", `{}`),
+			"本文が JSON の object でない":    inlineChild("r", "a", `[]`),
+			"名前が無い":                    `{"mode":"managed","type":"aws_iam_role_policy","values":{"role":"r","policy":"{}"}}`,
+		} {
+			t.Run(name+"なら、その組を読めない形とする", func(t *testing.T) {
+				t.Parallel()
+				got := read(t, "", hb)
+				require.Len(t, got, 1)
+				for _, set := range got {
+					assert.True(t, set.Broken)
+				}
+			})
+		}
+	})
+}
+
+func Test_roleChildren_at(t *testing.T) {
+	t.Parallel()
+
+	t.Run("無い組は空の集合を作り、在る組は同じものを返す", func(t *testing.T) {
+		t.Parallel()
+		c := roleChildren{}
+		k := roleKey{Module: "module.hb", Role: "r"}
+		first := c.at(k)
+		assert.Equal(t, &roleChildSet{Inline: map[string]string{}, Attached: map[string]bool{}}, first)
+		first.Attached["arn:p"] = true
+		assert.Same(t, first, c.at(k))
+		assert.Len(t, c, 1)
+	})
+}
+
+func Test_roleCopyStale(t *testing.T) {
+	t.Parallel()
+
+	children := roleChildren{{Module: "module.hb", Role: "r"}: {Inline: map[string]string{"a": "{}"}, Attached: map[string]bool{}}}
+	drift := func(t *testing.T, raw string) resourceDrift {
+		t.Helper()
+		var r resourceDrift
+		require.NoError(t, json.Unmarshal([]byte(raw), &r))
+		return r
+	}
+	ok := roleDrift("module.hb", roleState("r", `null`, `[]`), roleState("r", `[{"name":"a","policy":"{}"}]`, `[]`))
+
+	t.Run("inline_policy が子の集合とちょうど一致すれば真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, roleCopyStale(drift(t, ok), []string{"inline_policy"}, children))
+	})
+
+	for name, c := range map[string]struct {
+		raw      string
+		attrs    []string
+		children roleChildren
+	}{
+		"変わった属性が無い":                  {ok, nil, children},
+		"inline_policy と別の属性":        {ok, []string{"inline_policy", "tags"}, children},
+		"role でない type":              {strings.Replace(ok, `"aws_iam_role"`, `"aws_iam_user"`, 1), []string{"inline_policy"}, children},
+		"data source":                {strings.Replace(ok, `"managed"`, `"data"`, 1), []string{"inline_policy"}, children},
+		"role の名前が変わった":              {roleDrift("module.hb", roleState("x", `null`, `[]`), roleState("r", `[{"name":"a","policy":"{}"}]`, `[]`)), []string{"inline_policy", "name"}, children},
+		"after に名前が無い":               {roleDrift("module.hb", `{"inline_policy":null}`, `{"inline_policy":[]}`), []string{"inline_policy"}, children},
+		"子の集合が読めない形":                 {ok, []string{"inline_policy"}, roleChildren{{Module: "module.hb", Role: "r"}: {Inline: map[string]string{"a": "{}"}, Attached: map[string]bool{}, Broken: true}}},
+		"inline_policy が読めない形":       {roleDrift("module.hb", roleState("r", `null`, `[]`), roleState("r", `"x"`, `[]`)), []string{"inline_policy"}, children},
+		"managed_policy_arns が読めない形": {roleDrift("module.hb", roleState("r", `null`, `[]`), roleState("r", `null`, `[1]`)), []string{"managed_policy_arns"}, children},
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+			assert.False(t, roleCopyStale(drift(t, c.raw), c.attrs, c.children))
+		})
+	}
 }
