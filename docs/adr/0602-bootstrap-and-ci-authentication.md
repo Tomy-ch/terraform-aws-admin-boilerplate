@@ -218,8 +218,8 @@ CI の権限については循環の性質が異なる。backend さえあれば
       解除の role を assume する job の起動条件は、手動の起動だけとする。lock を残す job（ADR-0604 決定8）の起動条件は、手動の起動だけとする。いずれの手動の起動も ref や commit を
       入力に取らず、起動したブランチの最新の commit だけを対象とする。environment は同じ ref から起動された
       event を区別しないためである。sandbox の apply の role を assume する job の起動条件は、Pull Request
-      だけとする。手動の起動を持たない。検証の role を assume する job の起動条件は、schedule と入力の無い手動の
-      起動だけとし、デフォルトブランチ以外からの起動を、資格情報を取る前に失敗させる。掃除の role を assume する job は、
+      だけとする。手動の起動を持たない。検証の role を assume する job の起動条件は、デフォルトブランチへの push と入力の無い
+      手動の起動だけとし、デフォルトブランチ以外からの起動を、資格情報を取る前に失敗させる。掃除の role を assume する job は、
       検証の role の job と同じ workflow の中で、その workflow のすべての検証の job の後に走る。検証の job が失敗しても
       走るが、資格情報より前の検出の job が成功したときに限る。起動条件は検証の role の job と同じとし、environment は
       保護ブランチを許す。
@@ -338,7 +338,7 @@ plan の role は変更系の権限を一切持たずに済む。ただし plan 
 - Policy Test: lock の解除の role の Allow が、対応する root の lock file の一覧・読み取り・削除に限られ、その復号を Key Policy が同じ lock file の object に限って許すこと（決定13）
 - Policy Test（apply-identity の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: apply-identity の role の、plan の出力の置き場の object に届く Allow が、plan の role が書けない key への `s3:PutObject` だけであること（決定13）
 - Policy Test（apply の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: reference の plan で、apply の role が、bootstrap の構成物（決定1）のうち state の鍵・出力の鍵とそれぞれの alias を除く resource の ARN ごとに読み取り以外の Action を、state Bucket のすべての object の版の削除を、state の鍵と出力の鍵の Key Policy がアカウントへ委任する Action を、条件なしで拒まれること。bootstrap の構成物を持つ use-case の下の resource が、宣言ですべて分類されていること（決定13）
-- Static Analysis（`make oidc-job-lint`）: 検証の role を assume する job が、apply 系の job と異なる role と `environment` を宣言し、起動が schedule と入力の無い手動の起動だけで、デフォルトブランチ以外からの起動を資格情報を取る前に失敗させること（決定13-14）
+- Static Analysis（`make oidc-job-lint`）: 検証の role を assume する job が、apply 系の job と異なる role と `environment` を宣言し、起動がデフォルトブランチへの push（線の branches だけ）と入力の無い手動の起動だけで、デフォルトブランチ以外からの起動を資格情報を取る前に失敗させること（決定13-14）
 - Policy Test（検証の role の権限の与え方を持つ use-case の Policy Test。検査の形はその use-case の ADR が持つ）: 検証の role と、1つしか置けない設定を作って消す検証の role が、常駐の名前の接頭辞を持つ S3 の Bucket と IAM の role と policy と、その接頭辞の alias の付け外しを条件なしの Deny で、その alias を持つ鍵の管理を `kms:ResourceAliases` の条件の Deny で拒まれること（決定13）。Deny が実際の要求で効くことは、検証の role について、検証の driver の否定の確認が実物で見る
 - Static Analysis: apply の role を assume する job の起動条件が、デプロイブランチへの push と手動の起動に限られ、手動の起動が ref や commit を入力に取らないこと。lock を残す job の起動が、入力の無い手動の起動だけであること（決定13-14）
 - Static Analysis: plan の role を assume する job が、fork からの Pull Request で assume の前に失敗する条件を持つこと（決定14）

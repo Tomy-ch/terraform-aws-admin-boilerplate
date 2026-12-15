@@ -164,7 +164,7 @@ GuardDuty の finding の通知の実環境テスト（Integration Test）は、
 - メンバーのアカウントの finding が、委任管理者の event bus に出て通知されること
 - EventBridge が、顧客管理の鍵の dead-letter queue へ実際に書けること
 - 写した Topic Policy・Key Policy と、security の実体の差。写しと元の module の一致は mock の test が見るが、実体（ops-notification の Topic は送り手が4つで、心拍の role の文を持ち、dead-letter queue の鍵は読み手の permission set の文を持ちうる）とは比べない
-- 検証の job が Release の契機で走ること。job は schedule と手動の起動だけで走る（#816）
+- 検証の job が Release の契機で走ること。job は宣言か依存の変わった push と手動の起動だけで走る（#816）
 
 mock では検出できない故障モード:
 

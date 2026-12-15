@@ -20,7 +20,7 @@
   を決定20 の一覧に限る HCL の検査、発火側の role の PassRole と Service の更新の Policy Test、元にする revision の
   Contract Test は未作成である。決定20 の一覧を使う最初のユースケースを足す変更が作る
 - Release の契機の実環境テスト（[0401](docs/adr/0401-testing-policy.md) 決定8）—— 実環境テストの複製のテストは、どのユースケースのものも
-  `terraform-test-sandbox.yaml` の schedule と手動の起動だけで走り、Release の契機からは走らない（#816）
+  `terraform-test-sandbox.yaml` の push（宣言か依存の変わった use case）と手動の起動だけで走り、Release の契機からは走らない（#816）
 - サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、
   [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しと、
   それを dev・stg・prd・sandbox の identity root だけに置く検査と、決定8 の parameter は未作成である。払い出しを置く変更が作る。決定7 の設定と確認の
