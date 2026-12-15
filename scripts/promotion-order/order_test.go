@@ -152,6 +152,86 @@ func Test_result_with(t *testing.T) {
 	})
 }
 
+func Test_failedOrRerun(t *testing.T) {
+	t.Parallel()
+
+	failedWorld := func() *world {
+		w := okWorld()
+		w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 2, status: "completed", identity: "success", workload: "failure"}}
+		return w
+	}
+	at := ghactions.Apply{RunID: 500, Attempt: 2, HeadSHA: devTip, Completed: true}
+	base := result{predecessor: devPred(), tip: devTip}
+
+	t.Run("失敗した attempt が今も唯一の run の最新なら failed", func(t *testing.T) {
+		t.Parallel()
+		got := failedOrRerun(failedWorld().api(), base, at)
+		assert.Equal(t, stateFailed, got.state)
+		assert.Equal(t, int64(500), got.run)
+		assert.Equal(t, 2, got.attempt)
+	})
+
+	t.Run("再実行が始まっていれば running", func(t *testing.T) {
+		t.Parallel()
+		w := failedWorld()
+		w.rerun("develop", devTip, 3, "queued")
+		assert.Equal(t, stateRunning, failedOrRerun(w.api(), base, at).state)
+	})
+
+	t.Run("run が2件なら unknown", func(t *testing.T) {
+		t.Parallel()
+		w := failedWorld()
+		w.applies["develop/"+devTip] = append(w.applies["develop/"+devTip], run1{id: 501, attempt: 1, status: "completed"})
+		assert.Equal(t, stateUnknown, failedOrRerun(w.api(), base, at).state)
+	})
+
+	t.Run("run が0件なら unknown", func(t *testing.T) {
+		t.Parallel()
+		w := failedWorld()
+		w.applies["develop/"+devTip] = []run1{}
+		assert.Equal(t, stateUnknown, failedOrRerun(w.api(), base, at).state)
+	})
+
+	t.Run("別の head の run を返せば unknown", func(t *testing.T) {
+		t.Parallel()
+		w := failedWorld()
+		w.rowHead = map[int]string{1: otherSHA}
+		assert.Equal(t, stateUnknown, failedOrRerun(w.api(), base, at).state)
+	})
+
+	t.Run("run の一覧を読めなければ unknown", func(t *testing.T) {
+		t.Parallel()
+		w := failedWorld()
+		w.broken["/actions/workflows/"] = true
+		assert.Equal(t, stateUnknown, failedOrRerun(w.api(), base, at).state)
+	})
+
+	t.Run("judge で失敗を読んだ直後に再実行が始まれば running（verdict を stop にしない）", func(t *testing.T) {
+		t.Parallel()
+		w := failedWorld()
+		w.onJobs = func(w *world) {
+			if w.jobReads == 2 {
+				w.rerun("develop", devTip, 3, "queued")
+			}
+		}
+		assert.Equal(t, stateRunning, judge(w.api(), devPred(), headSHA, treeSHA).state)
+	})
+
+	t.Run("confirm で失敗を読んだ直後に再実行が始まれば running", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		r := judge(w.api(), devPred(), headSHA, treeSHA)
+		require.Equal(t, stateOK, r.state)
+		w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 2, status: "completed", identity: "success", workload: "failure"}}
+		w.onJobs = func(w *world) {
+			if w.jobReads == 4 {
+				w.rerun("develop", devTip, 3, "queued")
+			}
+		}
+		assert.Equal(t, stateRunning, confirm(w.api(), r).state)
+	})
+}
+
 func Test_decide(t *testing.T) {
 	t.Parallel()
 
@@ -365,7 +445,7 @@ func Test_confirm(t *testing.T) {
 		"0件なら running": {[]run1{}, stateRunning},
 		"2件なら unknown": {[]run1{{id: 500, attempt: 1, status: "completed"}, {id: 501, attempt: 1, status: "completed"}}, stateUnknown},
 	} {
-		t.Run("job の読み直しの後に run が"+name, func(t *testing.T) {
+		t.Run("読み直しの run の一覧を返した直後（job の前）に run が"+name, func(t *testing.T) {
 			t.Parallel()
 			w := okWorld()
 			r := ok(w)
