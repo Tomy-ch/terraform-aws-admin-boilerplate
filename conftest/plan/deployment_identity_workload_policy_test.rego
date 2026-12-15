@@ -260,6 +260,7 @@ decl := {
 		"apply_only_denies": ["DenyBoundaryRemoval"],
 		"env_only_apply_denies": {},
 		"regional_denies": [],
+		"ungranted_actions": ["kms:ScheduleKeyDeletion", "sns:DeleteTopic", "s3:DeleteBucket", "s3:BypassGovernanceRetention"],
 	},
 	"env_only_policies": {
 		"security": [sec_boundary_address, security_tooling_address, security_tooling_read_address],
@@ -412,6 +413,14 @@ test_violation_declaration_malformed if {
 		[{"op": "replace", "path": "/workload/account_iam_writes", "value": ["iam:GetAccountPasswordPolicy"]}],
 		[{"op": "replace", "path": "/workload/account_iam_writes", "value": [1]}],
 		[{"op": "replace", "path": "/workload/account_iam_writes", "value": ["iam:CreateAccountAlias"]}],
+		[{"op": "remove", "path": "/workload/ungranted_actions"}],
+		[{"op": "replace", "path": "/workload/ungranted_actions", "value": []}],
+		[{"op": "replace", "path": "/workload/ungranted_actions", "value": "sns:DeleteTopic"}],
+		[{"op": "replace", "path": "/workload/ungranted_actions", "value": [1]}],
+		[{"op": "replace", "path": "/workload/ungranted_actions", "value": ["sns:Delete*"]}],
+		[{"op": "replace", "path": "/workload/ungranted_actions", "value": ["*"]}],
+		[{"op": "replace", "path": "/workload/ungranted_actions", "value": ["DeleteTopic"]}],
+		[{"op": "replace", "path": "/workload/ungranted_actions", "value": ["sns:DeleteTopic", "sns:deletetopic"]}],
 		[{"op": "remove", "path": "/workload/sandbox_account_iam_writes"}],
 		[{"op": "replace", "path": "/workload/sandbox_account_iam_writes", "value": ["iam:UpdateAccountPasswordPolicy"]}],
 		[{"op": "replace", "path": "/workload/sandbox_account_iam_writes", "value": ["iam:*"]}],
@@ -1550,6 +1559,69 @@ test_pass_named_arns if {
 	count(messages(workload)) == 0
 }
 
+# schedule group の削除は group の中の schedule の DeleteSchedule でも認可されるので、常駐の group の中のすべての schedule への削除だけを受ける。
+test_pass_group_schedules_deletion if {
+	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
+	]}])
+	count(messages(workload)) == 0
+}
+
+test_violation_group_schedules_other_than_deletion if {
+	r := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
+	every a in ["scheduler:UpdateSchedule", "scheduler:GetSchedule", "scheduler:*", "scheduler:Delete*Schedule"] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": a, "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が %s を %s に許しています", [workload_address, lower(a), r]), messages(workload))
+	}
+}
+
+# 許される Action や ARN と同じ文に、許されない Action や ARN を混ぜても、許されないほうが落ちる。
+test_violation_group_schedules_mixed if {
+	r := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
+	outside := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-dev-ops-heartbeat/*"
+	actions := array.concat(valid_workload, [{"Effect": "Allow", "Action": ["scheduler:DeleteSchedule", "scheduler:UpdateSchedule"], "Resource": r}])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:updateschedule を %s に許しています", [workload_address, r]), messages(actions))
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(actions))
+
+	arns := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [r, outside]}])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, outside]), messages(arns))
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(arns))
+}
+
+# aws の外の partition では、us-east-1 の group の名前を受けない。provider のリージョンの心拍の group は受ける。
+test_group_schedules_outside_aws_partition if {
+	heartbeat := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
+	east := "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"
+	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [heartbeat, east]}])
+	msgs := messages_for(in_partition(world(workload, valid_boundary, valid_apply), "aws-cn"), decl)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, east)]), msgs)
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, heartbeat)]), msgs)
+}
+
+test_violation_group_schedules_outside_resident_groups if {
+	every r in [
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-us-east-1/*",
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-dev-ops-heartbeat/*",
+		"arn:aws:scheduler:ap-northeast-1:210987654321:schedule/tabp-admin-ops-heartbeat/*",
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/*/*",
+		"arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*/*",
+	] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(workload))
+	}
+}
+
+test_violation_group_schedules_outside_provider_region if {
+	every r in [
+		"arn:aws:scheduler:eu-west-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
+	] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が、provider の region（ap-northeast-1）の外の %s を許しています", [workload_address, r]), messages(workload))
+	}
+}
+
 test_violation_bucket_outside_log_archive if {
 	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"}]))])
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を", [policy_3_address]), messages_for(rcs, decl))
@@ -2158,4 +2230,60 @@ test_violation_image_registry_name_boundary_other_repository if {
 		other := name_boundary_rc("app", [{"Effect": "Allow", "Action": ["ecr:PutImage"], "Resource": r}])
 		fixture.has(sprintf("[PLAN-AWP-02] p.json: %s（組 image-registry-app の boundary）の Allow が、論理名 app の repository（provider の region とこのアカウント）の外の %s", [name_boundary_address("app"), r]), name_messages(array.concat(without(name_world(valid_name_page), name_boundary_address("app")), [other])))
 	}
+}
+
+# --- PLAN-AWP-07 ---
+
+# 宣言の不付与の Action は、apply の role のどの policy の Allow にも、wildcard で当たる形でも置かない。
+test_violation_ungranted_action_on_apply_role if {
+	cases := [
+		{"rc": workload_rc(array.concat(valid_workload, [{"Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": "arn:aws:sns:ap-northeast-1:123456789012:tabp-admin-ops-notification"}])), "address": workload_address, "action": "sns:deletetopic", "member": "sns:deletetopic"},
+		{"rc": workload_rc(array.concat(valid_workload, [{"Effect": "Allow", "Action": "kms:Schedule*", "Resource": "arn:aws:kms:ap-northeast-1:123456789012:key/x"}])), "address": workload_address, "action": "kms:schedule*", "member": "kms:schedulekeydeletion"},
+		{"rc": policy_2_rc(array.concat(valid_policy_2, [{"Effect": "Allow", "Action": ["s3:DeleteBucket"], "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"}])), "address": policy_2_address, "action": "s3:deletebucket", "member": "s3:deletebucket"},
+		{"rc": read_rc(array.concat(valid_read, [{"Effect": "Allow", "Action": "S3:Bypass?overnanceRetention", "Resource": "*"}])), "address": read_address, "action": "s3:bypass?overnanceretention", "member": "s3:bypassgovernanceretention"},
+		{"rc": apply_rc(array.concat(valid_apply, [{"Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": "*"}])), "address": apply_address, "action": "sns:deletetopic", "member": "sns:deletetopic"},
+	]
+	every c in cases {
+		rcs := array.concat([rc | some rc in valid_world; rc.address != c.rc.address], [c.rc])
+		fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の Allow が %s で %s を許しています", [c.address, c.action, c.member]), messages_for(rcs, decl))
+	}
+}
+
+test_violation_not_action_allow_on_apply_role if {
+	rcs := array.concat(without(valid_world, workload_address), [workload_rc(array.concat(valid_workload, [{"Effect": "Allow", "NotAction": ["sns:DeleteTopic", "kms:*"], "Resource": "*"}]))])
+	msgs := messages_for(rcs, decl)
+	fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が s3:deletebucket を除いていません", [workload_address]), msgs)
+	fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が s3:bypassgovernanceretention を除いていません", [workload_address]), msgs)
+	not fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が sns:deletetopic", [workload_address]), msgs)
+	not fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が kms:schedulekeydeletion", [workload_address]), msgs)
+}
+
+# Deny と plan の role の文は対象にしない。
+test_pass_ungranted_action_in_deny_or_plan_role if {
+	apply := array.concat(valid_apply, [{"Effect": "Deny", "Action": ["sns:DeleteTopic", "kms:ScheduleKeyDeletion"], "Resource": "*"}])
+	rcs := array.concat(without(valid_world, apply_address), [apply_rc(apply)])
+	count([m | some m in messages_for(rcs, decl); contains(m, "PLAN-AWP-07")]) == 0
+	plan_decl := object.union(decl, {"plan_role": {"policy": "module.x.aws_iam_role_policy.this[\"plan\"]", "managed_policies": []}})
+	plan_rc := fixture.doc("aws_iam_role_policy", "module.x.aws_iam_role_policy.this[\"plan\"]", "policy", {"Statement": [{"Effect": "Allow", "Action": "sns:DeleteTopic", "Resource": "*"}]})
+	count([m | some m in messages_for(array.concat(valid_world, [plan_rc]), plan_decl); contains(m, "PLAN-AWP-07")]) == 0
+}
+
+# --- Object Lock の env の限定（PLAN-AWP-06 が持つ。#719） ---
+
+# 保管の Bucket の名前どおりの Object Lock の書き込みでも、log-archive の外の instance では落ちる。
+test_violation_object_lock_outside_log_archive if {
+	statement := {"Effect": "Allow", "Action": "s3:PutBucketObjectLockConfiguration", "Resource": "arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an"}
+	rcs := array.concat(without(valid_world, workload_address), [workload_rc(array.concat(valid_workload, [statement]))])
+	every env in [null, "security", "dev", "sandbox"] {
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an に許しています", [workload_address]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
+	}
+}
+
+# Action と NotAction を併せ持つ Allow も、NotAction が除かない不付与の Action で落ちる。
+test_violation_action_and_not_action_allow_on_apply_role if {
+	statement := {"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "NotAction": ["sns:DeleteTopic"], "Resource": "*"}
+	rcs := array.concat(without(valid_world, workload_address), [workload_rc(array.concat(valid_workload, [statement]))])
+	msgs := messages_for(rcs, decl)
+	fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が s3:deletebucket を除いていません", [workload_address]), msgs)
+	not fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が sns:deletetopic", [workload_address]), msgs)
 }

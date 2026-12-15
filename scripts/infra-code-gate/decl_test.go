@@ -66,6 +66,20 @@ var goSourceFixtures = map[string]string{
 	"scripts/lib/c/c.go":                   "package c\n",
 }
 
+// testDetectionTools は、makeFixtures の保護する入口が起動する道具のディレクトリです。
+var testDetectionTools = []string{"scripts/hcl-input", "scripts/hcl-tally", "scripts/infra-code-gate", "scripts/tf-job-lint"}
+
+// makeFixtures は、保護する入口を持つ起動の定義の最小の形です。入口は makeFixtures の4つの道具だけを起動する。
+var makeFixtures = map[string]string{
+	"Makefile":             "include .makefiles/runner.mk\ninclude .makefiles/gate.mk\n",
+	".makefiles/runner.mk": "RUN_SCRIPT = sh -c 'go build ./$(1); exec ./$(1) $(2)'\n",
+	".makefiles/gate.mk": "HCL_VERIFY = $(call RUN_SCRIPT,hcl-tally,x)\n" +
+		"infra-code-gate: infra-code-verify\n\t@$(call RUN_SCRIPT,infra-code-gate,decl)\n" +
+		"infra-code-verify:\n\t$(call HCL_VERIFY,a)\n\t@$(call RUN_SCRIPT,hcl-input,x)\n" +
+		"resource-order-check layer-check root-check:\n\t$(call HCL_VERIFY,b)\n" +
+		"tf-job-lint policy-rego-check oidc-job-lint:\n\t@$(call RUN_SCRIPT,tf-job-lint,)\n",
+}
+
 var goTargetFixtures = []string{
 	"scripts/hcl-input/", "scripts/hcl-tally/", "scripts/infra-code-gate/",
 	"scripts/lib/a/", "scripts/lib/b/", "scripts/lib/c/", "scripts/tf-job-lint/",
@@ -93,6 +107,9 @@ func buildRepo(t *testing.T) string {
 		writeFile(t, filepath.Join(repo, ".github/workflows", name), body)
 	}
 	for name, body := range goSourceFixtures {
+		writeFile(t, filepath.Join(repo, name), body)
+	}
+	for name, body := range makeFixtures {
 		writeFile(t, filepath.Join(repo, name), body)
 	}
 	for _, target := range codeownerTargets {
@@ -253,6 +270,35 @@ func Test_runDecl(t *testing.T) {
 					testenv.RemoveUnder(t, repo, "scripts/hcl-tally")
 				},
 				want: errGoSource,
+			},
+			"Makefile と .makefiles/ の外の make の定義を読み込めば違反": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, "Makefile"), makeFixtures["Makefile"]+"include other/extra.mk\n")
+					writeFile(t, filepath.Join(repo, "other/extra.mk"), "")
+				},
+				want: errViolations,
+				msg:  "other/extra.mk は Makefile と .makefiles/ の外の make の定義",
+			},
+			"後ろの所有者の無い行が、読み込む make の定義の覆いを外せば違反": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, defaultCodeownersPath), codeownersFor("usecases/x/internal/fn/src")+".makefiles/gate.mk\n")
+				},
+				want: errViolations,
+				msg:  ".makefiles/gate.mk に最後に当たる行 .makefiles/gate.mk に所有者がありません",
+			},
+			"保護する入口の target が無ければエラー": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), strings.Replace(makeFixtures[".makefiles/gate.mk"], "root-check", "", 1))
+				},
+				want: errMakeDefs,
+			},
+			"保護する入口が起動する道具が CODEOWNERS に無ければ違反": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), makeFixtures[".makefiles/gate.mk"]+"\t@$(call RUN_SCRIPT,new-tool,)\n")
+					writeFile(t, filepath.Join(repo, "scripts/new-tool/main.go"), "package main\n")
+				},
+				want: errViolations,
+				msg:  "scripts/new-tool/ に当たる行がありません",
 			},
 			"ADR が Accepted でなければ違反": {
 				mutate: func(t *testing.T, repo string) {
@@ -736,7 +782,7 @@ func Test_goTargets(t *testing.T) {
 		for name, tt := range tests {
 			t.Run(name, func(t *testing.T) {
 				t.Parallel()
-				got, err := goTargets(build(t, tt.extra), detectionTools)
+				got, err := goTargets(build(t, tt.extra), testDetectionTools)
 				require.NoError(t, err)
 				assert.Equal(t, tt.want, got)
 			})
@@ -797,7 +843,7 @@ func Test_goTargets(t *testing.T) {
 				t.Parallel()
 				repo := build(t, nil)
 				tt.mutate(t, repo)
-				got, err := goTargets(repo, detectionTools)
+				got, err := goTargets(repo, testDetectionTools)
 				require.ErrorIs(t, err, errGoSource)
 				require.ErrorContains(t, err, tt.msg)
 				assert.Nil(t, got)
@@ -808,7 +854,7 @@ func Test_goTargets(t *testing.T) {
 	t.Run("リポジトリのディレクトリが無ければエラー", func(t *testing.T) {
 		t.Parallel()
 		missing := filepath.Join(t.TempDir(), "none")
-		got, err := goTargets(missing, detectionTools)
+		got, err := goTargets(missing, testDetectionTools)
 		require.ErrorIs(t, err, errGoSource)
 		require.ErrorContains(t, err, missing)
 		assert.Nil(t, got)
@@ -916,7 +962,11 @@ func Test_ownedTargets(t *testing.T) {
 	}}
 	got := ownedTargets(d, gateWorkflowTargets)
 	assert.Equal(t, append(append(append([]string{}, codeownerTargets...), gateWorkflowTargets...), "usecases/x/src"), got)
-	assert.Len(t, codeownerTargets, 6, "固定の対象を書き換えていない")
+	assert.Len(t, codeownerTargets, 13, "固定の対象を書き換えていない")
+	assert.Contains(t, codeownerTargets, "docker-compose.yaml", "道具の起動を定めるファイルを code owner の対象にする")
+	assert.Contains(t, codeownerTargets, "mise.toml", "道具の版を定めるファイルを code owner の対象にする")
+	assert.Contains(t, codeownerTargets, "Makefile", "起動の定義の入口を code owner の対象にする")
+	assert.Contains(t, codeownerTargets, ".makefiles/", "読み込む make の定義を code owner の対象にする")
 	assert.Contains(t, codeownerTargets, ".github/settings/checks.json", "required の検査の宣言を code owner の対象にする")
 	assert.Contains(t, codeownerTargets, ".github/settings/rulesets/", "ruleset の宣言を code owner の対象にする")
 	assert.NotContains(t, codeownerTargets, "scripts/lib/adrdoc/", "検出の道具が import するパッケージは直書きせず導く")
@@ -1251,4 +1301,23 @@ func Test_sortedKeys(t *testing.T) {
 
 	assert.Equal(t, []string{"a", "b", "c"}, sortedKeys(map[string]int{"c": 1, "a": 2, "b": 3}))
 	assert.Empty(t, sortedKeys(map[string]int{}))
+}
+
+func Test_checkCovered(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最後に当たる行が所有者を持てば通し、行が無いか最後の行に所有者が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+
+		rules := []ownerRule{
+			{pattern: "Makefile", owners: []string{"@o"}, line: 1},
+			{pattern: ".makefiles/", owners: []string{"@o"}, line: 2},
+			{pattern: ".makefiles/go/", line: 3},
+		}
+		got := checkCovered("CODEOWNERS", rules, []string{"Makefile", ".makefiles/a.mk", ".makefiles/go/test.mk", "other.mk"})
+		assert.Equal(t, []lintreport.Finding{
+			{File: "CODEOWNERS", Line: 3, Message: ".makefiles/go/test.mk に最後に当たる行 .makefiles/go/ に所有者がありません（ADR-0103 決定14）"},
+			{File: "CODEOWNERS", Line: 1, Message: "other.mk に当たる行がありません（ADR-0103 決定14）"},
+		}, got)
+	})
 }

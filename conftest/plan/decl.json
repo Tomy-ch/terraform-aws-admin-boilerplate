@@ -453,6 +453,11 @@
       "service_read_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
       "service_boundary_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"backend\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"],
       "service_manage_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
+      "module_roles": {
+        "always": ["module.deployment_identity.module.github_oidc.aws_iam_role.apply_identity", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.apply_identity", "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"apply\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"apply\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"unlock\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"unlock\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"unlock_identity\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"unlock_identity\"]"],
+        "env_only": {"sandbox": ["module.deployment_identity.module.github_oidc.aws_iam_role.this[\"cleanup\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"cleanup\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"integration\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"integration\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"integration_config\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"integration_config\"]"]},
+        "with_service": ["module.deployment_identity.module.github_oidc.aws_iam_role.service[\"backend\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"backend\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.service[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.service[\"resource\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"resource\"]", "module.deployment_identity.module.github_oidc.aws_iam_role.service[\"unlock\"]", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.service[\"unlock\"]"]
+      },
       "image_registry_boundary_policies": {
         "manage": "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
         "read": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]"
@@ -778,6 +783,7 @@
           "DenyFindingExportOutsideUsedRegions",
           "DenyMacieOutsideUsedRegions"
         ],
+        "ungranted_actions": ["access-analyzer:DeleteAnalyzer", "access-analyzer:TagResource", "access-analyzer:UntagResource", "cloudtrail:AddTags", "cloudtrail:DeleteTrail", "cloudtrail:PutEventSelectors", "cloudtrail:PutInsightSelectors", "cloudtrail:RemoveTags", "cloudtrail:StopLogging", "config:DeleteConfigurationAggregator", "config:TagResource", "config:UntagResource", "ecr:DeleteRepository", "kms:ScheduleKeyDeletion", "s3:BypassGovernanceRetention", "s3:DeleteBucket", "sns:DeleteTopic"],
         "audit_evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
         "audit_evidence_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read[0]",
         "audit_evidence_2": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_2[0]",
@@ -1032,6 +1038,9 @@
           {"address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadLogDeliveryIds", "actions": ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:UpdateDeliveryConfiguration"], "resources": ["arn:{partition}:logs:{region}:{account_id}:delivery:*"], "condition": null},
           {"address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadLogDeliveryIds", "actions": ["logs:GetDelivery", "logs:ListTagsForResource"], "resources": ["arn:{partition}:logs:{region}:{account_id}:delivery:*"], "condition": null}
         ],
+        "SC1": [
+          {"address": "aws_iam_policy.workload_3", "sid": "DeleteWorkloadGroupSchedules", "actions": ["scheduler:DeleteSchedule"], "resources": ["arn:{partition}:scheduler:{region}:{account_id}:schedule/{project}-{env}-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:{account_id}:schedule/{project}-{env}-ops-us-east-1/*"], "condition": null}
+        ],
         "S1": [
           {"address": "aws_iam_policy.governance_read[0]", "sid": "ReadMemberRoleStackSets", "actions": ["cloudformation:DescribeStackInstance", "cloudformation:DescribeStackSet", "cloudformation:DescribeStackSetOperation", "cloudformation:ListStackInstances", "cloudformation:ListStackSetOperationResults"], "resources": ["arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-bootstrap-read:*", "arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-break-glass:*"], "condition": null},
           {"address": "aws_iam_policy.members[0]", "sid": "ManageMemberRoleStackInstances", "actions": ["cloudformation:CreateStackInstances", "cloudformation:UpdateStackInstances"], "resources": ["arn:{partition}:cloudformation::{account_id}:stackset-target/{project}-bootstrap-read:*", "arn:{partition}:cloudformation::{account_id}:stackset-target/{project}-break-glass:*", "arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-bootstrap-read:*", "arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-break-glass:*"], "condition": null},
@@ -1126,6 +1135,7 @@
         { "address": "aws_iam_role_policy.service[\"plan\"]", "sid": "WriteServicePlanOutput", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.service[\"resource\"]", "sid": "ListServicePushRoleInstanceProfiles", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "SP1" },
         { "address": "aws_iam_role_policy.service[\"resource\"]", "sid": "ReadServicePushRoles", "roots": ["env-dev-identity", "env-prd-identity", "env-sandbox-identity", "env-stg-identity"], "basis": "SP1" },
+        { "address": "aws_iam_policy.workload_3", "sid": "DeleteWorkloadGroupSchedules", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "SC1" },
         { "address": "aws_iam_policy.workload_3", "sid": "ManageWorkloadLogDeliveryIds", "roots": ["env-log-archive-identity"], "basis": "L1" },
         { "address": "aws_iam_policy.workload_read_2", "sid": "ReadWorkloadLogDeliveryIds", "roots": ["env-log-archive-identity"], "basis": "L1" }
       ]
@@ -1968,11 +1978,23 @@
       "modules": {
         "module.ops_notification.": {
           "usecase": "ops-notification",
-          "iam_prefix": "ops-"
+          "iam_prefix": "ops-",
+          "roots": ["ops-notification", "admin-workload", "security-workload", "log-archive-workload", "dev-workload", "stg-workload", "prd-workload", "sandbox-workload"]
         },
         "module.security_tooling.": {
           "usecase": "security-tooling",
-          "iam_prefix": "sec-"
+          "iam_prefix": "sec-",
+          "roots": ["security-tooling", "security-workload"]
+        },
+        "module.audit_evidence.module.config_landing.": {
+          "usecase": "audit-evidence-config",
+          "iam_prefix": "audit-",
+          "roots": ["audit-evidence", "log-archive-workload"]
+        },
+        "module.audit_evidence.module.guardduty_landing.": {
+          "usecase": "audit-evidence-guardduty",
+          "iam_prefix": "audit-",
+          "roots": ["audit-evidence"]
         }
       }
     }

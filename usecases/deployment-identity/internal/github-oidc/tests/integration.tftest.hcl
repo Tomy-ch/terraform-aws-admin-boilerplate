@@ -111,8 +111,10 @@ run "integration_role_in_sandbox" {
         },
         { Sid = "DenyResidentAliasChange", Effect = "Deny", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = "arn:aws:kms:*:111111111111:alias/tabp-*" },
         { Sid = "DenyLockoutSafetyBypass", Effect = "Deny", Action = ["kms:CreateKey", "kms:PutKeyPolicy"], Resource = "*", Condition = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } } },
+        { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
         { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
         { Sid = "DenyResidentIam", Effect = "Deny", Action = "*", Resource = ["arn:aws:iam::111111111111:role/tabp-*", "arn:aws:iam::111111111111:policy/tabp-*"] },
+        { Sid = "DenyPathIam", Effect = "Deny", NotAction = "iam:GetRole", Resource = ["arn:aws:iam::111111111111:role/*/*", "arn:aws:iam::111111111111:policy/*/*"] },
         {
           Sid      = "DenyResidentLogs"
           Effect   = "Deny"
@@ -293,7 +295,9 @@ run "integration_role_in_sandbox" {
       DenyResidentKeyChange          = { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = "alias/tabp-*" } }
       DenyResidentAliasChange        = null
       DenyLockoutSafetyBypass        = { Bool = { "kms:BypassPolicyLockoutSafetyCheck" = "true" } }
+      DenyKeyCreateOutsideRegion     = { StringNotEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } }
       DenyResidentIam                = null
+      DenyPathIam                    = null
       DenyResidentLogs               = null
       DenyResidentAlarms             = null
       DenyResidentTrails             = null
@@ -306,7 +310,7 @@ run "integration_role_in_sandbox" {
       DenyResidentQueues             = null
       DenyCustomBusRules             = null
     }
-    error_message = "検証の role の Deny の条件が、S3・IAM・Logs・alarm・trail・Topic・repository・schedule・Slack の channel の構成・EventBridge の rule・SQS の queue・常駐の alias は条件なし、常駐の鍵は kms:ResourceAliases の ForAnyValue:StringLike、EC2 の変更は usecase の tag の値の StringNotEquals になっていません。"
+    error_message = "検証の role の Deny の条件が、鍵の作成は region の StringNotEquals、S3・IAM・Logs・alarm・trail・Topic・repository・schedule・Slack の channel の構成・EventBridge の rule・SQS の queue・常駐の alias は条件なし、常駐の鍵は kms:ResourceAliases の ForAnyValue:StringLike、EC2 の変更は usecase の tag の値の StringNotEquals になっていません。"
   }
 
   assert {
