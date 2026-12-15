@@ -47,8 +47,12 @@ func (j *job) postcheck() error {
 		return xerrors.Wrap(replica.ErrPrecondition, "余剰の作業ファイルの種類か tag が、-decl の宣言と違います")
 	}
 
+	if err := j.requireKeyCaller(); err != nil {
+		return err
+	}
+
 	for attempt := 1; ; attempt++ {
-		inv, err := enumerate(j.d.aws, j.decl, j.o.region, nil)
+		inv, err := enumerate(j.d.aws, j.decl, j.o.region, j.o.resident, nil)
 		if err != nil {
 			return err
 		}

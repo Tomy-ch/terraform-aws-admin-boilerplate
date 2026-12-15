@@ -17,7 +17,6 @@ this_package := "plan.env_deployment_identity_wildcard_allows"
 
 policy_types := {"aws_iam_policy", "aws_iam_role_policy"}
 
-# S3 の object の但し書き（repository-wide/ADR-0301 決定11）。例外表の確定した行は宣言 exception_rows が持つ。
 s3_object_basis := "S3 object"
 
 in_progress_pattern := `^直す途中（群([0-9]+)）$`
@@ -46,13 +45,64 @@ wired_root(r) if {
 	this_package in object.get(object.get(env_roots, r, {}), "namespaces", [])
 }
 
+well_formed_combo(c) if {
+	is_object(c)
+	object.keys(c) == {"address", "sid", "actions", "resources", "condition"}
+	is_string(c.address)
+	is_string(c.sid)
+	strings_set(c.actions)
+	strings_set(c.resources)
+	c.condition == null
+}
+
+well_formed_root_values if {
+	is_object(decl.root_values)
+	object.keys(decl.root_values) == {r | some r in decl.roots}
+	every _, v in decl.root_values {
+		is_object(v)
+		every k, x in v {
+			regex.match(`^[a-z_]+$`, k)
+
+			# 値に * があると、置き換えた ARN が接頭辞の ARN になっても一致してしまう。
+			is_string(x)
+			regex.match(`^[A-Za-z0-9._:-]+$`, x)
+		}
+	}
+}
+
+# 組を持たない例外表の行は、組を持つ行と重ならず、借りる先は組を持つ行か null（組を例外表の第4列に書く行）。
+well_formed_without_combos if {
+	is_object(decl.exception_rows_without_combos)
+	every e, ref in decl.exception_rows_without_combos {
+		regex.match(`^[A-Z]+[0-9]+$`, e)
+		not decl.exception_rows[e]
+		borrowable(ref)
+	}
+}
+
+borrowable(null)
+
+borrowable(ref) if {
+	is_string(ref)
+	decl.exception_rows[ref]
+}
+
 well_formed_decl if {
 	is_object(decl)
-	object.keys(decl) == {"roots", "exception_rows", "groups_in_progress", "statements"}
+	object.keys(decl) == {"roots", "root_values", "exception_rows", "exception_rows_without_combos", "s3_object_statements", "groups_in_progress", "statements"}
 	strings_set(decl.roots)
 	every r in decl.roots { wired_root(r) }
-	strings_set(decl.exception_rows)
-	every e in decl.exception_rows { regex.match(`^[A-Z]+[0-9]+$`, e) }
+	well_formed_root_values
+	is_object(decl.exception_rows)
+	every e, cs in decl.exception_rows {
+		regex.match(`^[A-Z]+[0-9]+$`, e)
+		is_array(cs)
+		count(cs) > 0
+		every c in cs { well_formed_combo(c) }
+	}
+	well_formed_without_combos
+	is_array(decl.s3_object_statements)
+	every c in decl.s3_object_statements { well_formed_combo(c) }
 	is_array(decl.groups_in_progress)
 	every g in decl.groups_in_progress { is_string(g); regex.match(`^[0-9]+$`, g)}
 	count({g | some g in decl.groups_in_progress}) == count(decl.groups_in_progress)
@@ -61,7 +111,7 @@ well_formed_decl if {
 	is_string(want_version)
 }
 
-deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・exception_rows・groups_in_progress・statements の形が違います。roots の各 root は env-<env>-identity の名前で、env_mock_roots に dir env/<env>/identity とこの package の namespaces を持つこと" if {
+deny contains "[PLAN-WCA-00] 宣言 data.policy_plan.deployment_identity_wildcard_allows が無いか、roots・root_values・exception_rows・exception_rows_without_combos・s3_object_statements・groups_in_progress・statements の形が違います。roots の各 root は env-<env>-identity の名前で、env_mock_roots に dir env/<env>/identity とこの package の namespaces を持つこと" if {
 	not well_formed_decl
 }
 
@@ -270,17 +320,104 @@ group_of(basis) := m[1] if {
 deny contains msg if {
 	well_formed_decl
 	some s in decl.statements
-	not s.basis in decl.exception_rows
+	not s.basis in object.keys(decl.exception_rows)
 	s.basis != s3_object_basis
 	not group_of(s.basis)
 	msg := sprintf("[PLAN-WCA-03] 宣言の %s の %s の basis %q は、exception_rows の行、S3 object、直す途中（群N）のどれでもありません", [s.address, s.sid, s.basis])
 }
 
+combos_of(basis) := decl.exception_rows[basis]
+
+combos_of(basis) := decl.s3_object_statements if basis == s3_object_basis
+
+confirmed(s) if s.basis in object.keys(decl.exception_rows)
+
+confirmed(s) if s.basis == s3_object_basis
+
 deny contains msg if {
 	well_formed_decl
-	some e in decl.exception_rows
-	count([s | some s in decl.statements; s.basis == e]) == 0
-	msg := sprintf("[PLAN-WCA-03] exception_rows の %s を根拠にする行がありません。例外表から行を外したなら、一覧からも外してください", [e])
+	some s in decl.statements
+	confirmed(s)
+	n := count([c | some c in combos_of(s.basis); c.address == s.address; c.sid == s.sid])
+	n != 1
+	msg := sprintf("[PLAN-WCA-03] 宣言の %s の %s（basis %s）の組が、その basis の下に %d 件です（1件を期待）", [s.address, s.sid, s.basis, n])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some basis in array.concat([k | some k, _ in decl.exception_rows], [s3_object_basis])
+	some c in combos_of(basis)
+	count([s | some s in decl.statements; s.basis == basis; s.address == c.address; s.sid == c.sid]) != 1
+	msg := sprintf("[PLAN-WCA-03] %s の組 %s の %s を根拠にする宣言の行が、ちょうど1つありません。行を外したなら、組も外してください", [basis, c.address, c.sid])
+}
+
+# 値は照らす policy から取らない（自分自身と一致してしまうため）。
+expand(t, root) := strings.replace_n({sprintf("{%s}", [k]): v | some k, v in decl.root_values[root]}, t)
+
+statements_with_sid(root, address, sid) := [st |
+	some d in documents
+	d.root == root
+	d.address == address
+	some st in statements_of(parsed(d))
+	is_object(st)
+	object.get(st, "Sid", null) == sid
+]
+
+action_set(st) := {lower(a) | some a in lib.as_array(st.Action)}
+
+resource_set(st) := {r | some r in lib.as_array(st.Resource)}
+
+combo_matches(st, c, root) if {
+	st.Effect == "Allow"
+	"Action" in object.keys(st)
+	not "NotAction" in object.keys(st)
+	"Resource" in object.keys(st)
+	not "NotResource" in object.keys(st)
+
+	# lower は文字列でない要素を黙って落とすので、集合を作る前に型を見る。
+	every a in lib.as_array(st.Action) { is_string(a) }
+	action_set(st) == {lower(a) | some a in c.actions}
+	resource_set(st) == {expand(r, root) | some r in c.resources}
+	condition_matches(st, c.condition)
+}
+
+condition_matches(st, null) if not "Condition" in object.keys(st)
+
+deny contains msg if {
+	well_formed_decl
+	some s in decl.statements
+	confirmed(s)
+	some c in combos_of(s.basis)
+	c.address == s.address
+	c.sid == s.sid
+	some r in c.resources
+	some root in s.roots
+	contains(expand(r, root), "{")
+	msg := sprintf("[PLAN-WCA-04] %s の %s の組の Resource %s の記号を、root %s の root_values で置き換えられません", [s.address, s.sid, r, root])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some s in decl.statements
+	confirmed(s)
+	some root in s.roots
+	n := count(statements_with_sid(root, s.address, s.sid))
+	n != 1
+	msg := sprintf("[PLAN-WCA-04] %s: %s の %s の文が %d 件です（1件を期待）", [root, s.address, s.sid, n])
+}
+
+deny contains msg if {
+	well_formed_decl
+	some s in decl.statements
+	confirmed(s)
+	some c in combos_of(s.basis)
+	c.address == s.address
+	c.sid == s.sid
+	some root in s.roots
+	sts := statements_with_sid(root, s.address, s.sid)
+	count(sts) == 1
+	not combo_matches(sts[0], c, root)
+	msg := sprintf("[PLAN-WCA-04] %s: %s の %s が、basis %s の組（Effect が Allow で、Action・Resource の集合と Condition が一致）と違います", [root, s.address, s.sid, s.basis])
 }
 
 deny contains msg if {
@@ -296,4 +433,19 @@ deny contains msg if {
 	some g in decl.groups_in_progress
 	count([s | some s in decl.statements; group_of(s.basis) == g]) == 0
 	msg := sprintf("[PLAN-WCA-03] groups_in_progress の群 %s を名乗る行がありません。群が直し終えたなら、一覧から外してください", [g])
+}
+
+# 接頭辞の ARN の文は 01 が拾うが、Resource を単独の * に広げた文は数える対象から外れる。確定した行の roots から
+# その root を外せば、同じ Sid の文が照らされずに通る。完全な ARN や Condition で絞った文は、外してよい。
+deny contains msg if {
+	well_formed_decl
+	some s in decl.statements
+	confirmed(s)
+	some root in decl.roots
+	not root in s.roots
+	some st in statements_with_sid(root, s.address, s.sid)
+	st.Effect == "Allow"
+	unconditioned(st)
+	"*" in lib.as_array(object.get(st, "Resource", []))
+	msg := sprintf("[PLAN-WCA-04] %s: %s の %s（basis %s）が Resource の * を持ちますが、宣言の行の roots にその root がありません", [root, s.address, s.sid, s.basis])
 }
