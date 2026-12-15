@@ -146,6 +146,9 @@ type options struct {
 	base       string
 	summaryOut string
 	github     bool
+	// tool と version は candidate の、宣言の道具の鍵と、上げる前に照らす候補の版。
+	tool    string
+	version string
 }
 
 func (t tool) id() string { return t.key + "@" + t.version }
@@ -249,6 +252,16 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 	policyViolations, invalidBypasses := validateBypasses(bypasses, declared, today)
 
 	targets := declared
+	if sub == "candidate" {
+		// 宣言を書き換える前に、候補の版を窓に照らす。照らすのは候補の1件だけで、宣言の既存のバイパスの規約違反は
+		// 問わない（それは gate と audit が見る）。
+		t, ok := declaredTool(declared, opt.tool)
+		if !ok {
+			return xerrors.Wrap(errUsage, fmt.Sprintf("❌ 宣言に道具 %q がありません", opt.tool))
+		}
+		t.version = opt.version
+		targets, policyViolations = []tool{t}, nil
+	}
 	if sub == "gate" {
 		targets, err = added(opt.base, paths, declared, launch)
 		if err != nil {
@@ -266,7 +279,7 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 	}
 
 	ctx := context.Background()
-	resolved, skipped, err := resolveBackends(ctx, launch, targets)
+	resolved, err := resolveBackends(ctx, launch, targets)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ backend の解決")
 	}
@@ -277,7 +290,6 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 		sub,
 		findings,
 		unresolved,
-		skipped,
 		policyViolations,
 		bypasses,
 		invalidBypasses,
@@ -286,7 +298,7 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 	)
 
 	if opt.summaryOut != "" {
-		body := summary(sub, findings, unresolved, skipped, policyViolations, bypasses, invalidBypasses, resolved)
+		body := summary(sub, findings, unresolved, policyViolations, bypasses, invalidBypasses, resolved)
 		if writeErr := os.WriteFile(opt.summaryOut, []byte(body), summaryPerm); writeErr != nil {
 			return xerrors.Wrap(writeErr, "❌ write summary")
 		}
@@ -309,19 +321,21 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 func parseArgs(args []string) (string, options, error) {
 	if len(args) == 0 {
 		return "", options{}, xerrors.Wrap(errUsage,
-			"❌ usage: tool-cooldown <gate|audit|outdated|check> [--base=<git-ref>] [--summary-out=<path>] [--github]")
+			"❌ usage: tool-cooldown <gate|audit|outdated|check|candidate> [--base=<git-ref>] [--tool=<鍵> --version=<版>] [--summary-out=<path>] [--github]")
 	}
 
 	sub := args[0]
-	if sub != "gate" && sub != "audit" && sub != "outdated" && sub != "check" {
+	if sub != "gate" && sub != "audit" && sub != "outdated" && sub != "check" && sub != "candidate" {
 		return "", options{}, xerrors.Wrap(errUsage,
-			fmt.Sprintf("❌ 未知のサブコマンド %q（gate | audit | outdated | check）", sub))
+			fmt.Sprintf("❌ 未知のサブコマンド %q（gate | audit | outdated | check | candidate）", sub))
 	}
 
 	fs := flag.NewFlagSet(sub, flag.ContinueOnError)
 	base := fs.String("base", "", "gate: この git ref からの差分で追加 / 更新されたツールだけを対象にする")
 	summaryOut := fs.String("summary-out", "", "Markdown サマリの出力先")
 	github := fs.Bool("github", false, "GitHub Actions のアノテーションを出力する")
+	toolKey := fs.String("tool", "", "candidate: 宣言の道具の鍵（mise.toml の [tools] の名前）")
+	version := fs.String("version", "", "candidate: 宣言を書き換える前に照らす候補の版")
 	if err := fs.Parse(args[1:]); err != nil {
 		return "", options{}, xerrors.Wrap(err, "❌ フラグを解釈できません")
 	}
@@ -331,7 +345,11 @@ func parseArgs(args []string) (string, options, error) {
 		return "", options{}, xerrors.Wrap(errUsage, "❌ gate には --base が要ります（比較対象が無いと差分を取れません）")
 	}
 
-	return sub, options{base: *base, summaryOut: *summaryOut, github: *github}, nil
+	if sub == "candidate" && (*toolKey == "" || *version == "") {
+		return "", options{}, xerrors.Wrap(errUsage, "❌ candidate には --tool と --version が要ります")
+	}
+
+	return sub, options{base: *base, summaryOut: *summaryOut, github: *github, tool: *toolKey, version: *version}, nil
 }
 
 // parseTools は `[tools]` セクションの宣言だけを読む。読み取りそのものは misetoml が持ち、
@@ -497,27 +515,34 @@ func diffAdded(before, current []tool) []tool {
 	return fresh
 }
 
-// resolveBackends は各ツールの backend を決め、対象と除外（core backend）へ振り分ける。
-// 短縮名は miseRegistry 経由で解決する（候補の選び方は firstBackend を見よ）。
-func resolveBackends(ctx context.Context, launch toolFunc, tools []tool) ([]tool, []tool, error) {
-	var targets, skipped []tool
+// resolveBackends は各ツールの backend を決める。短縮名は miseRegistry 経由で解決する（候補の選び方は firstBackend
+// を見よ）。
+func resolveBackends(ctx context.Context, launch toolFunc, tools []tool) ([]tool, error) {
+	targets := make([]tool, 0, len(tools))
 	for _, t := range tools {
 		if strings.Contains(t.key, ":") {
 			t.backend = t.key
 		} else {
 			backend, resolveErr := miseRegistry(ctx, launch, t.key)
 			if resolveErr != nil {
-				return nil, nil, resolveErr
+				return nil, resolveErr
 			}
 			t.backend = backend
 		}
-		if strings.HasPrefix(t.backend, "core:") {
-			skipped = append(skipped, t)
-			continue
-		}
 		targets = append(targets, t)
 	}
-	return targets, skipped, nil
+	return targets, nil
+}
+
+// declaredTool は、宣言の中の鍵 key の道具を返します。
+func declaredTool(declared []tool, key string) (tool, bool) {
+	for _, t := range declared {
+		if t.key == key && t.file == miseFile {
+			return t, true
+		}
+	}
+
+	return tool{}, false
 }
 
 func miseRegistry(ctx context.Context, launch toolFunc, name string) (string, error) {
@@ -546,7 +571,7 @@ func firstBackend(registryOutput []byte, name string) (string, error) {
 
 func windowFor(backend string) int {
 	switch backendKind(backend) {
-	case "github", "commit":
+	case "github", "commit", "core":
 		return releaseWindowDays
 	default:
 		return registryWindowDays
@@ -564,6 +589,8 @@ func backendKind(backend string) string {
 		return "go"
 	case "npm":
 		return "npm"
+	case "core":
+		return "core"
 	case providerBackend:
 		return providerBackend
 	default:
@@ -640,6 +667,8 @@ func publishedAt(ctx context.Context, client *http.Client, t tool) (time.Time, e
 		return goModuleAt(ctx, client, ref, t.version)
 	case "npm":
 		return npmPackageAt(ctx, client, ref, t.version)
+	case "core":
+		return corePublishedAt(ctx, client, ref, t.version)
 	case providerBackend:
 		return registryProviderAt(ctx, client, ref, t.version)
 	default:
@@ -1119,7 +1148,7 @@ func classify(sub string, findings []finding, bypasses map[string]bypass, invali
 		switch {
 		case hasBypass(bypasses, invalid, f.tool):
 			bypassed = append(bypassed, f)
-		case sub == "gate":
+		case sub == "gate" || sub == "candidate":
 			blocking = append(blocking, f)
 		default:
 			reported = append(reported, f)
@@ -1140,13 +1169,13 @@ func hasBypass(bypasses map[string]bypass, invalid map[string]struct{}, t tool) 
 // 落ちない。ただしバイパス自身の規約違反だけは audit でも失敗させる（定期実行を要する理由は
 // ADR-0702 決定18）。
 func report(
-	sub string, findings []finding, unresolved, skipped []tool,
+	sub string, findings []finding, unresolved []tool,
 	policyViolations []violation, bypasses map[string]bypass, invalid map[string]struct{},
 	targets []tool, github bool,
 ) int {
-	//nolint:gosec // sub は gate / audit のいずれかに限定済み
-	log.Printf("ℹ️ tool-cooldown %s: 対象 %d 件 / ランタイム除外 %d 件 / 窓 GitHub %d 日・レジストリ %d 日",
-		sub, len(targets), len(skipped), releaseWindowDays, registryWindowDays)
+	//nolint:gosec // sub は gate / audit / candidate のいずれかに限定済み
+	log.Printf("ℹ️ tool-cooldown %s: 対象 %d 件 / 窓 リリース %d 日・レジストリ %d 日",
+		sub, len(targets), releaseWindowDays, registryWindowDays)
 
 	blockingCount := len(policyViolations)
 	for _, v := range policyViolations {
@@ -1181,7 +1210,7 @@ func report(
 	for _, t := range unresolved {
 		// 取得できないものを黙って通すと、検査が「見た結果 OK」と「見ていない」を区別できなくなる。
 		msg := fmt.Sprintf("%s（%s）の公開時刻を取得できませんでした", t.id(), t.backend)
-		if sub == "gate" {
+		if sub == "gate" || sub == "candidate" {
 			blockingCount++
 			log.Printf("❌ %s", msg)
 			if github {
@@ -1193,7 +1222,7 @@ func report(
 	}
 
 	if blockingCount == 0 {
-		//nolint:gosec // sub は gate / audit のいずれかに限定済み
+		//nolint:gosec // sub は gate / audit / candidate のいずれかに限定済み
 		log.Printf("✅ tool-cooldown %s: 違反なし（バイパス %d 件）", sub, len(bypasses))
 	}
 	return blockingCount
@@ -1201,15 +1230,15 @@ func report(
 
 // summary は GITHUB_STEP_SUMMARY 用の Markdown を組む。
 func summary(
-	sub string, findings []finding, unresolved, skipped []tool,
+	sub string, findings []finding, unresolved []tool,
 	policyViolations []violation, bypasses map[string]bypass, invalid map[string]struct{},
 	targets []tool,
 ) string {
 	var b strings.Builder
 	_, blocked, reported := classify(sub, findings, bypasses, invalid)
 
-	fmt.Fprintf(&b, "対象 %d 件 / ランタイム除外 %d 件 / バイパス %d 件 / 窓 GitHub %d 日・レジストリ %d 日\n\n",
-		len(targets), len(skipped), len(bypasses), releaseWindowDays, registryWindowDays)
+	fmt.Fprintf(&b, "対象 %d 件 / バイパス %d 件 / 窓 リリース %d 日・レジストリ %d 日\n\n",
+		len(targets), len(bypasses), releaseWindowDays, registryWindowDays)
 
 	if len(policyViolations) > 0 {
 		lines := make([]string, 0, len(policyViolations))

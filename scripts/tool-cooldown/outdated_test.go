@@ -822,6 +822,8 @@ func Test_listReleases(t *testing.T) {
 					aged + `","prerelease":false,"draft":false}]`,
 				"/pkg": `{"time":{"2.0.0":"` + aged + `"}}`,
 				"/v2/providers/hashicorp/aws?include=provider-versions": `{"included":[{"type":"provider-versions","attributes":{"version":"6.73.0","published-at":"` + aged + `"}}]}`,
+				"/doc/devel/release":                       `<h2 id="go1.27.4">go1.27.4 (released 2026-07-01)</h2>`,
+				"/repos/nodejs/node/releases?per_page=100": `[{"tag_name":"v26.13.1","published_at":"` + aged + `","prerelease":false,"draft":false}]`,
 			})
 
 			for _, tc := range []struct {
@@ -831,6 +833,8 @@ func Test_listReleases(t *testing.T) {
 				{backend: "aqua:owner/repo", want: "1.2.0"},
 				{backend: "npm:pkg", want: "2.0.0"},
 				{backend: providerKey, want: "6.73.0"},
+				{backend: "core:go", want: "1.27.4"},
+				{backend: "core:node", want: "26.13.1"},
 			} {
 				releases, err := listReleases(t.Context(), client, tool{backend: tc.backend})
 

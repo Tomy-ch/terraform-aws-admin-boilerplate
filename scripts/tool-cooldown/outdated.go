@@ -163,6 +163,8 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 		return goModuleReleases(ctx, client, ref)
 	case "npm":
 		return npmReleases(ctx, client, ref)
+	case "core":
+		return coreReleases(ctx, client, ref)
 	case providerBackend:
 		return registryProviderReleases(ctx, client, ref)
 	default:
@@ -421,7 +423,7 @@ func outdatedReport(cands []candidate, now time.Time) string {
 // 失敗させるのは本文と件数を書いた後です —— 何を確認できなかったかは本文が持ちます。
 func reportOutdated(client *http.Client, declared []tool, opt options, now time.Time, launch toolFunc) error {
 	ctx := context.Background()
-	resolved, skipped, err := resolveBackends(ctx, launch, declared)
+	resolved, err := resolveBackends(ctx, launch, declared)
 	if err != nil {
 		return xerrors.Wrap(err, "❌ backend の解決")
 	}
@@ -441,8 +443,8 @@ func reportOutdated(client *http.Client, declared []tool, opt options, now time.
 		}
 	}
 
-	log.Printf("ℹ️ tool-cooldown outdated: 対象 %d 件 / ランタイム除外 %d 件 / 窓 GitHub %d 日・レジストリ %d 日",
-		len(resolved), len(skipped), releaseWindowDays, registryWindowDays)
+	log.Printf("ℹ️ tool-cooldown outdated: 対象 %d 件 / 窓 リリース %d 日・レジストリ %d 日",
+		len(resolved), releaseWindowDays, registryWindowDays)
 	log.Printf("ℹ️ 今すぐ上げられる %d 件 / 窓待ち %d 件 / 上流を確認できず %d 件", actionable, held, failed)
 
 	if opt.summaryOut != "" {
