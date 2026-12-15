@@ -4079,80 +4079,140 @@ run "policy_length_image_registry_max" {
   # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と 役割ごとの CI の boundary（それぞれ 6,144 文字）を、入力の境界で
 
   # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
-  # 論理名を公開入力の上限（24件・20文字）で、management_account_id も渡して測る（決定17・21）。測る policy と頁と boundary が
-  # 在ることを先に見る。どれかが欠けると、長さの assert は短い文書で通る。
+  # 論理名を公開入力の上限（24件・20文字）で、management_account_id も渡して測る（決定17・21）。測る policy と頁と boundary と、
+  # 長さに効く文が在ることを先に見る。どれかが欠けると、長さの assert は短い文書で通る。
   assert {
     condition = (
-      length(var.image_registry_repositories) == 24 && alltrue([for k in var.image_registry_repositories : length(k) == 20]) && var.management_account_id != null &&
       length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && length(aws_iam_policy.manage_2) == 1 && length(aws_iam_policy.boundary_read) == 1 &&
       keys(aws_iam_policy.image_registry_roles) == ["roles", "roles-2", "roles-3"] &&
-      keys(aws_iam_policy.boundary) == concat(["image-registry"], [for k in sort(var.image_registry_repositories) : "image-registry-${k}"], ["ops-notification"])
+      keys(aws_iam_policy.boundary) == concat(["image-registry"], [for i in range(24) : format("image-registry-repository-name-%04d", i)], ["ops-notification"]) &&
+      keys(aws_iam_policy.service_boundary) == ["backend", "plan", "resource", "unlock"] && keys(aws_iam_role_policy.service) == ["backend", "plan", "resource", "unlock"] &&
+      length([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st if try(st.Sid, "") == "ReadAccountIdsParameterForWorkload"]) == 1
     )
-    error_message = "論理名の上限の境界の run で、入力が24件・20文字か management_account_id を持たないか、image-registry の policy・頁・boundary が揃っていません。"
+    error_message = "論理名の上限の境界の run で、image-registry の policy・頁・boundary か、払い出しの boundary と inline policy か、共有の account-ids の parameter の読みが揃っていません。"
   }
 
-  # customer managed policy はすべて 5,529 文字（6,144 文字の 90%）以下、払い出しの資源の role の boundary だけ 6,000 文字以下（決定21）。
+  # 論理名ごとの repository と push の role の完全な ARN が、24件すべて文に並ぶ。
   assert {
-    condition = alltrue([for x in concat(
-      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
-      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
-    ) : x.length <= x.limit])
-    error_message = "論理名の上限の境界で、customer managed policy が決定21 の長さを超えています: ${join(", ", [for x in concat(
-      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
-      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
-    ) : "${x.name}=${x.length}" if x.length > x.limit])}"
+    condition = [
+      one([for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource if st.Sid == "ManageRepositories"]),
+      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadRepositories"]),
+      one([for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Resource if try(st.Sid, "") == "ListImageRegistryRoleInstanceProfiles"]),
+      one([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Resource if try(st.Sid, "") == "ReadImageRegistryRoles"]),
+    ] == [[for i in range(24) : format("arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/abcdefghijklmnopqrstuvwxyz01234567-sandbox/repository-name-%04d", i)], [for i in range(24) : format("arn:aws-us-gov:ecr:us-isof-south-1:123456789012:repository/abcdefghijklmnopqrstuvwxyz01234567-sandbox/repository-name-%04d", i)], [for i in range(24) : format("arn:aws-us-gov:iam::123456789012:role/abcdefghijklmnopqrstuvwxyz01234567-sandbox-ecr-publish-repository-name-%04d", i)], [for i in range(24) : format("arn:aws-us-gov:iam::123456789012:role/abcdefghijklmnopqrstuvwxyz01234567-sandbox-ecr-publish-repository-name-%04d", i)]]
+    error_message = "論理名の上限の境界で、repository の管理と読み取りか、push の role の instance profile の一覧と読み取りの Resource が、24件の完全な ARN になっていません。"
+  }
+
+  # 長さを測る policy の集合は conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致し、どれも 5,529 文字
+  # （6,144 文字の 90%）以下、払い出しの資源の role の boundary だけ 6,000 文字以下（決定21）。
+  assert {
+    condition = (
+      toset(keys({
+        audit_evidence        = [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_2      = [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read   = [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read_2 = [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary              = [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary_read         = [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance            = [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_2          = [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_3          = [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_4          = [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_5          = [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_6          = [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read       = [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_2     = [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_3     = [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry        = [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_read   = [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_roles  = [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }]
+        integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
+        manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
+        replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling_read = [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_boundary      = [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }]
+        service_manage        = [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_read          = [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        workload              = [{ name = aws_iam_policy.workload.name, length = length(aws_iam_policy.workload.policy), limit = 5529 }]
+        workload_2            = [{ name = aws_iam_policy.workload_2.name, length = length(aws_iam_policy.workload_2.policy), limit = 5529 }]
+        workload_3            = [{ name = aws_iam_policy.workload_3.name, length = length(aws_iam_policy.workload_3.policy), limit = 5529 }]
+        workload_read         = [{ name = aws_iam_policy.workload_read.name, length = length(aws_iam_policy.workload_read.policy), limit = 5529 }]
+        workload_read_2       = [{ name = aws_iam_policy.workload_read_2.name, length = length(aws_iam_policy.workload_read_2.policy), limit = 5529 }]
+      })) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
+      alltrue([for x in flatten(values({
+        audit_evidence        = [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_2      = [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read   = [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read_2 = [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary              = [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary_read         = [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance            = [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_2          = [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_3          = [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_4          = [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_5          = [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_6          = [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read       = [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_2     = [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_3     = [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry        = [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_read   = [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_roles  = [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }]
+        integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
+        manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
+        replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling_read = [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_boundary      = [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }]
+        service_manage        = [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_read          = [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        workload              = [{ name = aws_iam_policy.workload.name, length = length(aws_iam_policy.workload.policy), limit = 5529 }]
+        workload_2            = [{ name = aws_iam_policy.workload_2.name, length = length(aws_iam_policy.workload_2.policy), limit = 5529 }]
+        workload_3            = [{ name = aws_iam_policy.workload_3.name, length = length(aws_iam_policy.workload_3.policy), limit = 5529 }]
+        workload_read         = [{ name = aws_iam_policy.workload_read.name, length = length(aws_iam_policy.workload_read.policy), limit = 5529 }]
+        workload_read_2       = [{ name = aws_iam_policy.workload_read_2.name, length = length(aws_iam_policy.workload_read_2.policy), limit = 5529 }]
+      })) : x.length <= x.limit])
+    )
+    error_message = "論理名の上限の境界で、長さを測る policy の集合が宣言と違うか、customer managed policy が決定21 の長さを超えています: ${join(", ", [for x in flatten(values({
+      audit_evidence        = [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }]
+      audit_evidence_2      = [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      audit_evidence_read   = [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      audit_evidence_read_2 = [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      boundary              = [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+      boundary_read         = [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance            = [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_2          = [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_3          = [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_4          = [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_5          = [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_6          = [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_read       = [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_read_2     = [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_read_3     = [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      image_registry        = [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }]
+      image_registry_read   = [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      image_registry_roles  = [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }]
+      integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+      manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
+      manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
+      replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
+      security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
+      security_tooling_read = [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      service_boundary      = [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }]
+      service_manage        = [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }]
+      service_read          = [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      workload              = [{ name = aws_iam_policy.workload.name, length = length(aws_iam_policy.workload.policy), limit = 5529 }]
+      workload_2            = [{ name = aws_iam_policy.workload_2.name, length = length(aws_iam_policy.workload_2.policy), limit = 5529 }]
+      workload_3            = [{ name = aws_iam_policy.workload_3.name, length = length(aws_iam_policy.workload_3.policy), limit = 5529 }]
+      workload_read         = [{ name = aws_iam_policy.workload_read.name, length = length(aws_iam_policy.workload_read.policy), limit = 5529 }]
+      workload_read_2       = [{ name = aws_iam_policy.workload_read_2.name, length = length(aws_iam_policy.workload_read_2.policy), limit = 5529 }]
+    })) : "${x.name}=${x.length}" if x.length > x.limit])}"
   }
 
   # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
@@ -4401,8 +4461,9 @@ run "policy_length_image_registry_aws_max" {
       policy_arns              = {}
       policy_types             = []
     }
-    log_archive_account_id       = format("%012d", 21)
-    env                          = "sandbox"
+    log_archive_account_id = format("%012d", 21)
+    env                    = "sandbox"
+    # 論理名は公開入力の上限の24件・20文字とする（決定17）。
     image_registry_repositories  = [for i in range(24) : format("repository-name-%04d", i)]
     management_account_id        = format("%012d", 31)
     provision_service            = true
@@ -4452,80 +4513,140 @@ run "policy_length_image_registry_aws_max" {
   # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と 役割ごとの CI の boundary（それぞれ 6,144 文字）を、入力の境界で
 
   # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
-  # 論理名を公開入力の上限（24件・20文字）で、management_account_id も渡して測る（決定17・21）。測る policy と頁と boundary が
-  # 在ることを先に見る。どれかが欠けると、長さの assert は短い文書で通る。
+  # 論理名を公開入力の上限（24件・20文字）で、management_account_id も渡して測る（決定17・21）。測る policy と頁と boundary と、
+  # 長さに効く文が在ることを先に見る。どれかが欠けると、長さの assert は短い文書で通る。
   assert {
     condition = (
-      length(var.image_registry_repositories) == 24 && alltrue([for k in var.image_registry_repositories : length(k) == 20]) && var.management_account_id != null &&
       length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && length(aws_iam_policy.manage_2) == 1 && length(aws_iam_policy.boundary_read) == 1 &&
       keys(aws_iam_policy.image_registry_roles) == ["roles", "roles-2", "roles-3"] &&
-      keys(aws_iam_policy.boundary) == concat(["image-registry"], [for k in sort(var.image_registry_repositories) : "image-registry-${k}"], ["ops-notification"])
+      keys(aws_iam_policy.boundary) == concat(["image-registry"], [for i in range(24) : format("image-registry-repository-name-%04d", i)], ["ops-notification"]) &&
+      keys(aws_iam_policy.service_boundary) == ["backend", "plan", "resource", "unlock"] && keys(aws_iam_role_policy.service) == ["backend", "plan", "resource", "unlock"] &&
+      length([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st if try(st.Sid, "") == "ReadAccountIdsParameterForWorkload"]) == 1
     )
-    error_message = "論理名の上限の境界の run で、入力が24件・20文字か management_account_id を持たないか、image-registry の policy・頁・boundary が揃っていません。"
+    error_message = "論理名の上限の境界の run で、image-registry の policy・頁・boundary か、払い出しの boundary と inline policy か、共有の account-ids の parameter の読みが揃っていません。"
   }
 
-  # customer managed policy はすべて 5,529 文字（6,144 文字の 90%）以下、払い出しの資源の role の boundary だけ 6,000 文字以下（決定21）。
+  # 論理名ごとの repository と push の role の完全な ARN が、24件すべて文に並ぶ。
   assert {
-    condition = alltrue([for x in concat(
-      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
-      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
-    ) : x.length <= x.limit])
-    error_message = "論理名の上限の境界で、customer managed policy が決定21 の長さを超えています: ${join(", ", [for x in concat(
-      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
-      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
-      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
-    ) : "${x.name}=${x.length}" if x.length > x.limit])}"
+    condition = [
+      one([for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource if st.Sid == "ManageRepositories"]),
+      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadRepositories"]),
+      one([for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Resource if try(st.Sid, "") == "ListImageRegistryRoleInstanceProfiles"]),
+      one([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Resource if try(st.Sid, "") == "ReadImageRegistryRoles"]),
+    ] == [[for i in range(24) : format("arn:aws:ecr:ap-southeast-2:123456789012:repository/abcdefghijklmnopqrstuvwxyz01234567-sandbox/repository-name-%04d", i)], [for i in range(24) : format("arn:aws:ecr:ap-southeast-2:123456789012:repository/abcdefghijklmnopqrstuvwxyz01234567-sandbox/repository-name-%04d", i)], [for i in range(24) : format("arn:aws:iam::123456789012:role/abcdefghijklmnopqrstuvwxyz01234567-sandbox-ecr-publish-repository-name-%04d", i)], [for i in range(24) : format("arn:aws:iam::123456789012:role/abcdefghijklmnopqrstuvwxyz01234567-sandbox-ecr-publish-repository-name-%04d", i)]]
+    error_message = "論理名の上限の境界で、repository の管理と読み取りか、push の role の instance profile の一覧と読み取りの Resource が、24件の完全な ARN になっていません。"
+  }
+
+  # 長さを測る policy の集合は conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致し、どれも 5,529 文字
+  # （6,144 文字の 90%）以下、払い出しの資源の role の boundary だけ 6,000 文字以下（決定21）。
+  assert {
+    condition = (
+      toset(keys({
+        audit_evidence        = [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_2      = [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read   = [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read_2 = [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary              = [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary_read         = [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance            = [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_2          = [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_3          = [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_4          = [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_5          = [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_6          = [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read       = [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_2     = [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_3     = [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry        = [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_read   = [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_roles  = [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }]
+        integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
+        manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
+        replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling_read = [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_boundary      = [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }]
+        service_manage        = [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_read          = [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        workload              = [{ name = aws_iam_policy.workload.name, length = length(aws_iam_policy.workload.policy), limit = 5529 }]
+        workload_2            = [{ name = aws_iam_policy.workload_2.name, length = length(aws_iam_policy.workload_2.policy), limit = 5529 }]
+        workload_3            = [{ name = aws_iam_policy.workload_3.name, length = length(aws_iam_policy.workload_3.policy), limit = 5529 }]
+        workload_read         = [{ name = aws_iam_policy.workload_read.name, length = length(aws_iam_policy.workload_read.policy), limit = 5529 }]
+        workload_read_2       = [{ name = aws_iam_policy.workload_read_2.name, length = length(aws_iam_policy.workload_read_2.policy), limit = 5529 }]
+      })) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
+      alltrue([for x in flatten(values({
+        audit_evidence        = [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_2      = [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read   = [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        audit_evidence_read_2 = [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary              = [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        boundary_read         = [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance            = [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_2          = [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_3          = [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_4          = [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_5          = [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_6          = [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read       = [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_2     = [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        governance_read_3     = [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry        = [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_read   = [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        image_registry_roles  = [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }]
+        integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+        manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
+        manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+        members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
+        replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
+        security_tooling_read = [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_boundary      = [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }]
+        service_manage        = [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }]
+        service_read          = [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+        workload              = [{ name = aws_iam_policy.workload.name, length = length(aws_iam_policy.workload.policy), limit = 5529 }]
+        workload_2            = [{ name = aws_iam_policy.workload_2.name, length = length(aws_iam_policy.workload_2.policy), limit = 5529 }]
+        workload_3            = [{ name = aws_iam_policy.workload_3.name, length = length(aws_iam_policy.workload_3.policy), limit = 5529 }]
+        workload_read         = [{ name = aws_iam_policy.workload_read.name, length = length(aws_iam_policy.workload_read.policy), limit = 5529 }]
+        workload_read_2       = [{ name = aws_iam_policy.workload_read_2.name, length = length(aws_iam_policy.workload_read_2.policy), limit = 5529 }]
+      })) : x.length <= x.limit])
+    )
+    error_message = "論理名の上限の境界で、長さを測る policy の集合が宣言と違うか、customer managed policy が決定21 の長さを超えています: ${join(", ", [for x in flatten(values({
+      audit_evidence        = [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }]
+      audit_evidence_2      = [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      audit_evidence_read   = [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      audit_evidence_read_2 = [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      boundary              = [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+      boundary_read         = [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance            = [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_2          = [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_3          = [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_4          = [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_5          = [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_6          = [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_read       = [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_read_2     = [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      governance_read_3     = [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      image_registry        = [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }]
+      image_registry_read   = [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      image_registry_roles  = [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }]
+      integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
+      manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
+      manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
+      replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
+      security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
+      security_tooling_read = [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      service_boundary      = [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }]
+      service_manage        = [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }]
+      service_read          = [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }]
+      workload              = [{ name = aws_iam_policy.workload.name, length = length(aws_iam_policy.workload.policy), limit = 5529 }]
+      workload_2            = [{ name = aws_iam_policy.workload_2.name, length = length(aws_iam_policy.workload_2.policy), limit = 5529 }]
+      workload_3            = [{ name = aws_iam_policy.workload_3.name, length = length(aws_iam_policy.workload_3.policy), limit = 5529 }]
+      workload_read         = [{ name = aws_iam_policy.workload_read.name, length = length(aws_iam_policy.workload_read.policy), limit = 5529 }]
+      workload_read_2       = [{ name = aws_iam_policy.workload_read_2.name, length = length(aws_iam_policy.workload_read_2.policy), limit = 5529 }]
+    })) : "${x.name}=${x.length}" if x.length > x.limit])}"
   }
 
   # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
@@ -5672,7 +5793,7 @@ run "security_tooling_in_security" {
   # CloudWatch Logs と metric alarm の文も、その env の usecase が作る構成物の名前を列挙するので env ごとに違い、別の run が見る。
   assert {
     # dev の払い出しの Bucket の Deny（払い出す env だけの1文）は、security には無い。
-    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && !strcontains(jsonencode(st), ":s3:::tabp-svc-") && !contains(["ReadImageRegistryRoles", "ListImageRegistryRoleInstanceProfiles", "ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && try(st.Sid, "") != "ReadAccountIdsParameterForWorkload" && !contains(["ReadImageRegistryRoles", "ListImageRegistryRoleInstanceProfiles", "ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) }
+    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && !strcontains(jsonencode(st), ":s3:::tabp-svc-") && !contains(["ReadImageRegistryRoles", "ListImageRegistryRoleInstanceProfiles", "ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && try(st.Sid, "") != "ReadAccountIdsParameterForWorkload" && !contains(["ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) }
     error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のもの（management_account_id を渡さない）と、name_prefix と、apply-workload の alias 側の文と、dev の image-registry の push の role の2文と、dev の払い出しの Bucket の Deny と、共有の account-ids の parameter の読みのほかで違います。"
   }
 
