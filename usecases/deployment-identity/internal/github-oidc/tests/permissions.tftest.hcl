@@ -2950,7 +2950,7 @@ run "policy_length_outside_admin" {
       # 照合が空振りしないよう、Allow は具体名の Action と ARN の Resource を持ち、Deny は Action か NotAction のどちらか一方の key と
       # Resource を持ち、その要素はどれも空でない。
       alltrue(flatten([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : length(flatten([try(a.Action, [])])) > 0 && length(flatten([try(a.Resource, [])])) > 0 && alltrue([for x in flatten([try(a.Action, [])]) : can(regex("^[a-z0-9-]+:[A-Za-z0-9]+$", x))]) && alltrue([for r in flatten([try(a.Resource, [])]) : can(regex("^arn:[a-z-]+:[a-z0-9-]+:", r))])]])) &&
-      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : contains(keys(d), "Resource") && contains(keys(d), "Action") != contains(keys(d), "NotAction") && length(flatten([try(d.Resource, [])])) > 0 && length(flatten([try(d.Action, d.NotAction, [])])) > 0 && alltrue([for x in flatten([try(d.Resource, []), try(d.Action, []), try(d.NotAction, [])]) : can(regex("^[^ ]+$", x))])]) &&
+      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : contains(keys(d), "Resource") && contains(keys(d), "Action") != contains(keys(d), "NotAction") && length(flatten([try(d.Resource, [])])) > 0 && length(flatten([try(d.Action, d.NotAction, [])])) > 0 && alltrue([for x in flatten([try(d.Resource, []), try(d.Action, []), try(d.NotAction, [])]) : can(regex("^\\S+$", x))])]) &&
       alltrue(flatten([
         for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [
           for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : [
@@ -3456,7 +3456,7 @@ run "policy_length_outside_admin_aws" {
       # 照合が空振りしないよう、Allow は具体名の Action と ARN の Resource を持ち、Deny は Action か NotAction のどちらか一方の key と
       # Resource を持ち、その要素はどれも空でない。
       alltrue(flatten([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : length(flatten([try(a.Action, [])])) > 0 && length(flatten([try(a.Resource, [])])) > 0 && alltrue([for x in flatten([try(a.Action, [])]) : can(regex("^[a-z0-9-]+:[A-Za-z0-9]+$", x))]) && alltrue([for r in flatten([try(a.Resource, [])]) : can(regex("^arn:[a-z-]+:[a-z0-9-]+:", r))])]])) &&
-      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : contains(keys(d), "Resource") && contains(keys(d), "Action") != contains(keys(d), "NotAction") && length(flatten([try(d.Resource, [])])) > 0 && length(flatten([try(d.Action, d.NotAction, [])])) > 0 && alltrue([for x in flatten([try(d.Resource, []), try(d.Action, []), try(d.NotAction, [])]) : can(regex("^[^ ]+$", x))])]) &&
+      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : contains(keys(d), "Resource") && contains(keys(d), "Action") != contains(keys(d), "NotAction") && length(flatten([try(d.Resource, [])])) > 0 && length(flatten([try(d.Action, d.NotAction, [])])) > 0 && alltrue([for x in flatten([try(d.Resource, []), try(d.Action, []), try(d.NotAction, [])]) : can(regex("^\\S+$", x))])]) &&
       alltrue(flatten([
         for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [
           for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : [

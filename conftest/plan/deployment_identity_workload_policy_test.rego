@@ -1471,6 +1471,11 @@ test_violation_shared_deny_outside_audit_evidence if {
 			{"op": "replace", "path": "/workload/boundaries/audit-evidence-guardduty", "value": audit_cfg_boundary_address},
 			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": false},
 		],
+		[
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": audit_gd_boundary_address},
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-guardduty", "value": audit_cfg_boundary_address},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-guardduty/shared_deny", "value": false},
+		],
 		# 決定15 の key でも、address がほかの boundary。
 		[
 			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": boundary_address},
