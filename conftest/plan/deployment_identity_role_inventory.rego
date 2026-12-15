@@ -50,7 +50,7 @@ service_read := object.get(di_decl, "service_read_policy", null)
 well_formed_service_read if {
 	is_string(service_read)
 	startswith(service_read, lib.di_module)
-	regex.match(`\.aws_iam_policy\.[a-z0-9_]+(\[[^\]]+\])?$`, service_read)
+	regex.match(`^(module\.[a-z0-9_]+\.)+aws_iam_policy\.[a-z0-9_]+(\[[^\]]+\])?$`, service_read)
 }
 
 always := {a | some a in raw.always} if well_formed
