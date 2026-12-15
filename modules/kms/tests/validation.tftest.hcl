@@ -2462,3 +2462,24 @@ run "cross_account_s3_writers_rejects_duplicate_prefix" {
 
   expect_failures = [var.users]
 }
+
+# write は via が s3 のときだけ受ける。
+run "roles_rejects_write_access_for_replication" {
+  command = plan
+
+  variables {
+    users = { roles = [{ arn = "arn:aws:iam::123456789012:role/r", via = "s3-replication", access = "write", object_prefixes = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/a/"] }] }
+  }
+
+  expect_failures = [var.users]
+}
+
+run "roles_rejects_write_access_without_objects" {
+  command = plan
+
+  variables {
+    users = { roles = [{ arn = "arn:aws:iam::123456789012:role/r", via = "s3", access = "write" }] }
+  }
+
+  expect_failures = [var.users]
+}

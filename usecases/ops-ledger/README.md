@@ -4,7 +4,7 @@ Terraform の外の AWS の書き込み（[ADR-0606](../../docs/adr/0606-out-of-
 
 ## 解決する問題
 
-ops-migrate の承認・試行・行の意図と結果を、実行した主体を含む誰もが、保持の期間のあいだ消せず、書き直せない場所に残す（ADR-0606 決定14・16）。書き手は各 env の ops-migrate の role で、自分の env の key の接頭辞（`<env>/`）の下に、条件付きの書き込み（`If-None-Match`）でだけ書ける。
+ops-migrate の承認・試行・行の意図と結果を、保持の期間のあいだ、Bucket Policy と Object Lock が消すことも書き直すことも拒む場所に残す（ADR-0606 決定14・16）。書き手は各 env の ops-migrate の role で、apply の role は自分の env の key の接頭辞（`<env>/`）の下に、plan の role は実行 ID の manifest だけに、条件付きの書き込み（`If-None-Match`）で、記録の鍵の SSE-KMS でだけ書ける。Bucket・鍵・配送の設定を変える操作の統制は、まだ無い（下の「未決」）。
 
 ## 実行形態とネットワーク境界
 
@@ -21,8 +21,8 @@ ops-migrate の承認・試行・行の意図と結果を、実行した主体�
 | `env` | `log-archive` / `sandbox` | 置くアカウントの env の token。log-archive は保持を COMPLIANCE で、sandbox は GOVERNANCE の1日で掛け、sandbox だけ destroy で object を消す（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md)） |
 | `retention_days` | `number`（365 以上 3653 以下の整数、既定値なし） | 記録の各版をロックし、その後に失効させるまでの日数。log-archive では誰も短縮できない。sandbox では使わない |
 | `access_log_retention_days` | `number`（365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653） | サーバーアクセスログの Log Group の保持日数 |
-| `writers` | `map(set(string))`（key は env の名前、値は path を持たない IAM role の ARN。1つ以上の env と、各 env に1つ以上の role。既定値なし） | 記録を書く role。各 role は、その env の key の接頭辞 `<env>/` の下にだけ書ける（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)） |
-| `readers` | `map(set(string))`（同上の形。既定は空。記録の Bucket と別のアカウントの role に限る） | 記録を読む role。各 role は、その env の key の接頭辞の下だけを読める。同じアカウントの role は plan で落ちる（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)） |
+| `writers` | `map(object({ plan = optional(set(string), []), apply = optional(set(string), []) }))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。1つ以上の env と、各 env に合わせて1つ以上の role。1つの role は1か所だけ。既定値なし） | 記録を書く role。`plan` の role は、その env の実行 ID の manifest（`<env>/<実行 ID>/manifest.json`）だけに、`apply` の role（CI の apply の role と、手元の経路の break-glass の role）は、その env の key の接頭辞 `<env>/` の下に書ける（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)） |
+| `readers` | `map(set(string))`（key は env の名前、値は IAM role の ARN。既定は空。記録の Bucket と別のアカウントの role に限り、書き手と兼ねない） | 記録を読む role。各 role は、その env の key の接頭辞の下だけを読める。同じアカウントの role は plan で落ちる（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)） |
 
 | 出力 | 意味 |
 | --- | --- |
@@ -79,6 +79,8 @@ unsupported:
 
 - 書き手の IAM policy が、Key Policy と Bucket Policy の許可と一致すること（書き手の role を持つ `deployment-identity` が見る）
 - 実際の AWS で、`If-None-Match` の無い書き込みと、削除が拒まれること（実環境テストは別の変更で足す）
+- log-archive の break-glass の role が、鍵を無効にするか削除を予約して、記録を読めなくしないこと（Object Lock は版を残すが、復号は鍵が要る）。上の「未決」の統制が入るまで守らない
+- 保持・条件付きの書き込み・削除の拒否を、Policy Test で plan に照らすこと（ADR-0606 決定16 の検査。このユースケースを env から呼ぶ変更で足す）。いまは Unit Test が文書の形を見る
 
 ## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）
 

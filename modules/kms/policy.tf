@@ -33,7 +33,9 @@ locals {
 
   # S3 経由の role は文を分けて、暗号化コンテキストの object を role ごとに限る。
   s3_writers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "read-write" }
-  s3_readers = { for r in var.users.roles : r.arn => sort(r.objects) if r.via == "s3" && r.access == "read" }
+  # 書くだけで読まない role（access = "write"）。
+  s3_write_only = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "write" }
+  s3_readers    = { for r in var.users.roles : r.arn => sort(r.objects) if r.via == "s3" && r.access == "read" }
   # 複製元の object の復号と、複製先の object の暗号化を、role ごとに別の文にする（Amazon S3 User Guide「Troubleshooting replication」）。
   replication_readers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3-replication" && r.access == "read" }
   replication_writers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3-replication" && r.access == "read-write" }
@@ -92,6 +94,17 @@ locals {
       Condition = {
         StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" }
         StringLike   = { "kms:EncryptionContext:aws:s3:arn" = local.s3_writers[arn] }
+      }
+    }],
+    [for i, arn in sort(keys(local.s3_write_only)) : {
+      Sid       = "RolesViaS3Write${i}"
+      Effect    = "Allow"
+      Principal = { AWS = [arn] }
+      Action    = ["kms:Encrypt", "kms:GenerateDataKey"]
+      Resource  = "*"
+      Condition = {
+        StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" }
+        StringLike   = { "kms:EncryptionContext:aws:s3:arn" = local.s3_write_only[arn] }
       }
     }],
     [for i, arn in sort(keys(local.s3_readers)) : {

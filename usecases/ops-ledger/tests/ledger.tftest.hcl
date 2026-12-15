@@ -45,8 +45,8 @@ variables {
   retention_days            = 365
   access_log_retention_days = 365
   writers = {
-    dev           = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops"]
-    "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"]
+    dev           = { plan = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], apply = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
+    "log-archive" = { apply = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"] }
   }
   readers = {
     dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"]
@@ -82,8 +82,8 @@ run "log_archive_bucket" {
   }
 
   assert {
-    condition     = [for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id] == ["expire-after-retention", "expire-delete-markers"] && aws_s3_bucket_lifecycle_configuration.this.rule[0].expiration[0].days == 365
-    error_message = "lifecycle が、保持と同じ日数で版を失効させる形になっていません。"
+    condition     = [for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id] == ["expire-noncurrent", "expire-delete-markers"] && length(aws_s3_bucket_lifecycle_configuration.this.rule[0].expiration) == 0
+    error_message = "lifecycle が、現在の版を失効させない形（非現在の版と失効した delete marker だけを消す）になっていません。"
   }
 
   assert {
@@ -109,8 +109,8 @@ run "sandbox_bucket" {
   }
 
   assert {
-    condition     = one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).mode == "GOVERNANCE" && one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).days == 1 && aws_s3_bucket.this.force_destroy && aws_s3_bucket_lifecycle_configuration.this.rule[0].expiration[0].days == 1
-    error_message = "sandbox の保持が GOVERNANCE の1日でないか、force_destroy が無効か、lifecycle の日数が1でありません。"
+    condition     = one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).mode == "GOVERNANCE" && one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).days == 1 && aws_s3_bucket.this.force_destroy
+    error_message = "sandbox の保持が GOVERNANCE の1日でないか、force_destroy が無効です。"
   }
 }
 
@@ -122,20 +122,24 @@ run "bucket_policy" {
     condition = jsondecode(aws_s3_bucket_policy.this.policy).Statement == [
       { Sid = "DenyInsecureTransport", Effect = "Deny", Principal = "*", Action = "s3:*", Resource = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an", "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*"], Condition = { Bool = { "aws:SecureTransport" = "false" } } },
       { Sid = "DenyUnconditionalPut", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:if-none-match" = "true" } } },
-      { Sid = "DenyObjectWriteByNonWriter", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] } } },
+      { Sid = "DenyObjectWriteByNonWriter", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { ArnNotEquals = { "aws:PrincipalArn" = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] } } },
       { Sid = "DenyObjectDeletion", Effect = "Deny", Principal = "*", Action = ["s3:DeleteObject", "s3:DeleteObjectVersion"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*" },
       { Sid = "DenyRetentionAndHold", Effect = "Deny", Principal = "*", Action = ["s3:PutObjectRetention", "s3:PutObjectLegalHold", "s3:BypassGovernanceRetention"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*" },
       { Sid = "DenyRetentionOnWrite", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:object-lock-mode" = "false" } } },
       { Sid = "DenyLegalHoldOnWrite", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:object-lock-legal-hold" = "false" } } },
+      { Sid = "DenyObjectEncryptionOtherThanKms", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:x-amz-server-side-encryption" = "false" }, StringNotEquals = { "s3:x-amz-server-side-encryption" = "aws:kms" } } },
+      { Sid = "DenyObjectEncryptionWithOtherKey", Effect = "Deny", Principal = "*", Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*", Condition = { Null = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "false" }, StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" } } },
       { Sid = "DenyReplication", Effect = "Deny", Principal = "*", Action = ["s3:ReplicateDelete", "s3:ReplicateObject", "s3:ReplicateTags"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/*" },
       { Sid = "DenyWriteOutsideEnvDev", Effect = "Deny", Principal = "*", Action = "s3:PutObject", NotResource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*", Condition = { ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] } } },
-      { Sid = "DenyWriteOutsideEnvLogArchive", Effect = "Deny", Principal = "*", Action = "s3:PutObject", NotResource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*", Condition = { ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] } } },
-      { Sid = "AllowWriteDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*" },
-      { Sid = "AllowWriteLogArchive", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*" },
+      { Sid = "DenyPlanWriteOutsideManifestDev", Effect = "Deny", Principal = "*", Action = "s3:PutObject", NotResource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*/manifest.json", Condition = { ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] } } },
+      { Sid = "DenyWriteOutsideEnvLogArchive", Effect = "Deny", Principal = "*", Action = "s3:PutObject", NotResource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*", Condition = { ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] } } },
+      { Sid = "AllowPlanWriteDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*/manifest.json" },
+      { Sid = "AllowApplyWriteDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*" },
+      { Sid = "AllowApplyWriteLogArchive", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*" },
       { Sid = "AllowListDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"] }, Action = ["s3:ListBucket", "s3:ListBucketVersions"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an", Condition = { StringLike = { "s3:prefix" = ["dev/*"] } } },
       { Sid = "AllowReadDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"] }, Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*" },
     ]
-    error_message = "Bucket Policy が、拒否の8文と、env ごとの書き込みの範囲の拒否と書き手と読み手の文の並びになっていません。"
+    error_message = "Bucket Policy が、拒否の10文と、env ごとの書き込みの範囲の拒否（plan は manifest だけ）と書き手と読み手の文の並びになっていません。"
   }
 }
 
@@ -145,11 +149,12 @@ run "key_users" {
 
   assert {
     condition = [for s in jsondecode(module.ledger_key.key_policy).Statement : { sid = s.Sid, principal = s.Principal.AWS, action = s.Action } if s.Sid != "AccountKeyAdministration"] == [
-      { sid = "RolesViaS3ReadWrite0", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], action = ["kms:Decrypt", "kms:GenerateDataKey"] },
+      { sid = "RolesViaS3Write0", principal = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"], action = ["kms:Encrypt", "kms:GenerateDataKey"] },
+      { sid = "RolesViaS3Write1", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], action = ["kms:Encrypt", "kms:GenerateDataKey"] },
       { sid = "CrossAccountRolesViaS3Read0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"], action = "kms:Decrypt" },
       { sid = "CrossAccountRolesViaS3Write0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"], action = ["kms:Encrypt", "kms:GenerateDataKey"] },
       { sid = "CrossAccountRolesViaS3Write1", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], action = ["kms:Encrypt", "kms:GenerateDataKey"] },
     ]
-    error_message = "鍵の利用者が、同じアカウントの書き手（読み書き）、別のアカウントの読み手（復号だけ）、別のアカウントの書き手（暗号化だけ）に分かれていません。"
+    error_message = "鍵の利用者が、書き手（同じアカウントも別のアカウントも暗号化だけ）と、別のアカウントの読み手（復号だけ）に分かれていません。"
   }
 }

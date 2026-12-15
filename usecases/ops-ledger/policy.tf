@@ -5,6 +5,8 @@
 locals {
   objects     = "${local.bucket_arn}/*"
   writer_arns = sort(distinct([for p in local.writer_pairs : p.arn]))
+  # 書き手は env の title の Sid を持つ（dev -> Dev、log-archive -> LogArchive）。
+  sid_of = { for e in keys(var.writers) : e => join("", [for w in split("-", e) : title(w)]) }
 
   # ops-ledger/ADR-0102。拒否はすべての主体に掛かり、許可の文より先に評価の結果を決める。
   deny_statements = [
@@ -64,6 +66,30 @@ locals {
       Resource  = local.objects
       Condition = { Null = { "s3:object-lock-legal-hold" = "false" } }
     },
+    # 記録の鍵の SSE-KMS だけで書く。header を省けば Bucket の既定の暗号化が記録の鍵で暗号化する。否定の演算子は条件キーが無い
+    # 要求で真になるので、Null で header が在ることを確かめてから値を比べる。
+    {
+      Sid       = "DenyObjectEncryptionOtherThanKms"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = local.objects
+      Condition = {
+        Null            = { "s3:x-amz-server-side-encryption" = "false" }
+        StringNotEquals = { "s3:x-amz-server-side-encryption" = "aws:kms" }
+      }
+    },
+    {
+      Sid       = "DenyObjectEncryptionWithOtherKey"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = local.objects
+      Condition = {
+        Null            = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "false" }
+        StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = module.ledger_key.key_arn }
+      }
+    },
     # 複製の書き込みを受けない。記録の書き手は ops-migrate の role だけである。
     {
       Sid       = "DenyReplication"
@@ -74,24 +100,32 @@ locals {
     },
   ]
 
-  # 書き手は、自分の env の接頭辞の外に書けない。同じアカウントの書き手にも効かせるため、Deny で限る。
-  writer_scope_statements = [for e in sort(keys(var.writers)) : {
-    Sid         = "DenyWriteOutsideEnv${join("", [for w in split("-", e) : title(w)])}"
-    Effect      = "Deny"
-    Principal   = "*"
-    Action      = "s3:PutObject"
-    NotResource = "${local.bucket_arn}/${e}/*"
-    Condition   = { ArnEquals = { "aws:PrincipalArn" = sort(var.writers[e]) } }
-  }]
+  # 書き手は、自分の env の接頭辞の外に書けない。plan の role は、実行 ID の manifest の外に書けない。同じアカウントの書き手にも
+  # 効かせるため、Deny で限る（repository-wide/ADR-0606 決定12）。
+  writer_scope_statements = flatten([for e in sort(keys(var.writers)) : concat(
+    [{
+      Sid         = "DenyWriteOutsideEnv${local.sid_of[e]}"
+      Effect      = "Deny"
+      Principal   = "*"
+      Action      = "s3:PutObject"
+      NotResource = "${local.bucket_arn}/${e}/*"
+      Condition   = { ArnEquals = { "aws:PrincipalArn" = sort(setunion(var.writers[e].plan, var.writers[e].apply)) } }
+    }],
+    [for arns in [sort(var.writers[e].plan)] : {
+      Sid         = "DenyPlanWriteOutsideManifest${local.sid_of[e]}"
+      Effect      = "Deny"
+      Principal   = "*"
+      Action      = "s3:PutObject"
+      NotResource = "${local.bucket_arn}/${e}/*/manifest.json"
+      Condition   = { ArnEquals = { "aws:PrincipalArn" = arns } }
+    } if length(arns) > 0],
+  )])
 
   # 別のアカウントの主体の書き込みと読み取りは、Bucket Policy と主体の IAM policy の両方の許可を要る。
-  writer_statements = [for e in sort(keys(var.writers)) : {
-    Sid       = "AllowWrite${join("", [for w in split("-", e) : title(w)])}"
-    Effect    = "Allow"
-    Principal = { AWS = sort(var.writers[e]) }
-    Action    = "s3:PutObject"
-    Resource  = "${local.bucket_arn}/${e}/*"
-  }]
+  writer_statements = flatten([for e in sort(keys(var.writers)) : concat(
+    [for arns in [sort(var.writers[e].plan)] : { Sid = "AllowPlanWrite${local.sid_of[e]}", Effect = "Allow", Principal = { AWS = arns }, Action = "s3:PutObject", Resource = "${local.bucket_arn}/${e}/*/manifest.json" } if length(arns) > 0],
+    [for arns in [sort(var.writers[e].apply)] : { Sid = "AllowApplyWrite${local.sid_of[e]}", Effect = "Allow", Principal = { AWS = arns }, Action = "s3:PutObject", Resource = "${local.bucket_arn}/${e}/*" } if length(arns) > 0],
+  )])
 
   reader_statements = flatten([for e in sort(keys(var.readers)) : [
     { Sid = "AllowList${join("", [for w in split("-", e) : title(w)])}", Effect = "Allow", Principal = { AWS = sort(var.readers[e]) }, Action = ["s3:ListBucket", "s3:ListBucketVersions"], Resource = local.bucket_arn, Condition = { StringLike = { "s3:prefix" = ["${e}/*"] } } },
@@ -115,7 +149,13 @@ resource "aws_s3_bucket_policy" "this" {
       condition     = alltrue([for p in local.reader_pairs : split(":", p.arn)[4] != local.account])
       error_message = "readers に、記録の Bucket と同じアカウントの role は渡せません。"
     }
+    # 書き手に復号を許さない（ops-ledger/ADR-0201）。読み手と兼ねると、鍵と Bucket Policy の読み取りが書き手に付く。
+    precondition {
+      condition     = length(setintersection(toset(local.writer_arns), toset([for p in local.reader_pairs : p.arn]))) == 0
+      error_message = "同じ role を writers と readers の両方に渡さないでください。"
+    }
   }
 
-  depends_on = [aws_s3_bucket_public_access_block.this, aws_s3_bucket_ownership_controls.this, aws_s3_bucket_object_lock_configuration.this]
+  # 書き手が書けるのは、既定の暗号化が記録の鍵になった後にする（出力 bucket_name はこの policy の後に決まる）。
+  depends_on = [aws_s3_bucket_public_access_block.this, aws_s3_bucket_ownership_controls.this, aws_s3_bucket_object_lock_configuration.this, aws_s3_bucket_server_side_encryption_configuration.this]
 }

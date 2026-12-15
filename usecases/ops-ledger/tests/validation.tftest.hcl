@@ -15,7 +15,7 @@ variables {
   env                       = "log-archive"
   retention_days            = 365
   access_log_retention_days = 365
-  writers                   = { dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
+  writers                   = { dev = { apply = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] } }
 }
 
 run "rejects_env_outside_log_archive_and_sandbox" {
@@ -53,7 +53,7 @@ run "rejects_empty_writers" {
 run "rejects_env_with_no_writer" {
   command = plan
   variables {
-    writers = { dev = [] }
+    writers = { dev = {} }
   }
   expect_failures = [var.writers]
 }
@@ -61,7 +61,7 @@ run "rejects_env_with_no_writer" {
 run "rejects_writer_that_is_not_a_role" {
   command = plan
   variables {
-    writers = { dev = ["arn:aws:iam::222222222222:root"] }
+    writers = { dev = { apply = ["arn:aws:iam::222222222222:root"] } }
   }
   expect_failures = [var.writers]
 }
@@ -69,7 +69,7 @@ run "rejects_writer_that_is_not_a_role" {
 run "rejects_writer_with_wildcard" {
   command = plan
   variables {
-    writers = { dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-*"] }
+    writers = { dev = { apply = ["arn:aws:iam::222222222222:role/tabp-dev-ci-*"] } }
   }
   expect_failures = [var.writers]
 }
@@ -77,7 +77,7 @@ run "rejects_writer_with_wildcard" {
 run "rejects_writer_env_with_upper_case" {
   command = plan
   variables {
-    writers = { Dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
+    writers = { Dev = { apply = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] } }
   }
   expect_failures = [var.writers]
 }
@@ -111,6 +111,37 @@ run "rejects_reader_in_ledger_account" {
   command = plan
   variables {
     readers = { "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"] }
+  }
+  expect_failures = [aws_s3_bucket_policy.this]
+}
+
+run "accepts_role_with_path" {
+  command = plan
+  variables {
+    writers = { dev = { apply = ["arn:aws:iam::222222222222:role/break-glass/tabp-break-glass"] } }
+  }
+}
+
+run "rejects_same_role_as_plan_and_apply" {
+  command = plan
+  variables {
+    writers = { dev = { plan = ["arn:aws:iam::222222222222:role/r"], apply = ["arn:aws:iam::222222222222:role/r"] } }
+  }
+  expect_failures = [var.writers]
+}
+
+run "rejects_same_role_in_two_envs" {
+  command = plan
+  variables {
+    writers = { dev = { apply = ["arn:aws:iam::222222222222:role/r"] }, stg = { apply = ["arn:aws:iam::222222222222:role/r"] } }
+  }
+  expect_failures = [var.writers]
+}
+
+run "rejects_writer_who_is_also_reader" {
+  command = plan
+  variables {
+    readers = { dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
   }
   expect_failures = [aws_s3_bucket_policy.this]
 }

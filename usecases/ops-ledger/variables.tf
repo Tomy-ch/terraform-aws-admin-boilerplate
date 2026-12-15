@@ -42,23 +42,32 @@ variable "access_log_retention_days" {
 }
 
 variable "writers" {
-  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の plan と apply の role の ARN。各 role は、記録の key の `<env>/` の下にだけ、条件付きの書き込み（If-None-Match）で書ける（repository-wide/ADR-0606 決定12・16）。"
-  type        = map(set(string))
-  nullable    = false
+  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の role の ARN の組。plan は実行 ID の manifest（`<env>/<実行 ID>/manifest.json`）だけを、apply（CI の apply の role と、手元の経路の break-glass の role）は `<env>/` の下を、条件付きの書き込み（If-None-Match）で書ける（repository-wide/ADR-0606 決定12・16・19）。"
+  type = map(object({
+    plan  = optional(set(string), [])
+    apply = optional(set(string), [])
+  }))
+  nullable = false
 
   validation {
-    condition     = length(var.writers) > 0 && alltrue([for e, arns in var.writers : can(regex("^[a-z][a-z0-9-]*$", e)) && length(arns) > 0])
-    error_message = "writers は1つ以上の env を持ち、各 env に1つ以上の role の ARN を持たせてください。env の名前は英小文字で始まる英小文字・数字・ハイフンにしてください。"
+    condition     = length(var.writers) > 0 && alltrue([for e, w in var.writers : can(regex("^[a-z][a-z0-9-]*$", e)) && length(w.plan) + length(w.apply) > 0])
+    error_message = "writers は1つ以上の env を持ち、各 env の plan と apply に合わせて1つ以上の role の ARN を持たせてください。env の名前は英小文字で始まる英小文字・数字・ハイフンにしてください。"
   }
 
   validation {
-    condition     = alltrue(flatten([for _, arns in var.writers : [for a in arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_-]+$", a))]]))
-    error_message = "writers の値は IAM role の ARN（path を持たないもの）にしてください。user・root・ワイルドカードは受けません。"
+    condition     = alltrue(flatten([for _, w in var.writers : [for a in setunion(w.plan, w.apply) : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", a))]]))
+    error_message = "writers の値は IAM role の ARN にしてください（path を持ってよい）。user・root・ワイルドカードは受けません。"
+  }
+
+  # 1つの role を plan と apply の両方に置くと、manifest だけに限る範囲が消える。env をまたいで置くと、範囲の Deny が互いを拒む。
+  validation {
+    condition     = length(flatten([for _, w in var.writers : concat(tolist(w.plan), tolist(w.apply))])) == length(distinct(flatten([for _, w in var.writers : concat(tolist(w.plan), tolist(w.apply))])))
+    error_message = "writers の同じ role を、plan と apply の両方か、2つの env に置かないでください。"
   }
 }
 
 variable "readers" {
-  description = "記録を読む主体。key は読める env の名前で、値はその env の記録の key `<env>/` の下を読める role の ARN（照合の role と、人の読み手）。"
+  description = "記録を読む主体。key は読める env の名前で、値はその env の記録の key `<env>/` の下を読める role の ARN（照合の role と、人の読み手）。記録の Bucket と別のアカウントの role に限り、書き手と兼ねない。"
   type        = map(set(string))
   default     = {}
   nullable    = false
@@ -69,7 +78,7 @@ variable "readers" {
   }
 
   validation {
-    condition     = alltrue(flatten([for _, arns in var.readers : [for a in arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_-]+$", a))]]))
-    error_message = "readers の値は IAM role の ARN（path を持たないもの）にしてください。user・root・ワイルドカードは受けません。"
+    condition     = alltrue(flatten([for _, arns in var.readers : [for a in arns : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/([A-Za-z0-9+=,.@_-]+/)*[A-Za-z0-9+=,.@_-]+$", a))]]))
+    error_message = "readers の値は IAM role の ARN にしてください（path を持ってよい）。user・root・ワイルドカードは受けません。"
   }
 }

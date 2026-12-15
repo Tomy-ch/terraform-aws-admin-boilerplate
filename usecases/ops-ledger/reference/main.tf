@@ -10,8 +10,8 @@ module "ops_ledger" {
   retention_days            = 365
   access_log_retention_days = 365
   writers = {
-    dev           = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops"]
-    "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"]
+    dev           = { plan = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], apply = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
+    "log-archive" = { apply = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"] }
   }
   readers = {
     dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"]

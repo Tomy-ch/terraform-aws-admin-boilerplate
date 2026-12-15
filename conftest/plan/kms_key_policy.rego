@@ -520,6 +520,14 @@ cross_account_writer(s, r, acct) if {
 	count(vs) == 1
 	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, vs[0])
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
+
+	# 書き手の object は、Bucket の下の空でない接頭辞に限る（Bucket の全体に書かせない）。
+	values := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+	count(values) > 0
+	every v in values {
+		is_string(v)
+		regex.match(`^arn:[a-z-]+:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]/([^/*?${}]+/)+\*$`, v)
+	}
 }
 
 deny contains msg if {

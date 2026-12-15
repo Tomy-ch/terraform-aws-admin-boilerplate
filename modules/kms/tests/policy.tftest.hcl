@@ -1477,3 +1477,33 @@ run "cross_account_s3_writers" {
     error_message = "別のアカウントの role の文が、ARN の昇順に1 role 1文で、S3 を経た kms:Encrypt と kms:GenerateDataKey だけ（復号を含めない）を、接頭辞の末尾に * を付けた pattern（昇順）に限る形になっていません。"
   }
 }
+
+# 書くだけで読まない同じアカウントの role（access = "write"）は、S3 を経た暗号化と鍵の生成だけで、復号を持たない。
+run "same_account_s3_write_only" {
+  command = plan
+
+  variables {
+    users = {
+      roles = [
+        { arn = "arn:aws:iam::123456789012:role/z-writer", via = "s3", access = "write", object_prefixes = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/b/"], objects = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/a/manifest.json"] },
+      ]
+    }
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid != "AccountKeyAdministration"] == [
+      {
+        Sid       = "RolesViaS3Write0"
+        Effect    = "Allow"
+        Principal = { AWS = ["arn:aws:iam::123456789012:role/z-writer"] }
+        Action    = ["kms:Encrypt", "kms:GenerateDataKey"]
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
+          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/a/manifest.json", "arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/b/*"] }
+        }
+      },
+    ]
+    error_message = "access が write の role の文が、S3 を経た kms:Encrypt と kms:GenerateDataKey だけ（復号を含めない）を、objects と接頭辞の pattern に限る形になっていません。"
+  }
+}

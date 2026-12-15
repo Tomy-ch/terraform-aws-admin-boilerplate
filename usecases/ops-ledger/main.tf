@@ -19,7 +19,7 @@ locals {
   retention = var.env == "sandbox" ? { mode = "GOVERNANCE", days = 1 } : { mode = "COMPLIANCE", days = var.retention_days }
 
   # 書き手と読み手は、記録の key の `<env>/` の下に限る（repository-wide/ADR-0606 決定16、ops-ledger/ADR-0102）。
-  writer_pairs = flatten([for e in sort(keys(var.writers)) : [for a in sort(var.writers[e]) : { env = e, arn = a }]])
+  writer_pairs = flatten([for e in sort(keys(var.writers)) : [for a in sort(setunion(var.writers[e].plan, var.writers[e].apply)) : { env = e, arn = a }]])
   reader_pairs = flatten([for e in sort(keys(var.readers)) : [for a in sort(var.readers[e]) : { env = e, arn = a }]])
 }
 
@@ -28,8 +28,8 @@ module "ledger_key" {
 
   name = local.name
   users = {
-    # 同じアカウントの書き手は、その env の接頭辞の下の object の暗号化と復号。
-    roles = [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = "read-write", object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account]
+    # 同じアカウントの書き手は、その env の接頭辞の下の object の暗号化だけ（復号を許さない）。
+    roles = [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = "write", object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account]
     # 別のアカウントの書き手は、その env の接頭辞の下の object のデータ鍵の生成と暗号化だけ（modules/kms の cross_account_s3_writers）。
     cross_account_s3_writers = [for p in local.writer_pairs : { arn = p.arn, object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
     # 別のアカウントの読み手は、その env の接頭辞の下の object の S3 を経た復号だけ。
@@ -129,19 +129,16 @@ resource "aws_s3_bucket_server_side_encryption_configuration" "this" {
   }
 }
 
-# 保持中の版は lifecycle でも消えない（ops-ledger/ADR-0101）。
 resource "aws_s3_bucket_lifecycle_configuration" "this" {
   bucket = aws_s3_bucket.this.id
 
+  # 現在の版は失効させない。保持の日数を縮めたとき、保持の中の key に lifecycle が delete marker を置くと、同じ key への
+  # If-None-Match の書き込みがまた通る（ops-ledger/ADR-0101）。
   rule {
-    id     = "expire-after-retention"
+    id     = "expire-noncurrent"
     status = "Enabled"
 
     filter {}
-
-    expiration {
-      days = local.retention.days
-    }
 
     noncurrent_version_expiration {
       noncurrent_days = 1
