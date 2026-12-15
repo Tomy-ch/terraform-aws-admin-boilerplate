@@ -44,6 +44,7 @@ git switch -c feature/go-upgrade-<TARGET> "origin/$BASE"
 - `scripts/go.mod` / `scripts/go.sum`（`make versions-apply` と `go mod tidy` が書く）
 - `docker/tools/Dockerfile` の `FROM golang:` のタグ（`make versions-apply` が書く）
 - `docker/images-pin.toml`（`make pin-images-resolve` が書く）
+- `mise.lock` の go の項（`make mise-lock` が書く）
 
 **解除されないもの**: `AGENTS.md` / `LICENSE` / Accepted ADR の本文、生成物（*トリップワイヤ* 4）。
 
