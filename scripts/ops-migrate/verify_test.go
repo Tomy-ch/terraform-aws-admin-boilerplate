@@ -69,7 +69,7 @@ func Test_verify(t *testing.T) {
 		},
 		"同じ要求 ID の event が2つなら候補が複数": {
 			sent(1, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r1", delArgv)},
-			time.Time{}, lineVerdict{1, 1, stateMultiple, []string{"e1", "e2"}}, nil,
+			time.Time{}, lineVerdict{1, 1, stateMultiple, []string{"e1", "e2"}}, []string{"e1", "e2"},
 		},
 		"要求 ID の event が無く、配信を待つ間は照合待ち": {
 			sent(1, 1, delArgv, "r1"), nil,
@@ -79,17 +79,21 @@ func Test_verify(t *testing.T) {
 			sent(1, 1, delArgv, "r1"), nil,
 			attempt1.CredentialExpiry.Add(verifyLag), lineVerdict{1, 1, stateMissingID, nil}, nil,
 		},
-		"要求 ID の一部だけが見つかり、配信を待ち終えたら一部だけ一致": {
+		"要求 ID の一部だけが見つかり、配信を待ち終えたら要求IDの欠け": {
 			sent(1, 1, delArgv, "r1", "r2"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
-			time.Time{}, lineVerdict{1, 1, statePartial, []string{"e1"}}, nil,
+			time.Time{}, lineVerdict{1, 1, stateMissingID, []string{"e1"}}, nil,
+		},
+		"重複した要求 ID の行は、1つの event で2要求分の一致にしない": {
+			sentLine{Attempt: 1, Line: 1, Argv: delArgv, RequestIDs: []string{"r1", "r1"}, Requests: 2}, []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
+			time.Time{}, lineVerdict{1, 1, stateMissingID, []string{"e1"}}, nil,
 		},
 		"要求 ID の一部だけが見つかり、配信を待つ間は照合待ち": {
 			sent(1, 1, delArgv, "r1", "r2"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
 			attempt1.CredentialExpiry, lineVerdict{1, 1, statePending, []string{"e1"}}, nil,
 		},
-		"要求 ID がすべて見つかっても、要求の数に届かなければ一部だけ一致": {
+		"要求 ID がすべて見つかっても、要求の数に届かなければ要求IDの欠け": {
 			sentLine{Attempt: 1, Line: 1, Argv: delArgv, RequestIDs: []string{"r1"}, Requests: 2}, []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
-			time.Time{}, lineVerdict{1, 1, statePartial, []string{"e1"}}, nil,
+			attempt1.CredentialExpiry, lineVerdict{1, 1, stateMissingID, []string{"e1"}}, nil,
 		},
 		"要求の数が要求 ID の数に届けば一致": {
 			sentLine{Attempt: 1, Line: 1, Argv: delArgv, RequestIDs: []string{"r1", "r2"}, Requests: 2},
@@ -112,9 +116,9 @@ func Test_verify(t *testing.T) {
 			sent(1, 1, delArgv), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
 			time.Time{}, lineVerdict{1, 1, stateMissingID, []string{"e1"}}, nil,
 		},
-		"要求 ID の無い行は、同じ対象の event が2つなら候補が複数": {
-			sent(1, 1, delArgv), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r2", delArgv)},
-			time.Time{}, lineVerdict{1, 1, stateMultiple, []string{"e1", "e2"}}, nil,
+		"要求 ID の無い1要求の行に同じ対象の event が2つなら候補が複数で、どちらも承認行の無い要求": {
+			sentLine{Attempt: 1, Line: 1, Argv: delArgv, Requests: 1}, []trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r2", delArgv)},
+			time.Time{}, lineVerdict{1, 1, stateMultiple, []string{"e1", "e2"}}, []string{"e1", "e2"},
 		},
 		"要求 ID の無い行は、同じ操作でも対象の違う event を候補にせず、承認行の無い要求とする": {
 			sent(1, 1, aliasA), []trailEvent{ev("e1", "AK1", in1, "r1", aliasB)},
@@ -203,6 +207,22 @@ func Test_verify(t *testing.T) {
 		assert.Empty(t, got.Unapproved)
 	})
 
+	t.Run("要求 ID が行と合い対象が違う event は、要求 ID の無い別の行の候補にせず、承認行の無い要求とする", func(t *testing.T) {
+		t.Parallel()
+
+		topicA := []string{"sns", "delete-topic", "--topic-arn", "a"}
+		topicB := []string{"sns", "delete-topic", "--topic-arn", "b"}
+		got := verify(verifyIn(t,
+			[]sentLine{sent(1, 1, topicA, "r1"), sent(1, 2, topicB)},
+			ev("e1", "AK1", in1, "r1", topicB),
+		))
+		assert.Equal(t, []lineVerdict{
+			{1, 1, stateMissingID, nil},
+			{1, 2, stateMissingID, nil},
+		}, got.Lines)
+		assert.Equal(t, []string{"e1"}, got.Unapproved)
+	})
+
 	t.Run("同じ event を候補にする2つの行は、どちらも候補が複数（先の行が独占しない）", func(t *testing.T) {
 		t.Parallel()
 
@@ -215,7 +235,7 @@ func Test_verify(t *testing.T) {
 			{1, 2, stateMultiple, []string{"e1"}},
 		}, got.Lines)
 		assert.Equal(t, 2, got.Counts[stateMultiple])
-		assert.Empty(t, got.Unapproved)
+		assert.Equal(t, []string{"e1"}, got.Unapproved, "どちらに対応するか決められない event は対応付けない")
 	})
 
 	t.Run("行を試行と行の番号の順に返す", func(t *testing.T) {
@@ -236,33 +256,39 @@ func Test_lineState(t *testing.T) {
 	c := func(ids ...string) []*placedEvent {
 		out := make([]*placedEvent, 0, len(ids))
 		for _, id := range ids {
-			out = append(out, &placedEvent{ev: trailEvent{RequestID: id}})
+			out = append(out, &placedEvent{ev: trailEvent{EventID: "e-" + id, RequestID: id}, owners: 1})
 		}
 
 		return out
 	}
+	shared := c("r1")
+	shared[0].owners = 2
 	for name, tc := range map[string]struct {
-		l       sentLine
-		cands   []*placedEvent
-		shared  bool
-		pending bool
-		want    verifyState
+		l        sentLine
+		cands    []*placedEvent
+		pending  bool
+		want     verifyState
+		assigned int
 	}{
-		"ほかの行と分け合う候補は候補が複数":               {sent(1, 1, delArgv, "r1"), c("r1"), true, false, stateMultiple},
-		"要求 ID が揃えば一致":                    {sent(1, 1, delArgv, "r1", "r2"), c("r1", "r2"), false, false, stateMatched},
-		"要求 ID が揃っても要求の数に届かなければ一部だけ一致":    {sentLine{RequestIDs: []string{"r1"}, Requests: 3}, c("r1"), false, true, statePartial},
-		"要求の数が要求 ID の数より小さければ要求 ID の数で見る": {sentLine{RequestIDs: []string{"r1", "r2"}, Requests: 1}, c("r1"), false, false, statePartial},
-		"同じ要求 ID の候補が2つなら候補が複数":           {sent(1, 1, delArgv, "r1"), c("r1", "r1"), false, false, stateMultiple},
-		"要求 ID の候補が無く、待つ間は照合待ち":           {sent(1, 1, delArgv, "r1"), nil, false, true, statePending},
-		"要求 ID の候補が無く、待ち終えたら要求IDの欠け":      {sent(1, 1, delArgv, "r1"), nil, false, false, stateMissingID},
-		"要求 ID の無い行の候補が1つなら要求IDの欠け":       {sent(1, 1, delArgv), c("r1"), false, false, stateMissingID},
-		"要求 ID の無い行の候補が2つなら候補が複数":         {sent(1, 1, delArgv), c("r1", "r2"), false, false, stateMultiple},
-		"要求 ID の無い行の候補が無く、待つ間は照合待ち":       {sent(1, 1, delArgv), nil, false, true, statePending},
+		"ほかの行と分け合う候補は候補が複数で、対応付けない": {sent(1, 1, delArgv, "r1"), shared, false, stateMultiple, 0},
+		"要求 ID が揃えば一致":                              {sent(1, 1, delArgv, "r1", "r2"), c("r1", "r2"), false, stateMatched, 2},
+		"重複した要求 ID を1つの event で2要求分に数えない":           {sentLine{RequestIDs: []string{"r1", "r1"}, Requests: 2}, c("r1"), false, stateMissingID, 1},
+		"要求 ID の無い要求が在れば、配信を待つ間でも要求IDの欠け":           {sentLine{RequestIDs: []string{"r1"}, Requests: 3}, c("r1"), true, stateMissingID, 1},
+		"要求の数が要求 ID の数より小さければ要求 ID の数で見る（待つ間は照合待ち）": {sentLine{RequestIDs: []string{"r1", "r2"}, Requests: 1}, c("r1"), true, statePending, 1},
+		"要求 ID の一部が見つからず、待ち終えたら要求IDの欠け":             {sent(1, 1, delArgv, "r1", "r2"), c("r1"), false, stateMissingID, 1},
+		"同じ要求 ID の候補が2つなら候補が複数で、対応付けない":             {sent(1, 1, delArgv, "r1"), c("r1", "r1"), false, stateMultiple, 0},
+		"要求 ID の候補が無く、待つ間は照合待ち":                     {sent(1, 1, delArgv, "r1"), nil, true, statePending, 0},
+		"要求 ID の候補が無く、待ち終えたら要求IDの欠け":                {sent(1, 1, delArgv, "r1"), nil, false, stateMissingID, 0},
+		"要求 ID の無い行の候補が要求の数以内なら対応付けて要求IDの欠け":        {sentLine{Requests: 2}, c("r1", "r2"), false, stateMissingID, 2},
+		"記録の無い要求 ID の無い行は1要求として、候補が2つなら候補が複数":       {sent(1, 1, delArgv), c("r1", "r2"), false, stateMultiple, 0},
+		"要求 ID の無い行の候補が無く、待つ間は照合待ち":                 {sent(1, 1, delArgv), nil, true, statePending, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tc.want, lineState(tc.l, tc.cands, tc.shared, tc.pending))
+			state, assigned := lineState(tc.l, tc.cands, tc.pending)
+			assert.Equal(t, tc.want, state)
+			assert.Len(t, assigned, tc.assigned)
 		})
 	}
 }

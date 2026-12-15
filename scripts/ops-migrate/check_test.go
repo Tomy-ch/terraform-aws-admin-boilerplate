@@ -50,6 +50,20 @@ func Test_runCheck(t *testing.T) {
 		assert.Equal(t, "✅ canary: 落ちるべき制御ファイルをすべて落としました\n✅ control.json: ルール 1 件を検査しました\n", out.String())
 	})
 
+	t.Run("改行を含む path は、通ったときの出力でもエスケープして1行に出す", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		name := "a\n::error::x.json"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte(soundControl), 0o600))
+		var out bytes.Buffer
+		require.NoError(t, runCheck(dir, name, &out, testNow, builtinCanary))
+		assert.Contains(t, out.String(), `✅ a\n::error::x.json: ルール 1 件を検査しました`)
+		for _, line := range strings.Split(out.String(), "\n") {
+			assert.False(t, strings.HasPrefix(line, "::error::"), "workflow command の行を出さない: %q", line)
+		}
+	})
+
 	t.Run("絶対の path はそのまま読む", func(t *testing.T) {
 		t.Parallel()
 

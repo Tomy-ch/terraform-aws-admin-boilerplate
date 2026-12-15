@@ -94,7 +94,7 @@ func runCheck(workdir, path string, out io.Writer, now time.Time, cn canary) err
 	if len(findings) > 0 {
 		return xerrors.Wrapf(errViolation, "%s: %d 件", path, len(findings))
 	}
-	fmt.Fprintf(out, "✅ %s: ルール %d 件を検査しました\n", path, len(c.Rules))
+	fmt.Fprintf(out, "✅ %s: ルール %d 件を検査しました\n", oneLine(path), len(c.Rules))
 
 	return nil
 }

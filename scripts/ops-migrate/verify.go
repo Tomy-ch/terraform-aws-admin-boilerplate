@@ -10,7 +10,6 @@ type verifyState string
 
 const (
 	stateMatched    verifyState = "一致"
-	statePartial    verifyState = "一部だけ一致"
 	stateMissingID  verifyState = "要求IDの欠け"
 	statePending    verifyState = "照合待ち"
 	stateMultiple   verifyState = "候補が複数"
@@ -18,7 +17,7 @@ const (
 )
 
 // verifyStates は、状態の閉じた一覧で、出す順です。
-var verifyStates = []verifyState{stateMatched, statePartial, stateMissingID, statePending, stateMultiple, stateUnapproved}
+var verifyStates = []verifyState{stateMatched, stateMissingID, statePending, stateMultiple, stateUnapproved}
 
 // trailSession は、記録した試行の主体の session です。plan の session は Phase が plan で Attempt が 0。End が零値なら、
 // 窓の終わりは CredentialExpiry です。
@@ -82,12 +81,13 @@ type verifyResult struct {
 // verify は、記録した session の窓の event と、送った行を両方向に照らします（ADR-0606 決定17）。
 //
 // 行の候補は、その試行の session の event のうち、要求の対象（targetOf）が行と同じものです。要求 ID を持つ行の候補は
-// その要求 ID の event に限り、要求 ID の無い行の候補は、どの行の要求 ID でもない event です。候補を先にすべての行に
-// ついて挙げ、それから状態を決める。2つ以上の行の候補になった event は、その行をどれも「候補が複数」にする。要求 ID
-// で結び付き、結び付いた数が行の要求の数に届く行だけを一致とし、時刻の近さだけで一致と決めない。
+// その要求 ID の event に限る。どの行かの要求 ID を持つ event は、その行と対象が違えば矛盾であり、どの行の候補にも
+// しない。要求 ID の無い行の候補は、どの行の要求 ID でもない event です。候補を先にすべての行について挙げ、それから
+// 状態と対応付けを決める（lineState）。1つの event が満たせるのは1つの要求だけで、どれに対応するか決められない
+// event は、どの行にも対応付けない。時刻の近さだけで一致と決めない。
 //
 // 記録の無い session と窓の外の event は除く。plan の session の event は、plan の段のルールが allow するものを除いて
-// 承認行の無い要求とする。apply の session の event は、どの行の候補にもならなければ承認行の無い要求とする。
+// 承認行の無い要求とする。apply の session の event は、どの行にも対応付かなければ承認行の無い要求とする。
 func verify(in verifyInput) verifyResult {
 	var events []*placedEvent
 	for _, ev := range in.Events {
@@ -96,22 +96,25 @@ func verify(in verifyInput) verifyResult {
 		}
 	}
 
+	inAttempt := func(p *placedEvent, l sentLine) bool {
+		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt
+	}
 	sameTarget := func(p *placedEvent, l sentLine) bool {
-		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt && p.target != "" && p.target == targetOf(l.Argv)
+		return p.target != "" && p.target == targetOf(l.Argv)
 	}
 	listedID := func(p *placedEvent) bool {
-		return slices.ContainsFunc(in.Lines, func(l sentLine) bool { return slices.Contains(l.RequestIDs, p.ev.RequestID) && sameTarget(p, l) })
+		return slices.ContainsFunc(in.Lines, func(l sentLine) bool { return inAttempt(p, l) && slices.Contains(l.RequestIDs, p.ev.RequestID) })
 	}
 
 	candidates := make([][]*placedEvent, len(in.Lines))
 	for i, l := range in.Lines {
 		for _, p := range events {
-			if !sameTarget(p, l) {
+			if !inAttempt(p, l) || !sameTarget(p, l) {
 				continue
 			}
 			if (len(l.RequestIDs) > 0 && slices.Contains(l.RequestIDs, p.ev.RequestID)) || (len(l.RequestIDs) == 0 && !listedID(p)) {
 				candidates[i] = append(candidates[i], p)
-				p.claimed++
+				p.owners++
 			}
 		}
 	}
@@ -125,18 +128,20 @@ func verify(in verifyInput) verifyResult {
 	res := verifyResult{Counts: map[verifyState]int{}}
 	for i, l := range in.Lines {
 		v := lineVerdict{Attempt: l.Attempt, Line: l.Line}
-		shared := false
 		for _, p := range candidates[i] {
 			v.Events = append(v.Events, p.ev.EventID)
-			shared = shared || p.claimed > 1
 		}
-		v.State = lineState(l, candidates[i], shared, pending(l))
+		state, assigned := lineState(l, candidates[i], pending(l))
+		for _, p := range assigned {
+			p.assigned = true
+		}
+		v.State = state
 		res.Lines = append(res.Lines, v)
 		res.Counts[v.State]++
 	}
 
 	for _, p := range events {
-		if p.claimed > 0 {
+		if p.assigned {
 			continue
 		}
 		if p.session.Phase == phasePlan && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
@@ -157,56 +162,61 @@ func verify(in verifyInput) verifyResult {
 	return res
 }
 
-// placedEvent は、session に置いた event と、その要求の対象（targetOf）と、それを候補にした行の数です。
+// placedEvent は、session に置いた event と、その要求の対象（targetOf）と、それを候補にした行の数と、行に対応付けたかです。
 type placedEvent struct {
-	ev      trailEvent
-	session trailSession
-	target  string
-	claimed int
+	ev       trailEvent
+	session  trailSession
+	target   string
+	owners   int
+	assigned bool
 }
 
-// lineState は、行の候補の event から行の状態を決めます。shared は候補のどれかが別の行の候補でもあること、pending は
-// CloudTrail の配信を待つ間であることです。
-func lineState(l sentLine, candidates []*placedEvent, shared, pending bool) verifyState {
-	if shared {
-		return stateMultiple
+// lineState は、行の候補の event から、行の状態と、行に対応付ける event を決めます。pending は CloudTrail の配信を
+// 待つ間であることです。1つの event は1つの要求だけを満たし、別の行の候補でもある event と、行の要求の数を超える
+// 候補は、どれに対応するか決められないので対応付けない（逆方向では承認行の無い要求になる）。
+//
+// 要求 ID を持つ行は、重複を除いた要求 ID ごとにちょうど1つの event が対応し、その数が行の要求の数に届けば一致。
+// 届かないとき、要求 ID の無い要求が在るか、配信を待ち終えていれば要求 ID の欠け、そうでなければ照合待ち。要求 ID の
+// 無い行は、候補が要求の数（記録が無ければ1）以下なら対応付けて要求 ID の欠け、候補が無ければ照合待ちか要求 ID の欠け。
+func lineState(l sentLine, candidates []*placedEvent, pending bool) (verifyState, []*placedEvent) {
+	if slices.ContainsFunc(candidates, func(p *placedEvent) bool { return p.owners > 1 }) {
+		return stateMultiple, nil
 	}
+
 	if len(l.RequestIDs) == 0 {
 		switch {
-		case len(candidates) > 1:
-			return stateMultiple
+		case len(candidates) > max(l.Requests, 1):
+			return stateMultiple, nil
 		case len(candidates) == 0 && pending:
-			return statePending
+			return statePending, nil
 		}
 
-		return stateMissingID
+		return stateMissingID, candidates
 	}
 
-	found := 0
-	for _, id := range l.RequestIDs {
-		hits := 0
+	ids := slices.Compact(slices.Sorted(slices.Values(l.RequestIDs)))
+	var assigned []*placedEvent
+	for _, id := range ids {
+		var hits []*placedEvent
 		for _, c := range candidates {
 			if c.ev.RequestID == id {
-				hits++
+				hits = append(hits, c)
 			}
 		}
-		if hits > 1 {
-			return stateMultiple
+		if len(hits) > 1 {
+			return stateMultiple, nil
 		}
-		found += hits
+		assigned = append(assigned, hits...)
 	}
 
-	total := max(l.Requests, len(l.RequestIDs))
 	switch {
-	case found == total:
-		return stateMatched
-	case found < len(l.RequestIDs) && pending:
-		return statePending
-	case found == 0:
-		return stateMissingID
+	case len(assigned) == max(l.Requests, len(ids)):
+		return stateMatched, assigned
+	case l.Requests <= len(ids) && pending:
+		return statePending, assigned
 	}
 
-	return statePartial
+	return stateMissingID, assigned
 }
 
 // targetOf は、argv から要求の対象を表す字面を返します。サービス・操作と、opSpec の targets の引数の値から成る。
