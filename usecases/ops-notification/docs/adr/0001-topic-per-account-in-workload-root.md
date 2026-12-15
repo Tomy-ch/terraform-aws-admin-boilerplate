@@ -52,7 +52,8 @@ Topic Policy が他のアカウントの主体と、`aws:SourceAccount` が自�
 
 ## 検証方法
 
-`conftest/plan/sns_topic_policy.rego` の Rego のテストと、`make tf-policy` が reference の plan に掛ける `plan.sns_topic_policy`。
+- Policy Test: `conftest/plan/sns_topic_policy.rego` の Rego のテストと、`make tf-policy` が reference の plan に掛ける `plan.sns_topic_policy`
+- Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT106` が、すべての workload root が `ops-notification` をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる（決定1・4）
 
 ## 影響
 

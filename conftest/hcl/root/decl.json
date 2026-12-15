@@ -9,6 +9,11 @@
     "workload_bound": {
       "security-tooling": "security"
     },
+    "required_callers": {
+      "account-baseline": {"except": []},
+      "finops": {"except": []},
+      "ops-notification": {"except": []}
+    },
     "shared_locals": [
       {
         "dirs": [

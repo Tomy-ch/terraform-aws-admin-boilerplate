@@ -5,6 +5,10 @@ backend 設定の不変条件を、HCL のソースで検査する（同 ADR の
 [ADR-0501](../../../docs/adr/0501-development-tooling-composition.md) 決定5 がソースの構造の規約として Conftest に割り当てる）。
 1つの env の workload root だけが呼ぶと usecase の ADR が決めた usecase の呼び出し元も、同じ入力で検査する
 （[security-tooling/ADR-0001](../../../usecases/security-tooling/docs/adr/0001-security-account-delegated-admin.md) 決定1 の検証方法）。
+すべての workload root から呼ぶと usecase の ADR が決めた usecase の呼び出しが在ることも、同じ入力で検査する
+（[finops/ADR-0001](../../../usecases/finops/docs/adr/0001-monitor-dimension-by-account.md)・
+[account-baseline/ADR-0001](../../../usecases/account-baseline/docs/adr/0001-workload-root-in-every-account.md)・
+[ops-notification/ADR-0001](../../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md) の決定1 の検証方法）。
 何を禁じるかは ADR が持ち、ここには再掲しない。
 
 起動は `make root-check` で、CI では Pull Request の Static Analysis の層の job（`terraform-gates.yaml` の `tf-lint`）が
@@ -23,16 +27,17 @@ Rego のテスト（`root-verify`）と、`scripts/hcl-input`・`scripts/hcl-tal
 
 | ID | 意味 | 直し方 |
 | --- | --- | --- |
-| `RT001` | 宣言（`decl.json`）の形が違う。`management_env` が env の名前でない、`usecases` がオブジェクトでない、値が `bootstrap` と `control` のどちらでもない、`bootstrap` の usecase が無い、`workload_bound` がオブジェクトでないか空か値が env の名前でない、同じ usecase を `usecases` と `workload_bound` の両方に置く、`shared_locals` が無いか、空でない配列でないか、その組が `dirs`（2つ以上の重複の無い root のディレクトリ）と `names`（local の名前から `env` か `env_list` か `name_list` への空でない対応）だけを持つオブジェクトでない、`local_arguments` が在るのに空でない配列でないか、組の形が違う、`retired_envs` の鍵が在って（値が `null` でも）`superset`・`subset`（違う2つの root のディレクトリ）と `name`（local の名前）と `protected_envs`（env の名前の配列）と `source`（共有の一覧の data source の `type`・`name` と、その JSON を持つ `attribute`）だけを持つオブジェクトでない、未知の鍵を持つ | 宣言を直す |
+| `RT001` | 宣言（`decl.json`）の形が違う。`management_env` が env の名前でない、`usecases` がオブジェクトでない、値が `bootstrap` と `control` のどちらでもない、`bootstrap` の usecase が無い、`workload_bound` がオブジェクトでないか空か値が env の名前でない、同じ usecase を `usecases` と `workload_bound` の両方に置く、`required_callers` がオブジェクトでないか空か、usecase の値が `except`（重複の無い env の名前の配列）だけを持つオブジェクトでない、同じ usecase を `usecases` と `required_callers` の両方に置く、`workload_bound` で1つの env に縛った usecase を、`required_callers` がほかの workload root にも求める、`shared_locals` が無いか、空でない配列でないか、その組が `dirs`（2つ以上の重複の無い root のディレクトリ）と `names`（local の名前から `env` か `env_list` か `name_list` への空でない対応）だけを持つオブジェクトでない、`local_arguments` が在るのに空でない配列でないか、組の形が違う、`retired_envs` の鍵が在って（値が `null` でも）`superset`・`subset`（違う2つの root のディレクトリ）と `name`（local の名前）と `protected_envs`（env の名前の配列）と `source`（共有の一覧の data source の `type`・`name` と、その JSON を持つ `attribute`）だけを持つオブジェクトでない、未知の鍵を持つ | 宣言を直す |
 | `RT002` | 構成ファイルか root が0件。入力（hcl-input）が読んだファイルと `hcl-tally` の一覧が違う。ファイルの `module` block の数が独立の数え方と違う | 差のファイルを実体のファイルにするか、行頭に `module "` が来ないように書く。symlink は hcl-input が先に落とす |
 | `RT003` | JSON の構成（`.tf.json`）か、root の中の override のファイル（`override.tf`、`*_override.tf`）が在る。検査はどちらも解釈しない | HCL（`.tf`）の元のファイルに書く |
-| `RT004` | 宣言の usecase の `usecases/<名前>/` に `.tf` が無い。`management_env` の identity root に `.tf` が無い。`workload_bound` の env の workload root（`env/<env>/`）に `.tf` が無い | 宣言を直す |
+| `RT004` | 宣言の usecase の `usecases/<名前>/` に `.tf` が無い。`management_env` の identity root に `.tf` が無い。`workload_bound` の env の workload root（`env/<env>/`）に `.tf` が無い。`required_callers` の usecase の `usecases/<名前>/` か、`except` の env の workload root に `.tf` が無い | 宣言を直す |
 | `RT005` | 入力（hcl-input の JSON）の形が違う。または構文として読んだファイルの集合とトップレベルの block の数が独立の数と違う（ヒアドキュメントやブロックコメントの行頭の block の頭の形）。崩れた入力の上では、それを読む規則を評価しない | `make root-check` から起動する。行頭に block の頭の形が来ないように書く |
 | `RT101` | identity root（`env/<env>/identity/`）が、宣言した usecase 以外を呼ぶ（決定3） | workload root（`env/<env>/`）から呼ぶ |
 | `RT102` | 管理アカウント以外の identity root が、`control` の usecase を呼ぶ（決定3） | 管理アカウントの identity root から呼ぶ |
 | `RT103` | workload root が、宣言した usecase を呼ぶ（決定4） | identity root から呼ぶ |
 | `RT104` | root の module の `source` が、走査の root の中を指す相対パスのリテラルでない。呼ぶ先を判定できない | リポジトリ内の相対パスにする（層の検査の `LY201`・`LY202` も同じ入力で落ちる） |
 | `RT105` | workload root が、`workload_bound` で別の env に縛った usecase を呼ぶ | 宣言した env の workload root（`env/<env>/`）から呼ぶ |
+| `RT106` | `required_callers` の usecase を、`except` に無い workload root（`env/<env>/`）が、source の解決先で数えてちょうど1回呼ばない（0回・2回以上。module の名前とファイルは問わない。Terraform が構成として読まないファイル（名前が `.` で始まる、`~` で終わる、`#` で始まり `#` で終わる）の呼び出しは数えない）。その呼び出しが `count` か `for_each` を持つ。`except` がすべての workload root を外して、見る root が0件 | `module` block を1つだけ、`count`・`for_each` なしで置く |
 | `RT301` | 宣言 `shared_locals` の root のトップレベルの locals に、名前がちょうど1つでない（無い、2つ以上ある）。値が種類のリテラルでない（`env` は env の名前の文字列、`env_list` は重複の無い env の名前の空でない配列、`name_list` は重複の無い、小文字・数字・ハイフンの20文字以内の論理名の配列で空でよい。参照・関数の呼び出しを含む値はリテラルでない）。値の字面が root の間で違う（配列は順序も見る） | 宣言の root の locals を同じ字面にそろえる |
 | `RT302` | 宣言 `local_arguments` の root に、名前の合う `module` block がちょうど1つでない。その引数が無いか、`local.<名前>` の参照そのもの（関数・添字・変換・リテラルを含まない）でない | 引数に local をそのまま渡す |
 | `RT303` | 宣言 `retired_envs` の2つの root（`superset`・`subset`）のトップレベルの locals に、`name` の local がちょうど1つでない。値が重複の無い env の名前（英小文字で始まる英小文字・数字・ハイフン。数字だけのアカウントの ID は受けない）の配列（空でもよい）のリテラルでない（形の違う値はメッセージに出さない）。`protected_envs` の env を含む。`subset` の root の値が `superset` の root の値の部分集合でない。各 root に `data "<source.type>" "<source.name>"` がちょうど1つでないか、その block がちょうど1つの `lifecycle` の中にちょうど1つの `postcondition` を持たないか、その `condition` が `alltrue([for <変数> in local.<name> : contains(keys(jsondecode(self.<source.attribute>)), <変数>)])` の式の木（for は反復変数を1つだけ持ち、`if`・キー・`...` を持たない）で、式の中の参照が `local.<name>` と `self.<source.attribute>` だけ、でない（文字列の中の写しは block として数えない）（deployment-identity/ADR-0201 決定15） | 外す env は `superset` の root から先に足し、`subset` の root には `superset` に在る env だけを置く。`protected_envs` の env は置かない。共有の一覧の data source に、外す env がその JSON のキーに在ることを見る postcondition を置く |
@@ -70,6 +75,10 @@ apply の job と Pull Request の必須検査が両方の検査を走らせる�
 - `workload_bound`: usecase のディレクトリ名から、それを呼べる唯一の workload root の env の名前へ。usecase の ADR が呼び出し元を
   1つの env の workload root に限ると決めたものを置く。ほかの workload root からの呼び出しは `RT105` が、identity root からの
   呼び出しは `RT101` が落とす（ここに置く usecase は `usecases` に置けないので、identity root は呼べない）
+- `required_callers`（必須）: usecase のディレクトリ名から `{"except": [<env の名前>...]}` へ。usecase の ADR がすべての workload root から呼ぶと決めたものを置く。
+  `except` に無いすべての workload root がちょうど1回呼ぶことを `RT106` が見る。env の一覧を持たないので、workload root を足すと自動で対象になる。
+  `except` は、usecase の README の手順が呼び出しを一時的に外す間だけ置く（finops の sandbox の destroy と作り直し）。
+  宣言から消すか空にすると `RT106` が何も見ないので `RT001` で落とす
 - `shared_locals`（必須）: 同じ字面を持つべき locals の組の、空でない配列。宣言から消すと、`RT301` が何も比べないまま通らないよう `RT001` で落とす。組の `dirs` は root のディレクトリ（2つ以上）、`names` は local の名前から値の種類
   （`env`・`env_list`・`name_list`）へ。env の下に共有の module を置けない（ADR-0102 決定17）ので、2つの root に同じ一覧を書き、その一致をここで見る。
   - log-archive の workload root と identity root が、audit-evidence の送信元の env（`config_source_envs`）を同じ字面で持つこと（deployment-identity/ADR-0201 決定15）
@@ -91,7 +100,7 @@ ADR-0602 決定1 は構成物の種類を定義し、どの usecase がどれに
 ## HCL の読み方
 
 読むのは block の種類（`module`、`terraform` の `backend` と `cloud`、`locals`、宣言 `retired_envs.source` の `data` と、その中の
-`lifecycle` と `postcondition`）と、`module` の `source` と `backend` の属性と、宣言 `shared_locals` と `retired_envs` が名指す locals の
+`lifecycle` と `postcondition`）と、`module` の `source` と、宣言 `required_callers` の usecase を呼ぶ `module` の `count`・`for_each` の有無と、`backend` の属性と、宣言 `shared_locals` と `retired_envs` が名指す locals の
 リテラルの値と、宣言 `local_arguments` が名指す module の引数の式の形と、その `postcondition` の `condition` の式の形と参照だけである。ほかの式の中の参照は読まない。リテラルでない値（補間を含むテンプレート、変数、関数の呼び出し）は、
 中身を読まずにリテラルでないものとして扱い、`source` なら `RT104`、`key`・`use_lockfile`・`encrypt` なら `RT202`-`RT204`
 で落とし、`shared_locals` の local なら `RT301` で、`retired_envs` の local なら `RT303` で落とす。hcl-input の JSON の形に触れるのは `root.rego` の「入力の読み方」の節と `lib.hcl_input` だけである。
@@ -99,6 +108,7 @@ ADR-0602 決定1 は構成物の種類を定義し、どの usecase がどれに
 ## 保証しないこと
 
 - usecase の ADR が呼び出し元を限ったのに `workload_bound` に無い usecase。どの workload root から呼んでも落ちない
+- `required_callers` から usecase の行を消す変更と、`except` に env を足したまま戻し忘れること。どちらも宣言の明示の編集で、検査では落ちない（`conftest/hcl/` は code owner の review の対象）
 - 宣言の正しさ。bootstrap か統制の構成物を持つのに宣言に無い usecase は、workload root から呼んでも `RT103` に当たらず、
   identity root から呼ぶと `RT101` で落ちる。各 usecase の README の責務境界と宣言の一致は機械で見ない
 - init の実際の引数。`-backend-config` による `key` などの上書きは、CI と手元の `make` の init が `bucket` と `kms_key_id`

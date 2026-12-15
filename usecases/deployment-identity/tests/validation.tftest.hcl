@@ -210,6 +210,33 @@ run "accepts_prd" {
   }
 }
 
+# image_registry_repositories は公開入力の上限の24件・20文字まで受け、25件を拒む（deployment-identity/ADR-0201 決定17）。
+run "accepts_24_image_registry_repositories_of_20_chars" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    image_registry_repositories  = [for i in range(24) : format("repository-name-%04d", i)]
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+}
+
+run "rejects_25_image_registry_repositories" {
+  command = plan
+
+  variables {
+    env                          = "dev"
+    image_registry_repositories  = [for i in range(25) : format("repository-name-%04d", i)]
+    organization                 = null
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+  }
+
+  expect_failures = [var.image_registry_repositories]
+}
+
 run "rejects_project_over_33_chars" {
   command = plan
 
