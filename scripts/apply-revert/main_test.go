@@ -76,9 +76,9 @@ func (f *fake) runner() runner {
 		cmd := exec.CommandContext(context.Background(), name, args...)
 		cmd.Dir = f.dir
 		out, err := commandOutput(cmd)
-		// 走らせる先は t.TempDir の作り物のリポジトリなので、git の stderr をそのまま失敗の文に載せる。
+		// CI のテストの失敗の文は公開の面へ出るので、git の stderr を載せるのは手元の実行だけにする（ADR-0602 決定13）。
 		var exit *exec.ExitError
-		if xerrors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 {
+		if xerrors.As(err, &exit) && len(bytes.TrimSpace(exit.Stderr)) > 0 && os.Getenv("GITHUB_ACTIONS") != "true" {
 			err = xerrors.Wrapf(err, "stderr: %s", bytes.TrimSpace(exit.Stderr))
 		}
 		return out, err
@@ -1102,7 +1102,9 @@ func Test_stderrDetail(t *testing.T) {
 		"git の stderr は文を出さずに数える":      {"git", "fatal: failed to read /tmp/x/commondir: Success\n", publicdiag.Prefix + "masked=1"},
 		"空白だけの stderr は空":              {"git", " \n\t", ""},
 		"gh は gh: の行の末尾の状態だけを出す":       {"gh", "gh: Not Found (HTTP 404)\n", publicdiag.Prefix + "status=404; masked=1"},
-		"gh の行の途中の状態は取らない":             {"gh", "gh: upstream (HTTP 404) failed\nother (HTTP 502)\n", publicdiag.Prefix + "masked=1"},
+		"gh の行の途中の状態は取らない":             {"gh", "gh: upstream (HTTP 404) failed\n", publicdiag.Prefix + "masked=1"},
+		"最後の行でない gh: の行の状態は取らない":       {"gh", "gh: detail (HTTP 404)\ncontinued (HTTP 502)\n", publicdiag.Prefix + "masked=1"},
+		"最後の gh: の行の状態を取る":             {"gh", "note (HTTP 500)\ngh: Not Found (HTTP 404)\r\n", publicdiag.Prefix + "status=404; masked=1"},
 		"gh の状態が無ければ数えるだけ":             {"gh", "gh: could not connect\n", publicdiag.Prefix + "masked=1"},
 		"gh の状態が文法に当たらなければ、それも数える":     {"gh", "gh: odd (HTTP 999)\n", publicdiag.Prefix + "masked=2"},
 		"gh でないコマンドの HTTP の状態は取らない":    {"/usr/bin/gh", "gh: Not Found (HTTP 404)\n", publicdiag.Prefix + "masked=1"},
