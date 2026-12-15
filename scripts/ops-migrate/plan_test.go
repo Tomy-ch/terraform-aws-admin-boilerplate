@@ -192,7 +192,6 @@ func Test_planLines(t *testing.T) {
 	})
 }
 
-// errKMS は、どの呼び出しにも err を返す KMS の偽物です。
 type errKMS struct{ err error }
 
 func (e errKMS) DescribeKey(context.Context, *kms.DescribeKeyInput, ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
@@ -419,7 +418,6 @@ func Test_auditControl(t *testing.T) {
 	})
 }
 
-// failOn は、word を含む書き込みだけを失敗させる出力先です。
 type failOn struct {
 	bytes.Buffer
 	word string

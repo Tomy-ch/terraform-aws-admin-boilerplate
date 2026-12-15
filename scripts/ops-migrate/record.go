@@ -148,17 +148,14 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 	return "", xerrors.Wrapf(errRecordKey, "知らない種類 %d", kind)
 }
 
-// readKey は、試行 attempt の行 line の index 番目の読み取りの記録の key です。
 func readKey(env, executionID string, attempt, line, index int) (string, error) {
 	return readKeyOf(env, executionID, attempt, line, index, ".json")
 }
 
-// readResultKey は、試行 attempt の行 line の index 番目の読み取りの結果の記録の key です。
 func readResultKey(env, executionID string, attempt, line, index int) (string, error) {
 	return readKeyOf(env, executionID, attempt, line, index, ".result.json")
 }
 
-// readKeyOf は、読み取りの記録の key を、接尾辞 suffix で組みます。
 func readKeyOf(env, executionID string, attempt, line, index int, suffix string) (string, error) {
 	intent, err := recordKey(recordIntent, env, executionID, attempt, line)
 	if err != nil {

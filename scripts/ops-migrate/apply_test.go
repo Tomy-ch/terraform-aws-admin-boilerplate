@@ -733,7 +733,6 @@ func Test_lineHistory(t *testing.T) {
 	})
 }
 
-// applySetup は、plan を走らせた場と、その manifest・記録・制御ファイルのルールです。
 func applySetup(t *testing.T) (*world, manifest, ledger, []compiledRule) {
 	t.Helper()
 
@@ -745,7 +744,6 @@ func applySetup(t *testing.T) (*world, manifest, ledger, []compiledRule) {
 	return w, w.manifest(t), ledger{api: w.ledger, bucket: testBucket}, ctl.rules
 }
 
-// pendingAt は、試行 1 で行 n の意図だけが残った履歴です。
 func pendingAt(n int) []attemptLog {
 	return []attemptLog{{
 		Start:   attemptStartRecord{Attempt: 1, CredentialExpiry: "2026-12-15T01:00:00Z"},
@@ -1125,10 +1123,8 @@ func Test_observeRecorded(t *testing.T) {
 	})
 }
 
-// noFresh は、照らし直しがいつも通る fresh です。
 func noFresh([]string, string, string) error { return nil }
 
-// noIDReqKMS は、要求 ID の無い DescribeKey の応答を返す KMS の偽物です。
 type noIDReqKMS struct{ *fakeKMS }
 
 func (f noIDReqKMS) DescribeKey(ctx context.Context, in *kms.DescribeKeyInput, opts ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {

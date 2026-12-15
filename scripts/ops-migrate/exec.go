@@ -27,7 +27,6 @@ const deletionTolerance = 5 * time.Minute
 // defaultPendingWindowDays は、KMS が待ちの日数を省いた ScheduleKeyDeletion に使う日数です。
 const defaultPendingWindowDays = 30
 
-// observation は、読み取り1回の観測です。KMS の鍵は KeyID・KeyState と、削除の予約があればその日時を持つ。
 type observation struct {
 	Present      bool
 	KeyID        string
@@ -35,7 +34,7 @@ type observation struct {
 	DeletionDate time.Time
 }
 
-// String は、前提の期待と比べる字面です。鍵は ID と状態を持ち、別の鍵への付け替えを前提の違いとして捉える。
+// 鍵 ID を含め、別の鍵への付け替えを前提の違いとして検出する。
 func (o observation) String() string {
 	switch {
 	case !o.Present:
@@ -49,7 +48,6 @@ func (o observation) String() string {
 	return "key-id=" + o.KeyID + ";key-state=" + o.KeyState + ";deletion-date=" + o.DeletionDate.UTC().Format(time.RFC3339)
 }
 
-// parseObservation は、observation.String の字面を読み戻します。字面が String の1通りの形でなければ ok が偽です。
 func parseObservation(s string) (observation, bool) {
 	var o observation
 	switch s {

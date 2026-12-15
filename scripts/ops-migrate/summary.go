@@ -19,7 +19,6 @@ func lineSummary(op operation) string {
 	return line
 }
 
-// camelName は、CLI の操作の名前（schedule-key-deletion）を API の操作の名前（ScheduleKeyDeletion）にします。
 func camelName(op string) string {
 	var name strings.Builder
 	for word := range strings.SplitSeq(op, "-") {
@@ -31,7 +30,6 @@ func camelName(op string) string {
 	return name.String()
 }
 
-// serviceID は、型付きの操作のサービスの、SDK の service ID です。
 func serviceID(service string) string {
 	switch service {
 	case "s3api":

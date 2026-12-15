@@ -285,7 +285,6 @@ func Test_ledger_versions(t *testing.T) {
 	})
 }
 
-// loopLedger は、台本の一覧を、続きの印を問わずに返します。
 type loopLedger struct{ *scriptedLedger }
 
 func (l loopLedger) ListObjectVersions(context.Context, *s3.ListObjectVersionsInput, ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error) {

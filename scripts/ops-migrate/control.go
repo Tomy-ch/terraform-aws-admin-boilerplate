@@ -62,7 +62,6 @@ func readControl(path string) (control, error) {
 	return decodeControl(src)
 }
 
-// readFile は、入力のファイルを、そのディレクトリを根にした os.Root の中で読みます。読めなければ errRead です。
 func readFile(path string) ([]byte, error) {
 	file := filepath.Clean(path)
 	root, err := os.OpenRoot(filepath.Dir(file))
@@ -117,7 +116,6 @@ var (
 	rulePath    = regexp.MustCompile(`^\$\.rules\[[0-9]+\]$`)
 )
 
-// controlKeysAt は、制御ファイルの path のオブジェクトが持てる鍵を返します。オブジェクトを置けない path は偽です。
 func controlKeysAt(path string) (map[string]bool, bool) {
 	switch {
 	case path == "$":

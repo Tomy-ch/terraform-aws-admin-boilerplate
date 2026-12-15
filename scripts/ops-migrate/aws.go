@@ -110,7 +110,6 @@ func awsConfig(region string, creds aws.CredentialsProvider, client aws.HTTPClie
 	}
 }
 
-// newServices は、session の資格情報で client の組を作ります。
 func newServices(region string, s session, client aws.HTTPClient) services {
 	creds := s.creds
 	cfg := awsConfig(region, aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) { return creds, nil }), client)
@@ -209,7 +208,6 @@ func assumeRole(ctx context.Context, d deps, region, roleARN, executionID string
 	}, nil
 }
 
-// tokenClaims は、JWT の payload から claim を読みます。読めなければ errOIDC です。
 func tokenClaims(token string) (oidcClaims, error) {
 	parts := strings.Split(token, ".")
 	if len(parts) != 3 {

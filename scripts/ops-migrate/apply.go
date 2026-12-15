@@ -163,8 +163,7 @@ func checkClaims(c oidcClaims, f applyFlags) error {
 	return nil
 }
 
-// githubAPI は、GitHub の REST の読み手を組みます。根は api.github.com に固定し、環境から変えない。token は GITHUB_TOKEN
-// で、redirect は同じ origin の先だけを辿る（ほかの origin へ token も応答も渡さない）。
+// GitHub API の接続先を `https://api.github.com` に固定し、トークンを同じ origin の外へ送らない。
 func githubAPI(d deps, repository string) (ghactions.API, error) {
 	token := d.getenv("GITHUB_TOKEN")
 	if token == "" {
@@ -279,8 +278,7 @@ func storeApproval(ctx context.Context, lg ledger, key string, body []byte) erro
 	return nil
 }
 
-// nextAttempt は、次の試行の番号を返します。前の試行のどれかが、終了を記録しておらず資格情報も失効していなければ、
-// まだ送りうるので errAttemptActive です（何も送らずに終える）。
+// 終了を記録していない試行は、資格情報が失効するまで要求を送信できる。
 func nextAttempt(hist []attemptLog, now time.Time) (int, error) {
 	for _, a := range hist {
 		if a.End != nil {
@@ -312,7 +310,6 @@ type intentRef struct {
 	from, to time.Time
 }
 
-// lineHistory は、前の試行の記録から、行 n の扱いを返します。
 func lineHistory(hist []attemptLog, n int) (priorLine, error) {
 	var p priorLine
 	var last *attemptLog
@@ -361,8 +358,6 @@ func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []co
 	if err != nil {
 		return xerrors.Wrap(errManifest, "失効の時刻を読めません")
 	}
-	// fresh は、いまの時刻で、manifest が失効しておらず、argv が phase: apply で action（と rule が空でなければ rule）に
-	// 当たることを確かめる。
 	fresh := func(argv []string, action, rule string) error {
 		now := d.now()
 		if !now.Before(expires) {
@@ -534,7 +529,6 @@ func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, 
 	return nil
 }
 
-// notSentReason は、送る直前の照らし直しで送らなかった理由の語です。
 func notSentReason(err error) string {
 	if xerrors.Is(err, errManifestExpired) {
 		return "expired"

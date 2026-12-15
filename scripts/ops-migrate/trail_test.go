@@ -51,7 +51,6 @@ func applied(t *testing.T) *world {
 	return appliedIn(t, "")
 }
 
-// appliedIn は、plan の -regions を regions にした applied です。
 func appliedIn(t *testing.T, regions string) *world {
 	t.Helper()
 
@@ -446,7 +445,6 @@ func Test_runVerify(t *testing.T) {
 	})
 }
 
-// failWriter は、書き込みに失敗する出力先です。
 type failWriter struct{}
 
 func (failWriter) Write([]byte) (int, error) { return 0, errNoResponse }
@@ -677,7 +675,6 @@ func Test_lookupEvents(t *testing.T) {
 	})
 }
 
-// repeatTrail は、いつも同じ続きの token を返す CloudTrail の偽物です。
 type repeatTrail struct{}
 
 func (repeatTrail) LookupEvents(context.Context, *cloudtrail.LookupEventsInput, ...func(*cloudtrail.Options)) (*cloudtrail.LookupEventsOutput, error) {

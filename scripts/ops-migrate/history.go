@@ -102,7 +102,6 @@ func readHistory(ctx context.Context, l ledger, env, executionID string) ([]atte
 	return out, nil
 }
 
-// newAttemptLog は、空の試行の記録です。
 func newAttemptLog() *attemptLog {
 	return &attemptLog{
 		Intents: map[int]intentRecord{}, Results: map[int]resultRecord{},
@@ -187,7 +186,6 @@ func (a *attemptLog) add(kind string, k, line int, body []byte) error {
 	return nil
 }
 
-// strictJSON は、記録1つを、未知の鍵と余分な内容を拒んで読みます。読めなければ errRecord です。
 func strictJSON(body []byte, v any) error {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()
@@ -232,7 +230,6 @@ func validateHistory(hist []attemptLog, m manifest, digest, version, env string)
 	return nil
 }
 
-// parseTime は、記録の時刻を読みます。
 func parseTime(s string) (time.Time, bool) {
 	t, err := time.Parse(time.RFC3339Nano, s)
 
@@ -258,7 +255,6 @@ func attemptWindow(a *attemptLog) (from, to time.Time, ok bool) {
 	return started, to, true
 }
 
-// validateAttempt は、試行 a を、前の試行 prior と、前の試行で済んだ行 done と、manifest が終わったか ended に照らします。
 func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, version, env string, done map[int]bool, ended bool) error {
 	k := a.Start.Attempt
 	started, last, ok := attemptWindow(a)
@@ -387,7 +383,6 @@ func resendsToken(prior []attemptLog, l manifestLine, n int) bool {
 	return false
 }
 
-// keysOf は、map の key の集合です。
 func keysOf[V any](m map[int]V) map[int]bool {
 	out := make(map[int]bool, len(m))
 	for k := range m {

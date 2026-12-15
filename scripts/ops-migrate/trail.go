@@ -19,10 +19,9 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// lookupInterval は、LookupEvents の頁の間の待ちです（LookupEvents は、アカウントとリージョンごとに毎秒2要求まで）。
+// `LookupEvents` はアカウントとリージョンごとに毎秒2要求まで。
 const lookupInterval = 500 * time.Millisecond
 
-// trailServices は、CloudTrail の eventSource と、型付きの操作のサービスの対応です。
 var trailServices = map[string]string{
 	"kms.amazonaws.com": "kms",
 	"sns.amazonaws.com": "sns",
@@ -37,8 +36,7 @@ type verifyFlags struct {
 	LedgerKeyARN string
 }
 
-// kmsKeyARNPattern は、KMS の鍵の ARN の形です。証跡の鍵は log-archive のアカウントに在るので、アカウントは照らさず、
-// partition だけを manifest と照らす。
+// 証跡の鍵は log-archive アカウントにあるため、manifest と照合するのは partition だけとする。
 var kmsKeyARNPattern = regexp.MustCompile(`^arn:(aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]{1,128}$`)
 
 // ledgerScope は、照合から除く、機構の記録の書き込みと読み取りに伴う KMS の event の範囲です。Prefix は、照らしている
@@ -165,8 +163,6 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 	return nil
 }
 
-// parseRegions は、`,` 区切りのリージョンの並びを読みます。形の誤り・重複・空と、manifest の region を含まない並びは
-// errUsage です。
 func parseRegions(s, manifestRegion string) ([]string, error) {
 	regions := strings.Split(s, ",")
 	for i, r := range regions {
@@ -195,7 +191,7 @@ func checkEventIDs(events []trailEvent) error {
 	return nil
 }
 
-// ceilSecond は、t を秒の境へ切り上げます。LookupEvents の問い合わせの終わりに使う（照らす窓の終わりは記録の時刻のまま）。
+// `LookupEvents` の問い合わせの終端だけを丸め、照合する窓の終端には記録の時刻を使う。
 func ceilSecond(t time.Time) time.Time {
 	if f := t.Truncate(time.Second); !f.Equal(t) {
 		return f.Add(time.Second)
@@ -263,7 +259,6 @@ type pacer struct {
 	last time.Time
 }
 
-// wait は、前の呼び出しから lookupInterval が経つまで待ち、この呼び出しの時刻を覚えます。
 func (p *pacer) wait(ctx context.Context, d deps) error {
 	if !p.last.IsZero() {
 		if w := lookupInterval - d.now().Sub(p.last); w > 0 {
@@ -277,8 +272,6 @@ func (p *pacer) wait(ctx context.Context, d deps) error {
 	return nil
 }
 
-// lookupEvents は、access key の ID の、窓の中の管理 event を、続きの token が尽きるまで引きます。各呼び出しの前に p で
-// 待つ。
 func lookupEvents(ctx context.Context, d deps, api trailAPI, p *pacer, accessKeyID string, start, end time.Time) ([]cttypes.Event, error) {
 	in := &cloudtrail.LookupEventsInput{
 		LookupAttributes: []cttypes.LookupAttribute{{AttributeKey: cttypes.LookupAttributeKeyAccessKeyId, AttributeValue: aws.String(accessKeyID)}},
@@ -373,8 +366,7 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent
 	return ev, true, nil
 }
 
-// argvOfEvent は、event の出どころ・名前・要求の引数から argv を組みます。型付きの操作の一覧に無い操作、宣言に無い
-// 引数、文字列か整数でない値を持つ event は組めず、空を返す（引数を落として組むと、承認行と違う要求が一致して見える）。
+// 未知の引数を落として argv を組むと、承認行と異なる要求が一致して見える。
 func argvOfEvent(source, name string, params map[string]any) []string {
 	service, ok := trailServices[source]
 	if !ok || name == "" {

@@ -20,7 +20,6 @@ const soundControl = `{"version":1,"rules":[
 {"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵の状態を読む"}
 ]}`
 
-// fixedDeps は、時刻だけを持つ deps です。AWS と GitHub に触れる口は持たない。
 func fixedDeps() deps {
 	return deps{now: func() time.Time { return testNow }}
 }

@@ -18,7 +18,7 @@ import (
 // maxRecord は、記録1つの大きさの上限です。
 const maxRecord = 1 << 20
 
-// maxPages は、一覧の頁の数の上限です。続きの token が尽きない応答で回り続けない。
+// 続きのトークンが尽きない応答でも一覧取得を打ち切る。
 const maxPages = 1000
 
 // ledger は、証跡の Bucket の記録の読み書きです（ADR-0606 決定16）。書き込みは `If-None-Match: *` で、既に在る key を
@@ -34,9 +34,7 @@ func validVersionID(v string) bool {
 	return v != "null" && versionIDPattern.MatchString(v)
 }
 
-// put は、key に body を `If-None-Match: *` で置き、返った版 ID を返します。読み直さない（plan の role は記録の鍵で
-// 復号できない。版の中身は apply が版 ID で読んで digest で照らす）。maxRecord を超える本体は送らずに errRecord、key が
-// 既に在れば errRecordExists で、成功とみなさない（既存の内容を照らすのは呼び手）。
+// plan の role は記録の鍵で復号できない。apply が指定の版を読み、digest を照合する。既存の記録の照合は呼び出し側が担う。
 func (l ledger) put(ctx context.Context, key string, body []byte) (string, error) {
 	if len(body) > maxRecord {
 		return "", xerrors.Wrapf(errRecord, "%s: %d バイトを超えるので置きません", key, maxRecord)
@@ -62,7 +60,6 @@ func (l ledger) put(ctx context.Context, key string, body []byte) (string, error
 	return version, nil
 }
 
-// putVerified は、put した版を版 ID で読み直し、同じ中身であることを確かめます。
 func (l ledger) putVerified(ctx context.Context, key string, body []byte) (string, error) {
 	version, err := l.put(ctx, key, body)
 	if err != nil {
@@ -79,7 +76,6 @@ func (l ledger) putVerified(ctx context.Context, key string, body []byte) (strin
 	return version, nil
 }
 
-// putJSON は、v を空白の無い JSON にして putVerified します。
 func (l ledger) putJSON(ctx context.Context, key string, v any) error {
 	body, err := canonicalJSON(v)
 	if err != nil {
@@ -90,7 +86,6 @@ func (l ledger) putJSON(ctx context.Context, key string, v any) error {
 	return err
 }
 
-// get は、key の版 version を読みます。
 func (l ledger) get(ctx context.Context, key, version string) ([]byte, error) {
 	out, err := l.api.GetObject(ctx, &s3.GetObjectInput{Bucket: aws.String(l.bucket), Key: aws.String(key), VersionId: aws.String(version)})
 	if err != nil {
@@ -152,7 +147,6 @@ func (l ledger) versions(ctx context.Context, prefix string) (map[string]string,
 	}
 }
 
-// only は、key の唯一の版を読みます。key が無ければ errRecordMissing です。
 func (l ledger) only(ctx context.Context, key string) ([]byte, string, error) {
 	vs, err := l.versions(ctx, key)
 	if err != nil {

@@ -76,8 +76,6 @@ func withRequestID(id string) middleware.Metadata {
 	return md
 }
 
-// fakeKMS は、KMS の偽物です。states は鍵の ID か alias の状態、targets は alias の付け先の鍵の ID、deletions は削除の
-// 予約の日時です。
 type fakeKMS struct {
 	mu        sync.Mutex
 	states    map[string]string
@@ -258,7 +256,6 @@ func (f *fakeLedger) ListObjectVersions(_ context.Context, in *s3.ListObjectVers
 	return out, nil
 }
 
-// body は、key の唯一の版の中身です。
 func (f *fakeLedger) body(t *testing.T, key string) []byte {
 	t.Helper()
 	f.mu.Lock()
@@ -323,8 +320,6 @@ func (f *fakeTrail) LookupEvents(_ context.Context, in *cloudtrail.LookupEventsI
 	return out, nil
 }
 
-// fakeSTS は、名指した role を、名指した session の名前で引き受けます。access key の ID は role の最後の語から作る。
-// keys が在れば、引き受けるたびに先頭から access key の ID を使う。
 type fakeSTS struct {
 	err   error
 	arn   string
@@ -371,18 +366,17 @@ func jsonResponse(status int, body string) *http.Response {
 
 // world は、偽物の AWS と GitHub を持つ、1つの実行の場です。
 type world struct {
-	dir    string
-	clock  time.Time
-	kms    *fakeKMS
-	sns    *fakeSNS
-	ledger *fakeLedger
-	trail  *fakeTrail
-	trails map[string]*fakeTrail
-	sts    *fakeSTS
-	github map[string]string
-	env    map[string]string
-	claims map[string]any
-	// regions は plan の -regions で、空なら testRegion だけ。
+	dir     string
+	clock   time.Time
+	kms     *fakeKMS
+	sns     *fakeSNS
+	ledger  *fakeLedger
+	trail   *fakeTrail
+	trails  map[string]*fakeTrail
+	sts     *fakeSTS
+	github  map[string]string
+	env     map[string]string
+	claims  map[string]any
 	regions string
 	mu      sync.Mutex
 }
@@ -497,7 +491,6 @@ func (w *world) planFlags() planFlags {
 	return planFlags{commonFlags: w.common(planRole), Regions: regions, Migration: "migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
 }
 
-// plan は、plan を走らせ、manifest の digest と版 ID を返し、approve の行の再確認の run の題を置きます。
 func (w *world) plan(t *testing.T) (digest, version string) {
 	t.Helper()
 
@@ -516,8 +509,6 @@ func (w *world) plan(t *testing.T) (digest, version string) {
 	return digest, version
 }
 
-// approveTitle は、apply の run の題に manifest の digest と版 ID を、approve の行の再確認の run の題に manifest の digest と
-// approve の行の digest を置きます。
 func (w *world) approveTitle(t *testing.T) {
 	t.Helper()
 
@@ -526,7 +517,6 @@ func (w *world) approveTitle(t *testing.T) {
 	w.setRun(approveRun, approve, "completed", "success")
 }
 
-// titles は、いまの manifest の apply の run と再確認の run の正しい題です。
 func (w *world) titles(t *testing.T) (apply, approve string) {
 	t.Helper()
 
@@ -545,7 +535,6 @@ func (w *world) titles(t *testing.T) (apply, approve string) {
 	return "ops-apply " + head, strings.Join(words, " ")
 }
 
-// setRun は、run の応答を置きます。
 func (w *world) setRun(id, title, status, conclusion string) {
 	body, _ := json.Marshal(map[string]any{
 		"display_title": title, "status": status, "conclusion": conclusion, "repository": map[string]any{"full_name": testRepo},

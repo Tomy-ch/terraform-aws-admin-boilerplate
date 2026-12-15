@@ -212,7 +212,6 @@ func Test_argInt32(t *testing.T) {
 	}
 }
 
-// errSNS は、どの呼び出しにも err を返す SNS の偽物です。
 type errSNS struct{ err error }
 
 func (e errSNS) GetTopicAttributes(context.Context, *sns.GetTopicAttributesInput, ...func(*sns.Options)) (*sns.GetTopicAttributesOutput, error) {
@@ -223,7 +222,6 @@ func (e errSNS) DeleteTopic(context.Context, *sns.DeleteTopicInput, ...func(*sns
 	return nil, e.err
 }
 
-// noIDKMS は、鍵の ID の無い DescribeKey の応答を返す KMS の偽物です。
 type noIDKMS struct{ errKMS }
 
 func (noIDKMS) DescribeKey(context.Context, *kms.DescribeKeyInput, ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {

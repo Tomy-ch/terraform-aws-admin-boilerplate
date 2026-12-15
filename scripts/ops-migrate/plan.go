@@ -47,7 +47,6 @@ type planFlags struct {
 	Commit       string
 }
 
-// validate は、共通の値の形を確かめます。
 func (f commonFlags) validate() error {
 	switch {
 	case !recordEnvPattern.MatchString(f.Env):
@@ -67,7 +66,6 @@ func (f commonFlags) validate() error {
 	return nil
 }
 
-// loadedControl は、読んで検査した制御ファイルです。
 type loadedControl struct {
 	rules  []compiledRule
 	digest string
@@ -270,8 +268,6 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	return nil
 }
 
-// printSummaries は、各行の公開してよい要約を出し、publicdiag の文法に合わない要約は伏せて数だけを出します。書けなければ
-// errOutput です。
 func printSummaries(out io.Writer, lines []manifestLine) error {
 	masked := 0
 	for _, l := range lines {

@@ -128,7 +128,6 @@ func main() {
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr, wd, d))
 }
 
-// selfDigest は、実行している機構の binary の SHA-256 です。
 func selfDigest() (string, error) {
 	exe, err := os.Executable()
 	if err != nil {
@@ -143,8 +142,7 @@ func selfDigest() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
-// run は、dispatch を呼び、失敗を stderr に1行で出します。check は制御ファイルの検査の詳細を出す。plan・apply・verify は
-// 入力と AWS の値を出さないよう、publicError の形だけを出す（ADR-0606 決定18）。
+// plan・apply・verify の失敗は、入力値や AWS の応答を公開しないよう `publicError` で整形する（ADR-0606 決定18）。
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, workdir string, d deps) int {
 	err := dispatch(ctx, args, stdout, workdir, d)
 	switch {
@@ -198,7 +196,6 @@ type lineError struct {
 func (e lineError) Error() string { return fmt.Sprintf("行 %d: %s", e.n, e.err.Error()) }
 func (e lineError) Unwrap() error { return e.err }
 
-// atLine は、err を行 n の失敗として包みます。
 func atLine(n int, err error) error { return lineError{n: n, err: err} }
 
 func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir string, d deps) error {
