@@ -38,7 +38,7 @@
 //     run: と読むキーや、続きの行に書いた値や、引用符の中の step を、行の検査は違う形に読む
 //   - 拒否の step（refuse-untrusted・refuse-stale）は YAML の構造で読む。run: の値は literal の block scalar
 //     （`run: |`）で、決まった形の行だけから成る（refuse-untrusted は untrustedCompares と untrustedOptional、sandbox は
-//     Pull Request を開いた主体の比較も要る。refuse-stale は staleLines の並び、drift の job の refuse-off-default は offDefaultLines の並び）。env: はちょうど1つの mapping で、
+//     Pull Request を開いた主体の比較も要る。refuse-stale は staleLines の並び、refuse-off-default は種別の起動のイベントで組む offDefaultLines の並び）。env: はちょうど1つの mapping で、
 //     比べる値の出所（refusalEnv）の名前と文字列の値をちょうど1つずつ持ち、ほかには ACCOUNT_ID の secret だけを持つ。
 //     step のキーは name・id・env・run だけ（refusalKeys）で、CR を含む行を持たない —— 行で読むと、ほかのキーの値や
 //     別の mapping に書いた行を env: と取り違え、エスケープや明示のキーで書いた if: を見落とす
@@ -97,16 +97,20 @@
 //     届いた後に issue の印を書く `mark-report`（needs に report と notify-drift、if: は決めた形だけ、資格情報を持たず
 //     upsert-report-issue を使う）を持つ
 //   - 検証の job（`make ci-test-*` を持つ job。ADR-0602 決定13・14、ADR-0601 決定4）は、検証の role（種別の use case の
-//     role）を取り、deploy_from が protected の environment を使い、workflow の起動が schedule と入力の無い
-//     workflow_dispatch だけで、drift の job と同じ refuse-off-default の step を資格情報より前に置き、terraform を
-//     資格情報の後の `make ci-test-<env>-<use-case>` でだけ1回走らせ、make ci-assume-denied を置かない。入口の env は
-//     種別が対象とする env に限る。concurrency は字面の group で cancel-in-progress: false とし、ほかの種別の job（sandbox
+//     role）を取り、deploy_from が protected の environment を使い、workflow の起動が push と入力の無い workflow_dispatch の
+//     両方だけで（ADR-0401 決定8）、起動を push と workflow_dispatch に限る refuse-off-default の step を資格情報より前に置き、
+//     terraform を資格情報の後の `make ci-test-<env>-<use-case>` でだけ1回走らせ、make ci-assume-denied を置かない。入口の env は
+//     種別が対象とする env に限る。needs は検出の job と、走らせる use case を選ぶ job（`make replica-scope-ci` だけを走らせ、
+//     資格情報を持たず、step の env: に GH_TOKEN だけを置く）をちょうど1つずつで、job の if: はちょうど
+//     `${{ needs.<検出の job>.result == 'success' && contains(fromJSON(needs.<選びの job>.outputs.targets), '<use case>') }}`
+//     とする。concurrency は字面の group で cancel-in-progress: false とし、ほかの種別の job（sandbox
 //     の apply の job を含む）の group と一致しない。同じ workflow の掃除の job とは同じ group を使える
 //   - 掃除の job（`make ci-cleanup-*` を持つ job。ADR-0602 決定13・14、ADR-0401 決定16）は、掃除の role（種別の use case の
 //     role）を取り、deploy_from が protected の environment を使い、起動・refuse-off-default・concurrency は検証の job と同じ
 //     規則を受け、資格情報の後の `make ci-cleanup-<env>-<use-case>` を1回だけ走らせ、terraform と make ci-assume-denied を
-//     置かない。needs には同じ workflow のすべての検証の job と検出の job を置き、job の if: はちょうど
-//     `${{ always() && needs.<検出の job>.result == 'success' }}` とする —— 検証が落ちても走るが、検出が成功しなかった run
+//     置かない。needs には同じ workflow のすべての検証の job と検出の job と選びの job を置き、job の if: はちょうど
+//     `${{ always() && needs.<検出の job>.result == 'success' && needs.<選びの job>.result == 'success' && contains(...,
+//     '<use case>') }}` とする —— 検証が落ちても走るが、検出か選びが成功しなかった run と、その use case が選ばれなかった run
 //     では掃除の資格情報を取らない。待つ job（検証の job を除く）と入口の step は if: と continue-on-error: を持たない
 //   - どの workflow にも、aws-nuke の削除を有効にする `--no-dry-run` と、アカウントの alias の確認を外す `--no-alias-check` を
 //     （- が1つの形も）書かない。aws-nuke の名前は、コメントの行と mise の道具の指定（`aqua:ekristen/aws-nuke`）のほかの
