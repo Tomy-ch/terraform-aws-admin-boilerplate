@@ -88,6 +88,7 @@ func Test_entries(t *testing.T) {
 			"ops-workspace-check":                        nil,
 			"ops-subscriptions-check":                    nil,
 			"ops-resubscribe":                            {"chatbot update-slack-channel-configuration"},
+			"ops-us-east-1-retire":                       {"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"},
 			"audit-vault-check":                          nil,
 			"audit-describe-key-check":                   nil,
 			"audit-writer-check":                         nil,
@@ -349,6 +350,9 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", updateCall(opsUSTopicARN)},
+		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-env", "dev", "-apply"}, func(t *testing.T) *fakeAWS {
+			return retireWorld(t, nil)
+		}, "tabp\n", retireDelAlias},
 		"account-baseline-preflight-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return preflightWorld(t, nil)
 		}, "", describeChannel},
@@ -461,7 +465,7 @@ func Test_entries(t *testing.T) {
 		"audit-guardduty-replication-backfill":       {gdRootPath: auditGDRootTF},
 		"audit-guardduty-retire-drain-check":         {gdRootPath: auditGDRootTF},
 		"audit-guardduty-retire-removal-check":       {gdRootPath: retireRootTF([]string{"dev"})},
-		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(),
+		"ops-workspace-check":                        opsFiles(), "ops-subscriptions-check": opsFiles(), "ops-resubscribe": opsFiles(), "ops-us-east-1-retire": retireFiles(),
 		"dns-delegation-values": dnsFiles(), "dns-signing-check": dnsFiles(), "dns-ksk-activate": dnsFiles(),
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),

@@ -29,6 +29,11 @@ const (
 
 	us_east_1_topic_name = "${local.topic_name}-us-east-1"
 
+	heartbeat_args = {
+		name           = "${local.name_prefix}-ops-heartbeat"
+		us_east_1_name = "${local.name_prefix}-ops-us-east-1"
+	}
+
 	chat_args = {
 		name                     = "${local.name_prefix}-ops-chat"
 		slack                    = var.chat.slack
@@ -85,9 +90,12 @@ func opsOptions(files map[string]string) options {
 
 func testOpsShape() opsShape {
 	return opsShape{
-		topics:     []opsTopic{{"tabp-dev-ops-notification", testRegion}, {"tabp-dev-ops-notification-us-east-1", "us-east-1"}},
-		chat:       "tabp-dev-ops-chat",
-		chatRegion: "us-west-2",
+		topics:       []opsTopic{{"tabp-dev-ops-notification", testRegion}, {"tabp-dev-ops-notification-us-east-1", "us-east-1"}},
+		chat:         "tabp-dev-ops-chat",
+		chatRegion:   "us-west-2",
+		usEast1Topic: "tabp-dev-ops-notification-us-east-1",
+		usEast1Group: "tabp-dev-ops-us-east-1",
+		placed:       true,
 	}
 }
 

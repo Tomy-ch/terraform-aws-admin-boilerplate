@@ -43,6 +43,11 @@ type opsShape struct {
 	topics     []opsTopic
 	chat       string
 	chatRegion string
+	// usEast1Topic・usEast1Group は us-east-1 の Topic と心拍の schedule group の名前、placed は env の root がそれを置くか。
+	// 置かない env でも名前は出す（ops-us-east-1-retire が撤去の対象を名指す）。
+	usEast1Topic string
+	usEast1Group string
+	placed       bool
 }
 
 // readOpsShape は、-usecase の Terraform から、Topic と Chatbot の構成の名前と、Chatbot の API の region を読む。
@@ -68,6 +73,11 @@ func readOpsShape(o options) (opsShape, error) {
 	}
 
 	chat, err := localItemString(body, "chat_args", "name", ctx)
+	if err != nil {
+		return opsShape{}, err
+	}
+
+	group, err := localItemString(body, "heartbeat_args", "us_east_1_name", ctx)
 	if err != nil {
 		return opsShape{}, err
 	}
@@ -98,9 +108,12 @@ func readOpsShape(o options) (opsShape, error) {
 	}
 
 	return opsShape{
-		topics:     topics,
-		chat:       chat,
-		chatRegion: region,
+		topics:       topics,
+		chat:         chat,
+		chatRegion:   region,
+		usEast1Topic: locals["us_east_1_topic_name"],
+		usEast1Group: group,
+		placed:       placed,
 	}, nil
 }
 

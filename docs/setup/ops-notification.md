@@ -78,5 +78,24 @@ v1.0.0 まで、メンバーのアカウントでも、同じ手順をそのア�
 
    API で保存し直したときに Chatbot が購読し直すかは文書に無い。入口が購読を確かめられずに終わったときは、Amazon Q Developer in chat applications のコンソールで、構成 `<project>-<env>-ops-chat` の SNS topics からその Topic だけを外して保存し、もう一度足して保存する。そのあと 1 をやり直す
 3. 次の 9時（Asia/Tokyo）に、channel に、置いた Topic の数（1通か2通）の心拍が届くことを確かめ、結果を Pull Request に書く。title の region が provider の region のものと、us-east-1 の Topic を置くアカウントでは `us-east-1` のものが1通ずつ来る
-4. 2通とも届かなければ、3.2 の認可と、3.3 の ID と招待を見直す
-5. 片方だけ届かなければ、届かない region の Topic・鍵・schedule を見る。手順は [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md) の「心拍が来なかったときに見るもの」
+4. 1通も届かなければ、3.2 の認可と、3.3 の ID と招待を見直す
+5. 2通のうち片方だけ届かなければ、届かない region の Topic・鍵・schedule を見る。手順は [`usecases/ops-notification/README.md`](../../usecases/ops-notification/README.md) の「心拍が来なかったときに見るもの」
+
+## 4. us-east-1 の Topic を置かなくなったアカウントの撤去
+
+us-east-1 の Topic・鍵・心拍は、us-east-1 にしか出ない metric の alarm を持つアカウントにだけ置く（[ops-notification/ADR-0001](../../usecases/ops-notification/docs/adr/0001-topic-per-account-in-workload-root.md) 決定1）。置いていたアカウントが置かなくなると、CI の apply は us-east-1 の心拍の schedule と Chatbot の購読を消し、us-east-1 の Topic・Topic Policy・鍵・Key Policy・alias を、消さずに state から外す。CI の apply の role は鍵と Topic を消せない（[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定18）。残った資源は、所有者が各アカウントの break-glass の role で消す。
+
+1. 対象のアカウントの workload root の CI の apply が済み、state から外れたことを確かめる。apply の結果の全文で、us-east-1 の Topic・鍵・Key Policy が `forget`、心拍の us-east-1 の schedule と schedule group が削除になっていることを見る
+2. 次の入口で、各アカウントの対象を読む。書かない。env と、そのアカウントの break-glass の role の profile の組を、空白で区切って並べる
+
+   ```sh
+   make setup-ops-notification-us-east-1-retire PROFILES="admin=<profile> security=<profile> log-archive=<profile> dev=<profile> stg=<profile> prd=<profile> sandbox=<profile>"
+   ```
+
+   入口は、アカウントごとに次を確かめてから、us-east-1 の Topic と alias の有無と、鍵の状態を出す。どれかに外れれば、そのアカウントで止まる
+   - env の root が us-east-1 の Topic を置かない（`notify_global_metric_alarms = false`）
+   - 資格情報が、そのアカウントの `<project>-break-glass` の role のセッションである
+   - provider の region の Topic が在る（別のアカウントを見ていない）
+   - CI の apply が済んでいる（心拍の us-east-1 の schedule group が無く、Chatbot の構成が us-east-1 の Topic を購読していない）
+3. 出た対象を確かめてから、同じ入口に `APPLY=1` を付けて打つ。アカウントごとに project の名前の入力を求め、us-east-1 の Topic を消し、鍵の削除を 30 日の待ちで予約し、alias を消す。途中で止まれば、同じ入口をやり直す（alias を最後に消すので、やり直しが鍵を引ける）
+4. break-glass の role を使ったことを Pull Request に記録する。鍵は 30 日の後に消える。削除の待ちの間は課金されない

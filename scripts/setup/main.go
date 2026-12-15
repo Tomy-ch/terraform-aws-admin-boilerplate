@@ -523,6 +523,12 @@ var entries = map[string]entry{
 			return checkChatbotSubscriptions(o, c, t.out)
 		},
 	},
+	"ops-us-east-1-retire": {
+		writes: []string{"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"}, terraform: true, needsEnv: true, account: true, apply: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return retireOpsUsEast1(o, c, t)
+		},
+	},
 	"ops-resubscribe": {
 		writes: []string{"chatbot update-slack-channel-configuration"}, terraform: true, needsEnv: true, account: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
@@ -971,7 +977,7 @@ func parseArgs(args []string) (options, entry, error) {
 	case o.since != "" && !e.since:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
 	case o.apply && !e.apply:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-apply は account-baseline-default-vpc と ops-us-east-1-retire にだけ渡します")
 	case o.showIDs && !e.ids:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ids は member-accounts-check と dns-delegation-values と ec2-report・ec2-impact の入口にだけ渡します")
 	}
