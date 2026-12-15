@@ -421,9 +421,8 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
   workflow 全体に字面の group で1つ置き、`cancel-in-progress: false` とする。job には置かない
 - **apply の前に、照合の job `sandbox-apply-reuse` が同じ head の commit の信頼できる成功を探す**（ADR-0601 決定4）。
   照合の job は資格情報を持たず（permissions は `contents`・`actions`・`deployments`・`pull-requests` の read だけ）、
-  前提の検査の job のうち出所の検査の job（`sandbox-source-check`）だけを待ち（ADR-0601 決定4 が照合の前に求めるのは
-  出所の検査。検出・順序・層・root の検査は apply の job が待つ。省く run の木は、成功元の attempt でそれらの検査を
-  通っていることを照合が求める）、`refuse-untrusted`・`refuse-stale` の後に base の commit で
+  前提の検査の job のうち `sandbox-source-check` だけを待ち（木の検査の成功は、実 apply ではその run に、省く run では
+  成功元の attempt に求める）、`refuse-untrusted`・`refuse-stale` の後に base の commit で
   `make ci-sandbox-reuse`（`scripts/sandbox-reuse`）を走らせる。workflow 全体の concurrency の中で走るので、照合は
   排他を取った後である。照合が読むのは Actions の記録だけで、check の名前は読まない。
   - sandbox の environment の deployment を新しい順にたどり、status が指す job の記録から、apply の step を開始した
@@ -447,9 +446,8 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
 - **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は照合の job と
   同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
   合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
-  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。判定は前提の検査の job を待たない。
-  待たせると、省く run で木の検査が一時的に落ちたときに判定も落ち、失敗した job だけの再実行が、走らせ直さない照合の
-  前の attempt の指示を引き継ぐ。apply の job を直接 required に
+  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。判定に木の検査を
+  待たせると、省く run でもその検査の失敗で判定が落ち、失敗した job だけの再実行が前の attempt の照合の指示を引き継ぐ。apply の job を直接 required に
   すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。照合の job と判定の job は Pull Request の
   base の commit を checkout して照合器と判定器を走らせるので、Pull Request の側で照合器や判定器を書き換えても効かない
 - **revert・Pull Request の plan・drift・lock を残す job を置かない。** sandbox には戻す先のデプロイブランチも、
@@ -464,8 +462,7 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
   Pull Request の merge でだけ進むので、起動する workflow はレビューを経た定義である。concurrency の group は
   sandbox の apply と分ける
 
-`make oidc-job-lint` が apply の job と照合の job の形（apply の job の前提の検査の job が、照合器と判定器の宣言
-`requiredchecks.SandboxGateJobs` とちょうど同じで、表示の名前を持たないことを含む）と、sandbox の root の網羅（apply 1、lock の解除 1、Pull Request の plan 0、
+`make oidc-job-lint` が apply の job と照合の job の形と、sandbox の root の網羅（apply 1、lock の解除 1、Pull Request の plan 0、
 drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-env-branches` の environment を使うことを見る。`make required-check-lint` が判定の job の形を
 見る（「直接 required とする context は必ず報告される」）。
 

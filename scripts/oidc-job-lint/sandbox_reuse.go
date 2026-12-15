@@ -112,9 +112,7 @@ func checkRecordName(job workflow.Job, finding func(int, string, ...any) lintrep
 }
 
 // checkReuseJob は、照合の job の形を検査します。permissions は読み取りだけ（[reusePermissions]）で、environment と
-// skip・失敗の無視を持たず、needs は apply の job の前提の検査の job のうち出所の検査の job（make deploy-source-check）
-// だけである（ADR-0601 決定4 が照合の前に求めるのは出所の検査。木の検査の成功は、apply の job が求め、省く run では照合が
-// 成功元の attempt に求める）。step は、egress が生成した
+// skip・失敗の無視を持たず、needs は apply の前提のうち出所の検査の job に限る（ADR-0601 決定4）。step は、egress が生成した
 // bullfrog の三つ組、拒否の2つ、base の commit の checkout、setup-go、go-modules と同じ download、照合の step だけを
 // 置ける。拒否の step は照合の step より前に在る。
 func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
@@ -154,8 +152,7 @@ func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, 
 			}
 		}
 	}
-	// 省く run の木の検査は、照合器が成功元の attempt でこの宣言の job に求める。apply の前提とずれると、照合器が見ない
-	// 検査を省く run が素通りする。
+	// apply の前提が宣言から外れると、省く run でその検査の成功を確かめられない。
 	if got, want := slices.Sorted(slices.Values(gates)), slices.Sorted(slices.Values(requiredchecks.SandboxGateJobs)); !slices.Equal(got, want) {
 		findings = append(findings, finding(apply.Number, "apply の job %s の前提の検査の job（%s）を、照合器と判定器の宣言（%s）と同じにしてください", apply.ID, strings.Join(got, ", "), strings.Join(want, ", ")))
 	}
@@ -341,8 +338,7 @@ func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lin
 	return findings
 }
 
-// yamlNeeds は、job の本体の行を YAML として読み、needs: の名前を返します。needs が無ければ空。名前の文字列でない要素や、
-// 本体を1つの mapping として読めない形はエラーにする。
+// yamlNeeds は、job の本体の needs: のスカラーの値を返します。needs: が無ければ nil。
 func yamlNeeds(job workflow.Job) ([]string, error) {
 	texts := make([]string, 0, len(job.Lines))
 	for _, l := range job.Lines {

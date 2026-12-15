@@ -143,7 +143,6 @@ func Test_checkReuseJob(t *testing.T) {
 		t.Helper()
 		return messages(checkReuseJob(jobOf(t, src, "sandbox-apply-reuse"), jobOf(t, src, "apply-sandbox-workload"), sandboxInfo(src), formatted))
 	}
-	// block は、木の job id の本体を、別の id で写した job を返す（同じ workflow に実在する job を足すため）。
 	block := func(t *testing.T, src, id, next, newID string) string {
 		t.Helper()
 		start := strings.Index(src, "  "+id+":\n")
