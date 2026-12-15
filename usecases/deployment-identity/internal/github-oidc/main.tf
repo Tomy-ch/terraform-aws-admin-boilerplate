@@ -15,8 +15,10 @@ resource "aws_iam_openid_connect_provider" "github" {
 locals {
   issuer = "token.actions.githubusercontent.com"
 
-  # immutable 形式の sub（deployment-identity/ADR-0101 決定2・7）。
-  sub_prefix = "repo:${var.github.owner}@${var.github.owner_id}/${var.github.repository}@${var.github.repository_id}"
+  # immutable 形式の sub（deployment-identity/ADR-0101 決定2・7）。改名の前の名前は、同じ ID の2つ目の値として並べる（同 決定8）。
+  sub_prefixes = [for r in compact([var.github.repository, var.github.previous_repository]) : "repo:${var.github.owner}@${var.github.owner_id}/${r}@${var.github.repository_id}"]
+  # 値が1つなら文字列、2つなら配列にする。条件式は型の違う2つの値を返せないので、tuple の添字で選ぶ。
+  subs = { for k, r in local.roles : k => [for p in local.sub_prefixes : "${p}:environment:${r.environment}"] }
 
   roles = {
     plan            = { name = "${var.name_prefix}-ci-plan", environment = "${var.env}-plan" }
@@ -50,7 +52,7 @@ locals {
         Condition = {
           StringEquals = {
             "${local.issuer}:aud"                 = "sts.amazonaws.com"
-            "${local.issuer}:sub"                 = "${local.sub_prefix}:environment:${r.environment}"
+            "${local.issuer}:sub"                 = [local.subs[k][0], local.subs[k]][length(local.subs[k]) - 1]
             "${local.issuer}:repository_id"       = var.github.repository_id
             "${local.issuer}:repository_owner_id" = var.github.owner_id
           }

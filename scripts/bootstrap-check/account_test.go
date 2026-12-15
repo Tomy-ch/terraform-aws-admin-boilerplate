@@ -2,13 +2,16 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
@@ -223,6 +226,15 @@ func Test_hostAWS(t *testing.T) {
 		require.ErrorAs(t, r.err, &exitErr)
 		assert.Equal(t, 254, exitErr.ExitCode())
 		assert.Equal(t, "home="+os.Getenv("HOME")+"\n", r.stderr)
+	})
+
+	t.Run("再試行を standard の8回に固定して渡す（呼び出し元の値より後に置く）", func(t *testing.T) {
+		t.Parallel()
+
+		r := hostAWS("sh", t.TempDir())("-c", `echo "$AWS_RETRY_MODE $AWS_MAX_ATTEMPTS"; env | grep -c '^AWS_MAX_ATTEMPTS='`)
+
+		require.NoError(t, r.err)
+		assert.Equal(t, "standard 8\n1\n", string(r.stdout), "各変数を1つだけ渡す")
 	})
 
 	t.Run("名前は PATH から探す", func(t *testing.T) {
@@ -1470,4 +1482,154 @@ func orgLookup(args []string) (awsResult, bool) {
 	}
 
 	return awsResult{}, false
+}
+
+func Test_query_prefetch(t *testing.T) {
+	t.Parallel()
+
+	sim := func(i int) []string {
+		return []string{"iam", "simulate-principal-policy", "--action-names", strconv.Itoa(i)}
+	}
+
+	t.Run("8件で待ち、9件目は起動せず、どれかが終わってから続きを起動し、結果を call と同じ鍵で cache に入れる", func(t *testing.T) {
+		t.Parallel()
+
+		const limit = 8 // 実装の定数から作らない（定数を変えただけの退行を拾う）。
+		var mu sync.Mutex
+		running, peak, count := 0, 0, 0
+		release := make(chan struct{})
+		reached := make(chan struct{})
+		var once sync.Once
+		aws := func(args ...string) awsResult {
+			mu.Lock()
+			running++
+			count++
+			peak = max(peak, running)
+			atLimit := running == limit
+			mu.Unlock()
+			if atLimit {
+				once.Do(func() { close(reached) })
+			}
+			<-release
+			mu.Lock()
+			running--
+			mu.Unlock()
+			return awsResult{stdout: []byte(`{"n":"` + args[3] + `"}`)}
+		}
+		q := newQuery(aws, "ap-northeast-1")
+		var calls [][]string
+		for i := range limit * 3 {
+			calls = append(calls, sim(i))
+		}
+
+		done := make(chan struct{})
+		go func() {
+			q.prefetch(calls)
+			close(done)
+		}()
+		select {
+		case <-reached:
+		case <-time.After(5 * time.Second):
+			t.Fatal("上限の数まで同時に起動しない")
+		}
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		assert.Equal(t, limit, running, "上限に達している間は次を起動しない")
+		mu.Unlock()
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("prefetch が終わらない")
+		}
+
+		assert.Equal(t, limit, peak)
+		assert.Equal(t, limit*3, count)
+		v, reason, err := q.object(sim(5)...)
+		require.NoError(t, err)
+		assert.Empty(t, reason)
+		assert.Equal(t, "5", v["n"])
+		assert.Equal(t, limit*3, count, "call は cache を読み、起動し直さない")
+	})
+
+	t.Run("同じ引数は1回だけ起動し、読む動詞でないもの（途中に読む語を含むもの、大文字のものを含む）と cache に在るものは起動しない", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, handler: func([]string) (awsResult, bool) { return awsResult{stdout: []byte(`{}`)}, true }}
+		q := newQuery(f.fn, "ap-northeast-1")
+		_, _, err := q.object(sim(0)...)
+		require.NoError(t, err)
+
+		q.prefetch([][]string{sim(0), sim(1), sim(1), {"iam", "create-role"}, {"iam"}, {"iam", "update-get-x"}, {"iam", "Get-role"}})
+
+		assert.Equal(t, []string{
+			"iam simulate-principal-policy --action-names 0 --output json --region ap-northeast-1",
+			"iam simulate-principal-policy --action-names 1 --output json --region ap-northeast-1",
+		}, f.calls)
+	})
+
+	t.Run("起動か後片付けに失敗した結果も cache に入れ、call は起動し直さずに起動の失敗を返す", func(t *testing.T) {
+		t.Parallel()
+
+		n := 0
+		var mu sync.Mutex
+		aws := func(...string) awsResult {
+			mu.Lock()
+			defer mu.Unlock()
+			n++
+			return awsResult{err: errors.New("no such file")}
+		}
+		q := newQuery(aws, "ap-northeast-1")
+
+		q.prefetch([][]string{sim(0)})
+		_, _, err := q.object(sim(0)...)
+
+		require.ErrorIs(t, err, errAWSStart)
+		assert.Equal(t, 1, n)
+	})
+
+	t.Run("非ゼロの終了は cache に入れ、call は起動し直さずに呼び出しの失敗にする", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, handler: func([]string) (awsResult, bool) {
+			return awsResult{stdout: []byte(`{"EvaluationResults":[]}`), stderr: "An error occurred (Throttling)", err: &exec.ExitError{}}, true
+		}}
+		q := newQuery(f.fn, "ap-northeast-1")
+
+		q.prefetch([][]string{sim(0)})
+		_, reason, err := q.object(sim(0)...)
+
+		require.NoError(t, err)
+		assert.Equal(t, "呼び出しが失敗: An error occurred (Throttling)", reason)
+		assert.Len(t, f.calls, 1)
+	})
+
+	t.Run("calls が空なら何もしない", func(t *testing.T) {
+		t.Parallel()
+
+		var q *query
+		assert.NotPanics(t, func() { q.prefetch(nil) })
+	})
+}
+
+func Test_query_full(t *testing.T) {
+	t.Parallel()
+
+	q := newQuery(nil, "us-east-1")
+	full, key := q.full("text", []string{"iam", "get-role"})
+
+	assert.Equal(t, []string{"iam", "get-role", "--output", "text", "--region", "us-east-1"}, full)
+	assert.Equal(t, "iam\x00get-role\x00--output\x00text\x00--region\x00us-east-1", key)
+	_, jsonKey := q.full("json", []string{"iam", "get-role"})
+	_, otherRegion := newQuery(nil, "eu-west-1").full("text", []string{"iam", "get-role"})
+	assert.NotEqual(t, key, jsonKey, "出力の形が違えば鍵が違う")
+	assert.NotEqual(t, key, otherRegion, "region が違えば鍵が違う")
+}
+
+func Test_started(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, started(awsResult{}))
+	assert.True(t, started(awsResult{err: &exec.ExitError{}}), "終了の失敗は起動している")
+	assert.False(t, started(awsResult{err: errors.New("no such file")}))
 }

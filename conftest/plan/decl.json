@@ -1972,11 +1972,23 @@
       "modules": {
         "module.ops_notification.": {
           "usecase": "ops-notification",
-          "iam_prefix": "ops-"
+          "iam_prefix": "ops-",
+          "roots": ["ops-notification", "admin-workload", "security-workload", "log-archive-workload", "dev-workload", "stg-workload", "prd-workload", "sandbox-workload"]
         },
         "module.security_tooling.": {
           "usecase": "security-tooling",
-          "iam_prefix": "sec-"
+          "iam_prefix": "sec-",
+          "roots": ["security-tooling", "security-workload"]
+        },
+        "module.audit_evidence.module.config_landing.": {
+          "usecase": "audit-evidence-config",
+          "iam_prefix": "audit-",
+          "roots": ["audit-evidence", "log-archive-workload"]
+        },
+        "module.audit_evidence.module.guardduty_landing.": {
+          "usecase": "audit-evidence-guardduty",
+          "iam_prefix": "audit-",
+          "roots": ["audit-evidence"]
         }
       }
     }

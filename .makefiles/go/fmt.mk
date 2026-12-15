@@ -2,7 +2,7 @@
 
 .PHONY: go-fmt ## Go を整形
 go-fmt:
-	@$(GO_TOOL) go -C scripts fmt ./...
+	@$(GO_TOOL) env GOWORK=off go -C scripts fmt ./...
 
 ## canary と本走査の順と判定は scripts/gofmt-gate が持つ。
 .PHONY: go-fmt-check ## 整形済みであることを検査

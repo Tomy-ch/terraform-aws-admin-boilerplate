@@ -48,7 +48,7 @@ const (
 	saveUses     = "actions/cache/save@"
 
 	downloadCmd = gomodules.DownloadCmd
-	verifyCmd   = "go -C scripts mod verify"
+	verifyCmd   = "GOWORK=off go -C scripts mod verify"
 	sumKey      = "hashFiles('scripts/go.sum')"
 	goDetect    = `[ "$t" != go ] || requested=true`
 	goIf        = "steps.go.outputs.requested == 'true'"
@@ -112,6 +112,10 @@ func run(args []string, out io.Writer) error {
 	workflowsDir := fs.String("workflows", defaultWorkflowsDir, "検査する workflow のディレクトリ")
 	setupMise := fs.String("setup-mise", defaultSetupMise, "setup-mise の action 定義")
 	modules := fs.String("modules", defaultModules, "go-modules の action 定義")
+	makefile := fs.String("makefile", defaultMakefile, "go の起動の GOWORK=off を確かめる Makefile")
+	makeDir := fs.String("makefiles", defaultMakeDir, "go の起動の GOWORK=off を確かめる make の定義のディレクトリ")
+	compose := fs.String("compose", defaultCompose, "ツールランナーの service を持つ compose の定義")
+	actions := fs.String("actions", defaultActions, "go の起動の GOWORK=off を確かめる composite action のディレクトリ")
 	if err := fs.Parse(args); err != nil {
 		return xerrors.Wrap(err, "引数の解釈")
 	}
@@ -133,6 +137,22 @@ func run(args []string, out io.Writer) error {
 	}
 	findings = append(findings, checkSetupMise(*setupMise, miseSteps)...)
 
+	makeFindings, err := checkMakeGowork(*makefile, *makeDir)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, makeFindings...)
+	composeFindings, err := checkComposeGowork(*compose)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, composeFindings...)
+	goCalls, actionFindings, err := checkActionsGowork(*actions)
+	if err != nil {
+		return err
+	}
+	findings = append(findings, actionFindings...)
+
 	entries, err := os.ReadDir(*workflowsDir)
 	if err != nil {
 		return xerrors.Wrapf(errUnreadable, "%s: %v", *workflowsDir, err)
@@ -150,6 +170,9 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 		for _, id := range sortedKeys(jobs) {
+			n, gw := checkStepsGowork(p, jobs[id])
+			goCalls += n
+			findings = append(findings, gw...)
 			target, f := checkJob(p, id, jobs[id], download)
 			if target {
 				targets++
@@ -159,6 +182,9 @@ func run(args []string, out io.Writer) error {
 	}
 	if targets == 0 {
 		return xerrors.Wrapf(errNoTarget, "%s", *workflowsDir)
+	}
+	if goCalls == 0 {
+		return xerrors.Wrapf(errNoTarget, "%s と %s の run: に go の起動がありません", *workflowsDir, *actions)
 	}
 
 	if len(findings) > 0 {

@@ -1995,7 +1995,8 @@ locals {
   ops_notification_replica_name          = "${local.replica_name_prefix["ops-notification"]}ops"
   ops_notification_replica_east_suffix   = "us-east-1:${data.aws_caller_identity.current.account_id}"
   ops_notification_replica_east          = data.aws_partition.current.partition == "aws"
-  ops_notification_replica_list_regions  = { StringEquals = { "aws:RequestedRegion" = distinct(concat([data.aws_region.current.region], local.ops_notification_replica_east ? ["us-east-1"] : [])) } }
+  ops_notification_replica_regions       = distinct(concat([data.aws_region.current.region], local.ops_notification_replica_east ? ["us-east-1"] : []))
+  ops_notification_replica_list_regions  = { StringEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } }
   ops_notification_replica_east_key_arn  = "arn:${data.aws_partition.current.partition}:kms:${local.ops_notification_replica_east_suffix}:key/*"
   ops_notification_replica_heartbeat_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-heartbeat"
   ops_notification_replica_chat_role_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-chat"
@@ -2568,6 +2569,9 @@ locals {
     { Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.ops_notification_replica_east_key_arn },
   ] : []
   integration_only_deny_statements = [
+    # 鍵を作れるのは、検証の role が鍵を管理できる region（provider の region と、ops-notification の東部）に限る。
+    { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } } },
+    local.path_iam_deny_statement,
     { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:events:*:${data.aws_caller_identity.current.account_id}:rule/*/*" },
   ]
   integration_common_statements = concat(local.resident_deny_statements, [
@@ -2592,7 +2596,10 @@ locals {
     local.lockout_bypass_deny_statement,
     { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
   ])
-  cleanup_common_statements = concat(local.resident_deny_statements, [
+  # 複製の IAM の Resource の * は / にも当たり、DenyResidentIam の当たらない path つきの role と policy に届く。path つきの IAM への
+  # 要求は iam:GetRole（検証の role は Chatbot の service-linked role を読む）のほかを拒む。Config の検証の role は service-linked role を作るので、置かない。
+  path_iam_deny_statement = { Sid = "DenyPathIam", Effect = "Deny", NotAction = "iam:GetRole", Resource = ["${local.iam_arn_prefix}:role/*/*", "${local.iam_arn_prefix}:policy/*/*"] }
+  cleanup_common_statements = concat(local.resident_deny_statements, [local.path_iam_deny_statement], [
     { Sid = "ListAllMyBuckets", Effect = "Allow", Action = "s3:ListAllMyBuckets", Resource = "*" },
     { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.replica_key_arn },
     { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
@@ -2609,15 +2616,15 @@ locals {
   integration_sid_order_all = [
     "ListAllMyBuckets", "DenyResidentBuckets",
     "CreateReplicaKeys", "ReadKeys", "ReadEastKeys", "ListKeys", "ListKeyAliases",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass",
-    "IamListRoles", "DenyResidentIam",
+    "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass", "DenyKeyCreateOutsideRegion",
+    "IamListRoles", "DenyResidentIam", "DenyPathIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues", "DenyCustomBusRules",
   ]
   cleanup_sid_order = [
     "ListAllMyBuckets", "ReadReplicaBuckets", "RemoveReplicaBuckets", "RemoveReplicaObjects", "DenyResidentBuckets",
     "ReadKeys", "ListKeys", "ListKeyAliases", "ScheduleReplicaKeyDeletion", "DeleteReplicaAliases", "DeleteReplicaAliasesOfKeys",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam",
+    "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam", "DenyPathIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues",
     "DescribeRegions", "ListAccountAliases", "DescribeOrganization",
