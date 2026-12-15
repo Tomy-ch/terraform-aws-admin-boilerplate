@@ -1,4 +1,4 @@
-# ADR-0001: 通知の Topic を各アカウントの workload root に provider の region と us-east-1 の1つずつ置き、アカウントを越えて送らない
+# ADR-0001: 通知の Topic を各アカウントの workload root に置き、us-east-1 の Topic は us-east-1 の alarm を持つアカウントにだけ置き、アカウントを越えて送らない
 
 - Status: Accepted
 - Date: 2026-11-19
@@ -15,10 +15,10 @@ state は apply する role ごとに root を分ける（repository-wide/ADR-06
 
 ## Decision
 
-1. 1つのアカウントに、provider の region の Topic を1つと、us-east-1 の Topic を1つ置き、そのアカウントの workload root から呼ぶ。us-east-1 の Topic は、us-east-1 にしか出ない metric の alarm の通知先であり、入力によらず常に置く。us-east-1 の Topic と鍵は resource の `region = "us-east-1"` で置き、`modules/sns`・`modules/kms` と同じ値を `internal/` に写す（repository-wide/ADR-0208 決定1・2）。us-east-1 は aws の partition の region なので、このユースケースは aws の partition の外では動かない（Chatbot の構成の region も同じ。ops-notification/ADR-0201 (chat-destination-read-only) 決定6）。
+1. 1つのアカウントに、provider の region の Topic を1つ置き、そのアカウントの workload root から呼ぶ。us-east-1 の Topic は、us-east-1 にしか出ない metric の alarm の通知先であり、その alarm を置くアカウントにだけ1つ置く。置くかどうかは入力 `notify_global_metric_alarms`（必須の bool）で受ける。入力の値は、root が呼ぶ usecase から決まる。us-east-1 にしか出ない metric の alarm を持つ usecase の一覧を root-check の宣言に置き、その usecase を呼ぶ workload root だけが `true` を literal で渡すことを `RT107` が照らす。置かないとき、出力 `us_east_1_topic_arn` は `null` で、それを通知先に受ける usecase の入力（`nullable = false`）が plan で落ちる。us-east-1 の Topic と鍵は resource の `region = "us-east-1"` で置き、`modules/sns`・`modules/kms` と同じ値を `internal/` に写す（repository-wide/ADR-0208 決定1・2）。us-east-1 は aws の partition の region なので、このユースケースは aws の partition の外では動かない（Chatbot の構成の region も同じ。ops-notification/ADR-0201 (chat-destination-read-only) 決定6）。
 2. Topic へ publish できるのは、同じアカウントの AWS のサービス（ops-notification/ADR-0101 (fixed-publishers)）と、IAM で `sns:Publish` を与えた同じアカウントの role（心拍の role）だけとする。他のアカウントからの publish の口を持たない。
 3. 宛先（Chatbot の Slack の channel）は、アカウントごとに構成する。7つのアカウントそれぞれで Slack の workspace の認可が要る。
-4. 管理アカウント（`env = "admin"`）にも、ほかのアカウントと同じく2つの Topic・鍵・心拍・Chatbot の構成を置く。AWS Organizations User Guide「Best practices for the management account」は、管理アカウントに置くものを管理アカウントでしかできないものに限ることを勧める。この推奨から外れる。Topic は同じアカウントの送り手の宛先で（決定1・2）、その送り手と同じアカウントで生まれて消える。管理アカウントの送り手（心拍と、管理アカウントにしか置けない構成物の通知）の宛先を別のアカウントに置くと、決定2 が拒む越境の publish を要る。管理アカウントには SCP が効かないので、Topic・鍵・role の守りは Topic Policy・Key Policy・permissions boundary と、apply の role の権限の列挙が持つ。
+4. 管理アカウント（`env = "admin"`）にも、ほかのアカウントと同じく、provider の region の Topic・鍵・心拍・Chatbot の構成と、決定1 の条件の下の us-east-1 の Topic と鍵を置く。AWS Organizations User Guide「Best practices for the management account」は、管理アカウントに置くものを管理アカウントでしかできないものに限ることを勧める。この推奨から外れる。Topic は同じアカウントの送り手の宛先で（決定1・2）、その送り手と同じアカウントで生まれて消える。管理アカウントの送り手（心拍と、管理アカウントにしか置けない構成物の通知）の宛先を別のアカウントに置くと、決定2 が拒む越境の publish を要る。管理アカウントには SCP が効かないので、Topic・鍵・role の守りは Topic Policy・Key Policy・permissions boundary と、apply の role の権限の列挙が持つ。
 
 ## 検討した代替案
 
@@ -36,24 +36,29 @@ AWS の文書が述べない挙動に依存する。届くことを確かめる�
 
 ### 案D: us-east-1 の Topic を、provider の region が us-east-1 でないときだけ置く
 
-resource の有無が provider の region で分かれ、テストと Policy の宣言が2つの形になる。provider の region が us-east-1 の利用者で冗長な Topic が1つ増えるより、構造が一様であることを取る。
+置く理由は us-east-1 にしか出ない metric の alarm であって、provider の region ではない。provider の region が us-east-1 でも、その alarm が無ければ Topic は要らず、在れば provider の region の Topic とは別に、送り手を `cloudwatch` に限る Topic が要る（ops-notification/ADR-0101 決定1）。
+
+### 案E: us-east-1 の Topic を、すべてのアカウントで入力によらず常に置く
+
+構造が一様で、テストと Policy の宣言が1つの形で済む。us-east-1 にしか出ない metric の alarm を持たないアカウントでも、Topic・鍵・心拍・購読を持ち、鍵の費用（鍵1本、月 1 USD。AWS KMS の料金の頁）を払い続ける。この案を採らず、テストと Policy の宣言が2つの形（置く・置かない）になる費用を引き受ける。
 
 ## 意図的に捨てるもの
 
 - 通知の集約と、アカウントをまたいだ1つの channel への配送
 - 乗っ取られたアカウントで通知が止められたときに、外から気づくこと（ops-notification/ADR-0102 (daily-heartbeat) の心拍は、来ないことに人が気づく形である）
-- us-east-1 の metric を使わないアカウントで、us-east-1 の Topic と鍵の費用（鍵1つ）を払わないこと
+- 構造の一様さ。us-east-1 の Topic の有無で、テストと Policy の宣言が2つの形になる
 
 ## 保証範囲
 
 Topic Policy が他のアカウントの主体と、`aws:SourceAccount` が自アカウントでない送り手を許さないことは、Policy Test（`PLAN-SNS-02`・`04`）が reference の plan で見る。
 
-2つ目の Topic が us-east-1 に在ることと、Topic Policy・Key Policy が1つ目と同じ形であることは、Unit Test（`internal/us-east-1-topic/tests/`）と Policy Test（`PLAN-NOTIFY-*`、`PLAN-SNS-*`、`plan.kms_key_policy`）が見る。aws の partition の外で止まることは、Unit Test（`internal/us-east-1-topic/tests/validation.tftest.hcl`）が見る。
+us-east-1 の Topic・鍵・心拍の schedule が、`notify_global_metric_alarms` が true のときだけ全部在り、false のとき1つも無いことは、Policy Test（`PLAN-NOTIFY-00`）が true と false の2つの reference の plan で見る。在るときに us-east-1 に在ることと、Topic Policy・Key Policy が1つ目と同じ形であることは、Unit Test（`internal/us-east-1-topic/tests/`）と Policy Test（`PLAN-NOTIFY-*`、`PLAN-SNS-*`、`plan.kms_key_policy`）が見る。aws の partition の外で止まることは、Unit Test が見る。
 
 ## 検証方法
 
 - Policy Test: `conftest/plan/sns_topic_policy.rego` の Rego のテストと、`make tf-policy` が reference の plan に掛ける `plan.sns_topic_policy`
 - Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT106` が、すべての workload root が `ops-notification` をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる（決定1・4）
+- Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT107` が、us-east-1 にしか出ない metric の alarm を持つ usecase を呼ぶ workload root だけが、`notify_global_metric_alarms = true` を literal で渡すことを確かめる（決定1）
 
 ## 影響
 
