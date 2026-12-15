@@ -81,7 +81,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
     - Terraform 管理外の変更のうち、管理下の resource の属性か、一覧を排他的に持つ resource に現れるもの
     - 管理下の resource の、Terraform の外での削除
 
-    検出は、env のデプロイブランチの先頭の木に対する plan で行い、宣言との差と前回の state との差の両方を drift とする。決定20 の一覧の属性の変化は発火側の正規の変更であり、検出の対象としない。外すのは一覧の resource type と属性の組だけで、同じ resource のほかの属性は外さない。その属性が指す先の中身は除かない。中身の検出は決定23 による。drift の検出の plan は、決定23 の `check` block の結果を読まない。決定11 の Macie のメンバーの登録は、宣言にも state にも無いので、drift の検出の対象にならない。その状態は、所有者が ADR-0702 決定26 の読み取りの入口で確かめる。
+    検出は、env のデプロイブランチの先頭の木に対する plan で行い、宣言との差と前回の state との差の両方を drift とする。決定20 の一覧の属性の変化は発火側の正規の変更であり、検出の対象としない。外すのは一覧の resource type と属性の組だけで、同じ resource のほかの属性は外さない。その属性が指す先の中身は除かない。中身の検出は決定23 による。role（`aws_iam_role`）の `inline_policy` と `managed_policy_arns` は、同じ module の inline policy（`aws_iam_role_policy`）と付与（`aws_iam_role_policy_attachment`）の Terraform 自身の写しであり、refresh した値が、同じ plan で refresh したそれらの resource の集合とちょうど一致するときの前回の state との差は、写しの古さとして検出の対象としない。実態の変化は、それらの resource と、一覧を排他的に持つ resource の側の差として検出する。drift の検出の plan は、決定23 の `check` block の結果を読まない。決定11 の Macie のメンバーの登録は、宣言にも state にも無いので、drift の検出の対象にならない。その状態は、所有者が ADR-0702 決定26 の読み取りの入口で確かめる。
 
 13. drift の解消も Git を経由する。Git 側を実態へ合わせるか、実態を Git の宣言へ戻すかのいずれかを Pull Request として提出する。検出箇所へ直接 apply して差分を黙らせない。
 14. drift の自動修復を行わない。検出は通知であり、適用の起動条件としない。
@@ -207,6 +207,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - Contract Test: 決定20 の一覧を使う use-case が、発火側が元にする revision の識別子を出力すること（決定21）
 - 実環境（sandbox）: 決定20 の一覧を使う use-case で、Terraform が Task 定義を変えた後、発火側の更新を経て、その変更が実行中のタスクへ届くこと（決定21）
 - Unit Test（scripts/tf-local・scripts/lib/ownedattrs）: 外す組が決定20 の表から読まれ、表の外の属性と、同じ resource のほかの属性を外さないこと
+- Unit Test（scripts/tf-local）: role の `inline_policy` と `managed_policy_arns` だけが変わった drift を、同じ plan で refresh した同じ module の inline policy と付与の集合にちょうど一致するときに限って外し、子の resource が state に無い、本文が違う、要素の過不足、ほかの属性が混ざる場合は外さず、子の resource と一覧を排他的に持つ resource の側の drift は残すこと（決定12）
 - Unit Test（scripts/tf-local）で、自分の inline policy の作成・更新、自分への管理 policy の新規付与、自分に付いている customer managed policy の本文の更新について、各拒否に対応する許可の追加と、権限変更の完了から拒まれた操作の開始までの順序を確かめる。初回に ARN が未確定の policy の作成と付与、`iam:PolicyARN` を条件とする `iam:AttachRolePolicy`、役割ごとの `iam:PermissionsBoundary` を条件とする `iam:CreateRole`、条件を持たない `iam:CreatePolicy` を含める。別の role・policy・instance、付与を伴わない作成、本文を変えない更新、別の対象や条件値、既にあった Allow、評価できない要求、明示の Deny、別種のエラーの混在、診断または完了記録の欠落・重複、並行して先に始まった操作では、待機に進まないことを確かめる。
 - Unit Test（scripts/tf-local）で、再 plan の state に初回の権限変更が残り、書き込みが初回に未完了の作成・更新の部分集合である場合に限り、新しい plan を apply することを確かめる。拒否に続いて未着手だった変更、残りが空の場合、初回の参照と完了記録に一致する ARN の確定を含める。完了済みの変更の再出現、書き込み先・操作・既知値の変化、更新で書き換える属性の増加、未確定値の照合不能、初回の apply の IAM の書き込みで説明できない drift（書き込みの無い role、ほかの属性の変化、本文の違い、完了していない付与の ARN、要素の減少、読めない形）、output の変更、provider の action、取り込み・移動・手放し・削除・置換では apply に進まないことを確かめる。説明できる drift だけのときは部分集合の照合へ進み、説明できない drift の理由には address（key を伏せる）と変わった最上位の属性の名前を値を出さずに入れることと、開始だけで終わった書き込みを説明の元にしないことを確かめる。
 - Unit Test（scripts/tf-local）で、決定17 のやり直しが apply の入口の identity root に限られ、待機後も同じ commit が先頭にあり、期限内に新しい plan の検査をすべて通った場合にだけ、同じ job の同じ attempt で1回行われることを確かめる。workload root、先頭の変更、期限切れ、検査の欠落、2回目の失敗を含める。初回と最終の結果が記録に残り、finish が apply の job の outputs の `failure` を最終の結果で書くことを確かめる。workload の開始と sandbox の成功の照合は上の Static Analysis が確かめる identity root の apply の job の成功を、デプロイブランチの revert の判定はその outputs を読む。
