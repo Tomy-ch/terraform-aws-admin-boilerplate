@@ -7,6 +7,7 @@ fixture_decl := {
 	"management_env": "mgmt",
 	"usecases": {"b": "bootstrap", "b2": "bootstrap", "c": "control"},
 	"workload_bound": {"w": "mem"},
+	"required_callers": {"w": {"except": []}},
 	"shared_locals": [{"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}}],
 	"service_provisioning": {"envs": ["mem"], "backend": "b", "identity": "b2"},
 }
@@ -295,6 +296,17 @@ test_RT005_deny_count_mismatch if {
 
 # fixture_cases は fixtures の txtar のケース名すべて。ケースが欠けるか空なら、それを使うテストが空振りしないよう、ここで落とす。
 fixture_cases := {
+	"RT106_allow_renamed_call",
+	"RT106_allow_equivalent_relative_source",
+	"RT106_allow_call_in_other_file",
+	"RT106_allow_excepted_root",
+	"RT106_deny_unexcepted_root_without_call",
+	"RT106_deny_no_call",
+	"RT106_deny_two_calls",
+	"RT106_deny_two_calls_across_files",
+	"RT106_deny_same_name_other_source",
+	"RT106_deny_count_zero",
+	"RT106_deny_for_each_empty",
 	"RT301_deny_empty_list",
 	"RT303_allow_subset",
 	"RT303_allow_empty",
