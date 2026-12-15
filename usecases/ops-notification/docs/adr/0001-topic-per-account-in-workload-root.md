@@ -52,7 +52,7 @@ AWS の文書が述べない挙動に依存する。届くことを確かめる�
 
 Topic Policy が他のアカウントの主体と、`aws:SourceAccount` が自アカウントでない送り手を許さないことは、Policy Test（`PLAN-SNS-02`・`04`）が reference の plan で見る。
 
-us-east-1 の Topic・鍵・心拍の schedule が、`notify_global_metric_alarms` が true のときだけ全部在り、false のとき1つも無いことは、Policy Test（`PLAN-NOTIFY-00`）が true と false の2つの reference の plan で見る。在るときに us-east-1 に在ることと、Topic Policy・Key Policy が1つ目と同じ形であることは、Unit Test（`internal/us-east-1-topic/tests/`）と Policy Test（`PLAN-NOTIFY-*`、`PLAN-SNS-*`、`plan.kms_key_policy`）が見る。aws の partition の外で止まることは、Unit Test が見る。
+us-east-1 の Topic・鍵・心拍の schedule が、`notify_global_metric_alarms` が true のときだけ全部在り、false のとき1つも無いことは、Policy Test（`PLAN-NOTIFY-00`）が reference の plan の中の、true と false の2つの呼び出しで見る。在るときに us-east-1 に在ることと、Topic Policy・Key Policy が1つ目と同じ形であることは、Unit Test（`internal/us-east-1-topic/tests/`）と Policy Test（`PLAN-NOTIFY-*`、`PLAN-SNS-*`、`plan.kms_key_policy`）が見る。aws の partition の外で止まることは、Unit Test が見る。
 
 ## 検証方法
 
