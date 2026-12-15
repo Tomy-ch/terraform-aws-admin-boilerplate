@@ -89,6 +89,8 @@ make versions-check
 
 `mise.lock` も go の版を持つ。`make mise-lock` が書き、`versions-check` の lock-check が照らす。手で直さない。
 
+`make mise-lock` は全部の道具の項を書き直す。`git diff mise.lock` が go の項だけであることを確かめ、ほかの項が変わったら段5 へ進まずに報告する。
+
 CI は `actions/setup-go` に `go-version-file: scripts/go.mod` を渡しているので、**workflow の編集は
 要らない**。どこかが版を文字列で直書きしていたら、それは `versions` の対応表に足すべき写しである。
 
