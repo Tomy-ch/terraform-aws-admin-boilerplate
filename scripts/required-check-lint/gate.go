@@ -25,6 +25,9 @@ import (
 const (
 	prGateFile          = "pr-gate.yaml"
 	lineVerifyFile      = "line-verify.yaml"
+	scheduledVerifyFile = "scheduled-verify.yaml"
+	notifyFailureJob    = "notify-failure"
+	notifyWorkflow      = "notify.yaml"
 	changesJob          = "changes"
 	gateJob             = "gate"
 	lineGateJob         = "line-gate"
@@ -123,13 +126,14 @@ type wfJob struct {
 // gateSpec は、宣言の検査を call-<name> の job で呼び、1つの job で判定する workflow の形。
 // gated は、call-* の job が changes の job の出力で走るかを決める（gate の workflow）ことを表す。
 type gateSpec struct {
-	file   string
-	job    string
-	step   stepSpec
-	fixed  []string
-	checks []checksdecl.Check
-	gated  bool
-	types  []string
+	file      string
+	job       string
+	step      stepSpec
+	fixed     []string
+	checks    []checksdecl.Check
+	gated     bool
+	types     []string
+	scheduled bool
 }
 
 // stepSpec は、make の入口を起動する step の形。keys は step に置ける key、env は env に置ける key。needs が真なら、
@@ -171,6 +175,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	for _, g := range []gateSpec{
 		{file: prGateFile, job: gateJob, step: gateStep, fixed: []string{changesJob}, checks: in.decl.Checks, gated: true, types: baseTypes},
 		{file: lineVerifyFile, job: lineGateJob, step: lineStep, checks: treeChecks(in.decl)},
+		{file: scheduledVerifyFile, checks: treeChecks(in.decl), scheduled: true},
 	} {
 		d, ok := byName[g.file]
 		switch {
@@ -178,7 +183,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 		case !ok:
 			findings = append(findings, lintreport.Finding{
 				File: filepath.Join(in.workflowsDir, g.file), Line: 1,
-				Message: fmt.Sprintf("%s がありません（job `%s` が %s の検査を呼びます）", g.file, g.job, in.checksPath),
+				Message: fmt.Sprintf("%s がありません（%s の tree の検査を呼ぶ workflow です）", g.file, in.checksPath),
 			})
 		default:
 			findings = append(findings, gateWorkflowFindings(g, d, in.checksPath, byName)...)
@@ -186,6 +191,9 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	}
 	if d, ok := byName[lineVerifyFile]; ok {
 		findings = append(findings, lineVerifyTriggerFindings(d)...)
+	}
+	if d, ok := byName[scheduledVerifyFile]; ok {
+		findings = append(findings, scheduledTriggerFindings(d)...)
 	}
 
 	findings = append(findings, calledFindings(in, byName, failed)...)
@@ -629,6 +637,10 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 		findings = append(findings, typesFindings(d, s.types)...)
 	}
 
+	if s.scheduled && len(s.checks) == 0 {
+		add(1, "%s の tree の検査が0件です。定期の検証が何も走らせません", checksPath)
+	}
+
 	want := make(map[string]checksdecl.Check, len(s.checks))
 	wantIDs := make([]string, 0, len(s.checks))
 	for _, c := range s.checks {
@@ -639,10 +651,12 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 
 	got := map[string]bool{}
 	callers := 0
-	var judges, changes []wfJob
+	var judges, changes, notifies []wfJob
 	for _, j := range d.jobs {
 		switch {
-		case j.id == s.job:
+		case s.scheduled && j.id == notifyFailureJob:
+			notifies = append(notifies, j)
+		case !s.scheduled && j.id == s.job:
 			judges = append(judges, j)
 		case s.gated && j.id == changesJob:
 			changes = append(changes, j)
@@ -678,12 +692,108 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 		}
 	}
 
+	if s.scheduled {
+		if len(notifies) != 1 {
+			add(1, "job `%s` は 1 件必要です（実際: %d）", notifyFailureJob, len(notifies))
+			return findings
+		}
+		return append(findings, notifyFailureFindings(d.file, notifies[0], wantIDs)...)
+	}
+
 	if len(judges) != 1 {
 		add(1, "job `%s` は 1 件必要です（実際: %d）", s.job, len(judges))
 		return findings
 	}
 	findings = append(findings, judgeFindings(s.job, d.file, judges[0], append(append([]string{}, s.fixed...), wantIDs...))...)
 	return append(findings, stepFindings(s.job, d, judges[0], s.step)...)
+}
+
+const notifyIf = "always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
+
+// notifyFailureFindings は、定期の検証の失敗の通知の job の uses・needs・if: を検査します。
+func notifyFailureFindings(file string, j wfJob, wantIDs []string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	add := func(line int, format string, args ...any) {
+		findings = append(findings, lintreport.Finding{File: file, Line: line, Message: fmt.Sprintf("job `%s` ", j.id) + fmt.Sprintf(format, args...)})
+	}
+	if _, uses := j.get("uses"); uses == nil || uses.Kind != yaml.ScalarNode || uses.Value != localWorkflowPrefix+notifyWorkflow {
+		add(j.line, "の uses: は `%s` にします", localWorkflowPrefix+notifyWorkflow)
+	}
+	nk, nv := j.get("needs")
+	if nk == nil {
+		add(j.line, "に needs: がありません。すべての %s* の job を置きます", checksdecl.CallerPrefix)
+	} else if needs, ok := needsOf(nv); !ok {
+		add(nk.Line, "の needs: を読めません")
+	} else {
+		got := map[string]bool{}
+		for _, n := range needs {
+			got[n] = true
+		}
+		for _, id := range wantIDs {
+			if !got[id] {
+				add(nk.Line, "の needs: に `%s` がありません。その検査が落ちても通知されません", id)
+			}
+		}
+		if len(got) != len(wantIDs) || len(needs) != len(wantIDs) {
+			add(nk.Line, "の needs: は %s* の job ちょうど %d 件にします（実際: %d 件）", checksdecl.CallerPrefix, len(wantIDs), len(needs))
+		}
+	}
+	// 定期実行の成功時は通知の job が起動しないため、通知に必要な入力をここで検査する。
+	if wk, wv := j.get("with"); wk == nil {
+		add(j.line, "に with: がありません。`failed-job` を渡します")
+	} else {
+		if fk, fv := lookup(wv, "failed-job"); fk == nil || fv.Kind != yaml.ScalarNode || fv.ShortTag() != "!!str" || strings.TrimSpace(fv.Value) == "" || strings.Contains(fv.Value, "${{") {
+			add(wk.Line, "の with: に、`failed-job` を空でない文字列のリテラルで渡します（式は空に評価されうる）")
+		}
+		for _, other := range []string{"detected", "succeeded-job"} {
+			if ok, _ := lookup(wv, other); ok != nil {
+				add(ok.Line, "の with: に `%s` を渡せません。失敗のモードだけを使います", other)
+			}
+		}
+	}
+	k, v := j.get("if")
+	switch {
+	case k == nil:
+		add(j.line, "に if: がありません。`${{ %s }}` にします", notifyIf)
+	case v.Kind != yaml.ScalarNode || unwrapExpr(v.Value) != notifyIf:
+		add(k.Line, "の if: は `${{ %s }}` にします", notifyIf)
+	}
+	return findings
+}
+
+// scheduledTriggerFindings は、定期の検証の workflow の起動のイベントを検査します。
+func scheduledTriggerFindings(d wfDoc) []lintreport.Finding {
+	var findings []lintreport.Finding
+	if e, ok := d.event("schedule"); !ok {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: scheduledVerifyFile + " に schedule トリガーがありません"})
+	} else if !dailySchedule(e.value) {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: e.line, Message: scheduledVerifyFile + " の schedule は、1日1回の cron（`- cron: '<分> <時> * * *'`）をちょうど1つにします"})
+	}
+	if _, ok := d.event("workflow_dispatch"); !ok {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: scheduledVerifyFile + " に workflow_dispatch トリガーがありません。手で走らせ直せません"})
+	}
+	for _, e := range d.events {
+		if e.name != "schedule" && e.name != "workflow_dispatch" {
+			findings = append(findings, lintreport.Finding{
+				File: d.file, Line: e.line,
+				Message: fmt.Sprintf("%s は schedule と workflow_dispatch のほかのイベント（%s）で起動できません", scheduledVerifyFile, e.name),
+			})
+		}
+	}
+	return findings
+}
+
+var dailyCron = regexp.MustCompile(`^([0-9]|[1-5][0-9]) ([0-9]|1[0-9]|2[0-3]) \* \* \*$`)
+
+func dailySchedule(v *yaml.Node) bool {
+	if v == nil || v.Kind != yaml.SequenceNode || len(v.Content) != 1 {
+		return false
+	}
+	item := v.Content[0]
+	if item.Kind != yaml.MappingNode || len(item.Content) != 2 || item.Content[0].Value != "cron" {
+		return false
+	}
+	return item.Content[1].Kind == yaml.ScalarNode && dailyCron.MatchString(item.Content[1].Value)
 }
 
 // typesFindings は、workflow d の pull_request の types が types をすべて含むことを検査します。types を置かないと
@@ -747,7 +857,10 @@ func callerFindings(s gateSpec, file string, j wfJob, c checksdecl.Check, called
 	k, v := j.get("if")
 	if !s.gated {
 		if k != nil {
-			add(k.Line, "に if: を置けません。線の検証は検査を path で絞らず、すべて走らせます")
+			add(k.Line, "に if: を置けません。線の検証と定期の検証は検査を path で絞らず、すべて走らせます")
+		}
+		if nk, _ := j.get("needs"); nk != nil {
+			add(nk.Line, "に needs: を置けません。前の job の失敗や skip で、検査が走らないまま終わります")
 		}
 		return findings
 	}

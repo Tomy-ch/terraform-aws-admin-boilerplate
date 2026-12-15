@@ -24,12 +24,12 @@ variables {
   bootstrap_member_account_ids = { dev = "111111111111" }
   provision_service            = false
   organization = {
-    id                       = "o-exampleorg1"
-    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-    member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
-    organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
-    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+    id                       = "o-exampleorg"
+    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+    member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
+    organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111" }
+    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
     policy_types             = ["SERVICE_CONTROL_POLICY"]
   }
 }
@@ -54,6 +54,260 @@ run "accepts_boundary_inputs" {
     condition     = module.github_oidc.roles.unlock_identity.name == "abcdefghijklmnopqrstuvwxyz0123456-log-archive-ci-unlock-identity"
     error_message = "project が33文字・env が log-archive・owner が39文字・repository が100文字の入力で、64文字の role 名が組まれていません。"
   }
+}
+
+# 入力 organization は、決定21 の境界（ID の形、policy の型、OU とメンバーの key、policy の件数）の中だけを受ける（deployment-identity/ADR-0201 決定21）。
+# 実の組織の形（SCP の ID は8文字、ほかの型は10文字、自前の policy は17件）と、境界の最長（10文字の ID の RCP を24件）を受ける。
+run "accepts_organization_real_shape" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns = merge(
+        { for i in range(12) : format("scp%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-%08d", i + 1) },
+        { for i in range(2) : format("rcp%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) },
+        { ec2-defaults = "arn:aws:organizations::123456789012:policy/o-exampleorg/declarative_policy_ec2/p-0000000003", guardduty-enablement = "arn:aws:organizations::123456789012:policy/o-exampleorg/guardduty_policy/p-0000000004", inspector-scans = "arn:aws:organizations::123456789012:policy/o-exampleorg/inspector_policy/p-0000000005" },
+      )
+      policy_types = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+}
+
+run "accepts_organization_boundary_shape" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+}
+
+run "rejects_organization_id_over_10_chars" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg0"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg0/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg0/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg0/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg0/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg0/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg0/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg0/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg0/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg0/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg0/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg0/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg0/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg0/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg0/ou-ab12-00000006" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg0/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_root_id_over_4_chars" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab123"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_ou_id_second_part_over_8_chars" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-000000009" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_ou_id_first_part_over_4_chars" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab123-00000006" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_policy_id_over_10_chars" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = merge({ for i in range(23) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }, { bad = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000000001" })
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_policy_id_under_8_chars" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = merge({ for i in range(23) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }, { bad = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-0000001" })
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_policy_of_other_type" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = merge({ for i in range(23) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }, { bad = "arn:aws:organizations::123456789012:policy/o-exampleorg/tag_policy/p-00000001" })
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_policy_types_of_other_type" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["SERVICE_CONTROL_POLICY", "TAG_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_seventh_ou" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006", Extra = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000007" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_ou_of_other_name" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", Extra = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_member_of_other_env" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "other" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
+}
+
+run "rejects_organization_25_policies" {
+  command = plan
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { "dev" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000011", "stg" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000012", "prd" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000013", "sandbox" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000014", "security" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000015", "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/000000000016" }
+      organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000001", Workloads = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000002", Sandbox = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000003", PolicyStaging = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000004", Prod = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000005", NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-00000006" }
+      policy_arns              = { for i in range(25) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+  }
+
+  expect_failures = [var.organization]
 }
 
 run "rejects_organization_outside_admin" {
@@ -85,12 +339,12 @@ run "rejects_organization_other_management_account" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
-      organizational_unit_arns = { NonProd = "arn:aws:organizations::999999999999:ou/o-exampleorg1/ou-ab12-11111111" }
-      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::999999999999:ou/o-exampleorg/ou-ab12-11111111" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
   }
@@ -104,12 +358,12 @@ run "rejects_organization_other_partition" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = { dev = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/111111111111" }
-      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
-      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { dev = "arn:aws-cn:organizations::123456789012:account/o-exampleorg/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
   }
@@ -123,11 +377,11 @@ run "rejects_organization_other_organization" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
-      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111" }
       policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-otherorg22/service_control_policy/p-11111111" }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
@@ -142,12 +396,12 @@ run "rejects_management_account_arn_other_target" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"
-      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
-      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
-      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
   }
@@ -161,12 +415,12 @@ run "rejects_organization_root_as_ou" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
-      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12" }
-      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12" }
+      policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
   }
@@ -842,9 +1096,9 @@ run "accepts_key_arn_in_other_partition" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -2115,9 +2369,9 @@ run "rejects_organization_with_null_map" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = null
@@ -2133,9 +2387,9 @@ run "rejects_organization_with_malformed_root_arn" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/bad"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/bad"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
