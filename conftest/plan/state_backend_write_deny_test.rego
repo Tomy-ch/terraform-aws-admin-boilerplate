@@ -1594,7 +1594,7 @@ test_violation_member_creating_via_service if {
 test_violation_state_key_arn_without_region if {
 	inp := json.patch(input_with(valid_statements, replace(valid_key_statements, 3, like_via)), [{"op": "replace", "path": "/1/contents/resource_changes/1/change/after/arn", "value": "bad"}])
 	fixture.has("[PLAN-SBW-10] state の鍵 module.s.module.kms.aws_kms_key.this の ARN \"bad\" から region を読めず", messages_for(inp, decl))
-	s3_arn := json.patch(inp, [{"op": "replace", "path": "/1/contents/resource_changes/1/change/after/arn", "value": "arn:aws:s3:ap-northeast-1:123456789012:bucket/x"}])
-	fixture.has("[PLAN-SBW-10] state の鍵 module.s.module.kms.aws_kms_key.this の ARN \"arn:aws:s3:ap-northeast-1:123456789012:bucket/x\" から region を読めず", messages_for(s3_arn, decl))
+	s3_arn := json.patch(inp, [{"op": "replace", "path": "/1/contents/resource_changes/1/change/after/arn", "value": "arn:aws:s3:ap-northeast-1:123456789012:key/x"}])
+	fixture.has("[PLAN-SBW-10] state の鍵 module.s.module.kms.aws_kms_key.this の ARN \"arn:aws:s3:ap-northeast-1:123456789012:key/x\" から region を読めず", messages_for(s3_arn, decl))
 	count({m | some m in messages_for(input_with(valid_statements, valid_key_statements), decl); contains(m, "region を読めず")}) == 0
 }
