@@ -2052,17 +2052,19 @@ func Test_exitCode(t *testing.T) {
 	}
 }
 
-func Test_withoutToken(t *testing.T) {
+func Test_anonymousGitEnv(t *testing.T) {
 	t.Parallel()
 
-	t.Run("GITHUB_TOKEN だけを除き、ほかの変数と順を保つ", func(t *testing.T) {
+	t.Run("token と askpass と既存の git の設定の変数を除き、問い合わせを止めて資格情報のヘルパーを空にする", func(t *testing.T) {
 		t.Parallel()
-		got := withoutToken([]string{"A=1", "GITHUB_TOKEN=secret", "GITHUB_TOKEN_X=keep", "B=2"})
-		assert.Equal(t, []string{"A=1", "GITHUB_TOKEN_X=keep", "B=2"}, got)
+		got := anonymousGitEnv([]string{"A=1", "GITHUB_TOKEN=s", "GH_TOKEN=s", "GIT_ASKPASS=/x", "SSH_ASKPASS=/y", "GIT_TERMINAL_PROMPT=1",
+			"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=store", "GITHUB_TOKEN_X=keep", "B=2"})
+		assert.Equal(t, []string{"A=1", "GITHUB_TOKEN_X=keep", "B=2",
+			"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="}, got)
 	})
 
-	t.Run("空なら空", func(t *testing.T) {
+	t.Run("空でも問い合わせの停止とヘルパーの空を置く", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, withoutToken(nil))
+		assert.Equal(t, []string{"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="}, anonymousGitEnv(nil))
 	})
 }
