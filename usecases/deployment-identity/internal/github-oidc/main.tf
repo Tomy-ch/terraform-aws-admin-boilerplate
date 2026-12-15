@@ -326,7 +326,7 @@ resource "aws_iam_policy" "workload_3" {
   name = local.workload_3_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.storage_manage_statements
+    Statement = concat(local.storage_manage_statements, [local.workload_group_schedule_statement])
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]

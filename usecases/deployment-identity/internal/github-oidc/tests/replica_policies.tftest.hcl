@@ -184,6 +184,7 @@ run "replica_policies_in_sandbox" {
           ]
           Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
         },
+        { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/*"], Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } } },
         { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
         { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["ap-northeast-1", "us-east-1"] } } },
       ]
@@ -1108,7 +1109,8 @@ run "replica_policies_in_sandbox" {
       for r in flatten([for s in flatten([for k, p in aws_iam_policy.replica : jsondecode(p.policy).Statement if strcontains(k, "ops-notification")]) : s.Resource]) :
       r == "*" || contains(["arn:aws:kms:ap-northeast-1:111111111111:key/*", "arn:aws:kms:us-east-1:111111111111:key/*", "arn:aws:iam::111111111111:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot"], r) ||
       length(regexall("^arn:aws:(sns:(ap-northeast-1|us-east-1):111111111111:|kms:(ap-northeast-1|us-east-1):111111111111:alias/|scheduler:(ap-northeast-1|us-east-1):111111111111:schedule-group/|iam::111111111111:(role|policy)/|chatbot::111111111111:chat-configuration/slack-channel/)iton\\*-sandbox-ops-[a-z0-9-]+$", r)) == 1 ||
-      length(regexall("^arn:aws:scheduler:(ap-northeast-1|us-east-1):111111111111:schedule/iton\\*-sandbox-ops-[a-z0-9-]+/iton\\*-sandbox-ops-[a-z0-9-]+$", r)) == 1
+      length(regexall("^arn:aws:scheduler:(ap-northeast-1|us-east-1):111111111111:schedule/iton\\*-sandbox-ops-[a-z0-9-]+/iton\\*-sandbox-ops-[a-z0-9-]+$", r)) == 1 ||
+      contains(["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/*"], r)
     ])
     error_message = "ops-notification の器の Allow の Resource に、複製の名前（iton*-sandbox-ops-…）で始まらないものが在ります（\"*\"・2つの region の鍵・Chatbot の service-linked role を除く）。"
   }
@@ -1564,6 +1566,7 @@ run "ops_notification_follows_inputs" {
         Resource  = ["arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-heartbeat/zzopszz*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-us-east-1/zzopszz*-sandbox-ops-us-east-1"]
         Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
+      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:111111111111:schedule/zzopszz*-sandbox-ops-us-east-1/*"], Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "zzopszz*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } } },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-east-1"] } } },
     ]
@@ -2058,6 +2061,7 @@ run "replica_policy_length" {
         Resource  = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat"]
         Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } }
       },
+      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws-us-gov:scheduler:us-isof-south-1:123456789012:schedule/iton*-sandbox-ops-heartbeat/*"], Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } } },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = { StringEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
     ]
@@ -2204,7 +2208,7 @@ run "ops_notification_in_aws_cn" {
       length(aws_iam_policy.replica) == 13 &&
       alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "us-east-1")]) &&
       [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s.Sid] == [
-        "CreateOpsReplicaTopics", "TagOpsReplicaResources", "ManageOpsReplicaResources", "ReadOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
+        "CreateOpsReplicaTopics", "TagOpsReplicaResources", "ManageOpsReplicaResources", "ReadOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "DeleteOpsReplicaGroupSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
       ]
     )
     error_message = "aws-cn の instance の ops-notification の頁が、us-east-1 の文か Resource を持つか、頁の集合が違います。"
@@ -2229,6 +2233,13 @@ run "ops_notification_in_aws_cn" {
       ["*", { StringEquals = { "aws:RequestedRegion" = ["cn-north-1"] } }],
     ]
     error_message = "aws-cn の instance の ops-notification の topic の Resource か、4つの一覧の文の region の条件が、provider のリージョンだけではありません。"
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s if try(s.Sid, "") == "DeleteOpsReplicaGroupSchedules"] == [
+      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws-cn:scheduler:cn-north-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*"], Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } } },
+    ]
+    error_message = "aws-cn の instance の、複製の group の中の schedule の削除の文が、provider のリージョンの1本と group の tag の対の1文ではありません。"
   }
 
   assert {
