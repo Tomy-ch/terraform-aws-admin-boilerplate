@@ -170,6 +170,25 @@ func Test_checkReuseJob(t *testing.T) {
 		src = strings.Replace(src, "  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: []", 1)
 		assert.Contains(t, check(t, src), "出所の検査の job（）だけ")
 	})
+	gatesLine := "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]"
+	for name, to := range map[string]string{
+		"apply の job の前提から木の検査を1つ外す": "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+	} {
+		t.Run(name+"なら、照合器と判定器の宣言とずれるので違反", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, check(t, sandboxSource(t, gatesLine, to)), "照合器と判定器の宣言（sandbox-infra-code-gate, sandbox-layer-check, sandbox-resource-order-check, sandbox-root-check, sandbox-source-check）と同じに")
+		})
+	}
+	t.Run("前提の検査の job の id を workflow の中だけで改めれば、照合器と判定器の宣言とずれるので違反", func(t *testing.T) {
+		t.Parallel()
+		src := strings.ReplaceAll(sandboxTree(), "sandbox-layer-check", "sandbox-layers-check")
+		assert.Contains(t, check(t, src), "の前提の検査の job（sandbox-infra-code-gate, sandbox-layers-check, sandbox-resource-order-check, sandbox-root-check, sandbox-source-check）を、照合器と判定器の宣言")
+	})
+	t.Run("前提の検査の job に name: を置けば違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "  sandbox-layer-check:\n", "  sandbox-layer-check:\n    name: Layer check\n")
+		assert.Contains(t, check(t, src), "前提の検査の job sandbox-layer-check に name: を置かないで")
+	})
 	t.Run("permissions が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxSource(t, "    permissions:\n      contents: read\n      actions: read\n      deployments: read\n      pull-requests: read\n", "")

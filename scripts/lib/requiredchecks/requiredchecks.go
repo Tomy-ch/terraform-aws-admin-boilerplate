@@ -111,3 +111,9 @@ func ReadDir(dir string) ([]Context, error) {
 // 当てた結果を報告する判定の job の context（ADR-0603 決定33）。repo-settings がデプロイブランチの ruleset へ
 // 生成し、required-check-lint が報告する job の形を検査する。
 const SandboxContext = "sandbox-apply"
+
+// SandboxGateJobs は、sandbox の apply の job が待つ前提の検査の job の id（出所の検査を含む）。照合器
+// （scripts/sandbox-reuse）は省く run の成功元の attempt で、判定器（scripts/ci-gate）は needs に持つ形で、これらの成功を
+// 求める。API は job の表示の名前を返すので、これらの job は名前を持たず id で表示する。oidc-job-lint が、workflow の
+// apply の job の前提がこの集合とちょうど同じで、名前を持たないことを見る。
+var SandboxGateJobs = []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
