@@ -52,7 +52,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
    - 一回限りの実行 ID
    - リポジトリと commit
    - 移行のファイルの path と SHA-256
-   - env・account・partition・region
+   - env・account・partition・region と、照合（決定17）で CloudTrail を引くリージョンの集合（region を含む）
    - 期待する role の ARN
    - 機構の binary の digest
    - 制御ファイルの digest
@@ -157,7 +157,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 17. 照合（verify）は、CloudTrail の管理 event を、試行ごとの主体の session と時刻の窓（決定14 の試行の開始の記録の時刻から、終了の時刻か、それが無ければ資格情報の失効の時刻まで）で引き、両方向で行う。plan の session も同じ形で記録して引く。plan の session の要求は、承認行ではなく、plan の段で許した読み取り（`phase: plan` のルール）と照らし、当たらない要求を「承認行の無い要求」として挙げる。
     - 承認行に対応する要求
     - AWS にあって承認行の無い要求
-    状態は、一致・要求 ID の欠け・照合待ち（配信の前）・候補が複数・承認行の無い要求に分ける。時刻の近さだけで一致と決めない。記録の Put（S3 の data event）の照合は、この ADR の対象外とする。
+    状態は、一致・要求 ID の欠け・照合待ち（配信の前）・候補が複数・承認行の無い要求に分ける。時刻の近さだけで一致と決めない。記録の Put（S3 の data event）の照合は、この ADR の対象外とする。照合は manifest のリージョンの集合のすべてで引き、行・読み取りに対応付けるのは manifest の region の event に限る。読み取りは送る前に意図を、応答の後に要求 ID を記録し、照合は要求 ID で対応付ける。
 18. 公開の出力（job の要約、Pull Request）には、各行の公開してよい要約と、照合の状態の数だけを出す。argv の全体・AWS のエラーの文・応答は、証跡の Bucket にだけ置く。
 
 ### 手元の経路
