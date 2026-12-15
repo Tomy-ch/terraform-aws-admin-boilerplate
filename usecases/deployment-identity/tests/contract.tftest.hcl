@@ -58,6 +58,21 @@ run "outputs" {
     error_message = "5つの role の ARN が互いに異なっていません。"
   }
 
+  # ops-migrate の role の ARN は、名前の契約 `<project>-<env>-ci-ops-{plan,apply,verify}` で、log-archive の ops-ledger の書き手と
+  # 読み手が受ける（deployment-identity/ADR-0201 決定27）。
+  assert {
+    condition = output.ops_role_arns == {
+      plan   = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan"
+      apply  = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-apply"
+      verify = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-verify"
+      } && output.ops_role_arns == {
+      plan   = module.github_oidc.role_arns["ops_plan"]
+      apply  = module.github_oidc.role_arns["ops_apply"]
+      verify = module.github_oidc.role_arns["ops_verify"]
+    }
+    error_message = "ops_role_arns が、plan・apply・verify の ops-migrate の role の ARN を返していません。"
+  }
+
   assert {
     condition     = output.github_oidc_provider_arn == module.github_oidc.oidc_provider_arn
     error_message = "github_oidc_provider_arn が OIDC provider の ARN を返していません。"
@@ -238,6 +253,9 @@ run "wiring" {
       apply_identity  = { name = "t4bp-dev-ci-apply-identity", environment = "dev-apply-identity" }
       unlock_identity = { name = "t4bp-dev-ci-unlock-identity", environment = "dev-unlock-identity" }
       unlock          = { name = "t4bp-dev-ci-unlock", environment = "dev-unlock" }
+      ops_plan        = { name = "t4bp-dev-ci-ops-plan", environment = "dev-ops-plan" }
+      ops_apply       = { name = "t4bp-dev-ci-ops-apply", environment = "dev-ops-apply" }
+      ops_verify      = { name = "t4bp-dev-ci-ops-verify", environment = "dev-ops-verify" }
     }
     error_message = "role と environment の名前が、project と env から組まれていません。"
   }
@@ -322,8 +340,8 @@ run "object_lock_wiring" {
   }
 
   assert {
-    condition     = one([for s in jsondecode(module.github_oidc.audit_evidence_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an" && !strcontains(module.github_oidc.workload_3_policy, "s3:PutBucketObjectLockConfiguration")
-    error_message = "env が log-archive の apply の role に、Object Lock の既定の保持の書き込みが渡っていません。"
+    condition     = one([for s in jsondecode(module.github_oidc.audit_evidence_policy).Statement : s.Resource if s.Sid == "PutWorkloadObjectLock"]) == "arn:aws:s3:::tabp-log-archive-audit-111111111111-ap-northeast-1-an" && [for s in jsondecode(module.github_oidc.workload_3_policy).Statement : s.Resource if contains(flatten([s.Action]), "s3:PutBucketObjectLockConfiguration")] == ["arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an"]
+    error_message = "env が log-archive の apply の role に、Object Lock の既定の保持の書き込みが、audit-evidence の保管庫（audit-evidence の policy）と ops-ledger の記録の Bucket（workload-3）に渡っていません。"
   }
 }
 

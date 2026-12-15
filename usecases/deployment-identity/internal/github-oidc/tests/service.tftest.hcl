@@ -192,6 +192,7 @@ run "service_in_dev" {
       "apply_identity|inline|ReadOutputKey",
       "apply_identity|inline|ReadStateKey",
       "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceKeyAliases",
+      "apply_identity|tabp-dev-ci-apply-identity-manage|DescribeOpsLedgerKey",
       "apply_identity|tabp-dev-ci-apply-identity-manage|ManageOutputKey",
       "apply_identity|tabp-dev-ci-apply-identity-manage|ManageStateKey",
       "plan|inline|ReadOutputKey",

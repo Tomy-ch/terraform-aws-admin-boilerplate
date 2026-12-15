@@ -182,6 +182,21 @@ placed_alias(s, r, w) if {
 	alias_shape(s, w)
 }
 
+# log-archive の ops-ledger の2本の鍵の alias は、workload-3 の1文が、その2つの alias の完全な ARN だけに持つ（deployment-identity/ADR-0201
+# 決定17・27）。鍵の側は workload の policy の鍵側の文が持つ。
+placed_alias(s, r, w) if {
+	kind(r.document) == "workload_3"
+	name_parts(w)[1] == "log-archive"
+	actions(s) == alias_actions
+	exact_resources(s, ops_ledger_alias_arns(w))
+	not s.Condition
+}
+
+ops_ledger_alias_arns(w) := {sprintf("arn:%s:kms:%s:%s:alias/%s-%s-%s", [partition, region, account, project, env, n]) | some n in ["ops-ledger", "ops-ledger-access-log"]} if {
+	[project, env] := name_parts(w)
+	[partition, region, account] := place(w)
+}
+
 # workload の policy は alias 側と鍵側の両方の形を持つ（alias 操作の文が0件でも落ちる）。
 deny contains msg if {
 	some w in workload_policies
@@ -245,7 +260,8 @@ describe_found contains {"policy": r, "statement": s, "index": i, "workload": w}
 	s.NotResource
 }
 
-log_archive_condition(w) := {"StringEquals": {"kms:RequestAlias": sprintf("alias/%s-log-archive-audit", [name_parts(w)[0]])}}
+# audit-evidence の保管庫の鍵と、ops-migrate の記録の鍵（deployment-identity/ADR-0201 決定27）の alias。
+log_archive_condition(w) := {"StringEquals": {"kms:RequestAlias": [sprintf("alias/%s-log-archive-%s", [name_parts(w)[0], n]) | some n in ["audit", "ops-ledger"]]}}
 
 log_archive_shape(s, r, w) if {
 	kind(r.document) == "workload_read_2"

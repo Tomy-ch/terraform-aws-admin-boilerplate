@@ -1059,3 +1059,21 @@ test_violation_baseline_reader_without_describe_vpcs if {
 test_pass_other_ec2_reads_not_checked if {
 	count(region11(messages_for(vpc_world([{"Effect": "Allow", "Action": "ec2:DescribeRegions", "Resource": "*"}], []), di, regions))) == 0
 }
+
+# ops-migrate の role の region の Deny は、既定で有効な集合で限る（deployment-identity/ADR-0201 決定27）。
+ops_verify_address := "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_verify\"]"
+
+ops_verify_doc(deny_regions) := fixture.doc("aws_iam_role_policy", ops_verify_address, "policy", {"Statement": [
+	{"Sid": "LookupTrailEvents", "Effect": "Allow", "Action": "cloudtrail:LookupEvents", "Resource": "*"},
+	region_deny(["cloudtrail:LookupEvents"], deny_regions),
+]})
+
+test_pass_ops_role_region_deny_with_default_regions if {
+	count(messages_for(array.concat(valid_world, [ops_verify_doc(all_regions)]), di, regions)) == 0
+}
+
+test_violation_ops_role_region_deny_outside_default_regions if {
+	every rs in [regions, ["ap-northeast-1"], array.concat(all_regions, ["ap-southeast-7"])] {
+		fixture.has("[PLAN-REGION-02]", messages_for(array.concat(valid_world, [ops_verify_doc(rs)]), di, regions))
+	}
+}

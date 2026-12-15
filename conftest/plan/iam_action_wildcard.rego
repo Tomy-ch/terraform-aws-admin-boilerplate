@@ -83,6 +83,7 @@ deny contains msg if {
 	not service_boundary_via_s3(r, s)
 	not service_boundary_via_ecr(r, s)
 	not cross_account_key_reader(r, s)
+	not ops_ledger_key_user(r, s)
 	msg := sprintf("[PLAN-IAM-04] %s: %s の %s が KMS の暗号操作 %s を IAM で許可しています。鍵の Key Policy で principal を名指してください", [r.document.path, r.document.address, r.document.attr, c])
 }
 
@@ -182,6 +183,74 @@ cross_account_key_reader(r, s) if {
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
 	is_string(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
 	regex.match(`^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]/[^*?$\{\}]+/\*$`, s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+}
+
+# ops-migrate の role の記録の鍵の文（deployment-identity/ADR-0201 決定27）は、log-archive の記録の鍵の Key Policy に名指された role の、
+# 名指しの写しなので外す（ADR-0301 決定12 の但し書き）。宣言（ops_ledger_key_users）の address と Sid に一致し、Action は宣言の組、
+# Resource は wildcard の無い鍵の ARN 1つ、Condition は StringEquals の kms:ViaService（s3 の1つ）と、StringLike の
+# kms:EncryptionContext:aws:s3:arn（記録の Bucket の、env の接頭辞の下の object か manifest）だけ、Not* 無し。instance ごとの文は、
+# 宣言の address を instance の接頭辞へ付け替えて読む。
+ops_ledger_key_users contains [lib.rebase(d.address, i), d.sid, {a | some a in d.actions}] if {
+	v := object.get(data.policy_plan, "ops_ledger_key_users", [])
+	is_array(v)
+	some d in v
+	well_formed_key_user(d)
+	some i in lib.instances
+}
+
+ops_ledger_key_user(r, s) if {
+	r.document.type == "aws_iam_role_policy"
+	some u in ops_ledger_key_users
+	r.document.address == u[0]
+	object.get(s, "Sid", "") == u[1]
+	object.keys(s) == {"Sid", "Effect", "Action", "Resource", "Condition"}
+	{a | some a in lib.lower_all(s.Action)} == u[2]
+	is_string(s.Resource)
+	regex.match(`^arn:aws[a-z-]*:kms:[a-z0-9-]+:[0-9]{12}:key/[0-9a-f-]+$`, s.Resource)
+	object.keys(s.Condition) == {"StringEquals", "StringLike"}
+	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
+	is_string(s.Condition.StringEquals["kms:ViaService"])
+	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
+	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
+	is_string(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+	regex.match(`^arn:aws[a-z-]*:s3:::[a-z0-9]+-log-archive-ops-ledger-[0-9]{12}-[a-z0-9-]+-an/[a-z0-9-]+/\*(/manifest\.json)?$`, s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+}
+
+deny contains msg if {
+	v := object.get(data.policy_plan, "ops_ledger_key_users", [])
+	not is_array(v)
+	msg := "[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users が配列ではありません"
+}
+
+deny contains msg if {
+	v := object.get(data.policy_plan, "ops_ledger_key_users", [])
+	is_array(v)
+	some i, d in v
+	not well_formed_key_user(d)
+	msg := sprintf("[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users[%d] が、空でない文字列の address と sid と、KMS の暗号操作の小文字の重複の無い空でない配列の actions だけを持つ object ではありません", [i])
+}
+
+deny contains msg if {
+	v := object.get(data.policy_plan, "ops_ledger_key_users", [])
+	is_array(v)
+	count({[d.address, d.sid] | some d in v; well_formed_key_user(d)}) != count(v)
+	msg := "[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users に同じ address と sid の組が重なっています"
+}
+
+well_formed_key_user(d) if {
+	is_object(d)
+	object.keys(d) == {"address", "sid", "actions"}
+	is_string(d.address)
+	d.address != ""
+	is_string(d.sid)
+	d.sid != ""
+	is_array(d.actions)
+	count(d.actions) > 0
+	count({a | some a in d.actions}) == count(d.actions)
+	every a in d.actions {
+		is_string(a)
+		a in lib.crypto_actions
+	}
 }
 
 # 形の崩れた宣言は、どの文も外さずに黙るので落とす。宣言した文が入力に在ることは、宣言を持つ usecase の規則（PLAN-SECTOOL-16）が見る。

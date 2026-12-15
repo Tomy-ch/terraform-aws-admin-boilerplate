@@ -199,7 +199,13 @@ func Test_names_ciRoles(t *testing.T) {
 	got := testNames("").ciRoles()
 
 	assert.Equal(t, []string{"plan", "apply", "apply-identity", "unlock-identity", "unlock"}, got)
-	assert.ElementsMatch(t, cientry.RolesFor("admin"), got, "登録簿の、管理アカウントの env（admin）に作る role をすべて、1回ずつ確かめる")
+	var rootRoles []string
+	for _, k := range cientry.Kinds() {
+		if k.Targets("admin") && !k.EnvOnly() {
+			rootRoles = append(rootRoles, k.Roles()...)
+		}
+	}
+	assert.ElementsMatch(t, slices.Compact(slices.Sorted(slices.Values(rootRoles))), got, "登録簿の、管理アカウントの env（admin）に作る root の role をすべて、1回ずつ確かめる。env を対象とする種別（ops-migrate）の role は bootstrap の経路に無い")
 }
 
 func Test_names_roleName(t *testing.T) {

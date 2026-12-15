@@ -35,6 +35,7 @@ module "github_oidc" {
   organization = var.organization
 
   log_archive_account_id = var.log_archive_account_id
+  ops_ledger_key_arn     = one(data.aws_kms_key.ops_ledger[*].arn)
   management_account_id  = var.management_account_id
   organization_id        = var.organization_id
   audit_evidence_sources = var.audit_evidence_sources
@@ -50,4 +51,23 @@ module "github_oidc" {
 
 module "service_linked_roles" {
   source = "./internal/service-linked-roles"
+}
+
+data "aws_partition" "current" {}
+data "aws_region" "current" {}
+
+# 段2 で、記録の鍵の完全な ARN を、記録の鍵の alias の ARN から引く（deployment-identity/ADR-0201 決定27、repository-wide/ADR-0605
+# 決定10）。alias が無いか DescribeKey が拒まれれば data source のエラーで、返った鍵が log-archive のアカウントの有効な鍵でなければ
+# postcondition で、plan が止まる。
+data "aws_kms_key" "ops_ledger" {
+  count = var.ops_ledger_key_lookup ? 1 : 0
+
+  key_id = "arn:${data.aws_partition.current.partition}:kms:${data.aws_region.current.region}:${var.log_archive_account_id}:alias/${var.project}-log-archive-ops-ledger"
+
+  lifecycle {
+    postcondition {
+      condition     = self.aws_account_id == var.log_archive_account_id && self.enabled && self.key_state == "Enabled"
+      error_message = "記録の鍵の alias が、log-archive のアカウントの有効な鍵を指していません（アカウント ${self.aws_account_id}、enabled ${self.enabled}、key_state ${self.key_state}）。"
+    }
+  }
 }

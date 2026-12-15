@@ -430,3 +430,18 @@ run "image_registry_repositories_declared" {
     error_message = "conftest/hcl/root/decl.json が、stg の2つの root の image_registry_repositories（name_list）と、identity root の deployment_identity への受け渡しを名指していません。"
   }
 }
+
+# ops-migrate の3つの role（deployment-identity/ADR-0201 決定27）。段の local と登録簿の一致は scripts/lib/cientry の
+# TestCheckOpsStage が、記録の鍵の読みと検査は deployment-identity のテストが、段の両方の値で見る。
+run "ops_roles" {
+  command = plan
+
+  assert {
+    condition = module.deployment_identity.ops_role_arns == {
+      plan   = "arn:aws:iam::111111111111:role/tabp-stg-ci-ops-plan"
+      apply  = "arn:aws:iam::111111111111:role/tabp-stg-ci-ops-apply"
+      verify = "arn:aws:iam::111111111111:role/tabp-stg-ci-ops-verify"
+    }
+    error_message = "ops-migrate の role の ARN が、tabp-stg-ci-ops-{plan,apply,verify} になっていません。"
+  }
+}

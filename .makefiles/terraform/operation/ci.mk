@@ -196,6 +196,34 @@ define CI_HOLD
 @$(call TF_LOCAL,ci-hold-verify -state "$(call CI_STATE,$(1),$(2))")
 endef
 
+# ops-migrate の plan・apply・照合の入口（ADR-0606 決定12・17、deployment-identity/ADR-0201 決定27）。terraform を呼ばず、
+# ci-aws-credentials も使わない。ops-migrate が OIDC の token で入口の role を1回だけ引き受け、RoleSessionName を実行 ID に
+# する。入口が決めるのは env と role だけで、ほかの値は workflow が環境変数で渡し、レシピに展開せず字面のまま渡す。
+# CI_OPS_PARTITION・CI_ACCOUNT_ID は role の ARN を、CI_OPS_EXECUTION_ID・CI_OPS_LEDGER_BUCKET・CI_OPS_REGION は
+# 共通の引数を組む。$(1)=env $(2)=役割
+CI_OPS_ROLE_ARN = arn:$$CI_OPS_PARTITION:iam::$$CI_ACCOUNT_ID:role/$(call CI_PROFILE,$(1),$(2))
+CI_OPS_COMMON = -env $(1) -role-arn "$(call CI_OPS_ROLE_ARN,$(1),$(2))" -execution-id "$$CI_OPS_EXECUTION_ID" -control $(OPS_CONTROL) -ledger-bucket "$$CI_OPS_LEDGER_BUCKET" -region "$$CI_OPS_REGION"
+
+# $(1)=env。読み取りだけを行い、manifest を記録の Bucket に置く。CI_OPS_REGIONS は照合で CloudTrail を引くリージョン、
+# CI_OPS_MIGRATION は移行のファイルの path。
+define CI_OPSPLAN
+@$(call BUILD_SCRIPT_HOST,ops-migrate)
+@./$(SCRIPT_BIN)/ops-migrate plan $(call CI_OPS_COMMON,$(1),ops-plan) -regions "$$CI_OPS_REGIONS" -migration "$$CI_OPS_MIGRATION" -apply-role-arn "$(call CI_OPS_ROLE_ARN,$(1),ops-apply)" -repository "$$GITHUB_REPOSITORY" -commit "$$GITHUB_SHA"
+endef
+
+# $(1)=env。承認した digest と版 ID の manifest だけを実行する。CI_OPS_DIGEST・CI_OPS_VERSION_ID は plan の出力、
+# CI_OPS_APPROVE_RUN_ID は approve の行の再確認を受けた run の ID（無ければ空）。
+define CI_OPSAPPLY
+@$(call BUILD_SCRIPT_HOST,ops-migrate)
+@./$(SCRIPT_BIN)/ops-migrate apply $(call CI_OPS_COMMON,$(1),ops-apply) -digest "$$CI_OPS_DIGEST" -version-id "$$CI_OPS_VERSION_ID" -repository "$$GITHUB_REPOSITORY" -run-id "$$GITHUB_RUN_ID" $${CI_OPS_APPROVE_RUN_ID:+-approve-run-id "$$CI_OPS_APPROVE_RUN_ID"}
+endef
+
+# $(1)=env。CloudTrail の管理 event を記録と照らす。CI_OPS_LEDGER_KEY_ARN は記録の鍵の ARN。
+define CI_OPSVERIFY
+@$(call BUILD_SCRIPT_HOST,ops-migrate)
+@./$(SCRIPT_BIN)/ops-migrate verify $(call CI_OPS_COMMON,$(1),ops-verify) -ledger-key-arn "$$CI_OPS_LEDGER_KEY_ARN"
+endef
+
 .PHONY: ci-aws-credentials ## [CI] OIDC で CI_ENV の CI_ROLE の role を assume し、profile に資格情報を置く
 ci-aws-credentials:
 	@$(if $(CI_ENV),,$(error CI_ENV が空です))$(call TF_LOCAL,ci-credentials -project $(TF_LOCAL_PROJECT) -env $(CI_ENV) -role $(CI_ROLE) -base $(TF_BASE) -work tmp/ci-assume)
@@ -623,3 +651,110 @@ ci-test-sandbox-account-baseline:
 ci-cleanup-sandbox-state-backend: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,cleanup)
 ci-cleanup-sandbox-state-backend:
 	@$(call CI_CLEANUP,sandbox,state-backend)
+
+# ops-migrate の入口は、env ごとに plan・apply・照合の3つを置く（ADR-0606 決定12）。
+
+.PHONY: ci-opsplan-admin ## [CI] 管理アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
+ci-opsplan-admin: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,ops-plan)
+ci-opsplan-admin:
+	@$(call CI_OPSPLAN,admin)
+
+.PHONY: ci-opsapply-admin ## [CI] 管理アカウントで、承認した manifest の行を実行し、意図と結果を記録する
+ci-opsapply-admin: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,ops-apply)
+ci-opsapply-admin:
+	@$(call CI_OPSAPPLY,admin)
+
+.PHONY: ci-opsverify-admin ## [CI] 管理アカウントで、記録を CloudTrail の管理 event と照らす
+ci-opsverify-admin: TF_LOCAL_PROFILE := $(call CI_PROFILE,admin,ops-verify)
+ci-opsverify-admin:
+	@$(call CI_OPSVERIFY,admin)
+
+.PHONY: ci-opsplan-security ## [CI] security アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
+ci-opsplan-security: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,ops-plan)
+ci-opsplan-security:
+	@$(call CI_OPSPLAN,security)
+
+.PHONY: ci-opsapply-security ## [CI] security アカウントで、承認した manifest の行を実行し、意図と結果を記録する
+ci-opsapply-security: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,ops-apply)
+ci-opsapply-security:
+	@$(call CI_OPSAPPLY,security)
+
+.PHONY: ci-opsverify-security ## [CI] security アカウントで、記録を CloudTrail の管理 event と照らす
+ci-opsverify-security: TF_LOCAL_PROFILE := $(call CI_PROFILE,security,ops-verify)
+ci-opsverify-security:
+	@$(call CI_OPSVERIFY,security)
+
+.PHONY: ci-opsplan-log-archive ## [CI] log-archive アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
+ci-opsplan-log-archive: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,ops-plan)
+ci-opsplan-log-archive:
+	@$(call CI_OPSPLAN,log-archive)
+
+.PHONY: ci-opsapply-log-archive ## [CI] log-archive アカウントで、承認した manifest の行を実行し、意図と結果を記録する
+ci-opsapply-log-archive: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,ops-apply)
+ci-opsapply-log-archive:
+	@$(call CI_OPSAPPLY,log-archive)
+
+.PHONY: ci-opsverify-log-archive ## [CI] log-archive アカウントで、記録を CloudTrail の管理 event と照らす
+ci-opsverify-log-archive: TF_LOCAL_PROFILE := $(call CI_PROFILE,log-archive,ops-verify)
+ci-opsverify-log-archive:
+	@$(call CI_OPSVERIFY,log-archive)
+
+.PHONY: ci-opsplan-dev ## [CI] dev アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
+ci-opsplan-dev: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,ops-plan)
+ci-opsplan-dev:
+	@$(call CI_OPSPLAN,dev)
+
+.PHONY: ci-opsapply-dev ## [CI] dev アカウントで、承認した manifest の行を実行し、意図と結果を記録する
+ci-opsapply-dev: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,ops-apply)
+ci-opsapply-dev:
+	@$(call CI_OPSAPPLY,dev)
+
+.PHONY: ci-opsverify-dev ## [CI] dev アカウントで、記録を CloudTrail の管理 event と照らす
+ci-opsverify-dev: TF_LOCAL_PROFILE := $(call CI_PROFILE,dev,ops-verify)
+ci-opsverify-dev:
+	@$(call CI_OPSVERIFY,dev)
+
+.PHONY: ci-opsplan-stg ## [CI] stg アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
+ci-opsplan-stg: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,ops-plan)
+ci-opsplan-stg:
+	@$(call CI_OPSPLAN,stg)
+
+.PHONY: ci-opsapply-stg ## [CI] stg アカウントで、承認した manifest の行を実行し、意図と結果を記録する
+ci-opsapply-stg: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,ops-apply)
+ci-opsapply-stg:
+	@$(call CI_OPSAPPLY,stg)
+
+.PHONY: ci-opsverify-stg ## [CI] stg アカウントで、記録を CloudTrail の管理 event と照らす
+ci-opsverify-stg: TF_LOCAL_PROFILE := $(call CI_PROFILE,stg,ops-verify)
+ci-opsverify-stg:
+	@$(call CI_OPSVERIFY,stg)
+
+.PHONY: ci-opsplan-prd ## [CI] prd アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
+ci-opsplan-prd: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,ops-plan)
+ci-opsplan-prd:
+	@$(call CI_OPSPLAN,prd)
+
+.PHONY: ci-opsapply-prd ## [CI] prd アカウントで、承認した manifest の行を実行し、意図と結果を記録する
+ci-opsapply-prd: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,ops-apply)
+ci-opsapply-prd:
+	@$(call CI_OPSAPPLY,prd)
+
+.PHONY: ci-opsverify-prd ## [CI] prd アカウントで、記録を CloudTrail の管理 event と照らす
+ci-opsverify-prd: TF_LOCAL_PROFILE := $(call CI_PROFILE,prd,ops-verify)
+ci-opsverify-prd:
+	@$(call CI_OPSVERIFY,prd)
+
+.PHONY: ci-opsplan-sandbox ## [CI] sandbox アカウントで、Terraform の外の AWS の書き込みの manifest を読み取りだけで作り、記録の Bucket に置く
+ci-opsplan-sandbox: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,ops-plan)
+ci-opsplan-sandbox:
+	@$(call CI_OPSPLAN,sandbox)
+
+.PHONY: ci-opsapply-sandbox ## [CI] sandbox アカウントで、承認した manifest の行を実行し、意図と結果を記録する
+ci-opsapply-sandbox: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,ops-apply)
+ci-opsapply-sandbox:
+	@$(call CI_OPSAPPLY,sandbox)
+
+.PHONY: ci-opsverify-sandbox ## [CI] sandbox アカウントで、記録を CloudTrail の管理 event と照らす
+ci-opsverify-sandbox: TF_LOCAL_PROFILE := $(call CI_PROFILE,sandbox,ops-verify)
+ci-opsverify-sandbox:
+	@$(call CI_OPSVERIFY,sandbox)

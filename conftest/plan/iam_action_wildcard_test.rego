@@ -474,3 +474,96 @@ test_violation_ecr_grant_outside_resource_boundary_or_other_shapes if {
 		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.deployment_identity as {"service_boundary_policies": [service_boundary_address, resource_boundary_address]}
 	}
 }
+
+# ops-migrate の role の記録の鍵の文（deployment-identity/ADR-0201 決定27）。
+ops_apply_address := "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_apply\"]"
+
+ops_plan_address := "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_plan\"]"
+
+ops_users := [
+	{"address": ops_plan_address, "sid": "UseLedgerKey", "actions": ["kms:generatedatakey"]},
+	{"address": ops_apply_address, "sid": "UseLedgerKey", "actions": ["kms:decrypt", "kms:generatedatakey"]},
+]
+
+ops_key_user := {
+	"Sid": "UseLedgerKey",
+	"Effect": "Allow",
+	"Action": ["kms:Decrypt", "kms:GenerateDataKey"],
+	"Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/1234abcd-12ab-34cd-56ef-1234567890ab",
+	"Condition": {
+		"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"},
+		"StringLike": {"kms:EncryptionContext:aws:s3:arn": "arn:aws:s3:::tabp-log-archive-ops-ledger-222222222222-ap-northeast-1-an/dev/*"},
+	},
+}
+
+ops_manifest_key_user := object.union(ops_key_user, {
+	"Action": "kms:GenerateDataKey",
+	"Condition": object.union(ops_key_user.Condition, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": "arn:aws:s3:::tabp-log-archive-ops-ledger-222222222222-ap-northeast-1-an/dev/*/manifest.json"}}),
+})
+
+test_pass_declared_ops_ledger_key_user if {
+	apply := fixture.doc("aws_iam_role_policy", ops_apply_address, "policy", {"Statement": [ops_key_user]})
+	plan := fixture.doc("aws_iam_role_policy", ops_plan_address, "policy", {"Statement": [ops_manifest_key_user]})
+	count(p.deny) == 0 with input as fixture.plan([apply, plan]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as ops_users
+}
+
+test_violation_ops_ledger_key_user_outside_its_shape if {
+	every s in [
+		object.union(ops_key_user, {"Sid": "Other"}),
+		object.union(ops_key_user, {"Action": ["kms:Decrypt", "kms:GenerateDataKey", "kms:Encrypt"]}),
+		object.union(ops_key_user, {"Action": "kms:Decrypt"}),
+		object.union(ops_key_user, {"Action": "kms:*"}),
+		object.union(ops_key_user, {"Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/*"}),
+		object.union(ops_key_user, {"Resource": "*"}),
+		object.union(ops_key_user, {"Resource": [ops_key_user.Resource]}),
+		object.union(ops_key_user, {"Resource": "arn:aws:kms:ap-northeast-1:222222222222:alias/tabp-log-archive-ops-ledger"}),
+		object.remove(ops_key_user, ["Condition"]),
+		object.union(object.remove(ops_key_user, ["Condition"]), {"Condition": {"StringLike": ops_key_user.Condition.StringLike}}),
+		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringEquals": {"kms:ViaService": "sns.ap-northeast-1.amazonaws.com"}})}),
+		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": "*"}})}),
+		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": "arn:aws:s3:::tabp-log-archive-ops-ledger-222222222222-ap-northeast-1-an/*"}})}),
+		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": "arn:aws:s3:::tabp-log-archive-audit-222222222222-ap-northeast-1-an/dev/*"}})}),
+		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringLike": {"kms:EncryptionContext:aws:s3:arn": "arn:aws:s3:::tabp-log-archive-ops-ledger-222222222222-ap-northeast-1-an/*/manifest.json"}})}),
+		object.union(ops_key_user, {"Condition": object.union(ops_key_user.Condition, {"StringNotEquals": {"aws:PrincipalAccount": "111111111111"}})}),
+	] {
+		rc := fixture.doc("aws_iam_role_policy", ops_apply_address, "policy", {"Statement": [s]})
+		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as ops_users
+	}
+}
+
+test_violation_ops_ledger_key_user_outside_declaration if {
+	every rc in [
+		fixture.doc("aws_iam_role_policy", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_verify\"]", "policy", {"Statement": [ops_key_user]}),
+		fixture.doc("aws_iam_policy", ops_apply_address, "policy", {"Statement": [ops_key_user]}),
+	] {
+		fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as ops_users
+	}
+
+	# 宣言の Action の組と違う文（plan の書き手の復号）は外さない。
+	rc := fixture.doc("aws_iam_role_policy", ops_plan_address, "policy", {"Statement": [ops_key_user]})
+	fixture.has("[PLAN-IAM-04]", p.deny) with input as fixture.plan([rc]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as ops_users
+}
+
+test_violation_malformed_ops_ledger_key_users if {
+	every d in [
+		[{"address": ops_apply_address, "sid": "UseLedgerKey"}],
+		[{"address": ops_apply_address, "sid": "", "actions": ["kms:decrypt"]}],
+		[{"address": ops_apply_address, "sid": "UseLedgerKey", "actions": []}],
+		[{"address": ops_apply_address, "sid": "UseLedgerKey", "actions": ["kms:Decrypt"]}],
+		[{"address": ops_apply_address, "sid": "UseLedgerKey", "actions": ["s3:getobject"]}],
+		[{"address": ops_apply_address, "sid": "UseLedgerKey", "actions": ["kms:decrypt", "kms:decrypt"]}],
+		[{"address": ops_apply_address, "sid": "UseLedgerKey", "actions": ["kms:decrypt"], "x": 1}],
+		["x"],
+	] {
+		fixture.has("[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users[0]", p.deny) with input as fixture.plan([fixture.role_policy([fixture.allow("s3:GetObject")])]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as d
+	}
+}
+
+test_violation_ops_ledger_key_users_not_array_or_duplicated if {
+	every pr in [
+		[ops_users[0], "[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users が配列ではありません"],
+		[[ops_users[0], ops_users[0]], "[PLAN-IAM-04] data.policy_plan.ops_ledger_key_users に同じ address と sid の組が重なっています"],
+	] {
+		fixture.has(pr[1], p.deny) with input as fixture.plan([fixture.role_policy([fixture.allow("s3:GetObject")])]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as pr[0]
+	}
+}

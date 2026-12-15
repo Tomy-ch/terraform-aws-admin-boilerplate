@@ -302,6 +302,18 @@ variable "log_archive_account_id" {
   }
 }
 
+variable "ops_ledger_key_lookup" {
+  description = "ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。true（段2）なら、log-archive の記録の鍵の alias の ARN（`arn:<partition>:kms:<region>:<log_archive_account_id>:alias/<project>-log-archive-ops-ledger`）から記録の鍵を引き、ops-migrate の role に、その鍵の完全な ARN を名指す鍵の文を置く。false（段1）なら鍵を引かず、鍵の文を置かない（記録の書き込みは拒まれる）。true は、env が log-archive でなく、log_archive_account_id を渡すときに限る。"
+  type        = bool
+  default     = false
+  nullable    = false
+
+  validation {
+    condition     = !var.ops_ledger_key_lookup || (var.env != "log-archive" && var.log_archive_account_id != null)
+    error_message = "ops_ledger_key_lookup を true にできるのは、env が log-archive でなく、log_archive_account_id を渡すときだけです。log-archive の role は記録の鍵の Key Policy が名指します。"
+  }
+}
+
 variable "provision_service" {
   description = "サービス基盤のリポジトリへの払い出しの CI の4つの role・役割ごとの boundary・契約の parameter と、払い出しを作り設定する apply-identity の role の権限を置くか（deployment-identity/ADR-0003 決定8）。true は env が dev・stg・prd・sandbox のどれかで、service を渡すときに限る。同じ identity root の state-backend の provision_service と同じ値を渡す。"
   type        = bool
