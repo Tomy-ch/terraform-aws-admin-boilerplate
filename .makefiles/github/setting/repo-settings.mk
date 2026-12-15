@@ -51,7 +51,7 @@ deploy-source-check:
 
 # 入力と出力先は scripts/promotion-lock/main.go の gate の説明が持つ。
 promotion-lock-gate:
-	@$(call RUN_SCRIPT_HOST,promotion-lock,gate)
+	@$(call RUN_SCRIPT_HOST_GITHUB,promotion-lock,gate,GH_TOKEN)
 
 # 終了コードの意味は scripts/promotion-lock/main.go の説明が持つ。
 promotion-lock-merge-check:
@@ -73,7 +73,7 @@ ci-needs-judge:
 
 # GH_TOKEN・GITHUB_REPOSITORY・GITHUB_REPOSITORY_ID・HEAD_SHA・GITHUB_OUTPUT は sandbox-reuse が環境変数から読む。
 ci-sandbox-reuse:
-	@$(call RUN_SCRIPT_HOST,sandbox-reuse)
+	@$(call RUN_SCRIPT_HOST_GITHUB,sandbox-reuse,,GH_TOKEN)
 
 # NEEDS は ci-gate が環境変数から読む。
 ci-sandbox-judge:
