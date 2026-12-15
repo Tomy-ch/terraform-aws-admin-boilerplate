@@ -223,6 +223,9 @@ func readDeclarations(root string) (declarations, error) {
 	if err != nil {
 		return declarations{}, err
 	}
+	if err := validatePromotionOrder(b); err != nil {
+		return declarations{}, err
+	}
 	envs, err := readEnvironments(filepath.Join(root, environmentsFile), b.ValidationEnv())
 	if err != nil {
 		return declarations{}, err

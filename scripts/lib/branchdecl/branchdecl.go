@@ -101,6 +101,9 @@ type DeployBranch struct {
 	From []string `json:"from,omitempty"`
 	// ReleaseBase は、タグを打ち、新しい線を切る基点のブランチであることを表す。宣言にちょうど1つ在る。
 	ReleaseBase bool `json:"release_base,omitempty"`
+	// After は、このブランチへの昇格の前に、同じ head を先頭に運び apply を成功させているべき先行のデプロイブランチ。
+	// どれか1つが満たせばよい。release_base の entry だけが持てる。
+	After []string `json:"after,omitempty"`
 }
 
 // ReleaseBase は、release_base の印を持つデプロイブランチを返します。[Validate] を通った宣言では必ず在る。
@@ -247,7 +250,7 @@ var (
 
 var branchKeys = map[string]bool{
 	"deploy": true, "lines": true, "line_version": true, "revert": true, "validation": true,
-	"branch": true, "env": true, "from": true, "release_base": true,
+	"branch": true, "env": true, "from": true, "release_base": true, "after": true,
 	RoleRelease: true, RoleHotfix: true,
 }
 
@@ -266,8 +269,8 @@ func Read(path string) (Branches, error) {
 	return b, nil
 }
 
-// rejectNullValidation は、path の宣言の validation の値が null なら ErrDeclaration を返します。encoding/json は
-// null を省略と同じ nil にするので、検証の器を書いたつもりの宣言が、宣言なしとして通る。
+// rejectNullValidation は、path の宣言の validation か、deploy の要素の after の値が null なら ErrDeclaration を返します。
+// encoding/json は null を省略と同じ nil にするので、書いたつもりの宣言が、宣言なしとして通る。
 func rejectNullValidation(path string) error {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
@@ -279,6 +282,17 @@ func rejectNullValidation(path string) error {
 	}
 	if v, ok := top["validation"]; ok && string(bytes.TrimSpace(v)) == "null" {
 		return xerrors.Wrapf(ErrDeclaration, "%s: validation が null です。検証の器を持たないなら validation を書かないでください", path)
+	}
+	var deploy []map[string]json.RawMessage
+	if raw, ok := top["deploy"]; ok {
+		if err := json.Unmarshal(raw, &deploy); err != nil {
+			return xerrors.Wrapf(ErrDeclaration, "%s: deploy: %v", path, err)
+		}
+	}
+	for _, d := range deploy {
+		if v, ok := d["after"]; ok && string(bytes.TrimSpace(v)) == "null" {
+			return xerrors.Wrapf(ErrDeclaration, "%s: deploy の after が null です。先行を持たないなら after を書かないでください", path)
+		}
 	}
 	return nil
 }
@@ -327,7 +341,50 @@ func Validate(b Branches) error {
 	if err := validateValidation(b.Validation, envs); err != nil {
 		return err
 	}
+	if err := validateAfter(b); err != nil {
+		return err
+	}
 	return validateRevert(b)
+}
+
+// validateAfter は、after を持つのが release_base の entry だけで、その after が空でなく、名指す各々が自分でない・
+// 重ならない、env を持つデプロイブランチで、自分の from の線をすべて受け取れることを確かめます。先行が同じ線を
+// 受け取れなければ、その線から来た head はどの先行にも届かず、昇格が止まる。
+func validateAfter(b Branches) error {
+	byName := map[string]DeployBranch{}
+	for _, d := range b.Deploy {
+		byName[d.Branch] = d
+	}
+	for _, d := range b.Deploy {
+		if d.After == nil {
+			continue
+		}
+		if !d.ReleaseBase {
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q は release_base でないので after を持てません", d.Branch)
+		}
+		if len(d.After) == 0 {
+			return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が空です。先行を持たないなら after を書かないでください", d.Branch)
+		}
+		seen := map[string]bool{}
+		for _, name := range d.After {
+			p, ok := byName[name]
+			switch {
+			case name == d.Branch:
+				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after が自分を名指します", d.Branch)
+			case seen[name]:
+				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q が重複しています", d.Branch, name)
+			case !ok || p.Env == "":
+				return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は env を持つデプロイブランチではありません", d.Branch, name)
+			}
+			seen[name] = true
+			for _, line := range d.From {
+				if !slices.Contains(p.From, line) {
+					return xerrors.Wrapf(ErrDeclaration, "deploy の branch %q の after %q は線 %q を受け取りません", d.Branch, name, line)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // validateValidation は、validation が在るなら、その env が env の形で、デプロイブランチの env（envs）と
