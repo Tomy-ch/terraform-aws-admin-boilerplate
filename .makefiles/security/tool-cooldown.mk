@@ -18,8 +18,8 @@ tool-cooldown-gate:
 
 .PHONY: tool-cooldown-candidate ## 宣言を書き換える前に、TOOL（mise.toml の鍵）の候補の版 VERSION が cooldown を満たすか検査（違反で fail）
 ## mise.toml の版を上げてから照らすと、mise の shim が新しい版を入れて走らせうる。上げる前の手元から照らす。
-## TOOL と VERSION は字面のまま環境で渡し、sh の本文に埋めない。make はコマンドラインの変数を recipe の環境へ渡すときに
-## 展開するので、元の2つは環境へ渡さない（make 3.81 は target ごとの unexport を持たない）。
+## make がコマンドラインの値を recipe の環境へ渡すときに展開しないよう、TOOL と VERSION を unexport する。
+## make 3.81 は target ごとの unexport を持たない。
 unexport TOOL VERSION
 tool-cooldown-candidate: export COOLDOWN_TOOL = $(call literal_value,TOOL)
 tool-cooldown-candidate: export COOLDOWN_VERSION = $(call literal_value,VERSION)

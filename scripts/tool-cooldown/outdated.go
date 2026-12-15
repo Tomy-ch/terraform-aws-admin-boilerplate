@@ -172,11 +172,10 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 	}
 }
 
-// githubReleasePages は、githubReleases が、いまの版を探して辿る頁の上限。
 const githubReleasePages = 30
 
-// githubReleases は、Release を新しい順に、いまの版 pinned が現れる頁まで辿ります。いまの版より新しい版は、それより
-// 前の頁に在る。上限の頁までにいまの版が現れず、まだ続きが在れば、残りを見ずに最新を決めないよう取得できなかったとする。
+// githubReleases は、いまの版 pinned を含む頁か一覧の終わりまで辿ります。上限の頁までに pinned が無く、次の頁にも
+// 版が在ればエラー。
 func githubReleases(ctx context.Context, client *http.Client, repo, pinned string) ([]release, error) {
 	var out []release
 	for page := 1; ; page++ {
@@ -195,7 +194,6 @@ func githubReleases(ctx context.Context, client *http.Client, repo, pinned strin
 		if err := getJSON(ctx, client, url, &body); err != nil {
 			return nil, err
 		}
-		// null を空の頁（一覧の終わり）と読むと、続きを見ずに最新を決める。
 		if body == nil {
 			return nil, xerrors.Wrap(errMissingTime, repo+" の Release の一覧が null です")
 		}

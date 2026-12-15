@@ -147,9 +147,8 @@ type options struct {
 	base       string
 	summaryOut string
 	github     bool
-	// tool と version は candidate の、宣言の道具の鍵と、上げる前に照らす候補の版。
-	tool    string
-	version string
+	tool       string
+	version    string
 }
 
 func (t tool) id() string { return t.key + "@" + t.version }
@@ -254,8 +253,7 @@ func run(args []string, client *http.Client, now time.Time, launch toolFunc) err
 
 	targets := declared
 	if sub == "candidate" {
-		// 宣言を書き換える前に、候補の版を窓に照らす。照らすのは候補の1件だけで、宣言の既存のバイパスの規約違反は
-		// 問わない（それは gate と audit が見る）。
+		// 宣言全体のバイパスの規約違反は数えない（gate と audit が見る）。候補には有効なバイパスだけが効く。
 		t, ok := declaredTool(declared, opt.tool)
 		if !ok {
 			return xerrors.Wrap(errUsage, fmt.Sprintf("❌ 宣言に道具 %q がありません", opt.tool))
@@ -516,8 +514,6 @@ func diffAdded(before, current []tool) []tool {
 	return fresh
 }
 
-// resolveBackends は各ツールの backend を決める。短縮名は miseRegistry 経由で解決する（候補の選び方は firstBackend
-// を見よ）。
 func resolveBackends(ctx context.Context, launch toolFunc, tools []tool) ([]tool, error) {
 	targets := make([]tool, 0, len(tools))
 	for _, t := range tools {
@@ -535,7 +531,7 @@ func resolveBackends(ctx context.Context, launch toolFunc, tools []tool) ([]tool
 	return targets, nil
 }
 
-// declaredTool は、宣言の中の鍵 key の道具を返します。
+// declaredTool は、mise.toml の宣言だけから鍵 key の道具を返します。
 func declaredTool(declared []tool, key string) (tool, bool) {
 	for _, t := range declared {
 		if t.key == key && t.file == miseFile {
@@ -745,8 +741,7 @@ func githubReleaseAt(ctx context.Context, client *http.Client, repo, version str
 	for _, tag := range []string{"v" + version, version} {
 		err := getJSON(ctx, client, githubAPI+repo+"/releases/tags/"+tag, &body)
 		if err == nil && body.PublishedAt.IsZero() {
-			// 欄の欠けや null をゼロ値のまま返すと、公開から数十年経った版として窓を通る。Release は在るので
-			// errNotFound にしない（aqua の配布物の Last-Modified へ退かせない）。
+			// errNotFound にすると、aqua の配布物の Last-Modified へ退く。
 			return time.Time{}, xerrors.Wrap(errMissingTime, repo+"@"+tag+" の published_at")
 		}
 		if err == nil {

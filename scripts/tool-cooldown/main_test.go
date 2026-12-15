@@ -1344,7 +1344,6 @@ func Test_resolveBackends(t *testing.T) {
 			assert.Equal(t, "aqua:owner/repo", targets[0].backend)
 		})
 
-		// 言語ランタイムも窓に照らす。短縮名から core へ解決される経路ごと、検査対象に残ることを固定する。
 		t.Run("短縮名のランタイムは registry 解決を経て core の backend で検査対象に残る", func(t *testing.T) {
 			t.Parallel()
 			launch := miseTool(t, `echo "core:go"`)
@@ -1585,8 +1584,6 @@ func Test_getJSON(t *testing.T) {
 func Test_githubReleaseAt(t *testing.T) {
 	t.Parallel()
 
-	// published_at の欠けや null をゼロ値で返すと、公開から数十年経った版として窓を通る。Release は在るので、
-	// errNotFound（aqua の配布物へ退く合図）にはしない。
 	for name, body := range map[string]string{"欠けて": `{}`, "null で": `{"published_at":null}`} {
 		t.Run("published_at が"+name+"いれば errMissingTime で、errNotFound ではない", func(t *testing.T) {
 			t.Parallel()
@@ -1696,7 +1693,6 @@ func Test_npmPackageAt(t *testing.T) {
 		assert.Equal(t, "2026-07-01T00:00:00Z", at.Format(time.RFC3339))
 	})
 
-	// created / modified はパッケージ全体の時刻で、候補の版として照らすと、版の公開ではなく作成の時刻で窓を通る。
 	for _, key := range []string{"created", "modified"} {
 		t.Run(key+" は版として読まない", func(t *testing.T) {
 			t.Parallel()
@@ -2722,7 +2718,6 @@ func Test_run(t *testing.T) {
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("candidate は core:go の候補の版の公開日の翌日から14日に満たなければ落ちる", func(t *testing.T) {
 			useMiseWorkTree(t, "[tools]\n\"core:go\" = \"1.27.4\"\n")
-			// 公開日 07-23 の翌日 07-24 から 08-06 まで 13 日。
 			client := fakeUpstream(t, respondText("/doc/devel/release", "go1.27.5 (released 2026-07-23) go1.27.4 (released 2026-07-01)"))
 
 			out, err := runCaptured(t, []string{"candidate", "--tool=core:go", "--version=1.27.5"}, client, now, command)
@@ -2797,7 +2792,6 @@ func Test_run(t *testing.T) {
 			require.ErrorIs(t, err, errUsage)
 		})
 
-		// 出所を持たない core の道具を黙って外すと、新しいランタイムが窓に照らされないまま入る。
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("gate は出所を持たない core の道具を足せば落ちる", func(t *testing.T) {
 			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool+"\"core:python\" = \"3.14.0\"\n")

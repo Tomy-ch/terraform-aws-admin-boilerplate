@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// goReleasePageBody は、リリースの頁の形（見出しの id と、本文の中の同じ版への言及）を写したものです。
 const goReleasePageBody = `<h2 id="go1.27.0">go1.27.0 (released 2026-08-19)</h2>
 <p>go1.27.1 (released 2026-09-02) includes security fixes. See the <a href="#go1.27.1">go1.27.1 milestone</a>.</p>
 <p>go1.27.1 (released 2026-09-02) also mentioned twice.</p>
@@ -108,7 +107,6 @@ func Test_corePublishedAt(t *testing.T) {
 		assert.Equal(t, "2026-11-20T14:34:12Z", at.Format(time.RFC3339))
 	})
 
-	// 出所を持たないランタイムを黙って外すと、新しい core の道具が検査されないまま入る。
 	t.Run("出所を持たないランタイムは errUnsupportedBackend", func(t *testing.T) {
 		t.Parallel()
 		_, err := corePublishedAt(t.Context(), nil, "python", "3.14.0")
