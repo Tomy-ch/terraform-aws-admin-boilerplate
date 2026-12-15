@@ -2397,8 +2397,8 @@ run "policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -2547,6 +2547,10 @@ run "policy_length_governance_read" {
     condition     = alltrue([for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : length(p.policy) <= 6144])
     error_message = "統制の customer managed policy が 6,144 文字を超えています: ${join(", ", [for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : "${p.name}=${length(p.policy)}"])}"
   }
+  assert {
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
+  }
 }
 
 run "policy_length_governance_read_aws" {
@@ -2626,6 +2630,10 @@ run "policy_length_governance_read_aws" {
   assert {
     condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : length(st.Resource) if endswith(st.Sid, "ByArn")] == [6, 24, 7]
     error_message = "aws の長さの境界で、完全な ARN の読み取りの OU・policy・アカウントの件数が入力と違います。"
+  }
+  assert {
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 }
 
@@ -2747,8 +2755,8 @@ run "policy_length_outside_admin" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -2957,8 +2965,8 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -3181,8 +3189,8 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -3446,8 +3454,8 @@ run "policy_length_security" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -3676,8 +3684,8 @@ run "policy_length_security_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -3919,8 +3927,8 @@ run "policy_length_image_registry" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -4111,8 +4119,8 @@ run "policy_length_image_registry_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5 の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
