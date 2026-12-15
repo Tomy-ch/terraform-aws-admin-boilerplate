@@ -175,12 +175,12 @@ define CI_CLEANUP
 	work="$(call CI_CLEANUP_WORK,$(1),$(2))"; \
 	rt="env $$unset_env AWS_PROFILE=$(TF_LOCAL_PROFILE) AWS_EC2_METADATA_DISABLED=true ./$(SCRIPT_BIN)/replica-test"; \
 	sc="env $$unset_env AWS_EC2_METADATA_DISABLED=true ./$(SCRIPT_BIN)/sandbox-cleanup"; \
-	$$rt leftovers -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -work "$$work" || true; \
+	$$rt leftovers -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -work "$$work" -resident $(TF_LOCAL_PROJECT) || true; \
 	$$sc guard -region "$$region" -profile $(TF_LOCAL_PROFILE) -work "$$work" -project $(TF_LOCAL_PROJECT) -expected-account "$$CI_ACCOUNT_ID" || true; \
 	$$sc nuke -mode dry-run -profile $(TF_LOCAL_PROFILE) -work "$$work" -aws-nuke aws-nuke || true; \
 	$$sc nuke -mode remove -profile $(TF_LOCAL_PROFILE) -work "$$work" -aws-nuke aws-nuke || true; \
 	$$sc schedule-keys -profile $(TF_LOCAL_PROFILE) -work "$$work" || true; \
-	$$rt postcheck -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -work "$$work" || true; \
+	$$rt postcheck -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -work "$$work" -resident $(TF_LOCAL_PROJECT) || true; \
 	./$(SCRIPT_BIN)/sandbox-cleanup verdict -work "$$work"
 endef
 

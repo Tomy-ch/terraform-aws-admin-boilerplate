@@ -207,7 +207,7 @@ func destroyed(t *testing.T) map[string]replicatest.Result {
 
 	r := map[string]replicatest.Result{
 		"s3api list-buckets": names(t, "Buckets", "Name", "tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"),
-		"kms list-aliases":   names(t, "Aliases", "AliasName", "alias/tabp-sandbox-tfstate", "alias/aws/s3"),
+		"kms list-aliases":   aliases(t, [2]string{"alias/tabp-sandbox-tfstate", residentKey}, [2]string{"alias/aws/s3", awsKey}),
 		"iam list-roles":     names(t, "Roles", "RoleName", "tabp-sandbox-ci-apply"),
 		"kms list-keys":      listKeys(t, ownKey, outputKey, pastKey, residentKey, awsKey),
 	}

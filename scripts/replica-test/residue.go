@@ -31,6 +31,11 @@ type inventory struct {
 	targets map[string]string // aliases の名前ごとの参照先の鍵の ID（aliases と同じ応答から読む）
 	roles   []string
 	keys    []replicaKey
+	// resident は、常駐の名前の alias（alias/<常駐の project>-）の参照先の鍵の ID。readKeys は、この鍵を読まずに除く。
+	resident map[string]bool
+	// aliasList は、alias の種類か鍵の種類を宣言したときに、enumerate が1回だけ読む region の alias の一覧。alias の列挙と
+	// 常駐の鍵の見分けは、この同じ応答を使う。
+	aliasList []aliasEntry
 
 	logGroups            []string
 	deliverySources      []string
@@ -168,8 +173,16 @@ type replicaKey struct {
 // 鍵が削除待ちで残る。そのため空なら列挙が壊れているとして replica.ErrResponse にする（「残っていない」を空の列挙で通さない）。
 // replica.Kind.EmptyOK の種類は、空の一覧を受ける。ID で見分ける種類は、tag の列挙と、vpcs が tag の列挙の VPC から選んだ VPC の
 // 所属の列挙を読む。vpcs が nil か、選んだ VPC が無ければ、所属の列挙を起動しない。
-func enumerate(aws replica.AWSFunc, d declaration, region string, vpcs func(tagged []ec2Item) []string) (inventory, error) {
+func enumerate(aws replica.AWSFunc, d declaration, region, resident string, vpcs func(tagged []ec2Item) []string) (inventory, error) {
 	var inv inventory
+
+	_, aliasDeclared := d.Kinds["kms-alias"]
+	if _, keyDeclared := d.Kinds[keyKind]; aliasDeclared || keyDeclared {
+		var err error
+		if inv.aliasList, err = readAliasList(aws, region); err != nil {
+			return inventory{}, err
+		}
+	}
 
 	for _, k := range namedKinds(d) {
 		names, err := listers[k.Name](aws, d, k, region, &inv)
@@ -199,7 +212,11 @@ func enumerate(aws replica.AWSFunc, d declaration, region string, vpcs func(tagg
 
 	if _, ok := d.Kinds[keyKind]; ok {
 		var err error
-		if inv.keys, err = readKeys(aws, d, region); err != nil {
+		if inv.resident, err = residentKeys(inv.aliasList, d, resident); err != nil {
+			return inventory{}, err
+		}
+
+		if inv.keys, err = readKeys(aws, d, region, inv.resident); err != nil {
 			return inventory{}, err
 		}
 	}
@@ -246,11 +263,11 @@ var listers = map[string]func(aws replica.AWSFunc, d declaration, k replica.Kind
 	"s3-bucket": func(aws replica.AWSFunc, d declaration, k replica.Kind, _ string, _ *inventory) ([]string, error) {
 		return listNames(aws, "Buckets", "Name", k.Lead(d.NamePrefix), false, "s3api", "list-buckets", "--output", "json")
 	},
-	"kms-alias": func(aws replica.AWSFunc, d declaration, k replica.Kind, region string, inv *inventory) ([]string, error) {
-		names, targets, err := listAliases(aws, k.Lead(d.NamePrefix), region)
+	"kms-alias": func(_ replica.AWSFunc, d declaration, k replica.Kind, _ string, inv *inventory) ([]string, error) {
+		names, targets := filterAliases(inv.aliasList, k.Lead(d.NamePrefix))
 		inv.targets = targets
 
-		return names, err
+		return names, nil
 	},
 	"iam-role": func(aws replica.AWSFunc, d declaration, k replica.Kind, _ string, _ *inventory) ([]string, error) {
 		return listNames(aws, "Roles", "RoleName", k.Lead(d.NamePrefix), false, "iam", "list-roles", "--output", "json")
@@ -621,9 +638,46 @@ func wrappedList(raw []byte, call, list string) (json.RawMessage, error) {
 	return items, nil
 }
 
+// residentKeys は、region の alias の一覧（readAliasList の1回の応答）から、常駐の名前の alias（`alias/<resident>-`）の参照先の
+// 鍵の ID を返します（deployment-identity/ADR-0201 決定13 の R1・決定23）。常駐の鍵の Key Policy は検証と掃除の role の読み取りを
+// 許すとは限らないので、readKeys はこの鍵を読まずに除く。複製の鍵に常駐の名前の alias を付ける要求は、検証と掃除の role の
+// Deny（D2）が拒む。除く根拠は常駐の alias の参照先であることだけで、alias の無い鍵と、複製の名前の alias の鍵は除かない。
+// resident が空か複製の接頭辞で始まるとき、参照先を持たない常駐の alias、常駐の alias と複製の名前の alias を同じ鍵に持つ
+// alias の組は replica.ErrResponse を返す。
+func residentKeys(entries []aliasEntry, d declaration, resident string) (map[string]bool, error) {
+	if resident == "" || strings.HasPrefix(resident, d.NamePrefix) {
+		return nil, xerrors.Wrap(replica.ErrResponse, "常駐の project が無いか、複製の接頭辞で始まる")
+	}
+
+	residentLead, replicaLead := "alias/"+resident+"-", "alias/"+d.NamePrefix
+	keys, replicas := map[string]bool{}, map[string]bool{}
+
+	for _, a := range entries {
+		switch {
+		case strings.HasPrefix(a.name, residentLead):
+			if a.target == "" {
+				return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: 常駐の alias が参照先を持たない")
+			}
+
+			keys[a.target] = true
+		case strings.HasPrefix(a.name, replicaLead) && a.target != "":
+			replicas[a.target] = true
+		}
+	}
+
+	for id := range keys {
+		if replicas[id] {
+			return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: 同じ鍵に、常駐の alias と複製の名前の alias が在る")
+		}
+	}
+
+	return keys, nil
+}
+
 // readKeys は、region の顧客管理の鍵のうち、宣言の usecase の tag を持つものを返します。run の tag が複製の project の
-// 形に当たらない鍵は run を空にして返し、checkResidue が余剰に数える。AWS 管理の鍵は tag を読まない。
-func readKeys(aws replica.AWSFunc, d declaration, region string) ([]replicaKey, error) {
+// 形に当たらない鍵は run を空にして返し、checkResidue が余剰に数える。AWS 管理の鍵は tag を読まない。resident の鍵
+// （residentKeys）は読まずに除く。ほかの鍵の読み取りの失敗は、1件でも全体の失敗として返す。
+func readKeys(aws replica.AWSFunc, d declaration, region string, resident map[string]bool) ([]replicaKey, error) {
 	raw, err := aws("kms", "list-keys", "--region", region, "--output", "json")
 	if err != nil {
 		return nil, err
@@ -648,6 +702,10 @@ func readKeys(aws replica.AWSFunc, d declaration, region string) ([]replicaKey, 
 	var keys []replicaKey
 
 	for _, k := range *listed.Keys {
+		if resident[k.KeyID] {
+			continue
+		}
+
 		meta, err := replica.DescribeKey(aws, region, k.KeyID)
 		if err != nil {
 			return nil, err
@@ -1179,8 +1237,13 @@ func (j *job) survey(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site
 		}
 
 		var err error
-		if s.inv, err = enumerate(j.d.aws, s.decl, region, parents); err != nil {
+		if s.inv, err = enumerate(j.d.aws, s.decl, region, j.o.resident, parents); err != nil {
 			return nil, err
+		}
+
+		// 記録したこの run の鍵が常駐の alias の参照先なら、除いた鍵がこの run の鍵になり、正の対照と残存の照合が縮む。
+		if s.rec != nil && slices.ContainsFunc(s.rec.KeyIDs(), func(id string) bool { return s.inv.resident[id] }) {
+			return nil, xerrors.Wrap(replica.ErrResponse, "記録したこの run の鍵が、常駐の alias の参照先になっている")
 		}
 
 		sites = append(sites, s)

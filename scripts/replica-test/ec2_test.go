@@ -303,7 +303,7 @@ func runNet(t *testing.T, h *harness, mode string, step func(j *job) error) (str
 }
 
 func netArgs(mode string) []string {
-	return []string{mode, "-decl", "decl.json", "-region", region, "-run", netRun, "-work", work}
+	return []string{mode, "-decl", "decl.json", "-region", region, "-run", netRun, "-work", work, "-resident", residentName}
 }
 
 // items は、ID の列から、この run の tag を持つ資源（endpoint は available）を組む。
@@ -1874,7 +1874,7 @@ func Test_enumerate_idKinds(t *testing.T) {
 		f := replicatest.NewFakeAWS(t, netApplied(t))
 		rec := netRecord()
 
-		inv, err := enumerate(f.Run, networkDecl(t), region, memberVPCs(&rec, netRun))
+		inv, err := enumerate(f.Run, networkDecl(t), region, residentName, memberVPCs(&rec, netRun))
 		require.NoError(t, err)
 		assert.Equal(t, appliedInventory(), inv)
 		assert.Equal(t, []string{
@@ -1894,7 +1894,7 @@ func Test_enumerate_idKinds(t *testing.T) {
 
 			f := replicatest.NewFakeAWS(t, netApplied(t))
 
-			inv, err := enumerate(f.Run, networkDecl(t), region, vpcs)
+			inv, err := enumerate(f.Run, networkDecl(t), region, residentName, vpcs)
 			require.NoError(t, err)
 			assert.Equal(t, []string{topicsKey, tagKey("vpc"), tagKey("subnet"), tagKey("route-table"), tagKey("security-group"), tagKey("vpc-endpoint")}, f.Calls)
 			assert.NotContains(t, strings.Join(f.Calls, "\n"), "vpc-id")
@@ -1913,7 +1913,7 @@ func Test_enumerate_idKinds(t *testing.T) {
 			r[tagKey(kind)] = replicatest.Result{Out: `{}`}
 			rec := netRecord()
 
-			inv, err := enumerate(replicatest.NewFakeAWS(t, r).Run, networkDecl(t), region, memberVPCs(&rec, netRun))
+			inv, err := enumerate(replicatest.NewFakeAWS(t, r).Run, networkDecl(t), region, residentName, memberVPCs(&rec, netRun))
 			require.ErrorIs(t, err, replica.ErrResponse)
 			assert.Equal(t, inventory{}, inv)
 		})
@@ -1927,7 +1927,7 @@ func Test_enumerate_idKinds(t *testing.T) {
 			r[memberKey(kind, netVPC)] = rejected("UnauthorizedOperation", "Describe")
 			rec := netRecord()
 
-			inv, err := enumerate(replicatest.NewFakeAWS(t, r).Run, networkDecl(t), region, memberVPCs(&rec, netRun))
+			inv, err := enumerate(replicatest.NewFakeAWS(t, r).Run, networkDecl(t), region, residentName, memberVPCs(&rec, netRun))
 			require.ErrorIs(t, err, replica.ErrAWS)
 			assert.Equal(t, inventory{}, inv)
 		})
@@ -1938,7 +1938,7 @@ func Test_enumerate_idKinds(t *testing.T) {
 
 		f := replicatest.NewFakeAWS(t, destroyed(t))
 
-		inv, err := enumerate(f.Run, testDecl(t), region, memberVPCs(nil, ""))
+		inv, err := enumerate(f.Run, testDecl(t), region, residentName, memberVPCs(nil, ""))
 		require.NoError(t, err)
 		assert.Nil(t, inv.tagged)
 		assert.NotContains(t, strings.Join(f.Calls, "\n"), "ec2 ")
@@ -2373,7 +2373,7 @@ func Test_execute_unrecordedIDs(t *testing.T) {
 
 			var out bytes.Buffer
 
-			assert.Equal(t, 0, execute([]string{mode, "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work}, &out, h.d), out.String())
+			assert.Equal(t, 0, execute([]string{mode, "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work, "-resident", residentName}, &out, h.d), out.String())
 			assert.Equal(t, "0\n", string(h.fs.Files[resultPath(mode)]), mode)
 			assert.NotContains(t, out.String(), errUnrecorded.Error())
 			assert.NotContains(t, h.fs.Files, observedPath)

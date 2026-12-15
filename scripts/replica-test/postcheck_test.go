@@ -46,13 +46,13 @@ func withPre(t *testing.T, h *harness, s leftover.Set) {
 }
 
 func postcheckArgs() []string {
-	return []string{"postcheck", "-decl", "decl.json", "-region", region, "-work", work}
+	return []string{"postcheck", "-decl", "decl.json", "-region", region, "-work", work, "-resident", residentName}
 }
 
 func Test_job_postcheck(t *testing.T) {
 	t.Parallel()
 
-	opts := options{mode: "postcheck", decl: "decl.json", region: region, work: work}
+	opts := options{mode: "postcheck", decl: "decl.json", region: region, work: work, resident: residentName}
 
 	t.Run("消してよい余剰が残らず、照合の鍵が削除待ちなら1回で通り、結果を results/postcheck に置く", func(t *testing.T) {
 		t.Parallel()
@@ -501,7 +501,7 @@ func Test_job_checkKeyAliases(t *testing.T) {
 
 		var out bytes.Buffer
 
-		j := h.job(t, options{mode: "postcheck", decl: "decl.json", region: region, work: work}, &out)
+		j := h.job(t, options{mode: "postcheck", decl: "decl.json", region: region, work: work, resident: residentName}, &out)
 		err := j.checkKeyAliases(keys)
 		assertPublic(t, out.String())
 

@@ -34,7 +34,7 @@ func projectArgs() []string {
 }
 
 func residueArgs() []string {
-	return []string{"residue", "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work}
+	return []string{"residue", "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work, "-resident", residentName}
 }
 
 func Test_execute(t *testing.T) {
@@ -430,7 +430,7 @@ func Test_newJob(t *testing.T) {
 		t.Parallel()
 
 		h := newHarness(t, nil)
-		o := options{mode: "residue", run: thisRun, work: work}
+		o := options{mode: "residue", run: thisRun, work: work, resident: residentName}
 
 		var out bytes.Buffer
 
@@ -504,8 +504,8 @@ func Test_parseArgs(t *testing.T) {
 			options{mode: "apply", decl: "d", region: region, run: thisRun, work: work, fixture: fixture, lock: lockPath, roleARN: roleARN},
 		},
 		"present": {
-			[]string{"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work},
-			options{mode: "present", decl: "d", region: region, run: thisRun, work: work},
+			[]string{"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-resident", residentName},
+			options{mode: "present", decl: "d", region: region, run: thisRun, work: work, resident: residentName},
 		},
 		"drift": {
 			[]string{"drift", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-role-arn", roleARN},
@@ -531,7 +531,7 @@ func Test_parseArgs(t *testing.T) {
 			[]string{"destroy", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-expect", "clean"},
 			options{mode: "destroy", decl: "d", region: region, run: thisRun, work: work, fixture: fixture, expect: "clean"},
 		},
-		"residue":      {residueArgs(), options{mode: "residue", decl: "decl.json", region: region, run: thisRun, work: work}},
+		"residue":      {residueArgs(), options{mode: "residue", decl: "decl.json", region: region, run: thisRun, work: work, resident: residentName}},
 		"verdict":      {[]string{"verdict", "-decl", "d", "-work", work}, options{mode: "verdict", decl: "d", work: work}},
 		"declarations": {[]string{"declarations", "-repo", "/repo"}, options{mode: "declarations", repo: "/repo"}},
 	} {
@@ -606,6 +606,29 @@ func Test_parseArgs(t *testing.T) {
 	}
 }
 
+// 鍵を列挙する入口は、常駐の鍵を見分ける -resident を欠かせない。
+func Test_parseArgs_resident(t *testing.T) {
+	t.Parallel()
+
+	for mode, args := range map[string][]string{
+		"present":   {"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work},
+		"residue":   {"residue", "-decl", "d", "-region", region, "-run", thisRun, "-work", work},
+		"leftovers": {"leftovers", "-decl", "d", "-region", region, "-work", work},
+		"postcheck": {"postcheck", "-decl", "d", "-region", region, "-work", work},
+	} {
+		t.Run(mode+" に -resident が無ければ errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseArgs(args, func(string) string { return "" })
+			require.ErrorIs(t, err, errUsage)
+
+			o, err := parseArgs(append(slices.Clone(args), "-resident", residentName), func(string) string { return "" })
+			require.NoError(t, err)
+			assert.Equal(t, residentName, o.resident)
+		})
+	}
+}
+
 func Test_parseArgs_emptyRole(t *testing.T) {
 	t.Parallel()
 
@@ -616,12 +639,12 @@ func Test_parseArgs_emptyRole(t *testing.T) {
 		"apply に空の値の -role-arn":                  {"apply", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-lock", lockPath, "-role-arn", ""},
 		"drift に空の -role-arn=":                   {"drift", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-role-arn="},
 		"destroy に空の -role-arn=":                 {"destroy", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-role-arn=", "-expect", "clean"},
-		"present に空の -role-arn=":                 {"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-role-arn="},
+		"present に空の -role-arn=":                 {"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-role-arn=", "-resident", residentName},
 		"値の後ろに空の -role-arn= を重ねる":                {"drift", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-role-arn", roleARN, "-role-arn="},
 		"空の -role-arn= の後ろに値を重ねる":                {"drift", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-role-arn=", "-role-arn", roleARN},
 		"値・空・値の順に重ねる":                            {"drift", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-role-arn", roleARN, "-role-arn=", "-role-arn", roleARN},
-		"-role-arn を持たない入口（present）に、空の後ろに値を重ねる": {"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-role-arn=", "-role-arn", roleARN},
-		"-role-arn を持たない入口（present）に、値の後ろに空を重ねる": {"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-role-arn", roleARN, "-role-arn="},
+		"-role-arn を持たない入口（present）に、空の後ろに値を重ねる": {"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-role-arn=", "-role-arn", roleARN, "-resident", residentName},
+		"-role-arn を持たない入口（present）に、値の後ろに空を重ねる": {"present", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-role-arn", roleARN, "-role-arn=", "-resident", residentName},
 		"空の後ろに、形の外の値を重ねる":                        {"drift", "-decl", "d", "-region", region, "-run", thisRun, "-work", work, "-fixture", fixture, "-role-arn=", "-role-arn", "x"},
 	} {
 		t.Run(name+"と、error にせず emptyRole に控え、段と -work を返す", func(t *testing.T) {
@@ -815,7 +838,7 @@ func Test_run(t *testing.T) {
 
 		var out bytes.Buffer
 
-		require.NoError(t, runErr([]string{"present", "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work}, &out, h.d))
+		require.NoError(t, runErr([]string{"present", "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work, "-resident", residentName}, &out, h.d))
 		assert.Equal(t, 5, strings.Count(out.String(), "✅"))
 		assert.Contains(t, out.String(), "診断: kind=residue; resource=iam-role; count=4")
 		assert.Contains(t, out.String(), "✅ 記録した資源が、すべてこの run の資源として見える")
@@ -829,7 +852,7 @@ func Test_run(t *testing.T) {
 
 		var out bytes.Buffer
 
-		err := runErr([]string{"present", "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work}, &out, h.d)
+		err := runErr([]string{"present", "-decl", "decl.json", "-region", region, "-run", thisRun, "-work", work, "-resident", residentName}, &out, h.d)
 		require.ErrorIs(t, err, replica.ErrNG)
 		assert.Equal(t, 4, strings.Count(out.String(), "❌"))
 		assert.Contains(t, out.String(), "診断: kind=residue; resource=s3-bucket; count=0")
@@ -882,7 +905,7 @@ func Test_run(t *testing.T) {
 
 		o, err := run(residueArgs(), &bytes.Buffer{}, h.d)
 		require.NoError(t, err)
-		assert.Equal(t, options{mode: "residue", decl: "decl.json", region: region, run: thisRun, work: work}, o)
+		assert.Equal(t, options{mode: "residue", decl: "decl.json", region: region, run: thisRun, work: work, resident: residentName}, o)
 
 		o, err = run([]string{"residue"}, &bytes.Buffer{}, h.d)
 		require.ErrorIs(t, err, errUsage)

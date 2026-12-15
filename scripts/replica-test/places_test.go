@@ -210,7 +210,7 @@ func (h *harness) spreadProven(t *testing.T) *harness {
 }
 
 func spreadOpts(mode, runRegion string) options {
-	return options{mode: mode, decl: "decl.json", region: runRegion, run: spreadRun, work: work}
+	return options{mode: mode, decl: "decl.json", region: runRegion, run: spreadRun, work: work, resident: residentName}
 }
 
 func runSpread(t *testing.T, h *harness, mode string, step func(j *job) error) (string, error, error) {
@@ -579,6 +579,17 @@ func Test_job_survey(t *testing.T) {
 
 		return newJob(spreadOpts("present", runRegion), spreadDecl(t), h.d, &out).survey(rec, nil)
 	}
+
+	t.Run("記録したこの run の鍵が常駐の alias の参照先なら、replica.ErrResponse", func(t *testing.T) {
+		t.Parallel()
+
+		responses := spreadApplied(t)
+		responses[aliasesKeyIn(east)] = aliases(t, [2]string{"alias/tabp-sandbox-x", eastKey}, [2]string{"alias/aws/s3", awsKey})
+		rec := spreadRecord()
+
+		_, err := survey(t, spreadHarness(t, responses), region, &rec)
+		require.ErrorIs(t, err, replica.ErrResponse)
+	})
 
 	t.Run("宣言の置き場の1つずつで、そこに落ちる種類だけを、その region で列挙する", func(t *testing.T) {
 		t.Parallel()
@@ -1359,7 +1370,7 @@ func Test_job_residue_unprovenFirstPlace(t *testing.T) {
 		Outputs:   map[string]string{"topic_name": homeTopic, "east_key_arn": eastARN, "east_key_id": eastKey},
 	}
 
-	r := map[string]replicatest.Result{topicsKeyIn(region): topicsIn(t, region, "tabp-x"), keysKeyIn(east): listKeys(t, eastKey)}
+	r := map[string]replicatest.Result{topicsKeyIn(region): topicsIn(t, region, "tabp-x"), aliasesKeyIn(east): aliases(t, [2]string{"alias/aws/s3", awsKey}), keysKeyIn(east): listKeys(t, eastKey)}
 	key(t, r, eastKey, "CUSTOMER", "PendingDeletion", now.Add(30*24*time.Hour), spreadTags(spreadRun))
 
 	run := func(t *testing.T, proven bool) (string, *harness, error) {
