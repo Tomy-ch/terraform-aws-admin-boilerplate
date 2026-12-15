@@ -738,7 +738,7 @@ func notifyFailureFindings(file string, j wfJob, wantIDs []string) []lintreport.
 			add(nk.Line, "の needs: は %s* の job ちょうど %d 件にします（実際: %d 件）", checksdecl.CallerPrefix, len(wantIDs), len(needs))
 		}
 	}
-	// notify.yaml は、失敗のモードの入力が無いと配送の前に落ちる。定期の成功の run では、それに気づけない。
+	// 定期実行の成功時は通知の job が起動しないため、通知に必要な入力をここで検査する。
 	if wk, wv := j.get("with"); wk == nil {
 		add(j.line, "に with: がありません。`failed-job` を渡します")
 	} else {
@@ -785,7 +785,6 @@ func scheduledTriggerFindings(d wfDoc) []lintreport.Finding {
 
 var dailyCron = regexp.MustCompile(`^([0-9]|[1-5][0-9]) ([0-9]|1[0-9]|2[0-3]) \* \* \*$`)
 
-// dailySchedule は、schedule の値が、cron だけを持つ要素ちょうど1つで、その cron が1日1回かを返します。
 func dailySchedule(v *yaml.Node) bool {
 	if v == nil || v.Kind != yaml.SequenceNode || len(v.Content) != 1 {
 		return false
