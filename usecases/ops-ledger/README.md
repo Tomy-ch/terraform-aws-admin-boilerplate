@@ -96,7 +96,7 @@ AWS Provider v6.73.0
 - customer managed key による SSE-KMS（S3.17）
 - 条件付きの書き込みを Bucket Policy の `s3:if-none-match` で強制すること（S3 User Guide「Enforce conditional writes」）
 - Bucket Policy の TLS の要求（S3.5）、Public Access Block と ACL の無効化
-- lifecycle（S3.10・S3.13）。保持と同じ日数で失効させる
+- lifecycle（S3.10・S3.13）。非現在の版と失効した delete marker を消し、現在の版は失効させない（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md)）
 - Key Policy の主体は在って見えなければならない（PutKeyPolicy）。書き手の role を名指すのは、その role が在った後にする
 
 採用しなかった知見と理由:
