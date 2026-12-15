@@ -11,18 +11,34 @@ import (
 // 決定18）。argv の全体・AWS のエラーの文・応答は出さない。
 
 func lineSummary(op operation) string {
+	line, _ := publicdiag.Format(
+		publicdiag.Field{Name: "service", Value: op.Service},
+		publicdiag.Field{Name: "operation", Value: camelName(op.Operation)},
+	)
+
+	return line
+}
+
+func camelName(op string) string {
 	var name strings.Builder
-	for word := range strings.SplitSeq(op.Operation, "-") {
+	for word := range strings.SplitSeq(op, "-") {
 		if word != "" {
 			name.WriteString(strings.ToUpper(word[:1]) + word[1:])
 		}
 	}
-	line, _ := publicdiag.Format(
-		publicdiag.Field{Name: "service", Value: op.Service},
-		publicdiag.Field{Name: "operation", Value: name.String()},
-	)
 
-	return line
+	return name.String()
+}
+
+func serviceID(service string) string {
+	switch service {
+	case "s3api":
+		return "S3"
+	case "cloudtrail":
+		return "CloudTrail"
+	}
+
+	return strings.ToUpper(service)
 }
 
 func publicReport(m manifest, r verifyResult) (lines []string, masked int) {
