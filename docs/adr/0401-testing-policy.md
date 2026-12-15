@@ -150,6 +150,7 @@ Infrastructure as Codeでは、構文的に正しいことと、期待するイ�
 - 各サポート対象ユースケースにreferenceが存在し、テストから参照されていること
 - 各サポート対象ユースケースにContract TestおよびPolicy Testが存在すること
 - Pull Request契機のテストが、AWS credentialsなしで完了すること
+- 決定8 の定期実行の行の Pull Request の4層は、`.github/workflows/scheduled-verify.yaml` が毎日の schedule で、Pull Request と線の検証（`line-verify.yaml`）と同じ tree の検査として走らせる。`make required-check-lint` が、その workflow が schedule を持つこと、呼ぶ検査の集合が線の検証の tree の検査と一致し条件なしに呼ぶこと、失敗の通知がすべての検査を待つことを確かめる。`.github/settings/checks.json` の宣言は、呼ぶ検査の集合を持つ。その検査が4層のどれを走らせるかは呼び先の workflow と make の入口が持ち、検査は確かめない（`.github/settings/checks.json` の変更は code owner の review が見る。呼び先の workflow の変更は、CODEOWNERS が所有者を指定したものに限ってそれが見る）。Integration は `terraform-test-sandbox.yaml` の schedule が走らせる（`make oidc-job-lint` が、実環境テストの job を持つ workflow が1日1回の schedule をちょうど1つ持つことを確かめる）
 
 ## 影響
 

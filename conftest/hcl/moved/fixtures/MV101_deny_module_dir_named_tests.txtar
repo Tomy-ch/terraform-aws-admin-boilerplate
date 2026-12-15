@@ -1,0 +1,16 @@
+-- base/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- base/env/dev/main.tf --
+module "t" {
+  source = "../../usecases/u/internal/tests"
+}
+-- base/usecases/u/internal/tests/main.tf --
+resource "aws_sqs_queue" "a" {}
+-- head/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- head/env/dev/main.tf --
+module "t" {
+  source = "../../usecases/u/internal/tests"
+}
+-- head/usecases/u/internal/tests/main.tf --
+resource "aws_sqs_queue" "b" {}

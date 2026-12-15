@@ -312,7 +312,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      security-events: write
 
   call-terraform-gates:
     needs: changes

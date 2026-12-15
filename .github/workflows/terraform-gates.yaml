@@ -260,9 +260,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          # moved の検査が比べる、検査する commit の最初の親を手元に持つ（moved-check は fetch しない）。
+          fetch-depth: 2
 
       # go: この job の検査が走らせる scripts/ の道具をここからビルドする。どの検査がどれを走らせるかは .makefiles/terraform/ が持つ。
-      # conftest: 順序の検査と層の検査と root の検査が使う。terraform: 層の検査が lock した AWS Provider の schema を取る（ADR-0102 決定18 の分類の網羅）。
+      # conftest: 順序の検査と層の検査と root の検査と moved の検査が使う。terraform: 層の検査が lock した AWS Provider の schema を取る（ADR-0102 決定18 の分類の網羅）。
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
@@ -281,6 +283,9 @@ jobs:
 
       - name: Check the root composition and backend settings
         run: make -k root-check RUNNER_MODE=host
+
+      - name: Check that removed internal addresses have moved or removed blocks
+        run: make -k moved-check RUNNER_MODE=host
 
   tf-validate-test:
     runs-on: ubuntu-24.04

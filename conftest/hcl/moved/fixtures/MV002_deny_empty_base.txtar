@@ -1,0 +1,24 @@
+-- base/env/dev/main.tf --
+locals {
+  x = 1
+}
+-- base/usecases/u/main.tf --
+locals {
+  y = 1
+}
+-- base/modules/m/main.tf --
+locals {
+  z = 1
+}
+-- head/env/dev/main.tf --
+locals {
+  x = 1
+}
+-- head/usecases/u/main.tf --
+locals {
+  y = 1
+}
+-- head/modules/m/main.tf --
+locals {
+  z = 1
+}
