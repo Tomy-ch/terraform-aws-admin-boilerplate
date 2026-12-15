@@ -60,10 +60,10 @@ func version(key, id string) s3types.ObjectVersion {
 func Test_ledger_put(t *testing.T) {
 	t.Parallel()
 
-	t.Run("If-None-Match で置き、版 ID で読み直して版 ID を返す", func(t *testing.T) {
+	t.Run("If-None-Match で置き、読み直さずに版 ID を返す", func(t *testing.T) {
 		t.Parallel()
 
-		f := &fakeLedger{}
+		f := &fakeLedger{failGet: func(string) error { return apiErr{code: "AccessDenied", status: 403} }}
 		v, err := ledger{api: f, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
 		require.NoError(t, err)
 		assert.Equal(t, "v1", v)
@@ -98,21 +98,77 @@ func Test_ledger_put(t *testing.T) {
 		require.ErrorIs(t, err, errRecord)
 	})
 
-	t.Run("版 ID が返らなければ errRecord", func(t *testing.T) {
+	for name, out := range map[string]*s3.PutObjectOutput{
+		"版 ID が返らない":           {},
+		"版を持たない object の null": {VersionId: aws.String("null")},
+	} {
+		t.Run(name+"なら errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := ledger{api: &scriptedLedger{put: out}, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+			require.ErrorIs(t, err, errRecord)
+		})
+	}
+
+	t.Run("上限ちょうどの本体は置き、上限を1バイト超える本体は送らずに errRecord", func(t *testing.T) {
 		t.Parallel()
 
-		s := &scriptedLedger{put: &s3.PutObjectOutput{}}
-		_, err := ledger{api: s, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+		f := &fakeLedger{}
+		l := ledger{api: f, bucket: testBucket}
+		_, err := l.put(context.Background(), "ok", make([]byte, maxRecord))
+		require.NoError(t, err)
+		_, err = l.put(context.Background(), "big", make([]byte, maxRecord+1))
 		require.ErrorIs(t, err, errRecord)
+		assert.Equal(t, []string{"ok"}, f.keys())
+	})
+}
+
+func Test_ledger_putVerified(t *testing.T) {
+	t.Parallel()
+
+	t.Run("置いた版を版 ID で読み直して版 ID を返す", func(t *testing.T) {
+		t.Parallel()
+
+		v, err := ledger{api: &fakeLedger{}, bucket: testBucket}.putVerified(context.Background(), "k", []byte("a"))
+		require.NoError(t, err)
+		assert.Equal(t, "v1", v)
 	})
 
 	t.Run("読み直した中身が違えば errRecord", func(t *testing.T) {
 		t.Parallel()
 
 		s := &scriptedLedger{get: &s3.GetObjectOutput{Body: io.NopCloser(bytes.NewReader([]byte("b"))), VersionId: aws.String("v1")}}
-		_, err := ledger{api: s, bucket: testBucket}.put(context.Background(), "k", []byte("a"))
+		_, err := ledger{api: s, bucket: testBucket}.putVerified(context.Background(), "k", []byte("a"))
 		require.ErrorIs(t, err, errRecord)
 	})
+
+	t.Run("読み直せなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{failGet: func(string) error { return apiErr{code: "AccessDenied", status: 403} }}
+		_, err := ledger{api: f, bucket: testBucket}.putVerified(context.Background(), "k", []byte("a"))
+		require.ErrorIs(t, err, errRecord)
+	})
+
+	t.Run("置けなければ、読まずにその誤り", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeLedger{failPut: func(string) error { return apiErr{code: "PreconditionFailed", status: 412} }}
+		_, err := ledger{api: f, bucket: testBucket}.putVerified(context.Background(), "k", []byte("a"))
+		require.ErrorIs(t, err, errRecordExists)
+	})
+}
+
+func Test_validVersionID(t *testing.T) {
+	t.Parallel()
+
+	for v, want := range map[string]bool{"3sL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY": true, "v1": true, "": false, "null": false, "a b": false, "a/b": false} {
+		t.Run(v, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, want, validVersionID(v))
+		})
+	}
 }
 
 func Test_ledger_putJSON(t *testing.T) {
@@ -234,22 +290,23 @@ func Test_ledger_only(t *testing.T) {
 		require.NoError(t, err)
 		_, err = l.put(context.Background(), "p/ab", []byte("b"))
 		require.NoError(t, err)
-		body, err := l.only(context.Background(), "p/a")
+		body, v, err := l.only(context.Background(), "p/a")
 		require.NoError(t, err)
 		assert.Equal(t, []byte("a"), body)
+		assert.Equal(t, "v1", v)
 	})
 
 	t.Run("key が無ければ errRecordMissing", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := ledger{api: &fakeLedger{}, bucket: testBucket}.only(context.Background(), "p/a")
+		_, _, err := ledger{api: &fakeLedger{}, bucket: testBucket}.only(context.Background(), "p/a")
 		require.ErrorIs(t, err, errRecordMissing)
 	})
 
 	t.Run("削除マーカーが在れば errRecord", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := ledger{api: &fakeLedger{markers: true}, bucket: testBucket}.only(context.Background(), "p/a")
+		_, _, err := ledger{api: &fakeLedger{markers: true}, bucket: testBucket}.only(context.Background(), "p/a")
 		require.ErrorIs(t, err, errRecord)
 	})
 }

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net/http"
@@ -38,7 +39,7 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 	switch {
 	case !digestPattern.MatchString(f.Digest):
 		return xerrors.Wrap(errUsage, "-digest は64桁の16進ではありません")
-	case !versionIDPattern.MatchString(f.VersionID):
+	case !validVersionID(f.VersionID):
 		return xerrors.Wrap(errUsage, "-version-id の形が誤っています")
 	case !repositoryPattern.MatchString(f.Repository):
 		return xerrors.Wrap(errUsage, "-repository の形が誤っています")
@@ -46,9 +47,6 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 		return xerrors.Wrap(errUsage, "-run-id の形が誤っています")
 	case f.ApproveRunID != "" && !runIDPattern.MatchString(f.ApproveRunID):
 		return xerrors.Wrap(errUsage, "-approve-run-id の形が誤っています")
-	}
-	if d.getenv("GITHUB_RUN_ID") != f.RunID {
-		return xerrors.Wrap(errNotApproved, "-run-id がこの run（GITHUB_RUN_ID）ではありません")
 	}
 	api, err := githubAPI(d, f.Repository)
 	if err != nil {
@@ -65,6 +63,9 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 
 	s, err := assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID)
 	if err != nil {
+		return err
+	}
+	if err := checkClaims(s.Claims, f); err != nil {
 		return err
 	}
 	svc := d.services(f.Region, s)
@@ -95,12 +96,19 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 	if err != nil {
 		return err
 	}
-	if err := storeApproval(ctx, lg, rec, m, f); err != nil {
+	if err := checkApproval(rec, m, f.Digest, f.VersionID, f.Env); err != nil {
+		return err
+	}
+	approvalBody, err := canonicalJSON(rec)
+	if err != nil {
 		return err
 	}
 
 	hist, err := readHistory(ctx, lg, f.Env, f.ExecutionID)
 	if err != nil {
+		return err
+	}
+	if err := validateHistory(hist, m, f.Digest, f.VersionID, f.Env); err != nil {
 		return err
 	}
 	k, err := nextAttempt(hist, d.now())
@@ -112,7 +120,7 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 		return err
 	}
 	start := attemptStartRecord{
-		Attempt: k, ManifestDigest: f.Digest, RunID: f.RunID, SessionARN: s.ARN, AccessKeyID: s.AccessKeyID,
+		Attempt: k, ManifestDigest: f.Digest, RunID: f.RunID, ApprovalDigest: digestOf(approvalBody), SessionARN: s.ARN, AccessKeyID: s.AccessKeyID,
 		Started: s.Started.UTC().Format(time.RFC3339Nano), CredentialExpiry: s.Expires.UTC().Format(time.RFC3339Nano),
 	}
 	if err := lg.putJSON(ctx, startKey, start); err != nil {
@@ -122,18 +130,37 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 
 		return err
 	}
+	approvalKey, err := recordKey(recordApproval, f.Env, f.ExecutionID, k, 0)
+	if err != nil {
+		return err
+	}
+	if err := storeApproval(ctx, lg, approvalKey, approvalBody); err != nil {
+		return err
+	}
 
 	runErr := applyLines(ctx, d, svc, lg, ctl.rules, m, hist, k)
 	endKey, err := recordKey(recordAttemptEnd, f.Env, f.ExecutionID, k, 0)
 	if err == nil {
 		err = lg.putJSON(ctx, endKey, attemptEndRecord{Attempt: k, Ended: d.now().UTC().Format(time.RFC3339Nano)})
 	}
-	printSummaries(out, m.Lines)
 	if runErr != nil {
 		return runErr
 	}
+	if err != nil {
+		return err
+	}
 
-	return err
+	return printSummaries(out, m.Lines)
+}
+
+// checkClaims は、STS が受け付けた OIDC token の claim が、この起動の run と repository のもので、environment の claim が
+// 在れば `<env>-ops-apply` であることを確かめます。違えば errNotApproved です。
+func checkClaims(c oidcClaims, f applyFlags) error {
+	if c.RunID != f.RunID || c.Repository != f.Repository || (c.Environment != "" && c.Environment != f.Env+"-ops-apply") {
+		return xerrors.Wrap(errNotApproved, "引き受けた session の OIDC の claim が、起動の run・repository・environment と違います")
+	}
+
+	return nil
 }
 
 // githubAPI は、GitHub の REST の読み手を組みます。根は api.github.com に固定し、環境から変えない。token は GITHUB_TOKEN
@@ -234,31 +261,22 @@ func checkLines(m manifest, rules []compiledRule, env string, now time.Time) err
 	return nil
 }
 
-// storeApproval は、承認の記録を approval.json に置きます。既に在れば（再開）、置かれた唯一の版を読み、それが同じ
-// digest と版 ID の組の承認であることを確かめる。新しく置いた記録も同じく確かめる。
-func storeApproval(ctx context.Context, lg ledger, rec approvalRecord, m manifest, f applyFlags) error {
-	if err := checkApproval(rec, m, f.Digest, f.VersionID, f.Env); err != nil {
-		return err
-	}
-	key, err := recordKey(recordApproval, f.Env, f.ExecutionID, 0, 0)
-	if err != nil {
-		return err
-	}
-	err = lg.putJSON(ctx, key, rec)
+// storeApproval は、試行の承認の記録を置きます。既に在れば、置かれた唯一の版が同じ字面であることを確かめ、違えば
+// errNotApproved です。
+func storeApproval(ctx context.Context, lg ledger, key string, body []byte) error {
+	_, err := lg.putVerified(ctx, key, body)
 	if !xerrors.Is(err, errRecordExists) {
 		return err
 	}
-
-	body, err := lg.only(ctx, key)
+	existing, _, err := lg.only(ctx, key)
 	if err != nil {
 		return err
 	}
-	var existing approvalRecord
-	if err := strictJSON(body, &existing); err != nil {
-		return xerrors.Wrapf(errNotApproved, "置かれた承認の記録を読めません: %v", err)
+	if !bytes.Equal(existing, body) {
+		return xerrors.Wrap(errNotApproved, "置かれた承認の記録が、この試行の承認と違います")
 	}
 
-	return checkApproval(existing, m, f.Digest, f.VersionID, f.Env)
+	return nil
 }
 
 // nextAttempt は、次の試行の番号を返します。前の試行のどれかが、終了を記録しておらず資格情報も失効していなければ、
@@ -388,7 +406,7 @@ func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []co
 			if err := fresh(pre.Argv, actionAllow, ""); err != nil {
 				return atLine(l.N, err)
 			}
-			observed, err := observe(ctx, svc, pre.Op)
+			observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, pre)
 			if err != nil {
 				return atLine(l.N, err)
 			}
@@ -412,7 +430,7 @@ func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifes
 	if err := fresh(read.Argv, actionAllow, ""); err != nil {
 		return err
 	}
-	observed, err := observe(ctx, svc, read.Op)
+	observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, read)
 	if err != nil {
 		return err
 	}
@@ -425,9 +443,23 @@ func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifes
 	}
 
 	return lg.putJSON(ctx, key, resolutionRecord{
-		Attempt: k, Line: l.N, IntentAttempt: pending.attempt, Observed: observed.String(), Reads: 1,
+		Attempt: k, Line: l.N, IntentAttempt: pending.attempt, Observed: observed.String(),
 		Written: d.now().UTC().Format(time.RFC3339Nano),
 	})
+}
+
+// observeRecorded は、試行 k の行 n の読み取りを記録してから送ります（記録できなければ読まない）。1つの行の読み取りは
+// 試行ごとに1回なので、番号は 1 です。verify は、この記録の数だけ、その argv の要求を承認行に伴う読み取りとする。
+func observeRecorded(ctx context.Context, d deps, svc services, lg ledger, m manifest, k, n int, read precondition) (observation, error) {
+	key, err := readKey(m.Env, m.ExecutionID, k, n, 1)
+	if err != nil {
+		return observation{}, err
+	}
+	if err := lg.putJSON(ctx, key, readRecord{Attempt: k, Line: n, Index: 1, Argv: read.Argv, Written: d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
+		return observation{}, xerrors.Wrap(err, "読み取りを記録できず、読みません")
+	}
+
+	return observe(ctx, svc, read.Op)
 }
 
 // sendLine は、1行の意図を記録し、ready で照らし直してから AWS へ1回送り、結果を記録します。意図を記録できなければ

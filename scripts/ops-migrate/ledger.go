@@ -28,9 +28,19 @@ type ledger struct {
 	bucket string
 }
 
-// put は、key に body を `If-None-Match: *` で置き、返った版 ID で読み直して同じ中身であることを確かめ、版 ID を返します。
-// key が既に在れば errRecordExists で、成功とみなさない（既存の内容を照らすのは呼び手）。
+// validVersionID は、S3 の版 ID として受ける形かを返します。空と、版を持たない object の "null" を拒む。Put の応答・
+// 起動の入力・一覧で同じ判定を使う。
+func validVersionID(v string) bool {
+	return v != "null" && versionIDPattern.MatchString(v)
+}
+
+// put は、key に body を `If-None-Match: *` で置き、返った版 ID を返します。読み直さない（plan の role は記録の鍵で
+// 復号できない。版の中身は apply が版 ID で読んで digest で照らす）。maxRecord を超える本体は送らずに errRecord、key が
+// 既に在れば errRecordExists で、成功とみなさない（既存の内容を照らすのは呼び手）。
 func (l ledger) put(ctx context.Context, key string, body []byte) (string, error) {
+	if len(body) > maxRecord {
+		return "", xerrors.Wrapf(errRecord, "%s: %d バイトを超えるので置きません", key, maxRecord)
+	}
 	out, err := l.api.PutObject(ctx, &s3.PutObjectInput{
 		Bucket: aws.String(l.bucket), Key: aws.String(key), Body: bytes.NewReader(body),
 		IfNoneMatch: aws.String("*"), ContentType: aws.String("application/json"),
@@ -45,27 +55,37 @@ func (l ledger) put(ctx context.Context, key string, body []byte) (string, error
 		return "", xerrors.Wrapf(awsError(errRecord, "S3", "PutObject", err), "%s", key)
 	}
 	version := aws.ToString(out.VersionId)
-	if version == "" {
+	if !validVersionID(version) {
 		return "", xerrors.Wrapf(errRecord, "%s: 版 ID が返りません（版を持たない Bucket です）", key)
+	}
+
+	return version, nil
+}
+
+// putVerified は、put した版を版 ID で読み直し、同じ中身であることを確かめます。
+func (l ledger) putVerified(ctx context.Context, key string, body []byte) (string, error) {
+	version, err := l.put(ctx, key, body)
+	if err != nil {
+		return "", err
 	}
 	back, err := l.get(ctx, key, version)
 	if err != nil {
 		return "", err
 	}
 	if !bytes.Equal(back, body) {
-		return "", xerrors.Wrapf(errRecord, "%s: 版 %s を読み直した中身が置いた中身と違います", key, version)
+		return "", xerrors.Wrapf(errRecord, "%s: 読み直した中身が置いた中身と違います", key)
 	}
 
 	return version, nil
 }
 
-// putJSON は、v を空白の無い JSON にして put します。
+// putJSON は、v を空白の無い JSON にして putVerified します。
 func (l ledger) putJSON(ctx context.Context, key string, v any) error {
 	body, err := canonicalJSON(v)
 	if err != nil {
 		return err
 	}
-	_, err = l.put(ctx, key, body)
+	_, err = l.putVerified(ctx, key, body)
 
 	return err
 }
@@ -110,7 +130,7 @@ func (l ledger) versions(ctx context.Context, prefix string) (map[string]string,
 		}
 		for _, v := range out.Versions {
 			key, version := aws.ToString(v.Key), aws.ToString(v.VersionId)
-			if !strings.HasPrefix(key, prefix) || version == "" || version == "null" {
+			if !strings.HasPrefix(key, prefix) || !validVersionID(version) {
 				return nil, xerrors.Wrap(errRecord, "接頭辞の外の key か、版 ID の無い版が返りました")
 			}
 			if _, dup := found[key]; dup {
@@ -133,15 +153,16 @@ func (l ledger) versions(ctx context.Context, prefix string) (map[string]string,
 }
 
 // only は、key の唯一の版を読みます。key が無ければ errRecordMissing です。
-func (l ledger) only(ctx context.Context, key string) ([]byte, error) {
+func (l ledger) only(ctx context.Context, key string) ([]byte, string, error) {
 	vs, err := l.versions(ctx, key)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	version, ok := vs[key]
 	if !ok {
-		return nil, xerrors.Wrapf(errRecordMissing, "%s", key)
+		return nil, "", xerrors.Wrapf(errRecordMissing, "%s", key)
 	}
+	body, err := l.get(ctx, key, version)
 
-	return l.get(ctx, key, version)
+	return body, version, err
 }

@@ -82,29 +82,36 @@ func readRun(api ghactions.API, runID, repository string) (ghRun, error) {
 	return run, nil
 }
 
-// hasTokens は、空白で区切った title の語が、tokens をすべて含むかを返します。
-func hasTokens(title string, tokens ...string) bool {
+// titleMatches は、run の題（workflow の run-name）が、決まった形 `<kind> <env> <execution-id> <digest> <version-id>
+// <line-digest>...` にちょうど当たるかを返します。行の digest は、lines と同じ集合（重複なし）でなければならない。
+// apply の run は kind が ops-apply で行の digest を持たず、approve の行の再確認の run は kind が ops-approve で、
+// approve の行の digest をすべて持つ。
+func titleMatches(title, kind, env, executionID, digest, version string, lines []string) bool {
 	words := strings.Fields(title)
-	for _, t := range tokens {
-		if t == "" || !slices.Contains(words, t) {
-			return false
-		}
+	if strings.Join(words, " ") != title || len(words) != 5+len(lines) {
+		return false
 	}
+	if !slices.Equal(words[:5], []string{kind, env, executionID, digest, version}) {
+		return false
+	}
+	got := slices.Sorted(slices.Values(words[5:]))
+	want := slices.Sorted(slices.Values(lines))
 
-	return true
+	return slices.Equal(slices.Compact(slices.Clone(got)), got) && slices.Equal(got, want)
 }
 
-// buildApproval は、承認の記録を組みます（ADR-0606 決定12・15）。applyRun は apply を起動している run で、題（workflow
-// の run-name）の語に manifest の digest と版 ID を持ち、`<env>-ops-apply` の承認を受けていることを要する。manifest が
-// approve の行を持てば、approveRun は applyRun と別の、同じ repository の終わった（success の）run で、題の語に manifest
-// の digest と各 approve の行の digest を持ち、`<env>-ops-approve` の承認を受けていることを要する。
+// buildApproval は、承認の記録を組みます（ADR-0606 決定12・15）。applyRun は apply を起動している run で、題が
+// `ops-apply <env> <実行 ID> <digest> <版 ID>` にちょうど当たり、`<env>-ops-apply` の承認を受けていることを要する。
+// manifest が approve の行を持てば、approveRun は applyRun と別の、同じ repository の success で終わった run で、題が
+// `ops-approve <env> <実行 ID> <digest> <版 ID> <approve の行の digest>...`（行の digest の集合がちょうど一致）に当たり、
+// `<env>-ops-approve` の承認を受けていることを要する。
 func buildApproval(api ghactions.API, m manifest, digest, version, env, repository, applyRun, approveRun string) (approvalRecord, error) {
 	run, err := readRun(api, applyRun, repository)
 	if err != nil {
 		return approvalRecord{}, err
 	}
-	if !hasTokens(run.DisplayTitle, digest, version) {
-		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s の題が manifest の digest と版 ID を持ちません", applyRun)
+	if !titleMatches(run.DisplayTitle, "ops-apply", env, m.ExecutionID, digest, version, nil) {
+		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s の題が、この manifest の apply の題の形に当たりません", applyRun)
 	}
 	environment := env + "-ops-apply"
 	approver, err := runApprover(api, applyRun, environment)
@@ -113,39 +120,41 @@ func buildApproval(api ghactions.API, m manifest, digest, version, env, reposito
 	}
 	rec := approvalRecord{ManifestDigest: digest, VersionID: version, Environment: environment, RunID: applyRun, Approver: approver, Reconfirmations: []reconfirmation{}}
 
-	var re *ghRun
-	var reApprover string
+	var approveLines []manifestLine
+	var digests []string
 	for _, l := range m.Lines {
 		if l.Action != actionApprove {
 			continue
-		}
-		if re == nil {
-			switch approveRun {
-			case "":
-				return approvalRecord{}, xerrors.Wrapf(errNotApproved, "行 %d は approve で、-approve-run-id がありません", l.N)
-			case applyRun:
-				return approvalRecord{}, xerrors.Wrap(errNotApproved, "再確認の run が apply の run と同じです")
-			}
-			got, err := readRun(api, approveRun, repository)
-			if err != nil {
-				return approvalRecord{}, err
-			}
-			if got.Status != "completed" || got.Conclusion != "success" || !hasTokens(got.DisplayTitle, digest) {
-				return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s は、manifest の digest を題に持つ、終わった再確認の run ではありません", approveRun)
-			}
-			if reApprover, err = runApprover(api, approveRun, env+"-ops-approve"); err != nil {
-				return approvalRecord{}, err
-			}
-			re = &got
 		}
 		ld, err := lineDigest(l)
 		if err != nil {
 			return approvalRecord{}, err
 		}
-		if !hasTokens(re.DisplayTitle, ld) {
-			return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s の題が行 %d の digest を持ちません", approveRun, l.N)
-		}
-		rec.Reconfirmations = append(rec.Reconfirmations, reconfirmation{Line: l.N, LineDigest: ld, RunID: approveRun, Approver: reApprover})
+		approveLines, digests = append(approveLines, l), append(digests, ld)
+	}
+	if len(approveLines) == 0 {
+		return rec, nil
+	}
+	switch approveRun {
+	case "":
+		return approvalRecord{}, xerrors.Wrap(errNotApproved, "approve の行があり、-approve-run-id がありません")
+	case applyRun:
+		return approvalRecord{}, xerrors.Wrap(errNotApproved, "再確認の run が apply の run と同じです")
+	}
+	re, err := readRun(api, approveRun, repository)
+	if err != nil {
+		return approvalRecord{}, err
+	}
+	if re.Status != "completed" || re.Conclusion != "success" ||
+		!titleMatches(re.DisplayTitle, "ops-approve", env, m.ExecutionID, digest, version, digests) {
+		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s は、この manifest の approve の行の再確認の題を持つ、success で終わった run ではありません", approveRun)
+	}
+	reApprover, err := runApprover(api, approveRun, env+"-ops-approve")
+	if err != nil {
+		return approvalRecord{}, err
+	}
+	for i, l := range approveLines {
+		rec.Reconfirmations = append(rec.Reconfirmations, reconfirmation{Line: l.N, LineDigest: digests[i], RunID: approveRun, Approver: reApprover})
 	}
 
 	return rec, nil

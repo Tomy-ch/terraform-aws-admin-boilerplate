@@ -3,6 +3,8 @@ package main
 import (
 	"fmt"
 	"regexp"
+	"strconv"
+	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -44,11 +46,12 @@ type reconfirmation struct {
 }
 
 // AWS へ要求を送る前に試行開始を記録する（ADR-0606 決定14）。
-// RunID は、その試行を起動した workflow の run です。
+// RunID は、その試行を起動した workflow の run、ApprovalDigest は、その試行が使う承認の記録（試行の approval.json）の digest です。
 type attemptStartRecord struct {
 	Attempt          int    `json:"attempt"`
 	ManifestDigest   string `json:"manifest_digest"`
 	RunID            string `json:"run_id"`
+	ApprovalDigest   string `json:"approval_digest"`
 	SessionARN       string `json:"session_arn"`
 	AccessKeyID      string `json:"access_key_id"`
 	Started          string `json:"started"`
@@ -83,14 +86,23 @@ type resultRecord struct {
 }
 
 // resolutionRecord は、前の試行 IntentAttempt で意図だけが残った行を、送り直さずに事後の読み取りで達成と確かめた記録
-// です（ADR-0606 決定14 の postcondition）。送信の結果ではない。Observed は事後の観測の字面、Reads はその読み取りの要求の数。
+// です（ADR-0606 決定14 の postcondition）。送信の結果ではない。Observed は事後の観測の字面です。
 type resolutionRecord struct {
 	Attempt       int    `json:"attempt"`
 	Line          int    `json:"line"`
 	IntentAttempt int    `json:"intent_attempt"`
 	Observed      string `json:"observed"`
-	Reads         int    `json:"reads"`
 	Written       string `json:"written"`
+}
+
+// readRecord は、apply が行の前提か事後の読み取りを送る前に置く記録です。Index は、その試行のその行の読み取りの
+// 1 から始まる番号。verify は、この記録の数だけ、その argv の要求を承認行に伴う読み取りとする。
+type readRecord struct {
+	Attempt int      `json:"attempt"`
+	Line    int      `json:"line"`
+	Index   int      `json:"index"`
+	Argv    []string `json:"argv"`
+	Written string   `json:"written"`
 }
 
 func recordKey(kind recordKind, env, executionID string, attempt, line int) (string, error) {
@@ -99,7 +111,7 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 	}
 
 	base := env + "/" + executionID
-	needAttempt := kind >= recordAttemptStart && kind <= recordResolution
+	needAttempt := kind >= recordApproval && kind <= recordResolution
 	needLine := kind == recordIntent || kind == recordResult || kind == recordResolution
 	if needAttempt != (attempt > 0) || needLine != (line > 0) || attempt < 0 || line < 0 {
 		return "", xerrors.Wrapf(errRecordKey, "種類 %d に試行 %d と行 %d は合いません", kind, attempt, line)
@@ -109,7 +121,7 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 	case recordManifest:
 		return base + "/manifest.json", nil
 	case recordApproval:
-		return base + "/approval.json", nil
+		return fmt.Sprintf("%s/attempt-%d/approval.json", base, attempt), nil
 	case recordAttemptStart:
 		return fmt.Sprintf("%s/attempt-%d/start.json", base, attempt), nil
 	case recordIntent:
@@ -123,4 +135,17 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 	}
 
 	return "", xerrors.Wrapf(errRecordKey, "知らない種類 %d", kind)
+}
+
+// readKey は、試行 attempt の行 line の index 番目の読み取りの記録の key です。
+func readKey(env, executionID string, attempt, line, index int) (string, error) {
+	intent, err := recordKey(recordIntent, env, executionID, attempt, line)
+	if err != nil {
+		return "", err
+	}
+	if index < 1 {
+		return "", xerrors.Wrap(errRecordKey, "読み取りの番号は 1 から始まります")
+	}
+
+	return strings.TrimSuffix(intent, "intent.json") + "read-" + strconv.Itoa(index) + ".json", nil
 }

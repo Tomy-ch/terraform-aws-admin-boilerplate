@@ -116,7 +116,7 @@ func Test_dispatch(t *testing.T) {
 			"-digest", digest, "-version-id", "v1", "-repository", testRepo, "-run-id", applyRun, "-approve-run-id", approveRun), &out, w.dir, w.deps()))
 		assert.Len(t, w.kms.sends, 1)
 		w.advance(time.Minute)
-		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-lag", "1m"), &out, w.dir, w.deps())
+		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-lag", "1m", "-regions", testRegion, "-ledger-key-arn", ledgerKey), &out, w.dir, w.deps())
 		require.ErrorIs(t, err, errTrail, "-lag の1分を待ち終えて plan の要求が0件")
 	})
 

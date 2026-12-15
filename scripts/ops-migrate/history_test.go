@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,11 +58,11 @@ func Test_readHistory(t *testing.T) {
 			"sandbox/e-1/attempt-1/start.json":             start(1),
 			"sandbox/e-1/attempt-1/line-1/intent.json":     `{"attempt":1,"line":1}`,
 			"sandbox/e-1/attempt-2/start.json":             start(2),
-			"sandbox/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1,"observed":"absent","reads":1,"written":"t"}`,
+			"sandbox/e-1/attempt-2/line-1/resolution.json": `{"attempt":2,"line":1,"intent_attempt":1,"observed":"absent","written":"t"}`,
 		})
 		got, err := readHistory(context.Background(), l, "sandbox", "e-1")
 		require.NoError(t, err)
-		assert.Equal(t, resolutionRecord{Attempt: 2, Line: 1, IntentAttempt: 1, Observed: "absent", Reads: 1, Written: "t"}, got[1].Resolutions[1])
+		assert.Equal(t, resolutionRecord{Attempt: 2, Line: 1, IntentAttempt: 1, Observed: "absent", Written: "t"}, got[1].Resolutions[1])
 		assert.Empty(t, got[1].Results)
 	})
 
@@ -128,26 +130,29 @@ func Test_readHistory(t *testing.T) {
 func Test_attemptLog_add(t *testing.T) {
 	t.Parallel()
 
-	fresh := func() *attemptLog {
-		return &attemptLog{Intents: map[int]intentRecord{}, Results: map[int]resultRecord{}, Resolutions: map[int]resolutionRecord{}}
-	}
+	fresh := newAttemptLog
 
 	for name, c := range map[string]struct {
 		kind    string
 		k, line int
 		body    string
 	}{
-		"開始": {"start", 1, 0, `{"attempt":1}`},
-		"終了": {"end", 1, 0, `{"attempt":1,"ended":"t"}`},
-		"意図": {"intent", 1, 2, `{"attempt":1,"line":2}`},
-		"結果": {"result", 1, 2, `{"attempt":1,"line":2}`},
-		"解決": {"resolution", 2, 2, `{"attempt":2,"line":2,"intent_attempt":1}`},
+		"開始":   {"start", 1, 0, `{"attempt":1}`},
+		"終了":   {"end", 1, 0, `{"attempt":1,"ended":"t"}`},
+		"意図":   {"intent", 1, 2, `{"attempt":1,"line":2}`},
+		"結果":   {"result", 1, 2, `{"attempt":1,"line":2}`},
+		"解決":   {"resolution", 2, 2, `{"attempt":2,"line":2,"intent_attempt":1}`},
+		"承認":   {"approval", 1, 0, `{"manifest_digest":"d"}`},
+		"読み取り": {"read-1", 1, 2, `{"attempt":1,"line":2,"index":1}`},
 	} {
 		t.Run(name+"の記録を足す", func(t *testing.T) {
 			t.Parallel()
 
 			a := fresh()
 			require.NoError(t, a.add(c.kind, c.k, c.line, []byte(c.body)))
+			if c.kind == "approval" {
+				assert.Equal(t, digestOf([]byte(c.body)), a.ApprovalDigest)
+			}
 		})
 	}
 
@@ -156,15 +161,19 @@ func Test_attemptLog_add(t *testing.T) {
 		k, line int
 		body    string
 	}{
-		"開始の試行の違い": {"start", 1, 0, `{"attempt":2}`},
-		"終了の試行の違い": {"end", 1, 0, `{"attempt":2}`},
-		"意図の行の違い":  {"intent", 1, 2, `{"attempt":1,"line":3}`},
-		"結果の試行の違い": {"result", 1, 2, `{"attempt":2,"line":2}`},
-		"読めない終了":   {"end", 1, 0, `x`},
-		"読めない意図":   {"intent", 1, 2, `x`},
-		"読めない結果":   {"result", 1, 2, `x`},
-		"読めない解決":   {"resolution", 1, 2, `x`},
-		"解決の行の違い":  {"resolution", 1, 2, `{"attempt":1,"line":3}`},
+		"開始の試行の違い":         {"start", 1, 0, `{"attempt":2}`},
+		"終了の試行の違い":         {"end", 1, 0, `{"attempt":2}`},
+		"意図の行の違い":          {"intent", 1, 2, `{"attempt":1,"line":3}`},
+		"結果の試行の違い":         {"result", 1, 2, `{"attempt":2,"line":2}`},
+		"読めない終了":           {"end", 1, 0, `x`},
+		"読めない意図":           {"intent", 1, 2, `x`},
+		"読めない結果":           {"result", 1, 2, `x`},
+		"読めない解決":           {"resolution", 1, 2, `x`},
+		"解決の行の違い":          {"resolution", 1, 2, `{"attempt":1,"line":3}`},
+		"読めない承認":           {"approval", 1, 0, `x`},
+		"読めない読み取り":         {"read-1", 1, 2, `x`},
+		"読み取りの番号が key と違う": {"read-2", 1, 2, `{"attempt":1,"line":2,"index":1}`},
+		"読み取りの行の違い":        {"read-1", 1, 2, `{"attempt":1,"line":3,"index":1}`},
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
@@ -197,4 +206,115 @@ func Test_strictJSON(t *testing.T) {
 			require.ErrorIs(t, strictJSON([]byte(body), &e), errRecord)
 		})
 	}
+}
+
+func Test_newAttemptLog(t *testing.T) {
+	t.Parallel()
+
+	t.Run("記録の表を空で持つ", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		assert.NotNil(t, a.Intents)
+		assert.NotNil(t, a.Results)
+		assert.NotNil(t, a.Resolutions)
+		assert.NotNil(t, a.Reads)
+		assert.Nil(t, a.Approval)
+	})
+}
+
+func Test_validateHistory(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	digest, version := w.plan(t)
+	require.NoError(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, w.deps()))
+	m := w.manifest(t)
+	hist := func(t *testing.T) []attemptLog {
+		t.Helper()
+		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "sandbox", "e-1")
+		require.NoError(t, err)
+		require.Len(t, h, 1)
+
+		return h
+	}
+
+	t.Run("apply が置いた記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, validateHistory(hist(t), m, digest, version, "sandbox"))
+	})
+
+	t.Run("記録が無ければ通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, validateHistory(nil, m, digest, version, "sandbox"))
+	})
+
+	for name, c := range map[string]struct {
+		mutate func(*attemptLog)
+		want   error
+	}{
+		"開始の時刻が無い":          {func(a *attemptLog) { a.Start.Started = "" }, errRecord},
+		"失効が開始より前":          {func(a *attemptLog) { a.Start.CredentialExpiry = "2026-12-14T00:00:00Z" }, errRecord},
+		"session の ARN が無い": {func(a *attemptLog) { a.Start.SessionARN = "" }, errRecord},
+		"run が無い":           {func(a *attemptLog) { a.Start.RunID = "" }, errRecord},
+		"承認の digest が無い":    {func(a *attemptLog) { a.Start.ApprovalDigest = "" }, errRecord},
+		"別の manifest を名指す":  {func(a *attemptLog) { a.Start.ManifestDigest = strings.Repeat("0", 64) }, errMismatch},
+		"終了の時刻が無い":          {func(a *attemptLog) { a.End.Ended = "" }, errRecord},
+		"終了が失効の後":           {func(a *attemptLog) { a.End.Ended = "2026-12-15T02:00:00Z" }, errRecord},
+		"承認の記録が無い":          {func(a *attemptLog) { a.Approval = nil }, errNotApproved},
+		"承認の記録が開始の名指すものと違う": {func(a *attemptLog) { a.ApprovalDigest = strings.Repeat("1", 64) }, errNotApproved},
+		"承認の記録が別の版 ID の承認":  {func(a *attemptLog) { a.Approval.VersionID = "v9" }, errNotApproved},
+		"承認の記録の run が試行と違う": {func(a *attemptLog) { a.Approval.RunID = "303" }, errNotApproved},
+		"意図の argv が行と違う": {func(a *attemptLog) {
+			a.Intents[1] = intentRecord{Attempt: 1, Line: 1, Argv: []string{"x"}, Written: a.Intents[1].Written}
+		}, errMismatch},
+		"意図の時刻が無い":            {func(a *attemptLog) { i := a.Intents[1]; i.Written = ""; a.Intents[1] = i }, errMismatch},
+		"意図が manifest に無い行":   {func(a *attemptLog) { a.Intents[9] = intentRecord{} }, errMismatch},
+		"要求の数の無い結果":           {func(a *attemptLog) { r := a.Results[1]; r.Requests = 0; a.Results[1] = r }, errRecord},
+		"時刻の無い結果":             {func(a *attemptLog) { r := a.Results[1]; r.Written = ""; a.Results[1] = r }, errRecord},
+		"知らない送らなかった理由":        {func(a *attemptLog) { a.Results[1] = resultRecord{NotSent: "other", Written: a.Results[1].Written} }, errRecord},
+		"読み取りの番号が飛ぶ":          {func(a *attemptLog) { a.Reads[1][0].Index = 2 }, errRecord},
+		"読み取りの argv が前提と違う":   {func(a *attemptLog) { a.Reads[1][0].Argv = []string{"x"} }, errRecord},
+		"読み取りが manifest に無い行": {func(a *attemptLog) { a.Reads[9] = nil }, errMismatch},
+	} {
+		t.Run(name+"なら、照らし合わせを止める", func(t *testing.T) {
+			t.Parallel()
+
+			h := hist(t)
+			c.mutate(&h[0])
+			require.ErrorIs(t, validateHistory(h, m, digest, version, "sandbox"), c.want)
+		})
+	}
+
+	t.Run("済んだ行の記録を後の試行が持てば errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		h := hist(t)
+		next := *newAttemptLog()
+		next.Start = h[0].Start
+		next.Start.Attempt = 2
+		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
+		next.Intents[1] = h[0].Intents[1]
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "sandbox"), errRecord)
+	})
+
+	t.Run("AWS のエラーで終わった後の試行が行を処理すれば errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		h := hist(t)
+		r := h[0].Results[1]
+		r.ErrorCode = "X"
+		h[0].Results[1] = r
+		delete(h[0].Intents, 2)
+		delete(h[0].Results, 2)
+		delete(h[0].Reads, 2)
+		next := *newAttemptLog()
+		next.Start = h[0].Start
+		next.Start.Attempt = 2
+		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
+		next.Reads[2] = []readRecord{{Attempt: 2, Line: 2, Index: 1, Argv: m.Lines[1].Preconditions[0].Argv, Written: h[0].Start.Started}}
+		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "sandbox"), errRecord)
+	})
 }

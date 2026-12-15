@@ -267,11 +267,11 @@ func targetOf(argv []string) string {
 }
 
 // sessionOf は、event の access key の ID が記録した session のもので、時刻がその窓（開始から、終了か資格情報の失効
-// まで。両端を含み、CloudTrail の秒の精度にそろえて、開始は秒へ切り下げ、終わりは秒へ切り上げる）の中にあれば、
-// その session を返します。
+// まで。両端を含む）の中にあれば、その session を返します。CloudTrail の event の時刻は秒へ切り下げてあるので、開始は
+// 秒へ切り下げて比べ、終わりは記録の時刻のまま比べる（終わりの後の秒の event を含めない）。
 func sessionOf(sessions []trailSession, ev trailEvent) (trailSession, bool) {
 	for _, s := range sessions {
-		if s.AccessKeyID == ev.AccessKeyID && !ev.Time.Before(s.Start.Truncate(time.Second)) && !ev.Time.After(ceilSecond(windowEnd(s))) {
+		if s.AccessKeyID == ev.AccessKeyID && !ev.Time.Before(s.Start.Truncate(time.Second)) && !ev.Time.After(windowEnd(s)) {
 			return s, true
 		}
 	}

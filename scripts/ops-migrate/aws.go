@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -74,8 +75,18 @@ var (
 	assumedARNPattern  = regexp.MustCompile(`^arn:(aws|aws-cn|aws-us-gov):sts::([0-9]{12}):assumed-role/([A-Za-z0-9+=,.@_-]{1,64})/([A-Za-z0-9+=,.@_-]{2,64})$`)
 )
 
-// session は、引き受けた role の session です。Name は RoleSessionName で、実行 ID を入れる。
+// oidcClaims は、STS に渡した GitHub Actions の OIDC token の claim のうち、承認の結び付けに使うものです。署名は STS が
+// 検証したので、ここでは検証しない。
+type oidcClaims struct {
+	RunID       string `json:"run_id"`
+	Repository  string `json:"repository"`
+	Environment string `json:"environment"`
+}
+
+// session は、引き受けた role の session です。Name は RoleSessionName で、実行 ID を入れる。Claims は、STS が受け付けた
+// OIDC token の claim です。
 type session struct {
+	Claims      oidcClaims
 	ARN         string
 	RoleARN     string
 	Account     string
@@ -164,6 +175,10 @@ func assumeRole(ctx context.Context, d deps, region, roleARN, executionID string
 	if err != nil {
 		return session{}, err
 	}
+	claims, err := tokenClaims(token)
+	if err != nil {
+		return session{}, err
+	}
 
 	started := d.now()
 	out, err := d.sts(region).AssumeRoleWithWebIdentity(ctx, &sts.AssumeRoleWithWebIdentityInput{
@@ -185,13 +200,42 @@ func assumeRole(ctx context.Context, d deps, region, roleARN, executionID string
 	c := out.Credentials
 
 	return session{
-		ARN: got[0], RoleARN: roleARN, Account: got[2], Partition: got[1], Name: got[4],
+		Claims: claims, ARN: got[0], RoleARN: roleARN, Account: got[2], Partition: got[1], Name: got[4],
 		AccessKeyID: aws.ToString(c.AccessKeyId), Started: started, Expires: *c.Expiration,
 		creds: aws.Credentials{
 			AccessKeyID: aws.ToString(c.AccessKeyId), SecretAccessKey: aws.ToString(c.SecretAccessKey),
 			SessionToken: aws.ToString(c.SessionToken), CanExpire: true, Expires: *c.Expiration,
 		},
 	}, nil
+}
+
+// tokenClaims は、JWT の payload から claim を読みます。読めなければ errOIDC です。
+func tokenClaims(token string) (oidcClaims, error) {
+	parts := strings.Split(token, ".")
+	if len(parts) != 3 {
+		return oidcClaims{}, xerrors.Wrap(errOIDC, "token が JWT の形ではありません")
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(parts[1])
+	if err != nil {
+		return oidcClaims{}, xerrors.Wrap(errOIDC, "token の payload を読めません")
+	}
+	var c oidcClaims
+	if err := json.Unmarshal(payload, &c); err != nil {
+		return oidcClaims{}, xerrors.Wrap(errOIDC, "token の claim を読めません")
+	}
+
+	return c, nil
+}
+
+// newHTTPClient は、機構が AWS・OIDC・GitHub へ送る HTTP の client です。プロキシの環境変数を読まず、redirect を
+// 辿らない（1回の呼び出しが1要求で、token と署名を最初の送り先のほかへ渡さない）。GitHub の REST だけは githubAPI が
+// 同じ origin の redirect を許す。
+func newHTTPClient() *http.Client {
+	return &http.Client{
+		Transport:     &http.Transport{ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second},
+		Timeout:       time.Minute,
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errRedirect },
+	}
 }
 
 // callResult は、1つの AWS の呼び出しの結果の、公開してよい部分です。Answered は、AWS がその要求を処理しなかったと

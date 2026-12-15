@@ -3,7 +3,7 @@
 //	ops-migrate check -control <path>
 //	ops-migrate plan   <共通> -migration <path> -apply-role-arn <arn> -repository <owner/repo> -commit <sha>
 //	ops-migrate apply  <共通> -digest <hex> -version-id <id> -repository <owner/repo> -run-id <id> [-approve-run-id <id>]
-//	ops-migrate verify <共通> [-lag <duration>]
+//	ops-migrate verify <共通> -regions <region,...> -ledger-key-arn <arn> [-lag <duration>]
 //
 // 共通は -env・-execution-id・-control・-ledger-bucket・-region・-role-arn（引き受ける role）です。
 //
@@ -13,7 +13,7 @@
 // の行を、意図・送信・結果の記録とともに実行する。verify は CloudTrail の管理 event を記録と照らす。plan・apply・verify
 // は GitHub Actions の OIDC の token で role を引き受け、AWS を aws-sdk-go-v2 で呼ぶ。
 //
-// 終了コードは、通れば 0、違反・canary の不成立・照合の所見は 1、結果不明の停止は 3、それ以外の失敗（使い方の誤り・
+// 終了コードは、通れば 0、違反・canary の不成立・照合の所見は 1、結果不明の停止は 3、照合待ちは 4、それ以外の失敗（使い方の誤り・
 // 読めない入力・解釈できない制御ファイル・承認や照合の不一致・AWS のエラー）は 2 です。
 // 機構は外部のプログラムを起動しません（ADR-0606 決定7）。
 package main
@@ -82,6 +82,9 @@ var (
 	errResultUnknown   = xerrors.New("結果不明のため後続を止めました")
 	errTrail           = xerrors.New("CloudTrail を引けません")
 	errVerifyFindings  = xerrors.New("照合に所見があります")
+	errVerifyPending   = xerrors.New("照合待ちです（CloudTrail の配信を待つ間）")
+	errRedirect        = xerrors.New("redirect を辿りません")
+	errOutput          = xerrors.New("出力を書けません")
 )
 
 // deps は、run が外界に触れる口です。テストは偽物に差し替える。
@@ -101,8 +104,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "❌ %s: %v\n", toolName, err)
 		os.Exit(2)
 	}
-	// プロキシの環境変数も読まない。SDK の既定の client を使わず、機構が組んだ client だけで送る。
-	client := &http.Client{Transport: &http.Transport{ForceAttemptHTTP2: true, TLSHandshakeTimeout: 10 * time.Second}, Timeout: time.Minute}
+	client := newHTTPClient()
 	d := deps{
 		now:    time.Now,
 		getenv: os.Getenv,
@@ -161,7 +163,7 @@ var publicSentinels = []error{
 	errResultUnknown, errManifestEnded, errReplan, errAttemptActive, errAttemptTaken, errPrecondition, errManifestExpired,
 	errNotApproved, errMismatch, errDenied, errBuiltin, errUnknownOp, errOpArgs, errMigration, errManifest,
 	errAssume, errOIDC, errAWS, errTrail, errGitHub, errRecordExists, errRecordMissing, errRecordKey, errRecord,
-	errVerifyFindings, errViolation, errNoRules, errShape, errRead, errEncode, errUsage,
+	errVerifyFindings, errVerifyPending, errOutput, errRedirect, errViolation, errNoRules, errShape, errRead, errEncode, errUsage,
 }
 
 // publicError は、公開してよい形の1行です。sentinel の文と、行の番号と、publicdiag の文法に合う診断だけから成り、
@@ -271,6 +273,8 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 		var f verifyFlags
 		common()
 		fs.DurationVar(&f.Lag, "lag", 15*time.Minute, "CloudTrail の配信を待つ猶予")
+		fs.StringVar(&f.Regions, "regions", "", "LookupEvents を引くリージョンの , 区切りの並び")
+		fs.StringVar(&f.LedgerKeyARN, "ledger-key-arn", "", "証跡の鍵の ARN")
 		if err := parse(true); err != nil {
 			return err
 		}
@@ -288,6 +292,8 @@ func exitCode(err error) int {
 		return 0
 	case xerrors.Is(err, errResultUnknown):
 		return 3
+	case xerrors.Is(err, errVerifyPending):
+		return 4
 	case xerrors.Is(err, errViolation), xerrors.Is(err, errCanary), xerrors.Is(err, errVerifyFindings):
 		return 1
 	default:

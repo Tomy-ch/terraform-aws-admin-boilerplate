@@ -5,8 +5,11 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -79,6 +82,8 @@ func Test_loadControl(t *testing.T) {
 	})
 }
 
+func fixedClock() time.Time { return testNow }
+
 func Test_planLines(t *testing.T) {
 	t.Parallel()
 
@@ -99,7 +104,7 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "sandbox", testNow)
+		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "sandbox", fixedClock)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, 1, got[0].N)
@@ -132,7 +137,7 @@ func Test_planLines(t *testing.T) {
 			if c.states != nil {
 				w.kms.states = c.states
 			}
-			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "sandbox", testNow)
+			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "sandbox", fixedClock)
 			require.ErrorIs(t, err, c.want)
 			assert.Empty(t, w.kms.sends)
 		})
@@ -143,7 +148,7 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵を読む"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", testNow)
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", fixedClock)
 		require.ErrorIs(t, err, errDenied)
 		assert.Zero(t, w.kms.reads)
 	})
@@ -153,15 +158,36 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"reread-key","match":["kms","describe-key","--key-id","*"],"action":"allow","phase":"apply","reason":"鍵を読み直す"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", testNow)
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", fixedClock)
 		require.ErrorIs(t, err, errDenied)
+	})
+
+	t.Run("前の行を読む間に plan の段の読み取りのルールが期限を過ぎれば、後の行を読まずに errDenied", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "control.json", strings.Replace(testControl, `"action":"allow","reason":"鍵を読む"}`, `"action":"allow","reason":"鍵を読む","expires":"2026-12-15T00:00:01Z"}`, 1))
+		calls := 0
+		clock := func() time.Time {
+			calls++
+			if calls > 3 {
+				return testNow.Add(time.Second)
+			}
+
+			return testNow
+		}
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		_, err = planLines(context.Background(), svc(w), ctl.rules, mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}), "sandbox", clock)
+		require.ErrorIs(t, err, errDenied)
+		assert.Equal(t, 1, w.kms.reads, "1行目だけを読む")
 	})
 
 	t.Run("読み取りの AWS のエラーは errAWS", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "sandbox", testNow)
+		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "sandbox", fixedClock)
 		require.ErrorIs(t, err, errAWS)
 	})
 }
@@ -269,12 +295,32 @@ func Test_runPlan(t *testing.T) {
 		assert.Empty(t, w.ledger.keys())
 	})
 
-	t.Run("置いた manifest を読み直した中身が違えば errRecord", func(t *testing.T) {
+	t.Run("置いた manifest を読み直さない（plan の role は証跡の鍵で復号できない）", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
 		w.ledger.failGet = func(string) error { return apiErr{code: "AccessDenied", status: 403} }
-		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errRecord)
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()))
+	})
+
+	t.Run("Put の応答の版 ID が null なら、出さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		d := w.deps()
+		d.services = func(string, session) services {
+			return services{kms: w.kms, sns: w.sns, ledger: &scriptedLedger{put: &s3.PutObjectOutput{VersionId: aws.String("null")}}}
+		}
+		var out bytes.Buffer
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, d), errRecord)
+		assert.NotContains(t, out.String(), "manifest_version_id")
+	})
+
+	t.Run("digest と版 ID を出せなければ errOutput", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, failWriter{}, w.deps()), errOutput)
 	})
 
 	t.Run("出力に資格情報と AWS のエラーの文を含めない", func(t *testing.T) {
@@ -296,15 +342,22 @@ func Test_runPlan(t *testing.T) {
 func Test_printSummaries(t *testing.T) {
 	t.Parallel()
 
+	t.Run("書けなければ errOutput", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, printSummaries(failWriter{}, []manifestLine{{PublicSummary: "診断: service=sns; operation=DeleteTopic"}}), errOutput)
+		require.ErrorIs(t, printSummaries(failWriter{}, []manifestLine{{PublicSummary: "x"}}), errOutput, "伏せた数も書けなければ")
+	})
+
 	t.Run("文法に合う要約だけを出し、合わない要約は数だけを出す", func(t *testing.T) {
 		t.Parallel()
 
 		var out bytes.Buffer
-		printSummaries(&out, []manifestLine{
+		require.NoError(t, printSummaries(&out, []manifestLine{
 			{PublicSummary: "診断: service=kms; operation=DeleteAlias"},
 			{PublicSummary: "診断: service=kms; operation=Delete " + testAccount},
 			{PublicSummary: ""},
-		})
+		}))
 		assert.Equal(t, "診断: service=kms; operation=DeleteAlias\n伏せた要約: 2\n", out.String())
 	})
 
@@ -312,7 +365,49 @@ func Test_printSummaries(t *testing.T) {
 		t.Parallel()
 
 		var out bytes.Buffer
-		printSummaries(&out, []manifestLine{{PublicSummary: "診断: service=sns; operation=DeleteTopic"}})
+		require.NoError(t, printSummaries(&out, []manifestLine{{PublicSummary: "診断: service=sns; operation=DeleteTopic"}}))
 		assert.Equal(t, "診断: service=sns; operation=DeleteTopic\n", out.String())
+	})
+}
+
+func Test_auditControl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("期限を過ぎたルールを持つ当時の制御ファイルも、検査せずに照合の形にする", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		body := strings.Replace(testControl, `"reason":"鍵を読む"}`, `"reason":"鍵を読む","expires":"2000-01-01T00:00:00Z"}`, 1)
+		w.write(t, "control.json", body)
+		got, err := auditControl(w.dir, "control.json")
+		require.NoError(t, err)
+		assert.Len(t, got.rules, 7)
+		assert.Equal(t, digestOf([]byte(body)), got.digest)
+		assert.False(t, got.rules[0].expires.IsZero())
+	})
+
+	for name, c := range map[string]struct {
+		body string
+		want error
+	}{
+		"解釈できない制御ファイル":   {`{"version":1`, errShape},
+		"正規表現を解釈できないルール": {`{"version":1,"rules":[{"id":"a","match":["kms","describe-key","re:("],"action":"deny","reason":"r"}]}`, errShape},
+		"期限の形の誤ったルール":    {`{"version":1,"rules":[{"id":"a","match":["kms","describe-key"],"action":"deny","reason":"r","expires":"x"}]}`, errShape},
+	} {
+		t.Run(name+"は "+c.want.Error(), func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.write(t, "control.json", c.body)
+			_, err := auditControl(w.dir, "control.json")
+			require.ErrorIs(t, err, c.want)
+		})
+	}
+
+	t.Run("読めなければ errRead", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := auditControl(t.TempDir(), "none.json")
+		require.ErrorIs(t, err, errRead)
 	})
 }

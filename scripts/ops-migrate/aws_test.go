@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/base64"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -95,9 +96,10 @@ func Test_oidcToken(t *testing.T) {
 	t.Run("audience を STS にして bearer を付けて要求し、JWT を返す", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := oidcToken(context.Background(), newWorld(t).deps())
+		w := newWorld(t)
+		got, err := oidcToken(context.Background(), w.deps())
 		require.NoError(t, err)
-		assert.Equal(t, "aaa.bbb.ccc", got)
+		assert.Equal(t, w.token(), got)
 	})
 
 	for name, url := range map[string]string{
@@ -182,7 +184,8 @@ func Test_assumeRole(t *testing.T) {
 		require.Len(t, w.sts.calls, 1)
 		c := w.sts.calls[0]
 		assert.Equal(t, "e-1", aws.ToString(c.RoleSessionName))
-		assert.Equal(t, "aaa.bbb.ccc", aws.ToString(c.WebIdentityToken))
+		assert.Equal(t, w.token(), aws.ToString(c.WebIdentityToken))
+		assert.Equal(t, oidcClaims{RunID: applyRun, Repository: testRepo, Environment: "sandbox-ops-apply"}, got.Claims, "STS に渡した token の claim")
 		assert.Equal(t, int32(sessionSeconds), aws.ToInt32(c.DurationSeconds))
 	})
 
@@ -340,3 +343,63 @@ type statusOnly struct{ status int }
 
 func (e statusOnly) Error() string       { return "deserialization failed" }
 func (e statusOnly) HTTPStatusCode() int { return e.status }
+
+func Test_tokenClaims(t *testing.T) {
+	t.Parallel()
+
+	t.Run("payload の run・repository・environment を読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := tokenClaims(newWorld(t).token())
+		require.NoError(t, err)
+		assert.Equal(t, oidcClaims{RunID: applyRun, Repository: testRepo, Environment: "sandbox-ops-apply"}, got)
+	})
+
+	for name, token := range map[string]string{
+		"JWT の形でない":            "a.b",
+		"payload が base64 でない": "a.!!!.c",
+		"payload が JSON でない":   "a.eA.c",
+		"run_id が文字列でない":       "a." + base64.RawURLEncoding.EncodeToString([]byte(`{"run_id":1}`)) + ".c",
+	} {
+		t.Run(name+"なら errOIDC", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := tokenClaims(token)
+			require.ErrorIs(t, err, errOIDC)
+		})
+	}
+}
+
+func Test_newHTTPClient(t *testing.T) {
+	t.Parallel()
+
+	t.Run("redirect を辿らず、送り先のほかへ要求を送らない", func(t *testing.T) {
+		t.Parallel()
+
+		var hosts []string
+		c := newHTTPClient()
+		c.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
+			hosts = append(hosts, r.URL.Host)
+			resp := jsonResponse(http.StatusTemporaryRedirect, ``)
+			resp.Header.Set("Location", "https://other.example/x")
+
+			return resp, nil
+		})
+		req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, "https://sts.amazonaws.com/", nil)
+		require.NoError(t, err)
+		resp, err := c.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		require.ErrorIs(t, err, errRedirect)
+		assert.Equal(t, []string{"sts.amazonaws.com"}, hosts)
+	})
+
+	t.Run("プロキシの環境変数を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		tr, ok := newHTTPClient().Transport.(*http.Transport)
+		require.True(t, ok)
+		assert.Nil(t, tr.Proxy)
+	})
+}

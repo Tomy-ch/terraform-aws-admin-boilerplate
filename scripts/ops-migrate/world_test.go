@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -356,9 +357,11 @@ type world struct {
 	sns    *fakeSNS
 	ledger *fakeLedger
 	trail  *fakeTrail
+	trails map[string]*fakeTrail
 	sts    *fakeSTS
 	github map[string]string
 	env    map[string]string
+	claims map[string]any
 	mu     sync.Mutex
 }
 
@@ -392,15 +395,23 @@ func newWorld(t *testing.T) *world {
 			"/repos/o/r/actions/runs/" + applyRun + "/approvals":   `[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"owner"}}]`,
 			"/repos/o/r/actions/runs/" + approveRun + "/approvals": `[{"state":"approved","environments":[{"name":"sandbox-ops-approve"}],"user":{"login":"owner"}}]`,
 		},
+		claims: map[string]any{"run_id": applyRun, "repository": testRepo, "environment": "sandbox-ops-apply"},
 		env: map[string]string{
 			"ACTIONS_ID_TOKEN_REQUEST_URL": oidcURL, "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer-x",
-			"GITHUB_TOKEN": "gh-x", "GITHUB_RUN_ID": applyRun,
+			"GITHUB_TOKEN": "gh-x",
 		},
 	}
 	w.write(t, "control.json", testControl)
 	w.write(t, "migration.json", testMigration)
 
 	return w
+}
+
+// token は、claims を payload に持つ JWT の形の token です（署名は検証されない）。呼び手は w.mu を持つ。
+func (w *world) token() string {
+	payload, _ := json.Marshal(w.claims)
+
+	return "e30." + base64.RawURLEncoding.EncodeToString(payload) + ".c2ln"
 }
 
 func (w *world) write(t *testing.T, name, body string) {
@@ -417,7 +428,7 @@ func (w *world) deps() deps {
 				return jsonResponse(http.StatusUnauthorized, `{}`), nil
 			}
 
-			return jsonResponse(http.StatusOK, `{"value":"aaa.bbb.ccc"}`), nil
+			return jsonResponse(http.StatusOK, `{"value":"`+w.token()+`"}`), nil
 		}
 		if body, ok := w.github[r.URL.Path]; ok && r.Header.Get("Authorization") == "Bearer gh-x" {
 			return jsonResponse(http.StatusOK, body), nil
@@ -436,8 +447,15 @@ func (w *world) deps() deps {
 		getenv: func(k string) string { return w.env[k] },
 		http:   client,
 		sts:    func(string) stsAPI { return w.sts },
-		services: func(string, session) services {
-			return services{kms: w.kms, sns: w.sns, ledger: w.ledger, trail: w.trail}
+		services: func(region string, _ session) services {
+			w.mu.Lock()
+			defer w.mu.Unlock()
+			trail := w.trail
+			if t, ok := w.trails[region]; ok {
+				trail = t
+			}
+
+			return services{kms: w.kms, sns: w.sns, ledger: w.ledger, trail: trail}
 		},
 		selfDigest: func() (string, error) { return "md", nil },
 		sleep:      func(context.Context, time.Duration) error { return nil },
@@ -478,16 +496,18 @@ func (w *world) approveTitle(t *testing.T) {
 
 	body := w.ledger.body(t, "sandbox/"+testExecution+"/manifest.json")
 	m := w.manifest(t)
-	digests := []string{digestOf(body)}
+	head := "sandbox " + testExecution + " " + digestOf(body) + " v1"
+	words := []string{"ops-approve", head}
 	for _, l := range m.Lines {
 		if l.Action == actionApprove {
 			ld, err := lineDigest(l)
 			require.NoError(t, err)
-			digests = append(digests, ld)
+			words = append(words, ld)
 		}
 	}
-	w.setRun(applyRun, "ops-apply "+digestOf(body)+" v1", "in_progress", "")
-	w.setRun(approveRun, "ops-approve "+strings.Join(digests, " "), "completed", "success")
+	approve := strings.Join(words, " ")
+	w.setRun(applyRun, "ops-apply "+head, "in_progress", "")
+	w.setRun(approveRun, approve, "completed", "success")
 }
 
 // setRun は、run の応答を置きます。

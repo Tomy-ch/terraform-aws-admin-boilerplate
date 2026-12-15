@@ -407,18 +407,18 @@ func Test_sessionOf(t *testing.T) {
 		want    trailSession
 		matched bool
 	}{
-		"開始の瞬間は窓の中":                {"AK2", attempt2.Start, attempt2, true},
-		"開始の1ナノ秒前は窓の外":             {"AK2", attempt2.Start.Add(-time.Nanosecond), trailSession{}, false},
-		"終了の瞬間は窓の中":                {"AK2", attempt2.End, attempt2, true},
-		"終了の1ナノ秒後は窓の外":             {"AK2", attempt2.End.Add(time.Nanosecond), trailSession{}, false},
-		"終了の無い試行は失効の瞬間まで窓の中":       {"AK1", attempt1.CredentialExpiry, attempt1, true},
-		"終了の無い試行の失効の1ナノ秒後は窓の外":     {"AK1", attempt1.CredentialExpiry.Add(time.Nanosecond), trailSession{}, false},
-		"記録の無い access key":         {"AKX", attempt2.Start, trailSession{}, false},
-		"端数の在る開始と同じ秒の event は窓の中":  {"AKF", testNow.Add(5 * time.Hour), fractional, true},
-		"端数の在る開始の前の秒の event は窓の外":  {"AKF", testNow.Add(5*time.Hour - time.Second), trailSession{}, false},
-		"端数の在る終わりの次の秒の境は窓の中":       {"AKF", testNow.Add(6*time.Hour + time.Second), fractional, true},
-		"端数の在る終わりの次の秒の境の1ナノ秒後は窓の外": {"AKF", testNow.Add(6*time.Hour + time.Second + time.Nanosecond), trailSession{}, false},
-		"窓の中でも別の session の key":    {"AK1", attempt2.Start, trailSession{}, false},
+		"開始の瞬間は窓の中":                         {"AK2", attempt2.Start, attempt2, true},
+		"開始の1ナノ秒前は窓の外":                      {"AK2", attempt2.Start.Add(-time.Nanosecond), trailSession{}, false},
+		"終了の瞬間は窓の中":                         {"AK2", attempt2.End, attempt2, true},
+		"終了の1ナノ秒後は窓の外":                      {"AK2", attempt2.End.Add(time.Nanosecond), trailSession{}, false},
+		"終了の無い試行は失効の瞬間まで窓の中":                {"AK1", attempt1.CredentialExpiry, attempt1, true},
+		"終了の無い試行の失効の1ナノ秒後は窓の外":              {"AK1", attempt1.CredentialExpiry.Add(time.Nanosecond), trailSession{}, false},
+		"記録の無い access key":                  {"AKX", attempt2.Start, trailSession{}, false},
+		"端数の在る開始と同じ秒の event は窓の中":           {"AKF", testNow.Add(5 * time.Hour), fractional, true},
+		"端数の在る開始の前の秒の event は窓の外":           {"AKF", testNow.Add(5*time.Hour - time.Second), trailSession{}, false},
+		"端数の在る終わりと同じ秒（切り下げた時刻）の event は窓の中": {"AKF", testNow.Add(6 * time.Hour), fractional, true},
+		"端数の在る終わりの次の秒の event は窓の外":          {"AKF", testNow.Add(6*time.Hour + time.Second), trailSession{}, false},
+		"窓の中でも別の session の key":             {"AK1", attempt2.Start, trailSession{}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

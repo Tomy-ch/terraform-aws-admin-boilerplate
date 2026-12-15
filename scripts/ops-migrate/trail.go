@@ -7,6 +7,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -28,19 +29,29 @@ var trailServices = map[string]string{
 	"s3.amazonaws.com":  "s3api",
 }
 
-// verifyFlags は、verify の起動の値です。Lag は CloudTrail の配信を待つ猶予です。
+// verifyFlags は、verify の起動の値です。Lag は CloudTrail の配信を待つ猶予、Regions は LookupEvents を引くリージョンの
+// `,` 区切りの並び（manifest の region を含む）、LedgerKeyARN は証跡の鍵の ARN です。
 type verifyFlags struct {
 	commonFlags
-	Lag time.Duration
+	Lag          time.Duration
+	Regions      string
+	LedgerKeyARN string
 }
 
-// runVerify は、記録した試行と plan の session の窓の CloudTrail の管理 event を引き、承認行と両方向に照らします
-// （ADR-0606 決定17）。照合待ちのほかの、一致でない行か承認行の無い要求が在れば errVerifyFindings です。
+var kmsKeyARNPattern = regexp.MustCompile(`^arn:(?:aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]{1,128}$`)
+
+// runVerify は、記録した試行と plan の session の窓の CloudTrail の管理 event を、名指したリージョンのすべてから引き、
+// 承認行と両方向に照らします（ADR-0606 決定17）。manifest の制御ファイルの digest と試行の記録（承認の記録を含む）を
+// 先に照らす。一致でない行か承認行の無い要求が在れば errVerifyFindings、それが無く配信を待つ間の行か plan の
+// session が在れば errVerifyPending です。配信を待ち終えて plan の session の event が0件なら errTrail です。
 func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer, d deps) error {
-	if f.Lag < 0 {
+	switch {
+	case f.Lag < 0:
 		return xerrors.Wrap(errUsage, "-lag は負にできません")
+	case !kmsKeyARNPattern.MatchString(f.LedgerKeyARN):
+		return xerrors.Wrap(errUsage, "-ledger-key-arn の形が誤っています")
 	}
-	ctl, err := loadControl(workdir, f.Control, d.now())
+	ctl, err := auditControl(workdir, f.Control)
 	if err != nil {
 		return err
 	}
@@ -48,13 +59,12 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 	if err != nil {
 		return err
 	}
-	svc := d.services(f.Region, s)
-	lg := ledger{api: svc.ledger, bucket: f.Bucket}
+	lg := ledger{api: d.services(f.Region, s).ledger, bucket: f.Bucket}
 	key, err := recordKey(recordManifest, f.Env, f.ExecutionID, 0, 0)
 	if err != nil {
 		return err
 	}
-	body, err := lg.only(ctx, key)
+	body, version, err := lg.only(ctx, key)
 	if err != nil {
 		return err
 	}
@@ -62,8 +72,12 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 	if err != nil {
 		return err
 	}
-	if m.Env != f.Env || m.ExecutionID != f.ExecutionID || m.Region != f.Region {
-		return xerrors.Wrap(errMismatch, "manifest の env・実行 ID・region が起動の値と違います")
+	if m.Env != f.Env || m.ExecutionID != f.ExecutionID {
+		return xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
+	}
+	regions, err := parseRegions(f.Regions, m.Region)
+	if err != nil {
+		return err
 	}
 	if m.ControlDigest != ctl.digest {
 		return xerrors.Wrap(errMismatch, "制御ファイルが manifest の制御ファイルの digest と違います")
@@ -72,47 +86,80 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 	if err != nil {
 		return err
 	}
-	in, err := verifyInputOf(m, digestOf(body), hist)
+	if err := validateHistory(hist, m, digestOf(body), version, f.Env); err != nil {
+		return err
+	}
+	in, err := verifyInputOf(m, hist)
 	if err != nil {
 		return err
 	}
 	in.PlanRules, in.Env, in.Now, in.Lag = ctl.rules, f.Env, d.now(), f.Lag
 
-	for _, sess := range in.Sessions {
-		raw, err := lookupEvents(ctx, d, svc.trail, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
-		if err != nil {
-			return err
-		}
-		kept := 0
-		for _, e := range raw {
-			ev, keep, err := trailEventOf(e, m.Partition, f.Bucket)
+	for _, region := range regions {
+		trail, p := d.services(region, s).trail, &pacer{}
+		for _, sess := range in.Sessions {
+			raw, err := lookupEvents(ctx, d, trail, p, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
 			if err != nil {
 				return err
 			}
-			if keep {
-				in.Events = append(in.Events, ev)
-				kept++
+			for _, e := range raw {
+				ev, keep, err := trailEventOf(e, m.Partition, f.Bucket, f.LedgerKeyARN)
+				if err != nil {
+					return err
+				}
+				if keep {
+					in.Events = append(in.Events, ev)
+				}
 			}
-		}
-		// plan の session は前提を必ず読むので、配信を待ち終えて0件なら、引けていない。
-		if sess.Phase == phasePlan && kept == 0 && !in.Now.Before(sess.Start.Add(in.Lag)) {
-			return xerrors.Wrap(errTrail, "plan の session の要求が CloudTrail に見つかりません")
 		}
 	}
 	if err := checkEventIDs(in.Events); err != nil {
 		return err
 	}
+	plan := in.Sessions[0]
+	planEvents := 0
+	for _, ev := range in.Events {
+		if got, ok := sessionOf(in.Sessions, ev); ok && got.Phase == phasePlan {
+			planEvents++
+		}
+	}
+	// plan の session は前提を必ず読むので、配信を待ち終えて0件なら、引けていない。
+	planPending := planEvents == 0 && in.Now.Before(plan.Start.Add(in.Lag))
+	if planEvents == 0 && !planPending {
+		return xerrors.Wrap(errTrail, "plan の session の要求が CloudTrail に見つかりません")
+	}
 
 	res := verify(in)
 	lines, _ := publicReport(m, res)
 	for _, l := range lines {
-		fmt.Fprintln(out, l)
+		if _, err := fmt.Fprintln(out, l); err != nil {
+			return xerrors.Wrap(errOutput, "照合の結果を出せません")
+		}
 	}
-	if res.Counts[stateMatched]+res.Counts[statePending] != len(res.Lines) || res.Counts[stateUnapproved] > 0 {
+	switch {
+	case res.Counts[stateMatched]+res.Counts[statePending] != len(res.Lines) || res.Counts[stateUnapproved] > 0:
 		return xerrors.Wrap(errVerifyFindings, "一致でない行か、承認行の無い要求があります")
+	case res.Counts[statePending] > 0 || planPending:
+		return xerrors.Wrap(errVerifyPending, "配信を待つ間の行か plan の session があります")
 	}
 
 	return nil
+}
+
+// parseRegions は、`,` 区切りのリージョンの並びを読みます。形の誤り・重複・空と、manifest の region を含まない並びは
+// errUsage です。
+func parseRegions(s, manifestRegion string) ([]string, error) {
+	regions := strings.Split(s, ",")
+	for i, r := range regions {
+		if !regionFlagPattern.MatchString(r) || slices.Contains(regions[:i], r) {
+			return nil, xerrors.Wrap(errUsage, "-regions の形が誤っているか重複しています")
+		}
+	}
+	if !slices.Contains(regions, manifestRegion) {
+		return nil, xerrors.Wrap(errUsage, "-regions が manifest の region を含みません")
+	}
+
+	return regions, nil
 }
 
 // checkEventIDs は、同じ EventID の event が同じ中身であることを確かめます。違えば、どちらを照らすか決められないので
@@ -129,7 +176,7 @@ func checkEventIDs(events []trailEvent) error {
 	return nil
 }
 
-// ceilSecond は、t を秒の境へ切り上げます。CloudTrail の event の時刻は秒の精度なので、窓の両端を秒にそろえる。
+// ceilSecond は、t を秒の境へ切り上げます。LookupEvents の問い合わせの終わりに使う（照らす窓の終わりは記録の時刻のまま）。
 func ceilSecond(t time.Time) time.Time {
 	if f := t.Truncate(time.Second); !f.Equal(t) {
 		return f.Add(time.Second)
@@ -138,14 +185,11 @@ func ceilSecond(t time.Time) time.Time {
 	return t
 }
 
-// verifyInputOf は、manifest の plan の session と、試行の記録から、照合の session と送った行と、行ごとの読み取りの
-// 許しを組みます。各試行の開始の記録は manifest の digest を名指し、意図は manifest の行の番号と argv を持たなければ
-// errMismatch です。意図の在る行を送った行とし（結果の無い行は要求 ID も要求の数も無い）、送らなかったと記録した行と
-// 事後の読み取りで解決した行は送った行にしない。
-//
-// 読み取りの許しは、試行ごとに、その試行が処理した行（意図か解決の在る行と、止まった1行）の前提の argv を、行ごとに
-// 1回（解決は記録した読み取りの数）とする。前の試行で AWS のエラーか送らなかった行のある manifest の試行は、何も読まない。
-func verifyInputOf(m manifest, digest string, hist []attemptLog) (verifyInput, error) {
+// verifyInputOf は、manifest の plan の session と、検証した試行の記録（validateHistory）から、照合の session と送った
+// 行と、読み取りの許しを組みます。意図の在る行を送った行とし（結果の無い行は要求 ID も要求の数も無い）、送らなかった
+// と記録した行と、事後の読み取りで解決した行は送った行にしない。読み取りの許しは、apply が読む前に置いた読み取りの
+// 記録の数だけとする。
+func verifyInputOf(m manifest, hist []attemptLog) (verifyInput, error) {
 	var in verifyInput
 	started, err1 := time.Parse(time.RFC3339Nano, m.PlanSession.Started)
 	expiry, err2 := time.Parse(time.RFC3339Nano, m.PlanSession.CredentialExpiry)
@@ -154,7 +198,6 @@ func verifyInputOf(m manifest, digest string, hist []attemptLog) (verifyInput, e
 	}
 	in.Sessions = append(in.Sessions, trailSession{Phase: phasePlan, AccessKeyID: m.PlanSession.AccessKeyID, Start: started, CredentialExpiry: expiry})
 
-	done, ended := map[int]bool{}, false
 	for _, a := range hist {
 		s := trailSession{Phase: phaseApply, Attempt: a.Start.Attempt, AccessKeyID: a.Start.AccessKeyID}
 		var errs [3]error
@@ -166,66 +209,53 @@ func verifyInputOf(m manifest, digest string, hist []attemptLog) (verifyInput, e
 		if errs[0] != nil || errs[1] != nil || errs[2] != nil || s.AccessKeyID == "" {
 			return verifyInput{}, xerrors.Wrapf(errRecord, "試行 %d の時刻か access key を読めません", s.Attempt)
 		}
-		if a.Start.ManifestDigest != digest {
-			return verifyInput{}, xerrors.Wrapf(errMismatch, "試行 %d の開始の記録が別の manifest を名指します", s.Attempt)
-		}
 		in.Sessions = append(in.Sessions, s)
 
-		ns := make([]int, 0, len(a.Intents))
-		for n := range a.Intents {
-			ns = append(ns, n)
-		}
-		slices.Sort(ns)
-		for _, n := range ns {
-			if n > len(m.Lines) || !slices.Equal(a.Intents[n].Argv, m.Lines[n-1].Argv) {
-				return verifyInput{}, xerrors.Wrapf(errMismatch, "試行 %d の行 %d の意図が manifest の行と違います", s.Attempt, n)
+		for n := 1; n <= len(m.Lines); n++ {
+			if reads := a.Reads[n]; len(reads) > 0 {
+				in.Reads = append(in.Reads, allowedRead{Attempt: s.Attempt, Argv: reads[0].Argv, Count: len(reads)})
 			}
-			r, ok := a.Results[n]
-			if ok && r.NotSent != "" {
+			intent, ok := a.Intents[n]
+			if !ok {
 				continue
 			}
-			l := sentLine{Attempt: s.Attempt, Line: n, Argv: a.Intents[n].Argv}
-			if ok {
+			r, hasResult := a.Results[n]
+			if hasResult && r.NotSent != "" {
+				continue
+			}
+			l := sentLine{Attempt: s.Attempt, Line: n, Argv: intent.Argv}
+			if hasResult {
 				l.RequestIDs, l.Requests = r.RequestIDs, r.Requests
 			}
 			in.Lines = append(in.Lines, l)
-		}
-
-		for _, l := range m.Lines {
-			if ended {
-				break
-			}
-			if done[l.N] {
-				continue
-			}
-			reads := 1
-			_, hasIntent := a.Intents[l.N]
-			res, hasRes := a.Resolutions[l.N]
-			if hasRes {
-				reads = res.Reads
-			}
-			for _, p := range l.Preconditions {
-				in.Reads = append(in.Reads, allowedRead{Attempt: s.Attempt, Argv: p.Argv, Count: reads})
-			}
-			if !hasIntent && !hasRes {
-				break
-			}
-		}
-		for n, r := range a.Results {
-			done[n] = true
-			ended = ended || r.ErrorCode != "" || r.NotSent != ""
-		}
-		for n := range a.Resolutions {
-			done[n] = true
 		}
 	}
 
 	return in, nil
 }
 
-// lookupEvents は、access key の ID の、窓の中の管理 event を、続きの token が尽きるまで引きます。頁の間は
-// lookupInterval を待つ。
-func lookupEvents(ctx context.Context, d deps, api trailAPI, accessKeyID string, start, end time.Time) ([]cttypes.Event, error) {
+// pacer は、1つのリージョンの LookupEvents の呼び出しの間隔を、session と頁をまたいで lookupInterval 以上に保ちます。
+type pacer struct {
+	last time.Time
+}
+
+// wait は、前の呼び出しから lookupInterval が経つまで待ち、この呼び出しの時刻を覚えます。
+func (p *pacer) wait(ctx context.Context, d deps) error {
+	if !p.last.IsZero() {
+		if w := lookupInterval - d.now().Sub(p.last); w > 0 {
+			if err := d.sleep(ctx, w); err != nil {
+				return xerrors.Wrap(errTrail, "LookupEvents の間を待てません")
+			}
+		}
+	}
+	p.last = d.now()
+
+	return nil
+}
+
+// lookupEvents は、access key の ID の、窓の中の管理 event を、続きの token が尽きるまで引きます。各呼び出しの前に p で
+// 待つ。
+func lookupEvents(ctx context.Context, d deps, api trailAPI, p *pacer, accessKeyID string, start, end time.Time) ([]cttypes.Event, error) {
 	in := &cloudtrail.LookupEventsInput{
 		LookupAttributes: []cttypes.LookupAttribute{{AttributeKey: cttypes.LookupAttributeKeyAccessKeyId, AttributeValue: aws.String(accessKeyID)}},
 		StartTime:        aws.Time(start), EndTime: aws.Time(end),
@@ -236,10 +266,8 @@ func lookupEvents(ctx context.Context, d deps, api trailAPI, accessKeyID string,
 		if n > maxPages {
 			return nil, xerrors.Wrapf(errTrail, "%d 頁で尽きません", maxPages)
 		}
-		if n > 1 {
-			if err := d.sleep(ctx, lookupInterval); err != nil {
-				return nil, xerrors.Wrap(errTrail, "頁の間を待てません")
-			}
+		if err := p.wait(ctx, d); err != nil {
+			return nil, err
 		}
 		out, err := api.LookupEvents(ctx, in)
 		if err != nil {
@@ -261,21 +289,27 @@ func lookupEvents(ctx context.Context, d deps, api trailAPI, accessKeyID string,
 // cloudTrailRecord は、CloudTrailEvent の JSON の、照合に要る部分です。
 type cloudTrailRecord struct {
 	EventID      string `json:"eventID"`
-	EventTime    string `json:"eventTime"`
 	EventSource  string `json:"eventSource"`
 	EventName    string `json:"eventName"`
 	RequestID    string `json:"requestID"`
 	UserIdentity struct {
 		AccessKeyID string `json:"accessKeyId"`
+		InvokedBy   string `json:"invokedBy"`
 	} `json:"userIdentity"`
+	Resources         []ctResource   `json:"resources"`
 	RequestParameters map[string]any `json:"requestParameters"`
 }
 
+type ctResource struct {
+	ARN string `json:"ARN"`
+}
+
 // trailEventOf は、LookupEvents の event を照合の形にします。eventSource・eventName と requestParameters から、型付きの
-// 操作を経て argv を組む（組めなければ空）。証跡の Bucket の記録の Put と Get に伴う、その Bucket の暗号化コンテキストの
-// KMS の event（機構の記録の書き込みと読み取り）は keep を偽にして除く。EventID か時刻の無い event と、CloudTrailEvent
-// を読めないか、その eventID が EventID と違う event は errTrail です。
-func trailEventOf(e cttypes.Event, partition, ledgerBucket string) (trailEvent, bool, error) {
+// 操作を経て argv を組む（組めなければ空）。keep を偽にして除くのは、S3 が証跡の記録の Put と Get に伴って呼んだ、
+// 証跡の鍵の GenerateDataKey と Decrypt（invokedBy が S3、鍵が ledgerKeyARN、暗号化コンテキストが証跡の Bucket の
+// object）だけで、ほかの KMS の event は照らす。EventID か時刻の無い event、CloudTrailEvent を読めないか、その eventID
+// が EventID と、access key の ID が外側の値と違う event は errTrail です。
+func trailEventOf(e cttypes.Event, partition, ledgerBucket, ledgerKeyARN string) (trailEvent, bool, error) {
 	if aws.ToString(e.EventId) == "" || e.EventTime == nil {
 		return trailEvent{}, false, xerrors.Wrap(errTrail, "EventID か時刻の無い event があります")
 	}
@@ -284,17 +318,22 @@ func trailEventOf(e cttypes.Event, partition, ledgerBucket string) (trailEvent, 
 	if err := json.Unmarshal([]byte(aws.ToString(e.CloudTrailEvent)), &rec); err != nil || rec.EventID != ev.EventID {
 		return trailEvent{}, false, xerrors.Wrap(errTrail, "event の本体を読めないか、EventID が食い違います")
 	}
-	ev.RequestID = rec.RequestID
-	if rec.UserIdentity.AccessKeyID != "" {
-		ev.AccessKeyID = rec.UserIdentity.AccessKeyID
+	switch body := rec.UserIdentity.AccessKeyID; {
+	case body != "" && ev.AccessKeyID != "" && body != ev.AccessKeyID:
+		return trailEvent{}, false, xerrors.Wrap(errTrail, "event の access key の ID が外側と本体で食い違います")
+	case ev.AccessKeyID == "":
+		ev.AccessKeyID = body
 	}
+	ev.RequestID = rec.RequestID
 
-	if rec.EventSource == "kms.amazonaws.com" && (rec.EventName == "GenerateDataKey" || rec.EventName == "Decrypt") {
-		if ec, ok := rec.RequestParameters["encryptionContext"].(map[string]any); ok {
-			arn, _ := ec["aws:s3:arn"].(string)
-			if strings.HasPrefix(arn, "arn:"+partition+":s3:::"+ledgerBucket+"/") {
-				return trailEvent{}, false, nil
-			}
+	if rec.EventSource == "kms.amazonaws.com" && (rec.EventName == "GenerateDataKey" || rec.EventName == "Decrypt") &&
+		rec.UserIdentity.InvokedBy == "s3.amazonaws.com" {
+		keyID, _ := rec.RequestParameters["keyId"].(string)
+		onKey := keyID == ledgerKeyARN || slices.Contains(rec.Resources, ctResource{ARN: ledgerKeyARN})
+		ec, _ := rec.RequestParameters["encryptionContext"].(map[string]any)
+		arn, _ := ec["aws:s3:arn"].(string)
+		if onKey && strings.HasPrefix(arn, "arn:"+partition+":s3:::"+ledgerBucket+"/") {
+			return trailEvent{}, false, nil
 		}
 	}
 	ev.Argv = argvOfEvent(rec.EventSource, rec.EventName, rec.RequestParameters)

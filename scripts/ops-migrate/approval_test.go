@@ -111,23 +111,34 @@ func Test_readRun(t *testing.T) {
 	})
 }
 
-func Test_hasTokens(t *testing.T) {
+func Test_titleMatches(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct {
-		title  string
-		tokens []string
-		want   bool
+		title string
+		lines []string
+		want  bool
 	}{
-		"すべての語を持つ":     {"ops-apply abc v1", []string{"abc", "v1"}, true},
-		"語の一部だけでは持たない": {"ops-apply abcd v10", []string{"abc", "v1"}, false},
-		"1つ欠ける":        {"ops-apply abc", []string{"abc", "v1"}, false},
-		"空の語は持たないとする":  {"ops-apply abc", []string{""}, false},
+		"apply の題にちょうど当たる":                  {"ops-apply sandbox e-1 d v1", nil, true},
+		"approve の行の digest の集合が同じ（順は問わない）": {"ops-approve sandbox e-1 d v1 l2 l1", []string{"l1", "l2"}, true},
+		"digest と版 ID を2組持つ題":               {"ops-apply sandbox e-1 d v1 d2 v2", nil, false},
+		"版 ID が違う":                          {"ops-apply sandbox e-1 d v2", nil, false},
+		"実行 ID が違う":                         {"ops-apply sandbox e-2 d v1", nil, false},
+		"env が違う":                           {"ops-apply dev e-1 d v1", nil, false},
+		"種類が違う":                             {"ops-approve sandbox e-1 d v1", nil, false},
+		"行の digest が足りない":                   {"ops-approve sandbox e-1 d v1 l1", []string{"l1", "l2"}, false},
+		"余分な行の digest":                      {"ops-approve sandbox e-1 d v1 l1 l2 l3", []string{"l1", "l2"}, false},
+		"重複した行の digest":                     {"ops-approve sandbox e-1 d v1 l1 l1", []string{"l1", "l1"}, false},
+		"区切りが空白1つでない":                       {"ops-apply  sandbox e-1 d v1", nil, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, c.want, hasTokens(c.title, c.tokens...))
+			kind := strings.Fields(c.title)[0]
+			if name == "種類が違う" {
+				kind = "ops-apply"
+			}
+			assert.Equal(t, c.want, titleMatches(c.title, kind, "sandbox", "e-1", "d", "v1", c.lines))
 		})
 	}
 }

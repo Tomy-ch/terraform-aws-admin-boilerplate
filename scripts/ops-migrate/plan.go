@@ -106,10 +106,40 @@ func loadControl(workdir, path string, now time.Time) (loadedControl, error) {
 	return loadedControl{rules: rules, digest: hex.EncodeToString(sum[:])}, nil
 }
 
+// auditControl は、verify のために制御ファイルを読み、各ルールを照合に使える形にして digest を返します。静的な検査は
+// 掛けない（plan の時点で通っている。digest を manifest と照らす）。ルールの期限は、照合が各 event の時刻で評価する。
+// 読めなければ errRead、解釈できなければ errShape です。
+func auditControl(workdir, path string) (loadedControl, error) {
+	file := path
+	if !filepath.IsAbs(file) {
+		file = filepath.Join(workdir, file)
+	}
+	src, err := readFile(file)
+	if err != nil {
+		return loadedControl{}, err
+	}
+	c, err := decodeControl(src)
+	if err != nil {
+		return loadedControl{}, err
+	}
+	rules := make([]compiledRule, 0, len(c.Rules))
+	for _, r := range c.Rules {
+		cr, err := compileRule(r)
+		if err != nil {
+			return loadedControl{}, xerrors.Wrap(errShape, "ルールを照合の形にできません")
+		}
+		rules = append(rules, cr)
+	}
+	sum := sha256.Sum256(src)
+
+	return loadedControl{rules: rules, digest: hex.EncodeToString(sum[:])}, nil
+}
+
 // planLines は、移行のファイルの行から manifest の行を組みます（plan の planner）。各行の書き込みは phase: apply の
 // ルールに allow か approve で当たり、前提の読み取りは phase: plan と phase: apply の両方で allow に当たらなければ
-// errDenied です（plan が読み、apply が書き込みの直前に読み直す）。前提の期待は観測で埋める。
-func planLines(ctx context.Context, svc services, rules []compiledRule, mig migration, env string, now time.Time) ([]manifestLine, error) {
+// errDenied です（plan が読み、apply が書き込みの直前に読み直す）。前提の期待は観測で埋める。ルールの期限は、各読み取り
+// の直前に clock の時刻で照らす。
+func planLines(ctx context.Context, svc services, rules []compiledRule, mig migration, env string, clock func() time.Time) ([]manifestLine, error) {
 	lines := make([]manifestLine, 0, len(mig.Lines))
 	for i, argv := range mig.Lines {
 		n := i + 1
@@ -117,7 +147,7 @@ func planLines(ctx context.Context, svc services, rules []compiledRule, mig migr
 		if err != nil {
 			return nil, atLine(n, err)
 		}
-		d := decide(rules, argv, phaseApply, env, now)
+		d := decide(rules, argv, phaseApply, env, clock())
 		if d.Action != actionAllow && d.Action != actionApprove {
 			return nil, atLine(n, xerrors.Wrapf(errDenied, "apply の段で許されません（%s）", d.Cause))
 		}
@@ -130,8 +160,8 @@ func planLines(ctx context.Context, svc services, rules []compiledRule, mig migr
 		if err != nil {
 			return nil, atLine(n, err)
 		}
-		for _, phase := range []string{phasePlan, phaseApply} {
-			if rd := decide(rules, readArgv, phase, env, now); rd.Action != actionAllow {
+		for _, phase := range []string{phaseApply, phasePlan} {
+			if rd := decide(rules, readArgv, phase, env, clock()); rd.Action != actionAllow {
 				return nil, atLine(n, xerrors.Wrapf(errDenied, "前提の読み取りが phase: %s で許されません（%s）", phase, rd.Cause))
 			}
 		}
@@ -154,8 +184,8 @@ func planLines(ctx context.Context, svc services, rules []compiledRule, mig migr
 	return lines, nil
 }
 
-// runPlan は、読み取りだけを行い、manifest を証跡の Bucket に `If-None-Match: *` で置き、版 ID で読み直して、digest と
-// 版 ID を出します（ADR-0606 決定3-5・12・16）。
+// runPlan は、読み取りだけを行い、manifest を証跡の Bucket に `If-None-Match: *` で置き、Put が返した版 ID と digest を
+// 出します（ADR-0606 決定3-5・12・16）。
 func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d deps) error {
 	switch {
 	case f.Migration == "":
@@ -195,7 +225,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		return err
 	}
 	svc := d.services(f.Region, s)
-	lines, err := planLines(ctx, svc, ctl.rules, mig, f.Env, now)
+	lines, err := planLines(ctx, svc, ctl.rules, mig, f.Env, d.now)
 	if err != nil {
 		return err
 	}
@@ -224,19 +254,19 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err != nil {
 		return err
 	}
-	if !versionIDPattern.MatchString(version) {
-		return xerrors.Wrap(errRecord, "版 ID の形が公開の出力の形に合いません")
+	if err := printSummaries(out, lines); err != nil {
+		return err
 	}
-
-	printSummaries(out, lines)
-	fmt.Fprintf(out, "manifest_digest=%s\n", digestOf(body))
-	fmt.Fprintf(out, "manifest_version_id=%s\n", version)
+	if _, err := fmt.Fprintf(out, "manifest_digest=%s\nmanifest_version_id=%s\n", digestOf(body), version); err != nil {
+		return xerrors.Wrap(errOutput, "manifest の digest と版 ID を出せません")
+	}
 
 	return nil
 }
 
-// printSummaries は、各行の公開してよい要約を出し、publicdiag の文法に合わない要約は伏せて数だけを出します。
-func printSummaries(out io.Writer, lines []manifestLine) {
+// printSummaries は、各行の公開してよい要約を出し、publicdiag の文法に合わない要約は伏せて数だけを出します。書けなければ
+// errOutput です。
+func printSummaries(out io.Writer, lines []manifestLine) error {
 	masked := 0
 	for _, l := range lines {
 		if !publicdiag.Valid(l.PublicSummary) {
@@ -244,9 +274,15 @@ func printSummaries(out io.Writer, lines []manifestLine) {
 
 			continue
 		}
-		fmt.Fprintln(out, l.PublicSummary)
+		if _, err := fmt.Fprintln(out, l.PublicSummary); err != nil {
+			return xerrors.Wrap(errOutput, "要約を出せません")
+		}
 	}
 	if masked > 0 {
-		fmt.Fprintf(out, "伏せた要約: %d\n", masked)
+		if _, err := fmt.Fprintf(out, "伏せた要約: %d\n", masked); err != nil {
+			return xerrors.Wrap(errOutput, "要約を出せません")
+		}
 	}
+
+	return nil
 }
