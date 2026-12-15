@@ -296,6 +296,19 @@ func Test_checkTree(t *testing.T) {
 			})
 		}
 
+		t.Run("入れ子の文書のパッケージのシンボルは、スキルのディレクトリから判定し直さない", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/skills/commit/SKILL.md":                      "`make md-lint`\n",
+				".claude/skills/commit/references/a.md":               "`scripts/localpkg.Export`\n",
+				".claude/skills/commit/references/scripts/localpkg/x": "",
+				"scripts/.keep": "",
+			})
+			findings, _, _, err := checkTree(root, claudeTree, skills, map[string]bool{"scripts": true, ".claude": true}, targets)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+		})
+
 		// 環境ごとに索引を分ける。Claude Code の側は `$` をスキルの参照として読まない。
 		t.Run("Claude Code の側は $ をスキルの参照として数えない", func(t *testing.T) {
 			t.Parallel()
@@ -1616,6 +1629,35 @@ func Test_skillDir(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, tt.want, skillDir(tt.skillsDir, tt.doc))
+		})
+	}
+}
+
+func Test_headOnlyIn(t *testing.T) {
+	t.Parallel()
+
+	root := fixture(t, map[string]string{
+		"docs/a.md":                             "",
+		".claude/skills/commit/references/b.md": "",
+		".claude/skills/commit/prompts/c.md":    "",
+	})
+	const dir, home = ".claude/skills/commit/references", ".claude/skills/commit"
+	roots := map[string]bool{"docs": true, ".claude": true}
+
+	tests := map[string]struct {
+		span string
+		want bool
+	}{
+		"スキルのディレクトリにだけ在る先頭は真": {span: "prompts/c.md", want: true},
+		"./ を外して先頭を読む":        {span: "./prompts/c.md", want: true},
+		"リポジトリ直下に在る先頭は偽":      {span: "docs/a.md", want: false},
+		"参照元の隣に在る先頭は偽":        {span: "b.md/x", want: false},
+		"どこにも無い先頭は偽":          {span: "no-such/x.md", want: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, headOnlyIn(tt.span, roots, root, dir, home))
 		})
 	}
 }

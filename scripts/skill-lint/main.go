@@ -333,7 +333,7 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 				path, ok := asRepoPath(span, e.roots, base, e.root)
 				// references/ などの入れ子の文書は、スキルのディレクトリから見たパスでも書く。
 				// 隣で解決しないものをパスでないとして外すと、壊れた参照が黙って通る。
-				if !ok && home != "" && home != dir {
+				if !ok && home != "" && home != dir && headOnlyIn(span, e.roots, e.root, dir, home) {
 					base = home
 					path, ok = asRepoPath(span, e.roots, base, e.root)
 				}
@@ -372,6 +372,15 @@ func skillDir(skillsDir, doc string) string {
 		return ""
 	}
 	return skillsDir + "/" + name
+}
+
+// headOnlyIn は、span の先頭セグメントがリポジトリ直下にも参照元の隣にも無く、home にだけ在るかを返します。
+//
+// asRepoPath が false を返すのは、先頭が見つからないときだけでなく、パスでない（パッケージのシンボルなど）と
+// 判定したときでもある。後者を home から判定し直すと、外したはずの記述が違反になる。
+func headOnlyIn(span string, roots map[string]bool, root, dir, home string) bool {
+	head, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(span), "./"), "/")
+	return !roots[head] && !existsIn(filepath.Join(root, dir), head) && existsIn(filepath.Join(root, home), head)
 }
 
 // docFile は、実在を確かめた `.md` のパスを root からの相対パスへ解決します。glob・プレースホルダ・
