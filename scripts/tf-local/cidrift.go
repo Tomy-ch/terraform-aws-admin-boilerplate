@@ -401,7 +401,7 @@ type resourceDrift struct {
 // driftItems は、plan の JSON の resource_drift（前回の state と、refresh した実態の差）を項目にします。update の
 // 項目のうち、変わった最上位の属性が1つ以上あり、そのすべてが owned の組（resource type と属性）であるものだけを外す。
 // 削除（after が null）・置換・作成と、変わった属性を読めない update は外さない。no-op は変化ではないので数えない。
-// role の写しの古さ（roleCopyStale）も外す（ADR-0601 決定12）。値は比べるだけで項目に入れない。
+// update は、role の写しの古さ（roleCopyStale、ADR-0601 決定12）のときも外す。値は比べるだけで項目に入れない。
 func driftItems(data []byte, owned ownedattrs.Set) ([]driftItem, error) {
 	var p struct {
 		FormatVersion string          `json:"format_version"`
@@ -471,20 +471,19 @@ type driftStateModule struct {
 	ChildModules []driftStateModule `json:"child_modules"`
 }
 
-// roleKey は、module の address（root は空）と role の名前の組です。
+// roleKey の Module は、root module では空です。
 type roleKey struct {
 	Module string
 	Role   string
 }
 
-// roleChildSet は、1つの role の inline policy（名前から正規化した本文）と付与の ARN です。
+// roleChildSet は、1つの role の inline policy（名前ごとの、正規化した本文）と付与の ARN です。
 type roleChildSet struct {
 	Inline   map[string]string
 	Attached map[string]bool
 }
 
-// roleChildren は、refresh した state の role と、その子（inline policy と付与）を module ごとに集めたものです。
-// Roles は module と名前ごとの role の数、Broken は読めない子を持つ module。
+// roleChildren の Roles は module と名前ごとの role の数、Broken は読めない子を持つ module です。
 type roleChildren struct {
 	Sets   map[roleKey]*roleChildSet
 	Roles  map[roleKey]int
@@ -521,7 +520,7 @@ func collectRoleChildren(m driftStateModule) roleChildren {
 	return out
 }
 
-// at は、組 k の集合を返します。無ければ空の集合を作ります。
+// at は、組 k の集合を返し、無ければ空の集合を作ります。Sets は初期化しておく。
 func (c roleChildren) at(k roleKey) *roleChildSet {
 	if c.Sets[k] == nil {
 		c.Sets[k] = &roleChildSet{Inline: map[string]string{}, Attached: map[string]bool{}}
@@ -530,7 +529,8 @@ func (c roleChildren) at(k roleKey) *roleChildSet {
 	return c.Sets[k]
 }
 
-// add は、type typ の子の値 v を集合へ足します。名前・本文・ARN を読めないか、inline policy の名前が重複すれば false を返す。
+// add は、子の値 v を集合へ足します。typ は inlinePolicyType か attachmentType。名前・本文・ARN を読めないか、inline policy の
+// 名前が重複すれば false を返す。
 func (s *roleChildSet) add(typ string, v map[string]any) bool {
 	if typ == attachmentType {
 		arn, ok := v["policy_arn"].(string)
@@ -551,11 +551,11 @@ func (s *roleChildSet) add(typ string, v map[string]any) bool {
 	return true
 }
 
-// roleCopyStale は、drift の r が、role（aws_iam_role）の inline_policy と managed_policy_arns だけの update で、変わった
-// それぞれについて、refresh した値が同じ module の同じ名前の role の子の集合にちょうど一致し、前回の値のどの要素もその
-// 集合に在るかを返します。そのとき差は Terraform 自身の写しの古さで、実態の変化は子の resource の側の差に残る（ADR-0601
-// 決定12）。前回の値にだけ在る子の無い要素は、Terraform の外での削除でありうるので外さない。module に読めない子が在るか、
-// 同じ名前の role が2つ以上在れば外さない。
+// roleCopyStale は、update の項目 r（変わった最上位の属性 attrs）が、role（aws_iam_role）の写しの古さかを返します
+// （ADR-0601 決定12）。変わった属性は inline_policy と managed_policy_arns に限り、それぞれ refresh した値が同じ module の
+// 同じ名前の role の子の集合（inline policy は名前と本文、付与は ARN）にちょうど一致し、前回の値の inline policy の名前と
+// 付与の ARN がどれもその集合に在ることを求める。前回にだけ在る名前と ARN は Terraform の外での削除でありうるので外さない。
+// module に読めない子が在るか、同じ名前の role が2つ以上在れば外さない。
 func roleCopyStale(r resourceDrift, attrs []string, children roleChildren) bool {
 	if r.Mode != "managed" || r.Type != roleType || len(attrs) == 0 {
 		return false
@@ -592,7 +592,6 @@ func roleCopyStale(r resourceDrift, attrs []string, children roleChildren) bool 
 	return true
 }
 
-// subsetOf は、a の key がどれも b に在るかを返します。
 func subsetOf[V1, V2 any](a map[string]V1, b map[string]V2) bool {
 	for k := range a {
 		if _, ok := b[k]; !ok {

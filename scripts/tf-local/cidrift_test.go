@@ -38,17 +38,15 @@ func drifted(address, typ, actions, before, after string) string {
 	return `{"address":"` + address + `","type":"` + typ + `","change":{"actions":[` + actions + `],"before":` + before + `,"after":` + after + `}}`
 }
 
-// hbModule は、role を置く入れ子の module の address。
 const hbModule = "module.ops.module.hb"
 
-// roleDriftPlan は、resource_drift の drift と、refresh した state の root と hbModule の resource（JSON の配列の中身）を
-// 持つ plan を組む。
+// roleDriftPlan の各引数は、角括弧を省いた JSON の要素の並び（空なら空文字）。
 func roleDriftPlan(drift, root, hb string) string {
 	return `{"format_version":"1.2","resource_drift":[` + drift + `],"prior_state":{"values":{"root_module":{"resources":[` + root +
 		`],"child_modules":[{"address":"module.ops","child_modules":[{"address":"` + hbModule + `","resources":[` + hb + `]}]}]}}}}`
 }
 
-// roleDrift は、module（root は空）の role の update の drift。before と after は JSON の object。
+// roleDrift の module は root なら空。before と after は JSON の object。
 func roleDrift(module, before, after string) string {
 	address := "aws_iam_role.this"
 	if module != "" {
@@ -58,22 +56,20 @@ func roleDrift(module, before, after string) string {
 		before + `,"after":` + after + `}}`
 }
 
-// roleRes は、名前 name の管理下の role の state。
 func roleRes(name string) string {
 	return `{"mode":"managed","type":"aws_iam_role","values":{"name":"` + name + `"}}`
 }
 
-// inlineChild は、role の inline policy の state。policy は JSON の文字列の中身（引用符を escape したもの）。
+// inlineChild の policy は、JSON の文字列の中に置けるよう escape した本文（外側の引用符を付けない）。
 func inlineChild(role, name, policy string) string {
 	return `{"mode":"managed","type":"aws_iam_role_policy","values":{"role":"` + role + `","name":"` + name + `","policy":"` + policy + `"}}`
 }
 
-// attachChild は、role への付与の state。
 func attachChild(role, arn string) string {
 	return `{"mode":"managed","type":"aws_iam_role_policy_attachment","values":{"role":"` + role + `","policy_arn":"` + arn + `"}}`
 }
 
-// roleState は、名前 r の role の inline_policy と managed_policy_arns の値（JSON）を持つ object。
+// roleState の inline と arns は、JSON の値をそのまま渡す。
 func roleState(name, inline, arns string) string {
 	return `{"name":"` + name + `","inline_policy":` + inline + `,"managed_policy_arns":` + arns + `}`
 }
