@@ -22,7 +22,8 @@ import (
 const (
 	testRepo   = "o/r"
 	testRepoID = int64(7)
-	testBase   = "https://api.test/repos/o/r"
+	testRoot   = "https://api.test"
+	testBase   = testRoot + "/repos/o/r"
 	headSHA    = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	otherSHA   = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
 	identityEn = "sandbox-apply-identity"
@@ -228,7 +229,7 @@ func (s *scenario) getter() *fakeGetter {
 
 func (s *scenario) verify(t *testing.T) (outcome, error) {
 	t.Helper()
-	return verify(api{g: s.getter(), base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
+	return verify(api{g: s.getter(), root: testRoot, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
 }
 
 func Test_parseNext(t *testing.T) {
@@ -260,6 +261,22 @@ func Test_httpGetter_get(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "[1]", string(body))
 		assert.Equal(t, "https://x/2", next)
+	})
+	t.Run("改名の前の名前の転送を、token を付けたまま追う", func(t *testing.T) {
+		t.Parallel()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "Bearer tok", r.Header.Get("Authorization"))
+			if r.URL.Path == "/repos/o/old" {
+				http.Redirect(w, r, "/repositories/7", http.StatusMovedPermanently)
+				return
+			}
+			assert.Equal(t, "/repositories/7", r.URL.Path)
+			_, _ = w.Write([]byte(`{"id":7}`))
+		}))
+		t.Cleanup(srv.Close)
+		body, _, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL + "/repos/o/old")
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"id":7}`, string(body))
 	})
 	t.Run("200 でなければ errAPI", func(t *testing.T) {
 		t.Parallel()
@@ -642,8 +659,37 @@ func Test_verify(t *testing.T) {
 		t.Parallel()
 		s := newScenario()
 		s.extra[testBase+"/deployments/501/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/x/y/actions/runs/100/job/1001"}}}
+		s.extra[testRoot+"/repos/x/y"] = page{body: repoRef{ID: testRepoID + 1}}
 		_, err := s.verify(t)
 		require.ErrorIs(t, err, errRecord)
+	})
+	t.Run("status の log_url が改名の前の名前でも、id が同じリポジトリなら成功元を特定する", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		s.extra[testBase+"/deployments/501/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/o/old/actions/runs/100/job/1001"}}}
+		s.extra[testRoot+"/repos/o/old"] = page{body: repoRef{ID: testRepoID}}
+		got, err := s.verify(t)
+		require.NoError(t, err)
+		assert.True(t, got.found)
+		assert.Equal(t, int64(1001), got.src.identity)
+	})
+	t.Run("status の log_url の名前の id を読めなければ errAPI", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		s.extra[testBase+"/deployments/501/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/o/old/actions/runs/100/job/1001"}}}
+		_, err := s.verify(t)
+		require.ErrorIs(t, err, errAPI)
+	})
+	t.Run("status の log_url の名前が文法の外なら、読まずに errRecord", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		s.extra[testBase+"/deployments/501/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/o/r%3F/actions/runs/100/job/1001"}}}
+		g := s.getter()
+		_, err := verify(api{g: g, root: testRoot, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
+		require.ErrorIs(t, err, errRecord)
+		for u := range g.calls {
+			assert.NotContains(t, u, testRoot+"/repos/o/r%3F")
+		}
 	})
 	t.Run("status が別々の job を指せば errRecord", func(t *testing.T) {
 		t.Parallel()
@@ -714,7 +760,7 @@ func Test_verify(t *testing.T) {
 		g.pages[second] = page{body: []deployment{s.identity[0].dep}}
 		g.pages[testBase+"/deployments/601/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/o/r/actions/runs/200/job/2001"}}}
 		g.pages[testBase+"/actions/jobs/2001"] = page{body: refused.job}
-		got, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
+		got, err := verify(api{g: g, root: testRoot, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
 		require.NoError(t, err)
 		assert.True(t, got.found)
 		assert.Equal(t, 1, g.calls[second])
@@ -728,7 +774,7 @@ func Test_verify(t *testing.T) {
 		g.pages[first] = page{body: []deployment{refused.dep}, next: first + "&page=2"}
 		g.pages[testBase+"/deployments/601/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/o/r/actions/runs/200/job/2001"}}}
 		g.pages[testBase+"/actions/jobs/2001"] = page{body: refused.job}
-		_, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
+		_, err := verify(api{g: g, root: testRoot, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
 		require.ErrorIs(t, err, errAPI)
 	})
 	t.Run("最新の開始より30時間以上前に作られた deployment は読まない", func(t *testing.T) {
@@ -742,7 +788,7 @@ func Test_verify(t *testing.T) {
 		oldest.dep.CreatedAt = at(1).Add(-31 * time.Hour)
 		s.identity = append(s.identity, older, oldest)
 		g := s.getter()
-		got, err := verify(api{g: g, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
+		got, err := verify(api{g: g, root: testRoot, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
 		require.NoError(t, err)
 		assert.True(t, got.found)
 		assert.Equal(t, 1, g.calls[testBase+"/actions/jobs/800"])
@@ -905,6 +951,48 @@ func Test_deploymentJob(t *testing.T) {
 		_, err := deploymentJob(api{g: s.getter(), base: testBase}, input{repo: testRepo}, s.identity[0].dep, identityEn, identity)
 		require.ErrorIs(t, err, errRecord)
 	})
+}
+
+func Test_api_sameRepo(t *testing.T) {
+	t.Parallel()
+
+	in := input{repo: testRepo, repoID: testRepoID}
+	cases := map[string]struct {
+		name  string
+		pages map[string]page
+		root  string
+		want  bool
+		err   error
+		calls int
+	}{
+		"今の名前なら読まずに同じ":            {name: "o/r", root: testRoot, want: true},
+		"大文字小文字だけ違う名前も読まずに同じ":     {name: "O/R", root: testRoot, want: true},
+		"改名の前の名前で id が同じなら同じ":     {name: "o/old", root: testRoot, pages: map[string]page{testRoot + "/repos/o/old": {body: repoRef{ID: testRepoID}}}, want: true, calls: 1},
+		"別の名前で id が違えば別":          {name: "x/y", root: testRoot, pages: map[string]page{testRoot + "/repos/x/y": {body: repoRef{ID: testRepoID + 1}}}, want: false, calls: 1},
+		"id が0なら errAPI":          {name: "x/y", root: testRoot, pages: map[string]page{testRoot + "/repos/x/y": {raw: `{"id":0}`}}, err: errAPI, calls: 1},
+		"読めなければ errAPI":           {name: "x/y", root: testRoot, err: errAPI, calls: 1},
+		"REST の根が無ければ読まずに errAPI": {name: "x/y", err: errAPI},
+		"名前が .. なら読まずに別":          {name: "o/..", root: testRoot, want: false},
+		"名前が . なら読まずに別":           {name: "o/.", root: testRoot, want: false},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			g := &fakeGetter{pages: c.pages}
+			got, err := api{g: g, root: c.root, base: testBase}.sameRepo(in, c.name)
+			if c.err != nil {
+				require.ErrorIs(t, err, c.err)
+			} else {
+				require.NoError(t, err)
+				assert.Equal(t, c.want, got)
+			}
+			total := 0
+			for _, n := range g.calls {
+				total += n
+			}
+			assert.Equal(t, c.calls, total)
+		})
+	}
 }
 
 func Test_sourceJobs(t *testing.T) {
