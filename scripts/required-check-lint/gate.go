@@ -738,6 +738,19 @@ func notifyFailureFindings(file string, j wfJob, wantIDs []string) []lintreport.
 			add(nk.Line, "の needs: は %s* の job ちょうど %d 件にします（実際: %d 件）", checksdecl.CallerPrefix, len(wantIDs), len(needs))
 		}
 	}
+	// notify.yaml は、失敗のモードの入力が無いと配送の前に落ちる。定期の成功の run では、それに気づけない。
+	if wk, wv := j.get("with"); wk == nil {
+		add(j.line, "に with: がありません。`failed-job` を渡します")
+	} else {
+		if fk, fv := lookup(wv, "failed-job"); fk == nil || fv.Kind != yaml.ScalarNode || strings.TrimSpace(fv.Value) == "" {
+			add(wk.Line, "の with: に、空でない `failed-job` を渡します")
+		}
+		for _, other := range []string{"detected", "succeeded-job"} {
+			if ok, _ := lookup(wv, other); ok != nil {
+				add(ok.Line, "の with: に `%s` を渡せません。失敗のモードだけを使います", other)
+			}
+		}
+	}
 	k, v := j.get("if")
 	switch {
 	case k == nil:
@@ -751,8 +764,13 @@ func notifyFailureFindings(file string, j wfJob, wantIDs []string) []lintreport.
 // scheduledTriggerFindings は、定期の検証の workflow の起動のイベントを検査します。
 func scheduledTriggerFindings(d wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
-	if _, ok := d.event("schedule"); !ok {
+	if e, ok := d.event("schedule"); !ok {
 		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: scheduledVerifyFile + " に schedule トリガーがありません"})
+	} else if !dailySchedule(e.value) {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: e.line, Message: scheduledVerifyFile + " の schedule は、1日1回の cron（`- cron: '<分> <時> * * *'`）をちょうど1つにします"})
+	}
+	if _, ok := d.event("workflow_dispatch"); !ok {
+		findings = append(findings, lintreport.Finding{File: d.file, Line: 1, Message: scheduledVerifyFile + " に workflow_dispatch トリガーがありません。手で走らせ直せません"})
 	}
 	for _, e := range d.events {
 		if e.name != "schedule" && e.name != "workflow_dispatch" {
@@ -763,6 +781,20 @@ func scheduledTriggerFindings(d wfDoc) []lintreport.Finding {
 		}
 	}
 	return findings
+}
+
+var dailyCron = regexp.MustCompile(`^[0-9]{1,2} [0-9]{1,2} \* \* \*$`)
+
+// dailySchedule は、schedule の値が、cron だけを持つ要素ちょうど1つで、その cron が1日1回かを返します。
+func dailySchedule(v *yaml.Node) bool {
+	if v == nil || v.Kind != yaml.SequenceNode || len(v.Content) != 1 {
+		return false
+	}
+	item := v.Content[0]
+	if item.Kind != yaml.MappingNode || len(item.Content) != 2 || item.Content[0].Value != "cron" {
+		return false
+	}
+	return item.Content[1].Kind == yaml.ScalarNode && dailyCron.MatchString(item.Content[1].Value)
 }
 
 // typesFindings は、workflow d の pull_request の types が types をすべて含むことを検査します。types を置かないと

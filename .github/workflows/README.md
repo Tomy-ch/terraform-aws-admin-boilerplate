@@ -12,7 +12,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | --- | --- | --- |
 | Pull Request の gate | 線と env を持たないデプロイブランチ宛の Pull Request | `pr-gate.yaml` が、その Pull Request で走るべき検査を呼び、lint / テスト / 宣言と実体のずれで merge を止める |
 | 線の検証 | 線への push | `line-verify.yaml` が、木だけで決まる検査を path で絞らずにすべて走らせる。デプロイブランチへの昇格はその成功を待つ |
-| 定期の検証 | 毎日 | `scheduled-verify.yaml` が、線の検証と同じ検査をデフォルトブランチの先頭に走らせる（ADR-0401 決定8 の定期実行の行）。何も止めず、失敗を保守の系統へ通知する |
+| 定期の検証 | 毎日（と手動の起動） | `scheduled-verify.yaml` が、線の検証と同じ検査を、schedule ではデフォルトブランチの先頭に、手動の起動では選んだ ref に走らせる（ADR-0401 決定8 の定期実行の行）。何も止めず、失敗を保守の系統へ通知する |
 | デプロイブランチへの経路 | env を持つデプロイブランチ宛の Pull Request | 宛先ごとの `deploy-gate-<env>.yaml` が、デプロイブランチへ入る commit の出所と、その宛先の env の plan を報告する。`deploy-gate.yaml` は、すべての宛先に共通の検査（`call-trivy-release-gate`）を持つ |
 | 供給網のクールダウン | Pull Request（gate が呼ぶ）と週次 | 公開直後のバージョンの採用を窓で止め、バイパスの期限を回収する |
 | 走査 | Pull Request（gate が呼ぶ）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
@@ -85,7 +85,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 - `line-verify.yaml` は push だけで起動し、push を path で絞らない。job の id `line-gate` はこの workflow の外に
   置かない —— skip された job の check は、同じ commit の同じ名前の required の context を成功として満たす
 
-`scheduled-verify.yaml` は、毎日の schedule（と手動の起動）で、デフォルトブランチの先頭に `line-verify.yaml` と
+`scheduled-verify.yaml` は、毎日の schedule でデフォルトブランチの先頭に、手動の起動では選んだ ref に、`line-verify.yaml` と
 同じ検査を呼ぶ（ADR-0401 決定8 の定期実行の行）。線が動かない日も、runner のイメージの更新のような木の外の変化で
 検査が壊れたことを、次の Pull Request が塞ぐ前に知るためである。判定の job（`line-gate`）は持たない。定期の run の
 check-run を、昇格が待つ `line-gate` の context に混ぜないためである。`make required-check-lint` が、schedule を

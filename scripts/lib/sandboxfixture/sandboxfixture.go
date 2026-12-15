@@ -657,6 +657,8 @@ jobs:
     needs: [call-gates]
     if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
     uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: scheduled-verify
 `,
 	".github/workflows/deploy-gate-admin.yaml": `name: Deploy Gate (admin)
 
