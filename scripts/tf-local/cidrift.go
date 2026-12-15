@@ -477,47 +477,41 @@ type roleKey struct {
 	Role   string
 }
 
-// roleChildSet は、1つの role の inline policy（名前から正規化した本文）と付与の ARN です。Broken は、読めない形の子が
-// あったことで、そのとき写しの古さとは決めない。
+// roleChildSet は、1つの role の inline policy（名前から正規化した本文）と付与の ARN です。
 type roleChildSet struct {
 	Inline   map[string]string
 	Attached map[string]bool
-	Broken   bool
 }
 
-type roleChildren map[roleKey]*roleChildSet
+// roleChildren は、refresh した state の role と、その子（inline policy と付与）を module ごとに集めたものです。
+// Roles は module と名前ごとの role の数、Broken は読めない子か、同じ module の role に当たらない子を持つ module。
+type roleChildren struct {
+	Sets   map[roleKey]*roleChildSet
+	Roles  map[roleKey]int
+	Broken map[string]bool
+}
 
-// collectRoleChildren は、refresh した state（plan の prior_state）の、管理下の inline policy と付与を、module と role の
-// 名前ごとに集めます。
+// collectRoleChildren は、refresh した state（plan の prior_state）の管理下の role と、その inline policy と付与を集めます。
 func collectRoleChildren(m driftStateModule) roleChildren {
-	out := roleChildren{}
+	out := roleChildren{Sets: map[roleKey]*roleChildSet{}, Roles: map[roleKey]int{}, Broken: map[string]bool{}}
 	var walk func(m driftStateModule)
 	walk = func(m driftStateModule) {
+		for _, r := range m.Resources {
+			if r.Mode != "managed" || r.Type != roleType {
+				continue
+			}
+			name, _ := r.Values["name"].(string)
+			out.Roles[roleKey{Module: m.Address, Role: name}]++
+		}
 		for _, r := range m.Resources {
 			if r.Mode != "managed" || (r.Type != inlinePolicyType && r.Type != attachmentType) {
 				continue
 			}
 			role, _ := r.Values["role"].(string)
-			set := out.at(roleKey{Module: m.Address, Role: role})
-			if role == "" {
-				set.Broken = true
-				continue
+			k := roleKey{Module: m.Address, Role: role}
+			if role == "" || out.Roles[k] == 0 || !out.at(k).add(r.Type, r.Values) {
+				out.Broken[m.Address] = true
 			}
-			if r.Type == attachmentType {
-				arn, ok := r.Values["policy_arn"].(string)
-				if !ok || arn == "" {
-					set.Broken = true
-				}
-				set.Attached[arn] = true
-				continue
-			}
-			name, okName := r.Values["name"].(string)
-			doc, okDoc := r.Values["policy"].(string)
-			if _, dup := set.Inline[name]; !okName || !okDoc || name == "" || dup || !retryJSONObject(doc) {
-				set.Broken = true
-				continue
-			}
-			set.Inline[name] = canonicalJSON(doc)
 		}
 		for _, c := range m.ChildModules {
 			walk(c)
@@ -528,18 +522,41 @@ func collectRoleChildren(m driftStateModule) roleChildren {
 	return out
 }
 
+// at は、組 k の集合を返します。無ければ空の集合を作ります。
 func (c roleChildren) at(k roleKey) *roleChildSet {
-	if c[k] == nil {
-		c[k] = &roleChildSet{Inline: map[string]string{}, Attached: map[string]bool{}}
+	if c.Sets[k] == nil {
+		c.Sets[k] = &roleChildSet{Inline: map[string]string{}, Attached: map[string]bool{}}
 	}
 
-	return c[k]
+	return c.Sets[k]
+}
+
+// add は、type typ の子の値 v を集合へ足します。名前・本文・ARN を読めないか、inline policy の名前が重複すれば false を返す。
+func (s *roleChildSet) add(typ string, v map[string]any) bool {
+	if typ == attachmentType {
+		arn, ok := v["policy_arn"].(string)
+		if !ok || arn == "" {
+			return false
+		}
+		s.Attached[arn] = true
+
+		return true
+	}
+	name, okName := v["name"].(string)
+	doc, okDoc := v["policy"].(string)
+	if _, dup := s.Inline[name]; !okName || !okDoc || name == "" || dup || !retryJSONObject(doc) {
+		return false
+	}
+	s.Inline[name] = canonicalJSON(doc)
+
+	return true
 }
 
 // roleCopyStale は、drift の r が、role（aws_iam_role）の inline_policy と managed_policy_arns だけの update で、変わった
-// それぞれの refresh した値が、同じ module の同じ名前の role の inline policy と付与の集合（children）にちょうど一致するか
-// を返します。一致すれば、Terraform 自身の写しが古いだけの差である（ADR-0601 決定12）。実態の変化は子の resource の側の
-// 差に残る。
+// それぞれについて、refresh した値が同じ module の同じ名前の role の子の集合にちょうど一致し、前回の値のどの要素もその
+// 集合に在るかを返します。そのとき差は Terraform 自身の写しの古さで、実態の変化は子の resource の側の差に残る（ADR-0601
+// 決定12）。前回の値にだけ在る子の無い要素は、Terraform の外での削除でありうるので外さない。module に読めない子か、
+// 同じ名前の role が2つ以上在れば外さない。
 func roleCopyStale(r resourceDrift, attrs []string, children roleChildren) bool {
 	if r.Mode != "managed" || r.Type != roleType || len(attrs) == 0 {
 		return false
@@ -549,26 +566,37 @@ func roleCopyStale(r resourceDrift, attrs []string, children roleChildren) bool 
 		return false
 	}
 	role, _ := after["name"].(string)
-	if role == "" || before["name"] != role {
+	k := roleKey{Module: r.ModuleAddress, Role: role}
+	if role == "" || before["name"] != role || children.Roles[k] != 1 || children.Broken[r.ModuleAddress] || children.Sets[k] == nil {
 		return false
 	}
-	set := children[roleKey{Module: r.ModuleAddress, Role: role}]
-	if set == nil || set.Broken {
-		return false
-	}
+	set := children.Sets[k]
 	for _, a := range attrs {
 		switch a {
 		case "inline_policy":
+			was, okWas := retryInlineEntries(before[a])
 			got, ok := retryInlineEntries(after[a])
-			if !ok || !maps.Equal(got, set.Inline) {
+			if !okWas || !ok || !maps.Equal(got, set.Inline) || !subsetOf(was, set.Inline) {
 				return false
 			}
 		case "managed_policy_arns":
+			was, okWas := retryStringSet(before[a])
 			got, ok := retryStringSet(after[a])
-			if !ok || !maps.Equal(got, set.Attached) {
+			if !okWas || !ok || !maps.Equal(got, set.Attached) || !subsetOf(was, set.Attached) {
 				return false
 			}
 		default:
+			return false
+		}
+	}
+
+	return true
+}
+
+// subsetOf は、a の key がどれも b に在るかを返します。
+func subsetOf[V1, V2 any](a map[string]V1, b map[string]V2) bool {
+	for k := range a {
+		if _, ok := b[k]; !ok {
 			return false
 		}
 	}

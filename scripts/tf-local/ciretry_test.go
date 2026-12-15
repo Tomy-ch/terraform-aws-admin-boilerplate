@@ -3634,6 +3634,8 @@ func Test_canonicalJSON(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, canonicalJSON(`{"b":1,"a":[2]}`), canonicalJSON("{ \"a\": [2],\n \"b\": 1 }"))
 	assert.Equal(t, "{", canonicalJSON("{"))
+	assert.NotEqual(t, canonicalJSON(`{"n":9007199254740992}`), canonicalJSON(`{"n":9007199254740993}`))
+	assert.Equal(t, `{"n":1}{}`, canonicalJSON(`{"n":1}{}`))
 }
 
 func Test_retryRoleARN(t *testing.T) {
