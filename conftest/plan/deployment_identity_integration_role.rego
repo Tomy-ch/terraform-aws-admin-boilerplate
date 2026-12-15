@@ -99,6 +99,12 @@ page_allows := [s | some pg in pages; some s in page_statements(pg.address); s.E
 # 届く範囲（04）と boundary の条件（05）は、inline policy と頁の Allow のすべてに掛ける。
 allows := array.concat(inline_allows, page_allows)
 
+# 04 の例外を置き場に結ぶため、Allow を置き場（inline policy は page が null、頁はその宣言）と組で持つ。
+located_allows := array.concat(
+	[{"page": null, "statement": s} | some s in inline_allows],
+	[{"page": pg, "statement": s} | some pg in pages; some s in page_statements(pg.address); s.Effect == "Allow"],
+)
+
 actions(s) := lib.as_array(object.get(s, "Action", []))
 
 resources(s) := lib.as_array(object.get(s, "Resource", []))
@@ -235,7 +241,7 @@ custom_bus_denied if {
 	resources(s) == [custom_bus_rules]
 }
 
-# inline policy の Deny は、決定23 の Deny の一覧（掃除の role と共有する常駐の Deny と、検証の role にだけ置く2つ）の
+# inline policy の Deny は、決定23 の Deny の一覧（掃除の role と共有する、常駐と path つきの IAM を守る Deny と、検証の role にだけ置く3つ）の
 # どれかと、文の中身で同じでなければならない。一覧の外の Deny は、Sid や Resource の形に依らず、複製の作成や破棄を拒みうる。
 # 掃除の role の 01 も resident_denials_in を読む。
 resident_denials_in(p, a, proj) := [
@@ -243,6 +249,7 @@ resident_denials_in(p, a, proj) := [
 	{"Effect": "Deny", "Action": key_actions, "Resource": sprintf("arn:%s:kms:*:%s:key/*", [p, a]), "Condition": {"ForAnyValue:StringLike": {"kms:ResourceAliases": sprintf("alias/%s-*", [proj])}}},
 	{"Effect": "Deny", "Action": alias_actions, "Resource": sprintf("arn:%s:kms:*:%s:alias/%s-*", [p, a, proj])},
 	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:iam::%s:role/%s-*", [p, a, proj]), sprintf("arn:%s:iam::%s:policy/%s-*", [p, a, proj])]},
+	{"Effect": "Deny", "NotAction": "iam:GetRole", "Resource": [sprintf("arn:%s:iam::%s:role/*/*", [p, a]), sprintf("arn:%s:iam::%s:policy/*/*", [p, a])]},
 	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:logs:*:%s:%s:%s-*", [p, a, t, proj]) | some t in ["log-group", "delivery-source", "delivery-destination"]]},
 	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:cloudwatch:*:%s:alarm:%s-*", [p, a, proj])},
 	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:cloudtrail:*:%s:trail/%s-*", [p, a, proj])},
@@ -262,6 +269,7 @@ resident_denials_in(p, a, proj) := [
 
 integration_only_denials := [
 	{"Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}},
+	{"Effect": "Deny", "Action": "kms:CreateKey", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ops_regions}}},
 	{"Effect": "Deny", "Action": "*", "Resource": custom_bus_rules},
 ]
 
@@ -549,6 +557,29 @@ alarm_listing(s) if {
 	resources(s) == [alarm_listing_arn]
 }
 
+# 複製の schedule group の中のすべての schedule への削除の文（決定23 の ops-notification の複製の Scheduler の項）。この文の
+# Resource は常駐の名前の子にも当たりうるが、決定23 で許容したこの1文だけを検出の対象から外す。置き場は ops-notification の
+# 頁の1枚目の Sid DeleteOpsReplicaGroupSchedules（その頁にちょうど1つ）に限り、Action・Resource の集合（partition の分岐どおり。
+# 順序を問わず、重複を許さない）・Condition の全体を完全一致で照らす。許容の理由と撤回条件の正本は、決定23 の同じ項と、検証方法の PLAN-INTEG-04 の行である。
+ops_group_schedules_arns := ops_arns(
+	sprintf("arn:%s:scheduler:%s:%s:schedule/%s*-%s-ops-heartbeat/*", [partition, region, account, usecases["ops-notification"].prefix, cfg.env]),
+	sprintf("arn:%s:scheduler:%s:%s:schedule/%s*-%s-ops-us-east-1/*", [partition, ops_east, account, usecases["ops-notification"].prefix, cfg.env]),
+)
+
+ops_group_schedules_deletion(a) if {
+	a.page.usecase == "ops-notification"
+	a.page.index == 0
+	s := a.statement
+	s.Sid == "DeleteOpsReplicaGroupSchedules"
+	count([x | some x in page_statements(a.page.address); object.get(x, "Sid", "") == s.Sid]) == 1
+	actions(s) == ["scheduler:DeleteSchedule"]
+
+	# Resource は順序を問わず、重複を許さない。
+	count(resources(s)) == count(ops_group_schedules_arns)
+	{r | some r in resources(s)} == {r | some r in ops_group_schedules_arns}
+	s.Condition == resource_tag_condition("ops-notification", usecases["ops-notification"].prefix)
+}
+
 # policies.tf の ListRepositories の文に限って、届くと読まない。
 repository_listing_arn := sprintf("arn:%s:ecr:%s:%s:repository/*", [partition, region, account])
 
@@ -590,9 +621,11 @@ deny contains msg if {
 
 deny contains msg if {
 	is_string(project)
-	some s in allows
+	some a in located_allows
+	s := a.statement
 	not alarm_listing(s)
 	not repository_listing(s)
+	not ops_group_schedules_deletion(a)
 	some r in resources(s)
 	reaches_resident(r)
 	msg := sprintf("[PLAN-INTEG-04] %s: 検証の role の Allow の Resource %s が、常駐の名前（%s-）に届きます", [cfg.policy, r, project])
@@ -1105,6 +1138,15 @@ page_expected("ops-notification", 0, prefix) := {
 		ops_arns(
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-heartbeat/%s-heartbeat", [partition, region, account, name, name]),
 			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-us-east-1/%s-us-east-1", [partition, ops_east, account, name, name]),
+		),
+		resource_tag_condition("ops-notification", prefix),
+	),
+	# group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される。group の資源の tag の対を必須にする（決定23 の Scheduler の項）。
+	statement(
+		["scheduler:DeleteSchedule"],
+		ops_arns(
+			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-heartbeat/*", [partition, region, account, name]),
+			sprintf("arn:%s:scheduler:%s:%s:schedule/%s-us-east-1/*", [partition, ops_east, account, name]),
 		),
 		resource_tag_condition("ops-notification", prefix),
 	),

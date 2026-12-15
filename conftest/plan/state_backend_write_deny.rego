@@ -711,7 +711,7 @@ deny contains msg if {
 
 deny contains msg if {
 	some i in lib.instances
-	some r in key_policies(i) | output_key_policies(i)
+	some r in (key_policies(i) | output_key_policies(i))
 	some s in lib.statements(r.body)
 	s.Effect == "Deny"
 	msg := sprintf("[PLAN-SBW-06] %s%s: %s が Deny の文を持っています。拒否は Bucket Policy に置き、Key Policy には置きません", [lib.instance_tag(i), r.document.path, r.document.address])
@@ -926,7 +926,7 @@ key_role_grants(i, name) := key_arn_grants(i, role_key(i, name))
 
 # role の暗号操作の object は、state の鍵と出力の鍵の和で IAM の S3 の object と突き合わせる。
 key_arn_grants(i, arn) := {{"document": r.document, "statement": s} |
-	some r in key_policies(i) | output_key_policies(i)
+	some r in (key_policies(i) | output_key_policies(i))
 	some s in lib.statements(r.body)
 	s.Effect == "Allow"
 	is_object(s.Principal)
@@ -1003,6 +1003,77 @@ deny contains msg if {
 	iam := iam_objects(i, name, ["s3:putobject"])
 	keys != iam
 	msg := sprintf("[PLAN-SBW-10] %s%s の role %s に Key Policy が kms:GenerateDataKey を許す object %v が、IAM の s3:PutObject の Resource %v と一致しません", [lib.instance_tag(i), name, role_label(i, name), sort(keys), sort(iam)])
+}
+
+# CI の role への文は、modules/kms の S3 経由の文の形に限る（state-backend/ADR-0201 決定9・10）。object の一致（上の規則）だけでは、
+# 同じ文が ReEncrypt や CreateGrant を許すことも、S3 の外のサービスや別の region を経ることも見ない。Action は復号だけか、復号と
+# data key の生成の組で、生成を許す object は上の規則が IAM の s3:PutObject と突き合わせる。
+ci_crypto_action_sets := {{"kms:decrypt"}, {"kms:decrypt", "kms:generatedatakey"}}
+
+ci_key_grants(i, name) := {{"document": r.document, "statement": s} |
+	some r in (key_policies(i) | output_key_policies(i))
+	some s in lib.statements(r.body)
+	s.Effect == "Allow"
+	is_object(s.Principal)
+	some p in lib.as_array(object.get(s.Principal, "AWS", []))
+	p == role_key(i, name)
+}
+
+deny contains msg if {
+	some i in lib.instances
+	some name in key_object_names
+	role_identified(i, name)
+	some g in ci_key_grants(i, name)
+	not ci_actions_exact(g.statement)
+	msg := sprintf("[PLAN-SBW-10] %s%s: %s の %s の role への文の Action %v が、kms:Decrypt だけか kms:Decrypt と kms:GenerateDataKey の2つではありません（NotAction は受けません）", [lib.instance_tag(i), g.document.path, g.document.address, name, object.get(g.statement, "Action", null)])
+}
+
+# 文字列でない要素と NotAction のキー（値に依らない）は、正規化の前に落とす。
+ci_actions_exact(s) if {
+	not "NotAction" in object.keys(s)
+	every x in lib.as_array(object.get(s, "Action", [])) {
+		is_string(x)
+	}
+	{a | some a in lib.lower_all(object.get(s, "Action", []))} in ci_crypto_action_sets
+}
+
+# 経由の region は state の鍵の ARN から読み、作成の plan で ARN が決まらなければ state Bucket の名前（account regional namespace
+# の <名前>-<account>-<region>-an）から読む。作成の plan の role の ARN も同じ名前から組むので、role が決まれば region も決まる。
+state_key_region(i) := m[0][1] if {
+	state_key_known(i)
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:kms:([a-z0-9-]+):[0-9]{12}:key/`, state_key_arn(i), 1)
+	count(m) == 1
+}
+
+state_key_region(i) := m[0][1] if {
+	not state_key_known(i)
+	name := after(i, declared(i, "bucket")).bucket
+	is_string(name)
+	m := regex.find_all_string_submatch_n(`-[0-9]{12}-([a-z0-9-]+)-an$`, name, 1)
+	count(m) == 1
+}
+
+deny contains msg if {
+	some i in lib.instances
+	via := sprintf("s3.%s.amazonaws.com", [state_key_region(i)])
+	some name in key_object_names
+	role_identified(i, name)
+	some g in ci_key_grants(i, name)
+	not via_exact(g.statement, via)
+	msg := sprintf("[PLAN-SBW-10] %s%s: %s の %s の role への文が、kms:ViaService を StringEquals の %s だけに限っていません", [lib.instance_tag(i), g.document.path, g.document.address, name, via])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	state_key_known(i)
+	not state_key_region(i)
+	msg := sprintf("[PLAN-SBW-10] %sstate の鍵 %s の ARN %q から region を読めず、CI の role への文の kms:ViaService を照らせません", [lib.instance_tag(i), declared(i, "state_key"), state_key_arn(i)])
+}
+
+via_exact(s, via) if {
+	ops := {op | some op, kv in conditions(s); kv["kms:viaservice"]}
+	ops == {"stringequals"}
+	{v | some v in lib.as_array(conditions(s).stringequals["kms:viaservice"])} == {via}
 }
 
 # 所有者が手元から apply するための、break-glass の role の書き手と鍵の利用者の例外。契約は conftest/plan/README.md の
@@ -1251,14 +1322,8 @@ deny contains msg if {
 	state_key_known(i)
 	via := sprintf("s3.%s.amazonaws.com", [split(state_key_arn(i), ":")[3]])
 	some g in key_arn_grants(i, arn)
-	not break_glass_via_exact(g.statement, via)
+	not via_exact(g.statement, via)
 	msg := sprintf("[PLAN-SBW-10] %s: %s の break-glass の role %s への文が、kms:ViaService を StringEquals の %s だけに限っていません", [g.document.path, g.document.address, arn, via])
-}
-
-break_glass_via_exact(s, via) if {
-	ops := {op | some op, kv in conditions(s); kv["kms:viaservice"]}
-	ops == {"stringequals"}
-	{v | some v in lib.as_array(conditions(s).stringequals["kms:viaservice"])} == {via}
 }
 
 # break-glass の例外は、正規の instance の state Bucket の Bucket Policy と state の鍵の Key Policy と、report の鍵の Key Policy の

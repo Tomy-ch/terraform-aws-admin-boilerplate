@@ -33,6 +33,8 @@ services:
       # 持ち越した build の cache から、テストの成功を再利用させない。テストが起動する git などの外の道具は、
       # Go のテストの cache の鍵に入らないので、イメージを作り直しても前の成功が返りうる。
       GOFLAGS: -count=1
+      # entrypoint の verify と、ビルドと道具の go に Go workspace を読ませない（ADR-0103 決定14）。
+      GOWORK: "off"
     # 持ち越した module の cache が在れば、起動のたびに go mod verify で展開済みの中身を取得の時のハッシュと照らして
     # から、渡されたコマンドを起動する。cache が空なら照らさない —— go を使わない道具（actionlint・hadolint など）に
     # 通信を求めないため。cache に無い依存があれば verify が取りに行くので、そのときは通信が要る。

@@ -327,7 +327,7 @@ resident_denied(kind) if {
 }
 
 # inline policy の Deny は、検証の role と共有する常駐の Deny の一覧（決定24 の Deny）のどれかと、文の中身で同じでなければ
-# ならない。検証の role にだけ置く Deny（custom event bus の rule と、鍵の lockout の迂回）は、ここに置かない。
+# ならない。検証の role にだけ置く Deny（custom event bus の rule、鍵の lockout の迂回、region の外の鍵の作成）は、ここに置かない。
 expected_denial_shapes := {integration.denial_shape(x) | some x in integration.resident_denials_in(partition, account, project)} if {
 	names_known
 	is_object(tags)
@@ -551,12 +551,15 @@ deny contains msg if {
 
 trust_statements := [s | some r in docs(cfg.role, "aws_iam_role", "assume_role_policy"); some s in lib.statements(r.body)]
 
-# sub は StringEquals の1つの字面（wildcard を持たない）で、不変形式の environment が宣言の environment であること。
+# sub は StringEquals の字面（wildcard を持たない。改名の間は名前だけが違う2つ。deployment-identity/ADR-0101 決定8）で、
+# 不変形式の environment が宣言の environment であること。
 trusted_environment(s) if {
 	sub := lib.github_string_equals(s)[sprintf("%s:sub", [lib.github_issuer])]
-	lib.github_single_literal(sub)
-	regex.match(lib.github_sub_pattern, sub)
-	endswith(sub, sprintf(":environment:%s", [cfg.environment]))
+	lib.github_sub_literal(sub)
+	every x in lib.github_sub_values(sub) {
+		regex.match(lib.github_sub_pattern, x)
+		endswith(x, sprintf(":environment:%s", [cfg.environment]))
+	}
 }
 
 deny contains msg if {
