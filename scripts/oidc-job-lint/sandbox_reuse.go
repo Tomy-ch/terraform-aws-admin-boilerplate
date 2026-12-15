@@ -10,7 +10,9 @@ import (
 
 	"terraform-aws-boilerplate/scripts/lib/harden"
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
+	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 // sandbox の apply の照合の job（ADR-0601 決定4。.github/workflows/README.md の「sandbox の apply の job」）の形。
@@ -24,6 +26,7 @@ const (
 )
 
 var (
+	errNeedsShape = xerrors.New("needs: を名前の並びとして読めません")
 	// reuseMark は、照合の job を名指す run: の行。
 	reuseMark = regexp.MustCompile(`\bmake ci-sandbox-reuse\b`)
 	// reusePermissions は、照合の job の permissions。読み取りだけで、id-token を持たない。
@@ -109,7 +112,7 @@ func checkRecordName(job workflow.Job, finding func(int, string, ...any) lintrep
 }
 
 // checkReuseJob は、照合の job の形を検査します。permissions は読み取りだけ（[reusePermissions]）で、environment と
-// skip・失敗の無視を持たず、needs は apply の job の前提の検査の job と同じ集合である。step は、egress が生成した
+// skip・失敗の無視を持たず、needs は apply の前提のうち出所の検査の job に限る（ADR-0601 決定4）。step は、egress が生成した
 // bullfrog の三つ組、拒否の2つ、base の commit の checkout、setup-go、go-modules と同じ download、照合の step だけを
 // 置ける。拒否の step は照合の step より前に在る。
 func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
@@ -128,15 +131,33 @@ func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, 
 			findings = append(findings, finding(l, "照合の job %s に %s: を置かないでください", reuse.ID, key))
 		}
 	}
-	var gates []string
-	for _, n := range needs(apply) {
-		i := slices.IndexFunc(w.jobs, func(j workflow.Job) bool { return j.ID == n })
-		if i >= 0 && !runsReuse(w.jobs[i]) && !upstreamApply(apply, w.jobs[i]) {
-			gates = append(gates, n)
+	for _, j := range []workflow.Job{apply, reuse} {
+		if got, err := yamlNeeds(j); err != nil || !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(needs(j)))) {
+			findings = append(findings, finding(j.Number, "job %s の needs: を、1行の値・フローの並び・1行に1つのブロックの並びのどれかで書いてください。読めない書き方の前提は、照合器と判定器の宣言との照合から漏れます", j.ID))
 		}
 	}
-	if got, want := slices.Sorted(slices.Values(needs(reuse))), slices.Sorted(slices.Values(gates)); !slices.Equal(got, want) {
-		findings = append(findings, finding(reuse.Number, "照合の job %s の needs は、apply の job の前提の検査の job（%s）と同じにしてください。出所の検査を経ずに照合します", reuse.ID, strings.Join(want, ", ")))
+	var gates, sources []string
+	for _, n := range needs(apply) {
+		i := slices.IndexFunc(w.jobs, func(j workflow.Job) bool { return j.ID == n })
+		if i < 0 || runsReuse(w.jobs[i]) || upstreamApply(apply, w.jobs[i]) {
+			continue
+		}
+		gates = append(gates, n)
+		if runsGate(w.jobs[i], sourceGate) {
+			sources = append(sources, n)
+		}
+		for _, key := range []string{"name", "strategy"} {
+			if _, l, ok := jobKey(w.jobs[i], key); ok {
+				findings = append(findings, finding(l, "前提の検査の job %s に %s: を置かないでください。照合器は成功元の attempt の job を id と同じ表示の名前で探します", n, key))
+			}
+		}
+	}
+	// apply の前提が宣言から外れると、省く run でその検査の成功を確かめられない。
+	if got, want := slices.Sorted(slices.Values(gates)), slices.Sorted(slices.Values(requiredchecks.SandboxGateJobs)); !slices.Equal(got, want) {
+		findings = append(findings, finding(apply.Number, "apply の job %s の前提の検査の job（%s）を、照合器と判定器の宣言（%s）と同じにしてください", apply.ID, strings.Join(got, ", "), strings.Join(want, ", ")))
+	}
+	if got, want := slices.Sorted(slices.Values(needs(reuse))), slices.Sorted(slices.Values(sources)); len(want) == 0 || !slices.Equal(got, want) {
+		findings = append(findings, finding(reuse.Number, "照合の job %s の needs は、apply の job の前提の検査の job のうち出所の検査の job（%s）だけにしてください。出所の検査を経ずに照合するか、木の検査を照合の前に待ちます", reuse.ID, strings.Join(want, ", ")))
 	}
 	findings = append(findings, checkoutAt(reuse, sandboxBaseSHA, finding)...)
 	findings = append(findings, checkReuseSteps(reuse, w, finding)...)
@@ -315,4 +336,43 @@ func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lin
 		}
 	}
 	return findings
+}
+
+// yamlNeeds は、job の本体の needs: のスカラーの値を返します。needs: が無ければ nil。
+func yamlNeeds(job workflow.Job) ([]string, error) {
+	texts := make([]string, 0, len(job.Lines))
+	for _, l := range job.Lines {
+		texts = append(texts, l.Text)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(strings.Join(texts, "\n")), &doc); err != nil {
+		return nil, xerrors.Wrap(err, "YAML")
+	}
+	// job の行は、id の行を除いた本体（mapping）である。
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errNeedsShape
+	}
+	body := doc.Content[0]
+	for i := 0; i+1 < len(body.Content); i += 2 {
+		if body.Content[i].Value != "needs" {
+			continue
+		}
+		v := body.Content[i+1]
+		switch v.Kind {
+		case yaml.ScalarNode:
+			return []string{v.Value}, nil
+		case yaml.SequenceNode:
+			out := make([]string, 0, len(v.Content))
+			for _, item := range v.Content {
+				if item.Kind != yaml.ScalarNode {
+					return nil, errNeedsShape
+				}
+				out = append(out, item.Value)
+			}
+			return out, nil
+		default:
+			return nil, errNeedsShape
+		}
+	}
+	return nil, nil
 }

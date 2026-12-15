@@ -31,3 +31,36 @@ github_sub_consistent(eq) if {
 	m[0][1] == eq[sprintf("%s:repository_owner_id", [github_issuer])]
 	m[0][2] == eq[sprintf("%s:repository_id", [github_issuer])]
 }
+
+# 改名の間の sub（deployment-identity/ADR-0101 決定8）: 1つの字面か、リポジトリの名前だけが違う2つの字面の配列。
+# 名前の部分だけを外した形が2つで一致し、名前が違うことを見る。
+github_sub_renamed_pattern := `^(repo:[^/@:*?]+@[0-9]+/)([^/@:*?]+)(@[0-9]+:environment:[^:*?]+)$`
+
+github_sub_values(v) := [v] if is_string(v)
+
+github_sub_values(v) := v if {
+	is_array(v)
+	count(v) == 2
+	every x in v {
+		github_single_literal(x)
+	}
+	a := regex.find_all_string_submatch_n(github_sub_renamed_pattern, v[0], 1)
+	b := regex.find_all_string_submatch_n(github_sub_renamed_pattern, v[1], 1)
+	a[0][1] == b[0][1]
+	a[0][3] == b[0][3]
+	a[0][2] != b[0][2]
+}
+
+github_sub_literal(v) if {
+	values := github_sub_values(v)
+	every x in values {
+		github_single_literal(x)
+	}
+}
+
+github_subs_consistent(eq) if {
+	values := github_sub_values(eq[sprintf("%s:sub", [github_issuer])])
+	every x in values {
+		github_sub_consistent(object.union(eq, {sprintf("%s:sub", [github_issuer]): x}))
+	}
+}
