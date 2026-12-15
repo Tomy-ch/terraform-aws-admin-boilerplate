@@ -2551,10 +2551,16 @@ run "policy_length_governance_read" {
     condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
     error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
-  # 測る policy が在り、割当先と立ち上げの中のメンバーが境界の件数であること。どれかが欠けると、長さの assert は短い文書で通る。
+  # 測る policy が在り、割当先（管理アカウントを含めて7つ）と立ち上げの中のメンバー（6つ）の ARN が文に並ぶこと。どれかが欠けるか
+  # 重なると、長さの assert は短い文書で通る。
   assert {
-    condition     = length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 && length(var.identity_center_member_account_ids) == 6 && length(var.bootstrap_member_account_ids) == 6
-    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先か立ち上げの中のメンバーが6つではありません。"
+    condition = (
+      length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 &&
+      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [7, 7] &&
+      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 7 &&
+      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+    )
+    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
   }
 }
 
@@ -2640,10 +2646,16 @@ run "policy_length_governance_read_aws" {
     condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
     error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
-  # 測る policy が在り、割当先と立ち上げの中のメンバーが境界の件数であること。どれかが欠けると、長さの assert は短い文書で通る。
+  # 測る policy が在り、割当先（管理アカウントを含めて7つ）と立ち上げの中のメンバー（6つ）の ARN が文に並ぶこと。どれかが欠けるか
+  # 重なると、長さの assert は短い文書で通る。
   assert {
-    condition     = length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 && length(var.identity_center_member_account_ids) == 6 && length(var.bootstrap_member_account_ids) == 6
-    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先か立ち上げの中のメンバーが6つではありません。"
+    condition = (
+      length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 &&
+      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [7, 7] &&
+      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 7 &&
+      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+    )
+    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
   }
 }
 
