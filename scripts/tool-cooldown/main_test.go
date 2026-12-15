@@ -163,6 +163,14 @@ func releasedOn(t *testing.T, publishedOn string) *http.Client {
 	})
 }
 
+// miseReleasedOn は jdx/mise の version の Release を publishedOn に公開したものとして返す上流を返す。
+func miseReleasedOn(t *testing.T, version, publishedOn string) *http.Client {
+	t.Helper()
+	return upstreamStub(t, map[string]string{
+		"/repos/jdx/mise/releases/tags/v" + version: `{"published_at":"` + publishedOn + `T00:00:00Z"}`,
+	})
+}
+
 // semgrepCommitOn は semgrep-rules の sha を publishedOn に既定ブランチへ入った commit として返す上流を返す。
 func semgrepCommitOn(t *testing.T, sha, publishedOn string) *http.Client {
 	t.Helper()
@@ -269,7 +277,27 @@ func Test_parseTools(t *testing.T) {
 				"aqua:golang-migrate/migrate@4.19.1",
 				"go:go.uber.org/mock/mockgen@0.6.0",
 				"npm:@redocly/cli@2.31.4",
+				miseSelfKey + "@2026.6.0",
 			}, ids)
+		})
+
+		// mise は [tools] のすべてを入れる主体なので、その版だけが窓の外に残ると [tools] の窓が意味を失う。
+		t.Run("最上位の min_version を mise 本体の宣言として読む", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseTools([]byte("min_version = \"2026.12.0\"\n[tools]\ngo = \"1.26.5\"\n"))
+			require.NoError(t, err)
+
+			require.Len(t, got, 2)
+			assert.Equal(t, tool{key: "go", version: "1.26.5"}, got[0])
+			assert.Equal(t, tool{key: miseSelfKey, version: "2026.12.0", self: true}, got[1])
+		})
+
+		t.Run("min_version が無ければ mise 本体を足さない", func(t *testing.T) {
+			t.Parallel()
+			got, err := parseTools([]byte(miseOneAquaTool))
+			require.NoError(t, err)
+
+			assert.Equal(t, []tool{{key: "aqua:owner/repo", version: "1.2.3"}}, got)
 		})
 
 		// `[settings]` の値や `[env]` のバージョン値をツールとして拾うと、解決できない
@@ -316,6 +344,27 @@ func Test_parseTools(t *testing.T) {
 			require.ErrorIs(t, err, misetoml.ErrInvalidLine)
 			assert.Contains(t, err.Error(), "npm:some-tool", "直す先の行を報告していない")
 		})
+	})
+}
+
+func Test_parseTools_minVersion(t *testing.T) {
+	t.Parallel()
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		// 読めない min_version を黙って飛ばすと、mise 本体の引き上げが窓に掛からないまま通る。
+		for name, content := range map[string]string{
+			"表の形":    "min_version = { hard = \"2026.12.0\" }\n[tools]\ngo = \"1.26.5\"\n",
+			"重複した宣言": "min_version = \"2026.11.7\"\nmin_version = \"2026.12.0\"\n[tools]\ngo = \"1.26.5\"\n",
+		} {
+			t.Run(name+"の min_version はエラーにする", func(t *testing.T) {
+				t.Parallel()
+				_, err := parseTools([]byte(content))
+
+				require.ErrorIs(t, err, misetoml.ErrInvalidMinVersion)
+			})
+		}
 	})
 }
 
@@ -482,6 +531,14 @@ func Test_countFrom(t *testing.T) {
 		t.Run("該当が無ければ0を返す", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, 0, countFrom([]tool{{file: tflintFile}}, miseFile))
+		})
+
+		// min_version を数えると、[tools] を1件も読めなかったことが隠れる。
+		t.Run("mise 本体は数えない", func(t *testing.T) {
+			t.Parallel()
+			tools := []tool{{file: miseFile, key: miseSelfKey, self: true}, {file: miseFile}}
+			assert.Equal(t, 1, countFrom(tools, miseFile))
+			assert.Equal(t, 0, countFrom(tools[:1], miseFile))
 		})
 	})
 }
@@ -2619,8 +2676,9 @@ func Test_run(t *testing.T) {
 	t.Run("異常系", func(t *testing.T) {
 		// `[tools]` 節が無い場合と空の場合の両方で、宣言0件を成功にしないことを固定する。
 		for name, content := range map[string]string{
-			"[tools] 節が無い": "[settings]\nfoo = \"1\"\n",
-			"[tools] 節が空":  "[tools]\n",
+			"[tools] 節が無い":                "[settings]\nfoo = \"1\"\n",
+			"[tools] 節が空":                 "[tools]\n",
+			"min_version だけで [tools] 節が空": "min_version = \"2026.6.0\"\n[tools]\n",
 		} {
 			//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 			t.Run(name+"なら audit を成功で終わらせない", func(t *testing.T) {
@@ -2752,6 +2810,26 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errBlocking)
 			assert.Contains(t, out, "::error file="+semgrepFile+"::"+semgrepRulesKey+"@"+semgrepPin+"（"+semgrepRulesKey+"）は公開 1 日")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は min_version の窓内の版への引き上げを失敗にする", func(t *testing.T) {
+			useMiseGateRepo(t, "min_version = \"2026.11.7\"\n"+miseOneAquaTool, "min_version = \"2026.12.8\"\n"+miseOneAquaTool)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, miseReleasedOn(t, "2026.12.8", fresh), now, command)
+
+			require.ErrorIs(t, err, errBlocking)
+			assert.Contains(t, out, miseSelfKey+"@2026.12.8")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は min_version の窓を満たす版への引き上げを通す", func(t *testing.T) {
+			useMiseGateRepo(t, "min_version = \"2026.11.7\"\n"+miseOneAquaTool, "min_version = \"2026.12.0\"\n"+miseOneAquaTool)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, miseReleasedOn(t, "2026.12.0", aged), now, command)
+
+			require.NoError(t, err)
+			assert.Contains(t, out, "違反なし")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可

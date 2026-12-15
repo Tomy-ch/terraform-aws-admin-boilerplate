@@ -383,6 +383,10 @@ func outdatedReport(cands []candidate, now time.Time) string {
 		b.WriteString("| ツール | 現在 | 窓を満たす最新 | 齢 | 宣言 |\n| --- | --- | --- | --- | --- |\n")
 		for _, c := range actionable {
 			declared := "`" + c.tool.file + "`"
+			if c.tool.self {
+				// mise 本体は [tools] ではなく min_version が宣言し、配布物の digest は pin-mise が写しへ書く。
+				declared += "（`min_version` を上げ、`make pin-mise-resolve` で写しを書く）"
+			}
 			if c.commit != nil {
 				// 内容の sha256 は commit と対で照合されるので、片方だけを上げると make semgrep が落ちる。
 				declared += "（同じファイルの `SEMGREP_RULES_SHA256` も同時に上げる）"

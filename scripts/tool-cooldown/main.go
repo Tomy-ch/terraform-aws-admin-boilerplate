@@ -45,8 +45,12 @@ import (
 )
 
 const (
-	miseFile   = "mise.toml"
-	bypassFile = ".github/tool-cooldown-bypass.toml" //nolint:gosec // 資格情報ではなくバイパス lockfile のパス
+	miseFile = "mise.toml"
+	// miseSelfKey は、mise.toml の min_version が宣言する mise 本体を、[tools] の道具と同じ窓に掛けるときの名前。
+	// min_version はこのリポジトリでは CI と道具のイメージが入れる mise の版の宣言で（ADR-0503 決定2）、配布元は
+	// jdx/mise の GitHub Release である。
+	miseSelfKey = "github:jdx/mise"
+	bypassFile  = ".github/tool-cooldown-bypass.toml" //nolint:gosec // 資格情報ではなくバイパス lockfile のパス
 
 	releaseWindowDays  = cooldown.ReleaseWindowDays
 	registryWindowDays = cooldown.RegistryWindowDays
@@ -110,6 +114,7 @@ type tool struct {
 	version string
 	backend string // 例: aqua:owner/repo, go:module, npm:pkg, pypi:pkg, core:go
 	file    string // 宣言元のパス。注釈を宣言した場所へ付けるために持つ
+	self    bool   // mise.toml の min_version から読んだ mise 本体。[tools] の宣言ではない
 }
 
 // declaration は宣言ファイル 1 つ分の中身。読み取りと解析を分けて、解析だけを純粋に保つ。
@@ -334,8 +339,8 @@ func parseArgs(args []string) (string, options, error) {
 	return sub, options{base: *base, summaryOut: *summaryOut, github: *github}, nil
 }
 
-// parseTools は `[tools]` セクションの宣言だけを読む。読み取りそのものは misetoml が持ち、
-// 実装を重複させてはいけない理由はそのパッケージの doc コメントが持つ。
+// parseTools は `[tools]` セクションの宣言と、最上位の min_version が宣言する mise 本体を読む。読み取りそのものは
+// misetoml が持ち、実装を重複させてはいけない理由はそのパッケージの doc コメントが持つ。
 func parseTools(content []byte) ([]tool, error) {
 	entries, err := misetoml.Parse(content)
 	if err != nil {
@@ -345,6 +350,14 @@ func parseTools(content []byte) ([]tool, error) {
 	var tools []tool
 	for _, e := range entries {
 		tools = append(tools, tool{key: e.Key, version: e.Version})
+	}
+
+	version, found, err := misetoml.MinVersion(content)
+	if err != nil {
+		return nil, err
+	}
+	if found {
+		tools = append(tools, tool{key: miseSelfKey, version: version, self: true})
 	}
 
 	return tools, nil
@@ -396,11 +409,12 @@ func parseDeclarations(decls []declaration) ([]tool, error) {
 }
 
 // countFrom は path が宣言した道具の件数を返す。0件の判定をファイルごとに行うのは、別の
-// ファイルの件数が、mise.toml を読めなかったことを隠すからである。
+// ファイルの件数が、mise.toml を読めなかったことを隠すからである。mise 本体を数えないのも同じ理由で、
+// min_version が読めても [tools] を読めなかったことは隠せない。
 func countFrom(tools []tool, path string) int {
 	n := 0
 	for _, t := range tools {
-		if filepath.Base(t.file) == path {
+		if filepath.Base(t.file) == path && !t.self {
 			n++
 		}
 	}

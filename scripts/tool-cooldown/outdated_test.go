@@ -468,6 +468,19 @@ func Test_outdatedReport(t *testing.T) {
 			assert.Contains(t, body, "| **"+semgrepNewer+"** | 20d | `"+semgrepFile+"`（同じファイルの `SEMGREP_RULES_SHA256` も同時に上げる） |")
 		})
 
+		// mise 本体を [tools] へ足すと、min_version の写しも digest も動かないまま宣言だけが2つになる。
+		t.Run("mise 本体の行は min_version と pin-mise-resolve を添える", func(t *testing.T) {
+			t.Parallel()
+			body := outdatedReport([]candidate{
+				{
+					tool:     tool{key: miseSelfKey, version: "2026.11.7", backend: miseSelfKey, file: miseFile, self: true},
+					eligible: "2026.12.0", eligibleAge: 14, window: releaseWindowDays,
+				},
+			}, outdatedNow)
+
+			assert.Contains(t, body, "| **2026.12.0** | 14d | `"+miseFile+"`（`min_version` を上げ、`make pin-mise-resolve` で写しを書く） |")
+		})
+
 		t.Run("版の宣言の行は SEMGREP_RULES_SHA256 に触れない", func(t *testing.T) {
 			t.Parallel()
 			body := outdatedReport([]candidate{
@@ -478,6 +491,7 @@ func Test_outdatedReport(t *testing.T) {
 			}, outdatedNow)
 
 			assert.NotContains(t, body, "SEMGREP_RULES_SHA256")
+			assert.NotContains(t, body, "min_version")
 		})
 
 		t.Run("どちらも無ければ両方の節がなしになる", func(t *testing.T) {
