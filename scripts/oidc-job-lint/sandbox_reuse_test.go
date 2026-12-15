@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/sandboxfixture"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
@@ -183,6 +184,17 @@ func Test_checkReuseJob(t *testing.T) {
 		t.Parallel()
 		src := strings.ReplaceAll(sandboxTree(), "sandbox-layer-check", "sandbox-layers-check")
 		assert.Contains(t, check(t, src), "の前提の検査の job（sandbox-infra-code-gate, sandbox-layers-check, sandbox-resource-order-check, sandbox-root-check, sandbox-source-check）を、照合器と判定器の宣言")
+	})
+	t.Run("apply の job の needs の末尾に、行の読み取りが拾わない形の前提を足せば違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+			"    needs:\n      - sandbox-source-check\n      - sandbox-infra-code-gate\n      - sandbox-resource-order-check\n      - sandbox-layer-check\n      - sandbox-root-check\n      - sandbox-apply-reuse\n      - apply-sandbox-identity\n      -\n        extra-check")
+		assert.Contains(t, check(t, src), "job apply-sandbox-workload の needs: を、1行の値・フローの並び・1行に1つのブロックの並びのどれかで")
+	})
+	t.Run("前提の検査の job に strategy: を置けば違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "  sandbox-layer-check:\n", "  sandbox-layer-check:\n    strategy:\n      matrix:\n        part: [a, b]\n")
+		assert.Contains(t, check(t, src), "前提の検査の job sandbox-layer-check に strategy: を置かないで")
 	})
 	t.Run("前提の検査の job に name: を置けば違反", func(t *testing.T) {
 		t.Parallel()
@@ -363,4 +375,44 @@ func Test_checkActionWith(t *testing.T) {
 		src := reuseSource(t, "          persist-credentials: false\n      - uses: actions/setup-go", "          persist-credentials: [\n      - uses: actions/setup-go")
 		assert.Contains(t, messages(checkActionWith(step(t, src, "actions/checkout@"), "j", "actions/checkout", checkoutWith, formatted)), "YAML として読めません")
 	})
+}
+
+func Test_yamlNeeds(t *testing.T) {
+	t.Parallel()
+
+	job := func(body string) workflow.Job {
+		var j workflow.Job
+		for i, l := range strings.Split(body, "\n") {
+			j.Lines = append(j.Lines, workflow.Line{Number: i + 1, Text: l})
+		}
+		return j
+	}
+	for name, c := range map[string]struct {
+		body string
+		want []string
+	}{
+		"1行の値":   {"    needs: a\n    runs-on: x", []string{"a"}},
+		"フローの並び": {"    needs: [a, b]", []string{"a", "b"}},
+		"項目が複数行に渡るブロックの並び": {"    needs:\n      - a\n      -\n        b", []string{"a", "b"}},
+		"needs が無ければ空":     {"    runs-on: x", nil},
+	} {
+		t.Run(name+"を読む", func(t *testing.T) {
+			t.Parallel()
+			got, err := yamlNeeds(job(c.body))
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+	for name, body := range map[string]string{
+		"名前でない要素":         "    needs: [a, {b: c}]",
+		"mapping の値":      "    needs: {a: b}",
+		"YAML として読めない":    "    needs: [a\n",
+		"本体が mapping でない": "    - a",
+	} {
+		t.Run(name+"ならエラー", func(t *testing.T) {
+			t.Parallel()
+			_, err := yamlNeeds(job(body))
+			require.Error(t, err)
+		})
+	}
 }

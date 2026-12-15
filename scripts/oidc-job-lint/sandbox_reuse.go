@@ -12,6 +12,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 // sandbox の apply の照合の job（ADR-0601 決定4。.github/workflows/README.md の「sandbox の apply の job」）の形。
@@ -25,6 +26,7 @@ const (
 )
 
 var (
+	errNeedsShape = xerrors.New("needs: を名前の並びとして読めません")
 	// reuseMark は、照合の job を名指す run: の行。
 	reuseMark = regexp.MustCompile(`\bmake ci-sandbox-reuse\b`)
 	// reusePermissions は、照合の job の permissions。読み取りだけで、id-token を持たない。
@@ -131,6 +133,11 @@ func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, 
 			findings = append(findings, finding(l, "照合の job %s に %s: を置かないでください", reuse.ID, key))
 		}
 	}
+	for _, j := range []workflow.Job{apply, reuse} {
+		if got, err := yamlNeeds(j); err != nil || !slices.Equal(slices.Sorted(slices.Values(got)), slices.Sorted(slices.Values(needs(j)))) {
+			findings = append(findings, finding(j.Number, "job %s の needs: を、1行の値・フローの並び・1行に1つのブロックの並びのどれかで書いてください。読めない書き方の前提は、照合器と判定器の宣言との照合から漏れます", j.ID))
+		}
+	}
 	var gates, sources []string
 	for _, n := range needs(apply) {
 		i := slices.IndexFunc(w.jobs, func(j workflow.Job) bool { return j.ID == n })
@@ -141,8 +148,10 @@ func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, 
 		if runsGate(w.jobs[i], sourceGate) {
 			sources = append(sources, n)
 		}
-		if _, l, ok := jobKey(w.jobs[i], "name"); ok {
-			findings = append(findings, finding(l, "前提の検査の job %s に name: を置かないでください。照合器は成功元の attempt の job を id と同じ表示の名前で探します", n))
+		for _, key := range []string{"name", "strategy"} {
+			if _, l, ok := jobKey(w.jobs[i], key); ok {
+				findings = append(findings, finding(l, "前提の検査の job %s に %s: を置かないでください。照合器は成功元の attempt の job を id と同じ表示の名前で探します", n, key))
+			}
 		}
 	}
 	// 省く run の木の検査は、照合器が成功元の attempt でこの宣言の job に求める。apply の前提とずれると、照合器が見ない
@@ -330,4 +339,44 @@ func checkReuseOutputs(reuse workflow.Job, finding func(int, string, ...any) lin
 		}
 	}
 	return findings
+}
+
+// yamlNeeds は、job の本体の行を YAML として読み、needs: の名前を返します。needs が無ければ空。名前の文字列でない要素や、
+// 本体を1つの mapping として読めない形はエラーにする。
+func yamlNeeds(job workflow.Job) ([]string, error) {
+	texts := make([]string, 0, len(job.Lines))
+	for _, l := range job.Lines {
+		texts = append(texts, l.Text)
+	}
+	var doc yaml.Node
+	if err := yaml.Unmarshal([]byte(strings.Join(texts, "\n")), &doc); err != nil {
+		return nil, xerrors.Wrap(err, "YAML")
+	}
+	// job の行は、id の行を除いた本体（mapping）である。
+	if doc.Kind != yaml.DocumentNode || len(doc.Content) != 1 || doc.Content[0].Kind != yaml.MappingNode {
+		return nil, errNeedsShape
+	}
+	body := doc.Content[0]
+	for i := 0; i+1 < len(body.Content); i += 2 {
+		if body.Content[i].Value != "needs" {
+			continue
+		}
+		v := body.Content[i+1]
+		switch v.Kind {
+		case yaml.ScalarNode:
+			return []string{v.Value}, nil
+		case yaml.SequenceNode:
+			out := make([]string, 0, len(v.Content))
+			for _, item := range v.Content {
+				if item.Kind != yaml.ScalarNode {
+					return nil, errNeedsShape
+				}
+				out = append(out, item.Value)
+			}
+			return out, nil
+		default:
+			return nil, errNeedsShape
+		}
+	}
+	return nil, nil
 }
