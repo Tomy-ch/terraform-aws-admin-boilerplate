@@ -4015,6 +4015,159 @@ run "policy_length_image_registry" {
   }
 }
 
+run "policy_length_image_registry_max" {
+  command   = apply
+  state_key = "policy_length_image_registry_max"
+
+  variables {
+    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
+    log_archive_account_id = format("%012d", 21)
+    env                    = "sandbox"
+    # 論理名は公開入力の上限の24件・20文字とする（決定17）。
+    image_registry_repositories  = [for i in range(24) : format("repository-name-%04d", i)]
+    management_account_id        = format("%012d", 31)
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvcabcdefghijklm" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    name_prefix                  = "abcdefghijklmnopqrstuvwxyz01234567-sandbox"
+    state_bucket_arn             = format("arn:aws-us-gov:s3:::%063d", 1)
+    state_key_arn                = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn               = "arn:aws-us-gov:kms:us-isof-south-1:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn       = format("arn:aws-us-gov:s3:::%063d", 2)
+    apply_output_bucket_arn      = format("arn:aws-us-gov:s3:::%063d", 3)
+    break_glass_arns             = [for i in range(4) : format("arn:aws-us-gov:iam::123456789012:group/break-glass/%0128d", i)]
+  }
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws-us-gov" }
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "us-isof-south-1" }
+  }
+  override_resource {
+    target = aws_iam_openid_connect_provider.github
+    values = { arn = "arn:aws-us-gov:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と 役割ごとの CI の boundary（それぞれ 6,144 文字）を、入力の境界で
+
+  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
+  # 論理名を公開入力の上限（24件・20文字）で、management_account_id も渡して測る（決定17・21）。測る policy と頁と boundary が
+  # 在ることを先に見る。どれかが欠けると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      length(var.image_registry_repositories) == 24 && alltrue([for k in var.image_registry_repositories : length(k) == 20]) && var.management_account_id != null &&
+      length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && length(aws_iam_policy.manage_2) == 1 && length(aws_iam_policy.boundary_read) == 1 &&
+      keys(aws_iam_policy.image_registry_roles) == ["roles", "roles-2", "roles-3"] &&
+      keys(aws_iam_policy.boundary) == concat(["image-registry"], [for k in sort(var.image_registry_repositories) : "image-registry-${k}"], ["ops-notification"])
+    )
+    error_message = "論理名の上限の境界の run で、入力が24件・20文字か management_account_id を持たないか、image-registry の policy・頁・boundary が揃っていません。"
+  }
+
+  # customer managed policy はすべて 5,529 文字（6,144 文字の 90%）以下、払い出しの資源の role の boundary だけ 6,000 文字以下（決定21）。
+  assert {
+    condition = alltrue([for x in concat(
+      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
+      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
+    ) : x.length <= x.limit])
+    error_message = "論理名の上限の境界で、customer managed policy が決定21 の長さを超えています: ${join(", ", [for x in concat(
+      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
+      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
+    ) : "${x.name}=${x.length}" if x.length > x.limit])}"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = "service-${k}", length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "論理名の上限の境界で、inline policy が 9,216 文字を超えています: ${join(", ", [for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = "service-${k}", length = length(x.policy) }]) : "${x.name}=${x.length}" if x.length > 9216])}"
+  }
+
+  # apply の role は頁を含めて10枚、plan の role は5枚、apply-identity の role は5枚（決定17・21）。
+  assert {
+    condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 5]
+    error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・5 ではありません。"
+  }
+}
+
 run "policy_length_image_registry_aws" {
   command   = apply
   state_key = "policy_length_image_registry_aws"
@@ -4231,6 +4384,160 @@ run "policy_length_image_registry_aws" {
   assert {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
     error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
+  }
+}
+
+run "policy_length_image_registry_aws_max" {
+  command   = apply
+  state_key = "policy_length_image_registry_aws_max"
+
+  variables {
+    organization = {
+      id                       = "o-exampleorg1"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      member_account_arns      = {}
+      organizational_unit_arns = {}
+      policy_arns              = {}
+      policy_types             = []
+    }
+    log_archive_account_id       = format("%012d", 21)
+    env                          = "sandbox"
+    image_registry_repositories  = [for i in range(24) : format("repository-name-%04d", i)]
+    management_account_id        = format("%012d", 31)
+    provision_service            = true
+    service                      = { github = { owner = "acme", owner_id = "182787471", repository = "service", repository_id = "1494671082" }, bucket_names = { state = format("%063d", 21), plan = format("%063d", 22), apply = format("%063d", 23) }, key_alias_names = { state = format("alias/%0250d", 31), output = format("alias/%0250d", 32) }, contract_version = "1", state_keys = ["service/terraform.tfstate"], registry_project = "acmesvcabcdefghijklm" }
+    service_state_key_arn        = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    name_prefix                  = "abcdefghijklmnopqrstuvwxyz01234567-sandbox"
+    state_bucket_arn             = format("arn:aws:s3:::%063d", 1)
+    state_key_arn                = "arn:aws:kms:ap-southeast-2:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab"
+    output_key_arn               = "arn:aws:kms:ap-southeast-2:123456789012:key/5678abcd-12ab-34cd-56ef-1234567890ab"
+    plan_output_bucket_arn       = format("arn:aws:s3:::%063d", 2)
+    apply_output_bucket_arn      = format("arn:aws:s3:::%063d", 3)
+    break_glass_arns             = [for i in range(4) : format("arn:aws:iam::123456789012:group/break-glass/%0128d", i)]
+  }
+
+  override_data {
+    target = data.aws_partition.current
+    values = { partition = "aws" }
+  }
+  override_data {
+    target = data.aws_region.current
+    values = { region = "ap-southeast-2" }
+  }
+  override_resource {
+    target = aws_iam_openid_connect_provider.github
+    values = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
+  }
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+  # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と 役割ごとの CI の boundary（それぞれ 6,144 文字）を、入力の境界で
+
+  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
+  # 論理名を公開入力の上限（24件・20文字）で、management_account_id も渡して測る（決定17・21）。測る policy と頁と boundary が
+  # 在ることを先に見る。どれかが欠けると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      length(var.image_registry_repositories) == 24 && alltrue([for k in var.image_registry_repositories : length(k) == 20]) && var.management_account_id != null &&
+      length(aws_iam_policy.image_registry) == 1 && length(aws_iam_policy.image_registry_read) == 1 && length(aws_iam_policy.manage_2) == 1 && length(aws_iam_policy.boundary_read) == 1 &&
+      keys(aws_iam_policy.image_registry_roles) == ["roles", "roles-2", "roles-3"] &&
+      keys(aws_iam_policy.boundary) == concat(["image-registry"], [for k in sort(var.image_registry_repositories) : "image-registry-${k}"], ["ops-notification"])
+    )
+    error_message = "論理名の上限の境界の run で、入力が24件・20文字か management_account_id を持たないか、image-registry の policy・頁・boundary が揃っていません。"
+  }
+
+  # customer managed policy はすべて 5,529 文字（6,144 文字の 90%）以下、払い出しの資源の role の boundary だけ 6,000 文字以下（決定21）。
+  assert {
+    condition = alltrue([for x in concat(
+      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
+      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
+    ) : x.length <= x.limit])
+    error_message = "論理名の上限の境界で、customer managed policy が決定21 の長さを超えています: ${join(", ", [for x in concat(
+      [for k, x in aws_iam_policy.service_boundary : { name = x.name, length = length(x.policy), limit = k == "resource" ? 6000 : 5529 }],
+      [for k, x in aws_iam_policy.image_registry_roles : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for k, x in aws_iam_policy.boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_5 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_6 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_3 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.governance_4 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.security_tooling_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.audit_evidence_read_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.image_registry_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.boundary_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_read : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.service_manage : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }],
+      [for x in [aws_iam_policy.manage, aws_iam_policy.workload, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2, aws_iam_policy.workload_2, aws_iam_policy.workload_3] : { name = x.name, length = length(x.policy), limit = 5529 }],
+    ) : "${x.name}=${x.length}" if x.length > x.limit])}"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = "service-${k}", length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "論理名の上限の境界で、inline policy が 9,216 文字を超えています: ${join(", ", [for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = "service-${k}", length = length(x.policy) }]) : "${x.name}=${x.length}" if x.length > 9216])}"
+  }
+
+  # apply の role は頁を含めて10枚、plan の role は5枚、apply-identity の role は5枚（決定17・21）。
+  assert {
+    condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 5]
+    error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・5 ではありません。"
   }
 }
 
