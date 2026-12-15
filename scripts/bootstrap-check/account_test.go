@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/fakeexec"
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
@@ -233,7 +234,7 @@ func Test_hostAWS(t *testing.T) {
 		r := hostAWS("sh", t.TempDir())("-c", `echo "$AWS_RETRY_MODE $AWS_MAX_ATTEMPTS"; env | grep -c '^AWS_MAX_ATTEMPTS='`)
 
 		require.NoError(t, r.err)
-		assert.Equal(t, "standard 8\n", strings.SplitAfterN(string(r.stdout), "\n", 2)[0])
+		assert.Equal(t, "standard 8\n1\n", string(r.stdout), "各変数を1つだけ渡す")
 	})
 
 	t.Run("名前は PATH から探す", func(t *testing.T) {
@@ -1490,22 +1491,24 @@ func Test_query_prefetch(t *testing.T) {
 		return []string{"iam", "simulate-principal-policy", "--action-names", strconv.Itoa(i)}
 	}
 
-	t.Run("上限の数までを同時に起動し、結果を call と同じ鍵で cache に入れる", func(t *testing.T) {
+	t.Run("8件で待ち、9件目は起動せず、どれかが終わってから続きを起動し、結果を call と同じ鍵で cache に入れる", func(t *testing.T) {
 		t.Parallel()
 
+		const limit = 8 // 実装の定数から作らない（定数を変えただけの退行を拾う）。
 		var mu sync.Mutex
 		running, peak, count := 0, 0, 0
 		release := make(chan struct{})
+		reached := make(chan struct{})
 		var once sync.Once
 		aws := func(args ...string) awsResult {
 			mu.Lock()
 			running++
 			count++
 			peak = max(peak, running)
-			full := running == prefetchWorkers
+			atLimit := running == limit
 			mu.Unlock()
-			if full {
-				once.Do(func() { close(release) })
+			if atLimit {
+				once.Do(func() { close(reached) })
 			}
 			<-release
 			mu.Lock()
@@ -1515,22 +1518,41 @@ func Test_query_prefetch(t *testing.T) {
 		}
 		q := newQuery(aws, "ap-northeast-1")
 		var calls [][]string
-		for i := range prefetchWorkers * 3 {
+		for i := range limit * 3 {
 			calls = append(calls, sim(i))
 		}
 
-		q.prefetch(calls)
+		done := make(chan struct{})
+		go func() {
+			q.prefetch(calls)
+			close(done)
+		}()
+		select {
+		case <-reached:
+		case <-time.After(5 * time.Second):
+			t.Fatal("上限の数まで同時に起動しない")
+		}
+		time.Sleep(100 * time.Millisecond)
+		mu.Lock()
+		assert.Equal(t, limit, running, "上限に達している間は次を起動しない")
+		mu.Unlock()
+		close(release)
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("prefetch が終わらない")
+		}
 
-		assert.Equal(t, prefetchWorkers, peak)
-		assert.Equal(t, prefetchWorkers*3, count)
+		assert.Equal(t, limit, peak)
+		assert.Equal(t, limit*3, count)
 		v, reason, err := q.object(sim(5)...)
 		require.NoError(t, err)
 		assert.Empty(t, reason)
 		assert.Equal(t, "5", v["n"])
-		assert.Equal(t, prefetchWorkers*3, count, "call は cache を読み、起動し直さない")
+		assert.Equal(t, limit*3, count, "call は cache を読み、起動し直さない")
 	})
 
-	t.Run("同じ引数は1回だけ起動し、読む動詞でないものと cache に在るものは起動しない", func(t *testing.T) {
+	t.Run("同じ引数は1回だけ起動し、読む動詞でないもの（途中に読む語を含むもの、大文字のものを含む）と cache に在るものは起動しない", func(t *testing.T) {
 		t.Parallel()
 
 		f := &fakeAWS{t: t, handler: func([]string) (awsResult, bool) { return awsResult{stdout: []byte(`{}`)}, true }}
@@ -1538,7 +1560,7 @@ func Test_query_prefetch(t *testing.T) {
 		_, _, err := q.object(sim(0)...)
 		require.NoError(t, err)
 
-		q.prefetch([][]string{sim(0), sim(1), sim(1), {"iam", "create-role"}, {"iam"}})
+		q.prefetch([][]string{sim(0), sim(1), sim(1), {"iam", "create-role"}, {"iam"}, {"iam", "update-get-x"}, {"iam", "Get-role"}})
 
 		assert.Equal(t, []string{
 			"iam simulate-principal-policy --action-names 0 --output json --region ap-northeast-1",
@@ -1570,7 +1592,7 @@ func Test_query_prefetch(t *testing.T) {
 		t.Parallel()
 
 		f := &fakeAWS{t: t, handler: func([]string) (awsResult, bool) {
-			return awsResult{stderr: "An error occurred (Throttling)", err: &exec.ExitError{}}, true
+			return awsResult{stdout: []byte(`{"EvaluationResults":[]}`), stderr: "An error occurred (Throttling)", err: &exec.ExitError{}}, true
 		}}
 		q := newQuery(f.fn, "ap-northeast-1")
 
@@ -1578,7 +1600,7 @@ func Test_query_prefetch(t *testing.T) {
 		_, reason, err := q.object(sim(0)...)
 
 		require.NoError(t, err)
-		assert.Contains(t, reason, "呼び出しが失敗")
+		assert.Equal(t, "呼び出しが失敗: An error occurred (Throttling)", reason)
 		assert.Len(t, f.calls, 1)
 	})
 
@@ -1598,6 +1620,10 @@ func Test_query_full(t *testing.T) {
 
 	assert.Equal(t, []string{"iam", "get-role", "--output", "text", "--region", "us-east-1"}, full)
 	assert.Equal(t, "iam\x00get-role\x00--output\x00text\x00--region\x00us-east-1", key)
+	_, jsonKey := q.full("json", []string{"iam", "get-role"})
+	_, otherRegion := newQuery(nil, "eu-west-1").full("text", []string{"iam", "get-role"})
+	assert.NotEqual(t, key, jsonKey, "出力の形が違えば鍵が違う")
+	assert.NotEqual(t, key, otherRegion, "region が違えば鍵が違う")
 }
 
 func Test_started(t *testing.T) {

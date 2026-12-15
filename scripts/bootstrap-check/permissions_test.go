@@ -1357,6 +1357,10 @@ func Test_simCheck(t *testing.T) {
 		bucket := docBucket
 		bucket.docs = nil
 		assert.Equal(t, [][]string{bucket.args(n)}, simCheck(bucket, n).calls)
+		planDoc := row
+		planDoc.docs = []string{`{"Statement":[]}`}
+		assert.Equal(t, "simulate-custom-policy", simCheck(planDoc, n).calls[0][1], "plan の文書の行は simulate-custom-policy を先に起動する")
+		assert.Equal(t, [][]string{planDoc.args(n)}, simCheck(planDoc, n).calls)
 	})
 }
 

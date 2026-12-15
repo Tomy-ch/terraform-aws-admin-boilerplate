@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1105,26 +1106,44 @@ func Test_runPlanChecks(t *testing.T) {
 		assert.Empty(t, out.String())
 	})
 
-	t.Run("行の calls を先に並行で起動し、評価と出力は行の順のまま", func(t *testing.T) {
+	t.Run("最初の評価の前に行の calls を起動し終え、応答が逆の順に返っても、評価と出力は行の順のまま", func(t *testing.T) {
 		t.Parallel()
 
-		f := &fakeAWS{t: t, handler: func(args []string) (awsResult, bool) {
+		// 先の行ほど応答を遅らせる（fakeAWS は呼び出しを直列にするので、遅らせるのはその外で行う）。
+		var calls atomic.Int32
+		inner := &fakeAWS{t: t, handler: func(args []string) (awsResult, bool) {
 			return simResult(simActions(args), allowed), true
 		}}
-		q := newQuery(f.fn, testRegion)
+		delay := map[string]time.Duration{"s3:A": 60 * time.Millisecond, "s3:B": 30 * time.Millisecond}
+		aws := func(args ...string) awsResult {
+			calls.Add(1)
+			time.Sleep(delay[args[len(args)-5]])
+			return inner.fn(args...)
+		}
+		q := newQuery(aws, testRegion)
 		n := testNames("")
-		rows := []simRow{sim(allowed, "plan", "arn:1", "s3:A"), sim(allowed, "plan", "arn:2", "s3:B"), sim(implicitDeny, "plan", "arn:3", "s3:C")}
+		rows := []simRow{sim(implicitDeny, "plan", "arn:1", "s3:A"), sim(allowed, "plan", "arn:2", "s3:B"), sim(implicitDeny, "plan", "arn:3", "s3:C")}
+		seen := int32(-1)
 		var items []planItem
 		for i := range rows {
-			items = append(items, planItem{check: simCheck(rows[i], n), row: &rows[i]})
+			c := simCheck(rows[i], n)
+			eval := c.eval
+			c.eval = func(q *query) (verdict, error) {
+				if seen < 0 {
+					seen = calls.Load()
+				}
+				return eval(q)
+			}
+			items = append(items, planItem{check: c, row: &rows[i]})
 		}
 
 		var out bytes.Buffer
 		err := runPlanChecks(q, &out, []planGroup{{heading: "# a", items: items}})
 
 		require.ErrorIs(t, err, errMismatch)
-		assert.Len(t, f.calls, 3, "行ごとに1回だけ起動する")
-		assert.Equal(t, "# a: ok 2 件、NG 1 件\nNG  plan: s3:C が implicitDeny（違う判定: s3:C=allowed）\n# 結果: 3 件のうち NG 1 件\n", out.String())
+		assert.Equal(t, int32(3), seen, "最初の評価の時点で、3行をどれも起動し終えている")
+		assert.Equal(t, int32(3), calls.Load(), "行ごとに1回だけ起動する")
+		assert.Equal(t, "# a: ok 1 件、NG 2 件\nNG  plan: s3:A が implicitDeny（違う判定: s3:A=allowed）\nNG  plan: s3:C が implicitDeny（違う判定: s3:C=allowed）\n# 結果: 3 件のうち NG 2 件\n", out.String())
 	})
 
 	t.Run("先に起動した行が起動か後片付けに失敗すれば、起動し直さずにその失敗で止まり、結果の行を出さない", func(t *testing.T) {
