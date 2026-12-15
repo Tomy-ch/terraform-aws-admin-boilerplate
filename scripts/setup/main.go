@@ -249,6 +249,8 @@ type options struct {
 	// denyProfiles は、全文を読めないことを確かめる相手の profile（コンマ区切り）。denyAWS は、その profile ごとの client。
 	denyProfiles string
 	denyAWS      []*client
+	// profiles は、perProfile の入口が受ける「<env>=<profile>」の空白区切りの並び。
+	profiles string
 	// since は、audit-writer-check が Config の配信を「この時刻以後」に限る UTC の時刻。空なら限らない。
 	since string
 	// kind は、sectool-alarm-notify が状態を倒す使用の alarm の種類。空なら宣言の先頭。
@@ -301,6 +303,9 @@ type entry struct {
 	kind bool
 	// apply は、その入口が -apply（省ける。無ければ書かない）を受けるか。
 	apply bool
+	// perProfile は、-env・-region と make の AWS_PROFILE の代わりに、-profiles（<env>=<profile> の並び）を必ず受け、入口が
+	// profile ごとの client で回るか。資格情報の主体の確かめも、入口が profile ごとに行う。
+	perProfile bool
 	// bootstrap は、組織より前の bootstrap の手順で、資格情報が一時 IAM user であることを書き込みの前提にするか。
 	bootstrap bool
 	// account は、各アカウントで行う手順で、資格情報の主体とアカウントを出すことだけを書き込みの前提にするか
@@ -524,9 +529,9 @@ var entries = map[string]entry{
 		},
 	},
 	"ops-us-east-1-retire": {
-		writes: []string{"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"}, terraform: true, needsEnv: true, account: true, apply: true,
+		writes: []string{"sns delete-topic", "kms schedule-key-deletion", "kms delete-alias"}, terraform: true, apply: true, perProfile: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
-			return retireOpsUsEast1(o, c, t)
+			return retireOpsUsEast1All(o, c, t)
 		},
 	},
 	"ops-resubscribe": {
@@ -935,6 +940,7 @@ func parseArgs(args []string) (options, entry, error) {
 	fs.StringVar(&o.denyProfiles, "deny-profiles", "", "")
 	fs.StringVar(&o.since, "since", "", "")
 	fs.BoolVar(&o.apply, "apply", false, "")
+	fs.StringVar(&o.profiles, "profiles", "", "")
 
 	// make は省いた KIND も -kind "" で渡すので、受ける入口にだけ定義し、ほかの入口では空でも使い方の誤りにする。
 	if e.kind {
@@ -948,13 +954,17 @@ func parseArgs(args []string) (options, entry, error) {
 	switch {
 	case fs.NArg() != 0:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "余分な引数があります")
-	case o.project == "", o.region == "":
+	case o.project == "", o.region == "" && !e.perProfile:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-project と -region は必須です")
+	case e.perProfile && (o.region != "" || o.env != ""):
+		return options{}, entry{}, xerrors.Wrap(errUsage, "ops-us-east-1-retire は -region と -env を受けず、env と region を -profiles の env から決めます")
+	case e.perProfile != (o.profiles != ""):
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-profiles は ops-us-east-1-retire にだけ必ず渡します")
 	case (e.usecase || e.terraform) != (o.usecase != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-usecase は Terraform を読む入口にだけ渡します")
 	case e.needsTarget && (o.env == "") == (o.ou == ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "ec2-report と ec2-report-check には -env か -ou のちょうど1つを渡します")
-	case !e.needsTarget && e.needsEnv != (o.env != ""):
+	case !e.needsTarget && !e.perProfile && e.needsEnv != (o.env != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-env は member-email-update と ops-・account-baseline-・finops-・dns-・ec2-report・ec2-impact・ec2-defaults-check・output-read-check・inspector-member-status・guardduty-member-check・service-handoff-・audit-guardduty-retire- の入口にだけ渡します")
 	case !e.needsTarget && o.ou != "":
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-ou は ec2-report と ec2-report-check にだけ渡します")
@@ -1010,6 +1020,14 @@ func run(args []string, out io.Writer, d deps) error {
 		return err
 	}
 
+	if e.perProfile {
+		if err := noStaticCredentials(d.getenv); err != nil {
+			return err
+		}
+
+		return runEntry(e, o, "", out, d)
+	}
+
 	profile, err := awsProfile(d.getenv)
 	if err != nil {
 		return err
@@ -1046,7 +1064,7 @@ func runEntry(e entry, o options, profile string, out io.Writer, d deps) error {
 	t := newTerminal(d.stdin, out, d.isTTY)
 	t.hidden, t.begin = d.hidden, d.begin
 
-	if len(e.writes) > 0 || e.ec2Report || e.sandbox || e.orgDeny {
+	if !e.perProfile && (len(e.writes) > 0 || e.ec2Report || e.sandbox || e.orgDeny) {
 		check := requireManagementAccount
 
 		switch {

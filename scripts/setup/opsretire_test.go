@@ -2,6 +2,7 @@ package main
 
 import (
 	"maps"
+	"path"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -25,8 +26,21 @@ const (
 func retireFiles() map[string]string {
 	files := opsFiles()
 	files[opsEnvPath] = opsEnvMainTF("false")
+	files[path.Join(testUsecase, opsEnvRoots, "dev", "providers.tf")] = "provider \"aws\" {\n  region = \"" + testRegion + "\"\n}\n"
 
 	return files
+}
+
+// withProfile は、世界の応答の key に、profile ごとの client が付ける --profile を足す。
+func retireWithProfile(f *fakeAWS, profile string) *fakeAWS {
+	m := make(map[string]awsResult, len(f.responses))
+	for k, v := range f.responses {
+		m[k+" --profile "+profile] = v
+	}
+
+	f.responses = m
+
+	return f
 }
 
 const retireKeyARN = "arn:aws:kms:us-east-1:111111111111:key/k1"
@@ -291,7 +305,7 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		}
 		first := retireWorld(t, over)
 		term, _ := tty("tabp\n")
-		require.Error(t, retireOpsUsEast1(retireOptions(true), retireClient(first), term))
+		require.ErrorIs(t, retireOpsUsEast1(retireOptions(true), retireClient(first), term), errAWSFailed)
 		assert.Equal(t, []string{retireSchedule}, first.writes())
 
 		over[retireSchedule] = ok(`{"KeyId":"k1"}`)
@@ -313,5 +327,86 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		term, _ = tty("tabp\n")
 		require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(again), term))
 		assert.Equal(t, []string{retireDelTopic, retireDelAlias}, again.writes())
+	})
+}
+
+func Test_retireOpsUsEast1_deletedKey(t *testing.T) {
+	t.Parallel()
+
+	// 予約の後の待ちを過ぎて鍵が消えていても、残った Topic を消せる。
+	f := retireWorld(t, map[string]awsResult{
+		retireDescribe: fail(t, retireNotFoundKM),
+		"kms describe-key --key-id " + retireKeyARN: fail(t, retireNotFoundKM),
+	})
+	term, _ := tty("tabp\n")
+	require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term))
+	assert.Equal(t, []string{retireDelTopic}, f.writes())
+}
+
+func Test_parseRetirePairs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("env と profile の組を並びの順に読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := parseRetirePairs(" dev=bg-dev  stg=bg-stg ")
+		require.NoError(t, err)
+		assert.Equal(t, []retirePair{{"dev", "bg-dev"}, {"stg", "bg-stg"}}, got)
+	})
+
+	for name, s := range map[string]string{
+		"空":            "",
+		"空白だけ":         "   ",
+		"= が無い":        "dev",
+		"env が空":       "=bg",
+		"profile が空":   "dev=",
+		"= が2つ":        "dev=bg =stg=bg",
+		"env の形に当たらない": "Dev=bg",
+		"env の重なり":     "dev=a dev=b",
+	} {
+		t.Run(name+"なら errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseRetirePairs(s)
+			require.ErrorIs(t, err, errUsage)
+		})
+	}
+}
+
+func Test_retireOpsUsEast1All(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組ごとに env の region と profile の client で回り、主体を出してから撤去する", func(t *testing.T) {
+		t.Parallel()
+
+		f := retireWithProfile(retireWorld(t, nil), "bg-dev")
+		o := retireOptions(true)
+		o.env, o.profiles = "", "dev=bg-dev"
+		term, out := tty("tabp\n")
+		require.NoError(t, retireOpsUsEast1All(o, retireClient(f), term))
+		assert.Equal(t, []string{retireSchedule + " --profile bg-dev", retireDelTopic + " --profile bg-dev", retireDelAlias + " --profile bg-dev"}, f.writes())
+		assert.Contains(t, out.String(), "# 書き込む先: profile bg-dev、region "+testRegion)
+	})
+
+	t.Run("並びの組の形の誤りは、aws を起動する前に errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, nil)
+		o := retireOptions(true)
+		o.env, o.profiles = "", "dev=bg-dev bad"
+		term, _ := tty("")
+		require.ErrorIs(t, retireOpsUsEast1All(o, retireClient(f), term), errUsage)
+		assert.Empty(t, f.calls)
+	})
+
+	t.Run("env の root の region を読めなければ、aws を起動する前に errDeclShape", func(t *testing.T) {
+		t.Parallel()
+
+		f := newFakeAWS(t, nil)
+		o := retireOptions(true)
+		o.env, o.profiles = "", "dev=bg-dev stg=bg-stg"
+		term, _ := tty("")
+		require.ErrorIs(t, retireOpsUsEast1All(o, retireClient(f), term), errDeclShape)
+		assert.Empty(t, f.calls)
 	})
 }

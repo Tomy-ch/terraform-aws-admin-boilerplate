@@ -350,9 +350,9 @@ func Test_entries(t *testing.T) {
 
 			return f
 		}, "tabp\n", updateCall(opsUSTopicARN)},
-		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-env", "dev", "-apply"}, func(t *testing.T) *fakeAWS {
-			return retireWorld(t, nil)
-		}, "tabp\n", retireDelAlias},
+		"ops-us-east-1-retire": {[]string{"-usecase", testUsecase, "-profiles", "dev=bg-dev", "-apply"}, func(t *testing.T) *fakeAWS {
+			return retireWithProfile(retireWorld(t, nil), "bg-dev")
+		}, "tabp\n", retireDelAlias + " --profile bg-dev"},
 		"account-baseline-preflight-check": {[]string{"-usecase", testUsecase, "-env", "dev"}, func(t *testing.T) *fakeAWS {
 			return preflightWorld(t, nil)
 		}, "", describeChannel},
@@ -516,6 +516,9 @@ func Test_entries(t *testing.T) {
 
 			f := tc.world(t)
 			args := append([]string{name, "-project", testProject, "-region", testRegion}, tc.args...)
+			if entries[name].perProfile {
+				args = append([]string{name, "-project", testProject}, tc.args...)
+			}
 			d := testDeps(f, tc.input, nil)
 			if files, found := runFiles[name]; found {
 				d.readFile = readFiles(files)
@@ -575,6 +578,9 @@ func Test_entries(t *testing.T) {
 			case name == "inspector-status" || name == "inspector-check":
 				assert.Equal(t, []string{"organizations list-accounts --profile " + icOrgProfile, "organizations describe-organization --profile " + icOrgProfile,
 					"sts get-caller-identity"}, f.joined()[:3])
+			case entries[name].perProfile:
+				// 主体の確かめは、組ごとの profile の client で行う。
+				assert.Equal(t, "sts get-caller-identity --profile bg-dev", f.joined()[0])
 			case len(entries[name].writes) > 0:
 				assert.Equal(t, "sts get-caller-identity", f.joined()[0])
 			case strings.HasPrefix(name, "audit-") || readsCaller[name]:

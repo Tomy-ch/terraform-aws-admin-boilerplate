@@ -21,6 +21,74 @@ type retireKey struct {
 	state string
 }
 
+// retirePair は、-profiles の1組。
+type retirePair struct {
+	env     string
+	profile string
+}
+
+// parseRetirePairs は、「<env>=<profile>」の空白区切りの並びを読む。空、= がちょうど1つでない組、env の形に当たらない組、
+// 空の profile、同じ env の重なりのどれかがあれば errUsage。どのアカウントにも打つ前に、並びのすべてを確かめる。
+func parseRetirePairs(s string) ([]retirePair, error) {
+	fields := strings.Fields(s)
+	if len(fields) == 0 {
+		return nil, xerrors.Wrap(errUsage, "-profiles に <env>=<profile> を空白で区切って渡します")
+	}
+
+	pairs := make([]retirePair, 0, len(fields))
+	seen := map[string]bool{}
+
+	for _, f := range fields {
+		env, profile, found := strings.Cut(f, "=")
+		if !found || strings.Contains(profile, "=") || !accountIDsEnv.MatchString(env) || profile == "" {
+			return nil, xerrors.Wrapf(errUsage, "%s は <env>=<profile> の形ではありません。どのアカウントにも打ちません", f)
+		}
+
+		if seen[env] {
+			return nil, xerrors.Wrapf(errUsage, "env %s が2回あります。どのアカウントにも打ちません", env)
+		}
+
+		seen[env] = true
+
+		pairs = append(pairs, retirePair{env: env, profile: profile})
+	}
+
+	return pairs, nil
+}
+
+// retireOpsUsEast1All は、-profiles の組ごとに、env の root の provider の region と、その profile の client で
+// retireOpsUsEast1 を走らせる。組の並びと region をすべて読んでから打ち、最初の失敗で止まる。
+func retireOpsUsEast1All(o options, c *client, t *terminal) error {
+	pairs, err := parseRetirePairs(o.profiles)
+	if err != nil {
+		return err
+	}
+
+	regions := make([]string, len(pairs))
+
+	for i, p := range pairs {
+		if regions[i], err = envProviderRegion(o, p.env); err != nil {
+			return err
+		}
+	}
+
+	for i, p := range pairs {
+		po := o
+		po.env, po.region = p.env, regions[i]
+		pc := &client{aws: c.aws, region: regions[i], writes: c.writes, profile: p.profile}
+
+		if err := requireAccountCaller(pc, p.profile, t.out); err != nil {
+			return err
+		}
+
+		if err := retireOpsUsEast1(po, pc, t); err != nil {
+			return xerrors.Wrapf(err, "env %s", p.env)
+		}
+	}
+
+	return nil
+}
+
 // retireOpsUsEast1 は、us-east-1 の Topic を置かなくなった env のアカウントで、CI の apply が state から外した us-east-1 の
 // Topic・鍵・alias を、break-glass の role で消す（ops-notification/ADR-0001 決定1。apply の role は鍵と Topic を消せない:
 // deployment-identity/ADR-0201 決定18）。-apply が無ければ、前提と対象を読んで出すだけで書かない。
@@ -83,13 +151,14 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		return xerrors.Wrapf(errPrecondition, "alias %s の参照先が、Topic %s の暗号化の鍵ではありません。手で確かめます", alias, shape.usEast1Topic)
 	}
 
+	keyFound := aliasFound
+
+	// alias が無ければ Topic の鍵を引く。予約の後の待ちを過ぎて鍵が消えていれば、Topic だけを消す。
 	if topic && !aliasFound {
-		if key, err = usEast1KeyByID(c, topicKey); err != nil {
+		if key, keyFound, err = describeRetireKey(c, topicKey); err != nil {
 			return err
 		}
 	}
-
-	keyFound := topic || aliasFound
 
 	fmt.Fprintf(t.out, "# env %s の us-east-1 の撤去の対象\n", o.env)
 	fmt.Fprintf(t.out, "  Topic %s: %s\n", shape.usEast1Topic, presence(topic))
@@ -249,18 +318,11 @@ func usEast1Topic(c *client, arn string) (bool, string, error) {
 
 // usEast1Key は、alias の参照先の鍵を引く。alias が無ければ false。
 func usEast1Key(c *client, alias string) (retireKey, bool, error) {
-	return describeRetireKey(c, alias, true)
+	return describeRetireKey(c, alias)
 }
 
-// usEast1KeyByID は、Topic の暗号化の鍵を引く。無ければ errAWSResponse。
-func usEast1KeyByID(c *client, id string) (retireKey, error) {
-	key, _, err := describeRetireKey(c, id, false)
-
-	return key, err
-}
-
-// describeRetireKey は、鍵を読む。optional なら NotFound を「無い」とする。customer managed でない鍵は errAWSResponse。
-func describeRetireKey(c *client, id string, optional bool) (retireKey, bool, error) {
+// describeRetireKey は、鍵を読む。NotFound なら「無い」。customer managed でない鍵は errAWSResponse。
+func describeRetireKey(c *client, id string) (retireKey, bool, error) {
 	var resp struct {
 		KeyMetadata struct {
 			KeyID      string `json:"KeyId"`
@@ -270,12 +332,7 @@ func describeRetireKey(c *client, id string, optional bool) (retireKey, bool, er
 		} `json:"KeyMetadata"`
 	}
 
-	notFound := kmsNotFound
-	if !optional {
-		notFound = "\x00"
-	}
-
-	found, err := c.readOptionalIn(usEast1Region, notFound, &resp, "kms", "describe-key", "--key-id", id)
+	found, err := c.readOptionalIn(usEast1Region, kmsNotFound, &resp, "kms", "describe-key", "--key-id", id)
 	if err != nil {
 		return retireKey{}, false, quietAWS("kms describe-key", err)
 	}

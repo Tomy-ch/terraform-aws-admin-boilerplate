@@ -30,22 +30,10 @@ setup-ops-notification-resubscribe:
 	$(call SETUP_OPS_RUN,ops-resubscribe,-usecase "$(SETUP_OPS_USECASE)")
 
 # us-east-1 の撤去は、アカウントごとの break-glass の profile で、7つのアカウントを1回で回す（ops-notification/ADR-0001 決定1、
-# deployment-identity/ADR-0201 決定18）。PROFILES は「<env>=<profile>」を空白で区切った並び。APPLY が無ければ読むだけ。
+# deployment-identity/ADR-0201 決定18）。PROFILES は「<env>=<profile>」を空白で区切った並びで、組の確かめと、env ごとの region と
+# profile での繰り返しは setup の入口が持つ。APPLY が空でなければ書く。
 setup-ops-notification-us-east-1-retire: export SETUP_PROFILES = $(call literal_value,PROFILES)
-setup-ops-notification-us-east-1-retire: export SETUP_APPLY = $(call literal_value,APPLY)
 
 .PHONY: setup-ops-notification-us-east-1-retire ## 4 の撤去: CI の apply が state から外した us-east-1 の Topic・鍵・alias を break-glass で消す。APPLY が無ければ対象を読むだけ（PROFILES="<env>=<break-glass の profile> ..." [APPLY=1]）
 setup-ops-notification-us-east-1-retire:
-	@set -eu; \
-	case "$$SETUP_APPLY" in ""|1) ;; *) echo "APPLY は 1 か無しです" >&2; exit 2 ;; esac; \
-	n=0; for pair in $$SETUP_PROFILES; do \
-		case "$$pair" in *=*=*) echo "$$pair は = を2つ以上持ちます。どのアカウントにも打ちません" >&2; exit 2 ;; ?*=?*) n=$$((n + 1)) ;; *) echo "$$pair は <env>=<profile> の形ではありません。どのアカウントにも打ちません" >&2; exit 2 ;; esac; \
-	done; \
-	test "$$n" -gt 0 || { echo "PROFILES に <env>=<profile> を空白で区切って渡します" >&2; exit 2; }; \
-	apply=; if [ "$$SETUP_APPLY" = 1 ]; then apply=-apply; fi; \
-	unset_env=$$($(call TF_LOCAL,env-unset)); \
-	for pair in $$SETUP_PROFILES; do \
-		e=$${pair%%=*}; p=$${pair#*=}; \
-		region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$$e")); \
-		env $$unset_env AWS_PROFILE="$$p" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -region "$$region" -env "$$e" -usecase "$(SETUP_OPS_USECASE)" $$apply; \
-	done
+	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"$(if $(call literal_value,APPLY), -apply)
