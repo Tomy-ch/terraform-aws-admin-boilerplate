@@ -17,8 +17,14 @@ import (
 // reportFile は、leftovers-report が -out へ書く、非公開の報告の名前。
 const reportFile = "leftovers-report.json"
 
-// leftoversReport は、残留の資源を特定するための非公開の報告（ADR-0401 決定16）。
+// leftoversReport は、残留の資源を特定するための非公開の報告（ADR-0401 決定16）。置き場ごとの節を、宣言の置き場の順に持つ。
 type leftoversReport struct {
+	Places []placeReport `json:"places"`
+}
+
+// placeReport は、1つの置き場の、消してよい余剰と、消さない余剰の識別子と理由です。
+type placeReport struct {
+	Region      string       `json:"region"`
 	Leftovers   leftover.Set `json:"leftovers"`
 	Undeletable []held       `json:"undeletable"`
 }
@@ -38,26 +44,30 @@ func (j *job) leftoversReport() error {
 		return xerrors.Wrap(replica.ErrPrecondition, "前の報告を消せません")
 	}
 
-	// 報告は、1つの region の列挙と分類で組む。ほかの置き場を見ないまま、報告を「余剰なし」にしない。
-	if places := j.decl.Places(j.o.region); len(places) != 1 || places[0] != j.o.region {
-		return xerrors.Wrap(replica.ErrPrecondition, "資源の置き場が run の region の1つでない usecase は、この入口で報告できません")
-	}
-
 	if err := j.sandboxCaller(); err != nil {
 		return err
 	}
 
-	inv, err := enumerate(j.d.aws, j.decl, j.o.region, j.o.resident, memberVPCs(nil, ""))
+	// 報告は、宣言のすべての置き場の列挙と分類で組む。どれかの置き場を読めなければ、報告を書かない。
+	sites, err := j.places(nil, memberVPCs(nil, ""))
 	if err != nil {
 		return err
 	}
 
-	set, kept := classify(j.decl, inv, inv.targets, j.o.region, j.d.now())
-	if kept == nil {
-		kept = []held{}
+	rep := leftoversReport{Places: []placeReport{}}
+
+	for _, s := range sites {
+		set, kept := classify(s.decl, s.inv, s.inv.targets, s.region, j.d.now())
+		set.RunRegion = j.o.region
+
+		if kept == nil {
+			kept = []held{}
+		}
+
+		rep.Places = append(rep.Places, placeReport{Region: s.region, Leftovers: set, Undeletable: kept})
 	}
 
-	raw, err := json.MarshalIndent(leftoversReport{Leftovers: set, Undeletable: kept}, "", "  ")
+	raw, err := json.MarshalIndent(rep, "", "  ")
 	if err != nil {
 		return xerrors.Wrap(replica.ErrPrecondition, "報告を組めません")
 	}
@@ -66,15 +76,21 @@ func (j *job) leftoversReport() error {
 		return xerrors.Wrap(replica.ErrPrecondition, "報告を書けません")
 	}
 
-	for _, t := range j.decl.DeclaredKinds() {
-		j.r.OK("消してよい余剰", residueFields(t, "", len(set.IDs(t)))...)
-	}
+	for i, s := range sites {
+		j.scope(s)
 
-	for _, t := range j.decl.DeclaredKinds() {
-		if n := set.Undeletable[t]; n > 0 {
-			j.r.Fail("消さない余剰（識別子と理由は報告にある）", residueFields(t, "", n)...)
+		for _, t := range s.decl.DeclaredKinds() {
+			j.r.OK("消してよい余剰", residueFields(t, "", len(rep.Places[i].Leftovers.IDs(t)))...)
+		}
+
+		for _, t := range s.decl.DeclaredKinds() {
+			if n := rep.Places[i].Leftovers.Undeletable[t]; n > 0 {
+				j.r.Fail("消さない余剰（識別子と理由は報告にある）", residueFields(t, "", n)...)
+			}
 		}
 	}
+
+	j.r.Scope()
 
 	// 所有者の端末にだけ出す報告の path なので、公開の面の形の検査に通さない。
 	fmt.Fprintln(j.local, "報告: "+path)
@@ -82,15 +98,21 @@ func (j *job) leftoversReport() error {
 	// 報告は正の対照を持たない。空の一覧を受ける種類の空は、別の region を指した起動や、拒否が黙って空にした列挙と区別できない。
 	unproven := false
 
-	for _, name := range j.decl.DeclaredKinds() {
-		k, _ := replica.LookupKind(name)
+	for _, s := range sites {
+		j.scope(s)
 
-		if k.EmptyOK && inv.listed(k.Name)+len(inv.found(k.Name)) == 0 {
-			j.r.Line("⚠️ 空の列挙を「残っていない」と数えない（この報告は正の対照を持たない）", residueFields(k.Name, "", 0))
+		for _, name := range s.decl.DeclaredKinds() {
+			k, _ := replica.LookupKind(name)
 
-			unproven = true
+			if k.EmptyOK && s.inv.listed(k.Name)+len(s.inv.found(k.Name)) == 0 {
+				j.r.Line("⚠️ 空の列挙を「残っていない」と数えない（この報告は正の対照を持たない）", residueFields(k.Name, "", 0))
+
+				unproven = true
+			}
 		}
 	}
+
+	j.r.Scope()
 
 	if unproven {
 		j.r.Line("⚠️ 空の列挙は、残っていないことを示さない。検証の run の residue の結果を見る", nil)
