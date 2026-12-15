@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"terraform-aws-boilerplate/scripts/lib/gittree"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,6 +126,14 @@ func Test_run(t *testing.T) {
 		assert.Equal(t, []string{"a", "b"}, readOut(t, out))
 	})
 
+	t.Run("all は宣言が0件なら、配列を書かずに errInput", func(t *testing.T) {
+		t.Parallel()
+
+		out := filepath.Join(t.TempDir(), "t.json")
+		require.ErrorIs(t, run([]string{"all", "-decls", t.TempDir(), "-out", out}, nil, nil, io.Discard), errInput)
+		assert.NoFileExists(t, out)
+	})
+
 	for name, args := range map[string][]string{
 		"引数が無い":      nil,
 		"知らない入口":     {"x", "-out", "o"},
@@ -173,7 +182,21 @@ func Test_base(t *testing.T) {
 		t.Parallel()
 
 		require.ErrorIs(t, base(os.Environ(), (&fakeGit{present: true}).run, sha, t.TempDir(), io.Discard), errGit)
-		require.Error(t, base(os.Environ(), (&fakeGit{present: true, archive: tarOf(t, nil)}).run, sha, t.TempDir(), io.Discard))
+		require.ErrorIs(t, base(os.Environ(), (&fakeGit{present: true, archive: tarOf(t, nil)}).run, sha, t.TempDir(), io.Discard), gittree.ErrTree)
+	})
+
+	t.Run("SHA は40桁と64桁だけを受け付ける", func(t *testing.T) {
+		t.Parallel()
+
+		for _, n := range []int{40, 64} {
+			g := &fakeGit{}
+			require.ErrorIs(t, base(os.Environ(), g.run, strings.Repeat("a", n), t.TempDir(), io.Discard), errBase, n)
+		}
+		for _, n := range []int{39, 41, 63, 65} {
+			g := &fakeGit{}
+			require.ErrorIs(t, base(os.Environ(), g.run, strings.Repeat("a", n), t.TempDir(), io.Discard), errUsage, n)
+			assert.Empty(t, g.calls, n)
+		}
 	})
 }
 
@@ -205,9 +228,12 @@ func Test_compare(t *testing.T) {
 			base: []map[string]any{res("a", "x", nil)}, head: []map[string]any{res("a", "x", map[string]string{"count": `1`})}, want: []string{"a"},
 		},
 		"module の source の変更": {
-			base: []map[string]any{blockJSON("usecases/a/main.tf", "module", []string{"m"}, map[string]string{"source": `"./x"`})},
-			head: []map[string]any{blockJSON("usecases/a/main.tf", "module", []string{"m"}, map[string]string{"source": `"./y"`})},
+			base: []map[string]any{blockJSON("usecases/a/main.tf", "module", []string{"m"}, map[string]string{"source": `{"kind":"literal","value":"./x"}`})},
+			head: []map[string]any{blockJSON("usecases/a/main.tf", "module", []string{"m"}, map[string]string{"source": `{"kind":"literal","value":"./y"}`})},
 			want: []string{"a"},
+		},
+		"最上位の for_each の追加": {
+			base: []map[string]any{res("a", "x", nil)}, head: []map[string]any{res("a", "x", map[string]string{"for_each": `{}`})}, want: []string{"a"},
 		},
 		"modules の宣言の変更は、すべての use case": {
 			base: []map[string]any{blockJSON("modules/s3/main.tf", "resource", []string{"aws_s3_bucket", "x"}, nil)},
@@ -259,13 +285,40 @@ func Test_compare(t *testing.T) {
 		require.ErrorIs(t, compare(good, good, declDirWith(t, "a"), t.TempDir(), out, io.Discard), errInput)
 		assert.NoFileExists(t, out)
 	})
+
+	for name, decls := range map[string]func(t *testing.T) string{
+		"比較元の宣言が0件":       func(t *testing.T) string { return t.TempDir() },
+		"比較元の宣言の置き場を読めない": func(t *testing.T) string { return filepath.Join(t.TempDir(), "none") },
+	} {
+		t.Run(name+"なら、配列を書かずに errInput", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			good := writeDoc(t, dir, res("a", "x", nil))
+			out := filepath.Join(dir, "t.json")
+			require.ErrorIs(t, compare(good, good, decls(t), declDirWith(t, "a"), out, io.Discard), errInput)
+			assert.NoFileExists(t, out)
+		})
+	}
 }
 
 func Test_readDoc(t *testing.T) {
 	t.Parallel()
 
 	dir := t.TempDir()
-	for name, body := range map[string]string{"JSON でない": "x", "files が無い": `{"blocks":[]}`, "blocks が無い": `{"files":[{"path":"a"}]}`, "files が0件": `{"files":[],"blocks":[]}`} {
+	t.Run("block が0件の JSON は読む", func(t *testing.T) {
+		t.Parallel()
+		p := filepath.Join(t.TempDir(), "empty.json")
+		require.NoError(t, os.WriteFile(p, []byte(`{"files":[{"path":"a"}],"blocks":[]}`), 0o600))
+		d, err := readDoc(p)
+		require.NoError(t, err)
+		assert.Empty(t, *d.Blocks)
+	})
+
+	for name, body := range map[string]string{
+		"JSON でない": "x", "files が無い": `{"blocks":[]}`, "blocks が無い": `{"files":[{"path":"a"}]}`, "files が0件": `{"files":[],"blocks":[]}`,
+		"block の種別を読めない": `{"files":[{"path":"a"}],"blocks":[{}]}`, "block の file が無い": `{"files":[{"path":"a"}],"blocks":[{"type":"resource"}]}`,
+	} {
 		t.Run(name+"なら errInput", func(t *testing.T) {
 			t.Parallel()
 			p := filepath.Join(dir, strings.ReplaceAll(name, " ", "_")+".json")
@@ -598,8 +651,28 @@ func Test_publish(t *testing.T) {
 
 			in, gh := setup(t, body)
 			require.ErrorIs(t, publish(envOf(map[string]string{"GITHUB_OUTPUT": gh}), in, io.Discard), errInput)
+			raw, _ := os.ReadFile(gh)
+			assert.Equal(t, "x=1\n", string(raw))
 		})
 	}
+
+	t.Run("選びが0件でも、run publish が targets=[] を足す", func(t *testing.T) {
+		t.Parallel()
+
+		in, gh := setup(t, "[]\n")
+		require.NoError(t, run([]string{"publish", "-in", in}, []string{"GITHUB_OUTPUT=" + gh}, nil, io.Discard))
+		raw, _ := os.ReadFile(gh)
+		assert.Equal(t, "x=1\ntargets=[]\n", string(raw))
+	})
+
+	t.Run("選びのファイルが無ければ、GITHUB_OUTPUT を変えずに errInput", func(t *testing.T) {
+		t.Parallel()
+
+		_, gh := setup(t, "[]")
+		require.ErrorIs(t, publish(envOf(map[string]string{"GITHUB_OUTPUT": gh}), filepath.Join(t.TempDir(), "none"), io.Discard), errInput)
+		raw, _ := os.ReadFile(gh)
+		assert.Equal(t, "x=1\n", string(raw))
+	})
 
 	t.Run("GITHUB_OUTPUT が無いか開けなければ errEnv", func(t *testing.T) {
 		t.Parallel()

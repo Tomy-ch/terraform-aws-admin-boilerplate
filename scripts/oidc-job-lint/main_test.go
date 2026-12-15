@@ -9344,3 +9344,54 @@ func Test_checkScopeOutputs(t *testing.T) {
 		}
 	})
 }
+
+func Test_check_replicaScope(t *testing.T) {
+	t.Parallel()
+
+	t.Run("選びの outputs.targets が固定の空の配列なら、if: が正しくても違反", func(t *testing.T) {
+		t.Parallel()
+		_, f := check("t.yaml", replaced(t, cleanupWorkflow, "${{ steps.scope.outputs.targets }}", "'[]'"), testEnvs)
+		assert.Contains(t, messages(f), "use case の選びの job test-scope の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして")
+	})
+
+	t.Run("push に paths を足すと、検証と掃除の両方の違反", func(t *testing.T) {
+		t.Parallel()
+		_, f := check("t.yaml", replaced(t, cleanupWorkflow, "      - 'hotfix/**'\n", "      - 'hotfix/**'\n    paths:\n      - 'docs/**'\n"), testEnvs)
+		assert.Contains(t, messages(f), "検証 の workflow の push に paths を置かないで")
+		assert.Contains(t, messages(f), "掃除 の workflow の push に paths を置かないで")
+	})
+
+	for name, c := range map[string]struct{ from, to, want string }{
+		"検証の if: に always() だけを足す": {"${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() && needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "job test-sandbox-state-backend: 検証の job の if: は"},
+		"検証の if: に && false を足す":   {"${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') && false }}", "job test-sandbox-state-backend: 検証の job の if: は"},
+		"掃除の if: から選びの成功だけを外す":     {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ always() && needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "job cleanup-sandbox-state-backend: 掃除の job の if: は"},
+		"選びの job を2つ待つ":            {"    needs: [test-infra-code-gate, test-scope]\n", "    needs: [test-infra-code-gate, test-scope, test-scope2]\n", "make replica-scope-ci を走らせる job をちょうど1つ"},
+	} {
+		t.Run(name+"なら違反", func(t *testing.T) {
+			t.Parallel()
+			src := replaced(t, cleanupWorkflow, c.from, c.to)
+			if strings.Contains(c.to, "test-scope2") {
+				src += "\n" + strings.ReplaceAll(scopeJobBody(t), "  test-scope:", "  test-scope2:")
+			}
+			_, f := check("t.yaml", src, testEnvs)
+			assert.Contains(t, messages(f), c.want)
+		})
+	}
+
+	t.Run("outputs.targets が指す id の step が2つなら違反", func(t *testing.T) {
+		t.Parallel()
+		src := replaced(t, cleanupWorkflow, "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n",
+			"      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n          fetch-depth: 0\n      - id: scope\n        run: make replica-scope-ci RUNNER_MODE=host\n")
+		_, f := check("t.yaml", src, testEnvs)
+		assert.Contains(t, messages(f), "が指す step scope を、ちょうど1つ置いてください（2 件）")
+	})
+}
+
+// scopeJobBody は、testWorkflow の選びの job の本文。
+func scopeJobBody(t *testing.T) string {
+	t.Helper()
+	i := strings.Index(testWorkflow, "  test-scope:\n")
+	j := strings.Index(testWorkflow, "  test-sandbox-state-backend:\n")
+	require.True(t, i >= 0 && j > i)
+	return testWorkflow[i:j]
+}

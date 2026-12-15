@@ -216,7 +216,8 @@ type block struct {
 	} `json:"attributes"`
 }
 
-// readDoc は、hcl-input の JSON を読みます。欄が欠けるか、ファイルが0件なら errInput にする。
+// readDoc は、hcl-input の JSON を読みます。欄が欠けるか、ファイルが0件か、file と type の無い block が在れば errInput に
+// する —— 種別を読めない block は signatures が数えず、両側がその形なら変化0件として成功する。
 func readDoc(p string) (doc, error) {
 	raw, err := os.ReadFile(p) //nolint:gosec // G304: make の入口が渡す、hcl-input の出力の置き場のファイル
 	if err != nil {
@@ -226,6 +227,12 @@ func readDoc(p string) (doc, error) {
 	var d doc
 	if err := json.Unmarshal(raw, &d); err != nil || d.Files == nil || d.Blocks == nil || len(*d.Files) == 0 {
 		return doc{}, xerrors.Wrapf(errInput, "%s が hcl-input の JSON の形でない", p)
+	}
+
+	for i, b := range *d.Blocks {
+		if b.File == "" || b.Type == "" {
+			return doc{}, xerrors.Wrapf(errInput, "%s の %d 番目の block に file か type が無い", p, i)
+		}
 	}
 
 	return d, nil
