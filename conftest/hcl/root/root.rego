@@ -74,6 +74,8 @@ declared := object.get(decl, "usecases", null)
 
 bound := object.get(decl, "workload_bound", null)
 
+required := object.get(decl, "required_callers", null)
+
 provisioning := object.get(decl, "service_provisioning", null)
 
 provisioning_envs := {e | some e in provisioning.envs} if {
@@ -104,8 +106,8 @@ deny contains msg if {
 deny contains msg if {
 	is_object(raw_decl)
 	some k, _ in decl
-	not k in {"management_env", "usecases", "workload_bound", "shared_locals", "local_arguments", "retired_envs", "service_provisioning"}
-	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と shared_locals と local_arguments と retired_envs と service_provisioning だけ）", [k])
+	not k in {"management_env", "usecases", "workload_bound", "required_callers", "shared_locals", "local_arguments", "retired_envs", "service_provisioning"}
+	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と required_callers と shared_locals と local_arguments と retired_envs と service_provisioning だけ）", [k])
 }
 
 deny contains msg if {
@@ -274,6 +276,57 @@ deny contains msg if {
 	msg := sprintf("RT001 [宣言の形] %s を usecases と workload_bound の両方に宣言しています", [u])
 }
 
+deny contains msg if {
+	is_object(raw_decl)
+	not is_object(required)
+	msg := "RT001 [宣言の形] data.root_decl.required_callers がオブジェクトではありません"
+}
+
+deny contains msg if {
+	is_object(required)
+	count(required) == 0
+	msg := "RT001 [宣言の形] data.root_decl.required_callers が空です"
+}
+
+deny contains msg if {
+	is_object(required)
+	some u, v in required
+	not except_ok(v)
+	msg := sprintf("RT001 [宣言の形] required_callers.%s が、except（重複の無い env の名前の配列）だけを持つオブジェクトではありません", [u])
+}
+
+# 二重宣言すると、同じ usecase の呼び出しを RT103 が禁じ、RT106 が求める。
+deny contains msg if {
+	is_object(required)
+	is_object(declared)
+	some u, _ in required
+	u in object.keys(declared)
+	msg := sprintf("RT001 [宣言の形] %s を usecases と required_callers の両方に宣言しています", [u])
+}
+
+# workload_bound の env のほかの workload root にも求めると、RT105 と RT106 のどちらかが必ず落ちる。
+deny contains msg if {
+	hcl.input_ok
+	is_object(required)
+	is_object(bound)
+	some u, v in required
+	except_ok(v)
+	env := bound[u]
+	some d in required_roots(v)
+	env_of(d) != env
+	msg := sprintf("RT001 [宣言の形] required_callers.%s が env/%s を求めますが、workload_bound は %s を env/%s だけに縛ります（except に足すか、どちらかの宣言を直す）", [u, env_of(d), u, env])
+}
+
+except_ok(v) if {
+	is_object(v)
+	object.keys(v) == {"except"}
+	is_array(v.except)
+	count({e | some e in v.except}) == count(v.except)
+	every e in v.except {
+		env_token(e)
+	}
+}
+
 # 払い出す env の根拠は deployment-identity/ADR-0003 決定9 と state-backend/ADR-0002 決定10。
 deny contains msg if {
 	is_object(raw_decl)
@@ -399,6 +452,24 @@ deny contains msg if {
 
 deny contains msg if {
 	hcl.input_ok
+	is_object(required)
+	some u, _ in required
+	not concat("/", ["usecases", u]) in dirs
+	msg := sprintf("RT004 [宣言が実体を指さない] required_callers.%s を宣言していますが、usecases/%s に .tf がありません", [u, u])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	is_object(required)
+	some u, v in required
+	except_ok(v)
+	some e in v.except
+	not concat("/", ["env", e]) in dirs
+	msg := sprintf("RT004 [宣言が実体を指さない] required_callers.%s.except の %s の workload root（env/%s）に .tf がありません", [u, e, e])
+}
+
+deny contains msg if {
+	hcl.input_ok
 	provisioning_envs_ok
 	some e in provisioning.envs
 	not concat("/", ["env", e, "identity"]) in dirs
@@ -456,6 +527,56 @@ deny contains msg if {
 }
 
 bound_env(t) := bound[usecase_of(t)] if is_object(bound)
+
+# --- すべての workload root が呼ぶ usecase（宣言 required_callers） ---
+#
+# count・for_each は、評価後に0個になりうるため、呼び出し件数とは別に検査する。
+
+required_roots(v) := {d | some d in roots; root_kind(d) == "workload"; not env_of(d) in {e | some e in v.except}}
+
+required_calls(d, u) := [c | some c in root_calls; c.dir == d; not terraform_ignored(base_name(c.path)); usecase_of(hcl.module_target(c.dir, c.source)) == u]
+
+# Terraform が構成として読まないファイル（configs.IsIgnoredFile）の呼び出しは、在っても実際には呼ばれない。
+terraform_ignored(name) if startswith(name, ".")
+
+terraform_ignored(name) if endswith(name, "~")
+
+terraform_ignored(name) if {
+	startswith(name, "#")
+	endswith(name, "#")
+}
+
+deny contains msg if {
+	hcl.input_ok
+	is_object(required)
+	some u, v in required
+	except_ok(v)
+	some d in required_roots(v)
+	n := count(required_calls(d, u))
+	n != 1
+	msg := sprintf("RT106 [求める呼び出し] %s が usecases/%s を %d 回呼びます（ちょうど1回を期待。宣言 required_callers）", [d, u, n])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	is_object(required)
+	some u, v in required
+	except_ok(v)
+	some d in required_roots(v)
+	some c in required_calls(d, u)
+	some a in ["count", "for_each"]
+	hcl.direct_attr(call_scope(c), a)
+	msg := sprintf("RT106 [求める呼び出し] %s の module.%s が usecases/%s を %s つきで呼びます。評価の後に0個になりうるので、無条件に呼ぶ", [c.path, c.name, u, a])
+}
+
+deny contains msg if {
+	hcl.input_ok
+	is_object(required)
+	some u, v in required
+	except_ok(v)
+	count(required_roots(v)) == 0
+	msg := sprintf("RT106 [求める呼び出し] required_callers.%s が見る workload root が0件です（except がすべてを外しているか、workload root が無い）", [u])
+}
 
 # --- backend（ADR-0604 決定7・8） ---
 
