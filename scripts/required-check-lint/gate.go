@@ -126,14 +126,13 @@ type wfJob struct {
 // gateSpec は、宣言の検査を call-<name> の job で呼び、1つの job で判定する workflow の形。
 // gated は、call-* の job が changes の job の出力で走るかを決める（gate の workflow）ことを表す。
 type gateSpec struct {
-	file   string
-	job    string
-	step   stepSpec
-	fixed  []string
-	checks []checksdecl.Check
-	gated  bool
-	types  []string
-	// scheduled は、定期の検証（ADR-0401 決定8）の workflow。判定の job を持たず、失敗の通知の job が全 call-* を待つ。
+	file      string
+	job       string
+	step      stepSpec
+	fixed     []string
+	checks    []checksdecl.Check
+	gated     bool
+	types     []string
 	scheduled bool
 }
 
@@ -709,11 +708,9 @@ func gateWorkflowFindings(s gateSpec, d wfDoc, checksPath string, byName map[str
 	return append(findings, stepFindings(s.job, d, judges[0], s.step)...)
 }
 
-// notifyIf は、定期の検証の失敗の通知の job の if:。定期の起動のときだけ、どれかの検査の失敗か取り消しで送る。
 const notifyIf = "always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled'))"
 
-// notifyFailureFindings は、定期の検証の失敗の通知の job が notify.yaml を呼び、すべての call-* を needs に持ち、
-// 定期の起動での失敗と取り消しを拾うことを検査します。needs から漏れた検査は、落ちても通知されない。
+// notifyFailureFindings は、定期の検証の失敗の通知の job の uses・needs・if: を検査します。
 func notifyFailureFindings(file string, j wfJob, wantIDs []string) []lintreport.Finding {
 	var findings []lintreport.Finding
 	add := func(line int, format string, args ...any) {
@@ -751,9 +748,7 @@ func notifyFailureFindings(file string, j wfJob, wantIDs []string) []lintreport.
 	return findings
 }
 
-// scheduledTriggerFindings は、定期の検証の workflow が schedule で起動し、push・pull_request で起動しないことを
-// 検査します。schedule が無いと定期に走らず、push・pull_request で起動すると、その run の check-run が Pull Request の
-// 判定と並ぶ。
+// scheduledTriggerFindings は、定期の検証の workflow の起動のイベントを検査します。
 func scheduledTriggerFindings(d wfDoc) []lintreport.Finding {
 	var findings []lintreport.Finding
 	if _, ok := d.event("schedule"); !ok {

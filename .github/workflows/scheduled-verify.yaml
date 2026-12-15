@@ -1,9 +1,7 @@
 name: Scheduled Verify
 
-# 定期実行で、線の検証（line-verify.yaml）と同じ scope が tree の required の検査を、デフォルトブランチの先頭に走らせる
-# （ADR-0401 決定8 の定期実行の行）。判定の job（line-gate）は持たない。定期の run の check-run を、昇格が待つ
-# line-gate の context に混ぜないためである。呼ぶ検査の集合と条件と通知の待ち方は、make required-check-lint が
-# 線の検証の tree の検査と照らす。
+# 定期実行で、線の検証（line-verify.yaml）と同じ検査をデフォルトブランチの先頭に走らせる（ADR-0401 決定8 の定期実行の行）。
+# 定期実行の check-run が昇格の条件を満たさないよう、line-gate は線の検証にだけ置く。
 
 on:
   schedule:
