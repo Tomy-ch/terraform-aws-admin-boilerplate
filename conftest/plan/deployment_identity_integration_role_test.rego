@@ -175,7 +175,11 @@ custom_bus_denial := {"Sid": "DenyCustomBusRules", "Effect": "Deny", "Action": "
 
 lockout_denial := {"Sid": "DenyLockoutSafetyBypass", "Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}}
 
-valid := [list_buckets, s3_denial, create_keys, read_keys, read_east_keys, list_keys, list_aliases, d1, d2, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial]
+key_region_denial := {"Sid": "DenyKeyCreateOutsideRegion", "Effect": "Deny", "Action": "kms:CreateKey", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1", "us-east-1"]}}}
+
+path_iam_denial := {"Sid": "DenyPathIam", "Effect": "Deny", "NotAction": "iam:GetRole", "Resource": ["arn:aws:iam::111111111111:role/*/*", "arn:aws:iam::111111111111:policy/*/*"]}
+
+valid := [list_buckets, s3_denial, create_keys, read_keys, read_east_keys, list_keys, list_aliases, d1, d2, list_roles, iam_denial, path_iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial, key_region_denial]
 
 # audit-evidence の複製の頁（usecases/deployment-identity/internal/github-oidc/tests/replica_policies.tftest.hcl と同じ文）。
 vault := "arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an"
@@ -496,6 +500,7 @@ ops_page_1 := [
 	{"Sid": "SnsListSubscriptions", "Effect": "Allow", "Action": "sns:ListSubscriptions", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "CreateOpsReplicaScheduleGroups", "Effect": "Allow", "Action": "scheduler:CreateScheduleGroup", "Resource": ops_groups, "Condition": ops_request_tags},
 	{"Sid": "ManageOpsReplicaSchedules", "Effect": "Allow", "Action": ["scheduler:CreateSchedule", "scheduler:DeleteSchedule", "scheduler:GetSchedule", "scheduler:UpdateSchedule"], "Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/iton*-sandbox-ops-heartbeat", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/iton*-sandbox-ops-us-east-1"], "Condition": ops_resource_tags},
+	{"Sid": "DeleteOpsReplicaGroupSchedules", "Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:111111111111:schedule/iton*-sandbox-ops-us-east-1/*"], "Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}},
 	{"Sid": "SchedulerListScheduleGroups", "Effect": "Allow", "Action": "scheduler:ListScheduleGroups", "Resource": "*", "Condition": ops_list_regions},
 	{"Sid": "SchedulerListSchedules", "Effect": "Allow", "Action": "scheduler:ListSchedules", "Resource": "*", "Condition": ops_list_regions},
 ]
@@ -645,7 +650,8 @@ plan_policy := plan_policy_with(["arn:aws:s3:::tabp-sandbox-tfstate-111111111111
 base(statements) := [role, policy(statements), boundary([blanket_denial]), plan_policy]
 
 # aws の partition の外の instance の inline policy は、us-east-1 の鍵の読み取りを持たない。
-valid_regional := without(valid, "ReadEastKeys")
+# us-east-1 を持たない partition の instance は、us-east-1 の鍵を読まず、鍵の作成も provider の region だけに限る。
+valid_regional := replaced(without(valid, "ReadEastKeys"), "DenyKeyCreateOutsideRegion", object.union(key_region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1"]}}}))
 
 input_with(statements) := fixture.plan(array.concat(base(statements), pages_and_attachments))
 
@@ -2806,6 +2812,9 @@ ops_page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecas
 
 ops_input(first, second) := ops_input_3(first, second, ops_page_3)
 
+# inline policy の文を差し替えた ops-notification の入力。
+ops_input_inline(inline, first, second) := fixture.plan(array.concat(base(inline), array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, first), ops_page(1, second), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2)], array.concat(array.concat(access_part, registry_part(page_3)), st_changes))))
+
 ops_input_3(first, second, third) := fixture.plan(array.concat(base(valid), array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, first), ops_page(1, second), ops_page(2, third), ops_attachment(0), ops_attachment(1), ops_attachment(2)], array.concat(array.concat(access_part, registry_part(page_3)), st_changes))))
 
 test_pass_ops_pages if {
@@ -3920,5 +3929,118 @@ test_violation_audit_page_4_attachment_missing if {
 	fixture.has(any_attach_missing_message(6), msgs)
 	every k in [n | some n in numbers.range(0, 12); n != 6] {
 		not fixture.has(any_attach_missing_message(k), msgs)
+	}
+}
+
+# group の中のすべての schedule への削除（決定23 の ops-notification の複製の Scheduler の項）は、Action・Resource と、group の資源の
+# tag の対の条件がちょうどその形の文だけを、常駐の名前に届くと読まない。
+ops_group_schedules := [s | some s in ops_page_1; s.Sid == "DeleteOpsReplicaGroupSchedules"][0]
+
+ops_heartbeat_schedules := "arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*"
+
+test_pass_ops_group_schedules_deletion if {
+	not fixture.has("[PLAN-INTEG-04]", messages_for(ops_input(ops_page_1, ops_page_2)))
+}
+
+test_violation_ops_group_schedules_not_exact if {
+	every c in [
+		[object.union(ops_group_schedules, {"Action": ["scheduler:DeleteSchedule", "scheduler:GetSchedule"]}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Action": "scheduler:*"}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Resource": array.concat(ops_group_schedules.Resource, ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/*/*"])}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Resource": [ops_heartbeat_schedules]}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Condition": {"StringEquals": {"aws:RequestedRegion": "ap-northeast-1"}}}), ops_heartbeat_schedules],
+		[object.remove(ops_group_schedules, ["Condition"]), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}}}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}), ops_heartbeat_schedules],
+		[object.union(ops_group_schedules, {"Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-chat/*", ops_group_schedules.Resource[1]]}), "arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-chat/*"],
+	] {
+		fixture.has(resource_message(c[1]), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", c[0]), ops_page_2)))
+	}
+}
+
+# 例外は ops-notification の頁の1枚目の Sid DeleteOpsReplicaGroupSchedules に結ぶ。同じ形の文を別の頁か別の usecase の1枚目へ
+# 移すか、Sid を変えるか、Action をほかの1つにするか、同じ頁に2つ置くか、Resource を重ねると、例外に当たらない。
+test_violation_ops_group_schedules_other_placement if {
+	moved := messages_for(ops_input(without(ops_page_1, "DeleteOpsReplicaGroupSchedules"), array.concat(ops_page_2, [ops_group_schedules])))
+	fixture.has(resource_message(ops_heartbeat_schedules), moved)
+
+	renamed := object.union(ops_group_schedules, {"Sid": "DeleteOpsReplicaGroupSchedules2"})
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", renamed), ops_page_2)))
+
+	swapped := object.union(ops_group_schedules, {"Action": "scheduler:GetSchedule"})
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", swapped), ops_page_2)))
+
+	other_usecase := messages_for(st_input(array.concat(st_page_1, [ops_group_schedules])))
+	fixture.has(resource_message(ops_heartbeat_schedules), other_usecase)
+
+	twice := messages_for(ops_input(array.concat(ops_page_1, [ops_group_schedules]), ops_page_2))
+	fixture.has(resource_message(ops_heartbeat_schedules), twice)
+
+	same_sid_deny := {"Sid": "DeleteOpsReplicaGroupSchedules", "Effect": "Deny", "Action": "scheduler:GetSchedule", "Resource": ops_heartbeat_schedules}
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(array.concat(ops_page_1, [same_sid_deny]), ops_page_2)))
+
+	inline := messages_for(ops_input_inline(array.concat(valid, [ops_group_schedules]), without(ops_page_1, "DeleteOpsReplicaGroupSchedules"), ops_page_2))
+	fixture.has(resource_message(ops_heartbeat_schedules), inline)
+
+	duplicated := object.union(ops_group_schedules, {"Resource": array.concat(ops_group_schedules.Resource, [ops_heartbeat_schedules])})
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", duplicated), ops_page_2)))
+}
+
+# Resource の順序は問わない。
+test_pass_ops_group_schedules_resource_order if {
+	reordered := object.union(ops_group_schedules, {"Resource": [ops_group_schedules.Resource[1], ops_group_schedules.Resource[0]]})
+	not fixture.has("[PLAN-INTEG-04]", messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", reordered), ops_page_2)))
+}
+
+# aws の partition の外の instance では、例外の Resource は provider のリージョンの1本だけ。us-east-1 の Resource を残すか、1本のまま
+# region か partition を変えると、例外に当たらない。
+test_violation_ops_group_schedules_east_outside_aws_partition if {
+	first := array.concat(without(ops_without_east(ops_page_1), "DeleteOpsReplicaGroupSchedules"), [ops_group_schedules])
+	every partition in ["aws-cn", "aws-us-gov"] {
+		msgs := messages_for(outside_aws(first, partition))
+		fixture.has(resource_message(replace(ops_heartbeat_schedules, "arn:aws:", sprintf("arn:%s:", [partition]))), msgs)
+	}
+}
+
+test_violation_ops_group_schedules_single_arn_shifted_outside_aws_partition if {
+	regional := [st | some st in ops_without_east(ops_page_1); st.Sid == "DeleteOpsReplicaGroupSchedules"][0]
+	other_region := "arn:aws:scheduler:eu-west-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*"
+	shifted := object.union(regional, {"Resource": [other_region]})
+	msgs := messages_for(outside_aws(replaced(ops_without_east(ops_page_1), "DeleteOpsReplicaGroupSchedules", shifted), "aws-us-gov"))
+	fixture.has(resource_message(replace(other_region, "arn:aws:", "arn:aws-us-gov:")), msgs)
+}
+
+key_region_missing_message := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy に、決定23 の Deny（Action [\"kms:createkey\"]、NotAction []、Resource [\"*\"]", [policy_address])
+
+# 鍵の作成の region の Deny は、provider の region と us-east-1 の2つをちょうど持つ。欠けても、us-east-1 を落としても、region を足しても落ちる。
+test_violation_key_region_denial if {
+	not fixture.has(key_region_missing_message, messages_for(input_with(valid)))
+	fixture.has(key_region_missing_message, messages_for(input_with(without(valid, "DenyKeyCreateOutsideRegion"))))
+	every regions in [["ap-northeast-1"], ["ap-northeast-1", "us-east-1", "us-west-2"]] {
+		x := object.union(key_region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": regions}}})
+		msgs := messages_for(input_with(replaced(valid, "DenyKeyCreateOutsideRegion", x)))
+		fixture.has(closed_set_message("Sid DenyKeyCreateOutsideRegion"), msgs)
+		fixture.has(key_region_missing_message, msgs)
+	}
+}
+
+path_iam_missing_message := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy に、決定23 の Deny（Action []、NotAction [\"iam:getrole\"]", [policy_address])
+
+# path つきの IAM の Deny は、iam:GetRole だけを外す。欠けても、外す Action を広げても、Resource を path つきの role だけにしても落ちる。
+test_violation_path_iam_denial if {
+	not fixture.has(path_iam_missing_message, messages_for(input_with(valid)))
+	fixture.has(path_iam_missing_message, messages_for(input_with(without(valid, "DenyPathIam"))))
+	every x in [
+		object.union(path_iam_denial, {"NotAction": ["iam:GetRole", "iam:PassRole"]}),
+		object.union(path_iam_denial, {"Resource": "arn:aws:iam::111111111111:role/*/*"}),
+	] {
+		msgs := messages_for(input_with(replaced(valid, "DenyPathIam", x)))
+		fixture.has(closed_set_message("Sid DenyPathIam"), msgs)
+		fixture.has(path_iam_missing_message, msgs)
 	}
 }

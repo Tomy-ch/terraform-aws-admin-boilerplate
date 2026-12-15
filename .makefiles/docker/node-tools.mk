@@ -16,8 +16,9 @@ node-tools-lock:
 node-tools-lock-check:
 	@$(call RUN_SCRIPT_HOST,node-tools,lock-check -dir $(NODE_TOOLS_DIR))
 
+## GitHub の Releases の API で配布物の照合値を引くので、ホストの token を使う。
 pin-pnpm-resolve:
-	@$(call RUN_SCRIPT,pin-pnpm,resolve)
+	@$(call RUN_SCRIPT_HOST_GITHUB,pin-pnpm,resolve)
 
 pin-pnpm-check:
 	@$(call RUN_SCRIPT,pin-pnpm,check)

@@ -1,0 +1,402 @@
+package main
+
+import (
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"sort"
+	"strings"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+const (
+	makefilePath = "Makefile"
+	makeDefsDir  = ".makefiles/"
+)
+
+var (
+	errMakeDefs = xerrors.New("起動の定義（make）を解けません")
+
+	// protectedEntries は、ADR-0103 決定14 が検出の道具の起点とする make の入口です。インフラ内コード・resource の順序・
+	// 層・root の各検査と、決定11 の制約と検出への job の依存を確かめる検査。
+	protectedEntries = []string{
+		"infra-code-gate", "resource-order-check", "layer-check", "root-check",
+		"tf-job-lint", "policy-rego-check", "oidc-job-lint",
+	}
+
+	// scriptLaunchers は、scripts/ の道具をビルドして起動する runner.mk の前置きです。1つ目の引数が道具の名前。
+	scriptLaunchers = []string{"RUN_SCRIPT", "RUN_SCRIPT_HOST", "RUN_SCRIPT_HOST_ARGS", "BUILD_SCRIPT_HOST"}
+
+	includeLine = regexp.MustCompile(`^(?:-|s)?include\s+(.*)$`)
+	defineLine  = regexp.MustCompile(`^(?:override\s+|export\s+)?define\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=|:=|::=|\?=|\+=)?\s*$`)
+	exportLine  = regexp.MustCompile(`^(?:un)?export(?:\s+[A-Za-z_][A-Za-z0-9_]*)*$`)
+	assignLine  = regexp.MustCompile(`^(?:override\s+|export\s+)?(\.?[A-Za-z_][A-Za-z0-9_]*)\s*(?::=|::=|\?=|\+=|=)(.*)$`)
+	ruleLine    = regexp.MustCompile(`^([A-Za-z0-9_.%/$(){}-]+(?:\s+[A-Za-z0-9_.%/$(){}-]+)*)\s*::?([^=].*|)$`)
+	condLine    = regexp.MustCompile(`^(?:ifeq|ifneq|ifdef|ifndef|else|endif)\b`)
+	callRef     = regexp.MustCompile(`\$[({]call\s+([A-Za-z_][A-Za-z0-9_]*)\s*(,[^,)}]*)?`)
+	dynCall     = regexp.MustCompile(`\$[({]call\s+[$]`)
+	varRef      = regexp.MustCompile(`\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]`)
+	subMake     = regexp.MustCompile(`\$[({]MAKE[)}]([^;&|\n]*)`)
+	toolName    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	makeWord    = regexp.MustCompile(`^[A-Za-z0-9_.%/-]+$`)
+)
+
+// makeRule は、1つの target の前提と recipe と、target ごとの変数の値です。同じ target を複数の場所で書けば足し合わせる。
+type makeRule struct {
+	prereqs    []string
+	recipe     []string
+	targetVars []string
+}
+
+// makeDefs は、Makefile とそれが読み込む make の定義から読んだ target・変数・読み込んだファイルです。
+type makeDefs struct {
+	rules map[string]*makeRule
+	vars  map[string][]string
+	files []string
+}
+
+// readMakeDefs は、repo の Makefile から include を辿って、target と変数を読みます。include の先が変数を含むか、
+// 無いか、読み込みが循環すればエラーです。ifeq などの条件は両側を読む（どちらの側の起動も保護の対象にする）。
+func readMakeDefs(repo string) (*makeDefs, error) {
+	d := &makeDefs{rules: map[string]*makeRule{}, vars: map[string][]string{}}
+	if err := d.readFile(repo, makefilePath, nil); err != nil {
+		return nil, err
+	}
+	return d, nil
+}
+
+func (d *makeDefs) readFile(repo, rel string, stack []string) error {
+	if slices.Contains(stack, rel) {
+		return xerrors.Wrapf(errMakeDefs, "include が循環します: %s", strings.Join(append(stack, rel), " → "))
+	}
+	raw, err := os.ReadFile(filepath.Clean(filepath.Join(repo, filepath.FromSlash(rel))))
+	if err != nil {
+		return xerrors.Wrapf(errMakeDefs, "%s: %v", rel, err)
+	}
+	if !slices.Contains(d.files, rel) {
+		d.files = append(d.files, rel)
+	}
+	stack = append(stack, rel)
+
+	lines := joinContinuations(strings.Split(string(raw), "\n"))
+	var current []string
+	for i := 0; i < len(lines); i++ {
+		l := lines[i]
+		if strings.HasPrefix(l, "\t") {
+			for _, t := range current {
+				d.rules[t].recipe = append(d.rules[t].recipe, l)
+			}
+			continue
+		}
+		trimmed := strings.TrimSpace(stripComment(l))
+		switch {
+		case trimmed == "":
+			continue
+		case condLine.MatchString(trimmed), exportLine.MatchString(trimmed):
+			continue
+		case includeLine.MatchString(trimmed):
+			current = nil
+			for _, inc := range strings.Fields(includeLine.FindStringSubmatch(trimmed)[1]) {
+				if strings.ContainsAny(inc, "$*?[") {
+					return xerrors.Wrapf(errMakeDefs, "%s: include %q は字面で決まりません", rel, inc)
+				}
+				clean := path.Clean(inc)
+				if path.IsAbs(clean) || clean == ".." || strings.HasPrefix(clean, "../") {
+					return xerrors.Wrapf(errMakeDefs, "%s: include %q はリポジトリの外を指します", rel, inc)
+				}
+				if err := d.readFile(repo, clean, stack); err != nil {
+					return err
+				}
+			}
+		case defineLine.MatchString(trimmed):
+			current = nil
+			name := defineLine.FindStringSubmatch(trimmed)[1]
+			var body []string
+			for i++; i < len(lines) && strings.TrimSpace(lines[i]) != "endef"; i++ {
+				body = append(body, lines[i])
+			}
+			if i >= len(lines) {
+				return xerrors.Wrapf(errMakeDefs, "%s: define %s に endef がありません", rel, name)
+			}
+			d.vars[name] = append(d.vars[name], strings.Join(body, "\n"))
+		case assignLine.MatchString(trimmed) && !ruleLine.MatchString(trimmed):
+			current = nil
+			m := assignLine.FindStringSubmatch(trimmed)
+			d.vars[m[1]] = append(d.vars[m[1]], m[2])
+		case ruleLine.MatchString(trimmed):
+			m := ruleLine.FindStringSubmatch(trimmed)
+			targets := strings.Fields(m[1])
+			rest := m[2]
+			current = nil
+			if strings.Contains(rest, "=") {
+				// target ごとの変数（`t: V = x`）。値は、その target を辿るときに recipe と同じく読む。recipe を持たない。
+				for _, t := range targets {
+					if d.rules[t] == nil {
+						d.rules[t] = &makeRule{}
+					}
+					d.rules[t].targetVars = append(d.rules[t].targetVars, rest)
+				}
+				continue
+			}
+			for _, t := range targets {
+				if strings.HasPrefix(t, ".") {
+					continue
+				}
+				if d.rules[t] == nil {
+					d.rules[t] = &makeRule{}
+				}
+				body, recipe, _ := strings.Cut(rest, ";")
+				d.rules[t].prereqs = append(d.rules[t].prereqs, strings.Fields(body)...)
+				if strings.TrimSpace(recipe) != "" {
+					d.rules[t].recipe = append(d.rules[t].recipe, recipe)
+				}
+				current = append(current, t)
+			}
+		default:
+			return xerrors.Wrapf(errMakeDefs, "%s: 解釈できない行です: %s", rel, trimmed)
+		}
+	}
+	return nil
+}
+
+// joinContinuations は、行末の `\` で続く行を1行に繋ぎます。recipe の行は字下げを保つ。
+func joinContinuations(lines []string) []string {
+	var out []string
+	var buf strings.Builder
+	for _, l := range lines {
+		if strings.HasSuffix(l, `\`) {
+			buf.WriteString(strings.TrimSuffix(l, `\`))
+			buf.WriteString(" ")
+			continue
+		}
+		buf.WriteString(l)
+		out = append(out, buf.String())
+		buf.Reset()
+	}
+	if buf.Len() > 0 {
+		out = append(out, buf.String())
+	}
+	return out
+}
+
+// stripComment は、行の `#` から後ろを外します。`\#` は外さない。
+func stripComment(l string) string {
+	for i := 0; i < len(l); i++ {
+		if l[i] == '#' && (i == 0 || l[i-1] != '\\') {
+			return l[:i]
+		}
+	}
+	return l
+}
+
+// toolsFrom は、entries の target から、前提・recipe・recipe が展開する変数と call の先・$(MAKE) で呼ぶ target を辿り、
+// scriptLaunchers が起動する scripts/ の道具の名前を昇順で返します。入口が無い、道具の名前が字面で決まらない、
+// 定義の無い call、$(MAKE) の target が字面で決まらない、道具が1つも無いことはエラーです。
+func (d *makeDefs) toolsFrom(entries []string) ([]string, error) {
+	tools := map[string]bool{}
+	seenTargets := map[string]bool{}
+	seenVars := map[string]bool{}
+	queue := slices.Clone(entries)
+	for _, e := range entries {
+		if d.rules[e] == nil {
+			return nil, xerrors.Wrapf(errMakeDefs, "保護する入口 %s の target がありません", e)
+		}
+	}
+	var scan func(text string) ([]string, error)
+	scanVar := func(name string) ([]string, error) {
+		if seenVars[name] {
+			return nil, nil
+		}
+		seenVars[name] = true
+		var targets []string
+		for _, v := range d.vars[name] {
+			more, err := scan(v)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, more...)
+		}
+		return targets, nil
+	}
+	scan = func(text string) ([]string, error) {
+		var targets []string
+		if dynCall.MatchString(text) {
+			return nil, xerrors.Wrapf(errMakeDefs, "call の先が変数で決まります: %s", strings.TrimSpace(text))
+		}
+		for _, m := range callRef.FindAllStringSubmatch(text, -1) {
+			name := m[1]
+			if slices.Contains(scriptLaunchers, name) {
+				tool := strings.TrimSpace(strings.TrimPrefix(m[2], ","))
+				if !toolName.MatchString(tool) {
+					return nil, xerrors.Wrapf(errMakeDefs, "$(call %s,%s ...) の道具の名前が字面で決まりません", name, tool)
+				}
+				tools[tool] = true
+				// 前置きの定義そのものが別の道具を起動するように変わっても辿る。
+				more, err := scanVar(name)
+				if err != nil {
+					return nil, err
+				}
+				targets = append(targets, more...)
+				continue
+			}
+			if _, ok := d.vars[name]; !ok {
+				return nil, xerrors.Wrapf(errMakeDefs, "$(call %s ...) の定義がありません", name)
+			}
+			more, err := scanVar(name)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, more...)
+		}
+		for _, m := range varRef.FindAllStringSubmatch(text, -1) {
+			name := m[1]
+			if name == "MAKE" {
+				continue
+			}
+			for _, v := range d.vars[name] {
+				// 変数に入れた $(MAKE) は、呼び出し側で渡す target を字面で辿れない。
+				if subMake.MatchString(v) {
+					return nil, xerrors.Wrapf(errMakeDefs, "変数 %s が $(MAKE) を持ちます。呼ぶ target を字面で辿れません", name)
+				}
+			}
+			more, err := scanVar(name)
+			if err != nil {
+				return nil, err
+			}
+			targets = append(targets, more...)
+		}
+		for _, m := range subMake.FindAllStringSubmatch(text, -1) {
+			for _, w := range strings.Fields(m[1]) {
+				if strings.HasPrefix(w, "-") || strings.Contains(w, "=") {
+					continue
+				}
+				if !makeWord.MatchString(w) {
+					return nil, xerrors.Wrapf(errMakeDefs, "$(MAKE) の target %q が字面で決まりません", w)
+				}
+				targets = append(targets, w)
+			}
+		}
+		return targets, nil
+	}
+	for len(queue) > 0 {
+		t := queue[0]
+		queue = queue[1:]
+		if seenTargets[t] {
+			continue
+		}
+		seenTargets[t] = true
+		r := d.ruleFor(t)
+		if r == nil {
+			// ファイルの前提など、rule の無い target。
+			continue
+		}
+		queue = append(queue, r.prereqs...)
+		for _, tv := range r.targetVars {
+			if subMake.MatchString(tv) {
+				return nil, xerrors.Wrapf(errMakeDefs, "target %s の変数が $(MAKE) を持ちます。呼ぶ target を字面で辿れません", t)
+			}
+		}
+		for _, l := range slices.Concat(r.targetVars, r.recipe) {
+			more, err := scan(l)
+			if err != nil {
+				return nil, xerrors.Wrapf(err, "target %s", t)
+			}
+			queue = append(queue, more...)
+		}
+	}
+	if len(tools) == 0 {
+		return nil, xerrors.Wrapf(errMakeDefs, "保護する入口 %s から起動する道具がありません", strings.Join(entries, "・"))
+	}
+	out := make([]string, 0, len(tools))
+	for t := range tools {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// ruleFor は、target の rule を返します。字面の rule が無ければ、% を含む規則のうち当たるものを足し合わせて返す
+// （target ごとの変数を持つ % の規則を含む）。当たるものが無ければ nil。
+func (d *makeDefs) ruleFor(t string) *makeRule {
+	if r := d.rules[t]; r != nil && !strings.Contains(t, "%") {
+		merged := *r
+		for p, pr := range d.rules {
+			if p != t && patternMatch(p, t) {
+				merged.prereqs = append(slices.Clone(merged.prereqs), withStem(pr.prereqs, p, t)...)
+				merged.recipe = append(slices.Clone(merged.recipe), pr.recipe...)
+				merged.targetVars = append(slices.Clone(merged.targetVars), pr.targetVars...)
+			}
+		}
+		return &merged
+	}
+	var merged *makeRule
+	for p, pr := range d.rules {
+		if patternMatch(p, t) {
+			if merged == nil {
+				merged = &makeRule{}
+			}
+			merged.prereqs = append(merged.prereqs, withStem(pr.prereqs, p, t)...)
+			merged.recipe = append(merged.recipe, pr.recipe...)
+			merged.targetVars = append(merged.targetVars, pr.targetVars...)
+		}
+	}
+	return merged
+}
+
+// withStem は、% の規則 pattern が t に当たったときの前提の % を、t の stem に置き換えます（GNU Make と同じく最初の % だけ）。
+// pattern が / を持たず t がディレクトリを持つときは、GNU Make と同じくファイル名で stem を取り、% を持つ前提の頭に
+// そのディレクトリを付ける。
+func withStem(prereqs []string, pattern, t string) []string {
+	dir, name := "", t
+	if !strings.Contains(pattern, "/") {
+		if i := strings.LastIndex(t, "/"); i >= 0 {
+			dir, name = t[:i+1], t[i+1:]
+		}
+	}
+	before, after, _ := strings.Cut(pattern, "%")
+	var stem string
+	if len(name) >= len(before)+len(after) && strings.HasPrefix(name, before) && strings.HasSuffix(name, after) {
+		stem = name[len(before) : len(name)-len(after)]
+	} else {
+		dir, stem = "", t[len(before):len(t)-len(after)]
+	}
+	out := make([]string, 0, len(prereqs))
+	for _, p := range prereqs {
+		if strings.Contains(p, "%") {
+			p = dir + strings.Replace(p, "%", stem, 1)
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+// patternMatch は、% を1つ含む規則の target が t に当たるかを返します。
+func patternMatch(pattern, t string) bool {
+	before, after, ok := strings.Cut(pattern, "%")
+	return ok && !strings.Contains(after, "%") && len(t) >= len(before)+len(after) &&
+		strings.HasPrefix(t, before) && strings.HasSuffix(t, after)
+}
+
+// outsideFiles は、読み込んだ make の定義のうち、Makefile と .makefiles/ の下の外に在るものを返します。
+// code owner の宣言は Makefile と .makefiles/ の2行で起動の定義を覆うので、その外のファイルは覆われない。
+func (d *makeDefs) outsideFiles() []string {
+	var out []string
+	for _, f := range d.files {
+		if f != makefilePath && !strings.HasPrefix(f, makeDefsDir) {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// toolDirs は、道具の名前を scripts/ からのディレクトリにします。
+func toolDirs(tools []string) []string {
+	out := make([]string, 0, len(tools))
+	for _, t := range tools {
+		out = append(out, "scripts/"+t)
+	}
+	return out
+}
