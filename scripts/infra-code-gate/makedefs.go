@@ -36,7 +36,7 @@ var (
 	assignLine  = regexp.MustCompile(`^(?:override\s+|export\s+)?(\.?[A-Za-z_][A-Za-z0-9_]*)\s*(?::=|::=|\?=|\+=|=)(.*)$`)
 	ruleLine    = regexp.MustCompile(`^([A-Za-z0-9_.%/$(){}-]+(?:\s+[A-Za-z0-9_.%/$(){}-]+)*)\s*::?([^=].*|)$`)
 	condLine    = regexp.MustCompile(`^(?:ifeq|ifneq|ifdef|ifndef|else|endif)\b`)
-	callRef     = regexp.MustCompile(`\$[({]call\s+([A-Za-z_][A-Za-z0-9_]*)\s*(,[^,)]*)?`)
+	callRef     = regexp.MustCompile(`\$[({]call\s+([A-Za-z_][A-Za-z0-9_]*)\s*(,[^,)}]*)?`)
 	dynCall     = regexp.MustCompile(`\$[({]call\s+[$]`)
 	varRef      = regexp.MustCompile(`\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]`)
 	subMake     = regexp.MustCompile(`\$[({]MAKE[)}]([^;&|\n]*)`)
@@ -347,12 +347,28 @@ func (d *makeDefs) ruleFor(t string) *makeRule {
 }
 
 // withStem は、% の規則 pattern が t に当たったときの前提の % を、t の stem に置き換えます（GNU Make と同じく最初の % だけ）。
+// pattern が / を持たず t がディレクトリを持つときは、GNU Make と同じくファイル名で stem を取り、% を持つ前提の頭に
+// そのディレクトリを付ける。
 func withStem(prereqs []string, pattern, t string) []string {
+	dir, name := "", t
+	if !strings.Contains(pattern, "/") {
+		if i := strings.LastIndex(t, "/"); i >= 0 {
+			dir, name = t[:i+1], t[i+1:]
+		}
+	}
 	before, after, _ := strings.Cut(pattern, "%")
-	stem := t[len(before) : len(t)-len(after)]
+	var stem string
+	if len(name) >= len(before)+len(after) && strings.HasPrefix(name, before) && strings.HasSuffix(name, after) {
+		stem = name[len(before) : len(name)-len(after)]
+	} else {
+		dir, stem = "", t[len(before):len(t)-len(after)]
+	}
 	out := make([]string, 0, len(prereqs))
 	for _, p := range prereqs {
-		out = append(out, strings.Replace(p, "%", stem, 1))
+		if strings.Contains(p, "%") {
+			p = dir + strings.Replace(p, "%", stem, 1)
+		}
+		out = append(out, p)
 	}
 	return out
 }

@@ -111,7 +111,7 @@ func Test_makeDefs_toolsFrom(t *testing.T) {
 		".makefiles/a.mk": "TOOL_BIN = $(call COMPOSE,x)\nCOMPOSE = sh -c '$(1)'\n" +
 			"define STEP\n\t@$(call RUN_SCRIPT_HOST,step-tool,a)\nendef\n" +
 			"WRAP = $(STEP)\n" +
-			"entry: pre\n\t$(WRAP)\n\t$(TOOL_BIN) run\n\t${MAKE} --no-print-directory -j2 sub V=1\n" +
+			"entry: pre\n\t$(WRAP)\n\t$(TOOL_BIN) run\n\t${MAKE} --no-print-directory -j2 sub V=1\n\t${call RUN_SCRIPT_HOST_ARGS,brace-tool}\n" +
 			"pre: missing-file\n\t@$(call RUN_SCRIPT,pre-tool,x)\n" +
 			"sub:\n\t@$(call BUILD_SCRIPT_HOST,sub-tool)\n" +
 			"other:\n\t@$(call RUN_SCRIPT,unreached,x)\n",
@@ -124,7 +124,7 @@ func Test_makeDefs_toolsFrom(t *testing.T) {
 		require.NoError(t, err)
 		tools, err := d.toolsFrom([]string{"entry"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"pre-tool", "step-tool", "sub-tool"}, tools)
+		assert.Equal(t, []string{"brace-tool", "pre-tool", "step-tool", "sub-tool"}, tools)
 	})
 
 	for name, body := range map[string]string{
@@ -307,5 +307,7 @@ func Test_withStem(t *testing.T) {
 	t.Run("前提の最初の % を、当たった target の stem に置き換える", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"prep-apply", "plain", "x-apply-%"}, withStem([]string{"prep-%", "plain", "x-%-%"}, "ci-%", "ci-apply"))
+		assert.Equal(t, []string{"dir/prep-a", "plain"}, withStem([]string{"prep-%", "plain"}, "%.out", "dir/a.out"), "/ の無い規則はファイル名で stem を取り、前提にディレクトリを付ける")
+		assert.Equal(t, []string{"prep-a"}, withStem([]string{"prep-%"}, "dir/%.out", "dir/a.out"))
 	})
 }

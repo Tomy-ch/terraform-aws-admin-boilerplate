@@ -25,6 +25,8 @@ func Test_goworkText(t *testing.T) {
 			"cd scripts && GOWORK=off golangci-lint run ./...",
 			"if GOWORK=off go -C scripts mod download; then",
 			"command GOWORK=off go build ./x",
+			"if true; then GOWORK=off go build ./x; fi",
+			"for x in a; do GOWORK=off go vet ./...; done",
 		} {
 			n, f := goworkText("f", 1, text, true)
 			assert.Equal(t, 1, n, text)
@@ -320,5 +322,27 @@ func Test_exported(t *testing.T) {
 		assert.False(t, exported("export GOWORK=off; GOWORK=on; "))
 		assert.False(t, exported("export GOWORK=off; export GOWORK=; "))
 		assert.False(t, exported("export GOWORK=off; unset GOWORK; "))
+		assert.False(t, exported("export GOWORK=off; GOWORK=off; GOWORK=on; "), "続く代入も見る")
+		assert.False(t, exported("export GOWORK=off; if true; then GOWORK=on; fi; "))
+		assert.False(t, exported("export GOWORK=off; X=1 GOWORK=on; "), "代入だけの文")
+		assert.True(t, exported("export GOWORK=off; X=1 GOWORK=on true; "), "コマンドにだけ渡す前置き")
+	})
+}
+
+func Test_goworkAssignment(t *testing.T) {
+	t.Parallel()
+
+	t.Run("代入だけの文の GOWORK の値を返し、コマンドを伴う文と GOWORK の無い文は対象の外", func(t *testing.T) {
+		t.Parallel()
+
+		for stmt, want := range map[string]string{" GOWORK=on ": "on", "then export GOWORK=": "", "X=1 GOWORK=off": "off"} {
+			v, ok := goworkAssignment(stmt)
+			assert.True(t, ok, stmt)
+			assert.Equal(t, want, v, stmt)
+		}
+		for _, stmt := range []string{"GOWORK=on go build", "X=1", "echo GOWORK=on", "", "$V=1 GOWORK=on"} {
+			_, ok := goworkAssignment(stmt)
+			assert.False(t, ok, stmt)
+		}
 	})
 }

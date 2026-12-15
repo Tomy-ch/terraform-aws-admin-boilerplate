@@ -36,8 +36,10 @@ var (
 	goworkExported = regexp.MustCompile(`\bexport[ \t]+GOWORK=off(?:[\s;&|)]|$)`)
 	// goworkReset は、export の後で GOWORK を外すか値を替える書き方です。
 	goworkReset = regexp.MustCompile(`\bunset\b[^;&|\n]*\bGOWORK\b`)
-	// goworkAssign は、コマンドの位置で GOWORK だけを代入する文（後ろのコマンドに渡す前置きでなく、shell の変数を替える文）。
-	goworkAssign = regexp.MustCompile(`(?m)(?:^|[;&|(])[ \t]*(?:export[ \t]+)?GOWORK=([^\s;&|)]*)[ \t]*(?:[;&|)\n]|$)`)
+	// statementSep は、shell の文の区切りです。
+	statementSep = regexp.MustCompile(`[;&|()\n]`)
+	// shellKeyword は、文の頭の制御の語です。
+	shellKeyword = map[string]bool{"if": true, "elif": true, "then": true, "else": true, "do": true, "while": true, "until": true, "!": true, "export": true}
 	// continuation は、make と shell の行の継続です。
 	continuation = regexp.MustCompile(`\\\r?\n`)
 )
@@ -79,12 +81,32 @@ func exported(before string) bool {
 	if goworkReset.MatchString(rest) {
 		return false
 	}
-	for _, m := range goworkAssign.FindAllStringSubmatch(rest, -1) {
-		if m[1] != "off" {
+	for _, stmt := range statementSep.Split(rest, -1) {
+		if value, ok := goworkAssignment(stmt); ok && value != "off" {
 			return false
 		}
 	}
 	return true
+}
+
+// goworkAssignment は、文が代入だけから成り（後ろにコマンドを持たず、shell の変数を替える文）、GOWORK を代入するなら
+// その値を返します。後ろにコマンドを持つ代入は、そのコマンドにだけ渡す前置きなので数えない。
+func goworkAssignment(stmt string) (string, bool) {
+	fields := strings.Fields(stmt)
+	for len(fields) > 0 && shellKeyword[fields[0]] {
+		fields = fields[1:]
+	}
+	value, found := "", false
+	for _, f := range fields {
+		name, v, ok := strings.Cut(f, "=")
+		if !ok || name == "" || strings.ContainsAny(name, "$\"'") {
+			return "", false
+		}
+		if name == "GOWORK" {
+			value, found = v, true
+		}
+	}
+	return value, found
 }
 
 // logicalLines は、継続を繋いだ論理行と、その最初の行の番号を返します。
