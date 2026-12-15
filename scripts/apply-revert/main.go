@@ -76,7 +76,7 @@ var skipKinds = []string{"prepare", "lock", "upload", "applied"}
 var jobResults = []string{"success", "failure", "cancelled", "skipped"}
 
 var (
-	shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	shaPattern      = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	ghStatusPattern = regexp.MustCompile(`^gh: .*\(HTTP ([0-9]{3})\)$`)
 	repoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	jobPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
