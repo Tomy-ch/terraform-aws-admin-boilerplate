@@ -2786,6 +2786,9 @@ ops_page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecas
 
 ops_input(first, second) := ops_input_3(first, second, ops_page_3)
 
+# inline policy の文を差し替えた ops-notification の入力。
+ops_input_inline(inline, first, second) := fixture.plan(array.concat(base(inline), array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, first), ops_page(1, second), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2)], array.concat(array.concat(access_part, registry_part(page_3)), st_changes))))
+
 ops_input_3(first, second, third) := fixture.plan(array.concat(base(valid), array.concat([page(0, page_1), page(1, page_2), attachment(0, integration_name), attachment(1, integration_name), exclusive(integration_name, page_arns), ops_page(0, first), ops_page(1, second), ops_page(2, third), ops_attachment(0), ops_attachment(1), ops_attachment(2)], array.concat(array.concat(access_part, registry_part(page_3)), st_changes))))
 
 test_pass_ops_pages if {
@@ -3924,6 +3927,8 @@ test_violation_ops_group_schedules_not_exact if {
 		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}}}), ops_heartbeat_schedules],
 		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
 		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
+		[object.union(object.remove(ops_group_schedules, ["Condition"]), {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "iton*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-notification"}}}), ops_heartbeat_schedules],
 		[object.union(ops_group_schedules, {"Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "*"}}}), ops_heartbeat_schedules],
 		[object.union(ops_group_schedules, {"Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "audit-evidence"}}}), ops_heartbeat_schedules],
 		[object.union(ops_group_schedules, {"Resource": ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-chat/*", ops_group_schedules.Resource[1]]}), "arn:aws:scheduler:ap-northeast-1:111111111111:schedule/iton*-sandbox-ops-chat/*"],
@@ -3950,6 +3955,12 @@ test_violation_ops_group_schedules_other_placement if {
 	twice := messages_for(ops_input(array.concat(ops_page_1, [ops_group_schedules]), ops_page_2))
 	fixture.has(resource_message(ops_heartbeat_schedules), twice)
 
+	same_sid_deny := {"Sid": "DeleteOpsReplicaGroupSchedules", "Effect": "Deny", "Action": "scheduler:GetSchedule", "Resource": ops_heartbeat_schedules}
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(array.concat(ops_page_1, [same_sid_deny]), ops_page_2)))
+
+	inline := messages_for(ops_input_inline(array.concat(valid, [ops_group_schedules]), without(ops_page_1, "DeleteOpsReplicaGroupSchedules"), ops_page_2))
+	fixture.has(resource_message(ops_heartbeat_schedules), inline)
+
 	duplicated := object.union(ops_group_schedules, {"Resource": array.concat(ops_group_schedules.Resource, [ops_heartbeat_schedules])})
 	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", duplicated), ops_page_2)))
 }
@@ -3960,11 +3971,20 @@ test_pass_ops_group_schedules_resource_order if {
 	not fixture.has("[PLAN-INTEG-04]", messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", reordered), ops_page_2)))
 }
 
-# aws の partition の外の instance では、例外の Resource は provider のリージョンの1本だけ。us-east-1 の Resource を残すと例外に当たらない。
+# aws の partition の外の instance では、例外の Resource は provider のリージョンの1本だけ。us-east-1 の Resource を残すか、1本のまま
+# region か partition を変えると、例外に当たらない。
 test_violation_ops_group_schedules_east_outside_aws_partition if {
 	first := array.concat(without(ops_without_east(ops_page_1), "DeleteOpsReplicaGroupSchedules"), [ops_group_schedules])
 	every partition in ["aws-cn", "aws-us-gov"] {
 		msgs := messages_for(outside_aws(first, partition))
 		fixture.has(resource_message(replace(ops_heartbeat_schedules, "arn:aws:", sprintf("arn:%s:", [partition]))), msgs)
 	}
+}
+
+test_violation_ops_group_schedules_single_arn_shifted_outside_aws_partition if {
+	regional := [st | some st in ops_without_east(ops_page_1); st.Sid == "DeleteOpsReplicaGroupSchedules"][0]
+	other_region := "arn:aws:scheduler:eu-west-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*"
+	shifted := object.union(regional, {"Resource": [other_region]})
+	msgs := messages_for(outside_aws(replaced(ops_without_east(ops_page_1), "DeleteOpsReplicaGroupSchedules", shifted), "aws-us-gov"))
+	fixture.has(resource_message(replace(other_region, "arn:aws:", "arn:aws-us-gov:")), msgs)
 }

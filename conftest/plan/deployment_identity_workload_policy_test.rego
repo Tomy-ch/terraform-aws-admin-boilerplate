@@ -1323,10 +1323,32 @@ test_pass_group_schedules_deletion if {
 
 test_violation_group_schedules_other_than_deletion if {
 	r := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
-	every a in ["scheduler:UpdateSchedule", "scheduler:GetSchedule", "scheduler:*"] {
+	every a in ["scheduler:UpdateSchedule", "scheduler:GetSchedule", "scheduler:*", "scheduler:DeleteSchedul?"] {
 		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": a, "Resource": r}])
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が %s を %s に許しています", [workload_address, lower(a), r]), messages(workload))
 	}
+}
+
+# 許される Action や ARN と同じ文に、許されない Action や ARN を混ぜても、許されないほうが落ちる。
+test_violation_group_schedules_mixed if {
+	r := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
+	outside := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-dev-ops-heartbeat/*"
+	actions := array.concat(valid_workload, [{"Effect": "Allow", "Action": ["scheduler:DeleteSchedule", "scheduler:UpdateSchedule"], "Resource": r}])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:updateschedule を %s に許しています", [workload_address, r]), messages(actions))
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(actions))
+
+	arns := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [r, outside]}])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, outside]), messages(arns))
+}
+
+# aws の外の partition では、us-east-1 の group の名前を受けない。provider のリージョンの心拍の group は受ける。
+test_group_schedules_outside_aws_partition if {
+	heartbeat := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
+	east := "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"
+	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [heartbeat, east]}])
+	msgs := messages_for(in_partition(world(workload, valid_boundary, valid_apply), "aws-cn"), decl)
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, east)]), msgs)
+	not fixture.has(sprintf("の Allow が scheduler:deleteschedule を %s に許しています", [strings.replace_n({"arn:aws:": "arn:aws-cn:"}, heartbeat)]), msgs)
 }
 
 test_violation_group_schedules_outside_resident_groups if {
@@ -1343,9 +1365,13 @@ test_violation_group_schedules_outside_resident_groups if {
 }
 
 test_violation_group_schedules_outside_provider_region if {
-	r := "arn:aws:scheduler:eu-west-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
-	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": r}])
-	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が、provider の region（ap-northeast-1）の外の %s を許しています", [workload_address, r]), messages(workload))
+	every r in [
+		"arn:aws:scheduler:eu-west-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
+		"arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-heartbeat/*",
+	] {
+		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": r}])
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が、provider の region（ap-northeast-1）の外の %s を許しています", [workload_address, r]), messages(workload))
+	}
 }
 
 test_violation_bucket_outside_log_archive if {

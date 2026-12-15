@@ -2186,6 +2186,13 @@ run "ops_notification_in_aws_cn" {
   }
 
   assert {
+    condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s if try(s.Sid, "") == "DeleteOpsReplicaGroupSchedules"] == [
+      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws-cn:scheduler:cn-north-1:111111111111:schedule/iton*-sandbox-ops-heartbeat/*"], Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "iton*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-notification" } } },
+    ]
+    error_message = "aws-cn の instance の、複製の group の中の schedule の削除の文が、provider のリージョンの1本と group の tag の対の1文ではありません。"
+  }
+
+  assert {
     condition = [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s if contains(["CreateOpsReplicaTopics", "ManageOpsReplicaResources", "ReadOpsReplicaResources"], s.Sid)] == [
       {
         Sid      = "CreateOpsReplicaTopics"
