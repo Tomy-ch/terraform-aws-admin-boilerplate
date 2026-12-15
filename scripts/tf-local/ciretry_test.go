@@ -3634,6 +3634,32 @@ func Test_canonicalJSON(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, canonicalJSON(`{"b":1,"a":[2]}`), canonicalJSON("{ \"a\": [2],\n \"b\": 1 }"))
 	assert.Equal(t, "{", canonicalJSON("{"))
+	assert.Equal(t, canonicalJSON(`{"n":1,"m":[0.5]}`), canonicalJSON(`{"n":1.0,"m":[5e-1]}`))
+	assert.Equal(t, canonicalJSON(`{"n":1}`), canonicalJSON(`{"n":10E-1}`))
+	assert.NotEqual(t, canonicalJSON(`{"n":9007199254740992}`), canonicalJSON(`{"n":9007199254740993}`))
+	assert.NotEqual(t, canonicalJSON(`{"n":0.1}`), canonicalJSON(`{"n":0.10000000000000001}`))
+	for _, doc := range []string{`{"n":1}]`, `{"n":1}}`, `{"n":1}{}`} {
+		assert.Equal(t, doc, canonicalJSON(doc), doc)
+	}
+}
+
+func Test_canonicalNumbers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("入れ子の数を、値の同じものが同じ字面になる10進にする", func(t *testing.T) {
+		t.Parallel()
+		got, ok := canonicalNumbers(map[string]any{"a": []any{json.Number("1.50"), json.Number("2e2")}, "s": "1.0"})
+		require.True(t, ok)
+		assert.Equal(t, map[string]any{"a": []any{json.Number("1.5"), json.Number("200")}, "s": "1.0"}, got)
+	})
+
+	t.Run("読めない数が在れば false", func(t *testing.T) {
+		t.Parallel()
+		for _, v := range []any{json.Number("x"), []any{json.Number("1e")}, map[string]any{"a": json.Number("")}} {
+			_, ok := canonicalNumbers(v)
+			assert.False(t, ok, v)
+		}
+	})
 }
 
 func Test_retryRoleARN(t *testing.T) {

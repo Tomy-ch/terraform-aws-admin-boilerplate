@@ -885,10 +885,20 @@ func retryCompleted(plan retryPlan, ev applyEvents) []string {
 	return done
 }
 
-// canonicalJSON は、JSON の文書を、空白とキーの順によらない形にします。読めなければそのまま返す。
+// canonicalJSON は、JSON の文書を、空白とキーの順と数の書き方（1 と 1.0）によらない形にします。数は丸めずに値で比べる。
+// 読めないか、値の後に続きがあればそのまま返す。
 func canonicalJSON(doc string) string {
+	dec := json.NewDecoder(strings.NewReader(doc))
+	dec.UseNumber()
 	var v any
-	if err := json.Unmarshal([]byte(doc), &v); err != nil {
+	if err := dec.Decode(&v); err != nil {
+		return doc
+	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return doc
+	}
+	v, ok := canonicalNumbers(v)
+	if !ok {
 		return doc
 	}
 	raw, err := json.Marshal(v)
@@ -897,6 +907,43 @@ func canonicalJSON(doc string) string {
 	}
 
 	return string(raw)
+}
+
+// canonicalNumbers は、v の中の数（json.Number）を、値の同じ数が同じ字面になる10進の形に置き換えます。読めない数が
+// あれば false を返す。
+func canonicalNumbers(v any) (any, bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			c, ok := canonicalNumbers(e)
+			if !ok {
+				return nil, false
+			}
+			x[k] = c
+		}
+	case []any:
+		for i, e := range x {
+			c, ok := canonicalNumbers(e)
+			if !ok {
+				return nil, false
+			}
+			x[i] = c
+		}
+	case json.Number:
+		r, ok := new(big.Rat).SetString(string(x))
+		if !ok {
+			return nil, false
+		}
+		if r.IsInt() {
+			return json.Number(r.RatString()), true
+		}
+		// JSON の数は有限の10進なので、分母の桁数の4倍の桁で割り切れる（分母は 2 と 5 の冪の積）。
+		f := strings.TrimRight(r.FloatString(4*len(r.Denom().String())+1), "0")
+
+		return json.Number(f), true
+	}
+
+	return v, true
 }
 
 // retryDenyMatches は、拒否の欄が、やり直しが扱う Action の、identity-based policy の Allow の欠けによる 403 であり、SDK の
