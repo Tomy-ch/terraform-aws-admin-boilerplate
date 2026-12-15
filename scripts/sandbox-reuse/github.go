@@ -40,6 +40,11 @@ type httpGetter struct {
 	deadline time.Time
 }
 
+// newHTTPGetter は、照合で使う [httpGetter] を返します。転送は sameHostRedirect で同じホストに限る。
+func newHTTPGetter(token string, deadline time.Time) httpGetter {
+	return httpGetter{client: &http.Client{Timeout: apiTimeout, CheckRedirect: sameHostRedirect}, token: token, deadline: deadline}
+}
+
 func (h httpGetter) get(u string) ([]byte, string, error) {
 	ctx, cancel := context.WithDeadline(context.Background(), h.deadline)
 	defer cancel()
