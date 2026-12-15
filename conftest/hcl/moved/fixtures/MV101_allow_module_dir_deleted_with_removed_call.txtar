@@ -1,0 +1,23 @@
+-- base/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- base/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+resource "aws_sqs_queue" "root" {}
+-- base/usecases/u/main.tf --
+resource "aws_sqs_queue" "a" {}
+-- base/usecases/keep/main.tf --
+resource "aws_sqs_queue" "b" {}
+-- head/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- head/env/dev/main.tf --
+resource "aws_sqs_queue" "root" {}
+removed {
+  from = module.u
+  lifecycle {
+    destroy = true
+  }
+}
+-- head/usecases/keep/main.tf --
+resource "aws_sqs_queue" "b" {}

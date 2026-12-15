@@ -94,6 +94,21 @@ jobs:
         run: make ci-line-gate RUNNER_MODE=host
 `
 
+const scheduledVerifySrc = `on:
+  schedule:
+    - cron: '7 3 * * *'
+  workflow_dispatch:
+jobs:
+  call-a:
+    uses: ./.github/workflows/a.yaml
+  notify-failure:
+    needs: [call-a]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      failed-job: scheduled-verify
+`
+
 // editorconfig-checker-enable
 
 // jobOf は、fixture の src から job id の区間（次の job の手前まで）を返す。
@@ -132,6 +147,7 @@ func Test_gateFindings(t *testing.T) {
 			{File: "wf/line-verify.yaml", Source: lineVerifySrc},
 			{File: "wf/a.yaml", Source: "on:\n  workflow_call:\njobs:\n  a:\n    runs-on: x\n"},
 			{File: "wf/b.yaml", Source: "on:\n  workflow_call:\njobs:\n  b:\n    runs-on: x\n"},
+			{File: "wf/scheduled-verify.yaml", Source: scheduledVerifySrc},
 		}
 	}
 	in := gateInput{
@@ -189,6 +205,97 @@ func Test_gateFindings(t *testing.T) {
 		require.Len(t, got, 1, messages(got))
 		assert.Equal(t, "wf/line-verify.yaml", got[0].File)
 		assert.Contains(t, got[0].Message, "push のほかのイベント（pull_request）")
+	})
+
+	sched := func(src string) []lintreport.Finding {
+		srcs := valid()
+		srcs[len(srcs)-1].Source = src
+		return gateFindings(in, srcs)
+	}
+
+	t.Run("定期の検証の workflow が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		srcs := valid()
+		got := gateFindings(in, srcs[:len(srcs)-1])
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, "wf/scheduled-verify.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "scheduled-verify.yaml がありません")
+	})
+
+	t.Run("定期の検証の workflow が schedule を持たなければ違反", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "  schedule:\n    - cron: '7 3 * * *'\n", "", 1))
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "scheduled-verify.yaml に schedule トリガーがありません")
+	})
+
+	t.Run("定期の検証の workflow が push でも起動すれば違反", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "on:\n", "on:\n  push:\n", 1))
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "schedule と workflow_dispatch のほかのイベント（push）")
+	})
+
+	t.Run("定期の検証の call-* が if: を持てば違反", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "  call-a:\n", "  call-a:\n    if: false\n", 1))
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `call-a` に if: を置けません")
+	})
+
+	t.Run("定期の検証の call-* が needs: を持てば違反", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "  call-a:\n", "  call-a:\n    needs: notify-failure\n", 1))
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `call-a` に needs: を置けません")
+	})
+
+	t.Run("定期の検証が tree の検査を呼ばなければ違反", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(withoutJob(scheduledVerifySrc, "call-a"), "needs: [call-a]", "needs: []", 1))
+		msgs := messages(got)
+		assert.Contains(t, msgs, "checks.json の検査 `a` を呼ぶ job `call-a` がありません")
+		assert.Contains(t, msgs, "call-* の job は 0 件、checks.json の検査は 1 件です")
+	})
+
+	t.Run("定期の検証の通知の job が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+		got := sched(withoutJob(scheduledVerifySrc, "notify-failure"))
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "job `notify-failure` は 1 件必要です（実際: 0）")
+	})
+
+	t.Run("tree の検査が0件なら、定期の検証は違反", func(t *testing.T) {
+		t.Parallel()
+		empty := in
+		empty.decl = checksdecl.Decl{Checks: []checksdecl.Check{declCheck("b", "b.yaml", checksdecl.ScopeChange, true)}}
+		srcs := valid()
+		srcs[1].Source = withoutJob(strings.Replace(lineVerifySrc, "needs: call-a", "needs: []", 1), "call-a")
+		srcs[len(srcs)-1].Source = strings.Replace(withoutJob(scheduledVerifySrc, "call-a"), "needs: [call-a]", "needs: []", 1)
+		var mine []lintreport.Finding
+		for _, f := range gateFindings(empty, srcs) {
+			if f.File == "wf/scheduled-verify.yaml" {
+				mine = append(mine, f)
+			}
+		}
+		require.Len(t, mine, 1, messages(mine))
+		assert.Equal(t, "checks.json の tree の検査が0件です。定期の検証が何も走らせません", mine[0].Message)
+	})
+
+	t.Run("定期の通知が with を欠けば、gate の入口が通知の違反を返す", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "    with:\n      failed-job: scheduled-verify\n", "", 1))
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, "wf/scheduled-verify.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "job `notify-failure` に with: がありません")
+	})
+
+	t.Run("定期の通知の needs から検査が漏れれば、欠けた ID と件数の差の両方を報告する", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "needs: [call-a]", "needs: []", 1))
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, got[0].Message, "needs: に `call-a` がありません")
+		assert.Contains(t, got[1].Message, "ちょうど 1 件にします（実際: 0 件）")
 	})
 
 	t.Run("gate の workflow の pull_request の types が edited を欠けば違反", func(t *testing.T) {
@@ -1137,7 +1244,7 @@ func Test_callerFindings(t *testing.T) {
 		"needs がほかの job も持つ":       {gate, "    needs: [changes, call-b]\n" + ifA, []string{"needs: は `changes` だけにします"}},
 		"needs が別の job":            {gate, "    needs: call-b\n" + ifA, []string{"needs: は `changes` だけにします"}},
 		"needs が空の配列":              {gate, "    needs: []\n" + ifA, []string{"needs: は `changes` だけにします"}},
-		"線の検証の call-* が if: を持つ":   {line, "    if: always()\n", []string{"線の検証は検査を path で絞らず"}},
+		"線の検証の call-* が if: を持つ":   {line, "    if: always()\n", []string{"線の検証と定期の検証は検査を path で絞らず"}},
 		"線の検証の call-* が with: を持つ": {line, "    with:\n      x: y\n", []string{"with: を置けません"}},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
@@ -2281,4 +2388,178 @@ func Test_jobName(t *testing.T) {
 			assert.Equal(t, c.want, jobName(j))
 		})
 	}
+}
+
+func Test_notifyFailureFindings(t *testing.T) {
+	t.Parallel()
+
+	job := func(t *testing.T, body string) wfJob {
+		t.Helper()
+		d := parsed(t, "wf/s.yaml", "on:\n  schedule:\njobs:\n  notify-failure:\n"+body)
+		require.Len(t, d.jobs, 1)
+		return d.jobs[0]
+	}
+	const okIf = "    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}\n"
+	const okUses = "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: s\n"
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("すべての call-* を待ち、定期の失敗と取り消しを拾えば違反0件", func(t *testing.T) {
+			t.Parallel()
+			got := notifyFailureFindings("wf/s.yaml", job(t, "    needs: [call-a, call-b]\n"+okIf+okUses), []string{"call-a", "call-b"})
+			assert.Empty(t, got, messages(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		tests := map[string]struct {
+			body string
+			want string
+		}{
+			"needs から call-* が漏れれば違反":     {body: "    needs: [call-a]\n" + okIf + okUses, want: "needs: に `call-b` がありません"},
+			"needs が無ければ違反":               {body: okIf + okUses, want: "に needs: がありません"},
+			"needs に余分な job があれば違反":       {body: "    needs: [call-a, call-b, other]\n" + okIf + okUses, want: "ちょうど 2 件にします（実際: 3 件）"},
+			"if: が無ければ違反":                 {body: "    needs: [call-a, call-b]\n" + okUses, want: "に if: がありません"},
+			"if: が定期の起動に限らなければ違反":         {body: "    needs: [call-a, call-b]\n    if: ${{ failure() }}\n" + okUses, want: "の if: は"},
+			"uses: が notify.yaml でなければ違反": {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/other.yaml\n    with:\n      failed-job: s\n", want: "の uses: は `./.github/workflows/notify.yaml` にします"},
+			"with: が無ければ違反":               {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n", want: "に with: がありません"},
+			"failed-job が空なら違反":           {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: ''\n", want: "空でない文字列のリテラル"},
+			"failed-job が式なら違反":           {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: ${{ '' }}\n", want: "空でない文字列のリテラル"},
+			"failed-job が null なら違反":      {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: null\n", want: "空でない文字列のリテラル"},
+			"detected を同時に渡せば違反":          {body: "    needs: [call-a, call-b]\n" + okIf + okUses + "      detected: x\n", want: "`detected` を渡せません"},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				got := notifyFailureFindings("wf/s.yaml", job(t, tt.body), []string{"call-a", "call-b"})
+				require.NotEmpty(t, got)
+				assert.Contains(t, messages(got), tt.want)
+			})
+		}
+	})
+}
+
+func Test_scheduledTriggerFindings(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("schedule と workflow_dispatch だけなら違反0件", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", scheduledVerifySrc))
+			assert.Empty(t, got, messages(got))
+		})
+
+		for name, cron := range map[string]string{"二重引用符": `"7 3 * * *"`, "引用符なし": `7 3 * * *`} {
+			t.Run("cron が"+name+"でも違反0件", func(t *testing.T) {
+				t.Parallel()
+				got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "'7 3 * * *'", cron, 1)))
+				assert.Empty(t, got, messages(got))
+			})
+		}
+
+		t.Run("境界の 59 23 * * * は違反0件", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "7 3 * * *", "59 23 * * *", 1)))
+			assert.Empty(t, got, messages(got))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("schedule が無ければ違反", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", "on:\n  workflow_dispatch:\njobs:\n  a:\n    runs-on: x\n"))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "schedule トリガーがありません")
+		})
+
+		t.Run("cron が1日1回でなければ違反", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "'7 3 * * *'", "'7 3 1 1 *'", 1)))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "1日1回の cron")
+		})
+
+		t.Run("分か時が範囲の外なら違反", func(t *testing.T) {
+			t.Parallel()
+			for _, cron := range []string{"60 3 * * *", "7 24 * * *"} {
+				got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "7 3 * * *", cron, 1)))
+				require.Len(t, got, 1, cron+": "+messages(got))
+				assert.Contains(t, got[0].Message, "1日1回の cron")
+			}
+		})
+
+		for name, schedule := range map[string]string{
+			"schedule がマッピングなら違反":           "  schedule:\n    cron: '7 3 * * *'\n",
+			"schedule が空の列なら違反":             "  schedule: []\n",
+			"schedule の要素が cron 以外の鍵を持てば違反": "  schedule:\n    - cron: '7 3 * * *'\n      timezone: Asia/Tokyo\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				src := strings.Replace(scheduledVerifySrc, "  schedule:\n    - cron: '7 3 * * *'\n", schedule, 1)
+				got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", src))
+				require.Len(t, got, 1, messages(got))
+				assert.Contains(t, got[0].Message, "1日1回の cron")
+			})
+		}
+
+		t.Run("cron が2つなら違反", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "    - cron: '7 3 * * *'\n", "    - cron: '7 3 * * *'\n    - cron: '7 15 * * *'\n", 1)))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "ちょうど1つ")
+		})
+
+		t.Run("workflow_dispatch が無ければ違反", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "  workflow_dispatch:\n", "", 1)))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "workflow_dispatch トリガーがありません")
+		})
+
+		t.Run("pull_request でも起動すれば違反", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "on:\n", "on:\n  pull_request:\n", 1)))
+			require.Len(t, got, 1, messages(got))
+			assert.Contains(t, got[0].Message, "ほかのイベント（pull_request）")
+		})
+	})
+}
+
+func Test_dailySchedule(t *testing.T) {
+	t.Parallel()
+
+	tests := map[string]struct {
+		src  string
+		want bool
+	}{
+		"1日1回の cron がちょうど1つなら真": {src: "- cron: '7 3 * * *'\n", want: true},
+		"境界の 0 0 と 59 23 は真":    {src: "- cron: '59 23 * * *'\n", want: true},
+		"引用符なしでも真":              {src: "- cron: 0 0 * * *\n", want: true},
+		"日を指定した cron は偽":        {src: "- cron: '7 3 1 * *'\n", want: false},
+		"分が範囲の外なら偽":             {src: "- cron: '60 3 * * *'\n", want: false},
+		"時が範囲の外なら偽":             {src: "- cron: '7 24 * * *'\n", want: false},
+		"cron が2つなら偽":           {src: "- cron: '7 3 * * *'\n- cron: '7 15 * * *'\n", want: false},
+		"空の列なら偽":                {src: "[]\n", want: false},
+		"マッピングなら偽":              {src: "cron: '7 3 * * *'\n", want: false},
+		"要素が cron 以外の鍵も持てば偽":    {src: "- cron: '7 3 * * *'\n  timezone: x\n", want: false},
+		"要素の鍵が cron でなければ偽":     {src: "- at: '7 3 * * *'\n", want: false},
+	}
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, tt.want, dailySchedule(yamlNode(t, tt.src)))
+		})
+	}
+
+	t.Run("値が無ければ偽", func(t *testing.T) {
+		t.Parallel()
+		assert.False(t, dailySchedule(nil))
+	})
 }

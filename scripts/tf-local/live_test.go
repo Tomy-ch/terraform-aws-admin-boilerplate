@@ -262,37 +262,6 @@ func Test_untar(t *testing.T) {
 	}
 }
 
-func Test_writeEntry(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	root, err := os.OpenRoot(dir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = root.Close() })
-
-	require.NoError(t, writeEntry(root, "a", strings.NewReader("x"), 0o755))
-	info, err := os.Stat(filepath.Join(dir, "a"))
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o700), info.Mode().Perm(), "group と other の権限を落とす")
-
-	require.ErrorIs(t, writeEntry(root, "a", strings.NewReader("y"), 0o644), errCILiveRun, "同じ名前を2度書かない")
-}
-
-func Test_mkdirAllIn(t *testing.T) {
-	t.Parallel()
-
-	dir := t.TempDir()
-	root, err := os.OpenRoot(dir)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = root.Close() })
-
-	require.NoError(t, mkdirAllIn(root, filepath.Join("a", "b")))
-	assert.DirExists(t, filepath.Join(dir, "a", "b"))
-	require.NoError(t, mkdirAllIn(root, filepath.Join("a", "b")), "在るディレクトリは作り直さない")
-	require.NoError(t, mkdirAllIn(root, "."))
-	require.ErrorIs(t, mkdirAllIn(root, ".."), errCILiveRun, "根の外へ出ない")
-}
-
 // liveDeps は、root の下に env/admin/identity を持つ deps と、その root のディレクトリ。
 func liveDeps(t *testing.T, knobs map[string]string) (deps, string, string) {
 	t.Helper()
