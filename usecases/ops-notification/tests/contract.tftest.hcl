@@ -28,12 +28,12 @@ override_resource {
 }
 
 override_resource {
-  target = module.us_east_1_topic.aws_sns_topic.this
+  target = module.us_east_1_topic[0].aws_sns_topic.this
   values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
 }
 
 override_resource {
-  target = module.us_east_1_topic.aws_kms_key.this
+  target = module.us_east_1_topic[0].aws_kms_key.this
   values = { arn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ac" }
 }
 
@@ -54,10 +54,11 @@ override_resource {
 }
 
 variables {
-  project                  = "tabp"
-  env                      = "sandbox"
-  chat                     = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  notify_global_metric_alarms = true
+  project                     = "tabp"
+  env                         = "sandbox"
+  chat                        = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
+  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
 }
 
 run "outputs" {
@@ -81,5 +82,29 @@ run "topic_arn_known_at_plan" {
   assert {
     condition     = output.topic_arn == "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
     error_message = "topic_arn が plan の時点で決まっていません。作成の plan で alarm の宛先を読む検査が値を読めなくなります。"
+  }
+}
+
+# us-east-1 にしか出ない metric の alarm を置かないアカウントでは、us-east-1 の Topic を置かず、出力は null（ops-notification/ADR-0001 決定1）。
+run "no_us_east_1_topic_when_not_notified" {
+  command = apply
+
+  variables {
+    notify_global_metric_alarms = false
+  }
+
+  assert {
+    condition     = output.us_east_1_topic_arn == null
+    error_message = "notify_global_metric_alarms が false のときに、us_east_1_topic_arn が null ではありません。"
+  }
+
+  assert {
+    condition     = length(module.us_east_1_topic) == 0
+    error_message = "notify_global_metric_alarms が false のときに、us-east-1 の Topic と鍵の module が在ります。"
+  }
+
+  assert {
+    condition     = output.topic_arn == module.sns.topic_arn
+    error_message = "notify_global_metric_alarms が false のときに、topic_arn が modules/sns の Topic の ARN を返していません。"
   }
 }

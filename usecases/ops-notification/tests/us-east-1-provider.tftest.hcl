@@ -29,12 +29,12 @@ override_resource {
 }
 
 override_resource {
-  target = module.us_east_1_topic.aws_sns_topic.this
+  target = module.us_east_1_topic[0].aws_sns_topic.this
   values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
 }
 
 override_resource {
-  target = module.us_east_1_topic.aws_kms_key.this
+  target = module.us_east_1_topic[0].aws_kms_key.this
   values = { arn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ac" }
 }
 
@@ -54,10 +54,11 @@ override_resource {
 }
 
 variables {
-  project                  = "tabp"
-  env                      = "sandbox"
-  chat                     = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  notify_global_metric_alarms = true
+  project                     = "tabp"
+  env                         = "sandbox"
+  chat                        = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
+  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
 }
 
 run "applies_in_us_east_1_provider_with_distinct_names" {

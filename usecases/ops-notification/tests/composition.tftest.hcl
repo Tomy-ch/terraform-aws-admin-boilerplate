@@ -24,10 +24,11 @@ override_resource {
 
 # 取り違えが見えるよう、reference とは別の値を渡す。
 variables {
-  project                  = "t4bp"
-  env                      = "dev"
-  chat                     = { slack = { team_id = "T0000000001", channel_id = "C0000000002" } }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/t4bp-dev-workload-boundary"
+  notify_global_metric_alarms = true
+  project                     = "t4bp"
+  env                         = "dev"
+  chat                        = { slack = { team_id = "T0000000001", channel_id = "C0000000002" } }
+  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/t4bp-dev-workload-boundary"
 }
 
 run "names" {
@@ -72,12 +73,12 @@ override_resource {
 }
 
 override_resource {
-  target = module.us_east_1_topic.aws_sns_topic.this
+  target = module.us_east_1_topic[0].aws_sns_topic.this
   values = { arn = "arn:aws:sns:us-east-1:123456789012:t4bp-dev-ops-notification-us-east-1" }
 }
 
 override_resource {
-  target = module.us_east_1_topic.aws_kms_key.this
+  target = module.us_east_1_topic[0].aws_kms_key.this
   values = { arn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ac" }
 }
 
@@ -105,7 +106,7 @@ run "wiring" {
   }
 
   assert {
-    condition     = [for s in jsondecode(module.us_east_1_topic.topic_policy).Statement : s.Condition if s.Sid == "DenyCloudWatchPublishFromOtherAlarms"] == [{ ArnNotLike = { "aws:SourceArn" = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:t4bp-*" } }]
+    condition     = [for s in jsondecode(module.us_east_1_topic[0].topic_policy).Statement : s.Condition if s.Sid == "DenyCloudWatchPublishFromOtherAlarms"] == [{ ArnNotLike = { "aws:SourceArn" = "arn:aws:cloudwatch:us-east-1:123456789012:alarm:t4bp-*" } }]
     error_message = "us-east-1 の Topic の alarm を拒む Deny に、project の接頭辞が渡っていません。"
   }
 

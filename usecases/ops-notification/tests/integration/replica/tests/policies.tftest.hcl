@@ -224,7 +224,7 @@ run "heartbeat_matches_internal_heartbeat" {
   }
 
   assert {
-    condition = { for k, v in { home = aws_scheduler_schedule.this, east = aws_scheduler_schedule.us_east_1 } : k => {
+    condition = { for k, v in { home = aws_scheduler_schedule.this, east = aws_scheduler_schedule.us_east_1[0] } : k => {
       expression = v.schedule_expression, timezone = v.schedule_expression_timezone, state = v.state, after = v.action_after_completion,
       window     = one(v.flexible_time_window).mode, input = one(v.target).input,
       retry      = { age = one(one(v.target).retry_policy).maximum_event_age_in_seconds, attempts = one(one(v.target).retry_policy).maximum_retry_attempts }
@@ -249,7 +249,7 @@ run "chat_iam_matches_internal_chat_slack" {
     name                     = run.fixture.chat_role_name
     slack                    = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" }
     topic_arn                = var.topic_arn
-    us_east_1_topic_arn      = var.east_topic_arn
+    us_east_1                = { topic_arn = var.east_topic_arn }
     permissions_boundary_arn = var.permissions_boundary_arn
   }
 
@@ -279,8 +279,9 @@ run "root_composes_like_the_fixture" {
   }
 
   variables {
-    env  = "sandbox"
-    chat = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
+    env                         = "sandbox"
+    chat                        = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
+    notify_global_metric_alarms = true
   }
 
   assert {
@@ -311,7 +312,7 @@ run "root_composes_like_the_fixture" {
   }
 
   assert {
-    condition     = jsondecode(module.us_east_1_topic.key_policy) == jsondecode(run.fixture.copied_policies.east_key) && jsondecode(module.us_east_1_topic.topic_policy) == jsondecode(run.fixture.copied_policies.east_topic)
+    condition     = jsondecode(module.us_east_1_topic[0].key_policy) == jsondecode(run.fixture.copied_policies.east_key) && jsondecode(module.us_east_1_topic[0].topic_policy) == jsondecode(run.fixture.copied_policies.east_topic)
     error_message = "root の us-east-1 の Key Policy か Topic Policy が、fixture の写しと違います。"
   }
 }
