@@ -112,7 +112,7 @@ func Test_job_leftoversReport(t *testing.T) {
 
 		var got leftoversReport
 		require.NoError(t, json.Unmarshal(raw, &got))
-		assert.Contains(t, got.Places[0].Undeletable, held{Resource: "cloudtrail-trail", ID: noDeletePast + "-sandbox-audit-it", Reason: heldNoDelete})
+		assert.Contains(t, onlyAt(t, got, region).Undeletable, held{Resource: "cloudtrail-trail", ID: noDeletePast + "-sandbox-audit-it", Reason: heldNoDelete})
 	})
 
 	t.Run("空の一覧を受ける種類がどれも資源を持てば、空の行を出さず、消さない余剰で 1", func(t *testing.T) {
@@ -159,9 +159,9 @@ func Test_job_leftoversReport(t *testing.T) {
 
 		var got leftoversReport
 		require.NoError(t, json.Unmarshal(raw, &got))
-		assert.Equal(t, []string{pastRun + "-sandbox-ci-plan"}, got.Places[0].Leftovers.IDs("iam-role"))
-		assert.Equal(t, []string{otherKey}, got.Places[0].Leftovers.IDs("kms-key"))
-		assert.Contains(t, got.Places[0].Undeletable, held{Resource: "iam-role", ID: "itsb-hand-made", Reason: heldNameForm})
+		assert.Equal(t, []string{pastRun + "-sandbox-ci-plan"}, onlyAt(t, got, region).Leftovers.IDs("iam-role"))
+		assert.Equal(t, []string{otherKey}, onlyAt(t, got, region).Leftovers.IDs("kms-key"))
+		assert.Contains(t, onlyAt(t, got, region).Undeletable, held{Resource: "iam-role", ID: "itsb-hand-made", Reason: heldNameForm})
 
 		text := out.String()
 		assert.Contains(t, text, "❌ 消さない余剰（識別子と理由は報告にある）\n診断: kind=residue; resource=iam-role; count=1\n")
@@ -188,9 +188,9 @@ func Test_job_leftoversReport(t *testing.T) {
 
 		var got leftoversReport
 		require.NoError(t, json.Unmarshal(raw, &got))
-		assert.Equal(t, 0, got.Places[0].Leftovers.Count())
-		assert.NotNil(t, got.Places[0].Undeletable)
-		assert.Empty(t, got.Places[0].Undeletable)
+		assert.Equal(t, 0, onlyAt(t, got, region).Leftovers.Count())
+		assert.NotNil(t, onlyAt(t, got, region).Undeletable)
+		assert.Empty(t, onlyAt(t, got, region).Undeletable)
 	})
 
 	t.Run("AWS_PROFILE が無ければ2で、aws を起動せず報告を書かない", func(t *testing.T) {
