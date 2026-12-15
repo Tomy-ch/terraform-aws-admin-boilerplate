@@ -358,6 +358,10 @@ locals {
     "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule-group/${n.schedule}",
     "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule/${n.schedule}/${n.schedule}",
   ]])
+  # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される。Resource は常駐の group の中に限る。
+  # -ci-apply-workload が長さの上限に近いので、この文は -ci-apply-workload-3 に置く（決定17）。
+  workload_group_schedule_statement = { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.workload_group_schedule_arns }
+  workload_group_schedule_arns      = [for n in local.ops_regional_names : "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule/${n.schedule}/*"]
   workload_key_conditions = {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
@@ -438,6 +442,12 @@ locals {
   ], local.registry_scanning_read_statements)
   baseline_read_statements       = concat(local.baseline_account_read_statements, [for s in local.baseline_regional_read_statements : s if local.baseline_supported])
   security_contact_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/account-baseline/security-contact"
+  # finops の読み取り（決定13・17）。-ci-apply-workload-read-2 が持つ。
+  finops_read_statements = [
+    # Provider は tag を付けなくても Read のたびに ListTagsForResource を呼ぶ。
+    { Sid = "ReadWorkloadBudgets", Effect = "Allow", Action = ["budgets:ListTagsForResource", "budgets:ViewBudget"], Resource = local.workload_budget_arn },
+    { Sid = "ReadAnomalyDetection", Effect = "Allow", Action = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"], Resource = local.anomaly_detection_arns },
+  ]
   workload_read_2_statements = concat(
     # 環境ごとの role の読み取りは、その環境の usecase の読み取りの policy が持つ（決定17）。
     [{ Sid = "ReadWorkloadRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["ops-notification"] }],
@@ -596,9 +606,6 @@ locals {
     },
     { Sid = "DescribeChatConfigurations", Effect = "Allow", Action = "chatbot:DescribeSlackChannelConfigurations", Resource = "*" },
     { Sid = "ReadWorkloadPolicies", Effect = "Allow", Action = ["iam:GetPolicy", "iam:GetPolicyVersion"], Resource = local.ops_policy_arns },
-    # Provider は tag を付けなくても Read のたびに ListTagsForResource を呼ぶ。
-    { Sid = "ReadWorkloadBudgets", Effect = "Allow", Action = ["budgets:ListTagsForResource", "budgets:ViewBudget"], Resource = local.workload_budget_arn },
-    { Sid = "ReadAnomalyDetection", Effect = "Allow", Action = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"], Resource = local.anomaly_detection_arns },
   ], local.chatbot_slr_read_statements, local.baseline_read_statements)
 
   # usecase ごとの IAM の書き込み（決定13・14）。
@@ -913,6 +920,21 @@ locals {
   ] }
   boundary_read_document = { Version = "2012-10-17", Statement = [{ Sid = "ReadImageRegistryBoundaries", Effect = "Allow", Action = local.ci_policy_read_actions, Resource = values(local.image_registry_boundary_arns) }] }
 
+  # finops の管理（決定13・17）。-ci-apply-workload-2 が持つ。
+  finops_manage_statements = [
+    # budgets:ModifyBudget は予算と通知の作成・更新・削除を1つの Action で許す（決定13・18）。
+    { Sid = "ManageWorkloadBudgets", Effect = "Allow", Action = "budgets:ModifyBudget", Resource = local.workload_budget_arn },
+    # monitor と subscription に tag を付けないので、tag を伴う作成を拒む（決定13）。
+    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    {
+      Sid      = "ManageAnomalyDetection"
+      Effect   = "Allow"
+      Action   = ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"]
+      Resource = local.anomaly_detection_arns
+    },
+  ]
+
   # apply の role の workload の管理（決定13・14・18）。鍵と Topic の削除は与えない。
   workload_manage_statements = [
     {
@@ -978,17 +1000,6 @@ locals {
       Action    = "iam:CreateServiceLinkedRole"
       Resource  = local.chatbot_slr_arn
       Condition = { StringEquals = { "iam:AWSServiceName" = "management.chatbot.amazonaws.com" } }
-    },
-    # budgets:ModifyBudget は予算と通知の作成・更新・削除を1つの Action で許す（決定13・18）。
-    { Sid = "ManageWorkloadBudgets", Effect = "Allow", Action = "budgets:ModifyBudget", Resource = local.workload_budget_arn },
-    # monitor と subscription に tag を付けないので、tag を伴う作成を拒む（決定13）。
-    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
-    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
-    {
-      Sid      = "ManageAnomalyDetection"
-      Effect   = "Allow"
-      Action   = ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"]
-      Resource = local.anomaly_detection_arns
     },
   ]
 
@@ -1155,6 +1166,42 @@ locals {
   ] : s if local.identity_center]
 
   # permission set の削除は与えない（deployment-identity/ADR-0201 決定3）。
+  # 決定3 の管理アカウントの Identity Center の role への IAM の書き込み（決定7）。-apply-identity-members が持つ。
+  identity_center_iam_statements = [
+    {
+      Sid    = "ManageIdentityCenterRoles"
+      Effect = "Allow"
+      Action = [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:PutRolePolicy",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription",
+      ]
+      Resource  = local.identity_center_role_arn
+      Condition = local.identity_center_via_sso
+    },
+    {
+      Sid       = "AttachIdentityCenterRolePolicies"
+      Effect    = "Allow"
+      Action    = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+      Resource  = local.identity_center_role_arn
+      Condition = merge(local.identity_center_via_sso, { ArnEquals = { "iam:PolicyARN" = local.identity_center_managed_policy_arns } })
+    },
+    {
+      Sid       = "ManageIdentityCenterSamlProvider"
+      Effect    = "Allow"
+      Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
+      Resource  = "${local.iam_arn_prefix}:saml-provider/AWSSSO_*_DO_NOT_DELETE"
+      Condition = local.identity_center_via_sso
+    },
+    { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
+    { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
+  ]
   identity_center_manage_statements = [
     {
       Sid      = "ManageIdentityCenterInstance"
@@ -1207,39 +1254,6 @@ locals {
     },
     # 付与と inline policy の書き込みが要る、resource 型を持たない Action（Service Authorization Reference）。
     { Sid = "SsoPutPermissionsPolicy", Effect = "Allow", Action = "sso:PutPermissionsPolicy", Resource = "*" },
-    {
-      Sid    = "ManageIdentityCenterRoles"
-      Effect = "Allow"
-      Action = [
-        "iam:CreateRole",
-        "iam:DeleteRole",
-        "iam:DeleteRolePolicy",
-        "iam:GetRole",
-        "iam:ListAttachedRolePolicies",
-        "iam:ListRolePolicies",
-        "iam:PutRolePolicy",
-        "iam:UpdateRole",
-        "iam:UpdateRoleDescription",
-      ]
-      Resource  = local.identity_center_role_arn
-      Condition = local.identity_center_via_sso
-    },
-    {
-      Sid       = "AttachIdentityCenterRolePolicies"
-      Effect    = "Allow"
-      Action    = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
-      Resource  = local.identity_center_role_arn
-      Condition = merge(local.identity_center_via_sso, { ArnEquals = { "iam:PolicyARN" = local.identity_center_managed_policy_arns } })
-    },
-    {
-      Sid       = "ManageIdentityCenterSamlProvider"
-      Effect    = "Allow"
-      Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
-      Resource  = "${local.iam_arn_prefix}:saml-provider/AWSSSO_*_DO_NOT_DELETE"
-      Condition = local.identity_center_via_sso
-    },
-    { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
-    { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
   ]
 
   # アカウントの ID の一覧の parameter と共有の読み（repository-wide/ADR-0605）。統制の読み取りの policy に置く（決定21）。
@@ -1991,7 +2005,8 @@ locals {
   ops_notification_replica_name          = "${local.replica_name_prefix["ops-notification"]}ops"
   ops_notification_replica_east_suffix   = "us-east-1:${data.aws_caller_identity.current.account_id}"
   ops_notification_replica_east          = data.aws_partition.current.partition == "aws"
-  ops_notification_replica_list_regions  = { StringEquals = { "aws:RequestedRegion" = distinct(concat([data.aws_region.current.region], local.ops_notification_replica_east ? ["us-east-1"] : [])) } }
+  ops_notification_replica_regions       = distinct(concat([data.aws_region.current.region], local.ops_notification_replica_east ? ["us-east-1"] : []))
+  ops_notification_replica_list_regions  = { StringEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } }
   ops_notification_replica_east_key_arn  = "arn:${data.aws_partition.current.partition}:kms:${local.ops_notification_replica_east_suffix}:key/*"
   ops_notification_replica_heartbeat_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-heartbeat"
   ops_notification_replica_chat_role_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-chat"
@@ -2014,6 +2029,12 @@ locals {
   ops_notification_replica_schedule_arns = [for i, arn in [
     "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/${local.ops_notification_replica_name}-heartbeat",
     "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/${local.ops_notification_replica_name}-us-east-1",
+  ] : arn if i == 0 || local.ops_notification_replica_east]
+  # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可され、その評価の resource は文字どおり
+  # schedule/<group>/* である。group の資源の tag の対を必須にする（決定23 の Scheduler の項）。
+  ops_notification_replica_group_schedule_arns = [for i, arn in [
+    "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/*",
+    "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/*",
   ] : arn if i == 0 || local.ops_notification_replica_east]
   ops_notification_replica_boundary_condition = { StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn } }
   ops_notification_replica_request_condition = {
@@ -2067,6 +2088,7 @@ locals {
         Resource  = local.ops_notification_replica_schedule_arns
         Condition = local.replica_key_tag_condition["ops-notification"]
       },
+      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.ops_notification_replica_group_schedule_arns, Condition = local.replica_key_tag_condition["ops-notification"] },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
     ],
@@ -2557,6 +2579,9 @@ locals {
     { Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.ops_notification_replica_east_key_arn },
   ] : []
   integration_only_deny_statements = [
+    # 鍵を作れるのは、検証の role が鍵を管理できる region（provider の region と、ops-notification の東部）に限る。
+    { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } } },
+    local.path_iam_deny_statement,
     { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:events:*:${data.aws_caller_identity.current.account_id}:rule/*/*" },
   ]
   integration_common_statements = concat(local.resident_deny_statements, [
@@ -2581,7 +2606,10 @@ locals {
     local.lockout_bypass_deny_statement,
     { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
   ])
-  cleanup_common_statements = concat(local.resident_deny_statements, [
+  # 複製の IAM の Resource の * は / にも当たり、DenyResidentIam の当たらない path つきの role と policy に届く。path つきの IAM への
+  # 要求は iam:GetRole（検証の role は Chatbot の service-linked role を読む）のほかを拒む。Config の検証の role は service-linked role を作るので、置かない。
+  path_iam_deny_statement = { Sid = "DenyPathIam", Effect = "Deny", NotAction = "iam:GetRole", Resource = ["${local.iam_arn_prefix}:role/*/*", "${local.iam_arn_prefix}:policy/*/*"] }
+  cleanup_common_statements = concat(local.resident_deny_statements, [local.path_iam_deny_statement], [
     { Sid = "ListAllMyBuckets", Effect = "Allow", Action = "s3:ListAllMyBuckets", Resource = "*" },
     { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.replica_key_arn },
     { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
@@ -2598,15 +2626,15 @@ locals {
   integration_sid_order_all = [
     "ListAllMyBuckets", "DenyResidentBuckets",
     "CreateReplicaKeys", "ReadKeys", "ReadEastKeys", "ListKeys", "ListKeyAliases",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass",
-    "IamListRoles", "DenyResidentIam",
+    "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass", "DenyKeyCreateOutsideRegion",
+    "IamListRoles", "DenyResidentIam", "DenyPathIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues", "DenyCustomBusRules",
   ]
   cleanup_sid_order = [
     "ListAllMyBuckets", "ReadReplicaBuckets", "RemoveReplicaBuckets", "RemoveReplicaObjects", "DenyResidentBuckets",
     "ReadKeys", "ListKeys", "ListKeyAliases", "ScheduleReplicaKeyDeletion", "DeleteReplicaAliases", "DeleteReplicaAliasesOfKeys",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam",
+    "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam", "DenyPathIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues",
     "DescribeRegions", "ListAccountAliases", "DescribeOrganization",

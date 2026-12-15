@@ -152,7 +152,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then
@@ -607,7 +607,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then
@@ -1096,7 +1096,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then

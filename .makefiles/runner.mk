@@ -18,14 +18,15 @@ GO_TOOL :=
 NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,node-tools) exec -dir "$(CURDIR)/$(NODE_TOOLS_DIR)" -lock "$(CURDIR)/$(NODE_INSTALL_LOCK)"
 else
 # ホストの gh からトークンを借りる。未認証の GitHub API は 60 req/hour・IP 単位で、
-# イメージの install 群を賄えず 403 になる。
+# イメージの install 群を賄えず 403 になる。token は build の secret に限り、起動したコンテナの道具には見せない。
+HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
 # 生成物をホストの所有者で書き出すため uid/gid を渡す（root で書くと本人が消せない）。
 # 起動の前にイメージを組み直す。run はイメージが在ると組み直さないので、Dockerfile か mise.toml を変えた後も
 # 前のイメージで走り、前のイメージに無い置き場へ名前付きの volume を付けると、volume は root の 755 で作られて書けない。
 # 組み直しの出力は、落ちたときだけ見せる（--quiet-build は落ちた段の出力も消す）。
 COMPOSE_RUN = RUNNER_UID=$$(id -u) RUNNER_GID=$$(id -g) \
 	RUNNER_GIT_COMMON_DIR="$$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" \
-	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}" \
+	$(HOST_GITHUB_TOKEN) \
 	sh -c 'out=$$(docker compose build --progress=plain "$$1" 2>&1) || { rc=$$?; printf "%s\n" "$$out" >&2; exit $$rc; }; \
 		exec docker compose run --rm -T "$$@"' compose-run $(1)
 GO_TOOL := $(call COMPOSE_RUN,go_tool_runner)
@@ -33,23 +34,36 @@ NODE_TOOL := $(call COMPOSE_RUN,node_tool_runner)
 endif
 
 ## 運用機構（scripts/）の起動。`go run` にせず、ビルドしてからリポジトリ直下で実行する（理由は .makefiles/README.md）。
+## どの前置きも GOWORK=off を export する（ADR-0103 決定14）。RUN_SCRIPT 系ではビルドと、起動した道具が呼ぶ go に効く。
+## BUILD_SCRIPT_HOST ではビルドにだけ効き、後で別に起動する道具の環境には届かない。
 SCRIPT_BIN := tmp/bin
-RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
+RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
 ## 道具をビルドだけする（起動しない）。同じ置き場の別の道具が、ビルドしたものを起動する。
-BUILD_SCRIPT_HOST = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)'
+BUILD_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)'
 
 ## 提供段のコンテナに無い前提を要する道具の起動。RUN_SCRIPT と同じく直下で実行する。
 ##
 ## どの前提に当たるかは呼び出し元の .mk のコメントが持つ（.makefiles/README.md）。
-RUN_SCRIPT_HOST = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
+RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
+## token は起動する道具にだけ渡す。build では、コマンドラインの変数を運ぶ MAKEFLAGS も外す。
+## $(3) は道具が token を読む環境変数の名前（既定 GITHUB_TOKEN）。
+RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
+	$(or $(3),GITHUB_TOKEN)="$${$(or $(3),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'
+
+## RUN_SCRIPT_HOST_GITHUB の、前置きとして使う形。引数はすべて後ろに続けて渡す。$(2) は token の環境変数の名前。
+RUN_SCRIPT_HOST_GITHUB_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
+	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
+	$(or $(2),GITHUB_TOKEN)="$${$(or $(2),GITHUB_TOKEN):-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
+
 ## RUN_SCRIPT_HOST の、前置きとして使う形。引数はすべて後ろに続けて渡す（sh -c の本文に埋めない）。
-RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
+RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 

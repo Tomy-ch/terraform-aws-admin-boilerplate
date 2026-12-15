@@ -62,20 +62,21 @@ const (
 	retryFailed  = "failed"
 	retryDone    = "retried"
 
-	inlinePolicyType  = "aws_iam_role_policy"
-	attachmentType    = "aws_iam_role_policy_attachment"
-	exclusiveType     = "aws_iam_role_policy_attachments_exclusive"
-	managedPolicyType = "aws_iam_policy"
-	roleType          = "aws_iam_role"
-	attachAction      = "iam:AttachRolePolicy"
-	createRoleAction  = "iam:CreateRole"
-	policyARNKey      = "iam:PolicyARN"
-	boundaryKey       = "iam:PermissionsBoundary"
-	retryRecordPrefix = "やり直し: "
-	retryDenyService  = "IAM"
-	retryDenyStatus   = "403"
-	retryDenyCode     = "AccessDenied"
-	retryDenyReason   = "implicit:identity-based"
+	inlinePolicyType   = "aws_iam_role_policy"
+	attachmentType     = "aws_iam_role_policy_attachment"
+	exclusiveType      = "aws_iam_role_policy_attachments_exclusive"
+	managedPolicyType  = "aws_iam_policy"
+	roleType           = "aws_iam_role"
+	attachAction       = "iam:AttachRolePolicy"
+	createRoleAction   = "iam:CreateRole"
+	createPolicyAction = "iam:CreatePolicy"
+	policyARNKey       = "iam:PolicyARN"
+	boundaryKey        = "iam:PermissionsBoundary"
+	retryRecordPrefix  = "やり直し: "
+	retryDenyService   = "IAM"
+	retryDenyStatus    = "403"
+	retryDenyCode      = "AccessDenied"
+	retryDenyReason    = "implicit:identity-based"
 
 	// grantInline・grantAttach・grantPolicy は、retryGrant の種類 —— 自分の inline policy の作成・更新、自分への管理 policy
 	// の新規の付与、自分に付いている管理 policy の本文の更新。
@@ -139,14 +140,16 @@ type retryDenial struct {
 }
 
 // retryOperation は、やり直しが扱う拒否の Action の、SDK の operation、拒まれる resource の型、条件の値を持つ引数と
-// 条件の鍵です。
+// 条件の鍵です。Key が空の Action は、条件の値を要求に持たない。その要求に当たる文が Condition を持てば、許可を評価できない
+// ものとして扱う（conditionAllows）。
 type retryOperation struct {
 	Operation, Type, Attr, Key string
 }
 
 var retryOperations = map[string]retryOperation{
-	attachAction:     {Operation: "AttachRolePolicy", Type: attachmentType, Attr: "policy_arn", Key: policyARNKey},
-	createRoleAction: {Operation: "CreateRole", Type: roleType, Attr: "permissions_boundary", Key: boundaryKey},
+	attachAction:       {Operation: "AttachRolePolicy", Type: attachmentType, Attr: "policy_arn", Key: policyARNKey},
+	createRoleAction:   {Operation: "CreateRole", Type: roleType, Attr: "permissions_boundary", Key: boundaryKey},
+	createPolicyAction: {Operation: "CreatePolicy", Type: managedPolicyType},
 }
 
 // retryChange は、`terraform show -json` の resource_changes と resource_drift のうち、やり直しの判定が読む欄です。
@@ -778,9 +781,11 @@ func retryRequestOf(plan retryPlan, state map[string]retryStateResource, ev appl
 	op := retryOperations[action]
 	req := retryRequest{Action: action, ConditionKey: op.Key}
 	ref := ""
-	if v, ok := rc.Change.After[op.Attr].(string); ok && v != "" {
+	switch v, ok := rc.Change.After[op.Attr].(string); {
+	case op.Key == "":
+	case ok && v != "":
 		req.ConditionValue = v
-	} else {
+	default:
 		var bound bool
 		ref, bound = retryPolicyRef(plan, rc.Address, op.Attr)
 		c, found := plan.change(ref)
@@ -800,17 +805,34 @@ func retryRequestOf(plan retryPlan, state map[string]retryStateResource, ev appl
 		}
 		req.Resource = arn
 	case roleType:
-		name, _ := rc.Change.After["name"].(string)
-		path, _ := rc.Change.After["path"].(string)
-		own, reason := retryRoleARN(state, profile)
-		i := strings.Index(own, ":role/")
-		if reason != "" || i < 0 || name == "" || !strings.HasPrefix(path, "/") || !strings.HasSuffix(path, "/") {
+		arn, ok := retryOwnAccountARN(state, profile, rc, "role")
+		if !ok {
 			return retryRequest{}, "", "作る role の ARN を初回の plan で決められません"
 		}
-		req.Resource = own[:i] + ":role" + path + name
+		req.Resource = arn
+	case managedPolicyType:
+		arn, ok := retryOwnAccountARN(state, profile, rc, "policy")
+		if !ok {
+			return retryRequest{}, "", "作る管理 policy の ARN を初回の plan で決められません"
+		}
+		req.Resource = arn
 	}
 
 	return req, ref, ""
+}
+
+// retryOwnAccountARN は、apply を行う role（profile）と同じアカウントに rc が作る role か policy（kind）の ARN を返します。
+// 初回の plan から決められなければ2つ目が false。
+func retryOwnAccountARN(state map[string]retryStateResource, profile string, rc retryChange, kind string) (string, bool) {
+	name, _ := rc.Change.After["name"].(string)
+	path, _ := rc.Change.After["path"].(string)
+	own, reason := retryRoleARN(state, profile)
+	i := strings.Index(own, ":role/")
+	if reason != "" || i < 0 || name == "" || !strings.HasPrefix(path, "/") || !strings.HasSuffix(path, "/") {
+		return "", false
+	}
+
+	return own[:i] + ":" + kind + path + name, true
 }
 
 // retryNotAllowedBefore は、要求が、どの権限の変更の前の本文にも許されていなかったことを確かめます。外れれば理由を返す。
@@ -1693,9 +1715,8 @@ func retryAllowInEffect(state map[string]retryStateResource, ev retryEvidence) s
 	return ""
 }
 
-// retryTargetKept は、拒まれた要求の対象の ARN を2回目の plan の state から組み直し、初回に許可を確かめた ARN と同じかを
-// 確かめます。付与は付与先の role の ARN を引き直し、role の作成は apply を行う role（g.Role）のアカウントの部分を比べる。
-// 外れれば理由を返す。
+// retryTargetKept は、2回目の plan の state で、付与先の role の ARN が初回と同じであること、または作る role か管理 policy の
+// ARN が apply を行う role（g.Role）と同じアカウントのものであることを確かめます。外れれば理由を返す。
 func retryTargetKept(state map[string]retryStateResource, g retryGrant, d retryDenial) string {
 	switch d.Request.Action {
 	case attachAction:
@@ -1703,16 +1724,26 @@ func retryTargetKept(state map[string]retryStateResource, g retryGrant, d retryD
 			return "付与先の role の ARN が、state と初回に許可を確かめたもので違います"
 		}
 	case createRoleAction:
-		own, reason := retryRoleARN(state, g.Role)
-		i := strings.Index(own, ":role/")
-		if reason != "" || i < 0 || !strings.HasPrefix(d.Request.Resource, own[:i]+":role/") {
+		if !retryOwnAccount(state, g.Role, d.Request.Resource, "role") {
 			return "作る role の ARN が、state の apply を行う role のアカウントと違います"
+		}
+	case createPolicyAction:
+		if !retryOwnAccount(state, g.Role, d.Request.Resource, "policy") {
+			return "作る管理 policy の ARN が、state の apply を行う role のアカウントと違います"
 		}
 	default:
 		return "拒まれた操作の Action を扱えません"
 	}
 
 	return ""
+}
+
+// retryOwnAccount の kind には role か policy を渡します。
+func retryOwnAccount(state map[string]retryStateResource, role, arn, kind string) bool {
+	own, reason := retryRoleARN(state, role)
+	i := strings.Index(own, ":role/")
+
+	return reason == "" && i >= 0 && strings.HasPrefix(arn, own[:i]+":"+kind+"/")
 }
 
 // retryGrantInEffect は、権限の変更 g の後の本文と、その role への適用が、2回目の plan の state にあることを確かめます。
@@ -2131,6 +2162,9 @@ func policyAllows(doc string, req retryRequest) (bool, bool) {
 func conditionAllows(raw json.RawMessage, req retryRequest) (bool, bool) {
 	if raw == nil {
 		return true, true
+	}
+	if req.ConditionKey == "" {
+		return false, false
 	}
 	var cond map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &cond); err != nil {

@@ -158,7 +158,12 @@ func (r simRow) args(n names) []string {
 // 無いことも求める（行がわざと与えないキー omitted は、大文字小文字を問わず数えない）。与えない行は、足りない context を
 // NG の理由に添えるだけで、判定には使わない。
 func simCheck(r simRow, n names) check {
-	return check{desc: r.desc(), eval: func(q *query) (verdict, error) {
+	var calls [][]string
+	if r.unresolved == "" && (!r.bucketPolicy || len(r.docs) == 0) {
+		calls = [][]string{r.args(n)}
+	}
+
+	return check{desc: r.desc(), calls: calls, eval: func(q *query) (verdict, error) {
 		if r.unresolved != "" {
 			return verdict{reason: r.unresolved}, nil
 		}

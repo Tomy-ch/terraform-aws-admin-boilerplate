@@ -398,7 +398,9 @@ func (p plan) stepArgs(step, runName string) (string, []string) {
 		lock := filepath.Join(p.root, "usecases", p.decl.Usecase, "reference", ".terraform.lock.hcl")
 
 		return p.binary(driver), slices.Concat([]string{"apply"}, common, region, fixture, []string{"-lock", lock}, role)
-	case replica.StepPresent, replica.StepEmptyVersions, replica.StepResidue:
+	case replica.StepPresent, replica.StepResidue:
+		return p.binary(driver), slices.Concat([]string{step}, common, region, []string{"-resident", p.o.resident})
+	case replica.StepEmptyVersions:
 		return p.binary(driver), slices.Concat([]string{step}, common, region)
 	case replica.StepDrift:
 		return p.binary(driver), slices.Concat([]string{"drift"}, common, region, fixture, role)

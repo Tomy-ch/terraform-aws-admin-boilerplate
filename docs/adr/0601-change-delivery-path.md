@@ -196,7 +196,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - 整合の検査（宛先ごとの required の `deploy-source-check-<宛先>`、ADR-0603 決定35）: デプロイブランチへ入る Pull Request について、デフォルトブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と一致すること（決定4、ADR-0603 決定31）
 - 運用機構（make repo-settings-check）: 宣言で、デプロイブランチを持つ env がそれぞれちょうど1つのデプロイブランチを持ち、デプロイブランチが受け取る線が宣言の線であること（決定4）
 - Static Analysis で、Pull Request 契機の workflow に含まれる apply が決定3 の sandbox の例外に限られることを確かめる。
-- Static Analysis で、所定の昇格 Pull Request を受ける sandbox workflow 全体が1つの排他を持ち、照合と実 apply が出所の検査を含む前提 job の成功に依存することを確かめる。照合は base SHA のコードを読み取り権限だけで実行し、照合前と各 root の資格情報取得前に決定4 の拒否を行うことを確かめる。実 apply は照合が成功して実行を指示した場合に限り、両 root が PR の同じ完全な head SHA を checkout し、identity の成功に続いて workload を実行することを確かめる。
+- Static Analysis で、所定の昇格 Pull Request を受ける sandbox workflow 全体が1つの排他を持ち、照合が出所の検査の job の成功に、実 apply が出所の検査を含むすべての前提 job の成功に依存し、照合が成功元とする attempt のすべての前提 job の成功を求めることを確かめる。照合は base SHA のコードを読み取り権限だけで実行し、照合前と各 root の資格情報取得前に決定4 の拒否を行うことを確かめる。実 apply は照合が成功して実行を指示した場合に限り、両 root が PR の同じ完全な head SHA を checkout し、identity の成功に続いて workload を実行することを確かめる。
 - `make oidc-job-lint` で、検証のための複製を作成・破棄する job の concurrency の group が sandbox apply の group と異なることを確かめる。
 - 照合器の単体テストで、成功元の PR・workflow・run・attempt・実 apply の SHA と順序、全 SHA を通じた後続の実 apply の有無を照合することを確かめる。後続の失敗・取消し・片側実行、古い run の再実行、省略した run、読み取りの失敗・記録の欠落を含め、実 apply・省略・照合失敗の各結果を検査する（決定4）。
 - Static Analysis: 検証ジョブの実行順序が決定9 を満たすこと
@@ -207,7 +207,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - Contract Test: 決定20 の一覧を使う use-case が、発火側が元にする revision の識別子を出力すること（決定21）
 - 実環境（sandbox）: 決定20 の一覧を使う use-case で、Terraform が Task 定義を変えた後、発火側の更新を経て、その変更が実行中のタスクへ届くこと（決定21）
 - Unit Test（scripts/tf-local・scripts/lib/ownedattrs）: 外す組が決定20 の表から読まれ、表の外の属性と、同じ resource のほかの属性を外さないこと
-- Unit Test（scripts/tf-local）で、自分の inline policy の作成・更新、自分への管理 policy の新規付与、自分に付いている customer managed policy の本文の更新について、各拒否に対応する許可の追加と、権限変更の完了から拒まれた操作の開始までの順序を確かめる。初回に ARN が未確定の policy の作成と付与、`iam:PolicyARN` を条件とする `iam:AttachRolePolicy`、役割ごとの `iam:PermissionsBoundary` を条件とする `iam:CreateRole` を含める。別の role・policy・instance、付与を伴わない作成、本文を変えない更新、別の対象や条件値、既にあった Allow、評価できない要求、明示の Deny、別種のエラーの混在、診断または完了記録の欠落・重複、並行して先に始まった操作では、待機に進まないことを確かめる。
+- Unit Test（scripts/tf-local）で、自分の inline policy の作成・更新、自分への管理 policy の新規付与、自分に付いている customer managed policy の本文の更新について、各拒否に対応する許可の追加と、権限変更の完了から拒まれた操作の開始までの順序を確かめる。初回に ARN が未確定の policy の作成と付与、`iam:PolicyARN` を条件とする `iam:AttachRolePolicy`、役割ごとの `iam:PermissionsBoundary` を条件とする `iam:CreateRole`、条件を持たない `iam:CreatePolicy` を含める。別の role・policy・instance、付与を伴わない作成、本文を変えない更新、別の対象や条件値、既にあった Allow、評価できない要求、明示の Deny、別種のエラーの混在、診断または完了記録の欠落・重複、並行して先に始まった操作では、待機に進まないことを確かめる。
 - Unit Test（scripts/tf-local）で、再 plan の state に初回の権限変更が残り、書き込みが初回に未完了の作成・更新の部分集合である場合に限り、新しい plan を apply することを確かめる。拒否に続いて未着手だった変更、残りが空の場合、初回の参照と完了記録に一致する ARN の確定を含める。完了済みの変更の再出現、書き込み先・操作・既知値の変化、更新で書き換える属性の増加、未確定値の照合不能、初回の apply の IAM の書き込みで説明できない drift（書き込みの無い role、ほかの属性の変化、本文の違い、完了していない付与の ARN、要素の減少、読めない形）、output の変更、provider の action、取り込み・移動・手放し・削除・置換では apply に進まないことを確かめる。説明できる drift だけのときは部分集合の照合へ進み、説明できない drift の理由には address（key を伏せる）と変わった最上位の属性の名前を値を出さずに入れることと、開始だけで終わった書き込みを説明の元にしないことを確かめる。
 - Unit Test（scripts/tf-local）で、決定17 のやり直しが apply の入口の identity root に限られ、待機後も同じ commit が先頭にあり、期限内に新しい plan の検査をすべて通った場合にだけ、同じ job の同じ attempt で1回行われることを確かめる。workload root、先頭の変更、期限切れ、検査の欠落、2回目の失敗を含める。初回と最終の結果が記録に残り、finish が apply の job の outputs の `failure` を最終の結果で書くことを確かめる。workload の開始と sandbox の成功の照合は上の Static Analysis が確かめる identity root の apply の job の成功を、デプロイブランチの revert の判定はその outputs を読む。
 

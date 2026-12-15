@@ -15,8 +15,10 @@ resource "aws_iam_openid_connect_provider" "github" {
 locals {
   issuer = "token.actions.githubusercontent.com"
 
-  # immutable 形式の sub（deployment-identity/ADR-0101 決定2・7）。
-  sub_prefix = "repo:${var.github.owner}@${var.github.owner_id}/${var.github.repository}@${var.github.repository_id}"
+  # immutable 形式の sub（deployment-identity/ADR-0101 決定2・7）。改名の前の名前は、同じ ID の2つ目の値として並べる（同 決定8）。
+  sub_prefixes = [for r in compact([var.github.repository, var.github.previous_repository]) : "repo:${var.github.owner}@${var.github.owner_id}/${r}@${var.github.repository_id}"]
+  # 値が1つなら文字列、2つなら配列にする。条件式は型の違う2つの値を返せないので、tuple の添字で選ぶ。
+  subs = { for k, r in local.roles : k => [for p in local.sub_prefixes : "${p}:environment:${r.environment}"] }
 
   roles = {
     plan            = { name = "${var.name_prefix}-ci-plan", environment = "${var.env}-plan" }
@@ -50,7 +52,7 @@ locals {
         Condition = {
           StringEquals = {
             "${local.issuer}:aud"                 = "sts.amazonaws.com"
-            "${local.issuer}:sub"                 = "${local.sub_prefix}:environment:${r.environment}"
+            "${local.issuer}:sub"                 = [local.subs[k][0], local.subs[k]][length(local.subs[k]) - 1]
             "${local.issuer}:repository_id"       = var.github.repository_id
             "${local.issuer}:repository_owner_id" = var.github.owner_id
           }
@@ -248,7 +250,8 @@ resource "aws_iam_policy" "governance_3" {
     Statement = concat(local.identity_center_manage_statements, local.identity_center_read_statements)
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 文を members へ移すときに権限が途切れないよう、members の更新と付与の後に更新する（決定7）。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.members, aws_iam_role_policy_attachment.members]
 }
 
 # EC2 の account status report の Bucket と role の作成と設定（deployment-identity/ADR-0201 決定3・7）。
@@ -270,13 +273,14 @@ resource "aws_iam_policy" "members" {
   name = local.members_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.members_manage_statements
+    Statement = concat(local.members_manage_statements, [for st in local.identity_center_iam_statements : st if local.identity_center])
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
-# apply の role の workload の権限（deployment-identity/ADR-0201 決定17）。
+# apply の role の workload の権限（deployment-identity/ADR-0201 決定17）。文を workload-2 へ移すときに権限が途切れないよう、
+# workload-2 の更新の後に更新する。
 resource "aws_iam_policy" "workload" {
   name = local.workload_policy_name
   policy = jsonencode({
@@ -284,7 +288,7 @@ resource "aws_iam_policy" "workload" {
     Statement = local.workload_manage_statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.workload_2, aws_iam_role_policy_attachment.workload_2]
 }
 
 resource "aws_iam_policy" "workload_read" {
@@ -294,7 +298,8 @@ resource "aws_iam_policy" "workload_read" {
     Statement = local.workload_read_statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 文を workload-read-2 へ移すときに権限が途切れないよう、workload-read-2 の更新と付与の後に更新する（決定17）。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.workload_read_2, aws_iam_role_policy_attachment.workload_read_2, aws_iam_role_policy_attachment.plan_workload_read_2]
 }
 
 # env の root がユースケースへ渡す値と、S3 の Bucket・CloudWatch Logs・metric alarm の読み取り（deployment-identity/ADR-0201 決定17・21）。
@@ -302,18 +307,18 @@ resource "aws_iam_policy" "workload_read_2" {
   name = local.workload_read_2_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.workload_read_2_statements
+    Statement = concat(local.workload_read_2_statements, local.finops_read_statements)
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
-# account-baseline の管理（deployment-identity/ADR-0201 決定17・21）。
+# account-baseline と finops の管理（deployment-identity/ADR-0201 決定17・21）。
 resource "aws_iam_policy" "workload_2" {
   name = local.workload_2_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.baseline_manage_statements
+    Statement = concat(local.baseline_manage_statements, local.finops_manage_statements)
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
@@ -324,7 +329,7 @@ resource "aws_iam_policy" "workload_3" {
   name = local.workload_3_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.storage_manage_statements
+    Statement = concat(local.storage_manage_statements, [local.workload_group_schedule_statement])
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]

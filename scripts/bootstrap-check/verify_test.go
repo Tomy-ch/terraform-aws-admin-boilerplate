@@ -372,6 +372,35 @@ func Test_runChecks(t *testing.T) {
 		require.ErrorIs(t, err, errAWSStart)
 		assert.Equal(t, []string{"ok  a"}, lines)
 	})
+
+	t.Run("最初の評価の前に、すべての確認の calls を起動し終え、評価は cache を読んで起動し直さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, handler: func([]string) (awsResult, bool) { return awsResult{stdout: []byte(`{"ok":true}`)}, true }}
+		q := newQuery(f.fn, testRegion)
+		seen := -1
+		mk := func(action string) check {
+			args := []string{"iam", "simulate-principal-policy", "--action-names", action}
+			c := expectJSON(action, func(v map[string]any) bool { return v["ok"] == true }, args...)
+			c.calls = [][]string{args}
+			eval := c.eval
+			c.eval = func(q *query) (verdict, error) {
+				if seen < 0 {
+					f.mu.Lock()
+					seen = len(f.calls)
+					f.mu.Unlock()
+				}
+				return eval(q)
+			}
+			return c
+		}
+
+		var out bytes.Buffer
+		require.NoError(t, runChecks(q, &out, []step{checkStep(mk("a")), checkStep(mk("b")), checkStep(mk("a"))}))
+		assert.Equal(t, 2, seen, "最初の評価の時点で、2つの引数をどちらも起動し終えている")
+		assert.Len(t, f.calls, 2)
+		assert.Equal(t, "ok  a\nok  b\nok  a\n# 結果: 3 件のうち NG 0 件\n", out.String())
+	})
 }
 
 func Test_expectError(t *testing.T) {

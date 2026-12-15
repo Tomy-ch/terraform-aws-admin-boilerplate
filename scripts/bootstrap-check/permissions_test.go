@@ -1344,6 +1344,24 @@ func Test_simCheck(t *testing.T) {
 			assert.Equal(t, tc.want, v)
 		})
 	}
+
+	t.Run("最初に起動する aws の引数を calls に持ち、起動しない行は持たない", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, [][]string{row.args(n)}, simCheck(row, n).calls)
+		unresolved := row
+		unresolved.unresolved = "読めない"
+		assert.Nil(t, simCheck(unresolved, n).calls)
+		docBucket := simRow{want: allowed, role: "plan", resource: "arn:x", actions: []string{"s3:A"}, bucketPolicy: true, doc: "{}", docs: []string{"{}"}}
+		assert.Nil(t, simCheck(docBucket, n).calls, "plan の文書で Bucket Policy の行は評価しない")
+		bucket := docBucket
+		bucket.docs = nil
+		assert.Equal(t, [][]string{bucket.args(n)}, simCheck(bucket, n).calls)
+		planDoc := row
+		planDoc.docs = []string{`{"Statement":[]}`}
+		assert.Equal(t, "simulate-custom-policy", simCheck(planDoc, n).calls[0][1], "plan の文書の行は simulate-custom-policy を先に起動する")
+		assert.Equal(t, [][]string{planDoc.args(n)}, simCheck(planDoc, n).calls)
+	})
 }
 
 func Test_attachedNames(t *testing.T) {

@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
+	"terraform-aws-boilerplate/scripts/lib/lintreport"
 	"terraform-aws-boilerplate/scripts/lib/sandboxfixture"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 )
@@ -141,6 +143,22 @@ func Test_checkReuseJob(t *testing.T) {
 		t.Helper()
 		return messages(checkReuseJob(jobOf(t, src, "sandbox-apply-reuse"), jobOf(t, src, "apply-sandbox-workload"), sandboxInfo(src), formatted))
 	}
+	block := func(t *testing.T, src, id, next, newID string) string {
+		t.Helper()
+		start := strings.Index(src, "  "+id+":\n")
+		end := strings.Index(src, "  "+next+":\n")
+		require.True(t, start >= 0 && end > start, id)
+		return strings.Replace(src[start:end], "  "+id+":\n", "  "+newID+":\n", 1)
+	}
+	checkFor := func(t *testing.T, src, applyID string) []lintreport.Finding {
+		t.Helper()
+		return checkReuseJob(jobOf(t, src, "sandbox-apply-reuse"), jobOf(t, src, applyID), sandboxInfo(src), formatted)
+	}
+	withJob := func(t *testing.T, src, job string) string {
+		t.Helper()
+		return strings.Replace(src, "  sandbox-apply-reuse:\n", job+"  sandbox-apply-reuse:\n", 1)
+	}
+	identityNeeds := "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse]\n"
 	t.Run("sandbox の木の照合の job は違反0件", func(t *testing.T) {
 		t.Parallel()
 		assert.Empty(t, check(t, sandboxTree()))
@@ -152,7 +170,9 @@ func Test_checkReuseJob(t *testing.T) {
 		"environment を置く":                {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    environment: sandbox-apply\n", "environment: を置かないで"},
 		"if: を置く":                        {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    if: ${{ always() }}\n", "if: を置かないで"},
 		"continue-on-error を置く":          {"  sandbox-apply-reuse:\n", "  sandbox-apply-reuse:\n    continue-on-error: true\n", "continue-on-error: を置かないで"},
-		"needs から出所の検査を外す":               {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check, ", "  sandbox-apply-reuse:\n    needs: [", "needs は、apply の job の前提の検査の job"},
+		"needs から出所の検査を外す":               {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: [sandbox-root-check]", "needs は、apply の job の前提の検査の job のうち出所の検査の job（sandbox-source-check）だけ"},
+		"needs に木の検査を足す":                 {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: [sandbox-source-check, sandbox-layer-check]", "出所の検査の job（sandbox-source-check）だけ"},
+		"needs を空にする":                    {"  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: []", "出所の検査の job（sandbox-source-check）だけ"},
 		"checkout を head にする":            {"      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.base.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n" + sandboxfixture.DownloadStep + "      - name: Check for", "      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false\n      - uses: actions/setup-go@0000000000000000000000000000000000000000\n        with:\n          go-version-file: scripts/go.mod\n          cache: false\n" + sandboxfixture.DownloadStep + "      - name: Check for", "ref: ${{ github.event.pull_request.base.sha }} を置いて"},
 	} {
 		t.Run(name+"なら違反", func(t *testing.T) {
@@ -160,6 +180,100 @@ func Test_checkReuseJob(t *testing.T) {
 			assert.Contains(t, check(t, sandboxSource(t, c.from, c.to)), c.want)
 		})
 	}
+	t.Run("apply の job の前提に出所の検査の job が無ければ、照合の needs が空でも違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+			"    needs: [sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]")
+		src = strings.Replace(src, "  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: []", 1)
+		assert.Contains(t, check(t, src), "出所の検査の job（）だけ")
+	})
+	gatesLine := "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]"
+	for name, to := range map[string]string{
+		"apply の job の前提から木の検査を1つ外す": "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+	} {
+		t.Run(name+"なら、照合器と判定器の宣言とずれるので違反", func(t *testing.T) {
+			t.Parallel()
+			assert.Contains(t, check(t, sandboxSource(t, gatesLine, to)), "照合器と判定器の宣言（sandbox-infra-code-gate, sandbox-layer-check, sandbox-resource-order-check, sandbox-root-check, sandbox-source-check）と同じに")
+		})
+	}
+	t.Run("前提の検査の job の id を workflow の中だけで改めれば、照合器と判定器の宣言とずれるので違反", func(t *testing.T) {
+		t.Parallel()
+		src := strings.ReplaceAll(sandboxTree(), "sandbox-layer-check", "sandbox-layers-check")
+		assert.Contains(t, check(t, src), "の前提の検査の job（sandbox-infra-code-gate, sandbox-layers-check, sandbox-resource-order-check, sandbox-root-check, sandbox-source-check）を、照合器と判定器の宣言")
+	})
+	t.Run("apply の job の needs の末尾に、行の読み取りが拾わない形の前提を足せば違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+			"    needs:\n      - sandbox-source-check\n      - sandbox-infra-code-gate\n      - sandbox-resource-order-check\n      - sandbox-layer-check\n      - sandbox-root-check\n      - sandbox-apply-reuse\n      - apply-sandbox-identity\n      -\n        extra-check")
+		assert.Contains(t, check(t, src), "job apply-sandbox-workload の needs: を、1行の値・フローの並び・1行に1つのブロックの並びのどれかで")
+	})
+	t.Run("前提の検査の job に strategy: を置けば違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "  sandbox-layer-check:\n", "  sandbox-layer-check:\n    strategy:\n      matrix:\n        part: [a, b]\n")
+		got := checkFor(t, src, "apply-sandbox-workload")
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, jobOf(t, src, "sandbox-layer-check").Lines[0].Number, got[0].Line)
+		assert.Contains(t, got[0].Message, "前提の検査の job sandbox-layer-check に strategy: を置かないで")
+	})
+
+	t.Run("同じ workflow にあるが apply の前提でない出所の検査を照合が待てば違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxTree()
+		src = withJob(t, src, block(t, src, "sandbox-source-check", "sandbox-infra-code-gate", "sandbox-source-check-2"))
+		src = strings.Replace(src, "  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: [sandbox-source-check, sandbox-source-check-2]", 1)
+		assert.Contains(t, messages(checkFor(t, src, "apply-sandbox-workload")), "出所の検査の job（sandbox-source-check）だけ")
+	})
+
+	t.Run("identity の前提だけに宣言の外の実在する検査を足せば、identity だけが違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxTree()
+		src = withJob(t, src, block(t, src, "sandbox-layer-check", "sandbox-root-check", "sandbox-layer-check-2"))
+		src = strings.Replace(src, identityNeeds, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-layer-check-2, sandbox-root-check, sandbox-apply-reuse]\n", 1)
+		got := checkFor(t, src, "apply-sandbox-identity")
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "apply の job apply-sandbox-identity の前提の検査の job（sandbox-infra-code-gate, sandbox-layer-check, sandbox-layer-check-2,")
+		assert.Empty(t, checkFor(t, src, "apply-sandbox-workload"))
+	})
+
+	t.Run("workload の前提だけから宣言の検査を外せば、workload だけが違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+			"    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]")
+		got := checkFor(t, src, "apply-sandbox-workload")
+		require.Len(t, got, 1, messages(got))
+		assert.Contains(t, got[0].Message, "apply の job apply-sandbox-workload の前提の検査の job")
+		assert.Empty(t, checkFor(t, src, "apply-sandbox-identity"))
+	})
+
+	t.Run("照合の needs に行の読み取りが拾わない木の検査があれば、照合の job の違反が1件", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs:\n      - sandbox-source-check\n      -\n        sandbox-layer-check")
+		reuse := jobOf(t, src, "sandbox-apply-reuse")
+		got := checkFor(t, src, "apply-sandbox-workload")
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, reuse.Number, got[0].Line)
+		assert.Contains(t, got[0].Message, "job sandbox-apply-reuse の needs: を")
+	})
+
+	t.Run("出所の検査が無く照合の needs が空なら、照合の needs と workload の前提の違反が1件ずつ", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]",
+			"    needs: [sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]")
+		src = strings.Replace(src, "  sandbox-apply-reuse:\n    needs: [sandbox-source-check]", "  sandbox-apply-reuse:\n    needs: []", 1)
+		got := checkFor(t, src, "apply-sandbox-workload")
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, messages(got), "出所の検査の job（）だけ")
+		assert.Contains(t, messages(got), "apply の job apply-sandbox-workload の前提の検査の job")
+	})
+
+	t.Run("前提の検査の job に name: を置けば違反", func(t *testing.T) {
+		t.Parallel()
+		src := sandboxSource(t, "  sandbox-layer-check:\n", "  sandbox-layer-check:\n    name: Layer check\n")
+		got := checkFor(t, src, "apply-sandbox-workload")
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, jobOf(t, src, "sandbox-layer-check").Lines[0].Number, got[0].Line)
+		assert.Contains(t, got[0].Message, "前提の検査の job sandbox-layer-check に name: を置かないで")
+	})
 	t.Run("permissions が無ければ違反", func(t *testing.T) {
 		t.Parallel()
 		src := sandboxSource(t, "    permissions:\n      contents: read\n      actions: read\n      deployments: read\n      pull-requests: read\n", "")
@@ -334,4 +448,48 @@ func Test_checkActionWith(t *testing.T) {
 		src := reuseSource(t, "          persist-credentials: false\n      - uses: actions/setup-go", "          persist-credentials: [\n      - uses: actions/setup-go")
 		assert.Contains(t, messages(checkActionWith(step(t, src, "actions/checkout@"), "j", "actions/checkout", checkoutWith, formatted)), "YAML として読めません")
 	})
+}
+
+func Test_yamlNeeds(t *testing.T) {
+	t.Parallel()
+
+	job := func(body string) workflow.Job {
+		var j workflow.Job
+		for i, l := range strings.Split(body, "\n") {
+			j.Lines = append(j.Lines, workflow.Line{Number: i + 1, Text: l})
+		}
+		return j
+	}
+	for name, c := range map[string]struct {
+		body string
+		want []string
+	}{
+		"1行の値":   {"    needs: a\n    runs-on: x", []string{"a"}},
+		"フローの並び": {"    needs: [a, b]", []string{"a", "b"}},
+		"項目が複数行に渡るブロックの並び": {"    needs:\n      - a\n      -\n        b", []string{"a", "b"}},
+		"needs が無ければ空":     {"    runs-on: x", nil},
+	} {
+		t.Run(name+"を読む", func(t *testing.T) {
+			t.Parallel()
+			got, err := yamlNeeds(job(c.body))
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+	for name, body := range map[string]string{
+		"名前でない要素":         "    needs: [a, {b: c}]",
+		"mapping の値":      "    needs: {a: b}",
+		"YAML として読めない":    "    needs: [a\n",
+		"本体が mapping でない": "    - a",
+		"本体が空":            "",
+	} {
+		t.Run(name+"ならエラー", func(t *testing.T) {
+			t.Parallel()
+			_, err := yamlNeeds(job(body))
+			require.Error(t, err)
+			if name != "YAML として読めない" {
+				require.ErrorIs(t, err, errNeedsShape)
+			}
+		})
+	}
 }

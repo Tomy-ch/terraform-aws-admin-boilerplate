@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func Test_enumerate(t *testing.T) {
 		r["iam list-roles"] = names(t, "Roles", "RoleName", "tabp-sandbox-ci-apply", thisRun+"-sandbox-ci-plan")
 		f := replicatest.NewFakeAWS(t, r)
 
-		inv, err := enumerate(f.Run, testDecl(t), region, nil)
+		inv, err := enumerate(f.Run, testDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{thisRun + "-sandbox-tfstate-111111111111-ap-northeast-1-an"}, inv.buckets)
 		assert.Empty(t, inv.aliases)
@@ -37,9 +38,10 @@ func Test_enumerate(t *testing.T) {
 		assert.Equal(t, outputKey, inv.keys[1].id)
 		assert.Equal(t, pastRun, inv.keys[2].run)
 		// 引数列そのものを固定する。--region が落ちれば、aws は既定の region を読み、別の region の空を「残っていない」と読む。
+		// alias の一覧は1回だけ読み、alias の列挙と常駐の鍵の見分けに同じ応答を使う。常駐の alias の参照先の鍵は読まない。
 		assert.Equal(t, []string{
-			"s3api list-buckets --output json",
 			"kms list-aliases --region ap-northeast-1 --output json",
+			"s3api list-buckets --output json",
 			"iam list-roles --output json",
 			"kms list-keys --region ap-northeast-1 --output json",
 			"kms describe-key --region ap-northeast-1 --key-id " + ownKey + " --output json",
@@ -48,10 +50,32 @@ func Test_enumerate(t *testing.T) {
 			"kms list-resource-tags --region ap-northeast-1 --key-id " + outputKey + " --output json",
 			"kms describe-key --region ap-northeast-1 --key-id " + pastKey + " --output json",
 			"kms list-resource-tags --region ap-northeast-1 --key-id " + pastKey + " --output json",
-			"kms describe-key --region ap-northeast-1 --key-id " + residentKey + " --output json",
-			"kms list-resource-tags --region ap-northeast-1 --key-id " + residentKey + " --output json",
 			"kms describe-key --region ap-northeast-1 --key-id " + awsKey + " --output json",
 		}, f.Calls)
+	})
+
+	t.Run("読めない常駐の鍵と、読める alias の無い過去の複製の鍵が同じ一覧に在れば、前者を読まずに後者を集める", func(t *testing.T) {
+		t.Parallel()
+
+		r := destroyed(t)
+		r["kms describe-key "+residentKey] = replicatest.Result{Err: replica.ErrAWS}
+		f := replicatest.NewFakeAWS(t, r)
+
+		inv, err := enumerate(f.Run, testDecl(t), region, residentName, nil)
+		require.NoError(t, err)
+		assert.True(t, slices.ContainsFunc(inv.keys, func(k replicaKey) bool { return k.id == pastKey && k.run == pastRun }))
+		assert.Equal(t, map[string]bool{residentKey: true}, inv.resident)
+		assert.NotContains(t, strings.Join(f.Calls, "\n"), residentKey)
+	})
+
+	t.Run("常駐の project が無ければ、鍵を読まずに replica.ErrResponse", func(t *testing.T) {
+		t.Parallel()
+
+		f := replicatest.NewFakeAWS(t, destroyed(t))
+
+		_, err := enumerate(f.Run, testDecl(t), region, "", nil)
+		require.ErrorIs(t, err, replica.ErrResponse)
+		assert.NotContains(t, strings.Join(f.Calls, "\n"), "kms list-keys")
 	})
 
 	for call, list := range map[string]string{"s3api list-buckets": "Buckets", "kms list-aliases": "Aliases", "iam list-roles": "Roles", "kms list-keys": "Keys"} {
@@ -61,7 +85,7 @@ func Test_enumerate(t *testing.T) {
 			r := destroyed(t)
 			r[call] = replicatest.Result{Out: `{"` + list + `":[]}`}
 
-			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
+			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, residentName, nil)
 			require.ErrorIs(t, err, replica.ErrResponse)
 		})
 	}
@@ -73,7 +97,7 @@ func Test_enumerate(t *testing.T) {
 			r := destroyed(t)
 			r[call] = replicatest.Result{Err: replica.ErrAWS}
 
-			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
+			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, residentName, nil)
 			require.ErrorIs(t, err, replica.ErrAWS)
 		})
 	}
@@ -242,8 +266,210 @@ func Test_truncated_lenient(t *testing.T) {
 	}
 }
 
+// 呼び手の応答の map を、harness が書き換えない（並列のケースが同じ map を共有する）。
+func Test_newHarness_doesNotMutateResponses(t *testing.T) {
+	t.Parallel()
+
+	r := map[string]replicatest.Result{"kms list-keys": listKeys(t, ownKey)}
+	h1, h2 := newHarness(t, r), newHarness(t, r)
+	h1.aws.Responses["x"] = replicatest.Result{Out: "1"}
+
+	assert.NotContains(t, r, callerKey)
+	assert.NotContains(t, h2.aws.Responses, "x")
+	assert.Contains(t, h1.aws.Responses, callerKey)
+	assert.Contains(t, h2.aws.Responses, callerKey)
+}
+
+func Test_requireResidentCaller(t *testing.T) {
+	t.Parallel()
+
+	caller := func(arn string) replicatest.Result {
+		return replicatest.Result{Out: `{"Account":"111111111111","Arn":"` + arn + `","UserId":"AROA:s"}`}
+	}
+	check := func(t *testing.T, r replicatest.Result, resident string) error {
+		t.Helper()
+
+		return requireResidentCaller(replicatest.NewFakeAWS(t, map[string]replicatest.Result{callerKey: r}).Run, resident)
+	}
+
+	t.Run("-resident の project の検証の器の CI の role のセッションなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		for _, role := range []string{"tabp-sandbox-ci-integration", "tabp-sandbox-ci-cleanup", "tabp-sandbox-ci-integration-config", "tabp-sandbox-ci-x"} {
+			require.NoError(t, check(t, caller("arn:aws:sts::111111111111:assumed-role/"+role+"/s1"), residentName), role)
+		}
+	})
+
+	for name, c := range map[string]struct {
+		arn, resident string
+	}{
+		"別の project の role":               {"arn:aws:sts::111111111111:assumed-role/other-sandbox-ci-integration/s1", residentName},
+		"-resident の続く名前の project の role": {"arn:aws:sts::111111111111:assumed-role/tabpx-sandbox-ci-integration/s1", residentName},
+		"検証の器でない env の role":              {"arn:aws:sts::111111111111:assumed-role/tabp-dev-ci-apply/s1", residentName},
+		"名前の空な role":                      {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-/s1", residentName},
+		"前に別の語が付く role":                   {"arn:aws:sts::111111111111:assumed-role/prefix-tabp-sandbox-ci-integration/s1", residentName},
+		"-resident が空":                    {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s1", ""},
+	} {
+		t.Run(name+"なら replica.ErrPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, check(t, caller(c.arn), c.resident), replica.ErrPrecondition)
+		})
+	}
+
+	for name, r := range map[string]replicatest.Result{
+		"引き受けた role のセッションでない": caller("arn:aws:iam::111111111111:user/tabp-sandbox-ci-integration"),
+		"role の名前に空白が在る":       caller("arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci- /s1"),
+		"session の名前が1文字":      caller("arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s"),
+		"Arn が無い":              {Out: `{"Account":"111111111111"}`},
+		"JSON でない":             {Out: `x`},
+	} {
+		t.Run(name+"なら replica.ErrResponse", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, check(t, r, residentName), replica.ErrResponse)
+		})
+	}
+
+	t.Run("role と session の名前は64文字まで受け、65文字は読めない応答にする", func(t *testing.T) {
+		t.Parallel()
+
+		role := func(n int) string { return "tabp-sandbox-ci-" + strings.Repeat("x", n-len("tabp-sandbox-ci-")) }
+		session := func(n int) string { return strings.Repeat("s", n) }
+		arn := func(r, s string) replicatest.Result {
+			return caller("arn:aws:sts::111111111111:assumed-role/" + r + "/" + s)
+		}
+
+		require.NoError(t, check(t, arn(role(64), "s1"), residentName))
+		require.NoError(t, check(t, arn("tabp-sandbox-ci-integration", session(64)), residentName))
+		require.ErrorIs(t, check(t, arn(role(65), "s1"), residentName), replica.ErrResponse)
+		require.ErrorIs(t, check(t, arn("tabp-sandbox-ci-integration", session(65)), residentName), replica.ErrResponse)
+		require.ErrorIs(t, check(t, arn("tabp-sandbox-ci-integration", "a b"), residentName), replica.ErrResponse)
+	})
+
+	t.Run("aws の失敗を返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, check(t, replicatest.Result{Err: replica.ErrAWS}, residentName), replica.ErrAWS)
+	})
+}
+
+func Test_job_requireKeyCaller(t *testing.T) {
+	t.Parallel()
+
+	t.Run("鍵を宣言した宣言では、呼び出し元を確かめ、別の project の -resident を拒む", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, nil)
+		o := options{mode: "present", resident: "other"}
+		err := newJob(o, testDecl(t), h.d, &bytes.Buffer{}).requireKeyCaller()
+		require.ErrorIs(t, err, replica.ErrPrecondition)
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
+	})
+
+	t.Run("-resident の project の role なら、別の名前の project でも通る", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, map[string]replicatest.Result{callerKey: {Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/acme-sandbox-ci-integration/s1"}`}})
+		require.NoError(t, newJob(options{mode: "present", resident: "acme"}, testDecl(t), h.d, &bytes.Buffer{}).requireKeyCaller())
+	})
+
+	t.Run("鍵を宣言しない宣言では、呼び出し元を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, nil)
+		d := testDecl(t)
+		delete(d.Kinds, keyKind)
+		require.NoError(t, newJob(options{mode: "present", resident: residentName}, d, h.d, &bytes.Buffer{}).requireKeyCaller())
+		assert.Empty(t, h.aws.Calls)
+	})
+}
+
+func Test_residentKeys(t *testing.T) {
+	t.Parallel()
+
+	d := testDecl(t)
+	replicaAlias := "alias/" + d.NamePrefix + "zz-sandbox-tfstate"
+
+	t.Run("常駐の名前の alias の参照先だけを返し、AWS 管理の alias・複製の名前の alias・接頭辞の続く別の名前は除かない", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := residentKeys([]aliasEntry{
+			{name: "alias/tabp-svc-sandbox-tfstate", target: residentKey},
+			{name: "alias/aws/s3", target: awsKey},
+			{name: replicaAlias, target: pastKey},
+			{name: "alias/tabpx-sandbox-tfstate", target: otherKey},
+			{name: "alias/aws/ebs"},
+		}, d, residentName)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{residentKey: true}, got)
+	})
+
+	t.Run("常駐の project が別の名前でも、その名前の alias の参照先だけを返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := residentKeys([]aliasEntry{
+			{name: "alias/acme-sandbox-tfstate", target: residentKey},
+			{name: "alias/tabp-sandbox-tfstate", target: otherKey},
+		}, d, "acme")
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{residentKey: true}, got)
+	})
+
+	t.Run("常駐の alias が無ければ空を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := residentKeys([]aliasEntry{{name: "alias/aws/s3", target: awsKey}}, d, residentName)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+
+	for name, c := range map[string]struct {
+		entries  []aliasEntry
+		resident string
+	}{
+		"常駐の project が空":          {[]aliasEntry{{name: "alias/aws/s3", target: awsKey}}, ""},
+		"常駐の project が複製の接頭辞で始まる": {[]aliasEntry{{name: "alias/aws/s3", target: awsKey}}, d.NamePrefix + "x"},
+		"常駐の alias が参照先を持たない":     {[]aliasEntry{{name: "alias/tabp-sandbox-tfstate"}}, residentName},
+		"同じ鍵に常駐の alias と複製の名前の alias が在る": {[]aliasEntry{
+			{name: "alias/tabp-sandbox-tfstate", target: pastKey},
+			{name: replicaAlias, target: pastKey},
+		}, residentName},
+	} {
+		t.Run(name+"なら replica.ErrResponse", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := residentKeys(c.entries, d, c.resident)
+			require.ErrorIs(t, err, replica.ErrResponse)
+		})
+	}
+}
+
 func Test_readKeys(t *testing.T) {
 	t.Parallel()
+
+	t.Run("常駐の鍵は読まずに除き、alias の無い過去の複製の鍵は読んで返す", func(t *testing.T) {
+		t.Parallel()
+
+		r := map[string]replicatest.Result{"kms list-keys": listKeys(t, residentKey, pastKey)}
+		key(t, r, pastKey, "CUSTOMER", "Enabled", time.Time{}, replicaTags(pastRun))
+		f := replicatest.NewFakeAWS(t, r)
+
+		got, err := readKeys(f.Run, testDecl(t), region, map[string]bool{residentKey: true})
+		require.NoError(t, err)
+		assert.Equal(t, []replicaKey{{id: pastKey, run: pastRun, state: "Enabled"}}, got)
+		assert.NotContains(t, strings.Join(f.Calls, "\n"), residentKey)
+	})
+
+	t.Run("常駐の alias を持たない鍵が読めなければ、除かずに失敗を返す", func(t *testing.T) {
+		t.Parallel()
+
+		r := map[string]replicatest.Result{"kms list-keys": listKeys(t, residentKey, otherKey)}
+		r["kms describe-key "+otherKey] = replicatest.Result{Err: replica.ErrAWS}
+
+		_, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, map[string]bool{residentKey: true})
+		require.ErrorIs(t, err, replica.ErrAWS)
+	})
 
 	t.Run("usecase の tag が違う鍵を数えず、run の tag が複製の形でない鍵は run を空にして返す", func(t *testing.T) {
 		t.Parallel()
@@ -253,7 +479,7 @@ func Test_readKeys(t *testing.T) {
 		key(t, r, otherKey, "CUSTOMER", "Enabled", time.Time{}, map[string]string{"tabp:run": "it123451", "tabp:usecase": "state-backend"})
 		key(t, r, pastKey, "CUSTOMER", "Enabled", time.Time{}, replicaTags(pastRun))
 
-		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region)
+		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, replicaKey{id: otherKey, run: "", state: "Enabled"}, got[0])
@@ -266,7 +492,7 @@ func Test_readKeys(t *testing.T) {
 		r := map[string]replicatest.Result{"kms list-keys": {Out: `{"Keys":[{"KeyId":"` + pastKey + `"}],"Truncated":null,"NextMarker":null}`}}
 		key(t, r, pastKey, "CUSTOMER", "Enabled", time.Time{}, replicaTags(pastRun))
 
-		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region)
+		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 	})
@@ -277,7 +503,7 @@ func Test_readKeys(t *testing.T) {
 		r := map[string]replicatest.Result{"kms list-keys": listKeys(t, otherKey)}
 		key(t, r, otherKey, "CUSTOMER", "Enabled", time.Time{}, map[string]string{"tabp:usecase": "state-backend"})
 
-		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region)
+		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []replicaKey{{id: otherKey, run: "", state: "Enabled"}}, got)
 	})
@@ -287,7 +513,7 @@ func Test_readKeys(t *testing.T) {
 
 		for _, page := range []string{`"Truncated":true,"NextMarker":"m"`, `"NextMarker":"m"`, `"Truncated":true`} {
 			r := map[string]replicatest.Result{"kms list-keys": {Out: `{"Keys":[{"KeyId":"` + ownKey + `"}],` + page + `}`}}
-			_, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region)
+			_, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
 			require.ErrorIs(t, err, replica.ErrResponse, page)
 		}
 	})
@@ -299,7 +525,7 @@ func Test_readKeys(t *testing.T) {
 		key(t, r, awsKey, "AWS", "Enabled", time.Time{}, nil)
 		delete(r, "kms list-resource-tags "+awsKey)
 
-		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region)
+		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -311,7 +537,7 @@ func Test_readKeys(t *testing.T) {
 		key(t, r, awsKey, "AWS", "Enabled", time.Time{}, nil)
 		delete(r, "kms list-resource-tags "+awsKey)
 
-		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region)
+		got, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
@@ -332,7 +558,7 @@ func Test_readKeys(t *testing.T) {
 			key(t, r, ownKey, "CUSTOMER", "Enabled", time.Time{}, replicaTags(thisRun))
 			broken(r)
 
-			_, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region)
+			_, err := readKeys(replicatest.NewFakeAWS(t, r).Run, testDecl(t), region, nil)
 			require.ErrorIs(t, err, replica.ErrAWS)
 		})
 	}
@@ -341,7 +567,7 @@ func Test_readKeys(t *testing.T) {
 		t.Run("list-keys の応答の"+name+"なら replica.ErrResponse", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := readKeys(replicatest.NewFakeAWS(t, map[string]replicatest.Result{"kms list-keys": {Out: body}}).Run, testDecl(t), region)
+			_, err := readKeys(replicatest.NewFakeAWS(t, map[string]replicatest.Result{"kms list-keys": {Out: body}}).Run, testDecl(t), region, nil)
 			require.ErrorIs(t, err, replica.ErrResponse)
 		})
 	}
@@ -1170,7 +1396,7 @@ func Test_enumerate_addedKinds(t *testing.T) {
 		r["cloudtrail describe-trails"] = names(t, "trailList", "Name", "tabp-org", noDeleteRun+"-sandbox-audit-it")
 		f := replicatest.NewFakeAWS(t, r)
 
-		inv, err := enumerate(f.Run, noDeleteDecl(t), region, nil)
+		inv, err := enumerate(f.Run, noDeleteDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 		assert.Empty(t, inv.buckets)
 		assert.Equal(t, []string{noDeleteRun + "-sandbox-audit-access-log", noDeletePast + "-sandbox-audit-access-log"}, inv.logGroups)
@@ -1193,7 +1419,7 @@ func Test_enumerate_addedKinds(t *testing.T) {
 	t.Run("足した種類の一覧がどれも空でも、列挙は通る（空の裏づけは residue が持つ）", func(t *testing.T) {
 		t.Parallel()
 
-		inv, err := enumerate(replicatest.NewFakeAWS(t, noDeleteEmpty(t)).Run, noDeleteDecl(t), region, nil)
+		inv, err := enumerate(replicatest.NewFakeAWS(t, noDeleteEmpty(t)).Run, noDeleteDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 
 		for _, k := range namedKinds(noDeleteDecl(t)) {
@@ -1211,7 +1437,7 @@ func Test_enumerate_addedKinds(t *testing.T) {
 			r := noDeleteEmpty(t)
 			r[call] = replicatest.Result{Out: `{}`}
 
-			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, noDeleteDecl(t), region, nil)
+			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, noDeleteDecl(t), region, residentName, nil)
 			require.ErrorIs(t, err, replica.ErrResponse)
 		})
 
@@ -1221,7 +1447,7 @@ func Test_enumerate_addedKinds(t *testing.T) {
 			r := noDeleteEmpty(t)
 			r[call] = replicatest.CLIFailure(replicatest.ExplicitDenyStderr("AccessDenied", "Describe", "x:Describe", "identity-based"))
 
-			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, noDeleteDecl(t), region, nil)
+			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, noDeleteDecl(t), region, residentName, nil)
 			require.ErrorIs(t, err, replica.ErrAWS)
 		})
 	}

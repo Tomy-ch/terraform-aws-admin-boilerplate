@@ -264,7 +264,7 @@ func Test_classify_notDeleted(t *testing.T) {
 
 		var out bytes.Buffer
 
-		assert.Equal(t, 1, execute([]string{"leftovers", "-decl", "decl.json", "-region", region, "-work", work}, &out, h.d))
+		assert.Equal(t, 1, execute([]string{"leftovers", "-decl", "decl.json", "-region", region, "-work", work, "-resident", residentName}, &out, h.d))
 		assert.Contains(t, out.String(), "✅ 消してよい余剰\n診断: kind=residue; resource=iam-role; count=0\n")
 		assert.Contains(t, out.String(), "❌ 余剰: 所有の根拠を確かめられないか、消せない状態の資源が残っている（人が確かめる）\n診断: kind=residue; resource=iam-role; count=1\n")
 		assert.Contains(t, strings.Join(h.aws.Calls, "\n"), "iam list-roles")
@@ -300,7 +300,7 @@ func Test_enumerate_declaredKindsOnly(t *testing.T) {
 	d := withCounts(t, testDecl(t), map[string]int{"s3-bucket": 3})
 	f := replicatest.NewFakeAWS(t, map[string]replicatest.Result{"s3api list-buckets": names(t, "Buckets", "Name", pastRun+"-sandbox-tfstate-x", "tabp-x")})
 
-	inv, err := enumerate(f.Run, d, region, nil)
+	inv, err := enumerate(f.Run, d, region, residentName, nil)
 	require.NoError(t, err)
 	assert.Equal(t, inventory{buckets: []string{pastRun + "-sandbox-tfstate-x"}}, inv)
 	assert.Equal(t, []string{"s3api list-buckets --output json"}, f.Calls)
@@ -342,7 +342,7 @@ func Test_classify_mixedUsecases(t *testing.T) {
 
 		d := testDecl(t)
 
-		inv, err := enumerate(replicatest.NewFakeAWS(t, responses(t)).Run, d, region, nil)
+		inv, err := enumerate(replicatest.NewFakeAWS(t, responses(t)).Run, d, region, residentName, nil)
 		require.NoError(t, err)
 
 		set, kept := classify(d, inv, inv.targets, region, now)
@@ -366,7 +366,7 @@ func Test_classify_mixedUsecases(t *testing.T) {
 		d := testDecl(t)
 		d.Usecase, d.NamePrefix = "other", "itzz"
 
-		inv, err := enumerate(replicatest.NewFakeAWS(t, responses(t)).Run, d, region, nil)
+		inv, err := enumerate(replicatest.NewFakeAWS(t, responses(t)).Run, d, region, residentName, nil)
 		require.NoError(t, err)
 
 		set, kept := classify(d, inv, inv.targets, region, now)
@@ -398,8 +398,8 @@ func Test_undeclared(t *testing.T) {
 		"版を消す段":                    {options{mode: "empty-versions"}, false, true},
 		"版の残る Bucket で止まる destroy": {options{mode: "destroy", expect: expectNotEmpty}, false, true},
 		"最後の destroy":              {options{mode: "destroy", expect: expectClean}, false, false},
-		"どの宣言も持つ段":                 {options{mode: "residue"}, false, false},
-		"検証の段でない入口":                {options{mode: "leftovers"}, false, false},
+		"どの宣言も持つ段":                 {options{mode: "residue", resident: residentName}, false, false},
+		"検証の段でない入口":                {options{mode: "leftovers", resident: residentName}, false, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -630,7 +630,7 @@ func Test_enumerate_repository(t *testing.T) {
 			call: names(t, "repositories", "repositoryName", "itir1a2b3c-sandbox/api", "tabp-sandbox/app", "itir9z8y7x-sandbox/worker"),
 		})
 
-		inv, err := enumerate(f.Run, registryDecl(t), region, nil)
+		inv, err := enumerate(f.Run, registryDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"itir1a2b3c-sandbox/api", "itir9z8y7x-sandbox/worker"}, inv.repositories)
 		assert.Equal(t, inv.repositories, inv.names("ecr-repository"))
@@ -640,7 +640,7 @@ func Test_enumerate_repository(t *testing.T) {
 	t.Run("常駐の repository が無い一覧（空）でも、列挙は通る（空の裏づけは residue が持つ）", func(t *testing.T) {
 		t.Parallel()
 
-		inv, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{call: {Out: `{"repositories":[]}`}}).Run, registryDecl(t), region, nil)
+		inv, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{call: {Out: `{"repositories":[]}`}}).Run, registryDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 		assert.Empty(t, inv.repositories)
 	})
@@ -655,7 +655,7 @@ func Test_enumerate_repository(t *testing.T) {
 		t.Run("応答が、"+name+"なら replica.ErrResponse", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{call: {Out: out}}).Run, registryDecl(t), region, nil)
+			_, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{call: {Out: out}}).Run, registryDecl(t), region, residentName, nil)
 			require.ErrorIs(t, err, replica.ErrResponse)
 		})
 	}
@@ -663,7 +663,7 @@ func Test_enumerate_repository(t *testing.T) {
 	t.Run("aws が失敗すれば、その error を返す", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{call: {Err: errors.New("exit 254")}}).Run, registryDecl(t), region, nil)
+		_, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{call: {Err: errors.New("exit 254")}}).Run, registryDecl(t), region, residentName, nil)
 		require.Error(t, err)
 	})
 }
@@ -746,7 +746,7 @@ func Test_enumerate_config(t *testing.T) {
 			channels:  names(t, "DeliveryChannels", "name", "itab1a2b3c-sandbox", "default"),
 		})
 
-		inv, err := enumerate(f.Run, configDecl(t), "us-east-1", nil)
+		inv, err := enumerate(f.Run, configDecl(t), "us-east-1", residentName, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"itab1a2b3c-sandbox"}, inv.names("config-recorder"))
 		assert.Equal(t, []string{"itab1a2b3c-sandbox"}, inv.names("config-delivery-channel"))
@@ -762,7 +762,7 @@ func Test_enumerate_config(t *testing.T) {
 		inv, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{
 			recorders: {Out: `{"ConfigurationRecorderSummaries":[]}`},
 			channels:  {Out: `{"DeliveryChannels":[]}`},
-		}).Run, configDecl(t), region, nil)
+		}).Run, configDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 		assert.Empty(t, inv.recorders)
 		assert.Empty(t, inv.deliveryChannels)
@@ -784,7 +784,7 @@ func Test_enumerate_config(t *testing.T) {
 			t.Run(c.call+" の応答が、"+name+"なら replica.ErrResponse", func(t *testing.T) {
 				t.Parallel()
 
-				_, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{c.call: {Out: out}, c.other: {Out: c.otherOut}}).Run, configDecl(t), region, nil)
+				_, err := enumerate(replicatest.NewFakeAWS(t, map[string]replicatest.Result{c.call: {Out: out}, c.other: {Out: c.otherOut}}).Run, configDecl(t), region, residentName, nil)
 				require.ErrorIs(t, err, replica.ErrResponse)
 			})
 		}

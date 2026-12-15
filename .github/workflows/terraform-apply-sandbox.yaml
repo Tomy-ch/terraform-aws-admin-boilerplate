@@ -157,7 +157,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then
@@ -682,7 +682,7 @@ jobs:
 
   # 同じ head の commit の信頼できる成功を、資格情報を持たずに照合する（ADR-0601 決定4。README.md の「sandbox の apply の job」）。
   sandbox-apply-reuse:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check]
+    needs: [sandbox-source-check]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -853,7 +853,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then
@@ -1559,7 +1559,7 @@ jobs:
         run: |
           set -euo pipefail
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then
