@@ -18,9 +18,7 @@ GO_TOOL :=
 NODE_TOOL = $(call RUN_SCRIPT_HOST_ARGS,node-tools) exec -dir "$(CURDIR)/$(NODE_TOOLS_DIR)" -lock "$(CURDIR)/$(NODE_INSTALL_LOCK)"
 else
 # ホストの gh からトークンを借りる。未認証の GitHub API は 60 req/hour・IP 単位で、
-# イメージの install 群を賄えず 403 になる。コンテナの経路では build の secret にだけ渡し、起動したコンテナの環境には
-# 通さない（イメージの中の既製の道具に利用者の token を見せない）。GitHub の API を引く道具は RUN_SCRIPT_HOST の
-# 前に置かず、RUN_SCRIPT_HOST_GITHUB で起動する。
+# イメージの install 群を賄えず 403 になる。token は build の secret に限り、起動したコンテナの道具には見せない。
 HOST_GITHUB_TOKEN = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}"
 # 生成物をホストの所有者で書き出すため uid/gid を渡す（root で書くと本人が消せない）。
 # 起動の前にイメージを組み直す。run はイメージが在ると組み直さないので、Dockerfile か mise.toml を変えた後も
@@ -51,8 +49,7 @@ RUN_SCRIPT_HOST = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
-## RUN_SCRIPT_HOST の、GitHub の API を引く道具の形。ホストの token（GITHUB_TOKEN か gh auth token）を、build には渡さず、
-## 起動した道具にだけ渡す。RUNNER_MODE によらない。
+## GitHub の API を引く道具の起動。token は起動する道具にだけ渡し、go build からは外す。
 RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
 	(unset GITHUB_TOKEN GH_TOKEN; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
 	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'

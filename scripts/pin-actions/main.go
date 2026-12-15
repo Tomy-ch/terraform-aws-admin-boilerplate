@@ -614,8 +614,7 @@ func resolveSHA(ctx context.Context, tool toolFunc, repo, tag string) (string, e
 	return selectSHA(r.Stdout, tag)
 }
 
-// anonymousGitEnv は、公開の ls-remote を匿名で走らせる git の環境を返します。token の変数と askpass を除き、
-// 端末の問い合わせを止め、ホストの git の設定の資格情報のヘルパーを空にする（ホストの資格情報を git に使わせない）。
+// anonymousGitEnv は、公開の ls-remote にホストの資格情報を使わせない環境を返します。
 func anonymousGitEnv(env []string) []string {
 	drop := []string{"GITHUB_TOKEN=", "GH_TOKEN=", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_TERMINAL_PROMPT=", "GIT_CONFIG_COUNT=", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
 	out := make([]string, 0, len(env)+4)
