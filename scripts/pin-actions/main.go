@@ -22,6 +22,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -603,7 +604,7 @@ func relAll(root string, paths []string) []string {
 func resolveSHA(ctx context.Context, tool toolFunc, repo, tag string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, lsRemoteTimeout)
 	defer cancel()
-	r, err := toolrun.Run(tool(cctx, "", nil, stepLsRemote, "https://github.com/"+repo, tag, tag+"^{}"))
+	r, err := toolrun.Run(tool(cctx, "", anonymousGitEnv(os.Environ()), stepLsRemote, "https://github.com/"+repo, tag, tag+"^{}"))
 	if err != nil {
 		return "", xerrors.Wrap(err, "git ls-remote")
 	}
@@ -611,6 +612,19 @@ func resolveSHA(ctx context.Context, tool toolFunc, repo, tag string) (string, e
 		return "", xerrors.Wrapf(errLsRemote, "exit status %d: %s", r.Code, strings.TrimSpace(r.Combined))
 	}
 	return selectSHA(r.Stdout, tag)
+}
+
+// anonymousGitEnv は、公開の ls-remote にホストの資格情報を使わせない環境を返します。
+func anonymousGitEnv(env []string) []string {
+	drop := []string{"GITHUB_TOKEN=", "GH_TOKEN=", "GIT_ASKPASS=", "SSH_ASKPASS=", "GIT_TERMINAL_PROMPT=", "GIT_CONFIG_COUNT=", "GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_"}
+	out := make([]string, 0, len(env)+4)
+	for _, kv := range env {
+		if !slices.ContainsFunc(drop, func(p string) bool { return strings.HasPrefix(kv, p) }) {
+			out = append(out, kv)
+		}
+	}
+
+	return append(out, "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=")
 }
 
 // selectSHA は git ls-remote の生出力から tag に対応する commit SHA を選ぶ。

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -35,8 +36,7 @@ var (
 	workload = root{job: "apply-sandbox-workload", step: "Apply the workload root", role: "apply"}
 	// refusalSteps は、apply の job が資格情報の前に持つ拒否の step の名前（.github/workflows/terraform-apply-sandbox.yaml）。
 	refusalSteps = []string{"Refuse untrusted Pull Requests", "Refuse stale commits"}
-	// gateJobs は、apply の job が待つ、同じ attempt の前提の job（出所の検査を含む）。
-	gateJobs = []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
+	gateJobs     = requiredchecks.SandboxGateJobs
 )
 
 var (

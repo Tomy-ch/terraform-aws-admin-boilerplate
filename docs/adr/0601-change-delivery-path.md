@@ -196,7 +196,7 @@ Git と実態の乖離が自動的に収束する。ただし drift の原因（
 - 整合の検査（宛先ごとの required の `deploy-source-check-<宛先>`、ADR-0603 決定35）: デプロイブランチへ入る Pull Request について、デフォルトブランチが宣言の線であり、head がデフォルトブランチから到達でき、merge の結果の木が head の木と一致すること（決定4、ADR-0603 決定31）
 - 運用機構（make repo-settings-check）: 宣言で、デプロイブランチを持つ env がそれぞれちょうど1つのデプロイブランチを持ち、デプロイブランチが受け取る線が宣言の線であること（決定4）
 - Static Analysis で、Pull Request 契機の workflow に含まれる apply が決定3 の sandbox の例外に限られることを確かめる。
-- Static Analysis で、所定の昇格 Pull Request を受ける sandbox workflow 全体が1つの排他を持ち、照合と実 apply が出所の検査を含む前提 job の成功に依存することを確かめる。照合は base SHA のコードを読み取り権限だけで実行し、照合前と各 root の資格情報取得前に決定4 の拒否を行うことを確かめる。実 apply は照合が成功して実行を指示した場合に限り、両 root が PR の同じ完全な head SHA を checkout し、identity の成功に続いて workload を実行することを確かめる。
+- Static Analysis で、所定の昇格 Pull Request を受ける sandbox workflow 全体が1つの排他を持ち、照合が出所の検査の job の成功に、実 apply が出所の検査を含むすべての前提 job の成功に依存し、照合が成功元とする attempt のすべての前提 job の成功を求めることを確かめる。照合は base SHA のコードを読み取り権限だけで実行し、照合前と各 root の資格情報取得前に決定4 の拒否を行うことを確かめる。実 apply は照合が成功して実行を指示した場合に限り、両 root が PR の同じ完全な head SHA を checkout し、identity の成功に続いて workload を実行することを確かめる。
 - `make oidc-job-lint` で、検証のための複製を作成・破棄する job の concurrency の group が sandbox apply の group と異なることを確かめる。
 - 照合器の単体テストで、成功元の PR・workflow・run・attempt・実 apply の SHA と順序、全 SHA を通じた後続の実 apply の有無を照合することを確かめる。後続の失敗・取消し・片側実行、古い run の再実行、省略した run、読み取りの失敗・記録の欠落を含め、実 apply・省略・照合失敗の各結果を検査する（決定4）。
 - Static Analysis: 検証ジョブの実行順序が決定9 を満たすこと

@@ -3,6 +3,7 @@ package main
 import (
 	"regexp"
 
+	"terraform-aws-boilerplate/scripts/lib/requiredchecks"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -16,7 +17,7 @@ const (
 
 // gateJobs は apply の前提の検査です。照合の成功で前提の検査の成功を代えないよう、apply を省く形でも、needs にある検査の
 // 結果を確かめる。
-var gateJobs = []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
+var gateJobs = requiredchecks.SandboxGateJobs
 
 var (
 	errSandbox = xerrors.New("sandbox の apply の判定が合格ではありません")
