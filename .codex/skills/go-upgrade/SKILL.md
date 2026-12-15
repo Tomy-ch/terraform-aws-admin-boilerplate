@@ -17,6 +17,10 @@ description: >-
 2. 利用者との対話で訊く —— 「上げる先の Go の版を指定してください（例: `1.27.2`）」。現在の版を
    添える。候補が文脈にあるなら「候補: `X.Y.Z`」として出し、確認させる。
 3. `X.Y.Z` の形であることを確かめ、以降 `<TARGET>` とする。
+4. `mise.toml` を直す前に、`<TARGET>` を供給網の窓に照らす（`make tool-cooldown-candidate TOOL=go VERSION=<TARGET>`）。
+   窓の内か、公開時刻を取得できなければ、手順へ進まず `$supply-chain-triage` で証拠を取り、待つか
+   `.github/tool-cooldown-bypass.toml` に載せるかを利用者へ返す。`mise.toml` を上げた後に照らすと、mise の shim が新しい Go を
+   入れて走らせうる。
 
 **版が確定するまでファイルを1つも触らない。**
 
@@ -174,6 +178,7 @@ make pin-images-check
 ## Checklist
 
 - [ ] `<TARGET>` を 利用者との対話で確認した
+- [ ] `mise.toml` を直す前に `make tool-cooldown-candidate TOOL=go VERSION=<TARGET>` が通った（止まったなら `$supply-chain-triage` を経て利用者へ返した）
 - [ ] リリースノートを読んだ
 - [ ] `mise.toml` の `[tools] go` を直した
 - [ ] ローカルの Go の入れ替えを、写しへ反映する前にユーザーへ依頼した（エージェントは install しない）
