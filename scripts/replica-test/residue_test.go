@@ -295,20 +295,20 @@ func Test_requireResidentCaller(t *testing.T) {
 	t.Run("-resident の project の検証の器の CI の role のセッションなら通る", func(t *testing.T) {
 		t.Parallel()
 
-		for _, role := range []string{"tabp-sandbox-ci-integration", "tabp-sandbox-ci-cleanup", "tabp-sandbox-ci-integration-config"} {
-			require.NoError(t, check(t, caller("arn:aws:sts::111111111111:assumed-role/"+role+"/s"), residentName), role)
+		for _, role := range []string{"tabp-sandbox-ci-integration", "tabp-sandbox-ci-cleanup", "tabp-sandbox-ci-integration-config", "tabp-sandbox-ci-x"} {
+			require.NoError(t, check(t, caller("arn:aws:sts::111111111111:assumed-role/"+role+"/s1"), residentName), role)
 		}
 	})
 
 	for name, c := range map[string]struct {
 		arn, resident string
 	}{
-		"別の project の role":               {"arn:aws:sts::111111111111:assumed-role/other-sandbox-ci-integration/s", residentName},
-		"-resident の続く名前の project の role": {"arn:aws:sts::111111111111:assumed-role/tabpx-sandbox-ci-integration/s", residentName},
-		"検証の器でない env の role":              {"arn:aws:sts::111111111111:assumed-role/tabp-dev-ci-apply/s", residentName},
-		"名前の空な role":                      {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-/s", residentName},
-		"前に別の語が付く role":                   {"arn:aws:sts::111111111111:assumed-role/prefix-tabp-sandbox-ci-integration/s", residentName},
-		"-resident が空":                    {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s", ""},
+		"別の project の role":               {"arn:aws:sts::111111111111:assumed-role/other-sandbox-ci-integration/s1", residentName},
+		"-resident の続く名前の project の role": {"arn:aws:sts::111111111111:assumed-role/tabpx-sandbox-ci-integration/s1", residentName},
+		"検証の器でない env の role":              {"arn:aws:sts::111111111111:assumed-role/tabp-dev-ci-apply/s1", residentName},
+		"名前の空な role":                      {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-/s1", residentName},
+		"前に別の語が付く role":                   {"arn:aws:sts::111111111111:assumed-role/prefix-tabp-sandbox-ci-integration/s1", residentName},
+		"-resident が空":                    {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s1", ""},
 	} {
 		t.Run(name+"なら replica.ErrPrecondition", func(t *testing.T) {
 			t.Parallel()
@@ -319,8 +319,10 @@ func Test_requireResidentCaller(t *testing.T) {
 
 	for name, r := range map[string]replicatest.Result{
 		"引き受けた role のセッションでない": caller("arn:aws:iam::111111111111:user/tabp-sandbox-ci-integration"),
-		"Arn が無い":  {Out: `{"Account":"111111111111"}`},
-		"JSON でない": {Out: `x`},
+		"role の名前に空白が在る":       caller("arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci- /s1"),
+		"session の名前が1文字":      caller("arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s"),
+		"Arn が無い":              {Out: `{"Account":"111111111111"}`},
+		"JSON でない":             {Out: `x`},
 	} {
 		t.Run(name+"なら replica.ErrResponse", func(t *testing.T) {
 			t.Parallel()
@@ -352,7 +354,7 @@ func Test_job_requireKeyCaller(t *testing.T) {
 	t.Run("-resident の project の role なら、別の名前の project でも通る", func(t *testing.T) {
 		t.Parallel()
 
-		h := newHarness(t, map[string]replicatest.Result{callerKey: {Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/acme-sandbox-ci-integration/s"}`}})
+		h := newHarness(t, map[string]replicatest.Result{callerKey: {Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/acme-sandbox-ci-integration/s1"}`}})
 		require.NoError(t, newJob(options{mode: "present", resident: "acme"}, testDecl(t), h.d, &bytes.Buffer{}).requireKeyCaller())
 	})
 

@@ -638,8 +638,9 @@ func wrappedList(raw []byte, call, list string) (json.RawMessage, error) {
 	return items, nil
 }
 
-// callerRolePattern は、sts get-caller-identity の Arn の、引き受けた role の名前を取る形。
-var callerRolePattern = regexp.MustCompile(`^arn:aws[a-z-]*:sts::[0-9]{12}:assumed-role/([^/]+)/[^/]+$`)
+// callerRolePattern は、sts get-caller-identity の Arn の、引き受けた role の名前を取る形。role の名前（1-64 文字）と session の
+// 名前（2-64 文字）は、IAM と STS の文字の規則（英数字と +=,.@_-）で読む。当たらない応答は読めない応答とする。
+var callerRolePattern = regexp.MustCompile(`^arn:aws[a-z-]*:sts::[0-9]{12}:assumed-role/([A-Za-z0-9+=,.@_-]{1,64})/[A-Za-z0-9+=,.@_-]{2,64}$`)
 
 // requireResidentCaller は、呼び出し元の資格情報が、resident の project の検証の器の CI の role（`<resident>-sandbox-ci-<名前>`）を
 // 引き受けたセッションであることを確かめます。常駐の鍵を除く根拠の名前空間（alias/<resident>-）を、渡された値ではなく、実際に

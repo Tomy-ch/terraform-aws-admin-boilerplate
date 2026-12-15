@@ -1419,6 +1419,19 @@ func Test_job_residue_unprovenFirstPlace(t *testing.T) {
 		assert.True(t, slices.ContainsFunc(sites[1].inv.keys, func(k replicaKey) bool { return k.id == eastKey }))
 	})
 
+	t.Run("鍵が別の置き場にだけ在る宣言でも、呼び出し元を読めなければ、どの置き場も列挙せずに2で終える", func(t *testing.T) {
+		t.Parallel()
+
+		rr := map[string]replicatest.Result{callerKey: {Err: replica.ErrAWS}}
+		h := newHarness(t, rr).withRecord(t, rec)
+		h.fs.Files["decl.json"] = []byte(keyEastJSON)
+
+		var out bytes.Buffer
+		assert.Equal(t, 2, execute([]string{"residue", "-decl", "decl.json", "-region", region, "-run", spreadRun, "-work", work, "-resident", residentName}, &out, h.d), out.String())
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
+		assert.Equal(t, "2\n", string(h.fs.Files[resultPath("residue")]))
+	})
+
 	run := func(t *testing.T, proven bool) (string, *harness, error) {
 		t.Helper()
 

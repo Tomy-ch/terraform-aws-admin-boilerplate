@@ -113,7 +113,7 @@ type harness struct {
 // callerKey と ciCaller は、検証の器の CI の role（-resident の project の検証の role）のセッションの sts get-caller-identity。
 const callerKey = "sts get-caller-identity"
 
-var ciCaller = replicatest.Result{Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s","UserId":"AROA:s"}`}
+var ciCaller = replicatest.Result{Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s1","UserId":"AROA:s1"}`}
 
 func newHarness(t *testing.T, responses map[string]replicatest.Result, steps ...replicatest.TFStep) *harness {
 	t.Helper()

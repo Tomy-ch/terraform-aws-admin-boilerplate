@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -404,16 +405,32 @@ func Test_job_leftovers(t *testing.T) {
 		})
 	}
 
-	t.Run("参照先の無い AWS 管理の alias だけなら、照合は止まらない（対照）", func(t *testing.T) {
+	t.Run("AWS 管理の alias の参照先が無いだけなら、照合の結果と作業ファイルは変わらない（対照）", func(t *testing.T) {
 		t.Parallel()
 
+		base := newHarness(t, stranded(t))
+		var baseOut bytes.Buffer
+		baseErr := base.job(t, opts, &baseOut).leftovers()
+
 		r := stranded(t)
-		r["kms list-aliases"] = replicatest.Result{Out: `{"Aliases":[{"AliasName":"alias/aws/ebs"},{"AliasName":"alias/aws/s3","TargetKeyId":"` + awsKey + `"}]}`}
+		r["kms list-aliases"] = aliases(t, [2]string{"alias/tabp-sandbox-tfstate", residentKey}, [2]string{"alias/" + pastRun + "-sandbox-tfstate", otherKey}, [2]string{"alias/aws/s3", ""})
 		h := newHarness(t, r)
 		var out bytes.Buffer
-		_ = h.job(t, opts, &out).leftovers()
-		assert.Contains(t, strings.Join(h.aws.Calls, "\n"), "kms list-keys")
-		assert.Contains(t, h.fs.Files, filepath.Join(work, leftover.File))
+		err := h.job(t, opts, &out).leftovers()
+
+		if baseErr == nil {
+			require.NoError(t, err)
+		} else {
+			require.ErrorIs(t, err, baseErr)
+		}
+
+		require.Contains(t, h.fs.Files, filepath.Join(work, leftover.File))
+		var got, want map[string]any
+		require.NoError(t, json.Unmarshal(h.fs.Files[filepath.Join(work, leftover.File)], &got))
+		require.NoError(t, json.Unmarshal(base.fs.Files[filepath.Join(work, leftover.File)], &want))
+		assert.Equal(t, want["deletable"], got["deletable"])
+		assert.Equal(t, want["undeletable"], got["undeletable"])
+		assert.Equal(t, want["alias_targets"], got["alias_targets"])
 	})
 
 	t.Run("作業ファイルを書けなければ replica.ErrPrecondition", func(t *testing.T) {
