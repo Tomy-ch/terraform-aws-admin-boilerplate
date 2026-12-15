@@ -497,7 +497,7 @@ SCPによる方向の強制は、ライブで逆流を試して確かめない�
 - **常駐層:** `state-backend`、`deployment-identity`、`dns-zone`、`image-registry`、`organization-baseline`（管理アカウント側）、`finops`、`ops-notification`、GuardDuty（Organizationsのpolicyがメンバーアカウントで有効にする。sandboxも含む）、Inspector（Organizationsのpolicyがメンバーアカウントで有効にする。sandboxも含む）。このうち`image-registry`は#1496の後にTASBPが持つ常駐層で、`dns-zone`は#1498の移管の後にサービス側が持つ常駐層の計画である（現行のenvからの呼び出しは無い）。ほかは管理側の常駐層である。
 - **共有の排他:** sandboxは両リポジトリが使う。両側がstateのlockとは別の同じ排他を取り、複製の作成から期待残存の照合と掃除まで保持する（ADR-0604 決定17）。#1495で、同時に取りに行ったとき一方だけが成功すること、中断からの復旧が後続の実行のlockを消さないことを確かめる。管理側が置くS3のlock objectを第一候補とする。各側は自分の試験資源の回収と昇格を持つ。検証と掃除に使う主体と権限も#1495で決める（ADR-0602 決定23）。
 - **定期plan:** 常駐層を含む各 root の drift 検知として、デプロイブランチの先頭の木を `terraform plan -detailed-exitcode` で毎日 plan する。終了コード2（宣言との差）か、plan の JSON の `resource_drift`（前回の state との差。ADR-0601 決定20 の一覧の属性を除く）があれば drift とする（ADR-0601 決定12）。デプロイブランチを持たない sandbox の木の決め方は、sandbox の apply の経路が決める。
-- **掃除CI:** 実環境テストの期待残存の照合（ADR-0401 決定16）が余剰とした resource だけを、aws-nuke（ekristen版）で定期的に消す。鍵の削除の予約は30日の待機で行う。照合の外のもの（常駐層を含む）は消さない。テストジョブの最後に常に実行するステップとして、残存検出も置く。
+- **掃除CI:** 実環境テストの期待残存の照合（ADR-0401 決定16）が余剰とした resource だけを、実環境テストの run の最後に aws-nuke（ekristen版）で消す（run は毎日ではなく、宣言か依存の変化と新しい env の前に走る。ADR-0401 決定8）。鍵の削除の予約は30日の待機で行う。照合の外のもの（常駐層を含む）は消さない。テストジョブの最後に常に実行するステップとして、残存検出も置く。
 - **越境検証でdev側に作る資源:** スナップショットの共有設定、KMSのkey grant等はテストのteardownで消し、残存検出をdev側にも掛ける。devはaws-nukeの対象にしない —— リリース経路の最初の段であり、丸ごと消してよい場所ではない。
 - **掃除用Role:** OIDC の信頼条件を environment で限り（ADR-0602 決定14）、ref はその environment の deployment branch policy と workflow のデフォルトブランチの拒否が、workflow は environment を参照する job が1つであることの検査が限る。
 - **Budgetsの位置づけ:** 課金データの反映に数時間〜最大1日程度の遅延があるため、消し残しの検知用であり、停止機構としては扱わない。

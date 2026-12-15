@@ -17,6 +17,8 @@ provider "aws" {
 
 variables {
   env = "sandbox"
+  # us-east-1 の Topic を置く形を作って確かめる（置かない形は Unit Test と Policy Test が見る）。
+  notify_global_metric_alarms = true
 }
 
 run "replica_name" {

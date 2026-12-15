@@ -11,6 +11,9 @@ mock_provider "aws" {
   mock_data "aws_regions" {
     defaults = { names = ["ap-northeast-1", "us-east-1"] }
   }
+  mock_data "aws_vpcs" {
+    defaults = { ids = [] }
+  }
   mock_resource "aws_iam_service_linked_role" {
     defaults = { arn = "arn:aws:iam::123456789012:role/aws-service-role/config.amazonaws.com/AWSServiceRoleForConfig" }
   }
