@@ -106,14 +106,6 @@ run "rejects_project_with_hyphen" {
   expect_failures = [var.project]
 }
 
-# 同じアカウントの読み手は、鍵が接頭辞の下の復号を許せないので拒む（ops-ledger/ADR-0201 (ledger-key)）。
-run "rejects_reader_in_ledger_account" {
-  command = plan
-  variables {
-    readers = { "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"] }
-  }
-  expect_failures = [terraform_data.inputs]
-}
 
 run "accepts_role_with_path" {
   command = plan
@@ -136,12 +128,4 @@ run "rejects_same_role_in_two_envs" {
     writers = { dev = { apply = ["arn:aws:iam::222222222222:role/r"] }, stg = { apply = ["arn:aws:iam::222222222222:role/r"] } }
   }
   expect_failures = [var.writers]
-}
-
-run "rejects_writer_who_is_also_reader" {
-  command = plan
-  variables {
-    readers = { dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
-  }
-  expect_failures = [terraform_data.inputs]
 }

@@ -14,7 +14,7 @@ mock_provider "aws" {
 }
 
 override_resource {
-  target          = module.ops_ledger.aws_s3_bucket.this
+  target          = module.ops_ledger.module.ledger.aws_s3_bucket.this
   override_during = plan
   values = {
     id                  = "tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an"

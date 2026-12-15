@@ -1,6 +1,6 @@
 # kics-scan disable=e592a0c5-5bdb-414c-9066-5dba7cdea370,4bc4dd4c-7d8d-405e-a0fb-57fa4c31b4d9
 # e592a0c5（IAM Access Analyzer）: KICS はファイルごとに analyzer の宣言を求める。analyzer はアカウント単位の統制で account-baseline が持つ（docs/v1.0-plan/scope.md 第7節）。撤回: KICS がファイルの外の宣言を数えるようになったとき。
-# 4bc4dd4c（HTTP の要求を受ける）: 書き手と読み手の文を env ごとに組むので、Statement を concat で書き、KICS が TLS の Deny を読めない。Deny の在ることは tests/ledger.tftest.hcl の bucket_policy の run が見る。撤回: KICS が concat を評価するようになったとき。
+# 4bc4dd4c（HTTP の要求を受ける）: 書き手と読み手の文を env ごとに組むので、Statement を concat で書き、KICS が TLS の Deny を読めない。Deny の在ることは tests/policy.tftest.hcl の statements の run が見る。撤回: KICS が concat を評価するようになったとき。
 
 locals {
   objects     = "${local.bucket_arn}/*"
@@ -84,7 +84,7 @@ locals {
       Resource  = local.objects
       Condition = {
         Null            = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "false" }
-        StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = module.ledger_key.key_arn }
+        StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = var.kms_key_arn }
       }
     },
     # aws:kms を指定して鍵を省くと、S3 は AWS managed key（aws/s3）で暗号化する。

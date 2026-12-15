@@ -58,7 +58,7 @@ unsupported:
 
 | resource | 所有 |
 | --- | --- |
-| 記録の Bucket と attachment、Bucket Policy、lifecycle、delivery source と delivery | このユースケース（[`main.tf`](main.tf)・[`policy.tf`](policy.tf)。Object Lock は `modules/s3` に無いので、Bucket をここに置く） |
+| 記録の Bucket と attachment、Bucket Policy、lifecycle、delivery source と delivery、入力の precondition | [`internal/ledger-bucket`](internal/ledger-bucket/)（Object Lock は `modules/s3` に無いので、Bucket ごとここに置く） |
 | 記録の鍵、アクセスログの鍵 | [`modules/kms`](../../modules/kms/README.md) を2回呼ぶ |
 | アクセスログの Log Group、resource policy、delivery destination | [`modules/vended-log-group`](../../modules/vended-log-group/README.md) |
 | 書き手と読み手の role と、その IAM policy | このユースケースの外（`deployment-identity`。ADR-0606 決定12） |
@@ -70,7 +70,8 @@ unsupported:
 
 ## 検証方法
 
-- Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前と namespace、Object Lock と既定の保持（log-archive は COMPLIANCE の入力の日数、sandbox は GOVERNANCE の1日）、版、SSE-KMS（Bucket Key を使わない）、lifecycle の日数、アクセスログの配送、Bucket Policy の文の完全一致、鍵の利用者の分け方（同じアカウントの書き手・別のアカウントの書き手と読み手）
+- Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前、env からの既定の保持（log-archive は COMPLIANCE の入力の日数、sandbox は GOVERNANCE の1日）と `force_destroy` の導出、記録の鍵とアクセスログの配送の配線、鍵の利用者の分け方（同じアカウントの書き手・別のアカウントの書き手と読み手）
+- Unit Test（`internal/ledger-bucket/tests/`）: Bucket の namespace と Object Lock、版、公開の遮断、SSE-KMS（Bucket Key を使わない）、lifecycle の日数、アクセスログの配送、Bucket Policy の文の完全一致、同じアカウントの読み手と書き手を兼ねる読み手の拒否、module の入力の検査
 - Contract Test（`tests/validation.tftest.hcl`）: 入力の受ける形と拒む形
 - reference（`reference/`）: plan と、Policy Test の入力
 - Policy Test（`make tf-policy`）: 鍵の別のアカウントの書き手と読み手の文が、宣言の Key Policy の、決まった形の文に限られること（`PLAN-KMS-03`）

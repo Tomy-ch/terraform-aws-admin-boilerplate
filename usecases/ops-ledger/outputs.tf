@@ -1,13 +1,12 @@
 output "bucket_name" {
   description = "記録の Bucket の名前（`<project>-<env>-ops-ledger-<account_id>-<region>-an`）。ops-migrate が記録を書く先。"
-  value       = local.bucket_name
-  # Bucket 名は plan で決まるため、書き手が Bucket Policy の適用前に書き始めないよう、この依存が要る。
-  depends_on = [aws_s3_bucket_policy.this]
+  # 名前は plan で決まり、Bucket Policy の適用の後に返る（書き手が適用前に書き始めない）。
+  value = module.ledger.bucket_name
 }
 
 output "bucket_arn" {
   description = "記録の Bucket の ARN。書き手と読み手の IAM policy の Resource に使う。"
-  value       = local.bucket_arn
+  value       = module.ledger.bucket_arn
 }
 
 output "kms_key_arn" {
