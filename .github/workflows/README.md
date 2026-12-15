@@ -147,9 +147,10 @@ ruleset が直接 required とする context は、merge の前に**報告され
 - `line-verify.yaml` が push だけで起動し、job の id `gate`・`line-gate` がそれぞれの workflow の外に無く、
   `call-<name>` の id が required の context と同じ名前でないこと
 - sandbox への apply の context `sandbox-apply` を報告する判定の job が、同じ workflow の apply の job
-  （`make ci-apply-*`）を `needs` に過不足なく持ち、`if:` が `always()` で、`make ci-needs-judge`（`RUNNER_MODE=host`）
-  だけを起動する step が env の `NEEDS` に `${{ toJSON(needs) }}` を受け取ること。判定の step より前の `run:` は、
-  egress の生成した step と、`go-modules` の action と同じ download の step（「Go のモジュールの取得」）だけで
+  （`make ci-apply-*`）と照合の job（`make ci-sandbox-reuse`。ちょうど1つ）を `needs` に過不足なく持ち、`if:` が
+  `always()` で、`make ci-sandbox-judge`（`RUNNER_MODE=host`）だけを起動する step が env の `NEEDS` に
+  `${{ toJSON(needs) }}` と、`HEAD_SHA` に Pull Request の head の commit を受け取ること。判定の step より前の
+  `run:` は、egress の生成した step と、`go-modules` の action と同じ download の step（「Go のモジュールの取得」）だけで
   あること。同じ workflow に apply の job が無いことも落とす（「sandbox の apply の job」）
 - plan の context（`checks.json` の `plan_env` を持つ検査の `contexts`）`plan-<env>-<root>` を報告する判定の job が、同じ
   workflow の `make ci-plan-<env>-<root>` を走らせる plan の本体の job だけを `needs` に持ち、`if:` が `always()` で、
@@ -420,7 +421,8 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
   workflow 全体に字面の group で1つ置き、`cancel-in-progress: false` とする。job には置かない
 - **apply の前に、照合の job `sandbox-apply-reuse` が同じ head の commit の信頼できる成功を探す**（ADR-0601 決定4）。
   照合の job は資格情報を持たず（permissions は `contents`・`actions`・`deployments`・`pull-requests` の read だけ）、
-  apply の job と同じ前提の検査の job を待ち、`refuse-untrusted`・`refuse-stale` の後に base の commit で
+  前提の検査の job のうち `sandbox-source-check` だけを待ち（木の検査の成功は、実 apply ではその run に、省く run では
+  成功元の attempt に求める）、`refuse-untrusted`・`refuse-stale` の後に base の commit で
   `make ci-sandbox-reuse`（`scripts/sandbox-reuse`）を走らせる。workflow 全体の concurrency の中で走るので、照合は
   排他を取った後である。照合が読むのは Actions の記録だけで、check の名前は読まない。
   - sandbox の environment の deployment を新しい順にたどり、status が指す job の記録から、apply の step を開始した
@@ -444,7 +446,8 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
 - **required の context は判定の job `sandbox-apply` が報告する。** `if: ${{ always() }}`、`needs` は照合の job と
   同じ workflow の apply の job のすべてで、`make ci-sandbox-judge`（`scripts/ci-gate` の `sandbox`）が判定する。
   合格は、照合が apply を指示して2つの apply が成功した形と、照合が成功元の run・attempt・Pull Request・完全な SHA を
-  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。apply の job を直接 required に
+  出して省くことを指示し、2つの apply が skipped の形だけである（ADR-0603 決定33）。判定に木の検査を
+  待たせると、省く run でもその検査の失敗で判定が落ち、失敗した job だけの再実行が前の attempt の照合の指示を引き継ぐ。apply の job を直接 required に
   すると、`if:` が偽の skip と needs 先の失敗の skip が成功として数えられる。照合の job と判定の job は Pull Request の
   base の commit を checkout して照合器と判定器を走らせるので、Pull Request の側で照合器や判定器を書き換えても効かない
 - **revert・Pull Request の plan・drift・lock を残す job を置かない。** sandbox には戻す先のデプロイブランチも、

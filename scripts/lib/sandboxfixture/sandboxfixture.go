@@ -379,7 +379,7 @@ jobs:
       - run: make -k root-check RUNNER_MODE=host
 
   sandbox-apply-reuse:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check]
+    needs: [sandbox-source-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
