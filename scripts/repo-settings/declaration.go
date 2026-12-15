@@ -243,36 +243,41 @@ func environmentPatterns(b branches, e environment) []string {
 	return out
 }
 
-// predecessorEnvs は、prd の昇格の先行（release_base の after）が名指すべきデプロイブランチの env。本番と同じ workload の
-// 構成を持ち、prd より先に同じ head を apply する env だけを置く。admin・security・log-archive・検証の器を先行にすると、
-// prd へ入る木を prd と同じ構成で先に当てたことにならない。
+// predecessorEnvs は、prd の昇格の先行（prd のデプロイブランチの after）が名指すべきデプロイブランチの env。本番と同じ
+// workload の構成を持ち、prd より先に同じ head を apply する env だけを置く。admin・security・log-archive・検証の器を
+// 先行にすると、prd へ入る木を prd と同じ構成で先に当てたことにならない。
 var predecessorEnvs = []string{"dev", "stg"}
 
-// validatePromotionOrder は、release_base のデプロイブランチが env を持ち、predecessorEnvs の env のデプロイブランチが
-// すべて在るとき、release_base が after を持ち、その集合がそれらのデプロイブランチとちょうど一致することを確かめます。
-// after を持つのに predecessorEnvs の env が揃わない宣言も拒む。どちらでもない宣言（prd の昇格の順序を持たない構成）は通す。
+// promotionEnv は、昇格の先行を求める env（本番）。
+const promotionEnv = "prd"
+
+// validatePromotionOrder は、prd のデプロイブランチが在るとき、それが after を持ち、その集合が predecessorEnvs の env の
+// デプロイブランチとちょうど一致することを確かめます。先行の env のデプロイブランチが欠けていても、prd が在る限り拒む
+// （検査の対象を消すことで必須を外せないようにする）。prd のデプロイブランチが無い宣言は、after を持たないことだけを見る
+// （after を持てるのは release_base の要素だけで、branchdecl が確かめる）。
 func validatePromotionOrder(b branchdecl.Branches) error {
-	base, ok := b.ReleaseBase()
-	if !ok || base.Env == "" {
+	prd, ok := b.DeployForEnv(promotionEnv)
+	if !ok {
+		for _, d := range b.Deploy {
+			if d.After != nil {
+				return xerrors.Wrapf(branchdecl.ErrDeclaration, "%s は after を持つが、env %s のデプロイブランチがありません", d.Branch, promotionEnv)
+			}
+		}
 		return nil
 	}
 	var want []string
 	for _, env := range predecessorEnvs {
-		if d, ok := b.DeployForEnv(env); ok {
-			want = append(want, d.Branch)
+		d, ok := b.DeployForEnv(env)
+		if !ok {
+			return xerrors.Wrapf(branchdecl.ErrDeclaration, "env %s のデプロイブランチ %s の先行になる env %s のデプロイブランチがありません", promotionEnv, prd.Branch, env)
 		}
+		want = append(want, d.Branch)
 	}
-	if len(want) < len(predecessorEnvs) {
-		if base.After != nil {
-			return xerrors.Wrapf(branchdecl.ErrDeclaration, "%s は after を持つが、先行の env %v のデプロイブランチが揃っていません", base.Branch, predecessorEnvs)
-		}
-		return nil
-	}
-	got := slices.Clone(base.After)
+	got := slices.Clone(prd.After)
 	slices.Sort(got)
 	slices.Sort(want)
 	if !slices.Equal(got, want) {
-		return xerrors.Wrapf(branchdecl.ErrDeclaration, "%s の after %v は、先行 %v とちょうど一致しなければなりません", base.Branch, base.After, want)
+		return xerrors.Wrapf(branchdecl.ErrDeclaration, "%s の after %v は、先行 %v とちょうど一致しなければなりません", prd.Branch, prd.After, want)
 	}
 	return nil
 }

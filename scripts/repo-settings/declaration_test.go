@@ -420,11 +420,25 @@ func Test_validatePromotionOrder(t *testing.T) {
 			{Branch: "qa", Env: "stg", From: rel},
 			{Branch: "dv", Env: "dev", From: rel},
 		}}, false},
-		"release_base が env を持たなければ見ない": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+		"prd のデプロイブランチが無ければ見ない": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
 			{Branch: "production", ReleaseBase: true},
 		}}, false},
-		"先行の env が揃わない構成で after が無ければ通す": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+		"prd が在り先行の env が欠ければ、after が無くても拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
 			{Branch: "production", Env: "prd", From: rel, ReleaseBase: true},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+		"release_base を env の無いブランチへ移し、prd の after を消しても拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "main", ReleaseBase: true},
+			{Branch: "production", Env: "prd", From: rel},
+			{Branch: "staging", Env: "stg", From: rel},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+		"prd のデプロイブランチが無い宣言で after を持てば拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "main", ReleaseBase: true, After: []string{"develop"}},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+		"prd のデプロイブランチが無く after も無い宣言は通す": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "main", ReleaseBase: true},
 			{Branch: "develop", Env: "dev", From: rel},
 		}}, false},
 		"先行の env が揃わない構成で after を持てば拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{

@@ -305,6 +305,39 @@ func Test_confirm(t *testing.T) {
 		assert.Equal(t, 3, w.runReads, "job を読んだ後に run の一覧を読み直す")
 	})
 
+	t.Run("読み直しの最後の job を返した直後に再実行が始まれば、その後に読む run の一覧で成立に数えない", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		r := ok(w)
+		w.onJobs = func(w *world) {
+			if w.jobReads == 4 { // judge の2つと、confirm の2つ目の job の応答の直後
+				w.rerun("develop", devTip, 2, "queued")
+			}
+		}
+		assert.Equal(t, stateRunning, confirm(w.api(), r).state)
+	})
+
+	t.Run("読み直しで最新の attempt が完了して失敗していれば failed", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		r := ok(w)
+		w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 1, status: "completed", identity: "success", workload: "failure"}}
+		assert.Equal(t, stateFailed, confirm(w.api(), r).state)
+	})
+
+	t.Run("最後の run の一覧が別の attempt と別の head を同時に返せば unknown（running にしない）", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		r := ok(w)
+		w.rowHead = map[int]string{3: otherSHA}
+		w.onRuns = func(w *world) {
+			if w.runReads == 2 {
+				w.rerun("develop", devTip, 2, "completed")
+			}
+		}
+		assert.Equal(t, stateUnknown, confirm(w.api(), r).state)
+	})
+
 	t.Run("最後の run の一覧を読んだ直後に先頭が進めば、最後の先頭の読み直しで成立に数えない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
@@ -325,11 +358,14 @@ func Test_confirm(t *testing.T) {
 		assert.Equal(t, stateUnknown, confirm(w.api(), r).state)
 	})
 
-	for name, after := range map[string][]run1{
-		"0件": {},
-		"2件": {{id: 500, attempt: 1, status: "completed"}, {id: 501, attempt: 1, status: "completed"}},
+	for name, c := range map[string]struct {
+		after []run1
+		want  string
+	}{
+		"0件なら running": {[]run1{}, stateRunning},
+		"2件なら unknown": {[]run1{{id: 500, attempt: 1, status: "completed"}, {id: 501, attempt: 1, status: "completed"}}, stateUnknown},
 	} {
-		t.Run("job の読み直しの後に run が"+name+"になれば、成立に数えない", func(t *testing.T) {
+		t.Run("job の読み直しの後に run が"+name, func(t *testing.T) {
 			t.Parallel()
 			w := okWorld()
 			r := ok(w)
@@ -337,10 +373,10 @@ func Test_confirm(t *testing.T) {
 				if w.runReads == 2 { // confirm の LatestApply の run の一覧の直後（job はまだ読んでいない）
 					key := "develop/" + devTip
 					w.history[key] = append(w.history[key], w.applies[key]...)
-					w.applies[key] = after
+					w.applies[key] = c.after
 				}
 			}
-			assert.Equal(t, stateRunning, confirm(w.api(), r).state)
+			assert.Equal(t, c.want, confirm(w.api(), r).state)
 		})
 	}
 

@@ -37,6 +37,7 @@ func Test_run(t *testing.T) {
 		dir := writeDecl(t)
 		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"gate"}, getenvOf(gateEnv(dir)), okWorld(), testRoot, dir, &out))
+		assertStates(t, out.String(), map[string]string{"develop": stateOK, "staging": stateAbsent})
 		assertSoleVerdict(t, out.String(), "accept")
 	})
 
@@ -47,7 +48,7 @@ func Test_run(t *testing.T) {
 		delete(w.applies, "develop/"+devTip)
 		var out bytes.Buffer
 		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
-		assertLineOnce(t, out.String(), "promotion-order: develop running")
+		assertStates(t, out.String(), map[string]string{"develop": stateRunning, "staging": stateAbsent})
 		assertSoleVerdict(t, out.String(), "wait")
 	})
 
@@ -75,7 +76,7 @@ func Test_run(t *testing.T) {
 		w.broken["/git/ref/heads/develop"] = true
 		var out bytes.Buffer
 		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
-		assertLineOnce(t, out.String(), "promotion-order: develop unknown")
+		assertStates(t, out.String(), map[string]string{"develop": stateUnknown, "staging": stateAbsent})
 		assertSoleVerdict(t, out.String(), "error")
 	})
 
@@ -86,10 +87,26 @@ func Test_run(t *testing.T) {
 		w.broken["/git/commits/"+headSHA] = true
 		var out bytes.Buffer
 		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
-		assertLineOnce(t, out.String(), "promotion-order: develop unknown")
-		assertLineOnce(t, out.String(), "promotion-order: staging unknown")
+		assertStates(t, out.String(), map[string]string{"develop": stateUnknown, "staging": stateUnknown})
 		assertSoleVerdict(t, out.String(), "error")
 	})
+}
+
+// assertStates は、出力の先行ごとの機械の行を集め、各先行がちょうど1回、want の状態で現れることを確かめます。
+func assertStates(t *testing.T, out string, want map[string]string) {
+	t.Helper()
+	got := map[string][]string{}
+	for _, l := range strings.Split(out, "\n") {
+		f := strings.Fields(l)
+		if len(f) == 3 && f[0] == "promotion-order:" && f[1] != "verdict" && f[1] != "pr" {
+			got[f[1]] = append(got[f[1]], f[2])
+		}
+	}
+	exp := map[string][]string{}
+	for b, s := range want {
+		exp[b] = []string{s}
+	}
+	assert.Equal(t, exp, got)
 }
 
 // assertLineOnce は、出力に line と行全体で一致する行がちょうど1つあることを確かめます。
@@ -224,7 +241,7 @@ func Test_dispatch(t *testing.T) {
 		var out bytes.Buffer
 		err := dispatch([]string{"check", "--pr", strconv.Itoa(testPR), "--head", headSHA}, getenvOf(gateEnv(dir)), okWorld(), testRoot, dir, &out)
 		require.NoError(t, err)
-		assertLineOnce(t, out.String(), "promotion-order: develop ok")
+		assertStates(t, out.String(), map[string]string{"develop": stateOK, "staging": stateAbsent})
 	})
 }
 
@@ -306,7 +323,7 @@ func Test_runCheck(t *testing.T) {
 		dir := writeDecl(t)
 		var out bytes.Buffer
 		require.NoError(t, runCheck(okWorld().api(), readDecl(t, dir), dir, args, &out))
-		assertLineOnce(t, out.String(), "promotion-order: develop ok")
+		assertStates(t, out.String(), map[string]string{"develop": stateOK, "staging": stateAbsent})
 	})
 
 	t.Run("先行が失敗で終わっていれば、行に failed を出して受け付けない", func(t *testing.T) {
@@ -317,8 +334,7 @@ func Test_runCheck(t *testing.T) {
 		var out bytes.Buffer
 		err := runCheck(w.api(), readDecl(t, dir), dir, args, &out)
 		require.ErrorIs(t, err, errOrder)
-		assertLineOnce(t, out.String(), "promotion-order: develop failed")
-		assertLineOnce(t, out.String(), "promotion-order: staging failed")
+		assertStates(t, out.String(), map[string]string{"develop": stateFailed, "staging": stateFailed})
 	})
 
 	for name, pull := range map[string]map[string]any{

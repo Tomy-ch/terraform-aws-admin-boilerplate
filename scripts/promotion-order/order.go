@@ -104,24 +104,38 @@ func (r result) with(state, reason string) result {
 }
 
 // confirm は、成立した先行 r を、返す直前に読み直します。apply の最新の attempt（job まで）、続けて run の一覧（job を
-// 読む間に始まった再実行）、最後に先頭の順に読み、どれかが r と違えば成立に数えない。最後に読む先頭より後の移動は見ない。
+// 読む間に始まった再実行）、最後に先頭の順に読み、どれかが r と違えば成立に数えない。受け付けが示すのは、この最後の
+// 読み取りまでの観測である。別々の要求を原子的に読めないので、最後の run の一覧より後に始まった再実行と、最後に読む
+// 先頭より後の移動は見ない。
+//
+// 状態は judge と同じ規則で決める。run が無い・最新の attempt が未完了・別の attempt へ変わった（再判定すれば決まる）は
+// running、完了した最新の attempt の失敗は failed、run が2つ以上・問いと合わない記録・読めない応答は unknown。
 func confirm(a ghactions.API, r result) result {
 	at, err := ghactions.LatestApply(a, r.workflow, r.branch, r.tip, r.jobs)
-	if err != nil {
+	switch {
+	case xerrors.Is(err, ghactions.ErrNoApply):
+		return r.with(stateRunning, "読み直しで apply の run が見つかりません")
+	case err != nil:
 		return r.with(stateUnknown, err.Error())
-	}
-	if at.RunID != r.run || at.Attempt != r.attempt || !at.Completed || !at.Successful {
-		return r.with(stateRunning, fmt.Sprintf("読み直しで apply が run %d・attempt %d（完了 %t・成功 %t）に変わりました", at.RunID, at.Attempt, at.Completed, at.Successful))
+	case !at.Completed:
+		return r.with(stateRunning, fmt.Sprintf("読み直しで apply の run %d・attempt %d が終わっていません", at.RunID, at.Attempt))
+	case !at.Successful:
+		return r.with(stateFailed, fmt.Sprintf("読み直しで apply の run %d・attempt %d の両 root の job が成功していません", at.RunID, at.Attempt))
+	case at.RunID != r.run || at.Attempt != r.attempt:
+		return r.with(stateRunning, fmt.Sprintf("読み直しで apply が run %d・attempt %d に変わりました", at.RunID, at.Attempt))
 	}
 	rs, err := ghactions.Runs(a, r.workflow, url.Values{"event": {"push"}, "branch": {r.branch}, "head_sha": {r.tip}})
-	if err != nil {
+	switch {
+	case err != nil:
 		return r.with(stateUnknown, err.Error())
-	}
-	if len(rs) != 1 || rs[0].ID != r.run || rs[0].RunAttempt != r.attempt || rs[0].Status != "completed" {
-		return r.with(stateRunning, "読み直しで apply の run の一覧か最新の attempt が変わりました")
-	}
-	if rs[0].HeadSHA != r.tip || rs[0].HeadBranch != r.branch || rs[0].Event != "push" {
+	case len(rs) == 0:
+		return r.with(stateRunning, "読み直しで apply の run が見つかりません")
+	case len(rs) > 1:
+		return r.with(stateUnknown, fmt.Sprintf("読み直しで apply の run が %d 件あります", len(rs)))
+	case rs[0].HeadSHA != r.tip || rs[0].HeadBranch != r.branch || rs[0].Event != "push":
 		return r.with(stateUnknown, fmt.Sprintf("読み直しの apply の run %d の記録が問いと合いません", rs[0].ID))
+	case rs[0].ID != r.run || rs[0].RunAttempt != r.attempt || rs[0].Status != "completed":
+		return r.with(stateRunning, "読み直しで apply の run か最新の attempt が変わりました")
 	}
 	tip, err := ghactions.Tip(a, r.branch)
 	if err != nil {

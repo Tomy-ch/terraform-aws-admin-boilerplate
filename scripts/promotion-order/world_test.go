@@ -87,6 +87,9 @@ type world struct {
 	// runReads は apply の run の一覧を読んだ回数、onRuns はそのたびに（数えた後で）呼ぶ。
 	runReads int
 	onRuns   func(w *world)
+	// jobReads は job の一覧を読んだ回数、onJobs はそのたびに（応答を作った後で）呼ぶ。
+	jobReads int
+	onJobs   func(w *world)
 	// rowHead は、n 回目の run の一覧の行の head_sha を差し替える（問いと合わない応答を作る）。
 	rowHead map[int]string
 	// history は、一覧から外れた過去の attempt（"<branch>/<sha>" → run）。その attempt の job は読める。
@@ -199,7 +202,12 @@ func (w *world) route(path string, q url.Values) (any, error) {
 		}
 		return map[string]any{"total_count": len(rows), "workflow_runs": rows}, nil
 	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/jobs"):
-		return w.jobsOf(path)
+		w.jobReads++
+		body, err := w.jobsOf(path)
+		if w.onJobs != nil {
+			w.onJobs(w)
+		}
+		return body, err
 	case path == "/pulls/"+strconv.Itoa(testPR):
 		return w.pull, nil
 	}
