@@ -57,14 +57,19 @@ variables {
 run "log_archive_bucket" {
   command = apply
 
+  # 既定の 365 と違う有効な日数で、入力の参照を固定する。
+  variables {
+    retention_days = 731
+  }
+
   assert {
     condition     = aws_s3_bucket.this.bucket == "tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an" && aws_s3_bucket.this.bucket_namespace == "account-regional" && aws_s3_bucket.this.object_lock_enabled && !aws_s3_bucket.this.force_destroy
     error_message = "Bucket の名前が `<project>-<env>-ops-ledger-<account>-<region>-an` の account regional namespace でないか、Object Lock が無効か、log-archive で force_destroy が有効です。"
   }
 
   assert {
-    condition     = one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).mode == "COMPLIANCE" && one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).days == 365
-    error_message = "log-archive の既定の保持が、COMPLIANCE の入力の日数（365）になっていません。"
+    condition     = one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).mode == "COMPLIANCE" && one(aws_s3_bucket_object_lock_configuration.this.rule[0].default_retention).days == 731
+    error_message = "log-archive の既定の保持が、COMPLIANCE の入力の日数（731）になっていません。"
   }
 
   assert {
@@ -82,12 +87,26 @@ run "log_archive_bucket" {
   }
 
   assert {
-    condition     = [for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id] == ["expire-noncurrent", "expire-delete-markers"] && length(aws_s3_bucket_lifecycle_configuration.this.rule[0].expiration) == 0
+    condition = (
+      [for r in aws_s3_bucket_lifecycle_configuration.this.rule : r.id] == ["expire-noncurrent", "expire-delete-markers"] &&
+      length(aws_s3_bucket_lifecycle_configuration.this.rule[0].expiration) == 0 &&
+      aws_s3_bucket_lifecycle_configuration.this.rule[0].noncurrent_version_expiration[0].noncurrent_days == 1 &&
+      length(aws_s3_bucket_lifecycle_configuration.this.rule[1].expiration) == 1 &&
+      aws_s3_bucket_lifecycle_configuration.this.rule[1].expiration[0].expired_object_delete_marker == true &&
+      coalesce(aws_s3_bucket_lifecycle_configuration.this.rule[1].expiration[0].days, 0) == 0 &&
+      length(aws_s3_bucket_lifecycle_configuration.this.rule[1].noncurrent_version_expiration) == 0
+    )
     error_message = "lifecycle が、現在の版を失効させない形（非現在の版と失効した delete marker だけを消す）になっていません。"
   }
 
   assert {
-    condition     = module.access_log.log_group_name == "tabp-log-archive-ops-ledger-access-log" && aws_cloudwatch_log_delivery_source.access_log.log_type == "S3_SERVER_ACCESS_LOGS"
+    condition = (
+      module.access_log.log_group_name == "tabp-log-archive-ops-ledger-access-log" &&
+      aws_cloudwatch_log_delivery_source.access_log.log_type == "S3_SERVER_ACCESS_LOGS" &&
+      aws_cloudwatch_log_delivery_source.access_log.resource_arn == "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an" &&
+      aws_cloudwatch_log_delivery.access_log.delivery_source_name == aws_cloudwatch_log_delivery_source.access_log.name &&
+      aws_cloudwatch_log_delivery.access_log.delivery_destination_arn == "arn:aws:logs:ap-northeast-1:123456789012:delivery-destination:tabp-log-archive-ops-ledger-access-log"
+    )
     error_message = "サーバーアクセスログが、CloudWatch Logs の Log Group へ配送されていません（ops-ledger/ADR-0103）。"
   }
 }
@@ -149,13 +168,13 @@ run "key_users" {
   command = apply
 
   assert {
-    condition = [for s in jsondecode(module.ledger_key.key_policy).Statement : { sid = s.Sid, principal = s.Principal.AWS, action = s.Action } if s.Sid != "AccountKeyAdministration"] == [
-      { sid = "RolesViaS3Write0", principal = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"], action = ["kms:GenerateDataKey"] },
-      { sid = "RolesViaS3Write1", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], action = ["kms:GenerateDataKey"] },
-      { sid = "CrossAccountRolesViaS3Read0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"], action = "kms:Decrypt" },
-      { sid = "CrossAccountRolesViaS3Write0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"], action = ["kms:GenerateDataKey"] },
-      { sid = "CrossAccountRolesViaS3Write1", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], action = ["kms:GenerateDataKey"] },
+    condition = [for s in jsondecode(module.ledger_key.key_policy).Statement : { sid = s.Sid, principal = s.Principal.AWS, action = s.Action, condition = s.Condition } if s.Sid != "AccountKeyAdministration"] == [
+      { sid = "RolesViaS3Write0", principal = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
+      { sid = "RolesViaS3Write1", principal = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"] } } },
+      { sid = "CrossAccountRolesViaS3Read0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"], action = "kms:Decrypt", condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
+      { sid = "CrossAccountRolesViaS3Write0", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
+      { sid = "CrossAccountRolesViaS3Write1", principal = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], action = ["kms:GenerateDataKey"], condition = { StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }, StringLike = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"] } } },
     ]
-    error_message = "鍵の利用者が、書き手（同じアカウントも別のアカウントもデータ鍵の生成だけ）と、別のアカウントの読み手（復号だけ）に分かれていません。"
+    error_message = "鍵の利用者が、書き手（同じアカウントも別のアカウントもデータ鍵の生成だけ）と、別のアカウントの読み手（復号だけ）に分かれていないか、各文の object が自分の env の接頭辞の下に限られていません。"
   }
 }

@@ -1983,6 +1983,8 @@ test_violation_declared_cross_account_writer_outside_its_shape if {
 		object.union(object.remove(writer_statement, ["Condition"]), {"Condition": {"StringEquals": {"kms:ViaService": "sns.ap-northeast-1.amazonaws.com"}, "StringLike": writer_statement.Condition.StringLike}}),
 		object.union(writer_statement, {"NotAction": "kms:Decrypt"}),
 		object.union(writer_statement, {"Condition": {"StringEquals": writer_statement.Condition.StringEquals, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/*", [key_account])]}}}),
+		object.union(writer_statement, {"Action": ["kms:Decrypt", "kms:GenerateDataKey"]}),
+		object.union(writer_statement, {"Condition": {"StringEquals": writer_statement.Condition.StringEquals, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/dev/*", [key_account]), sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/*", [key_account])]}}}),
 	] {
 		"[PLAN-KMS-03]" in cross_ids([root, s], writers_decl)
 	}
