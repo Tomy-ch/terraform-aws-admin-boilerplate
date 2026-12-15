@@ -2827,7 +2827,7 @@ run "policy_length_outside_admin" {
     }
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    audit_evidence_sources       = { config_account_ids = [for i in range(16) : format("%012d", 111111111100 + i)], guardduty_finding_account_ids = [for i in range(16) : format("%012d", 222222222200 + i)] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -2932,25 +2932,45 @@ run "policy_length_outside_admin" {
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
   }
 
-  # 公開入力の上限（各8件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
+  # 公開入力の上限（各16件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
   # 保管庫の複製は各 ID の完全な接頭辞だけを許す（deployment-identity/ADR-0201 決定15・21）。
   assert {
-    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529])
-    error_message = "Config と GuardDuty が各8件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています: ${join(", ", [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : "${k}=${length(aws_iam_policy.boundary[k].policy)}"])}"
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529]) && [for p in [aws_iam_policy.audit_evidence_2[0], aws_iam_policy.audit_evidence_read_2[0]] : length(one(jsondecode(p.policy).Statement).Resource)] == [32, 32]
+    error_message = "Config と GuardDuty が各16件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えているか、長さを測る alarm の専用の頁が 32 の ARN を持っていません。"
   }
 
-  # 長さは完全な OIDC provider の ARN を共有の Deny に持つ文書で測る（短い mock の ARN では 5,529 文字の検査が緩む）。
+  # audit-evidence の2つの boundary は共有の Deny を持たず、Allow のどの文も、apply の role の共有の Deny（Sid の無い Deny）の
+  # どの文とも、Action と Resource の両方では交わらない（決定15）。Action は glob を大文字・小文字を区別せずに当て、NotAction は
+  # 列挙の外の Action を重なりとみなす。Resource は一方が wildcard を持たなければ他方の glob を当て、両方が持てば最初の
+  # wildcard の前までの前方一致を重なりとみなす（重なりを見落とさない側に倒す）。Condition は見ない。
   assert {
-    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : contains(one([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*"]), "arn:aws-us-gov:iam::123456789012:oidc-provider/token.actions.githubusercontent.com")])
-    error_message = "長さを測る audit-evidence の boundary の共有の Deny が、完全な OIDC provider の ARN を持っていません。"
+    condition = (
+      [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Effect]] == [for k in range(2) : ["Allow", "Allow", "Allow", "Allow"]] &&
+      length([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")]) == 6 &&
+      # 照合が空振りしないよう、Allow は具体名の Action と ARN の Resource を持ち、Deny は Action か NotAction のどちらか一方の key と
+      # Resource を持ち、その要素はどれも空白の無い印字可能な ASCII の文字列である。
+      alltrue(flatten([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : length(flatten([try(a.Action, [])])) > 0 && length(flatten([try(a.Resource, [])])) > 0 && alltrue([for x in flatten([try(a.Action, [])]) : can(regex("^[a-z0-9-]+:[A-Za-z0-9]+$", x))]) && alltrue([for r in flatten([try(a.Resource, [])]) : can(regex("^arn:[a-z-]+:[a-z0-9-]+:", r))])]])) &&
+      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : contains(keys(d), "Resource") && contains(keys(d), "Action") != contains(keys(d), "NotAction") && length(flatten([try(d.Resource, [])])) > 0 && length(flatten([try(d.Action, d.NotAction, [])])) > 0 && alltrue([for x in flatten([try(d.Resource, []), try(d.Action, []), try(d.NotAction, [])]) : can(regex("^[!-~]+$", x))])]) &&
+      alltrue(flatten([
+        for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [
+          for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : [
+            for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : !(
+              anytrue([for x in flatten([a.Action]) : length(flatten([try(d.NotAction, [])])) > 0 ? !contains([for n in flatten([try(d.NotAction, [])]) : lower(n)], lower(x)) : anytrue([for q in flatten([try(d.Action, [])]) : can(regex(join("", ["^(?i)", replace(replace(replace(q, "/([.+^$()\\[\\]{}|\\\\])/", "\\$1"), "*", ".*"), "?", "."), "$"]), x))])]) &&
+              anytrue(flatten([for r in flatten([a.Resource]) : [for q in flatten([d.Resource]) : can(regex(join("", ["^", replace(replace(replace(q, "/([.+^$()\\[\\]{}|\\\\])/", "\\$1"), "*", ".*"), "?", "."), "$"]), r)) || can(regex(join("", ["^", replace(replace(replace(r, "/([.+^$()\\[\\]{}|\\\\])/", "\\$1"), "*", ".*"), "?", "."), "$"]), q)) || (can(regex("[*?]", r)) && can(regex("[*?]", q)) && (startswith(split("*", replace(r, "?", "*"))[0], split("*", replace(q, "?", "*"))[0]) || startswith(split("*", replace(q, "?", "*"))[0], split("*", replace(r, "?", "*"))[0])))]]))
+            )
+          ]
+        ]
+      ]))
+    )
+    error_message = "audit-evidence の boundary が Allow の4文だけでないか、apply の role の共有の Deny が6文でないか、照合する文の Action・Resource が空か wildcard を含むか、boundary の Allow のどれかが共有の Deny のどれかと Action と Resource の両方で重なりえます（決定15。重なるなら共有の Deny を boundary に戻すかを決め直す）。"
   }
 
   assert {
     condition = (
-      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"] : "arn:aws-us-gov:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-us-isof-south-1-an/AWSLogs/${a}/Config/*"] &&
-      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] : "arn:aws-us-gov:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-us-isof-south-1-an/AWSLogs/${a}/GuardDuty/*"]
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for i in range(16) : join("", ["arn:aws-us-gov:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-us-isof-south-1-an/AWSLogs/", format("%012d", 111111111100 + i), "/Config/*"])] &&
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for i in range(16) : join("", ["arn:aws-us-gov:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-us-isof-south-1-an/AWSLogs/", format("%012d", 222222222200 + i), "/GuardDuty/*"])]
     )
-    error_message = "Config と GuardDuty が各8件のとき、boundary の ReplicateToVault の Resource が、8件の ID の保管庫の完全な ARN になっていません。"
+    error_message = "Config と GuardDuty が各16件のとき、boundary の ReplicateToVault の Resource が、16件の ID の保管庫の完全な ARN になっていません。"
   }
 
   assert {
@@ -3297,7 +3317,7 @@ run "policy_length_outside_admin_aws" {
   variables {
     log_archive_account_id       = format("%012d", 21)
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"], guardduty_finding_account_ids = ["222222222222", "111111111111", "123456789012", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] }
+    audit_evidence_sources       = { config_account_ids = [for i in range(16) : format("%012d", 111111111100 + i)], guardduty_finding_account_ids = [for i in range(16) : format("%012d", 222222222200 + i)] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     name_prefix                  = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -3418,25 +3438,45 @@ run "policy_length_outside_admin_aws" {
     error_message = "aws の partition の境界の入力で、workload の2つの policy と boundary が2つの region の形になっていません。"
   }
 
-  # 公開入力の上限（各8件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
+  # 公開入力の上限（各16件）の Config と GuardDuty を同時に渡しても、両 boundary は 5,529 文字以内に収まり、
   # 保管庫の複製は各 ID の完全な接頭辞だけを許す（deployment-identity/ADR-0201 決定15・21）。
   assert {
-    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529])
-    error_message = "Config と GuardDuty が各8件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えています: ${join(", ", [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : "${k}=${length(aws_iam_policy.boundary[k].policy)}"])}"
+    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length(aws_iam_policy.boundary[k].policy) <= 5529]) && [for p in [aws_iam_policy.audit_evidence_2[0], aws_iam_policy.audit_evidence_read_2[0]] : length(one(jsondecode(p.policy).Statement).Resource)] == [32, 32]
+    error_message = "Config と GuardDuty が各16件のとき、audit-evidence の boundary が上限の 90%（5,529 文字）を超えているか、長さを測る alarm の専用の頁が 32 の ARN を持っていません。"
   }
 
-  # 長さは完全な OIDC provider の ARN を共有の Deny に持つ文書で測る（短い mock の ARN では 5,529 文字の検査が緩む）。
+  # audit-evidence の2つの boundary は共有の Deny を持たず、Allow のどの文も、apply の role の共有の Deny（Sid の無い Deny）の
+  # どの文とも、Action と Resource の両方では交わらない（決定15）。Action は glob を大文字・小文字を区別せずに当て、NotAction は
+  # 列挙の外の Action を重なりとみなす。Resource は一方が wildcard を持たなければ他方の glob を当て、両方が持てば最初の
+  # wildcard の前までの前方一致を重なりとみなす（重なりを見落とさない側に倒す）。Condition は見ない。
   assert {
-    condition     = alltrue([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : contains(one([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Resource if st.Effect == "Deny" && try(st.Action, "") == "*"]), "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com")])
-    error_message = "長さを測る audit-evidence の boundary の共有の Deny が、完全な OIDC provider の ARN を持っていません。"
+    condition = (
+      [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st.Effect]] == [for k in range(2) : ["Allow", "Allow", "Allow", "Allow"]] &&
+      length([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")]) == 6 &&
+      # 照合が空振りしないよう、Allow は具体名の Action と ARN の Resource を持ち、Deny は Action か NotAction のどちらか一方の key と
+      # Resource を持ち、その要素はどれも空白の無い印字可能な ASCII の文字列である。
+      alltrue(flatten([for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : length(flatten([try(a.Action, [])])) > 0 && length(flatten([try(a.Resource, [])])) > 0 && alltrue([for x in flatten([try(a.Action, [])]) : can(regex("^[a-z0-9-]+:[A-Za-z0-9]+$", x))]) && alltrue([for r in flatten([try(a.Resource, [])]) : can(regex("^arn:[a-z-]+:[a-z0-9-]+:", r))])]])) &&
+      alltrue([for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : contains(keys(d), "Resource") && contains(keys(d), "Action") != contains(keys(d), "NotAction") && length(flatten([try(d.Resource, [])])) > 0 && length(flatten([try(d.Action, d.NotAction, [])])) > 0 && alltrue([for x in flatten([try(d.Resource, []), try(d.Action, []), try(d.NotAction, [])]) : can(regex("^[!-~]+$", x))])]) &&
+      alltrue(flatten([
+        for k in ["audit-evidence-config", "audit-evidence-guardduty"] : [
+          for a in jsondecode(aws_iam_policy.boundary[k].policy).Statement : [
+            for d in [for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s if s.Effect == "Deny" && !contains(keys(s), "Sid")] : !(
+              anytrue([for x in flatten([a.Action]) : length(flatten([try(d.NotAction, [])])) > 0 ? !contains([for n in flatten([try(d.NotAction, [])]) : lower(n)], lower(x)) : anytrue([for q in flatten([try(d.Action, [])]) : can(regex(join("", ["^(?i)", replace(replace(replace(q, "/([.+^$()\\[\\]{}|\\\\])/", "\\$1"), "*", ".*"), "?", "."), "$"]), x))])]) &&
+              anytrue(flatten([for r in flatten([a.Resource]) : [for q in flatten([d.Resource]) : can(regex(join("", ["^", replace(replace(replace(q, "/([.+^$()\\[\\]{}|\\\\])/", "\\$1"), "*", ".*"), "?", "."), "$"]), r)) || can(regex(join("", ["^", replace(replace(replace(r, "/([.+^$()\\[\\]{}|\\\\])/", "\\$1"), "*", ".*"), "?", "."), "$"]), q)) || (can(regex("[*?]", r)) && can(regex("[*?]", q)) && (startswith(split("*", replace(r, "?", "*"))[0], split("*", replace(q, "?", "*"))[0]) || startswith(split("*", replace(q, "?", "*"))[0], split("*", replace(r, "?", "*"))[0])))]]))
+            )
+          ]
+        ]
+      ]))
+    )
+    error_message = "audit-evidence の boundary が Allow の4文だけでないか、apply の role の共有の Deny が6文でないか、照合する文の Action・Resource が空か wildcard を含むか、boundary の Allow のどれかが共有の Deny のどれかと Action と Resource の両方で重なりえます（決定15。重なるなら共有の Deny を boundary に戻すかを決め直す）。"
   }
 
   assert {
     condition = (
-      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"] : "arn:aws:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-ap-southeast-2-an/AWSLogs/${a}/Config/*"] &&
-      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "888888888888"] : "arn:aws:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-ap-southeast-2-an/AWSLogs/${a}/GuardDuty/*"]
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for i in range(16) : join("", ["arn:aws:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-ap-southeast-2-an/AWSLogs/", format("%012d", 111111111100 + i), "/Config/*"])] &&
+      one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for i in range(16) : join("", ["arn:aws:s3:::abcdefghijklmnopqrstuvwxyz0123456-log-archive-audit-123456789012-ap-southeast-2-an/AWSLogs/", format("%012d", 222222222200 + i), "/GuardDuty/*"])]
     )
-    error_message = "Config と GuardDuty が各8件のとき、boundary の ReplicateToVault の Resource が、8件の ID の保管庫の完全な ARN になっていません。"
+    error_message = "Config と GuardDuty が各16件のとき、boundary の ReplicateToVault の Resource が、16件の ID の保管庫の完全な ARN になっていません。"
   }
 
   assert {
@@ -6370,8 +6410,8 @@ run "no_governance_in_log_archive" {
             if st.Effect == "Deny" && !contains(concat(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.workload.apply_only_denies, lookup(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.workload.env_only_apply_denies, var.env, [])), st.Sid)
           ],
         )],
-        # boundary は、すべての Deny。
-        [for b in values(aws_iam_policy.boundary) : [for st in jsondecode(b.policy).Statement : jsonencode(st) if st.Effect == "Deny"]],
+        # boundary は、すべての Deny。audit-evidence の2つは共有の Deny を持たない（決定15）ので、下の assert が見る。
+        [for k, b in aws_iam_policy.boundary : [for st in jsondecode(b.policy).Statement : jsonencode(st) if st.Effect == "Deny"] if !contains(["audit-evidence-config", "audit-evidence-guardduty"], k)],
         ) : sort(got) == sort([for st in [
           {
             Effect = "Deny"
@@ -6397,7 +6437,16 @@ run "no_governance_in_log_archive" {
           { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
       ] : jsonencode(st)])
     ])
-    error_message = "log-archive の apply の role か boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+    error_message = "log-archive の apply の role か、audit-evidence の2つを除く boundary の共有の Deny が、決定5 から定めた期待値（6文、Sid なし、重複なし）と一致しません。"
+  }
+
+  # audit-evidence の2つの boundary は Deny を持たない（決定15）。ほかの boundary は共有の Deny を持つ。
+  assert {
+    condition = (
+      [for k in ["audit-evidence-config", "audit-evidence-guardduty"] : length([for st in jsondecode(aws_iam_policy.boundary[k].policy).Statement : st if st.Effect != "Allow"])] == [0, 0] &&
+      length([for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"]) == 6
+    )
+    error_message = "log-archive の audit-evidence の boundary が Allow でない文を持つか、ops-notification の boundary が共有の Deny の6文を持っていません。"
   }
 
   # 共有の Deny の照合で除く apply の role だけの Deny は、Sid が重複せず、boundary の削除と lockout の迂回の文が期待値どおりである。
@@ -6814,8 +6863,8 @@ run "audit_evidence_in_log_archive" {
     error_message = "log-archive の boundary の名前と出力が、audit-evidence の Config 用・GuardDuty 用と ops-notification の3つになっていません（旧い audit-evidence の boundary を作らない。決定15）。"
   }
 
-  # Config 用と GuardDuty 用の boundary は、その組の受けの Bucket と保管庫の接頭辞の3文と、S3 を経た鍵の利用と、共有の Deny を持つ
-  # （決定15）。
+  # Config 用と GuardDuty 用の boundary は、その組の受けの Bucket と保管庫の接頭辞の3文と、S3 を経た鍵の利用だけを持ち、共有の Deny
+  # を持たない（決定15）。
   assert {
     condition = (
       jsondecode(aws_iam_policy.boundary["audit-evidence-config"].policy).Statement == concat(
@@ -6831,7 +6880,6 @@ run "audit_evidence_in_log_archive" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
       ) &&
       jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
         [
@@ -6846,10 +6894,9 @@ run "audit_evidence_in_log_archive" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [for st in jsondecode(aws_iam_policy.boundary["ops-notification"].policy).Statement : st if st.Effect == "Deny"],
       )
     )
-    error_message = "log-archive の Config 用か GuardDuty 用の boundary が、その組の受けの Bucket・受けの object・保管庫の接頭辞の3文と、S3 を経た鍵の利用と、共有の Deny になっていません。"
+    error_message = "log-archive の Config 用か GuardDuty 用の boundary が、その組の受けの Bucket・受けの object・保管庫の接頭辞の3文と、S3 を経た鍵の利用だけになっていません。"
   }
 
   # 2つの boundary の Allow の照合（決定15）。許す key は期待する文の1つにだけ当たり、対象の外の Action と Resource の組（別の
@@ -7019,30 +7066,6 @@ run "audit_evidence_config_sources_only" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [
-          {
-            Effect = "Deny"
-            Action = "*"
-            Resource = [
-              "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
-              "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
-              aws_iam_openid_connect_provider.github.arn,
-              "${var.state_bucket_arn}/identity/terraform.tfstate",
-              "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
-              var.plan_output_bucket_arn,
-              "${var.plan_output_bucket_arn}/*",
-              var.apply_output_bucket_arn,
-              "arn:aws:iam::123456789012:group/break-glass/*",
-              "arn:aws:iam::123456789012:role/break-glass/*",
-              "arn:aws:iam::123456789012:user/break-glass/*",
-            ]
-          },
-          { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-          { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-          { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
-          { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-          { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
-        ],
       ) &&
       jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
         [
@@ -7054,33 +7077,9 @@ run "audit_evidence_config_sources_only" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [
-          {
-            Effect = "Deny"
-            Action = "*"
-            Resource = [
-              "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
-              "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
-              aws_iam_openid_connect_provider.github.arn,
-              "${var.state_bucket_arn}/identity/terraform.tfstate",
-              "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
-              var.plan_output_bucket_arn,
-              "${var.plan_output_bucket_arn}/*",
-              var.apply_output_bucket_arn,
-              "arn:aws:iam::123456789012:group/break-glass/*",
-              "arn:aws:iam::123456789012:role/break-glass/*",
-              "arn:aws:iam::123456789012:user/break-glass/*",
-            ]
-          },
-          { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-          { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-          { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
-          { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-          { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
-        ],
       )
     )
-    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用と、決定5 の共有の Deny の6文になっていません。"
+    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用だけになっていません（共有の Deny を持たない。決定15）。"
   }
 }
 
@@ -7110,30 +7109,6 @@ run "audit_evidence_guardduty_source_only" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [
-          {
-            Effect = "Deny"
-            Action = "*"
-            Resource = [
-              "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
-              "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
-              aws_iam_openid_connect_provider.github.arn,
-              "${var.state_bucket_arn}/identity/terraform.tfstate",
-              "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
-              var.plan_output_bucket_arn,
-              "${var.plan_output_bucket_arn}/*",
-              var.apply_output_bucket_arn,
-              "arn:aws:iam::123456789012:group/break-glass/*",
-              "arn:aws:iam::123456789012:role/break-glass/*",
-              "arn:aws:iam::123456789012:user/break-glass/*",
-            ]
-          },
-          { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-          { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-          { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
-          { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-          { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
-        ],
       ) &&
       jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
         [
@@ -7148,33 +7123,9 @@ run "audit_evidence_guardduty_source_only" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [
-          {
-            Effect = "Deny"
-            Action = "*"
-            Resource = [
-              "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
-              "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
-              aws_iam_openid_connect_provider.github.arn,
-              "${var.state_bucket_arn}/identity/terraform.tfstate",
-              "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
-              var.plan_output_bucket_arn,
-              "${var.plan_output_bucket_arn}/*",
-              var.apply_output_bucket_arn,
-              "arn:aws:iam::123456789012:group/break-glass/*",
-              "arn:aws:iam::123456789012:role/break-glass/*",
-              "arn:aws:iam::123456789012:user/break-glass/*",
-            ]
-          },
-          { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-          { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-          { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
-          { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-          { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
-        ],
       )
     )
-    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用と、決定5 の共有の Deny の6文になっていません。"
+    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用だけになっていません（共有の Deny を持たない。決定15）。"
   }
 }
 
@@ -7204,30 +7155,6 @@ run "audit_evidence_without_sources" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [
-          {
-            Effect = "Deny"
-            Action = "*"
-            Resource = [
-              "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
-              "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
-              aws_iam_openid_connect_provider.github.arn,
-              "${var.state_bucket_arn}/identity/terraform.tfstate",
-              "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
-              var.plan_output_bucket_arn,
-              "${var.plan_output_bucket_arn}/*",
-              var.apply_output_bucket_arn,
-              "arn:aws:iam::123456789012:group/break-glass/*",
-              "arn:aws:iam::123456789012:role/break-glass/*",
-              "arn:aws:iam::123456789012:user/break-glass/*",
-            ]
-          },
-          { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-          { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-          { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
-          { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-          { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
-        ],
       ) &&
       jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement == concat(
         [
@@ -7239,53 +7166,29 @@ run "audit_evidence_without_sources" {
             Condition = { StringEquals = { "kms:ViaService" = ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"] } }
           },
         ],
-        [
-          {
-            Effect = "Deny"
-            Action = "*"
-            Resource = [
-              "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-*",
-              "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-*",
-              aws_iam_openid_connect_provider.github.arn,
-              "${var.state_bucket_arn}/identity/terraform.tfstate",
-              "${var.state_bucket_arn}/identity/terraform.tfstate.tflock",
-              var.plan_output_bucket_arn,
-              "${var.plan_output_bucket_arn}/*",
-              var.apply_output_bucket_arn,
-              "arn:aws:iam::123456789012:group/break-glass/*",
-              "arn:aws:iam::123456789012:role/break-glass/*",
-              "arn:aws:iam::123456789012:user/break-glass/*",
-            ]
-          },
-          { Effect = "Deny", NotAction = ["s3:GetEncryptionConfiguration", "s3:ListBucket"], Resource = var.state_bucket_arn },
-          { Effect = "Deny", Action = "s3:DeleteObjectVersion", Resource = "${var.state_bucket_arn}/*" },
-          { Effect = "Deny", NotAction = ["s3:PutObject"], Resource = "${var.apply_output_bucket_arn}/*" },
-          { Effect = "Deny", Action = var.expected_state_key_admin_actions, Resource = [var.state_key_arn, var.output_key_arn] },
-          { Effect = "Deny", Action = var.expected_member_governance_actions, Resource = "*" },
-        ],
       )
     )
-    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用と、決定5 の共有の Deny の6文になっていません。"
+    error_message = "送信元の入力に対して、Config 用か GuardDuty 用の boundary の文書が、送信元のある組の3文と、S3 を経た鍵の利用だけになっていません（共有の Deny を持たない。決定15）。"
   }
 }
 
 # GuardDuty の finding の所属アカウントを外す途中（deployment-identity/ADR-0201 決定15、docs/setup/audit-evidence.md の 6）。
-# workload root が先に外した ID（888888888888）を identity root が保持する間は、上限の8件の集合のまま boundary にその ARN が残る。
+# workload root が先に外した ID（888888888888）を identity root が保持する間は、上限の16件の集合のまま boundary にその ARN が残る。
 run "audit_evidence_guardduty_retiring_at_cap" {
   command = apply
 
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888"] }
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["100000000001", "100000000002", "100000000003", "100000000004", "100000000005", "100000000006", "100000000007", "100000000008", "111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
   }
 
   assert {
-    condition     = one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888"] : "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/${a}/GuardDuty/*"]
-    error_message = "identity root が保持する退役中の ID を含む8件の集合で、GuardDuty の boundary の ReplicateToVault が、workload root の7件とその ID の完全な ARN になっていません。"
+    condition     = one([for st in jsondecode(aws_iam_policy.boundary["audit-evidence-guardduty"].policy).Statement : st.Resource if try(st.Sid, "") == "ReplicateToVault"]) == [for a in ["100000000001", "100000000002", "100000000003", "100000000004", "100000000005", "100000000006", "100000000007", "100000000008", "111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777", "888888888888"] : "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an/AWSLogs/${a}/GuardDuty/*"]
+    error_message = "identity root が保持する退役中の ID を含む16件の集合で、GuardDuty の boundary の ReplicateToVault が、workload root の15件とその ID の完全な ARN になっていません。"
   }
 }
 
@@ -7296,7 +7199,7 @@ run "audit_evidence_guardduty_retired_from_identity" {
   variables {
     name_prefix                  = "tabp-log-archive"
     env                          = "log-archive"
-    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777"] }
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["100000000001", "100000000002", "100000000003", "100000000004", "100000000005", "100000000006", "100000000007", "100000000008", "111111111111", "123456789012", "222222222222", "333333333333", "444444444444", "555555555555", "777777777777"] }
     bootstrap_read_role          = null
     bootstrap_member_account_ids = {}
     break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
@@ -10781,6 +10684,56 @@ run "rejects_boundary_over_policy_size" {
   }
 
   expect_failures = [aws_iam_policy.boundary["audit-evidence-config"]]
+}
+
+# audit-evidence の2つの boundary は共有の Deny を持たないので、その受けの Bucket か保管庫と同じ名前の state・plan の出力・apply の
+# 出力の Bucket は、boundary の作成の前の precondition が止める（deployment-identity/ADR-0201 決定15）。
+run "rejects_audit_evidence_bucket_as_state_bucket" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["222222222222"] }
+    state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [aws_iam_policy.boundary["audit-evidence-config"], aws_iam_policy.boundary["audit-evidence-guardduty"]]
+}
+
+run "rejects_audit_evidence_bucket_as_plan_output_bucket" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["222222222222"] }
+    plan_output_bucket_arn       = "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [aws_iam_policy.boundary["audit-evidence-config"], aws_iam_policy.boundary["audit-evidence-guardduty"]]
+}
+
+run "rejects_audit_evidence_bucket_as_apply_output_bucket" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["222222222222"] }
+    apply_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [aws_iam_policy.boundary["audit-evidence-config"], aws_iam_policy.boundary["audit-evidence-guardduty"]]
 }
 
 # 決定4。OU・policy の ARN が無ければ、その読み取りの文を置かない。アカウントの文は管理アカウントだけを置く。

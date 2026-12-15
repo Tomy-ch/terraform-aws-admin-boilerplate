@@ -711,14 +711,16 @@
             "roles": [
               "cfg-replication",
               "cfg-batch-replication"
-            ]
+            ],
+            "shared_deny": false
           },
           "audit-evidence-guardduty": {
             "usecase": "audit-evidence",
             "roles": [
               "gd-replication",
               "gd-batch-replication"
-            ]
+            ],
+            "shared_deny": false
           }
         },
         "usecases": {

@@ -1399,6 +1399,93 @@ test_violation_audit_pairs_keep_old_boundary_after_removal if {
 	startswith(m, "[PLAN-AWP-02]")
 }
 
+# 共有の Deny を持たない boundary（boundary_usecases の shared_deny。deployment-identity/ADR-0201 決定15）は、Deny が無いことを求める。
+unshared_decl := json.patch(split_decl, [
+	{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": false},
+	{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-guardduty/shared_deny", "value": false},
+])
+
+unshared_boundaries(cfg_statements, gd_statements) := [
+	res("aws_iam_policy", audit_cfg_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-config", "arn": audit_cfg_boundary_arn, "policy": json.marshal({"Statement": cfg_statements})}),
+	res("aws_iam_policy", audit_gd_boundary_address, {"name": "tabp-admin-ci-boundary-audit-evidence-guardduty", "arn": audit_gd_boundary_arn, "policy": json.marshal({"Statement": gd_statements})}),
+]
+
+unshared_messages(cfg_statements, gd_statements, d) := audit_messages_for(array.concat(audit_world(split_audit_evidence), unshared_boundaries(cfg_statements, gd_statements)), d)
+
+unshared_kept(address) := sprintf("[PLAN-AWP-05] p.json: %s は共有の Deny を持たない boundary", [address])
+
+unshared_lacks(address) := sprintf("[PLAN-AWP-05] p.json: %s の Deny が、apply の role", [address])
+
+test_pass_audit_pairs_without_shared_deny if {
+	count(unshared_messages(audit_boundary_allow, audit_boundary_allow, unshared_decl)) == 0
+}
+
+# 宣言した boundary は、共有の Deny の全部でも1文でも、共有でない独自の Deny でも、Deny を持てばその boundary だけが落ちる。
+own_deny := {"Effect": "Deny", "Action": "s3:DeleteBucket", "Resource": "*"}
+
+test_violation_audit_pair_without_shared_deny_keeps_deny if {
+	every extra in [bootstrap_denies, [bootstrap_denies[0]], [own_deny]] {
+		cfg := unshared_messages(array.concat(audit_boundary_allow, extra), audit_boundary_allow, unshared_decl)
+		fixture.has(unshared_kept(audit_cfg_boundary_address), cfg)
+		not fixture.has(unshared_kept(audit_gd_boundary_address), cfg)
+		gd := unshared_messages(audit_boundary_allow, array.concat(audit_boundary_allow, extra), unshared_decl)
+		fixture.has(unshared_kept(audit_gd_boundary_address), gd)
+		not fixture.has(unshared_kept(audit_cfg_boundary_address), gd)
+	}
+}
+
+# 片方の宣言だけを外すと、その boundary だけが今までどおり共有の Deny を求められて落ちる（片方の宣言で両方を免除しない）。
+test_violation_audit_pair_without_declaration_lacks_deny if {
+	every c in [
+		{"remove": "audit-evidence-config", "fails": audit_cfg_boundary_address, "passes": audit_gd_boundary_address},
+		{"remove": "audit-evidence-guardduty", "fails": audit_gd_boundary_address, "passes": audit_cfg_boundary_address},
+	] {
+		d := json.patch(unshared_decl, [{"op": "remove", "path": sprintf("/workload/boundary_usecases/%s/shared_deny", [c.remove])}])
+		msgs := unshared_messages(audit_boundary_allow, audit_boundary_allow, d)
+		fixture.has(unshared_lacks(c.fails), msgs)
+		not fixture.has(unshared_lacks(c.passes), msgs)
+	}
+}
+
+# shared_deny は false だけを書ける。
+test_violation_boundary_usecases_shared_deny_malformed if {
+	every v in [true, "false", null] {
+		fixture.has(malformed, messages_for(valid_world, json.patch(split_decl, [{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": v}])))
+	}
+}
+
+# shared_deny は audit-evidence の2つの boundary にだけ書ける。ほかの key、ほかの usecase の組、key と違う address は、それぞれ1つだけ
+# 外しても形の誤り。
+test_violation_shared_deny_outside_audit_evidence if {
+	every patch in [
+		# 決定15 の2つの外の key（usecase と address は合っている）。
+		[
+			{"op": "add", "path": "/workload/boundaries/audit-evidence-other", "value": sprintf("%saws_iam_policy.boundary[\"audit-evidence-other\"]", [g])},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-other", "value": {"usecase": "audit-evidence", "roles": ["other"], "shared_deny": false}},
+		],
+		# 決定15 の key でも、ほかの usecase の組。
+		[{"op": "replace", "path": "/workload/boundary_usecases/audit-evidence-config", "value": {"usecase": "ops-notification", "roles": ["cfg-replication"], "shared_deny": false}}],
+		# Config と GuardDuty の address を入れ替える（key に対応する address だけを受ける）。
+		[
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": audit_gd_boundary_address},
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-guardduty", "value": audit_cfg_boundary_address},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": false},
+		],
+		[
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": audit_gd_boundary_address},
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-guardduty", "value": audit_cfg_boundary_address},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-guardduty/shared_deny", "value": false},
+		],
+		# 決定15 の key でも、address がほかの boundary。
+		[
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": boundary_address},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": false},
+		],
+	] {
+		fixture.has(malformed, messages_for(valid_world, json.patch(split_decl, patch)))
+	}
+}
+
 test_violation_boundary_usecases_malformed if {
 	every patch in [
 		[{"op": "add", "path": "/workload/boundary_usecases", "value": []}],
