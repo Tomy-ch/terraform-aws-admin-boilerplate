@@ -29,8 +29,14 @@ func retireFiles() map[string]string {
 	return files
 }
 
+const retireKeyARN = "arn:aws:kms:us-east-1:111111111111:key/k1"
+
 func retireKeyJSON(state, manager string) awsResult {
-	return ok(`{"KeyMetadata":{"KeyId":"k1","KeyState":"` + state + `","KeyManager":"` + manager + `"}}`)
+	return ok(`{"KeyMetadata":{"KeyId":"k1","Arn":"` + retireKeyARN + `","KeyState":"` + state + `","KeyManager":"` + manager + `"}}`)
+}
+
+func retireTopicJSON(key string) awsResult {
+	return ok(`{"Attributes":{"TopicArn":"` + opsUSTopicARN + `","KmsMasterKeyId":"` + key + `"}}`)
 }
 
 // retireWorld は、CI の apply が済み（schedule group が無く、Chatbot は provider の region の Topic だけを購読する）、
@@ -42,14 +48,16 @@ func retireWorld(t *testing.T, over map[string]awsResult) *fakeAWS {
 	cfg.SnsTopicArns = []string{opsTopicARN}
 
 	m := map[string]awsResult{
-		retireGetHome:  topicAttributes(opsTopicARN),
-		retireGetGroup: fail(t, "An error occurred (ResourceNotFoundException) when calling the GetScheduleGroup operation"),
-		describeChats:  chatsJSON(cfg),
-		retireGetTopic: topicAttributes(opsUSTopicARN),
-		retireDescribe: retireKeyJSON("Enabled", "CUSTOMER"),
-		retireDelTopic: ok("{}"),
-		retireSchedule: ok(`{"KeyId":"k1"}`),
-		retireDelAlias: ok(""),
+		retireGetHome:   topicAttributes(opsTopicARN),
+		retireGetGroup:  fail(t, "An error occurred (ResourceNotFoundException) when calling the GetScheduleGroup operation"),
+		describeChats:   chatsJSON(cfg),
+		retireGetTopic:  retireTopicJSON(retireKeyARN),
+		describeOrg:     ok(`{"Organization":{"Id":"` + auditOrgID + `","MasterAccountId":"` + auditAdmin + `"}}`),
+		accountIDsParam: accountIDsOf(t, `{"dev":"111111111111","stg":"222222222222"}`),
+		retireDescribe:  retireKeyJSON("Enabled", "CUSTOMER"),
+		retireDelTopic:  ok("{}"),
+		retireSchedule:  ok(`{"KeyId":"k1"}`),
+		retireDelAlias:  ok(""),
 	}
 	maps.Copy(m, callerResult("111111111111", retireCaller))
 	maps.Copy(m, over)
@@ -80,7 +88,7 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		assert.Empty(t, f.writes())
 		assert.Contains(t, out.String(), "  Topic tabp-dev-ops-notification-us-east-1: 在る\n")
 		assert.Contains(t, out.String(), "  alias "+retireAlias+": 在る\n")
-		assert.Contains(t, out.String(), "  鍵（alias の参照先）: 状態 Enabled\n")
+		assert.Contains(t, out.String(), "  鍵（Topic の暗号化の鍵）: 状態 Enabled\n")
 		assert.Contains(t, out.String(), "書きません")
 	})
 
@@ -91,13 +99,72 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		term, out := tty("tabp\n")
 		require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term))
 		assert.Equal(t, []string{retireDelTopic, retireSchedule, retireDelAlias}, f.writes())
-		assert.Contains(t, out.String(), "✅ env dev の us-east-1 の Topic と alias を消し、鍵の削除を予約しました")
+		assert.Contains(t, out.String(), "✅ env dev の us-east-1 の Topic・alias・鍵の削除の予約を済ませました")
 
 		for _, c := range f.calls {
 			if op(c) == "sns delete-topic" || op(c) == "kms schedule-key-deletion" || op(c) == "kms delete-alias" {
 				assert.Equal(t, "us-east-1", lastRegion(c))
 			}
 		}
+	})
+
+	t.Run("alias が無ければ、Topic の暗号化の鍵を引いて予約し、alias を消さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := retireWorld(t, map[string]awsResult{
+			retireDescribe: fail(t, retireNotFoundKM),
+			"kms describe-key --key-id " + retireKeyARN: retireKeyJSON("Enabled", "CUSTOMER"),
+		})
+		term, _ := tty("tabp\n")
+		require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term))
+		assert.Equal(t, []string{retireDelTopic, retireSchedule}, f.writes())
+	})
+
+	t.Run("alias が Topic の暗号化の鍵と別の鍵を指せば errPrecondition で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := retireWorld(t, map[string]awsResult{retireGetTopic: retireTopicJSON("arn:aws:kms:us-east-1:111111111111:key/other")})
+		term, _ := tty("tabp\n")
+		require.ErrorIs(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term), errPrecondition)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("Topic の応答に鍵の ARN が無ければ errAWSResponse で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		f := retireWorld(t, map[string]awsResult{retireGetTopic: topicAttributes(opsUSTopicARN)})
+		term, _ := tty("tabp\n")
+		require.ErrorIs(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term), errAWSResponse)
+		assert.Empty(t, f.writes())
+	})
+
+	t.Run("資格情報のアカウントが組織の env のアカウントでなければ errPrecondition で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		for name, ids := range map[string]string{
+			"別の env のアカウント": `{"dev":"222222222222","stg":"111111111111"}`,
+			"env が一覧に無い":    `{"stg":"111111111111"}`,
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+
+				f := retireWorld(t, map[string]awsResult{accountIDsParam: accountIDsOf(t, ids)})
+				term, _ := tty("tabp\n")
+				require.ErrorIs(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term), errPrecondition)
+				assert.Empty(t, f.writes())
+			})
+		}
+	})
+
+	t.Run("Chatbot の構成の SnsTopicArns が無ければ errAWSResponse で書かない", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := testChatConfig()
+		cfg.SnsTopicArns = nil
+		f := retireWorld(t, map[string]awsResult{describeChats: chatsJSON(cfg)})
+		term, _ := tty("tabp\n")
+		require.ErrorIs(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term), errAWSResponse)
+		assert.Empty(t, f.writes())
 	})
 
 	t.Run("鍵が削除の待ちなら予約を書かず、残りだけを消す", func(t *testing.T) {

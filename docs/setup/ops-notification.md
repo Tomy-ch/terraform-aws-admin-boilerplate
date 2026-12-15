@@ -95,7 +95,7 @@ us-east-1 の Topic・鍵・心拍は、us-east-1 にしか出ない metric の 
    入口は、アカウントごとに次を確かめてから、us-east-1 の Topic と alias の有無と、鍵の状態を出す。どれかに外れれば、そのアカウントで止まる
    - env の root が us-east-1 の Topic を置かない（`notify_global_metric_alarms = false`）
    - 資格情報が、そのアカウントの `<project>-break-glass` の role のセッションである
-   - provider の region の Topic が在る（別のアカウントを見ていない）
+   - 資格情報のアカウントが、組織のメンバーアカウントの ID の一覧で env に当たるアカウントで、provider の region の Topic が在る
    - CI の apply が済んでいる（心拍の us-east-1 の schedule group が無く、Chatbot の構成が us-east-1 の Topic を購読していない）
-3. 出た対象を確かめてから、同じ入口に `APPLY=1` を付けて打つ。アカウントごとに project の名前の入力を求め、us-east-1 の Topic を消し、鍵の削除を 30 日の待ちで予約し、alias を消す。途中で止まれば、同じ入口をやり直す（alias を最後に消すので、やり直しが鍵を引ける）
+3. 出た対象を確かめてから、同じ入口に `APPLY=1` を付けて打つ。アカウントごとに project の名前の入力を求め、us-east-1 の Topic を消し、その Topic の暗号化の鍵の削除を 30 日の待ちで予約し、alias を消す。alias が Topic の鍵と別の鍵を指していれば、何も消さずに止まる。PROFILES の組に1つでも形の誤りがあれば、どのアカウントにも打たない。途中で止まれば、同じ入口をやり直す（alias を最後に消すので、やり直しが鍵を引ける）
 4. break-glass の role を使ったことを Pull Request に記録する。鍵は 30 日の後に消える。削除の待ちの間は課金されない

@@ -17,6 +17,7 @@ const (
 // retireKey は、alias から引いた us-east-1 の鍵。
 type retireKey struct {
 	id    string
+	arn   string
 	state string
 }
 
@@ -46,6 +47,10 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		return err
 	}
 
+	if err := requireEnvAccount(o, c, caller); err != nil {
+		return err
+	}
+
 	found, err := hasOpsTopic(o, c, caller, shape)
 	if err != nil {
 		return err
@@ -61,7 +66,7 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		return err
 	}
 
-	topic, err := usEast1TopicExists(c, topicARN)
+	topic, topicKey, err := usEast1Topic(c, topicARN)
 	if err != nil {
 		return err
 	}
@@ -73,15 +78,28 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		return err
 	}
 
+	// 予約する鍵は Topic の暗号化の鍵とする。alias が別の鍵を指していれば、どちらも消さずに止まる。
+	if topic && aliasFound && key.arn != topicKey {
+		return xerrors.Wrapf(errPrecondition, "alias %s の参照先が、Topic %s の暗号化の鍵ではありません。手で確かめます", alias, shape.usEast1Topic)
+	}
+
+	if topic && !aliasFound {
+		if key, err = usEast1KeyByID(c, topicKey); err != nil {
+			return err
+		}
+	}
+
+	keyFound := topic || aliasFound
+
 	fmt.Fprintf(t.out, "# env %s の us-east-1 の撤去の対象\n", o.env)
 	fmt.Fprintf(t.out, "  Topic %s: %s\n", shape.usEast1Topic, presence(topic))
 	fmt.Fprintf(t.out, "  alias %s: %s\n", alias, presence(aliasFound))
 
-	if aliasFound {
-		fmt.Fprintf(t.out, "  鍵（alias の参照先）: 状態 %s\n", key.state)
+	if keyFound {
+		fmt.Fprintf(t.out, "  鍵（Topic の暗号化の鍵）: 状態 %s\n", key.state)
 	}
 
-	schedule := aliasFound && key.state != "PendingDeletion"
+	schedule := keyFound && key.state != "PendingDeletion"
 
 	if !topic && !aliasFound {
 		fmt.Fprintln(t.out, "✅ Topic と alias はありません。書きません（鍵の削除の予約は済んでいるか、別の経路で消えています）")
@@ -95,7 +113,7 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		return nil
 	}
 
-	fmt.Fprintf(t.out, "Topic を消し、鍵の削除を %s 日の待ちで予約し、alias を消します\n", keyPendingWindowDays)
+	fmt.Fprintf(t.out, "在るものについて、Topic を消し、鍵の削除を %s 日の待ちで予約し、alias を消します\n", keyPendingWindowDays)
 
 	if err := t.confirm(o.project); err != nil {
 		return err
@@ -120,7 +138,7 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		}
 	}
 
-	fmt.Fprintf(t.out, "✅ env %s の us-east-1 の Topic と alias を消し、鍵の削除を予約しました\n", o.env)
+	fmt.Fprintf(t.out, "✅ env %s の us-east-1 の Topic・alias・鍵の削除の予約を済ませました\n", o.env)
 
 	return nil
 }
@@ -150,6 +168,26 @@ func requireBreakGlass(o options, c *client, caller auditCaller) error {
 	return nil
 }
 
+// requireEnvAccount は、資格情報のアカウントが、組織の管理アカウントが共有するメンバーアカウントの ID の parameter で env に
+// 当たるアカウントであることを求める（同じ組織の別の env の profile を渡す誤りを止める）。
+func requireEnvAccount(o options, c *client, caller auditCaller) error {
+	org, err := readOrgIdentity(c)
+	if err != nil {
+		return err
+	}
+
+	ids, err := readAccountIDs(c, caller.partition, o.project, org.management)
+	if err != nil {
+		return err
+	}
+
+	if ids[o.env] != caller.account {
+		return xerrors.Wrapf(errPrecondition, "資格情報のアカウントが、組織の env %s のアカウントではありません", o.env)
+	}
+
+	return nil
+}
+
 // requireApplied は、CI の apply が済んだことを、同じ apply が消す心拍の us-east-1 の schedule group が無いことと、Chatbot の
 // 構成が us-east-1 の Topic を購読していないことで確かめる。
 func requireApplied(c *client, shape opsShape, topicARN string) error {
@@ -171,6 +209,10 @@ func requireApplied(c *client, shape opsShape, topicARN string) error {
 		return err
 	}
 
+	if cfg.SnsTopicArns == nil {
+		return xerrors.Wrapf(errAWSResponse, "chatbot describe-slack-channel-configurations: 構成 %s の SnsTopicArns がありません", shape.chat)
+	}
+
 	for _, arn := range cfg.SnsTopicArns {
 		if arn == topicARN {
 			return xerrors.Wrapf(errPrecondition, "Chatbot の構成 %s が us-east-1 の Topic を購読しています。CI の apply が済んでから打ちます", shape.chat)
@@ -180,36 +222,60 @@ func requireApplied(c *client, shape opsShape, topicARN string) error {
 	return nil
 }
 
-func usEast1TopicExists(c *client, arn string) (bool, error) {
+// usEast1Topic は、Topic が在るかと、その暗号化の鍵（KmsMasterKeyId。Terraform は鍵の ARN を書く）を読む。
+func usEast1Topic(c *client, arn string) (bool, string, error) {
 	var resp struct {
 		Attributes struct {
-			TopicArn string `json:"TopicArn"`
+			TopicArn       string `json:"TopicArn"`
+			KmsMasterKeyID string `json:"KmsMasterKeyId"`
 		} `json:"Attributes"`
 	}
 
 	found, err := c.readOptionalIn(usEast1Region, topicNotFound, &resp, "sns", "get-topic-attributes", "--topic-arn", arn)
 	if err != nil {
-		return false, quietAWS("sns get-topic-attributes", err)
+		return false, "", quietAWS("sns get-topic-attributes", err)
 	}
 
-	if found && resp.Attributes.TopicArn != arn {
-		return false, xerrors.Wrap(errAWSResponse, "sns get-topic-attributes: TopicArn が、求めた Topic のものではありません")
+	if !found {
+		return false, "", nil
 	}
 
-	return found, nil
+	if resp.Attributes.TopicArn != arn || !strings.HasPrefix(resp.Attributes.KmsMasterKeyID, "arn:") {
+		return false, "", xerrors.Wrap(errAWSResponse, "sns get-topic-attributes: TopicArn か、鍵の ARN の KmsMasterKeyId を読めません")
+	}
+
+	return true, resp.Attributes.KmsMasterKeyID, nil
 }
 
-// usEast1Key は、alias の参照先の鍵を引く。alias が無ければ false。customer managed でない鍵は errAWSResponse。
+// usEast1Key は、alias の参照先の鍵を引く。alias が無ければ false。
 func usEast1Key(c *client, alias string) (retireKey, bool, error) {
+	return describeRetireKey(c, alias, true)
+}
+
+// usEast1KeyByID は、Topic の暗号化の鍵を引く。無ければ errAWSResponse。
+func usEast1KeyByID(c *client, id string) (retireKey, error) {
+	key, _, err := describeRetireKey(c, id, false)
+
+	return key, err
+}
+
+// describeRetireKey は、鍵を読む。optional なら NotFound を「無い」とする。customer managed でない鍵は errAWSResponse。
+func describeRetireKey(c *client, id string, optional bool) (retireKey, bool, error) {
 	var resp struct {
 		KeyMetadata struct {
 			KeyID      string `json:"KeyId"`
+			Arn        string `json:"Arn"`
 			KeyState   string `json:"KeyState"`
 			KeyManager string `json:"KeyManager"`
 		} `json:"KeyMetadata"`
 	}
 
-	found, err := c.readOptionalIn(usEast1Region, kmsNotFound, &resp, "kms", "describe-key", "--key-id", alias)
+	notFound := kmsNotFound
+	if !optional {
+		notFound = "\x00"
+	}
+
+	found, err := c.readOptionalIn(usEast1Region, notFound, &resp, "kms", "describe-key", "--key-id", id)
 	if err != nil {
 		return retireKey{}, false, quietAWS("kms describe-key", err)
 	}
@@ -219,9 +285,9 @@ func usEast1Key(c *client, alias string) (retireKey, bool, error) {
 	}
 
 	m := resp.KeyMetadata
-	if m.KeyID == "" || m.KeyState == "" || m.KeyManager != "CUSTOMER" {
-		return retireKey{}, false, xerrors.Wrap(errAWSResponse, "kms describe-key: "+alias+" の参照先が、customer managed の鍵として読めません")
+	if m.KeyID == "" || m.Arn == "" || m.KeyState == "" || m.KeyManager != "CUSTOMER" {
+		return retireKey{}, false, xerrors.Wrap(errAWSResponse, "kms describe-key: "+id+" が、customer managed の鍵として読めません")
 	}
 
-	return retireKey{id: m.KeyID, state: m.KeyState}, true, nil
+	return retireKey{id: m.KeyID, arn: m.Arn, state: m.KeyState}, true, nil
 }

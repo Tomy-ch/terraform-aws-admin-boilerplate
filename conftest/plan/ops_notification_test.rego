@@ -654,3 +654,16 @@ test_violation_unplaced_call_with_two_topic_shapes if {
 	statements := [object.union(off_read_statements[0], {"Resource": ["arn:aws:cloudwatch:ap-northeast-1:123456789012:alarm:*", "arn:aws:cloudwatch:us-east-1:123456789012:alarm:*"]}), off_read_statements[1]]
 	fixture.has("[PLAN-NOTIFY-07] module.ops_notification_without_global_alarms.module.chat.aws_iam_policy.read の alarm を読む文の Resource", messages_both(base, off_with_after("chat_policy", {"policy": doc(statements)})))
 }
+
+# 置く条件を持つ前の呼び出しの構成物は、forget のほかの操作で残れば落ちる（no-op の残りを含む）。
+test_violation_retired_module_resource_not_forgotten if {
+	every pair in [[m, ["no-op"]], [m_off, ["no-op"]], [m_off, ["delete"]]] {
+		stray := {"address": sprintf("%smodule.us_east_1_topic.aws_kms_alias.this", [pair[0]]), "type": "aws_kms_alias", "change": {"actions": pair[1], "after": {"name": "alias/x"}, "after_unknown": {}}}
+		fixture.has(sprintf("[PLAN-NOTIFY-00] %smodule.us_east_1_topic.aws_kms_alias.this が ", [pair[0]]), messages_both(object.union(base, {"stray": stray}), off))
+	}
+}
+
+test_pass_retired_module_resource_forgotten if {
+	stray := {"address": "module.ops_notification_without_global_alarms.module.us_east_1_topic.aws_kms_key.this", "type": "aws_kms_key", "change": {"actions": ["forget"], "after": null, "after_unknown": {}}}
+	count(messages_both(base, object.union(off, {"stray": stray}))) == 0
+}
