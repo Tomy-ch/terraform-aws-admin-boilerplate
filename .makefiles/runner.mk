@@ -52,7 +52,7 @@ RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
 ## GitHub の API を引く道具の起動。token は起動する道具にだけ渡し、go build からは外す。
-RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
+RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	(unset GITHUB_TOKEN GH_TOKEN; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
 	GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}" exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
