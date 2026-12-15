@@ -14,8 +14,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"unicode/utf8"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -1034,6 +1036,92 @@ func Test_output(t *testing.T) {
 	var code exitCoder
 	require.True(t, xerrors.As(err, &code), "終了コードを運ぶ")
 	assert.NotZero(t, code.ExitCode())
+}
+
+func Test_commandOutput(t *testing.T) {
+	t.Parallel()
+
+	// 出力の文は環境変数で渡す。失敗の文はコマンドの引数を含むので、引数に書けば検査が自分の引数に当たる。
+	sh := func(stdout, stderr string, code int) *exec.Cmd {
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `printf %s "$OUT"; printf %s "$ERR" >&2; exit "$CODE"`)
+		cmd.Env = append(os.Environ(), "OUT="+stdout, "ERR="+stderr, "CODE="+strconv.Itoa(code))
+		return cmd
+	}
+	t.Run("成功すれば標準出力を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := commandOutput(sh("out\n", "noise\n", 0))
+		require.NoError(t, err)
+		assert.Equal(t, "out\n", got)
+	})
+	t.Run("失敗すれば stderr を文に載せ、終了コードを残す", func(t *testing.T) {
+		t.Parallel()
+		_, err := commandOutput(sh("stdout-text\n", "fatal: boom\n", 3))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "（fatal: boom）: exit status 3")
+		assert.NotContains(t, err.Error(), "stdout-text")
+		var code exitCoder
+		require.True(t, xerrors.As(err, &code))
+		assert.Equal(t, 3, code.ExitCode())
+	})
+	t.Run("stderr が空なら括弧を足さない", func(t *testing.T) {
+		t.Parallel()
+		_, err := commandOutput(sh("", "", 1))
+		require.Error(t, err)
+		assert.NotContains(t, err.Error(), "（")
+	})
+	t.Run("gh は stderr の文を載せず、HTTP の状態だけを載せる", func(t *testing.T) {
+		t.Parallel()
+		cmd := sh("", "gh: Bad credentials ghs_secret (HTTP 401)\n", 1)
+		cmd.Args[0] = "gh"
+		_, err := commandOutput(cmd)
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "（"+publicdiag.Prefix+"status=401）")
+		assert.NotContains(t, err.Error(), "ghs_secret")
+		assert.NotContains(t, err.Error(), "Bad credentials")
+	})
+	t.Run("起動できなければ、その失敗を cause に残す", func(t *testing.T) {
+		t.Parallel()
+		_, err := commandOutput(exec.CommandContext(context.Background(), filepath.Join(t.TempDir(), "missing")))
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.NotContains(t, err.Error(), "（")
+	})
+}
+
+func Test_stderrDetail(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		name, stderr, want string
+	}{
+		"git の複数行は1行に寄せる":      {"git", "error: a\nfatal: b\n", "error: a / fatal: b"},
+		"行頭の :: も1行の途中へ寄せる":    {"git", "x\n::error::y\n", "x / ::error::y"},
+		"git の空白だけの stderr は空": {"git", " \n\t", ""},
+		"gh の HTTP の状態だけを出す":   {"gh", "gh: Not Found (HTTP 404)\n", publicdiag.Prefix + "status=404"},
+		"gh の状態が無ければ空":         {"gh", "gh: could not connect\n", ""},
+		"gh の状態が文法に当たらなければ空":   {"gh", "gh: odd (HTTP 999)\n", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, stderrDetail(c.name, []byte(c.stderr)))
+		})
+	}
+	t.Run("上限ちょうどは切らない", func(t *testing.T) {
+		t.Parallel()
+		in := strings.Repeat("a", stderrLimit)
+		assert.Equal(t, in, stderrDetail("git", []byte(in)))
+	})
+	t.Run("上限を1バイト超えれば末尾を残して切る", func(t *testing.T) {
+		t.Parallel()
+		in := "b" + strings.Repeat("a", stderrLimit)
+		assert.Equal(t, "…"+strings.Repeat("a", stderrLimit), stderrDetail("git", []byte(in)))
+	})
+	t.Run("切る位置が多バイト文字の途中なら、次の文字の頭から残す", func(t *testing.T) {
+		t.Parallel()
+		in := "あ" + strings.Repeat("a", stderrLimit-1)
+		got := stderrDetail("git", []byte(in))
+		assert.True(t, utf8.ValidString(got))
+		assert.Equal(t, "…"+strings.Repeat("a", stderrLimit-1), got)
+	})
 }
 
 func Test_decide(t *testing.T) {
