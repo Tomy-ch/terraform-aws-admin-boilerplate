@@ -125,12 +125,14 @@ conftest/hcl/                              @Tomy-ch
 scripts/infra-code-gate/                   @Tomy-ch
 scripts/hcl-input/                         @Tomy-ch
 scripts/hcl-tally/                         @Tomy-ch
+scripts/moved-check/                       @Tomy-ch
 scripts/provider-schema/                   @Tomy-ch
 scripts/lib/adrdoc/                        @Tomy-ch
 scripts/lib/atomicwrite/                   @Tomy-ch
 scripts/lib/conftestrule/                  @Tomy-ch
 scripts/lib/fakeexec/                      @Tomy-ch
 scripts/lib/gitenv/                        @Tomy-ch
+scripts/lib/gittree/                       @Tomy-ch
 scripts/lib/lintreport/                    @Tomy-ch
 scripts/lib/mdscan/                        @Tomy-ch
 scripts/lib/requiredchecks/                @Tomy-ch

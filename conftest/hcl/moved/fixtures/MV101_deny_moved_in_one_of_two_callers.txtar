@@ -1,0 +1,24 @@
+-- base/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- base/env/stg/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- base/usecases/u/main.tf --
+resource "aws_sqs_queue" "a" {}
+-- head/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+moved {
+  from = module.u.aws_sqs_queue.a
+  to   = module.u.aws_sqs_queue.b
+}
+-- head/env/stg/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- head/usecases/u/main.tf --
+resource "aws_sqs_queue" "b" {}

@@ -1,0 +1,16 @@
+-- base/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- base/usecases/u/main.tf --
+resource "aws_sqs_queue" "a" {
+  count = 1
+}
+-- head/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- head/usecases/u/main.tf --
+resource "aws_sqs_queue" "a" {
+  for_each = toset(["k"])
+}

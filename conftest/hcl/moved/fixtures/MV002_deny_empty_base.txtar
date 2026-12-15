@@ -1,0 +1,8 @@
+-- base/env/dev/main.tf --
+locals {
+  x = 1
+}
+-- head/env/dev/main.tf --
+locals {
+  x = 1
+}
