@@ -110,8 +110,23 @@ type harness struct {
 	fs  *replicatest.FakeFS
 }
 
+// callerKey と ciCaller は、検証の器の CI の role（-resident の project の検証の role）のセッションの sts get-caller-identity。
+const callerKey = "sts get-caller-identity"
+
+var ciCaller = replicatest.Result{Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s1","UserId":"AROA:s1"}`}
+
 func newHarness(t *testing.T, responses map[string]replicatest.Result, steps ...replicatest.TFStep) *harness {
 	t.Helper()
+
+	// 並列のケースが同じ map を渡すので、harness ごとに複製してから既定の応答を足す（呼び手の map を書き換えない）。
+	responses = maps.Clone(responses)
+	if responses == nil {
+		responses = map[string]replicatest.Result{}
+	}
+
+	if _, ok := responses[callerKey]; !ok {
+		responses[callerKey] = ciCaller
+	}
 
 	h := &harness{
 		aws: replicatest.NewFakeAWS(t, responses),
@@ -207,7 +222,7 @@ func destroyed(t *testing.T) map[string]replicatest.Result {
 
 	r := map[string]replicatest.Result{
 		"s3api list-buckets": names(t, "Buckets", "Name", "tabp-sandbox-tfstate-111111111111-ap-northeast-1-an"),
-		"kms list-aliases":   names(t, "Aliases", "AliasName", "alias/tabp-sandbox-tfstate", "alias/aws/s3"),
+		"kms list-aliases":   aliases(t, [2]string{"alias/tabp-sandbox-tfstate", residentKey}, [2]string{"alias/aws/s3", awsKey}),
 		"iam list-roles":     names(t, "Roles", "RoleName", "tabp-sandbox-ci-apply"),
 		"kms list-keys":      listKeys(t, ownKey, outputKey, pastKey, residentKey, awsKey),
 	}
