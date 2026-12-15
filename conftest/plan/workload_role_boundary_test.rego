@@ -83,7 +83,9 @@ test_violation_declaration_malformed if {
 		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["Dev-workload"]}}},
 		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["-p"]}}},
 	] {
-		fixture.has(malformed, messages_for(valid, d))
+		msgs := messages_for(valid, d)
+		fixture.has(malformed, msgs)
+		count(msgs) == 1
 	}
 }
 
@@ -141,13 +143,14 @@ test_pass_role_only_required_in_declared_roots if {
 test_violation_role_missing_in_one_declared_root if {
 	msgs := messages_files({"a-workload": valid, "b-workload": []}, two_roots)
 	fixture.has("[PLAN-WRB-00] b-workload.json: 宣言した module module.ops_notification. の下に aws_iam_role がありません", msgs)
-	not fixture.has("[PLAN-WRB-00] a-workload.json:", msgs)
+	count(msgs) == 1
 }
 
 # 宣言していない root のファイルに在る、宣言した module の role も boundary を見る。
 test_violation_role_in_undeclared_root_still_checked if {
 	msgs := messages_files({"a-workload": valid, "b-workload": valid, "c-workload": [role(heartbeat, "tabp-sandbox-ops-heartbeat", null)]}, two_roots)
 	fixture.has(sprintf("[PLAN-WRB-01] c-workload.json: %s の permissions_boundary", [heartbeat]), msgs)
+	count(msgs) == 1
 }
 
 audit_config := "module.audit_evidence.module.config_landing[0].aws_iam_role.replication"
@@ -161,10 +164,12 @@ test_violation_audit_evidence_boundaries_swapped if {
 	rcs := [
 		role(audit_config, "tabp-log-archive-audit-cfg-replication", audit_boundary("guardduty")),
 		role(audit_guardduty, "tabp-log-archive-audit-gd-replication", audit_boundary("config")),
+		real_role("log-archive-workload", "ops"),
 	]
 	msgs := p.deny with input as plan_files({"log-archive-workload": rcs})
 	fixture.has(sprintf("[PLAN-WRB-01] log-archive-workload.json: %s の permissions_boundary", [audit_config]), msgs)
 	fixture.has(sprintf("[PLAN-WRB-01] log-archive-workload.json: %s の permissions_boundary", [audit_guardduty]), msgs)
+	count(msgs) == 2
 }
 
 # 宣言（decl.json）を差し替えずに読む。root ごとに、その root が呼ぶ role を作る usecase の module の role だけを置く。
@@ -231,4 +236,19 @@ test_violation_real_declaration_role_missing_per_root if {
 			count({m | some m in msgs; startswith(m, sprintf("[PLAN-WRB-00] %s.json:", [root]))}) == 1
 		}
 	}
+}
+
+# 実の宣言の ops-notification の module は、heartbeat のほかの role（chat）も boundary を見る。
+test_violation_real_declaration_other_role_in_module if {
+	chat_role := role("module.ops_notification.module.chat.aws_iam_role.this", "tabp-sandbox-ops-chat", null)
+	msgs := p.deny with input as plan_files({"ops-notification": [real_role("ops-notification", "ops"), chat_role]})
+	fixture.has("[PLAN-WRB-01] ops-notification.json: module.ops_notification.module.chat.aws_iam_role.this の permissions_boundary", msgs)
+	count(msgs) == 1
+}
+
+# 欠けた module を、存在の診断が名指す。
+test_violation_real_declaration_names_missing_module if {
+	msgs := real_messages("security-workload", ["ops"])
+	fixture.has("[PLAN-WRB-00] security-workload.json: 宣言した module module.security_tooling. の下に aws_iam_role がありません", msgs)
+	count(msgs) == 1
 }
