@@ -1028,14 +1028,22 @@ deny contains msg if {
 	msg := sprintf("[PLAN-SBW-10] %s%s: %s の %s の role への文の Action %v が、kms:Decrypt だけか kms:Decrypt と kms:GenerateDataKey の2つではありません（NotAction は受けません）", [lib.instance_tag(i), g.document.path, g.document.address, name, object.get(g.statement, "Action", null)])
 }
 
+# 文字列でない要素と NotAction のキー（値に依らない）は、正規化の前に落とす。
 ci_actions_exact(s) if {
-	not s.NotAction
+	not "NotAction" in object.keys(s)
+	every x in lib.as_array(object.get(s, "Action", [])) {
+		is_string(x)
+	}
 	{a | some a in lib.lower_all(object.get(s, "Action", []))} in ci_crypto_action_sets
 }
 
 # 経由の region は state の鍵の ARN から読み、作成の plan で ARN が決まらなければ state Bucket の名前（account regional namespace
 # の <名前>-<account>-<region>-an）から読む。作成の plan の role の ARN も同じ名前から組むので、role が決まれば region も決まる。
-state_key_region(i) := split(state_key_arn(i), ":")[3] if state_key_known(i)
+state_key_region(i) := m[0][1] if {
+	state_key_known(i)
+	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:kms:([a-z0-9-]+):[0-9]{12}:key/`, state_key_arn(i), 1)
+	count(m) == 1
+}
 
 state_key_region(i) := m[0][1] if {
 	not state_key_known(i)
@@ -1053,6 +1061,13 @@ deny contains msg if {
 	some g in ci_key_grants(i, name)
 	not via_exact(g.statement, via)
 	msg := sprintf("[PLAN-SBW-10] %s%s: %s の %s の role への文が、kms:ViaService を StringEquals の %s だけに限っていません", [lib.instance_tag(i), g.document.path, g.document.address, name, via])
+}
+
+deny contains msg if {
+	some i in lib.instances
+	state_key_known(i)
+	not state_key_region(i)
+	msg := sprintf("[PLAN-SBW-10] %sstate の鍵 %s の ARN %q から region を読めず、CI の role への文の kms:ViaService を照らせません", [lib.instance_tag(i), declared(i, "state_key"), state_key_arn(i)])
 }
 
 via_exact(s, via) if {

@@ -13,8 +13,6 @@ role_types := {"aws_iam_role", "aws_iam_role_policy"}
 
 address_pattern := `^module\.[a-z0-9_]+(\.module\.[a-z0-9_]+)*\.(aws_iam_role|aws_iam_role_policy)\.[a-z0-9_]+(\["[a-z0-9_-]+"\])?$`
 
-top_module(a) := regex.find_n(`^module\.[a-z0-9_]+\.`, a, 1)[0]
-
 env_only_raw := object.get(raw, "env_only", null) if is_object(raw)
 
 entries := array.concat(array.concat(raw.always, raw.with_service), [a | some _, list in env_only_raw; some a in list]) if {
@@ -30,6 +28,7 @@ well_formed if {
 	is_object(raw)
 	object.keys(raw) == {"always", "env_only", "with_service"}
 	count(raw.always) > 0
+	count(raw.with_service) > 0
 	every env, list in env_only_raw {
 		regex.match(`^[a-z][a-z0-9-]*$`, env)
 		count(list) > 0
@@ -39,8 +38,19 @@ well_formed if {
 		is_string(a)
 		regex.match(address_pattern, a)
 	}
-	count({top_module(a) | some a in entries}) == 1
-	is_string(object.get(di_decl, "service_read_policy", null))
+	every a in entries {
+		startswith(a, lib.di_module)
+	}
+	well_formed_service_read
+}
+
+# 払い出しの読み取りの policy は、module の下の aws_iam_policy の address。有無は index key を除いて照らす。
+service_read := object.get(di_decl, "service_read_policy", null)
+
+well_formed_service_read if {
+	is_string(service_read)
+	startswith(service_read, lib.di_module)
+	regex.match(`\.aws_iam_policy\.[a-z0-9_]+(\[[^\]]+\])?$`, service_read)
 }
 
 always := {a | some a in raw.always} if well_formed
@@ -54,7 +64,7 @@ env_only[env] := {a | some a in list} if {
 
 declared := (always | with_service) | {a | some _, xs in env_only; some a in xs}
 
-prefix := top_module(raw.always[0]) if well_formed
+prefix := lib.di_module if well_formed
 
 # 名前を address_pattern で絞らない。宣言の形を外れた名前も、宣言にないものとして数える。子 module の中も数える。
 present contains {"path": c.path, "address": c.rc.address} if {
@@ -70,7 +80,7 @@ present_addresses := {p.address | some p in present}
 service_present if {
 	some c in lib.changes
 	c.rc.type == "aws_iam_policy"
-	c.rc.address == di_decl.service_read_policy
+	lib.strip_index(c.rc.address) == lib.strip_index(service_read)
 }
 
 instance_label := "正規の instance（管理アカウントの形）" if lib.instance_env == null
@@ -79,7 +89,7 @@ else := sprintf("env %s の instance", [lib.instance_env])
 
 deny contains msg if {
 	not well_formed
-	msg := "[PLAN-RINV-00] data.policy_plan.deployment_identity.module_roles が、キー always（空でない配列）・env_only（小文字の env を key にした空でない配列の object）・with_service（配列）の、aws_iam_role・aws_iam_role_policy の address（index key は1つまで）の重複のない並びを持つ object ではないか、address の一番外の module が1つではないか、deployment_identity.service_read_policy がありません"
+	msg := "[PLAN-RINV-00] data.policy_plan.deployment_identity.module_roles が、キー always（空でない配列）・env_only（小文字の env を key にした空でない配列の object）・with_service（空でない配列）の、aws_iam_role・aws_iam_role_policy の address（index key は1つまで）の重複のない並びを持つ object ではないか、always か with_service が空か、address が deployment_identity.module の下にないか、deployment_identity.service_read_policy が deployment_identity.module の下の aws_iam_policy の address ではありません"
 }
 
 deny contains msg if {
