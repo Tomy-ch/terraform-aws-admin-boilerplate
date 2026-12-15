@@ -876,23 +876,20 @@ locals {
   # 削除と tag の書き込みは与えない。push の role は inline policy だけを持ち、どのサービスにも渡さないので、customer managed
   # policy の付与と書き込みと PassRole を置かない。
   image_registry_repository_arn = [for k in sort(var.image_registry_repositories) : "arn:${data.aws_partition.current.partition}:ecr:${local.regional_arn_suffix}:repository/${var.name_prefix}/${k}"]
-  image_registry_manage_statements = concat(
-    [{
-      Sid    = "ManageRepositories"
-      Effect = "Allow"
-      Action = [
-        "ecr:CreateRepository",
-        "ecr:DeleteLifecyclePolicy",
-        "ecr:DeleteRepositoryPolicy",
-        "ecr:PutImageScanningConfiguration",
-        "ecr:PutImageTagMutability",
-        "ecr:PutLifecyclePolicy",
-        "ecr:SetRepositoryPolicy",
-      ]
-      Resource = local.image_registry_repository_arn
-    }],
-    [{ Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = local.usecase_role_arns["image-registry"] }],
-  )
+  image_registry_manage_statements = [{
+    Sid    = "ManageRepositories"
+    Effect = "Allow"
+    Action = [
+      "ecr:CreateRepository",
+      "ecr:DeleteLifecyclePolicy",
+      "ecr:DeleteRepositoryPolicy",
+      "ecr:PutImageScanningConfiguration",
+      "ecr:PutImageTagMutability",
+      "ecr:PutLifecyclePolicy",
+      "ecr:SetRepositoryPolicy",
+    ]
+    Resource = local.image_registry_repository_arn
+  }]
   image_registry_read_statements = [
     {
       Sid      = "ReadRepositories"
@@ -900,8 +897,10 @@ locals {
       Action   = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
       Resource = local.image_registry_repository_arn
     },
-    { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["image-registry"] },
   ]
+  # push の role の読み取りと instance profile の一覧は、workload-read-2 と workload-3 が持つ（決定17）。論理名があるときだけ置く。
+  image_registry_role_read_statements = [for s in [{ Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["image-registry"] }] : s if local.image_registry_policies]
+  image_registry_role_list_statements = [for s in [{ Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = local.usecase_role_arns["image-registry"] }] : s if local.image_registry_policies]
   # push の role の書き込みは、論理名ごとに role の完全な ARN とその論理名の boundary を対にした文にする（決定14）。role の一覧と
   # boundary の一覧を1文に並べると、ある論理名の role に別の論理名の boundary を付ける要求も通る。文の数を抑えるため Sid を置かない。
   image_registry_role_pair_statements = { for k, b in local.image_registry_boundary_arns : k => {

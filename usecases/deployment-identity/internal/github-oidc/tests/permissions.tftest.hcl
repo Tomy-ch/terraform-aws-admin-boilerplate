@@ -5365,8 +5365,8 @@ run "security_tooling_in_security" {
   # CloudWatch Logs と metric alarm の文も、その env の usecase が作る構成物の名前を列挙するので env ごとに違い、別の run が見る。
   assert {
     # dev の払い出しの Bucket の Deny（払い出す env だけの1文）は、security には無い。
-    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && !strcontains(jsonencode(st), ":s3:::tabp-svc-") && !contains(["ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && try(st.Sid, "") != "ReadAccountIdsParameterForWorkload" && !contains(["ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) }
-    error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のもの（management_account_id を渡さない）と、name_prefix と、apply-workload の alias 側の文と、dev の払い出しの Bucket の Deny と、共有の account-ids の parameter の読みのほかで違います。"
+    condition     = { for k, d in run.no_governance_in_dev.workload_policies : k => merge(jsondecode(replace(d, "tabp-dev", "tabp-security")), { Statement = [for st in jsondecode(replace(d, "tabp-dev", "tabp-security")).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && !strcontains(jsonencode(st), ":s3:::tabp-svc-") && !contains(["ReadImageRegistryRoles", "ListImageRegistryRoleInstanceProfiles", "ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) } == { for k, d in output.workload_policies : k => merge(jsondecode(d), { Statement = [for st in jsondecode(d).Statement : st if(k != "apply-workload" || try(st.Sid, "") != "ManageWorkloadKeyAliases") && try(st.Sid, "") != "ReadAccountIdsParameterForWorkload" && !contains(["ReadImageRegistryRoles", "ListImageRegistryRoleInstanceProfiles", "ReadWorkloadLogGroups", "DescribeWorkloadMetricFilters", "ReadWorkloadLogDeliveries", "ReadWorkloadLogDeliveryDestinations", "ReadWorkloadLogDeliveryIds", "ReadWorkloadAlarms", "ManageWorkloadLogGroups", "ManageWorkloadMetricFilters", "ManageWorkloadLogDeliverySources", "ManageWorkloadLogDeliveryDestinations", "ManageWorkloadLogDeliveryIds", "ManageWorkloadAlarms"], try(st.Sid, ""))] }) }
+    error_message = "security の共有の workload の policy と ops-notification の boundary の文書が、dev のもの（management_account_id を渡さない）と、name_prefix と、apply-workload の alias 側の文と、dev の image-registry の push の role の2文と、dev の払い出しの Bucket の Deny と、共有の account-ids の parameter の読みのほかで違います。"
   }
 
   assert {
@@ -6879,9 +6879,8 @@ run "image_registry_in_dev" {
         ]
         Resource = ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app"]
       },
-      { Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
     ] && aws_iam_policy.image_registry[0].name == "tabp-dev-ci-apply-image-registry"
-    error_message = "image-registry の管理の policy が、入力の論理名の repository（provider の region）の作成と設定・lifecycle policy と repository policy の書き込みと削除と、論理名の push の role の instance profile の一覧だけになっていないか、push の role の書き込みが残っています。"
+    error_message = "image-registry の管理の policy が、入力の論理名の repository（provider の region）の作成と設定・lifecycle policy と repository policy の書き込みと削除だけになっていないか、push の role の書き込みが残っています。"
   }
 
   assert {
@@ -6892,9 +6891,30 @@ run "image_registry_in_dev" {
         Action   = ["ecr:DescribeRepositories", "ecr:GetLifecyclePolicy", "ecr:GetRepositoryPolicy", "ecr:ListTagsForResource"]
         Resource = ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app"]
       },
-      { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
     ] && aws_iam_policy.image_registry_read[0].name == "tabp-dev-ci-apply-image-registry-read"
-    error_message = "image-registry の読み取りの policy が、入力の論理名の repository（provider の region）・lifecycle policy・repository policy・tag の読み取りと、論理名の push の role の読み取りだけになっていません。"
+    error_message = "image-registry の読み取りの policy が、入力の論理名の repository（provider の region）・lifecycle policy・repository policy・tag の読み取りだけになっていません。"
+  }
+
+  # push の role の instance profile の一覧は workload-3 に、読み取りは workload-read-2 に置く（決定17）。
+  assert {
+    condition = (
+      [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st if try(st.Sid, "") == "ListImageRegistryRoleInstanceProfiles"] == [
+        { Sid = "ListImageRegistryRoleInstanceProfiles", Effect = "Allow", Action = "iam:ListInstanceProfilesForRole", Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
+      ] &&
+      [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st if try(st.Sid, "") == "ReadImageRegistryRoles"] == [
+        { Sid = "ReadImageRegistryRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::123456789012:role/tabp-dev-ecr-publish-app"] },
+      ]
+    )
+    error_message = "push の role の instance profile の一覧が workload-3 の、読み取りが workload-read-2 の、論理名の push の role の完全な ARN の1文になっていません。"
+  }
+
+  # 決定21 で文を同じ role の policy へ移しても、移す元と移す先を合わせた文の集合は変えない。
+  assert {
+    condition = (
+      sort(concat([for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : try(st.Sid, "-")], [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : try(st.Sid, "-")])) == tolist(["DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules", "ListImageRegistryRoleInstanceProfiles", "ManageRepositories", "PutLogResourcePolicies"]) &&
+      sort(concat([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : try(st.Sid, "-")], [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : try(st.Sid, "-")])) == tolist(["DescribeLogArchiveKeys", "DescribeLogGroups", "DescribeLogResourcePolicies", "DescribeOrganization", "ReadAnomalyDetection", "ReadImageRegistryRoles", "ReadRepositories", "ReadSecurityContactParameter", "ReadWorkloadBudgets", "ReadWorkloadRoles"])
+    )
+    error_message = "image-registry と workload-3、image-registry-read と workload-read-2 を合わせた文の Sid が、決めた集合（重複なし）になっていません。"
   }
 
   # 期待する語彙は字面で書く。image-registry の側の列挙を参照すると、同じ誤りを両側が持っても通る。
@@ -7110,25 +7130,6 @@ run "image_registry_without_repositories_in_dev" {
   }
 }
 
-# 論理名ごとに repository と push の role の完全な ARN を組み、順は論理名の昇順にする。repository と push の role の Action を許す
-# すべての Allow（boundary を除く）の Resource の和が、その完全な ARN に限られることを見る。
-# 論理名が多く、管理と読み取りの policy が 6,144 文字を超えるなら、plan の前に止める。
-run "image_registry_policy_too_long_in_dev" {
-  command = plan
-
-  variables {
-    name_prefix                  = "tabp-dev"
-    env                          = "dev"
-    image_registry_repositories  = [for i in range(60) : format("repository-name-%04d", i)]
-    bootstrap_read_role          = null
-    bootstrap_member_account_ids = {}
-    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
-    log_archive_account_id       = "333333333333"
-  }
-
-  expect_failures = [aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, aws_iam_policy.image_registry_roles]
-}
-
 # 対の文の頁は8件ずつで3枚まで。24件は3枚で、apply の role の managed policy が10枚に収まる（決定17・21）。
 run "image_registry_roles_pages_in_dev" {
   command = plan
@@ -7172,6 +7173,8 @@ run "image_registry_roles_too_many_in_dev" {
   expect_failures = [aws_iam_policy.image_registry_roles]
 }
 
+# 論理名ごとに repository と push の role の完全な ARN を組み、順は論理名の昇順にする。repository と push の role の Action を許す
+# すべての Allow（boundary を除く）の Resource の和が、その完全な ARN に限られることを見る。
 run "image_registry_full_arns_in_dev" {
   command = apply
 
@@ -7197,8 +7200,8 @@ run "image_registry_full_arns_in_dev" {
   assert {
     condition = [
       jsondecode(aws_iam_policy.image_registry[0].policy).Statement[0].Resource,
-      one([for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource if st.Sid == "ListImageRegistryRoleInstanceProfiles"]),
-      one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadImageRegistryRoles"]),
+      one([for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Resource if try(st.Sid, "") == "ListImageRegistryRoleInstanceProfiles"]),
+      one([for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Resource if try(st.Sid, "") == "ReadImageRegistryRoles"]),
       one([for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource if st.Sid == "ReadRepositories"]),
       ] == [
       ["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/app", "arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-dev/web"],
@@ -7343,8 +7346,8 @@ run "image_registry_in_stg" {
       aws_iam_policy.image_registry_read[*].name,
       keys(aws_iam_policy.boundary),
       length(aws_iam_role_policy_attachment.image_registry) + length(aws_iam_role_policy_attachment.image_registry_read) + length(aws_iam_role_policy_attachment.plan_image_registry_read),
-      [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
-      [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
+      [for st in concat(jsondecode(aws_iam_policy.image_registry[0].policy).Statement, [for x in jsondecode(aws_iam_policy.workload_3.policy).Statement : x if try(x.Sid, "") == "ListImageRegistryRoleInstanceProfiles"]) : st.Resource],
+      [for st in concat(jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement, [for x in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : x if try(x.Sid, "") == "ReadImageRegistryRoles"]) : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : jsonencode(st) if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
     ] == [["tabp-stg-ci-apply-image-registry"], ["tabp-stg-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-stg/app"], ["arn:aws:iam::123456789012:role/tabp-stg-ecr-publish-app"]], [jsonencode({ Sid = "PublishServiceRegistry", Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImageScanFindings", "ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart"], Resource = "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-stg/*", Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/acmesvc-stg-ecr-publish-*" } } })]]
     error_message = "stg に、image-registry の2つの policy と、払い出し専用の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が stg の論理名の repository と push の role になっていないか、払い出し専用の boundary の push の語彙が、払い出しの repository を払い出しの push の role に限った文だけになっていません。"
@@ -7533,8 +7536,8 @@ run "image_registry_in_prd" {
       aws_iam_policy.image_registry_read[*].name,
       keys(aws_iam_policy.boundary),
       length(aws_iam_role_policy_attachment.image_registry) + length(aws_iam_role_policy_attachment.image_registry_read) + length(aws_iam_role_policy_attachment.plan_image_registry_read),
-      [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
-      [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
+      [for st in concat(jsondecode(aws_iam_policy.image_registry[0].policy).Statement, [for x in jsondecode(aws_iam_policy.workload_3.policy).Statement : x if try(x.Sid, "") == "ListImageRegistryRoleInstanceProfiles"]) : st.Resource],
+      [for st in concat(jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement, [for x in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : x if try(x.Sid, "") == "ReadImageRegistryRoles"]) : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : jsonencode(st) if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
     ] == [["tabp-prd-ci-apply-image-registry"], ["tabp-prd-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-prd/app"], ["arn:aws:iam::123456789012:role/tabp-prd-ecr-publish-app"]], [jsonencode({ Sid = "PublishServiceRegistry", Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImageScanFindings", "ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart"], Resource = "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-prd/*", Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/acmesvc-prd-ecr-publish-*" } } })]]
     error_message = "prd に、image-registry の2つの policy と、払い出し専用の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が prd の論理名の repository と push の role になっていないか、払い出し専用の boundary の push の語彙が、払い出しの repository を払い出しの push の role に限った文だけになっていません。"
@@ -7703,8 +7706,8 @@ run "image_registry_in_sandbox" {
       aws_iam_policy.image_registry_read[*].name,
       keys(aws_iam_policy.boundary),
       length(aws_iam_role_policy_attachment.image_registry) + length(aws_iam_role_policy_attachment.image_registry_read) + length(aws_iam_role_policy_attachment.plan_image_registry_read),
-      [for st in jsondecode(aws_iam_policy.image_registry[0].policy).Statement : st.Resource],
-      [for st in jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement : st.Resource],
+      [for st in concat(jsondecode(aws_iam_policy.image_registry[0].policy).Statement, [for x in jsondecode(aws_iam_policy.workload_3.policy).Statement : x if try(x.Sid, "") == "ListImageRegistryRoleInstanceProfiles"]) : st.Resource],
+      [for st in concat(jsondecode(aws_iam_policy.image_registry_read[0].policy).Statement, [for x in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : x if try(x.Sid, "") == "ReadImageRegistryRoles"]) : st.Resource],
       [for st in jsondecode(aws_iam_policy.boundary["image-registry"].policy).Statement : jsonencode(st) if(st.Effect == "Allow" && contains(flatten([try(st.Action, [])]), "ecr:PutImage"))],
     ] == [["tabp-sandbox-ci-apply-image-registry"], ["tabp-sandbox-ci-apply-image-registry-read"], ["image-registry", "image-registry-app", "ops-notification"], 3, [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], [["arn:aws:ecr:ap-northeast-1:123456789012:repository/tabp-sandbox/app"], ["arn:aws:iam::123456789012:role/tabp-sandbox-ecr-publish-app"]], [jsonencode({ Sid = "PublishServiceRegistry", Effect = "Allow", Action = ["ecr:BatchCheckLayerAvailability", "ecr:BatchGetImage", "ecr:CompleteLayerUpload", "ecr:DescribeImageScanFindings", "ecr:DescribeImages", "ecr:InitiateLayerUpload", "ecr:PutImage", "ecr:UploadLayerPart"], Resource = "arn:aws:ecr:ap-northeast-1:123456789012:repository/acmesvc-sandbox/*", Condition = { ArnLike = { "aws:PrincipalArn" = "arn:aws:iam::123456789012:role/acmesvc-sandbox-ecr-publish-*" } } })]]
     error_message = "sandbox に、image-registry の2つの policy と、払い出し専用の boundary と論理名 app の boundary と、3つの付与が無いか、管理・読み取りの policy の Resource が sandbox の論理名の repository と push の role になっていないか、払い出し専用の boundary の push の語彙が、払い出しの repository を払い出しの push の role に限った文だけになっていません。"
@@ -8112,8 +8115,8 @@ run "storage_permissions_in_dev" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
-    error_message = "dev の workload-3 の文が、Object Lock の既定の保持の書き込みを除いた S3 の Bucket・CloudWatch Logs・metric alarm の管理になっていません。"
+    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules", "ListImageRegistryRoleInstanceProfiles"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
+    error_message = "dev の workload-3 の文が、Object Lock の既定の保持の書き込みを除いた S3 の Bucket・CloudWatch Logs・metric alarm の管理と、image-registry の push の role の instance profile の一覧になっていません。"
   }
 
   assert {
@@ -8208,8 +8211,8 @@ run "storage_permissions_in_sandbox" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
-    error_message = "sandbox の workload-3 の文が、Object Lock の既定の保持の書き込みを含まない S3 の Bucket・CloudWatch Logs・metric alarm の管理になっていません。"
+    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules", "ListImageRegistryRoleInstanceProfiles"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
+    error_message = "sandbox の workload-3 の文が、Object Lock の既定の保持の書き込みを含まない S3 の Bucket・CloudWatch Logs・metric alarm の管理と、image-registry の push の role の instance profile の一覧になっていません。"
   }
 
   # sandbox の workload root は audit-evidence を呼ばないので、これらを持たない（決定13・14・15）。
@@ -8300,8 +8303,8 @@ run "storage_permissions_in_prd" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
-    error_message = "prd の workload-3 の文が、Object Lock の既定の保持の書き込みを除いた S3 の Bucket・CloudWatch Logs・metric alarm の管理になっていません。"
+    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules", "ListImageRegistryRoleInstanceProfiles"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
+    error_message = "prd の workload-3 の文が、Object Lock の既定の保持の書き込みを除いた S3 の Bucket・CloudWatch Logs・metric alarm の管理と、image-registry の push の role の instance profile の一覧になっていません。"
   }
 
   assert {

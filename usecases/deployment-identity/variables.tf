@@ -435,4 +435,9 @@ variable "image_registry_repositories" {
     condition     = alltrue([for k in var.image_registry_repositories : length(k) <= 20 && can(regex("^[a-z0-9]+(-[a-z0-9]+)*$", k))])
     error_message = "image_registry_repositories の論理名は、image-registry の repositories のキーと同じく小文字・数字・ハイフンだけの20文字以内で、先頭と末尾を小文字か数字にしてください。"
   }
+
+  validation {
+    condition     = length(var.image_registry_repositories) <= 24
+    error_message = "image_registry_repositories の論理名は24件以下にしてください。apply の role に付ける managed policy の数（決定21 の10枚）と、文書の長さ（決定21 の 90%）の上限から決まる件数です（deployment-identity/ADR-0201 決定17）。"
+  }
 }
