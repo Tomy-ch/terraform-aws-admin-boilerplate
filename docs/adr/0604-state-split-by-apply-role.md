@@ -108,7 +108,7 @@ identity root を bootstrap の構成物に限ったまま、統制を workload 
   - メンバーアカウントの bootstrap の構成物の resource の削除と置換が、型を問わず、管理アカウントの identity root の Pull Request の plan の入口と apply の入口の両方を通らないこと（決定6。module の名前が `<ユースケース>_<env>` の形であることに依る）
 - 保証しないこと:
   - 管理アカウントの root による state Bucket への書き込みと、bucket policy の削除（ADR-0602 決定11）
-  - apply の role が作るか渡す別の主体による、identity root の state の書き換えと、state Bucket と state の鍵の設定の変更。state Bucket の ARN を通らない要求（S3 の access point 等）による変更（ADR-0602 の保証範囲）
+  - apply の role が作るか渡す主体のうち、apply の role と同じ拒否を持たないもの（service-linked role など）による、identity root の state の書き換えと、state Bucket と state の鍵の設定の変更。state Bucket の ARN を通らない要求（S3 の access point 等）による変更（ADR-0602 の保証範囲。apply の role が作る role を同じ拒否で限る形は、apply の role の権限の与え方を持つ use-case が決める）
   - workload root の中での、誤った apply の影響の局所化
   - workload root が大きくなったときの plan の時間と、apply のロックの待ち
   - 宣言していない型の resource の削除と置換。plan を経ない操作（`terraform destroy` 等）による削除
