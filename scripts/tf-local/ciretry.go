@@ -2164,6 +2164,10 @@ func conditionAllows(raw json.RawMessage, req retryRequest) (bool, bool) {
 	if raw == nil {
 		return true, true
 	}
+	// 条件の値を持たない要求は、Condition を省いた文だけを無条件として受ける。空の Condition も読まない。
+	if req.ConditionKey == "" {
+		return false, false
+	}
 	var cond map[string]map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &cond); err != nil {
 		return false, false

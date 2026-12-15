@@ -3715,6 +3715,19 @@ func Test_conditionAllows(t *testing.T) {
 		_, ok := conditionAllows(json.RawMessage(`{"StringEquals":{"iam:PolicyARN":"x"}}`), retryRequest{})
 		assert.False(t, ok)
 	})
+
+	t.Run("条件の鍵を持たない要求は、Condition を省いた文だけを満たし、空の Condition も評価できない", func(t *testing.T) {
+		t.Parallel()
+		keyless := retryRequest{Action: createPolicyAction, Resource: pbBoundaryARN}
+		match, ok := conditionAllows(nil, keyless)
+		assert.True(t, match)
+		assert.True(t, ok)
+		for _, raw := range []string{`{}`, `null`, `{"StringEquals":{}}`, `{"StringEquals":{"aws:RequestTag/x":"y"}}`} {
+			match, ok := conditionAllows(json.RawMessage(raw), keyless)
+			assert.False(t, match, raw)
+			assert.False(t, ok, raw)
+		}
+	})
 }
 
 func Test_stringOrList(t *testing.T) {
