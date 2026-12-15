@@ -557,8 +557,8 @@ alarm_listing(s) if {
 
 # 複製の schedule group の中のすべての schedule への削除の文（決定23 の ops-notification の複製の Scheduler の項）。この文の
 # Resource は常駐の名前の子にも当たりうるが、決定23 で許容したこの1文だけを検出の対象から外す。置き場は ops-notification の
-# 頁の1枚目の Sid DeleteOpsReplicaGroupSchedules に限り、Action・Resource の集合（partition の分岐どおり）・Condition の全体を
-# 完全一致で照らす。許容の理由と撤回条件の正本は、決定23 の同じ項と、検証方法の PLAN-INTEG-04 の行である。
+# 頁の1枚目の Sid DeleteOpsReplicaGroupSchedules（その頁にちょうど1つ）に限り、Action・Resource の集合（partition の分岐どおり。
+# 順序を問わず、重複を許さない）・Condition の全体を完全一致で照らす。許容の理由と撤回条件の正本は、決定23 の同じ項と、検証方法の PLAN-INTEG-04 の行である。
 ops_group_schedules_arns := ops_arns(
 	sprintf("arn:%s:scheduler:%s:%s:schedule/%s*-%s-ops-heartbeat/*", [partition, region, account, usecases["ops-notification"].prefix, cfg.env]),
 	sprintf("arn:%s:scheduler:%s:%s:schedule/%s*-%s-ops-us-east-1/*", [partition, ops_east, account, usecases["ops-notification"].prefix, cfg.env]),
@@ -569,8 +569,12 @@ ops_group_schedules_deletion(a) if {
 	a.page.index == 0
 	s := a.statement
 	s.Sid == "DeleteOpsReplicaGroupSchedules"
+	count([x | some x in page_statements(a.page.address); object.get(x, "Sid", "") == s.Sid]) == 1
 	actions(s) == ["scheduler:DeleteSchedule"]
-	resources(s) == ops_group_schedules_arns
+
+	# Resource は順序を問わず、重複を許さない。
+	count(resources(s)) == count(ops_group_schedules_arns)
+	{r | some r in resources(s)} == {r | some r in ops_group_schedules_arns}
 	s.Condition == resource_tag_condition("ops-notification", usecases["ops-notification"].prefix)
 }
 

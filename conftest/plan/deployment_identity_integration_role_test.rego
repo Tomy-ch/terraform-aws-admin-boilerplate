@@ -3933,7 +3933,7 @@ test_violation_ops_group_schedules_not_exact if {
 }
 
 # 例外は ops-notification の頁の1枚目の Sid DeleteOpsReplicaGroupSchedules に結ぶ。同じ形の文を別の頁か別の usecase の1枚目へ
-# 移すか、Sid を変えるか、Action をほかの1つにすると、例外に当たらない。
+# 移すか、Sid を変えるか、Action をほかの1つにするか、同じ頁に2つ置くか、Resource を重ねると、例外に当たらない。
 test_violation_ops_group_schedules_other_placement if {
 	moved := messages_for(ops_input(without(ops_page_1, "DeleteOpsReplicaGroupSchedules"), array.concat(ops_page_2, [ops_group_schedules])))
 	fixture.has(resource_message(ops_heartbeat_schedules), moved)
@@ -3946,6 +3946,18 @@ test_violation_ops_group_schedules_other_placement if {
 
 	other_usecase := messages_for(st_input(array.concat(st_page_1, [ops_group_schedules])))
 	fixture.has(resource_message(ops_heartbeat_schedules), other_usecase)
+
+	twice := messages_for(ops_input(array.concat(ops_page_1, [ops_group_schedules]), ops_page_2))
+	fixture.has(resource_message(ops_heartbeat_schedules), twice)
+
+	duplicated := object.union(ops_group_schedules, {"Resource": array.concat(ops_group_schedules.Resource, [ops_heartbeat_schedules])})
+	fixture.has(resource_message(ops_heartbeat_schedules), messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", duplicated), ops_page_2)))
+}
+
+# Resource の順序は問わない。
+test_pass_ops_group_schedules_resource_order if {
+	reordered := object.union(ops_group_schedules, {"Resource": [ops_group_schedules.Resource[1], ops_group_schedules.Resource[0]]})
+	not fixture.has("[PLAN-INTEG-04]", messages_for(ops_input(replaced(ops_page_1, "DeleteOpsReplicaGroupSchedules", reordered), ops_page_2)))
 }
 
 # aws の partition の外の instance では、例外の Resource は provider のリージョンの1本だけ。us-east-1 の Resource を残すと例外に当たらない。
