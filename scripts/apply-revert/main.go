@@ -654,7 +654,7 @@ func commandOutput(cmd *exec.Cmd) (string, error) {
 }
 
 // stderrDetail は、失敗したコマンドの stderr を、公開の run のログへ出せる publicdiag の1行にします（ADR-0602 決定13）。
-// stderr の文は出さずに masked に数え、gh は最後の行が `gh: ` で始まるときだけ、その末尾の HTTP の状態を出す。
+// stderr の文は出さずに masked に数え、gh は最後の行（CR か LF の後）が `gh: ` で始まるときだけ、その末尾の HTTP の状態を出す。
 // stderr が空なら空を返す。
 func stderrDetail(name string, stderr []byte) string {
 	text := strings.TrimSpace(string(stderr))
@@ -662,8 +662,8 @@ func stderrDetail(name string, stderr []byte) string {
 		return ""
 	}
 	var fields []publicdiag.Field
-	last := text[strings.LastIndex(text, "\n")+1:]
-	if m := ghStatusPattern.FindStringSubmatch(strings.TrimSuffix(last, "\r")); name == "gh" && m != nil {
+	last := text[strings.LastIndexAny(text, "\r\n")+1:]
+	if m := ghStatusPattern.FindStringSubmatch(last); name == "gh" && m != nil {
 		fields = append(fields, publicdiag.Field{Name: "status", Value: m[1]})
 	}
 	_, invalid := publicdiag.Format(fields...)
