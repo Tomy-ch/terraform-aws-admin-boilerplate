@@ -179,7 +179,7 @@ overlapping_prefixes if {
 
 well_formed if {
 	is_object(wl)
-	object.keys(wl) - {"boundary_usecases", "boundary_patterns", "image_registry_roles"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies"}
+	object.keys(wl) - {"boundary_usecases", "boundary_patterns", "image_registry_roles"} == object.keys(policy_suffixes) | {"boundaries", "usecases", "service_linked_roles", "account_iam_writes", "sandbox_account_iam_writes", "apply_only_denies", "env_only_apply_denies", "regional_denies", "ungranted_actions"}
 	every k, _ in policy_suffixes {
 		nonempty_string(wl[k])
 	}
@@ -233,7 +233,19 @@ well_formed if {
 		is_string(x)
 		regex.match(`^iam:(Create|Delete)AccountAlias$`, x)
 	}
+	well_formed_ungranted
 	nonempty_string(apply_policy)
+}
+
+# 不付与の Action は、サービスと名前を wildcard なしで書く（deployment-identity/ADR-0201 決定18）。
+well_formed_ungranted if {
+	is_array(wl.ungranted_actions)
+	count(wl.ungranted_actions) > 0
+	count(wl.ungranted_actions) == count({lower(x) | some x in wl.ungranted_actions; is_string(x)})
+	every x in wl.ungranted_actions {
+		is_string(x)
+		regex.match(`^[a-z0-9-]+:[A-Za-z0-9]+$`, x)
+	}
 }
 
 after(address) := c.rc.change.after if {
@@ -1312,3 +1324,31 @@ reaches_guardduty_folder(r) if {
 }
 
 reaches_guardduty_folder(r) if lib.iam_match(r, guardduty_folder_object)
+
+# --- PLAN-AWP-07: apply の role に与えない Action（deployment-identity/ADR-0201 決定18） ---
+
+ungranted := {lower(x) | some x in wl.ungranted_actions} if well_formed
+
+deny contains msg if {
+	some x in role_allows
+	x.role == "apply"
+	some a in actions(x.s)
+	some m in ungranted
+	covers(a, m)
+	msg := sprintf("[PLAN-AWP-07] %s: %s（apply の role）の Allow が %s で %s を許しています。deployment_identity.workload.ungranted_actions の Action は apply の role に与えません（deployment-identity/ADR-0201 決定18）", [x.path, x.address, a, m])
+}
+
+# NotAction の Allow は、名指して除いていない Action をすべて許す。
+deny contains msg if {
+	some x in role_allows
+	x.role == "apply"
+	"NotAction" in object.keys(x.s)
+	some m in ungranted
+	not not_action_excludes(x.s, m)
+	msg := sprintf("[PLAN-AWP-07] %s: %s（apply の role）の NotAction の Allow が %s を除いていません。deployment_identity.workload.ungranted_actions の Action は apply の role に与えません（deployment-identity/ADR-0201 決定18）", [x.path, x.address, m])
+}
+
+not_action_excludes(s, m) if {
+	some a in lib.lower_all(s.NotAction)
+	covers(a, m)
+}

@@ -174,8 +174,8 @@ input_with(statements, key_statements) := input_on(statements, key_statements, r
 
 input_on(statements, key_statements, policies) := [
 	{"path": "deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": array.concat(roles, [
-		fixture.doc("aws_iam_role_policy", address, "policy", {"Statement": body}) |
-			some address, body in policies
+	fixture.doc("aws_iam_role_policy", address, "policy", {"Statement": body}) |
+		some address, body in policies
 	])}},
 	{"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": [
 		change("module.s.module.s3.aws_s3_bucket.this", "aws_s3_bucket", {"arn": b}),
@@ -795,14 +795,64 @@ test_violation_key_object_role_without_any_object if {
 	count({m | some m in messages_for(input_on(valid_statements, ks, policies), decl); contains(m, "S3 の object を1つも")}) == 1
 }
 
-# Key Policy の側の wildcard と NotAction の grant も、許す Action として読む。
-test_pass_key_grant_wildcard_and_not_action if {
-	every st in [
-		json.patch(plan_write, [{"op": "replace", "path": "/Action", "value": "kms:*"}]),
-		json.patch(plan_write, [{"op": "remove", "path": "/Action"}, {"op": "add", "path": "/NotAction", "value": ["kms:Encrypt"]}]),
-	] {
-		count(sbw10(messages_on(valid_statements, replace(valid_key_statements, 3, st), decl))) == 0
+# CI の role への文の Action は、復号だけか、復号と data key の生成の組に限る（#674）。wildcard と NotAction は、object が
+# 一致していても落とす。
+test_violation_ci_key_grant_action if {
+	cases := [
+		{"i": 3, "st": json.patch(plan_write, [{"op": "replace", "path": "/Action", "value": "kms:*"}]), "role": "plan_role"},
+		{"i": 3, "st": json.patch(plan_write, [{"op": "remove", "path": "/Action"}, {"op": "add", "path": "/NotAction", "value": ["kms:Encrypt"]}]), "role": "plan_role"},
+		{"i": 1, "st": json.patch(apply_write, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:GenerateDataKey", "kms:ReEncrypt*"]}]), "role": "apply_role"},
+		{"i": 2, "st": json.patch(apply_identity_write, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:GenerateDataKey", "kms:CreateGrant"]}]), "role": "apply_identity_role"},
+		{"i": 5, "st": json.patch(read_lock, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:DescribeKey"]}]), "role": "unlock_role"},
+		{"i": 6, "st": json.patch(read_workload_lock, [{"op": "replace", "path": "/Action", "value": "kms:Decrypt*"}]), "role": "workload_unlock_role"},
+		{"i": 4, "st": json.patch(plan_read, [{"op": "replace", "path": "/Action", "value": []}]), "role": "plan_role"},
+		{"i": 3, "st": json.patch(plan_write, [{"op": "add", "path": "/NotAction", "value": ["kms:Encrypt"]}]), "role": "plan_role"},
+		{"i": 3, "st": json.patch(plan_write, [{"op": "add", "path": "/NotAction", "value": false}]), "role": "plan_role"},
+		{"i": 4, "st": json.patch(plan_read, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", 7]}]), "role": "plan_role"},
+	]
+	every c in cases {
+		fixture.has(sprintf("[PLAN-SBW-10] state-backend.json: module.s.module.kms.aws_kms_key_policy.this の %s の role への文の Action", [c.role]), messages_on(valid_statements, replace(valid_key_statements, c.i, c.st), decl))
 	}
+}
+
+test_pass_ci_key_grant_action_case_insensitive if {
+	st := json.patch(plan_write, [{"op": "replace", "path": "/Action", "value": ["KMS:GenerateDataKey", "kms:decrypt"]}])
+	count(sbw10(messages_on(valid_statements, replace(valid_key_statements, 3, st), decl))) == 0
+}
+
+with_via(st, v) := json.patch(st, [{"op": "replace", "path": "/Condition/StringEquals/kms:ViaService", "value": v}])
+
+via_message(role) := sprintf("[PLAN-SBW-10] state-backend.json: module.s.module.kms.aws_kms_key_policy.this の %s の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com だけに限っていません", [role])
+
+# 経由は state の鍵の region の S3 だけに、StringEquals で限る（#674）。
+test_violation_ci_key_grant_via_service if {
+	cases := [
+		{"i": 3, "st": json.patch(plan_write, [{"op": "remove", "path": "/Condition/StringEquals"}]), "role": "plan_role"},
+		{"i": 3, "st": with_via(plan_write, "sqs.ap-northeast-1.amazonaws.com"), "role": "plan_role"},
+		{"i": 1, "st": with_via(apply_write, "s3.us-east-1.amazonaws.com"), "role": "apply_role"},
+		{"i": 2, "st": with_via(apply_identity_write, ["s3.ap-northeast-1.amazonaws.com", "s3.us-east-1.amazonaws.com"]), "role": "apply_identity_role"},
+		{"i": 5, "st": with_via(read_lock, "s3.*.amazonaws.com"), "role": "unlock_role"},
+		{"i": 1, "st": json.patch(apply_write, [{"op": "remove", "path": "/Condition/StringEquals"}, {"op": "add", "path": "/Condition/StringLike/kms:ViaService", "value": "s3.ap-northeast-1.amazonaws.com"}]), "role": "apply_role"},
+		{"i": 6, "st": json.patch(read_workload_lock, [{"op": "add", "path": "/Condition/StringNotEquals", "value": {"kms:ViaService": "sqs.ap-northeast-1.amazonaws.com"}}]), "role": "workload_unlock_role"},
+	]
+	every c in cases {
+		fixture.has(via_message(c.role), messages_on(valid_statements, replace(valid_key_statements, c.i, c.st), decl))
+	}
+}
+
+test_pass_ci_key_grant_via_service_case_insensitive if {
+	st := json.patch(plan_write, [{"op": "remove", "path": "/Condition/StringEquals"}, {"op": "add", "path": "/Condition/stringequals", "value": {"KMS:ViaService": ["s3.ap-northeast-1.amazonaws.com"]}}])
+	count(sbw10(messages_on(valid_statements, replace(valid_key_statements, 3, st), decl))) == 0
+}
+
+without_plan_write := [x | some x in split_output_statements; x != plan_write]
+
+# 出力の鍵の Key Policy の CI の role への文も、同じ形に限る。
+test_violation_ci_output_key_grant if {
+	reencrypt := json.patch(plan_write, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", "kms:GenerateDataKey", "kms:ReEncryptFrom"]}])
+	fixture.has(sprintf("[PLAN-SBW-10] state-backend.json: %s の plan_role の role への文の Action", [output_policy_address]), messages_for(split_input(split_state_statements, array.concat(without_plan_write, [reencrypt])), split_decl))
+	elsewhere := with_via(plan_write, "s3.us-east-1.amazonaws.com")
+	fixture.has(sprintf("[PLAN-SBW-10] state-backend.json: %s の plan_role の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com だけに限っていません", [output_policy_address]), messages_for(split_input(split_state_statements, array.concat(without_plan_write, [elsewhere])), split_decl))
 }
 
 test_violation_key_grant_wildcard_and_not_action_extra_object if {
@@ -1528,4 +1578,23 @@ test_violation_output_key_policy_deny if {
 	deny_plan := json.patch(plan_write, [{"op": "replace", "path": "/Effect", "value": "Deny"}, {"op": "replace", "path": "/Action", "value": "kms:GenerateDataKey"}])
 	msgs := messages_for(split_input(split_state_statements, array.concat(split_output_statements, [deny_plan])), split_decl)
 	fixture.has(sprintf("[PLAN-SBW-06] state-backend.json: %s が Deny の文を持っています", [output_policy_address]), msgs)
+}
+
+# 作成の plan で state の鍵の ARN が決まらなくても、経由の region を state Bucket の名前から読んで見る（#674）。
+like_via := json.patch(plan_write, [{"op": "remove", "path": "/Condition/StringEquals"}, {"op": "add", "path": "/Condition/StringLike/kms:ViaService", "value": "s3.ap-northeast-1.amazonaws.com"}])
+
+test_violation_member_creating_via_service if {
+	msgs := member_messages(member_creating(valid_statements, replace(valid_key_statements, 3, like_via)), [creating_security])
+	fixture.has("[PLAN-SBW-10] admin-identity の instance security: input/admin-identity.json: module.sm.module.kms.aws_kms_key_policy.this の plan_role の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com だけに限っていません", msgs)
+	elsewhere := with_via(plan_write, "s3.us-east-1.amazonaws.com")
+	fixture.has("[PLAN-SBW-10] admin-identity の instance security: input/admin-identity.json: module.sm.module.kms.aws_kms_key_policy.this の plan_role の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com", member_messages(member_creating(valid_statements, replace(valid_key_statements, 3, elsewhere)), [creating_security]))
+}
+
+# 値があるのに region を読めない state の鍵の ARN は、経由を照らさずに通さない。
+test_violation_state_key_arn_without_region if {
+	inp := json.patch(input_with(valid_statements, replace(valid_key_statements, 3, like_via)), [{"op": "replace", "path": "/1/contents/resource_changes/1/change/after/arn", "value": "bad"}])
+	fixture.has("[PLAN-SBW-10] state の鍵 module.s.module.kms.aws_kms_key.this の ARN \"bad\" から region を読めず", messages_for(inp, decl))
+	s3_arn := json.patch(inp, [{"op": "replace", "path": "/1/contents/resource_changes/1/change/after/arn", "value": "arn:aws:s3:ap-northeast-1:123456789012:key/x"}])
+	fixture.has("[PLAN-SBW-10] state の鍵 module.s.module.kms.aws_kms_key.this の ARN \"arn:aws:s3:ap-northeast-1:123456789012:key/x\" から region を読めず", messages_for(s3_arn, decl))
+	count({m | some m in messages_for(input_with(valid_statements, valid_key_statements), decl); contains(m, "region を読めず")}) == 0
 }

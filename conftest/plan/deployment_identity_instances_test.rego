@@ -47,12 +47,13 @@ direct(inp) := msgs if {
 	wlkeyalias := data.plan.deployment_identity_workload_key_aliases.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	region := data.plan.deployment_identity_region_deny.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	inventory := data.plan.deployment_identity_policy_inventory.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
+	roles := data.plan.deployment_identity_role_inventory.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	integration := data.plan.deployment_identity_integration_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	cleanup := data.plan.deployment_identity_cleanup_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	integration_config := data.plan.deployment_identity_integration_config_role.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env
 	management := lib.canonical_account with input as inp with data.policy_plan as decl
 	trail := data.plan.deployment_identity_organization_trail.deny with input as inp with data.policy_plan as md with data.plan.lib.member_form as true with data.plan.lib.instance_env as member.env with data.plan.lib.instance_management_account as management
-	all := ((((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | wlkeyalias) | region) | inventory) | integration) | cleanup) | integration_config) | trail
+	all := (((((((((((((trust | plan_role) | apply_role) | aio) | unlock) | assume) | awp) | wlkeyalias) | region) | inventory) | roles) | integration) | cleanup) | integration_config) | trail
 	msgs := {sprintf("[PLAN-DIM-01] instance m: %s", [m]) | some m in all}
 }
 
@@ -125,6 +126,13 @@ test_violation_member_assume if {
 test_violation_member_policy_inventory if {
 	rogue_policy := fixture.doc("aws_iam_policy", member_address("module.github_oidc.aws_iam_policy.rogue"), "policy", {"Statement": []})
 	fixture.has("[PLAN-DIM-01] instance m: [PLAN-CMP-01] di.json: module.deployment_identity.module.github_oidc.aws_iam_policy.rogue が deployment_identity.customer_managed_policies の宣言にありません", messages(member_input([rogue_policy])))
+}
+
+# 宣言に無い address の role は、env に依らずメンバーの instance でも落ちる（#1091 の負例の形）。
+test_violation_member_role_inventory if {
+	config_check := fixture.doc("aws_iam_role", member_address("module.github_oidc.aws_iam_role.config_check"), "assume_role_policy", {"Statement": []})
+	fixture.has("[PLAN-DIM-01] instance m: [PLAN-RINV-01] di.json: module.deployment_identity.module.github_oidc.aws_iam_role.config_check が deployment_identity.module_roles の宣言にありません", messages(member_input([config_check])))
+	not fixture.has("[PLAN-DIM-01] instance m: [PLAN-RINV-01] di.json: module.deployment_identity.module.github_oidc.aws_iam_role.config_check", messages(member_input([])))
 }
 
 test_violation_member_integration_role if {
