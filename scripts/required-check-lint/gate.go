@@ -1098,8 +1098,7 @@ func jobName(j wfJob) string {
 
 // sandboxJudgeFindings は、sandbox への apply の context（requiredchecks.SandboxContext）を報告する判定の job を検査します
 // （ADR-0603 決定18・33）。判定の job は、同じ workflow の apply の job（make ci-apply-* を走らせる job）と照合の job
-// （make ci-sandbox-reuse を走らせる job。ちょうど1つ）と、apply の job が needs に持つ前提の検査の job を needs に過不足
-// なく持ち、if: を always() にし、決まった判定の
+// （make ci-sandbox-reuse を走らせる job。ちょうど1つ）を needs に過不足なく持ち、if: を always() にし、決まった判定の
 // step（[sandboxJudgeRun]）と、Pull Request の head の commit の HEAD_SHA で判定する。apply の job を
 // required の context にすると、if: が偽の skip と needs 先の失敗の skip が成功として数えられる。同じ workflow に
 // apply の job が無ければ、判定する対象が無いので違反にする。ruleset がこの context を required としているのに報告する
@@ -1134,24 +1133,7 @@ func sandboxJudgeFindings(docs []wfDoc, download gomodules.Download) []lintrepor
 					Message: fmt.Sprintf("job `%s` の workflow に、照合の job（make ci-sandbox-reuse）がちょうど1つ要ります（%d 件）。判定は照合の指示と apply の結果を照らします", j.id, len(reuses)),
 				})
 			}
-			want := append(slices.Clone(applies), reuses...)
-			for _, other := range d.jobs {
-				if !runsApply(other) {
-					continue
-				}
-				// 照合が前提の検査を待たない形でも、省いた run の前提の検査の失敗を判定が合格に数えないよう、apply の job の
-				// 前提を判定にも待たせる。
-				if _, v := other.get("needs"); v != nil {
-					if pre, ok := needsOf(v); ok {
-						for _, n := range pre {
-							if !slices.Contains(want, n) {
-								want = append(want, n)
-							}
-						}
-					}
-				}
-			}
-			findings = append(findings, judgeFindings(j.id, d.file, j, want)...)
+			findings = append(findings, judgeFindings(j.id, d.file, j, append(applies, reuses...))...)
 			spec := sandboxJudgeStep
 			spec.inline = download
 			findings = append(findings, stepFindings(j.id, d, j, spec)...)

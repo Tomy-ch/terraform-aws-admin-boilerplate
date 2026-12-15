@@ -110,7 +110,8 @@ func checkRecordName(job workflow.Job, finding func(int, string, ...any) lintrep
 
 // checkReuseJob は、照合の job の形を検査します。permissions は読み取りだけ（[reusePermissions]）で、environment と
 // skip・失敗の無視を持たず、needs は apply の job の前提の検査の job のうち出所の検査の job（make deploy-source-check）
-// だけである（ADR-0601 決定4 が照合の前に求めるのは出所の検査。木の検査の成功は、apply の job と判定の job が求める）。step は、egress が生成した
+// だけである（ADR-0601 決定4 が照合の前に求めるのは出所の検査。木の検査の成功は、apply の job が求め、省く run では照合が
+// 成功元の attempt に求める）。step は、egress が生成した
 // bullfrog の三つ組、拒否の2つ、base の commit の checkout、setup-go、go-modules と同じ download、照合の step だけを
 // 置ける。拒否の step は照合の step より前に在る。
 func checkReuseJob(reuse, apply workflow.Job, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {

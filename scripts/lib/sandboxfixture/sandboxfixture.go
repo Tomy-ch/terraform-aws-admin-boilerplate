@@ -524,7 +524,7 @@ jobs:
         run: make ci-apply-sandbox-workload RUNNER_MODE=host
 
   sandbox-apply:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
+    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
     if: ${{ always() }}
     runs-on: ubuntu-24.04
     permissions:
