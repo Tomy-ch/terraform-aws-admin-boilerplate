@@ -277,6 +277,27 @@ func Test_ledger_versions(t *testing.T) {
 		assert.Equal(t, maxPages, e.calls)
 	})
 
+	t.Run("前の頁で版を見た後に続きの印が進まなければ、版を返さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		s := &scriptedLedger{lists: []*s3.ListObjectVersionsOutput{
+			{Versions: []s3types.ObjectVersion{version("p/a", "1")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0"), NextVersionIdMarker: aws.String("vm0")},
+			{Versions: []s3types.ObjectVersion{version("p/b", "2")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0"), NextVersionIdMarker: aws.String("vm0")},
+		}}
+		got, err := ledger{api: s, bucket: testBucket}.versions(context.Background(), "p/")
+		require.ErrorIs(t, err, errRecord)
+		assert.Nil(t, got)
+	})
+
+	t.Run("続きの有無の無い頁は、版を返さずに errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		s := &scriptedLedger{lists: []*s3.ListObjectVersionsOutput{{Versions: []s3types.ObjectVersion{version("p/a", "1")}}}}
+		got, err := ledger{api: s, bucket: testBucket}.versions(context.Background(), "p/")
+		require.ErrorIs(t, err, errRecord)
+		assert.Nil(t, got)
+	})
+
 	t.Run("一覧の AWS のエラーは errRecord", func(t *testing.T) {
 		t.Parallel()
 
@@ -334,4 +355,68 @@ func (e *endlessLedger) ListObjectVersions(context.Context, *s3.ListObjectVersio
 	e.calls++
 
 	return &s3.ListObjectVersionsOutput{IsTruncated: aws.Bool(true), NextKeyMarker: aws.String(strconv.Itoa(e.calls))}, nil
+}
+
+func Test_addVersions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("接頭辞の下の版を足す", func(t *testing.T) {
+		t.Parallel()
+
+		found := map[string]string{}
+		require.NoError(t, addVersions(found, &s3.ListObjectVersionsOutput{Versions: []s3types.ObjectVersion{version("p/a", "1")}}, "p/"))
+		assert.Equal(t, map[string]string{"p/a": "1"}, found)
+		require.ErrorIs(t, addVersions(found, &s3.ListObjectVersionsOutput{Versions: []s3types.ObjectVersion{version("p/a", "2")}}, "p/"), errRecord, "前の頁と同じ key")
+	})
+
+	for name, out := range map[string]*s3.ListObjectVersionsOutput{
+		"削除マーカー":      {DeleteMarkers: []s3types.DeleteMarkerEntry{{Key: aws.String("p/a")}}},
+		"接頭辞の外":       {Versions: []s3types.ObjectVersion{version("q/a", "1")}},
+		"版 ID が null": {Versions: []s3types.ObjectVersion{version("p/a", "null")}},
+	} {
+		t.Run(name+"は errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, addVersions(map[string]string{}, out, "p/"), errRecord)
+		})
+	}
+}
+
+func Test_advanceMarkers(t *testing.T) {
+	t.Parallel()
+
+	t.Run("続きが在れば両方の印を進める", func(t *testing.T) {
+		t.Parallel()
+
+		in := &s3.ListObjectVersionsInput{}
+		more, err := advanceMarkers(in, &s3.ListObjectVersionsOutput{IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("k"), NextVersionIdMarker: aws.String("v")})
+		require.NoError(t, err)
+		assert.True(t, more)
+		assert.Equal(t, [2]string{"k", "v"}, [2]string{aws.ToString(in.KeyMarker), aws.ToString(in.VersionIdMarker)})
+	})
+
+	t.Run("続きが無ければ偽", func(t *testing.T) {
+		t.Parallel()
+
+		more, err := advanceMarkers(&s3.ListObjectVersionsInput{}, &s3.ListObjectVersionsOutput{IsTruncated: aws.Bool(false)})
+		require.NoError(t, err)
+		assert.False(t, more)
+	})
+
+	for name, c := range map[string]struct {
+		in  *s3.ListObjectVersionsInput
+		out *s3.ListObjectVersionsOutput
+	}{
+		"続きの有無が無い": {&s3.ListObjectVersionsInput{}, &s3.ListObjectVersionsOutput{}},
+		"印が無い":     {&s3.ListObjectVersionsInput{}, &s3.ListObjectVersionsOutput{IsTruncated: aws.Bool(true)}},
+		"印が進まない": {&s3.ListObjectVersionsInput{KeyMarker: aws.String("k"), VersionIdMarker: aws.String("v")},
+			&s3.ListObjectVersionsOutput{IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("k"), NextVersionIdMarker: aws.String("v")}},
+	} {
+		t.Run(name+"は errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := advanceMarkers(c.in, c.out)
+			require.ErrorIs(t, err, errRecord)
+		})
+	}
 }

@@ -93,7 +93,7 @@ type writeGuard struct {
 var guards = map[[2]string]writeGuard{
 	{"kms", "schedule-key-deletion"}: {
 		read: func(a map[string]any) operation {
-			return operation{"kms", "describe-key", map[string]any{"key-id": a["key-id"]}}
+			return operation{"kms", "describe-key", map[string]any{paramKeyID: a[paramKeyID]}}
 		},
 		ready: func(o observation) bool { return o.Present && (o.KeyState == "Enabled" || o.KeyState == "Disabled") },
 		done: func(o observation, op operation, sentFrom, sentTo time.Time) bool {
@@ -114,14 +114,14 @@ var guards = map[[2]string]writeGuard{
 	},
 	{"kms", "delete-alias"}: {
 		read: func(a map[string]any) operation {
-			return operation{"kms", "describe-key", map[string]any{"key-id": a["alias-name"]}}
+			return operation{"kms", "describe-key", map[string]any{paramKeyID: a["alias-name"]}}
 		},
 		ready: func(o observation) bool { return o.Present && o.KeyID != "" },
 		done:  func(o observation, _ operation, _, _ time.Time) bool { return !o.Present },
 	},
 	{"sns", "delete-topic"}: {
 		read: func(a map[string]any) operation {
-			return operation{"sns", "get-topic-attributes", map[string]any{"topic-arn": a["topic-arn"]}}
+			return operation{"sns", "get-topic-attributes", map[string]any{paramTopicARN: a[paramTopicARN]}}
 		},
 		ready: func(o observation) bool { return o.Present },
 		done:  func(o observation, _ operation, _, _ time.Time) bool { return !o.Present },
@@ -147,45 +147,57 @@ func lineAchieved(l manifestLine, o observation, from, to time.Time) bool {
 // observe は、読み取りの操作を1回送り、観測と応答の要求 ID を返します。対象が無いことを AWS が 4xx の code で返せば
 // Present が偽で、ほかの失敗は errAWS です。
 func observe(ctx context.Context, svc services, op operation) (observation, string, error) {
-	notFound := func(err error, code string) (string, bool) {
-		r := classify(err, middleware.Metadata{})
-
-		return r.RequestID, r.Answered && r.Code == code
-	}
 	switch [2]string{op.Service, op.Operation} {
 	case [2]string{"kms", "describe-key"}:
-		out, err := svc.kms.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: argString(op, "key-id")})
-		if err != nil {
-			if id, ok := notFound(err, "NotFoundException"); ok {
-				return observation{}, id, nil
-			}
-
-			return observation{}, "", awsError(errAWS, "KMS", "DescribeKey", err)
-		}
-		id := classify(nil, out.ResultMetadata).RequestID
-		if out.KeyMetadata == nil || aws.ToString(out.KeyMetadata.KeyId) == "" {
-			return observation{}, id, xerrors.Wrap(errAWS, "DescribeKey の応答に鍵の ID がありません")
-		}
-		o := observation{Present: true, KeyID: aws.ToString(out.KeyMetadata.KeyId), KeyState: string(out.KeyMetadata.KeyState)}
-		if out.KeyMetadata.DeletionDate != nil {
-			o.DeletionDate = *out.KeyMetadata.DeletionDate
-		}
-
-		return o, id, nil
+		return observeKey(ctx, svc.kms, op)
 	case [2]string{"sns", "get-topic-attributes"}:
-		out, err := svc.sns.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{TopicArn: argString(op, "topic-arn")})
-		if err != nil {
-			if id, ok := notFound(err, "NotFound"); ok {
-				return observation{}, id, nil
-			}
-
-			return observation{}, "", awsError(errAWS, "SNS", "GetTopicAttributes", err)
-		}
-
-		return observation{Present: true}, classify(nil, out.ResultMetadata).RequestID, nil
+		return observeTopic(ctx, svc.sns, op)
 	}
 
 	return observation{}, "", xerrors.Wrap(errUnknownOp, "読み取りを送れない操作です")
+}
+
+// notFound は、err が、対象が無いことを AWS が 4xx の code で返したものかと、その要求 ID を返します。
+func notFound(err error, code string) (string, bool) {
+	r := classify(err, middleware.Metadata{})
+
+	return r.RequestID, r.Answered && r.Code == code
+}
+
+// observeKey は、KMS の鍵を DescribeKey で読みます。
+func observeKey(ctx context.Context, api kmsAPI, op operation) (observation, string, error) {
+	out, err := api.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: argString(op, paramKeyID)})
+	if err != nil {
+		if id, ok := notFound(err, "NotFoundException"); ok {
+			return observation{}, id, nil
+		}
+
+		return observation{}, "", awsError(errAWS, "KMS", "DescribeKey", err)
+	}
+	id := classify(nil, out.ResultMetadata).RequestID
+	if out.KeyMetadata == nil || aws.ToString(out.KeyMetadata.KeyId) == "" {
+		return observation{}, id, xerrors.Wrap(errAWS, "DescribeKey の応答に鍵の ID がありません")
+	}
+	o := observation{Present: true, KeyID: aws.ToString(out.KeyMetadata.KeyId), KeyState: string(out.KeyMetadata.KeyState)}
+	if out.KeyMetadata.DeletionDate != nil {
+		o.DeletionDate = *out.KeyMetadata.DeletionDate
+	}
+
+	return o, id, nil
+}
+
+// observeTopic は、SNS の topic を GetTopicAttributes で読みます。
+func observeTopic(ctx context.Context, api snsAPI, op operation) (observation, string, error) {
+	out, err := api.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{TopicArn: argString(op, paramTopicARN)})
+	if err != nil {
+		if id, ok := notFound(err, "NotFound"); ok {
+			return observation{}, id, nil
+		}
+
+		return observation{}, "", awsError(errAWS, "SNS", "GetTopicAttributes", err)
+	}
+
+	return observation{Present: true}, classify(nil, out.ResultMetadata).RequestID, nil
 }
 
 // send は、書き込みの操作を1回送ります（再試行しない）。err は SDK のエラーをそのまま返し、呼び手が classify で分ける。
@@ -193,7 +205,7 @@ func observe(ctx context.Context, svc services, op operation) (observation, stri
 func send(ctx context.Context, svc services, op operation) (middleware.Metadata, error) {
 	switch [2]string{op.Service, op.Operation} {
 	case [2]string{"kms", "schedule-key-deletion"}:
-		in := &kms.ScheduleKeyDeletionInput{KeyId: argString(op, "key-id")}
+		in := &kms.ScheduleKeyDeletionInput{KeyId: argString(op, paramKeyID)}
 		if v, ok := op.Args["pending-window-in-days"]; ok {
 			n, err := argInt32(v)
 			if err != nil {
@@ -215,7 +227,7 @@ func send(ctx context.Context, svc services, op operation) (middleware.Metadata,
 
 		return out.ResultMetadata, nil
 	case [2]string{"sns", "delete-topic"}:
-		out, err := svc.sns.DeleteTopic(ctx, &sns.DeleteTopicInput{TopicArn: argString(op, "topic-arn")})
+		out, err := svc.sns.DeleteTopic(ctx, &sns.DeleteTopicInput{TopicArn: argString(op, paramTopicARN)})
 		if err != nil {
 			return middleware.Metadata{}, err
 		}

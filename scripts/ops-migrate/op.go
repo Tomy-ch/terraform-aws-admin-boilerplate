@@ -41,22 +41,28 @@ type opSpec struct {
 	targets []string
 }
 
+// 複数の操作が名指す引数の名前。
+const (
+	paramKeyID    = "key-id"
+	paramTopicARN = "topic-arn"
+)
+
 var opCatalog = map[[2]string]opSpec{
-	{"kms", "describe-key"}: {params: []paramSpec{{"key-id", paramString, true}}, targets: []string{"key-id"}},
-	{"kms", "list-aliases"}: {params: []paramSpec{{"key-id", paramString, false}}, targets: []string{"key-id"}},
+	{"kms", "describe-key"}: {params: []paramSpec{{paramKeyID, paramString, true}}, targets: []string{paramKeyID}},
+	{"kms", "list-aliases"}: {params: []paramSpec{{paramKeyID, paramString, false}}, targets: []string{paramKeyID}},
 	{"kms", "delete-alias"}: {
 		write: true, resume: resumePostcondition,
 		params: []paramSpec{{"alias-name", paramString, true}}, targets: []string{"alias-name"},
 	},
 	{"kms", "schedule-key-deletion"}: {
 		write: true, resume: resumePostcondition,
-		params:  []paramSpec{{"key-id", paramString, true}, {"pending-window-in-days", paramInt, false}},
-		targets: []string{"key-id"},
+		params:  []paramSpec{{paramKeyID, paramString, true}, {"pending-window-in-days", paramInt, false}},
+		targets: []string{paramKeyID},
 	},
-	{"sns", "get-topic-attributes"}: {params: []paramSpec{{"topic-arn", paramString, true}}, targets: []string{"topic-arn"}},
+	{"sns", "get-topic-attributes"}: {params: []paramSpec{{paramTopicARN, paramString, true}}, targets: []string{paramTopicARN}},
 	{"sns", "delete-topic"}: {
 		write: true, resume: resumePostcondition,
-		params: []paramSpec{{"topic-arn", paramString, true}}, targets: []string{"topic-arn"},
+		params: []paramSpec{{paramTopicARN, paramString, true}}, targets: []string{paramTopicARN},
 	},
 	{"s3api", "list-object-versions"}: {
 		params:  []paramSpec{{"bucket", paramString, true}, {"prefix", paramString, false}},

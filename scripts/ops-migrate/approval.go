@@ -135,21 +135,7 @@ func buildApproval(api ghactions.API, m manifest, digest, version, env, reposito
 	if len(approveLines) == 0 {
 		return rec, nil
 	}
-	switch approveRun {
-	case "":
-		return approvalRecord{}, xerrors.Wrap(errNotApproved, "approve の行があり、-approve-run-id がありません")
-	case applyRun:
-		return approvalRecord{}, xerrors.Wrap(errNotApproved, "再確認の run が apply の run と同じです")
-	}
-	re, err := readRun(api, approveRun, repository)
-	if err != nil {
-		return approvalRecord{}, err
-	}
-	if re.Status != "completed" || re.Conclusion != "success" ||
-		!titleMatches(re.DisplayTitle, "ops-approve", env, m.ExecutionID, digest, version, digests) {
-		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s は、この manifest の approve の行の再確認の題を持つ、success で終わった run ではありません", approveRun)
-	}
-	reApprover, err := runApprover(api, approveRun, env+"-ops-approve")
+	reApprover, err := reconfirmRun(api, m, digest, version, env, repository, applyRun, approveRun, digests)
 	if err != nil {
 		return approvalRecord{}, err
 	}
@@ -158,6 +144,28 @@ func buildApproval(api ghactions.API, m manifest, digest, version, env, reposito
 	}
 
 	return rec, nil
+}
+
+// reconfirmRun は、approve の行の再確認の run が、applyRun と別の、同じ repository の success で終わった run で、題が
+// この manifest の approve の行の digest の集合 digests の形にちょうど当たり、`<env>-ops-approve` の承認を受けたことを
+// 確かめて、承認者を返します。
+func reconfirmRun(api ghactions.API, m manifest, digest, version, env, repository, applyRun, approveRun string, digests []string) (string, error) {
+	switch approveRun {
+	case "":
+		return "", xerrors.Wrap(errNotApproved, "approve の行があり、-approve-run-id がありません")
+	case applyRun:
+		return "", xerrors.Wrap(errNotApproved, "再確認の run が apply の run と同じです")
+	}
+	re, err := readRun(api, approveRun, repository)
+	if err != nil {
+		return "", err
+	}
+	if re.Status != "completed" || re.Conclusion != "success" ||
+		!titleMatches(re.DisplayTitle, "ops-approve", env, m.ExecutionID, digest, version, digests) {
+		return "", xerrors.Wrapf(errNotApproved, "run %s は、この manifest の approve の行の再確認の題を持つ、success で終わった run ではありません", approveRun)
+	}
+
+	return runApprover(api, approveRun, env+"-ops-approve")
 }
 
 // checkApproval は、承認の記録が buildApproval の組める形であることを確かめます：同じ digest と版 ID の組に対する

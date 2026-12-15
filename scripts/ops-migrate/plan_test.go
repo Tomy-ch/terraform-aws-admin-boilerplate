@@ -588,3 +588,30 @@ func (f *failOn) Write(p []byte) (int, error) {
 type secretErr struct{ apiErr }
 
 func (secretErr) Error() string { return "api error SECRET-IDENT" }
+
+func Test_planLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前提を観測で埋めた行を組む", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		got, err := planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3, "sandbox", fixedClock)
+		require.NoError(t, err)
+		assert.Equal(t, 3, got.N)
+		assert.Equal(t, "key-id=k2;key-state=Enabled", got.Preconditions[0].Expect)
+		assert.Equal(t, "del-alias", got.Rule)
+	})
+
+	t.Run("無い alias は errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "sandbox", fixedClock)
+		require.ErrorIs(t, err, errPrecondition)
+	})
+}

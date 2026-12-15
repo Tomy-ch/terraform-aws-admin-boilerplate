@@ -36,6 +36,35 @@ type applyFlags struct {
 // digest・主体・account・partition・region・binary と制御ファイルの digest・行と制御ファイルの照合・承認の記録・
 // 試行の扱いをすべて確かめ、1つでも違えば何も送らない。
 func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, d deps) error {
+	if err := f.validate(); err != nil {
+		return err
+	}
+	a, err := openApply(ctx, f, workdir, d)
+	if err != nil {
+		return err
+	}
+	k, hist, err := claimAttempt(ctx, f, d, a)
+	if err != nil {
+		return err
+	}
+
+	runErr := applyLines(ctx, d, a.svc, a.lg, a.ctl.rules, a.m, hist, k)
+	endKey, err := recordKey(recordAttemptEnd, f.Env, f.ExecutionID, k, 0)
+	if err == nil {
+		err = a.lg.putJSON(ctx, endKey, attemptEndRecord{Attempt: k, Ended: d.now().UTC().Format(time.RFC3339Nano)})
+	}
+	if runErr != nil {
+		return runErr
+	}
+	if err != nil {
+		return err
+	}
+
+	return printSummaries(out, a.m.Lines)
+}
+
+// validate は、apply の起動の値の形を確かめます。
+func (f applyFlags) validate() error {
 	switch {
 	case !digestPattern.MatchString(f.Digest):
 		return xerrors.Wrap(errUsage, "-digest は64桁の16進ではありません")
@@ -48,109 +77,113 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 	case f.ApproveRunID != "" && !runIDPattern.MatchString(f.ApproveRunID):
 		return xerrors.Wrap(errUsage, "-approve-run-id の形が誤っています")
 	}
-	api, err := githubAPI(d, f.Repository)
-	if err != nil {
-		return err
+
+	return nil
+}
+
+// applyContext は、apply が照らし終えた manifest と、それを実行する session の口です。
+type applyContext struct {
+	api ghactions.API
+	ctl loadedControl
+	s   session
+	svc services
+	lg  ledger
+	m   manifest
+}
+
+// openApply は、role を引き受け、token の claim を照らし、版 ID で読んだ manifest を digest・実行の値・行と制御ファイル
+// の照合に照らします。
+func openApply(ctx context.Context, f applyFlags, workdir string, d deps) (applyContext, error) {
+	var a applyContext
+	var err error
+	if a.api, err = githubAPI(d, f.Repository); err != nil {
+		return applyContext{}, err
 	}
-	ctl, err := loadControl(workdir, f.Control, d.now())
-	if err != nil {
-		return err
+	if a.ctl, err = loadControl(workdir, f.Control, d.now()); err != nil {
+		return applyContext{}, err
 	}
 	mechanism, err := d.selfDigest()
 	if err != nil {
-		return xerrors.Wrapf(errRead, "機構の binary の digest を取れません: %v", err)
+		return applyContext{}, xerrors.Wrapf(errRead, "機構の binary の digest を取れません: %v", err)
 	}
-
-	s, err := assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID)
-	if err != nil {
-		return err
+	if a.s, err = assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID); err != nil {
+		return applyContext{}, err
 	}
-	if err := checkClaims(s.Claims, f); err != nil {
-		return err
+	if err := checkClaims(a.s.Claims, f); err != nil {
+		return applyContext{}, err
 	}
-	svc := d.services(f.Region, s)
-	lg := ledger{api: svc.ledger, bucket: f.Bucket}
+	a.svc = d.services(f.Region, a.s)
+	a.lg = ledger{api: a.svc.ledger, bucket: f.Bucket}
 	key, err := recordKey(recordManifest, f.Env, f.ExecutionID, 0, 0)
 	if err != nil {
-		return err
+		return applyContext{}, err
 	}
-	body, err := lg.get(ctx, key, f.VersionID)
+	body, err := a.lg.get(ctx, key, f.VersionID)
 	if err != nil {
-		return err
+		return applyContext{}, err
 	}
 	if digestOf(body) != f.Digest {
-		return xerrors.Wrap(errMismatch, "版 ID で読んだ manifest の digest が起動の入力と違います")
+		return applyContext{}, xerrors.Wrap(errMismatch, "版 ID で読んだ manifest の digest が起動の入力と違います")
 	}
-	m, err := decodeManifest(body)
-	if err != nil {
-		return err
+	if a.m, err = decodeManifest(body); err != nil {
+		return applyContext{}, err
 	}
-	if err := checkManifest(m, f, s, mechanism, ctl.digest, d.now()); err != nil {
-		return err
+	if err := checkManifest(a.m, f, a.s, mechanism, a.ctl.digest, d.now()); err != nil {
+		return applyContext{}, err
 	}
-	if err := checkLines(m, ctl.rules, f.Env, d.now()); err != nil {
-		return err
+	if err := checkLines(a.m, a.ctl.rules, f.Env, d.now()); err != nil {
+		return applyContext{}, err
 	}
 
-	rec, err := buildApproval(api, m, f.Digest, f.VersionID, f.Env, f.Repository, f.RunID, f.ApproveRunID)
+	return a, nil
+}
+
+// claimAttempt は、承認を組み、試行の記録を照らしてから、次の試行の番号を `If-None-Match: *` の開始の記録で取り、
+// 試行の承認の記録を置きます。番号と、それまでの記録を返す。
+func claimAttempt(ctx context.Context, f applyFlags, d deps, a applyContext) (int, []attemptLog, error) {
+	rec, err := buildApproval(a.api, a.m, f.Digest, f.VersionID, f.Env, f.Repository, f.RunID, f.ApproveRunID)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	if err := checkApproval(rec, m, f.Digest, f.VersionID, f.Env); err != nil {
-		return err
+	if err := checkApproval(rec, a.m, f.Digest, f.VersionID, f.Env); err != nil {
+		return 0, nil, err
 	}
 	approvalBody, err := canonicalJSON(rec)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-
-	hist, err := readHistory(ctx, lg, f.Env, f.ExecutionID)
+	hist, err := readHistory(ctx, a.lg, f.Env, f.ExecutionID)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
-	if err := validateHistory(hist, m, f.Digest, f.VersionID, f.Env); err != nil {
-		return err
+	if err := validateHistory(hist, a.m, f.Digest, f.VersionID, f.Env); err != nil {
+		return 0, nil, err
 	}
 	k, err := nextAttempt(hist, d.now())
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	startKey, err := recordKey(recordAttemptStart, f.Env, f.ExecutionID, k, 0)
 	if err != nil {
-		return err
+		return 0, nil, err
 	}
 	start := attemptStartRecord{
-		Attempt: k, ManifestDigest: f.Digest, RunID: f.RunID, ApprovalDigest: digestOf(approvalBody), SessionARN: s.ARN, AccessKeyID: s.AccessKeyID,
-		Started: s.Started.UTC().Format(time.RFC3339Nano), CredentialExpiry: s.Expires.UTC().Format(time.RFC3339Nano),
+		Attempt: k, ManifestDigest: f.Digest, RunID: f.RunID, ApprovalDigest: digestOf(approvalBody), SessionARN: a.s.ARN, AccessKeyID: a.s.AccessKeyID,
+		Started: a.s.Started.UTC().Format(time.RFC3339Nano), CredentialExpiry: a.s.Expires.UTC().Format(time.RFC3339Nano),
 	}
-	if err := lg.putJSON(ctx, startKey, start); err != nil {
+	if err := a.lg.putJSON(ctx, startKey, start); err != nil {
 		if xerrors.Is(err, errRecordExists) {
-			return xerrors.Wrapf(errAttemptTaken, "試行 %d はほかの起動が取りました", k)
+			return 0, nil, xerrors.Wrapf(errAttemptTaken, "試行 %d はほかの起動が取りました", k)
 		}
 
-		return err
+		return 0, nil, err
 	}
 	approvalKey, err := recordKey(recordApproval, f.Env, f.ExecutionID, k, 0)
 	if err != nil {
-		return err
-	}
-	if err := storeApproval(ctx, lg, approvalKey, approvalBody); err != nil {
-		return err
+		return 0, nil, err
 	}
 
-	runErr := applyLines(ctx, d, svc, lg, ctl.rules, m, hist, k)
-	endKey, err := recordKey(recordAttemptEnd, f.Env, f.ExecutionID, k, 0)
-	if err == nil {
-		err = lg.putJSON(ctx, endKey, attemptEndRecord{Attempt: k, Ended: d.now().UTC().Format(time.RFC3339Nano)})
-	}
-	if runErr != nil {
-		return runErr
-	}
-	if err != nil {
-		return err
-	}
-
-	return printSummaries(out, m.Lines)
+	return k, hist, storeApproval(ctx, a.lg, approvalKey, approvalBody)
 }
 
 // checkClaims は、STS が受け付けた OIDC token の claim が、この起動の run と repository のもので、environment の claim が
@@ -223,38 +256,47 @@ func checkLines(m manifest, rules []compiledRule, env string, now time.Time) err
 		if l.N != i+1 {
 			return atLine(i+1, xerrors.Wrap(errMismatch, "行の番号が飛びます"))
 		}
-		op, err := parseLine(l.Argv)
-		if err != nil {
-			return atLine(l.N, xerrors.Wrap(errMismatch, "manifest の argv が型付きの書き込みの操作の形ではありません"))
+		if err := checkLine(l, rules, env, now); err != nil {
+			return atLine(l.N, err)
 		}
-		again, err := generateArgv(l.Op)
-		if err != nil || !slices.Equal(again, l.Argv) {
-			return atLine(l.N, xerrors.Wrap(errMismatch, "操作から生成し直した argv が manifest の argv と違います"))
-		}
-		g := guards[[2]string{op.Service, op.Operation}]
-		readArgv, err := generateArgv(g.read(op.Args))
-		if err != nil || len(l.Preconditions) != 1 || !slices.Equal(readArgv, l.Preconditions[0].Argv) {
-			return atLine(l.N, xerrors.Wrap(errMismatch, "前提が planner の組むものと違います"))
-		}
-		if pre, err := generateArgv(l.Preconditions[0].Op); err != nil || !slices.Equal(pre, readArgv) {
-			return atLine(l.N, xerrors.Wrap(errMismatch, "前提の操作から生成し直した argv が違います"))
-		}
-		if l.Resume != opCatalog[[2]string{op.Service, op.Operation}].resume || l.PublicSummary != lineSummary(op) {
-			return atLine(l.N, xerrors.Wrap(errMismatch, "再開の型か公開の要約が planner の組むものと違います"))
-		}
-		if v, ok := op.Args["pending-window-in-days"]; ok {
-			if _, err := argInt32(v); err != nil {
-				return atLine(l.N, xerrors.Wrap(errMismatch, "待ちの日数が int32 の整数ではありません"))
-			}
-		}
+	}
 
-		d := decide(rules, l.Argv, phaseApply, env, now)
-		if d.Action == actionDeny || d.Action != l.Action || d.Rule != l.Rule {
-			return atLine(l.N, xerrors.Wrapf(errDenied, "制御ファイルの照合が manifest と違います（%s %s）", d.Action, d.Cause))
+	return nil
+}
+
+// checkLine は、manifest の1行を、planner が組む形と、制御ファイルの phase: apply の照合に照らします。
+func checkLine(l manifestLine, rules []compiledRule, env string, now time.Time) error {
+	op, err := parseLine(l.Argv)
+	if err != nil {
+		return xerrors.Wrap(errMismatch, "manifest の argv が型付きの書き込みの操作の形ではありません")
+	}
+	again, err := generateArgv(l.Op)
+	if err != nil || !slices.Equal(again, l.Argv) {
+		return xerrors.Wrap(errMismatch, "操作から生成し直した argv が manifest の argv と違います")
+	}
+	g := guards[[2]string{op.Service, op.Operation}]
+	readArgv, err := generateArgv(g.read(op.Args))
+	if err != nil || len(l.Preconditions) != 1 || !slices.Equal(readArgv, l.Preconditions[0].Argv) {
+		return xerrors.Wrap(errMismatch, "前提が planner の組むものと違います")
+	}
+	if pre, err := generateArgv(l.Preconditions[0].Op); err != nil || !slices.Equal(pre, readArgv) {
+		return xerrors.Wrap(errMismatch, "前提の操作から生成し直した argv が違います")
+	}
+	if l.Resume != opCatalog[[2]string{op.Service, op.Operation}].resume || l.PublicSummary != lineSummary(op) {
+		return xerrors.Wrap(errMismatch, "再開の型か公開の要約が planner の組むものと違います")
+	}
+	if v, ok := op.Args["pending-window-in-days"]; ok {
+		if _, err := argInt32(v); err != nil {
+			return xerrors.Wrap(errMismatch, "待ちの日数が int32 の整数ではありません")
 		}
-		if rd := decide(rules, readArgv, phaseApply, env, now); rd.Action != actionAllow {
-			return atLine(l.N, xerrors.Wrapf(errDenied, "前提の読み直し: phase: apply で許されません（%s）", rd.Cause))
-		}
+	}
+
+	d := decide(rules, l.Argv, phaseApply, env, now)
+	if d.Action == actionDeny || d.Action != l.Action || d.Rule != l.Rule {
+		return xerrors.Wrapf(errDenied, "制御ファイルの照合が manifest と違います（%s %s）", d.Action, d.Cause)
+	}
+	if rd := decide(rules, readArgv, phaseApply, env, now); rd.Action != actionAllow {
+		return xerrors.Wrapf(errDenied, "前提の読み直し: phase: apply で許されません（%s）", rd.Cause)
 	}
 
 	return nil
@@ -354,11 +396,28 @@ func lineHistory(hist []attemptLog, n int) (priorLine, error) {
 // （errManifestExpired）、ルールの変化（errDenied）、前提の変化（errPrecondition）、意図を記録できない（送らない）、
 // 応答から結果を決められないか結果の記録を失った（errResultUnknown）、AWS のエラー（結果を記録して errAWS）。
 func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []compiledRule, m manifest, hist []attemptLog, k int) error {
+	fresh, err := freshness(d, rules, m)
+	if err != nil {
+		return err
+	}
+	for _, l := range m.Lines {
+		if err := applyLine(ctx, d, svc, lg, m, l, hist, k, fresh); err != nil {
+			return atLine(l.N, err)
+		}
+	}
+
+	return nil
+}
+
+// freshness は、いまの時刻で、manifest が失効しておらず、argv が phase: apply で action（と rule が空でなければ rule）に
+// 当たることを確かめる関数を返します。manifest の失効の時刻を読めなければ errManifest です。
+func freshness(d deps, rules []compiledRule, m manifest) (func([]string, string, string) error, error) {
 	expires, err := time.Parse(time.RFC3339, m.Expires)
 	if err != nil {
-		return xerrors.Wrap(errManifest, "失効の時刻を読めません")
+		return nil, xerrors.Wrap(errManifest, "失効の時刻を読めません")
 	}
-	fresh := func(argv []string, action, rule string) error {
+
+	return func(argv []string, action, rule string) error {
 		now := d.now()
 		if !now.Before(expires) {
 			return xerrors.Wrap(errManifestExpired, "manifest の失効の時刻を過ぎました")
@@ -368,49 +427,52 @@ func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []co
 		}
 
 		return nil
+	}, nil
+}
+
+// applyLine は、試行 k で1行を扱います。前の試行で済んだ行は飛ばし、意図だけの行は再開の型で扱い、ほかの行は前提を
+// 読み直してから送る。token の行は、承認の時に固定した同じ要求を送り直す（前の送信で前提は変わりうるので読み直さない）。
+func applyLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, hist []attemptLog, k int, fresh func([]string, string, string) error) error {
+	p, err := lineHistory(hist, l.N)
+	if err != nil {
+		return err
+	}
+	switch {
+	case p.failed:
+		return xerrors.Wrap(errManifestEnded, "前の試行で AWS がエラーを返したか、送らずに終えました")
+	case p.done:
+		return nil
+	case p.pending != nil && l.Resume == resumePostcondition:
+		return resolveLine(ctx, d, svc, lg, m, l, k, p.pending, fresh)
+	case p.pending != nil && l.Resume != resumeToken:
+		return xerrors.Wrap(errReplan, "前の試行の結果が不明で、再開の型は送り直しません")
 	}
 
-	for _, l := range m.Lines {
-		p, err := lineHistory(hist, l.N)
+	if err := fresh(l.Argv, l.Action, l.Rule); err != nil {
+		return err
+	}
+	if p.pending == nil {
+		if err := recheckPreconditions(ctx, d, svc, lg, m, l, k, fresh); err != nil {
+			return err
+		}
+	}
+
+	return sendLine(ctx, d, svc, lg, m, l, k, func() error { return fresh(l.Argv, l.Action, l.Rule) })
+}
+
+// recheckPreconditions は、書き込みの直前に、行の前提を照らし直してから読み直し、plan の時点の観測と違えば
+// errPrecondition です。
+func recheckPreconditions(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, fresh func([]string, string, string) error) error {
+	for _, pre := range l.Preconditions {
+		if err := fresh(pre.Argv, actionAllow, ""); err != nil {
+			return err
+		}
+		observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, pre, fresh)
 		if err != nil {
-			return atLine(l.N, err)
+			return err
 		}
-		switch {
-		case p.failed:
-			return atLine(l.N, xerrors.Wrap(errManifestEnded, "前の試行で AWS がエラーを返したか、送らずに終えました"))
-		case p.done:
-			continue
-		case p.pending != nil && l.Resume == resumePostcondition:
-			if err := resolveLine(ctx, d, svc, lg, m, l, k, p.pending, fresh); err != nil {
-				return atLine(l.N, err)
-			}
-
-			continue
-		case p.pending != nil && l.Resume != resumeToken:
-			return atLine(l.N, xerrors.Wrap(errReplan, "前の試行の結果が不明で、再開の型は送り直しません"))
-		}
-
-		if err := fresh(l.Argv, l.Action, l.Rule); err != nil {
-			return atLine(l.N, err)
-		}
-		// token の行は、承認の時に固定した同じ要求を送り直す。前の送信で前提は変わりうるので読み直さない。
-		for _, pre := range l.Preconditions {
-			if p.pending != nil {
-				break
-			}
-			if err := fresh(pre.Argv, actionAllow, ""); err != nil {
-				return atLine(l.N, err)
-			}
-			observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, pre, fresh)
-			if err != nil {
-				return atLine(l.N, err)
-			}
-			if observed.String() != pre.Expect {
-				return atLine(l.N, xerrors.Wrap(errPrecondition, "前提が plan の時点から変わりました"))
-			}
-		}
-		if err := sendLine(ctx, d, svc, lg, m, l, k, func() error { return fresh(l.Argv, l.Action, l.Rule) }); err != nil {
-			return atLine(l.N, err)
+		if observed.String() != pre.Expect {
+			return xerrors.Wrap(errPrecondition, "前提が plan の時点から変わりました")
 		}
 	}
 
