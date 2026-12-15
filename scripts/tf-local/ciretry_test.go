@@ -436,8 +436,7 @@ func svcPolicyUpdateStream(t *testing.T) string {
 	}, "\n") + "\n"
 }
 
-// 以下は、apply を行う role に付いている管理 policy の本文の更新が、image-registry の boundary の管理 policy の作成と、
-// 別の role への読み取りの policy の付与を許し、その2つが拒まれる例（sandbox の identity の apply の 2026-12-14 の形）。
+// 以下は、apply を行う role に付いている管理 policy の本文の更新が許した、管理 policy の作成と別の role への付与が拒まれる例。
 const (
 	pbBoundaryAdr  = retryModule + `aws_iam_policy.boundary["image-registry"]`
 	pbBoundaryName = "tabp-log-archive-ci-boundary-image-registry"
@@ -450,8 +449,7 @@ const pbSDKDeny = "creating IAM Policy (" + pbBoundaryName + "): operation error
 	"RequestID: r, api error AccessDenied: User: arn:aws:sts::123456789012:assumed-role/x/y is not authorized to perform: " +
 	"iam:CreatePolicy on resource: policy " + pbBoundaryName + " because no identity-based policy allows the iam:CreatePolicy action"
 
-// pbDoc は、更新後の管理 policy の本文です。boundary の管理 policy の作成と、retryRoleArnValue への pbReadARN の付与を許す。
-// create は、作成の文に足す Condition（nil なら持たない）。
+// pbDoc の create が nil なら作成の文の Condition を省き、空の map なら空の Condition を付ける。
 func pbDoc(t *testing.T, create map[string]any) string {
 	t.Helper()
 	createStmt := map[string]any{"Sid": "CreateBoundaries", "Effect": "Allow", "Action": "iam:CreatePolicy", "Resource": pbBoundaryARN}
@@ -474,7 +472,6 @@ func pbAttachRC() map[string]any {
 	return retryRC(pbAttachAdr, attachmentType, []string{"create"}, nil, map[string]any{"role": retryRoleName, "policy_arn": pbReadARN}, map[string]any{"id": true})
 }
 
-// pbConfig は、retryConfig の github_oidc の module に、boundary の管理 policy と付与の構成を足したものです。
 func pbConfig(t *testing.T) map[string]any {
 	t.Helper()
 	var c map[string]any
@@ -491,13 +488,11 @@ func pbConfig(t *testing.T) map[string]any {
 	return c
 }
 
-// pbPrior は、管理 policy の本文が doc の state です。apply を行う role にその管理 policy が付き、付与先の role が在る。
 func pbPrior(t *testing.T, doc string) []any {
 	t.Helper()
 	return append(svcSecondPrior(t, doc, svcBoundaryARN), retryRes(retryRoleAdr, roleType, map[string]any{"name": retryRoleName, "arn": retryRoleArnValue}))
 }
 
-// pbFirstPlan は、管理 policy の本文を svcKeysDoc から after へ更新し、boundary の管理 policy を作り、付与を作る初回の plan です。
 func pbFirstPlan(t *testing.T, after string) string {
 	t.Helper()
 	return retryJSON(t, map[string]any{
@@ -513,7 +508,6 @@ func pbFirstPlan(t *testing.T, after string) string {
 	})
 }
 
-// pbSecondPlan は、拒まれた2つの作成だけが残る2回目の plan です。state の管理 policy の本文は pbDoc。
 func pbSecondPlan(t *testing.T) string {
 	t.Helper()
 	return retryJSON(t, map[string]any{
@@ -529,7 +523,6 @@ func pbSecondPlan(t *testing.T) string {
 	})
 }
 
-// pbStream は、管理 policy の更新が終わった後に、boundary の作成と付与が拒まれる初回の apply の stream です。
 func pbStream(t *testing.T) string {
 	t.Helper()
 	return strings.Join([]string{

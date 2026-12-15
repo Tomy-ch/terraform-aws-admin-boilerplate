@@ -821,8 +821,8 @@ func retryRequestOf(plan retryPlan, state map[string]retryStateResource, ev appl
 	return req, ref, ""
 }
 
-// retryOwnAccountARN は、rc が作る IAM の resource（kind は role か policy）の ARN を、apply を行う role（profile）の
-// ARN のアカウントと、rc の初回の plan の path と名前から組みます。組めなければ2つ目が false。
+// retryOwnAccountARN は、apply を行う role（profile）と同じアカウントに rc が作る role か policy（kind）の ARN を返します。
+// 初回の plan から決められなければ2つ目が false。
 func retryOwnAccountARN(state map[string]retryStateResource, profile string, rc retryChange, kind string) (string, bool) {
 	name, _ := rc.Change.After["name"].(string)
 	path, _ := rc.Change.After["path"].(string)
@@ -1715,9 +1715,8 @@ func retryAllowInEffect(state map[string]retryStateResource, ev retryEvidence) s
 	return ""
 }
 
-// retryTargetKept は、拒まれた要求の対象の ARN を2回目の plan の state から組み直し、初回に許可を確かめた ARN と同じかを
-// 確かめます。付与は付与先の role の ARN を引き直し、role と管理 policy の作成は apply を行う role（g.Role）のアカウントの部分を比べる。
-// 外れれば理由を返す。
+// retryTargetKept は、2回目の plan の state で、付与先の role の ARN が初回と同じであること、または作る role か管理 policy の
+// ARN が apply を行う role（g.Role）と同じアカウントのものであることを確かめます。外れれば理由を返す。
 func retryTargetKept(state map[string]retryStateResource, g retryGrant, d retryDenial) string {
 	switch d.Request.Action {
 	case attachAction:
@@ -1739,7 +1738,7 @@ func retryTargetKept(state map[string]retryStateResource, g retryGrant, d retryD
 	return ""
 }
 
-// retryOwnAccount は、arn が、state の role（role）の ARN と同じアカウントの kind（role か policy）の ARN かを返します。
+// retryOwnAccount の kind には role か policy を渡します。
 func retryOwnAccount(state map[string]retryStateResource, role, arn, kind string) bool {
 	own, reason := retryRoleARN(state, role)
 	i := strings.Index(own, ":role/")
@@ -2164,7 +2163,6 @@ func conditionAllows(raw json.RawMessage, req retryRequest) (bool, bool) {
 	if raw == nil {
 		return true, true
 	}
-	// 条件の値を持たない要求は、Condition を省いた文だけを無条件として受ける。空の Condition も読まない。
 	if req.ConditionKey == "" {
 		return false, false
 	}
