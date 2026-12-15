@@ -183,20 +183,52 @@ covered_in(d, a) if {
 	below(f, a)
 }
 
-# 祖先の moved（module.<名前> へ）は、移った先の module に同じ宣言が在るときだけ、その下の宣言を覆う。
+# 祖先の moved は、移った先の module（to を HEAD の木の呼び出しで辿った先）で、残りの address の宣言が在るか、
+# その宣言を from に名指す moved か removed が在るときだけ、その下の宣言を覆う。
 covered_in(d, a) if {
 	some [d2, "moved", f, to] in movers
 	d2 == d
 	below(f, a)
-	startswith(to, "module.")
-	count(split(to, ".")) == 2
-	some [c, m, t] in head_edges
-	c == d
-	m == split(to, ".")[1]
-	[t, first_decl(substring(a, count(f) + 1, -1))] in head_decls
+	t0 := resolve(d, module_names(to))
+	rest := split(substring(a, count(f) + 1, -1), ".")
+	count(rest) >= 2
+	t := resolve(t0, module_names(concat(".", array.slice(rest, 0, count(rest) - 2))))
+	kept_or_moved(t, concat(".", array.slice(rest, count(rest) - 2, count(rest))))
 }
 
-first_decl(rest) := concat(".", array.slice(split(rest, "."), 0, 2))
+kept_or_moved(t, decl) if [t, decl] in head_decls
+
+kept_or_moved(t, decl) if {
+	some [t2, _, f, _] in movers
+	t2 == t
+	f == decl
+}
+
+# module_names は module.<a>.module.<b> の名前の列を返す。module の段だけでできていなければ undefined。空なら空の列。
+module_names("") := []
+
+module_names(path) := [segs[k] | some k in numbers.range(0, count(segs) - 1); k % 2 == 1] if {
+	path != ""
+	segs := split(path, ".")
+	count(segs) % 2 == 0
+	count({k | some k in numbers.range(0, count(segs) - 1); k % 2 == 0; segs[k] != "module"}) == 0
+}
+
+hop(d, n) := t if {
+	some [c, m, t] in head_edges
+	c == d
+	m == n
+}
+
+resolve(d, names) := d if count(names) == 0
+
+resolve(d, names) := hop(d, names[0]) if count(names) == 1
+
+resolve(d, names) := hop(hop(d, names[0]), names[1]) if count(names) == 2
+
+resolve(d, names) := hop(hop(hop(d, names[0]), names[1]), names[2]) if count(names) == 3
+
+resolve(d, names) := hop(hop(hop(hop(d, names[0]), names[1]), names[2]), names[3]) if count(names) == 4
 
 # Rego では再帰できないため、env の root → usecase → internal → modules の3段に1段の余裕を持たせ、呼び手を4段まで辿る。
 

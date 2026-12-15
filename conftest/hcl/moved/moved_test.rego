@@ -34,13 +34,16 @@ ok := "MV101_allow_moved_in_module"
 fixture_cases := {
 	"MV002_deny_empty_base",
 	"MV002_deny_root_missing",
+	"MV101_allow_child_renamed_in_target",
 	"MV101_allow_count_to_for_each",
 	"MV101_allow_module_call_renamed_with_moved",
 	"MV101_allow_module_dir_deleted_with_removed_call",
 	"MV101_allow_module_moved_child_kept",
+	"MV101_allow_module_moved_grandchild_kept",
 	"MV101_allow_moved_in_caller",
 	"MV101_allow_moved_in_every_caller",
 	"MV101_allow_moved_in_module",
+	"MV101_allow_multi_level_to_child_kept",
 	"MV101_allow_reference_caller_ignored",
 	"MV101_allow_removed",
 	"MV101_allow_tests_and_reference_ignored",
@@ -49,8 +52,10 @@ fixture_cases := {
 	"MV101_deny_module_call_renamed_without_moved",
 	"MV101_deny_module_dir_named_tests",
 	"MV101_deny_module_moved_child_dropped",
+	"MV101_deny_module_moved_grandchild_dropped",
 	"MV101_deny_moved_in_one_of_two_callers",
 	"MV101_deny_moved_to_hidden_file",
+	"MV101_deny_multi_level_to_child_dropped",
 	"MV101_deny_other_caller_source_switched",
 	"MV101_deny_removed_missing",
 	"MV101_deny_resource_renamed_without_moved",
@@ -94,6 +99,32 @@ test_MV101_allow_module_moved_child_kept if {
 
 test_MV101_allow_reference_caller_ignored if {
 	count(denies("MV101_allow_reference_caller_ignored")) == 0
+}
+
+test_MV101_allow_module_moved_grandchild_kept if {
+	count(denies("MV101_allow_module_moved_grandchild_kept")) == 0
+}
+
+test_MV101_allow_multi_level_to_child_kept if {
+	count(denies("MV101_allow_multi_level_to_child_kept")) == 0
+}
+
+test_MV101_allow_child_renamed_in_target if {
+	count(denies("MV101_allow_child_renamed_in_target")) == 0
+}
+
+test_MV101_deny_module_moved_grandchild_dropped if {
+	msgs := with_id(denies("MV101_deny_module_moved_grandchild_dropped"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u/internal/i の aws_sqs_queue.a が消えました")
+}
+
+test_MV101_deny_multi_level_to_child_dropped if {
+	msgs := with_id(denies("MV101_deny_multi_level_to_child_dropped"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u の aws_sqs_queue.a が消えました")
 }
 
 test_MV101_deny_indexed_moved_only if {
@@ -244,6 +275,14 @@ test_MV005_deny_head_malformed if {
 	msgs := denies_with({"files": "x"}, base)
 	count(with_id(msgs, "MV005")) > 0
 	count(with_id(msgs, "MV101")) == 0
+}
+
+test_module_names_reads_only_module_segments if {
+	module_names("") == []
+	module_names("module.a") == ["a"]
+	module_names("module.a.module.b") == ["a", "b"]
+	not module_names("aws_x.a")
+	not module_names("module.a.aws_x")
 }
 
 test_plain_rejects_index_and_splat if {

@@ -20,7 +20,7 @@
 - 覆うもの（HEAD の木の `moved`・`removed` の `from`。添字の無い address だけを数える。添字つきの `from` は1つの instance を移すだけなので、宣言を覆わない）
   - `from` が a と同じ address（`moved` でも `removed` でもよい）
   - `removed` の `from` が a の祖先の module（たとえば `from = module.m` が `module.m.aws_x.a` を覆う）
-  - `moved` の `from` が a の祖先の module で、`to` が `module.<名前>` のとき、その移った先の module のディレクトリに、a と同じ宣言が在る（移った先に無い宣言は、別に `removed` が要る）
+  - `moved` の `from` が a の祖先の module のとき、`to`（`module.<名前>` の段の並び）と a の残りの module の段を HEAD の木の呼び出しで辿った先のディレクトリに、a の残りの宣言が在るか、それを `from` に名指す `moved` か `removed` が在る（移った先に無い宣言は、別に `removed` が要る）。辿るのは4段まで
 - 探す場所: D の中と、D のすべての呼び手。呼び手は、親の木で D を source に解く module の呼び出し（`tests`・`reference`・Terraform が読まないファイルの呼び出しを除く）で、`module.<呼び出しの名前>.` を前に足した address で探す。呼び手は4段まで辿る
 - 範囲の確かめ: 2つの木のそれぞれに `usecases`・`modules`・`env` の `.tf` が在り、`resource` は label が2つ、`module` は1つであること
 
