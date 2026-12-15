@@ -19,7 +19,7 @@
    - log-archive と同じアカウントの読み手は受けない。`modules/kms` は、同じアカウントの role に、接頭辞の下の復号だけを許す形を持たない
 3. Bucket の既定の暗号化は、この鍵の SSE-KMS とし、Bucket Key を使わない。
 4. 書き手と読み手の role は、在った後に名指す。同じ role を書き手と読み手の両方に置かない（書き手に復号が付く）。この入力の検査は、鍵の書き込みより前に落とす。
-5. 書き手は単一の PutObject で書く。データ鍵の生成だけでは、multipart の書き込み（復号も要る）はできない。このユースケースを env から呼ぶのは、ops-migrate の role を作った後とする。
+5. 書き手は単一の PutObject で書く。データ鍵の生成だけでは、multipart の書き込み（復号も要る）はできない。単一の SSE-KMS の PutObject に要る KMS の Action は、Amazon S3 User Guide がデータ鍵の生成を挙げ、API Reference が復号も挙げていて、食い違う。書き手の role を作る変更で、実際の要求で確かめ、復号が要るなら書き手にも復号を許すかを決め直す。このユースケースを env から呼ぶのは、ops-migrate の role を作った後とする。
 
 ## 検討した代替案
 
@@ -50,7 +50,7 @@ KMS の要求が減るが、KMS の CloudTrail に object ごとの記録が残�
 ## 保証範囲
 
 - 保証すること: 鍵の利用者が決定2 の分け方であること。Bucket の既定の暗号化が、この鍵の SSE-KMS で Bucket Key を使わないこと
-- 保証しないこと: 書き手と読み手の IAM policy が、Key Policy と同じ許可を持つこと（書き手の role を持つ `deployment-identity` が見る）
+- 保証しないこと: 単一の PutObject が、データ鍵の生成だけの許可で通ること（決定5）。書き手と読み手の IAM policy が、Key Policy と同じ許可を持つこと（書き手の role を持つ `deployment-identity` が見る）
 
 ## 検証方法
 
