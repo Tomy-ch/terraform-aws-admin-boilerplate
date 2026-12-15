@@ -8,7 +8,7 @@
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0001](0001-topic-per-account-in-workload-root.md) | 通知の Topic を各アカウントの workload root に provider の region と us-east-1 の1つずつ置き、アカウントを越えて送らない | Accepted |
+| [0001](0001-topic-per-account-in-workload-root.md) | 通知の Topic を各アカウントの workload root に置き、us-east-1 の Topic は us-east-1 の alarm を持つアカウントにだけ置き、アカウントを越えて送らない | Accepted |
 
 ### 01 送り手と死活
 

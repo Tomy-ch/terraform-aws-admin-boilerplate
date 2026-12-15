@@ -1,6 +1,8 @@
 package main
 
 import (
+	"slices"
+
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/workflow"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -239,4 +241,43 @@ func environmentPatterns(b branches, e environment) []string {
 		out = append(out, pullRequestRef)
 	}
 	return out
+}
+
+// predecessorEnvs は、prd の昇格の先行（prd のデプロイブランチの after）が名指すべきデプロイブランチの env。本番と同じ
+// workload の構成を持ち、prd より先に同じ head を apply する env だけを置く。admin・security・log-archive・検証の器を
+// 先行にすると、prd へ入る木を prd と同じ構成で先に当てたことにならない。
+var predecessorEnvs = []string{"dev", "stg"}
+
+// promotionEnv は、昇格の先行を求める env（本番）。
+const promotionEnv = "prd"
+
+// validatePromotionOrder は、prd のデプロイブランチが在るとき、それが after を持ち、その集合が predecessorEnvs の env の
+// デプロイブランチとちょうど一致することを確かめます。先行の env のデプロイブランチが欠けていても、prd が在る限り拒む
+// （検査の対象を消すことで必須を外せないようにする）。prd のデプロイブランチが無い宣言は、after を持たないことだけを見る
+// （after を持てるのは release_base の要素だけで、branchdecl が確かめる）。
+func validatePromotionOrder(b branchdecl.Branches) error {
+	prd, ok := b.DeployForEnv(promotionEnv)
+	if !ok {
+		for _, d := range b.Deploy {
+			if d.After != nil {
+				return xerrors.Wrapf(branchdecl.ErrDeclaration, "%s は after を持つが、env %s のデプロイブランチがありません", d.Branch, promotionEnv)
+			}
+		}
+		return nil
+	}
+	var want []string
+	for _, env := range predecessorEnvs {
+		d, ok := b.DeployForEnv(env)
+		if !ok {
+			return xerrors.Wrapf(branchdecl.ErrDeclaration, "env %s のデプロイブランチ %s の先行になる env %s のデプロイブランチがありません", promotionEnv, prd.Branch, env)
+		}
+		want = append(want, d.Branch)
+	}
+	got := slices.Clone(prd.After)
+	slices.Sort(got)
+	slices.Sort(want)
+	if !slices.Equal(got, want) {
+		return xerrors.Wrapf(branchdecl.ErrDeclaration, "%s の after %v は、先行 %v とちょうど一致しなければなりません", prd.Branch, prd.After, want)
+	}
+	return nil
 }

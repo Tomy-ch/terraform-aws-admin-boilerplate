@@ -359,56 +359,6 @@ func Test_gateVerdict(t *testing.T) {
 	})
 }
 
-func Test_jobSucceeded(t *testing.T) {
-	t.Parallel()
-
-	t.Run("名前の job がちょうど1つ success なら真", func(t *testing.T) {
-		t.Parallel()
-		ok, err := jobSucceeded(okWorld().api(), applyRun, 1, "apply-admin-workload")
-		require.NoError(t, err)
-		assert.True(t, ok)
-	})
-
-	t.Run("正当な空の一覧なら偽", func(t *testing.T) {
-		t.Parallel()
-		ok, err := jobSucceeded(api{g: &fixed{body: `{"total_count": 0, "jobs": []}`}, base: testBase}, applyRun, 1, "apply-admin-workload")
-		require.NoError(t, err)
-		assert.False(t, ok)
-	})
-
-	t.Run("名前の job が無ければ偽", func(t *testing.T) {
-		t.Parallel()
-		ok, err := jobSucceeded(okWorld().api(), applyRun, 1, "other")
-		require.NoError(t, err)
-		assert.False(t, ok)
-	})
-
-	for name, body := range map[string]string{
-		"jobs が null":               `{"total_count": 0, "jobs": null}`,
-		"jobs が無い":                  `{"total_count": 0}`,
-		"total_count が無い":           `{"jobs": []}`,
-		"件数が total_count と違う":       `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
-		"完了した job の conclusion が無い": `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "run_attempt": 1}]}`,
-		"job の run_attempt が無い":     `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "conclusion": "success"}]}`,
-		"job の name が無い":            `{"total_count": 1, "jobs": [{"status": "completed", "conclusion": "success", "run_attempt": 1}]}`,
-		"job の status が無い":          `{"total_count": 1, "jobs": [{"name": "x", "conclusion": "success", "run_attempt": 1}]}`,
-		"同じ名前の job が2つ":             `{"total_count": 2, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 1}, {"name": "x", "status": "completed", "conclusion": "failure", "run_attempt": 1}]}`,
-		"対象の job の attempt が問いと違う":  `{"total_count": 1, "jobs": [{"name": "x", "status": "completed", "conclusion": "success", "run_attempt": 2}]}`,
-	} {
-		t.Run(name+"なら読めない誤り", func(t *testing.T) {
-			t.Parallel()
-			_, err := jobSucceeded(api{g: &fixed{body: body}, base: testBase}, applyRun, 1, "x")
-			require.ErrorIs(t, err, errAPI)
-		})
-	}
-
-	t.Run("次の頁があれば読めない誤り", func(t *testing.T) {
-		t.Parallel()
-		_, err := jobSucceeded(api{g: &fixed{body: `{"total_count": 0, "jobs": []}`, next: "https://x/2"}, base: testBase}, applyRun, 1, "x")
-		require.ErrorIs(t, err, errAPI)
-	})
-}
-
 func Test_readArtifact(t *testing.T) {
 	t.Parallel()
 
@@ -450,7 +400,7 @@ func Test_readArtifact(t *testing.T) {
 	t.Run("別の run の artifact は使わない", func(t *testing.T) {
 		t.Parallel()
 		body := `{"total_count": 1, "artifacts": [{"id": 9, "name": "promotion-lock-1", "expired": false, "workflow_run": {"id": 1}}]}`
-		_, err := readArtifact(api{g: &fixed{body: body}, base: testBase}, gateRun, 1)
+		_, err := readArtifact(api{G: &fixed{body: body}, Base: testBase}, gateRun, 1)
 		require.ErrorIs(t, err, errLock)
 	})
 
@@ -466,7 +416,7 @@ func Test_readArtifact(t *testing.T) {
 	} {
 		t.Run(name+"なら読めない誤り", func(t *testing.T) {
 			t.Parallel()
-			_, err := readArtifact(api{g: &fixed{body: body}, base: testBase}, gateRun, 1)
+			_, err := readArtifact(api{G: &fixed{body: body}, Base: testBase}, gateRun, 1)
 			require.ErrorIs(t, err, errAPI)
 		})
 	}

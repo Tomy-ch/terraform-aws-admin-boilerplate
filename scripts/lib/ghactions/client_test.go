@@ -1,4 +1,4 @@
-package main
+package ghactions
 
 import (
 	"net/http"
@@ -25,7 +25,7 @@ func Test_parseNext(t *testing.T) {
 	})
 }
 
-func Test_httpGetter_get(t *testing.T) {
+func TestHTTPGetter_Get(t *testing.T) {
 	t.Parallel()
 
 	t.Run("token を Bearer で送り、本体と次の頁を返す", func(t *testing.T) {
@@ -36,7 +36,7 @@ func Test_httpGetter_get(t *testing.T) {
 			_, _ = w.Write([]byte(`{}`))
 		}))
 		t.Cleanup(srv.Close)
-		body, next, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL)
+		body, next, err := HTTPGetter{Client: srv.Client(), Token: "tok", Deadline: time.Now().Add(time.Minute)}.Get(srv.URL)
 		require.NoError(t, err)
 		assert.Equal(t, "{}", string(body))
 		assert.Equal(t, "https://x/2", next)
@@ -46,15 +46,15 @@ func Test_httpGetter_get(t *testing.T) {
 		t.Parallel()
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusForbidden) }))
 		t.Cleanup(srv.Close)
-		_, _, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL)
-		require.ErrorIs(t, err, errAPI)
+		_, _, err := HTTPGetter{Client: srv.Client(), Token: "tok", Deadline: time.Now().Add(time.Minute)}.Get(srv.URL)
+		require.ErrorIs(t, err, ErrAPI)
 	})
 
-	t.Run("期限の内なら、要求の context に httpGetter の deadline を付けて送る", func(t *testing.T) {
+	t.Run("期限の内なら、要求の context に HTTPGetter の Deadline を付けて送る", func(t *testing.T) {
 		t.Parallel()
 		deadline := time.Now().Add(time.Minute)
 		rt := &recordTrip{}
-		_, _, err := httpGetter{client: &http.Client{Transport: rt}, token: "tok", deadline: deadline}.get("https://x/")
+		_, _, err := HTTPGetter{Client: &http.Client{Transport: rt}, Token: "tok", Deadline: deadline}.Get("https://x/")
 		require.NoError(t, err)
 		got, ok := rt.deadline()
 		require.True(t, ok)
@@ -66,11 +66,11 @@ func Test_httpGetter_get(t *testing.T) {
 		t.Parallel()
 		deadline := time.Now().Add(-time.Second)
 		rt := &recordTrip{}
-		_, _, err := httpGetter{client: &http.Client{Transport: rt}, token: "tok", deadline: deadline}.get("https://x/")
-		require.ErrorIs(t, err, errAPI)
+		_, _, err := HTTPGetter{Client: &http.Client{Transport: rt}, Token: "tok", Deadline: deadline}.Get("https://x/")
+		require.ErrorIs(t, err, ErrAPI)
 		got, ok := rt.deadline()
 		if ok {
-			assert.True(t, got.Equal(deadline), "要求の context の deadline は httpGetter の deadline")
+			assert.True(t, got.Equal(deadline), "要求の context の deadline は HTTPGetter の Deadline")
 		}
 		assert.Zero(t, rt.sent, "deadline を過ぎた要求は、応答を受け取らない")
 	})
@@ -94,13 +94,13 @@ func (r *recordTrip) RoundTrip(req *http.Request) (*http.Response, error) {
 
 func (r *recordTrip) deadline() (time.Time, bool) { return r.at, r.ok }
 
-func Test_api_one(t *testing.T) {
+func TestAPI_One(t *testing.T) {
 	t.Parallel()
 
 	t.Run("1頁の資源を decode する", func(t *testing.T) {
 		t.Parallel()
 		var out map[string]int
-		require.NoError(t, api{g: &fixed{body: `{"a":1}`}, base: testBase}.one("/x", &out))
+		require.NoError(t, API{G: &fixed{body: `{"a":1}`}, Base: testBase}.One("/x", &out))
 		assert.Equal(t, map[string]int{"a": 1}, out)
 	})
 
@@ -113,18 +113,18 @@ func Test_api_one(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			var out any
-			require.ErrorIs(t, api{g: f, base: testBase}.one("/x", &out), errAPI)
+			require.ErrorIs(t, API{G: f, Base: testBase}.One("/x", &out), ErrAPI)
 		})
 	}
 }
 
-func Test_api_page(t *testing.T) {
+func TestAPI_Page(t *testing.T) {
 	t.Parallel()
 
 	t.Run("1頁を decode し、次の頁の URL を返す", func(t *testing.T) {
 		t.Parallel()
 		var out []int
-		next, err := api{g: &fixed{body: `[1]`, next: "https://x/2"}, base: testBase}.page("https://x/1", &out)
+		next, err := API{G: &fixed{body: `[1]`, next: "https://x/2"}, Base: testBase}.Page("https://x/1", &out)
 		require.NoError(t, err)
 		assert.Equal(t, []int{1}, out)
 		assert.Equal(t, "https://x/2", next)
@@ -133,37 +133,37 @@ func Test_api_page(t *testing.T) {
 	t.Run("null は読めない", func(t *testing.T) {
 		t.Parallel()
 		var out any
-		_, err := api{g: &fixed{body: "null"}, base: testBase}.page("https://x/1", &out)
-		require.ErrorIs(t, err, errAPI)
+		_, err := API{G: &fixed{body: "null"}, Base: testBase}.Page("https://x/1", &out)
+		require.ErrorIs(t, err, ErrAPI)
 	})
 }
 
-func Test_newAPI(t *testing.T) {
+func Test_NewAPI(t *testing.T) {
 	t.Parallel()
 
 	t.Run("リポジトリの base と、/repositories/<id> の形を確かめる REST の根を持つ", func(t *testing.T) {
 		t.Parallel()
-		a := newAPI(&fixed{body: `{"id": 42, "full_name": "` + testRepo + `"}`}, testRoot, testRepo)
-		assert.Equal(t, testBase, a.base)
-		got, err := a.idBase()
+		a := NewAPI(&fixed{body: `{"id": 42, "full_name": "` + testRepo + `"}`}, testRoot, testRepo)
+		assert.Equal(t, testBase, a.Base)
+		got, err := a.IDBase()
 		require.NoError(t, err)
 		assert.Equal(t, testRoot+"/repositories/42", got)
 	})
 }
 
-func Test_api_idBase(t *testing.T) {
+func TestAPI_IDBase(t *testing.T) {
 	t.Parallel()
 
 	t.Run("base の資源の id から、同じリポジトリの /repositories/<id> の URL を返す", func(t *testing.T) {
 		t.Parallel()
-		got, err := api{g: &fixed{body: `{"id": 42, "full_name": "` + testRepo + `"}`}, base: testBase, root: testRoot}.idBase()
+		got, err := API{G: &fixed{body: `{"id": 42, "full_name": "` + testRepo + `"}`}, Base: testBase, Root: testRoot}.IDBase()
 		require.NoError(t, err)
 		assert.Equal(t, testRoot+"/repositories/42", got)
 	})
 
 	t.Run("full_name は大文字と小文字を区別しない", func(t *testing.T) {
 		t.Parallel()
-		_, err := api{g: &fixed{body: `{"id": 42, "full_name": "` + strings.ToUpper(testRepo) + `"}`}, base: testBase, root: testRoot}.idBase()
+		_, err := API{G: &fixed{body: `{"id": 42, "full_name": "` + strings.ToUpper(testRepo) + `"}`}, Base: testBase, Root: testRoot}.IDBase()
 		require.NoError(t, err)
 	})
 
@@ -179,25 +179,25 @@ func Test_api_idBase(t *testing.T) {
 	} {
 		t.Run(name+"なら読めない", func(t *testing.T) {
 			t.Parallel()
-			_, err := api{g: &fixed{body: c.body}, base: testBase, root: c.root}.idBase()
-			require.ErrorIs(t, err, errAPI)
+			_, err := API{G: &fixed{body: c.body}, Base: testBase, Root: c.root}.IDBase()
+			require.ErrorIs(t, err, ErrAPI)
 		})
 	}
 }
 
-func Test_api_raw(t *testing.T) {
+func TestAPI_Raw(t *testing.T) {
 	t.Parallel()
 
 	t.Run("本体をそのまま返す", func(t *testing.T) {
 		t.Parallel()
-		b, err := api{g: &fixed{body: "PK"}, base: testBase}.raw("/z")
+		b, err := API{G: &fixed{body: "PK"}, Base: testBase}.Raw("/z")
 		require.NoError(t, err)
 		assert.Equal(t, "PK", string(b))
 	})
 
 	t.Run("空の本体は読めない", func(t *testing.T) {
 		t.Parallel()
-		_, err := api{g: &fixed{body: ""}, base: testBase}.raw("/z")
-		require.ErrorIs(t, err, errAPI)
+		_, err := API{G: &fixed{body: ""}, Base: testBase}.Raw("/z")
+		require.ErrorIs(t, err, ErrAPI)
 	})
 }

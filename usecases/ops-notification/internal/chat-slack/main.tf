@@ -77,7 +77,7 @@ resource "aws_chatbot_slack_channel_configuration" "this" {
   iam_role_arn                = aws_iam_role.this.arn
   slack_team_id               = var.slack.team_id
   slack_channel_id            = var.slack.channel_id
-  sns_topic_arns              = [var.topic_arn, var.us_east_1_topic_arn]
+  sns_topic_arns              = concat([var.topic_arn], var.us_east_1 == null ? [] : [var.us_east_1.topic_arn])
   guardrail_policy_arns       = [aws_iam_policy.read.arn]
   logging_level               = "NONE"
   user_authorization_required = true
@@ -96,8 +96,14 @@ resource "aws_chatbot_slack_channel_configuration" "this" {
     }
 
     precondition {
-      condition     = startswith(var.us_east_1_topic_arn, "arn:${local.partition}:sns:us-east-1:${local.account}:")
-      error_message = "us_east_1_topic_arn が、この module と同じアカウントと partition の us-east-1 の Topic ではありません。"
+      condition     = var.us_east_1 == null || startswith(try(var.us_east_1.topic_arn, ""), "arn:${local.partition}:sns:us-east-1:${local.account}:")
+      error_message = "us_east_1.topic_arn が、この module と同じアカウントと partition の us-east-1 の Topic ではありません。"
+    }
+
+    # Chatbot の構成の region（us-west-2）と us-east-1 は aws の partition の region（ops-notification/ADR-0001 決定1、ADR-0201 決定6）。
+    precondition {
+      condition     = local.partition == "aws"
+      error_message = "Chatbot の構成の region（us-west-2）は aws の partition の region です。このユースケースは aws の partition の外では動きません（ops-notification/ADR-0001 決定1）。"
     }
   }
 }

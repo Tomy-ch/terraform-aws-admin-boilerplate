@@ -11,6 +11,11 @@ locals {
   region    = data.aws_region.current.region
   partition = data.aws_partition.current.partition
 
+  # us-east-1 の Topic を置くアカウントでだけ、その schedule を置く（ops-notification/ADR-0001 決定1、ADR-0102 決定1）。
+  # 数は名前だけから決める。Topic の ARN は鍵の Key Policy が名指すこの role の後に決まるので、数に使うと循環する。
+  us_east_1_count = var.us_east_1_name == null ? 0 : 1
+  topic_arns      = concat([var.topic_arn], var.us_east_1_name == null ? [] : [var.us_east_1_topic_arn])
+
   # Amazon Q Developer in chat applications の custom notification の形（ops-notification/ADR-0102）。
   # region で、どちらの Topic を通った心拍かを区別する。
   # jsonencode は < > を \u003c \u003e に変え、Scheduler は生の input のトークンしか置換しないので戻す。
@@ -32,6 +37,7 @@ resource "aws_scheduler_schedule_group" "this" {
 
 # Scheduler が別の region の Topic へ送れることは文書に無いので、us-east-1 の Topic の schedule は us-east-1 に置く。
 resource "aws_scheduler_schedule_group" "us_east_1" {
+  count  = local.us_east_1_count
   region = "us-east-1"
   name   = var.us_east_1_name
 }
@@ -48,7 +54,7 @@ resource "aws_iam_role" "this" {
       Action    = "sts:AssumeRole"
       Condition = { StringEquals = {
         "aws:SourceAccount" = local.account
-        "aws:SourceArn"     = [aws_scheduler_schedule_group.this.arn, aws_scheduler_schedule_group.us_east_1.arn]
+        "aws:SourceArn"     = concat([aws_scheduler_schedule_group.this.arn], aws_scheduler_schedule_group.us_east_1[*].arn)
       } }
     }]
   })
@@ -70,7 +76,7 @@ resource "aws_iam_role_policy" "this" {
     Statement = [{
       Effect   = "Allow"
       Action   = "sns:Publish"
-      Resource = [var.topic_arn, var.us_east_1_topic_arn]
+      Resource = local.topic_arns
     }]
   })
 
@@ -81,8 +87,8 @@ resource "aws_iam_role_policy" "this" {
     }
 
     precondition {
-      condition     = startswith(var.us_east_1_topic_arn, "arn:${local.partition}:sns:us-east-1:${local.account}:")
-      error_message = "us_east_1_topic_arn が、この module と同じ partition・アカウントの us-east-1 の Topic ではありません。"
+      condition     = var.us_east_1_name == null ? var.us_east_1_topic_arn == null : startswith(coalesce(var.us_east_1_topic_arn, "-"), "arn:${local.partition}:sns:us-east-1:${local.account}:")
+      error_message = "us_east_1_name と us_east_1_topic_arn は、両方とも null か、us_east_1_topic_arn がこの module と同じ partition・アカウントの us-east-1 の Topic であるかのどちらかにしてください。us_east_1_topic_arn が、この module と同じ partition・アカウントの us-east-1 の Topic ではありません。"
     }
   }
 }
@@ -128,9 +134,10 @@ resource "aws_scheduler_schedule" "this" {
 
 resource "aws_scheduler_schedule" "us_east_1" {
   #checkov:skip=CKV_AWS_297:本文は機微な値を持たない固定の文で、CMK は守りを足さない（usecases/ops-notification/docs/adr/0102-daily-heartbeat.md 決定7）。撤回: 本文が機微な値を持つとき
+  count                        = local.us_east_1_count
   region                       = "us-east-1"
   name                         = var.us_east_1_name
-  group_name                   = aws_scheduler_schedule_group.us_east_1.name
+  group_name                   = aws_scheduler_schedule_group.us_east_1[0].name
   schedule_expression          = "cron(0 9 * * ? *)"
   schedule_expression_timezone = "Asia/Tokyo"
   state                        = "ENABLED"
