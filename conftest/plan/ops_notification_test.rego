@@ -70,26 +70,86 @@ base := {
 	"topic": rc("aws_sns_topic", "module.sns.aws_sns_topic.this", {"arn": topic_arn, "policy": null}),
 	"topic_policy": rc("aws_sns_topic_policy", "module.sns.aws_sns_topic_policy.this", {"arn": topic_arn, "policy": doc(topic_policy_statements)}),
 	"key_policy": rc("aws_kms_key_policy", "module.kms.aws_kms_key_policy.this", {"key_id": "k", "policy": doc(key_statements)}),
-	"us_east_1_topic": rc("aws_sns_topic", "module.us_east_1_topic.aws_sns_topic.this", {"arn": us_east_1_topic_arn, "policy": null, "region": "us-east-1"}),
-	"us_east_1_topic_policy": rc("aws_sns_topic_policy", "module.us_east_1_topic.aws_sns_topic_policy.this", {"arn": us_east_1_topic_arn, "policy": doc(us_east_1_topic_policy_statements), "region": "us-east-1"}),
-	"us_east_1_cmk": rc("aws_kms_key", "module.us_east_1_topic.aws_kms_key.this", {"region": "us-east-1"}),
-	"us_east_1_alias": rc("aws_kms_alias", "module.us_east_1_topic.aws_kms_alias.this", {"name": "alias/tabp-sandbox-ops-notification-us-east-1", "region": "us-east-1"}),
-	"us_east_1_key_policy": rc("aws_kms_key_policy", "module.us_east_1_topic.aws_kms_key_policy.this", {"key_id": "k2", "policy": doc(us_east_1_key_statements), "region": "us-east-1"}),
+	"us_east_1_topic": rc("aws_sns_topic", "module.us_east_1_topic[0].aws_sns_topic.this", {"arn": us_east_1_topic_arn, "policy": null, "region": "us-east-1"}),
+	"us_east_1_topic_policy": rc("aws_sns_topic_policy", "module.us_east_1_topic[0].aws_sns_topic_policy.this", {"arn": us_east_1_topic_arn, "policy": doc(us_east_1_topic_policy_statements), "region": "us-east-1"}),
+	"us_east_1_cmk": rc("aws_kms_key", "module.us_east_1_topic[0].aws_kms_key.this", {"region": "us-east-1"}),
+	"us_east_1_alias": rc("aws_kms_alias", "module.us_east_1_topic[0].aws_kms_alias.this", {"name": "alias/tabp-sandbox-ops-notification-us-east-1", "region": "us-east-1"}),
+	"us_east_1_key_policy": rc("aws_kms_key_policy", "module.us_east_1_topic[0].aws_kms_key_policy.this", {"key_id": "k2", "policy": doc(us_east_1_key_statements), "region": "us-east-1"}),
 	"heartbeat_role": rc("aws_iam_role", "module.heartbeat.aws_iam_role.this", {"name": "tabp-sandbox-ops-heartbeat", "arn": heartbeat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(heartbeat_trust)}),
 	"heartbeat_policy": rc("aws_iam_role_policy", "module.heartbeat.aws_iam_role_policy.this", {"name": "publish", "role": "tabp-sandbox-ops-heartbeat", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": [topic_arn, us_east_1_topic_arn]}])}),
 	"group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.this", {"name": "tabp-sandbox-ops-heartbeat", "arn": group_arn}),
 	"schedule": rc("aws_scheduler_schedule", "module.heartbeat.aws_scheduler_schedule.this", {"target": [{"arn": topic_arn, "role_arn": heartbeat_arn}]}),
-	"us_east_1_group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.us_east_1", {"name": "tabp-sandbox-ops-us-east-1", "arn": us_east_1_group_arn, "region": "us-east-1"}),
-	"us_east_1_schedule": rc("aws_scheduler_schedule", "module.heartbeat.aws_scheduler_schedule.us_east_1", {"target": [{"arn": us_east_1_topic_arn, "role_arn": heartbeat_arn}], "region": "us-east-1"}),
+	"us_east_1_group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.us_east_1[0]", {"name": "tabp-sandbox-ops-us-east-1", "arn": us_east_1_group_arn, "region": "us-east-1"}),
+	"us_east_1_schedule": rc("aws_scheduler_schedule", "module.heartbeat.aws_scheduler_schedule.us_east_1[0]", {"target": [{"arn": us_east_1_topic_arn, "role_arn": heartbeat_arn}], "region": "us-east-1"}),
 	"chat_role": rc("aws_iam_role", "module.chat.aws_iam_role.this", {"name": "tabp-sandbox-ops-chat", "arn": chat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(chat_trust)}),
 	"chat_policy": rc("aws_iam_policy", "module.chat.aws_iam_policy.read", {"arn": read_arn, "policy": doc(read_statements)}),
 	"attachments": rc("aws_iam_role_policy_attachments_exclusive", "module.chat.aws_iam_role_policy_attachments_exclusive.this", {"role_name": "tabp-sandbox-ops-chat", "policy_arns": [read_arn]}),
 	"configuration": rc("aws_chatbot_slack_channel_configuration", "module.chat.aws_chatbot_slack_channel_configuration.this", {"iam_role_arn": chat_arn, "guardrail_policy_arns": [read_arn], "user_authorization_required": true, "sns_topic_arns": [topic_arn, us_east_1_topic_arn]}),
 }
 
-messages(changes) := msgs if {
-	msgs := gate.deny with input as fixture.plan([v | some _, v in changes])
+# us-east-1 の Topic を置かない呼び出し（宣言 calls の false）。置く呼び出しの base と別の名前を持つ。
+m_off := "module.ops_notification_without_global_alarms."
+
+off_topic_arn := "arn:aws:sns:ap-northeast-1:123456789012:tabp-dev-ops-notification"
+
+off_group_arn := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-dev-ops-heartbeat"
+
+off_heartbeat_arn := "arn:aws:iam::123456789012:role/tabp-dev-ops-heartbeat"
+
+off_chat_arn := "arn:aws:iam::123456789012:role/tabp-dev-ops-chat"
+
+off_read_arn := "arn:aws:iam::123456789012:policy/tabp-dev-ops-chat-read"
+
+off_rc(type, address, after) := {"address": sprintf("%s%s", [m_off, address]), "type": type, "change": {"actions": ["create"], "after": after, "after_unknown": {}}}
+
+off_topic_policy_statements := array.concat(
+	[{"Effect": "Deny", "Principal": "*", "Action": "sns:Publish", "Resource": off_topic_arn, "Condition": {"Bool": {"aws:SecureTransport": "false"}}}],
+	[{"Effect": "Allow", "Principal": {"Service": sprintf("%s.amazonaws.com", [s])}, "Action": "sns:Publish", "Resource": off_topic_arn, "Condition": {"StringEquals": {"aws:SourceAccount": "123456789012"}}} | some s in services],
+)
+
+off_key_statements := array.concat(
+	[
+		{"Sid": "AccountKeyAdministration", "Effect": "Allow", "Principal": {"AWS": "arn:aws:iam::123456789012:root"}, "Action": ["kms:DescribeKey"], "Resource": "*"},
+		{"Sid": "RolesViaSns0", "Effect": "Allow", "Principal": {"AWS": [off_heartbeat_arn]}, "Action": ["kms:Decrypt", "kms:GenerateDataKey*"], "Resource": "*", "Condition": {"StringEquals": {"kms:ViaService": "sns.ap-northeast-1.amazonaws.com", "kms:EncryptionContext:aws:sns:topicArn": [off_topic_arn]}}},
+		{"Sid": "SnsPublisherEvents", "Effect": "Allow", "Principal": {"Service": "events.amazonaws.com"}, "Action": ["kms:Decrypt", "kms:GenerateDataKey*"], "Resource": "*", "Condition": {"StringEquals": {"kms:EncryptionContext:aws:sns:topicArn": [off_topic_arn]}}},
+	],
+	[{"Effect": "Allow", "Principal": {"Service": sprintf("%s.amazonaws.com", [s])}, "Action": ["kms:Decrypt", "kms:GenerateDataKey*"], "Resource": "*", "Condition": {"StringEquals": {"aws:SourceAccount": "123456789012"}}} | some s in ["budgets", "cloudwatch", "costalerts"]],
+)
+
+off_heartbeat_trust := [{
+	"Effect": "Allow",
+	"Principal": {"Service": "scheduler.amazonaws.com"},
+	"Action": "sts:AssumeRole",
+	"Condition": {"StringEquals": {"aws:SourceAccount": "123456789012", "aws:SourceArn": [off_group_arn]}},
+}]
+
+off_read_statements := [
+	{"Sid": "ReadAlarms", "Effect": "Allow", "Action": ["cloudwatch:DescribeAlarmHistory", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"], "Resource": ["arn:aws:cloudwatch:ap-northeast-1:123456789012:alarm:*"]},
+	read_statements[1],
+]
+
+off := {
+	"topic": off_rc("aws_sns_topic", "module.sns.aws_sns_topic.this", {"arn": off_topic_arn, "policy": null}),
+	"topic_policy": off_rc("aws_sns_topic_policy", "module.sns.aws_sns_topic_policy.this", {"arn": off_topic_arn, "policy": doc(off_topic_policy_statements)}),
+	"key_policy": off_rc("aws_kms_key_policy", "module.kms.aws_kms_key_policy.this", {"key_id": "k3", "policy": doc(off_key_statements)}),
+	"heartbeat_role": off_rc("aws_iam_role", "module.heartbeat.aws_iam_role.this", {"name": "tabp-dev-ops-heartbeat", "arn": off_heartbeat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(off_heartbeat_trust)}),
+	"heartbeat_policy": off_rc("aws_iam_role_policy", "module.heartbeat.aws_iam_role_policy.this", {"name": "publish", "role": "tabp-dev-ops-heartbeat", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": [off_topic_arn]}])}),
+	"group": off_rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.this", {"name": "tabp-dev-ops-heartbeat", "arn": off_group_arn}),
+	"schedule": off_rc("aws_scheduler_schedule", "module.heartbeat.aws_scheduler_schedule.this", {"target": [{"arn": off_topic_arn, "role_arn": off_heartbeat_arn}]}),
+	"chat_role": off_rc("aws_iam_role", "module.chat.aws_iam_role.this", {"name": "tabp-dev-ops-chat", "arn": off_chat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(chat_trust)}),
+	"chat_policy": off_rc("aws_iam_policy", "module.chat.aws_iam_policy.read", {"arn": off_read_arn, "policy": doc(off_read_statements)}),
+	"attachments": off_rc("aws_iam_role_policy_attachments_exclusive", "module.chat.aws_iam_role_policy_attachments_exclusive.this", {"role_name": "tabp-dev-ops-chat", "policy_arns": [off_read_arn]}),
+	"configuration": off_rc("aws_chatbot_slack_channel_configuration", "module.chat.aws_chatbot_slack_channel_configuration.this", {"iam_role_arn": off_chat_arn, "guardrail_policy_arns": [off_read_arn], "user_authorization_required": true, "sns_topic_arns": [off_topic_arn]}),
 }
+
+# 置く呼び出しの changes と、置かない呼び出しの off_changes を1つの入力にする。
+messages_both(changes, off_changes) := msgs if {
+	msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in changes], [v | some _, v in off_changes]))
+}
+
+messages(changes) := messages_both(changes, off)
+
+off_with_after(key, patch) := object.union(off, {key: object.union(off[key], {"change": {"after": patch}})})
 
 with_after(key, patch) := object.union(base, {key: object.union(base[key], {"change": {"after": patch}})})
 
@@ -100,7 +160,7 @@ test_pass_reference_shape if {
 }
 
 test_violation_declaration_missing if {
-	msgs := gate.deny with input as fixture.plan([v | some _, v in base]) with data.policy_plan.ops_notification as {}
+	msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in base], [v | some _, v in off])) with data.policy_plan.ops_notification as {}
 	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.topic が、空でない文字列ではありません", msgs)
 	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.publishers が、空でない文字列の配列ではありません", msgs)
 }
@@ -168,7 +228,7 @@ test_violation_heartbeat_policy_beyond_publish if {
 		[{"Effect": "Allow", "Action": "sns:Publish", "Resource": "*"}],
 		[{"Effect": "Allow", "Action": "sns:Publish", "Resource": topic_arn}, {"Effect": "Allow", "Action": "s3:GetObject", "Resource": "arn:aws:s3:::b/k"}],
 	] {
-		fixture.has("[PLAN-NOTIFY-05] module.ops_notification.module.heartbeat.aws_iam_role_policy.this が、Topic", messages(with_after("heartbeat_policy", {"policy": doc(statements)})))
+		fixture.has("[PLAN-NOTIFY-05] module.ops_notification.module.heartbeat.aws_iam_role_policy.this が、置いた Topic", messages(with_after("heartbeat_policy", {"policy": doc(statements)})))
 	}
 }
 
@@ -228,9 +288,8 @@ test_violation_declaration_degenerate if {
 		object.union(data.policy_plan.ops_notification, {"publishers": []}),
 		object.union(data.policy_plan.ops_notification, {"publishers": [1]}),
 		object.union(data.policy_plan.ops_notification, {"chat": {"read_actions": []}}),
-		object.union(data.policy_plan.ops_notification, {"module": ""}),
 	] {
-		msgs := gate.deny with input as fixture.plan([v | some _, v in base]) with data.policy_plan.ops_notification as d
+		msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in base], [v | some _, v in off])) with data.policy_plan.ops_notification as d
 		fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.", msgs)
 	}
 }
@@ -300,14 +359,14 @@ test_violation_publisher_role_unknown if {
 
 test_violation_us_east_1_publishers_differ if {
 	extra := {"Effect": "Allow", "Principal": {"Service": "budgets.amazonaws.com"}, "Action": "sns:Publish", "Resource": us_east_1_topic_arn, "Condition": {"StringEquals": {"aws:SourceAccount": "123456789012"}}}
-	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_topic.aws_sns_topic_policy.this の送り手", messages(with_after("us_east_1_topic_policy", {"policy": doc(array.concat(us_east_1_topic_policy_statements, [extra]))})))
+	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic_policy.this の送り手", messages(with_after("us_east_1_topic_policy", {"policy": doc(array.concat(us_east_1_topic_policy_statements, [extra]))})))
 	statements := [s | some s in us_east_1_key_statements; object.get(s, "Sid", "") != "SnsPublisherCloudWatch"]
-	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this のサービス principal", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
+	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this のサービス principal", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
 }
 
 test_violation_us_east_1_key_without_heartbeat if {
 	statements := [s | some s in us_east_1_key_statements; object.get(s, "Sid", "") != "RolesViaSns0"]
-	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\"] と、module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
+	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\"] と、module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
 }
 
 test_violation_heartbeat_trust_single_group if {
@@ -317,13 +376,13 @@ test_violation_heartbeat_trust_single_group if {
 
 test_violation_heartbeat_policy_single_topic if {
 	every r in [topic_arn, us_east_1_topic_arn, [us_east_1_topic_arn, topic_arn]] {
-		fixture.has("[PLAN-NOTIFY-05] module.ops_notification.module.heartbeat.aws_iam_role_policy.this が、Topic", messages(with_after("heartbeat_policy", {"policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": r}])})))
+		fixture.has("[PLAN-NOTIFY-05] module.ops_notification.module.heartbeat.aws_iam_role_policy.this が、置いた Topic", messages(with_after("heartbeat_policy", {"policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": r}])})))
 	}
 }
 
 test_violation_us_east_1_schedule_target if {
 	every t in [[{"arn": topic_arn, "role_arn": heartbeat_arn}], [{"arn": us_east_1_topic_arn, "role_arn": chat_arn}], []] {
-		fixture.has("[PLAN-NOTIFY-05] module.ops_notification.module.heartbeat.aws_scheduler_schedule.us_east_1 の target", messages(with_after("us_east_1_schedule", {"target": t})))
+		fixture.has("[PLAN-NOTIFY-05] module.ops_notification.module.heartbeat.aws_scheduler_schedule.us_east_1[0] の target", messages(with_after("us_east_1_schedule", {"target": t})))
 	}
 }
 
@@ -345,12 +404,12 @@ test_violation_us_east_1_region if {
 		fixture.has(sprintf("[PLAN-NOTIFY-09] %s の region", [base[k].address]), messages(with_after(k, {"region": "ap-northeast-1"})))
 	}
 	t := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
-	fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic.aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
+	fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 }
 
 test_violation_us_east_1_declaration_missing if {
 	d := object.remove(data.policy_plan.ops_notification, ["us_east_1"])
-	msgs := gate.deny with input as fixture.plan([v | some _, v in base]) with data.policy_plan.ops_notification as d
+	msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in base], [v | some _, v in off])) with data.policy_plan.ops_notification as d
 	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.us_east_1.topic が、空でない文字列ではありません", msgs)
 	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.us_east_1.publishers が、空でない文字列の配列ではありません", msgs)
 	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.heartbeat.us_east_1_schedule の ", messages(without("us_east_1_schedule")))
@@ -392,7 +451,7 @@ test_violation_us_east_1_resources_missing if {
 test_violation_us_east_1_publishers_degenerate if {
 	every p in [[], [1]] {
 		d := object.union(data.policy_plan.ops_notification, {"us_east_1": object.union(data.policy_plan.ops_notification.us_east_1, {"publishers": p})})
-		msgs := gate.deny with input as fixture.plan([v | some _, v in base]) with data.policy_plan.ops_notification as d
+		msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in base], [v | some _, v in off])) with data.policy_plan.ops_notification as d
 		fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.us_east_1.publishers が、空でない文字列の配列ではありません", msgs)
 	}
 }
@@ -402,7 +461,7 @@ test_violation_us_east_1_events_key_names_other_topic if {
 	events := {"Effect": "Allow", "Principal": {"Service": "events.amazonaws.com"}, "Action": ["kms:Decrypt", "kms:GenerateDataKey*"], "Resource": "*", "Condition": {"StringEquals": {"kms:EncryptionContext:aws:sns:topicArn": [topic_arn]}}}
 	changes := with_after("us_east_1_key_policy", {"policy": doc(array.concat(us_east_1_key_statements, [events]))})
 	msgs := gate.deny with input as fixture.plan([v | some _, v in changes]) with data.policy_plan.ops_notification as d
-	fixture.has("[PLAN-NOTIFY-02] module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this の events.amazonaws.com の文が、暗号化コンテキスト aws:sns:topicArn で Topic arn:aws:sns:us-east-1:", msgs)
+	fixture.has("[PLAN-NOTIFY-02] module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this の events.amazonaws.com の文が、暗号化コンテキスト aws:sns:topicArn で Topic arn:aws:sns:us-east-1:", msgs)
 }
 
 # Topic ごとに、その Topic へ publish できる role と、その Topic の鍵が許す role を突き合わせる。
@@ -420,7 +479,7 @@ test_violation_publisher_only_on_us_east_1_key if {
 	role_y := "arn:aws:iam::123456789012:role/y"
 	extra_role := rc("aws_iam_role", "module.y.aws_iam_role.this", {"name": "y", "arn": role_y, "permissions_boundary": boundary, "assume_role_policy": doc(chat_trust)})
 	extra_policy := rc("aws_iam_role_policy", "module.y.aws_iam_role_policy.this", {"name": "p", "role": "y", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": us_east_1_topic_arn}])})
-	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
+	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
 	not fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.kms.aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
 }
 
@@ -445,7 +504,7 @@ test_violation_us_east_1_region_absent_or_other if {
 
 test_violation_us_east_1_topic_in_other_account_or_partition if {
 	every t in ["arn:aws:sns:us-east-1:210987654321:tabp-sandbox-ops-notification-us-east-1", "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"] {
-		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic.aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
+		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 	}
 }
 
@@ -518,12 +577,73 @@ test_violation_no_alarm_statement if {
 
 test_violation_alarm_actions_not_declared if {
 	d := object.union(data.policy_plan.ops_notification, {"chat": object.union(data.policy_plan.ops_notification.chat, {"read_actions": [a | some a in data.policy_plan.ops_notification.chat.read_actions; a != "cloudwatch:DescribeAlarms"]})})
-	msgs := gate.deny with input as fixture.plan([v | some _, v in base]) with data.policy_plan.ops_notification as d
+	msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in base], [v | some _, v in off])) with data.policy_plan.ops_notification as d
 	fixture.has("[PLAN-NOTIFY-07] 宣言の chat.read_actions に alarm を読む Action [\"cloudwatch:describealarms\"] がありません", msgs)
 }
 
 test_violation_us_east_1_topic_arn_shape if {
 	every t in ["arn:aws:s3:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"] {
-		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic.aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
+		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 	}
+}
+
+# 宣言が片方の形の呼び出しを失うと、その形を何も見ずに通るので落ちる（0件・1件）。
+test_violation_calls_missing_a_form if {
+	only_placed := {"module.ops_notification.": {"us_east_1": true}}
+	only_unplaced := {"module.ops_notification_without_global_alarms.": {"us_east_1": false}}
+	none := "[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.calls に、us-east-1 の Topic を置く呼び出し（us_east_1 が true）がありません"
+	none_off := "[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.calls に、us-east-1 の Topic を置かない呼び出し（us_east_1 が false）がありません"
+	every pair in [[{}, [none, none_off]], [only_placed, [none_off]], [only_unplaced, [none]]] {
+		d := object.union(object.remove(data.policy_plan.ops_notification, ["calls"]), {"calls": pair[0]})
+		msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in base], [v | some _, v in off])) with data.policy_plan.ops_notification as d
+		every want in pair[1] {
+			fixture.has(want, msgs)
+		}
+	}
+}
+
+test_violation_calls_not_object_or_malformed if {
+	every pair in [
+		[null, "[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.calls が、"],
+		[[], "[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.calls が、"],
+		[object.union(data.policy_plan.ops_notification.calls, {"module.x": {"us_east_1": true}}), "[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.calls の module.x が"],
+		[object.union(data.policy_plan.ops_notification.calls, {"x.": {"us_east_1": true}}), "[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.calls の x. が"],
+		[object.union(data.policy_plan.ops_notification.calls, {"module.x.": {"us_east_1": "true"}}), "[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.calls の module.x. が"],
+	] {
+		d := object.union(object.remove(data.policy_plan.ops_notification, ["calls"]), {"calls": pair[0]})
+		msgs := gate.deny with input as fixture.plan(array.concat([v | some _, v in base], [v | some _, v in off])) with data.policy_plan.ops_notification as d
+		fixture.has(pair[1], msgs)
+	}
+}
+
+# 宣言した呼び出しが入力に無ければ、その形の構成物が無いとして落ちる。
+test_violation_declared_call_absent if {
+	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.topic の module.ops_notification_without_global_alarms.module.sns.aws_sns_topic.this が入力にありません", messages_both(base, {}))
+	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.us_east_1.topic の module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this が入力にありません", messages_both({}, off))
+}
+
+# 置かない呼び出しに us-east-1 の構成物が残れば落ちる。
+test_violation_unplaced_call_with_us_east_1_resources if {
+	every k in ["us_east_1_topic", "us_east_1_cmk", "us_east_1_group", "us_east_1_schedule"] {
+		stray := object.union(base[k], {"address": replace(base[k].address, m, m_off)})
+		msgs := messages_both(base, object.union(off, {k: stray}))
+		fixture.has(sprintf("[PLAN-NOTIFY-00] %s が入力に在ります。%s は us-east-1 の Topic を置かない呼び出しです", [stray.address, m_off]), msgs)
+	}
+}
+
+test_violation_unplaced_call_resource_in_us_east_1 if {
+	stray := off_rc("aws_sns_topic", "module.x.aws_sns_topic.this", {"arn": "arn:aws:sns:us-east-1:123456789012:x", "region": "us-east-1"})
+	fixture.has("[PLAN-NOTIFY-09] module.ops_notification_without_global_alarms.module.x.aws_sns_topic.this が us-east-1 に在ります", messages_both(base, object.union(off, {"x": stray})))
+}
+
+# 置かない呼び出しの心拍・Chatbot は、provider の region の1組だけを持つ。
+test_violation_unplaced_call_with_two_topic_shapes if {
+	stray_arn := "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification-us-east-1"
+	stray_group := "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-dev-ops-us-east-1"
+	trust := [object.union(off_heartbeat_trust[0], {"Condition": {"StringEquals": {"aws:SourceAccount": "123456789012", "aws:SourceArn": [off_group_arn, stray_group]}}})]
+	fixture.has("[PLAN-NOTIFY-04] module.ops_notification_without_global_alarms.module.heartbeat.aws_iam_role.this の信頼", messages_both(base, off_with_after("heartbeat_role", {"assume_role_policy": doc(trust)})))
+	fixture.has("[PLAN-NOTIFY-05] module.ops_notification_without_global_alarms.module.heartbeat.aws_iam_role_policy.this が、置いた Topic", messages_both(base, off_with_after("heartbeat_policy", {"policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": [off_topic_arn, stray_arn]}])})))
+	fixture.has("[PLAN-NOTIFY-06] module.ops_notification_without_global_alarms.module.chat.aws_chatbot_slack_channel_configuration.this が購読する Topic", messages_both(base, off_with_after("configuration", {"sns_topic_arns": [off_topic_arn, stray_arn]})))
+	statements := [object.union(off_read_statements[0], {"Resource": ["arn:aws:cloudwatch:ap-northeast-1:123456789012:alarm:*", "arn:aws:cloudwatch:us-east-1:123456789012:alarm:*"]}), off_read_statements[1]]
+	fixture.has("[PLAN-NOTIFY-07] module.ops_notification_without_global_alarms.module.chat.aws_iam_policy.read の alarm を読む文の Resource", messages_both(base, off_with_after("chat_policy", {"policy": doc(statements)})))
 }
