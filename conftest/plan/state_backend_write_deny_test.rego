@@ -807,6 +807,8 @@ test_violation_ci_key_grant_action if {
 		{"i": 6, "st": json.patch(read_workload_lock, [{"op": "replace", "path": "/Action", "value": "kms:Decrypt*"}]), "role": "workload_unlock_role"},
 		{"i": 4, "st": json.patch(plan_read, [{"op": "replace", "path": "/Action", "value": []}]), "role": "plan_role"},
 		{"i": 3, "st": json.patch(plan_write, [{"op": "add", "path": "/NotAction", "value": ["kms:Encrypt"]}]), "role": "plan_role"},
+		{"i": 3, "st": json.patch(plan_write, [{"op": "add", "path": "/NotAction", "value": false}]), "role": "plan_role"},
+		{"i": 4, "st": json.patch(plan_read, [{"op": "replace", "path": "/Action", "value": ["kms:Decrypt", 7]}]), "role": "plan_role"},
 	]
 	every c in cases {
 		fixture.has(sprintf("[PLAN-SBW-10] state-backend.json: module.s.module.kms.aws_kms_key_policy.this の %s の role への文の Action", [c.role]), messages_on(valid_statements, replace(valid_key_statements, c.i, c.st), decl))
@@ -1586,4 +1588,11 @@ test_violation_member_creating_via_service if {
 	fixture.has("[PLAN-SBW-10] admin-identity の instance security: input/admin-identity.json: module.sm.module.kms.aws_kms_key_policy.this の plan_role の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com だけに限っていません", msgs)
 	elsewhere := with_via(plan_write, "s3.us-east-1.amazonaws.com")
 	fixture.has("[PLAN-SBW-10] admin-identity の instance security: input/admin-identity.json: module.sm.module.kms.aws_kms_key_policy.this の plan_role の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com", member_messages(member_creating(valid_statements, replace(valid_key_statements, 3, elsewhere)), [creating_security]))
+}
+
+# 値があるのに region を読めない state の鍵の ARN は、経由を照らさずに通さない。
+test_violation_state_key_arn_without_region if {
+	inp := json.patch(input_with(valid_statements, replace(valid_key_statements, 3, like_via)), [{"op": "replace", "path": "/1/contents/resource_changes/1/change/after/arn", "value": "bad"}])
+	fixture.has("[PLAN-SBW-10] state の鍵 module.s.module.kms.aws_kms_key.this の ARN \"bad\" から region を読めず", messages_for(inp, decl))
+	count({m | some m in messages_for(input_with(valid_statements, valid_key_statements), decl); contains(m, "region を読めず")}) == 0
 }

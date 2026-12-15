@@ -169,8 +169,26 @@ test_violation_declaration_shapes if {
 		{"always": a, "env_only": e, "with_service": []},
 		{"always": [a, 1], "env_only": e, "with_service": []},
 		{"always": [b], "env_only": e, "with_service": "x"},
+		{"always": [a], "env_only": e, "with_service": []},
+		{"always": ["module.ops_notification.aws_iam_role.this"], "env_only": e, "with_service": ["module.ops_notification.aws_iam_role_policy.this"]},
+		{"always": [a, "module.ops_notification.aws_iam_role.this"], "env_only": e, "with_service": [b]},
 	]
 	every d in bad {
 		only_shape_error(messages_for(valid, d))
 	}
+}
+
+# 払い出しの読み取りの policy の宣言が address でなければ、払い出しの有無を決めずに 00 で落とす。
+test_violation_service_read_policy_malformed if {
+	every v in ["", "service_read", "module.ops_notification.aws_iam_policy.service_read[0]", sprintf("%saws_iam_role.service_read", [g]), 5] {
+		d := object.union(object.remove(di, ["service_read_policy"]), {"service_read_policy": v})
+		only_shape_error(p.deny) with input as fixture.plan(valid) with data.policy_plan as with_di(d)
+	}
+}
+
+# 宣言の index key が違っても、払い出しの読み取りの policy の有無は index key を除いて照らす。
+test_violation_service_roles_missing_with_unindexed_declaration if {
+	d := object.union(object.remove(di, ["service_read_policy"]), {"service_read_policy": sprintf("%saws_iam_policy.service_read", [g])})
+	msgs := p.deny with input as fixture.plan(array.concat(valid, [service_read])) with data.policy_plan as with_di(d)
+	fixture.has("[PLAN-RINV-02] 払い出しの読み取りの policy", msgs)
 }

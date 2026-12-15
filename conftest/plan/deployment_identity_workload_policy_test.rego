@@ -2215,3 +2215,12 @@ test_violation_object_lock_outside_log_archive if {
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を arn:aws:s3:::tabp-admin-audit-123456789012-ap-northeast-1-an に許しています", [workload_address]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
 	}
 }
+
+# Action と NotAction を併せ持つ Allow も、NotAction が除かない不付与の Action で落ちる。
+test_violation_action_and_not_action_allow_on_apply_role if {
+	statement := {"Effect": "Allow", "Action": ["sns:GetTopicAttributes"], "NotAction": ["sns:DeleteTopic"], "Resource": "*"}
+	rcs := array.concat(without(valid_world, workload_address), [workload_rc(array.concat(valid_workload, [statement]))])
+	msgs := messages_for(rcs, decl)
+	fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が s3:deletebucket を除いていません", [workload_address]), msgs)
+	not fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が sns:deletetopic", [workload_address]), msgs)
+}
