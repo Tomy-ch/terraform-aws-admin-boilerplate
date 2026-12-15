@@ -1,0 +1,576 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+// okRule は、ほかの検査に当たらない allow のルールを返す。
+func okRule(id string, match ...string) rule {
+	return rule{ID: id, Match: match, Action: actionAllow, Reason: "r"}
+}
+
+// errsOf は、検査の各件のエラーを返す。
+func errsOf(fs []finding) []error {
+	out := make([]error, 0, len(fs))
+	for _, f := range fs {
+		out = append(out, f.err)
+	}
+
+	return out
+}
+
+// requireOnly は、fs がちょうど1件で、rule を名指し、want に当たることを確かめる。
+func requireOnly(t *testing.T, fs []finding, ruleID string, want error) {
+	t.Helper()
+
+	require.Len(t, fs, 1, "%v", errsOf(fs))
+	assert.Equal(t, ruleID, fs[0].rule)
+	require.ErrorIs(t, fs[0].err, want)
+}
+
+func Test_runCheck(t *testing.T) {
+	t.Parallel()
+
+	t.Run("canary の後に本検査を行い、通れば件数を出す", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, soundControl)
+		var out bytes.Buffer
+		require.NoError(t, runCheck(dir, name, &out, testNow, builtinCanary))
+		assert.Equal(t, "✅ canary: 落ちるべき制御ファイルをすべて落としました\n✅ control.json: ルール 1 件を検査しました\n", out.String())
+	})
+
+	t.Run("絶対の path はそのまま読む", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, soundControl)
+		require.NoError(t, runCheck(t.TempDir(), filepath.Join(dir, name), &bytes.Buffer{}, testNow, builtinCanary))
+	})
+
+	t.Run("違反を1行ずつ出し、errViolation", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, `{"version":1,"rules":[
+			{"id":"a","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":" "},
+			{"id":"c","match":["kms","describe-key","**"],"action":"count","reason":"r"}]}`)
+		var out bytes.Buffer
+		err := runCheck(dir, name, &out, testNow, builtinCanary)
+		require.ErrorIs(t, err, errViolation)
+		assert.Contains(t, err.Error(), "control.json: 1 件")
+		assert.Contains(t, out.String(), "❌ a: "+errReason.Error()+"\n")
+		assert.Contains(t, out.String(), "⚠️ c: "+errCountTail.Error()+"\n")
+	})
+
+	t.Run("警告だけなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, `{"version":1,"rules":[{"id":"c","match":["kms","describe-key","**"],"action":"count","reason":"r"}]}`)
+		var out bytes.Buffer
+		require.NoError(t, runCheck(dir, name, &out, testNow, builtinCanary))
+		assert.Contains(t, out.String(), "⚠️ c: ")
+	})
+
+	t.Run("ルール0件は errNoRules", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, `{"version":1,"rules":[]}`)
+		require.ErrorIs(t, runCheck(dir, name, &bytes.Buffer{}, testNow, builtinCanary), errNoRules)
+	})
+
+	t.Run("読めないファイルは errRead", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, runCheck(t.TempDir(), "none.json", &bytes.Buffer{}, testNow, builtinCanary), errRead)
+	})
+
+	t.Run("解釈できないファイルは errShape", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, `{"version":1,"rules":[`)
+		require.ErrorIs(t, runCheck(dir, name, &bytes.Buffer{}, testNow, builtinCanary), errShape)
+	})
+
+	t.Run("canary が落ちなければ、本検査の対象を読まずに errCanary", func(t *testing.T) {
+		t.Parallel()
+
+		passing := builtinCanary
+		passing.doc = soundControl
+		dir := t.TempDir()
+		var out bytes.Buffer
+		require.ErrorIs(t, runCheck(dir, "none.json", &out, testNow, passing), errCanary)
+		assert.Empty(t, out.String())
+		_, err := os.Stat(filepath.Join(dir, "none.json"))
+		require.ErrorIs(t, err, os.ErrNotExist)
+	})
+}
+
+func Test_canary_run(t *testing.T) {
+	t.Parallel()
+
+	t.Run("組み込みの canary は落ちるべき入力をすべて落とす", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, builtinCanary.run(testNow))
+	})
+
+	t.Run("組み込みの canary の文書は、期待する違反の種類をすべて挙げる", func(t *testing.T) {
+		t.Parallel()
+
+		c, err := decodeControl([]byte(builtinCanary.doc))
+		require.NoError(t, err)
+		fs, _, err := checkControl(c, testNow)
+		require.NoError(t, err)
+		for _, want := range []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errOverlap, errDeadRule} {
+			assert.True(t, xerrors.Is(xerrors.Join(errsOf(fs)...), want), "%v を挙げる", want)
+		}
+	})
+
+	for name, mutate := range map[string]func(*canary){
+		"読みが拒むべき文書を読めてしまう":  func(c *canary) { c.decode = []string{`{"version":1,"rules":[]}`} },
+		"0件の文書が読めない":        func(c *canary) { c.empty = `{` },
+		"0件の文書に0件でないルールが在る": func(c *canary) { c.empty = soundControl },
+		"検査の文書が読めない":        func(c *canary) { c.doc = `{` },
+		"検査の文書が0件":          func(c *canary) { c.doc = `{"version":1,"rules":[]}` },
+		"検査の文書が違反を挙げない":     func(c *canary) { c.doc = soundControl },
+	} {
+		t.Run(name+"なら errCanary", func(t *testing.T) {
+			t.Parallel()
+
+			c := builtinCanary
+			mutate(&c)
+			require.ErrorIs(t, c.run(testNow), errCanary)
+		})
+	}
+}
+
+func Test_checkControl(t *testing.T) {
+	t.Parallel()
+
+	t.Run("違反の無い制御ファイルは何も挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		fs, ws, err := checkControl(control{Version: 1, Rules: []rule{okRule("a", "kms", "describe-key", "--key-id", "*")}}, testNow)
+		require.NoError(t, err)
+		assert.Empty(t, fs)
+		assert.Empty(t, ws)
+	})
+
+	t.Run("ルール0件は errNoRules", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := checkControl(control{Version: 1}, testNow)
+		require.ErrorIs(t, err, errNoRules)
+	})
+
+	t.Run("version が 1 でなければ errShape", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _, err := checkControl(control{Version: 2, Rules: []rule{okRule("a", "kms", "describe-key")}}, testNow)
+		require.NoError(t, err)
+		requireOnly(t, fs, "version", errShape)
+	})
+
+	t.Run("id の重複は errShape", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _, err := checkControl(control{Version: 1, Rules: []rule{
+			okRule("a", "kms", "describe-key", "--key-id", "*"),
+			okRule("a", "sns", "get-topic-attributes", "--topic-arn", "*"),
+		}}, testNow)
+		require.NoError(t, err)
+		requireOnly(t, fs, "a", errShape)
+	})
+
+	t.Run("違反のあるルールは順序の検査に入れない", func(t *testing.T) {
+		t.Parallel()
+
+		// 上の allow は reason が空で違反になり、下のルールを死んだルールとしては挙げない。
+		bad := okRule("wide", "kms", "describe-key", "--key-id", "*")
+		bad.Reason = ""
+		fs, _, err := checkControl(control{Version: 1, Rules: []rule{bad, okRule("narrow", "kms", "describe-key", "--key-id", "k")}}, testNow)
+		require.NoError(t, err)
+		requireOnly(t, fs, "wide", errReason)
+	})
+
+	t.Run("順序の検査の違反と警告を返す", func(t *testing.T) {
+		t.Parallel()
+
+		fs, ws, err := checkControl(control{Version: 1, Rules: []rule{
+			{ID: "c", Match: []string{"sns", "get-topic-attributes", "**"}, Action: actionCount, Reason: "r", Phase: phaseApply},
+			okRule("wide", "kms", "describe-key", "--key-id", "*"),
+			okRule("narrow", "kms", "describe-key", "--key-id", "k"),
+		}}, testNow)
+		require.NoError(t, err)
+		requireOnly(t, fs, "narrow", errDeadRule)
+		requireOnly(t, ws, "c", errCountTail)
+	})
+}
+
+func Test_checkRule(t *testing.T) {
+	t.Parallel()
+
+	t.Run("項目の揃ったルールは何も挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		r := rule{ID: "del-1", Match: []string{"sns", "delete-topic", "--topic-arn", "*"}, Action: actionApprove, Reason: "r",
+			Phase: phaseApply, Env: []string{"sandbox", "dev"}, Expires: "2026-12-15T00:00:01Z"}
+		assert.Empty(t, checkRule(r, testNow))
+	})
+
+	for name, c := range map[string]struct {
+		mutate func(*rule)
+		want   error
+	}{
+		"id の大文字":             {func(r *rule) { r.ID = "Read" }, errShape},
+		"id の先頭のハイフン":         {func(r *rule) { r.ID = "-read" }, errShape},
+		"空の id":               {func(r *rule) { r.ID = "" }, errShape},
+		"知らない action":         {func(r *rule) { r.Action = "permit" }, errShape},
+		"知らない phase":          {func(r *rule) { r.Phase = "verify" }, errShape},
+		"空の配列の env":           {func(r *rule) { r.Env = []string{} }, errShape},
+		"形の外れた env の名前":       {func(r *rule) { r.Env = []string{"Dev"} }, errShape},
+		"Z で終わらない expires":    {func(r *rule) { r.Expires = "2027-01-01T00:00:00+09:00" }, errShape},
+		"小数の秒の expires":       {func(r *rule) { r.Expires = "2027-01-01T00:00:00.5Z" }, errShape},
+		"その瞬間の expires（含まない）": {func(r *rule) { r.Expires = "2026-12-15T00:00:00Z" }, errExpired},
+		"過去の expires":         {func(r *rule) { r.Expires = "2000-01-01T00:00:00Z" }, errExpired},
+		"空の reason":           {func(r *rule) { r.Reason = "" }, errReason},
+		"空白だけの reason":        {func(r *rule) { r.Reason = " \t　" }, errReason},
+		"match の形":            {func(r *rule) { r.Match = []string{"kms"} }, errMatchForm},
+	} {
+		t.Run(name+"を挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			r := okRule("read", "kms", "describe-key", "--key-id", "*")
+			c.mutate(&r)
+			requireOnly(t, checkRule(r, testNow), r.ID, c.want)
+		})
+	}
+}
+
+func Test_checkMatch(t *testing.T) {
+	t.Parallel()
+
+	for name, r := range map[string]rule{
+		"allow の literal と *":      okRule("a", "kms", "describe-key", "--key-id", "*"),
+		"allow の re:":              okRule("a", "kms", "describe-key", "--key-id", "re:[0-9a-f-]{36}"),
+		"deny の先頭2要素の re: と末尾の **": {ID: "d", Match: []string{"re:organizations", "re:(create|delete)-.*", "**"}, Action: actionDeny},
+		"count の途中の **":            {ID: "c", Match: []string{"kms", "describe-key", "**", "--key-id", "*"}, Action: actionCount},
+		"組み込みの拒否に当たらない deny":       {ID: "d", Match: []string{"kms", "schedule-key-deletion", "**"}, Action: actionDeny},
+	} {
+		t.Run(name+"は通る", func(t *testing.T) {
+			t.Parallel()
+
+			assert.Empty(t, checkMatch(r))
+		})
+	}
+
+	for name, c := range map[string]struct {
+		r    rule
+		want error
+	}{
+		"1要素だけの match":        {okRule("a", "kms"), errMatchForm},
+		"空の match":            {okRule("a"), errMatchForm},
+		"解釈できない re:":          {okRule("a", "kms", "describe-key", "--key-id", "re:("), errRegexp},
+		"先頭の *":               {okRule("a", "*", "describe-key"), errMatchForm},
+		"2番目の re:（deny でない）":  {okRule("a", "kms", "re:describe-.*"), errMatchForm},
+		"2番目の **（deny）":       {rule{ID: "d", Match: []string{"kms", "**"}, Action: actionDeny}, errMatchForm},
+		"allow の **":          {okRule("a", "kms", "describe-key", "**"), errMatchForm},
+		"approve の **":        {rule{ID: "a", Match: []string{"sns", "delete-topic", "**"}, Action: actionApprove}, errMatchForm},
+		"** で終わらない deny":      {rule{ID: "d", Match: []string{"kms", "schedule-key-deletion", "--key-id", "*"}, Action: actionDeny}, errMatchForm},
+		"組み込みの拒否の操作":          {okRule("a", "lambda", "invoke", "--function-name", "*"), errBuiltin},
+		"組み込みの拒否の操作を名指す deny": {rule{ID: "d", Match: []string{"ssm", "send-command", "**"}, Action: actionDeny}, errBuiltin},
+		"サービスの位置の aws":        {okRule("a", "aws", "kms"), errBuiltin},
+		"引数の外への道の option":     {okRule("a", "kms", "describe-key", "--profile", "*"), errBuiltin},
+		"値の fileb://":         {okRule("a", "kms", "describe-key", "--key-id", "fileb://k"), errBuiltin},
+		"ASCII でない literal":   {okRule("a", "kms", "describe-key", "--key-id", "ｋ"), errBuiltin},
+	} {
+		t.Run(name+"を挙げる", func(t *testing.T) {
+			t.Parallel()
+
+			fs := checkMatch(c.r)
+			require.NotEmpty(t, fs)
+			require.ErrorIs(t, xerrors.Join(errsOf(fs)...), c.want)
+		})
+	}
+}
+
+func Test_parseExpires(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Z で終わる秒までの RFC 3339 を読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := parseExpires("2027-02-28T23:59:59Z")
+		require.NoError(t, err)
+		assert.Equal(t, time.Date(2027, 2, 28, 23, 59, 59, 0, time.UTC), got)
+	})
+
+	for name, s := range map[string]string{
+		"空":       "",
+		"日付だけ":    "2027-01-01",
+		"時差つき":    "2027-01-01T00:00:00+00:00",
+		"小文字の z":  "2027-01-01T00:00:00z",
+		"存在しない日":  "2027-02-30T00:00:00Z",
+		"存在しない時刻": "2027-01-01T25:00:00Z",
+	} {
+		t.Run(name+"は errShape", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := parseExpires(s)
+			require.ErrorIs(t, err, errShape)
+		})
+	}
+}
+
+func Test_checkOrder(t *testing.T) {
+	t.Parallel()
+
+	approve := func(id string, match ...string) rule {
+		return rule{ID: id, Match: match, Action: actionApprove, Reason: "r"}
+	}
+
+	t.Run("上の終端のルールに覆われるルールは死んだルール", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _ := checkOrder(compiled(t,
+			rule{ID: "deny-kms", Match: []string{"kms", "re:schedule-.*", "**"}, Action: actionDeny, Reason: "r"},
+			okRule("sched", "kms", "schedule-key-deletion", "--key-id", "*"),
+		))
+		requireOnly(t, fs, "sched", errDeadRule)
+		assert.Contains(t, fs[0].err.Error(), "deny-kms")
+	})
+
+	t.Run("上の count は下のルールを殺さない", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _ := checkOrder(compiled(t,
+			rule{ID: "count-kms", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"},
+			okRule("read", "kms", "describe-key", "--key-id", "*"),
+		))
+		assert.Empty(t, fs)
+	})
+
+	t.Run("re: どうしの包含は判定せず、挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		fs, ws := checkOrder(compiled(t,
+			okRule("wide", "kms", "describe-key", "--key-id", "re:.*"),
+			okRule("narrow", "kms", "describe-key", "--key-id", "re:k[0-9]"),
+		))
+		assert.Empty(t, fs)
+		assert.Empty(t, ws)
+	})
+
+	t.Run("上の allow と下の approve の部分的な重なりを、反例の argv つきで挙げる", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _ := checkOrder(compiled(t,
+			okRule("any-key", "kms", "schedule-key-deletion", "--key-id", "*", "--pending-window-in-days", "7"),
+			approve("one-key", "kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "*"),
+		))
+		requireOnly(t, fs, "one-key", errOverlap)
+		assert.Contains(t, fs[0].err.Error(), `["kms","schedule-key-deletion","--key-id","k","--pending-window-in-days","7"]`)
+	})
+
+	t.Run("重ならない allow と approve は挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		fs, ws := checkOrder(compiled(t,
+			okRule("read", "sns", "get-topic-attributes", "--topic-arn", "*"),
+			approve("del", "sns", "delete-topic", "--topic-arn", "*"),
+		))
+		assert.Empty(t, fs)
+		assert.Empty(t, ws)
+	})
+
+	t.Run("範囲の交わらない allow と approve は挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		a := okRule("any-key", "kms", "schedule-key-deletion", "--key-id", "*", "--pending-window-in-days", "7")
+		a.Env = []string{"dev"}
+		b := approve("one-key", "kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "*")
+		b.Env = []string{"prd"}
+		fs, _ := checkOrder(compiled(t, a, b))
+		assert.Empty(t, fs)
+	})
+
+	t.Run("re: と * の重なりは決められず、警告にする", func(t *testing.T) {
+		t.Parallel()
+
+		fs, ws := checkOrder(compiled(t,
+			okRule("re-key", "kms", "schedule-key-deletion", "--key-id", "re:k.*", "--pending-window-in-days", "7"),
+			approve("any", "kms", "schedule-key-deletion", "--key-id", "*", "--pending-window-in-days", "*"),
+		))
+		assert.Empty(t, fs)
+		requireOnly(t, ws, "any", errUndecided)
+	})
+
+	t.Run("後に同じ範囲の終端のルールを持たない count は警告", func(t *testing.T) {
+		t.Parallel()
+
+		apply := okRule("apply-read", "kms", "describe-key", "--key-id", "*")
+		apply.Phase = phaseApply
+		_, ws := checkOrder(compiled(t,
+			rule{ID: "count-kms", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"},
+			apply,
+		))
+		requireOnly(t, ws, "count-kms", errCountTail)
+	})
+
+	t.Run("後に同じ範囲の終端のルールを持つ count は警告しない", func(t *testing.T) {
+		t.Parallel()
+
+		_, ws := checkOrder(compiled(t,
+			rule{ID: "count-kms", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"},
+			okRule("read", "kms", "describe-key", "--key-id", "*"),
+		))
+		assert.Empty(t, ws)
+	})
+}
+
+func Test_scopeCovers(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		a, b rule
+		want bool
+	}{
+		"範囲の項目を省いたルールどうし": {rule{}, rule{}, true},
+		"phase が違う": {rule{}, rule{Phase: phaseApply}, false},
+		"env を省いた上は、env を持つ下を覆う":   {rule{}, rule{Env: []string{"dev"}}, true},
+		"env を持つ上は、env を省いた下を覆わない": {rule{Env: []string{"dev"}}, rule{}, false},
+		"上の env が下の env を含む":       {rule{Env: []string{"dev", "stg"}}, rule{Env: []string{"stg"}}, true},
+		"上の env が下の env を含まない":     {rule{Env: []string{"dev"}}, rule{Env: []string{"dev", "stg"}}, false},
+		"expires を持つ上は、省いた下を覆わない":  {rule{Expires: "2027-01-01T00:00:00Z"}, rule{}, false},
+		"上の expires が下と同じなら覆う":     {rule{Expires: "2027-01-01T00:00:00Z"}, rule{Expires: "2027-01-01T00:00:00Z"}, true},
+		"上の expires が下より前なら覆わない":   {rule{Expires: "2027-01-01T00:00:00Z"}, rule{Expires: "2027-01-01T00:00:01Z"}, false},
+		"expires を省いた上は、持つ下を覆う":    {rule{}, rule{Expires: "2027-01-01T00:00:00Z"}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c.a.ID, c.a.Match = "a", []string{"kms", "x"}
+			c.b.ID, c.b.Match = "b", []string{"kms", "x"}
+			rs := compiled(t, c.a, c.b)
+			assert.Equal(t, c.want, scopeCovers(rs[0], rs[1]))
+		})
+	}
+}
+
+func Test_scopeIntersects(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		a, b rule
+		want bool
+	}{
+		"範囲の項目を省いたルールどうし": {rule{}, rule{}, true},
+		"phase が違う":   {rule{Phase: phaseApply}, rule{}, false},
+		"片方が env を省く": {rule{}, rule{Env: []string{"dev"}}, true},
+		"env の共通が在る":  {rule{Env: []string{"dev", "stg"}}, rule{Env: []string{"stg", "prd"}}, true},
+		"env の共通が無い":  {rule{Env: []string{"dev"}}, rule{Env: []string{"prd"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			c.a.ID, c.a.Match = "a", []string{"kms", "x"}
+			c.b.ID, c.b.Match = "b", []string{"kms", "x"}
+			rs := compiled(t, c.a, c.b)
+			assert.Equal(t, c.want, scopeIntersects(rs[0], rs[1]))
+		})
+	}
+}
+
+func Test_covers(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		a, b []string
+		want bool
+	}{
+		"同じ literal":               {[]string{"kms", "x"}, []string{"kms", "x"}, true},
+		"長さが違う":                    {[]string{"kms", "x"}, []string{"kms", "x", "y"}, false},
+		"* は literal を覆う":          {[]string{"kms", "*"}, []string{"kms", "x"}, true},
+		"末尾の ** は残りすべてを覆う":         {[]string{"kms", "**"}, []string{"kms", "x", "*", "**"}, true},
+		"** は0要素も覆う":               {[]string{"kms", "x", "**"}, []string{"kms", "x"}, true},
+		"中の ** は後ろの literal までを覆う": {[]string{"kms", "**", "y"}, []string{"kms", "x", "z", "y"}, true},
+		"* は下の ** を覆わない":           {[]string{"kms", "*"}, []string{"kms", "**"}, false},
+		"空は空だけを覆う":                 {nil, nil, true},
+		"空は空でないものを覆わない":            {nil, []string{"kms"}, false},
+		"空でないものは空を覆わない":            {[]string{"kms"}, nil, false},
+		"re: は当たる literal を覆う":     {[]string{"kms", "re:x|y"}, []string{"kms", "y"}, true},
+		"re: は当たらない literal を覆わない": {[]string{"kms", "re:x|y"}, []string{"kms", "z"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, covers(elems(t, c.a...), elems(t, c.b...)))
+		})
+	}
+}
+
+func Test_elemCovers(t *testing.T) {
+	t.Parallel()
+
+	one := func(s string) elem { return elems(t, "kms", s)[1] }
+	for name, c := range map[string]struct {
+		a, b string
+		want bool
+	}{
+		"* は literal を覆う":           {"*", "x", true},
+		"* は re: を覆う":               {"*", "re:x", true},
+		"* は * を覆う":                 {"*", "*", true},
+		"* は ** を覆わない":              {"*", "**", false},
+		"literal は同じ literal を覆う":   {"x", "x", true},
+		"literal は違う literal を覆わない": {"x", "y", false},
+		"literal は * を覆わない":         {"x", "*", false},
+		"re: は当たる literal を覆う":      {"re:x+", "xx", true},
+		"re: は re: を判定しない":          {"re:.*", "re:x", false},
+		"re: は * を覆わない":             {"re:.*", "*", false},
+		"** は何も覆わない（呼び手が扱う）":        {"**", "x", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, elemCovers(one(c.a), one(c.b)))
+		})
+	}
+}
+
+func Test_overlapWitness(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		a, b    []string
+		want    []string
+		decided bool
+	}{
+		"literal と * から反例を組む":          {[]string{"kms", "x", "*", "7"}, []string{"kms", "x", "k", "*"}, []string{"kms", "x", "k", "7"}, true},
+		"両方が * の位置は任意の値を置く":            {[]string{"kms", "x", "*"}, []string{"kms", "x", "*"}, []string{"kms", "x", witnessAny}, true},
+		"re: が literal に当たれば反例を組む":     {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "k1"}, []string{"kms", "x", "k1"}, true},
+		"literal が re: に当たれば反例を組む":     {[]string{"kms", "x", "k1"}, []string{"kms", "x", "re:k.*"}, []string{"kms", "x", "k1"}, true},
+		"literal が違えば重ならない":            {[]string{"kms", "x", "a"}, []string{"kms", "x", "b"}, nil, true},
+		"re: が literal に当たらなければ重ならない":  {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "z"}, nil, true},
+		"長さが違えば重ならない":                  {[]string{"kms", "x"}, []string{"kms", "x", "*"}, nil, true},
+		"re: と * は決めない":                {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "*"}, nil, false},
+		"re: どうしは決めない":                 {[]string{"kms", "x", "re:a"}, []string{"kms", "x", "re:a"}, nil, false},
+		"決められない位置があっても、ほかの位置が違えば重ならない": {[]string{"kms", "x", "re:a", "p"}, []string{"kms", "x", "*", "q"}, nil, true},
+		"** を含めば決めない":                  {[]string{"kms", "**"}, []string{"kms", "x"}, nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, decided := overlapWitness(elems(t, c.a...), elems(t, c.b...))
+			assert.Equal(t, c.decided, decided)
+			assert.Equal(t, c.want, got)
+		})
+	}
+}

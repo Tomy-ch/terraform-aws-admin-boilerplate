@@ -1,0 +1,95 @@
+package main
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func Test_recordKey(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		kind          recordKind
+		attempt, line int
+		want          string
+	}{
+		"manifest": {recordManifest, 0, 0, "sandbox/e-1/manifest.json"},
+		"承認":       {recordApproval, 0, 0, "sandbox/e-1/approval.json"},
+		"試行の開始":    {recordAttemptStart, 1, 0, "sandbox/e-1/attempt-1/start.json"},
+		"行の意図":     {recordIntent, 2, 3, "sandbox/e-1/attempt-2/line-3/intent.json"},
+		"行の結果":     {recordResult, 2, 3, "sandbox/e-1/attempt-2/line-3/result.json"},
+		"試行の終わり":   {recordAttemptEnd, 10, 0, "sandbox/e-1/attempt-10/end.json"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got, err := recordKey(c.kind, "sandbox", "e-1", c.attempt, c.line)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, c := range map[string]struct {
+		kind          recordKind
+		env, id       string
+		attempt, line int
+	}{
+		"空の env":         {recordManifest, "", "e-1", 0, 0},
+		"区切りを含む env":     {recordManifest, "a/b", "e-1", 0, 0},
+		"長すぎる env":       {recordManifest, strings.Repeat("a", 33), "e-1", 0, 0},
+		"空の実行 ID":        {recordManifest, "dev", "", 0, 0},
+		"区切りを含む実行 ID":    {recordManifest, "dev", "../x", 0, 0},
+		"長すぎる実行 ID":      {recordManifest, "dev", strings.Repeat("a", 65), 0, 0},
+		"manifest に試行":   {recordManifest, "dev", "e-1", 1, 0},
+		"試行の開始に試行が無い":    {recordAttemptStart, "dev", "e-1", 0, 0},
+		"試行の開始に行":        {recordAttemptStart, "dev", "e-1", 1, 1},
+		"意図に行が無い":        {recordIntent, "dev", "e-1", 1, 0},
+		"結果に試行が無い":       {recordResult, "dev", "e-1", 0, 1},
+		"負の試行":           {recordAttemptEnd, "dev", "e-1", -1, 0},
+		"負の行":            {recordIntent, "dev", "e-1", 1, -1},
+		"manifest に負の試行": {recordManifest, "dev", "e-1", -1, 0},
+		"知らない種類":         {recordKind(99), "dev", "e-1", 0, 0},
+	} {
+		t.Run(name+"は errRecordKey", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := recordKey(c.kind, c.env, c.id, c.attempt, c.line)
+			require.ErrorIs(t, err, errRecordKey)
+		})
+	}
+
+	t.Run("key の先に置く object の鍵の名前と順を固定する", func(t *testing.T) {
+		t.Parallel()
+
+		for want, v := range map[string]any{
+			`{"manifest_digest":"d","version_id":"v","environment":"sandbox-ops","run_id":"1","approver":"a","reconfirmations":[{"line":2,"line_digest":"ld","run_id":"2","approver":"a"}]}`: approvalRecord{
+				ManifestDigest: "d", VersionID: "v", Environment: "sandbox-ops", RunID: "1", Approver: "a",
+				Reconfirmations: []reconfirmation{{Line: 2, LineDigest: "ld", RunID: "2", Approver: "a"}},
+			},
+			`{"attempt":1,"manifest_digest":"d","session_arn":"s","access_key_id":"k","started":"t0","credential_expiry":"t1"}`: attemptStartRecord{
+				Attempt: 1, ManifestDigest: "d", SessionARN: "s", AccessKeyID: "k", Started: "t0", CredentialExpiry: "t1",
+			},
+			`{"attempt":1,"ended":"t2"}`: attemptEndRecord{Attempt: 1, Ended: "t2"},
+			`{"attempt":1,"line":2,"argv":["sns","delete-topic"],"written":"t3"}`: intentRecord{
+				Attempt: 1, Line: 2, Argv: []string{"sns", "delete-topic"}, Written: "t3",
+			},
+			`{"attempt":1,"line":2,"requests":3,"request_ids":["r1"],"error_code":"NotFound","written":"t4"}`: resultRecord{
+				Attempt: 1, Line: 2, Requests: 3, RequestIDs: []string{"r1"}, ErrorCode: "NotFound", Written: "t4",
+			},
+		} {
+			got, err := canonicalJSON(v)
+			require.NoError(t, err)
+			assert.Equal(t, want, string(got))
+		}
+	})
+
+	t.Run("上限ちょうどの env と実行 ID は通る", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := recordKey(recordManifest, strings.Repeat("a", 32), strings.Repeat("a", 64), 0, 0)
+		require.NoError(t, err)
+	})
+}
