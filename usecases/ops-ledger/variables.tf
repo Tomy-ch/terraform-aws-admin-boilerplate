@@ -20,7 +20,7 @@ variable "env" {
 }
 
 variable "retention_days" {
-  description = "記録の各版を Object Lock でロックする日数。log-archive では取り消せない（COMPLIANCE）。記録は保持の後も lifecycle では消さない（ops-ledger/ADR-0101）。sandbox では使わず、1日で掛ける。"
+  description = "記録の各版を Object Lock でロックする日数。log-archive では取り消せない（COMPLIANCE）。lifecycle は現在の版を失効させない（ops-ledger/ADR-0101）。sandbox では使わず、1日で掛ける。"
   type        = number
   nullable    = false
 
