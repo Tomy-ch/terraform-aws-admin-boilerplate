@@ -18,14 +18,19 @@ import (
 // replicaEnv は、複製を置く検証の器の env（ADR-0401 決定14）。
 const replicaEnv = "sandbox"
 
-// listAliases は、region の alias を1回の kms list-aliases で読み、宣言の接頭辞で始まる alias の名前と、その参照先の鍵の
-// ID を同じ応答から返します（参照先を持たない alias は空文字）。名前と参照先を別の要求で読むと、2つの応答の間で alias が
-// 変わりうる。Aliases の欄が無いか null か0件の応答（KMS は region ごとに alias/aws/ の alias を返す）、名前の欠けたか
-// 空の要素、続きの頁（Truncated か NextMarker）は replica.ErrResponse に、aws の失敗はそのまま返す。lead は `alias/<宣言の接頭辞>`。
-func listAliases(aws replica.AWSFunc, lead, region string) ([]string, map[string]string, error) {
+// aliasEntry は、kms list-aliases の1つの要素の名前と参照先の鍵の ID（参照先を持たない alias は空文字）。
+type aliasEntry struct {
+	name, target string
+}
+
+// readAliasList は、region の alias を1回の kms list-aliases で読み、名前とその参照先の鍵の ID を同じ応答から返します。名前と
+// 参照先を別の要求で読むと、2つの応答の間で alias が変わりうる。Aliases の欄が無いか null か0件の応答（KMS は region ごとに
+// alias/aws/ の alias を返す）、名前の欠けたか空の要素、同じ名前の要素、続きの頁（Truncated か NextMarker）は
+// replica.ErrResponse に、aws の失敗はそのまま返す。
+func readAliasList(aws replica.AWSFunc, region string) ([]aliasEntry, error) {
 	raw, err := aws("kms", "list-aliases", "--region", region, "--output", "json")
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	var body struct {
@@ -39,27 +44,45 @@ func listAliases(aws replica.AWSFunc, lead, region string) ([]string, map[string
 
 	switch {
 	case json.Unmarshal(raw, &body) != nil || body.Aliases == nil || len(*body.Aliases) == 0:
-		return nil, nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases")
+		return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases")
 	case body.Truncated || body.NextMarker != "":
-		return nil, nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: 続きの頁が在る")
+		return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: 続きの頁が在る")
 	}
 
+	entries := make([]aliasEntry, 0, len(*body.Aliases))
+	seen := map[string]bool{}
+
+	for _, a := range *body.Aliases {
+		if a.AliasName == nil || strings.TrimSpace(*a.AliasName) == "" {
+			return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: AliasName がありません")
+		}
+
+		// alias の名前は region で一意。同じ名前が2回在る応答は、どちらの参照先も信じない。
+		if seen[*a.AliasName] {
+			return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: 同じ名前の alias が2つ在る")
+		}
+
+		seen[*a.AliasName] = true
+		entries = append(entries, aliasEntry{name: *a.AliasName, target: a.TargetKeyID})
+	}
+
+	return entries, nil
+}
+
+// filterAliases は、alias の一覧から lead（`alias/<宣言の接頭辞>`）で始まる alias の名前と、その参照先の鍵の ID を返します。
+func filterAliases(entries []aliasEntry, lead string) ([]string, map[string]string) {
 	var names []string
 
 	targets := map[string]string{}
 
-	for _, a := range *body.Aliases {
-		if a.AliasName == nil || strings.TrimSpace(*a.AliasName) == "" {
-			return nil, nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: AliasName がありません")
-		}
-
-		if strings.HasPrefix(*a.AliasName, lead) {
-			names = append(names, *a.AliasName)
-			targets[*a.AliasName] = a.TargetKeyID
+	for _, a := range entries {
+		if strings.HasPrefix(a.name, lead) {
+			names = append(names, a.name)
+			targets[a.name] = a.target
 		}
 	}
 
-	return names, targets, nil
+	return names, targets
 }
 
 // 消さない余剰の理由。人に返す非公開の報告（leftovers-report）にだけ書く。
@@ -209,7 +232,11 @@ func classify(d declaration, inv inventory, targets map[string]string, region st
 // 種類ごとの件数だけを出す。消さない余剰があれば NG（1）にするが、作業ファイルは書く —— 掃除は消せる分を消す。前の起動の
 // 作業ファイルと結果は、run が resetLeftovers で先に消している。
 func (j *job) leftovers() error {
-	inv, err := enumerate(j.d.aws, j.decl, j.o.region, nil)
+	if err := j.requireKeyCaller(); err != nil {
+		return err
+	}
+
+	inv, err := enumerate(j.d.aws, j.decl, j.o.region, j.o.resident, nil)
 	if err != nil {
 		return err
 	}
