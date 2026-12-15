@@ -58,8 +58,7 @@ git switch -c feature/go-upgrade-<TARGET> "origin/$BASE"
 ### 2. `mise.toml` を直す
 
 `mise.toml` を直す前に、作業ブランチの上で `<TARGET>` を供給網の窓に照らす（`make tool-cooldown-candidate TOOL=go VERSION=<TARGET>`）。
-窓の内なら手順を止め、`/supply-chain-triage` で証拠を取り（同スキルの Go の手順は module 向けで、ランタイムの配布物には
-読み替えが要る）、待つか `.github/tool-cooldown-bypass.toml` に期限つきで載せるかを人へ返す。公開時刻を取得できなければ
+窓の内なら手順を止め、`/supply-chain-triage` で証拠を取り（言語ランタイムの手順は `.claude/skills/supply-chain-triage/references/language-runtimes.md`）、待つか `.github/tool-cooldown-bypass.toml` に期限つきで載せるかを人へ返す。公開時刻を取得できなければ
 bypass では通らない —— 出所を確かめて照らし直すまで進まない。`mise.toml` を上げた後に照らすと、mise の shim が新しい Go を
 入れて走らせうる。
 
