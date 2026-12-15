@@ -216,16 +216,26 @@ variable "organization" {
   validation {
     # 欠けた集合や崩れた ARN で式が失敗しても、拒否として扱う。
     condition = var.organization == null || try(
-      can(regex("^o-[a-z0-9]{10,32}$", var.organization.id))
-      && can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:root/${var.organization.id}/r-[0-9a-z]{4,32}$", var.organization.root_arn))
+      can(regex("^o-[a-z0-9]{10}$", var.organization.id))
+      && can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:root/${var.organization.id}/r-[0-9a-z]{4}$", var.organization.root_arn))
       && can(regex("^arn:aws[a-z-]*:organizations::([0-9]{12}):account/${var.organization.id}/([0-9]{12})$", var.organization.management_account_arn))
       && alltrue([for a in values(var.organization.member_account_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:account/${var.organization.id}/[0-9]{12}$", a))])
-      && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:ou/${var.organization.id}/ou-[0-9a-z]{4,32}-[0-9a-z]{8,32}$", a))])
-      && alltrue([for a in values(var.organization.policy_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:policy/${var.organization.id}/[a-z0-9_]+/p-[0-9a-z_]{8,128}$", a))])
-      && alltrue([for t in var.organization.policy_types : can(regex("^[A-Z0-9_]+$", t))]),
+      && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:ou/${var.organization.id}/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))])
+      && alltrue([for a in values(var.organization.policy_arns) : can(regex("^arn:aws[a-z-]*:organizations::[0-9]{12}:policy/${var.organization.id}/(service_control_policy|resource_control_policy|declarative_policy_ec2|guardduty_policy|inspector_policy)/p-[0-9a-z_]{8,10}$", a))])
+      && alltrue([for t in var.organization.policy_types : contains(["SERVICE_CONTROL_POLICY", "RESOURCE_CONTROL_POLICY", "DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY"], t)]),
       false,
     )
-    error_message = "organization の ARN は、それぞれ同じ組織 ID の Organizations の root・account・ou・policy の ARN にし、policy の型は大文字の型名にしてください。"
+    error_message = "organization の ARN は、それぞれ同じ組織 ID の Organizations の root・account・ou・policy の ARN にし、ID は決定21 の境界の形（組織 ID は o- と10文字、Root ID は r- と4文字、OU ID は ou- と4文字・8文字、policy ID は p- と8〜10文字）に、policy の型は organization-baseline が使う5つ（SCP・RCP・EC2 の declarative policy・GuardDuty と Inspector の policy）にしてください（deployment-identity/ADR-0201 決定21）。"
+  }
+
+  validation {
+    condition = var.organization == null || try(
+      alltrue([for k in keys(var.organization.organizational_unit_arns) : contains(["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"], k)])
+      && alltrue([for k in keys(var.organization.member_account_arns) : contains(["dev", "stg", "prd", "sandbox", "security", "log-archive"], k)])
+      && length(var.organization.policy_arns) <= 24,
+      false,
+    )
+    error_message = "organization の OU は organization-baseline の6つ（Security・Workloads・Sandbox・PolicyStaging・Prod・NonProd）、メンバーは6つの env、policy は24件までにしてください（deployment-identity/ADR-0201 決定21 の境界）。"
   }
 
   validation {
