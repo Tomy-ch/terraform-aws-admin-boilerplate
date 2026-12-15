@@ -42,7 +42,7 @@ variable "access_log_retention_days" {
 }
 
 variable "writers" {
-  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の role の ARN の組。plan は実行 ID の manifest（`<env>/<実行 ID>/manifest.json`）だけを、apply（CI の apply の role と、手元の経路の break-glass の role）は `<env>/` の下を、条件付きの書き込み（If-None-Match）で書ける（repository-wide/ADR-0606 決定12・16・19）。"
+  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の role の ARN の組。plan は manifest（`<env>/*/manifest.json`。実行 ID への限定は書き手の role の側で強制する）だけを、apply（CI の apply の role と、手元の経路の break-glass の role）は `<env>/` の下を、条件付きの書き込み（If-None-Match）で書ける（repository-wide/ADR-0606 決定12・16・19）。"
   type = map(object({
     plan  = optional(set(string), [])
     apply = optional(set(string), [])

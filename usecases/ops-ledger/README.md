@@ -4,7 +4,7 @@ Terraform の外の AWS の書き込み（[ADR-0606](../../docs/adr/0606-out-of-
 
 ## 解決する問題
 
-ops-migrate の承認・試行・行の意図と結果を、保持の期間のあいだ、Bucket Policy と Object Lock が消すことも書き直すことも拒む場所に残す（ADR-0606 決定14・16）。書き手は各 env の ops-migrate の role で、apply の role は自分の env の key の接頭辞（`<env>/`）の下に、plan の role は実行 ID の manifest だけに、条件付きの書き込み（`If-None-Match`）で書ける。暗号化の header を省くか、記録の鍵を名指した SSE-KMS だけを受ける。記録は小さい（1件が数 KB）前提で、書き手は単一の PutObject で書く。書き手の鍵の許可はデータ鍵の生成だけなので、multipart の書き込みはできない。単一の PutObject に復号も要るかは、公式の資料が食い違っており、書き手を作る変更で実際の要求で確かめる（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)）。Bucket・鍵・配送の設定を変える操作の統制は、まだ無い（下の「未決」）。
+ops-migrate の承認・試行・行の意図と結果を、保持の期間のあいだ、Bucket Policy と Object Lock が消すことも書き直すことも拒む場所に残す（ADR-0606 決定14・16）。書き手は各 env の ops-migrate の role で、apply の role は自分の env の key の接頭辞（`<env>/`）の下に、plan の role は manifest（`<env>/*/manifest.json`）だけに（その実行 ID への限定は、書き手の role の側で強制する。[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)）、条件付きの書き込み（`If-None-Match`）で書ける。暗号化の header を省くか、記録の鍵を名指した SSE-KMS だけを受ける。記録は小さい（1件が数 KB）前提で、書き手は単一の PutObject で書く。書き手の鍵の許可はデータ鍵の生成だけなので、multipart の書き込みはできない。単一の PutObject に復号も要るかは、公式の資料が食い違っており、書き手を作る変更で実際の要求で確かめる（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)）。Bucket・鍵・配送の設定を変える操作の統制は、まだ無い（下の「未決」）。
 
 ## 実行形態とネットワーク境界
 
@@ -21,7 +21,7 @@ ops-migrate の承認・試行・行の意図と結果を、保持の期間の�
 | `env` | `log-archive` / `sandbox` | 置くアカウントの env の token。log-archive は保持を COMPLIANCE で、sandbox は GOVERNANCE の1日で掛け、sandbox だけ destroy で object を消す（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md)） |
 | `retention_days` | `number`（365 以上 3653 以下の整数、既定値なし） | 記録の各版をロックする日数。log-archive では誰も短縮できない。lifecycle は現在の版を失効させない（非現在の版は、保持の後に lifecycle が消す）。sandbox では使わない |
 | `access_log_retention_days` | `number`（365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653） | サーバーアクセスログの Log Group の保持日数 |
-| `writers` | `map(object({ plan = optional(set(string), []), apply = optional(set(string), []) }))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。1つ以上の env と、各 env に合わせて1つ以上の role。1つの role は1か所だけ。既定値なし） | 記録を書く role。`plan` の role は、その env の実行 ID の manifest（`<env>/<実行 ID>/manifest.json`）だけに、`apply` の role（CI の apply の role と、手元の経路の break-glass の role）は、その env の key の接頭辞 `<env>/` の下に書ける（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)） |
+| `writers` | `map(object({ plan = optional(set(string), []), apply = optional(set(string), []) }))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。1つ以上の env と、各 env に合わせて1つ以上の role。1つの role は1か所だけ。既定値なし） | 記録を書く role。`plan` の role は、その env の manifest（`<env>/*/manifest.json`。実行 ID への限定は書き手の role の側で強制する）だけに、`apply` の role（CI の apply の role と、手元の経路の break-glass の role）は、その env の key の接頭辞 `<env>/` の下に書ける（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)） |
 | `readers` | `map(set(string))`（key は env の名前、値は IAM role の ARN。既定は空。記録の Bucket と別のアカウントの role に限り、書き手と兼ねない） | 記録を読む role。各 role は、その env の key の接頭辞の下だけを読める。同じアカウントの role は plan で落ちる（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)） |
 
 | 出力 | 意味 |
