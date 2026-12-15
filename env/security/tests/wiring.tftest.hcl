@@ -74,7 +74,7 @@ override_resource {
 }
 
 override_resource {
-  target          = module.ops_notification.module.us_east_1_topic.aws_sns_topic.this
+  target          = module.ops_notification.module.us_east_1_alarm_topic.aws_sns_topic.this
   override_during = plan
   values          = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification-us-east-1" }
 }

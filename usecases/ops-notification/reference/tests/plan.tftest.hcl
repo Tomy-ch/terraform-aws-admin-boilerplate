@@ -27,12 +27,12 @@ override_resource {
 }
 
 override_resource {
-  target = module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this
+  target = module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this
   values = { arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
 }
 
 override_resource {
-  target = module.ops_notification.module.us_east_1_topic[0].aws_kms_key.this
+  target = module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key.this
   values = { arn = "arn:aws:kms:us-east-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ac" }
 }
 

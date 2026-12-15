@@ -312,7 +312,7 @@ run "root_composes_like_the_fixture" {
   }
 
   assert {
-    condition     = jsondecode(module.us_east_1_topic[0].key_policy) == jsondecode(run.fixture.copied_policies.east_key) && jsondecode(module.us_east_1_topic[0].topic_policy) == jsondecode(run.fixture.copied_policies.east_topic)
+    condition     = jsondecode(module.us_east_1_alarm_topic[0].key_policy) == jsondecode(run.fixture.copied_policies.east_key) && jsondecode(module.us_east_1_alarm_topic[0].topic_policy) == jsondecode(run.fixture.copied_policies.east_topic)
     error_message = "root の us-east-1 の Key Policy か Topic Policy が、fixture の写しと違います。"
   }
 }

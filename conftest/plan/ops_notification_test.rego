@@ -70,11 +70,11 @@ base := {
 	"topic": rc("aws_sns_topic", "module.sns.aws_sns_topic.this", {"arn": topic_arn, "policy": null}),
 	"topic_policy": rc("aws_sns_topic_policy", "module.sns.aws_sns_topic_policy.this", {"arn": topic_arn, "policy": doc(topic_policy_statements)}),
 	"key_policy": rc("aws_kms_key_policy", "module.kms.aws_kms_key_policy.this", {"key_id": "k", "policy": doc(key_statements)}),
-	"us_east_1_topic": rc("aws_sns_topic", "module.us_east_1_topic[0].aws_sns_topic.this", {"arn": us_east_1_topic_arn, "policy": null, "region": "us-east-1"}),
-	"us_east_1_topic_policy": rc("aws_sns_topic_policy", "module.us_east_1_topic[0].aws_sns_topic_policy.this", {"arn": us_east_1_topic_arn, "policy": doc(us_east_1_topic_policy_statements), "region": "us-east-1"}),
-	"us_east_1_cmk": rc("aws_kms_key", "module.us_east_1_topic[0].aws_kms_key.this", {"region": "us-east-1"}),
-	"us_east_1_alias": rc("aws_kms_alias", "module.us_east_1_topic[0].aws_kms_alias.this", {"name": "alias/tabp-sandbox-ops-notification-us-east-1", "region": "us-east-1"}),
-	"us_east_1_key_policy": rc("aws_kms_key_policy", "module.us_east_1_topic[0].aws_kms_key_policy.this", {"key_id": "k2", "policy": doc(us_east_1_key_statements), "region": "us-east-1"}),
+	"us_east_1_topic": rc("aws_sns_topic", "module.us_east_1_alarm_topic[0].aws_sns_topic.this", {"arn": us_east_1_topic_arn, "policy": null, "region": "us-east-1"}),
+	"us_east_1_topic_policy": rc("aws_sns_topic_policy", "module.us_east_1_alarm_topic[0].aws_sns_topic_policy.this", {"arn": us_east_1_topic_arn, "policy": doc(us_east_1_topic_policy_statements), "region": "us-east-1"}),
+	"us_east_1_cmk": rc("aws_kms_key", "module.us_east_1_alarm_topic[0].aws_kms_key.this", {"region": "us-east-1"}),
+	"us_east_1_alias": rc("aws_kms_alias", "module.us_east_1_alarm_topic[0].aws_kms_alias.this", {"name": "alias/tabp-sandbox-ops-notification-us-east-1", "region": "us-east-1"}),
+	"us_east_1_key_policy": rc("aws_kms_key_policy", "module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", {"key_id": "k2", "policy": doc(us_east_1_key_statements), "region": "us-east-1"}),
 	"heartbeat_role": rc("aws_iam_role", "module.heartbeat.aws_iam_role.this", {"name": "tabp-sandbox-ops-heartbeat", "arn": heartbeat_arn, "permissions_boundary": boundary, "assume_role_policy": doc(heartbeat_trust)}),
 	"heartbeat_policy": rc("aws_iam_role_policy", "module.heartbeat.aws_iam_role_policy.this", {"name": "publish", "role": "tabp-sandbox-ops-heartbeat", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": [topic_arn, us_east_1_topic_arn]}])}),
 	"group": rc("aws_scheduler_schedule_group", "module.heartbeat.aws_scheduler_schedule_group.this", {"name": "tabp-sandbox-ops-heartbeat", "arn": group_arn}),
@@ -359,14 +359,14 @@ test_violation_publisher_role_unknown if {
 
 test_violation_us_east_1_publishers_differ if {
 	extra := {"Effect": "Allow", "Principal": {"Service": "budgets.amazonaws.com"}, "Action": "sns:Publish", "Resource": us_east_1_topic_arn, "Condition": {"StringEquals": {"aws:SourceAccount": "123456789012"}}}
-	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic_policy.this の送り手", messages(with_after("us_east_1_topic_policy", {"policy": doc(array.concat(us_east_1_topic_policy_statements, [extra]))})))
+	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic_policy.this の送り手", messages(with_after("us_east_1_topic_policy", {"policy": doc(array.concat(us_east_1_topic_policy_statements, [extra]))})))
 	statements := [s | some s in us_east_1_key_statements; object.get(s, "Sid", "") != "SnsPublisherCloudWatch"]
-	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this のサービス principal", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
+	fixture.has("[PLAN-NOTIFY-01] module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this のサービス principal", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
 }
 
 test_violation_us_east_1_key_without_heartbeat if {
 	statements := [s | some s in us_east_1_key_statements; object.get(s, "Sid", "") != "RolesViaSns0"]
-	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\"] と、module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
+	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\"] と、module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", messages(with_after("us_east_1_key_policy", {"policy": doc(statements)})))
 }
 
 test_violation_heartbeat_trust_single_group if {
@@ -404,7 +404,7 @@ test_violation_us_east_1_region if {
 		fixture.has(sprintf("[PLAN-NOTIFY-09] %s の region", [base[k].address]), messages(with_after(k, {"region": "ap-northeast-1"})))
 	}
 	t := "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
-	fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
+	fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 }
 
 test_violation_us_east_1_declaration_missing if {
@@ -461,7 +461,7 @@ test_violation_us_east_1_events_key_names_other_topic if {
 	events := {"Effect": "Allow", "Principal": {"Service": "events.amazonaws.com"}, "Action": ["kms:Decrypt", "kms:GenerateDataKey*"], "Resource": "*", "Condition": {"StringEquals": {"kms:EncryptionContext:aws:sns:topicArn": [topic_arn]}}}
 	changes := with_after("us_east_1_key_policy", {"policy": doc(array.concat(us_east_1_key_statements, [events]))})
 	msgs := gate.deny with input as fixture.plan([v | some _, v in changes]) with data.policy_plan.ops_notification as d
-	fixture.has("[PLAN-NOTIFY-02] module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this の events.amazonaws.com の文が、暗号化コンテキスト aws:sns:topicArn で Topic arn:aws:sns:us-east-1:", msgs)
+	fixture.has("[PLAN-NOTIFY-02] module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this の events.amazonaws.com の文が、暗号化コンテキスト aws:sns:topicArn で Topic arn:aws:sns:us-east-1:", msgs)
 }
 
 # Topic ごとに、その Topic へ publish できる role と、その Topic の鍵が許す role を突き合わせる。
@@ -479,7 +479,7 @@ test_violation_publisher_only_on_us_east_1_key if {
 	role_y := "arn:aws:iam::123456789012:role/y"
 	extra_role := rc("aws_iam_role", "module.y.aws_iam_role.this", {"name": "y", "arn": role_y, "permissions_boundary": boundary, "assume_role_policy": doc(chat_trust)})
 	extra_policy := rc("aws_iam_role_policy", "module.y.aws_iam_role_policy.this", {"name": "p", "role": "y", "policy": doc([{"Effect": "Allow", "Action": "sns:Publish", "Resource": us_east_1_topic_arn}])})
-	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.us_east_1_topic[0].aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
+	fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.us_east_1_alarm_topic[0].aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
 	not fixture.has("[PLAN-NOTIFY-03] IAM で Topic へ sns:Publish を持つ role [\"arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat\", \"arn:aws:iam::123456789012:role/y\"] と、module.ops_notification.module.kms.aws_kms_key_policy.this", messages(object.union(base, {"extra_role": extra_role, "extra_policy": extra_policy})))
 }
 
@@ -504,7 +504,7 @@ test_violation_us_east_1_region_absent_or_other if {
 
 test_violation_us_east_1_topic_in_other_account_or_partition if {
 	every t in ["arn:aws:sns:us-east-1:210987654321:tabp-sandbox-ops-notification-us-east-1", "arn:aws-us-gov:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"] {
-		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
+		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 	}
 }
 
@@ -583,7 +583,7 @@ test_violation_alarm_actions_not_declared if {
 
 test_violation_us_east_1_topic_arn_shape if {
 	every t in ["arn:aws:s3:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"] {
-		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
+		fixture.has("[PLAN-NOTIFY-09] module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this の arn", messages(with_after("us_east_1_topic", {"arn": t})))
 	}
 }
 
@@ -619,7 +619,7 @@ test_violation_calls_not_object_or_malformed if {
 # 宣言した呼び出しが入力に無ければ、その形の構成物が無いとして落ちる。
 test_violation_declared_call_absent if {
 	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.topic の module.ops_notification_without_global_alarms.module.sns.aws_sns_topic.this が入力にありません", messages_both(base, {}))
-	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.us_east_1.topic の module.ops_notification.module.us_east_1_topic[0].aws_sns_topic.this が入力にありません", messages_both({}, off))
+	fixture.has("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.us_east_1.topic の module.ops_notification.module.us_east_1_alarm_topic[0].aws_sns_topic.this が入力にありません", messages_both({}, off))
 }
 
 # 置かない呼び出しに us-east-1 の構成物が残れば落ちる。
@@ -632,8 +632,8 @@ test_violation_unplaced_call_with_us_east_1_resources if {
 }
 
 test_violation_unplaced_call_with_us_east_1_resource_other_index if {
-	stray := object.union(base.us_east_1_cmk, {"address": "module.ops_notification_without_global_alarms.module.us_east_1_topic[1].aws_kms_key.this"})
-	fixture.has("[PLAN-NOTIFY-00] module.ops_notification_without_global_alarms.module.us_east_1_topic[1].aws_kms_key.this が入力に在ります", messages_both(base, object.union(off, {"x": stray})))
+	stray := object.union(base.us_east_1_cmk, {"address": "module.ops_notification_without_global_alarms.module.us_east_1_alarm_topic[1].aws_kms_key.this"})
+	fixture.has("[PLAN-NOTIFY-00] module.ops_notification_without_global_alarms.module.us_east_1_alarm_topic[1].aws_kms_key.this が入力に在ります", messages_both(base, object.union(off, {"x": stray})))
 }
 
 # provider の region が us-east-1 でも、置かない呼び出しの常に置く Topic は us-east-1 に在ってよい。
