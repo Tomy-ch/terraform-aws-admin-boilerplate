@@ -33,23 +33,24 @@ NODE_TOOL := $(call COMPOSE_RUN,node_tool_runner)
 endif
 
 ## 運用機構（scripts/）の起動。`go run` にせず、ビルドしてからリポジトリ直下で実行する（理由は .makefiles/README.md）。
+## どの前置きも GOWORK=off を export し、ビルドと起動した道具の子の go が Go workspace を読まない（ADR-0103 決定14）。
 SCRIPT_BIN := tmp/bin
-RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
+RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
 ## 道具をビルドだけする（起動しない）。同じ置き場の別の道具が、ビルドしたものを起動する。
-BUILD_SCRIPT_HOST = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)'
+BUILD_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)'
 
 ## 提供段のコンテナに無い前提を要する道具の起動。RUN_SCRIPT と同じく直下で実行する。
 ##
 ## どの前提に当たるかは呼び出し元の .mk のコメントが持つ（.makefiles/README.md）。
-RUN_SCRIPT_HOST = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
+RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
 ## RUN_SCRIPT_HOST の、前置きとして使う形。引数はすべて後ろに続けて渡す（sh -c の本文に埋めない）。
-RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; mkdir -p $(SCRIPT_BIN); \
+RUN_SCRIPT_HOST_ARGS = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" "$$@"' $(1)
 

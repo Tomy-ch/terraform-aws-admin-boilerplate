@@ -36,11 +36,11 @@ runs:
       run: |
         # 本文のコメントは比べない
         for attempt in $(seq 1 "$ATTEMPTS"); do
-          if go -C scripts mod download; then exit 0; fi
+          if GOWORK=off go -C scripts mod download; then exit 0; fi
         done
         exit 1
     - shell: bash
-      run: go -C scripts mod verify
+      run: GOWORK=off go -C scripts mod verify
     - if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'
       uses: actions/cache/save@abc
       with:
@@ -89,7 +89,7 @@ const baseTreeJob = `jobs:
           DELAY_SECONDS: "15"
         run: |
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then exit 0; fi
+            if GOWORK=off go -C scripts mod download; then exit 0; fi
           done
           exit 1
       - run: make src
@@ -101,7 +101,18 @@ type fixture struct {
 	workflows string
 	setupMise string
 	modules   string
+	makefile  string
+	makeDir   string
+	compose   string
+	actions   string
 }
+
+const (
+	goodMakefile = "include .makefiles/go.mk\n"
+	goodMk       = "go-test:\n\t@env GOWORK=off go -C scripts test ./...\n"
+	goodCompose  = "services:\n  go_tool_runner:\n    environment:\n      GOWORK: \"off\"\n"
+	goodAction   = "runs:\n  using: composite\n  steps:\n    - shell: bash\n      run: GOWORK=off go -C scripts mod verify\n"
+)
 
 // writeFixture は、workflows に name → 本文の workflow を置いた fixture を建てます。
 func writeFixture(t *testing.T, workflows map[string]string, setupMise, modules string) fixture {
@@ -112,14 +123,25 @@ func writeFixture(t *testing.T, workflows map[string]string, setupMise, modules 
 	for name, body := range workflows {
 		require.NoError(t, os.WriteFile(filepath.Join(wf, name), []byte(body), 0o600))
 	}
-	f := fixture{workflows: wf, setupMise: filepath.Join(dir, "setup-mise.yaml"), modules: filepath.Join(dir, "go-modules.yaml")}
+	f := fixture{
+		workflows: wf, setupMise: filepath.Join(dir, "setup-mise.yaml"), modules: filepath.Join(dir, "go-modules.yaml"),
+		makefile: filepath.Join(dir, "Makefile"), makeDir: filepath.Join(dir, "makefiles"), compose: filepath.Join(dir, "compose.yaml"),
+		actions: filepath.Join(dir, "actions"),
+	}
 	require.NoError(t, os.WriteFile(f.setupMise, []byte(setupMise), 0o600))
 	require.NoError(t, os.WriteFile(f.modules, []byte(modules), 0o600))
+	require.NoError(t, os.WriteFile(f.makefile, []byte(goodMakefile), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(f.makeDir, "go"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(f.makeDir, "go", "test.mk"), []byte(goodMk), 0o600))
+	require.NoError(t, os.WriteFile(f.compose, []byte(goodCompose), 0o600))
+	require.NoError(t, os.MkdirAll(filepath.Join(f.actions, "x"), 0o700))
+	require.NoError(t, os.WriteFile(filepath.Join(f.actions, "x", "action.yaml"), []byte(goodAction), 0o600))
 	return f
 }
 
 func (f fixture) args() []string {
-	return []string{"-workflows", f.workflows, "-setup-mise", f.setupMise, "-modules", f.modules}
+	return []string{"-workflows", f.workflows, "-setup-mise", f.setupMise, "-modules", f.modules,
+		"-makefile", f.makefile, "-makefiles", f.makeDir, "-compose", f.compose, "-actions", f.actions}
 }
 
 func one(body string) map[string]string { return map[string]string{"ci.yaml": body} }
@@ -397,24 +419,26 @@ func Test_parseSteps(t *testing.T) {
 func Test_checkModulesAction(t *testing.T) {
 	t.Parallel()
 
-	const verifyStep = "    - shell: bash\n      run: go -C scripts mod verify\n"
+	const verifyStep = "    - shell: bash\n      run: GOWORK=off go -C scripts mod verify\n"
 	const saveHead = "    - if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'\n      uses: actions/cache/save@abc\n      with:\n        path: ${{ steps.paths.outputs.modcache }}\n        key: "
 	tests := map[string]struct {
 		from, to string
 		want     string
 	}{
-		"verify を || true で包む":       {"run: go -C scripts mod verify", "run: go -C scripts mod verify || true", "`|| true` を置けません"},
+		"verify を || true で包む":       {"run: GOWORK=off go -C scripts mod verify", "run: GOWORK=off go -C scripts mod verify || true", "`|| true` を置けません"},
 		"download で空白なしの ||true":     {"        exit 1\n", "        exit 1 ||true\n", "`||true` を置けません"},
 		"download で set +e":          {"        for attempt", "        set +e\n        for attempt", "`set +e` を置けません"},
 		"GITHUB_ENV へ書く":             {"$GITHUB_OUTPUT", "$GITHUB_ENV", "`GITHUB_ENV` を置けません"},
-		"continue-on-error を置く":      {verifyStep, "    - shell: bash\n      continue-on-error: true\n      run: go -C scripts mod verify\n", "continue-on-error を置けません"},
-		"download が別のコマンド":           {"if go -C scripts mod download;", "if go mod download;", "3つ目の step"},
+		"continue-on-error を置く":      {verifyStep, "    - shell: bash\n      continue-on-error: true\n      run: GOWORK=off go -C scripts mod verify\n", "continue-on-error を置けません"},
+		"download が別のコマンド":           {"if GOWORK=off go -C scripts mod download;", "if go mod download;", "3つ目の step"},
+		"download が GOWORK=off を外す":  {"if GOWORK=off go -C scripts mod download;", "if go -C scripts mod download;", "3つ目の step"},
 		"download の fail-closed が無い": {"        exit 1\n", "", "3つ目の step"},
 		"download に再試行の回数が無い":        {"ATTEMPTS: \"4\"", "TRIES: \"4\"", "3つ目の step"},
 		"download に待ち時間が無い":          {"DELAY_SECONDS: \"15\"", "WAIT: \"15\"", "3つ目の step"},
 		"download に if: を置く":         {"    - shell: bash\n      env:", "    - shell: bash\n      if: false\n      env:", "if: を置けません"},
-		"verify に if: を置く":           {verifyStep, "    - shell: bash\n      if: false\n      run: go -C scripts mod verify\n", "if: を置けません"},
-		"verify に別のコマンドを足す":          {"run: go -C scripts mod verify", "run: go -C scripts mod verify; true", "だけにします"},
+		"verify に if: を置く":           {verifyStep, "    - shell: bash\n      if: false\n      run: GOWORK=off go -C scripts mod verify\n", "if: を置けません"},
+		"verify が GOWORK=off を外す":    {"run: GOWORK=off go -C scripts mod verify", "run: go -C scripts mod verify", "だけにします"},
+		"verify に別のコマンドを足す":          {"run: GOWORK=off go -C scripts mod verify", "run: GOWORK=off go -C scripts mod verify; true", "だけにします"},
 		"保存が外れたときに限られない":             {"inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'", "inputs.cache == 'true'", "5つ目の step"},
 		"保存が cache/restore":          {"uses: actions/cache/save@abc", "uses: actions/cache/restore@abc", "5つ目の step"},
 		"復元が cache/save":             {"uses: actions/cache/restore@abc", "uses: actions/cache/save@abc", "2つ目の step"},
@@ -490,7 +514,7 @@ func Test_checkJob(t *testing.T) {
 	download := mustSteps(t, goodModules)[2]
 	const (
 		call   = "      - uses: ./.github/actions/go-modules\n        with:\n          cache: \"false\"\n"
-		inline = "      - env:\n          ATTEMPTS: \"4\"\n          DELAY_SECONDS: \"15\"\n        run: |\n          for attempt in $(seq 1 \"$ATTEMPTS\"); do\n            if go -C scripts mod download; then exit 0; fi\n          done\n          exit 1\n"
+		inline = "      - env:\n          ATTEMPTS: \"4\"\n          DELAY_SECONDS: \"15\"\n        run: |\n          for attempt in $(seq 1 \"$ATTEMPTS\"); do\n            if GOWORK=off go -C scripts mod download; then exit 0; fi\n          done\n          exit 1\n"
 	)
 	tests := map[string]struct {
 		src, id string
@@ -538,12 +562,12 @@ func Test_sameDownload(t *testing.T) {
 	t.Parallel()
 
 	env := map[string]string{"ATTEMPTS": "4", "DELAY_SECONDS": "15"}
-	download := step{run: "# c\nif go -C scripts mod download; then exit 0; fi\nexit 1\n", env: env}
+	download := step{run: "# c\nif GOWORK=off go -C scripts mod download; then exit 0; fi\nexit 1\n", env: env}
 	tests := map[string]struct {
 		s, download step
 		want        bool
 	}{
-		"コメントと字下げを除いて同じなら真":          {step{run: "  if go -C scripts mod download; then exit 0; fi\n  exit 1", env: env}, download, true},
+		"コメントと字下げを除いて同じなら真":          {step{run: "  if GOWORK=off go -C scripts mod download; then exit 0; fi\n  exit 1", env: env}, download, true},
 		"本文が違えば偽":                    {step{run: "exit 0", env: env}, download, false},
 		"再試行の値が違えば偽":                 {step{run: download.run, env: map[string]string{"ATTEMPTS": "1", "DELAY_SECONDS": "15"}}, download, false},
 		"action の download が読めなければ偽": {step{}, step{}, false},

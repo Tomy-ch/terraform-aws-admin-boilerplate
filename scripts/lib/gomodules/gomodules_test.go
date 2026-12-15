@@ -18,7 +18,7 @@ import (
 const downloadRun = `set -euo pipefail
 # download は cache に在る module も go.sum と突き合わせる。
 for attempt in $(seq 1 "$ATTEMPTS"); do
-  if go -C scripts mod download; then
+  if GOWORK=off go -C scripts mod download; then
     exit 0
   fi
 done
@@ -41,14 +41,14 @@ runs:
         set -euo pipefail
         # download は cache に在る module も go.sum と突き合わせる。
         for attempt in $(seq 1 "$ATTEMPTS"); do
-          if go -C scripts mod download; then
+          if GOWORK=off go -C scripts mod download; then
             exit 0
           fi
         done
         exit 1
     - name: Verify Go modules
       shell: bash
-      run: go -C scripts mod verify
+      run: GOWORK=off go -C scripts mod verify
 `
 
 // inlineStep は、workflow の job の steps の中の、正本と同じ download の step（6桁の字下げ）。
@@ -61,7 +61,7 @@ const inlineStep = `      - name: Download Go modules
           set -euo pipefail
           # 字下げとコメントは正本と違ってよい。
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
           done
@@ -132,7 +132,7 @@ func TestRead(t *testing.T) {
 
 	t.Run("コメントにだけ download のコマンドを書いた step は数えない", func(t *testing.T) {
 		t.Parallel()
-		_, err := Read(writeAction(t, strings.Replace(action, "run: go -C scripts mod verify", "run: |\n        # go -C scripts mod download\n        true", 1)))
+		_, err := Read(writeAction(t, strings.Replace(action, "run: GOWORK=off go -C scripts mod verify", "run: |\n        # go -C scripts mod download\n        true", 1)))
 		require.NoError(t, err)
 	})
 
@@ -183,7 +183,7 @@ func TestRead(t *testing.T) {
 
 	t.Run("正本の本文が行末の || の後ろの行で失敗を成功へ変えれば読めない", func(t *testing.T) {
 		t.Parallel()
-		text := strings.Replace(action, "          if go -C scripts mod download; then", "          go -C scripts mod download ||\n            true\n          if go -C scripts mod download; then", 1)
+		text := strings.Replace(action, "          if GOWORK=off go -C scripts mod download; then", "          go -C scripts mod download ||\n            true\n          if GOWORK=off go -C scripts mod download; then", 1)
 		require.NotEqual(t, action, text)
 		_, err := Read(writeAction(t, text))
 		require.ErrorIs(t, err, ErrUnsafe)
@@ -224,7 +224,7 @@ func TestRead(t *testing.T) {
 	t.Run("正本の本文が引用符の中の行末の CR を持てば読めない", func(t *testing.T) {
 		t.Parallel()
 		// 行末の CR は前後の空白と一緒に外れて許した形に当たるので、外す前に拒む。
-		text := "runs:\n  steps:\n    - shell: bash\n      env:\n        ATTEMPTS: \"4\"\n        DELAY_SECONDS: \"15\"\n      run: \"if go -C scripts mod download; then\\r\\nexit 0\\nfi\\n\"\n"
+		text := "runs:\n  steps:\n    - shell: bash\n      env:\n        ATTEMPTS: \"4\"\n        DELAY_SECONDS: \"15\"\n      run: \"if GOWORK=off go -C scripts mod download; then\\r\\nexit 0\\nfi\\n\"\n"
 		_, err := Read(writeAction(t, text))
 		require.ErrorIs(t, err, ErrUnsafe)
 		assert.Contains(t, err.Error(), "CR を持ちます")
@@ -247,8 +247,8 @@ func TestRead(t *testing.T) {
 
 	// 許した形の行を少しだけ変えた行も、許した形の外である。
 	for name, c := range map[string]struct{ from, to string }{
-		"download の行の後ろに || exit 0 を足す": {"          if go -C scripts mod download; then", "          if go -C scripts mod download || exit 0; then"},
-		"then の後ろでほかのファイルを読む":           {"          if go -C scripts mod download; then", "          if go -C scripts mod download; then . f"},
+		"download の行の後ろに || exit 0 を足す": {"          if GOWORK=off go -C scripts mod download; then", "          if GOWORK=off go -C scripts mod download || exit 0; then"},
+		"then の後ろでほかのファイルを読む":           {"          if GOWORK=off go -C scripts mod download; then", "          if GOWORK=off go -C scripts mod download; then . f"},
 		"exit の値を変える":                   {"            exit 0", "            exit 2"},
 		"一覧に無い1行を足す":                    {"          fi\n        done", "          fi\n          true\n        done"},
 	} {
@@ -284,9 +284,15 @@ func TestRead(t *testing.T) {
 		require.ErrorIs(t, err, ErrUnsafe)
 	})
 
+	t.Run("download の step が GOWORK=off を外せば、download の step として読めない", func(t *testing.T) {
+		t.Parallel()
+		_, err := Read(writeAction(t, strings.Replace(action, "if GOWORK=off go -C scripts mod download; then", "if go -C scripts mod download; then", 1)))
+		require.ErrorIs(t, err, ErrUnreadable)
+	})
+
 	t.Run("download の step が2つあれば読めない", func(t *testing.T) {
 		t.Parallel()
-		_, err := Read(writeAction(t, strings.Replace(action, "run: go -C scripts mod verify", "run: go -C scripts mod download", 1)))
+		_, err := Read(writeAction(t, strings.Replace(action, "run: GOWORK=off go -C scripts mod verify", "run: GOWORK=off go -C scripts mod download", 1)))
 		require.ErrorIs(t, err, ErrUnreadable)
 		assert.Contains(t, err.Error(), "2 件")
 	})
