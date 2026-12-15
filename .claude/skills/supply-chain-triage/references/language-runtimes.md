@@ -115,12 +115,13 @@ git diff --stat "go$BASE" "go$CAND" -- 'src/go.mod' 'src/cmd/go.mod' 'src/vendor
 ```sh
 gh api "repos/nodejs/node/releases/tags/v$CAND" -q '{author: .author.login, published_at}'
 AT=<published_at of the candidate>
-gh api --paginate "repos/nodejs/node/releases?per_page=100" -q '.[] | select((.tag_name | startswith("v'"${CAND%%.*}"'.")) and .published_at < "'"$AT"'") | .author.login' | sort
+gh api --paginate "repos/nodejs/node/releases?per_page=100" -q '.[] | select(.draft == false and (.published_at | type) == "string" and (.tag_name | startswith("v'"${CAND%%.*}"'.")) and .published_at < "'"$AT"'") | .author.login'   # a non-zero exit means P is ?
 ```
 
 - The Release author should be one who cut a release on the same major line before the candidate.
   A login that never did is the finding; read A before scoring it, because the signing key is what
-  ties a person to the release team. If the listing fails part way, P is `?`.
+  ties a person to the release team. If `gh api` exits non-zero, the partial list is not evidence
+  and P is `?`.
 
 ### Axis A — artifact versus source
 
