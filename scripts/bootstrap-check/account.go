@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	"terraform-aws-boilerplate/scripts/lib/anomaly"
 	"terraform-aws-boilerplate/scripts/lib/awsenv"
@@ -39,7 +40,14 @@ var (
 	errNotReadOnly = xerrors.New("読むだけでない aws の操作は起動しません")
 
 	readOnlyPrefixes = []string{"get-", "list-", "describe-", "head-", "simulate-"}
+
+	// awsRetryEnv は、aws の再試行。IAM の API の request rate の上限は公表されておらず、prefetch の並行で throttling に
+	// 当たりうる。standard の試行を増やして吸収し、使い切れば呼び出しの失敗として NG にする（偽の合格にしない）。
+	awsRetryEnv = []string{"AWS_RETRY_MODE=standard", "AWS_MAX_ATTEMPTS=8"}
 )
+
+// prefetchWorkers は、prefetch が同時に起動する aws の上限。
+const prefetchWorkers = 8
 
 // awsProfile は、aws に使わせる profile。静的な資格情報が環境に在るか、AWS_PROFILE が空なら、aws を起動せずに止める。
 func awsProfile(getenv func(string) string) (string, error) {
@@ -86,7 +94,7 @@ func hostAWS(bin, dir string) awsFunc {
 
 		var stdout, stderr bytes.Buffer
 
-		cmd := &exec.Cmd{Path: path, Args: append([]string{bin}, args...), Stdout: &stdout, Stderr: &stderr}
+		cmd := &exec.Cmd{Path: path, Args: append([]string{bin}, args...), Env: append(os.Environ(), awsRetryEnv...), Stdout: &stdout, Stderr: &stderr}
 		err = cmd.Run()
 
 		if cerr := cleanup(); cerr != nil {
@@ -195,6 +203,8 @@ func parseAccountArgs(args []string) (accountOptions, error) {
 type query struct {
 	aws    awsFunc
 	region string
+	// mu は cache を守る。prefetch が並行に書く。
+	mu     sync.Mutex
 	cache  map[string]awsResult
 	terse  bool
 	detail *bytes.Buffer
@@ -211,23 +221,84 @@ func (q *query) call(output string, args ...string) (awsResult, error) {
 		return awsResult{}, xerrors.Wrapf(errNotReadOnly, "aws %s", strings.Join(args, " "))
 	}
 
-	full := append(append([]string{}, args...), "--output", output, "--region", q.region)
-	key := strings.Join(full, "\x00")
-
-	if r, ok := q.cache[key]; ok {
+	full, key := q.full(output, args)
+	q.mu.Lock()
+	r, ok := q.cache[key]
+	q.mu.Unlock()
+	if ok {
 		return r, nil
 	}
 
-	r := q.aws(full...)
-
-	var exitErr *exec.ExitError
-	if r.err != nil && !xerrors.As(r.err, &exitErr) {
+	r = q.aws(full...)
+	if !started(r) {
 		return awsResult{}, xerrors.Wrap(errAWSStart, r.err.Error())
 	}
 
+	q.mu.Lock()
 	q.cache[key] = r
+	q.mu.Unlock()
 
 	return r, nil
+}
+
+// full は、aws に渡す引数と、cache の鍵。
+func (q *query) full(output string, args []string) ([]string, string) {
+	full := append(append([]string{}, args...), "--output", output, "--region", q.region)
+
+	return full, strings.Join(full, "\x00")
+}
+
+// started は、aws が起動して終了したか（終了の失敗を含む）。起動の失敗は cache に入れない。
+func started(r awsResult) bool {
+	var exitErr *exec.ExitError
+
+	return r.err == nil || xerrors.As(r.err, &exitErr)
+}
+
+// prefetch は、calls（JSON の応答を読む aws の引数）を、上限 prefetchWorkers の並行で先に起動し、call と同じ鍵で
+// cache に入れる。判定と出力は、その後の call が cache を読んで今までどおりの順で行う。読む動詞でないもの、cache に在る
+// もの、起動に失敗したものは入れない（call が起動し直して、今までどおりに扱う）。
+func (q *query) prefetch(calls [][]string) {
+	if len(calls) == 0 {
+		return
+	}
+
+	var keys []string
+	full := map[string][]string{}
+	q.mu.Lock()
+	for _, args := range calls {
+		if len(args) < 2 || !slices.ContainsFunc(readOnlyPrefixes, func(p string) bool { return strings.HasPrefix(args[1], p) }) {
+			continue
+		}
+		f, key := q.full("json", args)
+		if _, ok := q.cache[key]; ok {
+			continue
+		}
+		if _, ok := full[key]; !ok {
+			keys = append(keys, key)
+			full[key] = f
+		}
+	}
+	q.mu.Unlock()
+
+	work := make(chan string)
+	var wg sync.WaitGroup
+	for range min(prefetchWorkers, len(keys)) {
+		wg.Go(func() {
+			for key := range work {
+				if r := q.aws(full[key]...); started(r) {
+					q.mu.Lock()
+					q.cache[key] = r
+					q.mu.Unlock()
+				}
+			}
+		})
+	}
+	for _, key := range keys {
+		work <- key
+	}
+	close(work)
+	wg.Wait()
 }
 
 // object は、aws の JSON の応答を読む。呼び出しの失敗と、読めない応答（空、JSON でない、object でない）は
@@ -320,6 +391,8 @@ type verdict struct {
 type check struct {
 	desc string
 	eval func(q *query) (verdict, error)
+	// calls は、eval が最初に起動する aws の引数（JSON の応答を読むもの）。runner が prefetch に渡す。
+	calls [][]string
 }
 
 // expectJSON は、aws の応答が pred を満たせば ok とする確認。

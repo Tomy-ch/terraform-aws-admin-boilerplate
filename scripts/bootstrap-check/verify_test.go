@@ -372,6 +372,20 @@ func Test_runChecks(t *testing.T) {
 		require.ErrorIs(t, err, errAWSStart)
 		assert.Equal(t, []string{"ok  a"}, lines)
 	})
+
+	t.Run("確認の calls を先に起動し、評価は cache を読んで起動し直さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, handler: func([]string) (awsResult, bool) { return awsResult{stdout: []byte(`{"ok":true}`)}, true }}
+		q := newQuery(f.fn, testRegion)
+		args := []string{"iam", "simulate-principal-policy", "--action-names", "a"}
+		c := expectJSON("a", func(v map[string]any) bool { return v["ok"] == true }, args...)
+		c.calls = [][]string{args}
+
+		var out bytes.Buffer
+		require.NoError(t, runChecks(q, &out, []step{checkStep(c), checkStep(c)}))
+		assert.Len(t, f.calls, 1)
+	})
 }
 
 func Test_expectError(t *testing.T) {

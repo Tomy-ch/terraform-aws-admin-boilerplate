@@ -1103,6 +1103,28 @@ func Test_runPlanChecks(t *testing.T) {
 		require.ErrorIs(t, err, errAWSStart)
 		assert.Empty(t, out.String())
 	})
+
+	t.Run("行の calls を先に並行で起動し、評価と出力は行の順のまま", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, handler: func(args []string) (awsResult, bool) {
+			return simResult(simActions(args), allowed), true
+		}}
+		q := newQuery(f.fn, testRegion)
+		n := testNames("")
+		rows := []simRow{sim(allowed, "plan", "arn:1", "s3:A"), sim(allowed, "plan", "arn:2", "s3:B"), sim(implicitDeny, "plan", "arn:3", "s3:C")}
+		var items []planItem
+		for i := range rows {
+			items = append(items, planItem{check: simCheck(rows[i], n), row: &rows[i]})
+		}
+
+		var out bytes.Buffer
+		err := runPlanChecks(q, &out, []planGroup{{heading: "# a", items: items}})
+
+		require.ErrorIs(t, err, errMismatch)
+		assert.Len(t, f.calls, 3, "行ごとに1回だけ起動する")
+		assert.Equal(t, "# a: ok 2 件、NG 1 件\nNG  plan: s3:C が implicitDeny（違う判定: s3:C=allowed）\n# 結果: 3 件のうち NG 1 件\n", out.String())
+	})
 }
 
 func Test_canaryRow(t *testing.T) {
