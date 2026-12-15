@@ -327,7 +327,7 @@ resident_denied(kind) if {
 }
 
 # inline policy の Deny は、検証の role と共有する常駐の Deny の一覧（決定24 の Deny）のどれかと、文の中身で同じでなければ
-# ならない。検証の role にだけ置く Deny（custom event bus の rule と、鍵の lockout の迂回）は、ここに置かない。
+# ならない。検証の role にだけ置く Deny（custom event bus の rule、鍵の lockout の迂回、region の外の鍵の作成）は、ここに置かない。
 expected_denial_shapes := {integration.denial_shape(x) | some x in integration.resident_denials_in(partition, account, project)} if {
 	names_known
 	is_object(tags)

@@ -51,7 +51,7 @@ run "cleanup_role_in_sandbox" {
     condition = [for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st.Sid] == [
       "ListAllMyBuckets", "ReadReplicaBuckets", "RemoveReplicaBuckets", "RemoveReplicaObjects", "DenyResidentBuckets",
       "ReadKeys", "ListKeys", "ListKeyAliases", "ScheduleReplicaKeyDeletion", "DeleteReplicaAliases", "DeleteReplicaAliasesOfKeys",
-      "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam",
+      "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam", "DenyPathIam",
       "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
       "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues",
       "DescribeRegions", "ListAccountAliases", "DescribeOrganization", "ReadAccountIdsParameter",
