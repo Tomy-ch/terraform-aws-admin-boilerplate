@@ -551,6 +551,14 @@ func Test_requireEnvAccount(t *testing.T) {
 		})
 	}
 
+	t.Run("アカウントの ID の一覧を読めなければ errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := world(t, `{"dev":"111111111111"}`)
+		f.responses[accountIDsParam] = fail(t, "An error occurred (AccessDeniedException)")
+		require.ErrorIs(t, requireEnvAccount(opsOptions(retireFiles()), testClient(f), retireCallerAcct), errAWSFailed)
+	})
+
 	t.Run("組織を読めなければ errAWSFailed", func(t *testing.T) {
 		t.Parallel()
 
@@ -588,7 +596,30 @@ func Test_requireApplied(t *testing.T) {
 	t.Run("schedule group が無く、Chatbot が us-east-1 の Topic を購読していなければ通す", func(t *testing.T) {
 		t.Parallel()
 
-		require.NoError(t, requireApplied(testClient(world(t, nil)), shape(t), opsUSTopicARN))
+		f := world(t, nil)
+		require.NoError(t, requireApplied(testClient(f), shape(t), opsUSTopicARN))
+
+		for _, c := range f.calls {
+			if op(c) == "scheduler get-schedule-group" {
+				assert.Equal(t, "us-east-1", lastRegion(c))
+			}
+		}
+	})
+
+	t.Run("us-east-1 の Topic が購読の2件目でも errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		cfg := testChatConfig()
+		cfg.SnsTopicArns = []string{opsTopicARN, opsUSTopicARN}
+		f := world(t, map[string]awsResult{describeChats: chatsJSON(cfg)})
+		require.ErrorIs(t, requireApplied(testClient(f), shape(t), opsUSTopicARN), errPrecondition)
+	})
+
+	t.Run("Chatbot の構成を読めなければ errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		f := world(t, map[string]awsResult{describeChats: fail(t, "An error occurred (AccessDeniedException)")})
+		require.ErrorIs(t, requireApplied(testClient(f), shape(t), opsUSTopicARN), errAWSFailed)
 	})
 
 	t.Run("schedule group が在れば errPrecondition", func(t *testing.T) {
@@ -633,6 +664,10 @@ func Test_usEast1Topic(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, found)
 		assert.Equal(t, retireKeyARN, key)
+
+		for _, c := range f.calls {
+			assert.Equal(t, "us-east-1", lastRegion(c))
+		}
 	})
 
 	t.Run("NotFound なら無い", func(t *testing.T) {
@@ -723,6 +758,7 @@ func Test_describeRetireKey(t *testing.T) {
 		"AWS managed の鍵": retireKeyJSON("Enabled", "AWS"),
 		"Arn が無い":        ok(`{"KeyMetadata":{"KeyId":"k1","KeyState":"Enabled","KeyManager":"CUSTOMER"}}`),
 		"状態が無い":          ok(`{"KeyMetadata":{"KeyId":"k1","Arn":"` + retireKeyARN + `","KeyManager":"CUSTOMER"}}`),
+		"KeyId が無い":      ok(`{"KeyMetadata":{"Arn":"` + retireKeyARN + `","KeyState":"Enabled","KeyManager":"CUSTOMER"}}`),
 	} {
 		t.Run(name+"なら errAWSResponse", func(t *testing.T) {
 			t.Parallel()

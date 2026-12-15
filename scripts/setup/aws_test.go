@@ -720,10 +720,11 @@ func Test_quietAWS(t *testing.T) {
 func Test_noStaticCredentials(t *testing.T) {
 	t.Parallel()
 
-	t.Run("静的な資格情報が無ければ通す（AWS_PROFILE は問わない）", func(t *testing.T) {
+	t.Run("静的な資格情報が無ければ、AWS_PROFILE の有無を問わずに通す", func(t *testing.T) {
 		t.Parallel()
 
 		require.NoError(t, noStaticCredentials(func(string) string { return "" }))
+		require.NoError(t, noStaticCredentials(profileEnv))
 	})
 
 	for _, k := range awsenv.StaticCredentials {

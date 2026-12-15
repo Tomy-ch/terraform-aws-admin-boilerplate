@@ -949,12 +949,22 @@ func Test_readGlobalAlarms(t *testing.T) {
 		require.ErrorIs(t, err, errHCL)
 	})
 
+	t.Run("env の root が HCL として読めなければ errHCL", func(t *testing.T) {
+		t.Parallel()
+
+		files := opsFiles()
+		files[opsEnvPath] = "module \"ops_notification\" {\n"
+		_, err := readGlobalAlarms(opsOptions(files))
+		require.ErrorIs(t, err, errHCL)
+	})
+
 	for name, src := range map[string]string{
 		"入力が無い":      "module \"ops_notification\" {\n  source = \"../../usecases/ops-notification\"\n}\n",
 		"参照":         opsEnvMainTF("local.notify"),
 		"文字列":        opsEnvMainTF("\"true\""),
 		"null":       opsEnvMainTF("null"),
 		"module が無い": "module \"x\" {\n  source = \"../../usecases/x\"\n}\n",
+		"module が2つ": opsEnvMainTF("false") + strings.Replace(opsEnvMainTF("true"), "\"ops_notification\"", "\"again\"", 1),
 	} {
 		t.Run(name+"なら errDeclShape", func(t *testing.T) {
 			t.Parallel()
