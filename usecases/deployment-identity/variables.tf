@@ -438,6 +438,6 @@ variable "image_registry_repositories" {
 
   validation {
     condition     = length(var.image_registry_repositories) <= 24
-    error_message = "image_registry_repositories の論理名は24件以下にしてください。apply の role に付ける managed policy の数（決定21 の10枚）と、文書の長さ（決定21 の 90%）の上限から決まる件数です（deployment-identity/ADR-0201 決定17）。"
+    error_message = "image_registry_repositories の論理名は24件以下にしてください。push の role の書き込みの対の文は8件ずつ3枚の頁に置き、apply の role の managed policy は10枚までなので、25件以上は置けません（deployment-identity/ADR-0201 決定17・21）。"
   }
 }
