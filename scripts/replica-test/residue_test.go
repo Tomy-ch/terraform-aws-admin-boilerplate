@@ -331,6 +331,22 @@ func Test_requireResidentCaller(t *testing.T) {
 		})
 	}
 
+	t.Run("role と session の名前は64文字まで受け、65文字は読めない応答にする", func(t *testing.T) {
+		t.Parallel()
+
+		role := func(n int) string { return "tabp-sandbox-ci-" + strings.Repeat("x", n-len("tabp-sandbox-ci-")) }
+		session := func(n int) string { return strings.Repeat("s", n) }
+		arn := func(r, s string) replicatest.Result {
+			return caller("arn:aws:sts::111111111111:assumed-role/" + r + "/" + s)
+		}
+
+		require.NoError(t, check(t, arn(role(64), "s1"), residentName))
+		require.NoError(t, check(t, arn("tabp-sandbox-ci-integration", session(64)), residentName))
+		require.ErrorIs(t, check(t, arn(role(65), "s1"), residentName), replica.ErrResponse)
+		require.ErrorIs(t, check(t, arn("tabp-sandbox-ci-integration", session(65)), residentName), replica.ErrResponse)
+		require.ErrorIs(t, check(t, arn("tabp-sandbox-ci-integration", "a b"), residentName), replica.ErrResponse)
+	})
+
 	t.Run("aws の失敗を返す", func(t *testing.T) {
 		t.Parallel()
 

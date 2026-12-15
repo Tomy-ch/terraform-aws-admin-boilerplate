@@ -413,7 +413,7 @@ func Test_job_leftovers(t *testing.T) {
 		baseErr := base.job(t, opts, &baseOut).leftovers()
 
 		r := stranded(t)
-		r["kms list-aliases"] = aliases(t, [2]string{"alias/tabp-sandbox-tfstate", residentKey}, [2]string{"alias/" + pastRun + "-sandbox-tfstate", otherKey}, [2]string{"alias/aws/s3", ""})
+		r["kms list-aliases"] = replicatest.Result{Out: `{"Aliases":[{"AliasName":"alias/tabp-sandbox-tfstate","TargetKeyId":"` + residentKey + `"},{"AliasName":"alias/` + pastRun + `-sandbox-tfstate","TargetKeyId":"` + otherKey + `"},{"AliasName":"alias/aws/s3"}]}`}
 		h := newHarness(t, r)
 		var out bytes.Buffer
 		err := h.job(t, opts, &out).leftovers()
