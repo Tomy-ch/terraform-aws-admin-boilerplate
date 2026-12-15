@@ -1577,3 +1577,13 @@ test_violation_output_key_policy_deny if {
 	msgs := messages_for(split_input(split_state_statements, array.concat(split_output_statements, [deny_plan])), split_decl)
 	fixture.has(sprintf("[PLAN-SBW-06] state-backend.json: %s が Deny の文を持っています", [output_policy_address]), msgs)
 }
+
+# 作成の plan で state の鍵の ARN が決まらなくても、経由の region を state Bucket の名前から読んで見る（#674）。
+like_via := json.patch(plan_write, [{"op": "remove", "path": "/Condition/StringEquals"}, {"op": "add", "path": "/Condition/StringLike/kms:ViaService", "value": "s3.ap-northeast-1.amazonaws.com"}])
+
+test_violation_member_creating_via_service if {
+	msgs := member_messages(member_creating(valid_statements, replace(valid_key_statements, 3, like_via)), [creating_security])
+	fixture.has("[PLAN-SBW-10] admin-identity の instance security: input/admin-identity.json: module.sm.module.kms.aws_kms_key_policy.this の plan_role の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com だけに限っていません", msgs)
+	elsewhere := with_via(plan_write, "s3.us-east-1.amazonaws.com")
+	fixture.has("[PLAN-SBW-10] admin-identity の instance security: input/admin-identity.json: module.sm.module.kms.aws_kms_key_policy.this の plan_role の role への文が、kms:ViaService を StringEquals の s3.ap-northeast-1.amazonaws.com", member_messages(member_creating(valid_statements, replace(valid_key_statements, 3, elsewhere)), [creating_security]))
+}
