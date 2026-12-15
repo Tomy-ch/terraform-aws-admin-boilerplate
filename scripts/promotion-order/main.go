@@ -1,0 +1,190 @@
+// promotion-order は、prd のデプロイブランチへの昇格を、先行のデプロイブランチ（develop か staging）がその head を先に
+// apply できたときだけ受け付けます（ADR-0603 決定43〜45）。
+//
+//	promotion-order gate
+//	    deploy-source-check-prd で、Pull Request の base の commit のコードと宣言を使って走らせる。
+//	    入力: GH_TOKEN・GITHUB_REPOSITORY・BASE_REF・HEAD_SHA・PR_NUMBER・GITHUB_STEP_SUMMARY（任意）・GITHUB_OUTPUT（任意）
+//
+//	promotion-order check --pr <番号> --head <SHA>
+//	    merge の前に、今の応答で同じ判定を行う。Pull Request が open で、宛先が先行を持つデプロイブランチで、head が
+//	    指定の SHA であることも確かめる。入力: GH_TOKEN・GITHUB_REPOSITORY
+//
+// 宣言（branches.json）と先行の apply の workflow の有無は作業ディレクトリから読む。先行ごとに
+// `promotion-order: <branch> <ok|absent|running|failed|unknown>` の行を出し、Pull Request が問いと合わないときは
+// `promotion-order: pr mismatch` を出す。この2つの形の行は merge のスクリプトが読むので、字面を変えない。
+// 終了コードは、受け付けるときが 0、まだ受け付けない（すべて読めた）ときが 1、入力が誤っているか、成立した先行が無く
+// 読み切れない先行があるときが 2。
+package main
+
+import (
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/ghactions"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+const apiRoot = "https://api.github.com"
+
+// apiTimeout は、GitHub の REST への1回の要求の上限。budget は判定全体の上限で、出所の検査の job の timeout-minutes より短くする。
+const (
+	apiTimeout = 30 * time.Second
+	budget     = 4 * time.Minute
+)
+
+var (
+	errWrite = xerrors.New("出力先に書けません")
+	repoName = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+)
+
+func main() {
+	log.SetFlags(0)
+	g := ghactions.HTTPGetter{Client: &http.Client{Timeout: apiTimeout}, Token: os.Getenv("GH_TOKEN"), Deadline: time.Now().Add(budget)}
+	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", os.Stdout))
+}
+
+func run(args []string, getenv func(string) string, g ghactions.Getter, root, dir string, out io.Writer) int {
+	err := dispatch(args, getenv, g, root, dir, out)
+	switch {
+	case err == nil:
+		return 0
+	case xerrors.Is(err, errOrder):
+		fmt.Fprintf(out, "❌ promotion-order: %v\n", err)
+		return 1
+	default:
+		fmt.Fprintf(out, "❌ promotion-order: %v\n", err)
+		return 2
+	}
+}
+
+func dispatch(args []string, getenv func(string) string, g ghactions.Getter, root, dir string, out io.Writer) error {
+	if len(args) == 0 {
+		return xerrors.Wrap(errUsage, "subcommand（gate か check）がありません")
+	}
+	if getenv("GH_TOKEN") == "" {
+		return xerrors.Wrap(errUsage, "GH_TOKEN がありません")
+	}
+	repo := getenv("GITHUB_REPOSITORY")
+	if !repoName.MatchString(repo) {
+		return xerrors.Wrapf(errUsage, "GITHUB_REPOSITORY=%q", repo)
+	}
+	b, err := branchdecl.Read(filepath.Join(dir, branchdecl.File))
+	if err != nil {
+		return xerrors.Wrap(errUsage, err.Error())
+	}
+	a := ghactions.NewAPI(g, root, repo)
+	switch args[0] {
+	case "gate":
+		return runGate(a, b, dir, args[1:], getenv, out)
+	case "check":
+		return runCheck(a, b, dir, args[1:], out)
+	default:
+		return xerrors.Wrapf(errUsage, "subcommand %q を知りません", args[0])
+	}
+}
+
+func runGate(a ghactions.API, b branchdecl.Branches, dir string, args []string, getenv func(string) string, out io.Writer) error {
+	if len(args) != 0 {
+		return xerrors.Wrapf(errUsage, "gate は引数を取りません: %v", args)
+	}
+	pr, err := strconv.Atoi(getenv("PR_NUMBER"))
+	if err != nil || pr < 1 {
+		return xerrors.Wrapf(errUsage, "PR_NUMBER=%q", getenv("PR_NUMBER"))
+	}
+	head := getenv("HEAD_SHA")
+	if !ghactions.FullSHA.MatchString(head) {
+		return xerrors.Wrapf(errUsage, "HEAD_SHA=%q は完全な SHA ではありません", head)
+	}
+	ps, err := predecessors(b, getenv("BASE_REF"), dir)
+	if err != nil {
+		return err
+	}
+	ok, rs, err := decide(a, ps, head)
+	text := report(pr, head, ok, rs, err)
+	fmt.Fprint(out, text)
+	if werr := appendFile(getenv("GITHUB_STEP_SUMMARY"), text); werr != nil && err == nil {
+		return werr
+	}
+	if err != nil {
+		return err
+	}
+	return appendFile(getenv("GITHUB_OUTPUT"), fmt.Sprintf("predecessor=%s\npredecessor_tip=%s\napply_run_id=%d\napply_run_attempt=%d\n", ok.branch, ok.tip, ok.run, ok.attempt))
+}
+
+func runCheck(a ghactions.API, b branchdecl.Branches, dir string, args []string, out io.Writer) error {
+	fs := flag.NewFlagSet("check", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	pr := fs.Int("pr", 0, "")
+	head := fs.String("head", "", "")
+	if err := fs.Parse(args); err != nil || fs.NArg() != 0 || *pr < 1 || !ghactions.FullSHA.MatchString(*head) {
+		return xerrors.Wrapf(errUsage, "check --pr <番号> --head <完全な SHA>: %v", args)
+	}
+	var p struct {
+		State string `json:"state"`
+		Head  struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+		Base struct {
+			Ref string `json:"ref"`
+		} `json:"base"`
+	}
+	if err := a.One("/pulls/"+strconv.Itoa(*pr), &p); err != nil {
+		return err
+	}
+	if d, ok := b.DeployForBranch(p.Base.Ref); p.State != "open" || p.Head.SHA != *head || !ok || len(d.After) == 0 {
+		fmt.Fprintln(out, "promotion-order: pr mismatch")
+		return xerrors.Wrapf(errOrder, "#%d が、先行を持つデプロイブランチを宛先にする open な、head %s の Pull Request ではありません（state %q、base %q、head %q）", *pr, *head, p.State, p.Base.Ref, p.Head.SHA)
+	}
+	ps, err := predecessors(b, p.Base.Ref, dir)
+	if err != nil {
+		return err
+	}
+	ok, rs, err := decide(a, ps, *head)
+	fmt.Fprint(out, report(*pr, *head, ok, rs, err))
+	return err
+}
+
+// report は、先行ごとの機械の行と人の行を組み立てます。機械の行の字面は、パッケージの説明のとおり。
+func report(pr int, head string, ok result, rs []result, err error) string {
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "## prd への昇格の受付（#%d、head %s）\n\n", pr, head)
+	for _, r := range rs {
+		fmt.Fprintf(&sb, "promotion-order: %s %s\n", r.branch, r.state)
+		if r.reason != "" {
+			fmt.Fprintf(&sb, "ℹ️ %s: %s\n", r.branch, r.reason)
+		}
+	}
+	if err == nil {
+		fmt.Fprintf(&sb, "✅ %s の先頭 %s の apply（run %d・attempt %d）で受け付けます\n", ok.branch, ok.tip, ok.run, ok.attempt)
+	}
+	return sb.String()
+}
+
+// appendFile は、path（空なら何もしない）へ text を足します。
+func appendFile(path, text string) error {
+	if path == "" {
+		return nil
+	}
+	f, err := os.OpenFile(filepath.Clean(path), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err != nil {
+		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+	}
+	if _, err := f.WriteString(text); err != nil {
+		_ = f.Close()
+		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+	}
+	if err := f.Close(); err != nil {
+		return xerrors.Wrapf(errWrite, "%s: %v", path, err)
+	}
+	return nil
+}

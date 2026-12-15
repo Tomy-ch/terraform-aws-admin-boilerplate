@@ -11,6 +11,8 @@
 .PHONY: deploy-source-check ## [CI] デプロイブランチへ入る Pull Request の head を検査する（ADR-0603 決定31）
 .PHONY: promotion-lock-gate ## [CI] admin への昇格を1件ずつ受け付ける判定（ADR-0603 決定40〜42）
 .PHONY: promotion-lock-merge-check ## admin への merge の直前に、受付の組が今も成り立つかを照らす（PR=・HEAD=）
+.PHONY: promotion-order-gate ## [CI] prd への昇格を、先行（develop か staging）の apply の成功で受け付ける判定（ADR-0603 決定43）
+.PHONY: promotion-order-check ## prd への merge の前に、先行の apply の成功を今の応答で照らす（PR=・HEAD=）
 .PHONY: ci-changes ## [CI] Pull Request の gate で走るべき検査を決め、GITHUB_OUTPUT の run へ書く（ADR-0603 決定17）
 .PHONY: ci-gate ## [CI] Pull Request の gate の判定（ADR-0603 決定17・18）
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
@@ -56,6 +58,13 @@ promotion-lock-gate:
 # 終了コードの意味は scripts/promotion-lock/main.go の説明が持つ。
 promotion-lock-merge-check:
 	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,promotion-lock,merge-check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
+
+# 入力と出力、終了コードの意味は scripts/promotion-order/main.go の説明が持つ。
+promotion-order-gate:
+	@$(call RUN_SCRIPT_HOST_GITHUB,promotion-order,gate,GH_TOKEN)
+
+promotion-order-check:
+	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,promotion-order,check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
 
 # 判定は scripts/ci-gate が持つ。git の履歴を読むので、ツールランナーを経由しない。
 ci-changes:

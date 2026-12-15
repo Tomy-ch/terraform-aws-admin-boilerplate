@@ -472,6 +472,61 @@ func Test_validateDeployEnv(t *testing.T) {
 	})
 }
 
+func Test_validateAfter(t *testing.T) {
+	t.Parallel()
+
+	rel := []string{"release/"}
+	both := []string{"release/", "hotfix/"}
+	decl := func(prd DeployBranch, others ...DeployBranch) Branches {
+		return Branches{Deploy: append(others, prd)}
+	}
+	dev := DeployBranch{Branch: "develop", Env: "dev", From: rel}
+	stg := DeployBranch{Branch: "staging", Env: "stg", From: rel}
+	cases := map[string]struct {
+		b       Branches
+		wantErr string
+	}{
+		"after の無い宣言は通る":                     {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true}, dev), ""},
+		"release_base が env を持つ先行を名指せば通る":    {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{"develop", "staging"}}, dev, stg), ""},
+		"release_base でない entry の after は拒む": {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true}, DeployBranch{Branch: "staging", Env: "stg", From: rel, After: []string{"develop"}}, dev), "release_base でない"},
+		"空の after は拒む":                       {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{}}, dev), "after が空"},
+		"自分を名指す after は拒む":                   {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{"production"}}, dev), "自分を名指します"},
+		"重なる after は拒む":                      {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{"develop", "develop"}}, dev), "重複しています"},
+		"宣言に無いブランチを名指す after は拒む":            {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{"qa"}}, dev), "env を持つデプロイブランチではありません"},
+		"env の無いデプロイブランチを名指す after は拒む":      {decl(DeployBranch{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{"develop"}}, DeployBranch{Branch: "develop"}), "env を持つデプロイブランチではありません"},
+		"自分の線を受け取らない先行を名指す after は拒む":        {decl(DeployBranch{Branch: "production", Env: "prd", From: both, ReleaseBase: true, After: []string{"develop"}}, dev), "線 \"hotfix/\" を受け取りません"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := validateAfter(tc.b)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, ErrDeclaration)
+			assert.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
+
+	t.Run("Read は after のキーを受け付け、Validate を通す", func(t *testing.T) {
+		t.Parallel()
+		body := `{"deploy": [{"branch": "develop", "env": "dev", "from": ["release/"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true, "after": ["develop"]}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
+		b, err := Read(writeFile(t, body))
+		require.NoError(t, err)
+		d, ok := b.ReleaseBase()
+		require.True(t, ok)
+		assert.Equal(t, []string{"develop"}, d.After)
+	})
+
+	t.Run("Read は after の規則の違反を拒む", func(t *testing.T) {
+		t.Parallel()
+		body := `{"deploy": [{"branch": "develop", "env": "dev", "from": ["release/"], "after": ["production"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
+		_, err := Read(writeFile(t, body))
+		require.ErrorIs(t, err, ErrDeclaration)
+	})
+}
+
 func TestRoles(t *testing.T) {
 	t.Parallel()
 	assert.Equal(t, []string{"release", "hotfix"}, Roles())
