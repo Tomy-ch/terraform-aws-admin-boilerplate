@@ -300,7 +300,7 @@ fixture_cases := {
 	"RT106_allow_equivalent_relative_source",
 	"RT106_allow_call_in_other_file",
 	"RT106_allow_excepted_root",
-	"RT106_deny_unexcepted_root_without_call",
+	"RT106_deny_non_excepted_root_without_call",
 	"RT106_deny_no_call",
 	"RT106_deny_no_workload_root",
 	"RT106_deny_count_one",

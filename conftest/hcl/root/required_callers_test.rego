@@ -36,8 +36,8 @@ test_RT106_allow_one_visible_call_with_hidden_duplicate if {
 	count(rt106("RT106_allow_one_visible_call_with_hidden_duplicate")) == 0
 }
 
-test_RT106_deny_unexcepted_root_without_call if {
-	msgs := rt106("RT106_deny_unexcepted_root_without_call")
+test_RT106_deny_non_excepted_root_without_call if {
+	msgs := rt106("RT106_deny_non_excepted_root_without_call")
 	msgs == {"RT106 [求める呼び出し] env/other が usecases/w を 0 回呼びます（ちょうど1回を期待。宣言 required_callers）"}
 }
 
