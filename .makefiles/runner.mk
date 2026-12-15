@@ -51,7 +51,7 @@ RUN_SCRIPT_HOST = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \
 	exec "./$(SCRIPT_BIN)/$(1)" $(2)'
 
-## GitHub の API を引く道具の起動。token は起動する道具にだけ渡し、go build からは外す（コマンドラインの変数を運ぶ MAKEFLAGS も）。
+## token は起動する道具にだけ渡す。build では、コマンドラインの変数を運ぶ MAKEFLAGS も外す。
 ## $(3) は道具が token を読む環境変数の名前（既定 GITHUB_TOKEN）。
 RUN_SCRIPT_HOST_GITHUB = sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	(unset GITHUB_TOKEN GH_TOKEN MAKEFLAGS MFLAGS; go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1)); \
