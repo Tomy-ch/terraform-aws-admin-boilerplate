@@ -1089,7 +1089,6 @@ run "policies" {
     error_message = "workload の読み取りの policy が、workload の usecase と account-baseline の読み取りの文になっていません。"
   }
 
-  # finops の読み取りは workload-read-2 が持つ（決定17）。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], s.Sid)] == [
       {
@@ -9532,7 +9531,6 @@ run "identity_center_policies" {
     error_message = "governance-3 の文書が、インスタンス・所有の tag を持つ permission set・アカウントの作成と設定と読み取りになっていません。"
   }
 
-  # 管理アカウントの Identity Center の role と SAML provider への IAM の書き込みは members が持つ（決定7）。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider", "IamListRoles", "IamListPolicies"], s.Sid)] == [
       {
