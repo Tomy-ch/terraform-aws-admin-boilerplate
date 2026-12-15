@@ -105,7 +105,9 @@ events_denial := {"Sid": "DenyResidentEventRules", "Effect": "Deny", "Action": "
 
 sqs_denial := {"Sid": "DenyResidentQueues", "Effect": "Deny", "Action": "*", "Resource": "arn:aws:sqs:*:111111111111:tabp-*"}
 
-resident_denials := [s3_denial, iam_denial, d1, d2, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial]
+path_iam_denial := {"Sid": "DenyPathIam", "Effect": "Deny", "NotAction": "iam:GetRole", "Resource": ["arn:aws:iam::111111111111:role/*/*", "arn:aws:iam::111111111111:policy/*/*"]}
+
+resident_denials := [s3_denial, iam_denial, path_iam_denial, d1, d2, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial]
 
 # resource type を持たない Action は Resource "*" の文で許す。
 unscoped := [{"Sid": sprintf("Unscoped%d", [i]), "Effect": "Allow", "Action": a, "Resource": "*"} |
@@ -1381,5 +1383,18 @@ test_violation_east_key_read if {
 	msgs := messages_for(input_with(array.concat(valid, [x])))
 	every a in ["kms:DescribeKey", "kms:ListResourceTags"] {
 		fixture.has(resource_message(a, "arn:aws:kms:us-east-1:111111111111:key/*"), msgs)
+	}
+}
+
+# path つきの IAM の Deny は掃除の role にも置く。鍵の作成の region の Deny は検証の role にだけ置く。
+test_violation_cleanup_path_iam_denial if {
+	fixture.has(sprintf("[PLAN-CLEAN-01] %s: 掃除の role で、inline policy に、決定24 の Deny（Action []、NotAction [\"iam:getrole\"]", [policy_address]), messages_for(input_with(without(valid, "DenyPathIam"))))
+	x := {"Sid": "DenyKeyCreateOutsideRegion", "Effect": "Deny", "Action": "kms:CreateKey", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1", "us-east-1"]}}}
+	fixture.has(cleanup_closed_set_message("Sid DenyKeyCreateOutsideRegion"), messages_for(input_with(array.concat(valid, [x]))))
+	every y in [
+		object.union(path_iam_denial, {"NotAction": ["iam:DeleteRole", "iam:GetRole"]}),
+		object.union(path_iam_denial, {"Resource": "arn:aws:iam::111111111111:role/*/*"}),
+	] {
+		fixture.has(cleanup_closed_set_message("Sid DenyPathIam"), messages_for(input_with(replaced(valid, "DenyPathIam", y))))
 	}
 }

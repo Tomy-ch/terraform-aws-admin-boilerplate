@@ -235,7 +235,7 @@ custom_bus_denied if {
 	resources(s) == [custom_bus_rules]
 }
 
-# inline policy の Deny は、決定23 の Deny の一覧（掃除の role と共有する常駐の Deny と、検証の role にだけ置く2つ）の
+# inline policy の Deny は、決定23 の Deny の一覧（掃除の role と共有する、常駐と path つきの IAM を守る Deny と、検証の role にだけ置く3つ）の
 # どれかと、文の中身で同じでなければならない。一覧の外の Deny は、Sid や Resource の形に依らず、複製の作成や破棄を拒みうる。
 # 掃除の role の 01 も resident_denials_in を読む。
 resident_denials_in(p, a, proj) := [
@@ -243,6 +243,7 @@ resident_denials_in(p, a, proj) := [
 	{"Effect": "Deny", "Action": key_actions, "Resource": sprintf("arn:%s:kms:*:%s:key/*", [p, a]), "Condition": {"ForAnyValue:StringLike": {"kms:ResourceAliases": sprintf("alias/%s-*", [proj])}}},
 	{"Effect": "Deny", "Action": alias_actions, "Resource": sprintf("arn:%s:kms:*:%s:alias/%s-*", [p, a, proj])},
 	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:iam::%s:role/%s-*", [p, a, proj]), sprintf("arn:%s:iam::%s:policy/%s-*", [p, a, proj])]},
+	{"Effect": "Deny", "NotAction": "iam:GetRole", "Resource": [sprintf("arn:%s:iam::%s:role/*/*", [p, a]), sprintf("arn:%s:iam::%s:policy/*/*", [p, a])]},
 	{"Effect": "Deny", "Action": "*", "Resource": [sprintf("arn:%s:logs:*:%s:%s:%s-*", [p, a, t, proj]) | some t in ["log-group", "delivery-source", "delivery-destination"]]},
 	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:cloudwatch:*:%s:alarm:%s-*", [p, a, proj])},
 	{"Effect": "Deny", "Action": "*", "Resource": sprintf("arn:%s:cloudtrail:*:%s:trail/%s-*", [p, a, proj])},
@@ -262,6 +263,7 @@ resident_denials_in(p, a, proj) := [
 
 integration_only_denials := [
 	{"Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}},
+	{"Effect": "Deny", "Action": "kms:CreateKey", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ops_regions}}},
 	{"Effect": "Deny", "Action": "*", "Resource": custom_bus_rules},
 ]
 

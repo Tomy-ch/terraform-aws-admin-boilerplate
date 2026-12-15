@@ -175,7 +175,11 @@ custom_bus_denial := {"Sid": "DenyCustomBusRules", "Effect": "Deny", "Action": "
 
 lockout_denial := {"Sid": "DenyLockoutSafetyBypass", "Effect": "Deny", "Action": ["kms:CreateKey", "kms:PutKeyPolicy"], "Resource": "*", "Condition": {"Bool": {"kms:BypassPolicyLockoutSafetyCheck": "true"}}}
 
-valid := [list_buckets, s3_denial, create_keys, read_keys, read_east_keys, list_keys, list_aliases, d1, d2, list_roles, iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial]
+key_region_denial := {"Sid": "DenyKeyCreateOutsideRegion", "Effect": "Deny", "Action": "kms:CreateKey", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1", "us-east-1"]}}}
+
+path_iam_denial := {"Sid": "DenyPathIam", "Effect": "Deny", "NotAction": "iam:GetRole", "Resource": ["arn:aws:iam::111111111111:role/*/*", "arn:aws:iam::111111111111:policy/*/*"]}
+
+valid := [list_buckets, s3_denial, create_keys, read_keys, read_east_keys, list_keys, list_aliases, d1, d2, list_roles, iam_denial, path_iam_denial, logs_denial, alarm_denial, trail_denial, topic_denial, ec2_denial, ecr_denial, schedule_denial, chat_denial, events_denial, sqs_denial, custom_bus_denial, lockout_denial, key_region_denial]
 
 # audit-evidence の複製の頁（usecases/deployment-identity/internal/github-oidc/tests/replica_policies.tftest.hcl と同じ文）。
 vault := "arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an"
@@ -645,7 +649,8 @@ plan_policy := plan_policy_with(["arn:aws:s3:::tabp-sandbox-tfstate-111111111111
 base(statements) := [role, policy(statements), boundary([blanket_denial]), plan_policy]
 
 # aws の partition の外の instance の inline policy は、us-east-1 の鍵の読み取りを持たない。
-valid_regional := without(valid, "ReadEastKeys")
+# us-east-1 を持たない partition の instance は、us-east-1 の鍵を読まず、鍵の作成も provider の region だけに限る。
+valid_regional := replaced(without(valid, "ReadEastKeys"), "DenyKeyCreateOutsideRegion", object.union(key_region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1"]}}}))
 
 input_with(statements) := fixture.plan(array.concat(base(statements), pages_and_attachments))
 
@@ -3920,5 +3925,35 @@ test_violation_audit_page_4_attachment_missing if {
 	fixture.has(any_attach_missing_message(6), msgs)
 	every k in [n | some n in numbers.range(0, 12); n != 6] {
 		not fixture.has(any_attach_missing_message(k), msgs)
+	}
+}
+
+key_region_missing_message := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy に、決定23 の Deny（Action [\"kms:createkey\"]、NotAction []、Resource [\"*\"]", [policy_address])
+
+# 鍵の作成の region の Deny は、provider の region と us-east-1 の2つをちょうど持つ。欠けても、us-east-1 を落としても、region を足しても落ちる。
+test_violation_key_region_denial if {
+	not fixture.has(key_region_missing_message, messages_for(input_with(valid)))
+	fixture.has(key_region_missing_message, messages_for(input_with(without(valid, "DenyKeyCreateOutsideRegion"))))
+	every regions in [["ap-northeast-1"], ["ap-northeast-1", "us-east-1", "us-west-2"]] {
+		x := object.union(key_region_denial, {"Condition": {"StringNotEquals": {"aws:RequestedRegion": regions}}})
+		msgs := messages_for(input_with(replaced(valid, "DenyKeyCreateOutsideRegion", x)))
+		fixture.has(closed_set_message("Sid DenyKeyCreateOutsideRegion"), msgs)
+		fixture.has(key_region_missing_message, msgs)
+	}
+}
+
+path_iam_missing_message := sprintf("[PLAN-INTEG-01] %s: 検証の role の inline policy に、決定23 の Deny（Action []、NotAction [\"iam:getrole\"]", [policy_address])
+
+# path つきの IAM の Deny は、iam:GetRole だけを外す。欠けても、外す Action を広げても、Resource を path つきの role だけにしても落ちる。
+test_violation_path_iam_denial if {
+	not fixture.has(path_iam_missing_message, messages_for(input_with(valid)))
+	fixture.has(path_iam_missing_message, messages_for(input_with(without(valid, "DenyPathIam"))))
+	every x in [
+		object.union(path_iam_denial, {"NotAction": ["iam:GetRole", "iam:PassRole"]}),
+		object.union(path_iam_denial, {"Resource": "arn:aws:iam::111111111111:role/*/*"}),
+	] {
+		msgs := messages_for(input_with(replaced(valid, "DenyPathIam", x)))
+		fixture.has(closed_set_message("Sid DenyPathIam"), msgs)
+		fixture.has(path_iam_missing_message, msgs)
 	}
 }

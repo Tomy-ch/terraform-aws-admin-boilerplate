@@ -1966,14 +1966,29 @@ run "replica_policy_length" {
         { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:aws-us-gov:events:*:123456789012:rule/*/*" },
       ] &&
       [for s in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : s.Sid if s.Effect == "Deny"] == [
-        "DenyResidentBuckets", "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyResidentIam",
+        "DenyResidentBuckets", "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyResidentIam", "DenyPathIam",
         "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
         "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues",
       ] &&
       length([for s in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : s if { for k, v in s : k => v if k != "Sid" } == { Effect = "Deny", Action = "*", Resource = "arn:aws-us-gov:events:*:123456789012:rule/*/*" }]) == 0 &&
       alltrue([for s in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : !contains(flatten([try(s.Resource, [])]), "arn:aws-us-gov:events:*:123456789012:rule/*/*")])
     )
-    error_message = "境界の入力で、検証の role の custom event bus の rule の Deny が、入力の partition とアカウントの rule/*/* への、条件の無い Action \"*\" の1文ではないか、掃除の role の Deny が常駐を守る14の文ではないか、掃除の role に同じ custom event bus の Deny か、その ARN を Resource に持つ文が在ります。"
+    error_message = "境界の入力で、検証の role の custom event bus の rule の Deny が、入力の partition とアカウントの rule/*/* への、条件の無い Action \"*\" の1文ではないか、掃除の role の Deny が常駐と path つきの IAM を守る15の文ではないか、掃除の role に同じ custom event bus の Deny か、その ARN を Resource に持つ文が在ります。"
+  }
+
+  # us-east-1 を持たない partition では、鍵の作成は provider の region だけ。path つきの IAM の Deny は、入力の partition とアカウントで2つの role に同じ文。
+  assert {
+    condition = (
+      [for s in jsondecode(aws_iam_role_policy.this["integration"].policy).Statement : s if s.Sid == "DenyKeyCreateOutsideRegion"] == [
+        { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = ["us-isof-south-1"] } } },
+      ] &&
+      alltrue([for role in ["integration", "cleanup"] :
+        [for s in jsondecode(aws_iam_role_policy.this[role].policy).Statement : s if s.Sid == "DenyPathIam"] == [
+          { Sid = "DenyPathIam", Effect = "Deny", NotAction = "iam:GetRole", Resource = ["arn:aws-us-gov:iam::123456789012:role/*/*", "arn:aws-us-gov:iam::123456789012:policy/*/*"] },
+        ]
+      ])
+    )
+    error_message = "境界の入力で、検証の role の鍵の作成の Deny が provider の region だけの文ではないか、2つの role の path つきの IAM の Deny が、入力の partition とアカウントの role/*/*・policy/*/* への iam:GetRole のほかを拒む文ではありません。"
   }
 
   # us-east-1 は aws の partition の region（repository-wide/ADR-0208 決定5）。ほかの partition の instance は、頁の集合は同じで、
