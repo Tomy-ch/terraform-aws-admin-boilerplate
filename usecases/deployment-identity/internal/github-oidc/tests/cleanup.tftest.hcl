@@ -59,6 +59,11 @@ run "cleanup_role_in_sandbox" {
     error_message = "掃除の role の文が、決定24 の並びになっていません。"
   }
 
+  assert {
+    condition     = [for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st if st.Sid == "DenyPathIam"] == [{ Sid = "DenyPathIam", Effect = "Deny", NotAction = "iam:GetRole", Resource = ["arn:aws:iam::111111111111:role/*/*", "arn:aws:iam::111111111111:policy/*/*"] }]
+    error_message = "掃除の role の path つきの IAM の Deny が、role/*/*・policy/*/* への iam:GetRole のほかを条件なしで拒む文ではありません。"
+  }
+
   # 作らず、鍵と IAM を管理しない（ADR-0602 決定13）。Allow の Action はこの一覧に閉じる。
   assert {
     condition = length(setsubtract(toset(flatten([for st in jsondecode(aws_iam_role_policy.this["cleanup"].policy).Statement : st.Action if st.Effect == "Allow"])), toset([

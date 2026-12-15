@@ -1365,4 +1365,10 @@ test_violation_cleanup_path_iam_denial if {
 	fixture.has(sprintf("[PLAN-CLEAN-01] %s: 掃除の role で、inline policy に、決定24 の Deny（Action []、NotAction [\"iam:getrole\"]", [policy_address]), messages_for(input_with(without(valid, "DenyPathIam"))))
 	x := {"Sid": "DenyKeyCreateOutsideRegion", "Effect": "Deny", "Action": "kms:CreateKey", "Resource": "*", "Condition": {"StringNotEquals": {"aws:RequestedRegion": ["ap-northeast-1", "us-east-1"]}}}
 	fixture.has(cleanup_closed_set_message("Sid DenyKeyCreateOutsideRegion"), messages_for(input_with(array.concat(valid, [x]))))
+	every y in [
+		object.union(path_iam_denial, {"NotAction": ["iam:DeleteRole", "iam:GetRole"]}),
+		object.union(path_iam_denial, {"Resource": "arn:aws:iam::111111111111:role/*/*"}),
+	] {
+		fixture.has(cleanup_closed_set_message("Sid DenyPathIam"), messages_for(input_with(replaced(valid, "DenyPathIam", y))))
+	}
 }
