@@ -10,6 +10,11 @@ output "roles" {
   value       = { for k, r in local.env_roles : k => { name = local.all_roles[k].name, environment = r.environment } }
 }
 
+output "trust_policies" {
+  description = "役割ごとの role の信頼条件の文書（JSON）。"
+  value       = { for k, r in local.all_roles : k => r.assume_role_policy }
+}
+
 output "role_policies" {
   description = "役割ごとの inline policy の文書（JSON）。"
   value       = { for k, p in local.all_policies : k => p.policy }

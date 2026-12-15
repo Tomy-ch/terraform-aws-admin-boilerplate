@@ -35,9 +35,18 @@ const (
 )
 
 // codeownerTargets は、code owner の宣言が持たなければならない対象です（ADR-0103 決定14）。
-// 検出の道具とそれが import するパッケージは goTargets が、検出の job を実行する workflow は gateWorkflows が、
-// 本リポジトリ所有の項目が指すソースの所在は宣言が足します。
+// 検出の道具は保護する入口から readMakeDefs と toolsFrom が導き、それが import するパッケージは goTargets が、
+// 検出の job を実行する workflow は gateWorkflows が、本リポジトリ所有の項目が指すソースの所在は宣言が足します。
+// 起動の定義は Makefile と .makefiles/ で覆い、読み込む定義がその外に無いことは outsideFiles が見る。
 var codeownerTargets = []string{
+	makefilePath,
+	makeDefsDir,
+	// 道具のビルド・起動・版と Go module の解決を定めるファイル。
+	"docker-compose.yaml",
+	"docker/tools/Dockerfile",
+	"mise.toml",
+	goModPath,
+	"scripts/go.sum",
 	"conftest/hcl/",
 	".makefiles/terraform/infra-code.mk",
 	".makefiles/terraform/hcl-input.mk",
@@ -45,9 +54,6 @@ var codeownerTargets = []string{
 	".github/settings/rulesets/",
 	".github/CODEOWNERS",
 }
-
-// detectionTools は、検出の検査を実装する Go のパッケージのディレクトリです。
-var detectionTools = []string{"scripts/infra-code-gate", "scripts/hcl-input", "scripts/hcl-tally", "scripts/tf-job-lint"}
 
 const goModPath = "scripts/go.mod"
 
@@ -155,7 +161,19 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	goDirs, err := goTargets(repo, detectionTools)
+	defs, err := readMakeDefs(repo)
+	if err != nil {
+		return err
+	}
+	tools, err := defs.toolsFrom(protectedEntries)
+	if err != nil {
+		return err
+	}
+	for _, f := range defs.outsideFiles() {
+		findings = append(findings, lintreport.Finding{File: *codeownersPath, Line: 1, Message: fmt.Sprintf(
+			"%s は Makefile と %s の外の make の定義で、code owner の宣言に覆われません（ADR-0103 決定14）", f, makeDefsDir)})
+	}
+	goDirs, err := goTargets(repo, toolDirs(tools))
 	if err != nil {
 		return err
 	}
@@ -167,6 +185,7 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	}
 	findings = append(findings, missing...)
 	findings = append(findings, checkCodeowners(*codeownersPath, rules, targets)...)
+	findings = append(findings, checkCovered(*codeownersPath, rules, defs.files)...)
 	if err := report(out, "decl", findings); err != nil {
 		return err
 	}
@@ -715,6 +734,27 @@ func checkCodeowners(file string, rules []ownerRule, targets []string) []lintrep
 			findings = append(findings, lintreport.Finding{File: file, Line: last.line, Message: fmt.Sprintf("%s に最後に当たる行が %s です。対象そのものの行を最後に置いてください", target, last.pattern)})
 		case len(last.owners) == 0:
 			findings = append(findings, lintreport.Finding{File: file, Line: last.line, Message: target + " の行に所有者がありません"})
+		}
+	}
+	return findings
+}
+
+// checkCovered は、各ファイルに最後に当たる行が在り、所有者を持つことを検査します。読み込む make の定義は Makefile と
+// .makefiles/ の行で覆うので、対象そのものの行は求めない。後ろの所有者の無い行が覆いを外す形を落とす。
+func checkCovered(file string, rules []ownerRule, files []string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, f := range files {
+		var last *ownerRule
+		for i := range rules {
+			if codeownersMatch(rules[i].pattern, f) {
+				last = &rules[i]
+			}
+		}
+		switch {
+		case last == nil:
+			findings = append(findings, lintreport.Finding{File: file, Line: 1, Message: f + " に当たる行がありません（ADR-0103 決定14）"})
+		case len(last.owners) == 0:
+			findings = append(findings, lintreport.Finding{File: file, Line: last.line, Message: fmt.Sprintf("%s に最後に当たる行 %s に所有者がありません（ADR-0103 決定14）", f, last.pattern)})
 		}
 	}
 	return findings

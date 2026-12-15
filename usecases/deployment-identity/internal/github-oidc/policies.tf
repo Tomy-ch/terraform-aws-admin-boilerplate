@@ -358,6 +358,10 @@ locals {
     "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule-group/${n.schedule}",
     "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule/${n.schedule}/${n.schedule}",
   ]])
+  # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される。Resource は常駐の group の中に限る。
+  # -ci-apply-workload が長さの上限に近いので、この文は -ci-apply-workload-3 に置く（決定17）。
+  workload_group_schedule_statement = { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.workload_group_schedule_arns }
+  workload_group_schedule_arns      = [for n in local.ops_regional_names : "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule/${n.schedule}/*"]
   workload_key_conditions = {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
@@ -1991,7 +1995,8 @@ locals {
   ops_notification_replica_name          = "${local.replica_name_prefix["ops-notification"]}ops"
   ops_notification_replica_east_suffix   = "us-east-1:${data.aws_caller_identity.current.account_id}"
   ops_notification_replica_east          = data.aws_partition.current.partition == "aws"
-  ops_notification_replica_list_regions  = { StringEquals = { "aws:RequestedRegion" = distinct(concat([data.aws_region.current.region], local.ops_notification_replica_east ? ["us-east-1"] : [])) } }
+  ops_notification_replica_regions       = distinct(concat([data.aws_region.current.region], local.ops_notification_replica_east ? ["us-east-1"] : []))
+  ops_notification_replica_list_regions  = { StringEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } }
   ops_notification_replica_east_key_arn  = "arn:${data.aws_partition.current.partition}:kms:${local.ops_notification_replica_east_suffix}:key/*"
   ops_notification_replica_heartbeat_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-heartbeat"
   ops_notification_replica_chat_role_arn = "${local.iam_arn_prefix}:role/${local.ops_notification_replica_name}-chat"
@@ -2014,6 +2019,12 @@ locals {
   ops_notification_replica_schedule_arns = [for i, arn in [
     "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/${local.ops_notification_replica_name}-heartbeat",
     "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/${local.ops_notification_replica_name}-us-east-1",
+  ] : arn if i == 0 || local.ops_notification_replica_east]
+  # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可され、その評価の resource は文字どおり
+  # schedule/<group>/* である。group の資源の tag の対を必須にする（決定23 の Scheduler の項）。
+  ops_notification_replica_group_schedule_arns = [for i, arn in [
+    "arn:${data.aws_partition.current.partition}:scheduler:${local.regional_arn_suffix}:schedule/${local.ops_notification_replica_name}-heartbeat/*",
+    "arn:${data.aws_partition.current.partition}:scheduler:${local.ops_notification_replica_east_suffix}:schedule/${local.ops_notification_replica_name}-us-east-1/*",
   ] : arn if i == 0 || local.ops_notification_replica_east]
   ops_notification_replica_boundary_condition = { StringEquals = { "iam:PermissionsBoundary" = local.integration_boundary_arn } }
   ops_notification_replica_request_condition = {
@@ -2067,6 +2078,7 @@ locals {
         Resource  = local.ops_notification_replica_schedule_arns
         Condition = local.replica_key_tag_condition["ops-notification"]
       },
+      { Sid = "DeleteOpsReplicaGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.ops_notification_replica_group_schedule_arns, Condition = local.replica_key_tag_condition["ops-notification"] },
       { Sid = "SchedulerListScheduleGroups", Effect = "Allow", Action = "scheduler:ListScheduleGroups", Resource = "*", Condition = local.ops_notification_replica_list_regions },
       { Sid = "SchedulerListSchedules", Effect = "Allow", Action = "scheduler:ListSchedules", Resource = "*", Condition = local.ops_notification_replica_list_regions },
     ],
@@ -2557,6 +2569,9 @@ locals {
     { Sid = "ReadEastKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.ops_notification_replica_east_key_arn },
   ] : []
   integration_only_deny_statements = [
+    # 鍵を作れるのは、検証の role が鍵を管理できる region（provider の region と、ops-notification の東部）に限る。
+    { Sid = "DenyKeyCreateOutsideRegion", Effect = "Deny", Action = "kms:CreateKey", Resource = "*", Condition = { StringNotEquals = { "aws:RequestedRegion" = local.ops_notification_replica_regions } } },
+    local.path_iam_deny_statement,
     { Sid = "DenyCustomBusRules", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:events:*:${data.aws_caller_identity.current.account_id}:rule/*/*" },
   ]
   integration_common_statements = concat(local.resident_deny_statements, [
@@ -2581,7 +2596,10 @@ locals {
     local.lockout_bypass_deny_statement,
     { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
   ])
-  cleanup_common_statements = concat(local.resident_deny_statements, [
+  # 複製の IAM の Resource の * は / にも当たり、DenyResidentIam の当たらない path つきの role と policy に届く。path つきの IAM への
+  # 要求は iam:GetRole（検証の role は Chatbot の service-linked role を読む）のほかを拒む。Config の検証の role は service-linked role を作るので、置かない。
+  path_iam_deny_statement = { Sid = "DenyPathIam", Effect = "Deny", NotAction = "iam:GetRole", Resource = ["${local.iam_arn_prefix}:role/*/*", "${local.iam_arn_prefix}:policy/*/*"] }
+  cleanup_common_statements = concat(local.resident_deny_statements, [local.path_iam_deny_statement], [
     { Sid = "ListAllMyBuckets", Effect = "Allow", Action = "s3:ListAllMyBuckets", Resource = "*" },
     { Sid = "ReadKeys", Effect = "Allow", Action = ["kms:DescribeKey", "kms:ListResourceTags"], Resource = local.replica_key_arn },
     { Sid = "ListKeys", Effect = "Allow", Action = "kms:ListKeys", Resource = "*" },
@@ -2598,15 +2616,15 @@ locals {
   integration_sid_order_all = [
     "ListAllMyBuckets", "DenyResidentBuckets",
     "CreateReplicaKeys", "ReadKeys", "ReadEastKeys", "ListKeys", "ListKeyAliases",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass",
-    "IamListRoles", "DenyResidentIam",
+    "DenyResidentKeyChange", "DenyResidentAliasChange", "DenyLockoutSafetyBypass", "DenyKeyCreateOutsideRegion",
+    "IamListRoles", "DenyResidentIam", "DenyPathIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues", "DenyCustomBusRules",
   ]
   cleanup_sid_order = [
     "ListAllMyBuckets", "ReadReplicaBuckets", "RemoveReplicaBuckets", "RemoveReplicaObjects", "DenyResidentBuckets",
     "ReadKeys", "ListKeys", "ListKeyAliases", "ScheduleReplicaKeyDeletion", "DeleteReplicaAliases", "DeleteReplicaAliasesOfKeys",
-    "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam",
+    "DenyResidentKeyChange", "DenyResidentAliasChange", "RemoveReplicaRoles", "ReadReplicaRoles", "IamListRoles", "DenyResidentIam", "DenyPathIam",
     "DenyResidentLogs", "DenyResidentAlarms", "DenyResidentTrails", "DenyResidentTopics", "DenyForeignEc2Change", "DenyResidentRepositories",
     "DenyResidentSchedules", "DenyResidentChatConfigurations", "DenyResidentEventRules", "DenyResidentQueues",
     "DescribeRegions", "ListAccountAliases", "DescribeOrganization",
