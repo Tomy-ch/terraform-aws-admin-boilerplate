@@ -11,21 +11,29 @@ test_RT106_allow_one_unconditional_call if {
 }
 
 test_RT106_allow_renamed_call if {
-	count(rt106("RT106_allow_renamed_call")) == 0
+	count(denies(fx("RT106_allow_renamed_call"))) == 0
 }
 
 test_RT106_allow_equivalent_relative_source if {
-	count(rt106("RT106_allow_equivalent_relative_source")) == 0
+	count(denies(fx("RT106_allow_equivalent_relative_source"))) == 0
 }
 
 test_RT106_allow_call_in_other_file if {
-	count(rt106("RT106_allow_call_in_other_file")) == 0
+	count(denies(fx("RT106_allow_call_in_other_file"))) == 0
 }
 
 test_RT106_allow_excepted_root if {
 	doc := fx("RT106_allow_excepted_root")
 	msgs := denies_with(doc, listed_of(doc), counts_of(doc), with_required({"w": {"except": ["other"]}}))
-	count(with_id(msgs, "RT106")) == 0
+	count(msgs) == 0
+}
+
+test_RT106_allow_meta_arguments_on_unrelated_call if {
+	count(denies(fx("RT106_allow_meta_arguments_on_unrelated_call"))) == 0
+}
+
+test_RT106_allow_one_visible_call_with_hidden_duplicate if {
+	count(rt106("RT106_allow_one_visible_call_with_hidden_duplicate")) == 0
 }
 
 test_RT106_deny_unexcepted_root_without_call if {
@@ -61,6 +69,27 @@ test_RT106_deny_for_each_empty if {
 	rt106("RT106_deny_for_each_empty") == {"RT106 [求める呼び出し] env/mem/main.tf の module.w が usecases/w を for_each つきで呼びます。評価の後に0個になりうるので、無条件に呼ぶ"}
 }
 
+test_RT106_deny_count_one if {
+	rt106("RT106_deny_count_one") == {"RT106 [求める呼び出し] env/mem/main.tf の module.w が usecases/w を count つきで呼びます。評価の後に0個になりうるので、無条件に呼ぶ"}
+}
+
+test_RT106_deny_nonempty_for_each if {
+	rt106("RT106_deny_nonempty_for_each") == {"RT106 [求める呼び出し] env/mem/main.tf の module.w が usecases/w を for_each つきで呼びます。評価の後に0個になりうるので、無条件に呼ぶ"}
+}
+
+test_RT106_deny_no_workload_root if {
+	rt106("RT106_deny_no_workload_root") == {"RT106 [求める呼び出し] required_callers.w が見る workload root が0件です（except がすべてを外しているか、workload root が無い）"}
+}
+
+test_terraform_ignored_hidden_backup_and_lock_names if {
+	every n in [".a.tf", "a.tf~", "#a.tf#"] {
+		terraform_ignored(n)
+	}
+	every n in ["a.tf", "a#.tf", "#a.tf"] {
+		not terraform_ignored(n)
+	}
+}
+
 test_RT106_deny_every_root_excepted if {
 	msgs := with_id(denies_decl(with_required({"w": {"except": ["mem"]}})), "RT106")
 	msgs == {"RT106 [求める呼び出し] required_callers.w が見る workload root が0件です（except がすべてを外しているか、workload root が無い）"}
@@ -86,8 +115,7 @@ test_RT001_deny_required_callers_empty if {
 
 test_RT001_deny_required_callers_except_shapes if {
 	every v in [[], {}, {"except": "mem"}, {"except": ["mem", "mem"]}, {"except": ["Mem/x"]}, {"except": [], "extra": 1}] {
-		some m in with_id(denies_decl(with_required({"w": v})), "RT001")
-		contains(m, "required_callers.w が、except")
+		with_id(denies_decl(with_required({"w": v})), "RT001") == {"RT001 [宣言の形] required_callers.w が、except（重複の無い env の名前の配列）だけを持つオブジェクトではありません"}
 	}
 }
 
@@ -99,8 +127,7 @@ test_RT001_deny_required_callers_and_usecases if {
 test_RT001_deny_required_callers_against_workload_bound if {
 	doc := fx("RT106_allow_excepted_root")
 	msgs := with_id(denies_with(doc, listed_of(doc), counts_of(doc), fixture_decl), "RT001")
-	some m in msgs
-	contains(m, "required_callers.w が env/other を求めますが、workload_bound は w を env/mem だけに縛ります")
+	msgs == {"RT001 [宣言の形] required_callers.w が env/other を求めますが、workload_bound は w を env/mem だけに縛ります（except に足すか、どちらかの宣言を直す）"}
 }
 
 test_RT001_allow_required_callers_excepting_other_than_bound if {
@@ -112,11 +139,9 @@ test_RT001_allow_required_callers_excepting_other_than_bound if {
 # --- RT004（required_callers） ---
 
 test_RT004_deny_required_callers_usecase_missing if {
-	some m in with_id(denies_decl(with_required({"w": {"except": []}, "typo": {"except": []}})), "RT004")
-	contains(m, "required_callers.typo を宣言していますが、usecases/typo に .tf がありません")
+	with_id(denies_decl(with_required({"w": {"except": []}, "typo": {"except": []}})), "RT004") == {"RT004 [宣言が実体を指さない] required_callers.typo を宣言していますが、usecases/typo に .tf がありません"}
 }
 
 test_RT004_deny_required_callers_except_root_missing if {
-	some m in with_id(denies_decl(with_required({"w": {"except": ["gone"]}})), "RT004")
-	contains(m, "required_callers.w.except の gone の workload root（env/gone）に .tf がありません")
+	with_id(denies_decl(with_required({"w": {"except": ["gone"]}})), "RT004") == {"RT004 [宣言が実体を指さない] required_callers.w.except の gone の workload root（env/gone）に .tf がありません"}
 }
