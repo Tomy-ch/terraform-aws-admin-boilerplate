@@ -1104,6 +1104,7 @@ func Test_stderrDetail(t *testing.T) {
 		"gh は gh: の行の末尾の状態だけを出す":       {"gh", "gh: Not Found (HTTP 404)\n", publicdiag.Prefix + "status=404; masked=1"},
 		"gh の行の途中の状態は取らない":             {"gh", "gh: upstream (HTTP 404) failed\n", publicdiag.Prefix + "masked=1"},
 		"最後の行でない gh: の行の状態は取らない":       {"gh", "gh: detail (HTTP 404)\ncontinued (HTTP 502)\n", publicdiag.Prefix + "masked=1"},
+		"CR で上書きした前の gh: の行と結ばない":      {"gh", "gh: retrying\rproxy error (HTTP 502)\n", publicdiag.Prefix + "masked=1"},
 		"最後の gh: の行の状態を取る":             {"gh", "note (HTTP 500)\ngh: Not Found (HTTP 404)\r\n", publicdiag.Prefix + "status=404; masked=1"},
 		"gh の状態が無ければ数えるだけ":             {"gh", "gh: could not connect\n", publicdiag.Prefix + "masked=1"},
 		"gh の状態が文法に当たらなければ、それも数える":     {"gh", "gh: odd (HTTP 999)\n", publicdiag.Prefix + "masked=2"},
