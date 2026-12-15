@@ -35,9 +35,12 @@ const (
 )
 
 // codeownerTargets は、code owner の宣言が持たなければならない対象です（ADR-0103 決定14）。
-// 検出の道具とそれが import するパッケージは goTargets が、検出の job を実行する workflow は gateWorkflows が、
-// 本リポジトリ所有の項目が指すソースの所在は宣言が足します。
+// 検出の道具は保護する入口から readMakeDefs と toolsFrom が導き、それが import するパッケージは goTargets が、
+// 検出の job を実行する workflow は gateWorkflows が、本リポジトリ所有の項目が指すソースの所在は宣言が足します。
+// 起動の定義は Makefile と .makefiles/ で覆い、読み込む定義がその外に無いことは outsideFiles が見る。
 var codeownerTargets = []string{
+	makefilePath,
+	makeDefsDir,
 	"conftest/hcl/",
 	".makefiles/terraform/infra-code.mk",
 	".makefiles/terraform/hcl-input.mk",
@@ -45,9 +48,6 @@ var codeownerTargets = []string{
 	".github/settings/rulesets/",
 	".github/CODEOWNERS",
 }
-
-// detectionTools は、検出の検査を実装する Go のパッケージのディレクトリです。
-var detectionTools = []string{"scripts/infra-code-gate", "scripts/hcl-input", "scripts/hcl-tally", "scripts/tf-job-lint"}
 
 const goModPath = "scripts/go.mod"
 
@@ -155,7 +155,19 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	goDirs, err := goTargets(repo, detectionTools)
+	defs, err := readMakeDefs(repo)
+	if err != nil {
+		return err
+	}
+	tools, err := defs.toolsFrom(protectedEntries)
+	if err != nil {
+		return err
+	}
+	for _, f := range defs.outsideFiles() {
+		findings = append(findings, lintreport.Finding{File: *codeownersPath, Line: 1, Message: fmt.Sprintf(
+			"%s は Makefile と %s の外の make の定義で、code owner の宣言に覆われません（ADR-0103 決定14）", f, makeDefsDir)})
+	}
+	goDirs, err := goTargets(repo, toolDirs(tools))
 	if err != nil {
 		return err
 	}

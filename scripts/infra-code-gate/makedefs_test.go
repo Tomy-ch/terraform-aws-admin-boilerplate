@@ -1,0 +1,168 @@
+package main
+
+import (
+	"path/filepath"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+// makeRepo は、files（repo からの path → 本文）を置いた repo を建てます。
+func makeRepo(t *testing.T, files map[string]string) string {
+	t.Helper()
+	repo := t.TempDir()
+	for name, body := range files {
+		writeFile(t, filepath.Join(repo, name), body)
+	}
+	return repo
+}
+
+func Test_readMakeDefs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("include を辿って target・変数・define を読み、同じファイルの2度目の include は循環にしない", func(t *testing.T) {
+		t.Parallel()
+
+		repo := makeRepo(t, map[string]string{
+			"Makefile": "include .makefiles/a.mk .makefiles/b.mk\n-include .makefiles/c.mk\n",
+			".makefiles/a.mk": "include .makefiles/shared.mk\n" +
+				"override define BODY\n\t@$(call RUN_SCRIPT,x,)\nendef\n" +
+				"V := one \\\n  two\n" +
+				"ifeq ($(M),host)\nG :=\nelse\nG := box\nendif\n",
+			".makefiles/b.mk":      "include .makefiles/shared.mk\nt u: p q # 説明\n\techo 1\n.PHONY: t\nt: V2 = x\nt: r ; echo 2\n",
+			".makefiles/c.mk":      "",
+			".makefiles/shared.mk": "S = 1\n",
+		})
+		d, err := readMakeDefs(repo)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"Makefile", ".makefiles/a.mk", ".makefiles/shared.mk", ".makefiles/b.mk", ".makefiles/c.mk"}, d.files)
+		assert.Equal(t, []string{"\t@$(call RUN_SCRIPT,x,)"}, d.vars["BODY"])
+		assert.Equal(t, []string{" one    two"}, d.vars["V"])
+		assert.Equal(t, []string{"", " box"}, d.vars["G"], "条件の両側の値を持つ")
+		assert.Equal(t, []string{"p", "q", "r"}, d.rules["t"].prereqs)
+		assert.Equal(t, []string{"\techo 1", " echo 2"}, d.rules["t"].recipe)
+		assert.Equal(t, []string{"p", "q"}, d.rules["u"].prereqs)
+		assert.NotContains(t, d.rules, ".PHONY")
+		assert.NotContains(t, d.vars, "V2", "target ごとの変数は読まない")
+	})
+
+	for name, files := range map[string]map[string]string{
+		"Makefile が無い":        {"x.mk": ""},
+		"include の先が無い":       {"Makefile": "include .makefiles/missing.mk\n"},
+		"include の先が変数を含む":    {"Makefile": "include $(D)/a.mk\n", "$(D)/a.mk": ""},
+		"include の先が glob":    {"Makefile": "include .makefiles/*.mk\n", ".makefiles/*.mk": ""},
+		"include の先がリポジトリの外":  {"Makefile": "include ../outside.mk\n", "../outside.mk": ""},
+		"include の先が絶対の path": {"Makefile": "include /etc/outside.mk\n"},
+		"include が循環する":       {"Makefile": "include .makefiles/a.mk\n", ".makefiles/a.mk": "include Makefile\n"},
+		"define に endef が無い":  {"Makefile": "define X\n\tbody\n"},
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+			_, err := readMakeDefs(makeRepo(t, files))
+			require.ErrorIs(t, err, errMakeDefs)
+		})
+	}
+}
+
+func Test_makeDefs_readFile(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読み込みの途中のファイルを再び読めば循環として落とす", func(t *testing.T) {
+		t.Parallel()
+
+		repo := makeRepo(t, map[string]string{"a.mk": "x:\n"})
+		d := &makeDefs{rules: map[string]*makeRule{}, vars: map[string][]string{}}
+		require.ErrorIs(t, d.readFile(repo, "a.mk", []string{"Makefile", "a.mk"}), errMakeDefs)
+		require.NoError(t, d.readFile(repo, "a.mk", []string{"Makefile"}))
+		assert.Contains(t, d.rules, "x")
+	})
+}
+
+func Test_joinContinuations(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行末の \\ で続く行を繋ぎ、最後の行が \\ で終われば残りも返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"a  b", "c", "d "}, joinContinuations([]string{`a \`, "b", "c", `d\`}))
+	})
+}
+
+func Test_stripComment(t *testing.T) {
+	t.Parallel()
+
+	t.Run("# から後ろを外し、\\# は外さない", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "a ", stripComment("a # b"))
+		assert.Equal(t, `a \# b `, stripComment(`a \# b # c`))
+		assert.Equal(t, "", stripComment("# x"))
+	})
+}
+
+func Test_makeDefs_toolsFrom(t *testing.T) {
+	t.Parallel()
+
+	files := map[string]string{
+		"Makefile": "include .makefiles/a.mk\n",
+		".makefiles/a.mk": "TOOL_BIN = $(call COMPOSE,x)\nCOMPOSE = sh -c '$(1)'\n" +
+			"define STEP\n\t@$(call RUN_SCRIPT_HOST,step-tool,a)\n\t$(MAKE) --no-print-directory -j2 sub V=1\nendef\n" +
+			"WRAP = $(STEP)\n" +
+			"entry: pre\n\t$(WRAP)\n\t$(TOOL_BIN) run\n" +
+			"pre: missing-file\n\t@$(call RUN_SCRIPT,pre-tool,x)\n" +
+			"sub:\n\t@$(call BUILD_SCRIPT_HOST,sub-tool)\n" +
+			"other:\n\t@$(call RUN_SCRIPT,unreached,x)\n",
+	}
+
+	t.Run("前提・変数・call・$(MAKE) の target を辿り、道具を昇順で返す。辿らない target の道具は含めない", func(t *testing.T) {
+		t.Parallel()
+
+		d, err := readMakeDefs(makeRepo(t, files))
+		require.NoError(t, err)
+		tools, err := d.toolsFrom([]string{"entry"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"pre-tool", "step-tool", "sub-tool"}, tools)
+	})
+
+	for name, body := range map[string]string{
+		// どの例も、ほかの点では道具を1つ起動する（道具が0件の誤りと見分ける）。
+		"入口の target が無い":       "entry:\n\t@$(call RUN_SCRIPT,t,)\n",
+		"道具の名前が変数":             "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call RUN_SCRIPT,$(T),)\n",
+		"定義の無い call":           "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call UNKNOWN,t)\n",
+		"$(MAKE) の target が変数": "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(MAKE) $(T)\n",
+		"道具が1つも無い":             "entry:\n\techo ok\n",
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+
+			d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": body}))
+			require.NoError(t, err)
+			entries := []string{"entry"}
+			if name == "入口の target が無い" {
+				entries = append(entries, "missing")
+			}
+			_, err = d.toolsFrom(entries)
+			require.ErrorIs(t, err, errMakeDefs)
+		})
+	}
+}
+
+func Test_makeDefs_outsideFiles(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Makefile と .makefiles/ の下のほかに読み込んだ定義を返す", func(t *testing.T) {
+		t.Parallel()
+
+		d := &makeDefs{files: []string{"Makefile", ".makefiles/a.mk", "other/b.mk", ".makefilesx/c.mk"}}
+		assert.Equal(t, []string{"other/b.mk", ".makefilesx/c.mk"}, d.outsideFiles())
+		assert.Empty(t, (&makeDefs{files: []string{"Makefile"}}).outsideFiles())
+	})
+}
+
+func Test_toolDirs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("道具の名前を scripts/ からのディレクトリにする", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"scripts/a", "scripts/b-c"}, toolDirs([]string{"a", "b-c"}))
+	})
+}
