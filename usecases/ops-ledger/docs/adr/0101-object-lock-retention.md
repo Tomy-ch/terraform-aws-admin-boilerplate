@@ -15,7 +15,7 @@ ops-migrate の記録は、書いた後に誰も書き直せず消せないこ�
 2. 既定の保持は、env が log-archive なら COMPLIANCE で入力 `retention_days` の日数、sandbox なら GOVERNANCE の1日とする。
 3. `retention_days` は 365 以上 3653 以下の整数とする。log-archive の値は、audit-evidence の保管庫と同じ 365 から始める。COMPLIANCE の保持は延ばせても縮められないので、短い側から入る。
 4. lifecycle は、現在の版を失効させない。非現在の版を1日で失効させ、失効した delete marker を消すだけにする。保持の日数を縮めた後に、lifecycle が保持の中の key に delete marker を置くと、同じ key への条件付きの書き込みがまた通り、記録を書き換えたのと同じになるからである。記録は小さく、保管の費用は小さい（見込み：1件の object は manifest でも数 KB、意図と結果は1 KB 前後で、1回の移行は行の数の2倍と数件の object になる。月に10回・1回10行で、年に数千件・数 MB の水準である。推測で、実際の件数は記録の Bucket の一覧で測る）。
-5. 保持の日数を過ぎた記録を消すときは、Bucket Policy の削除の拒否を外す変更を Git で入れ、Object Lock の保持の後に、人が消す。lifecycle では消さない。
+5. 保持の日数を過ぎた記録を消すときは、Bucket Policy の版の削除（`s3:DeleteObjectVersion`）の拒否を外す変更を Git で入れ、保持の過ぎた版だけを版 ID を名指して、人が消す。版 ID の無い削除（`s3:DeleteObject`）の拒否は外さない（保持の中の key に delete marker が置けると、同じ key がまた書ける）。lifecycle では消さない。
 6. sandbox だけ、destroy で object を消す（`force_destroy`）。
 
 ## 検討した代替案

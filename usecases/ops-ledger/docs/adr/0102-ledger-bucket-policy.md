@@ -18,10 +18,10 @@
    - object と版の削除
    - 保持と legal hold の変更、governance の保持の迂回
    - 書き込みで保持か legal hold を指定すること
-   - 記録の鍵の SSE-KMS でない書き込み（header を省けば、Bucket の既定の暗号化が記録の鍵で暗号化する）
+   - 記録の鍵を名指さない SSE-KMS の書き込みと、SSE-KMS でない書き込み（header を省けば、Bucket の既定の暗号化が記録の鍵で暗号化する。`aws:kms` を指定して鍵を省くと、AWS managed key で暗号化される）
    - 複製の書き込み
 2. 入力 `writers` の env ごとに、その env の role が、key の接頭辞 `<env>/` の外へ書くことを Deny で拒む。同じアカウントの role にも効かせるため、Allow でなく Deny で限る。
-3. 入力 `writers` は、env ごとに plan の role と apply の role を分けて受ける（repository-wide/ADR-0606 (out-of-band-aws-operations) 決定12）。plan の role には、実行 ID の manifest（`<env>/<実行 ID>/manifest.json`）だけへの `s3:PutObject` を許し、その外への書き込みを Deny で拒む。apply の role（CI の apply の role と、手元の経路の break-glass の role。同 決定19）には、`<env>/` の下への `s3:PutObject` を許す。入力 `readers` の env ごとに、その env の role に `<env>/` の下の一覧と読み取りを許す。1つの role を、plan と apply の両方、2つの env、書き手と読み手の両方に置かない。
+3. 入力 `writers` は、env ごとに plan の role と apply の role を分けて受ける（repository-wide/ADR-0606 (out-of-band-aws-operations) 決定12）。plan の role には、実行 ID の manifest（`<env>/<実行 ID>/manifest.json`）だけへの `s3:PutObject` を許し、その外への書き込みを Deny で拒む。Bucket Policy は実行 ID を知らないので、`<env>/*/manifest.json`（`*` は `/` もまたぐ）で限り、その実行 ID の key への限定は、plan の role の IAM policy が持つ。apply の role（CI の apply の role と、手元の経路の break-glass の role。同 決定19）には、`<env>/` の下への `s3:PutObject` を許す。入力 `readers` の env ごとに、その env の role に `<env>/` の下の一覧と読み取りを許す。1つの role を、plan と apply の両方、2つの env、書き手と読み手の両方に置かない。
 4. 書き手は ops-migrate の role だけとし、AWS のサービスと人の主体に書き込みを許さない。
 5. `writers` と `readers` は IAM role の ARN の完全一致（path を持ってよい）で受け、ワイルドカード・root・user を受けない。
 6. Bucket と鍵と配送の設定を、log-archive の CI の apply の role の外から変えさせない統制（audit-evidence/ADR-0105 (vault-config-changed-only-by-ci-apply) と同じ形）は、このユースケースを env から呼ぶ変更で決める。
