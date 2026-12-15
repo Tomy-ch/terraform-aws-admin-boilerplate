@@ -1084,45 +1084,56 @@ func Test_api_sameRepo(t *testing.T) {
 func Test_sameHostRedirect(t *testing.T) {
 	t.Parallel()
 
-	req := func(u string) *http.Request {
-		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)
-		if err != nil {
-			panic(err)
-		}
-		return r
+	// 本番の読み手が設定する CheckRedirect も、同じ表で照らす（制限の一部だけを持つ関数への差し替えを落とす）。
+	checks := map[string]func(*http.Request, []*http.Request) error{
+		"sameHostRedirect":              sameHostRedirect,
+		"newHTTPGetter の CheckRedirect": newHTTPGetter("tok", time.Now().Add(time.Minute)).client.CheckRedirect,
 	}
-	first := req("https://api.test/repos/o/old")
-	t.Run("同じ scheme と host なら追う", func(t *testing.T) {
-		t.Parallel()
-		require.NoError(t, sameHostRedirect(req("https://api.test/repositories/7"), []*http.Request{first}))
-	})
-	cases := map[string]struct {
-		next string
-		via  int
-	}{
-		"別の host なら errAPI":   {next: "https://evil.test/repositories/7", via: 1},
-		"別の scheme なら errAPI": {next: "http://api.test/repositories/7", via: 1},
-		"別の port なら errAPI":   {next: "https://api.test:8443/repositories/7", via: 1},
-		"転送が上限に達したら errAPI":   {next: "https://api.test/repositories/7", via: 10},
-	}
-	for name, c := range cases {
-		t.Run(name, func(t *testing.T) {
+	for checkName, check := range checks {
+		t.Run(checkName, func(t *testing.T) {
 			t.Parallel()
-			via := make([]*http.Request, c.via)
-			for i := range via {
-				via[i] = first
+			require.NotNil(t, check)
+			req := func(u string) *http.Request {
+				r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)
+				if err != nil {
+					panic(err)
+				}
+				return r
 			}
-			require.ErrorIs(t, sameHostRedirect(req(c.next), via), errAPI)
+			first := req("https://api.test/repos/o/old")
+			t.Run("同じ scheme と host なら追う", func(t *testing.T) {
+				t.Parallel()
+				require.NoError(t, check(req("https://api.test/repositories/7"), []*http.Request{first}))
+			})
+			cases := map[string]struct {
+				next string
+				via  int
+			}{
+				"別の host なら errAPI":   {next: "https://evil.test/repositories/7", via: 1},
+				"別の scheme なら errAPI": {next: "http://api.test/repositories/7", via: 1},
+				"別の port なら errAPI":   {next: "https://api.test:8443/repositories/7", via: 1},
+				"転送が上限に達したら errAPI":   {next: "https://api.test/repositories/7", via: 10},
+			}
+			for name, c := range cases {
+				t.Run(name, func(t *testing.T) {
+					t.Parallel()
+					via := make([]*http.Request, c.via)
+					for i := range via {
+						via[i] = first
+					}
+					require.ErrorIs(t, check(req(c.next), via), errAPI)
+				})
+			}
+			t.Run("上限の1つ手前なら追う", func(t *testing.T) {
+				t.Parallel()
+				via := make([]*http.Request, 9)
+				for i := range via {
+					via[i] = first
+				}
+				require.NoError(t, check(req("https://api.test/repositories/7"), via))
+			})
 		})
 	}
-	t.Run("上限の1つ手前なら追う", func(t *testing.T) {
-		t.Parallel()
-		via := make([]*http.Request, 9)
-		for i := range via {
-			via[i] = first
-		}
-		require.NoError(t, sameHostRedirect(req("https://api.test/repositories/7"), via))
-	})
 }
 
 func Test_sourceJobs(t *testing.T) {
