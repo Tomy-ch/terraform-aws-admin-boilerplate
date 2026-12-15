@@ -1271,10 +1271,13 @@ terraform を実行する job、workflow の行に現れない入口の呼び出
 resource を外すときは、宛先の許可を2段で外す。削除の apply も、state に残る resource を読み直して消すために、その型の宛先を呼ぶ
 （Terraform の削除の動きからの推定で、確かめた run は無い）。
 
-1. module の呼び出しと、どの root も使わなくなった `type`（とその宛先）を外す。job の class と `extra` は外さない
-   —— `egress-check` が同じ変更での削除を求めるのは `type` の宣言とその宛先であって、job の許可ではない。
-2. その変更を、その root を apply するすべての env（sandbox を含む）へ昇格し、削除の apply が成功したことを確かめる。
-3. その後の変更で、使われなくなった class と `extra` を job から外す。
+1. module の呼び出しと、どの root も使わなくなった `type`（とその宛先）を外す。引き続き使う `type` でも、どの root も
+   呼ばなくなった region の宛先は `type` の宣言から外す。job の class と `extra` は外さない —— `egress-check` が
+   同じ変更での削除を求めるのは `type` の宣言とその宛先であって、job の許可ではない。
+2. その変更を、その root を apply する各デプロイブランチへ昇格し、各 env のその root で削除の apply が成功したことを
+   確かめる。sandbox は、昇格の PR が同じ head を sandbox へ apply した成功を確かめる。
+3. その後の変更で、使われなくなった class と `extra` を job から外す。class を引き続き使う job が在るときは、その
+   class の `hosts` から、それを使うどの job も要らなくなった宛先だけを外す。
 
 1 と 3 を同じ変更に入れるか、2 の前に 3 を昇格すると、削除の apply は宛先を塞がれて、理由を出さずに時間切れになると
 見込む（確かめた run は無い）。塞がれた宛先は、上と同じく bullfrog の判定の表に現れる。直し方は、外した class か
