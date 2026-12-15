@@ -53,12 +53,23 @@ deny contains msg if {
 	msg := sprintf("[PLAN-TRUST-05] %s: %s の StringEquals のキーが %v と一致しません", [r.document.path, r.document.address, lib.github_required_keys])
 }
 
+# sub だけは、改名の間に同じ ID の新旧2つの名前の値を持てる（deployment-identity/ADR-0101 決定8）。
 deny contains msg if {
 	some r in trusts
 	some s in lib.statements(r.body)
 	some k, v in lib.github_string_equals(s)
-	not lib.github_single_literal(v)
-	msg := sprintf("[PLAN-TRUST-06] %s: %s の %s が1つの値ではないか、ワイルドカード（* ?）を含みます", [r.document.path, r.document.address, k])
+	not trust_value_literal(k, v)
+	msg := sprintf("[PLAN-TRUST-06] %s: %s の %s が1つの値（sub は名前だけが違う2つの値でもよい）ではないか、ワイルドカード（* ?）を含みます", [r.document.path, r.document.address, k])
+}
+
+trust_value_literal(k, v) if {
+	k != sprintf("%s:sub", [lib.github_issuer])
+	lib.github_single_literal(v)
+}
+
+trust_value_literal(k, v) if {
+	k == sprintf("%s:sub", [lib.github_issuer])
+	lib.github_sub_literal(v)
 }
 
 deny contains msg if {
@@ -71,7 +82,7 @@ deny contains msg if {
 deny contains msg if {
 	some r in trusts
 	some s in lib.statements(r.body)
-	not lib.github_sub_consistent(lib.github_string_equals(s))
+	not lib.github_subs_consistent(lib.github_string_equals(s))
 	msg := sprintf("[PLAN-TRUST-08] %s: %s の sub が environment の不変形式でないか、repository_id / repository_owner_id と一致しません", [r.document.path, r.document.address])
 }
 
