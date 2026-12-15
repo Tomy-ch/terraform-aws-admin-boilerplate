@@ -31,13 +31,13 @@ func Test_options_step(t *testing.T) {
 		o    options
 		want string
 	}{
-		"段の入口は入口の名前":                {options{mode: "residue"}, "residue"},
+		"段の入口は入口の名前":                {options{mode: "residue", resident: residentName}, "residue"},
 		"destroy は -expect を続ける":    {options{mode: "destroy", expect: expectNotEmpty}, "destroy-not-empty"},
 		"project は結果を置かない":          {options{mode: "project"}, ""},
 		"verdict は結果を置かない":          {options{mode: "verdict"}, ""},
 		"leftovers-report は結果を置かない": {options{mode: "leftovers-report"}, ""},
-		"leftovers は掃除の照合の結果":       {options{mode: "leftovers"}, leftover.Step},
-		"postcheck は削除の後の照合の結果":     {options{mode: "postcheck"}, leftover.PostcheckStep},
+		"leftovers は掃除の照合の結果":       {options{mode: "leftovers", resident: residentName}, leftover.Step},
+		"postcheck は削除の後の照合の結果":     {options{mode: "postcheck", resident: residentName}, leftover.PostcheckStep},
 		"読めなかった引数は結果を置かない":          {options{}, ""},
 	} {
 		t.Run(name, func(t *testing.T) {
