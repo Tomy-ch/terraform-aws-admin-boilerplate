@@ -204,3 +204,32 @@ run "rejects_boundary_in_another_account" {
 
   expect_failures = [aws_iam_role.this]
 }
+
+run "accepts_no_us_east_1" {
+  command = plan
+
+  variables {
+    us_east_1_name      = null
+    us_east_1_topic_arn = null
+  }
+}
+
+run "rejects_us_east_1_name_without_topic" {
+  command = plan
+
+  variables {
+    us_east_1_topic_arn = null
+  }
+
+  expect_failures = [aws_iam_role_policy.this]
+}
+
+run "rejects_us_east_1_topic_without_name" {
+  command = plan
+
+  variables {
+    us_east_1_name = null
+  }
+
+  expect_failures = [aws_iam_role_policy.this]
+}

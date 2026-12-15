@@ -50,6 +50,7 @@ include .makefiles/terraform/resource-order.mk
 include .makefiles/terraform/layer.mk
 include .makefiles/terraform/root.mk
 include .makefiles/terraform/moved.mk
+include .makefiles/terraform/replica-scope.mk
 include .makefiles/terraform/policy-timeout.mk
 include .makefiles/terraform/policy.mk
 include .makefiles/terraform/check-plan.mk

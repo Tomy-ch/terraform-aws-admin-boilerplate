@@ -42,6 +42,7 @@ locals {
 -- env/mem/main.tf --
 module "renamed" {
   source = "../../usecases/w"
+  notify = false
 }
 
 locals {

@@ -1136,17 +1136,19 @@ func Test_job_leftoversReport_spread(t *testing.T) {
 	}{
 		"置き場が3つの宣言": {spreadDecl, region},
 		"run の region が us-east-1 でも、置き場の決まった種類が別の region に在る宣言": {spreadDecl, east},
-		"置き場は1つだが、run の region でない宣言":                            {eastOnlyDecl, region},
 	} {
-		t.Run(name+"は、前の報告を消し、何も起動せずに replica.ErrPrecondition", func(t *testing.T) {
+		t.Run(name+"で、どれかの置き場の列挙が落ちれば、前の報告を消し、報告を書かない", func(t *testing.T) {
 			t.Parallel()
 
-			h, dir, _, err := report(t, c.decl(t), c.run, nil)
-			require.ErrorIs(t, err, replica.ErrPrecondition)
-			assert.Empty(t, h.aws.Calls)
+			responses := spreadDestroyed(t)
+			responses[topicsKeyIn(east)] = replicatest.CLIFailure("An error occurred (AccessDenied) when calling the ListTopics operation: x")
+
+			h, dir, _, err := report(t, c.decl(t), c.run, responses)
+			require.ErrorIs(t, err, replica.ErrAWS)
+			assert.Contains(t, h.aws.Calls, topicsKeyIn(east))
 
 			_, statErr := os.Stat(filepath.Join(dir, reportFile))
-			require.ErrorIs(t, statErr, os.ErrNotExist, "拒んだ起動は、前の起動の報告を固定の path に残さない")
+			require.ErrorIs(t, statErr, os.ErrNotExist, "落ちた起動は、前の起動の報告を固定の path に残さない")
 		})
 	}
 
@@ -1164,6 +1166,20 @@ func Test_job_leftoversReport_spread(t *testing.T) {
 		return got
 	}
 
+	t.Run("置き場が run の region でない1つでも、その置き場の節で報告する", func(t *testing.T) {
+		t.Parallel()
+
+		_, dir, out, err := report(t, eastOnlyDecl(t), region, map[string]replicatest.Result{
+			topicsKeyIn(east): topicsIn(t, east, eastTopic), subscriptionsKeyIn(east): subscriptionsIn(t, east, "tabp-x", eastTopic),
+		})
+		require.NoError(t, err)
+		assert.Contains(t, out, "診断: kind=residue; resource=sns-subscription; region="+east+"; count=1\n")
+
+		got := onlyAt(t, read(t, dir), east)
+		assert.Equal(t, east, got.Leftovers.Region)
+		assert.Contains(t, got.Undeletable, held1)
+	})
+
 	t.Run("置き場が run の region の1つなら報告し、topic も購読も在れば、購読を親の名前で消さない余剰に載せて 1", func(t *testing.T) {
 		t.Parallel()
 
@@ -1173,7 +1189,7 @@ func Test_job_leftoversReport_spread(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, out, "❌ 消さない余剰（識別子と理由は報告にある）\n診断: kind=residue; resource=sns-subscription; count=1\n")
 		assert.NotContains(t, out, "⚠️")
-		assert.Contains(t, read(t, dir).Undeletable, held1)
+		assert.Contains(t, onlyAt(t, read(t, dir), east).Undeletable, held1)
 	})
 
 	t.Run("topic が消えて購読だけが残っていれば、購読を報告に載せ、topic の空を数えずに errUnproven", func(t *testing.T) {
@@ -1185,7 +1201,7 @@ func Test_job_leftoversReport_spread(t *testing.T) {
 		require.ErrorIs(t, err, errUnproven)
 		assert.Contains(t, out, "⚠️ 空の列挙を「残っていない」と数えない（この報告は正の対照を持たない）\n診断: kind=residue; resource=sns-topic; count=0\n")
 		assert.NotContains(t, out, "⚠️ 空の列挙を「残っていない」と数えない（この報告は正の対照を持たない）\n診断: kind=residue; resource=sns-subscription; count=0")
-		assert.Equal(t, []held{held1}, read(t, dir).Undeletable)
+		assert.Equal(t, []held{held1}, onlyAt(t, read(t, dir), east).Undeletable)
 	})
 
 	t.Run("購読だけが空なら、購読の空を数えずに errUnproven", func(t *testing.T) {
@@ -1901,4 +1917,121 @@ func Test_job_leftoversReport_exit(t *testing.T) {
 	args := []string{"leftovers-report", "-decl", "decl.json", "-region", east, "-out", dir, "-resident", residentName}
 	assert.Equal(t, 1, execute(args, &out, h.d), out.String())
 	assert.Contains(t, out.String(), "❌ 消さない余剰（識別子と理由は報告にある）\n診断: kind=residue; resource=sns-subscription; count=1\n")
+}
+
+func Test_job_places(t *testing.T) {
+	t.Parallel()
+
+	t.Run("呼び出し元の role を確かめず、宣言の置き場の1つずつを列挙する", func(t *testing.T) {
+		t.Parallel()
+
+		h := spreadHarness(t, spreadApplied(t))
+		o := spreadOpts("present", region)
+		o.resident = "other"
+
+		sites, err := newJob(o, spreadDecl(t), h.d, &bytes.Buffer{}).places(nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, []string{region, east, oregon}, []string{sites[0].region, sites[1].region, sites[2].region})
+		assert.NotContains(t, h.aws.Calls, "sts get-caller-identity --output json")
+	})
+
+	t.Run("どれかの置き場の列挙の失敗を返し、途中の置き場を返さない", func(t *testing.T) {
+		t.Parallel()
+
+		responses := spreadApplied(t)
+		responses[topicsKeyIn(east)] = replicatest.CLIFailure("An error occurred (AccessDenied) when calling the ListTopics operation: x")
+
+		sites, err := newJob(spreadOpts("present", region), spreadDecl(t), spreadHarness(t, responses).d, &bytes.Buffer{}).places(nil, nil)
+		require.ErrorIs(t, err, replica.ErrAWS)
+		assert.Nil(t, sites)
+	})
+}
+
+func onlyAt(t *testing.T, r leftoversReport, region string) placeReport {
+	t.Helper()
+
+	require.Len(t, r.Places, 1)
+	require.Equal(t, region, r.Places[0].Region)
+
+	return r.Places[0]
+}
+
+func Test_job_leftoversReport_places(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, responses map[string]replicatest.Result, edit ...func(*harness)) (*harness, string, string, error) {
+		t.Helper()
+
+		h, dir := reportHarness(t, responses)
+		for _, e := range edit {
+			e(h)
+		}
+
+		var out bytes.Buffer
+
+		err := newJob(options{mode: "leftovers-report", decl: "decl.json", region: region, out: dir, resident: residentName}, spreadDecl(t), h.d, &out).leftoversReport()
+
+		return h, dir, out.String(), err
+	}
+
+	read := func(t *testing.T, dir string) leftoversReport {
+		t.Helper()
+
+		raw, err := os.ReadFile(filepath.Join(dir, reportFile))
+		require.NoError(t, err)
+
+		var got leftoversReport
+		require.NoError(t, json.Unmarshal(raw, &got))
+
+		return got
+	}
+
+	t.Run("全置き場の節を宣言の置き場の順に書き、識別子と理由をその置き場の節だけに載せる", func(t *testing.T) {
+		t.Parallel()
+
+		r := spreadDestroyed(t)
+		r[subscriptionsKeyIn(east)] = subscriptionsIn(t, east, "tabp-sandbox-ops-notification-us-east-1", eastTopic)
+
+		_, dir, _, err := run(t, r)
+		require.ErrorIs(t, err, errUnproven, "destroy の後の応答は空の種類を持つ。報告は書いてから errUnproven")
+
+		got := read(t, dir)
+		require.Len(t, got.Places, 3)
+		assert.Equal(t, []string{region, east, oregon}, []string{got.Places[0].Region, got.Places[1].Region, got.Places[2].Region})
+
+		for i, p := range got.Places {
+			assert.Equal(t, p.Region, p.Leftovers.Region, "節 %d の外と内の region", i)
+		}
+
+		held1 := held{Resource: "sns-subscription", ID: eastTopic, Reason: heldNoDelete}
+		assert.Contains(t, got.Places[1].Undeletable, held1)
+		assert.NotContains(t, got.Places[0].Undeletable, held1)
+		assert.NotContains(t, got.Places[2].Undeletable, held1)
+	})
+
+	t.Run("run の region でない置き場だけが空なら、その region を警告し、全節を書いて errUnproven", func(t *testing.T) {
+		t.Parallel()
+
+		r := spreadDestroyed(t)
+		r[topicsKeyIn(east)] = topicsIn(t, east)
+		r[subscriptionsKeyIn(east)] = subscriptionsIn(t, east)
+
+		_, dir, out, err := run(t, r)
+		require.ErrorIs(t, err, errUnproven)
+		assert.Contains(t, out, "⚠️ 空の列挙を「残っていない」と数えない（この報告は正の対照を持たない）\n診断: kind=residue; resource=sns-topic; region="+east+"; count=0\n")
+		assert.Len(t, read(t, dir).Places, 3)
+	})
+
+	t.Run("呼び出し元が sandbox と一致しなければ、どの置き場も列挙せず報告を書かない", func(t *testing.T) {
+		t.Parallel()
+
+		h, dir, _, err := run(t, spreadDestroyed(t), func(h *harness) {
+			h.aws.Responses["iam list-account-aliases"] = replicatest.Result{Out: `{"AccountAliases":["tabp-prd-111111111111"]}`}
+		})
+		require.ErrorIs(t, err, replica.ErrPrecondition)
+		assert.Equal(t, []string{"sts get-caller-identity --output json", "iam list-account-aliases --output json"}, h.aws.Calls)
+
+		_, statErr := os.Stat(filepath.Join(dir, reportFile))
+		require.ErrorIs(t, statErr, os.ErrNotExist)
+	})
 }

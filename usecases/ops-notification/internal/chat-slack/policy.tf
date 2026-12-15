@@ -7,7 +7,7 @@ locals {
         Sid      = "ReadAlarms"
         Effect   = "Allow"
         Action   = ["cloudwatch:DescribeAlarmHistory", "cloudwatch:DescribeAlarms", "cloudwatch:ListTagsForResource"]
-        Resource = [for r in distinct([local.region, "us-east-1"]) : "arn:${local.partition}:cloudwatch:${r}:${local.account}:alarm:*"]
+        Resource = [for r in distinct(concat([local.region], var.us_east_1 == null ? [] : ["us-east-1"])) : "arn:${local.partition}:cloudwatch:${r}:${local.account}:alarm:*"]
       },
       {
         Sid      = "ReadMetrics"

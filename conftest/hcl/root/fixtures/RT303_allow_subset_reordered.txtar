@@ -54,6 +54,7 @@ data "aws_ssm_parameter" "account_ids" {
 -- env/mem/main.tf --
 module "w" {
   source = "../../usecases/w"
+  notify = false
 }
 
 locals {

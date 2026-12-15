@@ -390,6 +390,13 @@ func Test_readDeclarations(t *testing.T) {
 		{"branches.json が壊れていれば失敗する", func(root string) {
 			writeFile(t, root, branchesFile, `{}`)
 		}, errEmptyDeclaration},
+		{"prd・dev・stg のデプロイブランチが揃う宣言で、prd の after が無ければ失敗する", func(root string) {
+			writeFile(t, root, branchesFile, `{"deploy": [`+
+				`{"branch": "production", "env": "prd", "from": ["release/"], "release_base": true},`+
+				`{"branch": "staging", "env": "stg", "from": ["release/"]},`+
+				`{"branch": "develop", "env": "dev", "from": ["release/"]}],`+
+				` "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`)
+		}, errDeclaration},
 		{"environments.json が壊れていれば失敗する", func(root string) {
 			writeFile(t, root, environmentsFile, `[{"name": "x", "deploy_from": "any", "can_admins_bypass": true}]`)
 		}, errDeclaration},

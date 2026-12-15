@@ -175,9 +175,9 @@ func recoveryTitleOf(base string, run int64, attempt, pr int, head string) strin
 	return fmt.Sprintf("admin-recovery base=%s run=%d attempt=%d pr=%d head=%s", base, run, attempt, pr, head)
 }
 
-func (w *world) api() api { return api{g: w, base: testBase} }
+func (w *world) api() api { return api{G: w, Base: testBase} }
 
-func (w *world) get(u string) ([]byte, string, error) {
+func (w *world) Get(u string) ([]byte, string, error) {
 	w.calls = append(w.calls, u)
 	var rel string
 	switch {
