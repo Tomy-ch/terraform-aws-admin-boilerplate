@@ -4062,22 +4062,6 @@ run "policy_length_image_registry_max" {
     values = { arn = "arn:aws-us-gov:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-  # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と 役割ごとの CI の boundary（それぞれ 6,144 文字）を、入力の境界で
-
   # 論理名を公開入力の上限（24件・20文字）で、management_account_id も渡して測る（決定17・21）。測る policy と頁と boundary と、
   # 長さに効く文が在ることを先に見る。どれかが欠けると、長さの assert は短い文書で通る。
   assert {
