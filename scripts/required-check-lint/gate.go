@@ -742,8 +742,8 @@ func notifyFailureFindings(file string, j wfJob, wantIDs []string) []lintreport.
 	if wk, wv := j.get("with"); wk == nil {
 		add(j.line, "に with: がありません。`failed-job` を渡します")
 	} else {
-		if fk, fv := lookup(wv, "failed-job"); fk == nil || fv.Kind != yaml.ScalarNode || strings.TrimSpace(fv.Value) == "" {
-			add(wk.Line, "の with: に、空でない `failed-job` を渡します")
+		if fk, fv := lookup(wv, "failed-job"); fk == nil || fv.Kind != yaml.ScalarNode || fv.ShortTag() != "!!str" || strings.TrimSpace(fv.Value) == "" || strings.Contains(fv.Value, "${{") {
+			add(wk.Line, "の with: に、`failed-job` を空でない文字列のリテラルで渡します（式は空に評価されうる）")
 		}
 		for _, other := range []string{"detected", "succeeded-job"} {
 			if ok, _ := lookup(wv, other); ok != nil {
@@ -783,7 +783,7 @@ func scheduledTriggerFindings(d wfDoc) []lintreport.Finding {
 	return findings
 }
 
-var dailyCron = regexp.MustCompile(`^[0-9]{1,2} [0-9]{1,2} \* \* \*$`)
+var dailyCron = regexp.MustCompile(`^([0-9]|[1-5][0-9]) ([0-9]|1[0-9]|2[0-3]) \* \* \*$`)
 
 // dailySchedule は、schedule の値が、cron だけを持つ要素ちょうど1つで、その cron が1日1回かを返します。
 func dailySchedule(v *yaml.Node) bool {

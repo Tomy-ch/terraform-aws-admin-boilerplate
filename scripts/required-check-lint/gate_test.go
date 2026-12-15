@@ -2404,7 +2404,9 @@ func Test_notifyFailureFindings(t *testing.T) {
 			"if: が定期の起動に限らなければ違反":         {body: "    needs: [call-a, call-b]\n    if: ${{ failure() }}\n" + okUses, want: "の if: は"},
 			"uses: が notify.yaml でなければ違反": {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/other.yaml\n    with:\n      failed-job: s\n", want: "の uses: は `./.github/workflows/notify.yaml` にします"},
 			"with: が無ければ違反":               {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n", want: "に with: がありません"},
-			"failed-job が空なら違反":           {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: ''\n", want: "空でない `failed-job`"},
+			"failed-job が空なら違反":           {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: ''\n", want: "空でない文字列のリテラル"},
+			"failed-job が式なら違反":           {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: ${{ '' }}\n", want: "空でない文字列のリテラル"},
+			"failed-job が null なら違反":      {body: "    needs: [call-a, call-b]\n" + okIf + "    uses: ./.github/workflows/notify.yaml\n    with:\n      failed-job: null\n", want: "空でない文字列のリテラル"},
 			"detected を同時に渡せば違反":          {body: "    needs: [call-a, call-b]\n" + okIf + okUses + "      detected: x\n", want: "`detected` を渡せません"},
 		}
 		for name, tt := range tests {
@@ -2429,6 +2431,12 @@ func Test_scheduledTriggerFindings(t *testing.T) {
 			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", scheduledVerifySrc))
 			assert.Empty(t, got, messages(got))
 		})
+
+		t.Run("境界の 59 23 * * * は違反0件", func(t *testing.T) {
+			t.Parallel()
+			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "7 3 * * *", "59 23 * * *", 1)))
+			assert.Empty(t, got, messages(got))
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -2446,6 +2454,15 @@ func Test_scheduledTriggerFindings(t *testing.T) {
 			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "'7 3 * * *'", "'7 3 1 1 *'", 1)))
 			require.Len(t, got, 1, messages(got))
 			assert.Contains(t, got[0].Message, "1日1回の cron")
+		})
+
+		t.Run("分か時が範囲の外なら違反", func(t *testing.T) {
+			t.Parallel()
+			for _, cron := range []string{"60 3 * * *", "7 24 * * *"} {
+				got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "7 3 * * *", cron, 1)))
+				require.Len(t, got, 1, cron+": "+messages(got))
+				assert.Contains(t, got[0].Message, "1日1回の cron")
+			}
 		})
 
 		t.Run("cron が2つなら違反", func(t *testing.T) {
