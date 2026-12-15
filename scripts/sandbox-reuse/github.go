@@ -79,6 +79,23 @@ type api struct {
 	g    getter
 	root string // 例: https://api.github.com
 	base string // 例: https://api.github.com/repos/<owner>/<repo>
+	// names は、sameRepo が読んで照らした名前の結果。1回の照合の中で、同じ名前を1度だけ読む。nil なら覚えない。
+	names map[string]bool
+}
+
+// maxRedirects は、1つの要求で追う転送の上限（http.Client の既定と同じ）。
+const maxRedirects = 10
+
+// sameHostRedirect は、転送の先が最初の要求と同じ scheme と host のときだけ追う、http.Client の CheckRedirect。
+// 改名の前の名前の転送の先を、API の起点の外の応答で信用しないため。
+func sameHostRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirects {
+		return xerrors.Wrapf(errAPI, "%s: 転送が %d 回を超えます", via[0].URL, maxRedirects)
+	}
+	if req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host {
+		return xerrors.Wrapf(errAPI, "%s: 別のホストへ転送されます（%s）", via[0].URL, req.URL.Host)
+	}
+	return nil
 }
 
 // sameRepo は、<owner>/<repo> の名前 name が、照合するリポジトリ（id が in.repoID）を指すかを返します。改名や移管の前の
@@ -94,12 +111,18 @@ func (a api) sameRepo(in input, name string) (bool, error) {
 	if a.root == "" {
 		return false, xerrors.Wrapf(errAPI, "REST の根が無く、%q の id を読めません", name)
 	}
+	if same, ok := a.names[name]; ok {
+		return same, nil
+	}
 	var r repoRef
 	if err := (api{g: a.g, root: a.root, base: a.root + "/repos/" + name}).one("", &r); err != nil {
 		return false, err
 	}
 	if r.ID < 1 {
 		return false, xerrors.Wrapf(errAPI, "%q の id を読めません", name)
+	}
+	if a.names != nil {
+		a.names[name] = r.ID == in.repoID
 	}
 	return r.ID == in.repoID, nil
 }

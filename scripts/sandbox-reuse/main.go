@@ -36,7 +36,7 @@ var (
 
 func main() {
 	log.SetFlags(0)
-	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
+	g := httpGetter{client: &http.Client{Timeout: apiTimeout, CheckRedirect: sameHostRedirect}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
 	if err := run(os.Getenv, g, apiRoot, ".", os.Stdout); err != nil {
 		log.Printf("❌ sandbox-reuse: %v", err)
 		os.Exit(1)
@@ -48,7 +48,7 @@ func run(getenv func(string) string, g getter, root, dir string, out io.Writer) 
 	if err != nil {
 		return err
 	}
-	a := api{g: g, root: root, base: root + "/repos/" + in.repo}
+	a := api{g: g, root: root, base: root + "/repos/" + in.repo, names: map[string]bool{}}
 	res, verr := verify(a, in)
 	if verr != nil {
 		_ = write(summary, render(nil, "", verr), out)
