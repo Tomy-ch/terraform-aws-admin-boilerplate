@@ -27,8 +27,9 @@
   入口（`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、読む parameter が無いので、どの env でも実行していない。
   受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方のリポジトリを使う sandbox の
   受け入れが確かめる
-- Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)、Proposed）—— 運用機構 `ops-migrate` と CI の経路は未作成で、記録の Bucket を
-  持つユースケース `ops-ledger` は env から呼ばれていない（書き手の role が在った後に呼ぶ）。CI の経路を入れる変更が 0606 を Accepted にし、この行を外す（#1909）
+- Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)、Proposed）—— 運用機構 `ops-migrate` の `check`（制御ファイルの検査）は
+  配線済みで、`ops-migrate` の plan・apply・verify と CI の経路は未作成である。記録の Bucket を持つユースケース `ops-ledger` は env から呼ばれていない
+  （書き手の role が在った後に呼ぶ）。CI の経路を入れる変更が 0606 を Accepted にし、この行を外す（#1909）
 
 **未配線の道具について「実行した」と報告しない。** 配線され次第この節から外し、この節が空になったとき節ごと削除する。
 

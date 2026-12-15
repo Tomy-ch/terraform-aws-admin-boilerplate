@@ -16,6 +16,7 @@ import (
 	"testing"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 
 	"github.com/stretchr/testify/assert"
@@ -35,6 +36,9 @@ const (
 )
 
 var errFake = xerrors.New("fake command failed")
+
+// worktreeMu は、git worktree add が並行して作りかけか外しかけの兄弟の commondir を読んで落ちるのを防ぐ。
+var worktreeMu sync.Mutex
 
 // fakeExit は、終了コードを持つ失敗（*exec.ExitError の代わり）。
 type fakeExit struct{ code int }
@@ -64,14 +68,24 @@ func (f *fake) runner() runner {
 			}
 			return out, nil
 		}
+		if name == "git" && len(args) > 0 && args[0] == "worktree" {
+			worktreeMu.Lock()
+			defer worktreeMu.Unlock()
+		}
 		cmd := exec.CommandContext(context.Background(), name, args...)
 		cmd.Dir = f.dir
-		out, err := cmd.Output()
-		if err != nil {
-			return "", xerrors.Wrap(err, call)
-		}
-		return string(out), nil
+		out, err := commandOutput(cmd)
+		return out, withLocalStderr(err, os.Getenv("GITHUB_ACTIONS") == "true")
 	}}
+}
+
+// withLocalStderr は、手元の実行でだけ生の stderr を失敗の文に足します。CI では stderrDetail の診断だけにする。
+func withLocalStderr(err error, onCI bool) error {
+	var exit *exec.ExitError
+	if onCI || !xerrors.As(err, &exit) || len(bytes.TrimSpace(exit.Stderr)) == 0 {
+		return err
+	}
+	return xerrors.Wrapf(err, "stderr: %s", bytes.TrimSpace(exit.Stderr))
 }
 
 func git(t *testing.T, dir string, args ...string) string {
@@ -642,8 +656,6 @@ func Test_touchesWorkflows(t *testing.T) {
 
 	h := newHistory(t)
 	r := (&fake{dir: h.dir}).runner()
-	// 並行する worktree add は、作りかけの他の worktree の commondir を読んで落ちることがある。
-	var worktreeMu sync.Mutex
 	worktree := func(t *testing.T, args ...string) {
 		t.Helper()
 		worktreeMu.Lock()
@@ -1032,6 +1044,124 @@ func Test_output(t *testing.T) {
 	var code exitCoder
 	require.True(t, xerrors.As(err, &code), "終了コードを運ぶ")
 	assert.NotZero(t, code.ExitCode())
+	assert.Contains(t, err.Error(), "git no-such-subcommand（"+publicdiag.Prefix+"masked=1）: exit status ", "stderr を伏せた1行を載せる")
+}
+
+func Test_commandOutput(t *testing.T) {
+	t.Parallel()
+
+	// 出力の文は環境変数で渡す。失敗の文はコマンドの引数を含むので、引数に書けば検査が自分の引数に当たる。
+	sh := func(stdout, stderr string, code int) *exec.Cmd {
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `printf %s "$OUT"; printf %s "$ERR" >&2; exit "$CODE"`)
+		cmd.Env = append(os.Environ(), "OUT="+stdout, "ERR="+stderr, "CODE="+strconv.Itoa(code))
+		return cmd
+	}
+	t.Run("成功すれば標準出力を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := commandOutput(sh("out\n", "noise\n", 0))
+		require.NoError(t, err)
+		assert.Equal(t, "out\n", got)
+	})
+	t.Run("失敗すれば stderr の文を伏せた数を載せ、終了コードを残す", func(t *testing.T) {
+		t.Parallel()
+		cmd := sh("stdout-text\n", "fatal: boom\n", 3)
+		got, err := commandOutput(cmd)
+		require.Error(t, err)
+		assert.Empty(t, got)
+		assert.Equal(t, strings.Join(cmd.Args, " ")+"（"+publicdiag.Prefix+"masked=1）: exit status 3", err.Error())
+		var code exitCoder
+		require.True(t, xerrors.As(err, &code))
+		assert.Equal(t, 3, code.ExitCode())
+	})
+	t.Run("stderr が空なら括弧を足さない", func(t *testing.T) {
+		t.Parallel()
+		cmd := sh("", "", 1)
+		_, err := commandOutput(cmd)
+		var code exitCoder
+		require.True(t, xerrors.As(err, &code))
+		assert.Equal(t, 1, code.ExitCode())
+		assert.Equal(t, strings.Join(cmd.Args, " ")+": exit status 1", err.Error())
+	})
+	t.Run("gh は stderr の文を載せず、HTTP の状態だけを載せる", func(t *testing.T) {
+		t.Parallel()
+		cmd := sh("", "gh: Bad credentials ghs_secret (HTTP 401)\n", 1)
+		cmd.Args[0] = "gh"
+		_, err := commandOutput(cmd)
+		var code exitCoder
+		require.True(t, xerrors.As(err, &code))
+		assert.Equal(t, 1, code.ExitCode())
+		assert.Equal(t, strings.Join(cmd.Args, " ")+"（"+publicdiag.Prefix+"status=401; masked=1）: exit status 1", err.Error())
+	})
+	t.Run("起動できなければ、その失敗を cause に残す", func(t *testing.T) {
+		t.Parallel()
+		_, err := commandOutput(exec.CommandContext(context.Background(), filepath.Join(t.TempDir(), "missing")))
+		require.ErrorIs(t, err, os.ErrNotExist)
+		assert.NotContains(t, err.Error(), "（")
+	})
+}
+
+func Test_stderrDetail(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		name, stderr, want string
+	}{
+		"git の stderr は文を出さずに数える":      {"git", "fatal: failed to read /tmp/x/commondir: Success\n", publicdiag.Prefix + "masked=1"},
+		"空白だけの stderr は空":              {"git", " \n\t", ""},
+		"gh は gh: の行の末尾の状態だけを出す":       {"gh", "gh: Not Found (HTTP 404)\n", publicdiag.Prefix + "status=404; masked=1"},
+		"gh の行の途中の状態は取らない":             {"gh", "gh: upstream (HTTP 404) failed\n", publicdiag.Prefix + "masked=1"},
+		"最後の行でない gh: の行の状態は取らない":       {"gh", "gh: detail (HTTP 404)\ncontinued (HTTP 502)\n", publicdiag.Prefix + "masked=1"},
+		"CR で上書きした前の gh: の行と結ばない":      {"gh", "gh: retrying\rproxy error (HTTP 502)\n", publicdiag.Prefix + "masked=1"},
+		"最後の gh: の行の状態を取る":             {"gh", "note (HTTP 500)\ngh: Not Found (HTTP 404)\r\n", publicdiag.Prefix + "status=404; masked=1"},
+		"gh の状態が無ければ数えるだけ":             {"gh", "gh: could not connect\n", publicdiag.Prefix + "masked=1"},
+		"gh の状態が文法に当たらなければ、それも数える":     {"gh", "gh: odd (HTTP 999)\n", publicdiag.Prefix + "masked=2"},
+		"2桁の状態は取らない":                   {"gh", "gh: odd (HTTP 99)\n", publicdiag.Prefix + "masked=1"},
+		"4桁の状態は取らない":                   {"gh", "gh: odd (HTTP 1000)\n", publicdiag.Prefix + "masked=1"},
+		"LF と CR が混ざれば、最後の区切りの後を取る":    {"gh", "note\nretry\rgh: denied (HTTP 401)\n", publicdiag.Prefix + "status=401; masked=1"},
+		"gh でないコマンドの HTTP の状態は取らない":    {"/usr/bin/gh", "gh: Not Found (HTTP 404)\n", publicdiag.Prefix + "masked=1"},
+		"12桁の数字と @ を含む stderr も文を出さない": {"git", "123456789012 a@b\n", publicdiag.Prefix + "masked=1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, stderrDetail(c.name, []byte(c.stderr)))
+		})
+	}
+}
+
+func Test_withLocalStderr(t *testing.T) {
+	t.Parallel()
+
+	fail := func() error {
+		cmd := exec.CommandContext(context.Background(), "sh", "-c", `printf %s "$ERR" >&2; exit 3`)
+		cmd.Env = append(os.Environ(), "ERR=local-only-text\n")
+		_, err := commandOutput(cmd)
+		return err
+	}
+	for name, c := range map[string]struct {
+		onCI bool
+		want bool
+	}{
+		"CI では生の stderr を足さない": {true, false},
+		"手元では生の stderr を足す":    {false, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := withLocalStderr(fail(), c.onCI)
+			assert.Equal(t, c.want, strings.Contains(err.Error(), "local-only-text"))
+			assert.Contains(t, err.Error(), publicdiag.Prefix+"masked=1")
+			var code exitCoder
+			require.True(t, xerrors.As(err, &code))
+			assert.Equal(t, 3, code.ExitCode())
+		})
+	}
+	t.Run("終了コードを持たない失敗はそのまま返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Same(t, errFake, withLocalStderr(errFake, false))
+	})
+	t.Run("失敗でなければ nil のまま", func(t *testing.T) {
+		t.Parallel()
+		assert.NoError(t, withLocalStderr(nil, false))
+	})
 }
 
 func Test_decide(t *testing.T) {

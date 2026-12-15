@@ -29,7 +29,6 @@ hosts = [
 hosts = [
   "mise.jdx.dev",
   "mise-versions.jdx.dev",
-  "mise.run",
   "mise.en.dev",
   "aquaproj.github.io",
   "proxy.golang.org",
