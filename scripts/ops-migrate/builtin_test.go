@@ -9,7 +9,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// wantBuiltinOps は、組み込みの拒否の操作の一覧の期待値です（ADR-0606 決定11）。表そのものから導かず、ここに書き下す。
+// ADR-0606 決定11の期待値は、検査対象の `builtinOps` と独立に定義する。
 var wantBuiltinOps = []string{
 	"ssm send-command", "ssm start-session", "ssm start-automation-execution", "ssm create-association", "ssm update-association",
 	"ecs execute-command", "ecs run-task", "ecs start-task",
@@ -33,7 +33,7 @@ var wantBuiltinOps = []string{
 	"sso-admin create-account-assignment",
 }
 
-// wantEscapeOptions は、引数の外への道の option の期待値です。escapeOptions から導かず、ここに書き下す。
+// 拒否する option の期待値は、検査対象の `escapeOptions` と独立に定義する。
 var wantEscapeOptions = []string{
 	"--cli-input-json", "--cli-input-yaml", "--generate-cli-skeleton", "--endpoint-url", "--profile", "--debug",
 	"--ca-bundle", "--no-verify-ssl", "--no-sign-request", "--region", "--output", "--query", "--cli-binary-format",
@@ -41,7 +41,6 @@ var wantEscapeOptions = []string{
 	"--no-cli-auto-prompt", "--version",
 }
 
-// wantBuiltinArgv は、組み込みの拒否に当たる argv の期待値の表です（操作・option・値の形）。名前は拒む理由。
 func wantBuiltinArgv() map[string][]string {
 	base := []string{"kms", "describe-key", "--key-id"}
 	out := map[string][]string{

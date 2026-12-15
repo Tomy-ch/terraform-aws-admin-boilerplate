@@ -17,12 +17,11 @@ var (
 	verifyLag = 15 * time.Minute
 
 	planSession = trailSession{Phase: phasePlan, AccessKeyID: "AKPLAN", Start: testNow, End: testNow.Add(10 * time.Minute)}
-	// attempt1 は終了を記録せずに止まった試行で、窓の終わりは資格情報の失効の時刻。
-	attempt1 = trailSession{Phase: phaseApply, Attempt: 1, AccessKeyID: "AK1", Start: testNow.Add(time.Hour), CredentialExpiry: testNow.Add(2 * time.Hour)}
-	attempt2 = trailSession{Phase: phaseApply, Attempt: 2, AccessKeyID: "AK2", Start: testNow.Add(3 * time.Hour), End: testNow.Add(4 * time.Hour)}
+	attempt1    = trailSession{Phase: phaseApply, Attempt: 1, AccessKeyID: "AK1", Start: testNow.Add(time.Hour), CredentialExpiry: testNow.Add(2 * time.Hour)}
+	attempt2    = trailSession{Phase: phaseApply, Attempt: 2, AccessKeyID: "AK2", Start: testNow.Add(3 * time.Hour), End: testNow.Add(4 * time.Hour)}
 )
 
-// verifyIn は、3つの session と、配信を待ち終えた時刻の入力を返す。
+// 既定の照合時刻は、CloudTrail の配信猶予が過ぎた時刻に置く。
 func verifyIn(t *testing.T, lines []sentLine, events ...trailEvent) verifyInput {
 	t.Helper()
 
@@ -41,7 +40,6 @@ func ev(id, key string, at time.Time, requestID string, argv []string) trailEven
 	return trailEvent{EventID: id, AccessKeyID: key, Time: at, RequestID: requestID, Argv: argv}
 }
 
-// sent は、要求 ID の数を要求の数とする送った行を返す。
 func sent(attempt, line int, argv []string, ids ...string) sentLine {
 	return sentLine{Attempt: attempt, Line: line, Argv: argv, RequestIDs: ids, Requests: len(ids)}
 }

@@ -9,7 +9,6 @@ import (
 // 組み込みの拒否（ADR-0606 決定11）。制御ファイルより前に当て、制御ファイルでは上書きできない。
 // 一覧の変更は、ここと ADR-0606 の変更として行う。
 
-// maxElement は、argv の1要素の長さの上限です。
 const maxElement = 4096
 
 // escapeOptions は、引数の外への道になる option と、AWS CLI のグローバルの option です。機構が生成する argv は
@@ -38,7 +37,7 @@ var escapeOptions = map[string]bool{
 	"--version":               true,
 }
 
-// escapeSchemes は、値を外から読ませる接頭辞です。大文字と小文字を区別せずに当てる。
+// 外部から値を読み込む指定に使われる接頭辞。
 var escapeSchemes = []string{"file://", "fileb://", "http://", "https://"}
 
 // builtinOps は、AWS の中で任意の実行か権限の昇格になる操作の閉じた一覧です（サービス → 操作）。
@@ -67,8 +66,7 @@ var builtinOps = map[string][]string{
 	"sso-admin": {"create-account-assignment"},
 }
 
-// builtinDeny は、argv が組み込みの拒否に当たれば、その理由を errBuiltin で返します。argv は aws を含まない
-// （先頭がサービス、次が操作）。
+// argv は実行ファイル名を省き、サービス名、操作名の順で始める。
 func builtinDeny(argv []string) error {
 	if len(argv) < 2 {
 		return xerrors.Wrapf(errBuiltin, "%v", errNoArgvHead)
@@ -93,7 +91,6 @@ func builtinDeny(argv []string) error {
 	return nil
 }
 
-// builtinOperation は、サービスと操作の組が組み込みの拒否の一覧に在るか、サービスの位置に aws が在れば errBuiltin を返します。
 func builtinOperation(service, operation string) error {
 	if service == "aws" {
 		return xerrors.Wrap(errBuiltin, "argv に aws を含めません（機構が置く）")
@@ -107,8 +104,6 @@ func builtinOperation(service, operation string) error {
 	return nil
 }
 
-// builtinElement は、1要素が引数の外への道（グローバルの option・入力ファイル・URL・`=` の形）か、ASCII でない文字・
-// 制御文字・NUL を含むか、長さの上限を超えれば errBuiltin を返します。
 func builtinElement(e string) error {
 	if len(e) > maxElement {
 		return xerrors.Wrapf(errBuiltin, "要素が %d バイトを超えます", maxElement)

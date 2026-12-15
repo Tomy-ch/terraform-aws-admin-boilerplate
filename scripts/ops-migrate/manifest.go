@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 )
 
-// manifestFormat は、manifest の符号化の版です。
 const manifestFormat = 1
 
 // manifest は、承認の単位です（ADR-0606 決定3-5）。鍵の順は構造体の宣言の順で固定し、資格情報を含めない。
@@ -43,7 +42,7 @@ type manifestLine struct {
 	PublicSummary string         `json:"public_summary"`
 }
 
-// precondition は、書き込みの直前に読み直す読み取りの条件です。Expect は読み取りの結果に期待する状態です。
+// 条件の判定に使う読み取りは、書き込みの直前にやり直す。
 type precondition struct {
 	Op     operation `json:"op"`
 	Argv   []string  `json:"argv"`
@@ -72,7 +71,7 @@ func encodeManifest(m manifest) ([]byte, error) {
 	return canonicalJSON(m)
 }
 
-// digestOf は、b の SHA-256 を16進の小文字で返します。承認の対象は encodeManifest の出力の digest です。
+// 承認は `encodeManifest` が出力したバイト列の digest に結び付ける。
 func digestOf(b []byte) string {
 	sum := sha256.Sum256(b)
 

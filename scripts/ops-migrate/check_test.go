@@ -14,12 +14,10 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// okRule は、ほかの検査に当たらない allow のルールを返す。
 func okRule(id string, match ...string) rule {
 	return rule{ID: id, Match: match, Action: actionAllow, Reason: "r"}
 }
 
-// errsOf は、検査の各件のエラーを返す。
 func errsOf(fs []finding) []error {
 	out := make([]error, 0, len(fs))
 	for _, f := range fs {
@@ -29,7 +27,6 @@ func errsOf(fs []finding) []error {
 	return out
 }
 
-// requireOnly は、fs がちょうど1件で、rule を名指し、want に当たることを確かめる。
 func requireOnly(t *testing.T, fs []finding, ruleID string, want error) {
 	t.Helper()
 
@@ -243,7 +240,6 @@ func Test_checkControl(t *testing.T) {
 	t.Run("違反のあるルールは順序の検査に入れない", func(t *testing.T) {
 		t.Parallel()
 
-		// 上の allow は reason が空で違反になり、下のルールを死んだルールとしては挙げない。
 		bad := okRule("wide", "kms", "describe-key", "--key-id", "*")
 		bad.Reason = ""
 		fs, _, err := checkControl(control{Version: 1, Rules: []rule{bad, okRule("narrow", "kms", "describe-key", "--key-id", "k")}}, testNow)

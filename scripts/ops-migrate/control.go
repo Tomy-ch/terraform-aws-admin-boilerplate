@@ -12,7 +12,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// 制御ファイルの版と、ルールの action・phase の語彙（ADR-0606 決定9・10）。
 const (
 	controlVersion = 1
 	actionAllow    = "allow"
@@ -23,13 +22,11 @@ const (
 	phaseApply     = "apply"
 )
 
-// control は、制御ファイルの中身です。
 type control struct {
 	Version int
 	Rules   []rule
 }
 
-// rule は、制御ファイルの1つのルールです。省いた任意の項目は空です。
 type rule struct {
 	ID      string
 	Match   []string
@@ -56,7 +53,6 @@ type rawRule struct {
 	Expires *string   `json:"expires"`
 }
 
-// readControl は、path の制御ファイルを読みます。読めなければ errRead、形が誤っていれば errShape です。
 func readControl(path string) (control, error) {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
@@ -66,8 +62,6 @@ func readControl(path string) (control, error) {
 	return decodeControl(src)
 }
 
-// decodeControl は、JSON の制御ファイルを厳しく読みます。宣言の綴りでない鍵、重複した鍵、null、必須の項目の欠け、
-// 値の後の余分な内容を errShape で拒みます。
 func decodeControl(src []byte) (control, error) {
 	if err := scanKeys(json.NewDecoder(bytes.NewReader(src)), "$"); err != nil {
 		return control{}, err
@@ -107,9 +101,7 @@ var (
 	rulePath    = regexp.MustCompile(`^\$\.rules\[[0-9]+\]$`)
 )
 
-// scanKeys は、dec の次の値を読み、オブジェクトの鍵が宣言の綴りのとおりで重複せず、どこにも null が無いことを
-// 確かめます。encoding/json の Decode は、重複した鍵を後勝ちで、大文字と小文字の違う鍵を同じ項目として、null を
-// 省いた項目と同じに黙って受けるので、token で別に読む。オブジェクトは最上位と rules の要素にだけ置ける。
+// `encoding/json` の `Decode` は重複キーを後勝ちで処理し、構造体のフィールド名を大文字小文字を区別せず照合する。ポインタ項目の `null` と省略も区別できないため、デコード前にトークンを検査する。
 func scanKeys(dec *json.Decoder, path string) error {
 	tok, err := dec.Token()
 	if err != nil {
@@ -175,7 +167,7 @@ func deref(p *string) string {
 	return *p
 }
 
-// derefSlice は、省いた配列を nil に、書いた配列（空を含む）をそのまま返します。空の env は検査が落とす。
+// `env` の省略は全環境を表すため、明示した空配列と区別する。
 func derefSlice(p *[]string) []string {
 	if p == nil {
 		return nil

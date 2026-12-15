@@ -5,7 +5,6 @@ import (
 	"time"
 )
 
-// verifyState は、照合の状態です（ADR-0606 決定17）。
 type verifyState string
 
 const (
@@ -51,8 +50,7 @@ type sentLine struct {
 	Requests   int
 }
 
-// verifyInput は、照合の入力です。PlanRules は phase: plan のルールを含む制御ファイルのルール、Lag は CloudTrail の
-// 配信を待つ長さです。
+// `PlanRules` に plan のルールを含める。`Lag` は CloudTrail の配信を待つ猶予とする。
 type verifyInput struct {
 	Sessions  []trailSession
 	Lines     []sentLine
@@ -63,7 +61,6 @@ type verifyInput struct {
 	Lag       time.Duration
 }
 
-// lineVerdict は、行1つの照合の状態と、その行の候補の event の ID です。
 type lineVerdict struct {
 	Attempt int
 	Line    int
@@ -71,7 +68,6 @@ type lineVerdict struct {
 	Events  []string
 }
 
-// verifyResult は、照合の結果です。Unapproved は承認行の無い要求の event の ID です。
 type verifyResult struct {
 	Lines      []lineVerdict
 	Unapproved []string
@@ -171,13 +167,7 @@ type placedEvent struct {
 	assigned bool
 }
 
-// lineState は、行の候補の event から、行の状態と、行に対応付ける event を決めます。pending は CloudTrail の配信を
-// 待つ間であることです。1つの event は1つの要求だけを満たし、別の行の候補でもある event と、行の要求の数を超える
-// 候補は、どれに対応するか決められないので対応付けない（逆方向では承認行の無い要求になる）。
-//
-// 要求 ID を持つ行は、重複を除いた要求 ID ごとにちょうど1つの event が対応し、その数が行の要求の数に届けば一致。
-// 届かないとき、要求 ID の無い要求が在るか、配信を待ち終えていれば要求 ID の欠け、そうでなければ照合待ち。要求 ID の
-// 無い行は、候補が要求の数（記録が無ければ1）以下なら対応付けて要求 ID の欠け、候補が無ければ照合待ちか要求 ID の欠け。
+// `pending` は CloudTrail の配信猶予内を表す。1つの event は1つの要求だけに対応付ける。候補を一意に割り当てられない場合は、逆方向の照合で未承認として扱えるよう、対応付けを行わない。
 func lineState(l sentLine, candidates []*placedEvent, pending bool) (verifyState, []*placedEvent) {
 	if slices.ContainsFunc(candidates, func(p *placedEvent) bool { return p.owners > 1 }) {
 		return stateMultiple, nil
@@ -255,7 +245,6 @@ func sessionOf(sessions []trailSession, ev trailEvent) (trailSession, bool) {
 	return trailSession{}, false
 }
 
-// windowEnd は、session の窓の終わりを返します。終了の記録が無ければ資格情報の失効の時刻です。
 func windowEnd(s trailSession) time.Time {
 	if s.End.IsZero() {
 		return s.CredentialExpiry

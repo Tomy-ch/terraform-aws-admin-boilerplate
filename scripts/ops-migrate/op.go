@@ -17,7 +17,6 @@ const (
 	resumeReplan        = "replan"
 )
 
-// paramKind は、操作の引数の値の型です。
 type paramKind int
 
 const (
@@ -27,15 +26,14 @@ const (
 	paramJSON
 )
 
-// paramSpec は、操作の1つの引数です。name は CLI の完全な option の名前から `--` を外したもの。
+// `name` には CLI オプションの完全名を `--` を外して指定する。
 type paramSpec struct {
 	name     string
 	kind     paramKind
 	required bool
 }
 
-// opSpec は、型付きの操作1つの宣言です。write でない操作は読み取りの閉じた一覧に入り、plan の段で許せる。targets は、
-// 要求の対象を名指す引数の名前で、照合（verify）が行と CloudTrail の event を対象まで照らすのに使う。
+// `write` が偽の操作は plan で許可できる読み取りの一覧に入る。`targets` には、CloudTrail の event と行の要求先を照合するための引数名を指定する。
 type opSpec struct {
 	write   bool
 	resume  string
@@ -43,7 +41,6 @@ type opSpec struct {
 	targets []string
 }
 
-// opCatalog は、型付きの操作の閉じた一覧です（サービスと操作 → 宣言）。
 var opCatalog = map[[2]string]opSpec{
 	{"kms", "describe-key"}: {params: []paramSpec{{"key-id", paramString, true}}, targets: []string{"key-id"}},
 	{"kms", "list-aliases"}: {params: []paramSpec{{"key-id", paramString, false}}, targets: []string{"key-id"}},
@@ -67,7 +64,7 @@ var opCatalog = map[[2]string]opSpec{
 	},
 }
 
-// operation は、型付きの操作です。Args の鍵は paramSpec の name です。
+// `Args` のキーには `paramSpec.name` を使う。
 type operation struct {
 	Service   string         `json:"service"`
 	Operation string         `json:"operation"`
@@ -111,7 +108,6 @@ func generateArgv(op operation) ([]string, error) {
 	return argv, nil
 }
 
-// renderValue は、引数の値を argv の1要素にします。型が違えば errOpArgs です。
 func renderValue(kind paramKind, v any) (string, error) {
 	switch kind {
 	case paramString:

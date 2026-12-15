@@ -56,7 +56,6 @@ func main() {
 	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr, wd, time.Now()))
 }
 
-// run は、サブコマンドを振り分け、エラーを stderr へ1行で書いて終了コードを返します（scripts/README.md の Test Strategy）。
 func run(args []string, stdout, stderr io.Writer, workdir string, now time.Time) int {
 	err := dispatch(args, stdout, workdir, now)
 	if err != nil {

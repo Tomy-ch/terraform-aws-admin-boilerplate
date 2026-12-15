@@ -10,8 +10,6 @@ import (
 // 公開の出力（job の要約、Pull Request）に出すのは、各行の公開してよい要約と、照合の状態の数だけである（ADR-0606
 // 決定18）。argv の全体・AWS のエラーの文・応答は出さない。
 
-// lineSummary は、型付きの操作から、公開してよい要約（publicdiag の文法の1行）を作ります。操作の名前は API の名前の
-// 形（schedule-key-deletion なら ScheduleKeyDeletion）にする。文法に当たらなければ空です。
 func lineSummary(op operation) string {
 	var name strings.Builder
 	for word := range strings.SplitSeq(op.Operation, "-") {
@@ -27,8 +25,6 @@ func lineSummary(op operation) string {
 	return line
 }
 
-// publicReport は、manifest の各行の公開してよい要約と、照合の状態の数の行を返します。要約が publicdiag の文法に
-// 当たらない行は出さず、その数を masked に返す。
 func publicReport(m manifest, r verifyResult) (lines []string, masked int) {
 	for _, l := range m.Lines {
 		if !publicdiag.Valid(l.PublicSummary) {

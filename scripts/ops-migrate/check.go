@@ -21,7 +21,6 @@ var (
 	expiresPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$`)
 )
 
-// witnessAny は、重なりの反例の argv で、両方が `*` の位置に置く値です。
 const witnessAny = "x"
 
 // finding は、検査の1件です。rule は名指すルールの id（ファイル全体の件は version）、err はセンチネルを包む。
@@ -30,8 +29,6 @@ type finding struct {
 	err  error
 }
 
-// canary は、落ちるべき入力の組です。decode は読みが errShape で拒むべき文書、doc は読めて検査が want の
-// センチネルをすべて挙げるべき文書、empty は errNoRules で拒むべき文書です。
 type canary struct {
 	decode []string
 	doc    string
@@ -39,7 +36,6 @@ type canary struct {
 	want   []error
 }
 
-// builtinCanary は、check が本検査の前に当てる canary です（ADR-0702 決定25）。
 var builtinCanary = canary{
 	decode: []string{
 		`{"version":1,"version":1,"rules":[]}`,
@@ -64,8 +60,6 @@ var builtinCanary = canary{
 	want:  []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errPhase, errOverlap, errDeadRule},
 }
 
-// runCheck は、canary を当て、落ちたときだけ path（相対なら workdir から）の制御ファイルを検査します。違反があれば
-// errViolation です。
 func runCheck(workdir, path string, out io.Writer, now time.Time, cn canary) error {
 	if err := cn.run(now); err != nil {
 		return err
@@ -99,7 +93,6 @@ func runCheck(workdir, path string, out io.Writer, now time.Time, cn canary) err
 	return nil
 }
 
-// run は、canary の各入力が落ちることを確かめます。どれかが落ちなければ errCanary です。
 func (cn canary) run(now time.Time) error {
 	for _, doc := range cn.decode {
 		if _, err := decodeControl([]byte(doc)); !xerrors.Is(err, errShape) {
@@ -132,9 +125,6 @@ func (cn canary) run(now time.Time) error {
 	return nil
 }
 
-// checkControl は、制御ファイルの静的な検査（ADR-0606 決定9-11 の検証方法）を掛け、違反と警告を返します。
-// ルールが0件なら errNoRules を返す（ADR-0702 決定13）。順序の検査（死んだルール・重なり・count）は、それ自身に
-// 違反の無いルールだけで行う。
 func checkControl(c control, now time.Time) (findings, warnings []finding, err error) {
 	if len(c.Rules) == 0 {
 		return nil, nil, errNoRules
@@ -163,7 +153,6 @@ func checkControl(c control, now time.Time) (findings, warnings []finding, err e
 	return append(findings, f...), w, nil
 }
 
-// checkRule は、1つのルールの項目と match の形を検査します。
 func checkRule(r rule, now time.Time) []finding {
 	var fs []finding
 	add := func(err error) { fs = append(fs, finding{r.ID, err}) }
@@ -201,7 +190,6 @@ func checkRule(r rule, now time.Time) []finding {
 	return append(fs, checkMatch(r)...)
 }
 
-// checkMatch は、match の形（ADR-0606 決定10）と、組み込みの拒否に当たる literal を検査します。
 func checkMatch(r rule) []finding {
 	var fs []finding
 	add := func(err error) { fs = append(fs, finding{r.ID, err}) }
@@ -260,7 +248,6 @@ func checkMatch(r rule) []finding {
 	return fs
 }
 
-// parseExpires は、expires を読みます。`Z` で終わる秒までの RFC 3339 の UTC の瞬間でなければ errShape です。
 func parseExpires(s string) (time.Time, error) {
 	if !expiresPattern.MatchString(s) {
 		return time.Time{}, xerrors.Wrapf(errShape, "expires %q は Z で終わる RFC 3339 の UTC の瞬間ではありません", s)
@@ -330,7 +317,7 @@ func coveredBy(earlier []compiledRule, b compiledRule) []string {
 	return ids
 }
 
-// scopeCovers は、a の phase と expires が、b の効くすべての要求で a も効く形かを返します。env は呼び手が扱う。
+// env の包含関係は呼び出し側で判定する。
 func scopeCovers(a, b compiledRule) bool {
 	if effectivePhase(a.rule) != effectivePhase(b.rule) {
 		return false
@@ -339,7 +326,7 @@ func scopeCovers(a, b compiledRule) bool {
 	return a.expires.IsZero() || (!b.expires.IsZero() && !a.expires.Before(b.expires))
 }
 
-// scopeIntersects は、a と b の両方が効く要求が在りうるかを返します（expires はどちらも過ぎていないものとする）。
+// 両ルールの期限内に照合する要求を前提とする。
 func scopeIntersects(a, b compiledRule) bool {
 	if effectivePhase(a.rule) != effectivePhase(b.rule) {
 		return false
@@ -348,8 +335,7 @@ func scopeIntersects(a, b compiledRule) bool {
 	return a.Env == nil || b.Env == nil || slices.ContainsFunc(b.Env, func(e string) bool { return slices.Contains(a.Env, e) })
 }
 
-// provablyDisjoint は、a と b の両方に当たる argv が無いと示せるときだけ true を返します。示す手は、`**` より前の
-// 同じ位置の literal どうしの違いと、literal に当たらない `re:` と、`**` を持たない2つの長さの違いだけです。
+// `false` は非交差を証明できなかったことを表す。
 func provablyDisjoint(a, b []elem) bool {
 	isMany := func(e elem) bool { return e.kind == elemMany }
 	for i := 0; i < len(a) && i < len(b); i++ {
@@ -383,7 +369,7 @@ func covers(a, b []elem) bool {
 	return elemCovers(a[0], b[0]) && covers(a[1:], b[1:])
 }
 
-// elemCovers は、b が当たるすべての要素に a が当たると決められるかを返します（a は `**` でない）。
+// 呼び出し側は `a` の `**` を先に処理する。
 func elemCovers(a, b elem) bool {
 	switch a.kind {
 	case elemOne:
@@ -397,8 +383,7 @@ func elemCovers(a, b elem) bool {
 	return false
 }
 
-// overlapWitness は、a と b の両方が当たる argv を literal と `*` から組みます。組めなければ（`**`・長さの違い・
-// `re:` と literal でない要素の組・当たらない組）false です。重ならないことの証明は provablyDisjoint が持つ。
+// `false` は共通の argv を構成できなかったことを表す。非交差の判定には `provablyDisjoint` を使う。
 func overlapWitness(a, b []elem) ([]string, bool) {
 	if len(a) != len(b) {
 		return nil, false
@@ -423,8 +408,7 @@ func overlapWitness(a, b []elem) ([]string, bool) {
 	return witness, true
 }
 
-// oneLine は、s の改行・制御文字・表示できない文字を Go のエスケープにした1行を返します。入力に由来する値を CI の
-// ログへ出すとき、改行の後ろを workflow command として読ませない。
+// 入力の改行に続く文字列を CI が workflow command として解釈しないよう、ログ出力を1行に収める。
 func oneLine(s string) string {
 	var b strings.Builder
 	for _, r := range s {

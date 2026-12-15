@@ -12,18 +12,15 @@ import (
 // maxPattern は、match の `re:` の式の長さの上限です。
 const maxPattern = 256
 
-// elemKind は、match の要素の種類です。
 type elemKind int
 
 const (
 	elemLiteral elemKind = iota
 	elemRegexp
-	// elemOne は `*`（ちょうど1要素）、elemMany は `**`（0個以上）。
 	elemOne
 	elemMany
 )
 
-// elem は、解釈した match の1要素です。
 type elem struct {
 	kind elemKind
 	text string
@@ -37,7 +34,6 @@ type compiledRule struct {
 	expires time.Time
 }
 
-// 照合の判定の出どころ。
 const (
 	causeRule      = "rule"
 	causeBuiltin   = "builtin"
@@ -82,7 +78,6 @@ func compileElem(s string) (elem, error) {
 	}
 }
 
-// compileRule は、ルールの match と expires を解釈します。
 func compileRule(r rule) (compiledRule, error) {
 	cr := compiledRule{rule: r, elems: make([]elem, 0, len(r.Match))}
 	for _, m := range r.Match {
@@ -116,7 +111,6 @@ func (cr compiledRule) applies(phase, env string, now time.Time) bool {
 	return cr.expires.IsZero() || now.Before(cr.expires)
 }
 
-// effectivePhase は、ルールが効く段を返します。省けば plan です。
 func effectivePhase(r rule) string {
 	if r.Phase == "" {
 		return phasePlan
@@ -125,7 +119,7 @@ func effectivePhase(r rule) string {
 	return r.Phase
 }
 
-// matchElems は、pattern が argv の全体に当たるかを返します。`**` は0個以上の要素に当たり、後戻りで探す。
+// パターンは argv 全体と照合する。
 func matchElems(pattern []elem, argv []string) bool {
 	if len(pattern) == 0 {
 		return len(argv) == 0

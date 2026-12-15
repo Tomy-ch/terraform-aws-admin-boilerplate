@@ -7,7 +7,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// sampleManifest は、書き込みの行を1つ持つ manifest を返す。
 func sampleManifest() manifest {
 	return manifest{
 		Format: manifestFormat, ExecutionID: "e1", Repository: "o/r", Commit: "c", MigrationPath: "ops/m.json", MigrationBlob: "b",

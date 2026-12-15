@@ -9,7 +9,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// compiled は、ルールを解釈する。解釈できなければテストを落とす。
 func compiled(t *testing.T, rules ...rule) []compiledRule {
 	t.Helper()
 
@@ -23,7 +22,6 @@ func compiled(t *testing.T, rules ...rule) []compiledRule {
 	return out
 }
 
-// elems は、match の要素を解釈する。
 func elems(t *testing.T, match ...string) []elem {
 	t.Helper()
 

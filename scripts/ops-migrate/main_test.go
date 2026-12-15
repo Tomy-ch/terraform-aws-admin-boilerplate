@@ -19,7 +19,6 @@ const soundControl = `{"version":1,"rules":[
 {"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵の状態を読む"}
 ]}`
 
-// writeControl は、一時ディレクトリに制御ファイルを置き、そのディレクトリと名前を返す。
 func writeControl(t *testing.T, body string) (dir, name string) {
 	t.Helper()
 
