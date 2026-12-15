@@ -15,7 +15,7 @@ func Test_generateArgv(t *testing.T) {
 		op   operation
 		want []string
 	}{
-		"kms describe-key": {
+		"kms describe-key は --key-id を付ける": {
 			operation{"kms", "describe-key", map[string]any{"key-id": "k"}},
 			[]string{"kms", "describe-key", "--key-id", "k"},
 		},
@@ -23,7 +23,7 @@ func Test_generateArgv(t *testing.T) {
 			operation{"kms", "list-aliases", nil},
 			[]string{"kms", "list-aliases"},
 		},
-		"kms delete-alias": {
+		"kms delete-alias は --alias-name を付ける": {
 			operation{"kms", "delete-alias", map[string]any{"alias-name": "alias/a"}},
 			[]string{"kms", "delete-alias", "--alias-name", "alias/a"},
 		},
@@ -31,15 +31,15 @@ func Test_generateArgv(t *testing.T) {
 			operation{"kms", "schedule-key-deletion", map[string]any{"pending-window-in-days": 7, "key-id": "k"}},
 			[]string{"kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "7"},
 		},
-		"sns get-topic-attributes": {
+		"sns get-topic-attributes は --topic-arn を付ける": {
 			operation{"sns", "get-topic-attributes", map[string]any{"topic-arn": "t"}},
 			[]string{"sns", "get-topic-attributes", "--topic-arn", "t"},
 		},
-		"sns delete-topic": {
+		"sns delete-topic は --topic-arn を付ける": {
 			operation{"sns", "delete-topic", map[string]any{"topic-arn": "t"}},
 			[]string{"sns", "delete-topic", "--topic-arn", "t"},
 		},
-		"s3api list-object-versions": {
+		"s3api list-object-versions は option を名前の順に並べる": {
 			operation{"s3api", "list-object-versions", map[string]any{"prefix": "p/", "bucket": "b"}},
 			[]string{"s3api", "list-object-versions", "--bucket", "b", "--prefix", "p/"},
 		},
@@ -86,26 +86,31 @@ func Test_generateArgv(t *testing.T) {
 		})
 	}
 
-	t.Run("各操作の書き込みと再開の型の宣言", func(t *testing.T) {
+	for key, want := range map[[2]string]struct {
+		write  bool
+		resume string
+	}{
+		{"kms", "describe-key"}:           {false, ""},
+		{"kms", "list-aliases"}:           {false, ""},
+		{"kms", "delete-alias"}:           {true, resumePostcondition},
+		{"kms", "schedule-key-deletion"}:  {true, resumePostcondition},
+		{"sns", "get-topic-attributes"}:   {false, ""},
+		{"sns", "delete-topic"}:           {true, resumePostcondition},
+		{"s3api", "list-object-versions"}: {false, ""},
+	} {
+		t.Run(key[0]+" "+key[1]+" の書き込みと再開の型の宣言", func(t *testing.T) {
+			t.Parallel()
+
+			spec, ok := opCatalog[key]
+			require.True(t, ok)
+			assert.Equal(t, want.write, spec.write)
+			assert.Equal(t, want.resume, spec.resume)
+		})
+	}
+
+	t.Run("型付きの操作の一覧は期待した7つだけ", func(t *testing.T) {
 		t.Parallel()
 
-		for key, want := range map[[2]string]struct {
-			write  bool
-			resume string
-		}{
-			{"kms", "describe-key"}:           {false, ""},
-			{"kms", "list-aliases"}:           {false, ""},
-			{"kms", "delete-alias"}:           {true, resumePostcondition},
-			{"kms", "schedule-key-deletion"}:  {true, resumePostcondition},
-			{"sns", "get-topic-attributes"}:   {false, ""},
-			{"sns", "delete-topic"}:           {true, resumePostcondition},
-			{"s3api", "list-object-versions"}: {false, ""},
-		} {
-			spec, ok := opCatalog[key]
-			require.True(t, ok, key)
-			assert.Equal(t, want.write, spec.write, key)
-			assert.Equal(t, want.resume, spec.resume, key)
-		}
 		assert.Len(t, opCatalog, 7)
 	})
 }
@@ -118,12 +123,12 @@ func Test_renderValue(t *testing.T) {
 		v    any
 		want string
 	}{
-		"文字列":                   {paramString, "a b", "a b"},
-		"int":                   {paramInt, 7, "7"},
-		"int64":                 {paramInt, int64(30), "30"},
+		"文字列はそのまま":              {paramString, "a b", "a b"},
+		"int は10進にする":           {paramInt, 7, "7"},
+		"int64 は10進にする":         {paramInt, int64(30), "30"},
 		"整数の float64（JSON の読み）": {paramInt, float64(7), "7"},
 		"2の53乗より1小さい float64":   {paramInt, float64(1<<53 - 1), "9007199254740991"},
-		"構造の値は鍵の順の空白の無い JSON": {paramJSON, map[string]any{"b": 1, "a": []any{"<x>", 2}}, `{"a":["<x>",2],"b":1}`},
+		"構造の値は鍵の順の空白の無い JSON":   {paramJSON, map[string]any{"b": 1, "a": []any{"<x>", 2}}, `{"a":["<x>",2],"b":1}`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

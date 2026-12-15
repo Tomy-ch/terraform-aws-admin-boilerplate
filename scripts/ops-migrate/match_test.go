@@ -37,11 +37,11 @@ func Test_compileElem(t *testing.T) {
 		in   string
 		kind elemKind
 	}{
-		"literal":       {"describe-key", elemLiteral},
-		"* はちょうど1要素":    {"*", elemOne},
-		"** は0個以上":      {"**", elemMany},
-		"re: は正規表現":     {"re:^a+$", elemRegexp},
-		"*** は literal": {"***", elemLiteral},
+		"literal は literal として読む": {"describe-key", elemLiteral},
+		"* はちょうど1要素":              {"*", elemOne},
+		"** は0個以上":                {"**", elemMany},
+		"re: は正規表現":               {"re:^a+$", elemRegexp},
+		"*** は literal":           {"***", elemLiteral},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -209,6 +209,28 @@ func Test_decide(t *testing.T) {
 		)
 		assert.Equal(t, decision{Action: actionAllow, Rule: "read", Counts: []string{"count-kms"}, Cause: causeRule}, decide(rules, argv, phasePlan, "dev", testNow))
 	})
+
+	t.Run("終端の前の count をすべて順に記録し、終端の後の count は記録しない", func(t *testing.T) {
+		t.Parallel()
+
+		rules := compiled(t,
+			rule{ID: "count-1", Match: []string{"kms", "**"}, Action: actionCount, Reason: "r"},
+			rule{ID: "count-2", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"},
+			read,
+			rule{ID: "count-3", Match: []string{"kms", "**"}, Action: actionCount, Reason: "r"},
+		)
+		assert.Equal(t, []string{"count-1", "count-2"}, decide(rules, argv, phasePlan, "dev", testNow).Counts)
+	})
+
+	for name, bad := range wantBuiltinArgv() {
+		t.Run("組み込みの拒否（"+name+"）は、その argv に当たる allow より先に効く", func(t *testing.T) {
+			t.Parallel()
+
+			rules := compiled(t, rule{ID: "exact", Match: bad, Action: actionAllow, Reason: "r", Phase: phaseApply})
+			require.True(t, matchElems(rules[0].elems, bad), "allow がその argv に当たる前提")
+			assert.Equal(t, decision{Action: actionDeny, Cause: causeBuiltin}, decide(rules, bad, phaseApply, "dev", testNow))
+		})
+	}
 
 	t.Run("上の deny が下の allow より先に効く", func(t *testing.T) {
 		t.Parallel()

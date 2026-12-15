@@ -43,12 +43,12 @@ func Test_publicReport(t *testing.T) {
 			{PublicSummary: "診断: service=sns; operation=DeleteTopic"},
 			{PublicSummary: "診断: service=kms; operation=ScheduleKeyDeletion"},
 		}}
-		r := verifyResult{Counts: map[verifyState]int{stateMatched: 1, stateMissingID: 4, statePending: 1, stateUnapproved: 2}}
+		r := verifyResult{Counts: map[verifyState]int{stateMatched: 1, stateMissingID: 2, statePending: 3, stateMultiple: 4, stateUnapproved: 5}}
 		lines, masked := publicReport(m, r)
 		assert.Equal(t, []string{
 			"診断: service=sns; operation=DeleteTopic",
 			"診断: service=kms; operation=ScheduleKeyDeletion",
-			"照合: 一致=1; 要求IDの欠け=4; 照合待ち=1; 候補が複数=0; 承認行の無い要求=2",
+			"照合: 一致=1; 要求IDの欠け=2; 照合待ち=3; 候補が複数=4; 承認行の無い要求=5",
 		}, lines)
 		assert.Zero(t, masked)
 	})

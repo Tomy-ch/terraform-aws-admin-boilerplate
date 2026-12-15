@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -30,6 +31,42 @@ var wantBuiltinOps = []string{
 	"iam put-user-permissions-boundary", "iam delete-user-permissions-boundary",
 	"sts assume-role", "sts assume-role-with-web-identity", "sts assume-role-with-saml",
 	"sso-admin create-account-assignment",
+}
+
+// wantEscapeOptions は、引数の外への道の option の期待値です。escapeOptions から導かず、ここに書き下す。
+var wantEscapeOptions = []string{
+	"--cli-input-json", "--cli-input-yaml", "--generate-cli-skeleton", "--endpoint-url", "--profile", "--debug",
+	"--ca-bundle", "--no-verify-ssl", "--no-sign-request", "--region", "--output", "--query", "--cli-binary-format",
+	"--no-paginate", "--color", "--cli-read-timeout", "--cli-connect-timeout", "--no-cli-pager", "--cli-auto-prompt",
+	"--no-cli-auto-prompt", "--version",
+}
+
+// wantBuiltinArgv は、組み込みの拒否に当たる argv の期待値の表です（操作・option・値の形）。名前は拒む理由。
+func wantBuiltinArgv() map[string][]string {
+	base := []string{"kms", "describe-key", "--key-id"}
+	out := map[string][]string{
+		"値の file://":     append(slices.Clone(base), "file://k"),
+		"値の fileb://":    append(slices.Clone(base), "fileb://k"),
+		"値の http://":     append(slices.Clone(base), "http://k"),
+		"値の https://":    append(slices.Clone(base), "https://k"),
+		"大文字の値の FILE://": append(slices.Clone(base), "FILE://k"),
+		"= の形の option":   {"kms", "describe-key", "--key-id=k"},
+		"NUL を含む値":       append(slices.Clone(base), "a\x00b"),
+		"改行を含む値":         append(slices.Clone(base), "a\nb"),
+		"ASCII でない値":     append(slices.Clone(base), "ｋ"),
+		"上限を超える値":        append(slices.Clone(base), strings.Repeat("a", maxElement+1)),
+		"option の重複":     {"kms", "describe-key", "--key-id", "a", "--key-id", "b"},
+		"先頭の aws":        {"aws", "kms", "describe-key"},
+	}
+	for _, op := range wantBuiltinOps {
+		out["操作 "+op] = append(strings.Fields(op), "--name", "x")
+	}
+	for _, o := range wantEscapeOptions {
+		out["option "+o] = append(slices.Clone(base), "k", o, "v")
+		out["option "+o+"=v"] = append(slices.Clone(base), "k", o+"=v")
+	}
+
+	return out
 }
 
 func Test_builtinDeny(t *testing.T) {
@@ -106,12 +143,7 @@ func Test_builtinOperation(t *testing.T) {
 func Test_builtinElement(t *testing.T) {
 	t.Parallel()
 
-	options := []string{
-		"--cli-input-json", "--cli-input-yaml", "--generate-cli-skeleton", "--endpoint-url", "--profile", "--debug",
-		"--ca-bundle", "--no-verify-ssl", "--no-sign-request", "--region", "--output", "--query", "--cli-binary-format",
-		"--no-paginate", "--color", "--cli-read-timeout", "--cli-connect-timeout", "--no-cli-pager", "--cli-auto-prompt",
-		"--no-cli-auto-prompt", "--version",
-	}
+	options := wantEscapeOptions
 	for _, o := range options {
 		t.Run(o+" は、そのままでも = の形でも拒む", func(t *testing.T) {
 			t.Parallel()

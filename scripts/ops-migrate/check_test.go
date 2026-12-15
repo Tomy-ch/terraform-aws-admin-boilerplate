@@ -157,12 +157,34 @@ func Test_canary_run(t *testing.T) {
 		require.NoError(t, err)
 		fs, _, err := checkControl(c, testNow)
 		require.NoError(t, err)
+		joined := xerrors.Join(errsOf(fs)...)
 		for _, want := range []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errPhase, errOverlap, errDeadRule} {
-			assert.True(t, xerrors.Is(xerrors.Join(errsOf(fs)...), want), "%v を挙げる", want)
+			require.ErrorIs(t, joined, want)
 		}
 	})
 
+	t.Run("組み込みの canary の一覧は、期待する入力と違反の種類を持つ", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, []string{
+			`{"version":1,"version":1,"rules":[]}`,
+			`{"version":1,"rules":[{"id":"a","id":"b","match":["kms","describe-key"],"action":"deny","reason":"r"}]}`,
+			`{"version":1,"rules":[],"extra":true}`,
+			`{"version":1,"rules":[{"id":"a","match":["kms","describe-key"],"action":"deny"}]}`,
+			`{"version":1,"rules":[`,
+		}, builtinCanary.decode)
+		assert.Equal(t, `{"version":1,"rules":[]}`, builtinCanary.empty)
+		assert.Equal(t, []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errPhase, errOverlap, errDeadRule}, builtinCanary.want)
+	})
+
 	for name, mutate := range map[string]func(*canary){
+		"読みの文書の先頭は拒まれ、2つ目が読めてしまう": func(c *canary) {
+			c.decode = []string{builtinCanary.decode[0], `{"version":1,"rules":[]}`}
+		},
+		"検査の文書が、先頭の違反の種類は挙げ、2つ目を挙げない": func(c *canary) {
+			c.doc = `{"version":1,"rules":[{"id":"a","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":" "}]}`
+			c.want = []error{errReason, errDeadRule}
+		},
 		"読みが拒むべき文書を読めてしまう":  func(c *canary) { c.decode = []string{`{"version":1,"rules":[]}`} },
 		"0件の文書が読めない":        func(c *canary) { c.empty = `{` },
 		"0件の文書に0件でないルールが在る": func(c *canary) { c.empty = soundControl },
@@ -331,7 +353,6 @@ func Test_checkMatch(t *testing.T) {
 			t.Parallel()
 
 			fs := checkMatch(c.r)
-			require.NotEmpty(t, fs)
 			require.ErrorIs(t, xerrors.Join(errsOf(fs)...), c.want)
 		})
 	}
@@ -537,6 +558,19 @@ func Test_checkOrder(t *testing.T) {
 		requireOnly(t, ws, "count-kms", errCountTail)
 	})
 
+	t.Run("重なる count が2つだけなら、後ろの count を終端とみなさず両方を警告", func(t *testing.T) {
+		t.Parallel()
+
+		_, ws := checkOrder(compiled(t,
+			rule{ID: "count-1", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"},
+			rule{ID: "count-2", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"},
+		))
+		require.Len(t, ws, 2)
+		assert.Equal(t, []string{"count-1", "count-2"}, []string{ws[0].rule, ws[1].rule})
+		require.ErrorIs(t, ws[0].err, errCountTail)
+		require.ErrorIs(t, ws[1].err, errCountTail)
+	})
+
 	t.Run("後に同じ範囲の終端のルールを持つ count は警告しない", func(t *testing.T) {
 		t.Parallel()
 
@@ -671,7 +705,7 @@ func Test_overlapWitness(t *testing.T) {
 			t.Parallel()
 
 			got, ok := overlapWitness(elems(t, c.a...), elems(t, c.b...))
-			require.True(t, ok)
+			assert.True(t, ok)
 			assert.Equal(t, c.want, got)
 		})
 	}

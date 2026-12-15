@@ -185,6 +185,19 @@ func Test_verify(t *testing.T) {
 		assert.Equal(t, 3, got.Counts[stateUnapproved])
 	})
 
+	t.Run("plan の段のルールの expires は event の時刻で照らす（1ナノ秒前は許し、その瞬間は許さない）", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil,
+			ev("before", "AKPLAN", testNow.Add(5*time.Minute-time.Nanosecond), "r1", readArgv),
+			ev("at", "AKPLAN", testNow.Add(5*time.Minute), "r2", readArgv),
+		)
+		r := okRule("read", "sns", "get-topic-attributes", "--topic-arn", "*")
+		r.Expires = "2026-12-15T00:05:00Z"
+		in.PlanRules = compiled(t, r)
+		assert.Equal(t, []string{"at"}, verify(in).Unapproved)
+	})
+
 	t.Run("plan の session の event は、承認行の候補にしない", func(t *testing.T) {
 		t.Parallel()
 

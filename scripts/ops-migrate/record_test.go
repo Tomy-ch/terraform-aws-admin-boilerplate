@@ -16,12 +16,12 @@ func Test_recordKey(t *testing.T) {
 		attempt, line int
 		want          string
 	}{
-		"manifest": {recordManifest, 0, 0, "sandbox/e-1/manifest.json"},
-		"承認":       {recordApproval, 0, 0, "sandbox/e-1/approval.json"},
-		"試行の開始":    {recordAttemptStart, 1, 0, "sandbox/e-1/attempt-1/start.json"},
-		"行の意図":     {recordIntent, 2, 3, "sandbox/e-1/attempt-2/line-3/intent.json"},
-		"行の結果":     {recordResult, 2, 3, "sandbox/e-1/attempt-2/line-3/result.json"},
-		"試行の終わり":   {recordAttemptEnd, 10, 0, "sandbox/e-1/attempt-10/end.json"},
+		"manifest は実行 ID の直下に置く": {recordManifest, 0, 0, "sandbox/e-1/manifest.json"},
+		"承認":     {recordApproval, 0, 0, "sandbox/e-1/approval.json"},
+		"試行の開始":  {recordAttemptStart, 1, 0, "sandbox/e-1/attempt-1/start.json"},
+		"行の意図":   {recordIntent, 2, 3, "sandbox/e-1/attempt-2/line-3/intent.json"},
+		"行の結果":   {recordResult, 2, 3, "sandbox/e-1/attempt-2/line-3/result.json"},
+		"試行の終わり": {recordAttemptEnd, 10, 0, "sandbox/e-1/attempt-10/end.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -61,30 +61,39 @@ func Test_recordKey(t *testing.T) {
 		})
 	}
 
-	t.Run("key の先に置く object の鍵の名前と順を固定する", func(t *testing.T) {
-		t.Parallel()
-
-		for want, v := range map[string]any{
-			`{"manifest_digest":"d","version_id":"v","environment":"sandbox-ops","run_id":"1","approver":"a","reconfirmations":[{"line":2,"line_digest":"ld","run_id":"2","approver":"a"}]}`: approvalRecord{
+	for name, c := range map[string]struct {
+		want string
+		v    any
+	}{
+		"承認の記録": {
+			`{"manifest_digest":"d","version_id":"v","environment":"sandbox-ops","run_id":"1","approver":"a","reconfirmations":[{"line":2,"line_digest":"ld","run_id":"2","approver":"a"}]}`,
+			approvalRecord{
 				ManifestDigest: "d", VersionID: "v", Environment: "sandbox-ops", RunID: "1", Approver: "a",
 				Reconfirmations: []reconfirmation{{Line: 2, LineDigest: "ld", RunID: "2", Approver: "a"}},
 			},
-			`{"attempt":1,"manifest_digest":"d","session_arn":"s","access_key_id":"k","started":"t0","credential_expiry":"t1"}`: attemptStartRecord{
-				Attempt: 1, ManifestDigest: "d", SessionARN: "s", AccessKeyID: "k", Started: "t0", CredentialExpiry: "t1",
-			},
-			`{"attempt":1,"ended":"t2"}`: attemptEndRecord{Attempt: 1, Ended: "t2"},
-			`{"attempt":1,"line":2,"argv":["sns","delete-topic"],"written":"t3"}`: intentRecord{
-				Attempt: 1, Line: 2, Argv: []string{"sns", "delete-topic"}, Written: "t3",
-			},
-			`{"attempt":1,"line":2,"requests":3,"request_ids":["r1"],"error_code":"NotFound","written":"t4"}`: resultRecord{
-				Attempt: 1, Line: 2, Requests: 3, RequestIDs: []string{"r1"}, ErrorCode: "NotFound", Written: "t4",
-			},
-		} {
-			got, err := canonicalJSON(v)
+		},
+		"試行の開始の記録": {
+			`{"attempt":1,"manifest_digest":"d","session_arn":"s","access_key_id":"k","started":"t0","credential_expiry":"t1"}`,
+			attemptStartRecord{Attempt: 1, ManifestDigest: "d", SessionARN: "s", AccessKeyID: "k", Started: "t0", CredentialExpiry: "t1"},
+		},
+		"試行の終わりの記録": {`{"attempt":1,"ended":"t2"}`, attemptEndRecord{Attempt: 1, Ended: "t2"}},
+		"行の意図の記録（token を省く）": {
+			`{"attempt":1,"line":2,"argv":["sns","delete-topic"],"written":"t3"}`,
+			intentRecord{Attempt: 1, Line: 2, Argv: []string{"sns", "delete-topic"}, Written: "t3"},
+		},
+		"行の結果の記録": {
+			`{"attempt":1,"line":2,"requests":3,"request_ids":["r1"],"error_code":"NotFound","written":"t4"}`,
+			resultRecord{Attempt: 1, Line: 2, Requests: 3, RequestIDs: []string{"r1"}, ErrorCode: "NotFound", Written: "t4"},
+		},
+	} {
+		t.Run(name+"の鍵の名前と順を固定する", func(t *testing.T) {
+			t.Parallel()
+
+			got, err := canonicalJSON(c.v)
 			require.NoError(t, err)
-			assert.Equal(t, want, string(got))
-		}
-	})
+			assert.Equal(t, c.want, string(got))
+		})
+	}
 
 	t.Run("上限ちょうどの env と実行 ID は通る", func(t *testing.T) {
 		t.Parallel()
