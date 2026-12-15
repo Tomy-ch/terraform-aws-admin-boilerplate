@@ -37,6 +37,10 @@ test_RT106_deny_no_call if {
 	rt106("RT106_deny_no_call") == {"RT106 [求める呼び出し] env/mem が usecases/w を 0 回呼びます（ちょうど1回を期待。宣言 required_callers）"}
 }
 
+test_RT106_deny_call_only_in_hidden_file if {
+	rt106("RT106_deny_call_only_in_hidden_file") == {"RT106 [求める呼び出し] env/mem が usecases/w を 0 回呼びます（ちょうど1回を期待。宣言 required_callers）"}
+}
+
 test_RT106_deny_two_calls if {
 	rt106("RT106_deny_two_calls") == {"RT106 [求める呼び出し] env/mem が usecases/w を 2 回呼びます（ちょうど1回を期待。宣言 required_callers）"}
 }
@@ -90,6 +94,19 @@ test_RT001_deny_required_callers_except_shapes if {
 test_RT001_deny_required_callers_and_usecases if {
 	some m in with_id(denies_decl(with_required({"w": {"except": []}, "b": {"except": []}})), "RT001")
 	contains(m, "b を usecases と required_callers の両方に宣言しています")
+}
+
+test_RT001_deny_required_callers_against_workload_bound if {
+	doc := fx("RT106_allow_excepted_root")
+	msgs := with_id(denies_with(doc, listed_of(doc), counts_of(doc), fixture_decl), "RT001")
+	some m in msgs
+	contains(m, "required_callers.w が env/other を求めますが、workload_bound は w を env/mem だけに縛ります")
+}
+
+test_RT001_allow_required_callers_excepting_other_than_bound if {
+	doc := fx("RT106_allow_excepted_root")
+	msgs := with_id(denies_with(doc, listed_of(doc), counts_of(doc), with_required({"w": {"except": ["other"]}})), "RT001")
+	count(msgs) == 0
 }
 
 # --- RT004（required_callers） ---

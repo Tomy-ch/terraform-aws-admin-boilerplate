@@ -304,6 +304,19 @@ deny contains msg if {
 	msg := sprintf("RT001 [宣言の形] %s を usecases と required_callers の両方に宣言しています", [u])
 }
 
+# workload_bound の env のほかの workload root にも求めると、RT105 と RT106 のどちらかが必ず落ちる。
+deny contains msg if {
+	hcl.input_ok
+	is_object(required)
+	is_object(bound)
+	some u, v in required
+	except_ok(v)
+	env := bound[u]
+	some d in required_roots(v)
+	env_of(d) != env
+	msg := sprintf("RT001 [宣言の形] required_callers.%s が env/%s を求めますが、workload_bound は %s を env/%s だけに縛ります（except に足すか、どちらかの宣言を直す）", [u, env_of(d), u, env])
+}
+
 except_ok(v) if {
 	is_object(v)
 	object.keys(v) == {"except"}
@@ -521,7 +534,17 @@ bound_env(t) := bound[usecase_of(t)] if is_object(bound)
 
 required_roots(v) := {d | some d in roots; root_kind(d) == "workload"; not env_of(d) in {e | some e in v.except}}
 
-required_calls(d, u) := [c | some c in root_calls; c.dir == d; usecase_of(hcl.module_target(c.dir, c.source)) == u]
+required_calls(d, u) := [c | some c in root_calls; c.dir == d; not terraform_ignored(base_name(c.path)); usecase_of(hcl.module_target(c.dir, c.source)) == u]
+
+# Terraform が構成として読まないファイル（configs.IsIgnoredFile）の呼び出しは、在っても実際には呼ばれない。
+terraform_ignored(name) if startswith(name, ".")
+
+terraform_ignored(name) if endswith(name, "~")
+
+terraform_ignored(name) if {
+	startswith(name, "#")
+	endswith(name, "#")
+}
 
 deny contains msg if {
 	hcl.input_ok

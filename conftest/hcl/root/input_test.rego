@@ -302,6 +302,7 @@ fixture_cases := {
 	"RT106_allow_excepted_root",
 	"RT106_deny_unexcepted_root_without_call",
 	"RT106_deny_no_call",
+	"RT106_deny_call_only_in_hidden_file",
 	"RT106_deny_two_calls",
 	"RT106_deny_two_calls_across_files",
 	"RT106_deny_same_name_other_source",
