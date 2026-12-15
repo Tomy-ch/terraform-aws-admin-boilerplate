@@ -1430,8 +1430,6 @@ run "cross_account_s3_readers" {
   }
 }
 
-# 別のアカウントの role の S3 を経た書き込み（repository-wide/ADR-0301 決定12 の但し書き）。鍵のアカウントを差し替えて、別のアカウントの
-# role と、鍵のアカウントの namespace の Bucket を組む。
 run "cross_account_s3_writers" {
   command = plan
 
@@ -1478,7 +1476,6 @@ run "cross_account_s3_writers" {
   }
 }
 
-# 書くだけで読まない同じアカウントの role（access = "write"）は、S3 を経た暗号化と鍵の生成だけで、復号を持たない。
 run "same_account_s3_write_only" {
   command = plan
 

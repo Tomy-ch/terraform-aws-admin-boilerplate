@@ -18,12 +18,11 @@ locals {
   # 保持の使い分けの根拠は ops-ledger/ADR-0101。
   retention = var.env == "sandbox" ? { mode = "GOVERNANCE", days = 1 } : { mode = "COMPLIANCE", days = var.retention_days }
 
-  # 書き手と読み手は、記録の key の `<env>/` の下に限る（repository-wide/ADR-0606 決定16、ops-ledger/ADR-0102）。
   writer_pairs = flatten([for e in sort(keys(var.writers)) : [for a in sort(setunion(var.writers[e].plan, var.writers[e].apply)) : { env = e, arn = a }]])
   reader_pairs = flatten([for e in sort(keys(var.readers)) : [for a in sort(var.readers[e]) : { env = e, arn = a }]])
 }
 
-# 入力の組の検査。鍵と Bucket Policy の書き込みより前に落とす（ARN が apply で決まるときも、鍵に許可が付く前に止める）。
+# ARN が apply で決まる場合も、Key Policy と Bucket Policy を書き込む前に precondition を評価する。
 resource "terraform_data" "inputs" {
   lifecycle {
     # 鍵は、同じアカウントの role に接頭辞の下の復号だけを許す形を持たない（modules/kms の users.roles の read は object を名指す）。
@@ -45,11 +44,8 @@ module "ledger_key" {
 
   name = local.name
   users = {
-    # 同じアカウントの書き手は、その env の接頭辞の下の object のデータ鍵の生成だけ（復号を許さない）。
-    roles = [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = "write", object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account]
-    # 別のアカウントの書き手は、その env の接頭辞の下の object のデータ鍵の生成だけ（modules/kms の cross_account_s3_writers）。
+    roles                    = [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = "write", object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account]
     cross_account_s3_writers = [for p in local.writer_pairs : { arn = p.arn, object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
-    # 別のアカウントの読み手は、その env の接頭辞の下の object の S3 を経た復号だけ。
     cross_account_s3_readers = [for p in local.reader_pairs : { arn = p.arn, object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
   }
 
@@ -183,7 +179,7 @@ resource "aws_s3_bucket_lifecycle_configuration" "this" {
   depends_on = [aws_s3_bucket_versioning.this]
 }
 
-# Object Lock の Bucket はサーバーアクセスログの宛先にできない（Amazon S3 User Guide「Object Lock considerations」）。CloudWatch Logs へ配送する（ops-ledger/ADR-0103）。
+# Object Lock を有効にした Bucket は S3 サーバーアクセスログの宛先にできない（Amazon S3 User Guide「Object Lock considerations」、ops-ledger/ADR-0103）。
 resource "aws_cloudwatch_log_delivery_source" "access_log" {
   name         = local.access_log_name
   log_type     = "S3_SERVER_ACCESS_LOGS"

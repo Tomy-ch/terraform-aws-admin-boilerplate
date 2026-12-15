@@ -5,8 +5,7 @@
 locals {
   objects     = "${local.bucket_arn}/*"
   writer_arns = sort(distinct([for p in local.writer_pairs : p.arn]))
-  # 書き手は env の title の Sid を持つ（dev -> Dev、log-archive -> LogArchive）。
-  sid_of = { for e in keys(var.writers) : e => join("", [for w in split("-", e) : title(w)]) }
+  sid_of      = { for e in keys(var.writers) : e => join("", [for w in split("-", e) : title(w)]) }
 
   # ops-ledger/ADR-0102。拒否はすべての主体に掛かり、許可の文より先に評価の結果を決める。
   deny_statements = [
@@ -42,7 +41,6 @@ locals {
       Action    = ["s3:DeleteObject", "s3:DeleteObjectVersion"]
       Resource  = local.objects
     },
-    # 保持は既定の保持だけにする。書き手が保持を指定することと、後から変えることを拒む。
     {
       Sid       = "DenyRetentionAndHold"
       Effect    = "Deny"
@@ -66,8 +64,7 @@ locals {
       Resource  = local.objects
       Condition = { Null = { "s3:object-lock-legal-hold" = "false" } }
     },
-    # 記録の鍵の SSE-KMS だけで書く。header を省けば Bucket の既定の暗号化が記録の鍵で暗号化する。否定の演算子は条件キーが無い
-    # 要求で真になるので、Null で header が在ることを確かめてから値を比べる。
+    # ヘッダーを省くと Bucket の既定の暗号化が記録の鍵を使う。否定の演算子は条件キーが無い要求でも真になるので、Null を併せてヘッダーの省略を許す。
     {
       Sid       = "DenyObjectEncryptionOtherThanKms"
       Effect    = "Deny"
@@ -102,7 +99,7 @@ locals {
         Null         = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "true" }
       }
     },
-    # 複製の書き込みを受けない。記録の書き手は ops-migrate の role だけである。
+    # 記録の書き手は ops-migrate の role に限る。
     {
       Sid       = "DenyReplication"
       Effect    = "Deny"
@@ -112,8 +109,7 @@ locals {
     },
   ]
 
-  # 書き手は、自分の env の接頭辞の外に書けない。plan の role は、実行 ID の manifest の外に書けない。同じアカウントの書き手にも
-  # 効かせるため、Deny で限る（repository-wide/ADR-0606 決定12）。
+  # 同じアカウントの書き手が IAM policy で許されていても範囲を強制するため、明示の Deny で限る（repository-wide/ADR-0606 決定12）。
   writer_scope_statements = flatten([for e in sort(keys(var.writers)) : concat(
     [{
       Sid         = "DenyWriteOutsideEnv${local.sid_of[e]}"
@@ -153,7 +149,7 @@ resource "aws_s3_bucket_policy" "this" {
     Statement = concat(local.deny_statements, local.writer_scope_statements, local.writer_statements, local.reader_statements)
   })
 
-  # 同じ Bucket への PutBucketPolicy と PutPublicAccessBlock の並行は OperationAborted で落ちうる。既定の保持の後に置く。
-  # 書き手が書けるのは、既定の暗号化が記録の鍵になった後にする（出力 bucket_name はこの policy の後に決まる）。
+  # 同じ Bucket への PutBucketPolicy と PutPublicAccessBlock は、並行すると OperationAborted になりうる。
+  # Bucket Policy を適用する前に、既定の暗号化で記録の鍵を使うようにする。
   depends_on = [terraform_data.inputs, aws_s3_bucket_public_access_block.this, aws_s3_bucket_ownership_controls.this, aws_s3_bucket_object_lock_configuration.this, aws_s3_bucket_server_side_encryption_configuration.this]
 }

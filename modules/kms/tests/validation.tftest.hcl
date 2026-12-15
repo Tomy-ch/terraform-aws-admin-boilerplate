@@ -2324,7 +2324,6 @@ run "cross_account_s3_readers_rejects_duplicate_prefix" {
   expect_failures = [var.users]
 }
 
-# 別のアカウントの role の S3 を経た読み取り。鍵のアカウントを差し替えて、新しい値だけで組む。
 run "cross_account_s3_writers_accepts_other_account_role" {
   command = plan
 
@@ -2463,7 +2462,6 @@ run "cross_account_s3_writers_rejects_duplicate_prefix" {
   expect_failures = [var.users]
 }
 
-# write は via が s3 のときだけ受ける。
 run "roles_rejects_write_access_for_replication" {
   command = plan
 

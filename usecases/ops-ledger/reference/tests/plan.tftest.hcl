@@ -10,7 +10,7 @@ mock_provider "aws" {
   }
 }
 
-# ARN は plan では決まらないので、名前の規則どおりの値を与え、配線と validation を通す。
+# plan の時点で決まらない ARN を参照するので、テストで固定の値を与える。
 override_resource {
   target = module.ops_ledger.module.ledger_key.aws_kms_key.this
   values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" }

@@ -32,8 +32,7 @@ locals {
   ]
 
   # S3 経由の role は文を分けて、暗号化コンテキストの object を role ごとに限る。
-  s3_writers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "read-write" }
-  # 書くだけで読まない role（access = "write"）。
+  s3_writers    = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "read-write" }
   s3_write_only = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "write" }
   s3_readers    = { for r in var.users.roles : r.arn => sort(r.objects) if r.via == "s3" && r.access == "read" }
   # 複製元の object の復号と、複製先の object の暗号化を、role ごとに別の文にする（Amazon S3 User Guide「Troubleshooting replication」）。
@@ -147,7 +146,6 @@ locals {
         StringLike   = { "kms:EncryptionContext:aws:s3:arn" = r.objects }
       }
     }],
-    # 別のアカウントの書き手は、接頭辞の下の object の S3 を経た暗号化だけを許し、復号を許さない（同じ但し書き）。
     [for i, r in local.cross_account_s3_writers : {
       Sid       = "CrossAccountRolesViaS3Write${i}"
       Effect    = "Allow"

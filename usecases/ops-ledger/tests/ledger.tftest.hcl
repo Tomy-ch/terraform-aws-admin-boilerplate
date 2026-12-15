@@ -10,7 +10,6 @@ mock_provider "aws" {
   }
 }
 
-# 鍵・delivery destination・Bucket の ARN の validation を通すため、形のある値にする。
 override_resource {
   target = module.ledger_key.aws_kms_key.this
   values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" }
@@ -53,7 +52,6 @@ variables {
   }
 }
 
-# Bucket の名前・保持・暗号化・lifecycle（ops-ledger/ADR-0001・0101）。log-archive は COMPLIANCE で、入力の日数で掛ける。
 run "log_archive_bucket" {
   command = apply
 
@@ -111,7 +109,7 @@ run "log_archive_bucket" {
   }
 }
 
-# sandbox は、このユースケースの検証のためだけに置き、GOVERNANCE の1日で掛け、消せる（ops-ledger/ADR-0101）。
+# sandbox の Bucket は、このユースケースの検証のためだけに置く（ops-ledger/ADR-0101）。
 run "sandbox_bucket" {
   command = apply
 
@@ -133,7 +131,6 @@ run "sandbox_bucket" {
   }
 }
 
-# Bucket Policy（ops-ledger/ADR-0102）。拒否と、env ごとの書き手と読み手の文を、決まった並びで持つ。
 run "bucket_policy" {
   command = apply
 
@@ -163,7 +160,6 @@ run "bucket_policy" {
   }
 }
 
-# 鍵（ops-ledger/ADR-0201）。同じアカウントの書き手は users.roles、別のアカウントの書き手と読み手は cross_account の入力に分ける。
 run "key_users" {
   command = apply
 

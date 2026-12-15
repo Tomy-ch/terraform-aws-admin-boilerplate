@@ -223,7 +223,6 @@ variable "users" {
     ])])
     error_message = "users.cross_account_s3_readers[*].object_prefixes は1件以上の重ならない値で、S3 の Bucket の ARN に / と、/ で終わる空でない key の接頭辞を続けた値（arn:<partition>:s3:::<bucket>/<prefix>/）にしてください。* と ? と $ と { と } を含めないでください。"
   }
-  # 書き手も、別のアカウントの role を ARN の完全一致で名指す（repository-wide/ADR-0301 決定12 の但し書き）。
   validation {
     condition     = alltrue([for r in var.users.cross_account_s3_writers : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", r.arn))])
     error_message = "users.cross_account_s3_writers[*].arn は IAM role の ARN にしてください。user・root・ワイルドカードは受けません。"

@@ -1,4 +1,4 @@
-# Policy Test の入力を作る（make tf-policy）。ARN を与える理由は conftest/plan/README.md の「入力」。
+# ポリシーの文書を plan の時点で決めるため、参照先の ARN を固定する（conftest/plan/README.md の「入力」）。
 mock_provider "aws" {
   override_during = plan
 

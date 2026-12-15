@@ -494,9 +494,7 @@ cross_account_reader(s, r, acct) if {
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
 }
 
-# 別のアカウントの role の S3 を経た書き込みの文（repository-wide/ADR-0301 決定12 の但し書き。modules/kms の
-# CrossAccountRolesViaS3Write）。03 の例外は、kms_key_policy.cross_account_writers に宣言した Key Policy の、形がちょうど次の文に限る:
-# 読み手の文と同じ形で、Action が kms:GenerateDataKey だけ（復号と暗号化を含めない）。object の値は 12 が見る。
+# modules/kms の CrossAccountRolesViaS3Write に対応する PLAN-KMS-03 の例外（repository-wide/ADR-0301 決定12）。object の所有アカウントとリージョンは PLAN-KMS-12 が検査する。
 cross_account_writers := object.get(object.get(data.policy_plan, "kms_key_policy", {}), "cross_account_writers", [])
 
 cross_account_writer(s, r, acct) if {
@@ -521,7 +519,6 @@ cross_account_writer(s, r, acct) if {
 	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, vs[0])
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
 
-	# 書き手の object は、Bucket の下の空でない接頭辞に限る（Bucket の全体に書かせない）。
 	values := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
 	count(values) > 0
 	every v in values {

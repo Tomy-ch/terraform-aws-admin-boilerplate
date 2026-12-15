@@ -1,7 +1,7 @@
 output "bucket_name" {
   description = "記録の Bucket の名前（`<project>-<env>-ops-ledger-<account_id>-<region>-an`）。ops-migrate が記録を書く先。"
   value       = local.bucket_name
-  # 名前は plan で決まる。書き手が Bucket Policy の前に書かないよう、出力を Bucket Policy の後に置く。
+  # Bucket 名は plan で決まるため、書き手が Bucket Policy の適用前に書き始めないよう、この依存が要る。
   depends_on = [aws_s3_bucket_policy.this]
 }
 
