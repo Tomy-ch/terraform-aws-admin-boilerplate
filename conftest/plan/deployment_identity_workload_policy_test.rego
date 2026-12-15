@@ -1323,7 +1323,7 @@ test_pass_group_schedules_deletion if {
 
 test_violation_group_schedules_other_than_deletion if {
 	r := "arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"
-	every a in ["scheduler:UpdateSchedule", "scheduler:GetSchedule", "scheduler:*", "scheduler:Delete?chedule"] {
+	every a in ["scheduler:UpdateSchedule", "scheduler:GetSchedule", "scheduler:*", "scheduler:Delete*Schedule"] {
 		workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": a, "Resource": r}])
 		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が %s を %s に許しています", [workload_address, lower(a), r]), messages(workload))
 	}
