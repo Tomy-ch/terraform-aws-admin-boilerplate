@@ -29,12 +29,12 @@ variables {
   bootstrap_member_account_ids = { dev = "111111111111" }
   provision_service            = false
   organization = {
-    id                       = "o-exampleorg1"
-    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-    member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
-    organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
-    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+    id                       = "o-exampleorg"
+    root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+    management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+    member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
+    organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111" }
+    policy_arns              = { deny-leave-and-close = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
     policy_types             = ["SERVICE_CONTROL_POLICY"]
   }
 }
@@ -159,9 +159,9 @@ run "organization_wiring" {
       for st in jsondecode(module.github_oidc.governance_read_3_policy).Statement : st.Sid => st.Resource
       if endswith(st.Sid, "ByArn")
       } == {
-      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
-      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"]
-      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111"]
+      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111"]
+      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111"]
+      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111"]
     }
     error_message = "organization の OU・管理アカウントとメンバー・policy の ARN が、内部の module の read-3 へ渡っていません。"
   }
