@@ -2,7 +2,7 @@ locals {
   name_prefix = "${var.project}-${var.env}"
   topic_name  = "${local.name_prefix}-ops-notification"
 
-  # us-east-1 にしか出ない metric の alarm の通知先（ops-notification/ADR-0001 決定1）。
+  # us-east-1 にしか出ない metric の alarm の通知先。その alarm を置くアカウントにだけ置く（ops-notification/ADR-0001 決定1）。
   us_east_1_topic_name = "${local.topic_name}-us-east-1"
 
   # 送り手は入力にせず固定する（ops-notification/ADR-0101）。
@@ -15,8 +15,10 @@ locals {
 
   # module へ渡す値。テストは子 module の resource を参照できないので、受け渡しを local で固定する。
   # Topic の ARN は鍵の Key Policy の後に決まり、心拍の role の名前は Key Policy の前に要るので、別の local に分ける。
-  topic_arn             = module.sns.topic_arn
-  us_east_1_topic_arn   = module.us_east_1_topic.topic_arn
+  topic_arn           = module.sns.topic_arn
+  us_east_1_topic_arn = one(module.us_east_1_alarm_topic[*].topic_arn)
+  # 置くかどうかを、子 module の count が plan で決まる形（null か object）で渡す。
+  us_east_1             = var.notify_global_metric_alarms ? { topic_arn = local.us_east_1_topic_arn } : null
   publisher_name_prefix = "${var.project}-"
   sns_args              = { name = local.topic_name, kms_key_arn = module.kms.key_arn, publishers = local.publishers, publisher_name_prefix = local.publisher_name_prefix }
   heartbeat_args = {
@@ -50,8 +52,9 @@ module "sns" {
   publisher_name_prefix = local.sns_args.publisher_name_prefix
 }
 
-module "us_east_1_topic" {
+module "us_east_1_alarm_topic" {
   source = "./internal/us-east-1-topic"
+  count  = var.notify_global_metric_alarms ? 1 : 0
 
   name               = local.us_east_1_topic_name
   heartbeat_role_arn = module.heartbeat.role_arn
@@ -62,9 +65,9 @@ module "heartbeat" {
   source = "./internal/heartbeat"
 
   name                     = local.heartbeat_args.name
-  us_east_1_name           = local.heartbeat_args.us_east_1_name
   env                      = local.heartbeat_args.env
   topic_arn                = local.topic_arn
+  us_east_1_name           = var.notify_global_metric_alarms ? local.heartbeat_args.us_east_1_name : null
   us_east_1_topic_arn      = local.us_east_1_topic_arn
   permissions_boundary_arn = local.heartbeat_args.permissions_boundary_arn
 }
@@ -75,6 +78,17 @@ module "chat" {
   name                     = local.chat_args.name
   slack                    = local.chat_args.slack
   topic_arn                = local.topic_arn
-  us_east_1_topic_arn      = local.us_east_1_topic_arn
+  us_east_1                = local.us_east_1
   permissions_boundary_arn = local.chat_args.permissions_boundary_arn
+}
+
+# 置く条件を持つ前の呼び出し（count なし）の Topic・Topic Policy・鍵・Key Policy・alias を、消さずに state から外す。CI の apply の
+# role は鍵と Topic を消せないので、置かないアカウントでは所有者が break-glass の role で消す（deployment-identity/ADR-0201
+# 決定18、docs/setup/ops-notification.md の 4）。
+removed {
+  from = module.us_east_1_topic
+
+  lifecycle {
+    destroy = false
+  }
 }

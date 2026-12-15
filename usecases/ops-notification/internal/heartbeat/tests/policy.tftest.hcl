@@ -87,3 +87,23 @@ run "role" {
     error_message = "managed policy の排他が、何も付けない形になっていません。"
   }
 }
+
+# us-east-1 の Topic を置かないアカウントでは、信頼と権限が provider の region の1組だけになる（ops-notification/ADR-0102 決定2）。
+run "role_without_us_east_1" {
+  command = plan
+
+  variables {
+    us_east_1_name      = null
+    us_east_1_topic_arn = null
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role.this.assume_role_policy).Statement[0].Condition.StringEquals["aws:SourceArn"] == ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule-group/tabp-sandbox-ops-heartbeat"]
+    error_message = "us-east-1 の Topic を置かないときに、role の信頼が provider の region の schedule group だけになっていません。"
+  }
+
+  assert {
+    condition     = jsondecode(aws_iam_role_policy.this.policy).Statement[0].Resource == [var.topic_arn]
+    error_message = "us-east-1 の Topic を置かないときに、role の権限が provider の region の Topic への sns:Publish だけになっていません。"
+  }
+}

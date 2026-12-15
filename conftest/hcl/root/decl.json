@@ -14,6 +14,11 @@
       "finops": {"except": []},
       "ops-notification": {"except": []}
     },
+    "global_metric_alarms": {
+      "notifier": "ops-notification",
+      "input": "notify_global_metric_alarms",
+      "usecases": ["dns-zone"]
+    },
     "shared_locals": [
       {
         "dirs": [

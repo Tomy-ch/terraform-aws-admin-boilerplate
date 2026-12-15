@@ -7,6 +7,7 @@ svc_decl := {
 	"required_callers": {"w": {"except": []}},
 	"shared_locals": [{"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}}],
 	"service_provisioning": {"envs": ["mem"], "backend": "sb", "identity": "di"},
+	"global_metric_alarms": {"notifier": "w", "input": "notify", "usecases": ["g"]},
 }
 
 svc_tree := fx("svc_tree")

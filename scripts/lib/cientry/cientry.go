@@ -236,13 +236,14 @@ var std = func() registry {
 		Kind{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true,
 			IdentityRole: "plan", WorkloadRole: "plan"},
 		// 検証の器の env の実環境テストの複製を作り消す（ADR-0602 決定13・14、ADR-0401 決定14）。
-		Kind{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventWorkflowDispatch, EventSchedule}, Daily: true,
+		// push はデフォルトブランチの、宣言か依存の変わった use case だけを走らせる（ADR-0401 決定8）。
+		Kind{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch},
 			UsecaseRole: "integration", Envs: []string{"sandbox"},
 			// account-baseline の Config は、専用の role が作り消す（deployment-identity/ADR-0201 決定25）。
 			UsecaseRoles: map[string]string{"account-baseline": "integration-config"}},
 		// 検証の器の env の実環境テストの期待残存の照合が余剰とした resource を消す（ADR-0602 決定13・14、ADR-0401
 		// 決定16）。terraform を呼ばない。
-		Kind{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch, EventSchedule}, Daily: true,
+		Kind{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch},
 			UsecaseRole: "cleanup", Envs: []string{"sandbox"}},
 	)
 	if err != nil {

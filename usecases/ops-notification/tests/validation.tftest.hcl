@@ -17,10 +17,11 @@ mock_provider "aws" {
 }
 
 variables {
-  project                  = "tabp"
-  env                      = "sandbox"
-  chat                     = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
-  permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
+  notify_global_metric_alarms = true
+  project                     = "tabp"
+  env                         = "sandbox"
+  chat                        = { slack = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" } }
+  permissions_boundary_arn    = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
 }
 
 # 最も長い名前は role 名 `<project>-log-archive-ops-heartbeat` で、IAM の上限の64文字に収まる。

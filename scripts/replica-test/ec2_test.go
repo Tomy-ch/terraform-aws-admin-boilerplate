@@ -2779,9 +2779,9 @@ func Test_job_leftoversReport_idKinds(t *testing.T) {
 
 		var got leftoversReport
 		require.NoError(t, json.Unmarshal(raw, &got))
-		assert.Contains(t, got.Undeletable, held{Resource: "security-group", ID: netDefaultSG, Reason: heldNoDelete})
-		assert.Contains(t, got.Undeletable, held{Resource: "subnet", ID: "subnet-" + netStray, Reason: heldNoDelete})
-		assert.Contains(t, got.Undeletable, held{Resource: "vpc-endpoint", ID: netEndpointA, State: "available", Reason: heldNoDelete})
+		assert.Contains(t, onlyAt(t, got, region).Undeletable, held{Resource: "security-group", ID: netDefaultSG, Reason: heldNoDelete})
+		assert.Contains(t, onlyAt(t, got, region).Undeletable, held{Resource: "subnet", ID: "subnet-" + netStray, Reason: heldNoDelete})
+		assert.Contains(t, onlyAt(t, got, region).Undeletable, held{Resource: "vpc-endpoint", ID: netEndpointA, State: "available", Reason: heldNoDelete})
 		assert.Equal(t, 1, strings.Count(string(raw), `"`+netSubnetA+`"`), "2つの経路に出た同じ ID は1回だけ")
 	})
 

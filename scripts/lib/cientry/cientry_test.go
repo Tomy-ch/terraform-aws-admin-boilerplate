@@ -87,8 +87,8 @@ func TestKinds(t *testing.T) {
 				{Name: Unlock, Terraform: false, Lock: LockRemove, Events: []string{EventWorkflowDispatch}, IdentityRole: "unlock-identity", WorkloadRole: "unlock"},
 				{Name: Hold, Terraform: true, Lock: LockKeep, Events: []string{EventWorkflowDispatch}, IdentityRole: "apply-identity", WorkloadRole: "apply"},
 				{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true, IdentityRole: "plan", WorkloadRole: "plan"},
-				{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventWorkflowDispatch, EventSchedule}, Daily: true, UsecaseRole: "integration", UsecaseRoles: map[string]string{"account-baseline": "integration-config"}, Envs: []string{"sandbox"}},
-				{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventWorkflowDispatch, EventSchedule}, Daily: true, UsecaseRole: "cleanup", Envs: []string{"sandbox"}},
+				{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch}, UsecaseRole: "integration", UsecaseRoles: map[string]string{"account-baseline": "integration-config"}, Envs: []string{"sandbox"}},
+				{Name: Cleanup, Terraform: false, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch}, UsecaseRole: "cleanup", Envs: []string{"sandbox"}},
 			}, Kinds())
 		})
 

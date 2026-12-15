@@ -393,3 +393,68 @@ func Test_environmentPatterns(t *testing.T) {
 		}
 	})
 }
+
+func Test_validatePromotionOrder(t *testing.T) {
+	t.Parallel()
+
+	rel := []string{"release/"}
+	full := func(after []string) branchdecl.Branches {
+		return branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "admin", Env: "admin", From: rel},
+			{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: after},
+			{Branch: "staging", Env: "stg", From: rel},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}
+	}
+	cases := map[string]struct {
+		b       branchdecl.Branches
+		wantErr bool
+	}{
+		"after が develop と staging にちょうど一致すれば通る": {full([]string{"staging", "develop"}), false},
+		"after が無ければ拒む":                          {full(nil), true},
+		"staging を外した after は拒む":                 {full([]string{"develop"}), true},
+		"admin へ差し替えた after は拒む":                 {full([]string{"develop", "admin"}), true},
+		"余分な先行を足した after は拒む":                    {full([]string{"develop", "staging", "admin"}), true},
+		"先行は env から引く（ブランチの名前に依らない）": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "prod", Env: "prd", From: rel, ReleaseBase: true, After: []string{"qa", "dv"}},
+			{Branch: "qa", Env: "stg", From: rel},
+			{Branch: "dv", Env: "dev", From: rel},
+		}}, false},
+		"prd のデプロイブランチが無ければ見ない": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "production", ReleaseBase: true},
+		}}, false},
+		"prd が在り先行の env が欠ければ、after が無くても拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "production", Env: "prd", From: rel, ReleaseBase: true},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+		"release_base を env の無いブランチへ移し、prd の after を消しても拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "main", ReleaseBase: true},
+			{Branch: "production", Env: "prd", From: rel},
+			{Branch: "staging", Env: "stg", From: rel},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+		"prd のデプロイブランチが無い宣言で after を持てば拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "main", ReleaseBase: true, After: []string{"develop"}},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+		"prd のデプロイブランチが無く after も無い宣言は通す": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "main", ReleaseBase: true},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, false},
+		"先行の env が揃わない構成で after を持てば拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{"develop"}},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := validatePromotionOrder(tc.b)
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, branchdecl.ErrDeclaration)
+		})
+	}
+}
