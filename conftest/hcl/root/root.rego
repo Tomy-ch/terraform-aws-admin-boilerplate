@@ -78,6 +78,8 @@ required := object.get(decl, "required_callers", null)
 
 provisioning := object.get(decl, "service_provisioning", null)
 
+global_alarms := object.get(decl, "global_metric_alarms", null)
+
 provisioning_envs := {e | some e in provisioning.envs} if {
 	is_object(provisioning)
 	is_array(provisioning.envs)
@@ -106,8 +108,8 @@ deny contains msg if {
 deny contains msg if {
 	is_object(raw_decl)
 	some k, _ in decl
-	not k in {"management_env", "usecases", "workload_bound", "required_callers", "shared_locals", "local_arguments", "retired_envs", "service_provisioning"}
-	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と required_callers と shared_locals と local_arguments と retired_envs と service_provisioning だけ）", [k])
+	not k in {"management_env", "usecases", "workload_bound", "required_callers", "shared_locals", "local_arguments", "retired_envs", "service_provisioning", "global_metric_alarms"}
+	msg := sprintf("RT001 [宣言の形] data.root_decl が未知の鍵 %s を持ちます（management_env と usecases と workload_bound と required_callers と shared_locals と local_arguments と retired_envs と service_provisioning と global_metric_alarms だけ）", [k])
 }
 
 deny contains msg if {
@@ -366,6 +368,31 @@ deny contains msg if {
 	is_object(provisioning)
 	provisioning.backend == provisioning.identity
 	msg := "RT001 [宣言の形] service_provisioning の backend と identity が同じ usecase です"
+}
+
+# us-east-1 にしか出ない metric の alarm を持つ usecase と、その通知先を置くかを受ける usecase の入力（ops-notification/ADR-0001 決定1）。
+deny contains msg if {
+	is_object(raw_decl)
+	not global_alarms_ok
+	msg := "RT001 [宣言の形] data.root_decl.global_metric_alarms が、notifier（required_callers の usecase）と input（英小文字で始まる英小文字・数字・_ の名前）と usecases（notifier を含まない、重複の無い usecase の名前の空でない配列）だけを持つオブジェクトではありません"
+}
+
+global_alarms_ok if {
+	is_object(global_alarms)
+	object.keys(global_alarms) == {"notifier", "input", "usecases"}
+	is_object(required)
+	is_string(global_alarms.notifier)
+	required[global_alarms.notifier]
+	is_string(global_alarms.input)
+	regex.match(`^[a-z][a-z0-9_]*$`, global_alarms.input)
+	is_array(global_alarms.usecases)
+	count(global_alarms.usecases) > 0
+	count(global_alarms.usecases) == count({u | some u in global_alarms.usecases})
+	every u in global_alarms.usecases {
+		is_string(u)
+		regex.match(`^[a-z0-9-]+$`, u)
+		u != global_alarms.notifier
+	}
 }
 
 # --- 対象と件数 ---
@@ -960,4 +987,38 @@ service_item_from(c, item, output, side) if {
 	b.dir == c.dir
 	usecase_of(hcl.module_target(b.dir, b.source)) == provisioning[side]
 	hcl.address_of(values[0]) == concat(".", ["module", b.name, output])
+}
+
+# --- us-east-1 にしか出ない metric の alarm の通知先（ops-notification/ADR-0001 決定1） ---
+#
+# 通知先を置く usecase の呼び出しは、宣言の usecase のどれかを同じ workload root が呼ぶときだけ true を、ほかでは false を、参照や
+# 関数呼び出しを含まないリテラルで渡す。入力を渡さない呼び出しも落とす（宣言の input の名前が実体とずれたとき、どの呼び出しも
+# 照らさずに通らないように）。
+
+global_alarm_root(d) if {
+	some c in root_calls
+	c.dir == d
+	usecase_of(hcl.module_target(c.dir, c.source)) in {u | some u in global_alarms.usecases}
+}
+
+deny contains msg if {
+	hcl.input_ok
+	global_alarms_ok
+	some c in root_calls
+	root_kind(c.dir) == "workload"
+	not terraform_ignored(base_name(c.path))
+	usecase_of(hcl.module_target(c.dir, c.source)) == global_alarms.notifier
+	want := global_alarm_root_value(c.dir)
+	not global_alarm_literal(c, want)
+	msg := sprintf("RT107 [global の metric の alarm の通知先] %s の module.%s の %s が、参照や関数の呼び出しを含まない %v ではありません（%s が %v のどれかを呼ぶかで決まる。宣言 global_metric_alarms）", [c.path, c.name, global_alarms.input, want, c.dir, sort(global_alarms.usecases)])
+}
+
+default global_alarm_root_value(_) := false
+
+global_alarm_root_value(d) if global_alarm_root(d)
+
+global_alarm_literal(c, want) if {
+	e := hcl.direct_attr(call_scope(c), global_alarms.input)
+	hcl.is_literal(e)
+	e.value == want
 }

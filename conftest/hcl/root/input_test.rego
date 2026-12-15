@@ -10,6 +10,7 @@ fixture_decl := {
 	"required_callers": {"w": {"except": []}},
 	"shared_locals": [{"dirs": ["env/mem", "env/mem/identity"], "names": {"config_source_envs": "env_list"}}],
 	"service_provisioning": {"envs": ["mem"], "backend": "b", "identity": "b2"},
+	"global_metric_alarms": {"notifier": "w", "input": "notify", "usecases": ["g"]},
 }
 
 ok_tree := fx("ok_tree")
@@ -296,6 +297,12 @@ test_RT005_deny_count_mismatch if {
 
 # fixture_cases は fixtures の txtar のケース名すべて。ケースが欠けるか空なら、それを使うテストが空振りしないよう、ここで落とす。
 fixture_cases := {
+	"RT107_allow_true_with_alarm_usecase",
+	"RT107_deny_false_with_alarm_usecase",
+	"RT107_deny_true_without_alarm_usecase",
+	"RT107_deny_not_literal",
+	"RT107_deny_missing_input",
+	"RT107_deny_string_value",
 	"RT106_allow_renamed_call",
 	"RT106_allow_equivalent_relative_source",
 	"RT106_allow_call_in_other_file",
