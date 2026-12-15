@@ -2624,6 +2624,42 @@ func Test_run(t *testing.T) {
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は公開14日の mise 本体への引き上げを検査して通す", func(t *testing.T) {
+			useMiseGateRepo(t, "min_version = \"2026.11.7\"\n"+miseOneAquaTool, "min_version = \"2026.12.0\"\n"+miseOneAquaTool)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, miseReleasedOn(t, "2026.12.0", "2026-07-23"), now, command)
+
+			require.NoError(t, err)
+			assert.Contains(t, out, "対象 1 件")
+			assert.Contains(t, out, "違反なし")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は変更していない min_version を対象にしない", func(t *testing.T) {
+			decl := "min_version = \"2026.12.8\"\n" + miseOneAquaTool
+			useMiseGateRepo(t, decl, decl)
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, offlineClient(), now, command)
+
+			require.NoError(t, err)
+			assert.Contains(t, out, "対象 0 件")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("audit は窓内の mise 本体を報告しつつ正常終了する", func(t *testing.T) {
+			useMiseWorkTree(t, "min_version = \"2026.12.8\"\n"+miseOneAquaTool)
+			client := upstreamStub(t, map[string]string{
+				"/repos/owner/repo/releases/tags/v1.2.3":   `{"published_at":"` + aged + `T00:00:00Z"}`,
+				"/repos/jdx/mise/releases/tags/v2026.12.8": `{"published_at":"` + fresh + `T00:00:00Z"}`,
+			})
+
+			out, err := runCaptured(t, []string{"audit"}, client, now, command)
+
+			require.NoError(t, err)
+			assert.Contains(t, out, "⚠️ "+miseSelfKey+"@2026.12.8（"+miseSelfKey+"）は公開 1 日で cooldown 14 日を満たしていません")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
 		t.Run("gate は窓を満たす semgrep-rules の commit への更新を通す", func(t *testing.T) {
 			useMiseGateRepo(t, miseOneAquaTool, miseOneAquaTool)
 			require.NoError(t, os.WriteFile(semgrepFile, []byte("SEMGREP_RULES_COMMIT := "+semgrepNewer+"\n"), 0o600))
@@ -2819,17 +2855,48 @@ func Test_run(t *testing.T) {
 			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, miseReleasedOn(t, "2026.12.8", fresh), now, command)
 
 			require.ErrorIs(t, err, errBlocking)
-			assert.Contains(t, out, miseSelfKey+"@2026.12.8")
+			// 公開時刻を取れなかった場合も同じ ID で落ちるので、窓未達の文で区別する。
+			assert.Contains(t, out, miseSelfKey+"@2026.12.8（"+miseSelfKey+"）は公開 1 日で cooldown 14 日を満たしていません")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
-		t.Run("gate は min_version の窓を満たす版への引き上げを通す", func(t *testing.T) {
+		t.Run("gate は公開13日の mise 本体への引き上げを失敗にする", func(t *testing.T) {
 			useMiseGateRepo(t, "min_version = \"2026.11.7\"\n"+miseOneAquaTool, "min_version = \"2026.12.0\"\n"+miseOneAquaTool)
 
-			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, miseReleasedOn(t, "2026.12.0", aged), now, command)
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, miseReleasedOn(t, "2026.12.0", "2026-07-24"), now, command)
+
+			require.ErrorIs(t, err, errBlocking)
+			assert.Contains(t, out, miseSelfKey+"@2026.12.0（"+miseSelfKey+"）は公開 13 日で cooldown 14 日を満たしていません")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は窓内の mise 本体を同じ版の有効なバイパスで通す", func(t *testing.T) {
+			useMiseGateRepo(t, "min_version = \"2026.11.7\"\n"+miseOneAquaTool, "min_version = \"2026.12.8\"\n"+miseOneAquaTool)
+			writeWorkTreeBypass(t, ".",
+				`"`+miseSelfKey+`@2026.12.8" = { expires = 2026-09-01, issue = 672, reason = "試験" }`+"\n")
+
+			out, err := runCaptured(t, []string{"gate", "--base=HEAD"}, miseReleasedOn(t, "2026.12.8", fresh), now, command)
 
 			require.NoError(t, err)
-			assert.Contains(t, out, "違反なし")
+			assert.Contains(t, out, "🔓 "+miseSelfKey+"@2026.12.8 は公開 1 日ですが、#672 のバイパスで通します")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は現在の min_version を読めなければ失敗にする", func(t *testing.T) {
+			useMiseGateRepo(t, "min_version = \"2026.11.7\"\n"+miseOneAquaTool, "min_version = { hard = \"2026.12.0\" }\n"+miseOneAquaTool)
+
+			_, err := runCaptured(t, []string{"gate", "--base=HEAD"}, offlineClient(), now, command)
+
+			require.ErrorIs(t, err, misetoml.ErrInvalidMinVersion)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("gate は base の min_version を読めなければ失敗にする", func(t *testing.T) {
+			useMiseGateRepo(t, "min_version = { hard = \"2026.11.7\" }\n"+miseOneAquaTool, "min_version = \"2026.12.0\"\n"+miseOneAquaTool)
+
+			_, err := runCaptured(t, []string{"gate", "--base=HEAD"}, offlineClient(), now, command)
+
+			require.ErrorIs(t, err, misetoml.ErrInvalidMinVersion)
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
