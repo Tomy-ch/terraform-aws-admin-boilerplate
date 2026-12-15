@@ -1964,12 +1964,13 @@ locals {
       [
         { Sid = "CreateAuditReplicaLogGroups", Effect = "Allow", Action = "logs:CreateLogGroup", Resource = local.audit_evidence_replica_log_group_arns, Condition = local.replica_request_tag_condition["audit-evidence"] },
         # tag を伴う PutMetricAlarm と CreateLogGroup が要する tag 付けは、資源の tag の対も必須にし、名前の合う既存の alarm と Log Group の
-        # 取り込みを拒む。Action と Resource は service ごとに組み、別の service の ARN には当たらない。
+        # 取り込みを拒む。Action と Resource は service ごとに組み、別の service の ARN には当たらない。tag を伴う CreateLogGroup の
+        # logs:TagResource は、末尾に :* を付けた Log Group の ARN で評価される（決定23 の audit-evidence の項）。
         {
           Sid       = "TagAuditReplicaMonitors"
           Effect    = "Allow"
           Action    = ["cloudwatch:TagResource", "logs:TagResource"]
-          Resource  = concat(local.audit_evidence_replica_alarm_arns, local.audit_evidence_replica_log_group_arns)
+          Resource  = concat(local.audit_evidence_replica_alarm_arns, local.audit_evidence_replica_log_group_arns, ["${local.audit_evidence_replica_log_group}:*"])
           Condition = local.replica_create_tag_condition["audit-evidence"]
         },
         { Sid = "LogsDescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },

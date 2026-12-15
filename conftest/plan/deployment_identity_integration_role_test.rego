@@ -256,7 +256,7 @@ page_2 := array.concat(
 audit_page_3 := [
 	{"Sid": "CreateAuditReplicaAlarms", "Effect": "Allow", "Action": "cloudwatch:PutMetricAlarm", "Resource": audit_alarms, "Condition": audit_alarm_request},
 	{"Sid": "CreateAuditReplicaLogGroups", "Effect": "Allow", "Action": "logs:CreateLogGroup", "Resource": audit_log_groups, "Condition": delivery_tag_condition},
-	{"Sid": "TagAuditReplicaMonitors", "Effect": "Allow", "Action": ["cloudwatch:TagResource", "logs:TagResource"], "Resource": array.concat(audit_alarms, audit_log_groups), "Condition": delivery_create_condition},
+	{"Sid": "TagAuditReplicaMonitors", "Effect": "Allow", "Action": ["cloudwatch:TagResource", "logs:TagResource"], "Resource": array.concat(array.concat(audit_alarms, audit_log_groups), [sprintf("%s:*", [log_group])]), "Condition": delivery_create_condition},
 	{"Sid": "LogsDescribeLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*"},
 	{"Sid": "CreateAuditReplicaTrail", "Effect": "Allow", "Action": ["cloudtrail:AddTags", "cloudtrail:CreateTrail"], "Resource": audit_trail, "Condition": delivery_tag_condition},
 	{"Sid": "CloudtrailDescribeTrails", "Effect": "Allow", "Action": "cloudtrail:DescribeTrails", "Resource": "*"},
@@ -1442,6 +1442,8 @@ test_violation_page_3_statement_differs if {
 		["CreateAuditReplicaAlarms", {"Condition": object.remove(audit_alarm_request, ["StringEquals"])}],
 		["CreateAuditReplicaAlarms", {"Condition": object.union(audit_alarm_request, {"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase", "Name"]}})}],
 		["CreateAuditReplicaAlarms", {"Condition": object.union(object.remove(audit_alarm_request, ["ForAllValues:StringEquals"]), {"ForAnyValue:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]}})}],
+		["TagAuditReplicaMonitors", {"Resource": array.concat(audit_alarms, audit_log_groups)}],
+		["TagAuditReplicaMonitors", {"Resource": array.concat(array.concat(audit_alarms, audit_log_groups), [sprintf("%s:*", [log_group]), "arn:aws:logs:ap-northeast-1:111111111111:log-group:itae*-sandbox-audit-other"])}],
 	] {
 		page_statement_differs(5, c[0], c[1])
 	}

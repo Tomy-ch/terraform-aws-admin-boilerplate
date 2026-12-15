@@ -1027,7 +1027,7 @@ page_expected("audit-evidence", 1, prefix) := ({
 page_expected("audit-evidence", 2, prefix) := {
 	statement(["cloudwatch:PutMetricAlarm"], alarms, object.union(request_tag_condition("audit-evidence", prefix), {"ForAllValues:StringLike": {"cloudwatch:AlarmActions": sprintf("arn:%s:sns:%s:%s:%s-notify", [partition, region, account, name])}})),
 	statement(["logs:CreateLogGroup"], log_groups, request_tag_condition("audit-evidence", prefix)),
-	statement(["cloudwatch:TagResource", "logs:TagResource"], array.concat(alarms, log_groups), create_tag_condition("audit-evidence", prefix)),
+	statement(["cloudwatch:TagResource", "logs:TagResource"], array.concat(array.concat(alarms, log_groups), [sprintf("%s:*", [log_group])]), create_tag_condition("audit-evidence", prefix)),
 	statement(["logs:DescribeLogGroups"], ["*"], {}),
 	statement(["cloudtrail:AddTags", "cloudtrail:CreateTrail"], [trail], request_tag_condition("audit-evidence", prefix)),
 	statement(["cloudtrail:DescribeTrails"], ["*"], {}),
