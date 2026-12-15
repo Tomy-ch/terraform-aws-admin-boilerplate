@@ -100,7 +100,7 @@ func titleMatches(title, kind, env, executionID, digest, version string, lines [
 	return slices.Equal(slices.Compact(slices.Clone(got)), got) && slices.Equal(got, want)
 }
 
-// buildApproval は、承認の記録を組みます（ADR-0606 決定12・15）。applyRun は apply を起動している run で、題が
+// buildApproval は、承認の記録を組みます（ADR-0606 決定12・15）。applyRun は apply を起動している実行中（in_progress）の run で、題が
 // `ops-apply <env> <実行 ID> <digest> <版 ID>` にちょうど当たり、`<env>-ops-apply` の承認を受けていることを要する。
 // manifest が approve の行を持てば、approveRun は applyRun と別の、同じ repository の success で終わった run で、題が
 // `ops-approve <env> <実行 ID> <digest> <版 ID> <approve の行の digest>...`（行の digest の集合がちょうど一致）に当たり、
@@ -110,7 +110,7 @@ func buildApproval(api ghactions.API, m manifest, digest, version, env, reposito
 	if err != nil {
 		return approvalRecord{}, err
 	}
-	if !titleMatches(run.DisplayTitle, "ops-apply", env, m.ExecutionID, digest, version, nil) {
+	if run.Status != "in_progress" || !titleMatches(run.DisplayTitle, "ops-apply", env, m.ExecutionID, digest, version, nil) {
 		return approvalRecord{}, xerrors.Wrapf(errNotApproved, "run %s の題が、この manifest の apply の題の形に当たりません", applyRun)
 	}
 	environment := env + "-ops-apply"
@@ -160,7 +160,8 @@ func buildApproval(api ghactions.API, m manifest, digest, version, env, reposito
 	return rec, nil
 }
 
-// checkApproval は、承認の記録が、同じ digest と版 ID の組に対する `<env>-ops-apply` の承認であり、approve の行の
+// checkApproval は、承認の記録が buildApproval の組める形であることを確かめます：同じ digest と版 ID の組に対する
+// `<env>-ops-apply` の承認であり、再確認は apply と別の1つの run の、同じ承認者の、行の順の記録で、approve の行の
 // すべての再確認を含み、ほかの行の再確認を含まないことを確かめます。違えば errNotApproved です。
 func checkApproval(rec approvalRecord, m manifest, digest, version, env string) error {
 	switch {
@@ -184,9 +185,15 @@ func checkApproval(rec approvalRecord, m manifest, digest, version, env string) 
 		want[l.N] = ld
 	}
 	got := map[int]bool{}
-	for _, r := range rec.Reconfirmations {
-		if want[r.Line] == "" || want[r.Line] != r.LineDigest || got[r.Line] || !runIDPattern.MatchString(r.RunID) || r.Approver == "" {
+	for i, r := range rec.Reconfirmations {
+		first := rec.Reconfirmations[0]
+		switch {
+		case want[r.Line] == "" || want[r.Line] != r.LineDigest || got[r.Line] || !runIDPattern.MatchString(r.RunID) || r.Approver == "":
 			return xerrors.Wrapf(errNotApproved, "行 %d の再確認が approve の行と合いません", r.Line)
+		case r.RunID == rec.RunID || r.RunID != first.RunID || r.Approver != first.Approver:
+			return xerrors.Wrapf(errNotApproved, "行 %d の再確認が、apply と別の1つの再確認の run のものではありません", r.Line)
+		case i > 0 && r.Line <= rec.Reconfirmations[i-1].Line:
+			return xerrors.Wrapf(errNotApproved, "行 %d の再確認が行の順に並びません", r.Line)
 		}
 		got[r.Line] = true
 	}

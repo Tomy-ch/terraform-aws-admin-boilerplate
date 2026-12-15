@@ -37,8 +37,10 @@ type commonFlags struct {
 }
 
 // planFlags は、plan の起動の値です。ApplyRoleARN は、apply を実行する role（manifest の期待する role）です。
+// Regions は、照合で LookupEvents を引くリージョンの `,` 区切りの並びで、-region を含む。
 type planFlags struct {
 	commonFlags
+	Regions      string
 	Migration    string
 	ApplyRoleARN string
 	Repository   string
@@ -165,7 +167,7 @@ func planLines(ctx context.Context, svc services, rules []compiledRule, mig migr
 				return nil, atLine(n, xerrors.Wrapf(errDenied, "前提の読み取りが phase: %s で許されません（%s）", phase, rd.Cause))
 			}
 		}
-		observed, err := observe(ctx, svc, read)
+		observed, _, err := observe(ctx, svc, read)
 		if err != nil {
 			return nil, atLine(n, err)
 		}
@@ -196,6 +198,10 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		return xerrors.Wrap(errUsage, "-repository の形が誤っています")
 	case !commitPattern.MatchString(f.Commit):
 		return xerrors.Wrap(errUsage, "-commit は40桁の16進ではありません")
+	}
+	regions, err := parseRegions(f.Regions, f.Region)
+	if err != nil {
+		return err
 	}
 
 	now := d.now()
@@ -233,7 +239,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	m := manifest{
 		Format: manifestFormat, ExecutionID: f.ExecutionID, Repository: f.Repository, Commit: f.Commit,
 		MigrationPath: f.Migration, MigrationBlob: "sha256:" + hex.EncodeToString(blob[:]),
-		Env: f.Env, Account: s.Account, Partition: s.Partition, Region: f.Region, ExpectedRole: f.ApplyRoleARN,
+		Env: f.Env, Account: s.Account, Partition: s.Partition, Region: f.Region, Regions: regions, ExpectedRole: f.ApplyRoleARN,
 		MechanismDigest: mechanism, ControlPath: f.Control, ControlDigest: ctl.digest,
 		Created: now.UTC().Format(time.RFC3339), Expires: now.Add(manifestTTL).UTC().Format(time.RFC3339),
 		PlanSession: planSessionRecord{

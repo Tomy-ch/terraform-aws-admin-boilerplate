@@ -15,7 +15,7 @@ import (
 )
 
 // attemptKey は、実行 ID の下の試行の記録の key の形です（recordKey が組む形）。
-var attemptKey = regexp.MustCompile(`^attempt-([1-9][0-9]{0,5})/(?:(start|end|approval)\.json|line-([1-9][0-9]{0,5})/(intent|result|resolution|read-[1-9][0-9]{0,3})\.json)$`)
+var attemptKey = regexp.MustCompile(`^attempt-([1-9][0-9]{0,5})/(?:(start|end|approval)\.json|line-([1-9][0-9]{0,5})/(intent|result|resolution|read-[1-9][0-9]{0,3}(?:\.result)?)\.json)$`)
 
 // attemptLog は、1つの試行の記録です。
 // ApprovalDigest は、承認の記録の本体の digest です。Reads は、行ごとの読み取りの記録を番号の順に持つ。
@@ -28,6 +28,7 @@ type attemptLog struct {
 	Results        map[int]resultRecord
 	Resolutions    map[int]resolutionRecord
 	Reads          map[int][]readRecord
+	ReadResults    map[int]readResultRecord
 }
 
 // readHistory は、実行 ID の下の試行の記録をすべて読み、試行の番号の順に返します。知らない形の key、開始の記録の無い
@@ -105,7 +106,7 @@ func readHistory(ctx context.Context, l ledger, env, executionID string) ([]atte
 func newAttemptLog() *attemptLog {
 	return &attemptLog{
 		Intents: map[int]intentRecord{}, Results: map[int]resultRecord{},
-		Resolutions: map[int]resolutionRecord{}, Reads: map[int][]readRecord{},
+		Resolutions: map[int]resolutionRecord{}, Reads: map[int][]readRecord{}, ReadResults: map[int]readResultRecord{},
 	}
 }
 
@@ -115,6 +116,21 @@ func (a *attemptLog) add(kind string, k, line int, body []byte) error {
 	strict := func(v any) error { return strictJSON(body, v) }
 
 	var gotAttempt, gotLine int
+	if idx, ok := strings.CutSuffix(strings.TrimPrefix(kind, "read-"), ".result"); ok && strings.HasPrefix(kind, "read-") {
+		var r readResultRecord
+		if err := strict(&r); err != nil {
+			return err
+		}
+		if strconv.Itoa(r.Index) != idx {
+			return xerrors.Wrap(errRecord, "読み取りの結果の記録の番号が key と合いません")
+		}
+		a.ReadResults[line] = r
+		if r.Attempt != k || r.Line != line {
+			return xerrors.Wrap(errRecord, "読み取りの結果の記録の試行か行が key と合いません")
+		}
+
+		return nil
+	}
 	if idx, ok := strings.CutPrefix(kind, "read-"); ok {
 		var r readRecord
 		if err := strict(&r); err != nil {
@@ -189,108 +205,178 @@ func strictJSON(body []byte, v any) error {
 // （ADR-0606 決定14）。apply は試行の番号を取る前に、verify は照らし合わせの前に呼ぶ。違えば errRecord か
 // errMismatch か errNotApproved です。
 //
-// 状態の遷移：行は、結果か解決を得た後に、どの記録も持たない。AWS のエラーか送らなかった結果の後の試行は、どの行の
-// 記録も持たない。意図・結果・解決・読み取りを持つ試行は、開始の記録が digest を名指す承認の記録を持つ。
+// 状態の遷移（apply の行の順と同じ）：試行は、前の試行で済んでいない行を行の順に処理し、済まなかった行（AWS のエラー・
+// 送らなかった・結果の無い意図・意図も解決も無い読み取り）か、記録の無い行の後の行の記録を持たない。行は、結果か解決を
+// 得た後にどの記録も持たない。AWS のエラーか送らなかった結果の後の試行は、どの行の記録も持たない。解決は、前の試行の
+// 結果の無い意図を名指し、同じ試行の、応答を得た事後の読み取りを持ち、その観測が操作の達成の条件（writeGuard.done）を
+// 意図の送った時刻の窓で満たす。読み取りは1行に1回（番号 1）で、その結果の記録は読み取りの意図を持つ。意図・結果・
+// 解決・読み取りを持つ試行は、開始の記録が digest を名指す承認の記録を持つ。
 func validateHistory(hist []attemptLog, m manifest, digest, version, env string) error {
-	parse := func(s string) (time.Time, bool) {
-		t, err := time.Parse(time.RFC3339Nano, s)
-
-		return t, err == nil
-	}
 	done, ended := map[int]bool{}, false
 	for i := range hist {
 		a := &hist[i]
-		k := a.Start.Attempt
-		started, ok1 := parse(a.Start.Started)
-		expiry, ok2 := parse(a.Start.CredentialExpiry)
-		switch {
-		case !ok1 || !ok2 || !expiry.After(started) || a.Start.SessionARN == "" || a.Start.AccessKeyID == "" ||
-			!runIDPattern.MatchString(a.Start.RunID) || !digestPattern.MatchString(a.Start.ApprovalDigest):
-			return xerrors.Wrapf(errRecord, "試行 %d の開始の記録の値が欠けるか誤っています", k)
-		case a.Start.ManifestDigest != digest:
-			return xerrors.Wrapf(errMismatch, "試行 %d の開始の記録が別の manifest を名指します", k)
+		if err := validateAttempt(hist[:i], a, m, digest, version, env, done, ended); err != nil {
+			return err
 		}
-		last := expiry
-		if a.End != nil {
-			endAt, ok := parse(a.End.Ended)
-			if !ok || endAt.Before(started) || endAt.After(expiry) {
-				return xerrors.Wrapf(errRecord, "試行 %d の終了の時刻が欠けるか窓の外です", k)
-			}
-			last = endAt
+		for _, r := range a.Results {
+			ended = ended || r.ErrorCode != "" || r.NotSent != ""
 		}
-		within := func(s string) bool {
-			t, ok := parse(s)
-
-			return ok && !t.Before(started) && !t.After(last)
-		}
-
-		active := len(a.Intents)+len(a.Results)+len(a.Resolutions)+len(a.Reads) > 0
-		if a.Approval != nil || active {
-			if a.Approval == nil || a.ApprovalDigest != a.Start.ApprovalDigest {
-				return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録が無いか、開始の記録が名指すものと違います", k)
-			}
-			if err := checkApproval(*a.Approval, m, digest, version, env); err != nil {
-				return xerrors.Wrapf(err, "試行 %d", k)
-			}
-			if a.Approval.RunID != a.Start.RunID {
-				return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録の run が試行の run と違います", k)
-			}
-		}
-		if active && ended {
-			return xerrors.Wrapf(errRecord, "試行 %d は、前の試行で終わった manifest の行を処理しています", k)
-		}
-
-		for n := 1; n <= len(m.Lines); n++ {
-			l := m.Lines[n-1]
-			intent, hasIntent := a.Intents[n]
-			res, hasRes := a.Results[n]
-			rsl, hasRsl := a.Resolutions[n]
-			reads := a.Reads[n]
-			if (hasIntent || hasRes || hasRsl || len(reads) > 0) && done[n] {
-				return xerrors.Wrapf(errRecord, "試行 %d の行 %d は、前の試行で済んだ行の記録を持ちます", k, n)
-			}
-			if hasIntent && (!slices.Equal(intent.Argv, l.Argv) || !within(intent.Written)) {
-				return xerrors.Wrapf(errMismatch, "試行 %d の行 %d の意図が manifest の行か試行の窓と合いません", k, n)
-			}
-			if hasRes {
-				sent := res.NotSent == "" && res.Requests == 1 && len(res.RequestIDs) <= 1
-				notSent := (res.NotSent == "expired" || res.NotSent == "denied") && res.Requests == 0 && res.ErrorCode == "" && len(res.RequestIDs) == 0
-				if (!sent && !notSent) || !within(res.Written) {
-					return xerrors.Wrapf(errRecord, "試行 %d の行 %d の結果の値が欠けるか誤っています", k, n)
-				}
-				done[n] = true
-				ended = ended || res.ErrorCode != "" || res.NotSent != ""
-			}
-			if hasRsl {
-				if rsl.Observed == "" || !within(rsl.Written) {
-					return xerrors.Wrapf(errRecord, "試行 %d の行 %d の解決の値が欠けるか誤っています", k, n)
-				}
-				done[n] = true
-			}
-			slices.SortFunc(reads, func(x, y readRecord) int { return x.Index - y.Index })
-			for j, r := range reads {
-				if r.Index != j+1 || len(l.Preconditions) != 1 || !slices.Equal(r.Argv, l.Preconditions[0].Argv) || !within(r.Written) {
-					return xerrors.Wrapf(errRecord, "試行 %d の行 %d の読み取りの記録が番号・argv・窓と合いません", k, n)
-				}
-			}
-			a.Reads[n] = reads
-		}
-		for n := range a.Intents {
-			if n < 1 || n > len(m.Lines) {
-				return xerrors.Wrapf(errMismatch, "試行 %d の意図が manifest に無い行 %d を名指します", k, n)
-			}
-		}
-		for n := range a.Reads {
-			if n < 1 || n > len(m.Lines) {
-				return xerrors.Wrapf(errMismatch, "試行 %d の読み取りが manifest に無い行 %d を名指します", k, n)
-			}
+		for n := range a.Results {
+			done[n] = true
 		}
 		for n := range a.Resolutions {
-			if n < 1 || n > len(m.Lines) {
-				return xerrors.Wrapf(errMismatch, "試行 %d の解決が manifest に無い行 %d を名指します", k, n)
-			}
+			done[n] = true
 		}
 	}
 
 	return nil
+}
+
+// parseTime は、記録の時刻を読みます。
+func parseTime(s string) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339Nano, s)
+
+	return t, err == nil
+}
+
+// attemptWindow は、試行の窓（開始から、終了か資格情報の失効まで）です。読めなければ ok が偽です。
+func attemptWindow(a *attemptLog) (from, to time.Time, ok bool) {
+	started, ok1 := parseTime(a.Start.Started)
+	expiry, ok2 := parseTime(a.Start.CredentialExpiry)
+	if !ok1 || !ok2 || !expiry.After(started) {
+		return time.Time{}, time.Time{}, false
+	}
+	to = expiry
+	if a.End != nil {
+		endAt, ok := parseTime(a.End.Ended)
+		if !ok || endAt.Before(started) || endAt.After(expiry) {
+			return time.Time{}, time.Time{}, false
+		}
+		to = endAt
+	}
+
+	return started, to, true
+}
+
+// validateAttempt は、試行 a を、前の試行 prior と、前の試行で済んだ行 done と、manifest が終わったか ended に照らします。
+func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, version, env string, done map[int]bool, ended bool) error {
+	k := a.Start.Attempt
+	started, last, ok := attemptWindow(a)
+	switch {
+	case !ok || a.Start.SessionARN == "" || a.Start.AccessKeyID == "" ||
+		!runIDPattern.MatchString(a.Start.RunID) || !digestPattern.MatchString(a.Start.ApprovalDigest):
+		return xerrors.Wrapf(errRecord, "試行 %d の開始か終了の記録の値が欠けるか誤っています", k)
+	case a.Start.ManifestDigest != digest:
+		return xerrors.Wrapf(errMismatch, "試行 %d の開始の記録が別の manifest を名指します", k)
+	}
+	within := func(s string) bool {
+		t, ok := parseTime(s)
+
+		return ok && !t.Before(started) && !t.After(last)
+	}
+
+	for _, ns := range []map[int]bool{keysOf(a.Intents), keysOf(a.Results), keysOf(a.Resolutions), keysOf(a.Reads), keysOf(a.ReadResults)} {
+		for n := range ns {
+			if n < 1 || n > len(m.Lines) {
+				return xerrors.Wrapf(errMismatch, "試行 %d の記録が manifest に無い行 %d を名指します", k, n)
+			}
+		}
+	}
+	active := len(a.Intents)+len(a.Results)+len(a.Resolutions)+len(a.Reads)+len(a.ReadResults) > 0
+	if a.Approval != nil || active {
+		if a.Approval == nil || a.ApprovalDigest != a.Start.ApprovalDigest {
+			return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録が無いか、開始の記録が名指すものと違います", k)
+		}
+		if err := checkApproval(*a.Approval, m, digest, version, env); err != nil {
+			return xerrors.Wrapf(err, "試行 %d", k)
+		}
+		if a.Approval.RunID != a.Start.RunID {
+			return xerrors.Wrapf(errNotApproved, "試行 %d の承認の記録の run が試行の run と違います", k)
+		}
+	}
+	if active && ended {
+		return xerrors.Wrapf(errRecord, "試行 %d は、前の試行で終わった manifest の行を処理しています", k)
+	}
+
+	stopped := false
+	for n := 1; n <= len(m.Lines); n++ {
+		l := m.Lines[n-1]
+		intent, hasIntent := a.Intents[n]
+		res, hasRes := a.Results[n]
+		rsl, hasRsl := a.Resolutions[n]
+		reads := a.Reads[n]
+		rr, hasRR := a.ReadResults[n]
+		act := hasIntent || hasRes || hasRsl || len(reads) > 0 || hasRR
+		if done[n] {
+			if act {
+				return xerrors.Wrapf(errRecord, "試行 %d の行 %d は、前の試行で済んだ行の記録を持ちます", k, n)
+			}
+
+			continue
+		}
+		if !act {
+			stopped = true
+
+			continue
+		}
+		if stopped {
+			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の記録が、済まなかった前の行の後にあります", k, n)
+		}
+
+		switch {
+		case len(reads) > 1 || (len(reads) == 1 && (reads[0].Index != 1 || len(l.Preconditions) != 1 ||
+			!slices.Equal(reads[0].Argv, l.Preconditions[0].Argv) || !within(reads[0].Written))):
+			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の読み取りの記録が番号・argv・窓と合いません", k, n)
+		case hasRR && (len(reads) != 1 || rr.Index != 1 || !within(rr.Written) || (rr.RequestID == "") == (rr.NotSent == "") ||
+			(rr.NotSent != "" && rr.NotSent != "expired" && rr.NotSent != "denied")):
+			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の読み取りの結果の記録が欠けるか誤っています", k, n)
+		case hasIntent && (!slices.Equal(intent.Argv, l.Argv) || !within(intent.Written)):
+			return xerrors.Wrapf(errMismatch, "試行 %d の行 %d の意図が manifest の行か試行の窓と合いません", k, n)
+		case hasRes && !hasIntent:
+			return xerrors.Wrapf(errRecord, "試行 %d の行 %d は意図の無い結果です", k, n)
+		case hasRsl && (hasIntent || !validResolution(prior, rsl, l, n, reads, rr, hasRR, within)):
+			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の解決が、事後の読み取りと達成の条件に合いません", k, n)
+		}
+		if hasRes {
+			sent := res.NotSent == "" && res.Requests == 1 && len(res.RequestIDs) <= 1
+			notSent := (res.NotSent == "expired" || res.NotSent == "denied") && res.Requests == 0 && res.ErrorCode == "" && len(res.RequestIDs) == 0
+			if (!sent && !notSent) || !within(res.Written) {
+				return xerrors.Wrapf(errRecord, "試行 %d の行 %d の結果の値が欠けるか誤っています", k, n)
+			}
+		}
+		completed := (hasRes && res.ErrorCode == "" && res.NotSent == "") || hasRsl
+		stopped = !completed
+	}
+
+	return nil
+}
+
+// validResolution は、解決 rsl が、前の試行 prior の結果の無い意図を名指し、応答を得た事後の読み取りを持ち、その観測が
+// 行 l の達成の条件を、意図の送った時刻の窓で満たすかを返します。
+func validResolution(prior []attemptLog, rsl resolutionRecord, l manifestLine, n int, reads []readRecord, rr readResultRecord, hasRR bool, within func(string) bool) bool {
+	if rsl.IntentAttempt < 1 || rsl.IntentAttempt > len(prior) || len(reads) != 1 || !hasRR || rr.RequestID == "" || !within(rsl.Written) {
+		return false
+	}
+	orig := &prior[rsl.IntentAttempt-1]
+	intent, hasIntent := orig.Intents[n]
+	_, hasResult := orig.Results[n]
+	if !hasIntent || hasResult {
+		return false
+	}
+	from, ok := parseTime(intent.Written)
+	_, to, okWindow := attemptWindow(orig)
+	observed, okObs := parseObservation(rsl.Observed)
+	g, okGuard := guards[[2]string{l.Op.Service, l.Op.Operation}]
+
+	return ok && okWindow && okObs && okGuard && g.done(observed, l.Op, from, to)
+}
+
+// keysOf は、map の key の集合です。
+func keysOf[V any](m map[int]V) map[int]bool {
+	out := make(map[int]bool, len(m))
+	for k := range m {
+		out[k] = true
+	}
+
+	return out
 }

@@ -38,6 +38,7 @@ type trailEvent struct {
 	AccessKeyID string
 	RequestID   string
 	Argv        []string
+	Region      string
 }
 
 // sentLine は、記録から読んだ、ある試行で送った行です。RequestIDs と Requests は結果の記録の要求 ID と、再試行と
@@ -50,11 +51,13 @@ type sentLine struct {
 	Requests   int
 }
 
-// allowedRead は、ある試行の apply の session に許す、manifest の前提か事後の読み取りの argv と、その回数です。
+// allowedRead は、ある試行の apply の session に許す、manifest の前提か事後の読み取り1回です。RequestID は応答を得た
+// 読み取りの要求 ID で、在ればその要求 ID の event だけに当て、無ければ（意図だけの読み取り）After 以後の event に当てる。
 type allowedRead struct {
-	Attempt int
-	Argv    []string
-	Count   int
+	Attempt   int
+	Argv      []string
+	RequestID string
+	After     time.Time
 }
 
 // `PlanRules` に plan のルールを含める。`Lag` は CloudTrail の配信を待つ猶予とする。`Reads` は試行ごとの読み取りの許しで、
@@ -66,6 +69,7 @@ type verifyInput struct {
 	Reads     []allowedRead
 	PlanRules []compiledRule
 	Env       string
+	Region    string
 	Now       time.Time
 	Lag       time.Duration
 }
@@ -91,7 +95,8 @@ type verifyResult struct {
 // event です。候補を先にすべての行について挙げ、それから状態と対応付けを決める（lineState）。1つの event が満たせる
 // のは1つの要求だけで、どれに対応するか決められない event は、どの行にも対応付けない。時刻の近さだけで一致と決めない。
 //
-// 記録の無い session と窓の外の event を除いてから、同じ EventID の event を1つに数える。plan の session の event は、plan の
+// 記録の無い session と窓の外の event を除いてから、同じ EventID の event を1つに数える。行と読み取りと plan の
+// 読み取りに当てるのは、manifest の region（Region）の event だけである。plan の session の event は、plan の
 // 段のルールが allow するものを除いて承認行の無い要求とする。apply の session の event は、どの行にも対応付かず、
 // その試行に許した回数の内の manifest の読み取り（Reads）でもなければ承認行の無い要求とする。
 func verify(in verifyInput) verifyResult {
@@ -105,10 +110,8 @@ func verify(in verifyInput) verifyResult {
 		seen[ev.EventID] = true
 		events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
 	}
-	reads := slices.Clone(in.Reads)
-
 	inAttempt := func(p *placedEvent, l sentLine) bool {
-		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt
+		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt && p.ev.Region == in.Region
 	}
 	sameTarget := func(p *placedEvent, l sentLine) bool {
 		return p.target != "" && p.target == targetOf(l.Argv)
@@ -151,22 +154,17 @@ func verify(in verifyInput) verifyResult {
 		res.Counts[v.State]++
 	}
 
+	readStates := matchReads(in, events)
+	for _, st := range readStates {
+		res.Counts[st]++
+	}
+
 	for _, p := range events {
 		if p.assigned {
 			continue
 		}
-		if p.session.Phase == phasePlan && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
+		if p.session.Phase == phasePlan && p.ev.Region == in.Region && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
 			continue
-		}
-		if p.session.Phase == phaseApply && len(p.ev.Argv) > 0 {
-			i := slices.IndexFunc(reads, func(r allowedRead) bool {
-				return r.Attempt == p.session.Attempt && r.Count > 0 && slices.Equal(r.Argv, p.ev.Argv)
-			})
-			if i >= 0 {
-				reads[i].Count--
-
-				continue
-			}
 		}
 		res.Unapproved = append(res.Unapproved, p.ev.EventID)
 	}
@@ -181,6 +179,52 @@ func verify(in verifyInput) verifyResult {
 	})
 
 	return res
+}
+
+// matchReads は、読み取りの許しを、その試行の apply の session の、manifest の region の、argv の同じ event に1つずつ
+// 当てます（当てた event は対応付けたとする）。要求 ID の在る許しを先に、その要求 ID の event に当て、要求 ID の無い
+// 許し（意図だけの読み取り）は、意図を記録した秒以後の event に当てる。要求 ID の在る許しで当たらなかったものの状態を
+// 返す：配信を待つ間は照合待ち、待ち終えたら要求IDの欠け。意図だけの読み取りは送ったか決められないので、当たらなくても
+// 状態を持たない。
+func matchReads(in verifyInput, events []*placedEvent) []verifyState {
+	var states []verifyState
+	try := func(r allowedRead) bool {
+		for _, p := range events {
+			ok := !p.assigned && p.session.Phase == phaseApply && p.session.Attempt == r.Attempt && p.ev.Region == in.Region &&
+				slices.Equal(p.ev.Argv, r.Argv)
+			if ok && r.RequestID != "" {
+				ok = p.ev.RequestID == r.RequestID
+			}
+			if ok && r.RequestID == "" {
+				ok = !p.ev.Time.Before(r.After.Truncate(time.Second))
+			}
+			if ok {
+				p.assigned = true
+
+				return true
+			}
+		}
+
+		return false
+	}
+	for _, r := range in.Reads {
+		if r.RequestID == "" || try(r) {
+			continue
+		}
+		i := slices.IndexFunc(in.Sessions, func(s trailSession) bool { return s.Phase == phaseApply && s.Attempt == r.Attempt })
+		if i >= 0 && in.Now.Before(windowEnd(in.Sessions[i]).Add(in.Lag)) {
+			states = append(states, statePending)
+		} else {
+			states = append(states, stateMissingID)
+		}
+	}
+	for _, r := range in.Reads {
+		if r.RequestID == "" {
+			try(r)
+		}
+	}
+
+	return states
 }
 
 // placedEvent は、session に置いた event と、その要求の対象（targetOf）と、それを候補にした行の数と、行に対応付けたかです。

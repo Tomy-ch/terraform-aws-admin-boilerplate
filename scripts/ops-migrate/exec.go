@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"math"
+	"strings"
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
@@ -46,6 +47,40 @@ func (o observation) String() string {
 	}
 
 	return "key-id=" + o.KeyID + ";key-state=" + o.KeyState + ";deletion-date=" + o.DeletionDate.UTC().Format(time.RFC3339)
+}
+
+// parseObservation は、observation.String の字面を読み戻します。字面が String の1通りの形でなければ ok が偽です。
+func parseObservation(s string) (observation, bool) {
+	var o observation
+	switch s {
+	case observedAbsent:
+		return o, true
+	case observedPresent:
+		return observation{Present: true}, true
+	}
+	o.Present = true
+	for part := range strings.SplitSeq(s, ";") {
+		name, value, _ := strings.Cut(part, "=")
+		switch name {
+		case "key-id":
+			o.KeyID = value
+		case "key-state":
+			o.KeyState = value
+		case "deletion-date":
+			t, err := time.Parse(time.RFC3339, value)
+			if err != nil {
+				return observation{}, false
+			}
+			o.DeletionDate = t
+		default:
+			return observation{}, false
+		}
+	}
+	if o.KeyID == "" || o.KeyState == "" || o.String() != s {
+		return observation{}, false
+	}
+
+	return o, true
 }
 
 // writeGuard は、書き込みの操作ごとの、前提と事後の読み取りです（ADR-0606 決定5・14 の planner）。read は対象を読む
@@ -95,45 +130,48 @@ var guards = map[[2]string]writeGuard{
 	},
 }
 
-// observe は、読み取りの操作を1回送り、観測を返します。対象が無いことを AWS が 4xx の code で返せば Present が偽で、
-// ほかの失敗は errAWS です。
-func observe(ctx context.Context, svc services, op operation) (observation, error) {
-	notFound := func(err error, code string) bool {
+// observe は、読み取りの操作を1回送り、観測と応答の要求 ID を返します。対象が無いことを AWS が 4xx の code で返せば
+// Present が偽で、ほかの失敗は errAWS です。
+func observe(ctx context.Context, svc services, op operation) (observation, string, error) {
+	notFound := func(err error, code string) (string, bool) {
 		r := classify(err, middleware.Metadata{})
 
-		return r.Answered && r.Code == code
+		return r.RequestID, r.Answered && r.Code == code
 	}
 	switch [2]string{op.Service, op.Operation} {
 	case [2]string{"kms", "describe-key"}:
 		out, err := svc.kms.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: argString(op, "key-id")})
-		switch {
-		case err == nil && out.KeyMetadata != nil && aws.ToString(out.KeyMetadata.KeyId) != "":
-			o := observation{Present: true, KeyID: aws.ToString(out.KeyMetadata.KeyId), KeyState: string(out.KeyMetadata.KeyState)}
-			if out.KeyMetadata.DeletionDate != nil {
-				o.DeletionDate = *out.KeyMetadata.DeletionDate
+		if err != nil {
+			if id, ok := notFound(err, "NotFoundException"); ok {
+				return observation{}, id, nil
 			}
 
-			return o, nil
-		case err == nil:
-			return observation{}, xerrors.Wrap(errAWS, "DescribeKey の応答に鍵の ID がありません")
-		case notFound(err, "NotFoundException"):
-			return observation{}, nil
+			return observation{}, "", awsError(errAWS, "KMS", "DescribeKey", err)
+		}
+		id := classify(nil, out.ResultMetadata).RequestID
+		if out.KeyMetadata == nil || aws.ToString(out.KeyMetadata.KeyId) == "" {
+			return observation{}, id, xerrors.Wrap(errAWS, "DescribeKey の応答に鍵の ID がありません")
+		}
+		o := observation{Present: true, KeyID: aws.ToString(out.KeyMetadata.KeyId), KeyState: string(out.KeyMetadata.KeyState)}
+		if out.KeyMetadata.DeletionDate != nil {
+			o.DeletionDate = *out.KeyMetadata.DeletionDate
 		}
 
-		return observation{}, awsError(errAWS, "KMS", "DescribeKey", err)
+		return o, id, nil
 	case [2]string{"sns", "get-topic-attributes"}:
-		_, err := svc.sns.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{TopicArn: argString(op, "topic-arn")})
-		switch {
-		case err == nil:
-			return observation{Present: true}, nil
-		case notFound(err, "NotFound"):
-			return observation{}, nil
+		out, err := svc.sns.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{TopicArn: argString(op, "topic-arn")})
+		if err != nil {
+			if id, ok := notFound(err, "NotFound"); ok {
+				return observation{}, id, nil
+			}
+
+			return observation{}, "", awsError(errAWS, "SNS", "GetTopicAttributes", err)
 		}
 
-		return observation{}, awsError(errAWS, "SNS", "GetTopicAttributes", err)
+		return observation{Present: true}, classify(nil, out.ResultMetadata).RequestID, nil
 	}
 
-	return observation{}, xerrors.Wrap(errUnknownOp, "読み取りを送れない操作です")
+	return observation{}, "", xerrors.Wrap(errUnknownOp, "読み取りを送れない操作です")
 }
 
 // send は、書き込みの操作を1回送ります（再試行しない）。err は SDK のエラーをそのまま返し、呼び手が classify で分ける。

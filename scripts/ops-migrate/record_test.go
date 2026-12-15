@@ -130,3 +130,29 @@ func Test_readKey(t *testing.T) {
 		})
 	}
 }
+
+func Test_readResultKey(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読み取りの記録の隣の結果の key", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := readResultKey("sandbox", "e-1", 2, 3, 1)
+		require.NoError(t, err)
+		assert.Equal(t, "sandbox/e-1/attempt-2/line-3/read-1.result.json", got)
+	})
+}
+
+func Test_readKeyOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("接尾辞で組み、形の誤った env は errRecordKey", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := readKeyOf("sandbox", "e-1", 1, 1, 1, ".x")
+		require.NoError(t, err)
+		assert.Equal(t, "sandbox/e-1/attempt-1/line-1/read-1.x", got)
+		_, err = readKeyOf("Sandbox", "e-1", 1, 1, 1, ".json")
+		require.ErrorIs(t, err, errRecordKey)
+	})
+}

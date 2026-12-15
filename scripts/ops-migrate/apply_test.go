@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -39,8 +41,10 @@ func Test_runApply(t *testing.T) {
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
 		assert.Equal(t, []string{
 			"sandbox/e-1/manifest.json", "sandbox/e-1/attempt-1/start.json", "sandbox/e-1/attempt-1/approval.json",
-			"sandbox/e-1/attempt-1/line-1/read-1.json", "sandbox/e-1/attempt-1/line-1/intent.json", "sandbox/e-1/attempt-1/line-1/result.json",
-			"sandbox/e-1/attempt-1/line-2/read-1.json", "sandbox/e-1/attempt-1/line-2/intent.json", "sandbox/e-1/attempt-1/line-2/result.json",
+			"sandbox/e-1/attempt-1/line-1/read-1.json", "sandbox/e-1/attempt-1/line-1/read-1.result.json",
+			"sandbox/e-1/attempt-1/line-1/intent.json", "sandbox/e-1/attempt-1/line-1/result.json",
+			"sandbox/e-1/attempt-1/line-2/read-1.json", "sandbox/e-1/attempt-1/line-2/read-1.result.json",
+			"sandbox/e-1/attempt-1/line-2/intent.json", "sandbox/e-1/attempt-1/line-2/result.json",
 			"sandbox/e-1/attempt-1/end.json",
 		}, w.ledger.keys())
 
@@ -973,7 +977,7 @@ func Test_observeRecorded(t *testing.T) {
 
 		w, m, lg, _ := applySetup(t)
 		reads := w.kms.reads
-		got, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0])
+		got, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
 		require.NoError(t, err)
 		assert.Equal(t, "key-id=k1;key-state=Enabled", got.String())
 		assert.Equal(t, reads+1, w.kms.reads)
@@ -982,14 +986,63 @@ func Test_observeRecorded(t *testing.T) {
 		assert.Equal(t, readRecord{Attempt: 1, Line: 1, Index: 1, Argv: m.Lines[0].Preconditions[0].Argv, Written: "2026-12-15T00:00:00Z"}, r)
 	})
 
+	t.Run("記録の後の照らし直しが落ちれば、読まずに送らなかったことを記録する", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		reads := w.kms.reads
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0],
+			func([]string, string, string) error { return xerrors.Wrap(errManifestExpired, "x") })
+		require.ErrorIs(t, err, errManifestExpired)
+		assert.Equal(t, reads, w.kms.reads)
+		var r readResultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/read-1.result.json"), &r))
+		assert.Equal(t, readResultRecord{Attempt: 1, Line: 1, Index: 1, NotSent: "expired", Written: "2026-12-15T00:00:00Z"}, r)
+	})
+
+	t.Run("応答の要求 ID を結果に記録する", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		require.NoError(t, err)
+		var r readResultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/read-1.result.json"), &r))
+		assert.Equal(t, "req-describe", r.RequestID)
+	})
+
+	t.Run("応答に要求 ID が無ければ、結果を記録せずに errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: noIDReqKMS{w.kms}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		require.ErrorIs(t, err, errAWS)
+		assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/read-1.result.json")
+	})
+
 	t.Run("記録できなければ読まない", func(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, _ := applySetup(t)
 		w.ledger.failPut = func(string) error { return apiErr{code: "AccessDenied", status: 403} }
 		reads := w.kms.reads
-		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0])
+		_, err := observeRecorded(context.Background(), w.deps(), services{kms: w.kms}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
 		require.ErrorIs(t, err, errRecord)
 		assert.Equal(t, reads, w.kms.reads)
 	})
+}
+
+// noFresh は、照らし直しがいつも通る fresh です。
+func noFresh([]string, string, string) error { return nil }
+
+// noIDReqKMS は、要求 ID の無い DescribeKey の応答を返す KMS の偽物です。
+type noIDReqKMS struct{ *fakeKMS }
+
+func (f noIDReqKMS) DescribeKey(ctx context.Context, in *kms.DescribeKeyInput, opts ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
+	out, err := f.fakeKMS.DescribeKey(ctx, in, opts...)
+	if out != nil {
+		out.ResultMetadata = middleware.Metadata{}
+	}
+
+	return out, err
 }

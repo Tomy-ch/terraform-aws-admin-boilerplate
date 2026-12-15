@@ -95,14 +95,25 @@ type resolutionRecord struct {
 	Written       string `json:"written"`
 }
 
-// readRecord は、apply が行の前提か事後の読み取りを送る前に置く記録です。Index は、その試行のその行の読み取りの
-// 1 から始まる番号。verify は、この記録の数だけ、その argv の要求を承認行に伴う読み取りとする。
+// readRecord は、apply が行の前提か事後の読み取りを送る前に置く意図の記録です。Index は、その試行のその行の読み取りの
+// 番号で、機構は1行に1回だけ読むので 1 です。送ったかは readResultRecord が示す。
 type readRecord struct {
 	Attempt int      `json:"attempt"`
 	Line    int      `json:"line"`
 	Index   int      `json:"index"`
 	Argv    []string `json:"argv"`
 	Written string   `json:"written"`
+}
+
+// readResultRecord は、読み取りの意図の後の記録です。応答を得た読み取りは RequestID を持ち、送る直前の照らし直しで送ら
+// なかった読み取りは NotSent（expired か denied）を持つ。どちらでもない読み取り（応答を得られなかった）は記録しない。
+type readResultRecord struct {
+	Attempt   int    `json:"attempt"`
+	Line      int    `json:"line"`
+	Index     int    `json:"index"`
+	RequestID string `json:"request_id,omitempty"`
+	NotSent   string `json:"not_sent,omitempty"`
+	Written   string `json:"written"`
 }
 
 func recordKey(kind recordKind, env, executionID string, attempt, line int) (string, error) {
@@ -139,6 +150,16 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 
 // readKey は、試行 attempt の行 line の index 番目の読み取りの記録の key です。
 func readKey(env, executionID string, attempt, line, index int) (string, error) {
+	return readKeyOf(env, executionID, attempt, line, index, ".json")
+}
+
+// readResultKey は、試行 attempt の行 line の index 番目の読み取りの結果の記録の key です。
+func readResultKey(env, executionID string, attempt, line, index int) (string, error) {
+	return readKeyOf(env, executionID, attempt, line, index, ".result.json")
+}
+
+// readKeyOf は、読み取りの記録の key を、接尾辞 suffix で組みます。
+func readKeyOf(env, executionID string, attempt, line, index int, suffix string) (string, error) {
 	intent, err := recordKey(recordIntent, env, executionID, attempt, line)
 	if err != nil {
 		return "", err
@@ -147,5 +168,5 @@ func readKey(env, executionID string, attempt, line, index int) (string, error) 
 		return "", xerrors.Wrap(errRecordKey, "読み取りの番号は 1 から始まります")
 	}
 
-	return strings.TrimSuffix(intent, "intent.json") + "read-" + strconv.Itoa(index) + ".json", nil
+	return strings.TrimSuffix(intent, "intent.json") + "read-" + strconv.Itoa(index) + suffix, nil
 }

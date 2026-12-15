@@ -406,7 +406,7 @@ func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []co
 			if err := fresh(pre.Argv, actionAllow, ""); err != nil {
 				return atLine(l.N, err)
 			}
-			observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, pre)
+			observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, pre, fresh)
 			if err != nil {
 				return atLine(l.N, err)
 			}
@@ -430,7 +430,7 @@ func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifes
 	if err := fresh(read.Argv, actionAllow, ""); err != nil {
 		return err
 	}
-	observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, read)
+	observed, err := observeRecorded(ctx, d, svc, lg, m, k, l.N, read, fresh)
 	if err != nil {
 		return err
 	}
@@ -448,18 +448,44 @@ func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifes
 	})
 }
 
-// observeRecorded は、試行 k の行 n の読み取りを記録してから送ります（記録できなければ読まない）。1つの行の読み取りは
-// 試行ごとに1回なので、番号は 1 です。verify は、この記録の数だけ、その argv の要求を承認行に伴う読み取りとする。
-func observeRecorded(ctx context.Context, d deps, svc services, lg ledger, m manifest, k, n int, read precondition) (observation, error) {
+// observeRecorded は、試行 k の行 n の読み取りの意図を記録し、fresh でいまの時刻の失効とルールを照らし直してから送り、
+// 応答の要求 ID を結果として記録します（意図を記録できなければ読まない）。照らし直しが落ちれば、送らなかったことを
+// 結果に記録してその誤りを返す。1つの行の読み取りは試行ごとに1回なので、番号は 1 です。
+func observeRecorded(ctx context.Context, d deps, svc services, lg ledger, m manifest, k, n int, read precondition, fresh func([]string, string, string) error) (observation, error) {
 	key, err := readKey(m.Env, m.ExecutionID, k, n, 1)
+	if err != nil {
+		return observation{}, err
+	}
+	resultKey, err := readResultKey(m.Env, m.ExecutionID, k, n, 1)
 	if err != nil {
 		return observation{}, err
 	}
 	if err := lg.putJSON(ctx, key, readRecord{Attempt: k, Line: n, Index: 1, Argv: read.Argv, Written: d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
 		return observation{}, xerrors.Wrap(err, "読み取りを記録できず、読みません")
 	}
+	result := readResultRecord{Attempt: k, Line: n, Index: 1}
+	if err := fresh(read.Argv, actionAllow, ""); err != nil {
+		result.NotSent, result.Written = notSentReason(err), d.now().UTC().Format(time.RFC3339Nano)
+		if perr := lg.putJSON(ctx, resultKey, result); perr != nil {
+			return observation{}, xerrors.Wrap(errRecord, "読まなかったことを記録できません")
+		}
 
-	return observe(ctx, svc, read.Op)
+		return observation{}, err
+	}
+
+	observed, requestID, err := observe(ctx, svc, read.Op)
+	if err != nil {
+		return observation{}, err
+	}
+	if requestID == "" {
+		return observation{}, xerrors.Wrap(errAWS, "読み取りの応答に要求 ID がありません")
+	}
+	result.RequestID, result.Written = requestID, d.now().UTC().Format(time.RFC3339Nano)
+	if err := lg.putJSON(ctx, resultKey, result); err != nil {
+		return observation{}, xerrors.Wrap(errRecord, "読み取りの結果を記録できません")
+	}
+
+	return observed, nil
 }
 
 // sendLine は、1行の意図を記録し、ready で照らし直してから AWS へ1回送り、結果を記録します。意図を記録できなければ

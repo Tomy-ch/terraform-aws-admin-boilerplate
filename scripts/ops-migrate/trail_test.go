@@ -48,7 +48,15 @@ func s3KMSEvent(id, key, name, invokedBy, keyID, object string) cttypes.Event {
 func applied(t *testing.T) *world {
 	t.Helper()
 
+	return appliedIn(t, "")
+}
+
+// appliedIn は、plan の -regions を regions にした applied です。
+func appliedIn(t *testing.T, regions string) *world {
+	t.Helper()
+
 	w := newWorld(t)
+	w.regions = regions
 	d, v := w.plan(t)
 	require.NoError(t, runApply(context.Background(), w.applyFlags(d, v), w.dir, &bytes.Buffer{}, w.deps()))
 	w.trail.pages[planKey] = [][]cttypes.Event{{
@@ -58,11 +66,11 @@ func applied(t *testing.T) *world {
 	w.trail.pages[applyKey] = [][]cttypes.Event{
 		{
 			s3KMSEvent("own", applyKey, "GenerateDataKey", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::"+testBucket+"/sandbox/e-1/attempt-1/start.json"),
-			ctEvent("a1", applyKey, testNow, "kms.amazonaws.com", "DescribeKey", "ra1", map[string]any{"keyId": "k1"}),
+			ctEvent("a1", applyKey, testNow, "kms.amazonaws.com", "DescribeKey", "req-describe", map[string]any{"keyId": "k1"}),
 			ctEvent("a2", applyKey, testNow, "kms.amazonaws.com", "ScheduleKeyDeletion", "req-kms", map[string]any{"keyId": "k1", "pendingWindowInDays": 7}),
 		},
 		{
-			ctEvent("a3", applyKey, testNow, "sns.amazonaws.com", "GetTopicAttributes", "ra3", map[string]any{"topicArn": testTopic}),
+			ctEvent("a3", applyKey, testNow, "sns.amazonaws.com", "GetTopicAttributes", "req-get", map[string]any{"topicArn": testTopic}),
 			ctEvent("a4", applyKey, testNow, "sns.amazonaws.com", "DeleteTopic", "req-sns", map[string]any{"topicArn": testTopic}),
 		},
 	}
@@ -72,7 +80,7 @@ func applied(t *testing.T) *world {
 }
 
 func verifyFlagsOf(w *world) verifyFlags {
-	return verifyFlags{commonFlags: w.common(verifyRole), Lag: 15 * time.Minute, Regions: testRegion, LedgerKeyARN: ledgerKey}
+	return verifyFlags{commonFlags: w.common(verifyRole), Lag: 15 * time.Minute, LedgerKeyARN: ledgerKey}
 }
 
 func Test_runVerify(t *testing.T) {
@@ -100,39 +108,93 @@ func Test_runVerify(t *testing.T) {
 		assert.Equal(t, 2, slept, "session と頁をまたいで、2回目からの呼び出しの前に待つ")
 	})
 
-	t.Run("名指したリージョンのすべてで引き、別のリージョンの要求も照らす", func(t *testing.T) {
+	t.Run("manifest のリージョンの集合のすべてで引き、別のリージョンの要求も照らす", func(t *testing.T) {
 		t.Parallel()
 
-		w := applied(t)
+		w := appliedIn(t, testRegion+",us-east-1")
 		other := &fakeTrail{pages: map[string][][]cttypes.Event{applyKey: {{
 			ctEvent("x", applyKey, testNow, "kms.amazonaws.com", "DeleteAlias", "rx", map[string]any{"aliasName": "alias/a"}),
 		}}}}
 		w.trails = map[string]*fakeTrail{"us-east-1": other}
-		f := verifyFlagsOf(w)
-		f.Regions = testRegion + ",us-east-1"
-		out, err := run(w, f)
+		out, err := run(w, verifyFlagsOf(w))
 		require.ErrorIs(t, err, errVerifyFindings)
 		assert.Contains(t, out, "承認行の無い要求=1")
 		assert.Len(t, other.calls, 2, "plan と試行 1 の session を、このリージョンでも引く")
 	})
 
-	for name, regions := range map[string]string{
-		"manifest の region を含まない": "us-east-1",
-		"重複":                      testRegion + "," + testRegion,
-		"形の誤り":                    testRegion + ",tokyo",
-		"空":                       "",
-	} {
-		t.Run("-regions が"+name+"なら、引かずに errUsage", func(t *testing.T) {
-			t.Parallel()
+	t.Run("manifest のリージョンの集合の外は引かない", func(t *testing.T) {
+		t.Parallel()
 
-			w := applied(t)
-			f := verifyFlagsOf(w)
-			f.Regions = regions
-			_, err := run(w, f)
-			require.ErrorIs(t, err, errUsage)
-			assert.Empty(t, w.trail.calls)
+		w := applied(t)
+		other := &fakeTrail{pages: map[string][][]cttypes.Event{}}
+		w.trails = map[string]*fakeTrail{"us-east-1": other}
+		require.NoError(t, func() error { _, err := run(w, verifyFlagsOf(w)); return err }())
+		assert.Empty(t, other.calls)
+	})
+
+	t.Run("別のリージョンの、前提と同じ argv の読み取りは許さない", func(t *testing.T) {
+		t.Parallel()
+
+		w := appliedIn(t, testRegion+",us-east-1")
+		w.trails = map[string]*fakeTrail{"us-east-1": {pages: map[string][][]cttypes.Event{planKey: {{
+			ctEvent("pe", planKey, testNow, "kms.amazonaws.com", "DescribeKey", "rpe", map[string]any{"keyId": "k1"}),
+		}}}}}
+		out, err := run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errVerifyFindings)
+		assert.Contains(t, out, "承認行の無い要求=1")
+	})
+
+	t.Run("応答を得た読み取りの要求 ID の event が届かなければ、配信を待ち終えて要求IDの欠け", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		w.trail.pages[applyKey][0] = w.trail.pages[applyKey][0][:2]
+		w.trail.pages[applyKey][0] = append(w.trail.pages[applyKey][0],
+			ctEvent("a2", applyKey, testNow, "kms.amazonaws.com", "ScheduleKeyDeletion", "req-kms", map[string]any{"keyId": "k1", "pendingWindowInDays": 7}))
+		w.trail.pages[applyKey][0][1] = ctEvent("a1", applyKey, testNow, "kms.amazonaws.com", "DescribeKey", "other", map[string]any{"keyId": "k1"})
+		out, err := run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errVerifyFindings)
+		assert.Contains(t, out, "要求IDの欠け=1")
+		assert.Contains(t, out, "承認行の無い要求=1", "要求 ID の違う読み取りは許しに当たらない")
+	})
+
+	t.Run("前提が変わって意図を置かずに止まった試行の読み取りも、配信を待つ間は照合待ち", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		d, v := w.plan(t)
+		w.kms.states["k1"] = "Disabled"
+		require.ErrorIs(t, runApply(context.Background(), w.applyFlags(d, v), w.dir, &bytes.Buffer{}, w.deps()), errPrecondition)
+		w.trail.pages[planKey] = [][]cttypes.Event{{
+			ctEvent("p1", planKey, testNow, "kms.amazonaws.com", "DescribeKey", "rp1", map[string]any{"keyId": "k1"}),
+		}}
+		w.advance(time.Minute)
+		out, err := run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errVerifyPending)
+		assert.Contains(t, out, "照合待ち=1")
+	})
+
+	t.Run("開始の記録だけで承認の記録の無い試行は、引かずに errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		w.ledger.objects = slices.DeleteFunc(w.ledger.objects, func(o fakeObject) bool {
+			return strings.HasPrefix(o.key, "sandbox/e-1/attempt-1/") && o.key != "sandbox/e-1/attempt-1/start.json"
 		})
-	}
+		_, err := run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errNotApproved)
+		assert.Empty(t, w.trail.calls)
+	})
+
+	t.Run("-ledger-key-arn の partition が manifest と違えば errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		f := verifyFlagsOf(w)
+		f.LedgerKeyARN = "arn:aws-cn:kms:cn-north-1:111111111111:key/abcd"
+		_, err := run(w, f)
+		require.ErrorIs(t, err, errUsage)
+	})
 
 	t.Run("-ledger-key-arn が KMS の鍵の ARN でなければ errUsage", func(t *testing.T) {
 		t.Parallel()
@@ -232,7 +294,7 @@ func Test_runVerify(t *testing.T) {
 		w.advance(-2*time.Hour + time.Minute)
 		out, err := run(w, verifyFlagsOf(w))
 		require.ErrorIs(t, err, errVerifyPending)
-		assert.Contains(t, out, "照合待ち=2")
+		assert.Contains(t, out, "照合待ち=4", "2行と、応答を得た2つの読み取り")
 	})
 
 	t.Run("配信を待ち終えても plan の session の要求が0件なら errTrail（何も見なかったのを一致にしない）", func(t *testing.T) {
@@ -363,14 +425,16 @@ func Test_verifyInputOf(t *testing.T) {
 		t.Parallel()
 
 		a1 := attempt(1, "AK1")
-		a1.Reads[1] = []readRecord{{Index: 1, Argv: read("a")}}
+		a1.Reads[1] = []readRecord{{Index: 1, Argv: read("a"), Written: "2026-12-15T02:01:00Z"}}
+		a1.ReadResults[1] = readResultRecord{Index: 1, RequestID: "rr1"}
 		a1.Intents[1] = intentRecord{Argv: m.Lines[0].Argv}
 		a1.Results[1] = resultRecord{RequestIDs: []string{"r"}, Requests: 1}
-		a1.Reads[2] = []readRecord{{Index: 1, Argv: read("b")}}
+		a1.Reads[2] = []readRecord{{Index: 1, Argv: read("b"), Written: "2026-12-15T02:02:00Z"}}
 		a1.Intents[2] = intentRecord{Argv: m.Lines[1].Argv}
 		a2 := attempt(2, "AK2")
 		a2.End = &attemptEndRecord{Ended: "2026-12-15T02:30:00Z"}
-		a2.Reads[2] = []readRecord{{Index: 1, Argv: read("b")}}
+		a2.Reads[2] = []readRecord{{Index: 1, Argv: read("b"), Written: "2026-12-15T02:03:00Z"}}
+		a2.ReadResults[2] = readResultRecord{Index: 1, NotSent: "expired"}
 		a2.Resolutions[2] = resolutionRecord{IntentAttempt: 1}
 		got, err := verifyInputOf(m, []attemptLog{a1, a2})
 		require.NoError(t, err)
@@ -384,20 +448,21 @@ func Test_verifyInputOf(t *testing.T) {
 			{Attempt: 1, Line: 2, Argv: m.Lines[1].Argv},
 		}, got.Lines, "解決は送った行にしない")
 		assert.Equal(t, []allowedRead{
-			{Attempt: 1, Argv: read("a"), Count: 1}, {Attempt: 1, Argv: read("b"), Count: 1}, {Attempt: 2, Argv: read("b"), Count: 1},
-		}, got.Reads)
+			{Attempt: 1, Argv: read("a"), RequestID: "rr1", After: at("2026-12-15T02:01:00Z")},
+			{Attempt: 1, Argv: read("b"), After: at("2026-12-15T02:02:00Z")},
+		}, got.Reads, "応答を得た読み取りは要求 ID を持ち、意図だけの読み取りは記録の時刻を持ち、送らなかった読み取りは許さない")
 	})
 
 	t.Run("AWS のエラーで止まった試行は、記録の無い後の行の読み取りを許さない", func(t *testing.T) {
 		t.Parallel()
 
 		a1 := attempt(1, "AK1")
-		a1.Reads[1] = []readRecord{{Index: 1, Argv: read("a")}}
+		a1.Reads[1] = []readRecord{{Index: 1, Argv: read("a"), Written: "2026-12-15T02:01:00Z"}}
 		a1.Intents[1] = intentRecord{Argv: m.Lines[0].Argv}
 		a1.Results[1] = resultRecord{ErrorCode: "X", Requests: 1}
 		got, err := verifyInputOf(m, []attemptLog{a1})
 		require.NoError(t, err)
-		assert.Equal(t, []allowedRead{{Attempt: 1, Argv: read("a"), Count: 1}}, got.Reads)
+		assert.Equal(t, []allowedRead{{Attempt: 1, Argv: read("a"), After: at("2026-12-15T02:01:00Z")}}, got.Reads)
 	})
 
 	t.Run("送らなかったと記録した行は送った行にしない", func(t *testing.T) {
@@ -552,7 +617,8 @@ func (repeatTrail) LookupEvents(context.Context, *cloudtrail.LookupEventsInput, 
 func Test_trailEventOf(t *testing.T) {
 	t.Parallel()
 
-	of := func(e cttypes.Event) (trailEvent, bool, error) { return trailEventOf(e, "aws", testBucket, ledgerKey) }
+	scope := ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}
+	of := func(e cttypes.Event) (trailEvent, bool, error) { return trailEventOf(e, testRegion, scope) }
 	object := "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x.json"
 
 	t.Run("requestParameters から argv を組み、ID・時刻・要求 ID・access key を持つ", func(t *testing.T) {
@@ -561,7 +627,7 @@ func Test_trailEventOf(t *testing.T) {
 		got, keep, err := of(ctEvent("e", "AK", testNow, "kms.amazonaws.com", "ScheduleKeyDeletion", "r", map[string]any{"keyId": "k", "pendingWindowInDays": 7}))
 		require.NoError(t, err)
 		assert.True(t, keep)
-		assert.Equal(t, trailEvent{EventID: "e", Time: testNow, AccessKeyID: "AK", RequestID: "r",
+		assert.Equal(t, trailEvent{EventID: "e", Time: testNow, AccessKeyID: "AK", RequestID: "r", Region: testRegion,
 			Argv: []string{"kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "7"}}, got)
 	})
 
@@ -594,7 +660,9 @@ func Test_trailEventOf(t *testing.T) {
 		"ほかの鍵":                 s3KMSEvent("e", "AK", "Decrypt", "s3.amazonaws.com", "arn:aws:kms:"+testRegion+":111111111111:key/other", object),
 		"ほかの Bucket":           s3KMSEvent("e", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::other/x"),
 		"名前が前方で一致するだけの Bucket": s3KMSEvent("e", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::"+testBucket+"-2/x"),
-		"ほかの partition":        s3KMSEvent("e", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws-cn:s3:::"+testBucket+"/x"),
+		"ほかの partition":        s3KMSEvent("e", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws-cn:s3:::"+testBucket+"/sandbox/e-1/x"),
+		"ほかの実行の記録":             s3KMSEvent("e", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::"+testBucket+"/sandbox/e-10/x"),
+		"ほかの env の記録":          s3KMSEvent("e", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::"+testBucket+"/dev/e-1/x"),
 		"ほかの操作":                s3KMSEvent("e", "AK", "ScheduleKeyDeletion", "s3.amazonaws.com", ledgerKey, object),
 	} {
 		t.Run(name+"の KMS の event は除かない", func(t *testing.T) {
@@ -613,6 +681,10 @@ func Test_trailEventOf(t *testing.T) {
 		"本体を読めない":                 func(e *cttypes.Event) { e.CloudTrailEvent = aws.String("x") },
 		"本体の eventID が食い違う":       func(e *cttypes.Event) { e.EventId = aws.String("other") },
 		"本体の access key が外側と食い違う": func(e *cttypes.Event) { e.AccessKeyId = aws.String("AKOTHER") },
+		"本体のリージョンが引いたリージョンと食い違う": func(e *cttypes.Event) {
+			body := strings.Replace(aws.ToString(e.CloudTrailEvent), `"eventID"`, `"awsRegion":"us-east-1","eventID"`, 1)
+			e.CloudTrailEvent = aws.String(body)
+		},
 	} {
 		t.Run(name+"なら errTrail", func(t *testing.T) {
 			t.Parallel()

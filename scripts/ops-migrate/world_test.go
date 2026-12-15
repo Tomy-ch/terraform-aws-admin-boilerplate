@@ -95,7 +95,7 @@ func (f *fakeKMS) DescribeKey(_ context.Context, in *kms.DescribeKeyInput, _ ...
 	id := aws.ToString(in.KeyId)
 	s, ok := f.states[id]
 	if !ok {
-		return nil, apiErr{code: "NotFoundException", status: 400}
+		return nil, apiErr{code: "NotFoundException", status: 400, reqID: "req-describe"}
 	}
 	keyID := id
 	if t, ok := f.targets[id]; ok {
@@ -106,7 +106,7 @@ func (f *fakeKMS) DescribeKey(_ context.Context, in *kms.DescribeKeyInput, _ ...
 		md.DeletionDate = aws.Time(d)
 	}
 
-	return &kms.DescribeKeyOutput{KeyMetadata: md}, nil
+	return &kms.DescribeKeyOutput{KeyMetadata: md, ResultMetadata: withRequestID("req-describe")}, nil
 }
 
 func (f *fakeKMS) ScheduleKeyDeletion(_ context.Context, in *kms.ScheduleKeyDeletionInput, _ ...func(*kms.Options)) (*kms.ScheduleKeyDeletionOutput, error) {
@@ -152,10 +152,10 @@ func (f *fakeSNS) GetTopicAttributes(_ context.Context, in *sns.GetTopicAttribut
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if !f.topics[aws.ToString(in.TopicArn)] {
-		return nil, apiErr{code: "NotFound", status: 404}
+		return nil, apiErr{code: "NotFound", status: 404, reqID: "req-get"}
 	}
 
-	return &sns.GetTopicAttributesOutput{}, nil
+	return &sns.GetTopicAttributesOutput{ResultMetadata: withRequestID("req-get")}, nil
 }
 
 func (f *fakeSNS) DeleteTopic(_ context.Context, in *sns.DeleteTopicInput, _ ...func(*sns.Options)) (*sns.DeleteTopicOutput, error) {
@@ -362,7 +362,9 @@ type world struct {
 	github map[string]string
 	env    map[string]string
 	claims map[string]any
-	mu     sync.Mutex
+	// regions は plan の -regions で、空なら testRegion だけ。
+	regions string
+	mu      sync.Mutex
 }
 
 const testControl = `{"version":1,"rules":[
@@ -467,7 +469,12 @@ func (w *world) common(role string) commonFlags {
 }
 
 func (w *world) planFlags() planFlags {
-	return planFlags{commonFlags: w.common(planRole), Migration: "migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
+	regions := w.regions
+	if regions == "" {
+		regions = testRegion
+	}
+
+	return planFlags{commonFlags: w.common(planRole), Regions: regions, Migration: "migration.json", ApplyRoleARN: applyRole, Repository: testRepo, Commit: testCommit}
 }
 
 // plan は、plan を走らせ、manifest の digest と版 ID を返し、approve の行の再確認の run の題を置きます。

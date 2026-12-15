@@ -330,7 +330,7 @@ func Test_runPlan(t *testing.T) {
 		w.kms.states = map[string]string{}
 		var out, errOut bytes.Buffer
 		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
-			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-migration", "migration.json",
+			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-migration", "migration.json",
 			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, w.deps())
 		assert.Equal(t, 2, code)
 		assert.NotContains(t, out.String()+errOut.String(), "secret")

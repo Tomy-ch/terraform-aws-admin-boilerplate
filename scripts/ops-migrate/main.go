@@ -1,9 +1,9 @@
 // ops-migrate は、Terraform の宣言の外の AWS の書き込みを、承認した manifest だけで行い記録する機構です（ADR-0606）。
 //
 //	ops-migrate check -control <path>
-//	ops-migrate plan   <共通> -migration <path> -apply-role-arn <arn> -repository <owner/repo> -commit <sha>
+//	ops-migrate plan   <共通> -regions <region,...> -migration <path> -apply-role-arn <arn> -repository <owner/repo> -commit <sha>
 //	ops-migrate apply  <共通> -digest <hex> -version-id <id> -repository <owner/repo> -run-id <id> [-approve-run-id <id>]
-//	ops-migrate verify <共通> -regions <region,...> -ledger-key-arn <arn> [-lag <duration>]
+//	ops-migrate verify <共通> -ledger-key-arn <arn> [-lag <duration>]
 //
 // 共通は -env・-execution-id・-control・-ledger-bucket・-region・-role-arn（引き受ける role）です。
 //
@@ -246,6 +246,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 		var f planFlags
 		common()
 		fs.StringVar(&f.Migration, "migration", "", "移行のファイルの path")
+		fs.StringVar(&f.Regions, "regions", "", "照合で LookupEvents を引くリージョンの , 区切りの並び（-region を含む）")
 		fs.StringVar(&f.ApplyRoleARN, "apply-role-arn", "", "apply を実行する role の ARN")
 		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
 		fs.StringVar(&f.Commit, "commit", "", "commit の SHA")
@@ -273,7 +274,6 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 		var f verifyFlags
 		common()
 		fs.DurationVar(&f.Lag, "lag", 15*time.Minute, "CloudTrail の配信を待つ猶予")
-		fs.StringVar(&f.Regions, "regions", "", "LookupEvents を引くリージョンの , 区切りの並び")
 		fs.StringVar(&f.LedgerKeyARN, "ledger-key-arn", "", "証跡の鍵の ARN")
 		if err := parse(true); err != nil {
 			return err

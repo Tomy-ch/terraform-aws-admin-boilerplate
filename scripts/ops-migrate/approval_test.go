@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -200,6 +201,9 @@ func Test_buildApproval(t *testing.T) {
 		"apply の run の題が digest を持たない": {func(_ *testing.T, w *world, _ manifest, _, v string) {
 			w.setRun(applyRun, "ops-apply "+v, "in_progress", "")
 		}, approveRun},
+		"apply の run が実行中でない": {func(_ *testing.T, w *world, _ manifest, d, v string) {
+			w.setRun(applyRun, "ops-apply sandbox e-1 "+d+" "+v, "completed", "cancelled")
+		}, approveRun},
 		"apply の承認が無い": {func(_ *testing.T, w *world, _ manifest, _, _ string) {
 			w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
 		}, approveRun},
@@ -280,6 +284,7 @@ func Test_checkApproval(t *testing.T) {
 		"再確認の承認者が無い": func(r *approvalRecord) {
 			r.Reconfirmations = []reconfirmation{{Line: 2, LineDigest: ld, RunID: approveRun}}
 		},
+		"再確認の run が apply の run": func(r *approvalRecord) { r.Reconfirmations[0].RunID = applyRun },
 	} {
 		t.Run(name+"なら errNotApproved", func(t *testing.T) {
 			t.Parallel()
@@ -291,4 +296,35 @@ func Test_checkApproval(t *testing.T) {
 		})
 	}
 
+	two := m
+	two.Lines = slices.Clone(m.Lines)
+	two.Lines[0].Action = actionApprove
+	ld1, err := lineDigest(two.Lines[0])
+	require.NoError(t, err)
+	pair := func(runs [2]string, lines [2]int, digests [2]string) approvalRecord {
+		r := good
+		r.Reconfirmations = []reconfirmation{
+			{Line: lines[0], LineDigest: digests[0], RunID: runs[0], Approver: "owner"},
+			{Line: lines[1], LineDigest: digests[1], RunID: runs[1], Approver: "owner"},
+		}
+
+		return r
+	}
+	t.Run("2つの approve の行の再確認が1つの run の、行の順の記録なら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "sandbox"))
+	})
+
+	t.Run("2つの approve の行の再確認が別々の run なら errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, "303"}, [2]int{1, 2}, [2]string{ld1, ld}), two, d, v, "sandbox"), errNotApproved)
+	})
+
+	t.Run("再確認が行の順に並ばなければ errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{2, 1}, [2]string{ld, ld1}), two, d, v, "sandbox"), errNotApproved)
+	})
 }

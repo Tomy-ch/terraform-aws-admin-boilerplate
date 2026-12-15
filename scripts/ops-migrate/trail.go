@@ -29,16 +29,24 @@ var trailServices = map[string]string{
 	"s3.amazonaws.com":  "s3api",
 }
 
-// verifyFlags は、verify の起動の値です。Lag は CloudTrail の配信を待つ猶予、Regions は LookupEvents を引くリージョンの
-// `,` 区切りの並び（manifest の region を含む）、LedgerKeyARN は証跡の鍵の ARN です。
+// verifyFlags は、verify の起動の値です。Lag は CloudTrail の配信を待つ猶予、LedgerKeyARN は証跡の鍵の ARN です。
+// LookupEvents を引くリージョンは、plan が manifest に置いた集合（Regions）に従う。
 type verifyFlags struct {
 	commonFlags
 	Lag          time.Duration
-	Regions      string
 	LedgerKeyARN string
 }
 
-var kmsKeyARNPattern = regexp.MustCompile(`^arn:(?:aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]{1,128}$`)
+// kmsKeyARNPattern は、KMS の鍵の ARN の形です。証跡の鍵は log-archive のアカウントに在るので、アカウントは照らさず、
+// partition だけを manifest と照らす。
+var kmsKeyARNPattern = regexp.MustCompile(`^arn:(aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]{1,128}$`)
+
+// ledgerScope は、照合から除く、機構の記録の書き込みと読み取りに伴う KMS の event の範囲です。Prefix は、照らしている
+// 実行の記録の object の ARN の接頭辞（arn:<partition>:s3:::<bucket>/<env>/<実行 ID>/）です。
+type ledgerScope struct {
+	Prefix string
+	KeyARN string
+}
 
 // runVerify は、記録した試行と plan の session の窓の CloudTrail の管理 event を、名指したリージョンのすべてから引き、
 // 承認行と両方向に照らします（ADR-0606 決定17）。manifest の制御ファイルの digest と試行の記録（承認の記録を含む）を
@@ -75,10 +83,14 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 	if m.Env != f.Env || m.ExecutionID != f.ExecutionID {
 		return xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
 	}
-	regions, err := parseRegions(f.Regions, m.Region)
+	regions, err := parseRegions(strings.Join(m.Regions, ","), m.Region)
 	if err != nil {
-		return err
+		return xerrors.Wrap(errManifest, "manifest のリージョンの集合を読めません")
 	}
+	if got := kmsKeyARNPattern.FindStringSubmatch(f.LedgerKeyARN); got[1] != m.Partition {
+		return xerrors.Wrap(errUsage, "-ledger-key-arn の partition が manifest と違います")
+	}
+	scope := ledgerScope{Prefix: "arn:" + m.Partition + ":s3:::" + f.Bucket + "/" + f.Env + "/" + f.ExecutionID + "/", KeyARN: f.LedgerKeyARN}
 	if m.ControlDigest != ctl.digest {
 		return xerrors.Wrap(errMismatch, "制御ファイルが manifest の制御ファイルの digest と違います")
 	}
@@ -89,11 +101,15 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 	if err := validateHistory(hist, m, digestOf(body), version, f.Env); err != nil {
 		return err
 	}
+	// 開始の記録の後、承認の記録の前に止まった試行は、承認を照らせないので監査を終えない。
+	if slices.ContainsFunc(hist, func(a attemptLog) bool { return a.Approval == nil }) {
+		return xerrors.Wrap(errNotApproved, "承認の記録の無い試行があります")
+	}
 	in, err := verifyInputOf(m, hist)
 	if err != nil {
 		return err
 	}
-	in.PlanRules, in.Env, in.Now, in.Lag = ctl.rules, f.Env, d.now(), f.Lag
+	in.PlanRules, in.Env, in.Region, in.Now, in.Lag = ctl.rules, f.Env, m.Region, d.now(), f.Lag
 
 	for _, region := range regions {
 		trail, p := d.services(region, s).trail, &pacer{}
@@ -103,7 +119,7 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 				return err
 			}
 			for _, e := range raw {
-				ev, keep, err := trailEventOf(e, m.Partition, f.Bucket, f.LedgerKeyARN)
+				ev, keep, err := trailEventOf(e, region, scope)
 				if err != nil {
 					return err
 				}
@@ -137,10 +153,10 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 		}
 	}
 	switch {
-	case res.Counts[stateMatched]+res.Counts[statePending] != len(res.Lines) || res.Counts[stateUnapproved] > 0:
+	case res.Counts[stateMissingID]+res.Counts[stateMultiple]+res.Counts[stateUnapproved] > 0:
 		return xerrors.Wrap(errVerifyFindings, "一致でない行か、承認行の無い要求があります")
 	case res.Counts[statePending] > 0 || planPending:
-		return xerrors.Wrap(errVerifyPending, "配信を待つ間の行か plan の session があります")
+		return xerrors.Wrap(errVerifyPending, "配信を待つ間の行か読み取りか plan の session があります")
 	}
 
 	return nil
@@ -212,8 +228,13 @@ func verifyInputOf(m manifest, hist []attemptLog) (verifyInput, error) {
 		in.Sessions = append(in.Sessions, s)
 
 		for n := 1; n <= len(m.Lines); n++ {
-			if reads := a.Reads[n]; len(reads) > 0 {
-				in.Reads = append(in.Reads, allowedRead{Attempt: s.Attempt, Argv: reads[0].Argv, Count: len(reads)})
+			for _, r := range a.Reads[n] {
+				rr, hasResult := a.ReadResults[n]
+				if hasResult && rr.NotSent != "" {
+					continue
+				}
+				after, _ := time.Parse(time.RFC3339Nano, r.Written)
+				in.Reads = append(in.Reads, allowedRead{Attempt: s.Attempt, Argv: r.Argv, RequestID: rr.RequestID, After: after})
 			}
 			intent, ok := a.Intents[n]
 			if !ok {
@@ -291,6 +312,7 @@ type cloudTrailRecord struct {
 	EventID      string `json:"eventID"`
 	EventSource  string `json:"eventSource"`
 	EventName    string `json:"eventName"`
+	AWSRegion    string `json:"awsRegion"`
 	RequestID    string `json:"requestID"`
 	UserIdentity struct {
 		AccessKeyID string `json:"accessKeyId"`
@@ -304,19 +326,23 @@ type ctResource struct {
 	ARN string `json:"ARN"`
 }
 
-// trailEventOf は、LookupEvents の event を照合の形にします。eventSource・eventName と requestParameters から、型付きの
-// 操作を経て argv を組む（組めなければ空）。keep を偽にして除くのは、S3 が証跡の記録の Put と Get に伴って呼んだ、
-// 証跡の鍵の GenerateDataKey と Decrypt（invokedBy が S3、鍵が ledgerKeyARN、暗号化コンテキストが証跡の Bucket の
-// object）だけで、ほかの KMS の event は照らす。EventID か時刻の無い event、CloudTrailEvent を読めないか、その eventID
-// が EventID と、access key の ID が外側の値と違う event は errTrail です。
-func trailEventOf(e cttypes.Event, partition, ledgerBucket, ledgerKeyARN string) (trailEvent, bool, error) {
+// trailEventOf は、リージョン region の LookupEvents の event を照合の形にします。eventSource・eventName と
+// requestParameters から、型付きの操作を経て argv を組む（組めなければ空）。keep を偽にして除くのは、S3 が照らしている
+// 実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey と Decrypt（invokedBy が S3、鍵が scope の鍵、
+// 暗号化コンテキストの object がこの実行の記録の接頭辞の下）だけで、ほかの KMS の event は照らす。EventID か時刻の
+// 無い event、CloudTrailEvent を読めないか、その eventID が EventID と、access key の ID が外側の値と、awsRegion が
+// 引いたリージョンと違う event は errTrail です。
+func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent, bool, error) {
 	if aws.ToString(e.EventId) == "" || e.EventTime == nil {
 		return trailEvent{}, false, xerrors.Wrap(errTrail, "EventID か時刻の無い event があります")
 	}
-	ev := trailEvent{EventID: aws.ToString(e.EventId), Time: *e.EventTime, AccessKeyID: aws.ToString(e.AccessKeyId)}
+	ev := trailEvent{EventID: aws.ToString(e.EventId), Time: *e.EventTime, AccessKeyID: aws.ToString(e.AccessKeyId), Region: region}
 	var rec cloudTrailRecord
 	if err := json.Unmarshal([]byte(aws.ToString(e.CloudTrailEvent)), &rec); err != nil || rec.EventID != ev.EventID {
 		return trailEvent{}, false, xerrors.Wrap(errTrail, "event の本体を読めないか、EventID が食い違います")
+	}
+	if rec.AWSRegion != "" && rec.AWSRegion != region {
+		return trailEvent{}, false, xerrors.Wrap(errTrail, "event のリージョンが引いたリージョンと食い違います")
 	}
 	switch body := rec.UserIdentity.AccessKeyID; {
 	case body != "" && ev.AccessKeyID != "" && body != ev.AccessKeyID:
@@ -329,10 +355,10 @@ func trailEventOf(e cttypes.Event, partition, ledgerBucket, ledgerKeyARN string)
 	if rec.EventSource == "kms.amazonaws.com" && (rec.EventName == "GenerateDataKey" || rec.EventName == "Decrypt") &&
 		rec.UserIdentity.InvokedBy == "s3.amazonaws.com" {
 		keyID, _ := rec.RequestParameters["keyId"].(string)
-		onKey := keyID == ledgerKeyARN || slices.Contains(rec.Resources, ctResource{ARN: ledgerKeyARN})
+		onKey := keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})
 		ec, _ := rec.RequestParameters["encryptionContext"].(map[string]any)
 		arn, _ := ec["aws:s3:arn"].(string)
-		if onKey && strings.HasPrefix(arn, "arn:"+partition+":s3:::"+ledgerBucket+"/") {
+		if onKey && strings.HasPrefix(arn, scope.Prefix) {
 			return trailEvent{}, false, nil
 		}
 	}

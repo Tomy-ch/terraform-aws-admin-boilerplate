@@ -36,7 +36,7 @@ func Test_observe(t *testing.T) {
 			t.Parallel()
 
 			w := newWorld(t)
-			got, err := observe(context.Background(), services{kms: w.kms, sns: w.sns}, c.op)
+			got, _, err := observe(context.Background(), services{kms: w.kms, sns: w.sns}, c.op)
 			require.NoError(t, err)
 			assert.Equal(t, c.want, got.String())
 		})
@@ -45,35 +45,35 @@ func Test_observe(t *testing.T) {
 	t.Run("鍵の ID の無い応答は errAWS", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := observe(context.Background(), services{kms: noIDKMS{}}, key("k1"))
+		_, _, err := observe(context.Background(), services{kms: noIDKMS{}}, key("k1"))
 		require.ErrorIs(t, err, errAWS)
 	})
 
 	t.Run("5xx の NotFoundException は、無いとせずに errAWS", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := observe(context.Background(), services{kms: errKMS{apiErr{code: "NotFoundException", status: 500}}}, key("k1"))
+		_, _, err := observe(context.Background(), services{kms: errKMS{apiErr{code: "NotFoundException", status: 500}}}, key("k1"))
 		require.ErrorIs(t, err, errAWS)
 	})
 
 	t.Run("not found でない AWS のエラーは errAWS", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := observe(context.Background(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, key("k1"))
+		_, _, err := observe(context.Background(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, key("k1"))
 		require.ErrorIs(t, err, errAWS)
 	})
 
 	t.Run("SNS の not found でない AWS のエラーは errAWS", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := observe(context.Background(), services{sns: errSNS{apiErr{code: "AuthorizationError", status: 403}}}, topic(testTopic))
+		_, _, err := observe(context.Background(), services{sns: errSNS{apiErr{code: "AuthorizationError", status: 403}}}, topic(testTopic))
 		require.ErrorIs(t, err, errAWS)
 	})
 
 	t.Run("読み取りを送れない操作は errUnknownOp", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := observe(context.Background(), services{}, operation{"kms", "list-aliases", nil})
+		_, _, err := observe(context.Background(), services{}, operation{"kms", "list-aliases", nil})
 		require.ErrorIs(t, err, errUnknownOp)
 	})
 }
@@ -227,4 +227,32 @@ type noIDKMS struct{ errKMS }
 
 func (noIDKMS) DescribeKey(context.Context, *kms.DescribeKeyInput, ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
 	return &kms.DescribeKeyOutput{KeyMetadata: &kmstypes.KeyMetadata{}}, nil
+}
+
+func Test_parseObservation(t *testing.T) {
+	t.Parallel()
+
+	for _, o := range []observation{
+		{}, {Present: true}, {Present: true, KeyID: "k", KeyState: "Enabled"},
+		{Present: true, KeyID: "k", KeyState: "PendingDeletion", DeletionDate: testNow},
+	} {
+		t.Run(o.String()+" を読み戻す", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := parseObservation(o.String())
+			require.True(t, ok)
+			assert.Equal(t, o.String(), got.String())
+			assert.Equal(t, o.Present, got.Present)
+			assert.Equal(t, o.KeyState, got.KeyState)
+		})
+	}
+
+	for _, s := range []string{"", "x", "key-id=k", "key-state=Enabled", "key-id=k;key-state=E;x=y", "key-id=k;key-state=E;deletion-date=x", "key-state=E;key-id=k"} {
+		t.Run(s+" は読めない", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := parseObservation(s)
+			assert.False(t, ok)
+		})
+	}
 }

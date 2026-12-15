@@ -289,9 +289,58 @@ func Test_verify(t *testing.T) {
 			ev("e1", "AK1", in1, "r1", delArgv), ev("read", "AK1", in1, "r2", readArgv), ev("again", "AK1", in1, "r4", readArgv),
 			ev("other", "AK1", in1, "r3", []string{"kms", "describe-key", "--key-id", "k"}), ev("later", "AK2", in2, "r5", readArgv),
 		)
-		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, Count: 1}}
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, After: in1}}
 		got := verify(in)
 		assert.Equal(t, []string{"again", "other", "later"}, got.Unapproved)
+	})
+
+	t.Run("応答を得た読み取りは、その要求 ID の event だけに当てる", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil, ev("wrong", "AK1", in1, "rX", readArgv), ev("right", "AK1", in1, "rR", readArgv))
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, RequestID: "rR"}}
+		got := verify(in)
+		assert.Equal(t, []string{"wrong"}, got.Unapproved)
+		assert.Zero(t, got.Counts[stateMissingID])
+	})
+
+	t.Run("意図だけの読み取りは、意図を記録した秒より前の event に当てない", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil, ev("before", "AK1", in1.Add(-time.Second), "r1", readArgv), ev("same", "AK1", in1.Add(500*time.Millisecond), "r2", readArgv))
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, After: in1.Add(300 * time.Millisecond)}}
+		assert.Equal(t, []string{"before"}, verify(in).Unapproved)
+	})
+
+	t.Run("当たらない応答を得た読み取りは、配信を待つ間は照合待ち、待ち終えたら要求IDの欠け", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil)
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, RequestID: "rR"}}
+		assert.Equal(t, 1, verify(in).Counts[stateMissingID])
+		in.Now = attempt1.CredentialExpiry
+		assert.Equal(t, 1, verify(in).Counts[statePending])
+	})
+
+	t.Run("当たらない意図だけの読み取りは状態を持たない", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil)
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, After: in1}}
+		got := verify(in)
+		assert.Zero(t, got.Counts[stateMissingID]+got.Counts[statePending])
+	})
+
+	t.Run("manifest のリージョンの外の event は、行にも読み取りにも plan の許しにも当てない", func(t *testing.T) {
+		t.Parallel()
+
+		far := func(e trailEvent) trailEvent { e.Region = "us-east-1"; return e }
+		in := verifyIn(t, []sentLine{sent(1, 1, delArgv, "r1")},
+			far(ev("e1", "AK1", in1, "r1", delArgv)), far(ev("read", "AK1", in1, "r2", readArgv)), far(ev("p", "AKPLAN", planSession.Start, "r3", readArgv)))
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, After: in1}}
+		got := verify(in)
+		assert.Equal(t, []string{"e1", "read", "p"}, got.Unapproved)
+		assert.Equal(t, stateMissingID, got.Lines[0].State)
 	})
 
 	t.Run("同じ EventID は窓で選んだ後に1つに数え、窓の外の先の event が窓の中の event を消さない", func(t *testing.T) {
@@ -308,7 +357,7 @@ func Test_verify(t *testing.T) {
 
 		other := []string{"kms", "describe-key", "--key-id", "k"}
 		in := verifyIn(t, nil, ev("p", "AKPLAN", planSession.Start, "r1", other))
-		in.Reads = []allowedRead{{Attempt: 0, Argv: other, Count: 1}}
+		in.Reads = []allowedRead{{Attempt: 0, Argv: other}}
 		assert.Equal(t, []string{"p"}, verify(in).Unapproved)
 	})
 
@@ -438,5 +487,44 @@ func Test_windowEnd(t *testing.T) {
 
 		assert.Equal(t, attempt2.End, windowEnd(attempt2))
 		assert.Equal(t, attempt1.CredentialExpiry, windowEnd(attempt1))
+	})
+}
+
+func Test_matchReads(t *testing.T) {
+	t.Parallel()
+
+	place := func(e trailEvent, s trailSession) *placedEvent { return &placedEvent{ev: e, session: s} }
+	in1, in2 := attempt1.Start.Add(time.Minute), attempt2.Start.Add(time.Minute)
+
+	t.Run("要求 ID の在る許しを先に当て、意図だけの許しが同じ event を取らない", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil)
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, After: in1}, {Attempt: 1, Argv: readArgv, RequestID: "rR"}}
+		events := []*placedEvent{place(ev("x", "AK1", in1, "rR", readArgv), attempt1)}
+		assert.Empty(t, matchReads(in, events))
+		assert.True(t, events[0].assigned)
+	})
+
+	t.Run("当たらない要求 ID の許しは、窓の終わりと猶予の境で照合待ちと要求IDの欠けに分ける", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil)
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, RequestID: "rR"}}
+		in.Now = attempt1.CredentialExpiry.Add(verifyLag - time.Nanosecond)
+		assert.Equal(t, []verifyState{statePending}, matchReads(in, nil))
+		in.Now = attempt1.CredentialExpiry.Add(verifyLag)
+		assert.Equal(t, []verifyState{stateMissingID}, matchReads(in, nil))
+	})
+
+	t.Run("plan の session の event と、別の試行の event には当てない", func(t *testing.T) {
+		t.Parallel()
+
+		in := verifyIn(t, nil)
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, After: testNow}}
+		events := []*placedEvent{place(ev("p", "AKPLAN", in1, "r", readArgv), planSession), place(ev("a2", "AK2", in2, "r", readArgv), attempt2)}
+		assert.Empty(t, matchReads(in, events))
+		assert.False(t, events[0].assigned)
+		assert.False(t, events[1].assigned)
 	})
 }

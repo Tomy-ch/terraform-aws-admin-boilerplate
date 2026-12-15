@@ -63,7 +63,7 @@ func Test_run(t *testing.T) {
 		w.write(t, "migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","file://AKIASECRETVALUE"]]}`)
 		var out, errOut bytes.Buffer
 		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
-			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-migration", "migration.json",
+			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-migration", "migration.json",
 			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, w.deps())
 		assert.Equal(t, 2, code)
 		assert.Equal(t, "❌ ops-migrate: "+errBuiltin.Error()+"（行 1）\n", errOut.String())
@@ -108,7 +108,7 @@ func Test_dispatch(t *testing.T) {
 		common := []string{"-env", "sandbox", "-execution-id", "e-1", "-control", "control.json", "-ledger-bucket", testBucket, "-region", testRegion}
 		var out bytes.Buffer
 		require.NoError(t, dispatch(context.Background(), append(append([]string{"plan"}, common...), "-role-arn", planRole,
-			"-migration", "migration.json", "-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit), &out, w.dir, w.deps()))
+			"-regions", testRegion, "-migration", "migration.json", "-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit), &out, w.dir, w.deps()))
 		w.approveTitle(t)
 		digest := digestOf(w.ledger.body(t, "sandbox/e-1/manifest.json"))
 		assert.Contains(t, out.String(), "manifest_digest="+digest+"\nmanifest_version_id=v1\n")
@@ -116,7 +116,7 @@ func Test_dispatch(t *testing.T) {
 			"-digest", digest, "-version-id", "v1", "-repository", testRepo, "-run-id", applyRun, "-approve-run-id", approveRun), &out, w.dir, w.deps()))
 		assert.Len(t, w.kms.sends, 1)
 		w.advance(time.Minute)
-		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-lag", "1m", "-regions", testRegion, "-ledger-key-arn", ledgerKey), &out, w.dir, w.deps())
+		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-lag", "1m", "-ledger-key-arn", ledgerKey), &out, w.dir, w.deps())
 		require.ErrorIs(t, err, errTrail, "-lag の1分を待ち終えて plan の要求が0件")
 	})
 

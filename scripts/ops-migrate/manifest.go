@@ -23,6 +23,7 @@ type manifest struct {
 	Account         string            `json:"account"`
 	Partition       string            `json:"partition"`
 	Region          string            `json:"region"`
+	Regions         []string          `json:"regions"`
 	ExpectedRole    string            `json:"expected_role"`
 	MechanismDigest string            `json:"mechanism_digest"`
 	ControlPath     string            `json:"control_path"`
@@ -71,6 +72,7 @@ func encodeManifest(m manifest) ([]byte, error) {
 		lines[i] = normalizeLine(l)
 	}
 	m.Lines = lines
+	m.Regions = normalizeSlice(m.Regions)
 
 	return canonicalJSON(m)
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -278,6 +279,19 @@ func Test_validateHistory(t *testing.T) {
 		"読み取りの番号が飛ぶ":          {func(a *attemptLog) { a.Reads[1][0].Index = 2 }, errRecord},
 		"読み取りの argv が前提と違う":   {func(a *attemptLog) { a.Reads[1][0].Argv = []string{"x"} }, errRecord},
 		"読み取りが manifest に無い行": {func(a *attemptLog) { a.Reads[9] = nil }, errMismatch},
+		"同じ行の2つ目の読み取り": {func(a *attemptLog) {
+			a.Reads[1] = append(a.Reads[1], readRecord{Attempt: 1, Line: 1, Index: 2, Argv: a.Reads[1][0].Argv, Written: a.Reads[1][0].Written})
+		}, errRecord},
+		"要求 ID も送らなかった理由も無い読み取りの結果": {func(a *attemptLog) { r := a.ReadResults[1]; r.RequestID = ""; a.ReadResults[1] = r }, errRecord},
+		"読み取りの意図の無い読み取りの結果":         {func(a *attemptLog) { delete(a.Reads, 1) }, errRecord},
+		"同じ試行で AWS のエラーの行の後の行の記録":   {func(a *attemptLog) { r := a.Results[1]; r.ErrorCode = "X"; a.Results[1] = r }, errRecord},
+		"同じ試行で結果の無い意図の後の行の記録":       {func(a *attemptLog) { delete(a.Results, 1) }, errRecord},
+		"記録の無い行を飛ばした後の行の記録": {func(a *attemptLog) {
+			delete(a.Intents, 1)
+			delete(a.Results, 1)
+			delete(a.Reads, 1)
+			delete(a.ReadResults, 1)
+		}, errRecord},
 	} {
 		t.Run(name+"なら、照らし合わせを止める", func(t *testing.T) {
 			t.Parallel()
@@ -316,5 +330,156 @@ func Test_validateHistory(t *testing.T) {
 		next.Approval, next.ApprovalDigest = h[0].Approval, h[0].ApprovalDigest
 		next.Reads[2] = []readRecord{{Attempt: 2, Line: 2, Index: 1, Argv: m.Lines[1].Preconditions[0].Argv, Written: h[0].Start.Started}}
 		require.ErrorIs(t, validateHistory(append(h, next), m, digest, version, "sandbox"), errRecord)
+	})
+}
+
+func Test_validResolution(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	digest, version := w.plan(t)
+	w.ledger.failPut = func(key string) error {
+		if strings.HasSuffix(key, "line-1/result.json") {
+			return errNoResponse
+		}
+
+		return nil
+	}
+	require.ErrorIs(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, w.deps()), errResultUnknown)
+	w.ledger.failPut = nil
+	require.NoError(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, w.deps()))
+	m := w.manifest(t)
+	hist := func(t *testing.T) []attemptLog {
+		t.Helper()
+		h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "sandbox", "e-1")
+		require.NoError(t, err)
+		require.Len(t, h, 2)
+
+		return h
+	}
+	check := func(h []attemptLog) bool {
+		a := &h[1]
+		_, last, _ := attemptWindow(a)
+		started, _, _ := attemptWindow(a)
+		within := func(s string) bool { t, ok := parseTime(s); return ok && !t.Before(started) && !t.After(last) }
+		rr, hasRR := a.ReadResults[1]
+
+		return validResolution(h[:1], a.Resolutions[1], m.Lines[0], 1, a.Reads[1], rr, hasRR, within)
+	}
+
+	t.Run("事後の読み取りの応答と達成の条件を満たす解決は通り、履歴の検査も通る", func(t *testing.T) {
+		t.Parallel()
+
+		h := hist(t)
+		assert.True(t, check(h))
+		require.NoError(t, validateHistory(h, m, digest, version, "sandbox"))
+	})
+
+	for name, mutate := range map[string]func([]attemptLog){
+		"観測が達成の条件を満たさない": func(h []attemptLog) {
+			r := h[1].Resolutions[1]
+			r.Observed = "key-id=k1;key-state=Enabled"
+			h[1].Resolutions[1] = r
+		},
+		"観測を読めない":       func(h []attemptLog) { r := h[1].Resolutions[1]; r.Observed = "x"; h[1].Resolutions[1] = r },
+		"事後の読み取りの結果が無い": func(h []attemptLog) { delete(h[1].ReadResults, 1) },
+		"事後の読み取りを送らなかった": func(h []attemptLog) {
+			h[1].ReadResults[1] = readResultRecord{Attempt: 2, Line: 1, Index: 1, NotSent: "expired", Written: h[1].ReadResults[1].Written}
+		},
+		"名指す意図の試行が無い":    func(h []attemptLog) { r := h[1].Resolutions[1]; r.IntentAttempt = 2; h[1].Resolutions[1] = r },
+		"名指す試行の意図に結果が在る": func(h []attemptLog) { h[0].Results[1] = resultRecord{Requests: 1} },
+		"解決の時刻が試行の窓の外": func(h []attemptLog) {
+			r := h[1].Resolutions[1]
+			r.Written = "2000-01-01T00:00:00Z"
+			h[1].Resolutions[1] = r
+		},
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			h := hist(t)
+			mutate(h)
+			assert.False(t, check(h))
+		})
+	}
+
+	t.Run("達成の条件を満たさない解決の履歴は errRecord で、再開は行を飛ばさない", func(t *testing.T) {
+		t.Parallel()
+
+		h := hist(t)
+		r := h[1].Resolutions[1]
+		r.Observed = "key-id=k1;key-state=Enabled"
+		h[1].Resolutions[1] = r
+		require.ErrorIs(t, validateHistory(h, m, digest, version, "sandbox"), errRecord)
+	})
+}
+
+func Test_validateAttempt(t *testing.T) {
+	t.Parallel()
+
+	t.Run("開始の記録だけの試行は承認の記録が無くても通る（承認を置く前に止まった試行）", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		a.Start = attemptStartRecord{Attempt: 1, ManifestDigest: "d", RunID: "1", ApprovalDigest: strings.Repeat("a", 64), SessionARN: "s", AccessKeyID: "k",
+			Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
+		require.NoError(t, validateAttempt(nil, a, manifest{}, "d", "v1", "sandbox", map[int]bool{}, false))
+	})
+}
+
+func Test_parseTime(t *testing.T) {
+	t.Parallel()
+
+	t.Run("RFC 3339 の時刻を読み、読めなければ偽", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := parseTime("2026-12-15T00:00:00.5Z")
+		assert.True(t, ok)
+		assert.Equal(t, testNow.Add(500*time.Millisecond), got)
+		_, ok = parseTime("")
+		assert.False(t, ok)
+	})
+}
+
+func Test_attemptWindow(t *testing.T) {
+	t.Parallel()
+
+	start := attemptStartRecord{Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
+	for name, c := range map[string]struct {
+		end    *attemptEndRecord
+		to     time.Time
+		wantOK bool
+	}{
+		"終了が無ければ失効まで": {nil, testNow.Add(time.Hour), true},
+		"終了が在れば終了まで":  {&attemptEndRecord{Ended: "2026-12-15T00:10:00Z"}, testNow.Add(10 * time.Minute), true},
+		"終了が開始の前":     {&attemptEndRecord{Ended: "2026-12-14T00:00:00Z"}, time.Time{}, false},
+		"終了が失効の後":     {&attemptEndRecord{Ended: "2026-12-15T02:00:00Z"}, time.Time{}, false},
+		"終了の時刻を読めない":  {&attemptEndRecord{Ended: ""}, time.Time{}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, to, ok := attemptWindow(&attemptLog{Start: start, End: c.end})
+			assert.Equal(t, c.wantOK, ok)
+			assert.Equal(t, c.to, to)
+		})
+	}
+
+	t.Run("失効が開始の前なら偽", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, ok := attemptWindow(&attemptLog{Start: attemptStartRecord{Started: "2026-12-15T01:00:00Z", CredentialExpiry: "2026-12-15T00:00:00Z"}})
+		assert.False(t, ok)
+	})
+}
+
+func Test_keysOf(t *testing.T) {
+	t.Parallel()
+
+	t.Run("key の集合", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, map[int]bool{1: true, 3: true}, keysOf(map[int]string{1: "a", 3: "b"}))
+		assert.Empty(t, keysOf(map[int]string{}))
 	})
 }
