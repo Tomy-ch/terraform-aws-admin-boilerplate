@@ -1011,12 +1011,14 @@ locals {
     Condition = { StringEquals = { "kms:ViaService" = [for r in local.workload_regions : "s3.${r}.amazonaws.com"] } }
   }
 
+  # audit-evidence の2つの boundary は共有の Deny を持たない。Allow が共有の Deny の対象と交わらず、Deny を置いても権限が変わらない
+  # ため、保管庫の ID ごとの接頭辞の列挙に長さを充てる（決定15・21）。
   boundary_documents = { for k in keys(local.boundary_policy_names) : k => jsonencode({
     Version   = "2012-10-17"
-    Statement = concat(local.boundary_allow_statements[k], local.bootstrap_deny_statements)
+    Statement = concat(local.boundary_allow_statements[k], [for s in local.bootstrap_deny_statements : s if !contains(values(local.audit_evidence_boundary_keys), k)])
   }) }
 
-  # role を作る usecase ごとの boundary の Allow（決定15・16）。Deny は bootstrap_deny_statements を足す。
+  # role を作る usecase ごとの boundary の Allow（決定15・16）。Deny は、audit-evidence の2つを除いて bootstrap_deny_statements を足す。
   boundary_allow_statements = merge({
     "ops-notification" = concat(
       [

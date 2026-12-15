@@ -76,6 +76,7 @@ scripts/replica-probe-private-aws-access/ @Tomy-ch
 scripts/replica-probe-image-registry/     @Tomy-ch
 scripts/replica-probe-security-tooling/   @Tomy-ch
 scripts/sandbox-cleanup/                  @Tomy-ch
+scripts/replica-scope/                    @Tomy-ch
 scripts/lib/replica/                      @Tomy-ch
 scripts/lib/leftover/                     @Tomy-ch
 scripts/lib/publicdiag/                   @Tomy-ch

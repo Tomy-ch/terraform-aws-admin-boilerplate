@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/ghactions"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -43,6 +44,12 @@ const (
 // （ADR-0603 の保証範囲の「保証しないこと」）。
 const activeWindow = 35 * 24 * time.Hour
 
+// apiTimeout は、GitHub の REST への1回の要求の上限。budget は判定全体の上限で、出所の検査の job の timeout-minutes より短くする。
+const (
+	apiTimeout = 30 * time.Second
+	budget     = 4 * time.Minute
+)
+
 var (
 	errUsage = xerrors.New("入力が誤っています")
 	errWrite = xerrors.New("出力先に書けません")
@@ -53,7 +60,7 @@ var (
 
 func main() {
 	log.SetFlags(0)
-	g := httpGetter{client: &http.Client{Timeout: apiTimeout}, token: os.Getenv("GH_TOKEN"), deadline: time.Now().Add(budget)}
+	g := ghactions.HTTPGetter{Client: &http.Client{Timeout: apiTimeout}, Token: os.Getenv("GH_TOKEN"), Deadline: time.Now().Add(budget)}
 	os.Exit(run(os.Args[1:], os.Getenv, g, apiRoot, ".", time.Now, os.Stdout))
 }
 
@@ -86,7 +93,7 @@ func dispatch(args []string, getenv func(string) string, g getter, root, dir str
 	if err != nil {
 		return err
 	}
-	a := newAPI(g, root, repo)
+	a := ghactions.NewAPI(g, root, repo)
 	switch args[0] {
 	case "gate":
 		return runGate(a, args[1:], getenv, branch, owner, out)

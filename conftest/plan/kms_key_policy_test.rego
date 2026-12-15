@@ -1126,7 +1126,6 @@ with_archive(statements) := found if {
 
 workload_key_policies := [
 	"module.ops_notification.module.kms.aws_kms_key_policy.this",
-	"module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this",
 	"module.audit_evidence.module.access_log_key.aws_kms_key_policy.this",
 ]
 
@@ -1230,14 +1229,14 @@ declared_key_policies(r) := [x.policy | some x in data.policy_plan.workload_root
 
 test_pass_every_ops_notification_root_create_plan if {
 	every r in ops_notification_roots {
-		count(declared_key_policies(r)) == 3
+		count(declared_key_policies(r)) == 2
 		count(p.deny) == 0 with input as [file(sprintf("%s.json", [r]), [created_key_policy(a, [own_root]) | some a in declared_key_policies(r)])]
 	}
 }
 
 test_violation_every_ops_notification_root_key_policy_absent if {
 	every r in ops_notification_roots {
-		count(declared_key_policies(r)) == 3
+		count(declared_key_policies(r)) == 2
 		every a in declared_key_policies(r) {
 			rcs := [created_key_policy(x, [own_root]) | some x in declared_key_policies(r); x != a]
 			found := p.deny with input as [file(sprintf("%s.json", [r]), rcs)]

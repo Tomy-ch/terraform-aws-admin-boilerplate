@@ -82,7 +82,7 @@ unsupported:
 | resource | 所有 |
 | --- | --- |
 | S3 Public Access Block、代替の連絡先、password policy | [`internal/account-controls`](internal/account-controls/) |
-| EBS の既定の暗号化、analyzer、VPC Block Public Access、SSM の2つのサービス設定、EMR の block public access | [`internal/regional-controls`](internal/regional-controls/) |
+| EBS の既定の暗号化、analyzer、VPC Block Public Access、SSM の2つのサービス設定、EMR の block public access、既定の VPC が無いことの plan の検査 | [`internal/regional-controls`](internal/regional-controls/) |
 | Config の SLR・recorder・delivery channel・status・retention | [`internal/config-recorder`](internal/config-recorder/) |
 | ECR の registry のスキャンの設定 | [`internal/registry-scanning`](internal/registry-scanning/) |
 | Inspector の有効化 | `security-tooling` が決め、`organization-baseline` の Organizations の policy が配る |
@@ -108,7 +108,7 @@ unsupported:
 
 | 層 | 何を確かめるか | 道具 |
 | --- | --- | --- |
-| Unit | `internal/account-controls` の PAB の4項目・代替の連絡先・password policy の値と有無、`internal/regional-controls` の各リージョンの6つの設定の値と件数・集合の外の有効なリージョンで plan が落ちること・空の集合の拒否、`internal/config-recorder` の SLR・記録の範囲・home だけのグローバルな記録・配信先・status・保持日数・provider のリージョンが集合の外にあるときに recorder の precondition で plan が落ちること・空の集合の拒否、`internal/registry-scanning` の使うリージョンごとに1つと値（`ENHANCED`・`CONTINUOUS_SCAN`・filter `*`）と空の集合の拒否 | `make tf-test`（`internal/*/tests/`） |
+| Unit | `internal/account-controls` の PAB の4項目・代替の連絡先・password policy の値と有無、`internal/regional-controls` の各リージョンの6つの設定の値と件数・集合の外の有効なリージョンで plan が落ちること・集合の各リージョンで既定の VPC を読み、1つのリージョンにでも在れば postcondition で plan が落ちること（[ADR-0106](docs/adr/0106-no-default-vpc.md) 決定3）・空の集合の拒否、`internal/config-recorder` の SLR・記録の範囲・home だけのグローバルな記録・配信先・status・保持日数・provider のリージョンが集合の外にあるときに recorder の precondition で plan が落ちること・空の集合の拒否、`internal/registry-scanning` の使うリージョンごとに1つと値（`ENHANCED`・`CONTINUOUS_SCAN`・filter `*`）と空の集合の拒否 | `make tf-test`（`internal/*/tests/`） |
 | Contract | env ごとの合成（Config と password policy と ECR の registry のスキャンの設定の件数。`admin` は registry のスキャンの設定が0、ほかは使うリージョンの数で、home が東京の外でも集合が追う）、aws の集合が届くこと、`config_delivery` の届き先、aws の外の partition で plan が落ちること、入力の検査（`project` の形と234文字の境界、代替の連絡先の長さと形の境界） | `tests/contract.tftest.hcl`、`tests/validation.tftest.hcl` |
 | Policy | `PLAN-ACB-00`-`06`（宣言の形とキーの集合、見る型の変更の存在、単一の型が層の宣言の `singletons` に持ち主 `account-baseline` として在ること、リージョンごとの型と、Config の型を1つでも持つ instance の Config の型と、SSM の2つの設定のそれぞれが宣言のリージョンに過不足なく在ること、設定の値・recorder の `role_arn`・status、グローバルな記録が1つのリージョン、PAB の4項目、password policy の値が `organization-baseline` の break-glass と一致すること）。01-04 の形の検査は account-baseline の reference の plan にだけ掛ける。`PLAN-RSC-*`（`plan.registry_scanning`）が、reference の plan と、メンバーの6つの workload root の実 plan で、ECR の registry のスキャンの設定が `admin` では0、ほかでは使うリージョンのそれぞれにちょうど1つ在り、値が `ENHANCED`・`CONTINUOUS_SCAN`・filter `*` の規則1つであることを見る。`PLAN-ORG-09` が、`deny-baseline-stop` の Action に `ecr:PutRegistryScanningConfiguration` が在ることを見る | `make tf-policy`（reference の root の mock の plan）。`PLAN-RSC-*` の実 plan の分は、メンバーの workload root の CI の plan（`ci-policy`） |
 | Policy（削除の保護） | `PLAN-STATE-*`（`stateful_protection.protected_types` の15型。PAB・代替の連絡先・password policy・account alias・EBS の既定の暗号化・analyzer・SSM のサービス設定・EMR の block public access・VPC Block Public Access・ECR の registry のスキャンの設定・SLR・recorder・delivery channel・recorder の status・retention の削除と置換）。reference の plan は作成しか持たないので、ここでは効かない。型が宣言から外れることは `conftest/plan/stateful_protection_test.rego` が落とす | CI の実 plan（`plan.stateful_protection`）。account-baseline を呼ぶ root（`env/admin/`・`env/security/`・`env/log-archive/`・`env/dev/`・`env/stg/`・`env/prd/`・`env/sandbox/`）の plan にだけ効く |

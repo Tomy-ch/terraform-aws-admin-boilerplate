@@ -42,6 +42,7 @@ locals {
 -- env/mem/main.tf --
 module "w" {
   source = "../../usecases/w"
+  notify = false
 }
 
 module "x" {

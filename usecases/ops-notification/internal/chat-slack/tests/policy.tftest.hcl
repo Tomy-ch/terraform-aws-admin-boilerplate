@@ -20,7 +20,7 @@ variables {
   name                     = "tabp-sandbox-ops-chat"
   slack                    = { team_id = "T07EA123LEP", channel_id = "C07EZ1ABC23" }
   topic_arn                = "arn:aws:sns:ap-northeast-1:123456789012:tabp-sandbox-ops-notification"
-  us_east_1_topic_arn      = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1"
+  us_east_1                = { topic_arn = "arn:aws:sns:us-east-1:123456789012:tabp-sandbox-ops-notification-us-east-1" }
   permissions_boundary_arn = "arn:aws:iam::123456789012:policy/tabp-sandbox-workload-boundary"
 }
 
@@ -99,5 +99,19 @@ run "alarms_in_us_east_1_provider" {
   assert {
     condition     = [for s in jsondecode(aws_iam_policy.read.policy).Statement : s.Resource if s.Sid == "ReadAlarms"] == [["arn:aws:cloudwatch:us-east-1:123456789012:alarm:*"]]
     error_message = "provider の region が us-east-1 のとき、ReadAlarms の Resource が us-east-1 の alarm の1つになっていません。"
+  }
+}
+
+# us-east-1 の Topic を置かないアカウントでは、alarm の読み取りを provider の region に限る（ops-notification/ADR-0201 決定2）。
+run "alarms_without_us_east_1" {
+  command = plan
+
+  variables {
+    us_east_1 = null
+  }
+
+  assert {
+    condition     = [for s in jsondecode(aws_iam_policy.read.policy).Statement : s.Resource if s.Sid == "ReadAlarms"] == [["arn:aws:cloudwatch:ap-northeast-1:123456789012:alarm:*"]]
+    error_message = "us-east-1 の Topic を置かないときに、ReadAlarms の Resource が provider の region の alarm だけになっていません。"
   }
 }

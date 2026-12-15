@@ -51,7 +51,8 @@ policy_suffixes := {
 
 # usecase ごとの組: IAM の名前の接頭辞と、その role を渡してよいサービス。boundary は boundaries の同じ key が持つ。1つの usecase が
 # 2つ以上の boundary を持つとき（audit-evidence の Config 用と GuardDuty 用。deployment-identity/ADR-0201 決定15）は、追加の boundary の
-# key から usecase の名前への対応を boundary_usecases（省ける）が持つ。
+# key から usecase の名前への対応を boundary_usecases（省ける）が持つ。shared_deny（省ける。書くなら false だけ）は、その boundary が
+# apply の role と共有の Deny を持たないこと（audit-evidence の2つ。決定15）を宣言し、PLAN-AWP-05 はその boundary に Deny が無いことを見る。
 
 # 値は、その boundary を付ける role の組（usecase と、usecase の接頭辞の後ろの role の名前）。組の role の書き込みは、その組の boundary
 # と、宣言に在れば usecase の名前の boundary にだけ許す（PLAN-AWP-02）。
@@ -63,7 +64,8 @@ well_formed_boundary_pair(k, u) if {
 	k in object.keys(wl.boundaries)
 	not k in object.keys(wl.usecases)
 	is_object(u)
-	object.keys(u) == {"usecase", "roles"}
+	object.keys(u) in {{"usecase", "roles"}, {"usecase", "roles", "shared_deny"}}
+	well_formed_shared_deny(k, u)
 	u.usecase in object.keys(wl.usecases)
 	nonempty_strings(u.roles)
 	count(u.roles) > 0
@@ -91,6 +93,19 @@ boundary_usecase(b) := u if {
 boundary_usecase(b) := b if {
 	not b in object.keys(boundary_usecases)
 	count(pattern_boundary_names(b)) == 0
+}
+
+# shared_deny は、決定15 が共有の Deny を持たないと定めた audit-evidence の2つの boundary にだけ書ける。key と address と usecase を
+# 結び付け、宣言の書き換えでほかの boundary の Deny を外せないようにする。
+shared_deny_keys := {"audit-evidence-config", "audit-evidence-guardduty"}
+
+well_formed_shared_deny(_, u) if not "shared_deny" in object.keys(u)
+
+well_formed_shared_deny(k, u) if {
+	u.shared_deny == false
+	k in shared_deny_keys
+	u.usecase == "audit-evidence"
+	endswith(wl.boundaries[k], sprintf("aws_iam_policy.boundary[\"%s\"]", [k]))
 }
 
 # 論理名ごとの boundary（deployment-identity/ADR-0201 決定14・15）。boundary_patterns（省ける）は usecase を key にし、key_prefix で
@@ -879,6 +894,11 @@ apply_only_sids := {sid | some sid in wl.apply_only_denies} | all_env_apply_deni
 
 apply_bootstrap_denies := {s | some s in denies(apply_policy); not object.get(s, "Sid", "") in apply_only_sids}
 
+# 共有の Deny を持たない boundary の key（宣言 boundary_usecases の shared_deny）。
+without_shared_deny := {k | some k, u in boundary_usecases; is_object(u); "shared_deny" in object.keys(u)}
+
+shared_deny_boundaries := {a | some k, a in wl.boundaries; not k in without_shared_deny} | {a | some _, a in pattern_boundaries}
+
 deny contains msg if {
 	well_formed
 	doc(apply_policy)
@@ -889,10 +909,19 @@ deny contains msg if {
 deny contains msg if {
 	well_formed
 	doc(apply_policy)
-	some b in ({a | some _, a in wl.boundaries} | {a | some _, a in pattern_boundaries})
+	some b in shared_deny_boundaries
 	doc(b)
 	denies(b) != apply_bootstrap_denies
 	msg := sprintf("[PLAN-AWP-05] %s: %s の Deny が、apply の role %s の Deny（%v を除く）と同じ文ではありません（deployment-identity/ADR-0201 決定5・15）", [doc(b).document.path, b, apply_policy, sort(apply_only_sids)])
+}
+
+deny contains msg if {
+	well_formed
+	some k in without_shared_deny
+	b := wl.boundaries[k]
+	doc(b)
+	count(denies(b)) > 0
+	msg := sprintf("[PLAN-AWP-05] %s: %s は共有の Deny を持たない boundary（boundary_usecases の shared_deny）ですが、Deny を持ちます（deployment-identity/ADR-0201 決定15）", [doc(b).document.path, b])
 }
 
 deny contains msg if {

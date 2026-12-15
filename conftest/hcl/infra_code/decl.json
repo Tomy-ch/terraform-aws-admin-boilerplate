@@ -17,6 +17,7 @@
       "data.aws_ssm_parameter": {"executes_code": false},
       "data.aws_ssoadmin_instances": {"executes_code": false},
       "data.aws_vpc_endpoint_service": {"executes_code": false},
+      "data.aws_vpcs": {"executes_code": false},
       "data.external": {"executes_code": true, "path_args": ["program"]},
       "resource.aws_accessanalyzer_analyzer": {"executes_code": false},
       "resource.aws_account_alternate_contact": {"executes_code": false},

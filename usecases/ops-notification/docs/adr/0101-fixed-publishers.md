@@ -17,7 +17,7 @@
 
 1. 送り手を `budgets`・`cloudwatch`・`costalerts`・`events` の4つに固定し、公開契約の入力にしない。us-east-1 の Topic（ops-notification/ADR-0001 決定1）の送り手は `cloudwatch` だけに固定する。この Topic を置く理由が us-east-1 にしか出ない metric の alarm だからである。Budgets と Cost Anomaly Detection は provider の region の Topic へ送れ、us-east-1 の EventBridge の rule から送る送り手は無い。
 2. `modules/sns` の `publishers` と `modules/kms` の `users.services.sns[*].publishers` に、同じ固定の集合を渡す（us-east-1 の Topic と鍵には `cloudwatch` の集合を、`internal/` の同じ形の文書に渡す）。
-3. 送り手の居ないアカウントでも、provider の region の Topic は同じ4つを、us-east-1 の Topic は `cloudwatch` を許す。広がるのは、同じアカウントの4つのサービスが Topic へ送れることだけである（`aws:SourceAccount` の固定値。EventBridge は暗号化コンテキストで Topic を名指す）。
+3. 送り手の居ないアカウントでも、provider の region の Topic は同じ4つを許す。us-east-1 の Topic は、置くアカウント（ops-notification/ADR-0001 決定1）で `cloudwatch` を許す。広がるのは、同じアカウントの4つのサービスが Topic へ送れることだけである（`aws:SourceAccount` の固定値。EventBridge は暗号化コンテキストで Topic を名指す）。
 4. Topic Policy と Key Policy の送り手の一致は Policy Test（`PLAN-NOTIFY-01`・`02`）が見る。
 
 ## 検討した代替案

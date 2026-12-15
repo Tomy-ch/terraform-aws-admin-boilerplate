@@ -513,8 +513,13 @@ drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-e
 期待残存の宣言と照らす。apply と destroy の間に、use case の検証の中身（`scripts/replica-probe-<use-case>`）が、宣言の
 `probes` の段を実行し、宣言が `post_probes` を持てば、最後の destroy と残存の照合の間に、その段を実行する。宣言が `pre_probes` を持てば、apply の前にその段を実行し、通らなければ何も作らずに止まる。段の順と引数は、検証の入口（`scripts/replica-run`）が宣言と検証の中身の段の登録から組み、
 make の入口はそれを1回呼ぶ。use case ごとの job は並んで走る。複製の接頭辞が use case ごとに違うので、複製は重ならない。
+走らせる use case は、資格情報を持たない `test-scope` の job（`make replica-scope-ci`。`scripts/replica-scope`）が選ぶ
+（ADR-0401 決定8）。push の起動では、この workflow が最後に成功した run の head の木と比べて、resource・module・data の
+block、depends_on、module の source、count と for_each の有無が変わった use case（modules の変化ならすべて）を選ぶ。手動の
+起動か、比べる相手を決められないか比べられない（REST を読めないときを含む）なら、すべての use case を選ぶ。新しい env かアカウントを作る前は、人が
+手動の起動で、配線済みのすべての複製の apply・destroy・残存の照合が成功した run を確かめる。
 audit-evidence と private-aws-access と image-registry と account-baseline と security-tooling は、掃除の job を持たない。期待残存の宣言が、複製を消す種類を持たないからである。
-打ち切りや失敗で残った複製は、次の run の残存の照合が余剰として数えて赤にし、人が消す（audit-evidence は、記録中の trail が残ると、消すまで保管庫への配信が続くことがある）。
+打ち切りや失敗で残った複製は、同じ use case の次の run の残存の照合が余剰として数えて赤にし、人が `make leftovers-report-sandbox` で特定して消す（audit-evidence は、記録中の trail が残ると、消すまで保管庫への配信が続くことがある）。run は毎日ではないので、次の run は、その use case の宣言か依存が変わるか、人が手動で起動するまで来ない。
 
 sandbox の apply の job と分けるのは、複製の作成と破棄が env への apply ではないからである。sandbox の apply は
 Pull Request の木を env の state へ当て、検証は複製を local の state で作って消す。複製を作り消す権限は apply 系の role に
@@ -523,8 +528,12 @@ Pull Request の木を env の state へ当て、検証は複製を local の st
 
 形は次のとおりである。
 
-- **起動は1日1回の schedule と入力の無い `workflow_dispatch` だけである。** 検証の role の起動として ADR-0602 決定14 が
-  許すのはこの2つである。`push`・`pull_request` を置かない
+- **起動はデフォルトブランチへの push と入力の無い `workflow_dispatch` だけである。** 検証の role の起動として
+  ADR-0602 決定14 が許すのはこの2つである。`schedule`・`pull_request` を置かない。push の `branches` は印
+  `# branch-set: lines` で branches.json の線（`release/**`・`hotfix/**`）から生成する。デフォルトブランチは hotfix の間も
+  線のどれかである。線のうちデフォルトブランチでないものへの push は、`test-scope` が失敗にする。concurrency の group で
+  デフォルトブランチの待っている run を置き換えうるので、黙って成功させず `notify-failure` へ回す。置き換えられた変化は、
+  次のデフォルトブランチへの push の run が最後の成功から累積して拾う
 - **デフォルトブランチ以外からの起動は、資格情報より前の step の失敗にする。** environment `sandbox-integration` の
   `deploy_from` は `protected`（保護ブランチ）で、デフォルトブランチへの限定は持たない。drift の job と同じ
   `refuse-off-default` の step が、起動のイベントと、`git ls-remote --symref` で取ったデフォルトブランチを見る
@@ -532,17 +541,22 @@ Pull Request の木を env の state へ当て、検証は複製を local の st
   `sandbox-integration` で、`repo-settings-check` が sandbox の environment の1つとして要求する。account-baseline の
   job だけは、Config の検証の role `integration-config` と environment `sandbox-integration-config` を使う
   （deployment-identity/ADR-0201 決定25）
-- **terraform は資格情報の後の `make ci-test-*` 1回だけで走る。** `needs` は検出の job（`test-infra-code-gate`）で、
-  `make ci-assume-denied` を置かない。plan の role を取らないからである
+- **terraform は資格情報の後の `make ci-test-*` 1回だけで走る。** `needs` は検出の job（`test-infra-code-gate`）と選びの
+  job（`test-scope`）で、`make ci-assume-denied` を置かない。plan の role を取らないからである
+- **検証の job の `if:` は、検出の成功と、その use case が選ばれたことだけである。** 選ばれなかった use case の job は skip
+  する。検出か選びが失敗した run は `notify-failure` が通知する。掃除の job は、検出と選びが成功し、state-backend が選ばれた
+  ときだけ走る
 - **concurrency は workflow 全体に字面の group `terraform-test-sandbox` で置き、`cancel-in-progress: false` とする。**
-  実行中の検証を取り消すと、destroy の前で止まって複製が残る。group は sandbox の apply（`terraform-apply-sandbox`）とも、
-  ほかの種別の job とも違う
-- **失敗は `notify-failure` が validation の系統へ通知する。** 検証の job と検出の job と掃除の job の `failure` と
-  `cancelled` で送る
+  実行中の検証を取り消すと、destroy の前で止まって複製が残る。待っている run は最新の1本に置き換わるが、選びは最後に
+  成功した run の head から累積するので、置き換えられた push の変化も拾う。group は sandbox の apply
+  （`terraform-apply-sandbox`）とも、ほかの種別の job とも違う
+- **失敗は `notify-failure` が validation の系統へ通知する。** 検証の job と検出の job と選びの job と掃除の job の
+  `failure` と `cancelled` で送る
 
-`make oidc-job-lint` が検証の job の形（role、environment の `deploy_from`、起動と1日1回の schedule と手動の起動、
-`refuse-off-default`、入口の数と位置、検証の job と待つ job と入口の step が skip されないこと、concurrency の group が
-ほかの種別の job の group と違うこと）を見る。
+`make oidc-job-lint` が検証の job の形（role、environment の `deploy_from`、起動の push（印 `lines` の branches だけ）と手動の起動、
+`refuse-off-default`、入口の数と位置、選びの job を待ち `if:` が決まった形であること、選びの job の `targets` が選びの
+step の出力を直に指すこと、待つ job と入口の step が skip
+されないこと、concurrency の group がほかの種別の job の group と違うこと）を見る。
 `make egress-check` が、検証の fixture の型が呼ぶ宛先を検証の job の許可リストが持つことを見る。
 
 保証しないこと:
@@ -642,9 +656,11 @@ Pull Request の木を env の state へ当て、検証は複製を local の st
   だけを出す
 
 残った資源の特定: 公開のログは件数しか出さないので、所有者は手元から
-`make leftovers-report-sandbox-state-backend PROFILE=<sandbox を読める profile>` を走らせる。照合と同じ列挙と分類を
-読み取りだけで行い、消してよい余剰（種類ごとの識別子と、alias の参照先）と消さない余剰の識別子と理由（名前の形・run の tag・
-予定日の経過・run ごとの本数の超過・alias の参照先・宣言の消し方が `none` の種類）を `tmp/leftovers-report/sandbox-state-backend/leftovers-report.json`（置き場は 0700、報告は 0600）に
+`make leftovers-report-sandbox USECASE=<use case> PROFILE=<sandbox を読める profile>` を走らせる。期待残存の宣言の在る
+どの use case も受け、掃除の job を持たない use case の、止まった run の余剰もこれで特定する。照合と同じ列挙と分類を、宣言の
+すべての置き場で読み取りだけで行い、置き場ごとに、消してよい余剰（種類ごとの識別子と、alias の参照先）と消さない余剰の識別子と
+理由（名前の形・run の tag・予定日の経過・run ごとの本数の超過・alias の参照先・宣言の消し方が `none` の種類）を
+`tmp/leftovers-report/sandbox-<use case>/leftovers-report.json`（置き場は 0700、報告は 0600）に
 書き、端末には件数と報告の path だけを出す。報告の中身は会話・issue・Pull Request へ写さない。報告は、呼び出し元の
 アカウントの account alias が `<project>-sandbox-<アカウントの ID>` の1つだけのときだけ列挙し、列挙の前に前の報告を消し、
 列挙と分類がすべて通ったときだけ書く。multi-Region の鍵は、掃除の driver が予約しないので、状態を問わず消さない余剰に
@@ -671,7 +687,7 @@ Pull Request の木を env の state へ当て、検証は複製を local の st
 
 - **余剰がすべて消えること。** 掃除の role は Object Lock の保持の迂回も role の policy の付け外しも持たない
   （deployment-identity/ADR-0201 決定24）ので、保持中の object を持つ Bucket と policy を持つ role は残りうる。消せなかった
-  資源は削除の後の照合が赤にし、人が `make leftovers-report-sandbox-state-backend` で特定して消す
+  資源は削除の後の照合が赤にし、人が `make leftovers-report-sandbox` で特定して消す
 - **予約した鍵の取り消し。** 掃除の role は `kms:CancelKeyDeletion` を持たない。取り消しは、その権限を持つ別の主体が30日の
   待機の間に行う
 - **削除の途中で打ち切られた run の後始末。** job が timeout か session の期限で打ち切られると、一部だけ消えた状態が残る。
