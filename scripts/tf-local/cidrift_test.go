@@ -804,6 +804,24 @@ func Test_driftItems(t *testing.T) {
 			assert.Empty(t, plan(t, roleDriftPlan(inlineDrift, "", r+","+publish)))
 		})
 
+		t.Run("heartbeat の role の更新の後に inline policy が更新された実の形は、同じ名前の新しい本文と照らして外す", func(t *testing.T) {
+			t.Parallel()
+			const module = "module.ops_notification.module.heartbeat"
+			oldDoc := `{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sns:Publish\",\"Resource\":[\"arn:aws:sns:us-west-2:acct:ops\",\"arn:aws:sns:us-east-1:acct:ops-us-east-1\"]}]}`
+			newDoc := `{\"Version\":\"2012-10-17\",\"Statement\":[{\"Effect\":\"Allow\",\"Action\":\"sns:Publish\",\"Resource\":[\"arn:aws:sns:us-west-2:acct:ops\"]}]}`
+			assume := `"{\"Statement\":[{\"Action\":\"sts:AssumeRole\"}]}"`
+			roleValues := func(doc string) string {
+				return `{"name":"ops-heartbeat","assume_role_policy":` + assume + `,"inline_policy":[{"name":"publish","policy":"` + doc + `"}],"managed_policy_arns":[]}`
+			}
+			in := `{"format_version":"1.2","resource_drift":[{"address":"` + module + `.aws_iam_role.this","module_address":"` + module +
+				`","mode":"managed","type":"aws_iam_role","change":{"actions":["update"],"before":` + roleValues(oldDoc) + `,"after":` + roleValues(newDoc) + `}}],` +
+				`"prior_state":{"values":{"root_module":{"child_modules":[{"address":"module.ops_notification","child_modules":[{"address":"` + module + `","resources":[` +
+				`{"mode":"managed","type":"aws_iam_role","values":` + roleValues(newDoc) + `},` +
+				`{"mode":"managed","type":"aws_iam_role_policy","values":{"role":"ops-heartbeat","name":"publish","policy":"` + newDoc + `"}},` +
+				`{"mode":"managed","type":"aws_scheduler_schedule_group","values":{"name":"ops"}}]}]}]}}}}`
+			assert.Empty(t, plan(t, in))
+		})
+
 		t.Run("managed_policy_arns が同じ module の付与の集合と一致すれば外す", func(t *testing.T) {
 			t.Parallel()
 			got := plan(t, roleDriftPlan(roleDrift(hbModule, roleState("r", `null`, `["arn:p1"]`), roleState("r", `null`, `["arn:p2","arn:p1"]`)), "",
