@@ -296,6 +296,48 @@ func Test_checkTree(t *testing.T) {
 			})
 		}
 
+		t.Run("隣で解決するパッケージのシンボルは参照に数えない", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/skills/commit/SKILL.md":                  "`make md-lint`\n",
+				".claude/skills/commit/references/a.md":           "`lib/localpkg.Export`\n",
+				".claude/skills/commit/references/lib/localpkg/x": "",
+				".claude/skills/commit/lib/.keep":                 "",
+			})
+			findings, _, refs, err := checkTree(root, claudeTree, skills, map[string]bool{".claude": true}, targets)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+			assert.Equal(t, 1, refs)
+		})
+
+		t.Run("隣で解決した文書の見出しを、スキルのディレクトリの同名の文書より先に使う", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/skills/commit/SKILL.md":            "`make md-lint`\n",
+				".claude/skills/commit/references/a.md":     "`sub/b.md` の `## 隣`\n",
+				".claude/skills/commit/references/sub/b.md": "## 隣\n",
+				".claude/skills/commit/sub/b.md":            "## スキル\n",
+			})
+			findings, _, refs, err := checkTree(root, claudeTree, skills, map[string]bool{".claude": true}, targets)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+			assert.Equal(t, 3, refs)
+		})
+
+		t.Run("ルートで解決した文書の見出しを、スキルのディレクトリの同名の文書より先に使う", func(t *testing.T) {
+			t.Parallel()
+			root := fixture(t, map[string]string{
+				".claude/skills/commit/SKILL.md":        "`make md-lint`\n",
+				".claude/skills/commit/references/a.md": "`docs/b.md` の `## ルート`\n",
+				"docs/b.md":                             "## ルート\n",
+				".claude/skills/commit/docs/b.md":       "## スキル\n",
+			})
+			findings, _, refs, err := checkTree(root, claudeTree, skills, map[string]bool{".claude": true, "docs": true}, targets)
+			require.NoError(t, err)
+			assert.Empty(t, findings)
+			assert.Equal(t, 3, refs)
+		})
+
 		t.Run("入れ子の文書のパッケージのシンボルは、スキルのディレクトリから判定し直さない", func(t *testing.T) {
 			t.Parallel()
 			root := fixture(t, map[string]string{
@@ -354,10 +396,13 @@ func Test_checkTree(t *testing.T) {
 					tr.skillsDir + "/commit/references/a.md": "`references/b.md` の `## 無い`\n",
 					tr.skillsDir + "/commit/references/b.md": "## 手順\n",
 				})
-				findings, _, _, err := checkTree(root, tr, skills, map[string]bool{}, targets)
+				findings, _, refs, err := checkTree(root, tr, skills, map[string]bool{}, targets)
 				require.NoError(t, err)
 				require.Len(t, findings, 1)
-				assert.Contains(t, findings[0].Message, "の `## 無い`")
+				assert.Equal(t, tr.skillsDir+"/commit/references/a.md", findings[0].File)
+				assert.Equal(t, 1, findings[0].Line)
+				assert.Contains(t, findings[0].Message, "`"+tr.skillsDir+"/commit/references/b.md` の `## 無い`")
+				assert.Equal(t, 3, refs)
 			})
 		}
 
@@ -1640,6 +1685,8 @@ func Test_headOnlyIn(t *testing.T) {
 		"docs/a.md":                             "",
 		".claude/skills/commit/references/b.md": "",
 		".claude/skills/commit/prompts/c.md":    "",
+		".claude/skills/commit/docs/d.md":       "",
+		".claude/skills/commit/b.md/y":          "",
 	})
 	const dir, home = ".claude/skills/commit/references", ".claude/skills/commit"
 	roots := map[string]bool{"docs": true, ".claude": true}
@@ -1648,11 +1695,13 @@ func Test_headOnlyIn(t *testing.T) {
 		span string
 		want bool
 	}{
-		"スキルのディレクトリにだけ在る先頭は真": {span: "prompts/c.md", want: true},
-		"./ を外して先頭を読む":        {span: "./prompts/c.md", want: true},
-		"リポジトリ直下に在る先頭は偽":      {span: "docs/a.md", want: false},
-		"参照元の隣に在る先頭は偽":        {span: "b.md/x", want: false},
-		"どこにも無い先頭は偽":          {span: "no-such/x.md", want: false},
+		"スキルのディレクトリにだけ在る先頭は真":       {span: "prompts/c.md", want: true},
+		"./ を外して先頭を読む":              {span: "./prompts/c.md", want: true},
+		"リポジトリ直下に在る先頭は偽":            {span: "docs/a.md", want: false},
+		"参照元の隣に在る先頭は偽":              {span: "b.md/x", want: false},
+		"どこにも無い先頭は偽":                {span: "no-such/x.md", want: false},
+		"先頭がルートとスキルのディレクトリの両方に在れば偽": {span: "docs/d.md", want: false},
+		"先頭が隣とスキルのディレクトリの両方に在れば偽":   {span: "b.md/y", want: false},
 	}
 	for name, tt := range tests {
 		t.Run(name, func(t *testing.T) {
