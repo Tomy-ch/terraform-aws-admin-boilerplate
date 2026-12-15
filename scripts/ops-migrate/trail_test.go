@@ -75,7 +75,7 @@ func Test_runVerify(t *testing.T) {
 		d.sleep = func(context.Context, time.Duration) error { slept++; return nil }
 		require.NoError(t, runVerify(context.Background(), flags(w), w.dir, &out, d))
 		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n"+
-			"照合: 一致=2; 要求IDの欠け=0; 照合待ち=0; 候補が複数=0; 承認行の無い要求=0\nLookupEvents の要求: 3\n", out.String())
+			"照合: 一致=2; 要求IDの欠け=0; 照合待ち=0; 候補が複数=0; 承認行の無い要求=0\n", out.String())
 		assert.Equal(t, []string{planKey + "@", applyKey + "@", applyKey + "@1"}, w.trail.calls)
 		assert.Equal(t, 1, slept, "頁の間だけ待つ")
 	})
@@ -106,10 +106,67 @@ func Test_runVerify(t *testing.T) {
 
 		w := applied(t)
 		w.trail.pages[applyKey] = nil
-		w.advance(-2 * time.Hour)
+		w.advance(-2*time.Hour + time.Minute)
 		var out bytes.Buffer
 		require.NoError(t, runVerify(context.Background(), flags(w), w.dir, &out, w.deps()))
 		assert.Contains(t, out.String(), "照合待ち=2")
+	})
+
+	t.Run("前提の読み取りが同じ試行で2回あれば、2回目を承認行の無い要求とする", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		w.trail.pages[applyKey][0] = append(w.trail.pages[applyKey][0],
+			ctEvent("a1b", applyKey, testNow, "kms.amazonaws.com", "DescribeKey", "ra1b", map[string]any{"keyId": "k1"}))
+		var out bytes.Buffer
+		require.ErrorIs(t, runVerify(context.Background(), flags(w), w.dir, &out, w.deps()), errVerifyFindings)
+		assert.Contains(t, out.String(), "承認行の無い要求=1")
+	})
+
+	t.Run("制御ファイルが manifest の制御ファイルと違えば、引かずに errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		w.write(t, "control.json", testControl+"\n")
+		require.ErrorIs(t, runVerify(context.Background(), flags(w), w.dir, &bytes.Buffer{}, w.deps()), errMismatch)
+		assert.Equal(t, []string{}, append([]string{}, w.trail.calls...))
+	})
+
+	t.Run("配信を待ち終えても plan の session の要求が0件なら errTrail（何も見なかったのを一致にしない）", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		w.advance(2 * time.Hour)
+		require.ErrorIs(t, runVerify(context.Background(), flags(w), w.dir, &bytes.Buffer{}, w.deps()), errTrail)
+	})
+
+	t.Run("plan の session の要求が0件でも、配信を待つ間は所見にしない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		w.advance(14 * time.Minute)
+		require.NoError(t, runVerify(context.Background(), flags(w), w.dir, &bytes.Buffer{}, w.deps()))
+	})
+
+	t.Run("同じ EventID で中身の違う event は errTrail", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		w.trail.pages[applyKey][1] = append(w.trail.pages[applyKey][1],
+			ctEvent("a4", applyKey, testNow, "sns.amazonaws.com", "DeleteTopic", "other", map[string]any{"topicArn": testTopic}))
+		require.ErrorIs(t, runVerify(context.Background(), flags(w), w.dir, &bytes.Buffer{}, w.deps()), errTrail)
+	})
+
+	t.Run("時刻の無い event は errTrail", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		e := ctEvent("x", applyKey, testNow, "sns.amazonaws.com", "DeleteTopic", "r", map[string]any{"topicArn": testTopic})
+		e.EventTime = nil
+		w.trail.pages[applyKey][1] = append(w.trail.pages[applyKey][1], e)
+		require.ErrorIs(t, runVerify(context.Background(), flags(w), w.dir, &bytes.Buffer{}, w.deps()), errTrail)
 	})
 
 	t.Run("CloudTrail を引けなければ errTrail", func(t *testing.T) {
@@ -149,34 +206,69 @@ func Test_runVerify(t *testing.T) {
 func Test_verifyInputOf(t *testing.T) {
 	t.Parallel()
 
+	read := func(k string) []string { return []string{"kms", "describe-key", "--key-id", k} }
+	line := func(n int, k string) manifestLine {
+		return manifestLine{N: n, Argv: []string{"x", k}, Preconditions: []precondition{{Argv: read(k)}}}
+	}
 	m := manifest{
 		PlanSession: planSessionRecord{AccessKeyID: "AKP", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"},
-		Lines:       []manifestLine{{Preconditions: []precondition{{Argv: []string{"kms", "describe-key", "--key-id", "k"}}}}},
+		Lines:       []manifestLine{line(1, "a"), line(2, "b"), line(3, "c")},
 	}
-	start := func(k int, key string) attemptStartRecord {
-		return attemptStartRecord{Attempt: k, AccessKeyID: key, Started: "2026-12-15T02:00:00Z", CredentialExpiry: "2026-12-15T03:00:00Z"}
+	attempt := func(k int, key string) attemptLog {
+		return attemptLog{
+			Start:   attemptStartRecord{Attempt: k, ManifestDigest: "d", AccessKeyID: key, Started: "2026-12-15T02:00:00Z", CredentialExpiry: "2026-12-15T03:00:00Z"},
+			Intents: map[int]intentRecord{}, Results: map[int]resultRecord{}, Resolutions: map[int]resolutionRecord{},
+		}
 	}
+	at := func(s string) time.Time { v, _ := time.Parse(time.RFC3339, s); return v }
 
-	t.Run("plan と試行の session、意図の在る行、前提の読み取りを組む", func(t *testing.T) {
+	t.Run("plan と試行の session、送った行、試行ごとに処理した行の読み取りの許しを組む", func(t *testing.T) {
 		t.Parallel()
 
-		hist := []attemptLog{
-			{Start: start(1, "AK1"), Intents: map[int]intentRecord{2: {Argv: []string{"b"}}, 1: {Argv: []string{"a"}}}, Results: map[int]resultRecord{1: {RequestIDs: []string{"r"}, Requests: 1}}},
-			{Start: start(2, "AK2"), End: &attemptEndRecord{Ended: "2026-12-15T02:30:00Z"}, Intents: map[int]intentRecord{}, Results: map[int]resultRecord{2: {Resolution: resolvedByPost}}},
-		}
-		got, err := verifyInputOf(m, hist)
+		a1 := attempt(1, "AK1")
+		a1.Intents[1] = intentRecord{Argv: m.Lines[0].Argv}
+		a1.Results[1] = resultRecord{RequestIDs: []string{"r"}, Requests: 1}
+		a1.Intents[2] = intentRecord{Argv: m.Lines[1].Argv}
+		a2 := attempt(2, "AK2")
+		a2.End = &attemptEndRecord{Ended: "2026-12-15T02:30:00Z"}
+		a2.Resolutions[2] = resolutionRecord{IntentAttempt: 1, Reads: 1}
+		got, err := verifyInputOf(m, "d", []attemptLog{a1, a2})
 		require.NoError(t, err)
-		at := func(s string) time.Time { v, _ := time.Parse(time.RFC3339, s); return v }
 		assert.Equal(t, []trailSession{
 			{Phase: phasePlan, AccessKeyID: "AKP", Start: at("2026-12-15T00:00:00Z"), CredentialExpiry: at("2026-12-15T01:00:00Z")},
 			{Phase: phaseApply, Attempt: 1, AccessKeyID: "AK1", Start: at("2026-12-15T02:00:00Z"), CredentialExpiry: at("2026-12-15T03:00:00Z")},
 			{Phase: phaseApply, Attempt: 2, AccessKeyID: "AK2", Start: at("2026-12-15T02:00:00Z"), End: at("2026-12-15T02:30:00Z"), CredentialExpiry: at("2026-12-15T03:00:00Z")},
 		}, got.Sessions)
 		assert.Equal(t, []sentLine{
-			{Attempt: 1, Line: 1, Argv: []string{"a"}, RequestIDs: []string{"r"}, Requests: 1},
-			{Attempt: 1, Line: 2, Argv: []string{"b"}},
-		}, got.Lines, "事後の読み取りで確かめた結果は送った行にしない")
-		assert.Equal(t, [][]string{{"kms", "describe-key", "--key-id", "k"}}, got.Reads)
+			{Attempt: 1, Line: 1, Argv: m.Lines[0].Argv, RequestIDs: []string{"r"}, Requests: 1},
+			{Attempt: 1, Line: 2, Argv: m.Lines[1].Argv},
+		}, got.Lines, "解決は送った行にしない")
+		assert.Equal(t, []allowedRead{
+			{Attempt: 1, Argv: read("a"), Count: 1}, {Attempt: 1, Argv: read("b"), Count: 1}, {Attempt: 1, Argv: read("c"), Count: 1},
+			{Attempt: 2, Argv: read("b"), Count: 1}, {Attempt: 2, Argv: read("c"), Count: 1},
+		}, got.Reads, "試行 1 は行 3 で止まり、試行 2 は済んだ行 1 を読まない")
+	})
+
+	t.Run("前の試行で AWS のエラーの行が在れば、後の試行に読み取りを許さない", func(t *testing.T) {
+		t.Parallel()
+
+		a1 := attempt(1, "AK1")
+		a1.Intents[1] = intentRecord{Argv: m.Lines[0].Argv}
+		a1.Results[1] = resultRecord{ErrorCode: "X", Requests: 1}
+		got, err := verifyInputOf(m, "d", []attemptLog{a1, attempt(2, "AK2")})
+		require.NoError(t, err)
+		assert.Equal(t, []allowedRead{{Attempt: 1, Argv: read("a"), Count: 1}, {Attempt: 1, Argv: read("b"), Count: 1}}, got.Reads)
+	})
+
+	t.Run("送らなかったと記録した行は送った行にしない", func(t *testing.T) {
+		t.Parallel()
+
+		a1 := attempt(1, "AK1")
+		a1.Intents[1] = intentRecord{Argv: m.Lines[0].Argv}
+		a1.Results[1] = resultRecord{NotSent: "expired"}
+		got, err := verifyInputOf(m, "d", []attemptLog{a1})
+		require.NoError(t, err)
+		assert.Empty(t, got.Lines)
 	})
 
 	t.Run("plan の session の記録を読めなければ errManifest", func(t *testing.T) {
@@ -184,23 +276,71 @@ func Test_verifyInputOf(t *testing.T) {
 
 		bad := m
 		bad.PlanSession.Started = "x"
-		_, err := verifyInputOf(bad, nil)
+		_, err := verifyInputOf(bad, "d", nil)
 		require.ErrorIs(t, err, errManifest)
 	})
 
-	for name, a := range map[string]attemptLog{
-		"開始の時刻":      {Start: attemptStartRecord{Attempt: 1, AccessKeyID: "AK", Started: "x", CredentialExpiry: "2026-12-15T03:00:00Z"}},
-		"失効の時刻":      {Start: attemptStartRecord{Attempt: 1, AccessKeyID: "AK", Started: "2026-12-15T03:00:00Z", CredentialExpiry: "x"}},
-		"終了の時刻":      {Start: start(1, "AK"), End: &attemptEndRecord{Ended: "x"}},
-		"access key": {Start: start(1, "")},
+	for name, mutate := range map[string]func(*attemptLog){
+		"試行の開始の記録が別の manifest を名指す": func(a *attemptLog) { a.Start.ManifestDigest = "other" },
+		"意図の argv が manifest の行と違う": func(a *attemptLog) { a.Intents[1] = intentRecord{Argv: []string{"x", "z"}} },
+		"意図の行が manifest に無い":        func(a *attemptLog) { a.Intents[4] = intentRecord{Argv: []string{"x", "a"}} },
+	} {
+		t.Run(name+"なら errMismatch", func(t *testing.T) {
+			t.Parallel()
+
+			a := attempt(1, "AK1")
+			mutate(&a)
+			_, err := verifyInputOf(m, "d", []attemptLog{a})
+			require.ErrorIs(t, err, errMismatch)
+		})
+	}
+
+	for name, mutate := range map[string]func(*attemptLog){
+		"開始の時刻":      func(a *attemptLog) { a.Start.Started = "x" },
+		"失効の時刻":      func(a *attemptLog) { a.Start.CredentialExpiry = "x" },
+		"終了の時刻":      func(a *attemptLog) { a.End = &attemptEndRecord{Ended: "x"} },
+		"access key": func(a *attemptLog) { a.Start.AccessKeyID = "" },
 	} {
 		t.Run("試行の"+name+"を読めなければ errRecord", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := verifyInputOf(m, []attemptLog{a})
+			a := attempt(1, "AK1")
+			mutate(&a)
+			_, err := verifyInputOf(m, "d", []attemptLog{a})
 			require.ErrorIs(t, err, errRecord)
 		})
 	}
+}
+
+func Test_checkEventIDs(t *testing.T) {
+	t.Parallel()
+
+	e := trailEvent{EventID: "e", RequestID: "r", Argv: []string{"a"}}
+	t.Run("同じ中身の同じ EventID は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkEventIDs([]trailEvent{e, e}))
+	})
+
+	t.Run("中身の違う同じ EventID は errTrail", func(t *testing.T) {
+		t.Parallel()
+
+		other := e
+		other.Argv = []string{"b"}
+		require.ErrorIs(t, checkEventIDs([]trailEvent{e, other}), errTrail)
+	})
+}
+
+func Test_ceilSecond(t *testing.T) {
+	t.Parallel()
+
+	t.Run("秒の境はそのまま、端数は次の秒へ切り上げる", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, testNow, ceilSecond(testNow))
+		assert.Equal(t, testNow.Add(time.Second), ceilSecond(testNow.Add(time.Nanosecond)))
+		assert.Equal(t, testNow.Add(time.Second), ceilSecond(testNow.Add(time.Second-time.Nanosecond)))
+	})
 }
 
 func Test_lookupEvents(t *testing.T) {
@@ -213,26 +353,26 @@ func Test_lookupEvents(t *testing.T) {
 
 		w := newWorld(t)
 		w.trail.pages["AK"] = [][]cttypes.Event{{ev("1")}, {ev("2")}, {ev("3")}}
-		got, n, err := lookupEvents(context.Background(), w.deps(), w.trail, "AK", testNow, testNow.Add(time.Hour))
+		got, err := lookupEvents(context.Background(), w.deps(), w.trail, "AK", testNow, testNow.Add(time.Hour))
 		require.NoError(t, err)
 		assert.Equal(t, []cttypes.Event{ev("1"), ev("2"), ev("3")}, got)
-		assert.Equal(t, 3, n)
+		assert.Equal(t, []string{"AK@", "AK@1", "AK@2"}, w.trail.calls)
 	})
 
 	t.Run("event が無くても1回引く", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		got, n, err := lookupEvents(context.Background(), w.deps(), w.trail, "AK", testNow, testNow)
+		got, err := lookupEvents(context.Background(), w.deps(), w.trail, "AK", testNow, testNow)
 		require.NoError(t, err)
 		assert.Empty(t, got)
-		assert.Equal(t, 1, n)
+		assert.Len(t, w.trail.calls, 1)
 	})
 
 	t.Run("続きの token が繰り返されれば errTrail", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := lookupEvents(context.Background(), newWorld(t).deps(), repeatTrail{}, "AK", testNow, testNow)
+		_, err := lookupEvents(context.Background(), newWorld(t).deps(), repeatTrail{}, "AK", testNow, testNow)
 		require.ErrorIs(t, err, errTrail)
 	})
 
@@ -243,7 +383,7 @@ func Test_lookupEvents(t *testing.T) {
 		w.trail.pages["AK"] = [][]cttypes.Event{{ev("1")}, {ev("2")}}
 		d := w.deps()
 		d.sleep = func(context.Context, time.Duration) error { return context.Canceled }
-		_, _, err := lookupEvents(context.Background(), d, w.trail, "AK", testNow, testNow)
+		_, err := lookupEvents(context.Background(), d, w.trail, "AK", testNow, testNow)
 		require.ErrorIs(t, err, errTrail)
 	})
 }
@@ -261,22 +401,21 @@ func Test_trailEventOf(t *testing.T) {
 	t.Run("requestParameters から argv を組み、ID・時刻・要求 ID・access key を持つ", func(t *testing.T) {
 		t.Parallel()
 
-		got, ok := trailEventOf(ctEvent("e", "AK", testNow, "kms.amazonaws.com", "ScheduleKeyDeletion", "r", map[string]any{"keyId": "k", "pendingWindowInDays": 7}), "aws", testBucket)
-		require.True(t, ok)
+		got, keep, err := trailEventOf(ctEvent("e", "AK", testNow, "kms.amazonaws.com", "ScheduleKeyDeletion", "r", map[string]any{"keyId": "k", "pendingWindowInDays": 7}), "aws", testBucket)
+		require.NoError(t, err)
+		assert.True(t, keep)
 		assert.Equal(t, trailEvent{EventID: "e", Time: testNow, AccessKeyID: "AK", RequestID: "r",
 			Argv: []string{"kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "7"}}, got)
 	})
 
-	for name, params := range map[string]map[string]any{
-		"GenerateDataKey": {"encryptionContext": map[string]any{"aws:s3:arn": "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x.json"}},
-	} {
+	for _, name := range []string{"GenerateDataKey", "Decrypt"} {
 		t.Run("証跡の Bucket の暗号化コンテキストの "+name+" は除く", func(t *testing.T) {
 			t.Parallel()
 
-			_, ok := trailEventOf(ctEvent("e", "AK", testNow, "kms.amazonaws.com", name, "r", params), "aws", testBucket)
-			assert.False(t, ok)
-			_, ok = trailEventOf(ctEvent("e", "AK", testNow, "kms.amazonaws.com", "Decrypt", "r", params), "aws", testBucket)
-			assert.False(t, ok)
+			_, keep, err := trailEventOf(ctEvent("e", "AK", testNow, "kms.amazonaws.com", name, "r",
+				map[string]any{"encryptionContext": map[string]any{"aws:s3:arn": "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x.json"}}), "aws", testBucket)
+			require.NoError(t, err)
+			assert.False(t, keep)
 		})
 	}
 
@@ -288,20 +427,30 @@ func Test_trailEventOf(t *testing.T) {
 		t.Run(name+"の暗号化コンテキストの KMS の event は除かない", func(t *testing.T) {
 			t.Parallel()
 
-			got, ok := trailEventOf(ctEvent("e", "AK", testNow, "kms.amazonaws.com", "Decrypt", "r",
+			got, keep, err := trailEventOf(ctEvent("e", "AK", testNow, "kms.amazonaws.com", "Decrypt", "r",
 				map[string]any{"encryptionContext": map[string]any{"aws:s3:arn": arn}}), "aws", testBucket)
-			assert.True(t, ok)
+			require.NoError(t, err)
+			assert.True(t, keep)
 			assert.Empty(t, got.Argv)
 		})
 	}
 
-	t.Run("JSON を読めない event は、組めない event として残す", func(t *testing.T) {
-		t.Parallel()
+	good := ctEvent("e", "AK", testNow, "sns.amazonaws.com", "DeleteTopic", "r", map[string]any{"topicArn": "t"})
+	for name, mutate := range map[string]func(*cttypes.Event){
+		"EventID が無い":       func(e *cttypes.Event) { e.EventId = nil },
+		"時刻が無い":             func(e *cttypes.Event) { e.EventTime = nil },
+		"本体を読めない":           func(e *cttypes.Event) { e.CloudTrailEvent = aws.String("x") },
+		"本体の eventID が食い違う": func(e *cttypes.Event) { e.EventId = aws.String("other") },
+	} {
+		t.Run(name+"なら errTrail", func(t *testing.T) {
+			t.Parallel()
 
-		got, ok := trailEventOf(cttypes.Event{EventId: aws.String("e"), AccessKeyId: aws.String("AK"), CloudTrailEvent: aws.String("x")}, "aws", testBucket)
-		assert.True(t, ok)
-		assert.Equal(t, trailEvent{EventID: "e", AccessKeyID: "AK"}, got)
-	})
+			e := good
+			mutate(&e)
+			_, _, err := trailEventOf(e, "aws", testBucket)
+			require.ErrorIs(t, err, errTrail)
+		})
+	}
 }
 
 func Test_argvOfEvent(t *testing.T) {

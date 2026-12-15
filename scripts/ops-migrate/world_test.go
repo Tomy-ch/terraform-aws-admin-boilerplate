@@ -75,24 +75,37 @@ func withRequestID(id string) middleware.Metadata {
 	return md
 }
 
+// fakeKMS は、KMS の偽物です。states は鍵の ID か alias の状態、targets は alias の付け先の鍵の ID、deletions は削除の
+// 予約の日時です。
 type fakeKMS struct {
-	mu      sync.Mutex
-	states  map[string]string
-	sendErr error
-	reads   int
-	sends   []string
+	mu        sync.Mutex
+	states    map[string]string
+	targets   map[string]string
+	deletions map[string]time.Time
+	sendErr   error
+	reads     int
+	sends     []string
 }
 
 func (f *fakeKMS) DescribeKey(_ context.Context, in *kms.DescribeKeyInput, _ ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reads++
-	s, ok := f.states[aws.ToString(in.KeyId)]
+	id := aws.ToString(in.KeyId)
+	s, ok := f.states[id]
 	if !ok {
 		return nil, apiErr{code: "NotFoundException", status: 400}
 	}
+	keyID := id
+	if t, ok := f.targets[id]; ok {
+		keyID = t
+	}
+	md := &kmstypes.KeyMetadata{KeyId: aws.String(keyID), KeyState: kmstypes.KeyState(s)}
+	if d, ok := f.deletions[keyID]; ok {
+		md.DeletionDate = aws.Time(d)
+	}
 
-	return &kms.DescribeKeyOutput{KeyMetadata: &kmstypes.KeyMetadata{KeyState: kmstypes.KeyState(s)}}, nil
+	return &kms.DescribeKeyOutput{KeyMetadata: md}, nil
 }
 
 func (f *fakeKMS) ScheduleKeyDeletion(_ context.Context, in *kms.ScheduleKeyDeletionInput, _ ...func(*kms.Options)) (*kms.ScheduleKeyDeletionOutput, error) {
@@ -103,6 +116,14 @@ func (f *fakeKMS) ScheduleKeyDeletion(_ context.Context, in *kms.ScheduleKeyDele
 		return nil, f.sendErr
 	}
 	f.states[aws.ToString(in.KeyId)] = "PendingDeletion"
+	days := int32(defaultPendingWindowDays)
+	if in.PendingWindowInDays != nil {
+		days = *in.PendingWindowInDays
+	}
+	if f.deletions == nil {
+		f.deletions = map[string]time.Time{}
+	}
+	f.deletions[aws.ToString(in.KeyId)] = testNow.Add(time.Duration(days) * 24 * time.Hour)
 
 	return &kms.ScheduleKeyDeletionOutput{ResultMetadata: withRequestID("req-kms")}, nil
 }
@@ -362,7 +383,7 @@ func newWorld(t *testing.T) *world {
 	w := &world{
 		dir:    t.TempDir(),
 		clock:  testNow,
-		kms:    &fakeKMS{states: map[string]string{"k1": "Enabled", "alias/a": "Enabled"}},
+		kms:    &fakeKMS{states: map[string]string{"k1": "Enabled", "alias/a": "Enabled"}, targets: map[string]string{"alias/a": "k2"}},
 		sns:    &fakeSNS{topics: map[string]bool{testTopic: true}},
 		ledger: &fakeLedger{},
 		trail:  &fakeTrail{pages: map[string][][]cttypes.Event{}},
@@ -373,7 +394,7 @@ func newWorld(t *testing.T) *world {
 		},
 		env: map[string]string{
 			"ACTIONS_ID_TOKEN_REQUEST_URL": oidcURL, "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "bearer-x",
-			"GITHUB_TOKEN": "gh-x", "GITHUB_API_URL": "https://api.github.example",
+			"GITHUB_TOKEN": "gh-x", "GITHUB_RUN_ID": applyRun,
 		},
 	}
 	w.write(t, "control.json", testControl)
@@ -450,12 +471,14 @@ func (w *world) plan(t *testing.T) (digest, version string) {
 	return digest, version
 }
 
-// approveTitle は、approve の行の再確認の run の題に、approve の行の digest を置きます。
+// approveTitle は、apply の run の題に manifest の digest と版 ID を、approve の行の再確認の run の題に manifest の digest と
+// approve の行の digest を置きます。
 func (w *world) approveTitle(t *testing.T) {
 	t.Helper()
 
+	body := w.ledger.body(t, "sandbox/"+testExecution+"/manifest.json")
 	m := w.manifest(t)
-	var digests []string
+	digests := []string{digestOf(body)}
 	for _, l := range m.Lines {
 		if l.Action == actionApprove {
 			ld, err := lineDigest(l)
@@ -463,10 +486,18 @@ func (w *world) approveTitle(t *testing.T) {
 			digests = append(digests, ld)
 		}
 	}
-	title, _ := json.Marshal(map[string]string{"display_title": "ops-approve " + strings.Join(digests, " ")})
+	w.setRun(applyRun, "ops-apply "+digestOf(body)+" v1", "in_progress", "")
+	w.setRun(approveRun, "ops-approve "+strings.Join(digests, " "), "completed", "success")
+}
+
+// setRun は、run の応答を置きます。
+func (w *world) setRun(id, title, status, conclusion string) {
+	body, _ := json.Marshal(map[string]any{
+		"display_title": title, "status": status, "conclusion": conclusion, "repository": map[string]any{"full_name": testRepo},
+	})
 	w.mu.Lock()
-	w.github["/repos/o/r/actions/runs/"+approveRun] = string(title)
-	w.mu.Unlock()
+	defer w.mu.Unlock()
+	w.github["/repos/o/r/actions/runs/"+id] = string(body)
 }
 
 func (w *world) applyFlags(digest, version string) applyFlags {

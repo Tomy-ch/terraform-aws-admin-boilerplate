@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/service/kms"
+	kmstypes "github.com/aws/aws-sdk-go-v2/service/kms/types"
 	"github.com/aws/aws-sdk-go-v2/service/sns"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
@@ -24,10 +26,11 @@ func Test_observe(t *testing.T) {
 		op   operation
 		want string
 	}{
-		"鍵の状態":        {key("k1"), "key-state=Enabled"},
-		"無い鍵は absent": {key("k9"), observedAbsent},
-		"在る topic":    {topic(testTopic), observedPresent},
-		"無い topic":    {topic("t9"), observedAbsent},
+		"鍵の ID と状態":        {key("k1"), "key-id=k1;key-state=Enabled"},
+		"alias は付け先の鍵の ID": {key("alias/a"), "key-id=k2;key-state=Enabled"},
+		"無い鍵は absent":      {key("k9"), observedAbsent},
+		"在る topic":         {topic(testTopic), observedPresent},
+		"無い topic":         {topic("t9"), observedAbsent},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -35,9 +38,23 @@ func Test_observe(t *testing.T) {
 			w := newWorld(t)
 			got, err := observe(context.Background(), services{kms: w.kms, sns: w.sns}, c.op)
 			require.NoError(t, err)
-			assert.Equal(t, c.want, got)
+			assert.Equal(t, c.want, got.String())
 		})
 	}
+
+	t.Run("鍵の ID の無い応答は errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := observe(context.Background(), services{kms: noIDKMS{}}, key("k1"))
+		require.ErrorIs(t, err, errAWS)
+	})
+
+	t.Run("5xx の NotFoundException は、無いとせずに errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := observe(context.Background(), services{kms: errKMS{apiErr{code: "NotFoundException", status: 500}}}, key("k1"))
+		require.ErrorIs(t, err, errAWS)
+	})
 
 	t.Run("not found でない AWS のエラーは errAWS", func(t *testing.T) {
 		t.Parallel()
@@ -59,6 +76,26 @@ func Test_observe(t *testing.T) {
 		_, err := observe(context.Background(), services{}, operation{"kms", "list-aliases", nil})
 		require.ErrorIs(t, err, errUnknownOp)
 	})
+}
+
+func Test_observation_String(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		o    observation
+		want string
+	}{
+		"無い":        {observation{}, observedAbsent},
+		"在る（鍵でない）":  {observation{Present: true}, observedPresent},
+		"鍵":         {observation{Present: true, KeyID: "k", KeyState: "Enabled"}, "key-id=k;key-state=Enabled"},
+		"削除の予約の在る鍵": {observation{Present: true, KeyID: "k", KeyState: "PendingDeletion", DeletionDate: testNow}, "key-id=k;key-state=PendingDeletion;deletion-date=2026-12-15T00:00:00Z"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, c.o.String())
+		})
+	}
 }
 
 func Test_send(t *testing.T) {
@@ -183,4 +220,11 @@ func (e errSNS) GetTopicAttributes(context.Context, *sns.GetTopicAttributesInput
 
 func (e errSNS) DeleteTopic(context.Context, *sns.DeleteTopicInput, ...func(*sns.Options)) (*sns.DeleteTopicOutput, error) {
 	return nil, e.err
+}
+
+// noIDKMS は、鍵の ID の無い DescribeKey の応答を返す KMS の偽物です。
+type noIDKMS struct{ errKMS }
+
+func (noIDKMS) DescribeKey(context.Context, *kms.DescribeKeyInput, ...func(*kms.Options)) (*kms.DescribeKeyOutput, error) {
+	return &kms.DescribeKeyOutput{KeyMetadata: &kmstypes.KeyMetadata{}}, nil
 }

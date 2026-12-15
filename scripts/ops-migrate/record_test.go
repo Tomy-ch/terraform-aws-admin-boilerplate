@@ -22,6 +22,7 @@ func Test_recordKey(t *testing.T) {
 		"行の意図":   {recordIntent, 2, 3, "sandbox/e-1/attempt-2/line-3/intent.json"},
 		"行の結果":   {recordResult, 2, 3, "sandbox/e-1/attempt-2/line-3/result.json"},
 		"試行の終わり": {recordAttemptEnd, 10, 0, "sandbox/e-1/attempt-10/end.json"},
+		"行の解決":   {recordResolution, 2, 3, "sandbox/e-1/attempt-2/line-3/resolution.json"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -48,6 +49,7 @@ func Test_recordKey(t *testing.T) {
 		"試行の開始に行":        {recordAttemptStart, "dev", "e-1", 1, 1},
 		"意図に行が無い":        {recordIntent, "dev", "e-1", 1, 0},
 		"結果に試行が無い":       {recordResult, "dev", "e-1", 0, 1},
+		"解決に行が無い":        {recordResolution, "dev", "e-1", 1, 0},
 		"負の試行":           {recordAttemptEnd, "dev", "e-1", -1, 0},
 		"負の行":            {recordIntent, "dev", "e-1", 1, -1},
 		"manifest に負の試行": {recordManifest, "dev", "e-1", -1, 0},

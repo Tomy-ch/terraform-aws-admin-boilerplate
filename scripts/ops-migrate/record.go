@@ -16,6 +16,7 @@ const (
 	recordIntent
 	recordResult
 	recordAttemptEnd
+	recordResolution
 )
 
 var (
@@ -69,26 +70,37 @@ type intentRecord struct {
 }
 
 // resultRecord は、行の結果の記録です。Requests は再試行とページングを含む要求の数、RequestIDs は応答から取れた要求 ID、
-// ErrorCode は AWS のエラーの code（成功なら空）。エラーの文と応答の本体は公開しない（ADR-0606 決定18）。Resolution は、
-// 前の試行で結果を失った行を、送り直さずに事後の読み取りで達成と確かめたとき postcondition で、そのとき Requests は 0。
+// ErrorCode は AWS のエラーの code（成功なら空）。エラーの文と応答の本体は公開しない（ADR-0606 決定18）。NotSent は、
+// 意図を記録した後、送る直前の照らし直し（失効・制御ファイルのルール）で送らなかった理由で、そのとき Requests は 0。
 type resultRecord struct {
 	Attempt    int      `json:"attempt"`
 	Line       int      `json:"line"`
 	Requests   int      `json:"requests"`
 	RequestIDs []string `json:"request_ids"`
 	ErrorCode  string   `json:"error_code,omitempty"`
-	Resolution string   `json:"resolution,omitempty"`
+	NotSent    string   `json:"not_sent,omitempty"`
 	Written    string   `json:"written"`
+}
+
+// resolutionRecord は、前の試行 IntentAttempt で意図だけが残った行を、送り直さずに事後の読み取りで達成と確かめた記録
+// です（ADR-0606 決定14 の postcondition）。送信の結果ではない。Observed は事後の観測の字面、Reads はその読み取りの要求の数。
+type resolutionRecord struct {
+	Attempt       int    `json:"attempt"`
+	Line          int    `json:"line"`
+	IntentAttempt int    `json:"intent_attempt"`
+	Observed      string `json:"observed"`
+	Reads         int    `json:"reads"`
+	Written       string `json:"written"`
 }
 
 func recordKey(kind recordKind, env, executionID string, attempt, line int) (string, error) {
 	if !recordEnvPattern.MatchString(env) || !executionPattern.MatchString(executionID) {
-		return "", xerrors.Wrapf(errRecordKey, "env %q か実行 ID %q の形が誤っています", env, executionID)
+		return "", xerrors.Wrap(errRecordKey, "env か実行 ID の形が誤っています")
 	}
 
 	base := env + "/" + executionID
-	needAttempt := kind >= recordAttemptStart && kind <= recordAttemptEnd
-	needLine := kind == recordIntent || kind == recordResult
+	needAttempt := kind >= recordAttemptStart && kind <= recordResolution
+	needLine := kind == recordIntent || kind == recordResult || kind == recordResolution
 	if needAttempt != (attempt > 0) || needLine != (line > 0) || attempt < 0 || line < 0 {
 		return "", xerrors.Wrapf(errRecordKey, "種類 %d に試行 %d と行 %d は合いません", kind, attempt, line)
 	}
@@ -106,6 +118,8 @@ func recordKey(kind recordKind, env, executionID string, attempt, line int) (str
 		return fmt.Sprintf("%s/attempt-%d/line-%d/result.json", base, attempt, line), nil
 	case recordAttemptEnd:
 		return fmt.Sprintf("%s/attempt-%d/end.json", base, attempt), nil
+	case recordResolution:
+		return fmt.Sprintf("%s/attempt-%d/line-%d/resolution.json", base, attempt, line), nil
 	}
 
 	return "", xerrors.Wrapf(errRecordKey, "知らない種類 %d", kind)

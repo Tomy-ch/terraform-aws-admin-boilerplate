@@ -272,11 +272,16 @@ func Test_classify(t *testing.T) {
 		md   middleware.Metadata
 		want callResult
 	}{
-		"成功は応答の metadata の要求 ID": {nil, withRequestID("r1"), callResult{Answered: true, Status: 200, RequestID: "r1"}},
-		"成功で要求 ID が無ければ空":        {nil, middleware.Metadata{}, callResult{Answered: true, Status: 200}},
-		"AWS のエラーは状態・code・要求 ID": {apiErr{code: "X", status: 400, reqID: "r2"}, middleware.Metadata{}, callResult{Answered: true, Status: 400, Code: "X", RequestID: "r2"}},
-		"包んだ AWS のエラーも同じ":        {wrapErr(apiErr{code: "X", status: 400}), middleware.Metadata{}, callResult{Answered: true, Status: 400, Code: "X"}},
-		"応答の無い失敗は届いたか決められない":     {errNoResponse, middleware.Metadata{}, callResult{}},
+		"成功は応答の metadata の要求 ID":           {nil, withRequestID("r1"), callResult{Answered: true, Status: 200, RequestID: "r1"}},
+		"成功で要求 ID が無ければ空":                  {nil, middleware.Metadata{}, callResult{Answered: true, Status: 200}},
+		"4xx の code の在る AWS のエラーは処理されなかった": {apiErr{code: "X", status: 400, reqID: "r2"}, middleware.Metadata{}, callResult{Answered: true, Status: 400, Code: "X", RequestID: "r2"}},
+		"499 の code の在るエラーも処理されなかった":       {apiErr{code: "X", status: 499}, middleware.Metadata{}, callResult{Answered: true, Status: 499, Code: "X"}},
+		"5xx は結果を決められない":                   {apiErr{code: "KMSInternalException", status: 500}, middleware.Metadata{}, callResult{Status: 500, Code: "KMSInternalException"}},
+		"code の無い 4xx は結果を決められない":          {apiErr{status: 400}, middleware.Metadata{}, callResult{Status: 400}},
+		"SDK が code を読めない 4xx は結果を決められない":  {apiErr{code: unknownCode, status: 400}, middleware.Metadata{}, callResult{Status: 400, Code: unknownCode}},
+		"本体を読めない応答は結果を決められない":              {statusOnly{status: 400}, middleware.Metadata{}, callResult{Status: 400}},
+		"包んだ AWS のエラーも同じ":                  {wrapErr(apiErr{code: "X", status: 400}), middleware.Metadata{}, callResult{Answered: true, Status: 400, Code: "X"}},
+		"応答の無い失敗は届いたか決められない":               {errNoResponse, middleware.Metadata{}, callResult{}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -309,3 +314,29 @@ func Test_awsError(t *testing.T) {
 		assert.NotContains(t, err.Error(), errNoResponse.Error())
 	})
 }
+
+func Test_diagError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("診断の行と包んだ誤りの文", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "診断: code=X: "+errAWS.Error(), diagError{line: "診断: code=X", err: errAWS}.Error())
+	})
+}
+
+func Test_diagError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("包んだ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, diagError{line: "診断: code=X", err: errAWS}.Unwrap(), errAWS)
+	})
+}
+
+// statusOnly は、状態だけを持ち、サービスのエラーの code を持たない誤り（smithy.DeserializationError を包んだ応答）の偽物です。
+type statusOnly struct{ status int }
+
+func (e statusOnly) Error() string       { return "deserialization failed" }
+func (e statusOnly) HTTPStatusCode() int { return e.status }

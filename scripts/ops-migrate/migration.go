@@ -99,7 +99,7 @@ func parseLine(argv []string) (operation, error) {
 		name, value := strings.TrimPrefix(rest[i], "--"), rest[i+1]
 		k := slices.IndexFunc(spec.params, func(p paramSpec) bool { return p.name == name })
 		if !strings.HasPrefix(rest[i], "--") || k < 0 {
-			return operation{}, xerrors.Wrapf(errOpArgs, "%s %s: %q は宣言の option ではありません", argv[0], argv[1], rest[i])
+			return operation{}, xerrors.Wrapf(errOpArgs, "%d 番目の要素は宣言の option ではありません", 3+i)
 		}
 		switch spec.params[k].kind {
 		case paramInt:

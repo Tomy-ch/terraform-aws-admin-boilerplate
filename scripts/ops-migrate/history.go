@@ -13,14 +13,15 @@ import (
 )
 
 // attemptKey は、実行 ID の下の試行の記録の key の形です（recordKey が組む形）。
-var attemptKey = regexp.MustCompile(`^attempt-([1-9][0-9]{0,5})/(?:(start|end)\.json|line-([1-9][0-9]{0,5})/(intent|result)\.json)$`)
+var attemptKey = regexp.MustCompile(`^attempt-([1-9][0-9]{0,5})/(?:(start|end)\.json|line-([1-9][0-9]{0,5})/(intent|result|resolution)\.json)$`)
 
 // attemptLog は、1つの試行の記録です。
 type attemptLog struct {
-	Start   attemptStartRecord
-	End     *attemptEndRecord
-	Intents map[int]intentRecord
-	Results map[int]resultRecord
+	Start       attemptStartRecord
+	End         *attemptEndRecord
+	Intents     map[int]intentRecord
+	Results     map[int]resultRecord
+	Resolutions map[int]resolutionRecord
 }
 
 // readHistory は、実行 ID の下の試行の記録をすべて読み、試行の番号の順に返します。知らない形の key、開始の記録の無い
@@ -55,7 +56,7 @@ func readHistory(ctx context.Context, l ledger, env, executionID string) ([]atte
 		}
 		a := logs[k]
 		if a == nil {
-			a = &attemptLog{Intents: map[int]intentRecord{}, Results: map[int]resultRecord{}}
+			a = &attemptLog{Intents: map[int]intentRecord{}, Results: map[int]resultRecord{}, Resolutions: map[int]resolutionRecord{}}
 			logs[k] = a
 		}
 		if err := a.add(m[2]+m[4], k, line, body); err != nil {
@@ -76,11 +77,25 @@ func readHistory(ctx context.Context, l ledger, env, executionID string) ([]atte
 		}
 		out = append(out, *a)
 	}
+	for _, a := range out {
+		for n, r := range a.Resolutions {
+			if r.IntentAttempt < 1 || r.IntentAttempt >= a.Start.Attempt {
+				return nil, xerrors.Wrapf(errRecord, "試行 %d の行 %d の解決が、前の試行の意図を名指しません", a.Start.Attempt, n)
+			}
+			orig := out[r.IntentAttempt-1]
+			_, hasIntent := orig.Intents[n]
+			_, hasResult := orig.Results[n]
+			_, sameAttempt := a.Intents[n]
+			if !hasIntent || hasResult || sameAttempt {
+				return nil, xerrors.Wrapf(errRecord, "試行 %d の行 %d の解決が、結果の無い前の意図に結び付きません", a.Start.Attempt, n)
+			}
+		}
+	}
 
 	return out, nil
 }
 
-// add は、試行 k の記録1つ（kind は start・end・intent・result）を読み、key と中身の試行と行の番号が合うことを確かめて
+// add は、試行 k の記録1つ（kind は start・end・intent・result・resolution）を読み、key と中身の試行と行の番号が合うことを確かめて
 // 足します。
 func (a *attemptLog) add(kind string, k, line int, body []byte) error {
 	strict := func(v any) error { return strictJSON(body, v) }
@@ -110,6 +125,12 @@ func (a *attemptLog) add(kind string, k, line int, body []byte) error {
 			return err
 		}
 		a.Results[line], gotAttempt, gotLine = r, r.Attempt, r.Line
+	case "resolution":
+		var r resolutionRecord
+		if err := strict(&r); err != nil {
+			return err
+		}
+		a.Resolutions[line], gotAttempt, gotLine = r, r.Attempt, r.Line
 	}
 	if gotAttempt != k || gotLine != line {
 		return xerrors.Wrapf(errRecord, "中身の試行 %d・行 %d が key の試行 %d・行 %d と合いません", gotAttempt, gotLine, k, line)

@@ -33,6 +33,7 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/sts"
 
+	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -140,14 +141,63 @@ func selfDigest() (string, error) {
 	return hex.EncodeToString(sum[:]), nil
 }
 
+// run は、dispatch を呼び、失敗を stderr に1行で出します。check は制御ファイルの検査の詳細を出す。plan・apply・verify は
+// 入力と AWS の値を出さないよう、publicError の形だけを出す（ADR-0606 決定18）。
 func run(ctx context.Context, args []string, stdout, stderr io.Writer, workdir string, d deps) int {
 	err := dispatch(ctx, args, stdout, workdir, d)
-	if err != nil {
+	switch {
+	case err == nil:
+	case len(args) > 0 && args[0] == "check":
 		fmt.Fprintf(stderr, "❌ %s: %s\n", toolName, oneLine(err.Error()))
+	default:
+		fmt.Fprintf(stderr, "❌ %s: %s\n", toolName, publicError(err))
 	}
 
 	return exitCode(err)
 }
+
+// publicSentinels は、publicError が名指す sentinel を、具体的なものから順に並べたものです。
+var publicSentinels = []error{
+	errResultUnknown, errManifestEnded, errReplan, errAttemptActive, errAttemptTaken, errPrecondition, errManifestExpired,
+	errNotApproved, errMismatch, errDenied, errBuiltin, errUnknownOp, errOpArgs, errMigration, errManifest,
+	errAssume, errOIDC, errAWS, errTrail, errGitHub, errRecordExists, errRecordMissing, errRecordKey, errRecord,
+	errVerifyFindings, errViolation, errNoRules, errShape, errRead, errEncode, errUsage,
+}
+
+// publicError は、公開してよい形の1行です。sentinel の文と、行の番号と、publicdiag の文法に合う診断だけから成り、
+// 入力の値・argv・AWS のエラーの文を含めない。
+func publicError(err error) string {
+	msg := "失敗しました"
+	for _, s := range publicSentinels {
+		if xerrors.Is(err, s) {
+			msg = s.Error()
+
+			break
+		}
+	}
+	var le lineError
+	if xerrors.As(err, &le) {
+		msg += fmt.Sprintf("（行 %d）", le.n)
+	}
+	var de diagError
+	if xerrors.As(err, &de) && publicdiag.Valid(de.line) {
+		msg += " " + de.line
+	}
+
+	return msg
+}
+
+// lineError は、manifest か移行のファイルの行の番号を、公開の出力へ渡すエラーです。
+type lineError struct {
+	n   int
+	err error
+}
+
+func (e lineError) Error() string { return fmt.Sprintf("行 %d: %s", e.n, e.err.Error()) }
+func (e lineError) Unwrap() error { return e.err }
+
+// atLine は、err を行 n の失敗として包みます。
+func atLine(n int, err error) error { return lineError{n: n, err: err} }
 
 func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir string, d deps) error {
 	if len(args) == 0 {

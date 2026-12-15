@@ -56,6 +56,20 @@ func Test_run(t *testing.T) {
 		assert.Contains(t, errOut.String(), "❌ ops-migrate: control.json: 1 件: 制御ファイルの検査が落ちました")
 	})
 
+	t.Run("plan・apply・verify の失敗は、入力の値を含めない公開の形で出す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","file://AKIASECRETVALUE"]]}`)
+		var out, errOut bytes.Buffer
+		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
+			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-migration", "migration.json",
+			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, w.deps())
+		assert.Equal(t, 2, code)
+		assert.Equal(t, "❌ ops-migrate: "+errBuiltin.Error()+"（行 1）\n", errOut.String())
+		assert.Empty(t, out.String())
+	})
+
 	t.Run("使い方の誤りは 2", func(t *testing.T) {
 		t.Parallel()
 
@@ -100,11 +114,10 @@ func Test_dispatch(t *testing.T) {
 		assert.Contains(t, out.String(), "manifest_digest="+digest+"\nmanifest_version_id=v1\n")
 		require.NoError(t, dispatch(context.Background(), append(append([]string{"apply"}, common...), "-role-arn", applyRole,
 			"-digest", digest, "-version-id", "v1", "-repository", testRepo, "-run-id", applyRun, "-approve-run-id", approveRun), &out, w.dir, w.deps()))
-		assert.Contains(t, out.String(), "試行 1: 送った行 2 / 2")
-		w.advance(time.Hour + time.Minute)
+		assert.Len(t, w.kms.sends, 1)
+		w.advance(time.Minute)
 		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-lag", "1m"), &out, w.dir, w.deps())
-		require.ErrorIs(t, err, errVerifyFindings, "event の無い2行は、猶予の1分を過ぎれば要求IDの欠け")
-		assert.Contains(t, out.String(), "照合: 一致=0; 要求IDの欠け=2;")
+		require.ErrorIs(t, err, errTrail, "-lag の1分を待ち終えて plan の要求が0件")
 	})
 
 	t.Run("check は作業ディレクトリから相対の path を読む", func(t *testing.T) {
@@ -155,5 +168,69 @@ func Test_selfDigest(t *testing.T) {
 		b, err := os.ReadFile(exe)
 		require.NoError(t, err)
 		assert.Equal(t, digestOf(b), got)
+	})
+}
+
+func Test_publicError(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		err  error
+		want string
+	}{
+		"sentinel の文だけを出し、入力の値を出さない": {xerrors.Wrapf(errBuiltin, "値 %q", "AKIASECRETVALUE"), errBuiltin.Error()},
+		"行の番号を添える":                   {atLine(2, xerrors.Wrap(errPrecondition, "x")), errPrecondition.Error() + "（行 2）"},
+		"具体的な sentinel を選ぶ":          {xerrors.Wrap(xerrors.Wrap(errResultUnknown, "x"), errRecord.Error()), errResultUnknown.Error()},
+		"publicdiag の診断を添える":         {atLine(1, awsError(errAWS, "KMS", "DeleteAlias", apiErr{code: "NotFoundException", status: 400})), errAWS.Error() + "（行 1） 診断: kind=api-error; service=KMS; operation=DeleteAlias; status=400; code=NotFoundException"},
+		"知らない誤りは定型の文":                {xerrors.New("AKIASECRETVALUE"), "失敗しました"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := publicError(c.err)
+			assert.Equal(t, c.want, got)
+			assert.NotContains(t, got, "AKIASECRETVALUE")
+		})
+	}
+
+	t.Run("文法に合わない診断は出さない", func(t *testing.T) {
+		t.Parallel()
+
+		got := publicError(diagError{line: "診断: code=" + testAccount, err: errAWS})
+		assert.Equal(t, errAWS.Error(), got)
+	})
+}
+
+func Test_lineError_Error(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行の番号と包んだ誤りの文", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "行 3: "+errDenied.Error(), lineError{n: 3, err: errDenied}.Error())
+	})
+}
+
+func Test_lineError_Unwrap(t *testing.T) {
+	t.Parallel()
+
+	t.Run("包んだ誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, lineError{n: 3, err: errDenied}.Unwrap(), errDenied)
+	})
+}
+
+func Test_atLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行の番号を持ち、sentinel を辿れる", func(t *testing.T) {
+		t.Parallel()
+
+		err := atLine(4, xerrors.Wrap(errReplan, "x"))
+		require.ErrorIs(t, err, errReplan)
+		var le lineError
+		require.ErrorAs(t, err, &le)
+		assert.Equal(t, 4, le.n)
 	})
 }

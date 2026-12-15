@@ -104,7 +104,7 @@ func Test_planLines(t *testing.T) {
 		require.Len(t, got, 2)
 		assert.Equal(t, 1, got[0].N)
 		assert.Equal(t, []precondition{{
-			Op: operation{"kms", "describe-key", map[string]any{"key-id": "k1"}}, Argv: []string{"kms", "describe-key", "--key-id", "k1"}, Expect: "key-state=Enabled",
+			Op: operation{"kms", "describe-key", map[string]any{"key-id": "k1"}}, Argv: []string{"kms", "describe-key", "--key-id", "k1"}, Expect: "key-id=k1;key-state=Enabled",
 		}}, got[0].Preconditions)
 		assert.Equal(t, actionAllow, got[0].Action)
 		assert.Equal(t, "del-key", got[0].Rule)

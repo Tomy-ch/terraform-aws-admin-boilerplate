@@ -175,7 +175,7 @@ func Test_ledger_versions(t *testing.T) {
 
 		s := &scriptedLedger{lists: []*s3.ListObjectVersionsOutput{
 			{Versions: []s3types.ObjectVersion{version("p/a", "1")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0")},
-			{Versions: []s3types.ObjectVersion{version("p/b", "2")}},
+			{Versions: []s3types.ObjectVersion{version("p/b", "2")}, IsTruncated: aws.Bool(false)},
 		}}
 		got, err := ledger{api: s, bucket: testBucket}.versions(context.Background(), "p/")
 		require.NoError(t, err)
@@ -188,7 +188,7 @@ func Test_ledger_versions(t *testing.T) {
 		"削除マーカー":         {{DeleteMarkers: []s3types.DeleteMarkerEntry{{Key: aws.String("p/a")}}}},
 		"接頭辞の外の key":     {{Versions: []s3types.ObjectVersion{version("q/a", "1")}}},
 		"続きがあるのに続きの印が無い": {{IsTruncated: aws.Bool(true)}},
-		"続きの印が尽きない":      {{IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0")}},
+		"続きの印が進まない":      {{IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0")}},
 	} {
 		t.Run(name+"は errRecord", func(t *testing.T) {
 			t.Parallel()
@@ -197,6 +197,15 @@ func Test_ledger_versions(t *testing.T) {
 			require.ErrorIs(t, err, errRecord)
 		})
 	}
+
+	t.Run("続きの印が進み続けても、上限の頁の数で errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		e := &endlessLedger{}
+		_, err := ledger{api: e, bucket: testBucket}.versions(context.Background(), "p/")
+		require.ErrorIs(t, err, errRecord)
+		assert.Equal(t, maxPages, e.calls)
+	})
 
 	t.Run("一覧の AWS のエラーは errRecord", func(t *testing.T) {
 		t.Parallel()
@@ -243,4 +252,16 @@ func Test_ledger_only(t *testing.T) {
 		_, err := ledger{api: &fakeLedger{markers: true}, bucket: testBucket}.only(context.Background(), "p/a")
 		require.ErrorIs(t, err, errRecord)
 	})
+}
+
+// endlessLedger は、続きの印を進めながら、いつも続きがあると答える一覧の偽物です。
+type endlessLedger struct {
+	fakeLedger
+	calls int
+}
+
+func (e *endlessLedger) ListObjectVersions(context.Context, *s3.ListObjectVersionsInput, ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error) {
+	e.calls++
+
+	return &s3.ListObjectVersionsOutput{IsTruncated: aws.Bool(true), NextKeyMarker: aws.String(strconv.Itoa(e.calls))}, nil
 }

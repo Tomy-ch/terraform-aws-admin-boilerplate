@@ -50,13 +50,20 @@ type sentLine struct {
 	Requests   int
 }
 
-// `PlanRules` に plan のルールを含める。`Lag` は CloudTrail の配信を待つ猶予とする。`Reads` は manifest の前提と事後の
-// 読み取りの argv で、apply の session のその要求は承認行に伴う読み取りとする。
+// allowedRead は、ある試行の apply の session に許す、manifest の前提か事後の読み取りの argv と、その回数です。
+type allowedRead struct {
+	Attempt int
+	Argv    []string
+	Count   int
+}
+
+// `PlanRules` に plan のルールを含める。`Lag` は CloudTrail の配信を待つ猶予とする。`Reads` は試行ごとの読み取りの許しで、
+// apply の session のその要求を、許した回数まで承認行に伴う読み取りとする。
 type verifyInput struct {
 	Sessions  []trailSession
 	Lines     []sentLine
 	Events    []trailEvent
-	Reads     [][]string
+	Reads     []allowedRead
 	PlanRules []compiledRule
 	Env       string
 	Now       time.Time
@@ -84,21 +91,21 @@ type verifyResult struct {
 // event です。候補を先にすべての行について挙げ、それから状態と対応付けを決める（lineState）。1つの event が満たせる
 // のは1つの要求だけで、どれに対応するか決められない event は、どの行にも対応付けない。時刻の近さだけで一致と決めない。
 //
-// 同じ EventID の event は1つに数える。記録の無い session と窓の外の event は除く。plan の session の event は、plan の
+// 記録の無い session と窓の外の event を除いてから、同じ EventID の event を1つに数える。plan の session の event は、plan の
 // 段のルールが allow するものを除いて承認行の無い要求とする。apply の session の event は、どの行にも対応付かず、
-// manifest の読み取り（Reads）でもなければ承認行の無い要求とする。
+// その試行に許した回数の内の manifest の読み取り（Reads）でもなければ承認行の無い要求とする。
 func verify(in verifyInput) verifyResult {
 	var events []*placedEvent
 	seen := map[string]bool{}
 	for _, ev := range in.Events {
-		if seen[ev.EventID] {
+		s, ok := sessionOf(in.Sessions, ev)
+		if !ok || seen[ev.EventID] {
 			continue
 		}
 		seen[ev.EventID] = true
-		if s, ok := sessionOf(in.Sessions, ev); ok {
-			events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
-		}
+		events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
 	}
+	reads := slices.Clone(in.Reads)
 
 	inAttempt := func(p *placedEvent, l sentLine) bool {
 		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt
@@ -151,8 +158,15 @@ func verify(in verifyInput) verifyResult {
 		if p.session.Phase == phasePlan && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
 			continue
 		}
-		if p.session.Phase == phaseApply && len(p.ev.Argv) > 0 && slices.ContainsFunc(in.Reads, func(r []string) bool { return slices.Equal(r, p.ev.Argv) }) {
-			continue
+		if p.session.Phase == phaseApply && len(p.ev.Argv) > 0 {
+			i := slices.IndexFunc(reads, func(r allowedRead) bool {
+				return r.Attempt == p.session.Attempt && r.Count > 0 && slices.Equal(r.Argv, p.ev.Argv)
+			})
+			if i >= 0 {
+				reads[i].Count--
+
+				continue
+			}
 		}
 		res.Unapproved = append(res.Unapproved, p.ev.EventID)
 	}
@@ -253,10 +267,11 @@ func targetOf(argv []string) string {
 }
 
 // sessionOf は、event の access key の ID が記録した session のもので、時刻がその窓（開始から、終了か資格情報の失効
-// まで。両端を含む）の中にあれば、その session を返します。
+// まで。両端を含み、CloudTrail の秒の精度にそろえて、開始は秒へ切り下げ、終わりは秒へ切り上げる）の中にあれば、
+// その session を返します。
 func sessionOf(sessions []trailSession, ev trailEvent) (trailSession, bool) {
 	for _, s := range sessions {
-		if s.AccessKeyID == ev.AccessKeyID && !ev.Time.Before(s.Start) && !ev.Time.After(windowEnd(s)) {
+		if s.AccessKeyID == ev.AccessKeyID && !ev.Time.Before(s.Start.Truncate(time.Second)) && !ev.Time.After(ceilSecond(windowEnd(s))) {
 			return s, true
 		}
 	}

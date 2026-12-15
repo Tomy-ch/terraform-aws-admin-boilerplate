@@ -2,9 +2,8 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"io"
-	"net/url"
+	"net/http"
 	"regexp"
 	"slices"
 	"strconv"
@@ -15,9 +14,8 @@ import (
 )
 
 const (
-	githubAPIDefault = "https://api.github.com"
-	githubTimeout    = time.Minute
-	resolvedByPost   = "postcondition"
+	githubAPIHost = "api.github.com"
+	githubTimeout = time.Minute
 )
 
 var digestPattern = regexp.MustCompile(`^[0-9a-f]{64}$`)
@@ -39,15 +37,18 @@ type applyFlags struct {
 func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, d deps) error {
 	switch {
 	case !digestPattern.MatchString(f.Digest):
-		return xerrors.Wrapf(errUsage, "-digest %q は64桁の16進ではありません", f.Digest)
+		return xerrors.Wrap(errUsage, "-digest は64桁の16進ではありません")
 	case !versionIDPattern.MatchString(f.VersionID):
-		return xerrors.Wrapf(errUsage, "-version-id %q の形が誤っています", f.VersionID)
+		return xerrors.Wrap(errUsage, "-version-id の形が誤っています")
 	case !repositoryPattern.MatchString(f.Repository):
-		return xerrors.Wrapf(errUsage, "-repository %q の形が誤っています", f.Repository)
+		return xerrors.Wrap(errUsage, "-repository の形が誤っています")
 	case !runIDPattern.MatchString(f.RunID):
-		return xerrors.Wrapf(errUsage, "-run-id %q の形が誤っています", f.RunID)
+		return xerrors.Wrap(errUsage, "-run-id の形が誤っています")
 	case f.ApproveRunID != "" && !runIDPattern.MatchString(f.ApproveRunID):
-		return xerrors.Wrapf(errUsage, "-approve-run-id %q の形が誤っています", f.ApproveRunID)
+		return xerrors.Wrap(errUsage, "-approve-run-id の形が誤っています")
+	}
+	if d.getenv("GITHUB_RUN_ID") != f.RunID {
+		return xerrors.Wrap(errNotApproved, "-run-id がこの run（GITHUB_RUN_ID）ではありません")
 	}
 	api, err := githubAPI(d, f.Repository)
 	if err != nil {
@@ -90,7 +91,7 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 		return err
 	}
 
-	rec, err := buildApproval(api, m, f.Digest, f.VersionID, f.Env, f.RunID, f.ApproveRunID)
+	rec, err := buildApproval(api, m, f.Digest, f.VersionID, f.Env, f.Repository, f.RunID, f.ApproveRunID)
 	if err != nil {
 		return err
 	}
@@ -122,13 +123,12 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 		return err
 	}
 
-	sent, runErr := applyLines(ctx, d, svc, lg, m, hist, k)
+	runErr := applyLines(ctx, d, svc, lg, ctl.rules, m, hist, k)
 	endKey, err := recordKey(recordAttemptEnd, f.Env, f.ExecutionID, k, 0)
 	if err == nil {
 		err = lg.putJSON(ctx, endKey, attemptEndRecord{Attempt: k, Ended: d.now().UTC().Format(time.RFC3339Nano)})
 	}
 	printSummaries(out, m.Lines)
-	fmt.Fprintf(out, "試行 %d: 送った行 %d / %d\n", k, sent, len(m.Lines))
 	if runErr != nil {
 		return runErr
 	}
@@ -136,23 +136,23 @@ func runApply(ctx context.Context, f applyFlags, workdir string, out io.Writer, 
 	return err
 }
 
-// githubAPI は、GitHub の REST の読み手を組みます。根は GITHUB_API_URL（https に限る。無ければ api.github.com）で、
-// token は GITHUB_TOKEN です。
+// githubAPI は、GitHub の REST の読み手を組みます。根は api.github.com に固定し、環境から変えない。token は GITHUB_TOKEN
+// で、redirect は同じ origin の先だけを辿る（ほかの origin へ token も応答も渡さない）。
 func githubAPI(d deps, repository string) (ghactions.API, error) {
-	root := d.getenv("GITHUB_API_URL")
-	if root == "" {
-		root = githubAPIDefault
-	}
-	u, err := url.Parse(root)
-	if err != nil || u.Scheme != "https" || u.User != nil || u.Host == "" {
-		return ghactions.API{}, xerrors.Wrap(errUsage, "GITHUB_API_URL が https の URL ではありません")
-	}
 	token := d.getenv("GITHUB_TOKEN")
 	if token == "" {
 		return ghactions.API{}, xerrors.Wrap(errUsage, "GITHUB_TOKEN がありません")
 	}
+	client := *d.http
+	client.CheckRedirect = func(req *http.Request, _ []*http.Request) error {
+		if req.URL.Scheme != "https" || req.URL.Host != githubAPIHost {
+			return xerrors.Wrap(errGitHub, "GitHub の REST の origin の外へ redirect されました")
+		}
 
-	return ghactions.NewAPI(ghactions.HTTPGetter{Client: d.http, Token: token, Deadline: d.now().Add(githubTimeout)}, root, repository), nil
+		return nil
+	}
+
+	return ghactions.NewAPI(ghactions.HTTPGetter{Client: &client, Token: token, Deadline: d.now().Add(githubTimeout)}, "https://"+githubAPIHost, repository), nil
 }
 
 // checkManifest は、manifest が起動の値・資格情報の主体・機構の binary・制御ファイルと一致し、失効していないことを
@@ -195,39 +195,39 @@ func checkLines(m manifest, rules []compiledRule, env string, now time.Time) err
 	}
 	for i, l := range m.Lines {
 		if l.N != i+1 {
-			return xerrors.Wrapf(errMismatch, "行 %d の番号が %d です", i+1, l.N)
+			return atLine(i+1, xerrors.Wrap(errMismatch, "行の番号が飛びます"))
 		}
 		op, err := parseLine(l.Argv)
 		if err != nil {
-			return xerrors.Wrapf(errMismatch, "行 %d: %v", l.N, err)
+			return atLine(l.N, xerrors.Wrap(errMismatch, "manifest の argv が型付きの書き込みの操作の形ではありません"))
 		}
 		again, err := generateArgv(l.Op)
 		if err != nil || !slices.Equal(again, l.Argv) {
-			return xerrors.Wrapf(errMismatch, "行 %d: 操作から生成し直した argv が manifest の argv と違います", l.N)
+			return atLine(l.N, xerrors.Wrap(errMismatch, "操作から生成し直した argv が manifest の argv と違います"))
 		}
 		g := guards[[2]string{op.Service, op.Operation}]
 		readArgv, err := generateArgv(g.read(op.Args))
 		if err != nil || len(l.Preconditions) != 1 || !slices.Equal(readArgv, l.Preconditions[0].Argv) {
-			return xerrors.Wrapf(errMismatch, "行 %d: 前提が planner の組むものと違います", l.N)
+			return atLine(l.N, xerrors.Wrap(errMismatch, "前提が planner の組むものと違います"))
 		}
 		if pre, err := generateArgv(l.Preconditions[0].Op); err != nil || !slices.Equal(pre, readArgv) {
-			return xerrors.Wrapf(errMismatch, "行 %d: 前提の操作から生成し直した argv が違います", l.N)
+			return atLine(l.N, xerrors.Wrap(errMismatch, "前提の操作から生成し直した argv が違います"))
 		}
 		if l.Resume != opCatalog[[2]string{op.Service, op.Operation}].resume || l.PublicSummary != lineSummary(op) {
-			return xerrors.Wrapf(errMismatch, "行 %d: 再開の型か公開の要約が planner の組むものと違います", l.N)
+			return atLine(l.N, xerrors.Wrap(errMismatch, "再開の型か公開の要約が planner の組むものと違います"))
 		}
 		if v, ok := op.Args["pending-window-in-days"]; ok {
 			if _, err := argInt32(v); err != nil {
-				return xerrors.Wrapf(errMismatch, "行 %d: %v", l.N, err)
+				return atLine(l.N, xerrors.Wrap(errMismatch, "待ちの日数が int32 の整数ではありません"))
 			}
 		}
 
 		d := decide(rules, l.Argv, phaseApply, env, now)
 		if d.Action == actionDeny || d.Action != l.Action || d.Rule != l.Rule {
-			return xerrors.Wrapf(errDenied, "行 %d: 制御ファイルの照合が manifest と違います（%s %s）", l.N, d.Action, d.Cause)
+			return atLine(l.N, xerrors.Wrapf(errDenied, "制御ファイルの照合が manifest と違います（%s %s）", d.Action, d.Cause))
 		}
 		if rd := decide(rules, readArgv, phaseApply, env, now); rd.Action != actionAllow {
-			return xerrors.Wrapf(errDenied, "行 %d の前提の読み直し: phase: apply で許されません（%s）", l.N, rd.Cause)
+			return atLine(l.N, xerrors.Wrapf(errDenied, "前提の読み直し: phase: apply で許されません（%s）", rd.Cause))
 		}
 	}
 
@@ -280,91 +280,160 @@ func nextAttempt(hist []attemptLog, now time.Time) (int, error) {
 	return len(hist) + 1, nil
 }
 
-// lineHistory は、前の試行の記録から、行 n の扱いを返します。結果の在る行は done（AWS のエラーの結果なら failed）、
-// 意図だけが在る行は pending です。
-func lineHistory(hist []attemptLog, n int) (done, failed, pending bool) {
-	for _, a := range hist {
+// priorLine は、前の試行の記録から見た1行の扱いです。done は結果か解決の在る行、failed は AWS のエラーか送る直前の
+// 照らし直しで終わった行、pending は結果も解決も無く意図だけが在る行の、最後の意図です。
+type priorLine struct {
+	done, failed bool
+	pending      *intentRef
+}
+
+// intentRef は、意図だけが残った行の、その試行での送った時刻の窓です（意図を記録した時刻から、試行の終了か資格情報の
+// 失効まで）。
+type intentRef struct {
+	attempt  int
+	from, to time.Time
+}
+
+// lineHistory は、前の試行の記録から、行 n の扱いを返します。
+func lineHistory(hist []attemptLog, n int) (priorLine, error) {
+	var p priorLine
+	var last *attemptLog
+	for i := range hist {
+		a := &hist[i]
 		if r, ok := a.Results[n]; ok {
-			done = true
-			failed = failed || r.ErrorCode != ""
+			p.done = true
+			p.failed = p.failed || r.ErrorCode != "" || r.NotSent != ""
+		}
+		if _, ok := a.Resolutions[n]; ok {
+			p.done = true
 		}
 		if _, ok := a.Intents[n]; ok {
-			pending = true
+			last = a
 		}
 	}
+	if p.done || last == nil {
+		return p, nil
+	}
 
-	return done, failed, pending && !done
+	from, err := time.Parse(time.RFC3339Nano, last.Intents[n].Written)
+	if err != nil {
+		return p, xerrors.Wrapf(errRecord, "試行 %d の行 %d の意図の時刻を読めません", last.Start.Attempt, n)
+	}
+	to, err := time.Parse(time.RFC3339Nano, last.Start.CredentialExpiry)
+	if last.End != nil {
+		to, err = time.Parse(time.RFC3339Nano, last.End.Ended)
+	}
+	if err != nil {
+		return p, xerrors.Wrapf(errRecord, "試行 %d の終わりの時刻を読めません", last.Start.Attempt)
+	}
+	p.pending = &intentRef{attempt: last.Start.Attempt, from: from, to: to}
+
+	return p, nil
 }
 
 // applyLines は、試行 k で各行を、意図の記録・AWS への送信・結果の記録の順に実行します（ADR-0606 決定14）。前の試行で
-// 結果の在る行を飛ばし、意図だけの行を再開の型で扱う。送った行の数を返す。
+// 結果か解決の在る行を飛ばし、意図だけの行を再開の型で扱う。manifest の失効と制御ファイルの phase: apply の照合は、
+// 各読み取りの直前と、意図を記録した後の送信の直前に、その時刻で照らし直す（決定6）。
 //
-// 止まる場合：前の試行の AWS のエラー（errManifestEnded）、再開の型が送り直さない行（errReplan）、失効（errManifestExpired）、
-// 前提の変化（errPrecondition）、意図を記録できない（送らない）、応答か結果の記録を失った（errResultUnknown）、AWS の
-// エラー（結果を記録して errAWS）。
-func applyLines(ctx context.Context, d deps, svc services, lg ledger, m manifest, hist []attemptLog, k int) (int, error) {
+// 止まる場合：前の試行の AWS のエラーか送らなかった行（errManifestEnded）、再開の型が送り直さない行（errReplan）、失効
+// （errManifestExpired）、ルールの変化（errDenied）、前提の変化（errPrecondition）、意図を記録できない（送らない）、
+// 応答から結果を決められないか結果の記録を失った（errResultUnknown）、AWS のエラー（結果を記録して errAWS）。
+func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []compiledRule, m manifest, hist []attemptLog, k int) error {
 	expires, err := time.Parse(time.RFC3339, m.Expires)
 	if err != nil {
-		return 0, xerrors.Wrap(errManifest, "失効の時刻を読めません")
+		return xerrors.Wrap(errManifest, "失効の時刻を読めません")
+	}
+	// fresh は、いまの時刻で、manifest が失効しておらず、argv が phase: apply で action（と rule が空でなければ rule）に
+	// 当たることを確かめる。
+	fresh := func(argv []string, action, rule string) error {
+		now := d.now()
+		if !now.Before(expires) {
+			return xerrors.Wrap(errManifestExpired, "manifest の失効の時刻を過ぎました")
+		}
+		if dd := decide(rules, argv, phaseApply, m.Env, now); dd.Action != action || (rule != "" && dd.Rule != rule) {
+			return xerrors.Wrap(errDenied, "制御ファイルの照合が manifest と違います")
+		}
+
+		return nil
 	}
 
-	sent := 0
 	for _, l := range m.Lines {
-		done, failed, pending := lineHistory(hist, l.N)
+		p, err := lineHistory(hist, l.N)
+		if err != nil {
+			return atLine(l.N, err)
+		}
 		switch {
-		case failed:
-			return sent, xerrors.Wrapf(errManifestEnded, "行 %d は前の試行で AWS がエラーを返しました", l.N)
-		case done:
+		case p.failed:
+			return atLine(l.N, xerrors.Wrap(errManifestEnded, "前の試行で AWS がエラーを返したか、送らずに終えました"))
+		case p.done:
 			continue
-		case pending && l.Resume == resumePostcondition:
-			g := guards[[2]string{l.Op.Service, l.Op.Operation}]
-			observed, err := observe(ctx, svc, l.Preconditions[0].Op)
-			if err != nil {
-				return sent, xerrors.Wrapf(err, "行 %d の事後の読み取り", l.N)
-			}
-			if observed != g.done {
-				return sent, xerrors.Wrapf(errReplan, "行 %d: 前の試行の結果が不明で、事後の状態から達成を確かめられません", l.N)
-			}
-			key, err := recordKey(recordResult, m.Env, m.ExecutionID, k, l.N)
-			if err != nil {
-				return sent, err
-			}
-			if err := lg.putJSON(ctx, key, resultRecord{Attempt: k, Line: l.N, RequestIDs: []string{}, Resolution: resolvedByPost, Written: d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
-				return sent, err
+		case p.pending != nil && l.Resume == resumePostcondition:
+			if err := resolveLine(ctx, d, svc, lg, m, l, k, p.pending, fresh); err != nil {
+				return atLine(l.N, err)
 			}
 
 			continue
-		case pending && l.Resume != resumeToken:
-			return sent, xerrors.Wrapf(errReplan, "行 %d: 前の試行の結果が不明で、再開の型 %q は送り直しません", l.N, l.Resume)
+		case p.pending != nil && l.Resume != resumeToken:
+			return atLine(l.N, xerrors.Wrap(errReplan, "前の試行の結果が不明で、再開の型は送り直しません"))
 		}
 
-		if !d.now().Before(expires) {
-			return sent, xerrors.Wrapf(errManifestExpired, "行 %d の前に %s を過ぎました", l.N, m.Expires)
+		if err := fresh(l.Argv, l.Action, l.Rule); err != nil {
+			return atLine(l.N, err)
 		}
-		for _, p := range l.Preconditions {
-			if pending {
-				break // token の行は、承認の時に固定した同じ要求を送り直す。前の送信で前提は変わりうる。
+		// token の行は、承認の時に固定した同じ要求を送り直す。前の送信で前提は変わりうるので読み直さない。
+		for _, pre := range l.Preconditions {
+			if p.pending != nil {
+				break
 			}
-			observed, err := observe(ctx, svc, p.Op)
+			if err := fresh(pre.Argv, actionAllow, ""); err != nil {
+				return atLine(l.N, err)
+			}
+			observed, err := observe(ctx, svc, pre.Op)
 			if err != nil {
-				return sent, xerrors.Wrapf(err, "行 %d の前提の読み直し", l.N)
+				return atLine(l.N, err)
 			}
-			if observed != p.Expect {
-				return sent, xerrors.Wrapf(errPrecondition, "行 %d: 前提が plan の時点から変わりました", l.N)
+			if observed.String() != pre.Expect {
+				return atLine(l.N, xerrors.Wrap(errPrecondition, "前提が plan の時点から変わりました"))
 			}
 		}
-		if err := sendLine(ctx, d, svc, lg, m, l, k); err != nil {
-			return sent, err
+		if err := sendLine(ctx, d, svc, lg, m, l, k, func() error { return fresh(l.Argv, l.Action, l.Rule) }); err != nil {
+			return atLine(l.N, err)
 		}
-		sent++
 	}
 
-	return sent, nil
+	return nil
 }
 
-// sendLine は、1行の意図を記録し、AWS へ1回送り、結果を記録します。意図を記録できなければ送らない。応答の無い失敗と、
-// 送った後に結果を記録できないときは errResultUnknown。AWS がエラーを返せば、その code を結果に記録して errAWS。
-func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int) error {
+// resolveLine は、前の試行で意図だけが残った postcondition の行を、事後の読み取りで確かめます。承認した効果を達成した
+// と決められれば、送り直さずに解決を記録し、決められなければ errReplan です。
+func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, pending *intentRef, fresh func([]string, string, string) error) error {
+	g := guards[[2]string{l.Op.Service, l.Op.Operation}]
+	read := l.Preconditions[0]
+	if err := fresh(read.Argv, actionAllow, ""); err != nil {
+		return err
+	}
+	observed, err := observe(ctx, svc, read.Op)
+	if err != nil {
+		return err
+	}
+	if !g.done(observed, l.Op, pending.from, pending.to) {
+		return xerrors.Wrap(errReplan, "前の試行の結果が不明で、事後の状態から承認した効果の達成を確かめられません")
+	}
+	key, err := recordKey(recordResolution, m.Env, m.ExecutionID, k, l.N)
+	if err != nil {
+		return err
+	}
+
+	return lg.putJSON(ctx, key, resolutionRecord{
+		Attempt: k, Line: l.N, IntentAttempt: pending.attempt, Observed: observed.String(), Reads: 1,
+		Written: d.now().UTC().Format(time.RFC3339Nano),
+	})
+}
+
+// sendLine は、1行の意図を記録し、ready で照らし直してから AWS へ1回送り、結果を記録します。意図を記録できなければ
+// 送らない。照らし直しが落ちれば、送らなかったことを結果に記録して止まる。AWS が処理しなかったと決められる応答
+// （classify の Answered）だけを結果に記録し、ほかの失敗と、送った後に結果を記録できないときは errResultUnknown。
+func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, ready func() error) error {
 	intentKey, err := recordKey(recordIntent, m.Env, m.ExecutionID, k, l.N)
 	if err != nil {
 		return err
@@ -374,30 +443,45 @@ func sendLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, 
 		return err
 	}
 	if err := lg.putJSON(ctx, intentKey, intentRecord{Attempt: k, Line: l.N, Argv: l.Argv, Written: d.now().UTC().Format(time.RFC3339Nano)}); err != nil {
-		return xerrors.Wrapf(err, "行 %d の意図を記録できず、送りません", l.N)
+		return xerrors.Wrap(err, "意図を記録できず、送りません")
+	}
+	res := resultRecord{Attempt: k, Line: l.N, RequestIDs: []string{}}
+	if err := ready(); err != nil {
+		res.NotSent, res.Written = notSentReason(err), d.now().UTC().Format(time.RFC3339Nano)
+		if perr := lg.putJSON(ctx, resultKey, res); perr != nil {
+			return xerrors.Wrap(errRecord, "送らなかったことを記録できません")
+		}
+
+		return err
 	}
 
 	md, sendErr := send(ctx, svc, l.Op)
 	r := classify(sendErr, md)
 	if !r.Answered {
-		return xerrors.Wrapf(errResultUnknown, "行 %d: 応答がありません", l.N)
+		return xerrors.Wrap(errResultUnknown, "応答から AWS が処理したかを決められません")
 	}
-	res := resultRecord{Attempt: k, Line: l.N, Requests: 1, RequestIDs: []string{}, Written: d.now().UTC().Format(time.RFC3339Nano)}
+	res.Requests, res.Written = 1, d.now().UTC().Format(time.RFC3339Nano)
 	if r.RequestID != "" {
 		res.RequestIDs = []string{r.RequestID}
 	}
 	if sendErr != nil {
 		res.ErrorCode = r.Code
-		if res.ErrorCode == "" {
-			res.ErrorCode = "HTTP" + strconv.Itoa(r.Status)
-		}
 	}
 	if err := lg.putJSON(ctx, resultKey, res); err != nil {
-		return xerrors.Wrapf(errResultUnknown, "行 %d: 結果を記録できません: %v", l.N, err)
+		return xerrors.Wrap(errResultUnknown, "結果を記録できません")
 	}
 	if sendErr != nil {
-		return xerrors.Wrapf(awsError(errAWS, serviceID(l.Op.Service), camelName(l.Op.Operation), sendErr), "行 %d", l.N)
+		return awsError(errAWS, serviceID(l.Op.Service), camelName(l.Op.Operation), sendErr)
 	}
 
 	return nil
+}
+
+// notSentReason は、送る直前の照らし直しで送らなかった理由の語です。
+func notSentReason(err error) string {
+	if xerrors.Is(err, errManifestExpired) {
+		return "expired"
+	}
+
+	return "denied"
 }

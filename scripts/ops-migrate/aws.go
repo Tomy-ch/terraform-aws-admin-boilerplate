@@ -155,10 +155,10 @@ func oidcToken(ctx context.Context, d deps) (string, error) {
 func assumeRole(ctx context.Context, d deps, region, roleARN, executionID string) (session, error) {
 	role := roleARNPattern.FindStringSubmatch(roleARN)
 	if role == nil {
-		return session{}, xerrors.Wrapf(errUsage, "role の ARN %q の形が誤っています", roleARN)
+		return session{}, xerrors.Wrap(errUsage, "role の ARN の形が誤っています")
 	}
 	if !sessionNamePattern.MatchString(executionID) {
-		return session{}, xerrors.Wrapf(errUsage, "実行 ID %q は STS の session の名前の制約（2-64 文字）に合いません", executionID)
+		return session{}, xerrors.Wrap(errUsage, "実行 ID が STS の session の名前の制約（2-64 文字）に合いません")
 	}
 	token, err := oidcToken(ctx, d)
 	if err != nil {
@@ -194,8 +194,8 @@ func assumeRole(ctx context.Context, d deps, region, roleARN, executionID string
 	}, nil
 }
 
-// callResult は、1つの AWS の呼び出しの結果の、公開してよい部分です。Answered は AWS が HTTP の応答を返したかで、偽なら
-// 要求が届いたかを決められない。
+// callResult は、1つの AWS の呼び出しの結果の、公開してよい部分です。Answered は、AWS がその要求を処理しなかったと
+// 決められる応答（4xx の状態と、SDK が読めたサービスのエラーの code）か成功で、偽なら結果を決められない。
 type callResult struct {
 	Answered  bool
 	Status    int
@@ -203,7 +203,11 @@ type callResult struct {
 	RequestID string
 }
 
-// classify は、SDK の呼び出しの結果を分けます。err が nil なら応答の metadata から要求 ID を取る。
+// unknownCode は、SDK が応答の本体からエラーの code を読めなかったときに置く code です（smithy-go の awsjson・restjson1）。
+const unknownCode = "UnknownError"
+
+// classify は、SDK の呼び出しの結果を分けます。err が nil なら応答の metadata から要求 ID を取る。5xx、code の無い
+// エラー、本体を読めない応答（smithy.DeserializationError）、応答の無い失敗は、AWS が処理したかを決められない。
 func classify(err error, metadata middleware.Metadata) callResult {
 	if err == nil {
 		id, _ := awsmiddleware.GetRequestIDMetadata(metadata)
@@ -214,7 +218,6 @@ func classify(err error, metadata middleware.Metadata) callResult {
 	var r callResult
 	var status interface{ HTTPStatusCode() int }
 	if xerrors.As(err, &status) {
-		r.Answered = true
 		r.Status = status.HTTPStatusCode()
 	}
 	var reqID interface{ ServiceRequestID() string }
@@ -225,9 +228,19 @@ func classify(err error, metadata middleware.Metadata) callResult {
 	if xerrors.As(err, &api) {
 		r.Code = api.ErrorCode()
 	}
+	r.Answered = r.Code != "" && r.Code != unknownCode && r.Status >= 400 && r.Status < 500
 
 	return r
 }
+
+// diagError は、公開の出力へ出してよい publicdiag の1行を運ぶエラーです。
+type diagError struct {
+	line string
+	err  error
+}
+
+func (e diagError) Error() string { return e.line + ": " + e.err.Error() }
+func (e diagError) Unwrap() error { return e.err }
 
 // awsError は、AWS の呼び出しの失敗を sentinel で包みます。文には publicdiag の文法に当たる欄（サービス・操作・HTTP の
 // 状態・エラーの code）だけを入れ、AWS のエラーの文を入れない（ADR-0606 決定18）。
@@ -245,5 +258,5 @@ func awsError(sentinel error, service, operation string, err error) error {
 		publicdiag.Field{Name: "code", Value: r.Code},
 	)
 
-	return xerrors.Wrap(sentinel, line)
+	return diagError{line: line, err: sentinel}
 }

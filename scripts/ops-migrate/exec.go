@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"math"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -12,19 +13,48 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// 読み取りの観測の語彙。前提の期待（precondition.Expect）と事後の状態は、この字面で比べる。
+// 読み取りの観測の語彙。前提の期待（precondition.Expect）は observation.String の字面で比べる。
 const (
 	observedPresent = "present"
 	observedAbsent  = "absent"
-	keyStatePrefix  = "key-state="
 )
 
+// deletionTolerance は、鍵の削除の予約の事後の読み取りで、削除の日時を、承認した待ちの日数と送った時刻の窓から
+// 求めた範囲と比べるときの許容の幅です（AWS と機構の時計のずれと、日時の丸めを吸う）。
+const deletionTolerance = 5 * time.Minute
+
+// defaultPendingWindowDays は、KMS が待ちの日数を省いた ScheduleKeyDeletion に使う日数です。
+const defaultPendingWindowDays = 30
+
+// observation は、読み取り1回の観測です。KMS の鍵は KeyID・KeyState と、削除の予約があればその日時を持つ。
+type observation struct {
+	Present      bool
+	KeyID        string
+	KeyState     string
+	DeletionDate time.Time
+}
+
+// String は、前提の期待と比べる字面です。鍵は ID と状態を持ち、別の鍵への付け替えを前提の違いとして捉える。
+func (o observation) String() string {
+	switch {
+	case !o.Present:
+		return observedAbsent
+	case o.KeyID == "":
+		return observedPresent
+	case o.DeletionDate.IsZero():
+		return "key-id=" + o.KeyID + ";key-state=" + o.KeyState
+	}
+
+	return "key-id=" + o.KeyID + ";key-state=" + o.KeyState + ";deletion-date=" + o.DeletionDate.UTC().Format(time.RFC3339)
+}
+
 // writeGuard は、書き込みの操作ごとの、前提と事後の読み取りです（ADR-0606 決定5・14 の planner）。read は対象を読む
-// 読み取りの操作、ready は plan の時点の観測が書き込める状態か、done は書き込みを達成した後の観測です。
+// 読み取りの操作、ready は plan の時点の観測が書き込める状態か、done は、送った時刻が sentFrom から sentTo の間に
+// あるとき、観測が承認した効果を達成したと一意に決められるかです。
 type writeGuard struct {
 	read  func(args map[string]any) operation
-	ready func(observed string) bool
-	done  string
+	ready func(o observation) bool
+	done  func(o observation, op operation, sentFrom, sentTo time.Time) bool
 }
 
 var guards = map[[2]string]writeGuard{
@@ -32,54 +62,78 @@ var guards = map[[2]string]writeGuard{
 		read: func(a map[string]any) operation {
 			return operation{"kms", "describe-key", map[string]any{"key-id": a["key-id"]}}
 		},
-		ready: func(o string) bool { return o == keyStatePrefix+"Enabled" || o == keyStatePrefix+"Disabled" },
-		done:  keyStatePrefix + "PendingDeletion",
+		ready: func(o observation) bool { return o.Present && (o.KeyState == "Enabled" || o.KeyState == "Disabled") },
+		done: func(o observation, op operation, sentFrom, sentTo time.Time) bool {
+			days := int32(defaultPendingWindowDays)
+			if v, ok := op.Args["pending-window-in-days"]; ok {
+				n, err := argInt32(v)
+				if err != nil {
+					return false
+				}
+				days = n
+			}
+			window := time.Duration(days) * 24 * time.Hour
+			earliest, latest := sentFrom.Add(window-deletionTolerance), sentTo.Add(window+deletionTolerance)
+
+			return o.Present && o.KeyState == "PendingDeletion" && !o.DeletionDate.IsZero() &&
+				!o.DeletionDate.Before(earliest) && !o.DeletionDate.After(latest)
+		},
 	},
 	{"kms", "delete-alias"}: {
 		read: func(a map[string]any) operation {
 			return operation{"kms", "describe-key", map[string]any{"key-id": a["alias-name"]}}
 		},
-		ready: func(o string) bool { return o != observedAbsent },
-		done:  observedAbsent,
+		ready: func(o observation) bool { return o.Present && o.KeyID != "" },
+		done:  func(o observation, _ operation, _, _ time.Time) bool { return !o.Present },
 	},
 	{"sns", "delete-topic"}: {
 		read: func(a map[string]any) operation {
 			return operation{"sns", "get-topic-attributes", map[string]any{"topic-arn": a["topic-arn"]}}
 		},
-		ready: func(o string) bool { return o == observedPresent },
-		done:  observedAbsent,
+		ready: func(o observation) bool { return o.Present },
+		done:  func(o observation, _ operation, _, _ time.Time) bool { return !o.Present },
 	},
 }
 
-// observe は、読み取りの操作を1回送り、観測を返します。対象が無いことを AWS が返せば observedAbsent で、ほかの失敗は
-// errAWS です。
-func observe(ctx context.Context, svc services, op operation) (string, error) {
+// observe は、読み取りの操作を1回送り、観測を返します。対象が無いことを AWS が 4xx の code で返せば Present が偽で、
+// ほかの失敗は errAWS です。
+func observe(ctx context.Context, svc services, op operation) (observation, error) {
+	notFound := func(err error, code string) bool {
+		r := classify(err, middleware.Metadata{})
+
+		return r.Answered && r.Code == code
+	}
 	switch [2]string{op.Service, op.Operation} {
 	case [2]string{"kms", "describe-key"}:
 		out, err := svc.kms.DescribeKey(ctx, &kms.DescribeKeyInput{KeyId: argString(op, "key-id")})
 		switch {
-		case err == nil && out.KeyMetadata != nil:
-			return keyStatePrefix + string(out.KeyMetadata.KeyState), nil
+		case err == nil && out.KeyMetadata != nil && aws.ToString(out.KeyMetadata.KeyId) != "":
+			o := observation{Present: true, KeyID: aws.ToString(out.KeyMetadata.KeyId), KeyState: string(out.KeyMetadata.KeyState)}
+			if out.KeyMetadata.DeletionDate != nil {
+				o.DeletionDate = *out.KeyMetadata.DeletionDate
+			}
+
+			return o, nil
 		case err == nil:
-			return "", xerrors.Wrap(errAWS, "DescribeKey の応答に鍵がありません")
-		case classify(err, middleware.Metadata{}).Code == "NotFoundException":
-			return observedAbsent, nil
+			return observation{}, xerrors.Wrap(errAWS, "DescribeKey の応答に鍵の ID がありません")
+		case notFound(err, "NotFoundException"):
+			return observation{}, nil
 		}
 
-		return "", awsError(errAWS, "KMS", "DescribeKey", err)
+		return observation{}, awsError(errAWS, "KMS", "DescribeKey", err)
 	case [2]string{"sns", "get-topic-attributes"}:
 		_, err := svc.sns.GetTopicAttributes(ctx, &sns.GetTopicAttributesInput{TopicArn: argString(op, "topic-arn")})
 		switch {
 		case err == nil:
-			return observedPresent, nil
-		case classify(err, middleware.Metadata{}).Code == "NotFound":
-			return observedAbsent, nil
+			return observation{Present: true}, nil
+		case notFound(err, "NotFound"):
+			return observation{}, nil
 		}
 
-		return "", awsError(errAWS, "SNS", "GetTopicAttributes", err)
+		return observation{}, awsError(errAWS, "SNS", "GetTopicAttributes", err)
 	}
 
-	return "", xerrors.Wrapf(errUnknownOp, "読み取りを送れない操作です: %s %s", op.Service, op.Operation)
+	return observation{}, xerrors.Wrap(errUnknownOp, "読み取りを送れない操作です")
 }
 
 // send は、書き込みの操作を1回送ります（再試行しない）。err は SDK のエラーをそのまま返し、呼び手が classify で分ける。
@@ -117,7 +171,7 @@ func send(ctx context.Context, svc services, op operation) (middleware.Metadata,
 		return out.ResultMetadata, nil
 	}
 
-	return middleware.Metadata{}, xerrors.Wrapf(errUnknownOp, "書き込みを送れない操作です: %s %s", op.Service, op.Operation)
+	return middleware.Metadata{}, xerrors.Wrap(errUnknownOp, "書き込みを送れない操作です")
 }
 
 // argString は、文字列の引数を返します。無いか文字列でなければ nil で、SDK が必須の欠けとして送る前に拒む。

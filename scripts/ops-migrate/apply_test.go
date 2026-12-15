@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 func Test_runApply(t *testing.T) {
@@ -30,7 +33,7 @@ func Test_runApply(t *testing.T) {
 		digest, version := w.plan(t)
 		out, err := apply(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
-		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n試行 1: 送った行 2 / 2\n", out)
+		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n", out, "公開の出力は行の要約だけ")
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
 		assert.Equal(t, []string{
@@ -179,14 +182,41 @@ func Test_runApply(t *testing.T) {
 		assert.Empty(t, w.sns.sends, "後続を止める")
 
 		w.ledger.failPut = nil
-		out, err := apply(t, w, w.applyFlags(digest, version))
+		_, err = apply(t, w, w.applyFlags(digest, version))
 		require.NoError(t, err)
-		assert.Contains(t, out, "試行 2: 送った行 1 / 2")
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends, "副作用を重ねない")
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
-		var res resultRecord
-		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-2/line-1/result.json"), &res))
-		assert.Equal(t, resolvedByPost, res.Resolution)
+		var res resolutionRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-2/line-1/resolution.json"), &res))
+		assert.Equal(t, resolutionRecord{Attempt: 2, Line: 1, IntentAttempt: 1, Observed: "key-id=k1;key-state=PendingDeletion;deletion-date=2026-12-22T00:00:00Z", Reads: 1, Written: "2026-12-15T00:00:00Z"}, res)
+
+		w.advance(2 * time.Hour)
+		_, err = apply(t, w, w.applyFlags(digest, version))
+		require.NoError(t, err, "解決を記録した履歴を、次の起動も読める")
+		assert.Len(t, w.kms.sends, 1)
+		assert.Len(t, w.sns.sends, 1)
+	})
+
+	t.Run("-run-id がこの run でなければ、何も読まずに errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.plan(t)
+		w.env["GITHUB_RUN_ID"] = "999"
+		_, err := apply(t, w, w.applyFlags(digest, version))
+		require.ErrorIs(t, err, errNotApproved)
+		assert.Empty(t, w.sts.calls[1:], "apply の role を引き受けない")
+	})
+
+	t.Run("5xx の応答は結果不明で、結果を記録しない", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.plan(t)
+		w.kms.sendErr = apiErr{code: "KMSInternalException", status: 500}
+		_, err := apply(t, w, w.applyFlags(digest, version))
+		require.ErrorIs(t, err, errResultUnknown)
+		assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/result.json")
 	})
 
 	t.Run("AWS がエラーを返した行は結果を記録して止まり、その manifest の再開は何も送らない", func(t *testing.T) {
@@ -248,30 +278,66 @@ func Test_runApply(t *testing.T) {
 func Test_githubAPI(t *testing.T) {
 	t.Parallel()
 
-	t.Run("GITHUB_API_URL が無ければ api.github.com を根にする", func(t *testing.T) {
+	t.Run("根は環境によらず api.github.com", func(t *testing.T) {
 		t.Parallel()
 
-		d := newWorld(t).deps()
-		d.getenv = func(k string) string { return map[string]string{"GITHUB_TOKEN": "x"}[k] }
-		api, err := githubAPI(d, testRepo)
+		w := newWorld(t)
+		w.env["GITHUB_API_URL"] = "https://evil.example"
+		api, err := githubAPI(w.deps(), testRepo)
 		require.NoError(t, err)
 		assert.Equal(t, "https://api.github.com/repos/o/r", api.Base)
 	})
 
-	for name, env := range map[string]map[string]string{
-		"GITHUB_TOKEN が無い":           {"GITHUB_API_URL": "https://api.github.example"},
-		"GITHUB_API_URL が https でない": {"GITHUB_API_URL": "http://api.github.example", "GITHUB_TOKEN": "x"},
-		"GITHUB_API_URL が利用者を含む":     {"GITHUB_API_URL": "https://u@api.github.example", "GITHUB_TOKEN": "x"},
-	} {
-		t.Run(name+"なら errUsage", func(t *testing.T) {
-			t.Parallel()
+	t.Run("GITHUB_TOKEN が無ければ errUsage", func(t *testing.T) {
+		t.Parallel()
 
-			d := newWorld(t).deps()
-			d.getenv = func(k string) string { return env[k] }
-			_, err := githubAPI(d, testRepo)
-			require.ErrorIs(t, err, errUsage)
-		})
-	}
+		w := newWorld(t)
+		delete(w.env, "GITHUB_TOKEN")
+		_, err := githubAPI(w.deps(), testRepo)
+		require.ErrorIs(t, err, errUsage)
+	})
+
+	t.Run("ほかの origin への redirect を辿らず、token をそこへ送らない", func(t *testing.T) {
+		t.Parallel()
+
+		var hosts []string
+		d := newWorld(t).deps()
+		d.http = &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
+			hosts = append(hosts, r.URL.Host+" "+r.Header.Get("Authorization"))
+			resp := jsonResponse(http.StatusFound, ``)
+			resp.Header.Set("Location", "https://evil.example/x")
+
+			return resp, nil
+		})}
+		api, err := githubAPI(d, testRepo)
+		require.NoError(t, err)
+		_, err = runApprover(api, "7", "sandbox-ops-apply")
+		require.ErrorIs(t, err, errGitHub)
+		assert.Equal(t, []string{"api.github.com Bearer gh-x"}, hosts)
+	})
+
+	t.Run("同じ origin の redirect は辿る", func(t *testing.T) {
+		t.Parallel()
+
+		n := 0
+		d := newWorld(t).deps()
+		d.http = &http.Client{Transport: roundTrip(func(*http.Request) (*http.Response, error) {
+			n++
+			if n == 1 {
+				resp := jsonResponse(http.StatusMovedPermanently, ``)
+				resp.Header.Set("Location", "https://api.github.com/repos/o/r/actions/runs/8/approvals")
+
+				return resp, nil
+			}
+
+			return jsonResponse(http.StatusOK, `[{"state":"approved","environments":[{"name":"sandbox-ops-apply"}],"user":{"login":"owner"}}]`), nil
+		})}
+		api, err := githubAPI(d, testRepo)
+		require.NoError(t, err)
+		got, err := runApprover(api, "7", "sandbox-ops-apply")
+		require.NoError(t, err)
+		assert.Equal(t, "owner", got)
+	})
 }
 
 func Test_checkManifest(t *testing.T) {
@@ -482,178 +548,358 @@ func Test_nextAttempt(t *testing.T) {
 func Test_lineHistory(t *testing.T) {
 	t.Parallel()
 
-	a := func(intents []int, results map[int]string) attemptLog {
-		l := attemptLog{Intents: map[int]intentRecord{}, Results: map[int]resultRecord{}}
-		for _, n := range intents {
-			l.Intents[n] = intentRecord{Line: n}
+	a := func(k int, intents []int, results map[int]resultRecord, resolutions []int) attemptLog {
+		l := attemptLog{
+			Start:   attemptStartRecord{Attempt: k, CredentialExpiry: "2026-12-15T01:00:00Z"},
+			Intents: map[int]intentRecord{}, Results: map[int]resultRecord{}, Resolutions: map[int]resolutionRecord{},
 		}
-		for n, code := range results {
-			l.Results[n] = resultRecord{Line: n, ErrorCode: code}
+		for _, n := range intents {
+			l.Intents[n] = intentRecord{Line: n, Written: "2026-12-15T00:10:00Z"}
+		}
+		for n, r := range results {
+			l.Results[n] = r
+		}
+		for _, n := range resolutions {
+			l.Resolutions[n] = resolutionRecord{Line: n}
 		}
 
 		return l
 	}
+	ended := a(1, []int{1}, nil, nil)
+	ended.End = &attemptEndRecord{Ended: "2026-12-15T00:20:00Z"}
+	at := func(s string) time.Time { v, _ := time.Parse(time.RFC3339, s); return v }
 
 	for name, c := range map[string]struct {
-		hist                  []attemptLog
-		done, failed, pending bool
+		hist []attemptLog
+		want priorLine
 	}{
-		"記録の無い行":              {nil, false, false, false},
-		"意図だけの行は pending":     {[]attemptLog{a([]int{1}, nil)}, false, false, true},
-		"結果の在る行は done":        {[]attemptLog{a([]int{1}, map[int]string{1: ""})}, true, false, false},
-		"後の試行で結果を得た行は done":   {[]attemptLog{a([]int{1}, nil), a([]int{1}, map[int]string{1: ""})}, true, false, false},
-		"AWS のエラーの結果は failed": {[]attemptLog{a([]int{1}, map[int]string{1: "X"})}, true, true, false},
+		"記録の無い行": {nil, priorLine{}},
+		"意図だけの行は、意図の時刻から失効までの窓": {[]attemptLog{a(1, []int{1}, nil, nil)}, priorLine{pending: &intentRef{attempt: 1, from: at("2026-12-15T00:10:00Z"), to: at("2026-12-15T01:00:00Z")}}},
+		"終了した試行の意図の窓は終了まで":      {[]attemptLog{ended}, priorLine{pending: &intentRef{attempt: 1, from: at("2026-12-15T00:10:00Z"), to: at("2026-12-15T00:20:00Z")}}},
+		"後の試行の意図が最後の意図":         {[]attemptLog{a(1, []int{1}, nil, nil), a(2, []int{1}, nil, nil)}, priorLine{pending: &intentRef{attempt: 2, from: at("2026-12-15T00:10:00Z"), to: at("2026-12-15T01:00:00Z")}}},
+		"結果の在る行は done":          {[]attemptLog{a(1, []int{1}, map[int]resultRecord{1: {}}, nil)}, priorLine{done: true}},
+		"解決の在る行は done":          {[]attemptLog{a(1, []int{1}, nil, nil), a(2, nil, nil, []int{1})}, priorLine{done: true}},
+		"AWS のエラーの結果は failed":   {[]attemptLog{a(1, []int{1}, map[int]resultRecord{1: {ErrorCode: "X"}}, nil)}, priorLine{done: true, failed: true}},
+		"送らなかった結果は failed":      {[]attemptLog{a(1, []int{1}, map[int]resultRecord{1: {NotSent: "expired"}}, nil)}, priorLine{done: true, failed: true}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			done, failed, pending := lineHistory(c.hist, 1)
-			assert.Equal(t, [3]bool{c.done, c.failed, c.pending}, [3]bool{done, failed, pending})
+			got, err := lineHistory(c.hist, 1)
+			require.NoError(t, err)
+			assert.Equal(t, c.want, got)
 		})
 	}
+
+	t.Run("意図の時刻を読めなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		h := a(1, nil, nil, nil)
+		h.Intents[1] = intentRecord{Written: "x"}
+		_, err := lineHistory([]attemptLog{h}, 1)
+		require.ErrorIs(t, err, errRecord)
+	})
+
+	t.Run("試行の終わりの時刻を読めなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		h := a(1, []int{1}, nil, nil)
+		h.End = &attemptEndRecord{Ended: "x"}
+		_, err := lineHistory([]attemptLog{h}, 1)
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+// applySetup は、plan を走らせた場と、その manifest・記録・制御ファイルのルールです。
+func applySetup(t *testing.T) (*world, manifest, ledger, []compiledRule) {
+	t.Helper()
+
+	w := newWorld(t)
+	w.plan(t)
+	ctl, err := loadControl(w.dir, "control.json", testNow)
+	require.NoError(t, err)
+
+	return w, w.manifest(t), ledger{api: w.ledger, bucket: testBucket}, ctl.rules
+}
+
+// pendingAt は、試行 1 で行 n の意図だけが残った履歴です。
+func pendingAt(n int) []attemptLog {
+	return []attemptLog{{
+		Start:   attemptStartRecord{Attempt: 1, CredentialExpiry: "2026-12-15T01:00:00Z"},
+		Intents: map[int]intentRecord{n: {Line: n, Written: "2026-12-15T00:00:00Z"}}, Results: map[int]resultRecord{}, Resolutions: map[int]resolutionRecord{},
+	}}
 }
 
 func Test_applyLines(t *testing.T) {
 	t.Parallel()
 
-	setup := func(t *testing.T) (*world, manifest, ledger) {
-		t.Helper()
-		w := newWorld(t)
-		w.plan(t)
-
-		return w, w.manifest(t), ledger{api: w.ledger, bucket: testBucket}
-	}
 	svc := func(w *world) services { return services{kms: w.kms, sns: w.sns} }
-	pendingAt := func(n int) []attemptLog {
-		return []attemptLog{{Intents: map[int]intentRecord{n: {Line: n}}, Results: map[int]resultRecord{}}}
-	}
 
 	t.Run("前提が plan の時点から変われば、その行を送らずに errPrecondition", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
+		w, m, lg, rules := applySetup(t)
 		w.kms.states["k1"] = "Disabled"
-		sent, err := applyLines(context.Background(), w.deps(), svc(w), lg, m, nil, 1)
+		err := applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1)
 		require.ErrorIs(t, err, errPrecondition)
-		assert.Zero(t, sent)
 		assert.Empty(t, w.kms.sends)
 	})
 
-	t.Run("書き込みの直前に失効を評価し、失効していれば送らない", func(t *testing.T) {
+	t.Run("alias の付け先の鍵が plan の時点から変われば、alias を消さない", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
+		w := newWorld(t)
+		w.write(t, "migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["kms","delete-alias","--alias-name","alias/a"]]}`)
+		w.plan(t)
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		w.kms.targets["alias/a"] = "k9"
+		err = applyLines(context.Background(), w.deps(), svc(w), ledger{api: w.ledger, bucket: testBucket}, ctl.rules, w.manifest(t), nil, 1)
+		require.ErrorIs(t, err, errPrecondition)
+		assert.Empty(t, w.kms.sends)
+	})
+
+	t.Run("行の前に失効していれば、読みも送りもしない", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, rules := applySetup(t)
 		w.advance(manifestTTL)
-		_, err := applyLines(context.Background(), w.deps(), svc(w), lg, m, nil, 1)
+		err := applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1)
+		require.ErrorIs(t, err, errManifestExpired)
+		assert.Zero(t, w.kms.reads-1, "plan の1回の読み取りのほかに読まない")
+		assert.Empty(t, w.kms.sends)
+	})
+
+	t.Run("前提を読み意図を記録する間に失効すれば、送らずに送らなかったことを記録する", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, rules := applySetup(t)
+		w.ledger.failPut = func(key string) error {
+			if strings.HasSuffix(key, "line-1/intent.json") {
+				w.advance(manifestTTL)
+			}
+
+			return nil
+		}
+		err := applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1)
 		require.ErrorIs(t, err, errManifestExpired)
 		assert.Empty(t, w.kms.sends)
+		var res resultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/result.json"), &res))
+		assert.Equal(t, "expired", res.NotSent)
+		assert.Zero(t, res.Requests)
 	})
 
-	t.Run("意図を記録できなければ送らない", func(t *testing.T) {
+	t.Run("行の途中で制御ファイルのルールが期限を過ぎれば、後続の行を読まずに errDenied", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
-		w.ledger.failPut = func(string) error { return apiErr{code: "AccessDenied", status: 403} }
-		_, err := applyLines(context.Background(), w.deps(), svc(w), lg, m, nil, 1)
-		require.ErrorIs(t, err, errRecord)
-		assert.Empty(t, w.kms.sends)
+		w := newWorld(t)
+		w.write(t, "control.json", strings.Replace(testControl, `"phase":"apply","reason":"topic を消す"}`, `"phase":"apply","reason":"topic を消す","expires":"2026-12-15T00:30:00Z"}`, 1))
+		w.plan(t)
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		w.ledger.failPut = func(key string) error {
+			if strings.HasSuffix(key, "line-1/result.json") {
+				w.advance(30 * time.Minute)
+			}
+
+			return nil
+		}
+		err = applyLines(context.Background(), w.deps(), svc(w), ledger{api: w.ledger, bucket: testBucket}, ctl.rules, w.manifest(t), nil, 1)
+		require.ErrorIs(t, err, errDenied)
+		assert.Len(t, w.kms.sends, 1)
+		assert.Empty(t, w.sns.sends)
 	})
 
 	t.Run("replan の型の意図だけの行は、送らずに errReplan", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
+		w, m, lg, rules := applySetup(t)
 		m.Lines[0].Resume = resumeReplan
-		_, err := applyLines(context.Background(), w.deps(), svc(w), lg, m, pendingAt(1), 2)
-		require.ErrorIs(t, err, errReplan)
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, pendingAt(1), 2), errReplan)
 		assert.Empty(t, w.kms.sends)
 	})
 
 	t.Run("token の型の意図だけの行は、前提を読み直さずに同じ要求を送り直す", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
+		w, m, lg, rules := applySetup(t)
 		m.Lines[0].Resume = resumeToken
 		w.kms.states["k1"] = "Disabled"
-		sent, err := applyLines(context.Background(), w.deps(), svc(w), lg, m, pendingAt(1), 2)
-		require.NoError(t, err)
-		assert.Equal(t, 2, sent)
+		require.NoError(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, pendingAt(1), 2))
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 	})
 
-	t.Run("postcondition の型の意図だけの行は、事後の状態なら送らずに結果を記録する", func(t *testing.T) {
+	t.Run("前の試行の AWS のエラーの行が在れば、何も送らずに errManifestEnded", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
-		w.kms.states["k1"] = "PendingDeletion"
-		sent, err := applyLines(context.Background(), w.deps(), svc(w), lg, m, pendingAt(1), 2)
-		require.NoError(t, err)
-		assert.Equal(t, 1, sent)
+		w, m, lg, rules := applySetup(t)
+		h := pendingAt(1)
+		h[0].Results[1] = resultRecord{ErrorCode: "X"}
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, h, 2), errManifestEnded)
 		assert.Empty(t, w.kms.sends)
-		assert.Contains(t, w.ledger.keys(), "sandbox/e-1/attempt-2/line-1/result.json")
-		assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-2/line-1/intent.json")
-	})
-
-	t.Run("postcondition の事後の読み取りが失敗すれば errAWS", func(t *testing.T) {
-		t.Parallel()
-
-		w, m, lg := setup(t)
-		_, err := applyLines(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, lg, m, pendingAt(1), 2)
-		require.ErrorIs(t, err, errAWS)
 	})
 
 	t.Run("失効の時刻を読めない manifest は errManifest", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
+		w, m, lg, rules := applySetup(t)
 		m.Expires = "x"
-		_, err := applyLines(context.Background(), w.deps(), svc(w), lg, m, nil, 1)
-		require.ErrorIs(t, err, errManifest)
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, nil, 1), errManifest)
+	})
+
+	t.Run("履歴の意図の時刻を読めなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, rules := applySetup(t)
+		h := pendingAt(1)
+		h[0].Intents[1] = intentRecord{Written: "x"}
+		require.ErrorIs(t, applyLines(context.Background(), w.deps(), svc(w), lg, rules, m, h, 2), errRecord)
+	})
+}
+
+func Test_resolveLine(t *testing.T) {
+	t.Parallel()
+
+	fresh := func([]string, string, string) error { return nil }
+	sent := &intentRef{attempt: 1, from: testNow, to: testNow.Add(time.Hour)}
+
+	t.Run("承認した待ちの日数の削除の予約なら、送り直さずに解決を記録する", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		w.kms.states["k1"] = "PendingDeletion"
+		w.kms.deletions = map[string]time.Time{"k1": testNow.Add(7*24*time.Hour + 30*time.Minute)}
+		require.NoError(t, resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh))
+		assert.Empty(t, w.kms.sends)
+		assert.Contains(t, w.ledger.keys(), "sandbox/e-1/attempt-2/line-1/resolution.json")
+	})
+
+	for name, at := range map[string]time.Time{
+		"窓の始まりから許容の幅を引いた瞬間": testNow.Add(7*24*time.Hour - deletionTolerance),
+		"窓の終わりに許容の幅を足した瞬間":  testNow.Add(time.Hour + 7*24*time.Hour + deletionTolerance),
+	} {
+		t.Run("削除の日時が"+name+"なら達成とする", func(t *testing.T) {
+			t.Parallel()
+
+			w, m, lg, _ := applySetup(t)
+			w.kms.states["k1"] = "PendingDeletion"
+			w.kms.deletions = map[string]time.Time{"k1": at}
+			require.NoError(t, resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh))
+		})
+	}
+
+	for name, c := range map[string]struct {
+		state string
+		at    time.Time
+	}{
+		"違う待ちの日数（30日）の削除の予約":       {"PendingDeletion", testNow.Add(30 * 24 * time.Hour)},
+		"窓の始まりの許容の幅の1ナノ秒前":         {"PendingDeletion", testNow.Add(7*24*time.Hour - deletionTolerance - time.Nanosecond)},
+		"窓の終わりの許容の幅の1ナノ秒後":         {"PendingDeletion", testNow.Add(time.Hour + 7*24*time.Hour + deletionTolerance + time.Nanosecond)},
+		"削除の予約の無い鍵":                {"Enabled", time.Time{}},
+		"削除の日時の無い PendingDeletion": {"PendingDeletion", time.Time{}},
+	} {
+		t.Run(name+"は、送らずに errReplan", func(t *testing.T) {
+			t.Parallel()
+
+			w, m, lg, _ := applySetup(t)
+			w.kms.states["k1"] = c.state
+			if !c.at.IsZero() {
+				w.kms.deletions = map[string]time.Time{"k1": c.at}
+			}
+			err := resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh)
+			require.ErrorIs(t, err, errReplan)
+			assert.Empty(t, w.kms.sends)
+			assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-2/line-1/resolution.json")
+		})
+	}
+
+	t.Run("事後の読み取りが照らし直しで許されなければ、読まない", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		reads := w.kms.reads
+		err := resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, func([]string, string, string) error { return errDenied })
+		require.ErrorIs(t, err, errDenied)
+		assert.Equal(t, reads, w.kms.reads)
+	})
+
+	t.Run("事後の読み取りが失敗すれば errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		err := resolveLine(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, lg, m, m.Lines[0], 2, sent, fresh)
+		require.ErrorIs(t, err, errAWS)
 	})
 }
 
 func Test_sendLine(t *testing.T) {
 	t.Parallel()
 
-	setup := func(t *testing.T) (*world, manifest, ledger) {
-		t.Helper()
-		w := newWorld(t)
-		w.plan(t)
+	ok := func() error { return nil }
 
-		return w, w.manifest(t), ledger{api: w.ledger, bucket: testBucket}
+	for name, sendErr := range map[string]error{
+		"応答の無い失敗":        errNoResponse,
+		"5xx":            apiErr{code: "KMSInternalException", status: 500},
+		"code の無い 4xx":   apiErr{status: 400},
+		"code を読めない 4xx": apiErr{code: unknownCode, status: 400},
+	} {
+		t.Run(name+"は、結果を記録せずに errResultUnknown", func(t *testing.T) {
+			t.Parallel()
+
+			w, m, lg, _ := applySetup(t)
+			w.kms.sendErr = sendErr
+			err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, ok)
+			require.ErrorIs(t, err, errResultUnknown)
+			assert.Contains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/intent.json")
+			assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/result.json")
+		})
 	}
-
-	t.Run("応答の無い失敗は結果を記録せずに errResultUnknown", func(t *testing.T) {
-		t.Parallel()
-
-		w, m, lg := setup(t)
-		w.kms.sendErr = errNoResponse
-		err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1)
-		require.ErrorIs(t, err, errResultUnknown)
-		assert.Contains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/intent.json")
-		assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/result.json")
-	})
-
-	t.Run("code の無い AWS のエラーは HTTP の状態を code として記録する", func(t *testing.T) {
-		t.Parallel()
-
-		w, m, lg := setup(t)
-		w.kms.sendErr = apiErr{status: 503}
-		err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1)
-		require.ErrorIs(t, err, errAWS)
-		var res resultRecord
-		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/result.json"), &res))
-		assert.Equal(t, "HTTP503", res.ErrorCode)
-		assert.Equal(t, []string{}, res.RequestIDs)
-	})
 
 	t.Run("意図の key が既に在れば送らない", func(t *testing.T) {
 		t.Parallel()
 
-		w, m, lg := setup(t)
+		w, m, lg, _ := applySetup(t)
 		_, err := lg.put(context.Background(), "sandbox/e-1/attempt-1/line-1/intent.json", []byte(`{}`))
 		require.NoError(t, err)
-		require.ErrorIs(t, sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1), errRecordExists)
+		require.ErrorIs(t, sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, ok), errRecordExists)
 		assert.Empty(t, w.kms.sends)
+	})
+
+	t.Run("照らし直しが落ちれば、送らずに理由を記録してその誤りを返す", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		err := sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, func() error { return xerrors.Wrap(errDenied, "x") })
+		require.ErrorIs(t, err, errDenied)
+		assert.Empty(t, w.kms.sends)
+		var res resultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/result.json"), &res))
+		assert.Equal(t, resultRecord{Attempt: 1, Line: 1, RequestIDs: []string{}, NotSent: "denied", Written: "2026-12-15T00:00:00Z"}, res)
+	})
+
+	t.Run("送らなかったことを記録できなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		w.ledger.failPut = func(key string) error {
+			if strings.HasSuffix(key, "result.json") {
+				return apiErr{code: "AccessDenied", status: 403}
+			}
+
+			return nil
+		}
+		require.ErrorIs(t, sendLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, func() error { return errManifestExpired }), errRecord)
+	})
+}
+
+func Test_notSentReason(t *testing.T) {
+	t.Parallel()
+
+	t.Run("失効は expired、ほかは denied", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "expired", notSentReason(xerrors.Wrap(errManifestExpired, "x")))
+		assert.Equal(t, "denied", notSentReason(xerrors.Wrap(errDenied, "x")))
 	})
 }

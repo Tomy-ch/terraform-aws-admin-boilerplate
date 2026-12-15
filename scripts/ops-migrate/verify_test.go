@@ -282,15 +282,25 @@ func Test_verify(t *testing.T) {
 		assert.Empty(t, got.Unapproved)
 	})
 
-	t.Run("apply の session の manifest の読み取りは、承認行の無い要求にしない", func(t *testing.T) {
+	t.Run("apply の session の manifest の読み取りは、その試行に許した回数までだけ承認行の無い要求にしない", func(t *testing.T) {
 		t.Parallel()
 
 		in := verifyIn(t, []sentLine{sent(1, 1, delArgv, "r1")},
-			ev("e1", "AK1", in1, "r1", delArgv), ev("read", "AK1", in1, "r2", readArgv), ev("other", "AK1", in1, "r3", []string{"kms", "describe-key", "--key-id", "k"}),
+			ev("e1", "AK1", in1, "r1", delArgv), ev("read", "AK1", in1, "r2", readArgv), ev("again", "AK1", in1, "r4", readArgv),
+			ev("other", "AK1", in1, "r3", []string{"kms", "describe-key", "--key-id", "k"}), ev("later", "AK2", in2, "r5", readArgv),
 		)
-		in.Reads = [][]string{readArgv}
+		in.Reads = []allowedRead{{Attempt: 1, Argv: readArgv, Count: 1}}
 		got := verify(in)
-		assert.Equal(t, []string{"other"}, got.Unapproved)
+		assert.Equal(t, []string{"again", "other", "later"}, got.Unapproved)
+	})
+
+	t.Run("同じ EventID は窓で選んだ後に1つに数え、窓の外の先の event が窓の中の event を消さない", func(t *testing.T) {
+		t.Parallel()
+
+		got := verify(verifyIn(t, []sentLine{sent(1, 1, delArgv, "r1")},
+			ev("e1", "AK1", attempt1.Start.Add(-time.Hour), "r1", delArgv), ev("e1", "AK1", in1, "r1", delArgv),
+		))
+		assert.Equal(t, []lineVerdict{{1, 1, stateMatched, []string{"e1"}}}, got.Lines)
 	})
 
 	t.Run("plan の session の event は、manifest の読み取りでも plan の段のルールで照らす", func(t *testing.T) {
@@ -298,7 +308,7 @@ func Test_verify(t *testing.T) {
 
 		other := []string{"kms", "describe-key", "--key-id", "k"}
 		in := verifyIn(t, nil, ev("p", "AKPLAN", planSession.Start, "r1", other))
-		in.Reads = [][]string{other}
+		in.Reads = []allowedRead{{Attempt: 0, Argv: other, Count: 1}}
 		assert.Equal(t, []string{"p"}, verify(in).Unapproved)
 	})
 
@@ -389,21 +399,26 @@ func Test_targetOf(t *testing.T) {
 func Test_sessionOf(t *testing.T) {
 	t.Parallel()
 
-	sessions := []trailSession{planSession, attempt1, attempt2}
+	fractional := trailSession{Phase: phaseApply, Attempt: 3, AccessKeyID: "AKF", Start: testNow.Add(5*time.Hour + 300*time.Millisecond), End: testNow.Add(6*time.Hour + 300*time.Millisecond)}
+	sessions := []trailSession{planSession, attempt1, attempt2, fractional}
 	for name, c := range map[string]struct {
 		key     string
 		at      time.Time
 		want    trailSession
 		matched bool
 	}{
-		"開始の瞬間は窓の中":             {"AK2", attempt2.Start, attempt2, true},
-		"開始の1ナノ秒前は窓の外":          {"AK2", attempt2.Start.Add(-time.Nanosecond), trailSession{}, false},
-		"終了の瞬間は窓の中":             {"AK2", attempt2.End, attempt2, true},
-		"終了の1ナノ秒後は窓の外":          {"AK2", attempt2.End.Add(time.Nanosecond), trailSession{}, false},
-		"終了の無い試行は失効の瞬間まで窓の中":    {"AK1", attempt1.CredentialExpiry, attempt1, true},
-		"終了の無い試行の失効の1ナノ秒後は窓の外":  {"AK1", attempt1.CredentialExpiry.Add(time.Nanosecond), trailSession{}, false},
-		"記録の無い access key":      {"AKX", attempt2.Start, trailSession{}, false},
-		"窓の中でも別の session の key": {"AK1", attempt2.Start, trailSession{}, false},
+		"開始の瞬間は窓の中":                {"AK2", attempt2.Start, attempt2, true},
+		"開始の1ナノ秒前は窓の外":             {"AK2", attempt2.Start.Add(-time.Nanosecond), trailSession{}, false},
+		"終了の瞬間は窓の中":                {"AK2", attempt2.End, attempt2, true},
+		"終了の1ナノ秒後は窓の外":             {"AK2", attempt2.End.Add(time.Nanosecond), trailSession{}, false},
+		"終了の無い試行は失効の瞬間まで窓の中":       {"AK1", attempt1.CredentialExpiry, attempt1, true},
+		"終了の無い試行の失効の1ナノ秒後は窓の外":     {"AK1", attempt1.CredentialExpiry.Add(time.Nanosecond), trailSession{}, false},
+		"記録の無い access key":         {"AKX", attempt2.Start, trailSession{}, false},
+		"端数の在る開始と同じ秒の event は窓の中":  {"AKF", testNow.Add(5 * time.Hour), fractional, true},
+		"端数の在る開始の前の秒の event は窓の外":  {"AKF", testNow.Add(5*time.Hour - time.Second), trailSession{}, false},
+		"端数の在る終わりの次の秒の境は窓の中":       {"AKF", testNow.Add(6*time.Hour + time.Second), fractional, true},
+		"端数の在る終わりの次の秒の境の1ナノ秒後は窓の外": {"AKF", testNow.Add(6*time.Hour + time.Second + time.Nanosecond), trailSession{}, false},
+		"窓の中でも別の session の key":    {"AK1", attempt2.Start, trailSession{}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

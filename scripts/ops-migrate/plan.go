@@ -49,17 +49,17 @@ type planFlags struct {
 func (f commonFlags) validate() error {
 	switch {
 	case !recordEnvPattern.MatchString(f.Env):
-		return xerrors.Wrapf(errUsage, "-env %q の形が誤っています", f.Env)
+		return xerrors.Wrap(errUsage, "-env の形が誤っています")
 	case !executionPattern.MatchString(f.ExecutionID) || !sessionNamePattern.MatchString(f.ExecutionID):
-		return xerrors.Wrapf(errUsage, "-execution-id %q の形が誤っています", f.ExecutionID)
+		return xerrors.Wrap(errUsage, "-execution-id の形が誤っています")
 	case f.Control == "":
 		return xerrors.Wrap(errUsage, "-control がありません")
 	case !bucketPattern.MatchString(f.Bucket):
-		return xerrors.Wrapf(errUsage, "-ledger-bucket %q の形が誤っています", f.Bucket)
+		return xerrors.Wrap(errUsage, "-ledger-bucket の形が誤っています")
 	case !regionFlagPattern.MatchString(f.Region):
-		return xerrors.Wrapf(errUsage, "-region %q の形が誤っています", f.Region)
+		return xerrors.Wrap(errUsage, "-region の形が誤っています")
 	case !roleARNPattern.MatchString(f.RoleARN):
-		return xerrors.Wrapf(errUsage, "-role-arn %q の形が誤っています", f.RoleARN)
+		return xerrors.Wrap(errUsage, "-role-arn の形が誤っています")
 	}
 
 	return nil
@@ -115,37 +115,37 @@ func planLines(ctx context.Context, svc services, rules []compiledRule, mig migr
 		n := i + 1
 		op, err := parseLine(argv)
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "行 %d", n)
+			return nil, atLine(n, err)
 		}
 		d := decide(rules, argv, phaseApply, env, now)
 		if d.Action != actionAllow && d.Action != actionApprove {
-			return nil, xerrors.Wrapf(errDenied, "行 %d: apply の段で許されません（%s）", n, d.Cause)
+			return nil, atLine(n, xerrors.Wrapf(errDenied, "apply の段で許されません（%s）", d.Cause))
 		}
 		g, ok := guards[[2]string{op.Service, op.Operation}]
 		if !ok {
-			return nil, xerrors.Wrapf(errUnknownOp, "行 %d: 前提を組めない操作です", n)
+			return nil, atLine(n, xerrors.Wrap(errUnknownOp, "前提を組めない操作です"))
 		}
 		read := g.read(op.Args)
 		readArgv, err := generateArgv(read)
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "行 %d の前提", n)
+			return nil, atLine(n, err)
 		}
 		for _, phase := range []string{phasePlan, phaseApply} {
 			if rd := decide(rules, readArgv, phase, env, now); rd.Action != actionAllow {
-				return nil, xerrors.Wrapf(errDenied, "行 %d の前提の読み取り: phase: %s で許されません（%s）", n, phase, rd.Cause)
+				return nil, atLine(n, xerrors.Wrapf(errDenied, "前提の読み取りが phase: %s で許されません（%s）", phase, rd.Cause))
 			}
 		}
 		observed, err := observe(ctx, svc, read)
 		if err != nil {
-			return nil, xerrors.Wrapf(err, "行 %d の前提の読み取り", n)
+			return nil, atLine(n, err)
 		}
 		if !g.ready(observed) {
-			return nil, xerrors.Wrapf(errPrecondition, "行 %d: 対象が書き込める状態ではありません（%s）", n, observed)
+			return nil, atLine(n, xerrors.Wrap(errPrecondition, "対象が書き込める状態ではありません"))
 		}
 
 		lines = append(lines, manifestLine{
 			N: n, Op: op, Argv: argv,
-			Preconditions: []precondition{{Op: read, Argv: readArgv, Expect: observed}},
+			Preconditions: []precondition{{Op: read, Argv: readArgv, Expect: observed.String()}},
 			Action:        d.Action, Rule: d.Rule, Counts: d.Counts,
 			Resume: opCatalog[[2]string{op.Service, op.Operation}].resume, PublicSummary: lineSummary(op),
 		})
@@ -161,11 +161,11 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	case f.Migration == "":
 		return xerrors.Wrap(errUsage, "-migration がありません")
 	case !roleARNPattern.MatchString(f.ApplyRoleARN):
-		return xerrors.Wrapf(errUsage, "-apply-role-arn %q の形が誤っています", f.ApplyRoleARN)
+		return xerrors.Wrap(errUsage, "-apply-role-arn の形が誤っています")
 	case !repositoryPattern.MatchString(f.Repository):
-		return xerrors.Wrapf(errUsage, "-repository %q の形が誤っています", f.Repository)
+		return xerrors.Wrap(errUsage, "-repository の形が誤っています")
 	case !commitPattern.MatchString(f.Commit):
-		return xerrors.Wrapf(errUsage, "-commit %q は40桁の16進ではありません", f.Commit)
+		return xerrors.Wrap(errUsage, "-commit は40桁の16進ではありません")
 	}
 
 	now := d.now()

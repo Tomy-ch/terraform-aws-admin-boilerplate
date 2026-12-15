@@ -91,37 +91,42 @@ func (l ledger) get(ctx context.Context, key, version string) ([]byte, error) {
 	return body, nil
 }
 
-// versions は、prefix の下の key と、その唯一の版 ID の組を返します。版が2つ以上の key と削除マーカーは、書き込みの
-// 強制が破れているので errRecord です。頁は続きの印が尽きるまで、maxPages まで読む。
+// versions は、prefix の下の key と、その唯一の版 ID の組を返します。版が2つ以上の key・削除マーカー・空の key か版 ID
+// は、書き込みの強制が破れているか応答が欠けているので errRecord です。頁は続きの印が進む間、maxPages まで読み、
+// IsTruncated の無い応答と、進まない続きの印は errRecord にする（読み切ったと決めない）。
 func (l ledger) versions(ctx context.Context, prefix string) (map[string]string, error) {
 	found := map[string]string{}
 	in := &s3.ListObjectVersionsInput{Bucket: aws.String(l.bucket), Prefix: aws.String(prefix)}
 	for pages := 1; ; pages++ {
 		if pages > maxPages {
-			return nil, xerrors.Wrapf(errRecord, "%s: 一覧が %d 頁で尽きません", prefix, maxPages)
+			return nil, xerrors.Wrapf(errRecord, "一覧が %d 頁で尽きません", maxPages)
 		}
 		out, err := l.api.ListObjectVersions(ctx, in)
 		if err != nil {
-			return nil, xerrors.Wrapf(awsError(errRecord, "S3", "ListObjectVersions", err), "%s", prefix)
+			return nil, awsError(errRecord, "S3", "ListObjectVersions", err)
 		}
 		if len(out.DeleteMarkers) > 0 {
-			return nil, xerrors.Wrapf(errRecord, "%s: 削除マーカーがあります", prefix)
+			return nil, xerrors.Wrap(errRecord, "削除マーカーがあります")
 		}
 		for _, v := range out.Versions {
-			key := aws.ToString(v.Key)
-			if !strings.HasPrefix(key, prefix) {
-				return nil, xerrors.Wrapf(errRecord, "%s: 接頭辞の外の key %q が返りました", prefix, key)
+			key, version := aws.ToString(v.Key), aws.ToString(v.VersionId)
+			if !strings.HasPrefix(key, prefix) || version == "" || version == "null" {
+				return nil, xerrors.Wrap(errRecord, "接頭辞の外の key か、版 ID の無い版が返りました")
 			}
 			if _, dup := found[key]; dup {
-				return nil, xerrors.Wrapf(errRecord, "%s: 版が2つ以上あります", key)
+				return nil, xerrors.Wrap(errRecord, "版が2つ以上の key があります")
 			}
-			found[key] = aws.ToString(v.VersionId)
+			found[key] = version
 		}
-		if !aws.ToBool(out.IsTruncated) {
+		if out.IsTruncated == nil {
+			return nil, xerrors.Wrap(errRecord, "一覧の応答に続きの有無がありません")
+		}
+		if !*out.IsTruncated {
 			return found, nil
 		}
-		if out.NextKeyMarker == nil && out.NextVersionIdMarker == nil {
-			return nil, xerrors.Wrapf(errRecord, "%s: 続きがあるのに続きの印がありません", prefix)
+		nextKey, nextVersion := aws.ToString(out.NextKeyMarker), aws.ToString(out.NextVersionIdMarker)
+		if nextKey == "" || (nextKey == aws.ToString(in.KeyMarker) && nextVersion == aws.ToString(in.VersionIdMarker)) {
+			return nil, xerrors.Wrap(errRecord, "続きがあるのに続きの印が無いか進みません")
 		}
 		in.KeyMarker, in.VersionIdMarker = out.NextKeyMarker, out.NextVersionIdMarker
 	}
