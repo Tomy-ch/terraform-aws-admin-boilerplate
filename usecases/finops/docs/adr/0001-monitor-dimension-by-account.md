@@ -61,6 +61,7 @@ AWS Well-Architected の COST02-BP05 は、アカウントごとにアカウン�
 
 - Unit Test: `tests/contract.tftest.hcl` が `env` ごとの monitor の次元と名前を、`internal/cost-anomaly/tests/anomaly.tftest.hcl` が `scope` ごとの次元と、AWS managed monitor であることを mock の plan で確かめる
 - Policy Test（`make tf-policy`）: `PLAN-FINOPS-04` が、予算の `cost_filter`・`filter_expression` が空でないか plan で決まらない入力を落とす
+- Static Analysis（`make root-check`）: `conftest/hcl/root` の `RT106` が、すべての workload root が `finops` をちょうど1回、`count`・`for_each` なしで呼ぶことを確かめる（決定1）。sandbox の destroy と作り直しの間だけ、宣言 `required_callers.finops.except` に `sandbox` を置く。戻し忘れは検査しない
 
 ## 影響
 

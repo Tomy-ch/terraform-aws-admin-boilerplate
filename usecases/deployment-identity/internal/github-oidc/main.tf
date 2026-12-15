@@ -307,7 +307,7 @@ resource "aws_iam_policy" "workload_read_2" {
   name = local.workload_read_2_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = concat(local.workload_read_2_statements, local.finops_read_statements)
+    Statement = concat(local.workload_read_2_statements, local.finops_read_statements, local.image_registry_role_read_statements)
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
@@ -329,7 +329,7 @@ resource "aws_iam_policy" "workload_3" {
   name = local.workload_3_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = concat(local.storage_manage_statements, [local.workload_group_schedule_statement])
+    Statement = concat(local.storage_manage_statements, [local.workload_group_schedule_statement], local.image_registry_role_list_statements)
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
@@ -430,7 +430,8 @@ resource "aws_iam_policy" "image_registry" {
     Statement = local.image_registry_manage_statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 文を workload-3 へ移すときに権限が途切れないよう、workload-3 の更新と付与の後に更新する（決定17）。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.workload_3, aws_iam_role_policy_attachment.workload_3]
 
   lifecycle {
     precondition {
@@ -449,7 +450,8 @@ resource "aws_iam_policy" "image_registry_read" {
     Statement = local.image_registry_read_statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 文を workload-read-2 へ移すときに権限が途切れないよう、workload-read-2 の更新と付与の後に更新する（決定17）。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.workload_read_2, aws_iam_role_policy_attachment.workload_read_2, aws_iam_role_policy_attachment.plan_workload_read_2]
 
   lifecycle {
     precondition {
