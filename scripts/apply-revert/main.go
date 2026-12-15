@@ -43,7 +43,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
@@ -52,8 +51,6 @@ import (
 
 const (
 	commandTimeout = 60 * time.Second
-	// stderrLimit は、失敗の文に載せる git の stderr の上限のバイト数。
-	stderrLimit = 2048
 	// runsPerPage は、最後に成功した apply を探す run の数。1ページだけを読み、見つからなければ用意しない。
 	runsPerPage = 100
 	// workflowsDir の下を変える commit は、GITHUB_TOKEN では push できない（workflows の権限を持てない）。
@@ -80,8 +77,8 @@ var jobResults = []string{"success", "failure", "cancelled", "skipped"}
 
 var (
 	shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	// ghStatusPattern は、gh api が失敗の行の末尾に書く HTTP の状態。
-	ghStatusPattern = regexp.MustCompile(`\(HTTP ([0-9]{3})\)`)
+	// ghStatusPattern は、gh が失敗の行（`gh: ` で始まる）の末尾に書く HTTP の状態。
+	ghStatusPattern = regexp.MustCompile(`(?m)^gh: .*\(HTTP ([0-9]{3})\)\r?$`)
 	repoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	jobPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
@@ -656,25 +653,17 @@ func commandOutput(cmd *exec.Cmd) (string, error) {
 	return "", xerrors.Wrap(err, call)
 }
 
-// stderrDetail は、失敗したコマンドの stderr のうち、公開の run のログへ出してよいものを1行で返します。gh は
-// API の応答の文を stderr へ書くので、HTTP の状態を publicdiag の文法に通して出すだけにする（ADR-0602 決定13）。
-// git は、改行を「 / 」へ寄せた末尾の stderrLimit バイトを出す —— 行頭の `::` が workflow のコマンドとして読まれない。
+// stderrDetail は、失敗したコマンドの stderr を、公開の run のログへ出せる publicdiag の1行にします（ADR-0602 決定13）。
+// stderr の文は出さずに masked に数え、gh は `gh: ` の行の末尾の HTTP の状態だけを出す。stderr が空なら空を返す。
 func stderrDetail(name string, stderr []byte) string {
-	if name == "gh" {
-		m := ghStatusPattern.FindSubmatch(stderr)
-		if m == nil {
-			return ""
-		}
-		line, _ := publicdiag.Format(publicdiag.Field{Name: "status", Value: string(m[1])})
-		return line
+	if strings.TrimSpace(string(stderr)) == "" {
+		return ""
 	}
-	text := strings.Join(strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(stderr)), "\n", " / ")), " ")
-	if len(text) <= stderrLimit {
-		return text
+	var fields []publicdiag.Field
+	if m := ghStatusPattern.FindSubmatch(stderr); name == "gh" && m != nil {
+		fields = append(fields, publicdiag.Field{Name: "status", Value: string(m[1])})
 	}
-	i := len(text) - stderrLimit
-	for i < len(text) && !utf8.RuneStart(text[i]) {
-		i++
-	}
-	return "…" + text[i:]
+	_, invalid := publicdiag.Format(fields...)
+	line, _ := publicdiag.Format(append(fields, publicdiag.Field{Name: "masked", Value: strconv.Itoa(1 + invalid)})...)
+	return line
 }
