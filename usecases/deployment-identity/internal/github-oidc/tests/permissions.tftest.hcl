@@ -1053,18 +1053,6 @@ run "policies" {
       { Sid = "DescribeChatConfigurations", Effect = "Allow", Action = "chatbot:DescribeSlackChannelConfigurations", Resource = "*" },
       { Sid = "ReadWorkloadPolicies", Effect = "Allow", Action = ["iam:GetPolicy", "iam:GetPolicyVersion"], Resource = ["arn:aws:iam::123456789012:policy/tabp-admin-ops-chat-read"] },
       {
-        Sid      = "ReadWorkloadBudgets"
-        Effect   = "Allow"
-        Action   = ["budgets:ListTagsForResource", "budgets:ViewBudget"]
-        Resource = "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"
-      },
-      {
-        Sid      = "ReadAnomalyDetection"
-        Effect   = "Allow"
-        Action   = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"]
-        Resource = ["arn:aws:ce::123456789012:anomalymonitor/*", "arn:aws:ce::123456789012:anomalysubscription/*"]
-      },
-      {
         Sid      = "ReadChatbotServiceLinkedRole"
         Effect   = "Allow"
         Action   = "iam:GetRole"
@@ -1099,6 +1087,30 @@ run "policies" {
       { Sid = "ReadEmrBlockPublicAccess", Effect = "Allow", Action = "elasticmapreduce:GetBlockPublicAccessConfiguration", Resource = "*" },
     ]
     error_message = "workload の読み取りの policy が、workload の usecase と account-baseline の読み取りの文になっていません。"
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], s.Sid)] == [
+      {
+        Sid      = "ReadWorkloadBudgets"
+        Effect   = "Allow"
+        Action   = ["budgets:ListTagsForResource", "budgets:ViewBudget"]
+        Resource = "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"
+      },
+      {
+        Sid      = "ReadAnomalyDetection"
+        Effect   = "Allow"
+        Action   = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"]
+        Resource = ["arn:aws:ce::123456789012:anomalymonitor/*", "arn:aws:ce::123456789012:anomalysubscription/*"]
+      },
+    ]
+    error_message = "apply と plan の role の finops の読み取りが、workload-read-2 の決めた Action・Resource の2文になっていません。"
+  }
+
+  # 決定21 で文を同じ role の同じ役割の policy へ移しても、workload-read と workload-read-2 を合わせた文の集合は変えない。
+  assert {
+    condition     = sort(concat([for s in jsondecode(aws_iam_policy.workload_read.policy).Statement : s.Sid], [for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s.Sid])) == tolist(["DescribeChatConfigurations", "DescribeLogGroups", "DescribeLogResourcePolicies", "DescribeRegions", "ReadAccountIdsParameterForWorkload", "ReadAccountPublicAccessBlock", "ReadAlternateContact", "ReadAnalyzers", "ReadAnomalyDetection", "ReadChatbotServiceLinkedRole", "ReadConfigRecorders", "ReadConfigServiceLinkedRole", "ReadDefaultVpcs", "ReadDeliveryChannels", "ReadEbsEncryptionByDefault", "ReadEmrBlockPublicAccess", "ReadPasswordPolicy", "ReadRetentionConfigurations", "ReadSecurityContactParameter", "ReadSsmServiceSettings", "ReadVpcBlockPublicAccess", "ReadWorkloadBudgets", "ReadWorkloadKeys", "ReadWorkloadPolicies", "ReadWorkloadRoles", "ReadWorkloadSchedules", "ReadWorkloadTopics"])
+    error_message = "workload-read と workload-read-2 を合わせた文の Sid が、決めた集合（重複なし）になっていません。"
   }
 
   # 管理アカウントでは account-ids の読みを足し、log-archive の ID を受けなければ鍵の DescribeKey を置かない（deployment-identity/ADR-0201 決定17）。
@@ -2384,8 +2396,8 @@ run "policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -2534,6 +2546,21 @@ run "policy_length_governance_read" {
     condition     = alltrue([for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : length(p.policy) <= 6144])
     error_message = "統制の customer managed policy が 6,144 文字を超えています: ${join(", ", [for p in concat(aws_iam_policy.governance, aws_iam_policy.governance_2, aws_iam_policy.governance_5, aws_iam_policy.governance_6, aws_iam_policy.members, aws_iam_policy.governance_read, aws_iam_policy.governance_read_2, aws_iam_policy.governance_read_3, aws_iam_policy.governance_3, aws_iam_policy.governance_4) : "${p.name}=${length(p.policy)}"])}"
   }
+  assert {
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
+  }
+  # 測る policy が在り、割当先（管理アカウントを含めて7つ）と立ち上げの中のメンバー（6つ）の ARN が文に並ぶこと。どれかが欠けるか
+  # 重なると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 &&
+      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [7, 7] &&
+      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 7 &&
+      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+    )
+    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
+  }
 }
 
 run "policy_length_governance_read_aws" {
@@ -2613,6 +2640,21 @@ run "policy_length_governance_read_aws" {
   assert {
     condition     = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : length(st.Resource) if endswith(st.Sid, "ByArn")] == [6, 24, 7]
     error_message = "aws の長さの境界で、完全な ARN の読み取りの OU・policy・アカウントの件数が入力と違います。"
+  }
+  assert {
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
+  }
+  # 測る policy が在り、割当先（管理アカウントを含めて7つ）と立ち上げの中のメンバー（6つ）の ARN が文に並ぶこと。どれかが欠けるか
+  # 重なると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      length(aws_iam_policy.members) == 1 && length(aws_iam_policy.governance_3) == 1 && length(aws_iam_policy.governance_5) == 1 &&
+      [for sid in ["ManageIdentityCenterAssignments", "ReadIdentityCenterAssignments"] : length(flatten([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == sid]))] == [7, 7] &&
+      length(flatten([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"])) == 7 &&
+      length(flatten([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "AssumeBootstrapAccessRoles"])) == 6
+    )
+    error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
   }
 }
 
@@ -2734,8 +2776,8 @@ run "policy_length_outside_admin" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -2944,8 +2986,8 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -2988,7 +3030,7 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition = [for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], st.Sid)] == [
+    condition = [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Resource if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], st.Sid)] == [
       "arn:aws:budgets::123456789012:budget/abcdefghijklmnopqrstuvwxyz0123456-log-archive-monthly-cost",
       ["arn:aws:ce::123456789012:anomalymonitor/*", "arn:aws:ce::123456789012:anomalysubscription/*"],
     ]
@@ -3168,8 +3210,8 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -3433,8 +3475,8 @@ run "policy_length_security" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -3663,8 +3705,8 @@ run "policy_length_security_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -3906,8 +3948,8 @@ run "policy_length_image_registry" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -4098,8 +4140,8 @@ run "policy_length_image_registry_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
-    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+    condition     = alltrue([for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : length(p.policy) <= 5529])
+    error_message = "apply の role の workload・workload-2・workload-read・workload-read-2 か、apply-identity の role の governance-3・governance-5・members の policy が 5,529 文字（6,144 文字の 90%）を超えています（決定21。同じ role の同じ役割の policy へ完結した文を移してください）: ${join(", ", [for p in concat([aws_iam_policy.workload, aws_iam_policy.workload_2, aws_iam_policy.workload_read, aws_iam_policy.workload_read_2], aws_iam_policy.governance_3, aws_iam_policy.governance_5, aws_iam_policy.members) : "${p.name}=${length(p.policy)}" if length(p.policy) > 5529])}"
   }
 
   assert {
@@ -4370,7 +4412,7 @@ run "role_arns_follow_data_sources" {
 
   assert {
     condition = [
-      one([for s in jsondecode(aws_iam_policy.workload_read.policy).Statement : s.Resource if s.Sid == "ReadWorkloadBudgets"]),
+      one([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s.Resource if s.Sid == "ReadWorkloadBudgets"]),
       one([for s in jsondecode(aws_iam_policy.workload_2.policy).Statement : s.Resource if s.Sid == "ManageWorkloadBudgets"]),
     ] == [for _ in range(2) : "arn:aws-us-gov:budgets::210987654321:budget/t4bp-dev-monthly-cost"]
     error_message = "予算の読み取りと管理の Resource が、partition・アカウント・name_prefix から組まれていません。"
@@ -4378,7 +4420,7 @@ run "role_arns_follow_data_sources" {
 
   assert {
     condition = [
-      one([for s in jsondecode(aws_iam_policy.workload_read.policy).Statement : s.Resource if s.Sid == "ReadAnomalyDetection"]),
+      one([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s.Resource if s.Sid == "ReadAnomalyDetection"]),
       one([for s in jsondecode(aws_iam_policy.workload_2.policy).Statement : s.Resource if s.Sid == "ManageAnomalyDetection"]),
       one([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s.Resource if(s.Effect == "Deny" && contains(flatten([try(s.Action, [])]), "ce:UntagResource"))]),
     ] == [for _ in range(3) : ["arn:aws-us-gov:ce::210987654321:anomalymonitor/*", "arn:aws-us-gov:ce::210987654321:anomalysubscription/*"]]
@@ -7801,6 +7843,8 @@ run "storage_permissions_in_log_archive" {
       },
       { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
       { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
+      { Sid = "ReadWorkloadBudgets", Effect = "Allow", Action = ["budgets:ListTagsForResource", "budgets:ViewBudget"], Resource = "arn:aws:budgets::111111111111:budget/tabp-log-archive-monthly-cost" },
+      { Sid = "ReadAnomalyDetection", Effect = "Allow", Action = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"], Resource = ["arn:aws:ce::111111111111:anomalymonitor/*", "arn:aws:ce::111111111111:anomalysubscription/*"] },
     ]
     error_message = "log-archive の workload-read-2 の、env の root が渡す値の外の文が、ops-notification の role と組織の DescribeOrganization と、audit-evidence の CloudWatch Logs・metric alarm の完全な ARN の読み取り（delivery の ID だけ pattern）になっていません。"
   }
@@ -8445,11 +8489,11 @@ run "governance_follows_data_sources" {
       one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s if s.Sid == "ReadIdentityCenterPermissionSets"]).Resource == "arn:aws-us-gov:sso:::permissionSet/ssoins-fedcba0987654321/*" &&
       one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s if s.Sid == "ReadIdentityCenterPermissionSets"]).Condition == { StringEquals = { "aws:ResourceTag/t4bp:permission-set-owner" = "organization-baseline" } } &&
       one([for s in jsondecode(aws_iam_policy.governance_read[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterPrincipals"]) == "arn:aws-us-gov:ssm:us-gov-west-1:210987654321:parameter/t4bp/organization-baseline/identity-center-principals" &&
-      toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) == toset(["arn:aws-us-gov:iam::210987654321:role/aws-reserved/sso.amazonaws.com/us-gov-west-1/AWSReservedSSO_t4bp-*"]) &&
-      one([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if s.Sid == "ManageIdentityCenterSamlProvider"]) == "arn:aws-us-gov:iam::210987654321:saml-provider/AWSSSO_*_DO_NOT_DELETE" &&
-      toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == toset([["sso.amazonaws.com"]]) &&
-      length([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == 3 &&
-      one([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "AttachIdentityCenterRolePolicies"]) == [
+      toset([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) == toset(["arn:aws-us-gov:iam::210987654321:role/aws-reserved/sso.amazonaws.com/us-gov-west-1/AWSReservedSSO_t4bp-*"]) &&
+      one([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if s.Sid == "ManageIdentityCenterSamlProvider"]) == "arn:aws-us-gov:iam::210987654321:saml-provider/AWSSSO_*_DO_NOT_DELETE" &&
+      toset([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == toset([["sso.amazonaws.com"]]) &&
+      length([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == 3 &&
+      one([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == "AttachIdentityCenterRolePolicies"]) == [
         "arn:aws-us-gov:iam::aws:policy/ReadOnlyAccess",
         "arn:aws-us-gov:iam::aws:policy/job-function/Billing",
         "arn:aws-us-gov:iam::aws:policy/AWSSupportAccess",
@@ -8763,7 +8807,7 @@ run "workload_regions_in_aws_cn" {
   }
 
   assert {
-    condition = [for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], st.Sid)] == [
+    condition = [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Resource if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], st.Sid)] == [
       "arn:aws-cn:budgets::123456789012:budget/tabp-admin-monthly-cost",
       ["arn:aws-cn:ce::123456789012:anomalymonitor/*", "arn:aws-cn:ce::123456789012:anomalysubscription/*"],
     ]
@@ -8856,7 +8900,7 @@ run "workload_regions_in_aws_iso_b" {
   }
 
   assert {
-    condition = [for st in jsondecode(aws_iam_policy.workload_read.policy).Statement : st.Resource if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], st.Sid)] == [
+    condition = [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Resource if contains(["ReadWorkloadBudgets", "ReadAnomalyDetection"], st.Sid)] == [
       "arn:aws-iso-b:budgets::123456789012:budget/tabp-admin-monthly-cost",
       ["arn:aws-iso-b:ce::123456789012:anomalymonitor/*", "arn:aws-iso-b:ce::123456789012:anomalysubscription/*"],
     ]
@@ -9270,6 +9314,11 @@ run "identity_center_policies_registered_without_instance" {
     error_message = "Identity Center のインスタンスを受けないのに governance-3 か governance-read-2 を作っているか、付与の条件に登録していません。"
   }
 
+  assert {
+    condition     = length([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider", "IamListRoles", "IamListPolicies"], s.Sid) || anytrue([for a in flatten([s.Action]) : startswith(a, "iam:")])]) == 0
+    error_message = "Identity Center のインスタンスを受けないのに、members に Identity Center の role への IAM の書き込みがあります。"
+  }
+
   # 付与の条件は Identity Center の入力によらず同じ ARN の集合を持つ（決定7・21）。
   assert {
     condition = [for sid in ["AttachPlanReadPolicy", "AttachApplyIdentityPolicies"] : one([for s in concat(jsondecode(aws_iam_policy.manage.policy).Statement, jsondecode(aws_iam_role_policy.apply_identity.policy).Statement) : s.Condition.ArnEquals["iam:PolicyARN"] if s.Sid == sid])] == [
@@ -9459,47 +9508,6 @@ run "identity_center_policies" {
         },
         { Sid = "SsoPutPermissionsPolicy", Effect = "Allow", Action = "sso:PutPermissionsPolicy", Resource = "*" },
         {
-          Sid    = "ManageIdentityCenterRoles"
-          Effect = "Allow"
-          Action = [
-            "iam:CreateRole",
-            "iam:DeleteRole",
-            "iam:DeleteRolePolicy",
-            "iam:GetRole",
-            "iam:ListAttachedRolePolicies",
-            "iam:ListRolePolicies",
-            "iam:PutRolePolicy",
-            "iam:UpdateRole",
-            "iam:UpdateRoleDescription",
-          ]
-          Resource  = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-*"
-          Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] } }
-        },
-        {
-          Sid      = "AttachIdentityCenterRolePolicies"
-          Effect   = "Allow"
-          Action   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
-          Resource = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-*"
-          Condition = {
-            "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] }
-            ArnEquals = { "iam:PolicyARN" = [
-              "arn:aws:iam::aws:policy/ReadOnlyAccess",
-              "arn:aws:iam::aws:policy/job-function/Billing",
-              "arn:aws:iam::aws:policy/AWSSupportAccess",
-              "arn:aws:iam::aws:policy/AdministratorAccess",
-            ] }
-          }
-        },
-        {
-          Sid       = "ManageIdentityCenterSamlProvider"
-          Effect    = "Allow"
-          Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
-          Resource  = "arn:aws:iam::123456789012:saml-provider/AWSSSO_*_DO_NOT_DELETE"
-          Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] } }
-        },
-        { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
-        { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
-        {
           Sid      = "ReadIdentityCenterInstance"
           Effect   = "Allow"
           Action   = ["sso:DescribePermissionSet", "sso:GetInlinePolicyForPermissionSet", "sso:ListAccountAssignments", "sso:ListManagedPoliciesInPermissionSet", "sso:ListTagsForResource"]
@@ -9520,7 +9528,60 @@ run "identity_center_policies" {
         },
       ]
     }
-    error_message = "governance-3 の文書が、インスタンス・所有の tag を持つ permission set・アカウントの作成と設定と読み取りと、管理アカウントの Identity Center の role と SAML provider への書き込みになっていません。"
+    error_message = "governance-3 の文書が、インスタンス・所有の tag を持つ permission set・アカウントの作成と設定と読み取りになっていません。"
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider", "IamListRoles", "IamListPolicies"], s.Sid)] == [
+      {
+        Sid    = "ManageIdentityCenterRoles"
+        Effect = "Allow"
+        Action = [
+          "iam:CreateRole",
+          "iam:DeleteRole",
+          "iam:DeleteRolePolicy",
+          "iam:GetRole",
+          "iam:ListAttachedRolePolicies",
+          "iam:ListRolePolicies",
+          "iam:PutRolePolicy",
+          "iam:UpdateRole",
+          "iam:UpdateRoleDescription",
+        ]
+        Resource  = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-*"
+        Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] } }
+      },
+      {
+        Sid      = "AttachIdentityCenterRolePolicies"
+        Effect   = "Allow"
+        Action   = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+        Resource = "arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/ap-northeast-1/AWSReservedSSO_tabp-*"
+        Condition = {
+          "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] }
+          ArnEquals = { "iam:PolicyARN" = [
+            "arn:aws:iam::aws:policy/ReadOnlyAccess",
+            "arn:aws:iam::aws:policy/job-function/Billing",
+            "arn:aws:iam::aws:policy/AWSSupportAccess",
+            "arn:aws:iam::aws:policy/AdministratorAccess",
+          ] }
+        }
+      },
+      {
+        Sid       = "ManageIdentityCenterSamlProvider"
+        Effect    = "Allow"
+        Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
+        Resource  = "arn:aws:iam::123456789012:saml-provider/AWSSSO_*_DO_NOT_DELETE"
+        Condition = { "ForAnyValue:StringEquals" = { "aws:CalledVia" = ["sso.amazonaws.com"] } }
+      },
+      { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
+      { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
+    ]
+    error_message = "members の、管理アカウントの Identity Center の role と SAML provider への IAM の書き込みが、決めた5文になっていません。"
+  }
+
+  # 決定21 で文を同じ role の同じ役割の policy へ移しても、governance-3 と members を合わせた文の集合は変えない。
+  assert {
+    condition     = sort(concat([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Sid], [for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Sid])) == tolist(["AssumeBootstrapAccessRoles", "AttachIdentityCenterRolePolicies", "CloudformationCreateStackSet", "CreateIdentityCenterPermissionSets", "IamListPolicies", "IamListRoles", "LimitMemberRoleStackInstanceRegions", "ManageIdentityCenterAssignments", "ManageIdentityCenterInstance", "ManageIdentityCenterPermissionSets", "ManageIdentityCenterRoles", "ManageIdentityCenterSamlProvider", "ManageMemberRoleStackInstances", "ReadIdentityCenterAssignments", "ReadIdentityCenterInstance", "ReadIdentityCenterOperationStatus", "ReadIdentityCenterPermissionSets", "SsoPutPermissionsPolicy", "TagIdentityCenterInstance", "TagIdentityCenterPermissionSets", "UpdateMemberRoleStackSetType", "UpdateMemberRoleStackSets"])
+    error_message = "governance-3 と members を合わせた文の Sid が、決めた集合（重複なし）になっていません。"
   }
 
   assert {
@@ -9598,10 +9659,10 @@ run "identity_center_role_path_in_us_east_1" {
 
   assert {
     condition = (
-      toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) ==
+      toset([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Resource if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies"], s.Sid)]) ==
       toset(["arn:aws:iam::123456789012:role/aws-reserved/sso.amazonaws.com/AWSReservedSSO_tabp-*"]) &&
-      toset([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == toset([["sso.amazonaws.com"]]) &&
-      length([for s in jsondecode(aws_iam_policy.governance_3[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == 3 &&
+      toset([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s.Condition["ForAnyValue:StringEquals"]["aws:CalledVia"] if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == toset([["sso.amazonaws.com"]]) &&
+      length([for s in jsondecode(aws_iam_policy.members[0].policy).Statement : s if contains(["ManageIdentityCenterRoles", "AttachIdentityCenterRolePolicies", "ManageIdentityCenterSamlProvider"], s.Sid)]) == 3 &&
       one([for s in jsondecode(aws_iam_policy.governance_read_2[0].policy).Statement : s.Resource if s.Sid == "ReadIdentityCenterAssignments"]) == ["arn:aws:sso:::account/123456789012"]
     )
     error_message = "us-east-1 の Identity Center の role の Resource が region の無い path になっていないか、role と SAML provider の3文が Identity Center を経た要求に限られていないか、メンバーを渡さないときの割当の Resource が管理アカウントだけになっていません。"
