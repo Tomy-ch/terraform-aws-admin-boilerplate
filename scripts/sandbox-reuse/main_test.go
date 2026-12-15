@@ -274,9 +274,7 @@ func Test_httpGetter_get(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":7}`))
 		}))
 		t.Cleanup(srv.Close)
-		client := srv.Client()
-		client.CheckRedirect = sameHostRedirect
-		body, _, err := httpGetter{client: client, token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL + "/repos/o/old")
+		body, _, err := newHTTPGetter("tok", time.Now().Add(time.Minute)).get(srv.URL + "/repos/o/old")
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"id":7}`, string(body))
 	})
@@ -292,9 +290,7 @@ func Test_httpGetter_get(t *testing.T) {
 			http.Redirect(w, r, other.URL+"/repositories/7", http.StatusMovedPermanently)
 		}))
 		t.Cleanup(srv.Close)
-		client := srv.Client()
-		client.CheckRedirect = sameHostRedirect
-		_, _, err := httpGetter{client: client, token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL + "/repos/o/old")
+		_, _, err := newHTTPGetter("tok", time.Now().Add(time.Minute)).get(srv.URL + "/repos/o/old")
 		require.ErrorIs(t, err, errAPI)
 		assert.False(t, called)
 	})
@@ -326,6 +322,25 @@ func Test_httpGetter_get(t *testing.T) {
 		t.Parallel()
 		_, _, err := httpGetter{client: &http.Client{}, token: "tok", deadline: time.Now().Add(time.Minute)}.get("://")
 		require.ErrorIs(t, err, errAPI)
+	})
+}
+
+func Test_newHTTPGetter(t *testing.T) {
+	t.Parallel()
+
+	t.Run("token と期限を持ち、要求の上限の時間で、同じホストの転送だけを追う", func(t *testing.T) {
+		t.Parallel()
+		deadline := time.Now().Add(time.Minute)
+		g := newHTTPGetter("tok", deadline)
+		assert.Equal(t, "tok", g.token)
+		assert.Equal(t, deadline, g.deadline)
+		assert.Equal(t, apiTimeout, g.client.Timeout)
+		first, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://api.test/repos/o/old", nil)
+		require.NoError(t, err)
+		next, err := http.NewRequestWithContext(t.Context(), http.MethodGet, "https://evil.test/repositories/7", nil)
+		require.NoError(t, err)
+		require.NotNil(t, g.client.CheckRedirect)
+		require.ErrorIs(t, g.client.CheckRedirect(next, []*http.Request{first}), errAPI)
 	})
 }
 
@@ -691,7 +706,7 @@ func Test_verify(t *testing.T) {
 		got, err := s.verify(t)
 		require.NoError(t, err)
 		assert.True(t, got.found)
-		assert.Equal(t, int64(1001), got.src.identity)
+		assert.Equal(t, source{pr: 42, base: "admin", head: "release/v0.2.0", sha: headSHA, runID: 100, attempt: 1, identity: 1001, workload: 1002}, got.src)
 	})
 	t.Run("status の log_url の名前の id を読めなければ errAPI", func(t *testing.T) {
 		t.Parallel()
@@ -699,6 +714,16 @@ func Test_verify(t *testing.T) {
 		s.extra[testBase+"/deployments/501/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/o/old/actions/runs/100/job/1001"}}}
 		_, err := s.verify(t)
 		require.ErrorIs(t, err, errAPI)
+	})
+	t.Run("status の log_url の owner が .. なら、読まずに errRecord", func(t *testing.T) {
+		t.Parallel()
+		s := newScenario()
+		s.extra[testBase+"/deployments/501/statuses?per_page=100"] = page{body: []deploymentStatus{{LogURL: "https://github.com/../r/actions/runs/100/job/1001"}}}
+		s.extra[testRoot+"/repos/../r"] = page{body: repoRef{ID: testRepoID}}
+		g := s.getter()
+		_, err := verify(api{g: g, root: testRoot, base: testBase}, input{repo: testRepo, repoID: testRepoID, headSHA: headSHA, branches: testBranches(t)})
+		require.ErrorIs(t, err, errRecord)
+		assert.Zero(t, g.calls[testRoot+"/repos/../r"])
 	})
 	t.Run("status の log_url の名前が文法の外なら、読まずに errRecord", func(t *testing.T) {
 		t.Parallel()
@@ -1013,6 +1038,18 @@ func Test_api_sameRepo(t *testing.T) {
 		assert.Equal(t, 1, g.calls[testRoot+"/repos/o/old"])
 		assert.Equal(t, 1, g.calls[testRoot+"/repos/x/y"])
 	})
+	t.Run("id が0の名前は覚えず、次に読めた id で照らす", func(t *testing.T) {
+		t.Parallel()
+		g := &fakeGetter{pages: map[string]page{testRoot + "/repos/o/old": {raw: `{"id":0}`}}}
+		a := api{g: g, root: testRoot, base: testBase, names: map[string]bool{}}
+		_, err := a.sameRepo(in, "o/old")
+		require.ErrorIs(t, err, errAPI)
+		g.pages[testRoot+"/repos/o/old"] = page{body: repoRef{ID: testRepoID}}
+		same, err := a.sameRepo(in, "o/old")
+		require.NoError(t, err)
+		assert.True(t, same)
+		assert.Equal(t, 2, g.calls[testRoot+"/repos/o/old"])
+	})
 	t.Run("読めなかった名前は覚えず、次も読む", func(t *testing.T) {
 		t.Parallel()
 		g := &fakeGetter{}
@@ -1066,7 +1103,7 @@ func Test_sameHostRedirect(t *testing.T) {
 		"別の host なら errAPI":   {next: "https://evil.test/repositories/7", via: 1},
 		"別の scheme なら errAPI": {next: "http://api.test/repositories/7", via: 1},
 		"別の port なら errAPI":   {next: "https://api.test:8443/repositories/7", via: 1},
-		"転送が上限に達したら errAPI":   {next: "https://api.test/repositories/7", via: maxRedirects},
+		"転送が上限に達したら errAPI":   {next: "https://api.test/repositories/7", via: 10},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -1080,7 +1117,7 @@ func Test_sameHostRedirect(t *testing.T) {
 	}
 	t.Run("上限の1つ手前なら追う", func(t *testing.T) {
 		t.Parallel()
-		via := make([]*http.Request, maxRedirects-1)
+		via := make([]*http.Request, 9)
 		for i := range via {
 			via[i] = first
 		}
