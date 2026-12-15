@@ -453,6 +453,10 @@
       "service_read_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_read[0]",
       "service_boundary_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"plan\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"backend\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"resource\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.service_boundary[\"unlock\"]"],
       "service_manage_policy": "module.deployment_identity.module.github_oidc.aws_iam_policy.service_manage[0]",
+      "module_roles": {
+        "always": ["module.deployment_identity.module.github_oidc.aws_iam_role.apply_identity", "module.deployment_identity.module.github_oidc.aws_iam_role.this", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.apply_identity", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this"],
+        "with_service": ["module.deployment_identity.module.github_oidc.aws_iam_role.service", "module.deployment_identity.module.github_oidc.aws_iam_role_policy.service"]
+      },
       "image_registry_boundary_policies": {
         "manage": "module.deployment_identity.module.github_oidc.aws_iam_policy.manage_2[0]",
         "read": "module.deployment_identity.module.github_oidc.aws_iam_policy.boundary_read[0]"
@@ -778,6 +782,7 @@
           "DenyFindingExportOutsideUsedRegions",
           "DenyMacieOutsideUsedRegions"
         ],
+        "ungranted_actions": ["access-analyzer:DeleteAnalyzer", "access-analyzer:TagResource", "access-analyzer:UntagResource", "cloudtrail:AddTags", "cloudtrail:DeleteTrail", "cloudtrail:PutEventSelectors", "cloudtrail:PutInsightSelectors", "cloudtrail:RemoveTags", "cloudtrail:StopLogging", "config:DeleteConfigurationAggregator", "config:TagResource", "config:UntagResource", "ecr:DeleteRepository", "kms:ScheduleKeyDeletion", "s3:BypassGovernanceRetention", "s3:DeleteBucket", "sns:DeleteTopic"],
         "audit_evidence": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence[0]",
         "audit_evidence_read": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_read[0]",
         "audit_evidence_2": "module.deployment_identity.module.github_oidc.aws_iam_policy.audit_evidence_2[0]",
