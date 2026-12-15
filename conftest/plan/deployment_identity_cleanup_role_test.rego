@@ -665,6 +665,32 @@ test_violation_trust_sub_not_single_literal if {
 	}
 }
 
+# 改名の間の sub（deployment-identity/ADR-0101 決定8）: リポジトリの名前だけが違う2つの字面を受ける。
+renamed_eq(subs) := {
+	"token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+	"token.actions.githubusercontent.com:sub": subs,
+	"token.actions.githubusercontent.com:repository_id": "2",
+	"token.actions.githubusercontent.com:repository_owner_id": "1",
+}
+
+test_pass_trust_renamed_repository if {
+	r := role_with(object.union(role_after, {"assume_role_policy": trust_with({"StringEquals": renamed_eq(["repo:o@1/r@2:environment:sandbox-cleanup", "repo:o@1/old@2:environment:sandbox-cleanup"])})}))
+	not trust_message in messages_for(fixture.plan([r, policy(valid), integration]))
+}
+
+test_violation_trust_renamed_other_environment if {
+	every subs in [
+		["repo:o@1/r@2:environment:sandbox-cleanup", "repo:o@1/old@2:environment:sandbox-integration"],
+		["repo:o@1/r@2:environment:sandbox-integration", "repo:o@1/old@2:environment:sandbox-integration"],
+		["repo:o@1/r@2:environment:sandbox-cleanup", "repo:o@1/old@2:environment:sandbox-cleanup", "repo:o@1/x@2:environment:sandbox-cleanup"],
+		["repo:o@1/r@2:environment:sandbox-cleanup", "repo:o@1/r@2:environment:sandbox-cleanup"],
+		["repo:o@1/r@2:environment:sandbox-cleanup", "repo:o@1/o*@2:environment:sandbox-cleanup"],
+	] {
+		r := role_with(object.union(role_after, {"assume_role_policy": trust_with({"StringEquals": renamed_eq(subs)})}))
+		trust_message in messages_for(fixture.plan([r, policy(valid), integration]))
+	}
+}
+
 test_violation_trust_one_of_two_statements if {
 	good := json.unmarshal(trust("sandbox-cleanup")).Statement[0]
 	bad := json.unmarshal(trust("sandbox-integration")).Statement[0]

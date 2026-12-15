@@ -180,3 +180,32 @@ test_violation_apply_identity_role_inspected if {
 	broken := apply_identity_role([statement({"StringLike": eq})])
 	fixture.has("[PLAN-TRUST-04]", p.deny) with input as fixture.plan([provider, role([statement({"StringEquals": eq})]), broken])
 }
+
+# 改名の間の sub（deployment-identity/ADR-0101 決定8）: 同じ ID で、リポジトリの名前だけが違う2つの字面。
+renamed(subs) := trust([statement({"StringEquals": object.union(eq, {"token.actions.githubusercontent.com:sub": subs})})])
+
+test_pass_renamed_repository_subject if {
+	count(p.deny) == 0 with input as renamed(["repo:octo-org@123456/octo-repo@456789:environment:admin-plan", "repo:octo-org@123456/old-repo@456789:environment:admin-plan"])
+}
+
+test_violation_renamed_subject_not_two_names if {
+	every subs in [
+		["repo:octo-org@123456/octo-repo@456789:environment:admin-plan"],
+		["repo:octo-org@123456/octo-repo@456789:environment:admin-plan", "repo:octo-org@123456/octo-repo@456789:environment:admin-plan"],
+		["repo:octo-org@123456/octo-repo@456789:environment:admin-plan", "repo:octo-org@123456/old-repo@456789:environment:admin-plan", "repo:octo-org@123456/x-repo@456789:environment:admin-plan"],
+		["repo:octo-org@123456/octo-repo@456789:environment:admin-plan", "repo:octo-org@123456/old-repo@456789:environment:admin-apply"],
+		["repo:octo-org@123456/octo-repo@456789:environment:admin-plan", "repo:other-org@123456/old-repo@456789:environment:admin-plan"],
+		["repo:octo-org@123456/octo-repo@456789:environment:admin-plan", "repo:octo-org@123456/old-*@456789:environment:admin-plan"],
+	] {
+		fixture.has("[PLAN-TRUST-06]", p.deny) with input as renamed(subs)
+	}
+}
+
+test_violation_renamed_subject_other_ids if {
+	every subs in [
+		["repo:octo-org@123456/octo-repo@999:environment:admin-plan", "repo:octo-org@123456/old-repo@999:environment:admin-plan"],
+		["repo:octo-org@999/octo-repo@456789:environment:admin-plan", "repo:octo-org@999/old-repo@456789:environment:admin-plan"],
+	] {
+		fixture.has("[PLAN-TRUST-08]", p.deny) with input as renamed(subs)
+	}
+}

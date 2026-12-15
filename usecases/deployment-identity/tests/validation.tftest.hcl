@@ -250,6 +250,44 @@ run "rejects_wildcard_in_repository" {
   expect_failures = [var.github]
 }
 
+run "accepts_previous_repository" {
+  command = plan
+
+  variables {
+    github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "old.repo_1" }
+  }
+}
+
+run "rejects_previous_repository_same_as_repository" {
+  command = plan
+
+  variables {
+    github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "octo-repo" }
+  }
+
+  expect_failures = [var.github]
+}
+
+run "rejects_wildcard_in_previous_repository" {
+  command = plan
+
+  variables {
+    github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "octo-*" }
+  }
+
+  expect_failures = [var.github]
+}
+
+run "rejects_previous_repository_over_100_chars" {
+  command = plan
+
+  variables {
+    github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr" }
+  }
+
+  expect_failures = [var.github]
+}
+
 run "rejects_colon_in_owner" {
   command = plan
 

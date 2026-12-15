@@ -189,6 +189,30 @@ run "names_follow_inputs" {
   }
 }
 
+# 改名の間は、同じ ID の新旧2つの名前の sub を並べ、ほかの条件は変えない（deployment-identity/ADR-0101 決定8）。
+run "trust_with_previous_repository" {
+  command = apply
+
+  variables {
+    github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "old-repo" }
+  }
+
+  assert {
+    condition = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => jsondecode(r.assume_role_policy).Statement[0].Condition.StringEquals } == { for k, e in { plan = "plan", apply = "apply", apply_identity = "apply-identity", unlock_identity = "unlock-identity", unlock = "unlock" } : k => {
+      "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+      "token.actions.githubusercontent.com:sub"                 = ["repo:octo-org@123456/octo-repo@456789:environment:admin-${e}", "repo:octo-org@123456/old-repo@456789:environment:admin-${e}"]
+      "token.actions.githubusercontent.com:repository_id"       = "456789"
+      "token.actions.githubusercontent.com:repository_owner_id" = "123456"
+    } }
+    error_message = "previous_repository を渡したとき、各 role の sub が新旧2つの名前の値の配列にならないか、ほかの条件が変わっています。"
+  }
+
+  assert {
+    condition     = alltrue([for r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : length(jsondecode(r.assume_role_policy).Statement) == 1])
+    error_message = "previous_repository を渡したとき、信頼条件が1文になっていません。"
+  }
+}
+
 # 公開 output の値は、この map の取り違えをそのまま受け継ぐ。
 run "outputs_per_role" {
   command = apply
