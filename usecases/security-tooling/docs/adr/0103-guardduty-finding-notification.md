@@ -148,13 +148,13 @@ SQS の管理の鍵を使う形は、鍵の資源が要らず、人が読むの�
 
   | 故障モード | 残る観測 |
   | --- | --- |
-  | Provider と AWS の API の組み合わせの誤り（作成の順、破棄の順） | 複製の実環境テスト（毎日）。security の実体の作成の順（queue の precondition に依る順）は、複製の fixture の順（`depends_on`）と同じではない |
-  | 作成の後の drift | 複製の実環境テストの drift 0（毎日）と、env の root の定期の drift の検出 |
-  | 破棄の失敗と残存 | 複製の実環境テストの残存の照合（毎日）。security の実体は破棄しない |
+  | Provider と AWS の API の組み合わせの誤り（作成の順、破棄の順） | 複製の実環境テスト（宣言か依存の変わった後と、新しい env の前）。security の実体の作成の順（queue の precondition に依る順）は、複製の fixture の順（`depends_on`）と同じではない |
+  | 作成の後の drift | 複製の実環境テストの drift 0（同じ契機）と、env の root の定期の drift の検出 |
+  | 破棄の失敗と残存 | 複製の実環境テストの残存の照合（同じ契機）。止まった run の余剰は、同じ use case の次の run か、所有者の報告の入口で見る。security の実体は破棄しない |
   | EventBridge が Topic へ publish できること | 人の確かめ（毎月） |
   | EventBridge が、顧客管理の鍵の dead-letter queue へ書けること | 何も見ない（複製は message を送らない。sample finding は成功の経路だけを通る。`dlq-read` は、既に message が在るときの読み手の確かめである） |
   | メンバーのアカウントの finding が通知されること | 何も見ない（人の確かめは security 自身の sample finding である） |
-  | 後の変更で経路が壊れたこと | 配線の形の崩れは、複製の実環境テスト（毎日）。配送の崩れは、人の確かめ（毎月）と、その間の配送の alarm だけである。finding が届かないことは、finding が無いことと区別できない |
+  | 後の変更で経路が壊れたこと | 配線の形の崩れは、宣言か依存を変えたときの複製の実環境テスト。属性だけの変更（event pattern、再試行の値、alarm の action）は、複製の実環境テストを起こさないので、mock の test と Policy Test が見る範囲のほかは、次の契機まで見ない。配送の崩れは、人の確かめ（毎月）と、その間の配送の alarm だけである。finding が届かないことは、finding が無いことと区別できない |
   | security の実体が、写した前提（Topic Policy・Key Policy）と違うこと | 何も見ない。写しと元の module の一致は mock の test が見る |
 
 ## 影響
