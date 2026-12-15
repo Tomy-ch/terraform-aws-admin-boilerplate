@@ -1,0 +1,24 @@
+-- base/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- base/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- base/usecases/u/main.tf --
+resource "aws_sqs_queue" "a" {
+  for_each = toset(["k", "l"])
+}
+-- head/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- head/env/dev/main.tf --
+module "u" {
+  source = "../../usecases/u"
+}
+-- head/usecases/u/main.tf --
+resource "aws_sqs_queue" "b" {
+  for_each = toset(["k", "l"])
+}
+moved {
+  from = aws_sqs_queue.a
+  to   = aws_sqs_queue.b
+}

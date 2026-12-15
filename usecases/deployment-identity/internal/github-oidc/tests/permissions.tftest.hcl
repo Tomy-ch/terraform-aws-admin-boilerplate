@@ -29,43 +29,43 @@ variables {
   bootstrap_member_account_ids = { dev = "111111111111" }
   # 組織の構成物の ARN（organization-baseline の出力）。policy の長さを実際の件数で測るため、OU・アカウント・policy をそろえる。
   organization = {
-    id                     = "o-exampleorg1"
-    root_arn               = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-    management_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+    id                     = "o-exampleorg"
+    root_arn               = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+    management_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
     member_account_arns = {
-      "security"    = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"
-      "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222"
-      "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/333333333333"
-      "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/444444444444"
-      "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg1/555555555555"
-      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg1/666666666666"
+      "security"    = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111"
+      "log-archive" = "arn:aws:organizations::123456789012:account/o-exampleorg/222222222222"
+      "dev"         = "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333"
+      "stg"         = "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444"
+      "prd"         = "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555"
+      "sandbox"     = "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666"
     }
     organizational_unit_arns = {
-      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sec00001"
-      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-wrk00001"
-      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sbx00001"
-      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-stg00001"
-      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-prd00001"
-      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-npd00001"
+      "Security"      = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001"
+      "Workloads"     = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001"
+      "Sandbox"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001"
+      "PolicyStaging" = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001"
+      "Prod"          = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001"
+      "NonProd"       = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001"
     }
     policy_arns = {
-      "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000001"
-      "data-perimeter-prod-principals" = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000002"
-      "data-perimeter-prod-resources"  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000003"
-      "deny-baseline-stop"             = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000004"
-      "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000005"
-      "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000006"
-      "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000007"
-      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000008"
-      "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000009"
-      "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000010"
-      "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000011"
-      "deny-state-write"               = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000012"
-      "ec2-defaults"                   = "arn:aws:organizations::123456789012:policy/o-exampleorg1/declarative_policy_ec2/p-00000013"
-      "guardduty-enablement"           = "arn:aws:organizations::123456789012:policy/o-exampleorg1/guardduty_policy/p-00000014"
-      "inspector-scans"                = "arn:aws:organizations::123456789012:policy/o-exampleorg1/inspector_policy/p-00000015"
-      "protect-governance-roles"       = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000016"
-      "protect-log-vault"              = "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000017"
+      "data-perimeter-org-principals"  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000001"
+      "data-perimeter-prod-principals" = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000002"
+      "data-perimeter-prod-resources"  = "arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-00000003"
+      "deny-baseline-stop"             = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000004"
+      "deny-bootstrap-role"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005"
+      "deny-detection-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006"
+      "deny-enable-region"             = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007"
+      "deny-guardduty-stop"            = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008"
+      "deny-iam-user"                  = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009"
+      "deny-leave-and-close"           = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010"
+      "deny-root-user"                 = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011"
+      "deny-state-write"               = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000012"
+      "ec2-defaults"                   = "arn:aws:organizations::123456789012:policy/o-exampleorg/declarative_policy_ec2/p-00000013"
+      "guardduty-enablement"           = "arn:aws:organizations::123456789012:policy/o-exampleorg/guardduty_policy/p-00000014"
+      "inspector-scans"                = "arn:aws:organizations::123456789012:policy/o-exampleorg/inspector_policy/p-00000015"
+      "protect-governance-roles"       = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000016"
+      "protect-log-vault"              = "arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-00000017"
     }
     policy_types = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
   }
@@ -1501,12 +1501,12 @@ run "policies" {
         Effect = "Allow"
         Action = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
         Resource = [
-          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-npd00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-stg00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-prd00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sbx00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-sec00001",
-          "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-wrk00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-npd00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-stg00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-prd00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sbx00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-sec00001",
+          "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-wrk00001",
         ]
       },
       {
@@ -1514,23 +1514,23 @@ run "policies" {
         Effect = "Allow"
         Action = ["organizations:DescribePolicy", "organizations:ListTagsForResource", "organizations:ListTargetsForPolicy"]
         Resource = [
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000001",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000002",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000003",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000004",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000005",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000006",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000007",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000008",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000009",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000010",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000011",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000012",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/declarative_policy_ec2/p-00000013",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/guardduty_policy/p-00000014",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/inspector_policy/p-00000015",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-00000016",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-00000017",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000001",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000002",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-00000003",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000004",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000005",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000006",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000007",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000008",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000009",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000010",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000011",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000012",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/declarative_policy_ec2/p-00000013",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/guardduty_policy/p-00000014",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/inspector_policy/p-00000015",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-00000016",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-00000017",
         ]
       },
       {
@@ -1538,13 +1538,13 @@ run "policies" {
         Effect = "Allow"
         Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"]
         Resource = [
-          "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012",
-          "arn:aws:organizations::123456789012:account/o-exampleorg1/333333333333",
-          "arn:aws:organizations::123456789012:account/o-exampleorg1/222222222222",
-          "arn:aws:organizations::123456789012:account/o-exampleorg1/555555555555",
-          "arn:aws:organizations::123456789012:account/o-exampleorg1/666666666666",
-          "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111",
-          "arn:aws:organizations::123456789012:account/o-exampleorg1/444444444444",
+          "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012",
+          "arn:aws:organizations::123456789012:account/o-exampleorg/333333333333",
+          "arn:aws:organizations::123456789012:account/o-exampleorg/222222222222",
+          "arn:aws:organizations::123456789012:account/o-exampleorg/555555555555",
+          "arn:aws:organizations::123456789012:account/o-exampleorg/666666666666",
+          "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111",
+          "arn:aws:organizations::123456789012:account/o-exampleorg/444444444444",
         ]
       },
     ]
@@ -1561,18 +1561,18 @@ run "policies" {
   # pattern で与える（deployment-identity/ADR-0201 決定4・決定13 の例外表の G1〜G3）。
   assert {
     condition = jsonencode(jsondecode(aws_iam_policy.governance_5[0].policy).Statement) == jsonencode([
-      { Sid = "ManagePolicyTypes", Effect = "Allow", Action = ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], Resource = ["arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"] },
-      { Sid = "CreateOrganizationalUnits", Effect = "Allow", Action = "organizations:CreateOrganizationalUnit", Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"], values(var.organization.organizational_unit_arns)) },
+      { Sid = "ManagePolicyTypes", Effect = "Allow", Action = ["organizations:DisablePolicyType", "organizations:EnablePolicyType"], Resource = ["arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"] },
+      { Sid = "CreateOrganizationalUnits", Effect = "Allow", Action = "organizations:CreateOrganizationalUnit", Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"], values(var.organization.organizational_unit_arns)) },
       { Sid = "UpdateOrganizationalUnits", Effect = "Allow", Action = "organizations:UpdateOrganizationalUnit", Resource = values(var.organization.organizational_unit_arns) },
       {
         Sid      = "ReadCreatedOrganizationalUnits"
         Effect   = "Allow"
         Action   = ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"]
-        Resource = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-*"]
+        Resource = ["arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-*"]
       },
-      { Sid = "MoveMemberAccountParents", Effect = "Allow", Action = "organizations:MoveAccount", Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"], values(var.organization.organizational_unit_arns)) },
-      { Sid = "MoveMemberAccounts", Effect = "Allow", Action = "organizations:MoveAccount", Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg1/*"] },
-      { Sid = "ReadCreatedMemberAccounts", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg1/*"] },
+      { Sid = "MoveMemberAccountParents", Effect = "Allow", Action = "organizations:MoveAccount", Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"], values(var.organization.organizational_unit_arns)) },
+      { Sid = "MoveMemberAccounts", Effect = "Allow", Action = "organizations:MoveAccount", Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg/*"] },
+      { Sid = "ReadCreatedMemberAccounts", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg/*"] },
     ])
     error_message = "governance-5 の文が、Root の型の有効化、既存の Root・OU の下の OU の作成と更新、作った OU の読み戻し（G1）、既存の Root・OU の間のアカウントの移動、作ったアカウントの移動（G2）と読み戻し（G3）になっていません。"
   }
@@ -1586,18 +1586,18 @@ run "policies" {
         Effect = "Allow"
         Action = ["organizations:DescribePolicy", "organizations:ListTagsForResource"]
         Resource = [
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/declarative_policy_ec2/p-*",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/guardduty_policy/p-*",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/inspector_policy/p-*",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/resource_control_policy/p-*",
-          "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-*",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/declarative_policy_ec2/p-*",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/guardduty_policy/p-*",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/inspector_policy/p-*",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/resource_control_policy/p-*",
+          "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-*",
         ]
       },
       {
         Sid       = "CreateOrganizationPolicies"
         Effect    = "Allow"
         Action    = "organizations:CreatePolicy"
-        Resource  = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/*/p-*"]
+        Resource  = ["arn:aws:organizations::123456789012:policy/o-exampleorg/*/p-*"]
         Condition = { StringEquals = { "organizations:PolicyType" = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"] }, Null = { "aws:TagKeys" = "true" } }
       },
       {
@@ -1610,7 +1610,7 @@ run "policies" {
         Sid      = "AttachOrganizationPolicies"
         Effect   = "Allow"
         Action   = ["organizations:AttachPolicy", "organizations:DetachPolicy"]
-        Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"], values(var.organization.organizational_unit_arns), ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"], values(var.organization.member_account_arns))
+        Resource = concat(["arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"], values(var.organization.organizational_unit_arns), ["arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"], values(var.organization.member_account_arns))
       },
     ])
     error_message = "governance-6 の文が、作った policy の型ごとの読み戻し（G4）と、入力の型に限る tag の無い作成と、既存の policy の更新・削除・付け外しと、既存の Root・OU・アカウントへの付け外しになっていません。"
@@ -2057,9 +2057,9 @@ run "key_arn_follows_input" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -2256,14 +2256,14 @@ run "policy_length" {
   state_key = "policy_length"
 
   variables {
-    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
       member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
       organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
-      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
     log_archive_account_id = format("%012d", 21)
@@ -2461,14 +2461,33 @@ run "policy_length" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
 
   assert {
     condition     = alltrue([for k, e in aws_iam_role_policy_attachments_exclusive.this : length(e.policy_arns) <= 10 if k != "integration"])
     error_message = "境界の入力で、検証の role のほかの role の managed policy の付与が 10 枚を超えています（決定21）。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
+  }
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
+      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
+      length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
+    )
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
 }
 
@@ -2478,14 +2497,14 @@ run "policy_length_governance_read" {
   state_key = "policy_length_governance_read"
 
   variables {
-    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
       member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
       organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
-      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
     log_archive_account_id = format("%012d", 21)
@@ -2561,6 +2580,70 @@ run "policy_length_governance_read" {
     )
     error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
   }
+
+  # 長さを測る policy の集合は conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致し、どれも決定21 の長さに収まる。
+  assert {
+    condition = alltrue([
+      for m in [{
+        governance            = aws_iam_policy.governance
+        governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
+        governance_read       = aws_iam_policy.governance_read
+        governance_3          = aws_iam_policy.governance_3
+        governance_4          = aws_iam_policy.governance_4
+        governance_read_2     = aws_iam_policy.governance_read_2
+        governance_read_3     = aws_iam_policy.governance_read_3
+        members               = aws_iam_policy.members
+        manage                = [aws_iam_policy.manage]
+        workload              = [aws_iam_policy.workload]
+        workload_read         = [aws_iam_policy.workload_read]
+        workload_2            = [aws_iam_policy.workload_2]
+        workload_read_2       = [aws_iam_policy.workload_read_2]
+        workload_3            = [aws_iam_policy.workload_3]
+        security_tooling      = aws_iam_policy.security_tooling
+        security_tooling_read = aws_iam_policy.security_tooling_read
+        audit_evidence        = aws_iam_policy.audit_evidence
+        audit_evidence_read   = aws_iam_policy.audit_evidence_read
+        audit_evidence_2      = aws_iam_policy.audit_evidence_2
+        audit_evidence_read_2 = aws_iam_policy.audit_evidence_read_2
+        image_registry        = aws_iam_policy.image_registry
+        image_registry_read   = aws_iam_policy.image_registry_read
+        image_registry_roles  = values(aws_iam_policy.image_registry_roles)
+        manage_2              = aws_iam_policy.manage_2
+        boundary_read         = aws_iam_policy.boundary_read
+        service_read          = aws_iam_policy.service_read
+        service_manage        = aws_iam_policy.service_manage
+        service_boundary      = values(aws_iam_policy.service_boundary)
+        boundary              = values(aws_iam_policy.boundary)
+        integration_boundary  = aws_iam_policy.integration_boundary
+        replica               = values(aws_iam_policy.replica)
+      }] :
+      length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
+      toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
+    ])
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
+  }
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
+      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
+      length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
+    )
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
+  }
 }
 
 run "policy_length_governance_read_aws" {
@@ -2568,14 +2651,14 @@ run "policy_length_governance_read_aws" {
   state_key = "policy_length_governance_read_aws"
 
   variables {
-    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws:organizations::123456789012:account/o-0000000001/123456789012"
       member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
       organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
-      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
     log_archive_account_id = format("%012d", 21)
@@ -2656,6 +2739,70 @@ run "policy_length_governance_read_aws" {
     )
     error_message = "境界の run で、members・governance-3・governance-5 のどれかが無いか、Identity Center の割当先が7つか立ち上げの中のメンバーが6つ、文に並んでいません。"
   }
+
+  # 長さを測る policy の集合は conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致し、どれも決定21 の長さに収まる。
+  assert {
+    condition = alltrue([
+      for m in [{
+        governance            = aws_iam_policy.governance
+        governance_2          = aws_iam_policy.governance_2
+        governance_5          = aws_iam_policy.governance_5
+        governance_6          = aws_iam_policy.governance_6
+        governance_read       = aws_iam_policy.governance_read
+        governance_3          = aws_iam_policy.governance_3
+        governance_4          = aws_iam_policy.governance_4
+        governance_read_2     = aws_iam_policy.governance_read_2
+        governance_read_3     = aws_iam_policy.governance_read_3
+        members               = aws_iam_policy.members
+        manage                = [aws_iam_policy.manage]
+        workload              = [aws_iam_policy.workload]
+        workload_read         = [aws_iam_policy.workload_read]
+        workload_2            = [aws_iam_policy.workload_2]
+        workload_read_2       = [aws_iam_policy.workload_read_2]
+        workload_3            = [aws_iam_policy.workload_3]
+        security_tooling      = aws_iam_policy.security_tooling
+        security_tooling_read = aws_iam_policy.security_tooling_read
+        audit_evidence        = aws_iam_policy.audit_evidence
+        audit_evidence_read   = aws_iam_policy.audit_evidence_read
+        audit_evidence_2      = aws_iam_policy.audit_evidence_2
+        audit_evidence_read_2 = aws_iam_policy.audit_evidence_read_2
+        image_registry        = aws_iam_policy.image_registry
+        image_registry_read   = aws_iam_policy.image_registry_read
+        image_registry_roles  = values(aws_iam_policy.image_registry_roles)
+        manage_2              = aws_iam_policy.manage_2
+        boundary_read         = aws_iam_policy.boundary_read
+        service_read          = aws_iam_policy.service_read
+        service_manage        = aws_iam_policy.service_manage
+        service_boundary      = values(aws_iam_policy.service_boundary)
+        boundary              = values(aws_iam_policy.boundary)
+        integration_boundary  = aws_iam_policy.integration_boundary
+        replica               = values(aws_iam_policy.replica)
+      }] :
+      length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
+      toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
+    ])
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
+  }
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
+      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
+      length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
+    )
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
+  }
 }
 
 run "policy_length_outside_admin" {
@@ -2668,14 +2815,14 @@ run "policy_length_outside_admin" {
   }
 
   variables {
-    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
       member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
       organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
-      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
     log_archive_account_id       = format("%012d", 21)
@@ -2845,9 +2992,15 @@ run "policy_length_outside_admin" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 }
 
@@ -2857,6 +3010,16 @@ run "policy_length_aws" {
   state_key = "policy_length_aws"
 
   variables {
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
+    organization = {
+      id                       = "o-0000000001"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-0000000001/r-0001"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-0000000001/123456789012"
+      member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
+      organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
+      policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
+    }
     log_archive_account_id = format("%012d", 21)
     env                    = "admin"
     name_prefix            = "abcdefghijklmnopqrstuvwxyz0123456-log-archive"
@@ -3076,9 +3239,9 @@ run "policy_length_aws" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
 
   assert {
@@ -3100,6 +3263,25 @@ run "policy_length_aws" {
   assert {
     condition     = alltrue([for k, e in aws_iam_role_policy_attachments_exclusive.this : length(e.policy_arns) <= 10 if k != "integration"])
     error_message = "境界の入力で、検証の role のほかの role の managed policy の付与が 10 枚を超えています（決定21）。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
+  }
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  assert {
+    condition = (
+      can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
+      length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      toset(var.organization.policy_types) == toset(["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]) &&
+      length(toset(values(var.organization.policy_arns))) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
+    )
+    error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
 }
 
@@ -3296,9 +3478,9 @@ run "policy_length_outside_admin_aws" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
 
   assert {
@@ -3309,6 +3491,12 @@ run "policy_length_outside_admin_aws" {
       ] : [for s in jsondecode(p).Statement : s.Sid if contains(["ReadChatbotServiceLinkedRole", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole"], s.Sid)]
     ] == [["ReadChatbotServiceLinkedRole"], ["CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole"], ["ReadChatbotServiceLinkedRole"]]
     error_message = "aws の partition の境界の入力で、長さを測る plan・apply-identity の inline policy、manage、workload の読み取りの policy に、aws でだけ置く Chatbot の service-linked role の文が入っていません。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 }
 
@@ -3366,14 +3554,14 @@ run "policy_length_security" {
   }
 
   variables {
-    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
       member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
       organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
-      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
     log_archive_account_id       = format("%012d", 21)
@@ -3523,9 +3711,9 @@ run "policy_length_security" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
 
   # 使うリージョンを持たない partition では、Macie の Allow と Deny を置かない。
@@ -3536,6 +3724,12 @@ run "policy_length_security" {
   assert {
     condition     = alltrue([for d in [aws_iam_policy.security_tooling[0].policy, aws_iam_policy.security_tooling_read[0].policy] : !strcontains(d, "access-analyzer:") && !strcontains(d, "organization-external")])
     error_message = "aws-us-gov の境界の入力で、使うリージョンを持たない partition の security-tooling の policy に、組織の analyzer の文があります。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 }
 
@@ -3599,9 +3793,9 @@ run "policy_length_security_aws" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -3770,9 +3964,9 @@ run "policy_length_security_aws" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
 
   assert {
@@ -3795,6 +3989,12 @@ run "policy_length_security_aws" {
       ]
     )
     error_message = "aws の境界の入力で、文字数を測る文書が Macie の3つの Allow と、使うリージョンの2つの外の Deny を含んでいません。"
+  }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 }
 
@@ -3836,14 +4036,14 @@ run "policy_length_image_registry" {
   }
 
   variables {
-    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
       member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
       organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
-      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
     log_archive_account_id = format("%012d", 21)
@@ -3996,9 +4196,9 @@ run "policy_length_image_registry" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
 
   # サービス基盤の CI の role の inline policy（role ごとの inline の上限 10,240 文字）と 役割ごとの CI の boundary（それぞれ 6,144 文字）を、入力の境界で
@@ -4013,6 +4213,12 @@ run "policy_length_image_registry" {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
     error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
   }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
+  }
 }
 
 run "policy_length_image_registry_max" {
@@ -4020,14 +4226,14 @@ run "policy_length_image_registry_max" {
   state_key = "policy_length_image_registry_max"
 
   variables {
-    # 組織の構成物の ARN。policy 24・OU 6・メンバー 6 の件数で長さを測る。
+    # 組織の構成物の ARN。決定21 の入力 organization の境界の最長（policy 24・OU 6・メンバー 6、policy は ID が10文字で型の名前が最も長いもの）で長さを測る。
     organization = {
       id                       = "o-0000000001"
       root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-0000000001/r-0001"
       management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-0000000001/123456789012"
       member_account_arns      = { for i, e in ["dev", "stg", "prd", "sandbox", "security", "log-archive"] : e => format("arn:aws-us-gov:organizations::123456789012:account/o-0000000001/%012d", i + 31) }
       organizational_unit_arns = { for i, n in ["Security", "Workloads", "Sandbox", "PolicyStaging", "Prod", "NonProd"] : n => format("arn:aws-us-gov:organizations::123456789012:ou/o-0000000001/ou-0001-%08d", i + 1) }
-      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/%s/p-%08d", ["service_control_policy", "resource_control_policy", "declarative_policy_ec2", "guardduty_policy", "inspector_policy"][i % 5], i + 1) }
+      policy_arns              = { for i in range(24) : format("p%02d", i) => format("arn:aws-us-gov:organizations::123456789012:policy/o-0000000001/resource_control_policy/p-%010d", i + 1) }
       policy_types             = ["DECLARATIVE_POLICY_EC2", "GUARDDUTY_POLICY", "INSPECTOR_POLICY", "RESOURCE_CONTROL_POLICY", "SERVICE_CONTROL_POLICY"]
     }
     log_archive_account_id = format("%012d", 21)
@@ -4159,9 +4365,9 @@ run "policy_length_image_registry_aws" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -4332,9 +4538,9 @@ run "policy_length_image_registry_aws" {
       }] :
       length(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies) == length(toset(jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies)) &&
       toset(keys(m)) == toset([for a in jsondecode(file("../../../../conftest/plan/decl.json")).policy_plan.deployment_identity.customer_managed_policies : trimprefix(a, "module.deployment_identity.module.github_oidc.aws_iam_policy.")]) &&
-      alltrue([for p in flatten(values(m)) : length(p.policy) <= 6144])
+      alltrue([for p in flatten(values(m)) : length(p.policy) <= (endswith(p.name, "-ci-service-resource-boundary") ? 6000 : 5529)])
     ])
-    error_message = "customer managed policy が 6,144 文字を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
+    error_message = "customer managed policy が決定21 の長さ（5,529 文字。払い出しの資源の role の boundary は 6,000 文字）を超えているか、長さを測る policy の集合が conftest/plan/decl.json の deployment_identity.customer_managed_policies と一致していないか、宣言に重複があります。"
   }
 
   assert {
@@ -4359,6 +4565,12 @@ run "policy_length_image_registry_aws" {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
     error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
   }
+
+  # inline policy は role ごとに 9,216 文字（10,240 文字の 90%）以下（決定21）。
+  assert {
+    condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
+    error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
+  }
 }
 
 run "policy_length_image_registry_aws_max" {
@@ -4367,9 +4579,9 @@ run "policy_length_image_registry_aws_max" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -4492,9 +4704,9 @@ run "role_arns_follow_data_sources" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -4723,9 +4935,9 @@ run "chatbot_slr_absent_outside_aws" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -5439,9 +5651,9 @@ run "security_tooling_in_aws_cn" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -6041,9 +6253,9 @@ run "security_tooling_other_account" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -8022,9 +8234,9 @@ run "storage_permissions_in_log_archive" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg/111111111111"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -8137,9 +8349,9 @@ run "log_alarms_without_guardduty_accounts_in_log_archive" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg/111111111111"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -8323,9 +8535,9 @@ run "storage_permissions_in_dev" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg/111111111111"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -8394,9 +8606,9 @@ run "storage_permissions_in_sandbox" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg/111111111111"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -8526,9 +8738,9 @@ run "storage_permissions_in_prd" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg/111111111111"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -8695,9 +8907,9 @@ run "governance_follows_data_sources" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -8775,8 +8987,8 @@ run "governance_follows_data_sources" {
 
   assert {
     condition = (
-      one([for s in jsondecode(aws_iam_policy.governance_5[0].policy).Statement : s.Resource if s.Sid == "ManagePolicyTypes"]) == ["arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"] &&
-      one([for s in jsondecode(aws_iam_policy.governance_5[0].policy).Statement : s.Resource if s.Sid == "MoveMemberAccounts"]) == ["arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/*"]
+      one([for s in jsondecode(aws_iam_policy.governance_5[0].policy).Statement : s.Resource if s.Sid == "ManagePolicyTypes"]) == ["arn:aws-us-gov:organizations::210987654321:root/o-exampleorg/r-ab12"] &&
+      one([for s in jsondecode(aws_iam_policy.governance_5[0].policy).Statement : s.Resource if s.Sid == "MoveMemberAccounts"]) == ["arn:aws-us-gov:organizations::210987654321:account/o-exampleorg/*"]
     )
     error_message = "governance-5 の Root と、作ったアカウントの pattern が、partition・アカウント・入力 organization から組まれていません。"
   }
@@ -8971,7 +9183,7 @@ run "governance_follows_data_sources" {
 
   assert {
     condition = [for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st if endswith(st.Sid, "ByArn")] == [
-      { Sid = "ReadMemberAccountsByArn", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = ["arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"] },
+      { Sid = "ReadMemberAccountsByArn", Effect = "Allow", Action = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"], Resource = ["arn:aws-us-gov:organizations::210987654321:account/o-exampleorg/210987654321"] },
     ]
     error_message = "完全な ARN の読み取りが、この run の partition とアカウントの管理アカウントの ARN だけになっていません。"
   }
@@ -9012,9 +9224,9 @@ run "workload_regions_in_aws_cn" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-cn:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-cn:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -9122,9 +9334,9 @@ run "workload_regions_in_aws_iso_b" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-iso-b:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-iso-b:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-iso-b:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-iso-b:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -9254,9 +9466,9 @@ run "baseline_arns_follow_data_sources" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -9334,9 +9546,9 @@ run "baseline_partition_unsupported_member" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-us-gov:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -10058,9 +10270,9 @@ run "account_alias_permissions_in_sandbox" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg/111111111111"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -10137,9 +10349,9 @@ run "no_account_alias_permissions_in_dev" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg1/111111111111"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::111111111111:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::111111111111:account/o-exampleorg/111111111111"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -10577,9 +10789,9 @@ run "organization_read_without_ous_and_policies" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -10593,7 +10805,7 @@ run "organization_read_without_ous_and_policies" {
         Sid      = "ReadMemberAccountsByArn"
         Effect   = "Allow"
         Action   = ["organizations:DescribeAccount", "organizations:ListParents", "organizations:ListTagsForResource"]
-        Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
+        Resource = ["arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"]
       },
     ]
     error_message = "OU・policy の ARN が無いのに、その読み取りの文があるか、アカウントの文が管理アカウントだけではありません。"
@@ -10606,9 +10818,9 @@ run "rejects_organization_of_other_account" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg1/210987654321"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::210987654321:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::210987654321:account/o-exampleorg/210987654321"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -10624,9 +10836,9 @@ run "rejects_organization_arn_of_other_organization" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = { Security = "arn:aws:organizations::123456789012:ou/o-otherorg2/ou-ab12-sec00001" }
       policy_arns              = {}
@@ -10644,12 +10856,12 @@ run "rejects_organization_over_policy_size" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
-      policy_arns              = { for i in range(100) : format("p%03d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-%08d", i) }
+      policy_arns              = { for i in range(100) : format("p%03d", i) => format("arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-%08d", i) }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
   }
@@ -10663,9 +10875,9 @@ run "rejects_organization_of_other_partition" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws-us-gov:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws-us-gov:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
@@ -10682,12 +10894,12 @@ run "organization_read_without_ous" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
       organizational_unit_arns = {}
-      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
   }
@@ -10709,11 +10921,11 @@ run "organization_read_without_policies" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
-      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      member_account_arns      = { dev = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111" }
       policy_arns              = {}
       policy_types             = []
     }
@@ -10723,8 +10935,8 @@ run "organization_read_without_policies" {
     condition = {
       for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid => st.Resource if endswith(st.Sid, "ByArn")
       } == {
-      ReadOrganizationalUnitsByArn = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
-      ReadMemberAccountsByArn      = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111"]
+      ReadOrganizationalUnitsByArn = ["arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111"]
+      ReadMemberAccountsByArn      = ["arn:aws:organizations::123456789012:account/o-exampleorg/123456789012", "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111"]
     }
     error_message = "policy が空のとき、policy の読み取りの文だけが省かれていないか、OU とアカウントの Resource が欠けています。"
   }
@@ -10735,12 +10947,12 @@ run "organization_read_without_members" {
 
   variables {
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
-      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111" }
-      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111" }
+      organizational_unit_arns = { NonProd = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111" }
+      policy_arns              = { p = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111" }
       policy_types             = ["SERVICE_CONTROL_POLICY"]
     }
   }
@@ -10749,9 +10961,9 @@ run "organization_read_without_members" {
     condition = {
       for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Sid => st.Resource if endswith(st.Sid, "ByArn")
       } == {
-      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-ab12-11111111"]
-      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-11111111"]
-      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"]
+      ReadOrganizationalUnitsByArn  = ["arn:aws:organizations::123456789012:ou/o-exampleorg/ou-ab12-11111111"]
+      ReadOrganizationPoliciesByArn = ["arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-11111111"]
+      ReadMemberAccountsByArn       = ["arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"]
     }
     error_message = "メンバーが空のとき、アカウントの文が管理アカウントだけではないか、ほかの文が欠けています。"
   }

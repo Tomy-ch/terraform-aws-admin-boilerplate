@@ -1,0 +1,32 @@
+-- base/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- base/env/dev/main.tf --
+module "old" {
+  source = "../../usecases/u"
+}
+-- base/usecases/u/main.tf --
+module "inner" {
+  source = "./internal/i"
+}
+-- base/usecases/u/internal/i/main.tf --
+resource "aws_sqs_queue" "a" {}
+-- head/modules/m/main.tf --
+resource "aws_sqs_queue" "m" {}
+-- head/env/dev/main.tf --
+module "new" {
+  source = "../../usecases/w"
+}
+moved {
+  from = module.old
+  to   = module.new
+}
+-- head/usecases/w/main.tf --
+module "inner" {
+  source = "./internal/i"
+}
+moved {
+  from = module.inner.aws_sqs_queue.a
+  to   = module.inner.aws_sqs_queue.b
+}
+-- head/usecases/w/internal/i/main.tf --
+resource "aws_sqs_queue" "b" {}

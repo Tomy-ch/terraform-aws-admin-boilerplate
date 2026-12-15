@@ -59,9 +59,9 @@ run "sender" {
     break_glass_arns        = ["arn:aws:iam::123456789012:user/break-glass/break-glass-1", "arn:aws:iam::123456789012:group/break-glass/break-glass", "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
     bootstrap_read_role     = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
     organization = {
-      id                       = "o-exampleorg1"
-      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-ab12"
-      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
+      id                       = "o-exampleorg"
+      root_arn                 = "arn:aws:organizations::123456789012:root/o-exampleorg/r-ab12"
+      management_account_arn   = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
       member_account_arns      = {}
       organizational_unit_arns = {}
       policy_arns              = {}
