@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"slices"
 	"strings"
 	"testing"
@@ -184,13 +185,6 @@ func Test_buildApproval(t *testing.T) {
 		assert.Empty(t, got.Reconfirmations)
 	})
 
-	ld := func(t *testing.T, m manifest) string {
-		t.Helper()
-		v, err := lineDigest(m.Lines[1])
-		require.NoError(t, err)
-
-		return v
-	}
 	for name, c := range map[string]struct {
 		mutate  func(*testing.T, *world, manifest, string, string)
 		approve string
@@ -201,8 +195,9 @@ func Test_buildApproval(t *testing.T) {
 		"apply の run の題が digest を持たない": {func(_ *testing.T, w *world, _ manifest, _, v string) {
 			w.setRun(applyRun, "ops-apply "+v, "in_progress", "")
 		}, approveRun},
-		"apply の run が実行中でない": {func(_ *testing.T, w *world, _ manifest, d, v string) {
-			w.setRun(applyRun, "ops-apply sandbox e-1 "+d+" "+v, "completed", "cancelled")
+		"apply の run の題が正しく、status だけが実行中でない": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			apply, _ := w.titles(t)
+			w.setRun(applyRun, apply, "completed", "cancelled")
 		}, approveRun},
 		"apply の承認が無い": {func(_ *testing.T, w *world, _ manifest, _, _ string) {
 			w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
@@ -212,20 +207,30 @@ func Test_buildApproval(t *testing.T) {
 		"再確認の run の承認が無い": {func(_ *testing.T, w *world, _ manifest, _, _ string) {
 			w.github["/repos/o/r/actions/runs/"+approveRun+"/approvals"] = `[]`
 		}, approveRun},
-		"再確認の run の題が行の digest を持たない": {func(_ *testing.T, w *world, _ manifest, d, _ string) {
-			w.setRun(approveRun, "ops-approve "+d, "completed", "success")
+		"再確認の run の題の行の digest だけが違う": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			_, approve := w.titles(t)
+			words := strings.Fields(approve)
+			words[len(words)-1] = strings.Repeat("0", 64)
+			w.setRun(approveRun, strings.Join(words, " "), "completed", "success")
 		}, approveRun},
-		"再確認の run の題が manifest の digest を持たない（別の manifest の再確認）": {func(t *testing.T, w *world, m manifest, _, _ string) {
-			w.setRun(approveRun, "ops-approve "+ld(t, m), "completed", "success")
+		"再確認の run の題の manifest の digest だけが違う（別の manifest の再確認）": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			_, approve := w.titles(t)
+			words := strings.Fields(approve)
+			words[3] = strings.Repeat("0", 64)
+			w.setRun(approveRun, strings.Join(words, " "), "completed", "success")
 		}, approveRun},
-		"再確認の run が終わっていない": {func(t *testing.T, w *world, m manifest, d, _ string) {
-			w.setRun(approveRun, "ops-approve "+d+" "+ld(t, m), "in_progress", "")
+		"再確認の run の題が正しく、status だけが終わっていない": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			_, approve := w.titles(t)
+			w.setRun(approveRun, approve, "in_progress", "success")
 		}, approveRun},
-		"再確認の run が失敗で終わった": {func(t *testing.T, w *world, m manifest, d, _ string) {
-			w.setRun(approveRun, "ops-approve "+d+" "+ld(t, m), "completed", "failure")
+		"再確認の run の題が正しく、conclusion だけが失敗": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			_, approve := w.titles(t)
+			w.setRun(approveRun, approve, "completed", "failure")
 		}, approveRun},
-		"再確認の run がほかの repository の run": {func(t *testing.T, w *world, m manifest, d, _ string) {
-			w.github["/repos/o/r/actions/runs/"+approveRun] = `{"display_title":"ops-approve ` + d + " " + ld(t, m) + `","status":"completed","conclusion":"success","repository":{"full_name":"o/x"}}`
+		"再確認の run の題が正しく、repository だけがほかの run": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			_, approve := w.titles(t)
+			body, _ := json.Marshal(map[string]any{"display_title": approve, "status": "completed", "conclusion": "success", "repository": map[string]any{"full_name": "o/x"}})
+			w.github["/repos/o/r/actions/runs/"+approveRun] = string(body)
 		}, approveRun},
 	} {
 		t.Run(name+"なら errNotApproved", func(t *testing.T) {

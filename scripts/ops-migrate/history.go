@@ -332,6 +332,8 @@ func validateAttempt(prior []attemptLog, a *attemptLog, m manifest, digest, vers
 			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の読み取りの結果の記録が欠けるか誤っています", k, n)
 		case hasIntent && (!slices.Equal(intent.Argv, l.Argv) || !within(intent.Written)):
 			return xerrors.Wrapf(errMismatch, "試行 %d の行 %d の意図が manifest の行か試行の窓と合いません", k, n)
+		case hasIntent && !resendsToken(prior, l, n) && (len(reads) != 1 || !hasRR || rr.RequestID == ""):
+			return xerrors.Wrapf(errRecord, "試行 %d の行 %d の書き込みの意図の前に、応答を得た前提の読み取りがありません", k, n)
 		case hasRes && !hasIntent:
 			return xerrors.Wrapf(errRecord, "試行 %d の行 %d は意図の無い結果です", k, n)
 		case hasRsl && (hasIntent || !validResolution(prior, rsl, l, n, reads, rr, hasRR, within)):
@@ -366,9 +368,23 @@ func validResolution(prior []attemptLog, rsl resolutionRecord, l manifestLine, n
 	from, ok := parseTime(intent.Written)
 	_, to, okWindow := attemptWindow(orig)
 	observed, okObs := parseObservation(rsl.Observed)
-	g, okGuard := guards[[2]string{l.Op.Service, l.Op.Operation}]
 
-	return ok && okWindow && okObs && okGuard && g.done(observed, l.Op, from, to)
+	return ok && okWindow && okObs && lineAchieved(l, observed, from, to)
+}
+
+// resendsToken は、行 l が token の再開の型で、前の試行 prior に結果の無い意図を持つか（前提を読まずに同じ要求を送り
+// 直す行か）を返します。
+func resendsToken(prior []attemptLog, l manifestLine, n int) bool {
+	if l.Resume != resumeToken {
+		return false
+	}
+	for _, a := range prior {
+		if _, ok := a.Intents[n]; ok {
+			return true
+		}
+	}
+
+	return false
 }
 
 // keysOf は、map の key の集合です。

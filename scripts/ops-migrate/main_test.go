@@ -144,6 +144,7 @@ func Test_exitCode(t *testing.T) {
 		"ルール0件は 2":        {xerrors.Wrap(errNoRules, "x"), 2},
 		"照合の所見は 1":        {xerrors.Wrap(errVerifyFindings, "x"), 1},
 		"結果不明の停止は 3":      {xerrors.Wrap(errResultUnknown, "x"), 3},
+		"照合待ちは 4":         {xerrors.Wrap(errVerifyPending, "x"), 4},
 		"AWS のエラーは 2":     {xerrors.Wrap(errAWS, "x"), 2},
 		"承認の欠けは 2":        {xerrors.Wrap(errNotApproved, "x"), 2},
 	} {

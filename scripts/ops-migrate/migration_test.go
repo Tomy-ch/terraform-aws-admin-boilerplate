@@ -28,21 +28,21 @@ func Test_decodeMigration(t *testing.T) {
 	}
 
 	for name, src := range map[string]string{
-		"根拠が無い":           `{"version":1,"basis":{},"lines":[["a","b"]]}`,
-		"根拠の理由が空白だけ":      `{"version":1,"basis":{"unmanaged_reason":" "},"lines":[["a","b"]]}`,
-		"根拠を両方持つ":         `{"version":1,"basis":{"removed_by":1,"unmanaged_reason":"r"},"lines":[["a","b"]]}`,
-		"負の Pull Request": `{"version":1,"basis":{"removed_by":-1},"lines":[["a","b"]]}`,
-		"basis の欄が無い":     `{"version":1,"lines":[["a","b"]]}`,
-		"行が0件":            `{"version":1,"basis":{"removed_by":1},"lines":[]}`,
-		"version が違う":     `{"version":2,"basis":{"removed_by":1},"lines":[["a","b"]]}`,
-		"未知の鍵":            `{"version":1,"basis":{"removed_by":1},"lines":[["a","b"]],"x":1}`,
-		"basis の未知の鍵":     `{"version":1,"basis":{"removed_by":1,"pr":2},"lines":[["a","b"]]}`,
-		"重複した鍵":           `{"version":1,"version":1,"basis":{"removed_by":1},"lines":[["a","b"]]}`,
-		"大文字の鍵":           `{"Version":1,"basis":{"removed_by":1},"lines":[["a","b"]]}`,
-		"null の行":         `{"version":1,"basis":{"removed_by":1},"lines":[null]}`,
-		"行の中のオブジェクト":      `{"version":1,"basis":{"removed_by":1},"lines":[[{"a":1}]]}`,
-		"値の後の余分な内容":       `{"version":1,"basis":{"removed_by":1},"lines":[["a","b"]]} {}`,
-		"JSON でない":        `x`,
+		"根拠が無い":               `{"version":1,"basis":{},"lines":[["a","b"]]}`,
+		"根拠の理由が空白だけ":          `{"version":1,"basis":{"unmanaged_reason":" "},"lines":[["a","b"]]}`,
+		"根拠を両方持つ":             `{"version":1,"basis":{"removed_by":1,"unmanaged_reason":"r"},"lines":[["a","b"]]}`,
+		"負の Pull Request と理由": `{"version":1,"basis":{"removed_by":-1,"unmanaged_reason":"r"},"lines":[["a","b"]]}`,
+		"basis の欄が無い":         `{"version":1,"lines":[["a","b"]]}`,
+		"行が0件":                `{"version":1,"basis":{"removed_by":1},"lines":[]}`,
+		"version が違う":         `{"version":2,"basis":{"removed_by":1},"lines":[["a","b"]]}`,
+		"未知の鍵":                `{"version":1,"basis":{"removed_by":1},"lines":[["a","b"]],"x":1}`,
+		"basis の未知の鍵":         `{"version":1,"basis":{"removed_by":1,"pr":2},"lines":[["a","b"]]}`,
+		"重複した鍵":               `{"version":1,"version":1,"basis":{"removed_by":1},"lines":[["a","b"]]}`,
+		"大文字の鍵":               `{"Version":1,"basis":{"removed_by":1},"lines":[["a","b"]]}`,
+		"null の行":             `{"version":1,"basis":{"removed_by":1},"lines":[null]}`,
+		"行の中のオブジェクト":          `{"version":1,"basis":{"removed_by":1},"lines":[[{"a":1}]]}`,
+		"値の後の余分な内容":           `{"version":1,"basis":{"removed_by":1},"lines":[["a","b"]]} {}`,
+		"JSON でない":            `x`,
 	} {
 		t.Run(name+"は errMigration", func(t *testing.T) {
 			t.Parallel()

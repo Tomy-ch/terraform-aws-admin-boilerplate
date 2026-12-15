@@ -130,6 +130,22 @@ var guards = map[[2]string]writeGuard{
 	},
 }
 
+// lineAchieved は、観測 o が行 l の承認した効果の達成かを返します。操作の達成の条件（writeGuard.done）を、送った時刻の
+// 窓 from から to で満たし、在る鍵を観測したなら、その鍵が plan の前提で観測した鍵と同じでなければならない（別の鍵の
+// 削除の予約を達成とみなさない）。
+func lineAchieved(l manifestLine, o observation, from, to time.Time) bool {
+	g, ok := guards[[2]string{l.Op.Service, l.Op.Operation}]
+	if !ok || len(l.Preconditions) != 1 || !g.done(o, l.Op, from, to) {
+		return false
+	}
+	if o.KeyID == "" {
+		return true
+	}
+	expect, ok := parseObservation(l.Preconditions[0].Expect)
+
+	return ok && expect.KeyID == o.KeyID
+}
+
 // observe は、読み取りの操作を1回送り、観測と応答の要求 ID を返します。対象が無いことを AWS が 4xx の code で返せば
 // Present が偽で、ほかの失敗は errAWS です。
 func observe(ctx context.Context, svc services, op operation) (observation, string, error) {

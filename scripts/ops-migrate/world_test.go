@@ -186,6 +186,7 @@ type fakeLedger struct {
 	markers  bool
 	pageSize int
 	lists    int
+	gets     int
 }
 
 func (f *fakeLedger) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...func(*s3.Options)) (*s3.PutObjectOutput, error) {
@@ -211,6 +212,7 @@ func (f *fakeLedger) PutObject(_ context.Context, in *s3.PutObjectInput, _ ...fu
 func (f *fakeLedger) GetObject(_ context.Context, in *s3.GetObjectInput, _ ...func(*s3.Options)) (*s3.GetObjectOutput, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.gets++
 	key := aws.ToString(in.Key)
 	if f.failGet != nil {
 		if err := f.failGet(key); err != nil {
@@ -282,11 +284,18 @@ func (f *fakeLedger) keys() []string {
 	return out
 }
 
+// inputs は、受けた問い合わせの属性の種類と値・開始・終わりの時刻と続きの token です。
 type fakeTrail struct {
-	mu    sync.Mutex
-	pages map[string][][]cttypes.Event
-	err   error
-	calls []string
+	mu     sync.Mutex
+	pages  map[string][][]cttypes.Event
+	err    error
+	calls  []string
+	inputs []trailQuery
+}
+
+type trailQuery struct {
+	Key, Value, Token string
+	Start, End        time.Time
 }
 
 func (f *fakeTrail) LookupEvents(_ context.Context, in *cloudtrail.LookupEventsInput, _ ...func(*cloudtrail.Options)) (*cloudtrail.LookupEventsOutput, error) {
@@ -294,6 +303,10 @@ func (f *fakeTrail) LookupEvents(_ context.Context, in *cloudtrail.LookupEventsI
 	defer f.mu.Unlock()
 	key := aws.ToString(in.LookupAttributes[0].AttributeValue)
 	f.calls = append(f.calls, key+"@"+aws.ToString(in.NextToken))
+	f.inputs = append(f.inputs, trailQuery{
+		Key: string(in.LookupAttributes[0].AttributeKey), Value: key, Token: aws.ToString(in.NextToken),
+		Start: aws.ToTime(in.StartTime), End: aws.ToTime(in.EndTime),
+	})
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -311,9 +324,11 @@ func (f *fakeTrail) LookupEvents(_ context.Context, in *cloudtrail.LookupEventsI
 }
 
 // fakeSTS は、名指した role を、名指した session の名前で引き受けます。access key の ID は role の最後の語から作る。
+// keys が在れば、引き受けるたびに先頭から access key の ID を使う。
 type fakeSTS struct {
 	err   error
 	arn   string
+	keys  []string
 	calls []sts.AssumeRoleWithWebIdentityInput
 	mu    sync.Mutex
 }
@@ -332,10 +347,15 @@ func (f *fakeSTS) AssumeRoleWithWebIdentity(_ context.Context, in *sts.AssumeRol
 		arn = f.arn
 	}
 
+	keyID := "AK-" + name
+	if len(f.keys) > 0 {
+		keyID, f.keys = f.keys[0], f.keys[1:]
+	}
+
 	return &sts.AssumeRoleWithWebIdentityOutput{
 		AssumedRoleUser: &ststypes.AssumedRoleUser{Arn: aws.String(arn)},
 		Credentials: &ststypes.Credentials{
-			AccessKeyId: aws.String("AK-" + name), SecretAccessKey: aws.String("secret"), SessionToken: aws.String("token"),
+			AccessKeyId: aws.String(keyID), SecretAccessKey: aws.String("secret"), SessionToken: aws.String("token"),
 			Expiration: aws.Time(testNow.Add(time.Hour)),
 		},
 	}, nil
@@ -501,6 +521,15 @@ func (w *world) plan(t *testing.T) (digest, version string) {
 func (w *world) approveTitle(t *testing.T) {
 	t.Helper()
 
+	apply, approve := w.titles(t)
+	w.setRun(applyRun, apply, "in_progress", "")
+	w.setRun(approveRun, approve, "completed", "success")
+}
+
+// titles は、いまの manifest の apply の run と再確認の run の正しい題です。
+func (w *world) titles(t *testing.T) (apply, approve string) {
+	t.Helper()
+
 	body := w.ledger.body(t, "sandbox/"+testExecution+"/manifest.json")
 	m := w.manifest(t)
 	head := "sandbox " + testExecution + " " + digestOf(body) + " v1"
@@ -512,9 +541,8 @@ func (w *world) approveTitle(t *testing.T) {
 			words = append(words, ld)
 		}
 	}
-	approve := strings.Join(words, " ")
-	w.setRun(applyRun, "ops-apply "+head, "in_progress", "")
-	w.setRun(approveRun, approve, "completed", "success")
+
+	return "ops-apply " + head, strings.Join(words, " ")
 }
 
 // setRun は、run の応答を置きます。

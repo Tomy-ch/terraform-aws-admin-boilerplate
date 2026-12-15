@@ -25,6 +25,7 @@ import (
 type recordingClient struct {
 	mu       sync.Mutex
 	status   int
+	body     string
 	requests []*http.Request
 }
 
@@ -32,7 +33,11 @@ func (c *recordingClient) Do(r *http.Request) (*http.Response, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.requests = append(c.requests, r)
-	resp := jsonResponse(c.status, `{"__type":"KMSInternalException","message":"m"}`)
+	body := c.body
+	if body == "" {
+		body = `{"__type":"KMSInternalException","message":"m"}`
+	}
+	resp := jsonResponse(c.status, body)
 	resp.Header.Set("x-amzn-RequestId", "req-1")
 	resp.Request = r
 
@@ -80,9 +85,9 @@ func Test_newServices(t *testing.T) {
 		s := session{creds: aws.Credentials{AccessKeyID: "AKSESSION", SecretAccessKey: "s", SessionToken: "tok"}}
 		svc := newServices(testRegion, s, client)
 		require.NotNil(t, svc.kms)
-		require.NotNil(t, svc.sns)
-		require.NotNil(t, svc.ledger)
-		require.NotNil(t, svc.trail)
+		assert.NotNil(t, svc.sns)
+		assert.NotNil(t, svc.ledger)
+		assert.NotNil(t, svc.trail)
 		_, _ = svc.kms.DescribeKey(context.Background(), &kms.DescribeKeyInput{KeyId: aws.String("k")})
 		require.Len(t, client.requests, 1)
 		assert.Contains(t, client.requests[0].Header.Get("Authorization"), "Credential=AKSESSION/")
@@ -271,6 +276,28 @@ func Test_classify(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct {
+		status int
+		body   string
+		want   callResult
+	}{
+		"実物の SDK の 400 の code の在るエラーは処理されなかった": {400, `{"__type":"NotFoundException","message":"m"}`, callResult{Answered: true, Status: 400, Code: "NotFoundException", RequestID: "req-1"}},
+		"実物の SDK の 500 は結果を決められない":             {500, `{"__type":"KMSInternalException","message":"m"}`, callResult{Status: 500, Code: "KMSInternalException", RequestID: "req-1"}},
+		"実物の SDK の本体を読めない 400 は結果を決められない":      {400, `not json`, callResult{Status: 400, RequestID: "req-1"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			client := &recordingClient{status: c.status, body: c.body}
+			creds := aws.CredentialsProviderFunc(func(context.Context) (aws.Credentials, error) {
+				return aws.Credentials{AccessKeyID: "AK", SecretAccessKey: "s"}, nil
+			})
+			_, err := kms.NewFromConfig(awsConfig(testRegion, creds, client)).DescribeKey(context.Background(), &kms.DescribeKeyInput{KeyId: aws.String("k")})
+			require.Error(t, err)
+			assert.Equal(t, c.want, classify(err, middleware.Metadata{}))
+		})
+	}
+
+	for name, c := range map[string]struct {
 		err  error
 		md   middleware.Metadata
 		want callResult
@@ -312,6 +339,7 @@ func Test_awsError(t *testing.T) {
 		t.Parallel()
 
 		err := awsError(errAWS, "SNS", "DeleteTopic", errNoResponse)
+		require.ErrorIs(t, err, errAWS)
 		assert.Contains(t, err.Error(), "診断: kind=api-error; service=SNS; operation=DeleteTopic")
 		assert.NotContains(t, err.Error(), "status=")
 		assert.NotContains(t, err.Error(), errNoResponse.Error())

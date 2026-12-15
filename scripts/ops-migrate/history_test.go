@@ -286,6 +286,10 @@ func Test_validateHistory(t *testing.T) {
 		"読み取りの意図の無い読み取りの結果":         {func(a *attemptLog) { delete(a.Reads, 1) }, errRecord},
 		"同じ試行で AWS のエラーの行の後の行の記録":   {func(a *attemptLog) { r := a.Results[1]; r.ErrorCode = "X"; a.Results[1] = r }, errRecord},
 		"同じ試行で結果の無い意図の後の行の記録":       {func(a *attemptLog) { delete(a.Results, 1) }, errRecord},
+		"書き込みの意図の前の前提の読み取りの意図と結果が無い": {func(a *attemptLog) {
+			delete(a.Reads, 1)
+			delete(a.ReadResults, 1)
+		}, errRecord},
 		"記録の無い行を飛ばした後の行の記録": {func(a *attemptLog) {
 			delete(a.Intents, 1)
 			delete(a.Results, 1)
@@ -324,6 +328,8 @@ func Test_validateHistory(t *testing.T) {
 		delete(h[0].Intents, 2)
 		delete(h[0].Results, 2)
 		delete(h[0].Reads, 2)
+		delete(h[0].ReadResults, 2)
+		require.NoError(t, validateHistory(h, m, digest, version, "sandbox"), "AWS のエラーで止まった試行1だけなら通る")
 		next := *newAttemptLog()
 		next.Start = h[0].Start
 		next.Start.Attempt = 2
@@ -381,7 +387,12 @@ func Test_validResolution(t *testing.T) {
 			r.Observed = "key-id=k1;key-state=Enabled"
 			h[1].Resolutions[1] = r
 		},
-		"観測を読めない":       func(h []attemptLog) { r := h[1].Resolutions[1]; r.Observed = "x"; h[1].Resolutions[1] = r },
+		"観測を読めない": func(h []attemptLog) { r := h[1].Resolutions[1]; r.Observed = "x"; h[1].Resolutions[1] = r },
+		"観測の鍵 ID だけが承認した前提の鍵と違う": func(h []attemptLog) {
+			r := h[1].Resolutions[1]
+			r.Observed = strings.Replace(r.Observed, "key-id=k1;", "key-id=k2;", 1)
+			h[1].Resolutions[1] = r
+		},
 		"事後の読み取りの結果が無い": func(h []attemptLog) { delete(h[1].ReadResults, 1) },
 		"事後の読み取りを送らなかった": func(h []attemptLog) {
 			h[1].ReadResults[1] = readResultRecord{Attempt: 2, Line: 1, Index: 1, NotSent: "expired", Written: h[1].ReadResults[1].Written}
@@ -482,4 +493,25 @@ func Test_keysOf(t *testing.T) {
 		assert.Equal(t, map[int]bool{1: true, 3: true}, keysOf(map[int]string{1: "a", 3: "b"}))
 		assert.Empty(t, keysOf(map[int]string{}))
 	})
+}
+
+func Test_resendsToken(t *testing.T) {
+	t.Parallel()
+
+	prior := []attemptLog{{Intents: map[int]intentRecord{1: {}}}}
+	for name, c := range map[string]struct {
+		resume string
+		n      int
+		want   bool
+	}{
+		"token の型で前の試行に意図が在る": {resumeToken, 1, true},
+		"token の型で前の試行に意図が無い": {resumeToken, 2, false},
+		"postcondition の型":    {resumePostcondition, 1, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, resendsToken(prior, manifestLine{Resume: c.resume}, c.n))
+		})
+	}
 }

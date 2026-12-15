@@ -30,7 +30,11 @@ func (s *scriptedLedger) ListObjectVersions(_ context.Context, in *s3.ListObject
 	}
 	i := s.calls
 	s.calls++
-	if aws.ToString(in.KeyMarker) != "" && aws.ToString(in.KeyMarker) != "m"+strconv.Itoa(i-1) {
+	wantKey, wantVersion := "", ""
+	if i > 0 {
+		wantKey, wantVersion = "m"+strconv.Itoa(i-1), "vm"+strconv.Itoa(i-1)
+	}
+	if aws.ToString(in.KeyMarker) != wantKey || aws.ToString(in.VersionIdMarker) != wantVersion {
 		return nil, apiErr{code: "BadMarker", status: 400}
 	}
 
@@ -162,11 +166,21 @@ func Test_ledger_putVerified(t *testing.T) {
 func Test_validVersionID(t *testing.T) {
 	t.Parallel()
 
-	for v, want := range map[string]bool{"3sL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY": true, "v1": true, "": false, "null": false, "a b": false, "a/b": false} {
-		t.Run(v, func(t *testing.T) {
+	for name, c := range map[string]struct {
+		v    string
+		want bool
+	}{
+		"S3 の版 ID の形":          {"3sL4kqtJlcpXroDTDmJ.rmSpXd3dIbrHY", true},
+		"短い版 ID":               {"v1", true},
+		"空の版 ID":               {"", false},
+		"版を持たない object の null": {"null", false},
+		"空白を含む":                {"a b", false},
+		"区切りを含む":               {"a/b", false},
+	} {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, want, validVersionID(v))
+			assert.Equal(t, c.want, validVersionID(c.v))
 		})
 	}
 }
@@ -230,7 +244,7 @@ func Test_ledger_versions(t *testing.T) {
 		t.Parallel()
 
 		s := &scriptedLedger{lists: []*s3.ListObjectVersionsOutput{
-			{Versions: []s3types.ObjectVersion{version("p/a", "1")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0")},
+			{Versions: []s3types.ObjectVersion{version("p/a", "1")}, IsTruncated: aws.Bool(true), NextKeyMarker: aws.String("m0"), NextVersionIdMarker: aws.String("vm0")},
 			{Versions: []s3types.ObjectVersion{version("p/b", "2")}, IsTruncated: aws.Bool(false)},
 		}}
 		got, err := ledger{api: s, bucket: testBucket}.versions(context.Background(), "p/")

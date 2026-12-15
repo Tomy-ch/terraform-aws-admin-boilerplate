@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"testing"
+	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
@@ -253,6 +254,35 @@ func Test_parseObservation(t *testing.T) {
 
 			_, ok := parseObservation(s)
 			assert.False(t, ok)
+		})
+	}
+}
+
+func Test_lineAchieved(t *testing.T) {
+	t.Parallel()
+
+	l := manifestLine{
+		Op:            operation{"kms", "schedule-key-deletion", map[string]any{"key-id": "k1", "pending-window-in-days": float64(7)}},
+		Preconditions: []precondition{{Expect: "key-id=k1;key-state=Enabled"}},
+	}
+	due := testNow.Add(7 * 24 * time.Hour)
+	for name, c := range map[string]struct {
+		l    manifestLine
+		o    observation
+		want bool
+	}{
+		"承認した鍵の、承認した日数の削除の予約":      {l, observation{Present: true, KeyID: "k1", KeyState: "PendingDeletion", DeletionDate: due}, true},
+		"ほかの鍵の削除の予約":               {l, observation{Present: true, KeyID: "k2", KeyState: "PendingDeletion", DeletionDate: due}, false},
+		"達成の条件を満たさない":              {l, observation{Present: true, KeyID: "k1", KeyState: "Enabled"}, false},
+		"前提の期待を読めない":               {manifestLine{Op: l.Op, Preconditions: []precondition{{Expect: "x"}}}, observation{Present: true, KeyID: "k1", KeyState: "PendingDeletion", DeletionDate: due}, false},
+		"前提が無い":                    {manifestLine{Op: l.Op}, observation{Present: true, KeyID: "k1", KeyState: "PendingDeletion", DeletionDate: due}, false},
+		"一覧に無い操作":                  {manifestLine{Op: operation{"kms", "describe-key", nil}, Preconditions: l.Preconditions}, observation{}, false},
+		"消えた対象は鍵を照らさない（alias の削除）": {manifestLine{Op: operation{"kms", "delete-alias", map[string]any{"alias-name": "alias/a"}}, Preconditions: []precondition{{Expect: "key-id=k2;key-state=Enabled"}}}, observation{}, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, lineAchieved(c.l, c.o, testNow, testNow.Add(time.Hour)))
 		})
 	}
 }

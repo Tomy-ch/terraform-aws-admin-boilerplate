@@ -348,6 +348,76 @@ func Test_runVerify(t *testing.T) {
 		require.ErrorIs(t, err, errOutput)
 	})
 
+	t.Run("行の無い manifest は、許された plan の読み取りがあっても errManifest", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		m := w.manifest(t)
+		m.Lines = nil
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects = []fakeObject{{key: "sandbox/e-1/manifest.json", version: "v1", body: body}}
+		w.trail.pages[planKey] = [][]cttypes.Event{{
+			ctEvent("p1", planKey, testNow, "kms.amazonaws.com", "DescribeKey", "rp1", map[string]any{"keyId": "k1"}),
+		}}
+		w.advance(2 * time.Hour)
+		_, err = run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errManifest)
+		assert.Empty(t, w.trail.calls)
+	})
+
+	t.Run("access key の ID が外側にも本体にも無い event が混ざれば errTrail", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		e := ctEvent("nokey", "", testNow, "sns.amazonaws.com", "DeleteTopic", "r", map[string]any{"topicArn": testTopic})
+		e.AccessKeyId = nil
+		w.trail.pages[applyKey][1] = append(w.trail.pages[applyKey][1], e)
+		_, err := run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errTrail)
+	})
+
+	t.Run("各試行の session を access key の属性で、開始を秒へ切り下げ終わりを秒へ切り上げた窓で引く", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		d, v := w.plan(t)
+		w.sts.keys = []string{"AK-A1", "AK-A2"}
+		w.advance(250 * time.Millisecond)
+		w.sns.sendErr = errNoResponse
+		require.ErrorIs(t, runApply(context.Background(), w.applyFlags(d, v), w.dir, &bytes.Buffer{}, w.deps()), errResultUnknown)
+		w.sns.sendErr = nil
+		w.advance(2*time.Second + 500*time.Millisecond)
+		require.ErrorIs(t, runApply(context.Background(), w.applyFlags(d, v), w.dir, &bytes.Buffer{}, w.deps()), errReplan)
+		w.trail.pages[planKey] = [][]cttypes.Event{{
+			ctEvent("p1", planKey, testNow, "kms.amazonaws.com", "DescribeKey", "rp1", map[string]any{"keyId": "k1"}),
+		}}
+		w.advance(2 * time.Hour)
+		_, _ = run(w, verifyFlagsOf(w))
+		assert.Equal(t, []trailQuery{
+			{Key: "AccessKeyId", Value: planKey, Start: testNow, End: testNow.Add(time.Hour)},
+			{Key: "AccessKeyId", Value: "AK-A1", Start: testNow, End: testNow.Add(time.Second)},
+			{Key: "AccessKeyId", Value: "AK-A2", Start: testNow.Add(2 * time.Second), End: testNow.Add(3 * time.Second)},
+		}, w.trail.inputs)
+	})
+
+	t.Run("manifest のリージョンの集合が manifest の region を欠けば、引かずに errManifest", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		m := w.manifest(t)
+		m.Regions = []string{"us-east-1"}
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		w.advance(2 * time.Hour)
+		_, err = run(w, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errManifest)
+		assert.Empty(t, w.trail.calls)
+	})
+
 	t.Run("CloudTrail を引けなければ errTrail", func(t *testing.T) {
 		t.Parallel()
 
@@ -681,6 +751,10 @@ func Test_trailEventOf(t *testing.T) {
 		"本体を読めない":                 func(e *cttypes.Event) { e.CloudTrailEvent = aws.String("x") },
 		"本体の eventID が食い違う":       func(e *cttypes.Event) { e.EventId = aws.String("other") },
 		"本体の access key が外側と食い違う": func(e *cttypes.Event) { e.AccessKeyId = aws.String("AKOTHER") },
+		"access key の ID が外側にも本体にも無い": func(e *cttypes.Event) {
+			e.AccessKeyId = nil
+			e.CloudTrailEvent = aws.String(strings.Replace(aws.ToString(e.CloudTrailEvent), `"accessKeyId":"AK"`, `"accessKeyId":""`, 1))
+		},
 		"本体のリージョンが引いたリージョンと食い違う": func(e *cttypes.Event) {
 			body := strings.Replace(aws.ToString(e.CloudTrailEvent), `"eventID"`, `"awsRegion":"us-east-1","eventID"`, 1)
 			e.CloudTrailEvent = aws.String(body)

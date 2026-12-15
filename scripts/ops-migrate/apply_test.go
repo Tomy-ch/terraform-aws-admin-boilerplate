@@ -7,10 +7,13 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
+	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/smithy-go/middleware"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -93,8 +96,11 @@ func Test_runApply(t *testing.T) {
 				w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
 			}, errNotApproved},
 			"approve の行の再確認の run が無い": {func(_ *testing.T, _ *world, f *applyFlags) { f.ApproveRunID = "" }, errNotApproved},
-			"再確認の run の題が行の digest を含まない": {func(_ *testing.T, w *world, _ *applyFlags) {
-				w.github["/repos/o/r/actions/runs/"+approveRun] = `{"display_title":"ops-approve"}`
+			"再確認の run の題の行の digest だけが違う": {func(t *testing.T, w *world, _ *applyFlags) {
+				_, approve := w.titles(t)
+				words := strings.Fields(approve)
+				words[len(words)-1] = strings.Repeat("0", 64)
+				w.setRun(approveRun, strings.Join(words, " "), "completed", "success")
 			}, errNotApproved},
 		} {
 			t.Run(name, func(t *testing.T) {
@@ -146,6 +152,57 @@ func Test_runApply(t *testing.T) {
 		w := newWorld(t)
 		digest, version := w.plan(t)
 		require.ErrorIs(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, failWriter{}, w.deps()), errOutput)
+	})
+
+	t.Run("同じ履歴を読んだ2つの起動が同じ試行を取り合えば、1つだけが進み、各行を1回だけ送る", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.plan(t)
+		var listed sync.WaitGroup
+		listed.Add(2)
+		d := w.deps()
+		d.services = func(string, session) services {
+			return services{kms: w.kms, sns: w.sns, ledger: barrierLedger{fakeLedger: w.ledger, listed: &listed}}
+		}
+		errs := make([]error, 2)
+		var done sync.WaitGroup
+		for i := range errs {
+			done.Add(1)
+			go func() {
+				defer done.Done()
+				errs[i] = runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, d)
+			}()
+		}
+		done.Wait()
+		ok, taken := 0, 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+			case xerrors.Is(err, errAttemptTaken):
+				taken++
+			}
+		}
+		assert.Equal(t, [2]int{1, 1}, [2]int{ok, taken}, "%v", errs)
+		assert.Len(t, w.kms.sends, 1)
+		assert.Len(t, w.sns.sends, 1)
+	})
+
+	t.Run("行の action だけを変えた manifest（制御ファイルは同じ）は、行の照合で errDenied", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		_, version := w.plan(t)
+		m := w.manifest(t)
+		m.Lines[1].Action = actionAllow
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		err = runApply(context.Background(), w.applyFlags(digestOf(body), version), w.dir, &bytes.Buffer{}, w.deps())
+		require.ErrorIs(t, err, errDenied)
+		assert.Empty(t, w.kms.sends)
+		assert.Empty(t, w.sns.sends)
 	})
 
 	t.Run("試行の番号をほかの起動が先に取れば、何も送らずに errAttemptTaken", func(t *testing.T) {
@@ -235,6 +292,7 @@ func Test_runApply(t *testing.T) {
 			_, err := apply(t, w, w.applyFlags(digest, version))
 			require.ErrorIs(t, err, errNotApproved)
 			assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+			assert.Zero(t, w.ledger.gets, "manifest も読まない")
 		})
 	}
 
@@ -776,6 +834,29 @@ func Test_applyLines(t *testing.T) {
 		assert.Empty(t, w.sns.sends)
 	})
 
+	t.Run("意図を記録した後に、その行のルールだけが期限を過ぎれば、送らずに denied を記録する", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "control.json", strings.Replace(testControl, `"phase":"apply","reason":"topic を消す"}`, `"phase":"apply","reason":"topic を消す","expires":"2026-12-15T00:30:00Z"}`, 1))
+		w.plan(t)
+		ctl, err := loadControl(w.dir, "control.json", testNow)
+		require.NoError(t, err)
+		w.ledger.failPut = func(key string) error {
+			if strings.HasSuffix(key, "line-2/intent.json") {
+				w.advance(30 * time.Minute)
+			}
+
+			return nil
+		}
+		err = applyLines(context.Background(), w.deps(), svc(w), ledger{api: w.ledger, bucket: testBucket}, ctl.rules, w.manifest(t), nil, 1)
+		require.ErrorIs(t, err, errDenied)
+		assert.Empty(t, w.sns.sends)
+		var res resultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-2/result.json"), &res))
+		assert.Equal(t, "denied", res.NotSent)
+	})
+
 	t.Run("replan の型の意図だけの行は、送らずに errReplan", func(t *testing.T) {
 		t.Parallel()
 
@@ -785,7 +866,7 @@ func Test_applyLines(t *testing.T) {
 		assert.Empty(t, w.kms.sends)
 	})
 
-	t.Run("token の型の意図だけの行は、前提を読み直さずに同じ要求を送り直す", func(t *testing.T) {
+	t.Run("token の型の意図だけの行は、前提を読み直さずに同じ要求を送り直す（内部の分岐のテスト。token の型の操作はまだ無い）", func(t *testing.T) {
 		t.Parallel()
 
 		w, m, lg, rules := applySetup(t)
@@ -878,6 +959,18 @@ func Test_resolveLine(t *testing.T) {
 			assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-2/line-1/resolution.json")
 		})
 	}
+
+	t.Run("事後の読み取りの鍵が承認した前提の鍵と違えば、送らずに errReplan", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		w.kms.states["k1"] = "PendingDeletion"
+		w.kms.targets["k1"] = "k9"
+		w.kms.deletions = map[string]time.Time{"k9": testNow.Add(7*24*time.Hour + 30*time.Minute)}
+		err := resolveLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 2, sent, fresh)
+		require.ErrorIs(t, err, errReplan)
+		assert.NotContains(t, w.ledger.keys(), "sandbox/e-1/attempt-2/line-1/resolution.json")
+	})
 
 	t.Run("事後の読み取りが照らし直しで許されなければ、読まない", func(t *testing.T) {
 		t.Parallel()
@@ -1042,6 +1135,22 @@ func (f noIDReqKMS) DescribeKey(ctx context.Context, in *kms.DescribeKeyInput, o
 	out, err := f.fakeKMS.DescribeKey(ctx, in, opts...)
 	if out != nil {
 		out.ResultMetadata = middleware.Metadata{}
+	}
+
+	return out, err
+}
+
+// barrierLedger は、試行の記録の一覧を、2つの起動がともに読み終えるまで返さない証跡の Bucket の偽物です。
+type barrierLedger struct {
+	*fakeLedger
+	listed *sync.WaitGroup
+}
+
+func (b barrierLedger) ListObjectVersions(ctx context.Context, in *s3.ListObjectVersionsInput, opts ...func(*s3.Options)) (*s3.ListObjectVersionsOutput, error) {
+	out, err := b.fakeLedger.ListObjectVersions(ctx, in, opts...)
+	if strings.HasSuffix(aws.ToString(in.Prefix), "/attempt-") {
+		b.listed.Done()
+		b.listed.Wait()
 	}
 
 	return out, err

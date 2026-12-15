@@ -316,25 +316,32 @@ func Test_runPlan(t *testing.T) {
 		assert.NotContains(t, out.String(), "manifest_version_id")
 	})
 
-	t.Run("digest と版 ID を出せなければ errOutput", func(t *testing.T) {
+	t.Run("要約を書いた後に digest と版 ID だけを出せなければ errOutput", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, failWriter{}, w.deps()), errOutput)
+		out := &failOn{word: "manifest_digest"}
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, out, w.deps()), errOutput)
+		assert.Contains(t, out.String(), "診断: service=sns; operation=DeleteTopic", "要約は書けている")
 	})
 
 	t.Run("出力に資格情報と AWS のエラーの文を含めない", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		w.kms.states = map[string]string{}
+		d := w.deps()
+		d.services = func(string, session) services {
+			return services{kms: errKMS{secretErr{apiErr{code: "AccessDeniedException", status: 400}}}, sns: w.sns, ledger: w.ledger}
+		}
 		var out, errOut bytes.Buffer
 		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
 			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-migration", "migration.json",
-			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, w.deps())
+			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, d)
 		assert.Equal(t, 2, code)
-		assert.NotContains(t, out.String()+errOut.String(), "secret")
-		assert.Contains(t, errOut.String(), errPrecondition.Error())
+		assert.NotContains(t, out.String()+errOut.String(), "SECRET-IDENT")
+		assert.NotContains(t, out.String()+errOut.String(), "secret message")
+		assert.Contains(t, errOut.String(), errAWS.Error())
+		assert.Contains(t, errOut.String(), "code=AccessDeniedException")
 	})
 
 }
@@ -411,3 +418,22 @@ func Test_auditControl(t *testing.T) {
 		require.ErrorIs(t, err, errRead)
 	})
 }
+
+// failOn は、word を含む書き込みだけを失敗させる出力先です。
+type failOn struct {
+	bytes.Buffer
+	word string
+}
+
+func (f *failOn) Write(p []byte) (int, error) {
+	if bytes.Contains(p, []byte(f.word)) {
+		return 0, errNoResponse
+	}
+
+	return f.Buffer.Write(p)
+}
+
+// secretErr は、文に公開してはならない識別の文字列を持つ AWS のエラーの偽物です。
+type secretErr struct{ apiErr }
+
+func (secretErr) Error() string { return "api error SECRET-IDENT" }

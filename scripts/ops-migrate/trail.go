@@ -80,6 +80,9 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 	if err != nil {
 		return err
 	}
+	if len(m.Lines) == 0 {
+		return xerrors.Wrap(errManifest, "manifest に行がありません")
+	}
 	if m.Env != f.Env || m.ExecutionID != f.ExecutionID {
 		return xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
 	}
@@ -349,6 +352,9 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent
 		return trailEvent{}, false, xerrors.Wrap(errTrail, "event の access key の ID が外側と本体で食い違います")
 	case ev.AccessKeyID == "":
 		ev.AccessKeyID = body
+	}
+	if ev.AccessKeyID == "" {
+		return trailEvent{}, false, xerrors.Wrap(errTrail, "event に access key の ID がありません")
 	}
 	ev.RequestID = rec.RequestID
 

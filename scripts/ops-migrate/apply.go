@@ -425,7 +425,6 @@ func applyLines(ctx context.Context, d deps, svc services, lg ledger, rules []co
 // resolveLine は、前の試行で意図だけが残った postcondition の行を、事後の読み取りで確かめます。承認した効果を達成した
 // と決められれば、送り直さずに解決を記録し、決められなければ errReplan です。
 func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifest, l manifestLine, k int, pending *intentRef, fresh func([]string, string, string) error) error {
-	g := guards[[2]string{l.Op.Service, l.Op.Operation}]
 	read := l.Preconditions[0]
 	if err := fresh(read.Argv, actionAllow, ""); err != nil {
 		return err
@@ -434,7 +433,7 @@ func resolveLine(ctx context.Context, d deps, svc services, lg ledger, m manifes
 	if err != nil {
 		return err
 	}
-	if !g.done(observed, l.Op, pending.from, pending.to) {
+	if !lineAchieved(l, observed, pending.from, pending.to) {
 		return xerrors.Wrap(errReplan, "前の試行の結果が不明で、事後の状態から承認した効果の達成を確かめられません")
 	}
 	key, err := recordKey(recordResolution, m.Env, m.ExecutionID, k, l.N)
