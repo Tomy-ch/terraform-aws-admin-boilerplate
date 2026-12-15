@@ -110,7 +110,7 @@ git diff --stat "go$BASE" "go$CAND" -- 'src/go.mod' 'src/cmd/go.mod' 'src/vendor
 
 ## Node
 
-### Axis P — publisher
+### Axis P — publisher（Node）
 
 ```sh
 gh api "repos/nodejs/node/releases/tags/v$CAND" -q '{author: .author.login, published_at}'
@@ -123,7 +123,7 @@ gh api --paginate "repos/nodejs/node/releases?per_page=100" -q '.[] | select(.dr
   ties a person to the release team. If `gh api` exits non-zero, the partial list is not evidence
   and P is `?`.
 
-### Axis A — artifact versus source
+### Axis A — artifact versus source（Node）
 
 ```sh
 FILE="node-v$CAND-$PLATFORM.tar.gz"   # what mise fetches on this host
@@ -142,7 +142,7 @@ cd "$WORK" && grep " $FILE\$" SHASUMS256.txt | shasum -a 256 -c -
   points at a commit on the `vN.x` release line as well:
   `gh api "repos/nodejs/node/compare/v${CAND%%.*}.x...v$CAND" -q .status` is `behind` or `identical`.
 
-### Axis D — what actually changed
+### Axis D — what actually changed（Node）
 
 ```sh
 git clone -q --filter=blob:none --no-checkout --single-branch -b "v${CAND%%.*}.x" https://github.com/nodejs/node "$WORK/node"
@@ -159,7 +159,7 @@ git diff "v$BASE" "v$CAND" > "$WORK/node.diff" && wc -l "$WORK/node.diff"   # a 
   are normal; a `deps/` change the notes do not name, or a change under `tools/` touching the
   release or signing scripts, is the D finding.
 
-### Axis S — surface
+### Axis S — surface（Node）
 
 Node bundles npm and corepack. A release that changes the bundled `deps/npm` or `deps/corepack`
 version is a surface change; check that the notes name it.
