@@ -55,7 +55,13 @@ role(k, env) := {
 	"change": {"actions": ["create"], "after": {"name": sprintf("tabp-%s-ci-%s", [env, replace(k, "_", "-")])}, "after_unknown": {}},
 }
 
-policy(k, statements) := fixture.doc("aws_iam_role_policy", sprintf("%saws_iam_role_policy.this[\"%s\"]", [gh, k]), "policy", {"Version": "2012-10-17", "Statement": statements})
+policy(k, statements) := policy_in(k, "dev", statements)
+
+# policy_in は、env の role（role(k, env) の名前）に付く inline policy。
+policy_in(k, env, statements) := json.patch(
+	fixture.doc("aws_iam_role_policy", sprintf("%saws_iam_role_policy.this[\"%s\"]", [gh, k]), "policy", {"Version": "2012-10-17", "Statement": statements}),
+	[{"op": "add", "path": "/change/after/role", "value": sprintf("tabp-%s-ci-%s", [env, replace(k, "_", "-")])}],
+)
 
 exclusive(k, arns) := exclusive_in(k, "dev", arns)
 
@@ -68,7 +74,7 @@ exclusive_in(k, env, arns) := {
 # statements は role の key から文の並びへ。
 input_of(env, statements) := fixture.plan([rc |
 	some k in ["ops_plan", "ops_apply", "ops_verify"]
-	some rc in [role(k, env), policy(k, statements[k]), exclusive_in(k, env, [])]
+	some rc in [role(k, env), policy_in(k, env, statements[k]), exclusive_in(k, env, [])]
 ])
 
 dev_statements := {"ops_plan": plan_statements("dev"), "ops_apply": apply_statements("dev"), "ops_verify": verify_statements("dev")}
@@ -119,6 +125,7 @@ test_violation_not_elements if {
 	every s in [
 		{"Sid": "X", "Effect": "Allow", "NotAction": "iam:*", "Resource": "*"},
 		{"Sid": "X", "Effect": "Allow", "Action": "sns:GetTopicAttributes", "NotResource": "x"},
+		{"Sid": "X", "Effect": "Allow", "Action": "sns:GetTopicAttributes", "Resource": "arn:aws:sns:ap-northeast-1:111111111111:tabp-dev-x", "NotPrincipal": {"AWS": "x"}},
 	] {
 		fixture.has("[PLAN-OPS-01]", messages("dev", with_statement("ops_plan", s)))
 	}
@@ -126,6 +133,8 @@ test_violation_not_elements if {
 
 test_violation_s3_outside_env_prefix if {
 	every pr in [
+		["ops_apply", "WriteRecords", {"Sid": "WriteRecords", "Effect": "Allow", "Action": "s3:PutObject"}],
+		["ops_apply", "WriteRecords", {"Sid": "WriteRecords", "Effect": "Allow", "Action": "s3:PutObject", "Resource": []}],
 		["ops_apply", "WriteRecords", {"Sid": "WriteRecords", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/*", [bucket])}],
 		["ops_apply", "WriteRecords", {"Sid": "WriteRecords", "Effect": "Allow", "Action": "s3:PutObject", "Resource": sprintf("%s/stg/*", [bucket])}],
 		["ops_apply", "WriteRecords", {"Sid": "WriteRecords", "Effect": "Allow", "Action": "s3:PutObject", "Resource": "arn:aws:s3:::tabp-log-archive-audit-222222222222-ap-northeast-1-an/dev/*"}],
@@ -247,6 +256,34 @@ test_pass_reads_in_read_only_roles if {
 fix_deny(x, a) := object.union(x, {"Action": array.concat(x.Action, [a])}) if x.Sid == "DenyOpsOutsideRegions"
 
 fix_deny(x, _) := x if x.Sid != "DenyOpsOutsideRegions"
+
+test_violation_policy_attached_to_other_role if {
+	swapped := [rc |
+		some rc in input_of("dev", dev_statements)[0].contents.resource_changes
+		not rc.address in {sprintf("%saws_iam_role_policy.this[\"%s\"]", [gh, k]) | some k in ["ops_apply", "ops_verify"]}
+	]
+	to_verify := json.patch(policy("ops_apply", dev_statements.ops_apply), [{"op": "replace", "path": "/change/after/role", "value": "tabp-dev-ci-ops-verify"}])
+	to_apply := json.patch(policy("ops_verify", dev_statements.ops_verify), [{"op": "replace", "path": "/change/after/role", "value": "tabp-dev-ci-ops-apply"}])
+	msgs := p.deny with input as fixture.plan(array.concat(swapped, [to_verify, to_apply]))
+	fixture.has("[PLAN-OPS-00] ops-migrate の role の inline policy module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_apply\"] の付与先が role tabp-dev-ci-ops-apply ではありません", msgs)
+	fixture.has("[PLAN-OPS-00] ops-migrate の role の inline policy module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_verify\"] の付与先が role tabp-dev-ci-ops-verify ではありません", msgs)
+}
+
+test_violation_all_roles_and_policies_missing if {
+	msgs := p.deny with input as fixture.plan([])
+	every k in ["ops_plan", "ops_apply", "ops_verify"] {
+		fixture.has(sprintf("[PLAN-OPS-00] ops-migrate の role module.deployment_identity.module.github_oidc.aws_iam_role.this[\"%s\"] が入力にありません", [k]), msgs)
+		fixture.has(sprintf("[PLAN-OPS-00] ops-migrate の role の inline policy module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"%s\"] を、入力でちょうど1つ読めません（0 件）", [k]), msgs)
+	}
+}
+
+test_violation_empty_actions_declaration if {
+	roles := data.policy_plan.deployment_identity.ops_roles.roles
+	every k in ["ops_plan", "ops_apply", "ops_verify"] {
+		d := object.union(data.policy_plan.deployment_identity.ops_roles, {"roles": object.union(roles, {k: object.union(roles[k], {"actions": []})})})
+		fixture.has("[PLAN-OPS-00] 宣言", p.deny) with input as input_of("dev", dev_statements) with data.policy_plan as with_ops_roles(d)
+	}
+}
 
 test_violation_missing_role_or_policy if {
 	no_verify := fixture.plan([rc |

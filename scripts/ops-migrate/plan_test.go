@@ -425,6 +425,14 @@ func Test_allowedRegions(t *testing.T) {
 		assert.Equal(t, []string{testRegion, "us-east-1"}, got)
 	})
 
+	t.Run("文字列の key だけを持ち、対象の key が無ければ region だけ", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := allowedRegions([]byte(`output "by_partition" { value = { "aws-cn" = toset(["cn-north-1"]), "aws-iso" = toset(["us-iso-east-1"]) } }`), "aws-us-gov", "us-gov-west-1")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-gov-west-1"}, got)
+	})
+
 	t.Run("key の無い partition は region だけ", func(t *testing.T) {
 		t.Parallel()
 
@@ -434,14 +442,17 @@ func Test_allowedRegions(t *testing.T) {
 	})
 
 	for name, src := range map[string]string{
-		"HCL でない":                 "output {",
-		"output by_partition が無い": `output "used_by_partition" { value = {} }`,
-		"value が無い":               `output "by_partition" { description = "x" }`,
-		"object でない":              `output "by_partition" { value = local.x }`,
-		"toset でない":               `output "by_partition" { value = { aws = ["ap-northeast-1"] } }`,
-		"空の集合":                    `output "by_partition" { value = { aws = toset([]) } }`,
-		"リージョンの名前でない要素":           `output "by_partition" { value = { aws = toset(["Tokyo"]) } }`,
-		"文字列でない要素":                `output "by_partition" { value = { aws = toset([var.home_region]) } }`,
+		"HCL でない":                   "output {",
+		"output by_partition が無い":   `output "used_by_partition" { value = {} }`,
+		"value が無い":                 `output "by_partition" { description = "x" }`,
+		"object でない":                `output "by_partition" { value = local.x }`,
+		"toset でない":                 `output "by_partition" { value = { aws = ["ap-northeast-1"] } }`,
+		"空の集合":                      `output "by_partition" { value = { aws = toset([]) } }`,
+		"リージョンの名前でない要素":             `output "by_partition" { value = { aws = toset(["Tokyo"]) } }`,
+		"文字列でない要素":                  `output "by_partition" { value = { aws = toset([var.home_region]) } }`,
+		"評価できない partition の key":    `output "by_partition" { value = { (var.partition) = toset(["us-east-1"]) } }`,
+		"文字列でない partition の key":    `output "by_partition" { value = { 1 = toset(["us-east-1"]) } }`,
+		"評価できない key が対象の key の後に在る": `output "by_partition" { value = { "aws-cn" = toset(["cn-north-1"]), (local.p) = toset(["us-east-1"]) } }`,
 	} {
 		t.Run(name+"なら errRegionSet", func(t *testing.T) {
 			t.Parallel()

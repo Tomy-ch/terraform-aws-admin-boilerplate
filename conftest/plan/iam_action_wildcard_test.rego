@@ -483,7 +483,10 @@ ops_plan_address := "module.deployment_identity.module.github_oidc.aws_iam_role_
 ops_users := [
 	{"address": ops_plan_address, "sid": "UseLedgerKey", "actions": ["kms:generatedatakey"], "context": "*/manifest.json"},
 	{"address": ops_apply_address, "sid": "UseLedgerKey", "actions": ["kms:decrypt", "kms:generatedatakey"], "context": "*"},
+	{"address": ops_verify_address, "sid": "DecryptLedger", "actions": ["kms:decrypt"], "context": "*"},
 ]
+
+ops_verify_address := "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_verify\"]"
 
 ops_decl := {"ops_roles": {"ledger_env": "log-archive"}}
 
@@ -519,7 +522,8 @@ ops_violation(rc) if {
 test_pass_declared_ops_ledger_key_user if {
 	apply := ops_apply_doc([ops_key_user])
 	plan := ops_doc(ops_plan_address, "tabp-dev-ci-ops-plan", [ops_manifest_key_user])
-	count(p.deny) == 0 with input as fixture.plan([apply, plan]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as ops_users
+	verify := ops_doc(ops_verify_address, "tabp-dev-ci-ops-verify", [object.union(ops_key_user, {"Sid": "DecryptLedger", "Action": "kms:Decrypt"})])
+	count(p.deny) == 0 with input as fixture.plan([apply, plan, verify]) with data.policy_plan.resource_wildcard_actions as [] with data.policy_plan.ops_ledger_key_users as ops_users
 }
 
 test_pass_ops_ledger_key_user_in_other_region_and_partition if {
@@ -597,6 +601,9 @@ test_violation_ops_ledger_key_user_outside_declaration if {
 	] {
 		ops_violation(rc)
 	}
+
+	# plan の文の暗号化コンテキストを manifest から env の接頭辞の全体へ広げれば外さない。
+	ops_violation(ops_doc(ops_plan_address, "tabp-dev-ci-ops-plan", [ops_context(ops_manifest_key_user, concat("", [ops_bucket, "/dev/*"]))]))
 
 	# 宣言の Action の組と違う文（plan の書き手の復号）は外さない。
 	ops_violation(ops_doc(ops_plan_address, "tabp-dev-ci-ops-plan", [ops_key_user]))

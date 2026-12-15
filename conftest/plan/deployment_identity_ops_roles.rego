@@ -73,6 +73,16 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPS-00] ops-migrate の role の inline policy %s を、入力でちょうど1つ読めません（%d 件）", [r.policy, count(documents(k))])
 }
 
+# inline policy の付与先は、宣言の同じ key の role。文書が正しくても、別の役割の role に付けば権限が入れ替わる。
+deny contains msg if {
+	well_formed_decl
+	some k, r in decl.roles
+	some d in documents(k)
+	name := after(r.role).name
+	object.get(object.get(d.document.change, "after", {}), "role", null) != name
+	msg := sprintf("[PLAN-OPS-00] ops-migrate の role の inline policy %s の付与先が role %s ではありません", [r.policy, name])
+}
+
 # role の名前の env。
 env_of(k) := m[1] if {
 	name := after(decl.roles[k].role).name
@@ -175,6 +185,9 @@ s3_ok(s, env) if {
 	every a in actions(s) {
 		object_action(a)
 	}
+
+	# 空の Resource で every が成り立つのを、正しい Resource と読まない。
+	count(lib.as_array(object.get(s, "Resource", []))) > 0
 	every res in lib.as_array(object.get(s, "Resource", [])) {
 		within_env(res, env)
 	}

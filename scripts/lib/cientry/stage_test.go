@@ -1,6 +1,7 @@
 package cientry
 
 import (
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -97,8 +98,10 @@ func TestOpsStageRepo(t *testing.T) {
 
 		t.Run("記録を置く env の root が段を持てば弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := OpsStageRepo(write(t, map[string]string{"dev": off, LedgerEnv: off}))
+			// module は段を受け取らず、local だけが違反する。
+			_, err := OpsStageRepo(write(t, map[string]string{"dev": off, LedgerEnv: "locals {\n  ops_ledger_key_lookup = false\n}\nmodule \"deployment_identity\" {}\n"}))
 			require.ErrorIs(t, err, ErrStageParse)
+			assert.Contains(t, err.Error(), "記録を置く env の identity root は ops_ledger_key_lookup を持ちません")
 		})
 
 		t.Run("ほかの env の root が段を持たなければ弾く", func(t *testing.T) {
@@ -112,6 +115,25 @@ func TestOpsStageRepo(t *testing.T) {
 			t.Parallel()
 			_, err := OpsStageRepo(write(t, map[string]string{LedgerEnv: ledger}))
 			require.ErrorIs(t, err, ErrStageParse)
+			assert.Contains(t, err.Error(), "のほかの env の identity root がありません")
+		})
+
+		t.Run("identity root が1つも無ければ弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := OpsStageRepo(t.TempDir())
+			require.ErrorIs(t, err, ErrStageParse)
+			assert.Contains(t, err.Error(), "のほかの env の identity root がありません")
+		})
+
+		t.Run("読める root と読めない main.tf が混ざれば、読めた分を返さず弾く", func(t *testing.T) {
+			t.Parallel()
+			dir := write(t, map[string]string{"dev": off, LedgerEnv: ledger})
+			require.NoError(t, os.MkdirAll(filepath.Join(dir, "env", "prd", "identity", "main.tf"), 0o750))
+			got, err := OpsStageRepo(dir)
+			require.Error(t, err)
+			assert.NotErrorIs(t, err, ErrStageParse)
+			assert.Contains(t, err.Error(), "read env/prd/identity/main.tf")
+			assert.Nil(t, got)
 		})
 
 		t.Run("段2 の local が module に届かなければ弾く", func(t *testing.T) {
@@ -129,14 +151,16 @@ func TestOpsStageRepo(t *testing.T) {
 
 		t.Run("段を読めなければ弾く", func(t *testing.T) {
 			t.Parallel()
-			_, err := OpsStageRepo(write(t, map[string]string{"dev": "locals {\n  ops_ledger_key_lookup = 1\n}\n"}))
+			// 配線は正しく、local の値だけが違反する。
+			_, err := OpsStageRepo(write(t, map[string]string{"dev": "locals {\n  ops_ledger_key_lookup = 1\n}\n" + wiring}))
 			require.ErrorIs(t, err, ErrStageParse)
+			assert.Contains(t, err.Error(), "true か false のリテラルではありません")
 		})
 
 		t.Run("repo を開けなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := OpsStageRepo(filepath.Join(t.TempDir(), "none"))
-			require.Error(t, err)
+			require.ErrorIs(t, err, fs.ErrNotExist)
 		})
 	})
 }

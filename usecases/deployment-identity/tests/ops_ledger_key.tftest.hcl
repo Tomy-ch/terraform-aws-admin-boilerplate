@@ -143,3 +143,15 @@ run "rejects_stage_2_without_log_archive" {
 
   expect_failures = [var.ops_ledger_key_lookup]
 }
+
+# key_state だけが Enabled で enabled が偽の鍵も拒む（enabled の検査が key_state に畳まれていないこと）。
+run "stage_2_rejects_disabled_flag_with_enabled_state" {
+  command = plan
+
+  override_data {
+    target = data.aws_kms_key.ops_ledger
+    values = { arn = "arn:aws:kms:ap-northeast-1:333333333333:key/9999abcd-12ab-34cd-56ef-1234567890ab", aws_account_id = "333333333333", enabled = false, key_state = "Enabled" }
+  }
+
+  expect_failures = [data.aws_kms_key.ops_ledger]
+}

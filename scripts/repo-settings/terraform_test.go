@@ -227,6 +227,21 @@ func Test_checkIdentityEnvironments(t *testing.T) {
 		assert.Contains(t, err.Error(), "environment dev-plan が宣言にありません; environment dev-apply-identity が宣言にありません; environment dev-apply が宣言にありません; environment dev-unlock-identity が宣言にありません; environment dev-unlock が宣言にありません")
 	})
 
+	for _, missing := range []string{"dev-ops-plan", "dev-ops-apply", "dev-ops-verify"} {
+		t.Run("ops-migrate の environment "+missing+" が宣言に無ければ失敗する", func(t *testing.T) {
+			t.Parallel()
+			names := []string{"dev-plan", "dev-apply", "dev-apply-identity", "dev-unlock-identity", "dev-unlock"}
+			for _, n := range []string{"dev-ops-plan", "dev-ops-apply", "dev-ops-verify"} {
+				if n != missing {
+					names = append(names, n)
+				}
+			}
+			err := checkIdentityEnvironments([]string{"dev"}, declared(names...))
+			require.ErrorIs(t, err, errEnvironmentMismatch)
+			assert.Contains(t, err.Error(), "environment "+missing+" が宣言にありません")
+		})
+	}
+
 	t.Run("env を限る種別の role は、その env にだけ求める", func(t *testing.T) {
 		t.Parallel()
 		require.NoError(t, checkIdentityEnvironments([]string{"admin", "sandbox"},

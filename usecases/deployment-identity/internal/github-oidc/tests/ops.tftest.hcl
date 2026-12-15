@@ -84,6 +84,11 @@ run "ops_roles_trust_and_attachments" {
     condition     = [for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [0, 0, 0] && [for k in ["ops_plan", "ops_apply", "ops_verify"] : aws_iam_role_policies_exclusive.this[k].policy_names] == [toset(["ops_plan"]), toset(["ops_apply"]), toset(["ops_verify"])]
     error_message = "ops-migrate の role に managed policy が付くか、inline policy がその role の1つだけではありません。"
   }
+  # inline policy の名前と付与先。文書が正しくても、別の役割の role に付けば権限が入れ替わる。
+  assert {
+    condition     = { for k in ["ops_plan", "ops_apply", "ops_verify"] : k => [aws_iam_role_policy.this[k].name, aws_iam_role_policy.this[k].role] } == { for k, e in { ops_plan = "ops-plan", ops_apply = "ops-apply", ops_verify = "ops-verify" } : k => [k, "tabp-dev-ci-${e}"] }
+    error_message = "ops-migrate の inline policy の名前か付与先の role が、同じ役割の ops_{plan,apply,verify} と tabp-dev-ci-ops-{plan,apply,verify} になっていません。"
+  }
 }
 
 # 段2（記録の鍵の ARN を受けた）の log-archive の外の env。鍵の文は完全な ARN を名指し、S3 を経た自分の env の接頭辞の暗号化に限る。
@@ -190,8 +195,32 @@ run "ops_policies_without_ledger_key" {
   }
 
   assert {
-    condition     = [for k in ["ops_plan", "ops_apply", "ops_verify"] : [for st in jsondecode(aws_iam_role_policy.this[k].policy).Statement : st.Sid]] == [["WriteManifest", "ReadTargetKeys", "ReadTargetTopics", "DenyOpsOutsideRegions"], ["WriteRecords", "ReadRecords", "ListRecordVersions", "ReadTargetKeys", "ReadTargetTopics", "DenyOpsOutsideRegions"], ["ReadRecords", "ListRecordVersions", "LookupTrailEvents", "DenyOpsOutsideRegions"]]
-    error_message = "段1 の ops-migrate の role に、記録の鍵の文があるか、ほかの文が欠けています。"
+    condition = { for k in ["ops_plan", "ops_apply", "ops_verify"] : k => jsondecode(aws_iam_role_policy.this[k].policy).Statement } == {
+      ops_plan = concat([
+        { Sid = "WriteManifest", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.ledger_bucket}/dev/*/manifest.json" },
+        ], var.target_reads, [{
+          Sid       = "DenyOpsOutsideRegions", Effect = "Deny", Action = ["kms:DescribeKey", "s3:PutObject", "sns:GetTopicAttributes"], Resource = "*"
+          Condition = { StringNotEquals = { "aws:RequestedRegion" = var.aws_default_regions } }
+      }])
+      ops_apply = concat([
+        { Sid = "WriteRecords", Effect = "Allow", Action = "s3:PutObject", Resource = "${var.ledger_bucket}/dev/*" },
+        { Sid = "ReadRecords", Effect = "Allow", Action = "s3:GetObjectVersion", Resource = "${var.ledger_bucket}/dev/*" },
+        { Sid = "ListRecordVersions", Effect = "Allow", Action = "s3:ListBucketVersions", Resource = var.ledger_bucket, Condition = { StringLike = { "s3:prefix" = "dev/*" } } },
+        ], var.target_reads, [{
+          Sid       = "DenyOpsOutsideRegions", Effect = "Deny", Action = ["kms:DescribeKey", "s3:GetObjectVersion", "s3:ListBucketVersions", "s3:PutObject", "sns:GetTopicAttributes"], Resource = "*"
+          Condition = { StringNotEquals = { "aws:RequestedRegion" = var.aws_default_regions } }
+      }])
+      ops_verify = [
+        { Sid = "ReadRecords", Effect = "Allow", Action = "s3:GetObjectVersion", Resource = "${var.ledger_bucket}/dev/*" },
+        { Sid = "ListRecordVersions", Effect = "Allow", Action = "s3:ListBucketVersions", Resource = var.ledger_bucket, Condition = { StringLike = { "s3:prefix" = "dev/*" } } },
+        { Sid = "LookupTrailEvents", Effect = "Allow", Action = "cloudtrail:LookupEvents", Resource = "*" },
+        {
+          Sid       = "DenyOpsOutsideRegions", Effect = "Deny", Action = ["cloudtrail:LookupEvents", "s3:GetObjectVersion", "s3:ListBucketVersions"], Resource = "*"
+          Condition = { StringNotEquals = { "aws:RequestedRegion" = var.aws_default_regions } }
+        },
+      ]
+    }
+    error_message = "段1 の ops-migrate の role の文が、段2 の文から記録の鍵の文を除き、region の Deny の Action をそれに合わせたものになっていません。"
   }
 
   assert {
@@ -243,7 +272,23 @@ run "ops_policies_without_log_archive" {
   }
 
   assert {
-    condition     = [for k in ["ops_plan", "ops_apply", "ops_verify"] : [for st in jsondecode(aws_iam_role_policy.this[k].policy).Statement : st.Sid]] == [["ReadTargetKeys", "ReadTargetTopics", "DenyOpsOutsideRegions"], ["ReadTargetKeys", "ReadTargetTopics", "DenyOpsOutsideRegions"], ["LookupTrailEvents", "DenyOpsOutsideRegions"]]
+    condition = { for k in ["ops_plan", "ops_apply", "ops_verify"] : k => jsondecode(aws_iam_role_policy.this[k].policy).Statement } == {
+      ops_plan = concat(var.target_reads, [{
+        Sid       = "DenyOpsOutsideRegions", Effect = "Deny", Action = ["kms:DescribeKey", "sns:GetTopicAttributes"], Resource = "*"
+        Condition = { StringNotEquals = { "aws:RequestedRegion" = var.aws_default_regions } }
+      }])
+      ops_apply = concat(var.target_reads, [{
+        Sid       = "DenyOpsOutsideRegions", Effect = "Deny", Action = ["kms:DescribeKey", "sns:GetTopicAttributes"], Resource = "*"
+        Condition = { StringNotEquals = { "aws:RequestedRegion" = var.aws_default_regions } }
+      }])
+      ops_verify = [
+        { Sid = "LookupTrailEvents", Effect = "Allow", Action = "cloudtrail:LookupEvents", Resource = "*" },
+        {
+          Sid       = "DenyOpsOutsideRegions", Effect = "Deny", Action = ["cloudtrail:LookupEvents"], Resource = "*"
+          Condition = { StringNotEquals = { "aws:RequestedRegion" = var.aws_default_regions } }
+        },
+      ]
+    }
     error_message = "log_archive_account_id が null のとき、ops-migrate の role に記録の文があるか、読み取りか region の Deny が欠けています。"
   }
 
@@ -361,6 +406,21 @@ run "rejects_ledger_key_in_log_archive" {
     audit_evidence_sources = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111"] }
     log_archive_account_id = null
     ops_ledger_key_arn     = "arn:aws:kms:ap-northeast-1:123456789012:key/9999abcd-12ab-34cd-56ef-1234567890ab"
+  }
+
+  expect_failures = [aws_iam_role_policy.this]
+}
+
+# 記録のアカウントと鍵の ARN が揃っていても、log-archive の role は IAM の鍵の文を持てない（env だけが違反する）。
+run "rejects_ledger_key_in_log_archive_with_matching_account" {
+  command = plan
+
+  variables {
+    name_prefix            = "tabp-log-archive"
+    env                    = "log-archive"
+    audit_evidence_sources = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["111111111111"] }
+    log_archive_account_id = "333333333333"
+    ops_ledger_key_arn     = "arn:aws:kms:ap-northeast-1:333333333333:key/9999abcd-12ab-34cd-56ef-1234567890ab"
   }
 
   expect_failures = [aws_iam_role_policy.this]

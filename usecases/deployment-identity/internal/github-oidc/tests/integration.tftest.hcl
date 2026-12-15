@@ -651,6 +651,13 @@ run "policy_length_sandbox_aws" {
     condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_role_policy.this["plan"].policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529 && length(aws_iam_policy.manage_3[0].policy) <= 5529 && strcontains(aws_iam_policy.manage.policy, "DescribeOpsLedgerKey") && strcontains(aws_iam_role_policy.apply_identity.policy, "-ci-ops-verify")
     error_message = "境界の入力で、sandbox の apply-identity か plan の inline policy が 9,216 文字か、manage か manage-3 の policy が 5,529 文字（決定21 の 90%）を超えるか、測る文書に記録の鍵の DescribeKey か ops-migrate の role がありません: inline=${length(aws_iam_role_policy.apply_identity.policy)} plan=${length(aws_iam_role_policy.this["plan"].policy)} manage=${length(aws_iam_policy.manage.policy)} manage-3=${length(aws_iam_policy.manage_3[0].policy)}"
   }
+
+  # ops-migrate の3つの role の inline policy は、region の Deny が既定の17リージョンを持ち、読み取りが us-east-1 も名指す aws の段2 で
+  # 最も長い（決定21）。
+  assert {
+    condition     = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role.this[k].name) <= 64 && length(aws_iam_role_policy.this[k].policy) <= 9216 && strcontains(aws_iam_role_policy.this[k].policy, var.ops_ledger_key_arn)]) && strcontains(aws_iam_role_policy.this["ops_apply"].policy, ":us-east-1:")
+    error_message = "aws の partition の境界の入力で、ops-migrate の role の名前が 64 文字か、inline policy が 9,216 文字（決定21 の 90%）を超えるか、記録の鍵の文か us-east-1 の読み取りがありません: ${join(", ", [for k in ["ops_plan", "ops_apply", "ops_verify"] : "${k}=${length(aws_iam_role_policy.this[k].policy)}"])}"
+  }
 }
 
 # 複製の名前の形と鍵の tag の条件は、入力の接頭辞から組む。字面の itsb を持つ文が残ると、接頭辞を変えた usecase の複製に届かない。

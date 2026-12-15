@@ -352,6 +352,20 @@ func Test_registry_deniedRoles(t *testing.T) {
 			assert.Equal(t, []string{"b-identity", "b", "f"}, r.deniedRoles("x"))
 		})
 
+		t.Run("ops-migrate の3種別は、段2 なら除き、常にへ切り替えれば role を登録簿の順で返す", func(t *testing.T) {
+			t.Parallel()
+			ops := func(from DenyStage) registry {
+				return registry{
+					{Name: "b", Lock: LockRelease, Events: []string{EventPush}, IdentityRole: "b-identity", WorkloadRole: "b"},
+					{Name: OpsPlan, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-plan", AssumeDeniedFrom: from},
+					{Name: OpsApply, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-apply", AssumeDeniedFrom: from},
+					{Name: OpsVerify, Lock: LockSkip, Events: []string{EventWorkflowDispatch}, EnvRole: "ops-verify", AssumeDeniedFrom: from},
+				}
+			}
+			assert.Equal(t, []string{"b-identity", "b"}, ops(DeniedAfterStage2).deniedRoles("x"))
+			assert.Equal(t, []string{"b-identity", "b", "ops-plan", "ops-apply", "ops-verify"}, ops(DeniedAlways).deniedRoles("x"))
+		})
+
 		t.Run("env を対象としない種別の role を含めない", func(t *testing.T) {
 			t.Parallel()
 			r := registry{
@@ -1208,6 +1222,14 @@ func Test_newRegistry(t *testing.T) {
 					assert.Contains(t, err.Error(), "予約した末尾")
 				}
 			}
+		})
+
+		t.Run("ops-migrate の種別でも、pull_request で起動して段2 から確かめれば弾く", func(t *testing.T) {
+			t.Parallel()
+			k := Kind{Name: OpsPlan, Lock: LockSkip, Events: []string{EventPullRequest}, EnvRole: "ops-plan", AssumeDeniedFrom: DeniedAfterStage2}
+			_, err := newRegistry(valid(), k)
+			require.ErrorIs(t, err, errRegistry)
+			assert.Contains(t, err.Error(), "pull_request で起動する種別の role は拒否を確かめない")
 		})
 
 		t.Run("ops-migrate でない種別が段2 から確かめれば弾く", func(t *testing.T) {

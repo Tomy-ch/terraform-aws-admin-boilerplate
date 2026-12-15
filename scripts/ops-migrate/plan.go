@@ -327,7 +327,8 @@ func checkRegions(workdir string, f planFlags, regions []string) error {
 }
 
 // allowedRegions は、modules/default-regions の output by_partition の partition の key の `toset([...])` を返します。
-// key が無い partition では region だけを返す（ops の role の region の Deny と同じ）。ほかの宣言の形は errRegionSet。
+// key が無い partition では region だけを返す（ops の role の region の Deny と同じ）。文字列の literal でない key を含む
+// 宣言と、ほかの宣言の形は errRegionSet。
 func allowedRegions(src []byte, partition, region string) ([]string, error) {
 	file, diags := hclsyntax.ParseConfig(src, "outputs.tf", hcl.InitialPos)
 	if diags.HasErrors() {
@@ -349,13 +350,19 @@ func allowedRegions(src []byte, partition, region string) ([]string, error) {
 		if !ok {
 			return nil, xerrors.Wrap(errRegionSet, "object ではありません")
 		}
+		// 読めない key を、対象の partition の key が無いこと（region だけに落とす）と取り違えない。
+		var found hclsyntax.Expression
 		for _, item := range obj.Items {
 			key, diags := item.KeyExpr.Value(nil)
-			if diags.HasErrors() || key.Type() != cty.String || key.AsString() != partition {
-				continue
+			if diags.HasErrors() || key.Type() != cty.String || key.IsNull() {
+				return nil, xerrors.Wrap(errRegionSet, "partition の key が文字列の literal ではありません")
 			}
-
-			return regionLiterals(item.ValueExpr)
+			if key.AsString() == partition && found == nil {
+				found = item.ValueExpr
+			}
+		}
+		if found != nil {
+			return regionLiterals(found)
 		}
 
 		return []string{region}, nil
