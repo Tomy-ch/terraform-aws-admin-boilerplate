@@ -2476,14 +2476,16 @@ run "policy_length" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、6つのメンバー、最長の ID の形）で、24件の policy の ARN が統制の
-  # 読み取りの文書に並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
       length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 &&
-      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a)) && strcontains(aws_iam_policy.governance_read_3[0].policy, a)])
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.policy_types) == 5 &&
+      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
     error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
@@ -2629,14 +2631,16 @@ run "policy_length_governance_read" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、6つのメンバー、最長の ID の形）で、24件の policy の ARN が統制の
-  # 読み取りの文書に並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
       length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 &&
-      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a)) && strcontains(aws_iam_policy.governance_read_3[0].policy, a)])
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.policy_types) == 5 &&
+      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
     error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
@@ -2786,14 +2790,16 @@ run "policy_length_governance_read_aws" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、6つのメンバー、最長の ID の形）で、24件の policy の ARN が統制の
-  # 読み取りの文書に並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
       length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 &&
-      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a)) && strcontains(aws_iam_policy.governance_read_3[0].policy, a)])
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.policy_types) == 5 &&
+      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
     error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
@@ -3264,14 +3270,16 @@ run "policy_length_aws" {
     condition     = alltrue([for x in concat([for k, x in aws_iam_role_policy.this : { name = k, length = length(x.policy) }], [{ name = "apply_identity", length = length(aws_iam_role_policy.apply_identity.policy) }], [for k, x in aws_iam_role_policy.service : { name = format("service-%s", k), length = length(x.policy) }]) : x.length <= 9216])
     error_message = "境界の入力で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
-  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、6つのメンバー、最長の ID の形）で、24件の policy の ARN が統制の
-  # 読み取りの文書に並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
+  # 組織の入力が決定21 の境界の最長（RCP の24件・10文字の ID、6つの OU、12桁の6つのメンバー、5つの型、最長の ID の形）で、24件の policy の ARN が
+  # 統制の読み取りの文に過不足なく並ぶこと。fixture が短くなると、長さの assert は短い文書で通る。
   assert {
     condition = (
       can(regex("^o-[0-9a-z]{10}$", var.organization.id)) && can(regex("/r-[0-9a-z]{4}$", var.organization.root_arn)) &&
       length(var.organization.organizational_unit_arns) == 6 && alltrue([for a in values(var.organization.organizational_unit_arns) : can(regex("/ou-[0-9a-z]{4}-[0-9a-z]{8}$", a))]) &&
-      length(var.organization.member_account_arns) == 6 &&
-      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a)) && strcontains(aws_iam_policy.governance_read_3[0].policy, a)])
+      length(var.organization.member_account_arns) == 6 && alltrue([for a in concat([var.organization.management_account_arn], values(var.organization.member_account_arns)) : can(regex("/[0-9]{12}$", a))]) &&
+      length(var.organization.policy_types) == 5 &&
+      length(var.organization.policy_arns) == 24 && alltrue([for a in values(var.organization.policy_arns) : can(regex("/resource_control_policy/p-[0-9a-z_]{10}$", a))]) &&
+      toset(flatten([for st in jsondecode(aws_iam_policy.governance_read_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ReadOrganizationPoliciesByArn"])) == toset(values(var.organization.policy_arns))
     )
     error_message = "境界の run の organization が、決定21 の境界の最長の形（RCP の24件・10文字の ID、6つの OU、6つのメンバー）でないか、policy の ARN が統制の読み取りの文書に並んでいません。"
   }
