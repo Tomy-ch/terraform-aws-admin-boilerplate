@@ -224,6 +224,9 @@ func Test_rejectNullValidation(t *testing.T) {
 		"validation が object なら通す":        {`{"validation": {"env": "sandbox"}}`, nil},
 		"validation が無ければ通す":              {`{"deploy": []}`, nil},
 		"最上位の null は通す（0件は Validate が拒む）": {`null`, nil},
+		"deploy の要素の after が null なら拒む":   {`{"deploy": [{"branch": "production", "after": null}]}`, ErrDeclaration},
+		"deploy の要素の after が配列なら通す":       {`{"deploy": [{"branch": "production", "after": ["develop"]}]}`, nil},
+		"deploy が配列でなければ拒む":               {`{"deploy": 1}`, ErrDeclaration},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

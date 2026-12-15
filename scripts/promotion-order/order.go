@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 
@@ -10,7 +11,7 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
-// 先行の状態（ADR-0603 決定43）。行 `promotion-order: <branch> <state>` の <state> に、この字面のまま出す。
+// 先行の状態。行 `promotion-order: <branch> <state>` の <state> に、この字面のまま出す。
 const (
 	stateOK      = "ok"      // 先頭が head を運び、その apply の最新の attempt で両 root が成功
 	stateAbsent  = "absent"  // 先頭が head を運んでいない（まだ merge していない、別の head へ進んだ）
@@ -102,12 +103,43 @@ func (r result) with(state, reason string) result {
 	return r
 }
 
-// decide は、先行をすべて判定し、成立した先行を返します。成立した先行は、返す直前にもう一度判定し、先頭か apply の最新の
-// attempt が変わっていれば成立に数えない。成立が無ければ、読めない先行が1つでもあれば読めない誤り、なければ errOrder。
+// confirm は、成立した先行 r を、返す直前に読み直します。apply の最新の attempt（job まで）、続けて run の一覧（job を
+// 読む間に始まった再実行）、最後に先頭の順に読み、どれかが r と違えば成立に数えない。最後に読む先頭より後の移動は見ない。
+func confirm(a ghactions.API, r result) result {
+	at, err := ghactions.LatestApply(a, r.workflow, r.branch, r.tip, r.jobs)
+	if err != nil {
+		return r.with(stateUnknown, err.Error())
+	}
+	if at.RunID != r.run || at.Attempt != r.attempt || !at.Completed || !at.Successful {
+		return r.with(stateRunning, fmt.Sprintf("読み直しで apply が run %d・attempt %d（完了 %t・成功 %t）に変わりました", at.RunID, at.Attempt, at.Completed, at.Successful))
+	}
+	rs, err := ghactions.Runs(a, r.workflow, url.Values{"event": {"push"}, "branch": {r.branch}, "head_sha": {r.tip}})
+	if err != nil {
+		return r.with(stateUnknown, err.Error())
+	}
+	if len(rs) != 1 || rs[0].ID != r.run || rs[0].RunAttempt != r.attempt || rs[0].Status != "completed" {
+		return r.with(stateRunning, "読み直しで apply の run の一覧か最新の attempt が変わりました")
+	}
+	tip, err := ghactions.Tip(a, r.branch)
+	if err != nil {
+		return r.with(stateUnknown, err.Error())
+	}
+	if tip != r.tip {
+		return r.with(stateAbsent, fmt.Sprintf("読み直しで先頭が %s から %s へ進みました", r.tip, tip))
+	}
+	return r
+}
+
+// decide は、先行をすべて判定し、成立した先行を返します。成立した先行は返す直前に confirm で読み直す。成立が無ければ、
+// 読めない先行が1つでもあれば読めない誤り、なければ errOrder。head の commit を読めなければ、どの先行も unknown にする。
 func decide(a ghactions.API, ps []predecessor, head string) (result, []result, error) {
 	hc, err := ghactions.CommitOf(a, head)
 	if err != nil {
-		return result{}, nil, err
+		rs := make([]result, 0, len(ps))
+		for _, p := range ps {
+			rs = append(rs, result{predecessor: p}.with(stateUnknown, "head の commit を読めません"))
+		}
+		return result{}, rs, err
 	}
 	rs := make([]result, 0, len(ps))
 	for _, p := range ps {
@@ -117,10 +149,7 @@ func decide(a ghactions.API, ps []predecessor, head string) (result, []result, e
 		if r.state != stateOK {
 			continue
 		}
-		again := judge(a, r.predecessor, head, hc.Tree)
-		if again.state == stateOK && (again.tip != r.tip || again.run != r.run || again.attempt != r.attempt) {
-			again = again.with(stateRunning, fmt.Sprintf("判定の間に先頭か apply の attempt が変わりました（%s・run %d・attempt %d）", again.tip, again.run, again.attempt))
-		}
+		again := confirm(a, r)
 		rs[i] = again
 		if again.state == stateOK {
 			return again, rs, nil

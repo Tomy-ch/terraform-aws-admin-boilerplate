@@ -84,6 +84,11 @@ type world struct {
 	commits map[string]ghactions.Commit
 	applies map[string][]run1 // "<branch>/<sha>" → run
 	onRead  map[string]func(w *world)
+	// runReads は apply の run の一覧を読んだ回数、onRuns はそのたびに（数えた後で）呼ぶ。
+	runReads int
+	onRuns   func(w *world)
+	// history は、一覧から外れた過去の attempt（"<branch>/<sha>" → run）。その attempt の job は読める。
+	history map[string][]run1
 	pull    map[string]any
 	broken  map[string]bool // path の頭 → 読めない
 	calls   []string
@@ -103,7 +108,15 @@ func okWorld() *world {
 		onRead:  map[string]func(w *world){},
 		pull:    map[string]any{"state": "open", "head": map[string]any{"sha": headSHA}, "base": map[string]any{"ref": "production"}},
 		broken:  map[string]bool{},
+		history: map[string][]run1{},
 	}
+}
+
+// rerun は、branch の sha の apply を、新しい attempt（status）へ進めます。前の attempt は history に残り、その job は読める。
+func (w *world) rerun(branch, sha string, attempt int, status string) {
+	key := branch + "/" + sha
+	w.history[key] = append(w.history[key], w.applies[key]...)
+	w.applies[key] = []run1{{id: w.applies[key][0].id, attempt: attempt, status: status}}
 }
 
 // withStaging は、staging も head を merge して、その apply を status と conclusion で持つ世界にします。
@@ -169,6 +182,12 @@ func (w *world) route(path string, q url.Values) (any, error) {
 			return nil, xerrors.Wrapf(ghactions.ErrAPI, "想定外の問い %s %s", wf, q.Encode())
 		}
 		rows := []any{}
+		w.runReads++
+		defer func() {
+			if w.onRuns != nil {
+				w.onRuns(w)
+			}
+		}()
 		for _, r := range w.applies[branch+"/"+sha] {
 			rows = append(rows, map[string]any{"id": r.id, "run_attempt": r.attempt, "head_sha": sha, "head_branch": branch, "event": "push", "path": ".github/workflows/" + wf, "status": r.status})
 		}
@@ -193,7 +212,14 @@ func (w *world) jobsOf(path string) (any, error) {
 	id, _ := strconv.ParseInt(parts[3], 10, 64)
 	attempt, _ := strconv.Atoi(parts[5])
 	js := []any{}
+	all := map[string][]run1{}
 	for key, rs := range w.applies {
+		all[key] = append(all[key], rs...)
+	}
+	for key, rs := range w.history {
+		all[key] = append(all[key], rs...)
+	}
+	for key, rs := range all {
 		env := map[string]string{"develop": "dev", "staging": "stg"}[strings.SplitN(key, "/", 2)[0]]
 		for _, r := range rs {
 			if r.id != id || r.attempt != attempt {

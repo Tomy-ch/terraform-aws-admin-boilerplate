@@ -5,12 +5,14 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"terraform-aws-boilerplate/scripts/lib/ghactions"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 func Test_main(t *testing.T) {
@@ -35,6 +37,7 @@ func Test_run(t *testing.T) {
 		dir := writeDecl(t)
 		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"gate"}, getenvOf(gateEnv(dir)), okWorld(), testRoot, dir, &out))
+		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict accept\n"))
 	})
 
 	t.Run("まだ受け付けないときは 1", func(t *testing.T) {
@@ -45,6 +48,17 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
 		assert.Contains(t, out.String(), "promotion-order: develop running\n")
+		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict wait\n"))
+	})
+
+	t.Run("先行がすべて failed なら 1 で、verdict は stop", func(t *testing.T) {
+		t.Parallel()
+		dir := writeDecl(t)
+		w := okWorld().withStaging("completed", "failure", "skipped")
+		w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 1, status: "completed", identity: "success", workload: "failure"}}
+		var out bytes.Buffer
+		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
+		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict stop\n"))
 	})
 
 	t.Run("入力の誤りは 2", func(t *testing.T) {
@@ -61,7 +75,42 @@ func Test_run(t *testing.T) {
 		var out bytes.Buffer
 		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
 		assert.Contains(t, out.String(), "promotion-order: develop unknown\n")
+		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict error\n"))
 	})
+
+	t.Run("head の commit を読めなければ 2 で、先行ごとに unknown の行を出す", func(t *testing.T) {
+		t.Parallel()
+		dir := writeDecl(t)
+		w := okWorld()
+		w.broken["/git/commits/"+headSHA] = true
+		var out bytes.Buffer
+		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
+		assert.Contains(t, out.String(), "promotion-order: develop unknown\n")
+		assert.Contains(t, out.String(), "promotion-order: staging unknown\n")
+	})
+}
+
+func Test_verdict(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		err   error
+		lines string
+		want  string
+	}{
+		"誤りが無ければ accept":                  {nil, "", "accept"},
+		"受付の拒否でない誤りは error":               {xerrors.Wrap(ghactions.ErrAPI, "x"), "promotion-order: develop running\n", "error"},
+		"pr mismatch は stop":              {errOrder, "promotion-order: pr mismatch\n", "stop"},
+		"absent が在れば wait":                {errOrder, "promotion-order: develop failed\npromotion-order: staging absent\n", "wait"},
+		"running が在れば wait":               {errOrder, "promotion-order: develop running\npromotion-order: staging failed\n", "wait"},
+		"すべて failed なら stop":              {errOrder, "promotion-order: develop failed\npromotion-order: staging failed\n", "stop"},
+		"理由の文の中の absent という語では wait にしない": {errOrder, "promotion-order: develop failed\nℹ️ develop: absent running\n", "stop"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, c.want, verdict(c.err, c.lines))
+		})
+	}
 }
 
 func Test_dispatch(t *testing.T) {
@@ -227,6 +276,24 @@ func Test_runCheck(t *testing.T) {
 			dir := writeDecl(t)
 			err := runCheck(okWorld().api(), readDecl(t, dir), dir, a, &bytes.Buffer{})
 			require.ErrorIs(t, err, errUsage)
+		})
+	}
+
+	for name, pull := range map[string]map[string]any{
+		"空の応答":             {},
+		"state が無い":        {"head": map[string]any{"sha": headSHA}, "base": map[string]any{"ref": "production"}},
+		"head の sha が形でない": {"state": "open", "head": map[string]any{"sha": "x"}, "base": map[string]any{"ref": "production"}},
+		"base が無い":         {"state": "open", "head": map[string]any{"sha": headSHA}},
+	} {
+		t.Run("Pull Request の応答が"+name+"なら、mismatch でなく読めない誤り", func(t *testing.T) {
+			t.Parallel()
+			dir := writeDecl(t)
+			w := okWorld()
+			w.pull = pull
+			var out bytes.Buffer
+			err := runCheck(w.api(), readDecl(t, dir), dir, args, &out)
+			require.ErrorIs(t, err, ghactions.ErrAPI)
+			assert.NotContains(t, out.String(), "pr mismatch")
 		})
 	}
 

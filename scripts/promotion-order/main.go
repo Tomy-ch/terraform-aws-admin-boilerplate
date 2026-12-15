@@ -1,5 +1,5 @@
 // promotion-order は、prd のデプロイブランチへの昇格を、先行のデプロイブランチ（develop か staging）がその head を先に
-// apply できたときだけ受け付けます（ADR-0603 決定43〜45）。
+// apply できたときだけ受け付けます。
 //
 //	promotion-order gate
 //	    deploy-source-check-prd で、Pull Request の base の commit のコードと宣言を使って走らせる。
@@ -11,9 +11,11 @@
 //
 // 宣言（branches.json）と先行の apply の workflow の有無は作業ディレクトリから読む。先行ごとに
 // `promotion-order: <branch> <ok|absent|running|failed|unknown>` の行を出し、Pull Request が問いと合わないときは
-// `promotion-order: pr mismatch` を出す。この2つの形の行は merge のスクリプトが読むので、字面を変えない。
-// 終了コードは、受け付けるときが 0、まだ受け付けない（すべて読めた）ときが 1、入力が誤っているか、成立した先行が無く
-// 読み切れない先行があるときが 2。
+// `promotion-order: pr mismatch` を出す。最後に `promotion-order: verdict <accept|wait|stop|error>` を1行出す（accept は
+// 受け付ける、wait は先行のどれかが absent か running、stop は先行がすべて failed か pr mismatch、error はそれ以外の失敗）。
+// これらの形の行は merge のスクリプトが読むので、字面を変えない。make の入口を通すと終了コードは 0 と 2 に潰れるので、
+// 呼び手は verdict の行で分ける。終了コードは、受け付けるときが 0、まだ受け付けない（すべて読めた）ときが 1、入力が
+// 誤っているか、成立した先行が無く読み切れない先行があるときが 2。
 package main
 
 import (
@@ -54,17 +56,39 @@ func main() {
 }
 
 func run(args []string, getenv func(string) string, g ghactions.Getter, root, dir string, out io.Writer) int {
-	err := dispatch(args, getenv, g, root, dir, out)
+	var buf strings.Builder
+	err := dispatch(args, getenv, g, root, dir, io.MultiWriter(out, &buf))
+	if err != nil {
+		fmt.Fprintf(out, "❌ promotion-order: %v\n", err)
+	}
+	fmt.Fprintf(out, "promotion-order: verdict %s\n", verdict(err, buf.String()))
 	switch {
 	case err == nil:
 		return 0
 	case xerrors.Is(err, errOrder):
-		fmt.Fprintf(out, "❌ promotion-order: %v\n", err)
 		return 1
 	default:
-		fmt.Fprintf(out, "❌ promotion-order: %v\n", err)
 		return 2
 	}
+}
+
+// verdict は、判定の誤りと、出した先行ごとの行から、merge のスクリプトが読む結論を返します。
+func verdict(err error, lines string) string {
+	switch {
+	case err == nil:
+		return "accept"
+	case !xerrors.Is(err, errOrder):
+		return "error"
+	case strings.Contains(lines, "promotion-order: pr mismatch\n"):
+		return "stop"
+	}
+	for _, line := range strings.Split(lines, "\n") {
+		f := strings.Fields(line)
+		if len(f) == 3 && f[0] == "promotion-order:" && (f[2] == stateAbsent || f[2] == stateRunning) {
+			return "wait"
+		}
+	}
+	return "stop"
 }
 
 func dispatch(args []string, getenv func(string) string, g ghactions.Getter, root, dir string, out io.Writer) error {
@@ -140,6 +164,9 @@ func runCheck(a ghactions.API, b branchdecl.Branches, dir string, args []string,
 	}
 	if err := a.One("/pulls/"+strconv.Itoa(*pr), &p); err != nil {
 		return err
+	}
+	if p.State == "" || !ghactions.FullSHA.MatchString(p.Head.SHA) || p.Base.Ref == "" {
+		return xerrors.Wrapf(ghactions.ErrAPI, "#%d の state・head・base を読めません（state %q、head %q、base %q）", *pr, p.State, p.Head.SHA, p.Base.Ref)
 	}
 	if d, ok := b.DeployForBranch(p.Base.Ref); p.State != "open" || p.Head.SHA != *head || !ok || len(d.After) == 0 {
 		fmt.Fprintln(out, "promotion-order: pr mismatch")

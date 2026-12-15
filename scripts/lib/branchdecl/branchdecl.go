@@ -101,8 +101,8 @@ type DeployBranch struct {
 	From []string `json:"from,omitempty"`
 	// ReleaseBase は、タグを打ち、新しい線を切る基点のブランチであることを表す。宣言にちょうど1つ在る。
 	ReleaseBase bool `json:"release_base,omitempty"`
-	// After は、このブランチへの昇格の前に、同じ head を先頭に運び apply を成功させているべき先行のデプロイブランチ
-	// （ADR-0603 決定43）。どれか1つが満たせばよい。release_base の entry だけが持てる。
+	// After は、このブランチへの昇格の前に、同じ head を先頭に運び apply を成功させているべき先行のデプロイブランチ。
+	// どれか1つが満たせばよい。release_base の entry だけが持てる。
 	After []string `json:"after,omitempty"`
 }
 
@@ -269,8 +269,8 @@ func Read(path string) (Branches, error) {
 	return b, nil
 }
 
-// rejectNullValidation は、path の宣言の validation の値が null なら ErrDeclaration を返します。encoding/json は
-// null を省略と同じ nil にするので、検証の器を書いたつもりの宣言が、宣言なしとして通る。
+// rejectNullValidation は、path の宣言の validation か、deploy の要素の after の値が null なら ErrDeclaration を返します。
+// encoding/json は null を省略と同じ nil にするので、書いたつもりの宣言が、宣言なしとして通る。
 func rejectNullValidation(path string) error {
 	src, err := os.ReadFile(filepath.Clean(path))
 	if err != nil {
@@ -282,6 +282,17 @@ func rejectNullValidation(path string) error {
 	}
 	if v, ok := top["validation"]; ok && string(bytes.TrimSpace(v)) == "null" {
 		return xerrors.Wrapf(ErrDeclaration, "%s: validation が null です。検証の器を持たないなら validation を書かないでください", path)
+	}
+	var deploy []map[string]json.RawMessage
+	if raw, ok := top["deploy"]; ok {
+		if err := json.Unmarshal(raw, &deploy); err != nil {
+			return xerrors.Wrapf(ErrDeclaration, "%s: deploy: %v", path, err)
+		}
+	}
+	for _, d := range deploy {
+		if v, ok := d["after"]; ok && string(bytes.TrimSpace(v)) == "null" {
+			return xerrors.Wrapf(ErrDeclaration, "%s: deploy の after が null です。先行を持たないなら after を書かないでください", path)
+		}
 	}
 	return nil
 }

@@ -393,3 +393,49 @@ func Test_environmentPatterns(t *testing.T) {
 		}
 	})
 }
+
+func Test_validatePromotionOrder(t *testing.T) {
+	t.Parallel()
+
+	rel := []string{"release/"}
+	full := func(after []string) branchdecl.Branches {
+		return branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "admin", Env: "admin", From: rel},
+			{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: after},
+			{Branch: "staging", Env: "stg", From: rel},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}
+	}
+	cases := map[string]struct {
+		b       branchdecl.Branches
+		wantErr bool
+	}{
+		"after が develop と staging にちょうど一致すれば通る": {full([]string{"staging", "develop"}), false},
+		"after が無ければ拒む":                          {full(nil), true},
+		"staging を外した after は拒む":                 {full([]string{"develop"}), true},
+		"admin へ差し替えた after は拒む":                 {full([]string{"develop", "admin"}), true},
+		"余分な先行を足した after は拒む":                    {full([]string{"develop", "staging", "admin"}), true},
+		"release_base が env を持たなければ見ない": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "production", ReleaseBase: true},
+		}}, false},
+		"先行の env が揃わない構成で after が無ければ通す": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "production", Env: "prd", From: rel, ReleaseBase: true},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, false},
+		"先行の env が揃わない構成で after を持てば拒む": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "production", Env: "prd", From: rel, ReleaseBase: true, After: []string{"develop"}},
+			{Branch: "develop", Env: "dev", From: rel},
+		}}, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			err := validatePromotionOrder(tc.b)
+			if !tc.wantErr {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, branchdecl.ErrDeclaration)
+		})
+	}
+}

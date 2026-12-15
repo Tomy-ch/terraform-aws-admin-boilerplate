@@ -220,13 +220,14 @@ func Test_decide(t *testing.T) {
 		require.ErrorIs(t, err, ghactions.ErrAPI)
 	})
 
-	t.Run("head の commit を読めなければ読めない誤りで、先行を判定しない", func(t *testing.T) {
+	t.Run("head の commit を読めなければ読めない誤りで、先行をすべて unknown にして読まない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
 		w.broken["/git/commits/"+headSHA] = true
 		_, rs, err := decide(w.api(), both, headSHA)
 		require.ErrorIs(t, err, ghactions.ErrAPI)
-		assert.Empty(t, rs)
+		assert.Equal(t, []string{stateUnknown, stateUnknown}, states(rs))
+		assert.Len(t, w.calls, 1)
 	})
 
 	t.Run("読み直しで先頭が別の head へ進んでいれば、成立に数えない", func(t *testing.T) {
@@ -240,31 +241,89 @@ func Test_decide(t *testing.T) {
 		assert.Equal(t, []string{stateAbsent, stateAbsent}, states(rs))
 	})
 
-	t.Run("読み直しで apply の最新の attempt が変わっていれば、成立に数えない", func(t *testing.T) {
+	t.Run("先行のどちらかが成立しても、読み直しで変わればほかの先行へ進む", func(t *testing.T) {
 		t.Parallel()
-		w := okWorld()
-		w.onRead["develop"] = func(w *world) {
-			if w.reads["develop"] == 2 {
-				w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 2, status: "completed", identity: "success", workload: "success"}}
+		w := okWorld().withStaging("completed", "success", "success")
+		w.onRuns = func(w *world) {
+			if w.runReads == 1 {
+				w.rerun("develop", devTip, 2, "queued")
 			}
 		}
-		_, rs, err := decide(w.api(), both, headSHA)
-		require.ErrorIs(t, err, errOrder)
-		assert.Equal(t, stateRunning, rs[0].state)
+		ok, rs, err := decide(w.api(), both, headSHA)
+		require.NoError(t, err)
+		assert.Equal(t, "staging", ok.branch)
+		assert.Equal(t, []string{stateRunning, stateOK}, states(rs))
+	})
+}
+
+func Test_confirm(t *testing.T) {
+	t.Parallel()
+
+	ok := func(w *world) result {
+		t.Helper()
+		r := judge(w.api(), devPred(), headSHA, treeSHA)
+		require.Equal(t, stateOK, r.state)
+		return r
+	}
+
+	t.Run("何も変わっていなければ成立のまま", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		assert.Equal(t, stateOK, confirm(w.api(), ok(w)).state)
 	})
 
-	t.Run("読み直しで再実行が始まっていれば、成立に数えない", func(t *testing.T) {
+	t.Run("判定の後に再実行が終わって attempt が変われば成立に数えない", func(t *testing.T) {
 		t.Parallel()
 		w := okWorld()
-		w.onRead["develop"] = func(w *world) {
-			if w.reads["develop"] == 2 {
-				w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 2, status: "queued"}}
+		r := ok(w)
+		w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 2, status: "completed", identity: "success", workload: "success"}}
+		assert.Equal(t, stateRunning, confirm(w.api(), r).state)
+	})
+
+	t.Run("読み直しの job を読む間に再実行が始まれば、run の一覧の読み直しで成立に数えない", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		r := ok(w)
+		w.onRuns = func(w *world) {
+			if w.runReads == 2 { // confirm の LatestApply が run の一覧を読んだ直後
+				w.rerun("develop", devTip, 2, "queued")
 			}
 		}
-		_, rs, err := decide(w.api(), both, headSHA)
-		require.ErrorIs(t, err, errOrder)
-		assert.Equal(t, stateRunning, rs[0].state)
+		got := confirm(w.api(), r)
+		assert.Equal(t, stateRunning, got.state)
+		assert.Equal(t, 3, w.runReads, "job を読んだ後に run の一覧を読み直す")
 	})
+
+	t.Run("run の一覧を読み直した後に先頭が進めば、最後の先頭の読み直しで成立に数えない", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		r := ok(w)
+		w.tips["develop"] = []string{devTip, otherSHA}
+		got := confirm(w.api(), r)
+		assert.Equal(t, stateAbsent, got.state)
+		assert.Equal(t, 3, w.runReads, "先頭は run の一覧の後に読む")
+	})
+
+	t.Run("読み直しで run が2つに増えれば成立に数えない", func(t *testing.T) {
+		t.Parallel()
+		w := okWorld()
+		r := ok(w)
+		w.applies["develop/"+devTip] = append(w.applies["develop/"+devTip], run1{id: 501, attempt: 1, status: "completed", identity: "success", workload: "success"})
+		assert.NotEqual(t, stateOK, confirm(w.api(), r).state)
+	})
+
+	for name, prefix := range map[string]string{
+		"apply の run": "/actions/workflows/",
+		"先頭":          "/git/ref/heads/",
+	} {
+		t.Run("読み直しで"+name+"を読めなければ unknown", func(t *testing.T) {
+			t.Parallel()
+			w := okWorld()
+			r := ok(w)
+			w.broken[prefix] = true
+			assert.Equal(t, stateUnknown, confirm(w.api(), r).state)
+		})
+	}
 }
 
 func states(rs []result) []string {
