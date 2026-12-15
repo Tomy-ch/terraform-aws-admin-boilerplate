@@ -45,12 +45,28 @@ tf-policy-rego:
 	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,policy-rego-check,)
 	@$(call RUN_SCRIPT,policy-rego,shard -shard 1/1)
 
+# 宣言 deployment_identity_wildcard_allows の組と、deployment-identity/ADR-0201 決定13 の組の表（scripts/identity-wildcard-allows）。
+# check は plan を要さないので、tf-policy の評価の先頭で走らせる。propose は直前の tf-policy の取り出した入力を読み、宣言を書かない。
+.PHONY: identity-wildcard-allows-apply ## 宣言 deployment_identity_wildcard_allows から ADR-0201 の組の表の区間を書く
+.PHONY: identity-wildcard-allows-check ## ADR-0201 の根拠の表と宣言の組の対応と、組の表の区間が宣言からの生成と一致するかを検証（書き換えなし）
+.PHONY: identity-wildcard-allows-propose ## 直前の tf-policy の identity root の plan と宣言の差と、直す途中の行の組の案を出す（書き換えなし）
+
+identity-wildcard-allows-apply:
+	@$(call RUN_SCRIPT,identity-wildcard-allows,apply)
+
+identity-wildcard-allows-check:
+	@$(call RUN_SCRIPT,identity-wildcard-allows,check)
+
+identity-wildcard-allows-propose:
+	@$(call RUN_SCRIPT,identity-wildcard-allows,propose -inputs "$(TF_POLICY_INPUT)/run/env/inputs")
+
 # reference と env の root の plan への適用。手元の tf-policy-plan は Rego のテストと init の両方の後に走らせる（-j2 で Rego のテストと
 # 並べると、ホストとツールランナーが同じ tmp/bin の道具を建て合う）。CI は Rego のテストを別の job で走らせ、tf-policy-eval
 # を呼ぶ。
 # コマンドラインから空にされて、plan の後半が飛ばないよう override で置く。
 override define TF_POLICY_EVAL
-	@$(POLICY_PATHS_GUARD)$(call BUILD_SCRIPT_HOST,provider-schema)
+	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,identity-wildcard-allows,check)
+	@$(call BUILD_SCRIPT_HOST,provider-schema)
 	@PATH="$(CURDIR)/$(SCRIPT_BIN):$$PATH" $(call RUN_SCRIPT_HOST,tf-policy,plan -base "$(TF_BASE)" -data "$(TF_GATES_DATA)" -out "$(TF_POLICY_INPUT)/run" $(TF_POLICY_CANARY_FLAGS))
 	@$(call RUN_SCRIPT,tf-policy,extract -out "$(TF_POLICY_INPUT)/run" -decl $(POLICY_PLAN_DECL) -policy $(POLICY_PLAN_DIR))
 	@$(call RUN_SCRIPT,provider-schema,plan-deprecated -out "$(TF_POLICY_INPUT)/provider-schema.json" -list "$(TF_POLICY_INPUT)/run/plans.txt")

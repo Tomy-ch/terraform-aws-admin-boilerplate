@@ -288,7 +288,7 @@ func Test_job_leftoversReport(t *testing.T) {
 
 			r := sandboxCallerResponses(stranded(t))
 			h, dir := reportHarness(t, r)
-			setup(r, h)
+			setup(h.aws.Responses, h)
 			require.NoError(t, os.MkdirAll(dir, 0o700))
 			require.NoError(t, os.WriteFile(filepath.Join(dir, reportFile), []byte("old"), 0o600))
 
