@@ -1033,10 +1033,21 @@ ci_actions_exact(s) if {
 	{a | some a in lib.lower_all(object.get(s, "Action", []))} in ci_crypto_action_sets
 }
 
+# 経由の region は state の鍵の ARN から読み、作成の plan で ARN が決まらなければ state Bucket の名前（account regional namespace
+# の <名前>-<account>-<region>-an）から読む。作成の plan の role の ARN も同じ名前から組むので、role が決まれば region も決まる。
+state_key_region(i) := split(state_key_arn(i), ":")[3] if state_key_known(i)
+
+state_key_region(i) := m[0][1] if {
+	not state_key_known(i)
+	name := after(i, declared(i, "bucket")).bucket
+	is_string(name)
+	m := regex.find_all_string_submatch_n(`-[0-9]{12}-([a-z0-9-]+)-an$`, name, 1)
+	count(m) == 1
+}
+
 deny contains msg if {
 	some i in lib.instances
-	state_key_known(i)
-	via := sprintf("s3.%s.amazonaws.com", [split(state_key_arn(i), ":")[3]])
+	via := sprintf("s3.%s.amazonaws.com", [state_key_region(i)])
 	some name in key_object_names
 	role_identified(i, name)
 	some g in ci_key_grants(i, name)
