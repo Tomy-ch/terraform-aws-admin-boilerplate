@@ -113,7 +113,7 @@ unsupported:
   role より先に消す。削除に失敗して role が残れば `iam-role` の照合で落ち、role が消えた後に inline policy だけが残る
   ことはない（IAM は inline policy を持つ role を消させない）。複製が購読を作らないことを確かめる検査は無い。
 
-人が走らせる `tests/integration/sandbox.tftest.hcl` だけが見るものがある。Chatbot の構成の作成・更新・削除、Chatbot への PassRole、Slack への配送、Chatbot の構成の削除で外れない SNS の購読である。この Integration Test の destroy の失敗と残存を検出する手段は無い（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定16）。手段ができるまで（#1892）、人は Integration Test を実行しない。再開の条件は、destroy の失敗を検出し、失敗の後にも実行の単位で残りを期待残存と照らせることである（照らす対象には、Chatbot の構成・購読・鍵を含む）。定時の複製でも、人の Integration Test を走らせないうちは検出できない故障モードがある（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定17）:
+人が走らせる `tests/integration/sandbox.tftest.hcl` だけが見るものがある。Chatbot の構成の作成・更新・削除、Chatbot への PassRole、Slack への配送、Chatbot の構成の削除で外れない SNS の購読である。この Integration Test の destroy の失敗と残存を検出する手段は無い（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定16）。手段ができるまで（#1892）、人は Integration Test を実行しない。再開の条件は、destroy の失敗を検出し、失敗の後にも実行の単位で残りを期待残存と照らせることである（照らす対象には、Chatbot の構成・購読・鍵を含む）。複製の実環境テストでも、人の Integration Test を走らせないうちは検出できない故障モードがある（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定17）:
 
 - Chatbot の構成の destroy の失敗と、それが残す購読
 - 4つのサービスと心拍の role からの publish が、Topic Policy か Key Policy で拒まれること。とくに EventBridge は、Key Policy を暗号化コンテキストで、Topic Policy を `aws:SourceAccount` と rule の名前の `aws:SourceArn` の Deny で限っている。どちらも一次資料に例が無い
