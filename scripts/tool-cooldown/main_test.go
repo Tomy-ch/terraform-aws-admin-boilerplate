@@ -1572,6 +1572,17 @@ func Test_getJSON(t *testing.T) {
 func Test_githubReleaseAt(t *testing.T) {
 	t.Parallel()
 
+	// published_at の欠けや null をゼロ値で返すと、公開から数十年経った版として窓を通る。
+	for name, body := range map[string]string{"欠けて": `{}`, "null で": `{"published_at":null}`} {
+		t.Run("published_at が"+name+"いれば errNotFound", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases/tags/v1.2.3", body))
+
+			_, err := githubReleaseAt(t.Context(), client, "owner/repo", "1.2.3")
+			require.ErrorIs(t, err, errNotFound)
+		})
+	}
+
 	const published = `{"published_at":"2026-08-01T00:00:00Z"}`
 
 	t.Run("正常系", func(t *testing.T) {
@@ -1650,6 +1661,17 @@ func Test_goModuleAt(t *testing.T) {
 
 func Test_npmPackageAt(t *testing.T) {
 	t.Parallel()
+
+	// created / modified はパッケージ全体の時刻で、候補の版として照らすと、版の公開ではなく作成の時刻で窓を通る。
+	for _, key := range []string{"created", "modified"} {
+		t.Run(key+" は版として読まない", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/pkg", `{"time":{"created":"2020-01-01T00:00:00Z","modified":"2020-01-01T00:00:00Z","1.0.0":"2020-01-01T00:00:00Z"}}`))
+
+			_, err := npmPackageAt(t.Context(), client, "pkg", key)
+			require.ErrorIs(t, err, errNotFound)
+		})
+	}
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()

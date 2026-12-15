@@ -122,7 +122,7 @@ func Test_coreReleases(t *testing.T) {
 	t.Run("go はリリースの頁の安定版を、窓の起点とともに並べる", func(t *testing.T) {
 		t.Parallel()
 		client := fakeUpstream(t, respondText("/doc/devel/release", goReleasePageBody))
-		got, err := coreReleases(t.Context(), client, "go")
+		got, err := coreReleases(t.Context(), client, "go", "1.27.0")
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []release{
 			{version: "1.27.0", at: time.Date(2026, 8, 20, 0, 0, 0, 0, time.UTC)},
@@ -135,14 +135,22 @@ func Test_coreReleases(t *testing.T) {
 		t.Parallel()
 		client := fakeUpstream(t, respondJSON("/repos/nodejs/node/releases",
 			`[{"tag_name":"v26.13.1","published_at":"2026-11-20T00:00:00Z"},{"tag_name":"v27.0.0-rc.1","published_at":"2026-12-01T00:00:00Z","prerelease":true}]`))
-		got, err := coreReleases(t.Context(), client, "node")
+		got, err := coreReleases(t.Context(), client, "node", "26.13.1")
 		require.NoError(t, err)
 		assert.Equal(t, []release{{version: "26.13.1", at: time.Date(2026, 11, 20, 0, 0, 0, 0, time.UTC)}}, got)
 	})
 
 	t.Run("出所を持たないランタイムは errUnsupportedBackend", func(t *testing.T) {
 		t.Parallel()
-		_, err := coreReleases(t.Context(), nil, "python")
+		_, err := coreReleases(t.Context(), nil, "python", "3.14.0")
 		require.ErrorIs(t, err, errUnsupportedBackend)
+	})
+
+	// 頁の形が一部だけ変わって、読めた古い版だけで最新を決めると、更新を見落としたまま正常に見える。
+	t.Run("go のいまの版が頁に無ければ errNotFound", func(t *testing.T) {
+		t.Parallel()
+		client := fakeUpstream(t, respondText("/doc/devel/release", goReleasePageBody))
+		_, err := coreReleases(t.Context(), client, "go", "1.27.4")
+		require.ErrorIs(t, err, errNotFound)
 	})
 }

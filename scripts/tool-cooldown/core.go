@@ -75,13 +75,17 @@ func corePublishedAt(ctx context.Context, client *http.Client, name, version str
 	}
 }
 
-// coreReleases は、言語ランタイムの安定版の一覧を、窓の起点とともに返します。
-func coreReleases(ctx context.Context, client *http.Client, name string) ([]release, error) {
+// coreReleases は、言語ランタイムの安定版の一覧を、窓の起点とともに返します。go は、いまの版 pinned が頁に無ければ
+// エラーにする（頁の形が一部だけ変わり、読めた古い版だけで最新を決めないように）。
+func coreReleases(ctx context.Context, client *http.Client, name, pinned string) ([]release, error) {
 	switch name {
 	case "go":
 		dates, err := goReleaseDatesFrom(ctx, client)
 		if err != nil {
 			return nil, err
+		}
+		if _, ok := dates[pinned]; !ok {
+			return nil, xerrors.Wrap(errNotFound, "リリースの頁に go"+pinned+" がありません")
 		}
 		out := make([]release, 0, len(dates))
 		for v, at := range dates {

@@ -743,6 +743,10 @@ func githubReleaseAt(ctx context.Context, client *http.Client, repo, version str
 	var lastErr error
 	for _, tag := range []string{"v" + version, version} {
 		err := getJSON(ctx, client, githubAPI+repo+"/releases/tags/"+tag, &body)
+		if err == nil && body.PublishedAt.IsZero() {
+			// 欄の欠けや null をゼロ値のまま返すと、公開から数十年経った版として窓を通る。
+			return time.Time{}, xerrors.Wrap(errNotFound, repo+"@"+tag+" の published_at")
+		}
 		if err == nil {
 			return body.PublishedAt, nil
 		}
@@ -996,8 +1000,9 @@ func npmPackageAt(ctx context.Context, client *http.Client, pkg, version string)
 	if err := getJSON(ctx, client, npmBase+pkg, &body); err != nil {
 		return time.Time{}, err
 	}
+	// created / modified はパッケージ全体の時刻で、版ではない。
 	at, ok := body.Time[version]
-	if !ok {
+	if !ok || !stableVersion(version) || at.IsZero() {
 		return time.Time{}, xerrors.Wrap(errNotFound, pkg+"@"+version)
 	}
 	return at, nil

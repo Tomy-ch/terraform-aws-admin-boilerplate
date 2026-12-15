@@ -164,7 +164,7 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 	case "npm":
 		return npmReleases(ctx, client, ref)
 	case "core":
-		return coreReleases(ctx, client, ref)
+		return coreReleases(ctx, client, ref, t.version)
 	case providerBackend:
 		return registryProviderReleases(ctx, client, ref)
 	default:
@@ -172,32 +172,48 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 	}
 }
 
+// githubReleasePages は、githubReleases が辿る頁の上限。上限の頁まで埋まっていれば、残りを見ずに最新を決めないよう
+// 取得できなかったとする。
+const githubReleasePages = 10
+
 func githubReleases(ctx context.Context, client *http.Client, repo string) ([]release, error) {
-	var body []struct {
-		//nolint:tagliatelle // GitHub API の応答フィールド名
-		TagName string `json:"tag_name"`
-		//nolint:tagliatelle // GitHub API の応答フィールド名
-		PublishedAt time.Time `json:"published_at"`
-		Prerelease  bool      `json:"prerelease"`
-		Draft       bool      `json:"draft"`
-	}
-	if err := getJSON(ctx, client, githubAPI+repo+"/releases?per_page=100", &body); err != nil {
-		return nil, err
-	}
-
-	out := make([]release, 0, len(body))
-	for _, r := range body {
-		if r.Prerelease || r.Draft {
-			continue
+	var out []release
+	for page := 1; ; page++ {
+		var body []struct {
+			//nolint:tagliatelle // GitHub API の応答フィールド名
+			TagName string `json:"tag_name"`
+			//nolint:tagliatelle // GitHub API の応答フィールド名
+			PublishedAt time.Time `json:"published_at"`
+			Prerelease  bool      `json:"prerelease"`
+			Draft       bool      `json:"draft"`
 		}
-		v := strings.TrimPrefix(r.TagName, "v")
-		if !stableVersion(v) {
-			continue
+		url := githubAPI + repo + "/releases?per_page=100"
+		if page > 1 {
+			url += "&page=" + strconv.Itoa(page)
 		}
-		out = append(out, release{version: v, at: r.PublishedAt})
+		if err := getJSON(ctx, client, url, &body); err != nil {
+			return nil, err
+		}
+		for _, r := range body {
+			if r.Prerelease || r.Draft {
+				continue
+			}
+			v := strings.TrimPrefix(r.TagName, "v")
+			if !stableVersion(v) {
+				continue
+			}
+			if r.PublishedAt.IsZero() {
+				return nil, xerrors.Wrap(errNotFound, repo+"@"+r.TagName+" の published_at")
+			}
+			out = append(out, release{version: v, at: r.PublishedAt})
+		}
+		if len(body) < 100 {
+			return out, nil
+		}
+		if page == githubReleasePages {
+			return nil, xerrors.Wrapf(errNotFound, "%s の Release が %d 頁を超えます", repo, githubReleasePages)
+		}
 	}
-
-	return out, nil
 }
 
 // goModuleReleases は module proxy の版一覧を新しい方から maxGoProxyProbes 件だけ日付付きにします（上限の理由は

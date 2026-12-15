@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -688,6 +690,48 @@ func Test_ageDays(t *testing.T) {
 func Test_githubReleases(t *testing.T) {
 	t.Parallel()
 
+	full := func(prefix string) string {
+		var b strings.Builder
+		b.WriteString("[")
+		for i := range 100 {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"tag_name":"v%s.%d.0","published_at":"2026-01-01T00:00:00Z"}`, prefix, i)
+		}
+		b.WriteString("]")
+		return b.String()
+	}
+
+	t.Run("1頁が埋まっていれば次の頁を辿り、すべての頁の版を返す", func(t *testing.T) {
+		t.Parallel()
+		client := upstreamStub(t, map[string]string{
+			"/repos/nodejs/node/releases?per_page=100":        full("1"),
+			"/repos/nodejs/node/releases?per_page=100&page=2": `[{"tag_name":"v26.13.1","published_at":"2026-11-20T00:00:00Z"}]`,
+		})
+		got, err := githubReleases(t.Context(), client, "nodejs/node")
+		require.NoError(t, err)
+		assert.Len(t, got, 101)
+		assert.Equal(t, "26.13.1", got[100].version)
+	})
+
+	t.Run("上限の頁まで埋まっていれば、残りを見ずに最新を決めないようエラー", func(t *testing.T) {
+		t.Parallel()
+		routes := map[string]string{"/repos/o/r/releases?per_page=100": full("1")}
+		for p := 2; p <= githubReleasePages; p++ {
+			routes[fmt.Sprintf("/repos/o/r/releases?per_page=100&page=%d", p)] = full(strconv.Itoa(p))
+		}
+		_, err := githubReleases(t.Context(), upstreamStub(t, routes), "o/r")
+		require.ErrorIs(t, err, errNotFound)
+	})
+
+	t.Run("published_at の欠けた安定版があればエラー", func(t *testing.T) {
+		t.Parallel()
+		client := upstreamStub(t, map[string]string{"/repos/o/r/releases?per_page=100": `[{"tag_name":"v1.2.3"}]`})
+		_, err := githubReleases(t.Context(), client, "o/r")
+		require.ErrorIs(t, err, errNotFound)
+	})
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -836,7 +880,7 @@ func Test_listReleases(t *testing.T) {
 				{backend: "core:go", want: "1.27.4"},
 				{backend: "core:node", want: "26.13.1"},
 			} {
-				releases, err := listReleases(t.Context(), client, tool{backend: tc.backend})
+				releases, err := listReleases(t.Context(), client, tool{backend: tc.backend, version: "1.27.4"})
 
 				require.NoError(t, err, tc.backend)
 				require.Len(t, releases, 1, tc.backend)
