@@ -149,25 +149,26 @@ test_violation_declaration_shapes if {
 	a := sprintf("%saws_iam_role.this[\"plan\"]", [g])
 	b := sprintf("%saws_iam_role.apply_identity", [g])
 	e := {}
+	w := [sprintf("%saws_iam_role.service[\"plan\"]", [g])]
 	bad := [
 		"x",
 		[a],
-		{"always": [a], "with_service": []},
-		{"always": [], "env_only": e, "with_service": []},
+		{"always": [a], "with_service": w},
+		{"always": [], "env_only": e, "with_service": w},
 		{"always": [a], "env_only": e, "with_service": [a]},
-		{"always": [a, a], "env_only": e, "with_service": []},
-		{"always": [a], "env_only": e, "with_service": [], "extra": []},
-		{"always": [a], "env_only": {"sandbox": []}, "with_service": []},
-		{"always": [a], "env_only": {"Sandbox": [b]}, "with_service": []},
-		{"always": [a], "env_only": {"sandbox": [a]}, "with_service": []},
-		{"always": [a], "env_only": {"sandbox": b}, "with_service": []},
-		{"always": [a], "env_only": [], "with_service": []},
-		{"always": [concat("", [b, "[0][1]"])], "env_only": e, "with_service": []},
-		{"always": [sprintf("%saws_iam_role.this[plan]", [g])], "env_only": e, "with_service": []},
-		{"always": [sprintf("%saws_iam_policy.x", [g])], "env_only": e, "with_service": []},
-		{"always": [a, "module.other.aws_iam_role.x"], "env_only": e, "with_service": []},
-		{"always": a, "env_only": e, "with_service": []},
-		{"always": [a, 1], "env_only": e, "with_service": []},
+		{"always": [a, a], "env_only": e, "with_service": w},
+		{"always": [a], "env_only": e, "with_service": w, "extra": []},
+		{"always": [a], "env_only": {"sandbox": []}, "with_service": w},
+		{"always": [a], "env_only": {"Sandbox": [b]}, "with_service": w},
+		{"always": [a], "env_only": {"sandbox": [a]}, "with_service": w},
+		{"always": [a], "env_only": {"sandbox": b}, "with_service": w},
+		{"always": [a], "env_only": [], "with_service": w},
+		{"always": [concat("", [b, "[0][1]"])], "env_only": e, "with_service": w},
+		{"always": [sprintf("%saws_iam_role.this[plan]", [g])], "env_only": e, "with_service": w},
+		{"always": [sprintf("%saws_iam_policy.x", [g])], "env_only": e, "with_service": w},
+		{"always": [a, "module.other.aws_iam_role.x"], "env_only": e, "with_service": w},
+		{"always": a, "env_only": e, "with_service": w},
+		{"always": [a, 1], "env_only": e, "with_service": w},
 		{"always": [b], "env_only": e, "with_service": "x"},
 		{"always": [a], "env_only": e, "with_service": []},
 		{"always": ["module.ops_notification.aws_iam_role.this"], "env_only": e, "with_service": ["module.ops_notification.aws_iam_role_policy.this"]},
@@ -180,7 +181,7 @@ test_violation_declaration_shapes if {
 
 # 払い出しの読み取りの policy の宣言が address でなければ、払い出しの有無を決めずに 00 で落とす。
 test_violation_service_read_policy_malformed if {
-	every v in ["", "service_read", "module.ops_notification.aws_iam_policy.service_read[0]", sprintf("%saws_iam_role.service_read", [g]), 5] {
+	every v in ["", "service_read", "module.ops_notification.aws_iam_policy.service_read[0]", sprintf("%saws_iam_role.service_read", [g]), "module.deployment_identity.github_oidc.aws_iam_policy.service_read[0]", 5] {
 		d := object.union(object.remove(di, ["service_read_policy"]), {"service_read_policy": v})
 		only_shape_error(p.deny) with input as fixture.plan(valid) with data.policy_plan as with_di(d)
 	}
