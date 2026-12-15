@@ -1437,6 +1437,27 @@ test_violation_boundary_usecases_shared_deny_malformed if {
 	}
 }
 
+# shared_deny は audit-evidence の2つの boundary にだけ書ける。ほかの key、ほかの usecase の組、key と違う address は、それぞれ1つだけ
+# 外しても形の誤り。
+test_violation_shared_deny_outside_audit_evidence if {
+	every patch in [
+		# 決定15 の2つの外の key（usecase と address は合っている）。
+		[
+			{"op": "add", "path": "/workload/boundaries/audit-evidence-other", "value": sprintf("%saws_iam_policy.boundary[\"audit-evidence-other\"]", [g])},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-other", "value": {"usecase": "audit-evidence", "roles": ["other"], "shared_deny": false}},
+		],
+		# 決定15 の key でも、ほかの usecase の組。
+		[{"op": "replace", "path": "/workload/boundary_usecases/audit-evidence-config", "value": {"usecase": "ops-notification", "roles": ["cfg-replication"], "shared_deny": false}}],
+		# 決定15 の key でも、address がほかの boundary。
+		[
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": boundary_address},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": false},
+		],
+	] {
+		fixture.has(malformed, messages_for(valid_world, json.patch(split_decl, patch)))
+	}
+}
+
 test_violation_boundary_usecases_malformed if {
 	every patch in [
 		[{"op": "add", "path": "/workload/boundary_usecases", "value": []}],

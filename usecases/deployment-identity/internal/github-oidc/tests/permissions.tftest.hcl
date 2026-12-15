@@ -10678,6 +10678,56 @@ run "rejects_boundary_over_policy_size" {
   expect_failures = [aws_iam_policy.boundary["audit-evidence-config"]]
 }
 
+# audit-evidence の2つの boundary は共有の Deny を持たないので、その受けの Bucket か保管庫と同じ名前の state・plan の出力・apply の
+# 出力の Bucket は、boundary の作成の前の precondition が止める（deployment-identity/ADR-0201 決定15）。
+run "rejects_audit_evidence_bucket_as_state_bucket" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["222222222222"] }
+    state_bucket_arn             = "arn:aws:s3:::tabp-log-archive-audit-123456789012-ap-northeast-1-an"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [aws_iam_policy.boundary["audit-evidence-config"], aws_iam_policy.boundary["audit-evidence-guardduty"]]
+}
+
+run "rejects_audit_evidence_bucket_as_plan_output_bucket" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["222222222222"] }
+    plan_output_bucket_arn       = "arn:aws:s3:::tabp-log-archive-audit-cfg-123456789012-ap-northeast-1-an"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [aws_iam_policy.boundary["audit-evidence-config"], aws_iam_policy.boundary["audit-evidence-guardduty"]]
+}
+
+run "rejects_audit_evidence_bucket_as_apply_output_bucket" {
+  command = plan
+
+  variables {
+    name_prefix                  = "tabp-log-archive"
+    env                          = "log-archive"
+    audit_evidence_sources       = { config_account_ids = ["111111111111"], guardduty_finding_account_ids = ["222222222222"] }
+    apply_output_bucket_arn      = "arn:aws:s3:::tabp-log-archive-audit-gd-123456789012-ap-northeast-1-an"
+    bootstrap_read_role          = null
+    bootstrap_member_account_ids = {}
+    break_glass_arns             = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass"]
+  }
+
+  expect_failures = [aws_iam_policy.boundary["audit-evidence-config"], aws_iam_policy.boundary["audit-evidence-guardduty"]]
+}
+
 # 決定4。OU・policy の ARN が無ければ、その読み取りの文を置かない。アカウントの文は管理アカウントだけを置く。
 run "organization_read_without_ous_and_policies" {
   command = plan

@@ -561,6 +561,11 @@ resource "aws_iam_policy" "boundary" {
       condition     = length(local.boundary_documents[each.key]) <= 6144
       error_message = "boundary ${each.key} の文書が ${length(local.boundary_documents[each.key])} 文字で、customer managed policy の上限の 6,144 文字を超えます。"
     }
+    # audit-evidence の2つは共有の Deny を持たないので、その Allow の Bucket が共有の Deny の守る Bucket と同じ名前になる入力を止める（決定15）。
+    precondition {
+      condition     = !contains(values(local.audit_evidence_boundary_keys), each.key) || length(setintersection(toset(values(local.audit_evidence_bucket_arns)), toset(concat([var.state_bucket_arn, var.plan_output_bucket_arn, var.apply_output_bucket_arn], local.service_bucket_arns)))) == 0
+      error_message = "boundary ${each.key} の Allow の Bucket（audit-evidence の受けの Bucket と保管庫）が、state・plan の出力・apply の出力・払い出しの Bucket のどれかと同じです。この boundary は共有の Deny を持たないので、同じ名前の Bucket は受けられません。"
+    }
   }
 
   # 論理名ごとの boundary は、apply-identity の role が manage-2 と boundary-read を持ってから作る。

@@ -65,7 +65,7 @@ well_formed_boundary_pair(k, u) if {
 	not k in object.keys(wl.usecases)
 	is_object(u)
 	object.keys(u) in {{"usecase", "roles"}, {"usecase", "roles", "shared_deny"}}
-	object.get(u, "shared_deny", false) == false
+	well_formed_shared_deny(k, u)
 	u.usecase in object.keys(wl.usecases)
 	nonempty_strings(u.roles)
 	count(u.roles) > 0
@@ -93,6 +93,19 @@ boundary_usecase(b) := u if {
 boundary_usecase(b) := b if {
 	not b in object.keys(boundary_usecases)
 	count(pattern_boundary_names(b)) == 0
+}
+
+# shared_deny は、決定15 が共有の Deny を持たないと定めた audit-evidence の2つの boundary にだけ書ける。key と address と usecase を
+# 結び付け、宣言の書き換えでほかの boundary の Deny を外せないようにする。
+shared_deny_keys := {"audit-evidence-config", "audit-evidence-guardduty"}
+
+well_formed_shared_deny(_, u) if not "shared_deny" in object.keys(u)
+
+well_formed_shared_deny(k, u) if {
+	u.shared_deny == false
+	k in shared_deny_keys
+	u.usecase == "audit-evidence"
+	endswith(wl.boundaries[k], sprintf("aws_iam_policy.boundary[\"%s\"]", [k]))
 }
 
 # 論理名ごとの boundary（deployment-identity/ADR-0201 決定14・15）。boundary_patterns（省ける）は usecase を key にし、key_prefix で
