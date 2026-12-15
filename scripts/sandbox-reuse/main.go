@@ -48,7 +48,7 @@ func run(getenv func(string) string, g getter, root, dir string, out io.Writer) 
 	if err != nil {
 		return err
 	}
-	a := api{g: g, base: root + "/repos/" + in.repo}
+	a := api{g: g, root: root, base: root + "/repos/" + in.repo}
 	res, verr := verify(a, in)
 	if verr != nil {
 		_ = write(summary, render(nil, "", verr), out)

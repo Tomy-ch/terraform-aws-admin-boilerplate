@@ -77,7 +77,31 @@ func parseNext(link string) string {
 // api は、1つのリポジトリの REST の読み手。
 type api struct {
 	g    getter
+	root string // 例: https://api.github.com
 	base string // 例: https://api.github.com/repos/<owner>/<repo>
+}
+
+// sameRepo は、<owner>/<repo> の名前 name が、照合するリポジトリ（id が in.repoID）を指すかを返します。改名や移管の前の
+// 名前は今の名前と合わないが、GitHub はその名前の要求を今のリポジトリへ転送するので、名前が違えば読んだ資源の id で照らす。
+// GitHub の名前に無い `.` と `..` は、URL の path を動かすので、読まずに別のリポジトリとする。
+func (a api) sameRepo(in input, name string) (bool, error) {
+	if strings.EqualFold(name, in.repo) {
+		return true, nil
+	}
+	if _, repo, _ := strings.Cut(name, "/"); repo == "." || repo == ".." {
+		return false, nil
+	}
+	if a.root == "" {
+		return false, xerrors.Wrapf(errAPI, "REST の根が無く、%q の id を読めません", name)
+	}
+	var r repoRef
+	if err := (api{g: a.g, root: a.root, base: a.root + "/repos/" + name}).one("", &r); err != nil {
+		return false, err
+	}
+	if r.ID < 1 {
+		return false, xerrors.Wrapf(errAPI, "%q の id を読めません", name)
+	}
+	return r.ID == in.repoID, nil
 }
 
 // getJSON は、1頁の u を読み、out へ厳密でなく decode します（GitHub は欄を足すので、未知の欄を拒まない）。
