@@ -412,23 +412,25 @@ func Test_retireOpsUsEast1All(t *testing.T) {
 		require.ErrorIs(t, err, errPrecondition)
 		assert.Equal(t, []string{retireSchedule + " --profile bg-dev", retireDelTopic + " --profile bg-dev", retireDelAlias + " --profile bg-dev"}, dev.writes())
 
-		var stgRegions []string
+		// stg の組の、env の region に送るべき読み取り（主体・組織・アカウントの ID の一覧）は、すべて stg の region に送る。
+		envOps := map[string]bool{"sts get-caller-identity": true, "organizations describe-organization": true, "ssm get-parameter": true}
+		stgSeen := map[string]bool{}
 
 		for _, c := range dev.calls {
-			if slices.Contains(c, "bg-stg") && !slices.Contains(c, "us-east-1") && !slices.Contains(c, "us-west-2") {
-				stgRegions = append(stgRegions, lastRegion(c))
+			if !envOps[op(c)] {
+				continue
 			}
 
-			if slices.Contains(c, "bg-dev") && op(c) == "sts get-caller-identity" {
-				assert.Equal(t, testRegion, lastRegion(c))
+			switch {
+			case slices.Contains(c, "bg-stg"):
+				stgSeen[op(c)] = true
+				assert.Equal(t, "eu-west-1", lastRegion(c), "%v", c)
+			case slices.Contains(c, "bg-dev"):
+				assert.Equal(t, testRegion, lastRegion(c), "%v", c)
 			}
 		}
 
-		require.NotEmpty(t, stgRegions)
-
-		for _, r := range stgRegions {
-			assert.Equal(t, "eu-west-1", r)
-		}
+		assert.Equal(t, envOps, stgSeen)
 	})
 
 	t.Run("並びの組の形の誤りは、aws を起動する前に errUsage", func(t *testing.T) {

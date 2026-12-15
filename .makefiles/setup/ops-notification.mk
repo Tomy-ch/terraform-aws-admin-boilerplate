@@ -36,4 +36,4 @@ setup-ops-notification-us-east-1-retire: export SETUP_PROFILES = $(call literal_
 
 .PHONY: setup-ops-notification-us-east-1-retire ## 4 の撤去: CI の apply が state から外した us-east-1 の Topic・鍵・alias を break-glass で消す。APPLY が無ければ対象を読むだけ（PROFILES="<env>=<break-glass の profile> ..." [APPLY=1]）
 setup-ops-notification-us-east-1-retire:
-	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"$(if $(filter-out 1,$(call literal_value,APPLY)),$(error APPLY は 1 か無しです))$(if $(call literal_value,APPLY), -apply)
+	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); env $$unset_env AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,setup) ops-us-east-1-retire -project $(TF_LOCAL_PROJECT) -usecase "$(SETUP_OPS_USECASE)" -profiles "$$SETUP_PROFILES"$(if $(and $(call literal_value,APPLY),$(filter-out _1_,_$(strip $(call literal_value,APPLY))_)),$(error APPLY は 1 か無しです))$(if $(call literal_value,APPLY), -apply)
