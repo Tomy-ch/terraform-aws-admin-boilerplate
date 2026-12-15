@@ -37,7 +37,6 @@ func tarOf(t *testing.T, entries ...[2]string) []byte {
 	return b.Bytes()
 }
 
-// withGlobalHeader は、git archive が先頭に置く pax の global header を body の tar の前へ足します。
 func withGlobalHeader(t *testing.T, body []byte) []byte {
 	t.Helper()
 
