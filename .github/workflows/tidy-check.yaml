@@ -16,7 +16,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      security-events: write
       pull-requests: write
     steps:
       - name: Harden the runner
@@ -132,7 +131,7 @@ jobs:
         uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version-file: scripts/go.mod
-          # cache: false — this job holds security-events: write. See README.md の「キャッシュの安全性」.
+          # cache: false — 下の段が module を上流から取り直し、go.sum と照らすため。
           cache: false
 
       # module の cache を持たない。download が上流から取り直すので、go.sum が上流の module と食い違えば落ちる。

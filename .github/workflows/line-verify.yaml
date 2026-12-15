@@ -110,7 +110,6 @@ jobs:
     permissions:
       contents: read
       pull-requests: write
-      security-events: write
 
   call-terraform-gates:
     uses: ./.github/workflows/terraform-gates.yaml
