@@ -14,6 +14,12 @@ const (
 	workloadJob = "apply-sandbox-workload"
 )
 
+// gateJobs は、apply の job が待つ前提の検査の job（出所の検査と、検出・順序・層・root の検査）。判定の job の needs は、
+// これらをすべて持つか、1つも持たないかのどちらかである。持つときは、照合の指示によらず、すべての success を合格の条件にする
+// （照合が前提の検査を待たない形で、省いた run の検査の失敗を合格に数えないため）。持たない形は、この判定器が base に入る
+// 前の workflow のもの。
+var gateJobs = []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
+
 var (
 	errSandbox = xerrors.New("sandbox の apply の判定が合格ではありません")
 	decimal    = regexp.MustCompile(`^[1-9][0-9]*$`)
@@ -26,12 +32,42 @@ var (
 //   - 省いた形: 照合が success で decision=reuse、成功元の run・attempt・Pull Request（数字）と完全な SHA（head と一致）が
 //     そろい、identity と workload の apply の job がどちらも skipped
 //
-// needs はちょうどこの3つの job で、ほかの形（照合の失敗・取り消し・skip、出力の欠落、指示と結果の不一致）はすべて
-// 不合格にする。apply の job の skip を成功に数えるのは、省いた形の中だけである。
+// needs はこの3つの job と、gateJobs のすべてか無しで、ほかの形（照合の失敗・取り消し・skip、出力の欠落、指示と結果の
+// 不一致、前提の検査の success でない結果）はすべて不合格にする。apply の job の skip を成功に数えるのは、省いた形の中だけ
+// である。
 func judgeSandbox(needs map[string]need, headSHA string) ([]row, error) {
-	if err := sameSet([]string{reuseJob, identityJob, workloadJob}, nil, needs); err != nil {
+	if err := sameSet([]string{reuseJob, identityJob, workloadJob}, gateJobs, needs); err != nil {
 		return nil, err
 	}
+	var gates []row
+	failed := ""
+	for _, name := range gateJobs {
+		n, ok := needs[name]
+		if !ok {
+			continue
+		}
+		gates = append(gates, row{Name: name, Required: true, Should: true, Result: n.Result, OK: n.Result == "success"})
+		if n.Result != "success" && failed == "" {
+			failed = name
+		}
+	}
+	if len(gates) != 0 && len(gates) != len(gateJobs) {
+		return nil, xerrors.Wrapf(errNeeds, "前提の検査の job を一部だけ持ちます（%d 件のうち %d 件）", len(gateJobs), len(gates))
+	}
+	rows, err := judgeSandboxResult(needs, headSHA)
+	rows = append(rows, gates...)
+	if err != nil {
+		return rows, err
+	}
+	if failed != "" {
+		return rows, xerrors.Wrapf(errSandbox, "前提の検査の job %s が %q です", failed, needs[failed].Result)
+	}
+
+	return rows, nil
+}
+
+// judgeSandboxResult は、照合の指示と2つの apply の job の結果を、合格の2つの形に照らします。
+func judgeSandboxResult(needs map[string]need, headSHA string) ([]row, error) {
 	reuse, id, wl := needs[reuseJob], needs[identityJob], needs[workloadJob]
 	decision := reuse.Outputs["decision"]
 	rows := []row{
