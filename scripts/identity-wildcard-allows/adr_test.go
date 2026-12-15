@@ -107,19 +107,19 @@ func Test_evidenceTable(t *testing.T) {
 		t.Parallel()
 
 		assert.Equal(t, [][]string{
-			{"R1", "`ReadKeys` と `ReadEastKeys`", "鍵を読む"},
-			{"G2", "`MoveMemberAccounts`", "アカウントを動かす"},
-			{"S2", "`MoveMemberAccounts` の target", "G2 の組を借りる"},
-			{"S3", "`UpdateType`", "組を第4列に書く"},
+			{"R1", "`ReadKeys` と `ReadEastKeys`", "鍵を読む", "key"},
+			{"G2", "`MoveMemberAccounts`", "アカウントを動かす", "account"},
+			{"S2", "`MoveMemberAccounts` の target", "target を動かす", "target。組は G2 の組"},
+			{"S3", "`UpdateType`", "型を更新する", "type。`cloudformation:UpdateStackSet`、`arn:aws:cloudformation:*::type/x`、条件なし"},
 		}, rowsBefore(t, soundADR, exceptionRegion))
 		assert.Equal(t, [][]string{{"`WritePlanOutput`（plan の role、`aws_iam_role_policy.this[\"plan\"]`）", "PR ごとに分ける", "`apply/`"}}, rowsBefore(t, soundADR, s3ObjectRegion))
 	})
 
 	for name, table := range map[string]string{
 		"表が無い": "    表の代わりの段落。\n",
-		"区切りの行が Markdown の区切りでない": strings.Replace(exceptionTable, "| --- | --- | --- |", "| 壊れた | 区切り | 行 |", 1),
+		"区切りの行が Markdown の区切りでない": strings.Replace(exceptionTable, "| --- | --- | --- | --- |", "| 壊れた | 区切り | の | 行 |", 1),
 		"本文の行の列の数が見出しと違う":         strings.Replace(exceptionTable, "| 鍵を読む |", "| 鍵を読む | 余分 |", 1),
-		"区切りの列の数が見出しと違う":          strings.Replace(exceptionTable, "| --- | --- | --- |", "| --- | --- |", 1),
+		"区切りの列の数が見出しと違う":          strings.Replace(exceptionTable, "| --- | --- | --- | --- |", "| --- | --- | --- |", 1),
 		"見出しと区切りだけの表":             "    | 行 | 文 | 用途 |\n    | --- | --- | --- |\n",
 	} {
 		t.Run(name+"なら、根拠の対応の誤り", func(t *testing.T) {
@@ -185,15 +185,19 @@ func Test_exceptionOrder(t *testing.T) {
 	t.Parallel()
 
 	d := soundDeclValue(t)
+	r1 := []string{"R1", "`ReadKeys` `ReadEastKeys`"}
+	g2 := []string{"G2", "`MoveMemberAccounts`"}
+	s2 := []string{"S2", "`MoveMemberAccounts` を借りる", "用途", "target。組は G2 の組"}
+	s3 := []string{"S3", "`UpdateType` は組の表に無い", "用途", "type。`cloudformation:UpdateStackSet`、`arn:aws:cloudformation:*::type/x`"}
 
 	t.Run("表に現れた ID の順を返し、同じ ID の行が複数あっても全体で Sid を名指せば通る。小文字だけの語は Sid と読まない", func(t *testing.T) {
 		t.Parallel()
 
 		order, err := exceptionOrder([][]string{
 			{"G2", "`MoveMemberAccounts`"},
-			{"S3", "`UpdateType` は組の表に無い"},
+			s3,
 			{"R1", "`ReadKeys`。`aws` の partition に限る"},
-			{"S2", "`MoveMemberAccounts` を借りる"},
+			s2,
 			{"R1", "`ReadEastKeys`。`<project>-x` は Sid でない"},
 		}, d)
 		require.NoError(t, err)
@@ -201,14 +205,17 @@ func Test_exceptionOrder(t *testing.T) {
 	})
 
 	cases := map[string][][]string{
-		"表の ID が宣言に無い":                 {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts`"}, {"G3", "`MoveMemberAccounts`"}},
-		"宣言の ID が表に無い":                 {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"S2", "`MoveMemberAccounts`"}, {"S3", "`UpdateType`"}},
-		"表の行が名指す Sid が、その ID の組に無い":    {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts` `ReadKeys`"}},
-		"宣言の組の Sid を、その ID のどの行も名指さない": {{"R1", "`ReadKeys`"}, {"G2", "`MoveMemberAccounts`"}},
+		"表の ID が宣言に無い":                 {r1, g2, s2, s3, {"G3", "`MoveMemberAccounts`"}},
+		"宣言の ID が表に無い":                 {r1, s2, s3},
+		"表の行が名指す Sid が、その ID の組に無い":    {r1, {"G2", "`MoveMemberAccounts` `ReadKeys`"}, s2, s3},
+		"宣言の組の Sid を、その ID のどの行も名指さない": {{"R1", "`ReadKeys`"}, g2, s2, s3},
 		"行の列が足りない":                     {{"R1"}},
-		"組を持たない行が表に無い":                 {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts`"}, {"S2", "`MoveMemberAccounts`"}},
-		"組を借りる行の Sid が借りる先の組に無い":       {{"R1", "`ReadKeys` `ReadEastKeys`"}, {"G2", "`MoveMemberAccounts`"}, {"S2", "`ReadKeys`"}, {"S3", "`UpdateType`"}},
-		"英大文字を含む小文字で始まる Sid を名指す":      {{"R1", "`ReadKeys` `ReadEastKeys` `otherSid`"}, {"G2", "`MoveMemberAccounts`"}},
+		"組を借りる行が表に無い":                  {r1, g2, s3},
+		"組を第4列に書く行が表に無い":               {r1, g2, s2},
+		"組を借りる行の Sid が借りる先の組に無い":       {r1, g2, {"S2", "`ReadKeys`", "用途", "組は G2 の組"}, s3},
+		"組を借りる行の第4列が別の借りる先を名指す":        {r1, g2, {"S2", "`MoveMemberAccounts`", "用途", "組は R1 の組"}, s3},
+		"組を第4列に書く行の第4列が空":              {r1, g2, s2, {"S3", "`UpdateType`", "用途", ""}},
+		"英大文字を含む小文字で始まる Sid を名指す":      {{"R1", "`ReadKeys` `ReadEastKeys` `otherSid`"}, g2, s2, s3},
 	}
 
 	for name, rows := range cases {
@@ -228,7 +235,7 @@ func Test_s3Order(t *testing.T) {
 
 	multi := d
 	multi.S3ObjectStatements = slices.Clone(d.S3ObjectStatements)
-	for _, a := range []string{`aws_iam_policy.boundary["plan"]`, `aws_iam_policy.boundary["plan-2"]`} {
+	for _, a := range []string{`aws_iam_policy.boundary["plan"]`, `module.child.aws_iam_policy.boundary["plan-2"]`} {
 		c := d.S3ObjectStatements[0]
 		c.Address = a
 		multi.S3ObjectStatements = append(multi.S3ObjectStatements, c)
@@ -238,14 +245,14 @@ func Test_s3Order(t *testing.T) {
 		t.Parallel()
 
 		order, err := s3Order([][]string{
+			{"`WritePlanOutput`（`module.child.aws_iam_policy.boundary[\"plan-2\"]`・`aws_iam_policy.boundary[\"plan\"]`。`log_archive_account_id` は address でない）", "上限"},
 			{"`WritePlanOutput`（`aws_iam_role_policy.this[\"plan\"]`）", "理由"},
-			{"`WritePlanOutput`（`aws_iam_policy.boundary[\"plan\"]`・`aws_iam_policy.boundary[\"plan-2\"]`。`log_archive_account_id` は address でない）", "上限"},
 		}, multi)
 		require.NoError(t, err)
 		assert.Equal(t, []s3Pair{
-			{address: `aws_iam_role_policy.this["plan"]`, sid: "WritePlanOutput"},
+			{address: `module.child.aws_iam_policy.boundary["plan-2"]`, sid: "WritePlanOutput"},
 			{address: `aws_iam_policy.boundary["plan"]`, sid: "WritePlanOutput"},
-			{address: `aws_iam_policy.boundary["plan-2"]`, sid: "WritePlanOutput"},
+			{address: `aws_iam_role_policy.this["plan"]`, sid: "WritePlanOutput"},
 		}, order)
 	})
 
@@ -259,10 +266,11 @@ func Test_s3Order(t *testing.T) {
 	}{
 		"1列目に Sid が無い":              {[][]string{{plan, "理由"}}, d},
 		"1列目に Sid が2つある":            {[][]string{{"`WritePlanOutput` と `WriteOther` " + plan, "理由"}}, d},
-		"1列目に address が無い":          {[][]string{{"`WritePlanOutput` " + plan}, {"`WritePlanOutput`（plan の role）"}}, d},
+		"1列目に address が無い":          {[][]string{{"`WritePlanOutput` " + plan}, {"`WritePlanOutput`（plan の role）", plan}}, d},
+		"1列目で同じ address を2回名指す":     {[][]string{{"`WritePlanOutput` " + plan + "・" + plan}}, d},
 		"同じ address と Sid の対が2回ある":  {[][]string{{"`WritePlanOutput` " + plan}, {"`WritePlanOutput` " + plan}}, d},
 		"表の対が宣言に無い":                 {[][]string{{"`WritePlanOutput` " + plan}, {"`WritePlanOutput` `aws_iam_policy.boundary[\"plan\"]`"}}, d},
-		"表の Sid が宣言のその address に無い": {[][]string{{"`WriteOther` " + plan}}, d},
+		"表の Sid が宣言のその address に無い": {[][]string{{"`WritePlanOutput` " + plan}, {"`WriteOther` " + plan}}, d},
 		"宣言の対が表に無い":                 {[][]string{}, d},
 		"宣言のある address の対だけが表に無い":   {[][]string{{"`WritePlanOutput` " + plan}}, multi},
 		"宣言に同じ対の組が2つある":             {[][]string{{"`WritePlanOutput` " + plan}}, twice},
@@ -309,10 +317,22 @@ func Test_renderS3(t *testing.T) {
 	t.Run("与えた対の順に1行ずつ書き、ID の列を持たない", func(t *testing.T) {
 		t.Parallel()
 
-		got := renderS3([]s3Pair{{address: `aws_iam_role_policy.this["plan"]`, sid: "WritePlanOutput"}}, soundDeclValue(t))
-		require.Len(t, got, 3)
-		assert.Equal(t, "| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |", got[0])
-		assert.Equal(t, "| `aws_iam_role_policy.this[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/pr/*` | なし |", got[2])
+		d := soundDeclValue(t)
+		boundary := d.S3ObjectStatements[0]
+		boundary.Address = `aws_iam_policy.boundary["plan"]`
+		boundary.Resources = []string{"arn:{partition}:s3:::{env}-tfplan/branch/*"}
+		d.S3ObjectStatements = append(d.S3ObjectStatements, boundary)
+
+		got := renderS3([]s3Pair{
+			{address: `aws_iam_policy.boundary["plan"]`, sid: "WritePlanOutput"},
+			{address: `aws_iam_role_policy.this["plan"]`, sid: "WritePlanOutput"},
+		}, d)
+		assert.Equal(t, []string{
+			"| policy（github-oidc からの address） | Sid | Action | Resource | 条件 |",
+			"| --- | --- | --- | --- | --- |",
+			"| `aws_iam_policy.boundary[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/branch/*` | なし |",
+			"| `aws_iam_role_policy.this[\"plan\"]` | `WritePlanOutput` | `s3:PutObject` | `arn:{partition}:s3:::{env}-tfplan/pr/*` | なし |",
+		}, got)
 	})
 }
 
@@ -342,25 +362,37 @@ func Test_renderADR(t *testing.T) {
 	})
 }
 
-func Test_borrowedSids(t *testing.T) {
+func Test_withoutComboRow(t *testing.T) {
 	t.Parallel()
 
 	d := soundDeclValue(t)
 	g2 := "G2"
+	r1 := "R1"
 
-	t.Run("借りる先の組の Sid だけを名指せば通り、借りる先の無い行は Sid を照らさない", func(t *testing.T) {
+	t.Run("借りる先を第4列で名指し、その組の Sid だけを名指せば通る。借りる先の無い行は第4列の Action と ARN で通る", func(t *testing.T) {
 		t.Parallel()
-		require.NoError(t, borrowedSids("S2", "`MoveMemberAccounts` の target", &g2, d))
-		require.NoError(t, borrowedSids("S3", "`UpdateType`", nil, d))
+		require.NoError(t, withoutComboRow("S2", []string{"S2", "`MoveMemberAccounts` の target", "用途", "target。組は G2 の組"}, &g2, d))
+		require.NoError(t, withoutComboRow("S3", []string{"S3", "`UpdateType`", "用途", "`cloudformation:UpdateStackSet`、`arn:aws:cloudformation:*::type/x`"}, nil, d))
 	})
 
-	for name, cell := range map[string]string{
-		"Sid を名指さない":         "target だけ",
-		"借りる先の組に無い Sid を名指す": "`MoveMemberAccounts` と `ReadKeys`",
-	} {
+	cases := map[string]struct {
+		cells []string
+		ref   *string
+	}{
+		"列が足りない":                   {[]string{"S2", "`MoveMemberAccounts`"}, &g2},
+		"Sid を名指さない":               {[]string{"S2", "target だけ", "用途", "組は G2 の組"}, &g2},
+		"借りる先の組に無い Sid を名指す":       {[]string{"S2", "`MoveMemberAccounts` と `ReadKeys`", "用途", "組は G2 の組"}, &g2},
+		"第4列が借りる先を名指さない":           {[]string{"S2", "`MoveMemberAccounts`", "用途", "組は G22 の組"}, &g2},
+		"第4列が宣言と別の借りる先を名指す":        {[]string{"S2", "`ReadKeys`", "用途", "組は G2 の組"}, &r1},
+		"借りる先の無い行の第4列が空":           {[]string{"S3", "`UpdateType`", "用途", ""}, nil},
+		"借りる先の無い行の第4列に ARN が無い":    {[]string{"S3", "`UpdateType`", "用途", "`cloudformation:UpdateStackSet`"}, nil},
+		"借りる先の無い行の第4列に Action が無い": {[]string{"S3", "`UpdateType`", "用途", "`arn:aws:cloudformation:*::type/x`"}, nil},
+	}
+
+	for name, tc := range cases {
 		t.Run(name+"なら、根拠の対応の誤り", func(t *testing.T) {
 			t.Parallel()
-			require.ErrorIs(t, borrowedSids("S2", cell, &g2, d), errEvidence)
+			require.ErrorIs(t, withoutComboRow(tc.cells[0], tc.cells, tc.ref, d), errEvidence)
 		})
 	}
 }

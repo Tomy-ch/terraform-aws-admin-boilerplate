@@ -26,10 +26,12 @@ func Test_loadDecl(t *testing.T) {
 	})
 
 	for name, body := range map[string]string{
-		"宣言のキーが無い":     `{"policy_plan": {}}`,
-		"JSON として読めない": `{`,
-		"組の形が誤っている":    declJSON(`{}`, `[`+planCombo+`]`),
-		"末尾に別の値がある":    soundDecl + ` x`,
+		"宣言のキーが無い":         `{"policy_plan": {}}`,
+		"JSON として読めない":     `{`,
+		"組の形が誤っている":        declJSON(`{}`, `[`+planCombo+`]`),
+		"末尾に別の値がある":        soundDecl + ` x`,
+		"組を持たない行のキーが無い":    strings.Replace(soundDecl, `"exception_rows_without_combos": {"S2": "G2", "S3": null},`, ``, 1),
+		"組を持たない行の対応が null": strings.Replace(soundDecl, `"exception_rows_without_combos": {"S2": "G2", "S3": null},`, `"exception_rows_without_combos": null,`, 1),
 	} {
 		t.Run(name+"なら、宣言の形の誤り", func(t *testing.T) {
 			t.Parallel()
@@ -56,6 +58,9 @@ func declOf(t *testing.T, rows, s3 string) decl {
 
 	d := soundDeclValue(t)
 	d.ExceptionRows, d.S3ObjectStatements = nil, nil
+	// 組を持たない行の対応は空にし、各ケースが差し替えた欄の誤りだけで落ちるようにする（借りる先の検めは Test_validateWithoutCombos）。
+	none := map[string]*string{}
+	d.ExceptionRowsWithoutCombos = &none
 	require.NoError(t, json.Unmarshal([]byte(`{"exception_rows": `+rows+`, "s3_object_statements": `+s3+`}`), &d))
 
 	return d

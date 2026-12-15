@@ -44,12 +44,12 @@ func declJSON(rows, s3 string) string {
 
 var soundDecl = declJSON(`{"R1": [`+keyCombo+`, `+eastCombo+`], "G2": [`+moveCombo+`]}`, `[`+planCombo+`]`)
 
-const exceptionTable = `    | 行 | 対象の role・policy と文 | 用途 |
-    | --- | --- | --- |
-    | R1 | ` + "`ReadKeys` と `ReadEastKeys`" + ` | 鍵を読む |
-    | G2 | ` + "`MoveMemberAccounts`" + ` | アカウントを動かす |
-    | S2 | ` + "`MoveMemberAccounts` の target" + ` | G2 の組を借りる |
-    | S3 | ` + "`UpdateType`" + ` | 組を第4列に書く |
+const exceptionTable = `    | 行 | 対象の role・policy と文 | 用途 | resource 型と補足 |
+    | --- | --- | --- | --- |
+    | R1 | ` + "`ReadKeys` と `ReadEastKeys`" + ` | 鍵を読む | key |
+    | G2 | ` + "`MoveMemberAccounts`" + ` | アカウントを動かす | account |
+    | S2 | ` + "`MoveMemberAccounts` の target" + ` | target を動かす | target。組は G2 の組 |
+    | S3 | ` + "`UpdateType`" + ` | 型を更新する | type。` + "`cloudformation:UpdateStackSet`、`arn:aws:cloudformation:*::type/x`" + `、条件なし |
 `
 
 const s3Table = `    | 文（role または policy） | 理由 | 対象外 |
@@ -178,6 +178,13 @@ func Test_sync(t *testing.T) {
 
 		wider := strings.Replace(soundDecl, `["organizations:MoveAccount"]`, `["organizations:MoveAccount", "organizations:CloseAccount"]`, 1)
 		require.ErrorIs(t, sync(writeRepo(t, wider, soundADR), true, &bytes.Buffer{}), errDrift)
+	})
+
+	t.Run("宣言に組を持たない行が無いのに、例外表に組の無い行が残れば check が落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		none := strings.Replace(soundDecl, `"exception_rows_without_combos": {"S2": "G2", "S3": null},`, `"exception_rows_without_combos": {},`, 1)
+		require.ErrorIs(t, sync(writeRepo(t, none, soundADR), true, &bytes.Buffer{}), errEvidence)
 	})
 
 	t.Run("ADR が無ければ読み込みのエラー", func(t *testing.T) {

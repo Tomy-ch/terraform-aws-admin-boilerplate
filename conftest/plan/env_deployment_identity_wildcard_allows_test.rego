@@ -254,8 +254,12 @@ test_violation_exception_rows_shape if {
 test_exception_rows_without_combos if {
 	inp := both([inline("cleanup", [wildcard])], [])
 	every without in [{}, {"S2": "R1"}, {"S3": null}, {"S2": "R1", "S3": null}] {
-		not has(deny_with(inp, decl_replacing("exception_rows_without_combos", without)), "[PLAN-WCA-00]")
+		count(deny_with(inp, decl_replacing("exception_rows_without_combos", without))) == 0
 	}
+
+	# 組を持たない行を受けても、組を持つ行の照合は続く。
+	other := both([inline("cleanup", [object.union(wildcard, {"Action": "kms:ListResourceTags"})])], [])
+	has(deny_with(other, decl_replacing("exception_rows_without_combos", {"S2": "R1", "S3": null})), "[PLAN-WCA-04]")
 	every without in [
 		null,
 		[],

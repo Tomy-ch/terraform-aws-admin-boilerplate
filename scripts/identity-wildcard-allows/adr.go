@@ -17,7 +17,10 @@ var (
 	// 英小文字で始まる英数字（`otherSid`）で、`aws` のような小文字だけの語は Sid として読まない。
 	sidTokenRe = regexp.MustCompile("`([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)`")
 	// addressTokenRe は、根拠の表のセルにバッククォートで書いた、github-oidc からの policy の address。
-	addressTokenRe = regexp.MustCompile("`(aws_iam_(?:role_)?policy\\.[^`]+)`")
+	addressTokenRe = regexp.MustCompile("`((?:module\\.[^`.]+\\.)*aws_iam_(?:role_)?policy\\.[^`]+)`")
+	// actionTokenRe と arnTokenRe は、組を持たない例外表の行の第4列に書いた Action と ARN の語。
+	actionTokenRe = regexp.MustCompile("`[a-z0-9-]+:[A-Za-z*]+`")
+	arnTokenRe    = regexp.MustCompile("`arn:[^`]+`")
 	// generatedRowRe は、生成した表の本文の行。区間の中に、これに当たらない行があれば手書きとみなす。
 	generatedRowRe = map[string]*regexp.Regexp{
 		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
@@ -238,7 +241,7 @@ func exceptionOrder(rows [][]string, d decl) ([]string, error) {
 				return nil, xerrors.Wrapf(errEvidence, "例外表の行 %s が宣言の exception_rows にも exception_rows_without_combos にもありません", id)
 			}
 
-			if err := borrowedSids(id, cells[1], ref, d); err != nil {
+			if err := withoutComboRow(id, cells, ref, d); err != nil {
 				return nil, err
 			}
 
@@ -282,14 +285,27 @@ func exceptionOrder(rows [][]string, d decl) ([]string, error) {
 	return order, nil
 }
 
-// borrowedSids は、組を借りる行の第2列の Sid が、借りる先の行の組にあるかを検めます。借りる先の無い行（組を第4列に書く行）の
-// Sid は、組の表に現れないので照らさない。
-func borrowedSids(id, cell string, ref *string, d decl) error {
+// withoutComboRow は、組を持たない例外表の行を照らします。組を借りる行は、第4列が借りる先の ID を名指し、第2列の Sid が
+// 借りる先の組にあること。借りる先の無い行（組を第4列に書く行）は、第4列が Action と ARN を書いていること。その Sid は組の表に
+// 現れないので照らさない。
+func withoutComboRow(id string, cells []string, ref *string, d decl) error {
+	if len(cells) < 4 {
+		return xerrors.Wrapf(errEvidence, "例外表の行 %s の列が足りません（第4列に組か借りる先を書く）", id)
+	}
+
 	if ref == nil {
+		if !actionTokenRe.MatchString(cells[3]) || !arnTokenRe.MatchString(cells[3]) {
+			return xerrors.Wrapf(errEvidence, "例外表の行 %s は組を持たないので、第4列に Action と ARN を書くこと", id)
+		}
+
 		return nil
 	}
 
-	ms := sidTokenRe.FindAllStringSubmatch(cell, -1)
+	if !regexp.MustCompile(`(?:^|[^A-Za-z0-9])` + regexp.QuoteMeta(*ref) + `(?:[^A-Za-z0-9]|$)`).MatchString(cells[3]) {
+		return xerrors.Wrapf(errEvidence, "例外表の行 %s の第4列が、宣言の借りる先 %s を名指しません", id, *ref)
+	}
+
+	ms := sidTokenRe.FindAllStringSubmatch(cells[1], -1)
 	if len(ms) == 0 {
 		return xerrors.Wrapf(errEvidence, "例外表の行 %s は %s の組を借りますが、Sid を名指しません", id, *ref)
 	}
