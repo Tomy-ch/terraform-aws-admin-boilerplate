@@ -758,6 +758,27 @@ func Test_ciRetryArmStep(t *testing.T) {
 		assert.NotContains(t, readKnob(t, filepath.Dir(f.output), "output"), "failure=")
 	})
 
+	t.Run("管理 policy の作成を許す文の Condition が空でも、評価できないので対象外で、待たない", func(t *testing.T) {
+		t.Parallel()
+		knobs := pbFlowKnobs(t)
+		knobs[stepCIShow+".1.out"] = pbFirstPlan(t, pbDoc(t, map[string]any{}))
+		f := newRetryFlow(t, knobs)
+		require.NoError(t, f.retry())
+		assert.Empty(t, f.slept)
+		assert.Equal(t, 1, strings.Count(f.calls(), stepCIApply+" "))
+		assert.Equal(t, retrySkipped, f.loaded().Retry)
+	})
+
+	t.Run("2回目の plan の state で apply を行う role のアカウントが変われば、管理 policy を作らない", func(t *testing.T) {
+		t.Parallel()
+		knobs := pbFlowKnobs(t)
+		knobs[stepCIShow+".2.out"] = strings.ReplaceAll(pbSecondPlan(t), svcProfileARN, "arn:aws:iam::210987654321:role/"+retryProfile)
+		f := newRetryFlow(t, knobs)
+		require.ErrorIs(t, f.retry(), errRetryRefused)
+		assert.Equal(t, 1, strings.Count(f.calls(), stepCIApply+" "))
+		assert.Contains(t, strings.Join(f.loaded().Diag, "\n"), "作る管理 policy の ARN が、state の apply を行う role のアカウントと違います")
+	})
+
 	t.Run("管理 policy の作成を許す文が条件を持てば、評価できないので対象外で、待たない", func(t *testing.T) {
 		t.Parallel()
 		knobs := pbFlowKnobs(t)
@@ -1180,6 +1201,23 @@ func Test_retryEligible(t *testing.T) {
 		}, got.Denials)
 		assert.Equal(t, []string{pbBoundaryAdr, pbAttachAdr}, got.Pending)
 	})
+
+	for _, cond := range []string{`{}`, `null`, `{"StringEquals":{}}`} {
+		t.Run("無条件の Allow があっても、要求に当たる文の Condition が "+cond+" なら対象外", func(t *testing.T) {
+			t.Parallel()
+			var empty any
+			require.NoError(t, json.Unmarshal([]byte(cond), &empty))
+			doc := retryJSON(t, map[string]any{"Version": "2012-10-17", "Statement": []any{
+				map[string]any{"Effect": "Allow", "Action": "iam:CreatePolicy", "Resource": pbBoundaryARN},
+				map[string]any{"Effect": "Allow", "Action": "iam:CreatePolicy", "Resource": pbBoundaryARN, "Condition": empty},
+				map[string]any{"Effect": "Allow", "Action": "iam:AttachRolePolicy", "Resource": retryRoleArnValue,
+					"Condition": map[string]any{"ArnEquals": map[string]any{"iam:PolicyARN": pbReadARN}}},
+			}})
+			got, reason := retryEligible(retryState(t), []byte(pbFirstPlan(t, doc)), []byte(pbStream(t)))
+			assert.Equal(t, "変更後の policy の許可を評価できません", reason)
+			assert.Empty(t, got.Denials)
+		})
+	}
 
 	t.Run("管理 policy の作成が更新の前から許されていれば対象外", func(t *testing.T) {
 		t.Parallel()
@@ -2026,8 +2064,10 @@ func Test_retryRequestOf(t *testing.T) {
 		q := retryParsePlan(t, pbFirstPlan(t, pbDoc(t, nil)))
 		rc, _ := q.change(pbBoundaryAdr)
 		rc.Change.After = map[string]any{"path": "/"}
-		_, _, reason := retryRequestOf(q, q.state(), parseApplyEvents([]byte(pbStream(t))), retryProfile, rc, createPolicyAction, 2)
+		got, ref, reason := retryRequestOf(q, q.state(), parseApplyEvents([]byte(pbStream(t))), retryProfile, rc, createPolicyAction, 2)
 		assert.Equal(t, "作る管理 policy の ARN を初回の plan で決められません", reason)
+		assert.Equal(t, retryRequest{}, got)
+		assert.Empty(t, ref)
 	})
 	p := retryParsePlan(t, svcFirstPlan(t, svcDoc(t, svcRoleARN, svcBoundaryARN)))
 	ev := parseApplyEvents([]byte(svcStream(t)))
@@ -4128,6 +4168,24 @@ func Test_retryOwnAccountARN(t *testing.T) {
 		return c
 	}
 
+	t.Run("別のアカウントと partition の apply を行う role からは、そのアカウントと partition の ARN を組む", func(t *testing.T) {
+		t.Parallel()
+		other := map[string]retryStateResource{svcProfileAdr: {Mode: "managed", Type: roleType,
+			Values: map[string]any{"name": retryProfile, "arn": "arn:aws-us-gov:iam::210987654321:role/ci/" + retryProfile}}}
+		got, ok := retryOwnAccountARN(other, retryProfile, rc(map[string]any{"name": "x", "path": "/"}), "policy")
+		require.True(t, ok)
+		assert.Equal(t, "arn:aws-us-gov:iam::210987654321:policy/x", got)
+	})
+
+	t.Run("state の role の ARN に role の区切りが無ければ組まない", func(t *testing.T) {
+		t.Parallel()
+		broken := map[string]retryStateResource{svcProfileAdr: {Mode: "managed", Type: roleType,
+			Values: map[string]any{"name": retryProfile, "arn": "arn:aws:iam::123456789012:user/" + retryProfile}}}
+		got, ok := retryOwnAccountARN(broken, retryProfile, rc(map[string]any{"name": "x", "path": "/"}), "policy")
+		assert.False(t, ok)
+		assert.Empty(t, got)
+	})
+
 	t.Run("apply を行う role のアカウントに、kind と path と名前をつなぐ", func(t *testing.T) {
 		t.Parallel()
 		got, ok := retryOwnAccountARN(state, retryProfile, rc(map[string]any{"name": "x", "path": "/ci/"}), "policy")
@@ -4162,4 +4220,7 @@ func Test_retryOwnAccount(t *testing.T) {
 	assert.False(t, retryOwnAccount(state, retryProfile, pbBoundaryARN, "role"), "kind が違えば同じアカウントでも外れる")
 	assert.False(t, retryOwnAccount(state, retryProfile, "arn:aws:iam::210987654321:policy/x", "policy"))
 	assert.False(t, retryOwnAccount(state, "other", pbBoundaryARN, "policy"), "role が state に無ければ外れる")
+	broken := map[string]retryStateResource{svcProfileAdr: {Mode: "managed", Type: roleType,
+		Values: map[string]any{"name": retryProfile, "arn": "arn:aws:iam::123456789012:user/" + retryProfile}}}
+	assert.False(t, retryOwnAccount(broken, retryProfile, pbBoundaryARN, "policy"), "role の ARN に role の区切りが無ければ外れる")
 }

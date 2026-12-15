@@ -92,43 +92,60 @@ func Test_judgeSandbox(t *testing.T) {
 		_, err := judgeSandbox(n, sandboxHead)
 		require.ErrorIs(t, err, errNeeds)
 	})
+	// 前提の検査の job の id は、実装の gateJobs から作らずに書く（実装から1つ消えても、このテストが縮まないように）。
+	gates := []string{"sandbox-source-check", "sandbox-infra-code-gate", "sandbox-resource-order-check", "sandbox-layer-check", "sandbox-root-check"}
 	withGates := func(n map[string]need, result string) map[string]need {
-		for _, g := range gateJobs {
+		for _, g := range gates {
 			n[g] = need{Result: result}
 		}
 		return n
 	}
+	forms := map[string]func() map[string]need{
+		"省いた形": func() map[string]need { return sandboxNeeds("success", reuseOutputs(), "skipped", "skipped") },
+		"apply した形": func() map[string]need {
+			return sandboxNeeds("success", map[string]string{"decision": "apply"}, "success", "success")
+		},
+	}
 
 	t.Run("前提の検査の job をすべて持ち、どれも success なら、省いた形も合格し、検査を表に並べる", func(t *testing.T) {
 		t.Parallel()
-		rows, err := judgeSandbox(withGates(sandboxNeeds("success", reuseOutputs(), "skipped", "skipped"), "success"), sandboxHead)
+		rows, err := judgeSandbox(withGates(forms["省いた形"](), "success"), sandboxHead)
 		require.NoError(t, err)
-		require.Len(t, rows, 3+len(gateJobs))
-		assert.Equal(t, gateJobs[0], rows[3].Name)
+		want := make([]row, 0, len(gates))
+		for _, g := range gates {
+			want = append(want, row{Name: g, Required: true, Should: true, Result: "success", OK: true})
+		}
+		require.Len(t, rows, 3+len(gates))
+		assert.Equal(t, want, rows[3:])
 	})
 
-	for _, result := range []string{"failure", "cancelled", "skipped"} {
-		t.Run("前提の検査の job の1つが "+result+" なら、省いた形でも apply した形でも不合格", func(t *testing.T) {
-			t.Parallel()
-			for _, n := range []map[string]need{
-				withGates(sandboxNeeds("success", reuseOutputs(), "skipped", "skipped"), "success"),
-				withGates(sandboxNeeds("success", map[string]string{"decision": "apply"}, "success", "success"), "success"),
-			} {
-				n[gateJobs[2]] = need{Result: result}
-				rows, err := judgeSandbox(n, sandboxHead)
-				require.ErrorIs(t, err, errSandbox)
-				assert.False(t, rows[5].OK)
+	for _, g := range gates {
+		for _, result := range []string{"failure", "cancelled", "skipped", "", "neutral", "Success"} {
+			for form, base := range forms {
+				t.Run("前提の検査 "+g+" だけが "+result+" なら、"+form+"でも不合格", func(t *testing.T) {
+					t.Parallel()
+					n := withGates(base(), "success")
+					n[g] = need{Result: result}
+					rows, err := judgeSandbox(n, sandboxHead)
+					require.ErrorIs(t, err, errSandbox)
+					for _, r := range rows[3:] {
+						assert.Equal(t, r.Name != g, r.OK, r.Name)
+						if r.Name == g {
+							assert.Equal(t, row{Name: g, Required: true, Should: true, Result: result, OK: false}, r)
+						}
+					}
+				})
 			}
+		}
+
+		t.Run("前提の検査 "+g+" だけが欠ければ errNeeds", func(t *testing.T) {
+			t.Parallel()
+			n := withGates(forms["省いた形"](), "success")
+			delete(n, g)
+			_, err := judgeSandbox(n, sandboxHead)
+			require.ErrorIs(t, err, errNeeds)
 		})
 	}
-
-	t.Run("前提の検査の job を一部だけ持てば errNeeds", func(t *testing.T) {
-		t.Parallel()
-		n := sandboxNeeds("success", reuseOutputs(), "skipped", "skipped")
-		n[gateJobs[0]] = need{Result: "success"}
-		_, err := judgeSandbox(n, sandboxHead)
-		require.ErrorIs(t, err, errNeeds)
-	})
 
 	t.Run("needs に宣言の外の job があれば errNeeds", func(t *testing.T) {
 		t.Parallel()
