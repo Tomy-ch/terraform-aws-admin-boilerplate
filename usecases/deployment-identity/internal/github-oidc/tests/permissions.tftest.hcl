@@ -1313,6 +1313,12 @@ run "policies" {
     error_message = "apply の role の workload の policy の文書が、決定13・14・18 の管理になっていません。"
   }
 
+  # 決定21 で文を同じ role の同じ役割の policy へ移しても、workload と workload-2 を合わせた文の集合は変えない。
+  assert {
+    condition     = sort(concat([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s.Sid], [for s in jsondecode(aws_iam_policy.workload_2.policy).Statement : s.Sid])) == tolist(["AttachWorkloadPolicies", "CreateAnalyzerServiceLinkedRole", "CreateAnalyzers", "CreateAnomalyMonitors", "CreateAnomalySubscriptions", "CreateChatConfigurations", "CreateChatbotServiceLinkedRole", "CreateConfigServiceLinkedRole", "CreateWorkloadKeys", "EnableEbsEncryptionByDefault", "ListWorkloadRoleInstanceProfiles", "ManageAnomalyDetection", "ManageBoundedRoles", "ManageChatConfigurations", "ManageConfigRecorders", "ManageWorkloadBudgets", "ManageWorkloadKeyAliasTargets", "ManageWorkloadKeyAliases", "ManageWorkloadKeys", "ManageWorkloadPolicies", "ManageWorkloadSchedules", "ManageWorkloadTopics", "ModifyVpcBlockPublicAccess", "PassConfigServiceLinkedRole", "PassWorkloadRoles", "PutAccountPublicAccessBlock", "PutAlternateContact", "PutDeliveryChannels", "PutEmrBlockPublicAccess", "PutRetentionConfigurations", "UpdateSsmServiceSettings"])
+    error_message = "apply の role の workload と workload-2 を合わせた文の Sid が、決めた集合（重複なし）になっていません。"
+  }
+
   # 常駐の schedule group の中の schedule の削除は、-ci-apply-workload の長さのため -ci-apply-workload-3 に置く（決定17）。
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload_3.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
@@ -2378,6 +2384,11 @@ run "policy_length" {
   }
 
   assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+  }
+
+  assert {
     condition     = keys(aws_iam_policy.boundary) == ["ops-notification"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
   }
@@ -2723,6 +2734,11 @@ run "policy_length_outside_admin" {
   }
 
   assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+  }
+
+  assert {
     condition     = keys(aws_iam_policy.boundary) == ["audit-evidence-config", "audit-evidence-guardduty", "ops-notification"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
   }
@@ -2925,6 +2941,11 @@ run "policy_length_aws" {
   assert {
     condition     = length(aws_iam_policy.boundary) == 1 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
     error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が1つではありません。測る policy を見直してください。"
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
   }
 
   assert {
@@ -3144,6 +3165,11 @@ run "policy_length_outside_admin_aws" {
   assert {
     condition     = length(aws_iam_policy.boundary) == 3 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
     error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が3つではありません。測る policy を見直してください。"
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
   }
 
   assert {
@@ -3407,6 +3433,11 @@ run "policy_length_security" {
   }
 
   assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+  }
+
+  assert {
     condition     = keys(aws_iam_policy.boundary) == ["ops-notification", "security-tooling"] && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
   }
@@ -3629,6 +3660,11 @@ run "policy_length_security_aws" {
   assert {
     condition     = length(aws_iam_policy.boundary) == 2 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
     error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が2つではありません。測る policy を見直してください。"
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
   }
 
   assert {
@@ -3870,6 +3906,11 @@ run "policy_length_image_registry" {
   }
 
   assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
+  }
+
+  assert {
     condition     = keys(aws_iam_policy.boundary) == concat(["image-registry"], [for k in sort(var.image_registry_repositories) : "image-registry-${k}"], ["ops-notification"]) && alltrue([for p in values(aws_iam_policy.boundary) : length(p.policy) <= 5529])
     error_message = "boundary が無いか、上限の 90%（5,529 文字。deployment-identity/ADR-0201 決定21）を超えています: env=${var.env} partition=${data.aws_partition.current.partition} ${join(", ", [for k, p in aws_iam_policy.boundary : "${k}=${length(p.policy)}"])}"
   }
@@ -4054,6 +4095,11 @@ run "policy_length_image_registry_aws" {
   assert {
     condition     = length(aws_iam_policy.boundary) == 3 && length(aws_iam_policy.workload.policy) <= 6144 && length(aws_iam_policy.workload_read.policy) <= 6144 && length(aws_iam_policy.workload_2.policy) <= 6144 && length(aws_iam_policy.workload_read_2.policy) <= 6144 && length(aws_iam_policy.workload_3.policy) <= 6144
     error_message = "apply の role の workload の policy が 6,144 文字を超えているか、boundary の数が3（共有と ops-notification と論理名 app）ではありません。測る policy を見直してください。"
+  }
+
+  assert {
+    condition     = length(aws_iam_policy.workload.policy) <= 5529 && length(aws_iam_policy.workload_2.policy) <= 5529
+    error_message = "apply の role の workload か workload-2 の policy が 5,529 文字（6,144 文字の 90%）を超えています。決定21 に従い、同じ role の同じ役割の policy へ完結した文を移してください。"
   }
 
   assert {
