@@ -998,6 +998,7 @@ service_item_from(c, item, output, side) if {
 global_alarm_root(d) if {
 	some c in root_calls
 	c.dir == d
+	not terraform_ignored(base_name(c.path))
 	usecase_of(hcl.module_target(c.dir, c.source)) in {u | some u in global_alarms.usecases}
 }
 

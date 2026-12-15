@@ -624,16 +624,23 @@ test_violation_declared_call_absent if {
 
 # 置かない呼び出しに us-east-1 の構成物が残れば落ちる。
 test_violation_unplaced_call_with_us_east_1_resources if {
-	every k in ["us_east_1_topic", "us_east_1_cmk", "us_east_1_group", "us_east_1_schedule"] {
+	every k in ["us_east_1_topic", "us_east_1_topic_policy", "us_east_1_cmk", "us_east_1_alias", "us_east_1_key_policy", "us_east_1_group", "us_east_1_schedule"] {
 		stray := object.union(base[k], {"address": replace(base[k].address, m, m_off)})
 		msgs := messages_both(base, object.union(off, {k: stray}))
 		fixture.has(sprintf("[PLAN-NOTIFY-00] %s が入力に在ります。%s は us-east-1 の Topic を置かない呼び出しです", [stray.address, m_off]), msgs)
 	}
 }
 
-test_violation_unplaced_call_resource_in_us_east_1 if {
-	stray := off_rc("aws_sns_topic", "module.x.aws_sns_topic.this", {"arn": "arn:aws:sns:us-east-1:123456789012:x", "region": "us-east-1"})
-	fixture.has("[PLAN-NOTIFY-09] module.ops_notification_without_global_alarms.module.x.aws_sns_topic.this が us-east-1 に在ります", messages_both(base, object.union(off, {"x": stray})))
+test_violation_unplaced_call_with_us_east_1_resource_other_index if {
+	stray := object.union(base.us_east_1_cmk, {"address": "module.ops_notification_without_global_alarms.module.us_east_1_topic[1].aws_kms_key.this"})
+	fixture.has("[PLAN-NOTIFY-00] module.ops_notification_without_global_alarms.module.us_east_1_topic[1].aws_kms_key.this が入力に在ります", messages_both(base, object.union(off, {"x": stray})))
+}
+
+# provider の region が us-east-1 でも、置かない呼び出しの常に置く Topic は us-east-1 に在ってよい。
+test_pass_unplaced_call_in_us_east_1_provider if {
+	shifted_base := json.unmarshal(replace(json.marshal(base), "ap-northeast-1", "us-east-1"))
+	shifted_off := json.unmarshal(replace(json.marshal(off), "ap-northeast-1", "us-east-1"))
+	count(messages_both(shifted_base, object.union(shifted_off, {"topic": object.union(shifted_off.topic, {"change": {"after": {"arn": "arn:aws:sns:us-east-1:123456789012:tabp-dev-ops-notification", "policy": null, "region": "us-east-1"}}})}))) == 0
 }
 
 # 置かない呼び出しの心拍・Chatbot は、provider の region の1組だけを持つ。

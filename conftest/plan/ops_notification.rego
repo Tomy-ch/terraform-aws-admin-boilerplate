@@ -105,25 +105,17 @@ deny contains msg if {
 	msg := sprintf("[PLAN-NOTIFY-00] 宣言の policy_plan.ops_notification.%s の %s が入力にありません。address が変わったなら宣言を直してください", [concat(".", path), address])
 }
 
-# 置かない呼び出しに、us-east-1 の構成物が1つでも残っていれば落とす（部分の欠けは上の規則が落とす）。
+# 置かない呼び出しに、us-east-1 の構成物が1つでも残っていれば落とす（部分の欠けは上の規則が落とす）。index key を除いた
+# address で比べ、宣言の index と違う instance も数える。region では見ない。provider の region が us-east-1 なら、常に置く
+# Topic も us-east-1 に在る。
 deny contains msg if {
 	some m, _ in calls
 	unplaced(m)
 	some path in us_east_1_paths
 	address := addr(m, path)
 	some c in lib.changes
-	c.rc.address == address
-	msg := sprintf("[PLAN-NOTIFY-00] %s が入力に在ります。%s は us-east-1 の Topic を置かない呼び出しです（宣言 calls）", [address, m])
-}
-
-deny contains msg if {
-	some m, _ in calls
-	unplaced(m)
-	some c in lib.changes
-	startswith(c.rc.address, m)
-	is_object(c.rc.change.after)
-	object.get(c.rc.change.after, "region", null) == "us-east-1"
-	msg := sprintf("[PLAN-NOTIFY-09] %s が us-east-1 に在ります。%s は us-east-1 の Topic を置かない呼び出しです（宣言 calls）", [c.rc.address, m])
+	lib.strip_index(c.rc.address) == lib.strip_index(address)
+	msg := sprintf("[PLAN-NOTIFY-00] %s が入力に在ります。%s は us-east-1 の Topic を置かない呼び出しです（宣言 calls）", [c.rc.address, m])
 }
 
 # 突き合わせに使う値。plan で決まらなければ比べられないので落とす。

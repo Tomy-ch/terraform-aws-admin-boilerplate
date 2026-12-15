@@ -14,6 +14,11 @@ test_RT107_allow_true_with_alarm_usecase if {
 	count(denies(fx("RT107_allow_true_with_alarm_usecase"))) == 0
 }
 
+# Terraform が構成として読まないファイルの呼び出しは、呼ばないものとして数える。
+test_RT107_allow_false_with_alarm_usecase_in_ignored_file if {
+	count(rt107("RT107_allow_false_with_alarm_usecase_in_ignored_file")) == 0
+}
+
 test_RT107_deny_false_with_alarm_usecase if {
 	rt107("RT107_deny_false_with_alarm_usecase") == {"RT107 [global の metric の alarm の通知先] env/mem/main.tf の module.w の notify が、参照や関数の呼び出しを含まない true ではありません（env/mem が [\"g\"] のどれかを呼ぶかで決まる。宣言 global_metric_alarms）"}
 }
