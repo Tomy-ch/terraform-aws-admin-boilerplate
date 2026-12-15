@@ -218,8 +218,8 @@ CI の権限については循環の性質が異なる。backend さえあれば
       解除の role を assume する job の起動条件は、手動の起動だけとする。lock を残す job（ADR-0604 決定8）の起動条件は、手動の起動だけとする。いずれの手動の起動も ref や commit を
       入力に取らず、起動したブランチの最新の commit だけを対象とする。environment は同じ ref から起動された
       event を区別しないためである。sandbox の apply の role を assume する job の起動条件は、Pull Request
-      だけとする。手動の起動を持たない。検証の role を assume する job の起動条件は、schedule と入力の無い手動の
-      起動だけとし、デフォルトブランチ以外からの起動を、資格情報を取る前に失敗させる。掃除の role を assume する job は、
+      だけとする。手動の起動を持たない。検証の role を assume する job の起動条件は、デフォルトブランチへの push と入力の無い
+      手動の起動だけとし、デフォルトブランチ以外からの起動を、資格情報を取る前に失敗させる。掃除の role を assume する job は、
       検証の role の job と同じ workflow の中で、その workflow のすべての検証の job の後に走る。検証の job が失敗しても
       走るが、資格情報より前の検出の job が成功したときに限る。起動条件は検証の role の job と同じとし、environment は
       保護ブランチを許す。
