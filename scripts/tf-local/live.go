@@ -1,7 +1,6 @@
 package main
 
 import (
-	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -17,6 +16,7 @@ import (
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/gitenv"
+	"terraform-aws-boilerplate/scripts/lib/gittree"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -370,87 +370,13 @@ func liveGit(d deps, env []string, step, stdin string) ([]byte, error) {
 	return out.Bytes(), nil
 }
 
-// untar は、git archive の tar を dir へ展開します。通常のファイルとディレクトリだけを置き、dir の外を指す名前と
-// ほかの種類（symlink を含む）は落とします。書き込みは dir を根とする os.Root を通し、外へ出さない。
+// untar は、git archive の tar を dir へ展開します（gittree.Untar）。失敗は、評価できないこととして返す。
 func untar(data []byte, dir string) error {
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return xerrors.Wrap(errCILiveRun, err.Error())
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		return xerrors.Wrap(errCILiveRun, err.Error())
-	}
-	defer func() { _ = root.Close() }()
-
-	tr := tar.NewReader(bytes.NewReader(data))
-	files := 0
-	for {
-		h, err := tr.Next()
-		if errors.Is(err, io.EOF) {
-			break
-		}
-		if err != nil {
-			return xerrors.Wrapf(errCILiveRun, "版の木の tar を読めない: %v", err)
-		}
-		if h.Typeflag == tar.TypeXGlobalHeader {
-			continue
-		}
-		name := filepath.Clean(filepath.FromSlash(h.Name))
-		if filepath.IsAbs(name) || name == ".." || strings.HasPrefix(name, ".."+string(filepath.Separator)) {
-			return xerrors.Wrapf(errCILiveRun, "版の木の tar に外を指す名前 %q", h.Name)
-		}
-		switch h.Typeflag {
-		case tar.TypeDir:
-			if err := mkdirAllIn(root, name); err != nil {
-				return err
-			}
-		case tar.TypeReg:
-			if err := mkdirAllIn(root, filepath.Dir(name)); err != nil {
-				return err
-			}
-			if err := writeEntry(root, name, tr, h.FileInfo().Mode().Perm()); err != nil {
-				return err
-			}
-			files++
-		default:
-			return xerrors.Wrapf(errCILiveRun, "版の木の tar に通常のファイルでない %q", h.Name)
-		}
-	}
-	if files == 0 {
-		return xerrors.Wrap(errCILiveRun, "版の木の tar にファイルが無い")
+	if err := gittree.Untar(data, dir); err != nil {
+		return errors.Join(errCILiveRun, err)
 	}
 
 	return nil
-}
-
-func mkdirAllIn(root *os.Root, name string) error {
-	if name == "." {
-		return nil
-	}
-	cur := ""
-	for _, part := range strings.Split(name, string(filepath.Separator)) {
-		cur = filepath.Join(cur, part)
-		if err := root.Mkdir(cur, 0o700); err != nil && !errors.Is(err, os.ErrExist) {
-			return xerrors.Wrap(errCILiveRun, err.Error())
-		}
-	}
-
-	return nil
-}
-
-// writeEntry は、root の下の name に r の中身を書きます。同じ名前を2度書かず、group と other の権限を落とす。
-func writeEntry(root *os.Root, name string, r io.Reader, perm os.FileMode) error {
-	f, err := root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, perm&0o700|0o600)
-	if err != nil {
-		return xerrors.Wrap(errCILiveRun, err.Error())
-	}
-	if _, err := io.Copy(f, r); err != nil {
-		_ = f.Close()
-
-		return xerrors.Wrap(errCILiveRun, err.Error())
-	}
-
-	return xerrors.Wrap(f.Close(), "close")
 }
 
 // livePlan は、版の木の root を、入口と同じ backend と plan の role で init し、lock を取らずに plan して、JSON を書きます。
