@@ -60,7 +60,7 @@ key の接頭辞を `${aws:PrincipalTag/...}` で組めば、文の数は env �
 
 ## 検証方法
 
-- Unit Test（`tests/ledger.tftest.hcl` の `bucket_policy`）: Bucket Policy の文の完全一致
+- Unit Test（`internal/ledger-bucket/tests/policy.tftest.hcl` の `statements`）: Bucket Policy の文の完全一致
 - Contract Test（`tests/validation.tftest.hcl`）: `writers`・`readers` の受ける形と拒む形
 
 ## 影響

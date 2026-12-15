@@ -57,6 +57,7 @@ KMS の要求が減るが、KMS の CloudTrail に object ごとの記録が残�
 - Unit Test（`tests/ledger.tftest.hcl` の `key_users`）: 鍵の利用者の文の分け方
 - Policy Test（`PLAN-KMS-03`）: 別のアカウントの書き手と読み手の文が、宣言の Key Policy の決まった形に限られること
 - `modules/kms` の Unit Test: `cross_account_s3_writers` の文の形と、同じアカウントの role を拒むこと
+- Unit Test（`internal/ledger-bucket/tests/policy.tftest.hcl`）: 同じアカウントの読み手と、書き手と兼ねる読み手を拒むこと
 
 ## 影響
 

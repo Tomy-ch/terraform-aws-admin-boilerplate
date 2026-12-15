@@ -53,7 +53,8 @@ COMPLIANCE は縮められないので、要らない長さの費用を後から
 
 ## 検証方法
 
-- Unit Test（`tests/ledger.tftest.hcl`）: log-archive と sandbox の既定の保持、版、lifecycle が現在の版の失効を持たないこと、`force_destroy`
+- Unit Test（`tests/ledger.tftest.hcl`）: log-archive と sandbox の既定の保持と `force_destroy`
+- Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: 版、lifecycle が現在の版の失効を持たないこと
 - Contract Test（`tests/validation.tftest.hcl`）: `retention_days` の範囲
 
 ## 影響

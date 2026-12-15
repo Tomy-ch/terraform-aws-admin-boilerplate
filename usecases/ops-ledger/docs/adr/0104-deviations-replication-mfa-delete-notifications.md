@@ -32,7 +32,7 @@ audit-evidence は、保管庫について同じ3つを採らないと記録し�
    - 影響: S3.11 の所見が残る
    - 代替案: 書き込みを Topic へ通知する（採らない。受ける先が無い）
    - 見直し条件: 記録の書き込みを契機に動かす処理を足すとき
-4. 同じ理由で、Checkov の CKV_AWS_144（複製）と CKV2_AWS_62（event notification）を、`main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、この ADR が変わったとき。
+4. 同じ理由で、Checkov の CKV_AWS_144（複製）と CKV2_AWS_62（event notification）を、`internal/ledger-bucket/main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、この ADR が変わったとき。
 
 ## 検討した代替案
 
@@ -63,7 +63,7 @@ audit-evidence は、保管庫について同じ3つを採らないと記録し�
 ## 検証方法
 
 - 機械の検査を持たない（このユースケースは複製のルールと通知の resource を書かない。レビューが見る）。ほかの主体がそれらを足すことの拒否は、決定の外（ops-ledger/ADR-0102 (ledger-bucket-policy) 決定6 の統制）
-- 抑止が `main.tf` の行に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る）
+- 抑止が `internal/ledger-bucket/main.tf` の行に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る）
 
 ## 影響
 

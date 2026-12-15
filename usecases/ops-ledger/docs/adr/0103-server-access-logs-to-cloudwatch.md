@@ -19,7 +19,7 @@ Security Hub の S3.9 は、汎用の Bucket に S3 サーバーアクセスロ�
    - 影響: S3.9 が、この Bucket を所見として挙げる
    - 代替案: 送り先の S3 の Bucket を足す（採らない。上の理由）
    - 見直し条件: S3.9 が CloudWatch Logs への配送を認めたとき、または S3 宛ての送り先の Bucket を組織で1つ持つことにしたとき
-4. 同じ理由で、Checkov の CKV_AWS_18 と KICS の f861041c を、`main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、それぞれの道具が CloudWatch Logs への配送を認めたとき。
+4. 同じ理由で、Checkov の CKV_AWS_18 と KICS の f861041c を、`internal/ledger-bucket/main.tf` の記録の Bucket に限って抑止する（repository-wide/ADR-0501 (development-tooling-composition) 決定13）。撤回の条件は、それぞれの道具が CloudWatch Logs への配送を認めたとき。
 
 ## 検討した代替案
 
@@ -54,8 +54,9 @@ S3 User Guide の推奨だが、費用がかかり、repository-wide/ADR-0606 (o
 
 ## 検証方法
 
-- Unit Test（`tests/ledger.tftest.hcl`）: delivery source の log type と、Log Group の名前
-- 抑止が `main.tf` の行に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る）
+- Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: delivery source の log type と、配送の元と宛先
+- Unit Test（`tests/ledger.tftest.hcl`）: Log Group の名前と、記録の Bucket の配送の宛先がその Log Group の delivery destination であること
+- 抑止が `internal/ledger-bucket/main.tf` の行に限られ、理由と撤回の条件を持つことは、機械の検査を持たない（レビューが見る）
 
 ## 影響
 

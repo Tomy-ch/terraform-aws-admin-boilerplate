@@ -53,7 +53,8 @@ Object Lock の COMPLIANCE の object は、保持が切れるまでアカウン
 ## 検証方法
 
 - Contract Test（`tests/validation.tftest.hcl`）: `env` が log-archive と sandbox の外なら拒む
-- Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前と namespace
+- Unit Test（`tests/ledger.tftest.hcl`）: Bucket の名前
+- Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: Bucket の namespace
 
 ## 影響
 
