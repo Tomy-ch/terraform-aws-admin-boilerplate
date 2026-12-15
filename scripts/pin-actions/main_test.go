@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -1341,6 +1342,23 @@ func Test_resolveSHA(t *testing.T) {
 			assert.Equal(t, shaCheckout, sha)
 			assert.Equal(t, []string{stepLsRemote + " https://github.com/actions/checkout v7.0.0 v7.0.0^{}"}, f.Args())
 		})
+
+		t.Run("ls-remote に資格情報を除いたプロセスの環境を渡す", func(t *testing.T) {
+			t.Parallel()
+
+			var got []string
+			tool := func(ctx context.Context, _ string, env []string, _ string, _ ...string) *exec.Cmd {
+				got = env
+				return exec.CommandContext(ctx, "printf", "%s\trefs/tags/v7.0.0\n", shaCheckout)
+			}
+
+			sha, err := resolveSHA(t.Context(), tool, "actions/checkout", "v7.0.0")
+
+			require.NoError(t, err)
+			assert.Equal(t, shaCheckout, sha)
+			assert.Equal(t, anonymousGitEnv(os.Environ()), got)
+			assert.Contains(t, got, "GIT_CONFIG_VALUE_0=")
+		})
 	})
 
 	t.Run("異常系", func(t *testing.T) {
@@ -2061,6 +2079,13 @@ func Test_anonymousGitEnv(t *testing.T) {
 			"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=store", "GITHUB_TOKEN_X=keep", "B=2"})
 		assert.Equal(t, []string{"A=1", "GITHUB_TOKEN_X=keep", "B=2",
 			"GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="}, got)
+	})
+
+	t.Run("既存の git の設定が複数あっても、空の資格情報のヘルパー1件に置き換える", func(t *testing.T) {
+		t.Parallel()
+		got := anonymousGitEnv([]string{"GIT_CONFIG_COUNT=2", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0=store",
+			"GIT_CONFIG_KEY_1=credential.https://github.com.helper", "GIT_CONFIG_VALUE_1=!gh auth git-credential", "A=1"})
+		assert.Equal(t, []string{"A=1", "GIT_TERMINAL_PROMPT=0", "GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=credential.helper", "GIT_CONFIG_VALUE_0="}, got)
 	})
 
 	t.Run("空でも問い合わせの停止とヘルパーの空を置く", func(t *testing.T) {
