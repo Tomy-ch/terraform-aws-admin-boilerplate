@@ -108,7 +108,12 @@ unsupported:
 
   本体に後から足した資源と、比べていない属性は、この照合では見つからない。
 
-人が走らせる `tests/integration/sandbox.tftest.hcl` だけが見るものがある。Chatbot の構成の作成・更新・削除、Chatbot への PassRole、Slack への配送、Chatbot の構成の削除で外れない SNS の購読である。この Integration Test の destroy の失敗と残存を検出する手段は無い（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定16）。手段ができるまで（#913）、人は Integration Test を実行しない。定時の複製でも、人の Integration Test を走らせないうちは検出できない故障モードがある（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定17）:
+  定時の複製の照合は、SNS の購読と、心拍の role の inline policy を、それぞれの種別として照らさない。複製は購読を
+  作らない —— fixture（`tests/integration/replica/`）は Chatbot の構成も購読も持たない。inline policy は、Terraform が
+  role より先に消す。削除に失敗して role が残れば `iam-role` の照合で落ち、role が消えた後に inline policy だけが残る
+  ことはない（IAM は inline policy を持つ role を消させない）。複製が購読を作らないことを確かめる検査は無い。
+
+人が走らせる `tests/integration/sandbox.tftest.hcl` だけが見るものがある。Chatbot の構成の作成・更新・削除、Chatbot への PassRole、Slack への配送、Chatbot の構成の削除で外れない SNS の購読である。この Integration Test の destroy の失敗と残存を検出する手段は無い（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定16）。手段ができるまで（#1892）、人は Integration Test を実行しない。再開の条件は、destroy の失敗を検出し、失敗の後にも実行の単位で残りを期待残存と照らせることである（照らす対象には、Chatbot の構成・購読・鍵を含む）。定時の複製でも、人の Integration Test を走らせないうちは検出できない故障モードがある（[ADR-0401](../../docs/adr/0401-testing-policy.md) 決定17）:
 
 - Chatbot の構成の destroy の失敗と、それが残す購読
 - 4つのサービスと心拍の role からの publish が、Topic Policy か Key Policy で拒まれること。とくに EventBridge は、Key Policy を暗号化コンテキストで、Topic Policy を `aws:SourceAccount` と rule の名前の `aws:SourceArn` の Deny で限っている。どちらも一次資料に例が無い
@@ -118,6 +123,14 @@ unsupported:
   - 送り手が `aws:SourceArn` を載せないとき、名前が `<project>-` で始まる alarm・rule・budget の通知まで拒むこと
   - 名前が `<project>-` で始まらない送り手の通知を、実際に拒むこと
 - `<aws.scheduler.scheduled-time>` が、SNS の templated target で置換されないこと
+
+人の Integration Test で、送り手からの publish を確かめるために人が作るもの（CloudWatch の alarm、EventBridge の rule、
+Budgets の予算、Cost Anomaly Detection の monitor と subscription）は、Terraform の管理の外にある。作った人が、同じ作業の
+中で、複製の destroy の前に消す。名前は、その実行の `<project>-`（`project` は接頭辞 `it`）で始め、消したことは、
+各サービスの一覧を同じ接頭辞で読み、0件であることで確かめる。alarm・rule・予算は、名前が `<project>-` で始まらないと
+Topic Policy の Deny で通知を拒まれる。Cost Anomaly Detection の monitor と subscription には名前の Deny が無く、接頭辞は
+回収のときの見分けにだけ使う。
+この回収を確かめる検査は無い。
 
 ### 心拍が見る故障（設計の意図）
 

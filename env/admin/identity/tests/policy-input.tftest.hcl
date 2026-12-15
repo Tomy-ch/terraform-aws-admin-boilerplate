@@ -19,22 +19,22 @@ mock_provider "aws" {
   # 子の OU の parent_id の検査を通す形にする。
   mock_resource "aws_organizations_organization" {
     defaults = {
-      id                 = "o-exampleorg1"
-      arn                = "arn:aws:organizations::123456789012:organization/o-exampleorg1"
+      id                 = "o-exampleorg"
+      arn                = "arn:aws:organizations::123456789012:organization/o-exampleorg"
       master_account_id  = "123456789012"
-      master_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+      master_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg/r-exam", name = "Root", policy_types = [] }]
     }
   }
   # deployment-identity の入力 organization の validation を通すため、ARN を形のある値にする。
   mock_resource "aws_organizations_organizational_unit" {
-    defaults = { id = "ou-exam-abcdefgh", arn = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-exam-abcdefgh" }
+    defaults = { id = "ou-exam-abcdefgh", arn = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-exam-abcdefgh" }
   }
   mock_resource "aws_organizations_account" {
-    defaults = { id = "111111111111", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    defaults = { id = "111111111111", arn = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
   }
   mock_resource "aws_organizations_policy" {
-    defaults = { id = "p-abcdefgh", arn = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-abcdefgh" }
+    defaults = { id = "p-abcdefgh", arn = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-abcdefgh" }
   }
   mock_resource "aws_iam_user" {
     defaults = { arn = "arn:aws:iam::123456789012:user/break-glass/tabp-break-glass" }
@@ -73,10 +73,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
   mock_resource "aws_organizations_delegated_administrator" {
-    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
   }
   mock_resource "aws_cloudtrail_organization_delegated_admin_account" {
-    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
   }
   mock_resource "aws_ssoadmin_permission_set" {
     defaults = { arn = "arn:aws:sso:::permissionSet/ssoins-0000000000000000/ps-0000000000000000" }
@@ -104,22 +104,22 @@ mock_provider "aws" {
   # 子の OU の parent_id の検査を通す形にする。
   mock_resource "aws_organizations_organization" {
     defaults = {
-      id                 = "o-exampleorg1"
-      arn                = "arn:aws:organizations::123456789012:organization/o-exampleorg1"
+      id                 = "o-exampleorg"
+      arn                = "arn:aws:organizations::123456789012:organization/o-exampleorg"
       master_account_id  = "123456789012"
-      master_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/123456789012"
-      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg1/r-exam", name = "Root", policy_types = [] }]
+      master_account_arn = "arn:aws:organizations::123456789012:account/o-exampleorg/123456789012"
+      roots              = [{ id = "r-exam", arn = "arn:aws:organizations::123456789012:root/o-exampleorg/r-exam", name = "Root", policy_types = [] }]
     }
   }
   # deployment-identity の入力 organization の validation を通すため、ARN を形のある値にする。
   mock_resource "aws_organizations_organizational_unit" {
-    defaults = { id = "ou-exam-abcdefgh", arn = "arn:aws:organizations::123456789012:ou/o-exampleorg1/ou-exam-abcdefgh" }
+    defaults = { id = "ou-exam-abcdefgh", arn = "arn:aws:organizations::123456789012:ou/o-exampleorg/ou-exam-abcdefgh" }
   }
   mock_resource "aws_organizations_account" {
-    defaults = { id = "111111111111", arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    defaults = { id = "111111111111", arn = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
   }
   mock_resource "aws_organizations_policy" {
-    defaults = { id = "p-abcdefgh", arn = "arn:aws:organizations::123456789012:policy/o-exampleorg1/service_control_policy/p-abcdefgh" }
+    defaults = { id = "p-abcdefgh", arn = "arn:aws:organizations::123456789012:policy/o-exampleorg/service_control_policy/p-abcdefgh" }
   }
   mock_resource "aws_iam_user" {
     defaults = { arn = "arn:aws:iam::123456789012:user/break-glass/tabp-break-glass" }
@@ -158,10 +158,10 @@ mock_provider "aws" {
     defaults = { arn = "arn:aws:iam::123456789012:oidc-provider/token.actions.githubusercontent.com" }
   }
   mock_resource "aws_organizations_delegated_administrator" {
-    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
   }
   mock_resource "aws_cloudtrail_organization_delegated_admin_account" {
-    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg1/111111111111" }
+    defaults = { arn = "arn:aws:organizations::123456789012:account/o-exampleorg/111111111111" }
   }
   mock_resource "aws_ssoadmin_permission_set" {
     defaults = { arn = "arn:aws:sso:::permissionSet/ssoins-0000000000000000/ps-0000000000000000" }
