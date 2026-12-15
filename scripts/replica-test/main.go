@@ -5,13 +5,13 @@
 //
 //	replica-test project -decl <宣言> -work <作業> [-run-id <run の ID>] [-run-attempt <run の試行>]
 //	replica-test apply -decl <宣言> -region <region> -run <複製の project> -work <作業> -fixture <fixture> -lock <正本の lock> [-role-arn <検証の role>]
-//	replica-test present -decl <宣言> -region <region> -run <複製の project> -work <作業>
+//	replica-test present -decl <宣言> -region <region> -run <複製の project> -work <作業> -resident <常駐の project>
 //	replica-test drift -decl <宣言> -region <region> -run <複製の project> -work <作業> -fixture <fixture> [-role-arn <検証の role>]
 //	replica-test destroy -decl <宣言> -region <region> -run <複製の project> -work <作業> -fixture <fixture> [-role-arn <検証の role>] -expect not-empty|clean
 //	replica-test empty-versions -decl <宣言> -region <region> -run <複製の project> -work <作業>
-//	replica-test residue -decl <宣言> -region <region> -run <複製の project> -work <作業>
-//	replica-test leftovers -decl <宣言> -region <region> -work <作業>
-//	replica-test postcheck -decl <宣言> -region <region> -work <作業>
+//	replica-test residue -decl <宣言> -region <region> -run <複製の project> -work <作業> -resident <常駐の project>
+//	replica-test leftovers -decl <宣言> -region <region> -work <作業> -resident <常駐の project>
+//	replica-test postcheck -decl <宣言> -region <region> -work <作業> -resident <常駐の project>
 //	replica-test leftovers-report -decl <宣言> -region <region> -out <報告の置き場> -resident <常駐の project>
 //	replica-test verdict -decl <宣言> -work <作業>
 //	replica-test declarations -repo <リポジトリ>
@@ -93,13 +93,13 @@ const roleFlag = "role-arn"
 var modeFlags = map[string][]string{
 	"project":          {"decl", "work", "run-id", "run-attempt"},
 	"apply":            {"decl", "region", "run", "work", "fixture", "lock", "role-arn"},
-	"present":          {"decl", "region", "run", "work"},
+	"present":          {"decl", "region", "run", "work", "resident"},
 	"drift":            {"decl", "region", "run", "work", "fixture", "role-arn"},
 	"destroy":          {"decl", "region", "run", "work", "fixture", "role-arn", "expect"},
 	"empty-versions":   {"decl", "region", "run", "work"},
-	"residue":          {"decl", "region", "run", "work"},
-	"leftovers":        {"decl", "region", "work"},
-	"postcheck":        {"decl", "region", "work"},
+	"residue":          {"decl", "region", "run", "work", "resident"},
+	"leftovers":        {"decl", "region", "work", "resident"},
+	"postcheck":        {"decl", "region", "work", "resident"},
 	"leftovers-report": {"decl", "region", "out", "resident"},
 	"verdict":          {"decl", "work"},
 	"declarations":     {"repo"},
