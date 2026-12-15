@@ -1,0 +1,63 @@
+# ADR-0101: 記録の各版を Object Lock の既定の保持でロックし、同じ日数で失効させる
+
+- Status: Accepted
+- Date: 2026-12-15
+- Scope: ops-ledger
+- Related: repository-wide/ADR-0606 (out-of-band-aws-operations), audit-evidence/ADR-0101 (object-lock-retention), ops-ledger/ADR-0001 (log-archive-placement)
+
+## Context
+
+ops-migrate の記録は、書いた後に誰も書き直せず消せないことを要る（repository-wide/ADR-0606 (out-of-band-aws-operations) 決定16）。S3 Object Lock の COMPLIANCE は、root を含めて誰も保持の期間を短縮できず、mode も変えられない。GOVERNANCE は `s3:BypassGovernanceRetention` を持つ主体が解除できる（Amazon S3 User Guide「Locking objects with Object Lock」）。Object Lock は版管理を前提とする。書き手は object ごとに保持を指定しないので、Bucket の既定の保持が無いと、書いた記録はすぐに消せる。
+
+## Decision
+
+1. Bucket の作成時に Object Lock を有効にし、版管理を有効にする。
+2. 既定の保持は、env が log-archive なら COMPLIANCE で入力 `retention_days` の日数、sandbox なら GOVERNANCE の1日とする。
+3. `retention_days` は 365 以上 3653 以下の整数とする。log-archive の値は、audit-evidence の保管庫と同じ 365 から始める。COMPLIANCE の保持は延ばせても縮められないので、短い側から入る。
+4. lifecycle は、保持と同じ日数で現在の版を失効させ、非現在の版を1日で失効させ、失効した delete marker を消す。保持の中の版は lifecycle でも消えない。
+5. sandbox だけ、destroy で object を消す（`force_destroy`）。
+
+## 検討した代替案
+
+### 案A: GOVERNANCE を log-archive でも使う
+
+`s3:BypassGovernanceRetention` を持つ主体（break-glass）が記録を消せる。記録される主体が消せない、という目的に合わない。採らない。
+
+### 案B: 保持を長く（例 2557日）始める
+
+COMPLIANCE は縮められないので、要らない長さの費用を後から戻せない。必要になったら延ばす。採らない。
+
+### 評価
+
+| 評価軸 | 案A | 案B | 採用案 |
+| --- | --- | --- | --- |
+| Security | 低 | 高 | 高 |
+| Testability | 高 | 高 | 高 |
+| Contract Clarity | 中 | 高 | 高 |
+| Maintainability | 中 | 低（戻せない費用） | 高 |
+| Scope Control | 中 | 中 | 高 |
+
+評価軸の定義は repository-wide/ADR-0101 (architecture-principles) を参照する。
+
+## 意図的に捨てるもの
+
+- 保持の期間の中で、誤って書いた記録を消すこと
+- 365日より短い保持
+
+## 保証範囲
+
+- 保証すること: log-archive で、既定の保持が COMPLIANCE の入力の日数であり、lifecycle が同じ日数で失効させること。sandbox で GOVERNANCE の1日であること
+- 保証しないこと: 実際の AWS で、保持の中の版の削除が拒まれること（実環境テストは別の変更で足す）
+
+## 検証方法
+
+- Unit Test（`tests/ledger.tftest.hcl`）: log-archive と sandbox の既定の保持、版、lifecycle の日数、`force_destroy`
+- Contract Test（`tests/validation.tftest.hcl`）: `retention_days` の範囲
+
+## 影響
+
+- log-archive に置いた後は、保持の日数を縮められず、Bucket も保持の間は消せない。
+
+## 見直し条件
+
+- 記録を365日より長く残す要件が出たとき（`retention_days` を延ばす）
