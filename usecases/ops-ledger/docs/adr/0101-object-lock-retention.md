@@ -1,4 +1,4 @@
-# ADR-0101: 記録の各版を Object Lock の既定の保持でロックし、同じ日数で失効させる
+# ADR-0101: 記録の各版を Object Lock の既定の保持でロックし、現在の版を失効させない
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -14,8 +14,9 @@ ops-migrate の記録は、書いた後に誰も書き直せず消せないこ�
 1. Bucket の作成時に Object Lock を有効にし、版管理を有効にする。
 2. 既定の保持は、env が log-archive なら COMPLIANCE で入力 `retention_days` の日数、sandbox なら GOVERNANCE の1日とする。
 3. `retention_days` は 365 以上 3653 以下の整数とする。log-archive の値は、audit-evidence の保管庫と同じ 365 から始める。COMPLIANCE の保持は延ばせても縮められないので、短い側から入る。
-4. lifecycle は、保持と同じ日数で現在の版を失効させ、非現在の版を1日で失効させ、失効した delete marker を消す。保持の中の版は lifecycle でも消えない。
-5. sandbox だけ、destroy で object を消す（`force_destroy`）。
+4. lifecycle は、現在の版を失効させない。非現在の版を1日で失効させ、失効した delete marker を消すだけにする。保持の日数を縮めた後に、lifecycle が保持の中の key に delete marker を置くと、同じ key への条件付きの書き込みがまた通り、記録を書き換えたのと同じになるからである。記録は小さく、保管の費用は小さい（見込み：1件の object は manifest でも数 KB、意図と結果は1 KB 前後で、1回の移行は行の数の2倍と数件の object になる。月に10回・1回10行で、年に数千件・数 MB の水準である。推測で、実際の件数は記録の Bucket の一覧で測る）。
+5. 保持の日数を過ぎた記録を消すときは、Bucket Policy の削除の拒否を外す変更を Git で入れ、Object Lock の保持の後に、人が消す。lifecycle では消さない。
+6. sandbox だけ、destroy で object を消す（`force_destroy`）。
 
 ## 検討した代替案
 
@@ -43,15 +44,16 @@ COMPLIANCE は縮められないので、要らない長さの費用を後から
 
 - 保持の期間の中で、誤って書いた記録を消すこと
 - 365日より短い保持
+- 保持の後に記録を自動で消すこと
 
 ## 保証範囲
 
-- 保証すること: log-archive で、既定の保持が COMPLIANCE の入力の日数であり、lifecycle が同じ日数で失効させること。sandbox で GOVERNANCE の1日であること
+- 保証すること: log-archive で、既定の保持が COMPLIANCE の入力の日数であり、lifecycle が現在の版を失効させないこと。sandbox で GOVERNANCE の1日であること
 - 保証しないこと: 実際の AWS で、保持の中の版の削除が拒まれること（実環境テストは別の変更で足す）
 
 ## 検証方法
 
-- Unit Test（`tests/ledger.tftest.hcl`）: log-archive と sandbox の既定の保持、版、lifecycle の日数、`force_destroy`
+- Unit Test（`tests/ledger.tftest.hcl`）: log-archive と sandbox の既定の保持、版、lifecycle が現在の版の失効を持たないこと、`force_destroy`
 - Contract Test（`tests/validation.tftest.hcl`）: `retention_days` の範囲
 
 ## 影響

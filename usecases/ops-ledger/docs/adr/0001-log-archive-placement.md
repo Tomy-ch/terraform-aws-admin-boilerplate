@@ -47,8 +47,8 @@ Object Lock の COMPLIANCE の object は、保持が切れるまでアカウン
 
 ## 保証範囲
 
-- 保証すること: 記録の Bucket が log-archive と sandbox のどちらかのアカウントにだけ作られ、名前が決定3 の形であること
-- 保証しないこと: このユースケースが env/log-archive から呼ばれていること（決定4 の後）
+- 保証すること: 入力 `env` が log-archive か sandbox であり、Bucket の名前が決定3 の形であること
+- 保証しないこと: 実際に置くアカウント（呼ぶ root と、その資格情報が決める）。このユースケースが env/log-archive から呼ばれていること（決定4 の後）
 
 ## 検証方法
 
