@@ -1,9 +1,11 @@
 package main
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -688,6 +690,110 @@ func Test_ageDays(t *testing.T) {
 func Test_githubReleases(t *testing.T) {
 	t.Parallel()
 
+	full := func(prefix string) string {
+		var b strings.Builder
+		b.WriteString("[")
+		for i := range 100 {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			fmt.Fprintf(&b, `{"tag_name":"v%s.%d.0","published_at":"2026-01-01T00:00:00Z"}`, prefix, i)
+		}
+		b.WriteString("]")
+		return b.String()
+	}
+
+	t.Run("いまの版が現れるまで頁を辿り、現れた頁で止める", func(t *testing.T) {
+		t.Parallel()
+		client := upstreamStub(t, map[string]string{
+			"/repos/nodejs/node/releases?per_page=100":        full("27"),
+			"/repos/nodejs/node/releases?per_page=100&page=2": full("26"),
+			"/repos/nodejs/node/releases?per_page=100&page=3": full("25"),
+		})
+		got, err := githubReleases(t.Context(), client, "nodejs/node", "26.5.0")
+		require.NoError(t, err)
+		assert.Len(t, got, 200, "いまの版が在る2頁目で止め、3頁目を引かない")
+		assert.Equal(t, "27.0.0", got[0].version)
+	})
+
+	t.Run("最後の頁（埋まっていない頁）まで辿れば、いまの版が無くても返す", func(t *testing.T) {
+		t.Parallel()
+		client := upstreamStub(t, map[string]string{
+			"/repos/o/r/releases?per_page=100":        full("1"),
+			"/repos/o/r/releases?per_page=100&page=2": `[{"tag_name":"v2.0.0","published_at":"2026-11-20T00:00:00Z"}]`,
+		})
+		got, err := githubReleases(t.Context(), client, "o/r", "9.9.9")
+		require.NoError(t, err)
+		assert.Len(t, got, 101)
+	})
+
+	pages := func(extra string) map[string]string {
+		routes := map[string]string{"/repos/o/r/releases?per_page=100": full("1")}
+		for p := 2; p <= githubReleasePages; p++ {
+			routes[fmt.Sprintf("/repos/o/r/releases?per_page=100&page=%d", p)] = full(strconv.Itoa(p))
+		}
+		routes[fmt.Sprintf("/repos/o/r/releases?per_page=100&page=%d", githubReleasePages+1)] = extra
+		return routes
+	}
+
+	t.Run("上限の頁までちょうど埋まり、次の頁が空なら、すべての版を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := githubReleases(t.Context(), upstreamStub(t, pages("[]")), "o/r", "0.0.1")
+		require.NoError(t, err)
+		assert.Len(t, got, 100*githubReleasePages)
+	})
+
+	t.Run("上限の頁までにいまの版が現れず、次の頁にも版があれば、残りを見ずに最新を決めないようエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := githubReleases(t.Context(), upstreamStub(t, pages(`[{"tag_name":"v0.0.1","published_at":"2020-01-01T00:00:00Z"}]`)), "o/r", "0.0.1")
+		require.ErrorIs(t, err, errNotFound)
+	})
+
+	t.Run("2頁目が503なら部分の結果を返さず errUpstreamStatus", func(t *testing.T) {
+		t.Parallel()
+		client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.RequestURI() == "/repos/o/r/releases?per_page=100" {
+				_, _ = w.Write([]byte(full("1")))
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		got, err := githubReleases(t.Context(), client, "o/r", "0.0.1")
+		require.ErrorIs(t, err, errUpstreamStatus)
+		assert.Nil(t, got)
+	})
+
+	t.Run("続きの頁が null なら一覧の終わりと読まずエラー", func(t *testing.T) {
+		t.Parallel()
+		client := upstreamStub(t, map[string]string{
+			"/repos/o/r/releases?per_page=100":        full("1"),
+			"/repos/o/r/releases?per_page=100&page=2": "null",
+		})
+		_, err := githubReleases(t.Context(), client, "o/r", "0.0.1")
+		require.ErrorIs(t, err, errMissingTime)
+	})
+
+	t.Run("除外する版を含む満杯の頁でも、件数は応答のままで次の頁を辿る", func(t *testing.T) {
+		t.Parallel()
+		page1 := strings.Replace(full("1"), `{"tag_name":"v1.0.0","published_at":"2026-01-01T00:00:00Z"}`,
+			`{"tag_name":"v1.0.0-rc.1","published_at":"2026-01-01T00:00:00Z","prerelease":true}`, 1)
+		client := upstreamStub(t, map[string]string{
+			"/repos/o/r/releases?per_page=100":        page1,
+			"/repos/o/r/releases?per_page=100&page=2": `[{"tag_name":"v0.9.0","published_at":"2025-01-01T00:00:00Z"}]`,
+		})
+		got, err := githubReleases(t.Context(), client, "o/r", "0.9.0")
+		require.NoError(t, err)
+		require.Len(t, got, 100)
+		assert.Equal(t, "0.9.0", got[99].version)
+	})
+
+	t.Run("published_at の欠けた安定版があればエラー", func(t *testing.T) {
+		t.Parallel()
+		client := upstreamStub(t, map[string]string{"/repos/o/r/releases?per_page=100": `[{"tag_name":"v1.2.3"}]`})
+		_, err := githubReleases(t.Context(), client, "o/r", "1.2.3")
+		require.ErrorIs(t, err, errMissingTime)
+	})
+
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
 
@@ -701,7 +807,7 @@ func Test_githubReleases(t *testing.T) {
 				]`,
 			})
 
-			releases, err := githubReleases(t.Context(), client, "owner/repo")
+			releases, err := githubReleases(t.Context(), client, "owner/repo", "1.2.0")
 
 			require.NoError(t, err)
 			require.Len(t, releases, 1)
@@ -715,7 +821,7 @@ func Test_githubReleases(t *testing.T) {
 		t.Run("上流が応答しなければエラーを返す", func(t *testing.T) {
 			t.Parallel()
 
-			_, err := githubReleases(t.Context(), upstreamStub(t, map[string]string{}), "owner/repo")
+			_, err := githubReleases(t.Context(), upstreamStub(t, map[string]string{}), "owner/repo", "1.2.0")
 
 			require.Error(t, err)
 		})
@@ -822,6 +928,9 @@ func Test_listReleases(t *testing.T) {
 					aged + `","prerelease":false,"draft":false}]`,
 				"/pkg": `{"time":{"2.0.0":"` + aged + `"}}`,
 				"/v2/providers/hashicorp/aws?include=provider-versions": `{"included":[{"type":"provider-versions","attributes":{"version":"6.73.0","published-at":"` + aged + `"}}]}`,
+				"/doc/devel/release":                       `<h2 id="go1.27.4">go1.27.4 (released 2026-07-01)</h2>`,
+				"/dl/?mode=json&include=all":               `[{"version":"go1.27.4","stable":true}]`,
+				"/repos/nodejs/node/releases?per_page=100": `[{"tag_name":"v26.13.1","published_at":"` + aged + `","prerelease":false,"draft":false}]`,
 			})
 
 			for _, tc := range []struct {
@@ -831,8 +940,10 @@ func Test_listReleases(t *testing.T) {
 				{backend: "aqua:owner/repo", want: "1.2.0"},
 				{backend: "npm:pkg", want: "2.0.0"},
 				{backend: providerKey, want: "6.73.0"},
+				{backend: "core:go", want: "1.27.4"},
+				{backend: "core:node", want: "26.13.1"},
 			} {
-				releases, err := listReleases(t.Context(), client, tool{backend: tc.backend})
+				releases, err := listReleases(t.Context(), client, tool{backend: tc.backend, version: "1.27.4"})
 
 				require.NoError(t, err, tc.backend)
 				require.Len(t, releases, 1, tc.backend)
