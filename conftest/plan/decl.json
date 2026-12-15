@@ -1047,7 +1047,7 @@
           {"address": "aws_iam_policy.members[0]", "sid": "UpdateMemberRoleStackSets", "actions": ["cloudformation:UpdateStackSet"], "resources": ["arn:{partition}:cloudformation::{account_id}:stackset-target/{project}-bootstrap-read:*", "arn:{partition}:cloudformation::{account_id}:stackset-target/{project}-break-glass:*", "arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-bootstrap-read:*", "arn:{partition}:cloudformation:{region}:{account_id}:stackset/{project}-break-glass:*"], "condition": null}
         ],
         "CE1": [
-          {"address": "aws_iam_policy.workload", "sid": "ManageAnomalyDetection", "actions": ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"], "resources": ["arn:{partition}:ce::{account_id}:anomalymonitor/*", "arn:{partition}:ce::{account_id}:anomalysubscription/*"], "condition": null}
+          {"address": "aws_iam_policy.workload_2", "sid": "ManageAnomalyDetection", "actions": ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"], "resources": ["arn:{partition}:ce::{account_id}:anomalymonitor/*", "arn:{partition}:ce::{account_id}:anomalysubscription/*"], "condition": null}
         ],
         "CE2": [
           {"address": "aws_iam_policy.workload_read", "sid": "ReadAnomalyDetection", "actions": ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"], "resources": ["arn:{partition}:ce::{account_id}:anomalymonitor/*", "arn:{partition}:ce::{account_id}:anomalysubscription/*"], "condition": null}
@@ -1108,7 +1108,7 @@
         { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "GetGuardDutyDetectors", "roots": ["env-security-identity"], "basis": "GD1" },
         { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadConfigAggregatorTags", "roots": ["env-security-identity"], "basis": "AG2" },
         { "address": "aws_iam_policy.security_tooling_read[0]", "sid": "ReadFindingPublishingDestinations", "roots": ["env-security-identity"], "basis": "GD2" },
-        { "address": "aws_iam_policy.workload", "sid": "ManageAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "CE1" },
+        { "address": "aws_iam_policy.workload_2", "sid": "ManageAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "CE1" },
         { "address": "aws_iam_policy.workload_2", "sid": "ManageConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
         { "address": "aws_iam_policy.workload_read", "sid": "ReadAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "CE2" },
         { "address": "aws_iam_policy.workload_read", "sid": "ReadConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },

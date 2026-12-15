@@ -278,7 +278,8 @@ resource "aws_iam_policy" "members" {
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
-# apply の role の workload の権限（deployment-identity/ADR-0201 決定17）。
+# apply の role の workload の権限（deployment-identity/ADR-0201 決定17）。文を workload-2 へ移すときに権限が途切れないよう、
+# workload-2 の更新の後に更新する。
 resource "aws_iam_policy" "workload" {
   name = local.workload_policy_name
   policy = jsonencode({
@@ -286,7 +287,7 @@ resource "aws_iam_policy" "workload" {
     Statement = local.workload_manage_statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_policy.workload_2]
 }
 
 resource "aws_iam_policy" "workload_read" {
@@ -310,12 +311,12 @@ resource "aws_iam_policy" "workload_read_2" {
   depends_on = [aws_iam_role_policy.apply_identity]
 }
 
-# account-baseline の管理（deployment-identity/ADR-0201 決定17・21）。
+# account-baseline と finops の管理（deployment-identity/ADR-0201 決定17・21）。
 resource "aws_iam_policy" "workload_2" {
   name = local.workload_2_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.baseline_manage_statements
+    Statement = concat(local.baseline_manage_statements, local.finops_manage_statements)
   })
 
   depends_on = [aws_iam_role_policy.apply_identity]
