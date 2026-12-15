@@ -274,9 +274,29 @@ func Test_httpGetter_get(t *testing.T) {
 			_, _ = w.Write([]byte(`{"id":7}`))
 		}))
 		t.Cleanup(srv.Close)
-		body, _, err := httpGetter{client: srv.Client(), token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL + "/repos/o/old")
+		client := srv.Client()
+		client.CheckRedirect = sameHostRedirect
+		body, _, err := httpGetter{client: client, token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL + "/repos/o/old")
 		require.NoError(t, err)
 		assert.JSONEq(t, `{"id":7}`, string(body))
+	})
+	t.Run("別のホストへの転送は追わず、転送の先へ要求を送らずに errAPI", func(t *testing.T) {
+		t.Parallel()
+		called := false
+		other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			called = true
+			_, _ = w.Write([]byte(`{"id":7}`))
+		}))
+		t.Cleanup(other.Close)
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, other.URL+"/repositories/7", http.StatusMovedPermanently)
+		}))
+		t.Cleanup(srv.Close)
+		client := srv.Client()
+		client.CheckRedirect = sameHostRedirect
+		_, _, err := httpGetter{client: client, token: "tok", deadline: time.Now().Add(time.Minute)}.get(srv.URL + "/repos/o/old")
+		require.ErrorIs(t, err, errAPI)
+		assert.False(t, called)
 	})
 	t.Run("200 でなければ errAPI", func(t *testing.T) {
 		t.Parallel()
@@ -975,6 +995,35 @@ func Test_api_sameRepo(t *testing.T) {
 		"名前が .. なら読まずに別":          {name: "o/..", root: testRoot, want: false},
 		"名前が . なら読まずに別":           {name: "o/.", root: testRoot, want: false},
 	}
+	t.Run("読んだ名前の結果を覚え、同じ名前を2度読まない", func(t *testing.T) {
+		t.Parallel()
+		g := &fakeGetter{pages: map[string]page{
+			testRoot + "/repos/o/old": {body: repoRef{ID: testRepoID}},
+			testRoot + "/repos/x/y":   {body: repoRef{ID: testRepoID + 1}},
+		}}
+		a := api{g: g, root: testRoot, base: testBase, names: map[string]bool{}}
+		for range 2 {
+			same, err := a.sameRepo(in, "o/old")
+			require.NoError(t, err)
+			assert.True(t, same)
+			same, err = a.sameRepo(in, "x/y")
+			require.NoError(t, err)
+			assert.False(t, same)
+		}
+		assert.Equal(t, 1, g.calls[testRoot+"/repos/o/old"])
+		assert.Equal(t, 1, g.calls[testRoot+"/repos/x/y"])
+	})
+	t.Run("読めなかった名前は覚えず、次も読む", func(t *testing.T) {
+		t.Parallel()
+		g := &fakeGetter{}
+		a := api{g: g, root: testRoot, base: testBase, names: map[string]bool{}}
+		for range 2 {
+			_, err := a.sameRepo(in, "o/old")
+			require.ErrorIs(t, err, errAPI)
+		}
+		assert.Equal(t, 2, g.calls[testRoot+"/repos/o/old"])
+		assert.Empty(t, a.names)
+	})
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -993,6 +1042,50 @@ func Test_api_sameRepo(t *testing.T) {
 			assert.Equal(t, c.calls, total)
 		})
 	}
+}
+
+func Test_sameHostRedirect(t *testing.T) {
+	t.Parallel()
+
+	req := func(u string) *http.Request {
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, u, nil)
+		if err != nil {
+			panic(err)
+		}
+		return r
+	}
+	first := req("https://api.test/repos/o/old")
+	t.Run("同じ scheme と host なら追う", func(t *testing.T) {
+		t.Parallel()
+		require.NoError(t, sameHostRedirect(req("https://api.test/repositories/7"), []*http.Request{first}))
+	})
+	cases := map[string]struct {
+		next string
+		via  int
+	}{
+		"別の host なら errAPI":   {next: "https://evil.test/repositories/7", via: 1},
+		"別の scheme なら errAPI": {next: "http://api.test/repositories/7", via: 1},
+		"別の port なら errAPI":   {next: "https://api.test:8443/repositories/7", via: 1},
+		"転送が上限に達したら errAPI":   {next: "https://api.test/repositories/7", via: maxRedirects},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			via := make([]*http.Request, c.via)
+			for i := range via {
+				via[i] = first
+			}
+			require.ErrorIs(t, sameHostRedirect(req(c.next), via), errAPI)
+		})
+	}
+	t.Run("上限の1つ手前なら追う", func(t *testing.T) {
+		t.Parallel()
+		via := make([]*http.Request, maxRedirects-1)
+		for i := range via {
+			via[i] = first
+		}
+		require.NoError(t, sameHostRedirect(req("https://api.test/repositories/7"), via))
+	})
 }
 
 func Test_sourceJobs(t *testing.T) {
