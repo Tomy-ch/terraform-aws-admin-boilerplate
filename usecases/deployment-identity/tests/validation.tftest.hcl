@@ -258,6 +258,16 @@ run "accepts_previous_repository" {
   }
 }
 
+run "rejects_empty_previous_repository" {
+  command = plan
+
+  variables {
+    github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "" }
+  }
+
+  expect_failures = [var.github]
+}
+
 run "rejects_previous_repository_same_as_repository" {
   command = plan
 

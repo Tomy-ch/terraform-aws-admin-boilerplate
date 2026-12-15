@@ -198,18 +198,25 @@ run "trust_with_previous_repository" {
   }
 
   assert {
-    condition = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => jsondecode(r.assume_role_policy).Statement[0].Condition.StringEquals } == { for k, e in { plan = "plan", apply = "apply", apply_identity = "apply-identity", unlock_identity = "unlock-identity", unlock = "unlock" } : k => {
-      "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
-      "token.actions.githubusercontent.com:sub"                 = ["repo:octo-org@123456/octo-repo@456789:environment:admin-${e}", "repo:octo-org@123456/old-repo@456789:environment:admin-${e}"]
-      "token.actions.githubusercontent.com:repository_id"       = "456789"
-      "token.actions.githubusercontent.com:repository_owner_id" = "123456"
+    condition = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => jsondecode(r.assume_role_policy) } == { for k, e in { plan = "plan", apply = "apply", apply_identity = "apply-identity", unlock_identity = "unlock-identity", unlock = "unlock" } : k => {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Effect    = "Allow"
+          Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
+          Action    = "sts:AssumeRoleWithWebIdentity"
+          Condition = {
+            StringEquals = {
+              "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
+              "token.actions.githubusercontent.com:sub"                 = ["repo:octo-org@123456/octo-repo@456789:environment:admin-${e}", "repo:octo-org@123456/old-repo@456789:environment:admin-${e}"]
+              "token.actions.githubusercontent.com:repository_id"       = "456789"
+              "token.actions.githubusercontent.com:repository_owner_id" = "123456"
+            }
+          }
+        },
+      ]
     } }
-    error_message = "previous_repository を渡したとき、各 role の sub が新旧2つの名前の値の配列にならないか、ほかの条件が変わっています。"
-  }
-
-  assert {
-    condition     = alltrue([for r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : length(jsondecode(r.assume_role_policy).Statement) == 1])
-    error_message = "previous_repository を渡したとき、信頼条件が1文になっていません。"
+    error_message = "previous_repository を渡したとき、各 role の信頼条件が、sub だけを新旧2つの名前の値の配列にした1文になっていません。"
   }
 }
 
