@@ -640,6 +640,24 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: make ci-line-gate RUNNER_MODE=host
 `,
+	".github/workflows/scheduled-verify.yaml": `name: Scheduled Verify
+
+on:
+  schedule:
+    - cron: '7 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  call-gates:
+    uses: ./.github/workflows/gates.yaml
+  notify-failure:
+    needs: [call-gates]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    uses: ./.github/workflows/notify.yaml
+`,
 	".github/workflows/deploy-gate-admin.yaml": `name: Deploy Gate (admin)
 
 on:

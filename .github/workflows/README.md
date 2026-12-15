@@ -12,6 +12,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | --- | --- | --- |
 | Pull Request の gate | 線と env を持たないデプロイブランチ宛の Pull Request | `pr-gate.yaml` が、その Pull Request で走るべき検査を呼び、lint / テスト / 宣言と実体のずれで merge を止める |
 | 線の検証 | 線への push | `line-verify.yaml` が、木だけで決まる検査を path で絞らずにすべて走らせる。デプロイブランチへの昇格はその成功を待つ |
+| 定期の検証 | 毎日 | `scheduled-verify.yaml` が、線の検証と同じ検査をデフォルトブランチの先頭に走らせる（ADR-0401 決定8 の定期実行の行）。何も止めず、失敗を保守の系統へ通知する |
 | デプロイブランチへの経路 | env を持つデプロイブランチ宛の Pull Request | 宛先ごとの `deploy-gate-<env>.yaml` が、デプロイブランチへ入る commit の出所と、その宛先の env の plan を報告する。`deploy-gate.yaml` は、すべての宛先に共通の検査（`call-trivy-release-gate`）を持つ |
 | 供給網のクールダウン | Pull Request（gate が呼ぶ）と週次 | 公開直後のバージョンの採用を窓で止め、バイパスの期限を回収する |
 | 走査 | Pull Request（gate が呼ぶ）と週次（`<x>-schedule.yaml`） | 秘密・誤設定・依存の脆弱性・workflow 自身の穴を報告する |
@@ -83,6 +84,16 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 - plan は呼ばない。AWS の状態に依って木だけでは決まらず、Pull Request でだけ走る（「plan の job」）
 - `line-verify.yaml` は push だけで起動し、push を path で絞らない。job の id `line-gate` はこの workflow の外に
   置かない —— skip された job の check は、同じ commit の同じ名前の required の context を成功として満たす
+
+`scheduled-verify.yaml` は、毎日の schedule（と手動の起動）で、デフォルトブランチの先頭に `line-verify.yaml` と
+同じ検査を呼ぶ（ADR-0401 決定8 の定期実行の行）。線が動かない日も、runner のイメージの更新のような木の外の変化で
+検査が壊れたことを、次の Pull Request が塞ぐ前に知るためである。判定の job（`line-gate`）は持たない。定期の run の
+check-run を、昇格が待つ `line-gate` の context に混ぜないためである。`make required-check-lint` が、schedule を
+持つこと、push と pull_request で起動しないこと、呼ぶ検査の集合が線の検証と同じで条件（`if:`・`needs:`）なしに
+呼ぶこと、失敗の通知の job がすべての検査を待つことを確かめる。
+
+- `secret-scan.yaml` は schedule の起動では履歴の全体を走査する。毎日の run の検出は失敗として保守の系統へ届く。
+  セキュリティの系統へ届くのは、週次の `secret-scan-schedule.yaml` の失敗だけである
 
 ### デプロイブランチへの経路
 
@@ -164,7 +175,7 @@ ruleset が直接 required とする context は、merge の前に**報告され
 
 ### gate が呼ぶ workflow
 
-`checks.json` が名指す workflow は、`pr-gate.yaml`・`line-verify.yaml`・`<x>-schedule.yaml` から `workflow_call` で
+`checks.json` が名指す workflow は、`pr-gate.yaml`・`line-verify.yaml`・`scheduled-verify.yaml`・`<x>-schedule.yaml` から `workflow_call` で
 呼ばれる。走らせるかどうかは呼び手が決め、呼ばれた workflow は自身の条件で skip しない（ADR-0603 決定16・17・19）。
 
 - **`pull_request` で起動しない。** Pull Request の検査は gate の run の中で走り、検査ごとの run を持たない。
@@ -1072,7 +1083,7 @@ truthy 側へ置く。
 | critical の deploy | 管理アカウント（admin）・security・log-archive と本番（prd）の apply の成功と失敗と、drift の検出の変化と失敗 |
 | promotion の deploy | 本番へ上がる途中の段（dev・stg）の apply の成功と失敗。drift は env を問わず critical へ送る |
 | validation の deploy | 検証の器（sandbox）の apply の成功と失敗と、検証の job と掃除の job（`terraform-test-sandbox.yaml`）の失敗 |
-| 保守 | 上流の報告（`partitions-drift-report.yaml`）の失敗 |
+| 保守 | 上流の報告（`partitions-drift-report.yaml`）と定期の検証（`scheduled-verify.yaml`）の失敗 |
 
 critical は、壊れると他の環境へ響く環境である。本番は利用者へ、管理アカウントは state backend と CI の
 role を通じて、security と log-archive は組織全体の検出と監査の証跡を通じて、すべての環境へ響く。env を足すときは、その役割に合う系統へ割り当てる。

@@ -95,6 +95,18 @@ jobs:
           NEEDS: ${{ toJSON(needs) }}
         run: make ci-line-gate RUNNER_MODE=host
 `,
+		"wf/scheduled-verify.yaml": `on:
+  schedule:
+    - cron: '7 3 * * *'
+  workflow_dispatch:
+jobs:
+  call-a:
+    uses: ./.github/workflows/a.yaml
+  notify-failure:
+    needs: [call-a]
+    if: ${{ always() && github.event_name == 'schedule' && (contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')) }}
+    uses: ./.github/workflows/notify.yaml
+`,
 		"wf/deploy-gate-admin.yaml": `on:
   pull_request:
     types: [opened, synchronize, reopened, edited, ready_for_review, converted_to_draft]
@@ -184,7 +196,7 @@ func Test_run(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out), out.String())
-			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 7 件")
+			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 8 件")
 		})
 
 		t.Run("go-modules の action が在るのに読めなければ、判定せずに読めないで落ちる", func(t *testing.T) {
@@ -257,7 +269,7 @@ func Test_run(t *testing.T) {
 			root := writeFixture(t, validTree())
 			var out bytes.Buffer
 			require.NoError(t, run(runArgs(root), treeFiles, &out))
-			assert.Contains(t, out.String(), "ruleset の required context 3 件、検査 2 件と workflow 5 件")
+			assert.Contains(t, out.String(), "ruleset の required context 3 件、検査 2 件と workflow 6 件")
 		})
 	})
 
