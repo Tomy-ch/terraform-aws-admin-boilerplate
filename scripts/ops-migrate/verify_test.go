@@ -371,3 +371,118 @@ func Test_windowEnd(t *testing.T) {
 		assert.Equal(t, attempt1.CredentialExpiry, windowEnd(attempt1))
 	})
 }
+
+func Test_placeEvents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("記録した session の窓の中の event だけを、session と対象と共に置く", func(t *testing.T) {
+		t.Parallel()
+
+		got := placeEvents([]trailSession{attempt1}, []trailEvent{
+			ev("in", "AK1", attempt1.Start, "r1", delArgv),
+			ev("out", "AK1", attempt1.Start.Add(-time.Nanosecond), "r2", delArgv),
+			ev("other", "AKX", attempt1.Start, "r3", delArgv),
+		})
+		require.Len(t, got, 1)
+		assert.Equal(t, "in", got[0].ev.EventID)
+		assert.Equal(t, attempt1, got[0].session)
+		assert.Equal(t, targetOf(delArgv), got[0].target)
+	})
+}
+
+func Test_lineCandidates(t *testing.T) {
+	t.Parallel()
+
+	place := func(evs ...trailEvent) []*placedEvent { return placeEvents([]trailSession{attempt1}, evs) }
+	in1 := attempt1.Start.Add(time.Minute)
+
+	t.Run("要求 ID の行は自分の要求 ID の event を、要求 ID の無い行はどの行の要求 ID でもない event を候補にする", func(t *testing.T) {
+		t.Parallel()
+
+		events := place(ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r2", delArgv))
+		got := lineCandidates([]sentLine{sent(1, 1, delArgv, "r1"), sent(1, 2, delArgv)}, events)
+		assert.Equal(t, []*placedEvent{events[0]}, got[0])
+		assert.Equal(t, []*placedEvent{events[1]}, got[1])
+		assert.Equal(t, []int{1, 1}, []int{events[0].owners, events[1].owners})
+	})
+
+	t.Run("2つの行の候補になった event は owners が2", func(t *testing.T) {
+		t.Parallel()
+
+		events := place(ev("e1", "AK1", in1, "r1", delArgv))
+		lineCandidates([]sentLine{sent(1, 1, delArgv), sent(1, 2, delArgv)}, events)
+		assert.Equal(t, 2, events[0].owners)
+	})
+
+	t.Run("要求 ID が合い対象の違う event は、どの行の候補にもしない", func(t *testing.T) {
+		t.Parallel()
+
+		events := place(ev("e1", "AK1", in1, "r1", delOther))
+		got := lineCandidates([]sentLine{sent(1, 1, delArgv, "r1"), sent(1, 2, delOther)}, events)
+		assert.Empty(t, got[0])
+		assert.Empty(t, got[1])
+		assert.Zero(t, events[0].owners)
+	})
+}
+
+func Test_inAttempt(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		s    trailSession
+		want bool
+	}{
+		"同じ試行の apply の session": {attempt1, true},
+		"別の試行の session":         {attempt2, false},
+		"plan の session":        {planSession, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, inAttempt(&placedEvent{session: c.s}, sent(1, 1, delArgv)))
+		})
+	}
+}
+
+func Test_sameTarget(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		target string
+		want   bool
+	}{
+		"同じ対象":          {targetOf(delArgv), true},
+		"違う対象":          {targetOf(delOther), false},
+		"対象を組めない event": {"", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, sameTarget(&placedEvent{target: c.target}, sent(1, 1, delArgv)))
+		})
+	}
+}
+
+func Test_unapprovedEvents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("対応付いた event と、plan の段のルールが allow する plan の event を除く", func(t *testing.T) {
+		t.Parallel()
+
+		at := planSession.Start.Add(time.Minute)
+		events := []*placedEvent{
+			{ev: ev("assigned", "AK1", at, "r1", delArgv), session: attempt1, assigned: true},
+			{ev: ev("apply", "AK1", at, "r2", readArgv), session: attempt1},
+			{ev: ev("plan-read", "AKPLAN", at, "r3", readArgv), session: planSession},
+			{ev: ev("plan-write", "AKPLAN", at, "r4", delArgv), session: planSession},
+		}
+		rules := compiled(t, okRule("read", "sns", "get-topic-attributes", "--topic-arn", "*"))
+		assert.Equal(t, []string{"apply", "plan-write"}, unapprovedEvents(events, rules, "sandbox"))
+	})
+
+	t.Run("event が無ければ空", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Empty(t, unapprovedEvents(nil, nil, "sandbox"))
+	})
+}

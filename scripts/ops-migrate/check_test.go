@@ -797,3 +797,129 @@ func Test_oneLine(t *testing.T) {
 		})
 	}
 }
+
+func Test_compileMatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("すべての要素を解釈して返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, errs := compileMatch([]string{"kms", "re:d.*", "*", "**"})
+		assert.Empty(t, errs)
+		assert.Equal(t, []elemKind{elemLiteral, elemRegexp, elemOne, elemMany}, []elemKind{got[0].kind, got[1].kind, got[2].kind, got[3].kind})
+	})
+
+	t.Run("解釈できない要素の誤りをすべて返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, errs := compileMatch([]string{"kms", "re:(", "re:a)|(?:b"})
+		require.Len(t, errs, 2)
+		require.ErrorIs(t, errs[0], errRegexp)
+		require.ErrorIs(t, errs[1], errRegexp)
+		assert.Len(t, got, 1)
+	})
+}
+
+func Test_matchFormErrors(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		r    rule
+		want []error
+	}{
+		"形の正しい allow":           {okRule("a", "kms", "describe-key", "--key-id", "*"), nil},
+		"先頭の2要素が literal でない":   {okRule("a", "*", "re:x"), []error{errMatchForm, errMatchForm}},
+		"allow の **":            {okRule("a", "kms", "describe-key", "**"), []error{errMatchForm}},
+		"** で終わらない deny":        {rule{ID: "d", Match: []string{"kms", "describe-key"}, Action: actionDeny}, []error{errMatchForm}},
+		"phase を省いた書き込みの allow": {okRule("a", "sns", "delete-topic", "--topic-arn", "*"), []error{errPhase}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			elems, errs := compileMatch(c.r.Match)
+			require.Empty(t, errs)
+			got := matchFormErrors(c.r, elems)
+			require.Len(t, got, len(c.want))
+			for i, want := range c.want {
+				require.ErrorIs(t, got[i], want)
+			}
+		})
+	}
+}
+
+func Test_builtinErrors(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		match []string
+		n     int
+	}{
+		"組み込みの拒否に当たらない":           {[]string{"kms", "describe-key", "--key-id", "*"}, 0},
+		"組み込みの拒否の操作":              {[]string{"ssm", "send-command", "**"}, 1},
+		"引数の外への道の literal が2つ":    {[]string{"kms", "describe-key", "--profile", "file://x"}, 2},
+		"先頭が re: なら操作の一覧に照らさない":   {[]string{"re:ssm", "send-command", "**"}, 0},
+		"literal でない要素は値として照らさない": {[]string{"kms", "describe-key", "re:file://.*"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			elems, errs := compileMatch(c.match)
+			require.Empty(t, errs)
+			got := builtinErrors(elems)
+			require.Len(t, got, c.n)
+			for _, err := range got {
+				require.ErrorIs(t, err, errBuiltin)
+			}
+		})
+	}
+}
+
+func Test_approveOverlaps(t *testing.T) {
+	t.Parallel()
+
+	approve := rule{ID: "one", Match: []string{"kms", "x", "k", "*"}, Action: actionApprove, Reason: "r"}
+	for name, c := range map[string]struct {
+		earlier []rule
+		want    []string
+	}{
+		"反例を組める allow は argv を添えて挙げる": {[]rule{okRule("any", "kms", "x", "*", "7")}, []string{`["kms","x","k","7"]`}},
+		"重ならないと示せない allow は挙げる":       {[]rule{okRule("re", "kms", "x", "*", "re:7.*")}, []string{"重ならないことを示せません"}},
+		"重ならないと示せる allow は挙げない":       {[]rule{okRule("other", "kms", "x", "j", "*")}, nil},
+		"allow でないルールは見ない":            {[]rule{{ID: "d", Match: []string{"kms", "x", "**"}, Action: actionDeny, Reason: "r"}}, nil},
+		"範囲の交わらない allow は見ない":         {[]rule{{ID: "ap", Match: []string{"kms", "x", "*", "*"}, Action: actionAllow, Reason: "r", Phase: phaseApply}}, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			got := approveOverlaps(compiled(t, c.earlier...), compiled(t, approve)[0])
+			require.Len(t, got, len(c.want))
+			for i, want := range c.want {
+				assert.Equal(t, "one", got[i].rule)
+				require.ErrorIs(t, got[i].err, errOverlap)
+				assert.Contains(t, got[i].err.Error(), want)
+			}
+		})
+	}
+}
+
+func Test_hasTerminalAfter(t *testing.T) {
+	t.Parallel()
+
+	count := rule{ID: "c", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"}
+	for name, c := range map[string]struct {
+		later []rule
+		want  bool
+	}{
+		"重なりうる終端のルールが在る":  {[]rule{okRule("read", "kms", "describe-key", "--key-id", "*")}, true},
+		"後ろが count だけ":    {[]rule{count}, false},
+		"argv の重ならない終端だけ": {[]rule{okRule("topic", "sns", "get-topic-attributes", "--topic-arn", "*")}, false},
+		"phase の違う終端だけ":   {[]rule{{ID: "a", Match: []string{"kms", "describe-key", "--key-id", "*"}, Action: actionAllow, Reason: "r", Phase: phaseApply}}, false},
+		"後ろにルールが無い":       {nil, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, hasTerminalAfter(compiled(t, c.later...), compiled(t, count)[0]))
+		})
+	}
+}

@@ -85,35 +85,8 @@ type verifyResult struct {
 // 記録の無い session と窓の外の event は除く。plan の session の event は、plan の段のルールが allow するものを除いて
 // 承認行の無い要求とする。apply の session の event は、どの行にも対応付かなければ承認行の無い要求とする。
 func verify(in verifyInput) verifyResult {
-	var events []*placedEvent
-	for _, ev := range in.Events {
-		if s, ok := sessionOf(in.Sessions, ev); ok {
-			events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
-		}
-	}
-
-	inAttempt := func(p *placedEvent, l sentLine) bool {
-		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt
-	}
-	sameTarget := func(p *placedEvent, l sentLine) bool {
-		return p.target != "" && p.target == targetOf(l.Argv)
-	}
-	listedID := func(p *placedEvent) bool {
-		return slices.ContainsFunc(in.Lines, func(l sentLine) bool { return inAttempt(p, l) && slices.Contains(l.RequestIDs, p.ev.RequestID) })
-	}
-
-	candidates := make([][]*placedEvent, len(in.Lines))
-	for i, l := range in.Lines {
-		for _, p := range events {
-			if !inAttempt(p, l) || !sameTarget(p, l) {
-				continue
-			}
-			if (len(l.RequestIDs) > 0 && slices.Contains(l.RequestIDs, p.ev.RequestID)) || (len(l.RequestIDs) == 0 && !listedID(p)) {
-				candidates[i] = append(candidates[i], p)
-				p.owners++
-			}
-		}
-	}
+	events := placeEvents(in.Sessions, in.Events)
+	candidates := lineCandidates(in.Lines, events)
 
 	pending := func(l sentLine) bool {
 		i := slices.IndexFunc(in.Sessions, func(s trailSession) bool { return s.Phase == phaseApply && s.Attempt == l.Attempt })
@@ -136,15 +109,7 @@ func verify(in verifyInput) verifyResult {
 		res.Counts[v.State]++
 	}
 
-	for _, p := range events {
-		if p.assigned {
-			continue
-		}
-		if p.session.Phase == phasePlan && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
-			continue
-		}
-		res.Unapproved = append(res.Unapproved, p.ev.EventID)
-	}
+	res.Unapproved = unapprovedEvents(events, in.PlanRules, in.Env)
 	res.Counts[stateUnapproved] = len(res.Unapproved)
 
 	slices.SortFunc(res.Lines, func(a, b lineVerdict) int {
@@ -156,6 +121,67 @@ func verify(in verifyInput) verifyResult {
 	})
 
 	return res
+}
+
+// placeEvents は、記録した session の窓の中の event を、その session と要求の対象と共に返します。
+func placeEvents(sessions []trailSession, evs []trailEvent) []*placedEvent {
+	var events []*placedEvent
+	for _, ev := range evs {
+		if s, ok := sessionOf(sessions, ev); ok {
+			events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
+		}
+	}
+
+	return events
+}
+
+// lineCandidates は、行ごとの候補の event を返し、各 event の owners にそれを候補にした行の数を足します。
+func lineCandidates(lines []sentLine, events []*placedEvent) [][]*placedEvent {
+	listedID := func(p *placedEvent) bool {
+		return slices.ContainsFunc(lines, func(l sentLine) bool { return inAttempt(p, l) && slices.Contains(l.RequestIDs, p.ev.RequestID) })
+	}
+
+	candidates := make([][]*placedEvent, len(lines))
+	for i, l := range lines {
+		for _, p := range events {
+			if !inAttempt(p, l) || !sameTarget(p, l) {
+				continue
+			}
+			if (len(l.RequestIDs) > 0 && slices.Contains(l.RequestIDs, p.ev.RequestID)) || (len(l.RequestIDs) == 0 && !listedID(p)) {
+				candidates[i] = append(candidates[i], p)
+				p.owners++
+			}
+		}
+	}
+
+	return candidates
+}
+
+// inAttempt は、event が行と同じ試行の apply の session のものかを返します。
+func inAttempt(p *placedEvent, l sentLine) bool {
+	return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt
+}
+
+// sameTarget は、event の要求の対象が行と同じかを返します。対象を組めない event はどの行とも同じでない。
+func sameTarget(p *placedEvent, l sentLine) bool {
+	return p.target != "" && p.target == targetOf(l.Argv)
+}
+
+// unapprovedEvents は、行に対応付かなかった event のうち、plan の session で plan の段のルールが allow するものを除いた
+// ID を返します。
+func unapprovedEvents(events []*placedEvent, planRules []compiledRule, env string) []string {
+	var ids []string
+	for _, p := range events {
+		if p.assigned {
+			continue
+		}
+		if p.session.Phase == phasePlan && decide(planRules, p.ev.Argv, phasePlan, env, p.ev.Time).Action == actionAllow {
+			continue
+		}
+		ids = append(ids, p.ev.EventID)
+	}
+
+	return ids
 }
 
 // placedEvent は、session に置いた event と、その要求の対象（targetOf）と、それを候補にした行の数と、行に対応付けたかです。

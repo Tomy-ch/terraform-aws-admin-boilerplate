@@ -1,6 +1,7 @@
 package main
 
 import (
+	"regexp"
 	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -37,8 +38,8 @@ var escapeOptions = map[string]bool{
 	"--version":               true,
 }
 
-// 外部から値を読み込む指定に使われる接頭辞。
-var escapeSchemes = []string{"file://", "fileb://", "http://", "https://"}
+// uriSchemePrefix は、値を外から読ませる URI の接頭辞（RFC 3986 の scheme と `://`）。小文字にした値に当てる。
+var uriSchemePrefix = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)
 
 // builtinOps は、AWS の中で任意の実行か権限の昇格になる操作の閉じた一覧です（サービス → 操作）。
 // この一覧は完全にならない。既定の拒否と、操作を literal で名指す match と、role の権限で補う（ADR-0606 保証範囲）。
@@ -122,11 +123,8 @@ func builtinElement(e string) error {
 			return xerrors.Wrapf(errBuiltin, "option %q は = の形です", e)
 		}
 	}
-	lower := strings.ToLower(e)
-	for _, s := range escapeSchemes {
-		if strings.HasPrefix(lower, s) {
-			return xerrors.Wrapf(errBuiltin, "値 %q は %s で外から読ませます", e, s)
-		}
+	if uriSchemePrefix.MatchString(strings.ToLower(e)) {
+		return xerrors.Wrapf(errBuiltin, "値 %q は URI の scheme で始まり、外から読ませます", e)
 	}
 
 	return nil
