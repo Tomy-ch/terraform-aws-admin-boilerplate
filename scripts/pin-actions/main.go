@@ -603,7 +603,7 @@ func relAll(root string, paths []string) []string {
 func resolveSHA(ctx context.Context, tool toolFunc, repo, tag string) (string, error) {
 	cctx, cancel := context.WithTimeout(ctx, lsRemoteTimeout)
 	defer cancel()
-	r, err := toolrun.Run(tool(cctx, "", nil, stepLsRemote, "https://github.com/"+repo, tag, tag+"^{}"))
+	r, err := toolrun.Run(tool(cctx, "", withoutToken(os.Environ()), stepLsRemote, "https://github.com/"+repo, tag, tag+"^{}"))
 	if err != nil {
 		return "", xerrors.Wrap(err, "git ls-remote")
 	}
@@ -611,6 +611,19 @@ func resolveSHA(ctx context.Context, tool toolFunc, repo, tag string) (string, e
 		return "", xerrors.Wrapf(errLsRemote, "exit status %d: %s", r.Code, strings.TrimSpace(r.Combined))
 	}
 	return selectSHA(r.Stdout, tag)
+}
+
+// withoutToken は、env から GITHUB_TOKEN を除いたものを返します。公開の ls-remote は token を要らず、git と git が
+// 起動する資格情報のヘルパーに token を継がせない。
+func withoutToken(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		if !strings.HasPrefix(kv, "GITHUB_TOKEN=") {
+			out = append(out, kv)
+		}
+	}
+
+	return out
 }
 
 // selectSHA は git ls-remote の生出力から tag に対応する commit SHA を選ぶ。

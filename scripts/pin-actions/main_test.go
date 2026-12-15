@@ -2051,3 +2051,18 @@ func Test_exitCode(t *testing.T) {
 		})
 	}
 }
+
+func Test_withoutToken(t *testing.T) {
+	t.Parallel()
+
+	t.Run("GITHUB_TOKEN だけを除き、ほかの変数と順を保つ", func(t *testing.T) {
+		t.Parallel()
+		got := withoutToken([]string{"A=1", "GITHUB_TOKEN=secret", "GITHUB_TOKEN_X=keep", "B=2"})
+		assert.Equal(t, []string{"A=1", "GITHUB_TOKEN_X=keep", "B=2"}, got)
+	})
+
+	t.Run("空なら空", func(t *testing.T) {
+		t.Parallel()
+		assert.Empty(t, withoutToken(nil))
+	})
+}
