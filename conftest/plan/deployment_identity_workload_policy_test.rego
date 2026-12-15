@@ -1339,6 +1339,7 @@ test_violation_group_schedules_mixed if {
 
 	arns := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [r, outside]}])
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, outside]), messages(arns))
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, r]), messages(arns))
 }
 
 # aws の外の partition では、us-east-1 の group の名前を受けない。provider のリージョンの心拍の group は受ける。
@@ -1348,7 +1349,7 @@ test_group_schedules_outside_aws_partition if {
 	workload := array.concat(valid_workload, [{"Effect": "Allow", "Action": "scheduler:DeleteSchedule", "Resource": [heartbeat, east]}])
 	msgs := messages_for(in_partition(world(workload, valid_boundary, valid_apply), "aws-cn"), decl)
 	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, east)]), msgs)
-	not fixture.has(sprintf("の Allow が scheduler:deleteschedule を %s に許しています", [strings.replace_n({"arn:aws:": "arn:aws-cn:"}, heartbeat)]), msgs)
+	not fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が scheduler:deleteschedule を %s に許しています", [workload_address, strings.replace_n({"arn:aws:": "arn:aws-cn:"}, heartbeat)]), msgs)
 }
 
 test_violation_group_schedules_outside_resident_groups if {
