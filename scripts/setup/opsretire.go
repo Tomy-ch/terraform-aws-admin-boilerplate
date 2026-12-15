@@ -113,21 +113,21 @@ func retireOpsUsEast1(o options, c *client, t *terminal) error {
 		return nil
 	}
 
-	fmt.Fprintf(t.out, "在るものについて、Topic を消し、鍵の削除を %s 日の待ちで予約し、alias を消します\n", keyPendingWindowDays)
+	fmt.Fprintf(t.out, "在るものについて、鍵の削除を %s 日の待ちで予約し、Topic を消し、alias を消します\n", keyPendingWindowDays)
 
 	if err := t.confirm(o.project); err != nil {
 		return err
 	}
 
-	if topic {
-		if err := c.writeIn(usEast1Region, "sns", "delete-topic", "--topic-arn", topicARN); err != nil {
+	// 鍵の予約を先に、alias を最後にする。途中で止まっても、やり直しが残った Topic か alias から鍵を引ける。
+	if schedule {
+		if err := c.writeIn(usEast1Region, "kms", "schedule-key-deletion", "--key-id", key.id, "--pending-window-in-days", keyPendingWindowDays); err != nil {
 			return err
 		}
 	}
 
-	// alias を最後に消す。途中で止まっても、やり直しが alias から鍵を引ける。
-	if schedule {
-		if err := c.writeIn(usEast1Region, "kms", "schedule-key-deletion", "--key-id", key.id, "--pending-window-in-days", keyPendingWindowDays); err != nil {
+	if topic {
+		if err := c.writeIn(usEast1Region, "sns", "delete-topic", "--topic-arn", topicARN); err != nil {
 			return err
 		}
 	}

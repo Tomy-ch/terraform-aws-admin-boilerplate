@@ -39,7 +39,7 @@ setup-ops-notification-us-east-1-retire:
 	@set -eu; \
 	case "$$SETUP_APPLY" in ""|1) ;; *) echo "APPLY は 1 か無しです" >&2; exit 2 ;; esac; \
 	n=0; for pair in $$SETUP_PROFILES; do \
-		case "$$pair" in ?*=?*) n=$$((n + 1)) ;; *) echo "$$pair は <env>=<profile> の形ではありません。どのアカウントにも打ちません" >&2; exit 2 ;; esac; \
+		case "$$pair" in *=*=*) echo "$$pair は = を2つ以上持ちます。どのアカウントにも打ちません" >&2; exit 2 ;; ?*=?*) n=$$((n + 1)) ;; *) echo "$$pair は <env>=<profile> の形ではありません。どのアカウントにも打ちません" >&2; exit 2 ;; esac; \
 	done; \
 	test "$$n" -gt 0 || { echo "PROFILES に <env>=<profile> を空白で区切って渡します" >&2; exit 2; }; \
 	apply=; if [ "$$SETUP_APPLY" = 1 ]; then apply=-apply; fi; \

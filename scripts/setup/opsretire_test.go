@@ -92,13 +92,13 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		assert.Contains(t, out.String(), "書きません")
 	})
 
-	t.Run("-apply なら、確認の後に Topic・鍵の削除の予約・alias の順に書き、どれも us-east-1 に送る", func(t *testing.T) {
+	t.Run("-apply なら、確認の後に鍵の削除の予約・Topic・alias の順に書き、どれも us-east-1 に送る", func(t *testing.T) {
 		t.Parallel()
 
 		f := retireWorld(t, nil)
 		term, out := tty("tabp\n")
 		require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term))
-		assert.Equal(t, []string{retireDelTopic, retireSchedule, retireDelAlias}, f.writes())
+		assert.Equal(t, []string{retireSchedule, retireDelTopic, retireDelAlias}, f.writes())
 		assert.Contains(t, out.String(), "✅ env dev の us-east-1 の Topic・alias・鍵の削除の予約を済ませました")
 
 		for _, c := range f.calls {
@@ -117,7 +117,7 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		})
 		term, _ := tty("tabp\n")
 		require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term))
-		assert.Equal(t, []string{retireDelTopic, retireSchedule}, f.writes())
+		assert.Equal(t, []string{retireSchedule, retireDelTopic}, f.writes())
 	})
 
 	t.Run("alias が Topic の暗号化の鍵と別の鍵を指せば errPrecondition で書かない", func(t *testing.T) {
@@ -271,12 +271,47 @@ func Test_retireOpsUsEast1(t *testing.T) {
 		assert.Empty(t, f.writes())
 	})
 
-	t.Run("Topic を消す書き込みが落ちれば、鍵と alias に進まない", func(t *testing.T) {
+	t.Run("鍵の予約が落ちれば、Topic と alias に進まない", func(t *testing.T) {
+		t.Parallel()
+
+		f := retireWorld(t, map[string]awsResult{retireSchedule: fail(t, "An error occurred (AccessDeniedException)")})
+		term, _ := tty("tabp\n")
+		require.ErrorIs(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term), errAWSFailed)
+		assert.Equal(t, []string{retireSchedule}, f.writes())
+	})
+
+	// alias が無い状態で鍵の予約が落ちても、Topic が残るので、やり直しが Topic から鍵を引いて予約する。
+	t.Run("alias の無い状態で鍵の予約が落ちれば、やり直しで予約してから Topic を消す", func(t *testing.T) {
+		t.Parallel()
+
+		over := map[string]awsResult{
+			retireDescribe: fail(t, retireNotFoundKM),
+			"kms describe-key --key-id " + retireKeyARN: retireKeyJSON("Enabled", "CUSTOMER"),
+			retireSchedule: fail(t, "An error occurred (AccessDeniedException)"),
+		}
+		first := retireWorld(t, over)
+		term, _ := tty("tabp\n")
+		require.Error(t, retireOpsUsEast1(retireOptions(true), retireClient(first), term))
+		assert.Equal(t, []string{retireSchedule}, first.writes())
+
+		over[retireSchedule] = ok(`{"KeyId":"k1"}`)
+		again := retireWorld(t, over)
+		term, _ = tty("tabp\n")
+		require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(again), term))
+		assert.Equal(t, []string{retireSchedule, retireDelTopic}, again.writes())
+	})
+
+	t.Run("Topic を消す書き込みが落ちれば alias に進まず、やり直しは予約を繰り返さない", func(t *testing.T) {
 		t.Parallel()
 
 		f := retireWorld(t, map[string]awsResult{retireDelTopic: fail(t, "An error occurred (AuthorizationError)")})
 		term, _ := tty("tabp\n")
 		require.ErrorIs(t, retireOpsUsEast1(retireOptions(true), retireClient(f), term), errAWSFailed)
-		assert.Equal(t, []string{retireDelTopic}, f.writes())
+		assert.Equal(t, []string{retireSchedule, retireDelTopic}, f.writes())
+
+		again := retireWorld(t, map[string]awsResult{retireDescribe: retireKeyJSON("PendingDeletion", "CUSTOMER")})
+		term, _ = tty("tabp\n")
+		require.NoError(t, retireOpsUsEast1(retireOptions(true), retireClient(again), term))
+		assert.Equal(t, []string{retireDelTopic, retireDelAlias}, again.writes())
 	})
 }
