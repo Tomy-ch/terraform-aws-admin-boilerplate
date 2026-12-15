@@ -279,6 +279,13 @@ func Test_runDecl(t *testing.T) {
 				want: errViolations,
 				msg:  "other/extra.mk は Makefile と .makefiles/ の外の make の定義",
 			},
+			"後ろの所有者の無い行が、読み込む make の定義の覆いを外せば違反": {
+				mutate: func(t *testing.T, repo string) {
+					writeFile(t, filepath.Join(repo, defaultCodeownersPath), codeownersFor("usecases/x/internal/fn/src")+".makefiles/gate.mk\n")
+				},
+				want: errViolations,
+				msg:  ".makefiles/gate.mk に最後に当たる行 .makefiles/gate.mk に所有者がありません",
+			},
 			"保護する入口の target が無ければエラー": {
 				mutate: func(t *testing.T, repo string) {
 					writeFile(t, filepath.Join(repo, ".makefiles/gate.mk"), strings.Replace(makeFixtures[".makefiles/gate.mk"], "root-check", "", 1))
@@ -955,7 +962,9 @@ func Test_ownedTargets(t *testing.T) {
 	}}
 	got := ownedTargets(d, gateWorkflowTargets)
 	assert.Equal(t, append(append(append([]string{}, codeownerTargets...), gateWorkflowTargets...), "usecases/x/src"), got)
-	assert.Len(t, codeownerTargets, 8, "固定の対象を書き換えていない")
+	assert.Len(t, codeownerTargets, 13, "固定の対象を書き換えていない")
+	assert.Contains(t, codeownerTargets, "docker-compose.yaml", "道具の起動を定めるファイルを code owner の対象にする")
+	assert.Contains(t, codeownerTargets, "mise.toml", "道具の版を定めるファイルを code owner の対象にする")
 	assert.Contains(t, codeownerTargets, "Makefile", "起動の定義の入口を code owner の対象にする")
 	assert.Contains(t, codeownerTargets, ".makefiles/", "読み込む make の定義を code owner の対象にする")
 	assert.Contains(t, codeownerTargets, ".github/settings/checks.json", "required の検査の宣言を code owner の対象にする")
@@ -1292,4 +1301,23 @@ func Test_sortedKeys(t *testing.T) {
 
 	assert.Equal(t, []string{"a", "b", "c"}, sortedKeys(map[string]int{"c": 1, "a": 2, "b": 3}))
 	assert.Empty(t, sortedKeys(map[string]int{}))
+}
+
+func Test_checkCovered(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最後に当たる行が所有者を持てば通し、行が無いか最後の行に所有者が無ければ違反", func(t *testing.T) {
+		t.Parallel()
+
+		rules := []ownerRule{
+			{pattern: "Makefile", owners: []string{"@o"}, line: 1},
+			{pattern: ".makefiles/", owners: []string{"@o"}, line: 2},
+			{pattern: ".makefiles/go/", line: 3},
+		}
+		got := checkCovered("CODEOWNERS", rules, []string{"Makefile", ".makefiles/a.mk", ".makefiles/go/test.mk", "other.mk"})
+		assert.Equal(t, []lintreport.Finding{
+			{File: "CODEOWNERS", Line: 3, Message: ".makefiles/go/test.mk に最後に当たる行 .makefiles/go/ に所有者がありません（ADR-0103 決定14）"},
+			{File: "CODEOWNERS", Line: 1, Message: "other.mk に当たる行がありません（ADR-0103 決定14）"},
+		}, got)
+	})
 }

@@ -41,6 +41,12 @@ const (
 var codeownerTargets = []string{
 	makefilePath,
 	makeDefsDir,
+	// 道具のビルド・起動・版と Go module の解決を定めるファイル。
+	"docker-compose.yaml",
+	"docker/tools/Dockerfile",
+	"mise.toml",
+	goModPath,
+	"scripts/go.sum",
 	"conftest/hcl/",
 	".makefiles/terraform/infra-code.mk",
 	".makefiles/terraform/hcl-input.mk",
@@ -179,6 +185,7 @@ func runDecl(args []string, repo string, out io.Writer) error {
 	}
 	findings = append(findings, missing...)
 	findings = append(findings, checkCodeowners(*codeownersPath, rules, targets)...)
+	findings = append(findings, checkCovered(*codeownersPath, rules, defs.files)...)
 	if err := report(out, "decl", findings); err != nil {
 		return err
 	}
@@ -727,6 +734,27 @@ func checkCodeowners(file string, rules []ownerRule, targets []string) []lintrep
 			findings = append(findings, lintreport.Finding{File: file, Line: last.line, Message: fmt.Sprintf("%s に最後に当たる行が %s です。対象そのものの行を最後に置いてください", target, last.pattern)})
 		case len(last.owners) == 0:
 			findings = append(findings, lintreport.Finding{File: file, Line: last.line, Message: target + " の行に所有者がありません"})
+		}
+	}
+	return findings
+}
+
+// checkCovered は、各ファイルに最後に当たる行が在り、所有者を持つことを検査します。読み込む make の定義は Makefile と
+// .makefiles/ の行で覆うので、対象そのものの行は求めない。後ろの所有者の無い行が覆いを外す形を落とす。
+func checkCovered(file string, rules []ownerRule, files []string) []lintreport.Finding {
+	var findings []lintreport.Finding
+	for _, f := range files {
+		var last *ownerRule
+		for i := range rules {
+			if codeownersMatch(rules[i].pattern, f) {
+				last = &rules[i]
+			}
+		}
+		switch {
+		case last == nil:
+			findings = append(findings, lintreport.Finding{File: file, Line: 1, Message: f + " に当たる行がありません（ADR-0103 決定14）"})
+		case len(last.owners) == 0:
+			findings = append(findings, lintreport.Finding{File: file, Line: last.line, Message: fmt.Sprintf("%s に最後に当たる行 %s に所有者がありません（ADR-0103 決定14）", f, last.pattern)})
 		}
 	}
 	return findings

@@ -33,7 +33,8 @@ NODE_TOOL := $(call COMPOSE_RUN,node_tool_runner)
 endif
 
 ## 運用機構（scripts/）の起動。`go run` にせず、ビルドしてからリポジトリ直下で実行する（理由は .makefiles/README.md）。
-## どの前置きも GOWORK=off を export し、ビルドと起動した道具の子の go が Go workspace を読まない（ADR-0103 決定14）。
+## どの前置きも GOWORK=off を export する（ADR-0103 決定14）。RUN_SCRIPT 系ではビルドと、起動した道具が呼ぶ go に効く。
+## BUILD_SCRIPT_HOST ではビルドにだけ効き、後で別に起動する道具の環境には届かない。
 SCRIPT_BIN := tmp/bin
 RUN_SCRIPT = $(GO_TOOL) sh -c 'set -eu; export GOWORK=off; mkdir -p $(SCRIPT_BIN); \
 	go -C scripts build -o "$$PWD/$(SCRIPT_BIN)/$(1)" ./$(1); \

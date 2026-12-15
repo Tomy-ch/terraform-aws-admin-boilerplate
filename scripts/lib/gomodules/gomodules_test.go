@@ -132,7 +132,7 @@ func TestRead(t *testing.T) {
 
 	t.Run("コメントにだけ download のコマンドを書いた step は数えない", func(t *testing.T) {
 		t.Parallel()
-		_, err := Read(writeAction(t, strings.Replace(action, "run: GOWORK=off go -C scripts mod verify", "run: |\n        # go -C scripts mod download\n        true", 1)))
+		_, err := Read(writeAction(t, strings.Replace(action, "run: GOWORK=off go -C scripts mod verify", "run: |\n        # GOWORK=off go -C scripts mod download\n        true", 1)))
 		require.NoError(t, err)
 	})
 

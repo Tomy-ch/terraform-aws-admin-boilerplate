@@ -2,6 +2,7 @@ package main
 
 import (
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -61,6 +62,9 @@ func Test_readMakeDefs(t *testing.T) {
 			t.Parallel()
 			_, err := readMakeDefs(makeRepo(t, files))
 			require.ErrorIs(t, err, errMakeDefs)
+			if name == "include の先が絶対の path" || name == "include の先がリポジトリの外" {
+				assert.Contains(t, err.Error(), "リポジトリの外を指します")
+			}
 		})
 	}
 }
@@ -105,9 +109,9 @@ func Test_makeDefs_toolsFrom(t *testing.T) {
 	files := map[string]string{
 		"Makefile": "include .makefiles/a.mk\n",
 		".makefiles/a.mk": "TOOL_BIN = $(call COMPOSE,x)\nCOMPOSE = sh -c '$(1)'\n" +
-			"define STEP\n\t@$(call RUN_SCRIPT_HOST,step-tool,a)\n\t$(MAKE) --no-print-directory -j2 sub V=1\nendef\n" +
+			"define STEP\n\t@$(call RUN_SCRIPT_HOST,step-tool,a)\nendef\n" +
 			"WRAP = $(STEP)\n" +
-			"entry: pre\n\t$(WRAP)\n\t$(TOOL_BIN) run\n" +
+			"entry: pre\n\t$(WRAP)\n\t$(TOOL_BIN) run\n\t${MAKE} --no-print-directory -j2 sub V=1\n" +
 			"pre: missing-file\n\t@$(call RUN_SCRIPT,pre-tool,x)\n" +
 			"sub:\n\t@$(call BUILD_SCRIPT_HOST,sub-tool)\n" +
 			"other:\n\t@$(call RUN_SCRIPT,unreached,x)\n",
@@ -164,5 +168,132 @@ func Test_toolDirs(t *testing.T) {
 	t.Run("道具の名前を scripts/ からのディレクトリにする", func(t *testing.T) {
 		t.Parallel()
 		assert.Equal(t, []string{"scripts/a", "scripts/b-c"}, toolDirs([]string{"a", "b-c"}))
+	})
+}
+
+func Test_makeDefs_readFile_forms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sinclude・代入つきの define・export の行・target ごとの変数・変数の target・:: の規則を読む", func(t *testing.T) {
+		t.Parallel()
+
+		d, err := readMakeDefs(makeRepo(t, map[string]string{
+			"Makefile": "sinclude .makefiles/a.mk\n.DEFAULT_GOAL := x\nexport V\nunexport\n" +
+				"define D :=\n\tbody\nendef\n" +
+				"x: export SETUP = $(call RUN_SCRIPT,tv,)\n" +
+				"$(FILE): src\n\tcp src $@\n" +
+				"y:: z\n\techo y\n",
+			".makefiles/a.mk": "",
+		}))
+		require.NoError(t, err)
+		assert.Contains(t, d.files, ".makefiles/a.mk")
+		assert.Equal(t, []string{"\tbody"}, d.vars["D"])
+		assert.Equal(t, []string{" export SETUP = $(call RUN_SCRIPT,tv,)"}, d.rules["x"].targetVars)
+		assert.Equal(t, []string{"src"}, d.rules["$(FILE)"].prereqs)
+		assert.Equal(t, []string{"z"}, d.rules["y"].prereqs)
+	})
+
+	t.Run("解釈できない行は errMakeDefs", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": "$(eval X := 1)\n"}))
+		require.ErrorIs(t, err, errMakeDefs)
+		assert.Contains(t, err.Error(), "解釈できない行")
+	})
+}
+
+func Test_makeDefs_toolsFrom_forms(t *testing.T) {
+	t.Parallel()
+
+	t.Run("target ごとの変数・% の規則・前置きの定義の中の起動も辿る", func(t *testing.T) {
+		t.Parallel()
+
+		d, err := readMakeDefs(makeRepo(t, map[string]string{
+			"Makefile": "RUN_SCRIPT = sh -c 'x'; $(call RUN_SCRIPT_HOST,inner,)\n" +
+				"entry: ci-a\n\t@$(call RUN_SCRIPT,direct,)\n" +
+				"entry: export V = $(call RUN_SCRIPT,target-var,)\n" +
+				"ci-%:\n\t@$(call RUN_SCRIPT,pattern,)\n" +
+				"ci-%: export W = $(call RUN_SCRIPT,pattern-var,)\n",
+		}))
+		require.NoError(t, err)
+		tools, err := d.toolsFrom([]string{"entry"})
+		require.NoError(t, err)
+		assert.Equal(t, []string{"direct", "inner", "pattern", "pattern-var", "target-var"}, tools)
+	})
+
+	for name, body := range map[string]string{
+		"call の先が変数":         "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call $(CHECK),x)\n",
+		"変数に入れた $(MAKE) を使う": "SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(SUB) other\n",
+	} {
+		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
+			t.Parallel()
+
+			d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": body}))
+			require.NoError(t, err)
+			_, err = d.toolsFrom([]string{"entry"})
+			require.ErrorIs(t, err, errMakeDefs)
+		})
+	}
+}
+
+func Test_makeDefs_ruleFor(t *testing.T) {
+	t.Parallel()
+
+	t.Run("字面の rule に当たる % の規則を足し、字面の rule が無ければ % の規則だけを返す", func(t *testing.T) {
+		t.Parallel()
+
+		d := &makeDefs{rules: map[string]*makeRule{
+			"ci-a":   {prereqs: []string{"p"}},
+			"ci-%":   {prereqs: []string{"q"}},
+			"%-b":    {prereqs: []string{"r"}},
+			"other%": {prereqs: []string{"s"}},
+		}}
+		r := d.ruleFor("ci-a")
+		require.NotNil(t, r)
+		assert.ElementsMatch(t, []string{"p", "q"}, r.prereqs)
+		r = d.ruleFor("ci-b")
+		require.NotNil(t, r)
+		assert.ElementsMatch(t, []string{"q", "r"}, r.prereqs)
+		assert.Nil(t, d.ruleFor("nothing"))
+		assert.Equal(t, []string{"p"}, d.rules["ci-a"].prereqs, "元の rule を書き換えない")
+	})
+}
+
+func Test_patternMatch(t *testing.T) {
+	t.Parallel()
+
+	t.Run("% を1つ含む target の前後が当たるときだけ真", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, patternMatch("ci-%", "ci-apply"))
+		assert.True(t, patternMatch("%.o", "a.o"))
+		assert.False(t, patternMatch("ci-%", "cd-apply"))
+		assert.False(t, patternMatch("ci", "ci"), "% の無い target は規則として当てない")
+		assert.False(t, patternMatch("a%a", "a"), "前後が重なる短い target")
+		assert.False(t, patternMatch("%-%", "a-b"), "% が2つ")
+	})
+}
+
+func Test_protectedEntries(t *testing.T) {
+	t.Parallel()
+
+	t.Run("保護する入口のどれを外しても、その入口だけが起動する道具が導く集合から落ちる", func(t *testing.T) {
+		t.Parallel()
+
+		var body strings.Builder
+		for _, e := range protectedEntries {
+			body.WriteString(e + ":\n\t@$(call RUN_SCRIPT_HOST_ARGS," + e + "-only)\n")
+		}
+		d, err := readMakeDefs(makeRepo(t, map[string]string{"Makefile": body.String()}))
+		require.NoError(t, err)
+		tools, err := d.toolsFrom(protectedEntries)
+		require.NoError(t, err)
+		want := make([]string, 0, len(protectedEntries))
+		for _, e := range protectedEntries {
+			want = append(want, e+"-only")
+		}
+		assert.ElementsMatch(t, want, tools)
+		assert.ElementsMatch(t, []string{
+			"infra-code-gate", "resource-order-check", "layer-check", "root-check", "tf-job-lint", "policy-rego-check", "oidc-job-lint",
+		}, protectedEntries, "ADR-0103 決定14 の入口")
 	})
 }

@@ -242,6 +242,47 @@ func Test_run(t *testing.T) {
 		})
 	}
 
+	// GOWORK=off の各経路の違反を、入口が捨てずに報告する。
+	gowork := map[string]struct {
+		mutate func(t *testing.T, f fixture)
+		file   string
+	}{
+		"make の定義": {func(t *testing.T, f fixture) {
+			require.NoError(t, os.WriteFile(filepath.Join(f.makeDir, "go", "test.mk"), []byte("go-test:\n\t@go -C scripts test ./...\n"), 0o600))
+		}, "test.mk"},
+		"compose の定義": {func(t *testing.T, f fixture) {
+			require.NoError(t, os.WriteFile(f.compose, []byte(strings.Replace(goodCompose, `"off"`, `"on"`, 1)), 0o600))
+		}, "compose.yaml"},
+		"composite action": {func(t *testing.T, f fixture) {
+			require.NoError(t, os.WriteFile(filepath.Join(f.actions, "x", "action.yaml"), []byte(strings.Replace(goodAction, "GOWORK=off ", "", 1)), 0o600))
+		}, "action.yaml"},
+		"workflow の run:": {func(t *testing.T, f fixture) {
+			require.NoError(t, os.WriteFile(filepath.Join(f.workflows, "ci.yaml"), []byte(replaced(t, goodWorkflow, "      - run: make lint", "      - run: go vet ./...\n      - run: make lint")), 0o600))
+		}, "ci.yaml"},
+	}
+	for name, tc := range gowork {
+		t.Run(name+"の GOWORK=off の違反は errViolations で返し、ファイルと行を出力に並べる", func(t *testing.T) {
+			t.Parallel()
+			f := writeFixture(t, one(goodWorkflow), goodSetupMise, goodModules)
+			tc.mutate(t, f)
+			var out bytes.Buffer
+			err := run(f.args(), &out)
+			require.ErrorIs(t, err, errViolations)
+			assert.Contains(t, out.String(), "1 件の違反")
+			assert.Contains(t, out.String(), tc.file)
+			assert.Contains(t, out.String(), "GOWORK")
+		})
+	}
+
+	t.Run("workflow と composite action の run: に go の起動が1つも無ければ errNoTarget", func(t *testing.T) {
+		t.Parallel()
+		f := writeFixture(t, one(goodWorkflow), goodSetupMise, goodModules)
+		require.NoError(t, os.Remove(filepath.Join(f.actions, "x", "action.yaml")))
+		require.NoError(t, os.Remove(filepath.Join(f.actions, "x")))
+		var out bytes.Buffer
+		require.ErrorIs(t, run(f.args(), &out), errNoTarget)
+	})
+
 	// 退化した入力。何も見なかったことを合格と報告しない。
 	noTarget := map[string]map[string]string{
 		"setup-go を使う job が無い": one("jobs:\n  a:\n    steps:\n      - run: make x\n"),
@@ -430,7 +471,7 @@ func Test_checkModulesAction(t *testing.T) {
 		"download で set +e":          {"        for attempt", "        set +e\n        for attempt", "`set +e` を置けません"},
 		"GITHUB_ENV へ書く":             {"$GITHUB_OUTPUT", "$GITHUB_ENV", "`GITHUB_ENV` を置けません"},
 		"continue-on-error を置く":      {verifyStep, "    - shell: bash\n      continue-on-error: true\n      run: GOWORK=off go -C scripts mod verify\n", "continue-on-error を置けません"},
-		"download が別のコマンド":           {"if GOWORK=off go -C scripts mod download;", "if go mod download;", "3つ目の step"},
+		"download が別のコマンド":           {"if GOWORK=off go -C scripts mod download;", "if GOWORK=off go mod download;", "3つ目の step"},
 		"download が GOWORK=off を外す":  {"if GOWORK=off go -C scripts mod download;", "if go -C scripts mod download;", "3つ目の step"},
 		"download の fail-closed が無い": {"        exit 1\n", "", "3つ目の step"},
 		"download に再試行の回数が無い":        {"ATTEMPTS: \"4\"", "TRIES: \"4\"", "3つ目の step"},

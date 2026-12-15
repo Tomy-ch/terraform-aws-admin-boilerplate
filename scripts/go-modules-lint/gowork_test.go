@@ -23,6 +23,8 @@ func Test_goworkText(t *testing.T) {
 			"@$(GO_TOOL) $(POISON) GOWORK=off go -C scripts test ./...",
 			"sh -c 'set -eu; export GOWORK=off; mkdir -p d; go -C scripts build ./x'",
 			"cd scripts && GOWORK=off golangci-lint run ./...",
+			"if GOWORK=off go -C scripts mod download; then",
+			"command GOWORK=off go build ./x",
 		} {
 			n, f := goworkText("f", 1, text, true)
 			assert.Equal(t, 1, n, text)
@@ -61,12 +63,18 @@ func Test_goworkText(t *testing.T) {
 		assert.Len(t, f, 1)
 		_, f = goworkText("w", 1, "export GOWORK=off\ngo build ./x", false)
 		assert.Empty(t, f, "run: の全体を本文にするときは、前の行の export が効く")
+		for _, reset := range []string{"unset GOWORK", "unset -v GOWORK", "GOWORK=on", "GOWORK= ", "export GOWORK=offx"} {
+			_, f = goworkText("w", 1, "export GOWORK=off; "+reset+"; go build ./x", false)
+			assert.Len(t, f, 1, "export の後で外すか替えれば効かない: "+reset)
+		}
+		_, f = goworkText("w", 1, "export GOWORK=off; X=GOWORK; go build ./x", false)
+		assert.Empty(t, f, "GOWORK を値に持つだけの代入は外していない")
 	})
 
-	t.Run("GOWORK=off に似た前置きは通さない", func(t *testing.T) {
+	t.Run("GOWORK=off に似た前置きは通さず、if・command の後ろの起動も数える", func(t *testing.T) {
 		t.Parallel()
 
-		for _, text := range []string{"GOWORK=offx go build ./x", "XGOWORK=off go build ./x", "GOWORK=on go build ./x"} {
+		for _, text := range []string{"GOWORK=offx go build ./x", "XGOWORK=off go build ./x", "GOWORK=on go build ./x", "if go -C scripts mod download; then", "command go build ./x", "! go vet ./..."} {
 			_, f := goworkText("f", 1, text, true)
 			assert.Len(t, f, 1, text)
 		}
@@ -226,8 +234,9 @@ func Test_checkActionsGowork(t *testing.T) {
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "empty"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "README.md"), []byte("x"), 0o600))
 
-		f, err := checkActionsGowork(dir)
+		n, f, err := checkActionsGowork(dir)
 		require.NoError(t, err)
+		assert.Equal(t, 2, n)
 		require.Len(t, f, 1)
 		assert.Equal(t, filepath.Join(dir, "bad", "action.yml"), f[0].File)
 	})
@@ -235,13 +244,26 @@ func Test_checkActionsGowork(t *testing.T) {
 	t.Run("ディレクトリが無いか、action に runs.steps が無ければ errUnreadable", func(t *testing.T) {
 		t.Parallel()
 
-		_, err := checkActionsGowork(filepath.Join(t.TempDir(), "missing"))
+		_, _, err := checkActionsGowork(filepath.Join(t.TempDir(), "missing"))
 		require.ErrorIs(t, err, errUnreadable)
 
 		dir := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(dir, "x"), 0o700))
 		require.NoError(t, os.WriteFile(filepath.Join(dir, "x", "action.yaml"), []byte("runs:\n  using: node24\n"), 0o600))
-		_, err = checkActionsGowork(dir)
+		_, _, err = checkActionsGowork(dir)
+		require.ErrorIs(t, err, errUnreadable)
+	})
+
+	t.Run("action の定義に到達できなければ、無いものとして読み飛ばさず errUnreadable", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		locked := filepath.Join(dir, "x")
+		require.NoError(t, os.MkdirAll(locked, 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(locked, "action.yaml"), []byte(goodAction), 0o600))
+		require.NoError(t, os.Chmod(locked, 0o000))
+		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		_, _, err := checkActionsGowork(dir)
 		require.ErrorIs(t, err, errUnreadable)
 	})
 }
@@ -265,17 +287,17 @@ func Test_goworkOff_parentWorkspace(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(other, "go.mod"), []byte("module example.com/other\n\ngo 1.21\n"), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(root, "go.work"), []byte("go 1.21\n\nuse ./other\n"), 0o600))
 
-	build := func(env ...string) error {
+	build := func(env ...string) (string, error) {
 		cmd := exec.CommandContext(t.Context(), goBin, "-C", "scripts", "build", "-o", filepath.Join(t.TempDir(), "bin"), ".")
 		cmd.Dir = root
 		cmd.Env = append(append(os.Environ(), "GOFLAGS=", "GOWORK=", "GOTOOLCHAIN=local", "GOPROXY=off"), env...)
 		out, err := cmd.CombinedOutput()
-		if err != nil {
-			return &exec.ExitError{Stderr: out}
-		}
-		return nil
+		return string(out), err
 	}
 
-	require.Error(t, build(), "前置きが無ければ、親の workspace が scripts を外す")
-	require.NoError(t, build(goworkOff), "GOWORK=off なら scripts/go.mod でビルドする")
+	out, err := build()
+	require.Error(t, err, "前置きが無ければ、親の workspace が scripts を外す")
+	assert.Contains(t, out, "go.work", "落ちた理由が親の workspace であること")
+	out, err = build(goworkOff)
+	require.NoError(t, err, "GOWORK=off なら scripts/go.mod でビルドする: %s", out)
 }

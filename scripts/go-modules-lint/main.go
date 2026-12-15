@@ -147,7 +147,7 @@ func run(args []string, out io.Writer) error {
 		return err
 	}
 	findings = append(findings, composeFindings...)
-	actionFindings, err := checkActionsGowork(*actions)
+	goCalls, actionFindings, err := checkActionsGowork(*actions)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,8 @@ func run(args []string, out io.Writer) error {
 			return err
 		}
 		for _, id := range sortedKeys(jobs) {
-			_, gw := checkStepsGowork(p, jobs[id])
+			n, gw := checkStepsGowork(p, jobs[id])
+			goCalls += n
 			findings = append(findings, gw...)
 			target, f := checkJob(p, id, jobs[id], download)
 			if target {
@@ -181,6 +182,9 @@ func run(args []string, out io.Writer) error {
 	}
 	if targets == 0 {
 		return xerrors.Wrapf(errNoTarget, "%s", *workflowsDir)
+	}
+	if goCalls == 0 {
+		return xerrors.Wrapf(errNoTarget, "%s と %s の run: に go の起動がありません", *workflowsDir, *actions)
 	}
 
 	if len(findings) > 0 {

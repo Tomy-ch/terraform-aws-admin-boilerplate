@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"os"
@@ -22,7 +23,6 @@ const (
 	defaultActions   = ".github/actions"
 	composeService   = "go_tool_runner"
 	goworkOff        = "GOWORK=off"
-	goworkExport     = "export GOWORK=off"
 	goworkComposeKey = "GOWORK"
 )
 
@@ -30,8 +30,12 @@ var (
 	// goCall は、shell のコマンドの位置で、module を解決する go のサブコマンドか golangci-lint を起動する所です。
 	// 1つ目の群は、コマンドの直前の前置き（make の変数の展開、代入、env）。make の recipe の頭の @・-・+ も読み飛ばす。
 	// 引用の中の語（echo の本文など）はコマンドの位置に無いので当たらない。
-	goCall = regexp.MustCompile(`(?m)(?:^|[;&|(]|\bthen\b|\bdo\b|sh -c ')[ \t]*[@+-]*((?:\$\([^)]*\)[ \t]+|[A-Za-z_][A-Za-z0-9_]*=\S*[ \t]+|env[ \t]+)*)` +
+	goCall = regexp.MustCompile(`(?m)(?:^|[;&|(]|\bthen\b|\bdo\b|sh -c ')[ \t]*[@+-]*((?:\$\([^)]*\)[ \t]+|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|]*[ \t]+|(?:env|if|elif|while|until|command|exec|time|!)[ \t]+)*)` +
 		`(?:go[ \t]+(?:-C[ \t]+\S+[ \t]+)?(?:build|test|vet|run|mod|list|install|generate|tool|fmt|get|work)\b|golangci-lint[ \t]+run\b)`)
+	// goworkExported は、export GOWORK=off の文です（GOWORK=offx などの別の値を除く）。
+	goworkExported = regexp.MustCompile(`\bexport[ \t]+GOWORK=off(?:[\s;&|)]|$)`)
+	// goworkReset は、export の後で GOWORK を外すか値を替える書き方です。
+	goworkReset = regexp.MustCompile(`\bunset\b[^;&|\n]*\bGOWORK\b|\bGOWORK=(?:[^o\s]|o[^f]|of[^f]|off\S)|\bGOWORK=(?:\s|$)`)
 	// continuation は、make と shell の行の継続です。
 	continuation = regexp.MustCompile(`\\\r?\n`)
 )
@@ -51,7 +55,7 @@ func goworkText(file string, line int, text string, perLine bool) (int, []lintre
 		for _, m := range goCall.FindAllStringSubmatchIndex(body, -1) {
 			count++
 			prefix := body[m[2]:m[3]]
-			if slices.Contains(strings.Fields(prefix), goworkOff) || strings.Contains(body[:m[0]], goworkExport) {
+			if slices.Contains(strings.Fields(prefix), goworkOff) || exported(body[:m[0]]) {
 				continue
 			}
 			at := starts[i] + strings.Count(body[:m[0]], "\n")
@@ -61,6 +65,15 @@ func goworkText(file string, line int, text string, perLine bool) (int, []lintre
 		}
 	}
 	return count, findings
+}
+
+// exported は、before に export GOWORK=off が在り、その後で GOWORK を外すか替えていないかを返します。
+func exported(before string) bool {
+	locs := goworkExported.FindAllStringIndex(before, -1)
+	if len(locs) == 0 {
+		return false
+	}
+	return !goworkReset.MatchString(before[locs[len(locs)-1][1]:])
 }
 
 // logicalLines は、継続を繋いだ論理行と、その最初の行の番号を返します。
@@ -165,29 +178,34 @@ func checkStepsGowork(file string, steps []step) (int, []lintreport.Finding) {
 	return total, findings
 }
 
-// checkActionsGowork は、composite action のディレクトリの各 action.yaml の step を確かめます。
-func checkActionsGowork(dir string) ([]lintreport.Finding, error) {
+// checkActionsGowork は、composite action のディレクトリの各 action.yaml の step を確かめ、go の起動の数と違反を返します。
+// 存在しない定義は読み飛ばし、ほかの理由で到達できない定義は errUnreadable にします。
+func checkActionsGowork(dir string) (int, []lintreport.Finding, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, xerrors.Wrapf(errUnreadable, "%s: %v", dir, err)
+		return 0, nil, xerrors.Wrapf(errUnreadable, "%s: %v", dir, err)
 	}
 	var findings []lintreport.Finding
+	total := 0
 	for _, e := range entries {
 		if !e.IsDir() {
 			continue
 		}
 		for _, name := range []string{"action.yaml", "action.yml"} {
 			p := filepath.Join(dir, e.Name(), name)
-			if _, err := os.Stat(p); err != nil {
+			if _, err := os.Stat(p); errors.Is(err, fs.ErrNotExist) {
 				continue
+			} else if err != nil {
+				return 0, nil, xerrors.Wrapf(errUnreadable, "%s: %v", p, err)
 			}
 			steps, err := readSteps(p)
 			if err != nil {
-				return nil, err
+				return 0, nil, err
 			}
-			_, f := checkStepsGowork(p, steps)
+			n, f := checkStepsGowork(p, steps)
+			total += n
 			findings = append(findings, f...)
 		}
 	}
-	return findings, nil
+	return total, findings, nil
 }
