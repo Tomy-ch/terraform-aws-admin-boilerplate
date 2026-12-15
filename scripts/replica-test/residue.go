@@ -1271,6 +1271,12 @@ func (j *job) survey(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site
 		return nil, err
 	}
 
+	return j.places(rec, vpcs)
+}
+
+// places は、survey の、呼び出し元の role を確かめない列挙です。所有者の手元の報告（leftovers-report）は、引き受けた role の
+// セッションでない profile で起動するので、呼び出し元を sandboxCaller で確かめてからこれを呼ぶ。
+func (j *job) places(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site, error) {
 	var sites []site
 
 	for _, region := range j.decl.Places(j.o.region) {

@@ -1179,7 +1179,6 @@ func Test_job_leftoversReport_spread(t *testing.T) {
 		require.Len(t, got.Places, 1)
 		assert.Equal(t, east, got.Places[0].Region)
 		assert.Equal(t, east, got.Places[0].Leftovers.Region)
-		assert.Equal(t, region, got.Places[0].Leftovers.RunRegion)
 		assert.Contains(t, got.Places[0].Undeletable, held1)
 	})
 

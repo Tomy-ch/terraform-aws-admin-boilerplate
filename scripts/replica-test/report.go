@@ -58,7 +58,6 @@ func (j *job) leftoversReport() error {
 
 	for _, s := range sites {
 		set, kept := classify(s.decl, s.inv, s.inv.targets, s.region, j.d.now())
-		set.RunRegion = j.o.region
 
 		if kept == nil {
 			kept = []held{}
