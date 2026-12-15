@@ -272,8 +272,30 @@ func Test_gateFindings(t *testing.T) {
 		srcs := valid()
 		srcs[1].Source = withoutJob(strings.Replace(lineVerifySrc, "needs: call-a", "needs: []", 1), "call-a")
 		srcs[len(srcs)-1].Source = strings.Replace(withoutJob(scheduledVerifySrc, "call-a"), "needs: [call-a]", "needs: []", 1)
-		got := gateFindings(empty, srcs)
-		assert.Contains(t, messages(got), "checks.json の tree の検査が0件です。定期の検証が何も走らせません")
+		var mine []lintreport.Finding
+		for _, f := range gateFindings(empty, srcs) {
+			if f.File == "wf/scheduled-verify.yaml" {
+				mine = append(mine, f)
+			}
+		}
+		require.Len(t, mine, 1, messages(mine))
+		assert.Equal(t, "checks.json の tree の検査が0件です。定期の検証が何も走らせません", mine[0].Message)
+	})
+
+	t.Run("定期の通知が with を欠けば、gate の入口が通知の違反を返す", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "    with:\n      failed-job: scheduled-verify\n", "", 1))
+		require.Len(t, got, 1, messages(got))
+		assert.Equal(t, "wf/scheduled-verify.yaml", got[0].File)
+		assert.Contains(t, got[0].Message, "job `notify-failure` に with: がありません")
+	})
+
+	t.Run("定期の通知の needs から検査が漏れれば、欠けた ID と件数の差の両方を報告する", func(t *testing.T) {
+		t.Parallel()
+		got := sched(strings.Replace(scheduledVerifySrc, "needs: [call-a]", "needs: []", 1))
+		require.Len(t, got, 2, messages(got))
+		assert.Contains(t, got[0].Message, "needs: に `call-a` がありません")
+		assert.Contains(t, got[1].Message, "ちょうど 1 件にします（実際: 0 件）")
 	})
 
 	t.Run("gate の workflow の pull_request の types が edited を欠けば違反", func(t *testing.T) {
@@ -2432,6 +2454,14 @@ func Test_scheduledTriggerFindings(t *testing.T) {
 			assert.Empty(t, got, messages(got))
 		})
 
+		for name, cron := range map[string]string{"二重引用符": `"7 3 * * *"`, "引用符なし": `7 3 * * *`} {
+			t.Run("cron が"+name+"でも違反0件", func(t *testing.T) {
+				t.Parallel()
+				got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "'7 3 * * *'", cron, 1)))
+				assert.Empty(t, got, messages(got))
+			})
+		}
+
 		t.Run("境界の 59 23 * * * は違反0件", func(t *testing.T) {
 			t.Parallel()
 			got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", strings.Replace(scheduledVerifySrc, "7 3 * * *", "59 23 * * *", 1)))
@@ -2464,6 +2494,20 @@ func Test_scheduledTriggerFindings(t *testing.T) {
 				assert.Contains(t, got[0].Message, "1日1回の cron")
 			}
 		})
+
+		for name, schedule := range map[string]string{
+			"schedule がマッピングなら違反":           "  schedule:\n    cron: '7 3 * * *'\n",
+			"schedule が空の列なら違反":             "  schedule: []\n",
+			"schedule の要素が cron 以外の鍵を持てば違反": "  schedule:\n    - cron: '7 3 * * *'\n      timezone: Asia/Tokyo\n",
+		} {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				src := strings.Replace(scheduledVerifySrc, "  schedule:\n    - cron: '7 3 * * *'\n", schedule, 1)
+				got := scheduledTriggerFindings(parsed(t, "wf/scheduled-verify.yaml", src))
+				require.Len(t, got, 1, messages(got))
+				assert.Contains(t, got[0].Message, "1日1回の cron")
+			})
+		}
 
 		t.Run("cron が2つなら違反", func(t *testing.T) {
 			t.Parallel()
