@@ -78,7 +78,7 @@ var jobResults = []string{"success", "failure", "cancelled", "skipped"}
 var (
 	shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	// ghStatusPattern は、gh が失敗の行（`gh: ` で始まる）の末尾に書く HTTP の状態。
-	ghStatusPattern = regexp.MustCompile(`(?m)^gh: .*\(HTTP ([0-9]{3})\)\r?$`)
+	ghStatusPattern = regexp.MustCompile(`^gh: .*\(HTTP ([0-9]{3})\)$`)
 	repoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	jobPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
@@ -654,14 +654,17 @@ func commandOutput(cmd *exec.Cmd) (string, error) {
 }
 
 // stderrDetail は、失敗したコマンドの stderr を、公開の run のログへ出せる publicdiag の1行にします（ADR-0602 決定13）。
-// stderr の文は出さずに masked に数え、gh は `gh: ` の行の末尾の HTTP の状態だけを出す。stderr が空なら空を返す。
+// stderr の文は出さずに masked に数え、gh は最後の行が `gh: ` で始まるときだけ、その末尾の HTTP の状態を出す。
+// stderr が空なら空を返す。
 func stderrDetail(name string, stderr []byte) string {
-	if strings.TrimSpace(string(stderr)) == "" {
+	text := strings.TrimSpace(string(stderr))
+	if text == "" {
 		return ""
 	}
 	var fields []publicdiag.Field
-	if m := ghStatusPattern.FindSubmatch(stderr); name == "gh" && m != nil {
-		fields = append(fields, publicdiag.Field{Name: "status", Value: string(m[1])})
+	last := text[strings.LastIndex(text, "\n")+1:]
+	if m := ghStatusPattern.FindStringSubmatch(strings.TrimSuffix(last, "\r")); name == "gh" && m != nil {
+		fields = append(fields, publicdiag.Field{Name: "status", Value: m[1]})
 	}
 	_, invalid := publicdiag.Format(fields...)
 	line, _ := publicdiag.Format(append(fields, publicdiag.Field{Name: "masked", Value: strconv.Itoa(1 + invalid)})...)
