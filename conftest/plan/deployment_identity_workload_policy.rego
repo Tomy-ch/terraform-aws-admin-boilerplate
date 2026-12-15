@@ -982,6 +982,14 @@ named_arn("scheduler", r) if {
 	us_east_1_named(parts[0][1], names == {"us-east-1"})
 }
 
+# schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される（決定13 の表の schedule group の行）。
+# group の中のすべての schedule（schedule/<group>/*）は、この Action だけに受ける。
+group_schedules_arn(r) if {
+	parts := regex.find_all_string_submatch_n(sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule/%s-ops-(heartbeat|us-east-1)/\*$`, [partition, account, name_prefix]), r, 1)
+	count(parts) == 1
+	us_east_1_named(parts[0][1], parts[0][2] == "us-east-1")
+}
+
 named_arn("chatbot", r) if r == sprintf("arn:%s:chatbot::%s:chat-configuration/slack-channel/%s-ops-chat", [partition, account, name_prefix])
 
 named_arn("budgets", r) if r == sprintf("arn:%s:budgets::%s:budget/%s-monthly-cost", [partition, account, name_prefix])
@@ -1017,8 +1025,11 @@ deny contains msg if {
 	covers(a, m)
 	some r in resources(x.s)
 	not named_arn(family, r)
+	not group_schedules_deletion(a, r)
 	msg := sprintf("[PLAN-AWP-06] %s: %s（%s の role）の Allow が %s を %s に許しています。公開名から組んだ完全な ARN に限ってください（deployment-identity/ADR-0201 決定13）", [x.path, x.address, x.role, a, r])
 }
+
+group_schedules_deletion("scheduler:deleteschedule", r) if group_schedules_arn(r)
 
 # instance profile の一覧は apply の role だけに与える。
 deny contains msg if {
@@ -1070,7 +1081,7 @@ deny contains msg if {
 	some r in resources(x.s)
 	some pattern in [
 		sprintf(`^arn:%s:sns:([a-z0-9-]+):%s:%s-ops-notification$`, [partition, account, name_prefix]),
-		sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(?:-group)?/%s-ops-heartbeat(?:/%s-ops-heartbeat)?$`, [partition, account, name_prefix, name_prefix]),
+		sprintf(`^arn:%s:scheduler:([a-z0-9-]+):%s:schedule(?:-group)?/%s-ops-heartbeat(?:/(?:%s-ops-heartbeat|\*))?$`, [partition, account, name_prefix, name_prefix]),
 		sprintf(`^arn:%s:s3:::[a-z0-9-]+-audit-(?:cfg-|gd-)?[0-9]{12}-([^/]+)-an(?:/.*)?$`, [partition]),
 	]
 	parts := regex.find_all_string_submatch_n(pattern, r, 1)

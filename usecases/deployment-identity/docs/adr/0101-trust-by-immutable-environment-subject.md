@@ -28,6 +28,7 @@ GitHub は、2026-07-15 より後に作られたリポジトリの `sub` を、�
 5. 旧形式の `sub` と GitHub Enterprise Server を扱わない（`README.md` の unsupported）。
 6. deployment branch policy は `GITHUB_REF` に対して照合され、Pull Request を契機とする job の ref は `refs/pull/<番号>/merge` である（GitHub の文書: <https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments>、<https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows>）。plan の environment は保護ブランチに加えてこの ref を許し、ほかの CI の role の environment は許さない。ただし sandbox の apply の environment は、この ref を許す（repository-wide/ADR-0601 決定4 の例外）。environment の宣言は、保護設定の宣言（repository-wide/ADR-0603 (branch-protection-and-required-checks) 決定4）が持つ。
 7. 実 token の `sub` は決定2 の environment 形式をとる。信頼条件は `StringEquals` で完全一致を見るため、形が異なれば CI の assume が失敗し、その role を使う job は失敗する。この形の検査は、その assume の成否が持つ。
+8. リポジトリを改名する間は、`sub` の値を、改名の後の名前の字面と前の名前の字面の2つにする（`StringEquals` の値の配列で、どちらかと一致すれば通る）。2つは名前の部分だけが違い、所有者の名前・2つの ID・environment 名は同じとする。`repository_id` と `repository_owner_id` は1つの値のまま限るので、前の名前を別のリポジトリが取り直しても、その token は ID で拒まれる。前の名前は入力 `github.previous_repository` で受ける。改名の前に、本リポジトリの CI の role を持つすべてのアカウントへ2つの名前の信頼条件を適用し、改名の後に、実 token の `sub` で各 role の assume を確かめてから前の名前を外す。順序を逆にすると、改名の時点ですべてのアカウントの CI の role を引き受けられなくなり、repository-wide/ADR-0602 決定9 の手元の回復をすべてのアカウントで要する。
 
 ## 検討した代替案
 
@@ -42,6 +43,14 @@ GitHub は、2026-07-15 より後に作られたリポジトリの `sub` を、�
 ### 案C: 旧形式と immutable 形式の両方を受ける
 
 信頼条件の形が2つになり、Policy Test の期待も2つになる。旧形式のリポジトリは opt-in で immutable 形式にできる。
+
+### 案D: 決定8 で、入力 `github.repository` を名前の集合にする
+
+改名の間だけの2つの名前を、常の入力の形にする。別のリポジトリの名前を並べる形も型が受け、ID で拒まれるとはいえ、入力が1つのリポジトリを表すことが崩れる。
+
+### 案E: 決定8 で、改名の間は信頼条件を名前ごとの2文にする
+
+決定1 の1文が崩れ、Policy Test が文の数を見られなくなる。2文の残りの条件を揃える負担も増える。
 
 ### 評価
 
@@ -62,13 +71,13 @@ GitHub は、2026-07-15 より後に作られたリポジトリの `sub` を、�
 
 ## 保証範囲
 
-- 保証すること: 信頼条件の文書が、入力から決定2 の形に組まれること（Unit Test）
-- 保証しないこと: 決定2 の `sub` の形が実 token と一致すること（Unit Test では見えない。不一致は決定7 の assume の失敗として現れる）
+- 保証すること: 信頼条件の文書が、入力から決定2 の形に組まれること。`github.previous_repository` を渡したとき、`sub` が名前だけが違う2つの字面になり、ほかの条件が変わらないこと（決定8。Unit Test）
+- 保証しないこと: 決定2 の `sub` の形が実 token と一致すること（Unit Test では見えない。不一致は決定7 の assume の失敗として現れる）。改名の後の実 token の `sub` が、改名の後の名前を持つこと（決定8 の改名の後の assume が確かめる）
 
 ## 検証方法
 
-- Unit Test: `internal/github-oidc/tests/trust.tftest.hcl` が、CI の role の信頼条件の文書を完全一致で、`tests/validation.tftest.hcl` が名前に `*` `?` `:` を含む入力の拒否を確かめる
-- Policy Test（`make tf-policy`）: repository-wide/ADR-0602 の検証方法の、信頼条件のワイルドカードの不在、environment 形式、完全一致の項目
+- Unit Test: `internal/github-oidc/tests/trust.tftest.hcl` が、CI の role の信頼条件の文書を完全一致で（`github.previous_repository` を渡したときの2つの字面の `sub` を含む）、`tests/validation.tftest.hcl` が名前に `*` `?` `:` を含む入力と、`github.repository` と同じ `github.previous_repository` の拒否を確かめる
+- Policy Test（`make tf-policy`）: repository-wide/ADR-0602 の検証方法の、信頼条件のワイルドカードの不在、environment 形式、完全一致の項目。`sub` は、1つの字面か、名前だけが違う2つの字面だけを受ける（決定8）
 - 運用機構（`make repo-settings-check`）: 本リポジトリの CI の role の environment 名が environment の宣言に存在すること
 - 実 token: 決定7。CI の role のそれぞれは、その role を取る CI の入口の job が起動されるたびに、assume できることで確かめる
 

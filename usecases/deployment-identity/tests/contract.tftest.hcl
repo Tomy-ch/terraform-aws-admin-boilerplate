@@ -570,3 +570,20 @@ run "image_registry_boundary_in_prd" {
     error_message = "env が prd の permissions_boundary_arns が、image-registry の論理名 app と ops-notification の boundary の ARN だけを返していません（払い出しの無い env は払い出し専用の image-registry の boundary を持たない）。"
   }
 }
+
+# 公開入力の previous_repository が内部 module へ届き、各 role の sub が新旧2つの名前になる（deployment-identity/ADR-0101 決定8）。
+run "previous_repository_reaches_trust" {
+  command = apply
+
+  variables {
+    github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "old.repo_1" }
+  }
+
+  assert {
+    condition = { for k, p in module.github_oidc.trust_policies : k => jsondecode(p).Statement[0].Condition.StringEquals["token.actions.githubusercontent.com:sub"] } == { for k, r in module.github_oidc.roles : k => [
+      "repo:octo-org@123456/octo-repo@456789:environment:${r.environment}",
+      "repo:octo-org@123456/old.repo_1@456789:environment:${r.environment}",
+    ] }
+    error_message = "公開入力の previous_repository が、各 role の sub の2つ目の値に届いていません。"
+  }
+}

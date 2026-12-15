@@ -23,7 +23,7 @@ import (
 const ActionFile = ".github/actions/go-modules/action.yaml"
 
 // DownloadCmd は、download の step の本文が持つコマンド。これを持つ step が正本である。
-const DownloadCmd = "go -C scripts mod download"
+const DownloadCmd = "GOWORK=off go -C scripts mod download"
 
 var (
 	// ErrUnreadable は、action の定義を読めないか、download の step がちょうど1つでないこと。
@@ -39,7 +39,7 @@ var (
 	allowedLines = []*regexp.Regexp{
 		regexp.MustCompile(`^set -euo pipefail$`),
 		regexp.MustCompile(`^for attempt in \$\(seq 1 "\$ATTEMPTS"\); do$`),
-		regexp.MustCompile(`^if go -C scripts mod download; then$`),
+		regexp.MustCompile(`^if GOWORK=off go -C scripts mod download; then$`),
 		regexp.MustCompile(`^if \[ "\$attempt" -lt "\$ATTEMPTS" \]; then$`),
 		regexp.MustCompile(`^wait=\$\(\(DELAY_SECONDS \* attempt\)\)$`),
 		regexp.MustCompile(`^echo "go mod download failed \(attempt \$\{attempt\}/\$\{ATTEMPTS\}\); retrying in \$\{wait\}s"$`),

@@ -56,7 +56,7 @@ const DownloadStep = `      - name: Download Go modules
         run: |
           set -euo pipefail
           for attempt in $(seq 1 "$ATTEMPTS"); do
-            if go -C scripts mod download; then
+            if GOWORK=off go -C scripts mod download; then
               exit 0
             fi
             if [ "$attempt" -lt "$ATTEMPTS" ]; then
@@ -138,7 +138,7 @@ runs:
         set -euo pipefail
         # download は cache に在る module も go.sum と突き合わせる。下の verify は go.sum を読まない。
         for attempt in $(seq 1 "$ATTEMPTS"); do
-          if go -C scripts mod download; then
+          if GOWORK=off go -C scripts mod download; then
             exit 0
           fi
           if [ "$attempt" -lt "$ATTEMPTS" ]; then
@@ -152,7 +152,7 @@ runs:
 
     - name: Verify Go modules
       shell: bash
-      run: go -C scripts mod verify
+      run: GOWORK=off go -C scripts mod verify
 
     - name: Save Go module cache
       if: inputs.cache == 'true' && steps.restore.outputs.cache-hit != 'true'
@@ -379,7 +379,7 @@ jobs:
       - run: make -k root-check RUNNER_MODE=host
 
   sandbox-apply-reuse:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check]
+    needs: [sandbox-source-check]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
