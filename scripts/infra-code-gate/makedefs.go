@@ -36,8 +36,8 @@ var (
 	assignLine  = regexp.MustCompile(`^(?:override\s+|export\s+)?(\.?[A-Za-z_][A-Za-z0-9_]*)\s*(?::=|::=|\?=|\+=|=)(.*)$`)
 	ruleLine    = regexp.MustCompile(`^([A-Za-z0-9_.%/$(){}-]+(?:\s+[A-Za-z0-9_.%/$(){}-]+)*)\s*::?([^=].*|)$`)
 	condLine    = regexp.MustCompile(`^(?:ifeq|ifneq|ifdef|ifndef|else|endif)\b`)
-	callRef     = regexp.MustCompile(`\$\(call\s+([A-Za-z_][A-Za-z0-9_]*)\s*(,[^,)]*)?`)
-	dynCall     = regexp.MustCompile(`\$\(call\s+[$]`)
+	callRef     = regexp.MustCompile(`\$[({]call\s+([A-Za-z_][A-Za-z0-9_]*)\s*(,[^,)]*)?`)
+	dynCall     = regexp.MustCompile(`\$[({]call\s+[$]`)
 	varRef      = regexp.MustCompile(`\$[({]([A-Za-z_][A-Za-z0-9_]*)[)}]`)
 	subMake     = regexp.MustCompile(`\$[({]MAKE[)}]([^;&|\n]*)`)
 	toolName    = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
@@ -294,6 +294,11 @@ func (d *makeDefs) toolsFrom(entries []string) ([]string, error) {
 			continue
 		}
 		queue = append(queue, r.prereqs...)
+		for _, tv := range r.targetVars {
+			if subMake.MatchString(tv) {
+				return nil, xerrors.Wrapf(errMakeDefs, "target %s の変数が $(MAKE) を持ちます。呼ぶ target を字面で辿れません", t)
+			}
+		}
 		for _, l := range slices.Concat(r.targetVars, r.recipe) {
 			more, err := scan(l)
 			if err != nil {
@@ -320,7 +325,7 @@ func (d *makeDefs) ruleFor(t string) *makeRule {
 		merged := *r
 		for p, pr := range d.rules {
 			if p != t && patternMatch(p, t) {
-				merged.prereqs = append(slices.Clone(merged.prereqs), pr.prereqs...)
+				merged.prereqs = append(slices.Clone(merged.prereqs), withStem(pr.prereqs, p, t)...)
 				merged.recipe = append(slices.Clone(merged.recipe), pr.recipe...)
 				merged.targetVars = append(slices.Clone(merged.targetVars), pr.targetVars...)
 			}
@@ -333,12 +338,23 @@ func (d *makeDefs) ruleFor(t string) *makeRule {
 			if merged == nil {
 				merged = &makeRule{}
 			}
-			merged.prereqs = append(merged.prereqs, pr.prereqs...)
+			merged.prereqs = append(merged.prereqs, withStem(pr.prereqs, p, t)...)
 			merged.recipe = append(merged.recipe, pr.recipe...)
 			merged.targetVars = append(merged.targetVars, pr.targetVars...)
 		}
 	}
 	return merged
+}
+
+// withStem は、% の規則 pattern が t に当たったときの前提の % を、t の stem に置き換えます（GNU Make と同じく最初の % だけ）。
+func withStem(prereqs []string, pattern, t string) []string {
+	before, after, _ := strings.Cut(pattern, "%")
+	stem := t[len(before) : len(t)-len(after)]
+	out := make([]string, 0, len(prereqs))
+	for _, p := range prereqs {
+		out = append(out, strings.Replace(p, "%", stem, 1))
+	}
+	return out
 }
 
 // patternMatch は、% を1つ含む規則の target が t に当たるかを返します。

@@ -212,18 +212,21 @@ func Test_makeDefs_toolsFrom_forms(t *testing.T) {
 			"Makefile": "RUN_SCRIPT = sh -c 'x'; $(call RUN_SCRIPT_HOST,inner,)\n" +
 				"entry: ci-a\n\t@$(call RUN_SCRIPT,direct,)\n" +
 				"entry: export V = $(call RUN_SCRIPT,target-var,)\n" +
-				"ci-%:\n\t@$(call RUN_SCRIPT,pattern,)\n" +
+				"ci-%: prep-%\n\t@$(call RUN_SCRIPT,pattern,)\n" +
+				"prep-a:\n\t@$(call RUN_SCRIPT,stem-prereq,)\n" +
 				"ci-%: export W = $(call RUN_SCRIPT,pattern-var,)\n",
 		}))
 		require.NoError(t, err)
 		tools, err := d.toolsFrom([]string{"entry"})
 		require.NoError(t, err)
-		assert.Equal(t, []string{"direct", "inner", "pattern", "pattern-var", "target-var"}, tools)
+		assert.Equal(t, []string{"direct", "inner", "pattern", "pattern-var", "stem-prereq", "target-var"}, tools)
 	})
 
 	for name, body := range map[string]string{
-		"call の先が変数":         "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call $(CHECK),x)\n",
-		"変数に入れた $(MAKE) を使う": "SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(SUB) other\n",
+		"call の先が変数":                   "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@$(call $(CHECK),x)\n",
+		"変数に入れた $(MAKE) を使う":           "SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(SUB) other\n",
+		"target ごとの変数に入れた $(MAKE) を使う": "entry: SUB = $(MAKE) -C x\nentry:\n\t@$(call RUN_SCRIPT,t,)\n\t$(SUB) other\n",
+		"波括弧の call の先が変数":              "entry:\n\t@$(call RUN_SCRIPT,t,)\n\t@${call $(CHECK),x}\n",
 	} {
 		t.Run(name+"なら errMakeDefs", func(t *testing.T) {
 			t.Parallel()
@@ -295,5 +298,14 @@ func Test_protectedEntries(t *testing.T) {
 		assert.ElementsMatch(t, []string{
 			"infra-code-gate", "resource-order-check", "layer-check", "root-check", "tf-job-lint", "policy-rego-check", "oidc-job-lint",
 		}, protectedEntries, "ADR-0103 決定14 の入口")
+	})
+}
+
+func Test_withStem(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前提の最初の % を、当たった target の stem に置き換える", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"prep-apply", "plain", "x-apply-%"}, withStem([]string{"prep-%", "plain", "x-%-%"}, "ci-%", "ci-apply"))
 	})
 }

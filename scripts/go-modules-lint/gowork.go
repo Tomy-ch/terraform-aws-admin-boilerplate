@@ -30,12 +30,14 @@ var (
 	// goCall は、shell のコマンドの位置で、module を解決する go のサブコマンドか golangci-lint を起動する所です。
 	// 1つ目の群は、コマンドの直前の前置き（make の変数の展開、代入、env）。make の recipe の頭の @・-・+ も読み飛ばす。
 	// 引用の中の語（echo の本文など）はコマンドの位置に無いので当たらない。
-	goCall = regexp.MustCompile(`(?m)(?:^|[;&|(]|\bthen\b|\bdo\b|sh -c ')[ \t]*[@+-]*((?:\$\([^)]*\)[ \t]+|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|]*[ \t]+|(?:env|if|elif|while|until|command|exec|time|!)[ \t]+)*)` +
+	goCall = regexp.MustCompile(`(?m)(?:^|[;&|(]|sh -c ')[ \t]*[@+-]*((?:\$\([^)]*\)[ \t]+|[A-Za-z_][A-Za-z0-9_]*=[^\s;&|]*[ \t]+|(?:env|if|elif|then|do|while|until|command|exec|time|!)[ \t]+)*)` +
 		`(?:go[ \t]+(?:-C[ \t]+\S+[ \t]+)?(?:build|test|vet|run|mod|list|install|generate|tool|fmt|get|work)\b|golangci-lint[ \t]+run\b)`)
 	// goworkExported は、export GOWORK=off の文です（GOWORK=offx などの別の値を除く）。
 	goworkExported = regexp.MustCompile(`\bexport[ \t]+GOWORK=off(?:[\s;&|)]|$)`)
 	// goworkReset は、export の後で GOWORK を外すか値を替える書き方です。
-	goworkReset = regexp.MustCompile(`\bunset\b[^;&|\n]*\bGOWORK\b|\bGOWORK=(?:[^o\s]|o[^f]|of[^f]|off\S)|\bGOWORK=(?:\s|$)`)
+	goworkReset = regexp.MustCompile(`\bunset\b[^;&|\n]*\bGOWORK\b`)
+	// goworkAssign は、コマンドの位置で GOWORK だけを代入する文（後ろのコマンドに渡す前置きでなく、shell の変数を替える文）。
+	goworkAssign = regexp.MustCompile(`(?m)(?:^|[;&|(])[ \t]*(?:export[ \t]+)?GOWORK=([^\s;&|)]*)[ \t]*(?:[;&|)\n]|$)`)
 	// continuation は、make と shell の行の継続です。
 	continuation = regexp.MustCompile(`\\\r?\n`)
 )
@@ -73,7 +75,16 @@ func exported(before string) bool {
 	if len(locs) == 0 {
 		return false
 	}
-	return !goworkReset.MatchString(before[locs[len(locs)-1][1]:])
+	rest := before[locs[len(locs)-1][1]:]
+	if goworkReset.MatchString(rest) {
+		return false
+	}
+	for _, m := range goworkAssign.FindAllStringSubmatch(rest, -1) {
+		if m[1] != "off" {
+			return false
+		}
+	}
+	return true
 }
 
 // logicalLines は、継続を繋いだ論理行と、その最初の行の番号を返します。

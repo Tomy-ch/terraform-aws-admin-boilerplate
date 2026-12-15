@@ -35,7 +35,7 @@ func Test_goworkText(t *testing.T) {
 	t.Run("コマンドの位置に無い go の語は数えない", func(t *testing.T) {
 		t.Parallel()
 
-		n, f := goworkText("f", 1, `echo "go mod download failed"`+"\n"+"mode=go build", true)
+		n, f := goworkText("f", 1, `echo "go mod download failed"`+"\n"+"mode=go build"+"\n"+`echo "then go build ./x" "do GOWORK=off go vet"`, true)
 		assert.Zero(t, n)
 		assert.Empty(t, f)
 		n, _ = goworkText("f", 1, "go env GOMODCACHE", true)
@@ -69,6 +69,10 @@ func Test_goworkText(t *testing.T) {
 		}
 		_, f = goworkText("w", 1, "export GOWORK=off; X=GOWORK; go build ./x", false)
 		assert.Empty(t, f, "GOWORK を値に持つだけの代入は外していない")
+		_, f = goworkText("w", 1, "export GOWORK=off; GOWORK=; go build ./x", false)
+		assert.Len(t, f, 1, "空の値の代入は外す")
+		_, f = goworkText("w", 1, "export GOWORK=off; env GOWORK=on true; GOWORK=on true; go build ./x", false)
+		assert.Empty(t, f, "別のコマンドにだけ渡す前置きは、後ろの go の環境を替えない")
 	})
 
 	t.Run("GOWORK=off に似た前置きは通さず、if・command の後ろの起動も数える", func(t *testing.T) {
@@ -257,12 +261,11 @@ func Test_checkActionsGowork(t *testing.T) {
 	t.Run("action の定義に到達できなければ、無いものとして読み飛ばさず errUnreadable", func(t *testing.T) {
 		t.Parallel()
 
+		// 自分を指す symlink は stat が循環で落ちる（実行する利用者の権限に依らない）。
 		dir := t.TempDir()
-		locked := filepath.Join(dir, "x")
-		require.NoError(t, os.MkdirAll(locked, 0o700))
-		require.NoError(t, os.WriteFile(filepath.Join(locked, "action.yaml"), []byte(goodAction), 0o600))
-		require.NoError(t, os.Chmod(locked, 0o000))
-		t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+		require.NoError(t, os.MkdirAll(filepath.Join(dir, "x"), 0o700))
+		loop := filepath.Join(dir, "x", "action.yaml")
+		require.NoError(t, os.Symlink(loop, loop))
 		_, _, err := checkActionsGowork(dir)
 		require.ErrorIs(t, err, errUnreadable)
 	})
@@ -300,4 +303,22 @@ func Test_goworkOff_parentWorkspace(t *testing.T) {
 	assert.Contains(t, out, "go.work", "落ちた理由が親の workspace であること")
 	out, err = build(goworkOff)
 	require.NoError(t, err, "GOWORK=off なら scripts/go.mod でビルドする: %s", out)
+}
+
+func Test_exported(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最後の export GOWORK=off の後で、unset か、コマンドの位置で GOWORK だけを別の値に替える文が無ければ真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, exported("export GOWORK=off; "))
+		assert.True(t, exported("export GOWORK=off; echo GOWORK=on; "), "引数の中の字面は代入でない")
+		assert.True(t, exported("export GOWORK=off; GOWORK=off; "))
+		assert.True(t, exported("export GOWORK=on; export GOWORK=off; "), "最後の export を見る")
+		assert.False(t, exported("echo ok; "))
+		assert.False(t, exported("export GOWORK=offx; "))
+		assert.False(t, exported("export GOWORK=off; GOWORK=on; "))
+		assert.False(t, exported("export GOWORK=off; export GOWORK=; "))
+		assert.False(t, exported("export GOWORK=off; unset GOWORK; "))
+	})
 }
