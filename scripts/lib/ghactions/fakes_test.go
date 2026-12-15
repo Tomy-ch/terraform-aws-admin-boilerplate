@@ -89,7 +89,13 @@ func jobsURL(run int64, attempt int) string {
 // applyRunJSON は、push の apply の run の一覧の1頁（行は1つ）。
 func applyRunJSON(t *testing.T, id int64, attempt int, branch, sha, status string) string {
 	t.Helper()
-	row := map[string]any{"id": id, "run_attempt": attempt, "head_sha": sha, "head_branch": branch, "event": "push",
+	return applyRunEventJSON(t, id, attempt, branch, sha, "push", status)
+}
+
+// applyRunEventJSON は、event を指定した run の一覧の1頁（行は1つ）。
+func applyRunEventJSON(t *testing.T, id int64, attempt int, branch, sha, event, status string) string {
+	t.Helper()
+	row := map[string]any{"id": id, "run_attempt": attempt, "head_sha": sha, "head_branch": branch, "event": event,
 		"path": ".github/workflows/" + testWorkflow, "status": status}
 	b, err := json.Marshal(map[string]any{"total_count": 1, "workflow_runs": []any{row}})
 	require.NoError(t, err)

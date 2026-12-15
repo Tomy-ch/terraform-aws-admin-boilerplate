@@ -69,17 +69,44 @@ func TestLatestApply(t *testing.T) {
 		require.ErrorIs(t, err, ErrManyApplies)
 	})
 
-	for name, c := range map[string]struct{ branch, sha string }{
-		"run の sha が問いと違う（別の head の run）": {branch: "develop", sha: shaB},
-		"run のブランチが問いと違う":                 {branch: "staging", sha: shaA},
+	for name, c := range map[string]struct{ branch, sha, event string }{
+		"別の head の run":    {branch: "develop", sha: shaB, event: "push"},
+		"別のブランチの run":      {branch: "staging", sha: shaA, event: "push"},
+		"push 以外で起動した run": {branch: "develop", sha: shaA, event: "workflow_dispatch"},
 	} {
-		t.Run(name+"なら読めない", func(t *testing.T) {
+		t.Run(name+"は、両 job が成功でも読めない誤りにし、job を読まない", func(t *testing.T) {
 			t.Parallel()
-			g := &paged{pages: map[string]string{applyURL("develop", shaA): applyRunJSON(t, 500, 1, c.branch, c.sha, "completed")}}
+			g := &paged{pages: map[string]string{
+				applyURL("develop", shaA): applyRunEventJSON(t, 500, 1, c.branch, c.sha, c.event, "completed"),
+				jobsURL(500, 1):           jobsJSON(t, 1, map[string]string{"apply-x-identity": "success", "apply-x-workload": "success"}),
+			}}
 			_, err := LatestApply(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, testJobs)
 			require.ErrorIs(t, err, ErrAPI)
+			assert.Zero(t, countOf(g.calls, jobsURL(500, 1)))
 		})
 	}
+
+	for name, jobs := range map[string]map[string]string{
+		"identity が失敗し workload だけ成功": {"apply-x-identity": "failure", "apply-x-workload": "success"},
+		"identity が欠けて workload だけ成功": {"apply-x-workload": "success"},
+		"identity が成功し workload が欠ける": {"apply-x-identity": "success"},
+	} {
+		t.Run(name+"なら成功でない", func(t *testing.T) {
+			t.Parallel()
+			at, err := LatestApply(API{G: world(t, "completed", jobs), Base: testBase}, testWorkflow, "develop", shaA, testJobs)
+			require.NoError(t, err)
+			assert.True(t, at.Completed)
+			assert.False(t, at.Successful)
+		})
+	}
+
+	t.Run("指定の push・branch・head で run の一覧を、指定の run と attempt で job を読む", func(t *testing.T) {
+		t.Parallel()
+		g := world(t, "completed", map[string]string{"apply-x-identity": "success", "apply-x-workload": "success"})
+		_, err := LatestApply(API{G: g, Base: testBase}, testWorkflow, "develop", shaA, testJobs)
+		require.NoError(t, err)
+		assert.Equal(t, []string{applyURL("develop", shaA), jobsURL(500, 2), jobsURL(500, 2)}, g.calls)
+	})
 
 	t.Run("求める job が空なら読めない", func(t *testing.T) {
 		t.Parallel()

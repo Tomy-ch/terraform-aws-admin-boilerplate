@@ -120,6 +120,9 @@ func confirm(a ghactions.API, r result) result {
 	if len(rs) != 1 || rs[0].ID != r.run || rs[0].RunAttempt != r.attempt || rs[0].Status != "completed" {
 		return r.with(stateRunning, "読み直しで apply の run の一覧か最新の attempt が変わりました")
 	}
+	if rs[0].HeadSHA != r.tip || rs[0].HeadBranch != r.branch || rs[0].Event != "push" {
+		return r.with(stateUnknown, fmt.Sprintf("読み直しの apply の run %d の記録が問いと合いません", rs[0].ID))
+	}
 	tip, err := ghactions.Tip(a, r.branch)
 	if err != nil {
 		return r.with(stateUnknown, err.Error())

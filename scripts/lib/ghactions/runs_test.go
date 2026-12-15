@@ -15,7 +15,8 @@ func TestTip(t *testing.T) {
 
 	t.Run("deploy branch の先頭の commit の sha を返す", func(t *testing.T) {
 		t.Parallel()
-		got, err := Tip(API{G: &fixed{body: `{"object": {"sha": "` + shaA + `", "type": "commit"}}`}, Base: testBase}, "admin")
+		g := &paged{pages: map[string]string{testBase + "/git/ref/heads/admin": `{"object": {"sha": "` + shaA + `", "type": "commit"}}`}}
+		got, err := Tip(API{G: g, Base: testBase}, "admin")
 		require.NoError(t, err)
 		assert.Equal(t, shaA, got)
 	})

@@ -37,7 +37,7 @@ func Test_run(t *testing.T) {
 		dir := writeDecl(t)
 		var out bytes.Buffer
 		assert.Equal(t, 0, run([]string{"gate"}, getenvOf(gateEnv(dir)), okWorld(), testRoot, dir, &out))
-		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict accept\n"))
+		assertSoleVerdict(t, out.String(), "accept")
 	})
 
 	t.Run("まだ受け付けないときは 1", func(t *testing.T) {
@@ -47,8 +47,8 @@ func Test_run(t *testing.T) {
 		delete(w.applies, "develop/"+devTip)
 		var out bytes.Buffer
 		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
-		assert.Contains(t, out.String(), "promotion-order: develop running\n")
-		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict wait\n"))
+		assertLineOnce(t, out.String(), "promotion-order: develop running")
+		assertSoleVerdict(t, out.String(), "wait")
 	})
 
 	t.Run("先行がすべて failed なら 1 で、verdict は stop", func(t *testing.T) {
@@ -58,13 +58,14 @@ func Test_run(t *testing.T) {
 		w.applies["develop/"+devTip] = []run1{{id: 500, attempt: 1, status: "completed", identity: "success", workload: "failure"}}
 		var out bytes.Buffer
 		assert.Equal(t, 1, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
-		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict stop\n"))
+		assertSoleVerdict(t, out.String(), "stop")
 	})
 
 	t.Run("入力の誤りは 2", func(t *testing.T) {
 		t.Parallel()
 		var out bytes.Buffer
 		assert.Equal(t, 2, run(nil, getenvOf(gateEnv(writeDecl(t))), okWorld(), testRoot, writeDecl(t), &out))
+		assertSoleVerdict(t, out.String(), "error")
 	})
 
 	t.Run("成立が無く読めない先行があれば 2", func(t *testing.T) {
@@ -74,8 +75,8 @@ func Test_run(t *testing.T) {
 		w.broken["/git/ref/heads/develop"] = true
 		var out bytes.Buffer
 		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
-		assert.Contains(t, out.String(), "promotion-order: develop unknown\n")
-		assert.True(t, strings.HasSuffix(out.String(), "promotion-order: verdict error\n"))
+		assertLineOnce(t, out.String(), "promotion-order: develop unknown")
+		assertSoleVerdict(t, out.String(), "error")
 	})
 
 	t.Run("head の commit を読めなければ 2 で、先行ごとに unknown の行を出す", func(t *testing.T) {
@@ -85,9 +86,83 @@ func Test_run(t *testing.T) {
 		w.broken["/git/commits/"+headSHA] = true
 		var out bytes.Buffer
 		assert.Equal(t, 2, run([]string{"gate"}, getenvOf(gateEnv(dir)), w, testRoot, dir, &out))
-		assert.Contains(t, out.String(), "promotion-order: develop unknown\n")
-		assert.Contains(t, out.String(), "promotion-order: staging unknown\n")
+		assertLineOnce(t, out.String(), "promotion-order: develop unknown")
+		assertLineOnce(t, out.String(), "promotion-order: staging unknown")
+		assertSoleVerdict(t, out.String(), "error")
 	})
+}
+
+// assertLineOnce は、出力に line と行全体で一致する行がちょうど1つあることを確かめます。
+func assertLineOnce(t *testing.T, out, line string) {
+	t.Helper()
+	n := 0
+	for _, l := range strings.Split(out, "\n") {
+		if l == line {
+			n++
+		}
+	}
+	assert.Equal(t, 1, n, "%q の行はちょうど1つ", line)
+}
+
+// assertSoleVerdict は、出力に verdict の行がちょうど1つあり、それが最後の行で、値が want であることを確かめます。merge の
+// スクリプトは、verdict の行が無い・2つ以上ある・知らない値を、読めない誤りとして merge しない。
+func assertSoleVerdict(t *testing.T, out, want string) {
+	t.Helper()
+	require.True(t, strings.HasSuffix(out, "\n"), "出力は改行で終わる")
+	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
+	n := 0
+	for _, l := range lines {
+		if strings.HasPrefix(l, "promotion-order: verdict") {
+			n++
+		}
+	}
+	assert.Equal(t, 1, n, "verdict の行はちょうど1つ")
+	assert.Equal(t, "promotion-order: verdict "+want, lines[len(lines)-1], "最後の行が verdict")
+}
+
+func Test_run_verdictLine(t *testing.T) {
+	t.Parallel()
+
+	mismatch := func() *world {
+		w := okWorld()
+		w.pull = map[string]any{"state": "closed", "head": map[string]any{"sha": headSHA}, "base": map[string]any{"ref": "production"}}
+		return w
+	}
+	broken := func() *world {
+		w := okWorld()
+		w.broken["/pulls/"] = true
+		return w
+	}
+	check := []string{"check", "--pr", strconv.Itoa(testPR), "--head", headSHA}
+	for name, c := range map[string]struct {
+		args []string
+		env  map[string]string
+		w    *world
+		code int
+		want string
+	}{
+		"check で受け付ける":               {check, nil, okWorld(), 0, "accept"},
+		"check で pr mismatch":        {check, nil, mismatch(), 1, "stop"},
+		"check で Pull Request を読めない": {check, nil, broken(), 2, "error"},
+		"subcommand が無い":             {nil, nil, okWorld(), 2, "error"},
+		"GH_TOKEN が無い":               {[]string{"gate"}, map[string]string{"GH_TOKEN": ""}, okWorld(), 2, "error"},
+		"BASE_REF が先行を持たない":          {[]string{"gate"}, map[string]string{"BASE_REF": "staging"}, okWorld(), 2, "error"},
+	} {
+		t.Run(name+"でも、最後の行がちょうど1つの verdict", func(t *testing.T) {
+			t.Parallel()
+			dir := writeDecl(t)
+			env := gateEnv(dir)
+			for k, v := range c.env {
+				env[k] = v
+			}
+			var out bytes.Buffer
+			assert.Equal(t, c.code, run(c.args, getenvOf(env), c.w, testRoot, dir, &out))
+			assertSoleVerdict(t, out.String(), c.want)
+			if c.w.pull["state"] == "closed" {
+				assertLineOnce(t, out.String(), "promotion-order: pr mismatch")
+			}
+		})
+	}
 }
 
 func Test_verdict(t *testing.T) {
@@ -149,7 +224,7 @@ func Test_dispatch(t *testing.T) {
 		var out bytes.Buffer
 		err := dispatch([]string{"check", "--pr", strconv.Itoa(testPR), "--head", headSHA}, getenvOf(gateEnv(dir)), okWorld(), testRoot, dir, &out)
 		require.NoError(t, err)
-		assert.Contains(t, out.String(), "promotion-order: develop ok\n")
+		assertLineOnce(t, out.String(), "promotion-order: develop ok")
 	})
 }
 
@@ -231,7 +306,7 @@ func Test_runCheck(t *testing.T) {
 		dir := writeDecl(t)
 		var out bytes.Buffer
 		require.NoError(t, runCheck(okWorld().api(), readDecl(t, dir), dir, args, &out))
-		assert.Contains(t, out.String(), "promotion-order: develop ok\n")
+		assertLineOnce(t, out.String(), "promotion-order: develop ok")
 	})
 
 	t.Run("先行が失敗で終わっていれば、行に failed を出して受け付けない", func(t *testing.T) {
@@ -242,8 +317,8 @@ func Test_runCheck(t *testing.T) {
 		var out bytes.Buffer
 		err := runCheck(w.api(), readDecl(t, dir), dir, args, &out)
 		require.ErrorIs(t, err, errOrder)
-		assert.Contains(t, out.String(), "promotion-order: develop failed\n")
-		assert.Contains(t, out.String(), "promotion-order: staging failed\n")
+		assertLineOnce(t, out.String(), "promotion-order: develop failed")
+		assertLineOnce(t, out.String(), "promotion-order: staging failed")
 	})
 
 	for name, pull := range map[string]map[string]any{

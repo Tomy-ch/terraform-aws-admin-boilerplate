@@ -522,6 +522,13 @@ func Test_validateAfter(t *testing.T) {
 		assert.Equal(t, []string{"develop"}, d.After)
 	})
 
+	t.Run("ほかの項目が有効でも、after が明示の null なら Read が拒む", func(t *testing.T) {
+		t.Parallel()
+		body := `{"deploy": [{"branch": "develop", "env": "dev", "from": ["release/"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true, "after": null}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`
+		_, err := Read(writeFile(t, body))
+		require.ErrorIs(t, err, ErrDeclaration)
+	})
+
 	t.Run("Read は after の規則の違反を拒む", func(t *testing.T) {
 		t.Parallel()
 		body := `{"deploy": [{"branch": "develop", "env": "dev", "from": ["release/"], "after": ["production"]}, {"branch": "production", "env": "prd", "from": ["release/"], "release_base": true}], "lines": {"release": "release/", "hotfix": "hotfix/"}, "line_version": "v<major>.<minor>.<patch>", "revert": "revert/"}`

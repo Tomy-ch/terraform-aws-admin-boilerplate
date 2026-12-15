@@ -87,6 +87,8 @@ type world struct {
 	// runReads は apply の run の一覧を読んだ回数、onRuns はそのたびに（数えた後で）呼ぶ。
 	runReads int
 	onRuns   func(w *world)
+	// rowHead は、n 回目の run の一覧の行の head_sha を差し替える（問いと合わない応答を作る）。
+	rowHead map[int]string
 	// history は、一覧から外れた過去の attempt（"<branch>/<sha>" → run）。その attempt の job は読める。
 	history map[string][]run1
 	pull    map[string]any
@@ -188,8 +190,12 @@ func (w *world) route(path string, q url.Values) (any, error) {
 				w.onRuns(w)
 			}
 		}()
+		rowSHA := sha
+		if h, ok := w.rowHead[w.runReads]; ok {
+			rowSHA = h
+		}
 		for _, r := range w.applies[branch+"/"+sha] {
-			rows = append(rows, map[string]any{"id": r.id, "run_attempt": r.attempt, "head_sha": sha, "head_branch": branch, "event": "push", "path": ".github/workflows/" + wf, "status": r.status})
+			rows = append(rows, map[string]any{"id": r.id, "run_attempt": r.attempt, "head_sha": rowSHA, "head_branch": branch, "event": "push", "path": ".github/workflows/" + wf, "status": r.status})
 		}
 		return map[string]any{"total_count": len(rows), "workflow_runs": rows}, nil
 	case strings.HasPrefix(path, "/actions/runs/") && strings.HasSuffix(path, "/jobs"):

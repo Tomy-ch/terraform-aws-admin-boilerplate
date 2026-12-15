@@ -415,6 +415,11 @@ func Test_validatePromotionOrder(t *testing.T) {
 		"staging を外した after は拒む":                 {full([]string{"develop"}), true},
 		"admin へ差し替えた after は拒む":                 {full([]string{"develop", "admin"}), true},
 		"余分な先行を足した after は拒む":                    {full([]string{"develop", "staging", "admin"}), true},
+		"先行は env から引く（ブランチの名前に依らない）": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
+			{Branch: "prod", Env: "prd", From: rel, ReleaseBase: true, After: []string{"qa", "dv"}},
+			{Branch: "qa", Env: "stg", From: rel},
+			{Branch: "dv", Env: "dev", From: rel},
+		}}, false},
 		"release_base が env を持たなければ見ない": {branchdecl.Branches{Deploy: []branchdecl.DeployBranch{
 			{Branch: "production", ReleaseBase: true},
 		}}, false},
