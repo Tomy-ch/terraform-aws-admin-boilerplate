@@ -464,7 +464,8 @@ fixture（`scripts/lib/sandboxfixture`）の両方に対して動く。
   Pull Request の merge でだけ進むので、起動する workflow はレビューを経た定義である。concurrency の group は
   sandbox の apply と分ける
 
-`make oidc-job-lint` が apply の job と照合の job の形と、sandbox の root の網羅（apply 1、lock の解除 1、Pull Request の plan 0、
+`make oidc-job-lint` が apply の job と照合の job の形（apply の job の前提の検査の job が、照合器と判定器の宣言
+`requiredchecks.SandboxGateJobs` とちょうど同じで、表示の名前を持たないことを含む）と、sandbox の root の網羅（apply 1、lock の解除 1、Pull Request の plan 0、
 drift 0、lock を残す job 0）と、lock の解除の job だけが `deploy-env-branches` の environment を使うことを見る。`make required-check-lint` が判定の job の形を
 見る（「直接 required とする context は必ず報告される」）。
 
