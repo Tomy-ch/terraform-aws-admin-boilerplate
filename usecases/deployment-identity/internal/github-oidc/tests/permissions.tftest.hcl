@@ -1110,7 +1110,7 @@ run "policies" {
     error_message = "管理アカウントの workload の2つ目の読み取りの policy の名前か文が違います。"
   }
 
-  # account-baseline の管理（決定13・17）。admin の password policy は organization-baseline が持つので含めない（決定5）。
+  # account-baseline と finops の管理（決定13・17）。admin の password policy は organization-baseline が持つので含めない（決定5）。
   assert {
     condition = jsondecode(aws_iam_policy.workload_2.policy).Statement == [
       {
@@ -1166,8 +1166,22 @@ run "policies" {
       { Sid = "EnableEbsEncryptionByDefault", Effect = "Allow", Action = "ec2:EnableEbsEncryptionByDefault", Resource = "*", Condition = { StringEquals = { "ec2:Region" = ["ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"] } } },
       { Sid = "ModifyVpcBlockPublicAccess", Effect = "Allow", Action = "ec2:ModifyVpcBlockPublicAccessOptions", Resource = "*", Condition = { StringEquals = { "ec2:Region" = ["ap-northeast-1", "ap-northeast-2", "ap-northeast-3", "ap-south-1", "ap-southeast-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"] } } },
       { Sid = "PutEmrBlockPublicAccess", Effect = "Allow", Action = "elasticmapreduce:PutBlockPublicAccessConfiguration", Resource = "*" },
+      {
+        Sid      = "ManageWorkloadBudgets"
+        Effect   = "Allow"
+        Action   = "budgets:ModifyBudget"
+        Resource = "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"
+      },
+      { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+      { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+      {
+        Sid      = "ManageAnomalyDetection"
+        Effect   = "Allow"
+        Action   = ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"]
+        Resource = ["arn:aws:ce::123456789012:anomalymonitor/*", "arn:aws:ce::123456789012:anomalysubscription/*"]
+      },
     ]
-    error_message = "apply の role の account-baseline の管理の policy が、決めた Action・Resource・条件の文になっていません。"
+    error_message = "apply の role の account-baseline と finops の管理の policy が、決めた Action・Resource・条件の文になっていません。"
   }
 
   assert {
@@ -1293,20 +1307,6 @@ run "policies" {
           Action    = "iam:CreateServiceLinkedRole"
           Resource  = "arn:aws:iam::123456789012:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot"
           Condition = { StringEquals = { "iam:AWSServiceName" = "management.chatbot.amazonaws.com" } }
-        },
-        {
-          Sid      = "ManageWorkloadBudgets"
-          Effect   = "Allow"
-          Action   = "budgets:ModifyBudget"
-          Resource = "arn:aws:budgets::123456789012:budget/tabp-admin-monthly-cost"
-        },
-        { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
-        { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
-        {
-          Sid      = "ManageAnomalyDetection"
-          Effect   = "Allow"
-          Action   = ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"]
-          Resource = ["arn:aws:ce::123456789012:anomalymonitor/*", "arn:aws:ce::123456789012:anomalysubscription/*"]
         },
       ],
     )
@@ -1979,9 +1979,9 @@ run "policies" {
       [for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s.Sid if s.Resource == "*"],
       [for s in jsondecode(aws_iam_policy.workload_3.policy).Statement : s.Sid if s.Resource == "*"],
       ] == [
-      ["CreateWorkloadKeys", "CreateChatConfigurations", "CreateAnomalyMonitors", "CreateAnomalySubscriptions"],
+      ["CreateWorkloadKeys", "CreateChatConfigurations"],
       ["DescribeChatConfigurations", "ReadAccountPublicAccessBlock", "ReadPasswordPolicy", "ReadDeliveryChannels", "ReadRetentionConfigurations", "ReadEbsEncryptionByDefault", "DescribeRegions", "ReadVpcBlockPublicAccess", "ReadDefaultVpcs", "ReadEmrBlockPublicAccess"],
-      ["PutAccountPublicAccessBlock", "PutDeliveryChannels", "PutRetentionConfigurations", "EnableEbsEncryptionByDefault", "ModifyVpcBlockPublicAccess", "PutEmrBlockPublicAccess"],
+      ["PutAccountPublicAccessBlock", "PutDeliveryChannels", "PutRetentionConfigurations", "EnableEbsEncryptionByDefault", "ModifyVpcBlockPublicAccess", "PutEmrBlockPublicAccess", "CreateAnomalyMonitors", "CreateAnomalySubscriptions"],
       ["DescribeLogGroups", "DescribeLogResourcePolicies"],
       ["PutLogResourcePolicies", "DeleteLogResourcePolicies"],
     ]
@@ -4325,7 +4325,7 @@ run "role_arns_follow_data_sources" {
   assert {
     condition = [
       one([for s in jsondecode(aws_iam_policy.workload_read.policy).Statement : s.Resource if s.Sid == "ReadWorkloadBudgets"]),
-      one([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s.Resource if s.Sid == "ManageWorkloadBudgets"]),
+      one([for s in jsondecode(aws_iam_policy.workload_2.policy).Statement : s.Resource if s.Sid == "ManageWorkloadBudgets"]),
     ] == [for _ in range(2) : "arn:aws-us-gov:budgets::210987654321:budget/t4bp-dev-monthly-cost"]
     error_message = "予算の読み取りと管理の Resource が、partition・アカウント・name_prefix から組まれていません。"
   }
@@ -4333,7 +4333,7 @@ run "role_arns_follow_data_sources" {
   assert {
     condition = [
       one([for s in jsondecode(aws_iam_policy.workload_read.policy).Statement : s.Resource if s.Sid == "ReadAnomalyDetection"]),
-      one([for s in jsondecode(aws_iam_policy.workload.policy).Statement : s.Resource if s.Sid == "ManageAnomalyDetection"]),
+      one([for s in jsondecode(aws_iam_policy.workload_2.policy).Statement : s.Resource if s.Sid == "ManageAnomalyDetection"]),
       one([for s in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : s.Resource if(s.Effect == "Deny" && contains(flatten([try(s.Action, [])]), "ce:UntagResource"))]),
     ] == [for _ in range(3) : ["arn:aws-us-gov:ce::210987654321:anomalymonitor/*", "arn:aws-us-gov:ce::210987654321:anomalysubscription/*"]]
     error_message = "anomaly monitor と subscription の読み取り・管理・Deny の Resource が、partition・アカウントから組まれていません。"
@@ -4366,8 +4366,8 @@ run "role_arns_follow_data_sources" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_2.policy).Statement : st.Sid] == ["PutAlternateContact", "CreateConfigServiceLinkedRole", "CreateAnalyzerServiceLinkedRole", "PassConfigServiceLinkedRole", "PutAccountPublicAccessBlock"]
-    error_message = "集合を持たない partition の workload-2 が、アカウントに1つの設定の文だけになっていません（空の policy を作らない）。"
+    condition     = [for st in jsondecode(aws_iam_policy.workload_2.policy).Statement : st.Sid] == ["PutAlternateContact", "CreateConfigServiceLinkedRole", "CreateAnalyzerServiceLinkedRole", "PassConfigServiceLinkedRole", "PutAccountPublicAccessBlock", "ManageWorkloadBudgets", "CreateAnomalyMonitors", "CreateAnomalySubscriptions", "ManageAnomalyDetection"]
+    error_message = "集合を持たない partition の workload-2 が、アカウントに1つの設定の文と finops の文だけになっていません。"
   }
 
   # log-archive の鍵の DescribeKey は、入力のアカウントと provider の partition・region の key/* と、project から組んだ alias の名前を追う。
@@ -8973,10 +8973,10 @@ run "baseline_arns_follow_data_sources" {
     error_message = "plan か apply の role で、Config と registry のスキャンの設定の Action の Deny が使うリージョン（eu-west-1 と us-east-1）の外を、ほかの Action の Deny が集合の外を拒む形になっていません。"
   }
 
-  # workload-2 は account-baseline の文だけを持つ。アカウントに1つの設定の文の外に足した文は、Deny に入らなければ落ちる。
+  # workload-2 の account-baseline の文のうち、アカウントに1つの設定の文の外に足した文は、Deny に入らなければ落ちる。finops の文は global の Action なので除く。
   assert {
     condition = length(setsubtract(
-      toset(flatten([for st in jsondecode(aws_iam_policy.workload_2.policy).Statement : st.Action if !contains(["PutAlternateContact", "CreateConfigServiceLinkedRole", "CreateAnalyzerServiceLinkedRole", "PassConfigServiceLinkedRole", "PutAccountPublicAccessBlock", "UpdatePasswordPolicy"], st.Sid)])),
+      toset(flatten([for st in jsondecode(aws_iam_policy.workload_2.policy).Statement : st.Action if !contains(["PutAlternateContact", "CreateConfigServiceLinkedRole", "CreateAnalyzerServiceLinkedRole", "PassConfigServiceLinkedRole", "PutAccountPublicAccessBlock", "UpdatePasswordPolicy", "ManageWorkloadBudgets", "CreateAnomalyMonitors", "CreateAnomalySubscriptions", "ManageAnomalyDetection"], st.Sid)])),
       toset(flatten([for st in [for x in jsondecode(aws_iam_role_policy.this["apply"].policy).Statement : x if contains(keys(x), "Sid")] : st.Action if contains(["DenyBaselineOutsideRegions", "DenyBaselineOutsideUsedRegions"], st.Sid)])),
     )) == 0
     error_message = "workload-2 のリージョンごとの文の Action に、DenyBaselineOutsideRegions にも DenyBaselineOutsideUsedRegions にも無いものがあります。"
@@ -9028,8 +9028,8 @@ run "baseline_partition_unsupported_member" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_2.policy).Statement : st.Sid] == ["PutAlternateContact", "CreateConfigServiceLinkedRole", "CreateAnalyzerServiceLinkedRole", "PassConfigServiceLinkedRole", "PutAccountPublicAccessBlock", "UpdatePasswordPolicy"]
-    error_message = "集合を持たない partition のメンバーの workload-2 が、アカウントに1つの設定の文（password policy の更新を含む）だけになっていません。"
+    condition     = [for st in jsondecode(aws_iam_policy.workload_2.policy).Statement : st.Sid] == ["PutAlternateContact", "CreateConfigServiceLinkedRole", "CreateAnalyzerServiceLinkedRole", "PassConfigServiceLinkedRole", "PutAccountPublicAccessBlock", "UpdatePasswordPolicy", "ManageWorkloadBudgets", "CreateAnomalyMonitors", "CreateAnomalySubscriptions", "ManageAnomalyDetection"]
+    error_message = "集合を持たない partition のメンバーの workload-2 が、アカウントに1つの設定の文（password policy の更新を含む）と finops の文だけになっていません。"
   }
 
   assert {
