@@ -43,13 +43,17 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
 const (
 	commandTimeout = 60 * time.Second
+	// stderrLimit は、失敗の文に載せる git の stderr の上限のバイト数。
+	stderrLimit = 2048
 	// runsPerPage は、最後に成功した apply を探す run の数。1ページだけを読み、見つからなければ用意しない。
 	runsPerPage = 100
 	// workflowsDir の下を変える commit は、GITHUB_TOKEN では push できない（workflows の権限を持てない）。
@@ -75,9 +79,11 @@ var skipKinds = []string{"prepare", "lock", "upload", "applied"}
 var jobResults = []string{"success", "failure", "cancelled", "skipped"}
 
 var (
-	shaPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	jobPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	shaPattern = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	// ghStatusPattern は、gh api が失敗の行の末尾に書く HTTP の状態。
+	ghStatusPattern = regexp.MustCompile(`\(HTTP ([0-9]{3})\)`)
+	repoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	jobPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 	errUsage          = xerrors.New("❌ usage: apply-revert plan -repo <r> -line <b> -default <b> -head <sha> -run <id> -results \"<job>=<result>:<outcome>:<failure> ...\" -workflow <f> -branches <file> -server <url> -output <file>（-branches のほかは環境変数 GITHUB_REPOSITORY・GITHUB_REF_NAME・DEFAULT_BRANCH・GITHUB_SHA・GITHUB_RUN_ID・APPLY_REVERT_RESULTS・APPLY_REVERT_WORKFLOW・GITHUB_SERVER_URL・GITHUB_OUTPUT でもよい）")
 	errNoOutcome      = xerrors.New("❌ apply の step の結果を受け取れません。apply の job の outputs が渡っていません")
@@ -630,9 +636,45 @@ func output(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, name, args...).Output() //nolint:gosec // 引数はこのファイルで組み立てた固定の形
-	if err != nil {
-		return "", xerrors.Wrap(err, name+" "+strings.Join(args, " "))
+	return commandOutput(exec.CommandContext(ctx, name, args...)) //nolint:gosec // 引数はこのファイルで組み立てた固定の形
+}
+
+// commandOutput は、cmd を走らせて標準出力を返します。失敗の文には stderrDetail が stderr から取ったものを載せ、
+// 失敗そのもの（*exec.ExitError）を cause に残す。
+func commandOutput(cmd *exec.Cmd) (string, error) {
+	out, err := cmd.Output()
+	if err == nil {
+		return string(out), nil
 	}
-	return string(out), nil
+	call := strings.Join(cmd.Args, " ")
+	var exit *exec.ExitError
+	if xerrors.As(err, &exit) {
+		if detail := stderrDetail(cmd.Args[0], exit.Stderr); detail != "" {
+			call += "（" + detail + "）"
+		}
+	}
+	return "", xerrors.Wrap(err, call)
+}
+
+// stderrDetail は、失敗したコマンドの stderr のうち、公開の run のログへ出してよいものを1行で返します。gh は
+// API の応答の文を stderr へ書くので、HTTP の状態を publicdiag の文法に通して出すだけにする（ADR-0602 決定13）。
+// git は、改行を「 / 」へ寄せた末尾の stderrLimit バイトを出す —— 行頭の `::` が workflow のコマンドとして読まれない。
+func stderrDetail(name string, stderr []byte) string {
+	if name == "gh" {
+		m := ghStatusPattern.FindSubmatch(stderr)
+		if m == nil {
+			return ""
+		}
+		line, _ := publicdiag.Format(publicdiag.Field{Name: "status", Value: string(m[1])})
+		return line
+	}
+	text := strings.Join(strings.Fields(strings.ReplaceAll(strings.TrimSpace(string(stderr)), "\n", " / ")), " ")
+	if len(text) <= stderrLimit {
+		return text
+	}
+	i := len(text) - stderrLimit
+	for i < len(text) && !utf8.RuneStart(text[i]) {
+		i++
+	}
+	return "…" + text[i:]
 }
