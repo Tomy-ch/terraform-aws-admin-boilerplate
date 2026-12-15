@@ -18,8 +18,9 @@
 //     （agenttoml.go・codexdecl.go）
 //  8. Codex のスキルの SKILL.md の front matter と agents/openai.yaml の interface（codexdecl.go）
 //
-// 3 は**先頭セグメントがリポジトリ直下に実在するものだけ**を対象にします。まだ無い領域を
-// 名指しした記述はずれではなく予告であり、その領域が作られた日に検査が自動で始まります。
+// 3 は**先頭セグメントが、リポジトリ直下か、参照元の隣か、参照元が属するスキルのディレクトリに
+// 実在するものだけ**を対象にします。まだ無い領域を名指しした記述はずれではなく予告であり、
+// その領域が作られた日に検査が自動で始まります。
 //
 // 例示と参照はフェンスの位置で分けます（lib/mdscan）。フェンスの外の inline code span は
 // 実在するものを名指しする、という契約です。**行単位で検査を黙らせる口は持ちません** ——
@@ -227,7 +228,7 @@ func checkTree(root string, t tree, skills, roots map[string]bool, targets targe
 		return nil, 0, 0, err
 	}
 
-	e := env{root: root, roots: roots, targets: targets, skills: skills, skillRef: t.skillRef, sections: sections, headings: map[string][]string{}, spans: codeSpans}
+	e := env{root: root, skillsDir: t.skillsDir, roots: roots, targets: targets, skills: skills, skillRef: t.skillRef, sections: sections, headings: map[string][]string{}, spans: codeSpans}
 	var findings []lintreport.Finding
 	refs := 0
 	for _, doc := range docs {
@@ -252,11 +253,12 @@ func checkTree(root string, t tree, skills, roots map[string]bool, targets targe
 }
 
 type env struct {
-	root     string
-	roots    map[string]bool
-	targets  targetSet
-	skills   map[string]bool
-	skillRef *regexp.Regexp
+	root      string
+	skillsDir string
+	roots     map[string]bool
+	targets   targetSet
+	skills    map[string]bool
+	skillRef  *regexp.Regexp
 	// sections は、番号付きの節を1つ以上宣言するスキルごとの節の番号です。無いスキルは持ちません。
 	sections map[string]map[int]bool
 	// headings は、見出しを読んだ文書の見出し行です。同じ文書を何度も読まないために持ちます。
@@ -274,6 +276,7 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 	var findings []lintreport.Finding
 	refs := 0
 	dir := filepath.Dir(doc)
+	home := skillDir(e.skillsDir, doc)
 	finding := func(line int, msg string) {
 		findings = append(findings, lintreport.Finding{File: doc, Line: line, Message: msg})
 	}
@@ -325,25 +328,53 @@ func checkDoc(doc string, content []byte, e env) ([]lintreport.Finding, int, err
 					finding(line.Number, "存在しない見出しを参照しています: `"+file+"` の `"+span+"`")
 				}
 			default:
-				path, ok := asRepoPath(span, e.roots, dir, e.root)
+				base := dir
+				path, ok := asRepoPath(span, e.roots, base, e.root)
+				if !ok && home != "" && home != dir && headOnlyIn(span, e.roots, e.root, dir, home) {
+					base = home
+					path, ok = asRepoPath(span, e.roots, base, e.root)
+				}
 				if !ok {
 					continue
 				}
 				refs++
-				exists := pathExists(e.root, dir, path)
+				exists := pathExists(e.root, base, path)
 				if !exists {
 					finding(line.Number, "存在しないパスを参照しています: `"+span+"`")
 				}
 				if strings.HasSuffix(path, skillDoc) {
 					paired, pairedFile = true, ""
 					if exists {
-						pairedFile = docFile(e.root, dir, path)
+						pairedFile = docFile(e.root, base, path)
 					}
 				}
 			}
 		}
 	}
 	return findings, refs, nil
+}
+
+// skillDir は、doc が属するスキルのディレクトリ（skillsDir/<名前>）を返します。無ければ空。
+func skillDir(skillsDir, doc string) string {
+	if skillsDir == "" {
+		return ""
+	}
+	rel, ok := strings.CutPrefix(doc, skillsDir+"/")
+	if !ok {
+		return ""
+	}
+	name, rest, ok := strings.Cut(rel, "/")
+	if !ok || name == "" || rest == "" {
+		return ""
+	}
+	return skillsDir + "/" + name
+}
+
+// headOnlyIn は、span の先頭セグメントが home にだけ在るかを返します。asRepoPath は隣で解決したパッケージの
+// シンボルも外すので、それを home から判定し直すと、存在しないパスとして誤って違反にする。
+func headOnlyIn(span string, roots map[string]bool, root, dir, home string) bool {
+	head, _, _ := strings.Cut(strings.TrimPrefix(strings.TrimSpace(span), "./"), "/")
+	return !roots[head] && !existsIn(filepath.Join(root, dir), head) && existsIn(filepath.Join(root, home), head)
 }
 
 // docFile は、実在を確かめた `.md` のパスを root からの相対パスへ解決します。glob・プレースホルダ・
