@@ -67,7 +67,7 @@ Do NOT use this skill for:
   install script *is* the attack for npm, so read the registry tarball directly, never
   `npm install`; if a resolve is unavoidable add `--ignore-scripts --dry-run`. Never `docker run` a
   quarantined image, never execute a downloaded binary, never `go build` / `go generate` a candidate
-  module you are about to accuse. 署名の検証には `gpgv` を使ってよい。
+  module you are about to accuse. 署名とチェックサムの検証には `gpgv` と `shasum` を使ってよい（配布物は実行しない）。
 - **Work outside the repo tree.** Extract artifacts into the session scratchpad (or `tmp/`), never
   into the working tree, so nothing you fetched can be committed by accident.
 - **Cite or drop.** Every axis score carries the command and the observation it rests on. An

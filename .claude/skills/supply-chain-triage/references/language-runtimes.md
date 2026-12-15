@@ -10,7 +10,7 @@ What sets runtimes apart from modules and packages:
 
 - **The artifact is a prebuilt toolchain that runs everything else.** A compromised runtime does not
   need an install hook; it is the compiler and the interpreter. The baseline is therefore always
-  the version in `mise.toml`, and the move is usually a patch release on the same minor line.
+  the version the caller keeps, and the move is usually a patch release on the same minor line.
 - **The publisher is a project, not an account.** Releases are cut by a small, named release team on
   a fixed cadence. A release outside that team or that cadence is the P finding.
 - **A missing publish time is not a window question.** If `tool-cooldown` could not read the
@@ -26,9 +26,18 @@ Set up:
 ```sh
 RT=<go|node>
 CAND=<candidate>       # e.g. 1.27.5 / 26.14.0
-BASE=<baseline>        # the version in mise.toml
-WORK="$SCRATCH/rt-$RT-$CAND"; mkdir -p "$WORK"; cd "$WORK"
+BASE=<baseline>        # see below — never read it from a mise.toml that already carries CAND
+WORK="$SCRATCH/rt-$RT-$CAND"; mkdir -p "$WORK"
+git show "<base-ref>:mise.toml" | grep -nE "^\"?(core:)?$RT\"? *="   # from the repository root
 ```
+
+The baseline is the pin before the move: the `mise.toml` on the working branch when
+`make tool-cooldown-candidate` held the candidate (it runs before the edit), or the `mise.toml` at the
+base revision when the pull request's `make tool-cooldown-gate` held it. If the base has no
+declaration for the runtime, there is no baseline, and D is `?`.
+
+Read the diff from a local clone of the source, not the API's compare view, which truncates. The
+clones are partial and read only; nothing in them is built or run.
 
 ## Go
 
@@ -49,17 +58,21 @@ gh api "repos/golang/go/commits/go$BASE" -q '{author: .commit.author.name, commi
 ### Axis A — artifact versus source
 
 ```sh
-curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq --arg v "go$CAND" '.[] | select(.version == $v) | .files[] | {filename, sha256}' | head -40
-curl -fsS "https://sum.golang.org/lookup/golang.org/toolchain@v0.0.1-go$CAND.linux-amd64"
-gh api "repos/golang/go/git/ref/tags/go$CAND" -q .object.sha
+FILE="go$CAND.$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/').tar.gz"   # what mise fetches on this host
+curl -fsSL 'https://go.dev/dl/?mode=json&include=all' | jq -r --arg f "$FILE" '.[].files[] | select(.filename == $f) | .sha256' > want.sha256
+curl -fsSLo "$WORK/$FILE" "https://dl.google.com/go/$FILE"
+shasum -a 256 "$WORK/$FILE"; cat want.sha256
+curl -fsS "https://sum.golang.org/lookup/golang.org/toolchain@v0.0.1-go$CAND.$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/amd64/;s/aarch64/arm64/')"
 gh api "repos/golang/go/compare/release-branch.go${CAND%.*}...go$CAND" -q '.status, .behind_by'
 ```
 
-- The `sha256` in the go.dev list comes from the same origin as the download. It proves integrity in
-  transit, not provenance. Do not score A on it alone.
+- The downloaded archive must hash to the go.dev list's `sha256`. That list comes from the same
+  origin as the download, so a match proves the bytes mise would install are the bytes Google
+  lists, not where they came from. Do not score A on it alone.
 - The toolchain distributed through the module proxy (`golang.org/toolchain`) is recorded in
-  `sum.golang.org`, which proves those zips were not swapped after publication — the same narrow
-  claim as for modules (`references/go-modules.md` Axis A).
+  `sum.golang.org`, which proves that zip was not swapped after publication — the same narrow claim
+  as for modules (`references/go-modules.md` Axis A). It is a different package of the same
+  release, not the archive above.
 - The tag must point at a commit on `release-branch.goX.Y`: the compare status is `behind` or
   `identical`. `diverged` or `ahead` means the tag is off the branch, which is a `3`.
 - Go's toolchains are built reproducibly, but verifying that means rebuilding, which this skill
@@ -68,10 +81,15 @@ gh api "repos/golang/go/compare/release-branch.go${CAND%.*}...go$CAND" -q '.stat
 ### Axis D — what actually changed
 
 ```sh
-gh api "repos/golang/go/compare/go$BASE...go$CAND" -q '.commits[] | .commit.message | split("\n")[0]' | head -60
-gh api "repos/golang/go/compare/go$BASE...go$CAND" -q '.files[] | .filename' | head -80
+git clone -q --filter=blob:none --no-checkout --single-branch -b "release-branch.go${CAND%.*}" https://go.googlesource.com/go "$WORK/go"
+cd "$WORK/go"
+git log --oneline "go$BASE..go$CAND"
+git diff --stat "go$BASE" "go$CAND" | tail -5
+git diff "go$BASE" "go$CAND" -- . ':(exclude)src/vendor' ':(exclude)src/cmd/vendor' > "$WORK/go.diff"; wc -l "$WORK/go.diff"
 ```
 
+- Read `go.diff` in full; it is the evidence D is scored on. A diff too large to read is `?`, not `0`.
+  Search it for the compromise signatures in `SKILL.md` as well.
 - A minor release is a list of cherry-picks, each `[release-branch.goX.Y]` with a `Fixes #N`/
   `Updates #N` line. Match them against the release page's line for the candidate and its milestone
   (`https://github.com/golang/go/issues?q=milestone:Go$CAND`). A commit with no issue, or a change
@@ -84,7 +102,7 @@ A minor release adds no dependencies. Check that `src/go.mod` / `src/cmd/go.mod`
 vendored `golang.org/x/*` bumps the notes name:
 
 ```sh
-gh api "repos/golang/go/compare/go$BASE...go$CAND" -q '.files[] | select(.filename | test("go\\.(mod|sum)$|/vendor/")) | .filename'
+git diff --stat "go$BASE" "go$CAND" -- 'src/go.mod' 'src/cmd/go.mod' 'src/vendor' 'src/cmd/vendor'
 ```
 
 ## Node
@@ -92,25 +110,29 @@ gh api "repos/golang/go/compare/go$BASE...go$CAND" -q '.files[] | select(.filena
 ### Axis P — publisher
 
 ```sh
-gh api "repos/nodejs/node/releases/tags/v$CAND" -q '{author: .author.login, published_at, target: .target_commitish}'
-gh api "repos/nodejs/node/releases/tags/v$BASE" -q '{author: .author.login}'
-curl -fsSL https://raw.githubusercontent.com/nodejs/node/main/README.md | sed -n '/^### Release keys/,/^### /p' | head -40
+gh api "repos/nodejs/node/releases/tags/v$CAND" -q '{author: .author.login, published_at}'
+gh api "repos/nodejs/node/releases?per_page=100" -q '.[] | select(.tag_name | startswith("v'"${CAND%%.*}"'.")) | .author.login' | sort | uniq -c
 ```
 
-- The Release author must be one of the releasers listed under *Release keys* in the README. A name
-  outside that list is a `3`.
+- The Release author should be one who has cut earlier releases on the same major line. A login that
+  has never cut one is the finding; read A before scoring it, because the signing key is what ties a
+  person to the release team. If the earlier releases cannot be listed, P is `?`.
 
 ### Axis A — artifact versus source
 
 ```sh
+FILE="node-v$CAND-$(uname -s | tr A-Z a-z)-$(uname -m | sed 's/x86_64/x64/;s/aarch64/arm64/').tar.gz"   # what mise fetches on this host
 curl -fsSLo "$WORK/pubring.kbx" https://github.com/nodejs/release-keys/raw/HEAD/gpg/pubring.kbx
 curl -fsSLo "$WORK/SHASUMS256.txt.asc" "https://nodejs.org/dist/v$CAND/SHASUMS256.txt.asc"
+curl -fsSLo "$WORK/$FILE" "https://nodejs.org/dist/v$CAND/$FILE"
 gpgv --keyring="$WORK/pubring.kbx" --output "$WORK/SHASUMS256.txt" < "$WORK/SHASUMS256.txt.asc"
+cd "$WORK" && grep " $FILE\$" SHASUMS256.txt | shasum -a 256 -c -
 ```
 
 - `SHASUMS256.txt.asc` is signed by a releaser's key. A good signature from a key in the
-  `nodejs/release-keys` keyring ties the checksums to the release team; record which key signed. A
-  bad signature, or a signer outside the keyring, is a `3`. If `gpgv` is not on PATH, A is `?`.
+  `nodejs/release-keys` keyring, plus the archive matching its line, ties the bytes mise would
+  install to the release team; record which key signed. A bad signature, a signer outside the
+  keyring, or a mismatched archive is a `3`. If `gpgv` is not on PATH, A is `?`.
 - The signature ties the artifact to the release team, not to a source commit. Check that the tag
   points at a commit on the `vN.x` release line as well:
   `gh api "repos/nodejs/node/compare/v${CAND%%.*}.x...v$CAND" -q .status` is `behind` or `identical`.
@@ -118,11 +140,18 @@ gpgv --keyring="$WORK/pubring.kbx" --output "$WORK/SHASUMS256.txt" < "$WORK/SHAS
 ### Axis D — what actually changed
 
 ```sh
-gh api "repos/nodejs/node/compare/v$BASE...v$CAND" -q '.commits | length'
-gh api "repos/nodejs/node/releases/tags/v$CAND" -q .body | head -120
-gh api "repos/nodejs/node/compare/v$BASE...v$CAND" -q '.files[] | .filename' | grep -E '^(deps/|tools/|\.github/)' | head -40
+git clone -q --filter=blob:none --no-checkout --single-branch -b "v${CAND%%.*}.x" https://github.com/nodejs/node "$WORK/node"
+cd "$WORK/node"
+gh api "repos/nodejs/node/releases/tags/v$CAND" -q .body > "$WORK/notes.md"
+git log --oneline "v$BASE..v$CAND"
+git diff --stat "v$BASE" "v$CAND" | tail -5
+git diff "v$BASE" "v$CAND" -- . ':(exclude)deps' ':(exclude)test' ':(exclude)doc' > "$WORK/node.diff"; wc -l "$WORK/node.diff"
+git diff --stat "v$BASE" "v$CAND" -- deps tools .github
 ```
 
+- Read `node.diff` and `notes.md` in full. A diff too large to read is `?`, not `0`. Vendored
+  `deps/` updates are read by name and version against the notes rather than line by line; read
+  the patch of any `deps/` file the notes do not name.
 - Read the release notes against the commit list. Updates under `deps/` (V8, OpenSSL, npm, undici)
   are normal; a `deps/` change the notes do not name, or a change under `tools/` touching the
   release or signing scripts, is the D finding.
