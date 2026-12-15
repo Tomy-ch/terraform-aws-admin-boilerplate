@@ -442,6 +442,12 @@ locals {
   ], local.registry_scanning_read_statements)
   baseline_read_statements       = concat(local.baseline_account_read_statements, [for s in local.baseline_regional_read_statements : s if local.baseline_supported])
   security_contact_parameter_arn = "arn:${data.aws_partition.current.partition}:ssm:${local.regional_arn_suffix}:parameter/${trimsuffix(var.name_prefix, "-${var.env}")}/account-baseline/security-contact"
+  # finops の読み取り（決定13・17）。-ci-apply-workload-read-2 が持つ。
+  finops_read_statements = [
+    # Provider は tag を付けなくても Read のたびに ListTagsForResource を呼ぶ。
+    { Sid = "ReadWorkloadBudgets", Effect = "Allow", Action = ["budgets:ListTagsForResource", "budgets:ViewBudget"], Resource = local.workload_budget_arn },
+    { Sid = "ReadAnomalyDetection", Effect = "Allow", Action = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"], Resource = local.anomaly_detection_arns },
+  ]
   workload_read_2_statements = concat(
     # 環境ごとの role の読み取りは、その環境の usecase の読み取りの policy が持つ（決定17）。
     [{ Sid = "ReadWorkloadRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = local.usecase_role_arns["ops-notification"] }],
@@ -600,9 +606,6 @@ locals {
     },
     { Sid = "DescribeChatConfigurations", Effect = "Allow", Action = "chatbot:DescribeSlackChannelConfigurations", Resource = "*" },
     { Sid = "ReadWorkloadPolicies", Effect = "Allow", Action = ["iam:GetPolicy", "iam:GetPolicyVersion"], Resource = local.ops_policy_arns },
-    # Provider は tag を付けなくても Read のたびに ListTagsForResource を呼ぶ。
-    { Sid = "ReadWorkloadBudgets", Effect = "Allow", Action = ["budgets:ListTagsForResource", "budgets:ViewBudget"], Resource = local.workload_budget_arn },
-    { Sid = "ReadAnomalyDetection", Effect = "Allow", Action = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"], Resource = local.anomaly_detection_arns },
   ], local.chatbot_slr_read_statements, local.baseline_read_statements)
 
   # usecase ごとの IAM の書き込み（決定13・14）。
@@ -917,6 +920,21 @@ locals {
   ] }
   boundary_read_document = { Version = "2012-10-17", Statement = [{ Sid = "ReadImageRegistryBoundaries", Effect = "Allow", Action = local.ci_policy_read_actions, Resource = values(local.image_registry_boundary_arns) }] }
 
+  # finops の管理（決定13・17）。-ci-apply-workload-2 が持つ。
+  finops_manage_statements = [
+    # budgets:ModifyBudget は予算と通知の作成・更新・削除を1つの Action で許す（決定13・18）。
+    { Sid = "ManageWorkloadBudgets", Effect = "Allow", Action = "budgets:ModifyBudget", Resource = local.workload_budget_arn },
+    # monitor と subscription に tag を付けないので、tag を伴う作成を拒む（決定13）。
+    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
+    {
+      Sid      = "ManageAnomalyDetection"
+      Effect   = "Allow"
+      Action   = ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"]
+      Resource = local.anomaly_detection_arns
+    },
+  ]
+
   # apply の role の workload の管理（決定13・14・18）。鍵と Topic の削除は与えない。
   workload_manage_statements = [
     {
@@ -982,17 +1000,6 @@ locals {
       Action    = "iam:CreateServiceLinkedRole"
       Resource  = local.chatbot_slr_arn
       Condition = { StringEquals = { "iam:AWSServiceName" = "management.chatbot.amazonaws.com" } }
-    },
-    # budgets:ModifyBudget は予算と通知の作成・更新・削除を1つの Action で許す（決定13・18）。
-    { Sid = "ManageWorkloadBudgets", Effect = "Allow", Action = "budgets:ModifyBudget", Resource = local.workload_budget_arn },
-    # monitor と subscription に tag を付けないので、tag を伴う作成を拒む（決定13）。
-    { Sid = "CreateAnomalyMonitors", Effect = "Allow", Action = "ce:CreateAnomalyMonitor", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
-    { Sid = "CreateAnomalySubscriptions", Effect = "Allow", Action = "ce:CreateAnomalySubscription", Resource = "*", Condition = { Null = { "aws:TagKeys" = "true" } } },
-    {
-      Sid      = "ManageAnomalyDetection"
-      Effect   = "Allow"
-      Action   = ["ce:DeleteAnomalyMonitor", "ce:DeleteAnomalySubscription", "ce:UpdateAnomalyMonitor", "ce:UpdateAnomalySubscription"]
-      Resource = local.anomaly_detection_arns
     },
   ]
 
@@ -1159,6 +1166,42 @@ locals {
   ] : s if local.identity_center]
 
   # permission set の削除は与えない（deployment-identity/ADR-0201 決定3）。
+  # 決定3 の管理アカウントの Identity Center の role への IAM の書き込み（決定7）。-apply-identity-members が持つ。
+  identity_center_iam_statements = [
+    {
+      Sid    = "ManageIdentityCenterRoles"
+      Effect = "Allow"
+      Action = [
+        "iam:CreateRole",
+        "iam:DeleteRole",
+        "iam:DeleteRolePolicy",
+        "iam:GetRole",
+        "iam:ListAttachedRolePolicies",
+        "iam:ListRolePolicies",
+        "iam:PutRolePolicy",
+        "iam:UpdateRole",
+        "iam:UpdateRoleDescription",
+      ]
+      Resource  = local.identity_center_role_arn
+      Condition = local.identity_center_via_sso
+    },
+    {
+      Sid       = "AttachIdentityCenterRolePolicies"
+      Effect    = "Allow"
+      Action    = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
+      Resource  = local.identity_center_role_arn
+      Condition = merge(local.identity_center_via_sso, { ArnEquals = { "iam:PolicyARN" = local.identity_center_managed_policy_arns } })
+    },
+    {
+      Sid       = "ManageIdentityCenterSamlProvider"
+      Effect    = "Allow"
+      Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
+      Resource  = "${local.iam_arn_prefix}:saml-provider/AWSSSO_*_DO_NOT_DELETE"
+      Condition = local.identity_center_via_sso
+    },
+    { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
+    { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
+  ]
   identity_center_manage_statements = [
     {
       Sid      = "ManageIdentityCenterInstance"
@@ -1211,39 +1254,6 @@ locals {
     },
     # 付与と inline policy の書き込みが要る、resource 型を持たない Action（Service Authorization Reference）。
     { Sid = "SsoPutPermissionsPolicy", Effect = "Allow", Action = "sso:PutPermissionsPolicy", Resource = "*" },
-    {
-      Sid    = "ManageIdentityCenterRoles"
-      Effect = "Allow"
-      Action = [
-        "iam:CreateRole",
-        "iam:DeleteRole",
-        "iam:DeleteRolePolicy",
-        "iam:GetRole",
-        "iam:ListAttachedRolePolicies",
-        "iam:ListRolePolicies",
-        "iam:PutRolePolicy",
-        "iam:UpdateRole",
-        "iam:UpdateRoleDescription",
-      ]
-      Resource  = local.identity_center_role_arn
-      Condition = local.identity_center_via_sso
-    },
-    {
-      Sid       = "AttachIdentityCenterRolePolicies"
-      Effect    = "Allow"
-      Action    = ["iam:AttachRolePolicy", "iam:DetachRolePolicy"]
-      Resource  = local.identity_center_role_arn
-      Condition = merge(local.identity_center_via_sso, { ArnEquals = { "iam:PolicyARN" = local.identity_center_managed_policy_arns } })
-    },
-    {
-      Sid       = "ManageIdentityCenterSamlProvider"
-      Effect    = "Allow"
-      Action    = ["iam:CreateSAMLProvider", "iam:GetSAMLProvider", "iam:UpdateSAMLProvider"]
-      Resource  = "${local.iam_arn_prefix}:saml-provider/AWSSSO_*_DO_NOT_DELETE"
-      Condition = local.identity_center_via_sso
-    },
-    { Sid = "IamListRoles", Effect = "Allow", Action = "iam:ListRoles", Resource = "*" },
-    { Sid = "IamListPolicies", Effect = "Allow", Action = "iam:ListPolicies", Resource = "*" },
   ]
 
   # アカウントの ID の一覧の parameter と共有の読み（repository-wide/ADR-0605）。統制の読み取りの policy に置く（決定21）。
