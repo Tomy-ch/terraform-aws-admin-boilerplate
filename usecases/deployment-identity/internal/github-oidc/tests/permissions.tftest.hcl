@@ -1227,7 +1227,6 @@ run "policies" {
             "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/tabp-admin-ops-us-east-1",
           ]
         },
-        { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"] },
         { Sid = "CreateChatConfigurations", Effect = "Allow", Action = "chatbot:CreateSlackChannelConfiguration", Resource = "*" },
         {
           Sid      = "ManageChatConfigurations"
@@ -1312,6 +1311,14 @@ run "policies" {
       ],
     )
     error_message = "apply の role の workload の policy の文書が、決定13・14・18 の管理になっていません。"
+  }
+
+  # 常駐の schedule group の中の schedule の削除は、-ci-apply-workload の長さのため -ci-apply-workload-3 に置く（決定17）。
+  assert {
+    condition = [for s in jsondecode(aws_iam_policy.workload_3.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
+      { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:ap-northeast-1:123456789012:schedule/tabp-admin-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-admin-ops-us-east-1/*"] },
+    ] && length([for p in [aws_iam_policy.workload.policy, aws_iam_policy.workload_2.policy] : p if strcontains(p, "DeleteWorkloadGroupSchedules")]) == 0
+    error_message = "常駐の schedule group の中の schedule の削除の文が、-ci-apply-workload-3 の1文になっていません。"
   }
 
   assert {
@@ -4920,7 +4927,7 @@ run "finding_notification_in_us_east_1" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.workload.policy).Statement : [s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules", "DeleteWorkloadGroupSchedules"], s.Sid)] == [
+    condition = [for s in jsondecode(aws_iam_policy.workload.policy).Statement : [s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules"], s.Sid)] == [
       [["sns:CreateTopic", "sns:SetTopicAttributes"], ["arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification", "arn:aws:sns:us-east-1:123456789012:tabp-security-ops-notification-us-east-1"]],
       [["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:UpdateSchedule"], [
         "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-heartbeat",
@@ -4928,13 +4935,12 @@ run "finding_notification_in_us_east_1" {
         "arn:aws:scheduler:us-east-1:123456789012:schedule-group/tabp-security-ops-us-east-1",
         "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-us-east-1/tabp-security-ops-us-east-1",
       ]],
-      ["scheduler:DeleteSchedule", ["arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-us-east-1/*"]],
     ]
     error_message = "provider の region が us-east-1 のとき、Topic と心拍の schedule の管理の Action と Resource が2つの名前の us-east-1 の ARN になっていません。"
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
+    condition = [for s in jsondecode(aws_iam_policy.workload_3.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
       { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:123456789012:schedule/tabp-security-ops-us-east-1/*"] },
     ]
     error_message = "provider の region が us-east-1 のとき、常駐の group の中の schedule の削除の文が、2つの group の us-east-1 の ARN の1文ではありません。"
@@ -7718,6 +7724,7 @@ run "storage_permissions_in_log_archive" {
       },
       { Sid = "PutLogResourcePolicies", Effect = "Allow", Action = "logs:PutResourcePolicy", Resource = "*" },
       { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
+      { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/tabp-log-archive-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:111111111111:schedule/tabp-log-archive-ops-us-east-1/*"] },
     ]
     error_message = "log-archive の workload-3 の文が、audit-evidence の Log Group・配送元・配送先・delivery・alarm の完全な ARN（delivery の ID だけ pattern）の管理と、Log の resource policy の書き込みになっていません。metric filter は置かない。"
   }
@@ -8015,7 +8022,7 @@ run "storage_permissions_in_dev" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
+    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
     error_message = "dev の workload-3 の文が、Object Lock の既定の保持の書き込みを除いた S3 の Bucket・CloudWatch Logs・metric alarm の管理になっていません。"
   }
 
@@ -8111,7 +8118,7 @@ run "storage_permissions_in_sandbox" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
+    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
     error_message = "sandbox の workload-3 の文が、Object Lock の既定の保持の書き込みを含まない S3 の Bucket・CloudWatch Logs・metric alarm の管理になっていません。"
   }
 
@@ -8203,7 +8210,7 @@ run "storage_permissions_in_prd" {
   }
 
   assert {
-    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
+    condition     = [for st in jsondecode(aws_iam_policy.workload_3.policy).Statement : st.Sid] == ["PutLogResourcePolicies", "DeleteLogResourcePolicies", "DeleteWorkloadGroupSchedules"] && [for st in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : st.Sid if startswith(st.Sid, "ReadWorkloadLog") || st.Sid == "ReadWorkloadAlarms" || st.Sid == "DescribeWorkloadMetricFilters"] == []
     error_message = "prd の workload-3 の文が、Object Lock の既定の保持の書き込みを除いた S3 の Bucket・CloudWatch Logs・metric alarm の管理になっていません。"
   }
 
@@ -8693,10 +8700,9 @@ run "workload_regions_in_aws_cn" {
   }
 
   assert {
-    condition = [for p in [aws_iam_policy.workload.policy, aws_iam_policy.workload_read.policy] : [for s in jsondecode(p).Statement : [s.Sid, s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules", "DeleteWorkloadGroupSchedules", "ReadWorkloadSchedules"], s.Sid)]] == [[
+    condition = [for p in [aws_iam_policy.workload.policy, aws_iam_policy.workload_read.policy] : [for s in jsondecode(p).Statement : [s.Sid, s.Action, s.Resource] if contains(["ManageWorkloadTopics", "ManageWorkloadSchedules", "ReadWorkloadSchedules"], s.Sid)]] == [[
       ["ManageWorkloadTopics", ["sns:CreateTopic", "sns:SetTopicAttributes"], ["arn:aws-cn:sns:cn-north-1:123456789012:tabp-admin-ops-notification"]],
       ["ManageWorkloadSchedules", ["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:UpdateSchedule"], ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule-group/tabp-admin-ops-heartbeat", "arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat"]],
-      ["DeleteWorkloadGroupSchedules", "scheduler:DeleteSchedule", ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"]],
       ], [
       ["ReadWorkloadSchedules", ["scheduler:GetSchedule", "scheduler:GetScheduleGroup", "scheduler:ListTagsForResource"], ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule-group/tabp-admin-ops-heartbeat", "arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/tabp-admin-ops-heartbeat"]],
     ]]
@@ -8704,7 +8710,7 @@ run "workload_regions_in_aws_cn" {
   }
 
   assert {
-    condition = [for s in jsondecode(aws_iam_policy.workload.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
+    condition = [for s in jsondecode(aws_iam_policy.workload_3.policy).Statement : s if try(s.Sid, "") == "DeleteWorkloadGroupSchedules"] == [
       { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws-cn:scheduler:cn-north-1:123456789012:schedule/tabp-admin-ops-heartbeat/*"] },
     ]
     error_message = "aws の外の partition で、常駐の group の中の schedule の削除の文が、provider の region の1本の1文ではありません。"

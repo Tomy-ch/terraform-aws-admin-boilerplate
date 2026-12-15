@@ -359,7 +359,9 @@ locals {
     "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule/${n.schedule}/${n.schedule}",
   ]])
   # schedule group の削除は、group の中の schedule の scheduler:DeleteSchedule でも認可される。Resource は常駐の group の中に限る。
-  workload_group_schedule_arns = [for n in local.ops_regional_names : "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule/${n.schedule}/*"]
+  # -ci-apply-workload が長さの上限に近いので、この文は -ci-apply-workload-3 に置く（決定17）。
+  workload_group_schedule_statement = { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.workload_group_schedule_arns }
+  workload_group_schedule_arns      = [for n in local.ops_regional_names : "arn:${data.aws_partition.current.partition}:scheduler:${n.suffix}:schedule/${n.schedule}/*"]
   workload_key_conditions = {
     StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS" }
     Bool         = { "kms:MultiRegion" = "false" }
@@ -960,7 +962,6 @@ locals {
       Action   = ["scheduler:CreateSchedule", "scheduler:CreateScheduleGroup", "scheduler:DeleteSchedule", "scheduler:DeleteScheduleGroup", "scheduler:UpdateSchedule"]
       Resource = local.workload_schedule_arns
     },
-    { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = local.workload_group_schedule_arns },
     { Sid = "CreateChatConfigurations", Effect = "Allow", Action = "chatbot:CreateSlackChannelConfiguration", Resource = "*" },
     {
       Sid      = "ManageChatConfigurations"
