@@ -208,6 +208,8 @@
         "scripts/hcl-tally/**",
         "scripts/provider-schema/**",
         "scripts/identity-wildcard-allows/**",
+        "scripts/ops-migrate/**",
+        "ops/**",
         "scripts/tf-policy/**",
         "scripts/policy-rego/**",
         "scripts/policy-rego-check/**",
