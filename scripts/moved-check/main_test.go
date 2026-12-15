@@ -1,0 +1,188 @@
+package main
+
+import (
+	"archive/tar"
+	"bytes"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"terraform-aws-boilerplate/scripts/lib/gittree"
+	"terraform-aws-boilerplate/scripts/lib/xerrors"
+)
+
+const parentSHA = "0123456789abcdef0123456789abcdef01234567"
+
+func tarOf(t *testing.T, name, body string) []byte {
+	t.Helper()
+
+	var b bytes.Buffer
+	w := tar.NewWriter(&b)
+	require.NoError(t, w.WriteHeader(&tar.Header{Name: name, Mode: 0o644, Typeflag: tar.TypeReg, Size: int64(len(body))}))
+	_, err := w.Write([]byte(body))
+	require.NoError(t, err)
+	require.NoError(t, w.Close())
+
+	return b.Bytes()
+}
+
+// fakeGit は、cat-file -p・cat-file -e・archive の応答を返す git。呼ばれた引数を calls に積む。
+type fakeGit struct {
+	commit  string
+	present bool
+	archive []byte
+	failArc bool
+	calls   []string
+}
+
+func (f *fakeGit) run(_ []string, args ...string) ([]byte, error) {
+	f.calls = append(f.calls, strings.Join(args, " "))
+	switch {
+	case len(args) == 3 && args[0] == "cat-file" && args[1] == "-p":
+		return []byte(f.commit), nil
+	case len(args) == 3 && args[0] == "cat-file" && args[1] == "-e":
+		if !f.present {
+			return nil, xerrors.New("fatal: Not a valid object name")
+		}
+
+		return nil, nil
+	case args[0] == "archive":
+		if f.failArc {
+			return nil, xerrors.New("fatal: not a tree object")
+		}
+
+		return f.archive, nil
+	}
+
+	return nil, xerrors.New("想定外の git: " + strings.Join(args, " "))
+}
+
+func commitWith(parents ...string) string {
+	var b strings.Builder
+	b.WriteString("tree 1111111111111111111111111111111111111111\n")
+	for _, p := range parents {
+		b.WriteString("parent " + p + "\n")
+	}
+	b.WriteString("author a <a@example.com> 0 +0000\ncommitter a <a@example.com> 0 +0000\n\nmsg\nparent ffff\n")
+
+	return b.String()
+}
+
+func Test_run(t *testing.T) {
+	t.Parallel()
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("最初の親の木を取り出し、比べる範囲だけを archive に渡す", func(t *testing.T) {
+			t.Parallel()
+			g := &fakeGit{commit: commitWith(parentSHA, "fedcba9876543210fedcba9876543210fedcba98"), present: true, archive: tarOf(t, "env/dev/main.tf", "x")}
+			dir := t.TempDir()
+			var out bytes.Buffer
+
+			require.NoError(t, run([]string{"base", "-out", dir}, os.Environ(), g.run, &out))
+
+			assert.FileExists(t, filepath.Join(dir, "env", "dev", "main.tf"))
+			assert.Equal(t, []string{"cat-file -p HEAD", "cat-file -e " + parentSHA + "^{commit}", "archive " + parentSHA + " -- usecases modules env"}, g.calls)
+			assert.Contains(t, out.String(), parentSHA)
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		tests := map[string]struct {
+			git  *fakeGit
+			want error
+		}{
+			"親が手元に無い（fetch-depth が1）なら落とし、fetch しない": {git: &fakeGit{commit: commitWith(parentSHA)}, want: errParent},
+			"parent の行が無い（最初の commit）なら落とす":          {git: &fakeGit{commit: commitWith(), present: true}, want: errParent},
+			"parent の行が SHA の形でなければ落とす":              {git: &fakeGit{commit: commitWith("zzzz"), present: true}, want: errParent},
+			"archive が失敗すれば落とす":                      {git: &fakeGit{commit: commitWith(parentSHA), present: true, failArc: true}, want: errGit},
+			"archive の木が空なら落とす":                      {git: &fakeGit{commit: commitWith(parentSHA), present: true, archive: []byte{}}, want: gittree.ErrTree},
+		}
+		for name, tt := range tests {
+			t.Run(name, func(t *testing.T) {
+				t.Parallel()
+				err := run([]string{"base", "-out", t.TempDir()}, os.Environ(), tt.git.run, io.Discard)
+				require.ErrorIs(t, err, tt.want)
+				for _, c := range tt.git.calls {
+					assert.NotContains(t, c, "fetch", "fetch に退かない")
+				}
+			})
+		}
+
+		for name, args := range map[string][]string{
+			"引数が無い":     nil,
+			"サブコマンドが違う": {"head", "-out", "x"},
+			"-out が無い":  {"base"},
+			"-out の値が空": {"base", "-out", ""},
+			"余分な引数が在る":  {"base", "-out", "x", "y"},
+		} {
+			t.Run(name+"なら使い方の誤り", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, run(args, os.Environ(), (&fakeGit{}).run, io.Discard), errUsage)
+			})
+		}
+	})
+}
+
+func Test_firstParent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("最初の parent の行の SHA を返し、本文の parent の語は読まない", func(t *testing.T) {
+		t.Parallel()
+		g := &fakeGit{commit: commitWith(parentSHA, "fedcba9876543210fedcba9876543210fedcba98")}
+		sha, err := firstParent(nil, g.run)
+		require.NoError(t, err)
+		assert.Equal(t, parentSHA, sha)
+	})
+
+	t.Run("SHA-256 の長さの SHA も受ける", func(t *testing.T) {
+		t.Parallel()
+		long := parentSHA + strings.Repeat("a", 24)
+		sha, err := firstParent(nil, (&fakeGit{commit: commitWith(long)}).run)
+		require.NoError(t, err)
+		assert.Equal(t, long, sha)
+	})
+
+	t.Run("本文にだけ parent の行が在っても、ヘッダに無ければ落とす", func(t *testing.T) {
+		t.Parallel()
+		_, err := firstParent(nil, (&fakeGit{commit: commitWith()}).run)
+		require.ErrorIs(t, err, errParent)
+	})
+}
+
+func Test_execGit(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	env := append(os.Environ(), "GIT_DIR="+filepath.Join(dir, ".git"), "GIT_WORK_TREE="+dir)
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("git の stdout を返す", func(t *testing.T) {
+			t.Parallel()
+			out, err := execGit(os.Environ(), "--version")
+			require.NoError(t, err)
+			assert.Contains(t, string(out), "git version")
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("git が失敗すれば、起動した引数を添えて返す", func(t *testing.T) {
+			t.Parallel()
+			_, err := execGit(env, "cat-file", "-e", parentSHA+"^{commit}")
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), "git cat-file -e")
+		})
+	})
+}
