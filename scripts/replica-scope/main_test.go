@@ -335,6 +335,18 @@ func Test_signatures(t *testing.T) {
 		}})
 		assert.Equal(t, map[string]map[string]string{"a": {"usecases/a resource t.x": "", "usecases/a/x data t.x": ""}}, got)
 	})
+
+	t.Run("同じ鍵の block（override のファイル）は、すべての字面をつなぐ", func(t *testing.T) {
+		t.Parallel()
+
+		var base, over block
+		require.NoError(t, json.Unmarshal([]byte(`{"file":"usecases/a/main.tf","type":"resource","labels":["t","x"],"attributes":[{"path":"count","parent":-1,"expr":{}}]}`), &base))
+		require.NoError(t, json.Unmarshal([]byte(`{"file":"usecases/a/override.tf","type":"resource","labels":["t","x"],"attributes":[]}`), &over))
+		got := signatures(doc{Blocks: &[]block{base, over}})
+		assert.Equal(t, map[string]map[string]string{"a": {"usecases/a resource t.x": "count | "}}, got)
+		changed := signatures(doc{Blocks: &[]block{{File: base.File, Type: "resource", Labels: base.Labels}, over}})
+		assert.NotEqual(t, got, changed)
+	})
 }
 
 func Test_signature(t *testing.T) {
@@ -344,11 +356,33 @@ func Test_signature(t *testing.T) {
 		t.Parallel()
 
 		var b block
-		require.NoError(t, json.Unmarshal([]byte(`{"attributes":[
+		require.NoError(t, json.Unmarshal([]byte(`{"type":"module","attributes":[
 {"path":"count","parent":-1,"expr":{}},{"path":"source","parent":-1,"expr":"./m"},
 {"path":"depends_on","parent":-1,"expr":{},"refs":[{"root":"aws_x","steps":[{"name":"y"}]}]},
 {"path":"for_each","parent":0,"expr":{}},{"path":"bucket","parent":-1,"expr":"b"}]}`), &b))
-		assert.Equal(t, `count depends_on=aws_x.y source="./m"`, signature(b))
+		assert.Equal(t, `count depends_on=aws_x[{"name":"y"}] source="./m"`, signature(b))
+	})
+
+	t.Run("depends_on の参照の添字の違いを分ける", func(t *testing.T) {
+		t.Parallel()
+
+		sig := func(index string) string {
+			var b block
+			require.NoError(t, json.Unmarshal([]byte(`{"type":"resource","attributes":[{"path":"depends_on","parent":-1,"expr":{},"refs":[
+{"root":"module","steps":[{"kind":"attr","name":"w"},{"kind":"index","index":{"form":"literal","value":`+index+`}}]}]}]}`), &b))
+			return signature(b)
+		}
+		assert.NotEqual(t, sig("0"), sig("1"))
+	})
+
+	t.Run("resource と data の source という名前の引数は字面にしない", func(t *testing.T) {
+		t.Parallel()
+
+		for _, typ := range []string{"resource", "data"} {
+			var b block
+			require.NoError(t, json.Unmarshal([]byte(`{"type":"`+typ+`","attributes":[{"path":"source","parent":-1,"expr":"x"}]}`), &b))
+			assert.Empty(t, signature(b), typ)
+		}
 	})
 }
 
@@ -404,67 +438,135 @@ func Test_pick(t *testing.T) {
 	t.Parallel()
 
 	pushEnv := map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "o/r", "GITHUB_REF_NAME": "release/v0.2.0"}
+	repoURL := apiRoot + "/repos/o/r"
+	runsURL := apiRoot + "/repos/o/r/actions/workflows/terraform-test-sandbox.yaml/runs?status=success&branch=release%2Fv0.2.0&per_page=1"
+	repoBody := `{"default_branch":"release/v0.2.0"}`
 
-	t.Run("push なら、同じブランチで最後に成功した run の head を書く", func(t *testing.T) {
+	// rest は、URL ごとの本文と失敗を返す getFunc。表に無い URL を読めば失敗にする。
+	rest := func(t *testing.T, bodies map[string]string, errs map[string]error) getFunc {
+		t.Helper()
+		return func(u string) ([]byte, error) {
+			if e, ok := errs[u]; ok {
+				return nil, e
+			}
+			b, ok := bodies[u]
+			if !ok {
+				t.Errorf("表に無い URL を読んだ: %s", u)
+			}
+			return []byte(b), nil
+		}
+	}
+	read := func(t *testing.T, p string) string {
+		t.Helper()
+		raw, err := os.ReadFile(p)
+		require.NoError(t, err)
+		return string(raw)
+	}
+
+	t.Run("デフォルトブランチへの push なら、同じブランチで最後に成功した run の head を書く", func(t *testing.T) {
 		t.Parallel()
 
-		var asked string
-		get := func(u string) ([]byte, error) {
-			asked = u
-			return []byte(`{"workflow_runs":[{"head_sha":"` + sha + `"}]}`), nil
-		}
 		out := filepath.Join(t.TempDir(), "base.txt")
-		require.NoError(t, pick(envOf(pushEnv), get, out, io.Discard))
-		raw, _ := os.ReadFile(out)
-		assert.Equal(t, sha, string(raw))
-		assert.Equal(t, apiRoot+"/repos/o/r/actions/workflows/terraform-test-sandbox.yaml/runs?status=success&branch=release%2Fv0.2.0&per_page=1", asked)
+		var msg strings.Builder
+		require.NoError(t, pick(envOf(pushEnv), rest(t, map[string]string{repoURL: repoBody, runsURL: `{"workflow_runs":[{"head_sha":"` + sha + `"}]}`}, nil), out, &msg))
+		assert.Equal(t, sha, read(t, out))
+		assert.NotContains(t, msg.String(), "::warning::")
 	})
 
 	for name, c := range map[string]struct {
-		env  map[string]string
-		body string
+		env    map[string]string
+		bodies map[string]string
 	}{
-		"手動の起動":        {map[string]string{"GITHUB_EVENT_NAME": "workflow_dispatch"}, ""},
-		"成功した run が無い": {pushEnv, `{"workflow_runs":[]}`},
+		"手動の起動":        {map[string]string{"GITHUB_EVENT_NAME": "workflow_dispatch"}, nil},
+		"成功した run が無い": {pushEnv, map[string]string{repoURL: repoBody, runsURL: `{"workflow_runs":[]}`}},
 	} {
-		t.Run(name+"なら、空のファイルを書く", func(t *testing.T) {
+		t.Run(name+"なら、警告なしに空のファイルを書く", func(t *testing.T) {
 			t.Parallel()
 
-			get := func(string) ([]byte, error) {
-				if c.body == "" {
-					t.Error("REST を読んだ")
-				}
-				return []byte(c.body), nil
-			}
 			out := filepath.Join(t.TempDir(), "base.txt")
-			require.NoError(t, pick(envOf(c.env), get, out, io.Discard))
-			raw, err := os.ReadFile(out)
-			require.NoError(t, err)
-			assert.Empty(t, raw)
+			var msg strings.Builder
+			require.NoError(t, pick(envOf(c.env), rest(t, c.bodies, nil), out, &msg))
+			assert.Empty(t, read(t, out))
+			assert.NotContains(t, msg.String(), "::warning::")
 		})
 	}
 
 	for name, c := range map[string]struct {
-		env  map[string]string
-		body string
-		err  error
-		want error
+		bodies map[string]string
+		errs   map[string]error
 	}{
-		"起動の名前が無い":       {map[string]string{}, "", nil, errEnv},
-		"リポジトリの形でない":     {map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "x", "GITHUB_REF_NAME": "r"}, "", nil, errEnv},
-		"REST の失敗":       {pushEnv, "", errAPI, errAPI},
-		"一覧の形でない":        {pushEnv, `{}`, nil, errAPI},
-		"head_sha の形でない": {pushEnv, `{"workflow_runs":[{"head_sha":"HEAD"}]}`, nil, errAPI},
+		"リポジトリを読めない":     {nil, map[string]error{repoURL: errAPI}},
+		"リポジトリの形でない":     {map[string]string{repoURL: `{}`}, nil},
+		"run の一覧を読めない":   {map[string]string{repoURL: repoBody}, map[string]error{runsURL: errAPI}},
+		"一覧の形でない":        {map[string]string{repoURL: repoBody, runsURL: `{}`}, nil},
+		"head_sha の形でない": {map[string]string{repoURL: repoBody, runsURL: `{"workflow_runs":[{"head_sha":"HEAD"}]}`}, nil},
+	} {
+		t.Run(name+"なら、警告を出して空のファイルを書く（判定を読めなければ全件）", func(t *testing.T) {
+			t.Parallel()
+
+			out := filepath.Join(t.TempDir(), "base.txt")
+			var msg strings.Builder
+			require.NoError(t, pick(envOf(pushEnv), rest(t, c.bodies, c.errs), out, &msg))
+			assert.Empty(t, read(t, out))
+			assert.Contains(t, msg.String(), "::warning::replica-scope pick: ")
+			assert.Contains(t, msg.String(), "比べる相手を読めない（すべての use case）")
+		})
+	}
+
+	for name, c := range map[string]struct {
+		env    map[string]string
+		bodies map[string]string
+		want   error
+	}{
+		"起動の名前が無い":          {map[string]string{}, nil, errEnv},
+		"リポジトリの形でない環境変数":    {map[string]string{"GITHUB_EVENT_NAME": "push", "GITHUB_REPOSITORY": "x", "GITHUB_REF_NAME": "r"}, nil, errEnv},
+		"デフォルトブランチでない push": {pushEnv, map[string]string{repoURL: `{"default_branch":"hotfix/v0.2.1"}`}, errOffDefault},
 	} {
 		t.Run(name+"なら、何も書かずに落とす", func(t *testing.T) {
 			t.Parallel()
 
-			get := func(string) ([]byte, error) { return []byte(c.body), c.err }
 			out := filepath.Join(t.TempDir(), "base.txt")
-			require.ErrorIs(t, pick(envOf(c.env), get, out, io.Discard), c.want)
+			require.ErrorIs(t, pick(envOf(c.env), rest(t, c.bodies, nil), out, io.Discard), c.want)
 			assert.NoFileExists(t, out)
 		})
 	}
+
+	t.Run("書けなければ errInput", func(t *testing.T) {
+		t.Parallel()
+		out := filepath.Join(t.TempDir(), "none", "base.txt")
+		require.ErrorIs(t, pick(envOf(map[string]string{"GITHUB_EVENT_NAME": "workflow_dispatch"}), rest(t, nil, nil), out, io.Discard), errInput)
+	})
+}
+
+func Test_lastSuccess(t *testing.T) {
+	t.Parallel()
+
+	t.Run("デフォルトブランチを先に確かめてから、run の一覧を読む", func(t *testing.T) {
+		t.Parallel()
+
+		var asked []string
+		get := func(u string) ([]byte, error) {
+			asked = append(asked, u)
+			if strings.HasSuffix(u, "/repos/o/r") {
+				return []byte(`{"default_branch":"hotfix/v1.0.1"}`), nil
+			}
+			return []byte(`{"workflow_runs":[]}`), nil
+		}
+		got, err := lastSuccess(get, "o/r", "hotfix/v1.0.1")
+		require.NoError(t, err)
+		assert.Empty(t, got)
+		assert.Equal(t, []string{apiRoot + "/repos/o/r", apiRoot + "/repos/o/r/actions/workflows/terraform-test-sandbox.yaml/runs?status=success&branch=hotfix%2Fv1.0.1&per_page=1"}, asked)
+	})
+
+	t.Run("デフォルトブランチでなければ、run の一覧を読まずに errOffDefault", func(t *testing.T) {
+		t.Parallel()
+
+		n := 0
+		get := func(string) ([]byte, error) { n++; return []byte(`{"default_branch":"release/v0.3.0"}`), nil }
+		_, err := lastSuccess(get, "o/r", "release/v0.2.0")
+		require.ErrorIs(t, err, errOffDefault)
+		assert.Equal(t, 1, n)
+	})
 }
 
 func Test_publish(t *testing.T) {

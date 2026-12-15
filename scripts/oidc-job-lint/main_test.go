@@ -7844,8 +7844,9 @@ var testWorkflow = strings.Join([]string{
 	"",
 	"on:",
 	"  push:",
-	"    branches:",
+	"    branches: # branch-set: lines",
 	"      - 'release/**'",
+	"      - 'hotfix/**'",
 	"  workflow_dispatch:",
 	"",
 	"permissions:",
@@ -7995,7 +7996,7 @@ func Test_checkTest(t *testing.T) {
 		for name, c := range map[string]struct{ from, to, want string }{
 			"pull_request でも起動する":               {"  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n", "検証の job を持つ workflow の起動は push と workflow_dispatch だけ"},
 			"schedule でも起動する":                   {"  workflow_dispatch:\n", "  workflow_dispatch:\n  schedule:\n    - cron: '41 18 * * *'\n", "デフォルトブランチでない木で検証の role を取ります（push, schedule, workflow_dispatch）"},
-			"push が無い":                          {"  push:\n    branches:\n      - 'release/**'\n", "", "検証の job を持つ workflow に push を置いて"},
+			"push が無い":                          {"  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "", "検証の job を持つ workflow に push を置いて"},
 			"if: が別の use case を選ぶ":              {"'state-backend') }}\n    runs-on: ubuntu-24.04\n    environment: sandbox-integration", "'image-registry') }}\n    runs-on: ubuntu-24.04\n    environment: sandbox-integration", "検証の job の if: は"},
 			"if: が無い":                           {"    if: ${{ needs.test-infra-code-gate.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}\n", "", "if: ${{ needs.test-infra-code-gate.result == 'success' && contains("},
 			"use case の選びの job を待たない":           {"    needs: [test-infra-code-gate, test-scope]\n    if:", "    needs: test-infra-code-gate\n    if:", "make replica-scope-ci を走らせる job をちょうど1つ"},
@@ -8124,7 +8125,7 @@ func Test_checkCleanup(t *testing.T) {
 			"if: を failure() にする":    {"${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }}", "${{ failure() && needs.test-infra-code-gate.result == 'success' }}", "掃除の job の if: は ${{ always() && needs.test-infra-code-gate.result == 'success' && needs.test-scope.result == 'success' && contains(fromJSON(needs.test-scope.outputs.targets), 'state-backend') }} だけに"},
 			"検証の job が無い":            {testJobBody(), "", "掃除の job は、検証の job（make ci-test-*）と同じ workflow に置いて"},
 			"pull_request でも起動する":    {"  workflow_dispatch:\n", "  workflow_dispatch:\n  pull_request:\n", "掃除の job を持つ workflow の起動は push と workflow_dispatch だけ"},
-			"push が無い":               {"  push:\n    branches:\n      - 'release/**'\n", "", "掃除の job を持つ workflow に push を置いて"},
+			"push が無い":               {"  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "", "掃除の job を持つ workflow に push を置いて"},
 			"手動の起動が無い":               {"  workflow_dispatch:\n", "", "掃除の job を持つ workflow に、入力の無い workflow_dispatch を置いて"},
 			"group が式":               {"  group: terraform-test-sandbox\n", "  group: ${{ github.workflow }}\n", "掃除の job の concurrency の group を字面で書いて"},
 			"concurrency が実行中を取り消す":  {"  cancel-in-progress: false\n", "  cancel-in-progress: true\n", "掃除 の job か workflow 全体に cancel-in-progress: false の concurrency"},
@@ -9259,4 +9260,87 @@ func Test_entryUsecase(t *testing.T) {
 			assert.Equal(t, c.want, entryUsecase(workflow.Job{Lines: lines(c.line)}))
 		})
 	}
+}
+
+func Test_checkPushLines(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		return checkPushLines(infoOf(src), "検証", formatted)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("印 lines の branches だけなら違反0件", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, run(t, testWorkflow))
+		})
+
+		t.Run("push が無ければ見ない（push の有無は checkTest が見る）", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, run(t, replaced(t, testWorkflow, "  push:\n    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "")))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, c := range map[string]struct{ from, to, want string }{
+			"印の無い branches":       {"    branches: # branch-set: lines\n", "    branches:\n", "印 `# branch-set: lines` で branches.json の線から生成して"},
+			"別の集合の印":              {"    branches: # branch-set: lines\n", "    branches: # branch-set: deploy\n", "印 `# branch-set: lines` で branches.json の線から生成して"},
+			"branches が無い":        {"    branches: # branch-set: lines\n      - 'release/**'\n      - 'hotfix/**'\n", "", "push に、印 `# branch-set: lines` の branches を置いて"},
+			"paths で絞る":           {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    paths:\n      - 'docs/**'\n", "push に paths を置かないで"},
+			"paths-ignore で絞る":    {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    paths-ignore:\n      - 'usecases/**'\n", "push に paths-ignore を置かないで"},
+			"tags を足す":            {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    tags:\n      - 'v*'\n", "push に tags を置かないで"},
+			"branches-ignore で除く": {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    branches-ignore:\n      - 'release/v0.1.0'\n", "push に branches-ignore を置かないで"},
+			"引用符付きの paths":        {"      - 'hotfix/**'\n", "      - 'hotfix/**'\n    'paths':\n      - 'docs/**'\n", "push に paths を置かないで"},
+		} {
+			t.Run(name+"なら違反", func(t *testing.T) {
+				t.Parallel()
+				f := run(t, replaced(t, testWorkflow, c.from, c.to))
+				require.Len(t, f, 1)
+				assert.Contains(t, f[0].Message, c.want)
+			})
+		}
+	})
+}
+
+func Test_checkScopeOutputs(t *testing.T) {
+	t.Parallel()
+
+	run := func(t *testing.T, src string) []lintreport.Finding {
+		t.Helper()
+		return checkScopeOutputs(jobOf(t, src, "test-scope"), formatted)
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("outputs が選びの step の targets を直に指すなら違反0件", func(t *testing.T) {
+			t.Parallel()
+			assert.Empty(t, run(t, testWorkflow))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, c := range map[string]struct{ from, to, want string }{
+			"outputs が無い":       {"    outputs:\n      targets: ${{ steps.scope.outputs.targets }}\n", "", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
+			"targets が固定の空の配列":  {"${{ steps.scope.outputs.targets }}", "'[]'", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
+			"targets に別の値を足す":   {"      targets: ${{ steps.scope.outputs.targets }}\n", "      targets: ${{ steps.scope.outputs.targets }}\n      other: x\n", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
+			"targets が別の出力を指す":  {"steps.scope.outputs.targets", "steps.scope.outputs.other", "の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにして"},
+			"指す step が無い":       {"steps.scope.outputs.targets", "steps.missing.outputs.targets", "が指す step missing を、ちょうど1つ置いてください（0 件）"},
+			"指す step が選びを走らせない": {"        run: make replica-scope-ci RUNNER_MODE=host\n", "        run: make replica-scope-all RUNNER_MODE=host\n", "が指す step scope は、make replica-scope-ci を走らせる step にして"},
+		} {
+			t.Run(name+"なら違反", func(t *testing.T) {
+				t.Parallel()
+				f := run(t, replaced(t, testWorkflow, c.from, c.to))
+				require.Len(t, f, 1)
+				assert.Contains(t, f[0].Message, c.want)
+			})
+		}
+	})
 }

@@ -8,8 +8,9 @@ name: Terraform Test sandbox
 
 on:
   push:
-    branches:
+    branches: # branch-set: lines
       - 'release/**'
+      - 'hotfix/**'
   workflow_dispatch:
 
 permissions:

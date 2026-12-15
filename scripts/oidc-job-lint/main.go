@@ -97,11 +97,12 @@
 //     届いた後に issue の印を書く `mark-report`（needs に report と notify-drift、if: は決めた形だけ、資格情報を持たず
 //     upsert-report-issue を使う）を持つ
 //   - 検証の job（`make ci-test-*` を持つ job。ADR-0602 決定13・14、ADR-0601 決定4）は、検証の role（種別の use case の
-//     role）を取り、deploy_from が protected の environment を使い、workflow の起動が push と入力の無い workflow_dispatch の
-//     両方だけで（ADR-0401 決定8）、起動を push と workflow_dispatch に限る refuse-off-default の step を資格情報より前に置き、
+//     role）を取り、deploy_from が protected の environment を使い、workflow の起動が push（印 `# branch-set: lines` の
+//     branches だけを持つ）と入力の無い workflow_dispatch の両方だけで（ADR-0401 決定8）、起動を push と workflow_dispatch に限る refuse-off-default の step を資格情報より前に置き、
 //     terraform を資格情報の後の `make ci-test-<env>-<use-case>` でだけ1回走らせ、make ci-assume-denied を置かない。入口の env は
 //     種別が対象とする env に限る。needs は検出の job と、走らせる use case を選ぶ job（`make replica-scope-ci` だけを走らせ、
-//     資格情報を持たず、step の env: に GH_TOKEN だけを置く）をちょうど1つずつで、job の if: はちょうど
+//     資格情報を持たず、step の env: に GH_TOKEN だけを置き、outputs は targets: ${{ steps.<その step>.outputs.targets }}
+//     だけを持つ）をちょうど1つずつで、job の if: はちょうど
 //     `${{ needs.<検出の job>.result == 'success' && contains(fromJSON(needs.<選びの job>.outputs.targets), '<use case>') }}`
 //     とする。concurrency は字面の group で cancel-in-progress: false とし、ほかの種別の job（sandbox
 //     の apply の job を含む）の group と一致しない。同じ workflow の掃除の job とは同じ group を使える
@@ -223,11 +224,15 @@ var (
 	nukeUnsafe = regexp.MustCompile(`-no-dry-run\b|-no-alias-check\b`)
 	// nukeName は aws-nuke の名前、nukeTool は mise の道具の指定。workflow の行で aws-nuke の名前を書けるのは、mise の道具の
 	// 指定の中とコメントの行だけ —— aws-nuke を起動するのは掃除の driver（make ci-cleanup-*）だけである。
-	nukeName    = regexp.MustCompile(`(?i)aws-nuke`)
-	nukeTool    = regexp.MustCompile(`\baqua:ekristen/aws-nuke\b`)
-	ciDrift     = entryRuns[cientry.Drift]
-	targetRun   = makeRun(`ci-target-drift\s+CI_ENV=(` + envWord + `)`)
-	scopeRun    = makeRun(`replica-scope-ci`)
+	nukeName  = regexp.MustCompile(`(?i)aws-nuke`)
+	nukeTool  = regexp.MustCompile(`\baqua:ekristen/aws-nuke\b`)
+	ciDrift   = entryRuns[cientry.Drift]
+	targetRun = makeRun(`ci-target-drift\s+CI_ENV=(` + envWord + `)`)
+	scopeRun  = makeRun(`replica-scope-ci`)
+	// scopeOutputs は、選びの job の outputs の唯一の値。1つ目の部分一致が、値を出す step の id である。
+	scopeOutputs = regexp.MustCompile(`^targets:[ \t]*\$\{\{[ \t]*steps\.([A-Za-z0-9_-]+)\.outputs\.targets[ \t]*\}\}$`)
+	// pushKey は、on.push の直下のキーの行。1つ目の部分一致がキーの名前である。
+	pushKey     = regexp.MustCompile(`^ {4}["']?([A-Za-z_-]+)["']?[ \t]*:`)
 	reportRun   = makeRun(`ci-report-drift`)
 	detection   = makeRun(`infra-code-gate`)
 	orderCheck  = makeRun(`resource-order-check`)
@@ -1754,6 +1759,65 @@ func checkTriggerForm(w workflowInfo, kind string, finding func(int, string, ...
 	return findings
 }
 
+// checkPushLines は、検証と掃除の workflow の on.push が、印 `# branch-set: lines` の branches だけを持つことを検査します。
+// 一覧は repo-settings が branches.json の線から生成し、デフォルトブランチはそのどれかである（hotfix の間は hotfix の線）。
+// paths・tags・branches-ignore で絞ると、宣言か依存を変えた push で workflow も失敗の通知も起動しない（ADR-0401 決定8）。
+func checkPushLines(w workflowInfo, kind string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	body, ok := w.on[cientry.EventPush]
+	if !ok {
+		return nil
+	}
+	var findings []lintreport.Finding
+	marked := false
+	for _, l := range body {
+		code, comment := workflow.StripComment(l.Text)
+		m := pushKey.FindStringSubmatch(code)
+		if m == nil {
+			continue
+		}
+		if m[1] != "branches" {
+			findings = append(findings, finding(l.Number, "%s の workflow の push に %s を置かないでください。宣言か依存を変えた push で起動しなくなります（ADR-0401 決定8）", kind, m[1]))
+			continue
+		}
+		if mark := workflow.SetMarker.FindStringSubmatch(comment); mark == nil || mark[1] != workflow.SetLines {
+			findings = append(findings, finding(l.Number, "%s の workflow の push の branches は、印 `# branch-set: %s` で branches.json の線から生成してください。デフォルトブランチは線のどれかです", kind, workflow.SetLines))
+		}
+		marked = true
+	}
+	if !marked {
+		findings = append(findings, finding(w.onLine, "%s の workflow の push に、印 `# branch-set: %s` の branches を置いてください。branches の無い push は、線でないブランチでも起動します", kind, workflow.SetLines))
+	}
+	return findings
+}
+
+// checkScopeOutputs は、選びの job の outputs が targets だけを持ち、それが make replica-scope-ci を走らせる step の
+// outputs.targets を直に指すことを検査します。固定の値や別の step を指すと、検証と掃除の job の if: は決まった形のまま、
+// 選びと無関係に skip する（ADR-0401 決定8）。
+func checkScopeOutputs(sc workflow.Job, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
+	value, at, ok := jobKey(sc, "outputs")
+	m := scopeOutputs.FindStringSubmatch(value)
+	if !ok || m == nil {
+		if !ok {
+			at = sc.Number
+		}
+		return []lintreport.Finding{finding(at, "%s %s の outputs は targets: ${{ steps.<id>.outputs.targets }} だけにしてください（<id> は make replica-scope-ci の step）。ほかの値は、選びと無関係に検証と掃除を skip させます（ADR-0401 決定8）", scopeGate.label, sc.ID)}
+	}
+	n := 0
+	for _, step := range workflow.SplitSteps(sc) {
+		if !hasStepID(step, m[1]) {
+			continue
+		}
+		n++
+		if run, ok := stepRunLine(step); !ok || !scopeRun.MatchString(run.Text) {
+			return []lintreport.Finding{finding(step.Number, "%s %s の outputs.targets が指す step %s は、make replica-scope-ci を走らせる step にしてください", scopeGate.label, sc.ID, m[1])}
+		}
+	}
+	if n != 1 {
+		return []lintreport.Finding{finding(at, "%s %s の outputs.targets が指す step %s を、ちょうど1つ置いてください（%d 件）", scopeGate.label, sc.ID, m[1], n)}
+	}
+	return nil
+}
+
 // checkDaily は、種別 k が1日1回の schedule を要求するとき（cientry の Daily）、workflow の schedule が引用符で囲んだ
 // 1日1回の cron をちょうど1つ持つことを検査します。schedule が無いか、cron と読めない行が在れば落とす。
 func checkDaily(w workflowInfo, k cientry.Kind, kind string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
@@ -2352,6 +2416,7 @@ func checkDetection(job workflow.Job, jobs []workflow.Job, sandbox bool, gateEnv
 	}
 	for _, sc := range scopes {
 		findings = append(findings, checkGateJob(sc, scopeGate, nil, finding)...)
+		findings = append(findings, checkScopeOutputs(sc, finding)...)
 	}
 	if (test || cleanup) && len(scopes) != 1 {
 		return append(findings, finding(job.Number, "needs に、make replica-scope-ci を走らせる job をちょうど1つ置いてください。検証と掃除は、選ばれた use case だけを走らせます（ADR-0401 決定8）"))
@@ -3557,6 +3622,7 @@ func checkTest(job workflow.Job, cred workflow.Line, w workflowInfo, finding fun
 		findings = append(findings, finding(w.onLine, "検証の job を持つ workflow の起動は push と workflow_dispatch だけにしてください。Pull Request や schedule で起動すると、宣言か依存の変わらない木か、デフォルトブランチでない木で検証の role を取ります（%s）", strings.Join(keys, ", ")))
 	}
 	findings = append(findings, checkTriggerForm(w, "検証", finding)...)
+	findings = append(findings, checkPushLines(w, "検証", finding)...)
 	findings = append(findings, checkDaily(w, kindOf[cientry.Test], "検証", finding)...)
 	if _, ok := w.on[cientry.EventWorkflowDispatch]; !ok {
 		findings = append(findings, finding(w.onLine, "検証の job を持つ workflow に、入力の無い workflow_dispatch を置いてください。人が検証を走らせ直す手段が無くなります"))
@@ -3593,6 +3659,7 @@ func checkCleanup(job workflow.Job, cred workflow.Line, w workflowInfo, finding 
 		findings = append(findings, finding(w.onLine, "掃除の job を持つ workflow の起動は push と workflow_dispatch だけにしてください。Pull Request や schedule で起動すると、宣言か依存の変わらない木か、デフォルトブランチでない木で掃除の role を取ります（%s）", strings.Join(keys, ", ")))
 	}
 	findings = append(findings, checkTriggerForm(w, "掃除", finding)...)
+	findings = append(findings, checkPushLines(w, "掃除", finding)...)
 	findings = append(findings, checkDaily(w, kindOf[cientry.Cleanup], "掃除", finding)...)
 	if _, ok := w.on[cientry.EventWorkflowDispatch]; !ok {
 		findings = append(findings, finding(w.onLine, "掃除の job を持つ workflow に、入力の無い workflow_dispatch を置いてください。人が掃除を走らせ直す手段が無くなります"))

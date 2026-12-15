@@ -13,8 +13,8 @@
 // modules の宣言か依存が変われば、すべての use case を選ぶ。base に宣言の無い use case も選ぶ。all は、比べずにすべての
 // use case を書く（手動の起動と、比べる相手を決められない起動）。どれも、読めない入力は落とし、配列を書かない。
 // pick は、push の起動のとき、この workflow が同じブランチで最後に成功した run の head の SHA を、Actions の REST から読んで
-// 書く（GH_TOKEN・GITHUB_EVENT_NAME・GITHUB_REPOSITORY・GITHUB_REF_NAME）。publish は、選んだ配列を GITHUB_OUTPUT の
-// targets へ書く。
+// 書く（GH_TOKEN・GITHUB_EVENT_NAME・GITHUB_REPOSITORY・GITHUB_REF_NAME）。REST を読めなければ警告して空を書き（全件）、
+// デフォルトブランチでないブランチへの push は落とす。publish は、選んだ配列を GITHUB_OUTPUT の targets へ書く。
 package main
 
 import (
@@ -210,10 +210,8 @@ type block struct {
 		Parent int             `json:"parent"`
 		Expr   json.RawMessage `json:"expr"`
 		Refs   []struct {
-			Root  string `json:"root"`
-			Steps []struct {
-				Name string `json:"name"`
-			} `json:"steps"`
+			Root  string          `json:"root"`
+			Steps json.RawMessage `json:"steps"`
 		} `json:"refs"`
 	} `json:"attributes"`
 }
@@ -290,7 +288,8 @@ func scopeOf(f string) (string, bool) {
 }
 
 // signatures は、範囲ごとに、resource・module・data の block の、宣言と依存の字面（block の鍵 → count と for_each の
-// 有無・module の source・depends_on の参照）を返します。
+// 有無・module の source・depends_on の参照）を返します。同じ鍵の block が複数在れば（override のファイル）、すべての
+// 字面をファイルの順につなぐ —— 1つだけを残すと、元の block の変化を落とす。
 func signatures(d doc) map[string]map[string]string {
 	out := map[string]map[string]string{}
 
@@ -308,7 +307,12 @@ func signatures(d doc) map[string]map[string]string {
 			out[scope] = map[string]string{}
 		}
 
-		out[scope][path.Dir(b.File)+" "+b.Type+" "+strings.Join(b.Labels, ".")] = signature(b)
+		key := path.Dir(b.File) + " " + b.Type + " " + strings.Join(b.Labels, ".")
+		if prev, ok := out[scope][key]; ok {
+			out[scope][key] = prev + " | " + signature(b)
+		} else {
+			out[scope][key] = signature(b)
+		}
 	}
 
 	return out
@@ -326,15 +330,13 @@ func signature(b block) string {
 		case "count", "for_each":
 			parts = append(parts, a.Path)
 		case "source":
-			parts = append(parts, "source="+string(bytes.TrimSpace(a.Expr)))
+			if b.Type == "module" {
+				parts = append(parts, "source="+string(bytes.TrimSpace(a.Expr)))
+			}
 		case "depends_on":
+			// 段は種類・名前・添字の形と値を持つ hcl-input の字面のまま比べる（module.x[0] と module.x[1] を分ける）。
 			for _, r := range a.Refs {
-				names := []string{r.Root}
-				for _, s := range r.Steps {
-					names = append(names, s.Name)
-				}
-
-				parts = append(parts, "depends_on="+strings.Join(names, "."))
+				parts = append(parts, "depends_on="+r.Root+string(bytes.TrimSpace(r.Steps)))
 			}
 		}
 	}

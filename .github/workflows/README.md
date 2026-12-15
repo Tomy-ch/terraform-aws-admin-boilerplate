@@ -516,7 +516,7 @@ make の入口はそれを1回呼ぶ。use case ごとの job は並んで走る
 走らせる use case は、資格情報を持たない `test-scope` の job（`make replica-scope-ci`。`scripts/replica-scope`）が選ぶ
 （ADR-0401 決定8）。push の起動では、この workflow が最後に成功した run の head の木と比べて、resource・module・data の
 block、depends_on、module の source、count と for_each の有無が変わった use case（modules の変化ならすべて）を選ぶ。手動の
-起動か、比べる相手を決められないか比べられなければ、すべての use case を選ぶ。新しい env かアカウントを作る前は、人が
+起動か、比べる相手を決められないか比べられない（REST を読めないときを含む）なら、すべての use case を選ぶ。新しい env かアカウントを作る前は、人が
 手動の起動で、配線済みのすべての複製の apply・destroy・残存の照合が成功した run を確かめる。
 audit-evidence と private-aws-access と image-registry と account-baseline と security-tooling は、掃除の job を持たない。期待残存の宣言が、複製を消す種類を持たないからである。
 打ち切りや失敗で残った複製は、同じ use case の次の run の残存の照合が余剰として数えて赤にし、人が `make leftovers-report-sandbox` で特定して消す（audit-evidence は、記録中の trail が残ると、消すまで保管庫への配信が続くことがある）。run は毎日ではないので、次の run は、その use case の宣言か依存が変わるか、人が手動で起動するまで来ない。
@@ -528,8 +528,12 @@ Pull Request の木を env の state へ当て、検証は複製を local の st
 
 形は次のとおりである。
 
-- **起動はデフォルトブランチ（`release/**`）への push と入力の無い `workflow_dispatch` だけである。** 検証の role の起動
-  として ADR-0602 決定14 が許すのはこの2つである。`schedule`・`pull_request` を置かない
+- **起動はデフォルトブランチへの push と入力の無い `workflow_dispatch` だけである。** 検証の role の起動として
+  ADR-0602 決定14 が許すのはこの2つである。`schedule`・`pull_request` を置かない。push の `branches` は印
+  `# branch-set: lines` で branches.json の線（`release/**`・`hotfix/**`）から生成する。デフォルトブランチは hotfix の間も
+  線のどれかである。線のうちデフォルトブランチでないものへの push は、`test-scope` が失敗にする。concurrency の group で
+  デフォルトブランチの待っている run を置き換えうるので、黙って成功させず `notify-failure` へ回す。置き換えられた変化は、
+  次のデフォルトブランチへの push の run が最後の成功から累積して拾う
 - **デフォルトブランチ以外からの起動は、資格情報より前の step の失敗にする。** environment `sandbox-integration` の
   `deploy_from` は `protected`（保護ブランチ）で、デフォルトブランチへの限定は持たない。drift の job と同じ
   `refuse-off-default` の step が、起動のイベントと、`git ls-remote --symref` で取ったデフォルトブランチを見る
@@ -549,8 +553,9 @@ Pull Request の木を env の state へ当て、検証は複製を local の st
 - **失敗は `notify-failure` が validation の系統へ通知する。** 検証の job と検出の job と選びの job と掃除の job の
   `failure` と `cancelled` で送る
 
-`make oidc-job-lint` が検証の job の形（role、environment の `deploy_from`、起動の push と手動の起動、
-`refuse-off-default`、入口の数と位置、選びの job を待ち `if:` が決まった形であること、待つ job と入口の step が skip
+`make oidc-job-lint` が検証の job の形（role、environment の `deploy_from`、起動の push（印 `lines` の branches だけ）と手動の起動、
+`refuse-off-default`、入口の数と位置、選びの job を待ち `if:` が決まった形であること、選びの job の `targets` が選びの
+step の出力を直に指すこと、待つ job と入口の step が skip
 されないこと、concurrency の group がほかの種別の job の group と違うこと）を見る。
 `make egress-check` が、検証の fixture の型が呼ぶ宛先を検証の job の許可リストが持つことを見る。
 

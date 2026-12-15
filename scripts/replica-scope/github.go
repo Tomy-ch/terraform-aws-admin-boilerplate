@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -25,6 +26,8 @@ const (
 var (
 	errAPI = xerrors.New("GitHub の REST を読めません")
 	errEnv = xerrors.New("起動の環境変数が足りません")
+	// errOffDefault は、push のブランチがデフォルトブランチでないこと。
+	errOffDefault = xerrors.New("デフォルトブランチでないブランチへの push です")
 
 	repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
 	refPattern  = regexp.MustCompile(`^[A-Za-z0-9._/-]+$`)
@@ -71,15 +74,17 @@ func httpGet(token string) getFunc {
 }
 
 // pick は、比べる相手（この workflow が起動したブランチで最後に成功した run の head の SHA）を outPath へ書きます。
-// push のほかの起動か、成功した run が無ければ、空のファイルを書く（すべての use case を走らせる）。環境変数が欠けるか
-// REST を読めなければ落とし、何も書かない。
+// push のほかの起動か、成功した run が無ければ空のファイルを書く（すべての use case を走らせる）。REST を読めないか
+// 形が違えば、警告を出して空のファイルを書く（判定を読めなければ全件。ADR-0401 決定8）。環境変数が欠けるか、push の
+// ブランチがデフォルトブランチでなければ落とし、何も書かない —— 線でない push の run は、concurrency の group で
+// デフォルトブランチの待っている run を置き換えうるので、黙って成功させずに失敗の通知へ回す。
 func pick(getenv func(string) string, get getFunc, outPath string, out io.Writer) error {
 	event := getenv("GITHUB_EVENT_NAME")
 	if event == "" {
 		return xerrors.Wrap(errEnv, "GITHUB_EVENT_NAME")
 	}
 
-	sha := ""
+	sha, why := "", "比べる相手が無い（すべての use case）"
 
 	if event == "push" {
 		repo, ref := getenv("GITHUB_REPOSITORY"), getenv("GITHUB_REF_NAME")
@@ -87,27 +92,20 @@ func pick(getenv func(string) string, get getFunc, outPath string, out io.Writer
 			return xerrors.Wrap(errEnv, "GITHUB_REPOSITORY と GITHUB_REF_NAME")
 		}
 
-		raw, err := get(fmt.Sprintf("%s/repos/%s/actions/workflows/%s/runs?status=success&branch=%s&per_page=1",
-			apiRoot, repo, workflowFile, url.QueryEscape(ref)))
-		if err != nil {
+		var err error
+
+		sha, err = lastSuccess(get, repo, ref)
+
+		switch {
+		case errors.Is(err, errOffDefault):
 			return err
-		}
-
-		var body struct {
-			Runs *[]struct {
-				HeadSHA string `json:"head_sha"`
-			} `json:"workflow_runs"`
-		}
-
-		if err := json.Unmarshal(raw, &body); err != nil || body.Runs == nil {
-			return xerrors.Wrap(errAPI, "workflow の run の一覧の形でない")
-		}
-
-		if len(*body.Runs) > 0 {
-			sha = (*body.Runs)[0].HeadSHA
-			if !shaPattern.MatchString(sha) {
-				return xerrors.Wrap(errAPI, "head_sha が SHA の形でない")
+		case err != nil:
+			sha, why = "", "比べる相手を読めない（すべての use case）"
+			if _, werr := fmt.Fprintf(out, "::warning::replica-scope pick: %v。すべての use case を走らせます\n", err); werr != nil {
+				return xerrors.Wrap(werr, "出力")
 			}
+		case sha != "":
+			why = "比べる相手 " + sha
 		}
 	}
 
@@ -115,14 +113,57 @@ func pick(getenv func(string) string, get getFunc, outPath string, out io.Writer
 		return xerrors.Wrap(errInput, err.Error())
 	}
 
-	why := "比べる相手が無い（すべての use case）"
-	if sha != "" {
-		why = "比べる相手 " + sha
-	}
-
 	_, err := fmt.Fprintf(out, "✅ replica-scope pick: %s\n", why)
 
 	return xerrors.Wrap(err, "出力")
+}
+
+// lastSuccess は、ref がデフォルトブランチであることを確かめ、ref で最後に成功した run の head の SHA を返します。
+// 成功した run が無ければ空。ref がデフォルトブランチでなければ errOffDefault、REST を読めないか形が違えば errAPI。
+func lastSuccess(get getFunc, repo, ref string) (string, error) {
+	raw, err := get(fmt.Sprintf("%s/repos/%s", apiRoot, repo))
+	if err != nil {
+		return "", err
+	}
+
+	var meta struct {
+		DefaultBranch string `json:"default_branch"`
+	}
+
+	if err := json.Unmarshal(raw, &meta); err != nil || meta.DefaultBranch == "" {
+		return "", xerrors.Wrap(errAPI, "リポジトリの形でない")
+	}
+
+	if meta.DefaultBranch != ref {
+		return "", xerrors.Wrapf(errOffDefault, "%s（デフォルトブランチは %s）", ref, meta.DefaultBranch)
+	}
+
+	raw, err = get(fmt.Sprintf("%s/repos/%s/actions/workflows/%s/runs?status=success&branch=%s&per_page=1",
+		apiRoot, repo, workflowFile, url.QueryEscape(ref)))
+	if err != nil {
+		return "", err
+	}
+
+	var body struct {
+		Runs *[]struct {
+			HeadSHA string `json:"head_sha"`
+		} `json:"workflow_runs"`
+	}
+
+	if err := json.Unmarshal(raw, &body); err != nil || body.Runs == nil {
+		return "", xerrors.Wrap(errAPI, "workflow の run の一覧の形でない")
+	}
+
+	if len(*body.Runs) == 0 {
+		return "", nil
+	}
+
+	sha := (*body.Runs)[0].HeadSHA
+	if !shaPattern.MatchString(sha) {
+		return "", xerrors.Wrap(errAPI, "head_sha が SHA の形でない")
+	}
+
+	return sha, nil
 }
 
 // publish は、選んだ use case の配列（inPath）を確かめ、GITHUB_OUTPUT へ targets=<JSON> として書きます。配列でないか、
