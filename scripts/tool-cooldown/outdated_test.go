@@ -749,6 +749,44 @@ func Test_githubReleases(t *testing.T) {
 		require.ErrorIs(t, err, errNotFound)
 	})
 
+	t.Run("2頁目が503なら部分の結果を返さず errUpstreamStatus", func(t *testing.T) {
+		t.Parallel()
+		client := fakeUpstream(t, func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.RequestURI() == "/repos/o/r/releases?per_page=100" {
+				_, _ = w.Write([]byte(full("1")))
+				return
+			}
+			w.WriteHeader(http.StatusServiceUnavailable)
+		})
+		got, err := githubReleases(t.Context(), client, "o/r", "0.0.1")
+		require.ErrorIs(t, err, errUpstreamStatus)
+		assert.Nil(t, got)
+	})
+
+	t.Run("続きの頁が null なら一覧の終わりと読まずエラー", func(t *testing.T) {
+		t.Parallel()
+		client := upstreamStub(t, map[string]string{
+			"/repos/o/r/releases?per_page=100":        full("1"),
+			"/repos/o/r/releases?per_page=100&page=2": "null",
+		})
+		_, err := githubReleases(t.Context(), client, "o/r", "0.0.1")
+		require.ErrorIs(t, err, errMissingTime)
+	})
+
+	t.Run("除外する版を含む満杯の頁でも、件数は応答のままで次の頁を辿る", func(t *testing.T) {
+		t.Parallel()
+		page1 := strings.Replace(full("1"), `{"tag_name":"v1.0.0","published_at":"2026-01-01T00:00:00Z"}`,
+			`{"tag_name":"v1.0.0-rc.1","published_at":"2026-01-01T00:00:00Z","prerelease":true}`, 1)
+		client := upstreamStub(t, map[string]string{
+			"/repos/o/r/releases?per_page=100":        page1,
+			"/repos/o/r/releases?per_page=100&page=2": `[{"tag_name":"v0.9.0","published_at":"2025-01-01T00:00:00Z"}]`,
+		})
+		got, err := githubReleases(t.Context(), client, "o/r", "0.9.0")
+		require.NoError(t, err)
+		require.Len(t, got, 100)
+		assert.Equal(t, "0.9.0", got[99].version)
+	})
+
 	t.Run("published_at の欠けた安定版があればエラー", func(t *testing.T) {
 		t.Parallel()
 		client := upstreamStub(t, map[string]string{"/repos/o/r/releases?per_page=100": `[{"tag_name":"v1.2.3"}]`})

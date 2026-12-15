@@ -112,11 +112,13 @@ func goListedReleases(listed []struct {
 }, dates map[string]time.Time, pinned string,
 ) ([]release, error) {
 	out := make([]release, 0, len(listed))
+	stable := 0
 	for _, l := range listed {
 		v := strings.TrimPrefix(l.Version, "go")
 		if !l.Stable || !stableVersion(v) {
 			continue
 		}
+		stable++
 		at, ok := dates[v]
 		if ok {
 			out = append(out, release{version: v, at: at})
@@ -129,6 +131,10 @@ func goListedReleases(listed []struct {
 		if newer {
 			return nil, xerrors.Wrap(errMissingTime, "リリースの頁に go"+v+" の公開日がありません")
 		}
+	}
+	// 一覧の形が崩れて安定版を1件も読めないのを、新版が無いことと区別する。
+	if stable == 0 {
+		return nil, xerrors.Wrap(errNotFound, "Go の公式の版の一覧から安定版を1件も読めません")
 	}
 
 	return out, nil

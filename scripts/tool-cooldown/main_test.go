@@ -527,6 +527,12 @@ func Test_backendKind(t *testing.T) {
 			assert.Equal(t, registryWindowDays, windowFor(providerKey))
 		})
 
+		t.Run("core は言語ランタイムに分類し、窓はリリースの窓", func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, "core", backendKind("core:go"))
+			assert.Equal(t, releaseWindowDays, windowFor("core:node"))
+		})
+
 		t.Run("aqua は GitHub リリース系に分類する", func(t *testing.T) {
 			t.Parallel()
 			assert.Equal(t, "github", backendKind("aqua:owner/repo"))
@@ -793,6 +799,13 @@ func Test_classify(t *testing.T) {
 		t.Run("gate は窓内をすべて落とす", func(t *testing.T) {
 			t.Parallel()
 			_, blocked, reported := classify("gate", []finding{f}, nil, nil)
+			require.Len(t, blocked, 1)
+			assert.Empty(t, reported)
+		})
+
+		t.Run("candidate は窓内をすべて落とす", func(t *testing.T) {
+			t.Parallel()
+			_, blocked, reported := classify("candidate", []finding{f}, nil, nil)
 			require.Len(t, blocked, 1)
 			assert.Empty(t, reported)
 		})
@@ -1664,6 +1677,16 @@ func Test_goModuleAt(t *testing.T) {
 func Test_npmPackageAt(t *testing.T) {
 	t.Parallel()
 
+	for name, value := range map[string]string{"null": "null", "明示のゼロ時刻": `"0001-01-01T00:00:00Z"`} {
+		t.Run("版の公開時刻が"+name+"なら errNotFound", func(t *testing.T) {
+			t.Parallel()
+			client := fakeUpstream(t, respondJSON("/pkg", `{"time":{"1.0.0":`+value+`}}`))
+
+			_, err := npmPackageAt(t.Context(), client, "pkg", "1.0.0")
+			require.ErrorIs(t, err, errNotFound)
+		})
+	}
+
 	t.Run("公開済みの prerelease の版も照らせる", func(t *testing.T) {
 		t.Parallel()
 		client := fakeUpstream(t, respondJSON("/pkg", `{"time":{"1.2.3-rc.1":"2026-07-01T00:00:00Z"}}`))
@@ -2375,6 +2398,15 @@ func Test_report(t *testing.T) {
 			assert.Contains(t, out, "cooldown 14 日を満たしていません")
 		})
 
+		t.Run("candidate は取得できなかった候補をブロック件数に数え、注釈を出す", func(t *testing.T) {
+			var count int
+			out := captureLog(t, func() {
+				count = report("candidate", nil, unfetched, nil, nil, nil, nil, true)
+			})
+			assert.Equal(t, 1, count)
+			assert.Contains(t, out, "::error file="+miseFile+"::asdf:x@1.0.0（asdf:x）の公開時刻を取得できませんでした")
+		})
+
 		t.Run("audit は窓内のツールをブロック件数に数えない", func(t *testing.T) {
 			var count int
 			out := captureLog(t, func() {
@@ -2696,7 +2728,7 @@ func Test_run(t *testing.T) {
 			out, err := runCaptured(t, []string{"candidate", "--tool=core:go", "--version=1.27.5"}, client, now, command)
 
 			require.ErrorIs(t, err, errBlocking)
-			assert.Contains(t, out, "core:go@1.27.5")
+			assert.Contains(t, out, "core:go@1.27.5（core:go）は公開 13 日で cooldown 14 日を満たしていません")
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
@@ -2708,6 +2740,52 @@ func Test_run(t *testing.T) {
 
 			require.ErrorIs(t, err, errBlocking)
 			assert.Contains(t, out, "core:go@1.27.5（core:go）の公開時刻を取得できませんでした")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("candidate は期限切れの候補の版のバイパスでは窓の内の候補を通さない", func(t *testing.T) {
+			dir := useMiseWorkTree(t, miseOneAquaTool)
+			writeWorkTreeBypass(t, dir, `"aqua:owner/repo@1.2.4" = { expires = 2000-01-01, issue = 1, reason = "済んだ緊急対応" }`+"\n")
+			client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases/tags/v1.2.4", `{"published_at":"`+fresh+`T00:00:00Z"}`))
+
+			out, err := runCaptured(t, []string{"candidate", "--tool=aqua:owner/repo", "--version=1.2.4"}, client, now, command)
+
+			require.ErrorIs(t, err, errBlocking)
+			assert.Contains(t, out, "aqua:owner/repo@1.2.4（aqua:owner/repo）は公開 1 日で cooldown 14 日を満たしていません")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("candidate はいまの版のバイパスを候補の版に効かせない", func(t *testing.T) {
+			dir := useMiseWorkTree(t, miseOneAquaTool)
+			writeWorkTreeBypass(t, dir, `"aqua:owner/repo@1.2.3" = { expires = 2026-09-01, issue = 1, reason = "いまの版の緊急対応" }`+"\n")
+			client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases/tags/v1.2.4", `{"published_at":"`+fresh+`T00:00:00Z"}`))
+
+			_, err := runCaptured(t, []string{"candidate", "--tool=aqua:owner/repo", "--version=1.2.4"}, client, now, command)
+
+			require.ErrorIs(t, err, errBlocking)
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("candidate は宣言済みの出所の無い core の道具を取得できなかったとして落とす", func(t *testing.T) {
+			useMiseWorkTree(t, "[tools]\n\"core:python\" = \"3.13.0\"\n")
+
+			out, err := runCaptured(t, []string{"candidate", "--tool=core:python", "--version=3.14.0"}, &http.Client{Transport: unreachableUpstream{}}, now, command)
+
+			require.ErrorIs(t, err, errBlocking)
+			assert.Contains(t, out, "core:python@3.14.0（core:python）の公開時刻を取得できませんでした")
+		})
+
+		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可
+		t.Run("candidate は .tflint.hcl にだけある鍵を errUsage にする", func(t *testing.T) {
+			dir := useMiseWorkTree(t, miseOneAquaTool)
+			require.NoError(t, os.WriteFile(filepath.Join(dir, tflintFile), []byte(tflintFixture), 0o600))
+			decls, err := parseDeclarations([]declaration{{path: tflintFile, content: []byte(tflintFixture)}})
+			require.NoError(t, err)
+			require.NotEmpty(t, decls)
+
+			_, err = runCaptured(t, []string{"candidate", "--tool=" + decls[0].key, "--version=9.9.9"}, &http.Client{Transport: unreachableUpstream{}}, now, command)
+
+			require.ErrorIs(t, err, errUsage)
 		})
 
 		//nolint:paralleltest // 親がプロセス共有の状態を差し替えるため並列化不可

@@ -180,7 +180,7 @@ const githubReleasePages = 30
 func githubReleases(ctx context.Context, client *http.Client, repo, pinned string) ([]release, error) {
 	var out []release
 	for page := 1; ; page++ {
-		var body []struct {
+		var body *[]struct {
 			//nolint:tagliatelle // GitHub API の応答フィールド名
 			TagName string `json:"tag_name"`
 			//nolint:tagliatelle // GitHub API の応答フィールド名
@@ -195,15 +195,19 @@ func githubReleases(ctx context.Context, client *http.Client, repo, pinned strin
 		if err := getJSON(ctx, client, url, &body); err != nil {
 			return nil, err
 		}
+		// null を空の頁（一覧の終わり）と読むと、続きを見ずに最新を決める。
+		if body == nil {
+			return nil, xerrors.Wrap(errMissingTime, repo+" の Release の一覧が null です")
+		}
 		if page > githubReleasePages {
-			if len(body) == 0 {
+			if len(*body) == 0 {
 				return out, nil
 			}
 
 			return nil, xerrors.Wrapf(errNotFound, "%s の Release の %d 頁までに %s がありません", repo, githubReleasePages, pinned)
 		}
 		found := false
-		for _, r := range body {
+		for _, r := range *body {
 			if r.Prerelease || r.Draft {
 				continue
 			}
@@ -217,7 +221,7 @@ func githubReleases(ctx context.Context, client *http.Client, repo, pinned strin
 			found = found || v == pinned
 			out = append(out, release{version: v, at: r.PublishedAt})
 		}
-		if len(body) < 100 || found {
+		if len(*body) < 100 || found {
 			return out, nil
 		}
 	}

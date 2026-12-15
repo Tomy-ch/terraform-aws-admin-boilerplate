@@ -78,7 +78,7 @@ func Test_goReleaseDatesFrom(t *testing.T) {
 		t.Parallel()
 		client := fakeUpstream(t, respondStatus(503))
 		_, err := goReleaseDatesFrom(t.Context(), client)
-		require.Error(t, err)
+		require.ErrorIs(t, err, errUpstreamStatus)
 	})
 }
 
@@ -181,6 +181,20 @@ func Test_goListedReleases(t *testing.T) {
 		assert.Equal(t, []release{{version: "1.27.1", at: dates["1.27.1"]}}, got)
 	})
 
+	for name, listed := range map[string][]listedVersion{
+		"空":                  {},
+		"null（nil）":          nil,
+		"欄の名前が崩れた要素だけ":       {{}},
+		"数値の版でも stable が偽だけ": {{Version: "go1.27.2", Stable: false}},
+		"stable でも比べられない版だけ": {{Version: "go1.28rc1", Stable: true}},
+	} {
+		t.Run("公式の一覧から安定版を1件も読めなければ errNotFound（"+name+"）", func(t *testing.T) {
+			t.Parallel()
+			_, err := goListedReleases(listed, dates, "1.27.1")
+			require.ErrorIs(t, err, errNotFound)
+		})
+	}
+
 	t.Run("いまの版より新しい安定版の日付が無ければ errMissingTime", func(t *testing.T) {
 		t.Parallel()
 		_, err := goListedReleases([]listedVersion{{Version: "go1.27.2", Stable: true}}, dates, "1.27.1")
@@ -190,6 +204,6 @@ func Test_goListedReleases(t *testing.T) {
 	t.Run("いまの版を比べられなければエラー", func(t *testing.T) {
 		t.Parallel()
 		_, err := goListedReleases([]listedVersion{{Version: "go1.27.2", Stable: true}}, dates, "x")
-		require.Error(t, err)
+		require.ErrorIs(t, err, errIncomparableVersion)
 	})
 }
