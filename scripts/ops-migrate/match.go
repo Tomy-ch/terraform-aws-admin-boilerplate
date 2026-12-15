@@ -66,6 +66,11 @@ func compileElem(s string) (elem, error) {
 		if len(expr) > maxPattern {
 			return elem{}, xerrors.Wrapf(errRegexp, "式が %d バイトを超えます", maxPattern)
 		}
+		// 式を単体で解釈してから全体一致の括弧で包む。包んでから解釈すると、`a)|(?:b` のような不正な式が括弧と
+		// 相殺して部分一致の式になる。
+		if _, err := regexp.Compile(expr); err != nil {
+			return elem{}, xerrors.Wrapf(errRegexp, "%q: %v", s, err)
+		}
 		re, err := regexp.Compile(`^(?:` + expr + `)$`)
 		if err != nil {
 			return elem{}, xerrors.Wrapf(errRegexp, "%q: %v", s, err)
@@ -83,14 +88,14 @@ func compileRule(r rule) (compiledRule, error) {
 	for _, m := range r.Match {
 		e, err := compileElem(m)
 		if err != nil {
-			return compiledRule{}, xerrors.Wrapf(err, "%s", r.ID)
+			return compiledRule{}, xerrors.Wrapf(err, "%q", r.ID)
 		}
 		cr.elems = append(cr.elems, e)
 	}
 	if r.Expires != "" {
 		t, err := parseExpires(r.Expires)
 		if err != nil {
-			return compiledRule{}, xerrors.Wrapf(err, "%s", r.ID)
+			return compiledRule{}, xerrors.Wrapf(err, "%q", r.ID)
 		}
 		cr.expires = t
 	}

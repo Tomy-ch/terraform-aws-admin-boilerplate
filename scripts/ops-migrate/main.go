@@ -36,8 +36,8 @@ var (
 	errBuiltin    = xerrors.New("組み込みの拒否に当たります")
 	errDeadRule   = xerrors.New("上のルールに覆われて当たりません")
 	errOverlap    = xerrors.New("上の allow が下の approve と重なります")
-	errCountTail  = xerrors.New("count の後に同じ範囲の終端のルールがありません")
-	errUndecided  = xerrors.New("重なりを判定できません")
+	errCountTail  = xerrors.New("count の後に、範囲と argv の重なりうる終端のルールがありません")
+	errPhase      = xerrors.New("phase: apply がありません")
 	errCanary     = xerrors.New("canary が期待どおりに落ちません")
 	errViolation  = xerrors.New("制御ファイルの検査が落ちました")
 	errUnknownOp  = xerrors.New("型付きの操作の一覧にない操作です")
@@ -60,7 +60,7 @@ func main() {
 func run(args []string, stdout, stderr io.Writer, workdir string, now time.Time) int {
 	err := dispatch(args, stdout, workdir, now)
 	if err != nil {
-		fmt.Fprintf(stderr, "❌ %s: %v\n", toolName, err)
+		fmt.Fprintf(stderr, "❌ %s: %s\n", toolName, oneLine(err.Error()))
 	}
 
 	return exitCode(err)

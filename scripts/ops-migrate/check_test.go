@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -66,8 +67,21 @@ func Test_runCheck(t *testing.T) {
 		err := runCheck(dir, name, &out, testNow, builtinCanary)
 		require.ErrorIs(t, err, errViolation)
 		assert.Contains(t, err.Error(), "control.json: 1 件")
-		assert.Contains(t, out.String(), "❌ a: "+errReason.Error()+"\n")
-		assert.Contains(t, out.String(), "⚠️ c: "+errCountTail.Error()+"\n")
+		assert.Contains(t, out.String(), "❌ \"a\": "+errReason.Error()+"\n")
+		assert.Contains(t, out.String(), "⚠️ \"c\": "+errCountTail.Error()+"\n")
+	})
+
+	t.Run("入力に由来する改行は、エスケープして1行に出す", func(t *testing.T) {
+		t.Parallel()
+
+		dir, name := writeControl(t, `{"version":1,"rules":[
+			{"id":"a\n::error::x","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"r"}]}`)
+		var out bytes.Buffer
+		require.ErrorIs(t, runCheck(dir, name, &out, testNow, builtinCanary), errViolation)
+		assert.Contains(t, out.String(), `❌ "a\n::error::x": `)
+		for _, line := range strings.Split(out.String(), "\n") {
+			assert.False(t, strings.HasPrefix(line, "::error::"), "workflow command の行を出さない: %q", line)
+		}
 	})
 
 	t.Run("警告だけなら通る", func(t *testing.T) {
@@ -76,7 +90,7 @@ func Test_runCheck(t *testing.T) {
 		dir, name := writeControl(t, `{"version":1,"rules":[{"id":"c","match":["kms","describe-key","**"],"action":"count","reason":"r"}]}`)
 		var out bytes.Buffer
 		require.NoError(t, runCheck(dir, name, &out, testNow, builtinCanary))
-		assert.Contains(t, out.String(), "⚠️ c: ")
+		assert.Contains(t, out.String(), `⚠️ "c": `)
 	})
 
 	t.Run("ルール0件は errNoRules", func(t *testing.T) {
@@ -129,7 +143,7 @@ func Test_canary_run(t *testing.T) {
 		require.NoError(t, err)
 		fs, _, err := checkControl(c, testNow)
 		require.NoError(t, err)
-		for _, want := range []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errOverlap, errDeadRule} {
+		for _, want := range []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errPhase, errOverlap, errDeadRule} {
 			assert.True(t, xerrors.Is(xerrors.Join(errsOf(fs)...), want), "%v を挙げる", want)
 		}
 	})
@@ -259,11 +273,15 @@ func Test_checkMatch(t *testing.T) {
 	t.Parallel()
 
 	for name, r := range map[string]rule{
-		"allow の literal と *":      okRule("a", "kms", "describe-key", "--key-id", "*"),
-		"allow の re:":              okRule("a", "kms", "describe-key", "--key-id", "re:[0-9a-f-]{36}"),
-		"deny の先頭2要素の re: と末尾の **": {ID: "d", Match: []string{"re:organizations", "re:(create|delete)-.*", "**"}, Action: actionDeny},
-		"count の途中の **":            {ID: "c", Match: []string{"kms", "describe-key", "**", "--key-id", "*"}, Action: actionCount},
-		"組み込みの拒否に当たらない deny":       {ID: "d", Match: []string{"kms", "schedule-key-deletion", "**"}, Action: actionDeny},
+		"allow の literal と *":             okRule("a", "kms", "describe-key", "--key-id", "*"),
+		"allow の re:":                     okRule("a", "kms", "describe-key", "--key-id", "re:[0-9a-f-]{36}"),
+		"deny の先頭2要素の re: と末尾の **":        {ID: "d", Match: []string{"re:organizations", "re:(create|delete)-.*", "**"}, Action: actionDeny},
+		"count の途中の **":                   {ID: "c", Match: []string{"kms", "describe-key", "**", "--key-id", "*"}, Action: actionCount},
+		"組み込みの拒否に当たらない deny":              {ID: "d", Match: []string{"kms", "schedule-key-deletion", "**"}, Action: actionDeny},
+		"phase: apply を明示した書き込みの allow":   {ID: "a", Match: []string{"sns", "delete-topic", "--topic-arn", "*"}, Action: actionAllow, Phase: phaseApply},
+		"phase: apply を明示した書き込みの approve": {ID: "a", Match: []string{"kms", "delete-alias", "--alias-name", "*"}, Action: actionApprove, Phase: phaseApply},
+		"phase を省いた読み取りの allow":           okRule("a", "sns", "get-topic-attributes", "--topic-arn", "*"),
+		"phase を省いた書き込みの deny":            {ID: "d", Match: []string{"sns", "delete-topic", "**"}, Action: actionDeny},
 	} {
 		t.Run(name+"は通る", func(t *testing.T) {
 			t.Parallel()
@@ -276,21 +294,24 @@ func Test_checkMatch(t *testing.T) {
 		r    rule
 		want error
 	}{
-		"1要素だけの match":        {okRule("a", "kms"), errMatchForm},
-		"空の match":            {okRule("a"), errMatchForm},
-		"解釈できない re:":          {okRule("a", "kms", "describe-key", "--key-id", "re:("), errRegexp},
-		"先頭の *":               {okRule("a", "*", "describe-key"), errMatchForm},
-		"2番目の re:（deny でない）":  {okRule("a", "kms", "re:describe-.*"), errMatchForm},
-		"2番目の **（deny）":       {rule{ID: "d", Match: []string{"kms", "**"}, Action: actionDeny}, errMatchForm},
-		"allow の **":          {okRule("a", "kms", "describe-key", "**"), errMatchForm},
-		"approve の **":        {rule{ID: "a", Match: []string{"sns", "delete-topic", "**"}, Action: actionApprove}, errMatchForm},
-		"** で終わらない deny":      {rule{ID: "d", Match: []string{"kms", "schedule-key-deletion", "--key-id", "*"}, Action: actionDeny}, errMatchForm},
-		"組み込みの拒否の操作":          {okRule("a", "lambda", "invoke", "--function-name", "*"), errBuiltin},
-		"組み込みの拒否の操作を名指す deny": {rule{ID: "d", Match: []string{"ssm", "send-command", "**"}, Action: actionDeny}, errBuiltin},
-		"サービスの位置の aws":        {okRule("a", "aws", "kms"), errBuiltin},
-		"引数の外への道の option":     {okRule("a", "kms", "describe-key", "--profile", "*"), errBuiltin},
-		"値の fileb://":         {okRule("a", "kms", "describe-key", "--key-id", "fileb://k"), errBuiltin},
-		"ASCII でない literal":   {okRule("a", "kms", "describe-key", "--key-id", "ｋ"), errBuiltin},
+		"1要素だけの match":               {okRule("a", "kms"), errMatchForm},
+		"空の match":                   {okRule("a"), errMatchForm},
+		"解釈できない re:":                 {okRule("a", "kms", "describe-key", "--key-id", "re:("), errRegexp},
+		"先頭の *":                      {okRule("a", "*", "describe-key"), errMatchForm},
+		"2番目の re:（deny でない）":         {okRule("a", "kms", "re:describe-.*"), errMatchForm},
+		"2番目の **（deny）":              {rule{ID: "d", Match: []string{"kms", "**"}, Action: actionDeny}, errMatchForm},
+		"allow の **":                 {okRule("a", "kms", "describe-key", "**"), errMatchForm},
+		"approve の **":               {rule{ID: "a", Match: []string{"sns", "delete-topic", "**"}, Action: actionApprove}, errMatchForm},
+		"** で終わらない deny":             {rule{ID: "d", Match: []string{"kms", "schedule-key-deletion", "--key-id", "*"}, Action: actionDeny}, errMatchForm},
+		"組み込みの拒否の操作":                 {okRule("a", "lambda", "invoke", "--function-name", "*"), errBuiltin},
+		"組み込みの拒否の操作を名指す deny":        {rule{ID: "d", Match: []string{"ssm", "send-command", "**"}, Action: actionDeny}, errBuiltin},
+		"サービスの位置の aws":               {okRule("a", "aws", "kms"), errBuiltin},
+		"引数の外への道の option":            {okRule("a", "kms", "describe-key", "--profile", "*"), errBuiltin},
+		"値の fileb://":                {okRule("a", "kms", "describe-key", "--key-id", "fileb://k"), errBuiltin},
+		"ASCII でない literal":          {okRule("a", "kms", "describe-key", "--key-id", "ｋ"), errBuiltin},
+		"phase を省いた書き込みの allow":      {okRule("a", "sns", "delete-topic", "--topic-arn", "*"), errPhase},
+		"phase: plan の書き込みの approve": {rule{ID: "a", Match: []string{"kms", "schedule-key-deletion", "--key-id", "*"}, Action: actionApprove, Phase: phasePlan}, errPhase},
+		"phase を省いた、読み取りの一覧に無い操作の allow": {okRule("a", "ssm", "get-parameter", "--name", "*"), errPhase},
 	} {
 		t.Run(name+"を挙げる", func(t *testing.T) {
 			t.Parallel()
@@ -402,15 +423,92 @@ func Test_checkOrder(t *testing.T) {
 		assert.Empty(t, fs)
 	})
 
-	t.Run("re: と * の重なりは決められず、警告にする", func(t *testing.T) {
+	t.Run("re: と * の重ならないことを示せなければ違反にする", func(t *testing.T) {
 		t.Parallel()
 
 		fs, ws := checkOrder(compiled(t,
 			okRule("re-key", "kms", "schedule-key-deletion", "--key-id", "re:k.*", "--pending-window-in-days", "7"),
 			approve("any", "kms", "schedule-key-deletion", "--key-id", "*", "--pending-window-in-days", "*"),
 		))
+		requireOnly(t, fs, "any", errOverlap)
+		assert.Contains(t, fs[0].err.Error(), "重ならないことを示せません")
+		assert.Empty(t, ws)
+	})
+
+	t.Run("re: どうしの allow と approve は、重ならないことを示せず違反にする", func(t *testing.T) {
+		t.Parallel()
+
+		a := okRule("team-ab", "kms", "delete-alias", "--alias-name", "re:alias/team-[ab]")
+		a.Phase = phaseApply
+		b := approve("team-bc", "kms", "delete-alias", "--alias-name", "re:alias/team-[bc]")
+		b.Phase = phaseApply
+		fs, _ := checkOrder(compiled(t, a, b))
+		requireOnly(t, fs, "team-bc", errOverlap)
+	})
+
+	t.Run("literal に当たらない re: の allow と approve は、重ならないと示せて挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		a := okRule("team-ab", "kms", "delete-alias", "--alias-name", "re:alias/team-[ab]")
+		a.Phase = phaseApply
+		b := approve("team-c", "kms", "delete-alias", "--alias-name", "alias/team-c")
+		b.Phase = phaseApply
+		fs, ws := checkOrder(compiled(t, a, b))
 		assert.Empty(t, fs)
-		requireOnly(t, ws, "any", errUndecided)
+		assert.Empty(t, ws)
+	})
+
+	t.Run("phase の違う allow と approve は挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		b := approve("del", "sns", "delete-topic", "--topic-arn", "*")
+		b.Phase = phaseApply
+		fs, _ := checkOrder(compiled(t, okRule("del-plan", "sns", "delete-topic", "--topic-arn", "*"), b))
+		assert.Empty(t, fs)
+	})
+
+	t.Run("env の違う上のルールの和に覆われるルールは死んだルール", func(t *testing.T) {
+		t.Parallel()
+
+		dev := okRule("dev", "kms", "describe-key", "--key-id", "*")
+		dev.Env = []string{"dev"}
+		stg := rule{ID: "stg", Match: []string{"kms", "describe-key", "**"}, Action: actionDeny, Reason: "r", Env: []string{"stg"}}
+		both := okRule("both", "kms", "describe-key", "--key-id", "k")
+		both.Env = []string{"dev", "stg"}
+		fs, _ := checkOrder(compiled(t, dev, stg, both))
+		requireOnly(t, fs, "both", errDeadRule)
+		assert.Contains(t, fs[0].err.Error(), `["dev" "stg"]`)
+	})
+
+	t.Run("上のルールの env の和が下の env を覆わなければ挙げない", func(t *testing.T) {
+		t.Parallel()
+
+		dev := okRule("dev", "kms", "describe-key", "--key-id", "*")
+		dev.Env = []string{"dev"}
+		both := okRule("both", "kms", "describe-key", "--key-id", "k")
+		both.Env = []string{"dev", "prd"}
+		fs, _ := checkOrder(compiled(t, dev, both))
+		assert.Empty(t, fs)
+	})
+
+	t.Run("同じ re: の字面のルールの重複は死んだルール", func(t *testing.T) {
+		t.Parallel()
+
+		fs, _ := checkOrder(compiled(t,
+			okRule("first", "kms", "describe-key", "--key-id", "re:k[0-9]"),
+			okRule("second", "kms", "describe-key", "--key-id", "re:k[0-9]"),
+		))
+		requireOnly(t, fs, "second", errDeadRule)
+	})
+
+	t.Run("後に argv の範囲の重なりうる終端のルールが無い count は、別の操作の終端が在っても警告", func(t *testing.T) {
+		t.Parallel()
+
+		_, ws := checkOrder(compiled(t,
+			rule{ID: "count-kms", Match: []string{"kms", "describe-key", "**"}, Action: actionCount, Reason: "r"},
+			okRule("read-topic", "sns", "get-topic-attributes", "--topic-arn", "*"),
+		))
+		requireOnly(t, ws, "count-kms", errCountTail)
 	})
 
 	t.Run("後に同じ範囲の終端のルールを持たない count は警告", func(t *testing.T) {
@@ -445,14 +543,11 @@ func Test_scopeCovers(t *testing.T) {
 	}{
 		"範囲の項目を省いたルールどうし": {rule{}, rule{}, true},
 		"phase が違う": {rule{}, rule{Phase: phaseApply}, false},
-		"env を省いた上は、env を持つ下を覆う":   {rule{}, rule{Env: []string{"dev"}}, true},
-		"env を持つ上は、env を省いた下を覆わない": {rule{Env: []string{"dev"}}, rule{}, false},
-		"上の env が下の env を含む":       {rule{Env: []string{"dev", "stg"}}, rule{Env: []string{"stg"}}, true},
-		"上の env が下の env を含まない":     {rule{Env: []string{"dev"}}, rule{Env: []string{"dev", "stg"}}, false},
-		"expires を持つ上は、省いた下を覆わない":  {rule{Expires: "2027-01-01T00:00:00Z"}, rule{}, false},
-		"上の expires が下と同じなら覆う":     {rule{Expires: "2027-01-01T00:00:00Z"}, rule{Expires: "2027-01-01T00:00:00Z"}, true},
-		"上の expires が下より前なら覆わない":   {rule{Expires: "2027-01-01T00:00:00Z"}, rule{Expires: "2027-01-01T00:00:01Z"}, false},
-		"expires を省いた上は、持つ下を覆う":    {rule{}, rule{Expires: "2027-01-01T00:00:00Z"}, true},
+		"env は見ない（呼び手が和で扱う）":      {rule{Env: []string{"dev"}}, rule{Env: []string{"stg"}}, true},
+		"expires を持つ上は、省いた下を覆わない": {rule{Expires: "2027-01-01T00:00:00Z"}, rule{}, false},
+		"上の expires が下と同じなら覆う":    {rule{Expires: "2027-01-01T00:00:00Z"}, rule{Expires: "2027-01-01T00:00:00Z"}, true},
+		"上の expires が下より前なら覆わない":  {rule{Expires: "2027-01-01T00:00:00Z"}, rule{Expires: "2027-01-01T00:00:01Z"}, false},
+		"expires を省いた上は、持つ下を覆う":   {rule{}, rule{Expires: "2027-01-01T00:00:00Z"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -533,7 +628,8 @@ func Test_elemCovers(t *testing.T) {
 		"literal は違う literal を覆わない": {"x", "y", false},
 		"literal は * を覆わない":         {"x", "*", false},
 		"re: は当たる literal を覆う":      {"re:x+", "xx", true},
-		"re: は re: を判定しない":          {"re:.*", "re:x", false},
+		"re: は字面の違う re: を判定しない":     {"re:.*", "re:x", false},
+		"re: は字面の同じ re: を覆う":        {"re:k[0-9]", "re:k[0-9]", true},
 		"re: は * を覆わない":             {"re:.*", "*", false},
 		"** は何も覆わない（呼び手が扱う）":        {"**", "x", false},
 	} {
@@ -549,28 +645,111 @@ func Test_overlapWitness(t *testing.T) {
 	t.Parallel()
 
 	for name, c := range map[string]struct {
-		a, b    []string
-		want    []string
-		decided bool
+		a, b []string
+		want []string
 	}{
-		"literal と * から反例を組む":          {[]string{"kms", "x", "*", "7"}, []string{"kms", "x", "k", "*"}, []string{"kms", "x", "k", "7"}, true},
-		"両方が * の位置は任意の値を置く":            {[]string{"kms", "x", "*"}, []string{"kms", "x", "*"}, []string{"kms", "x", witnessAny}, true},
-		"re: が literal に当たれば反例を組む":     {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "k1"}, []string{"kms", "x", "k1"}, true},
-		"literal が re: に当たれば反例を組む":     {[]string{"kms", "x", "k1"}, []string{"kms", "x", "re:k.*"}, []string{"kms", "x", "k1"}, true},
-		"literal が違えば重ならない":            {[]string{"kms", "x", "a"}, []string{"kms", "x", "b"}, nil, true},
-		"re: が literal に当たらなければ重ならない":  {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "z"}, nil, true},
-		"長さが違えば重ならない":                  {[]string{"kms", "x"}, []string{"kms", "x", "*"}, nil, true},
-		"re: と * は決めない":                {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "*"}, nil, false},
-		"re: どうしは決めない":                 {[]string{"kms", "x", "re:a"}, []string{"kms", "x", "re:a"}, nil, false},
-		"決められない位置があっても、ほかの位置が違えば重ならない": {[]string{"kms", "x", "re:a", "p"}, []string{"kms", "x", "*", "q"}, nil, true},
-		"** を含めば決めない":                  {[]string{"kms", "**"}, []string{"kms", "x"}, nil, false},
+		"literal と * から反例を組む":      {[]string{"kms", "x", "*", "7"}, []string{"kms", "x", "k", "*"}, []string{"kms", "x", "k", "7"}},
+		"両方が * の位置は任意の値を置く":        {[]string{"kms", "x", "*"}, []string{"kms", "x", "*"}, []string{"kms", "x", witnessAny}},
+		"re: が literal に当たれば反例を組む": {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "k1"}, []string{"kms", "x", "k1"}},
+		"literal が re: に当たれば反例を組む": {[]string{"kms", "x", "k1"}, []string{"kms", "x", "re:k.*"}, []string{"kms", "x", "k1"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			got, decided := overlapWitness(elems(t, c.a...), elems(t, c.b...))
-			assert.Equal(t, c.decided, decided)
+			got, ok := overlapWitness(elems(t, c.a...), elems(t, c.b...))
+			require.True(t, ok)
 			assert.Equal(t, c.want, got)
+		})
+	}
+
+	for name, c := range map[string]struct{ a, b []string }{
+		"literal が違う":          {[]string{"kms", "x", "a"}, []string{"kms", "x", "b"}},
+		"re: が literal に当たらない": {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "z"}},
+		"長さが違う":                {[]string{"kms", "x"}, []string{"kms", "x", "*"}},
+		"re: と *":              {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "*"}},
+		"re: どうし":              {[]string{"kms", "x", "re:a"}, []string{"kms", "x", "re:a"}},
+		"** を含む":               {[]string{"kms", "**"}, []string{"kms", "x"}},
+	} {
+		t.Run(name+"なら反例を組めない", func(t *testing.T) {
+			t.Parallel()
+
+			got, ok := overlapWitness(elems(t, c.a...), elems(t, c.b...))
+			assert.False(t, ok)
+			assert.Nil(t, got)
+		})
+	}
+}
+
+func Test_provablyDisjoint(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		a, b []string
+		want bool
+	}{
+		"同じ位置の literal が違う":       {[]string{"kms", "x", "a"}, []string{"kms", "x", "b"}, true},
+		"literal に当たらない re:":      {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "z"}, true},
+		"literal に当たらない re:（逆の順）": {[]string{"kms", "x", "z"}, []string{"kms", "x", "re:k.*"}, true},
+		"** を持たない2つの長さが違う":        {[]string{"kms", "x"}, []string{"kms", "x", "*"}, true},
+		"** より前の literal が違う":     {[]string{"kms", "x", "**"}, []string{"sns", "x", "y"}, true},
+		"literal に当たる re:":        {[]string{"kms", "x", "re:k.*"}, []string{"kms", "x", "k1"}, false},
+		"re: どうしは示せない":            {[]string{"kms", "x", "re:alias/team-[ab]"}, []string{"kms", "x", "re:alias/team-[bc]"}, false},
+		"re: と * は示せない":           {[]string{"kms", "x", "re:k"}, []string{"kms", "x", "*"}, false},
+		"** の後ろは示せない":             {[]string{"kms", "x", "**", "a"}, []string{"kms", "x", "y", "b"}, false},
+		"長さが違っても ** を持てば示せない":     {[]string{"kms", "x", "y", "**"}, []string{"kms", "x", "y"}, false},
+		"同じ argv": {[]string{"kms", "x"}, []string{"kms", "x"}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, provablyDisjoint(elems(t, c.a...), elems(t, c.b...)))
+		})
+	}
+}
+
+func Test_coveredBy(t *testing.T) {
+	t.Parallel()
+
+	envRule := func(id string, env []string, match ...string) rule {
+		r := okRule(id, match...)
+		r.Env = env
+
+		return r
+	}
+	for name, c := range map[string]struct {
+		earlier []rule
+		b       rule
+		want    []string
+	}{
+		"env を省いた上のルール1つで覆う":        {[]rule{okRule("all", "kms", "x", "*")}, envRule("b", []string{"dev"}, "kms", "x", "k"), []string{"all"}},
+		"env の和で覆う":                 {[]rule{envRule("d", []string{"dev"}, "kms", "x", "*"), envRule("s", []string{"stg"}, "kms", "x", "*")}, envRule("b", []string{"dev", "stg"}, "kms", "x", "k"), []string{"d", "s"}},
+		"env の和が足りなければ覆わない":         {[]rule{envRule("d", []string{"dev"}, "kms", "x", "*")}, envRule("b", []string{"dev", "stg"}, "kms", "x", "k"), nil},
+		"env を省いた下は、env を持つ上では覆わない": {[]rule{envRule("d", []string{"dev"}, "kms", "x", "*")}, okRule("b", "kms", "x", "k"), nil},
+		"count は覆わない":               {[]rule{{ID: "c", Match: []string{"kms", "x", "*"}, Action: actionCount, Reason: "r"}}, okRule("b", "kms", "x", "k"), nil},
+		"match の覆わない上のルールは数えない":     {[]rule{okRule("other", "kms", "x", "j")}, okRule("b", "kms", "x", "k"), nil},
+		"上のルールが無い":                  {nil, okRule("b", "kms", "x", "k"), nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			earlier := compiled(t, c.earlier...)
+			assert.Equal(t, c.want, coveredBy(earlier, compiled(t, c.b)[0]))
+		})
+	}
+}
+
+func Test_oneLine(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct{ in, want string }{
+		"改行と制御文字をエスケープする":    {"a\n::error::x\r\t\x00", `a\n::error::x\r\t\x00`},
+		"日本語と引用符はそのまま":       {`鍵 "id" です`, `鍵 "id" です`},
+		"表示できない Unicode の文字": {"a\u2028b", `a\u2028b`},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, oneLine(c.in))
 		})
 	}
 }

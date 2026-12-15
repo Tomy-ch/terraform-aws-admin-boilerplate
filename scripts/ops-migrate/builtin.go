@@ -100,7 +100,7 @@ func builtinOperation(service, operation string) error {
 	}
 	for _, op := range builtinOps[service] {
 		if op == operation {
-			return xerrors.Wrapf(errBuiltin, "%s %s は任意の実行か権限の昇格になる操作です", service, operation)
+			return xerrors.Wrapf(errBuiltin, "%q %q は任意の実行か権限の昇格になる操作です", service, operation)
 		}
 	}
 
@@ -121,7 +121,7 @@ func builtinElement(e string) error {
 	if strings.HasPrefix(e, "--") {
 		name, _, hasValue := strings.Cut(e, "=")
 		if escapeOptions[name] {
-			return xerrors.Wrapf(errBuiltin, "option %s は引数の外への道です", name)
+			return xerrors.Wrapf(errBuiltin, "option %q は引数の外への道です", name)
 		}
 		if hasValue {
 			return xerrors.Wrapf(errBuiltin, "option %q は = の形です", e)

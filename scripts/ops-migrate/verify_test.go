@@ -9,9 +9,12 @@ import (
 )
 
 var (
-	delArgv  = []string{"sns", "delete-topic", "--topic-arn", "t"}
-	readArgv = []string{"sns", "get-topic-attributes", "--topic-arn", "t"}
-	lag      = 15 * time.Minute
+	delArgv   = []string{"sns", "delete-topic", "--topic-arn", "t"}
+	delOther  = []string{"sns", "delete-topic", "--topic-arn", "u"}
+	readArgv  = []string{"sns", "get-topic-attributes", "--topic-arn", "t"}
+	aliasA    = []string{"kms", "delete-alias", "--alias-name", "alias/a"}
+	aliasB    = []string{"kms", "delete-alias", "--alias-name", "alias/b"}
+	verifyLag = 15 * time.Minute
 
 	planSession = trailSession{Phase: phasePlan, AccessKeyID: "AKPLAN", Start: testNow, End: testNow.Add(10 * time.Minute)}
 	// attempt1 は終了を記録せずに止まった試行で、窓の終わりは資格情報の失効の時刻。
@@ -30,12 +33,17 @@ func verifyIn(t *testing.T, lines []sentLine, events ...trailEvent) verifyInput 
 		PlanRules: compiled(t, okRule("read", "sns", "get-topic-attributes", "--topic-arn", "*")),
 		Env:       "sandbox",
 		Now:       testNow.Add(24 * time.Hour),
-		Lag:       lag,
+		Lag:       verifyLag,
 	}
 }
 
 func ev(id, key string, at time.Time, requestID string, argv []string) trailEvent {
 	return trailEvent{EventID: id, AccessKeyID: key, Time: at, RequestID: requestID, Argv: argv}
+}
+
+// sent は、要求 ID の数を要求の数とする送った行を返す。
+func sent(attempt, line int, argv []string, ids ...string) sentLine {
+	return sentLine{Attempt: attempt, Line: line, Argv: argv, RequestIDs: ids, Requests: len(ids)}
 }
 
 func Test_verify(t *testing.T) {
@@ -52,83 +60,93 @@ func Test_verify(t *testing.T) {
 		unapp  []string
 	}{
 		"要求 ID の event がちょうど1つなら一致": {
-			sentLine{1, 1, delArgv, []string{"r1"}},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
+			sent(1, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
 			time.Time{}, lineVerdict{1, 1, stateMatched, []string{"e1"}}, nil,
 		},
 		"再開の試行の session の event とも一致する": {
-			sentLine{2, 1, delArgv, []string{"r1"}},
-			[]trailEvent{ev("e1", "AK2", in2, "r1", delArgv)},
+			sent(2, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK2", in2, "r1", delArgv)},
 			time.Time{}, lineVerdict{2, 1, stateMatched, []string{"e1"}}, nil,
 		},
 		"同じ要求 ID の event が2つなら候補が複数": {
-			sentLine{1, 1, delArgv, []string{"r1"}},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r1", delArgv)},
+			sent(1, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r1", delArgv)},
 			time.Time{}, lineVerdict{1, 1, stateMultiple, []string{"e1", "e2"}}, nil,
 		},
 		"要求 ID の event が無く、配信を待つ間は照合待ち": {
-			sentLine{1, 1, delArgv, []string{"r1"}},
-			nil,
-			attempt1.CredentialExpiry.Add(lag - time.Nanosecond), lineVerdict{1, 1, statePending, nil}, nil,
+			sent(1, 1, delArgv, "r1"), nil,
+			attempt1.CredentialExpiry.Add(verifyLag - time.Nanosecond), lineVerdict{1, 1, statePending, nil}, nil,
 		},
 		"要求 ID の event が無く、配信を待ち終えたら要求IDの欠け": {
-			sentLine{1, 1, delArgv, []string{"r1"}},
-			nil,
-			attempt1.CredentialExpiry.Add(lag), lineVerdict{1, 1, stateMissingID, nil}, nil,
+			sent(1, 1, delArgv, "r1"), nil,
+			attempt1.CredentialExpiry.Add(verifyLag), lineVerdict{1, 1, stateMissingID, nil}, nil,
 		},
-		"要求 ID の一部だけが見つかれば要求IDの欠け": {
-			sentLine{1, 1, delArgv, []string{"r1", "r2"}},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
-			time.Time{}, lineVerdict{1, 1, stateMissingID, []string{"e1"}}, nil,
+		"要求 ID の一部だけが見つかり、配信を待ち終えたら一部だけ一致": {
+			sent(1, 1, delArgv, "r1", "r2"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
+			time.Time{}, lineVerdict{1, 1, statePartial, []string{"e1"}}, nil,
+		},
+		"要求 ID の一部だけが見つかり、配信を待つ間は照合待ち": {
+			sent(1, 1, delArgv, "r1", "r2"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
+			attempt1.CredentialExpiry, lineVerdict{1, 1, statePending, []string{"e1"}}, nil,
+		},
+		"要求 ID がすべて見つかっても、要求の数に届かなければ一部だけ一致": {
+			sentLine{Attempt: 1, Line: 1, Argv: delArgv, RequestIDs: []string{"r1"}, Requests: 2}, []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
+			time.Time{}, lineVerdict{1, 1, statePartial, []string{"e1"}}, nil,
+		},
+		"要求の数が要求 ID の数に届けば一致": {
+			sentLine{Attempt: 1, Line: 1, Argv: delArgv, RequestIDs: []string{"r1", "r2"}, Requests: 2},
+			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r2", delArgv)},
+			time.Time{}, lineVerdict{1, 1, stateMatched, []string{"e1", "e2"}}, nil,
 		},
 		"同じ要求 ID でも操作が違う event は結び付けない": {
-			sentLine{1, 1, delArgv, []string{"r1"}},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", readArgv)},
+			sent(1, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", readArgv)},
+			time.Time{}, lineVerdict{1, 1, stateMissingID, nil}, []string{"e1"},
+		},
+		"同じ要求 ID・同じ操作でも対象が違う event は結び付けない": {
+			sent(1, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", delOther)},
 			time.Time{}, lineVerdict{1, 1, stateMissingID, nil}, []string{"e1"},
 		},
 		"同じ要求 ID でも別の試行の event は結び付けない": {
-			sentLine{2, 1, delArgv, []string{"r1"}},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
+			sent(2, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
 			time.Time{}, lineVerdict{2, 1, stateMissingID, nil}, []string{"e1"},
 		},
-		"要求 ID の無い行は、同じ操作の event が1つでも一致にしない": {
-			sentLine{1, 1, delArgv, nil},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
+		"要求 ID の無い行は、同じ対象の event が1つでも一致にしない": {
+			sent(1, 1, delArgv), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv)},
 			time.Time{}, lineVerdict{1, 1, stateMissingID, []string{"e1"}}, nil,
 		},
-		"要求 ID の無い行は、同じ操作の event が2つなら候補が複数": {
-			sentLine{1, 1, delArgv, nil},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r2", delArgv)},
+		"要求 ID の無い行は、同じ対象の event が2つなら候補が複数": {
+			sent(1, 1, delArgv), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r2", delArgv)},
 			time.Time{}, lineVerdict{1, 1, stateMultiple, []string{"e1", "e2"}}, nil,
 		},
+		"要求 ID の無い行は、同じ操作でも対象の違う event を候補にせず、承認行の無い要求とする": {
+			sent(1, 1, aliasA), []trailEvent{ev("e1", "AK1", in1, "r1", aliasB)},
+			time.Time{}, lineVerdict{1, 1, stateMissingID, nil}, []string{"e1"},
+		},
 		"要求 ID の無い行は、event が無く配信を待つ間は照合待ち": {
-			sentLine{1, 1, delArgv, nil},
-			nil,
+			sent(1, 1, delArgv), nil,
 			attempt1.CredentialExpiry, lineVerdict{1, 1, statePending, nil}, nil,
 		},
 		"要求 ID の無い行は、event が無く配信を待ち終えたら要求IDの欠け": {
-			sentLine{1, 1, delArgv, nil},
-			nil,
+			sent(1, 1, delArgv), nil,
 			time.Time{}, lineVerdict{1, 1, stateMissingID, nil}, nil,
 		},
 		"session の記録の無い試行の行は要求IDの欠け": {
-			sentLine{3, 1, delArgv, []string{"r1"}},
-			nil,
+			sent(3, 1, delArgv, "r1"), nil,
 			testNow, lineVerdict{3, 1, stateMissingID, nil}, nil,
 		},
-		"apply の session の、行に結び付かない event は承認行の無い要求": {
-			sentLine{1, 1, delArgv, []string{"r1"}},
+		"apply の session の、行の候補にならない event は承認行の無い要求": {
+			sent(1, 1, delArgv, "r1"),
 			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("x", "AK1", in1, "r9", []string{"kms", "schedule-key-deletion", "--key-id", "k"})},
 			time.Time{}, lineVerdict{1, 1, stateMatched, []string{"e1"}}, []string{"x"},
 		},
+		"組めない argv の event は承認行の無い要求": {
+			sent(1, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("x", "AK1", in1, "r9", nil)},
+			time.Time{}, lineVerdict{1, 1, stateMatched, []string{"e1"}}, []string{"x"},
+		},
 		"記録の無い session の event は除く": {
-			sentLine{1, 1, delArgv, []string{"r1"}},
-			[]trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("x", "AKOTHER", in1, "r9", delArgv)},
+			sent(1, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK1", in1, "r1", delArgv), ev("x", "AKOTHER", in1, "r9", delArgv)},
 			time.Time{}, lineVerdict{1, 1, stateMatched, []string{"e1"}}, nil,
 		},
 		"窓の外の event は除く": {
-			sentLine{2, 1, delArgv, []string{"r1"}},
-			[]trailEvent{ev("e1", "AK2", in2, "r1", delArgv), ev("x", "AK2", attempt2.End.Add(time.Nanosecond), "r9", delArgv)},
+			sent(2, 1, delArgv, "r1"), []trailEvent{ev("e1", "AK2", in2, "r1", delArgv), ev("x", "AK2", attempt2.End.Add(time.Nanosecond), "r9", delArgv)},
 			time.Time{}, lineVerdict{2, 1, stateMatched, []string{"e1"}}, nil,
 		},
 	} {
@@ -163,21 +181,19 @@ func Test_verify(t *testing.T) {
 		assert.Equal(t, 3, got.Counts[stateUnapproved])
 	})
 
-	t.Run("plan の session の event は、承認行に結び付けない", func(t *testing.T) {
+	t.Run("plan の session の event は、承認行の候補にしない", func(t *testing.T) {
 		t.Parallel()
 
-		got := verify(verifyIn(t, []sentLine{{1, 1, delArgv, []string{"r1"}}},
-			ev("plan", "AKPLAN", planSession.Start, "r1", delArgv),
-		))
+		got := verify(verifyIn(t, []sentLine{sent(1, 1, delArgv, "r1")}, ev("plan", "AKPLAN", planSession.Start, "r1", delArgv)))
 		assert.Equal(t, stateMissingID, got.Lines[0].State)
 		assert.Equal(t, []string{"plan"}, got.Unapproved)
 	})
 
-	t.Run("要求 ID を持つ行が先に event を取り、要求 ID の無い行の候補にしない", func(t *testing.T) {
+	t.Run("ほかの行の要求 ID の event は、要求 ID の無い行の候補にしない", func(t *testing.T) {
 		t.Parallel()
 
 		got := verify(verifyIn(t,
-			[]sentLine{{1, 1, delArgv, nil}, {1, 2, delArgv, []string{"r2"}}},
+			[]sentLine{sent(1, 1, delArgv), sent(1, 2, delArgv, "r2")},
 			ev("e1", "AK1", in1, "r1", delArgv), ev("e2", "AK1", in1, "r2", delArgv),
 		))
 		assert.Equal(t, []lineVerdict{
@@ -187,15 +203,95 @@ func Test_verify(t *testing.T) {
 		assert.Empty(t, got.Unapproved)
 	})
 
+	t.Run("同じ event を候補にする2つの行は、どちらも候補が複数（先の行が独占しない）", func(t *testing.T) {
+		t.Parallel()
+
+		got := verify(verifyIn(t,
+			[]sentLine{sent(1, 1, delArgv), sent(1, 2, delArgv)},
+			ev("e1", "AK1", in1, "r1", delArgv),
+		))
+		assert.Equal(t, []lineVerdict{
+			{1, 1, stateMultiple, []string{"e1"}},
+			{1, 2, stateMultiple, []string{"e1"}},
+		}, got.Lines)
+		assert.Equal(t, 2, got.Counts[stateMultiple])
+		assert.Empty(t, got.Unapproved)
+	})
+
 	t.Run("行を試行と行の番号の順に返す", func(t *testing.T) {
 		t.Parallel()
 
-		got := verify(verifyIn(t, []sentLine{{2, 1, delArgv, nil}, {1, 2, delArgv, nil}, {1, 1, delArgv, nil}}))
+		got := verify(verifyIn(t, []sentLine{sent(2, 1, delArgv), sent(1, 2, aliasA), sent(1, 1, aliasB)}))
 		require.Len(t, got.Lines, 3)
 		assert.Equal(t, [][2]int{{1, 1}, {1, 2}, {2, 1}}, [][2]int{
 			{got.Lines[0].Attempt, got.Lines[0].Line}, {got.Lines[1].Attempt, got.Lines[1].Line}, {got.Lines[2].Attempt, got.Lines[2].Line},
 		})
 		assert.Equal(t, 3, got.Counts[stateMissingID])
+	})
+}
+
+func Test_lineState(t *testing.T) {
+	t.Parallel()
+
+	c := func(ids ...string) []*placedEvent {
+		out := make([]*placedEvent, 0, len(ids))
+		for _, id := range ids {
+			out = append(out, &placedEvent{ev: trailEvent{RequestID: id}})
+		}
+
+		return out
+	}
+	for name, tc := range map[string]struct {
+		l       sentLine
+		cands   []*placedEvent
+		shared  bool
+		pending bool
+		want    verifyState
+	}{
+		"ほかの行と分け合う候補は候補が複数":               {sent(1, 1, delArgv, "r1"), c("r1"), true, false, stateMultiple},
+		"要求 ID が揃えば一致":                    {sent(1, 1, delArgv, "r1", "r2"), c("r1", "r2"), false, false, stateMatched},
+		"要求 ID が揃っても要求の数に届かなければ一部だけ一致":    {sentLine{RequestIDs: []string{"r1"}, Requests: 3}, c("r1"), false, true, statePartial},
+		"要求の数が要求 ID の数より小さければ要求 ID の数で見る": {sentLine{RequestIDs: []string{"r1", "r2"}, Requests: 1}, c("r1"), false, false, statePartial},
+		"同じ要求 ID の候補が2つなら候補が複数":           {sent(1, 1, delArgv, "r1"), c("r1", "r1"), false, false, stateMultiple},
+		"要求 ID の候補が無く、待つ間は照合待ち":           {sent(1, 1, delArgv, "r1"), nil, false, true, statePending},
+		"要求 ID の候補が無く、待ち終えたら要求IDの欠け":      {sent(1, 1, delArgv, "r1"), nil, false, false, stateMissingID},
+		"要求 ID の無い行の候補が1つなら要求IDの欠け":       {sent(1, 1, delArgv), c("r1"), false, false, stateMissingID},
+		"要求 ID の無い行の候補が2つなら候補が複数":         {sent(1, 1, delArgv), c("r1", "r2"), false, false, stateMultiple},
+		"要求 ID の無い行の候補が無く、待つ間は照合待ち":       {sent(1, 1, delArgv), nil, false, true, statePending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, lineState(tc.l, tc.cands, tc.shared, tc.pending))
+		})
+	}
+}
+
+func Test_targetOf(t *testing.T) {
+	t.Parallel()
+
+	for name, tc := range map[string]struct {
+		argv []string
+		want string
+	}{
+		"対象の引数だけを取り、ほかの引数を見ない": {[]string{"kms", "schedule-key-deletion", "--key-id", "k", "--pending-window-in-days", "7"}, `["kms","schedule-key-deletion","--key-id","k"]`},
+		"対象の引数が複数の操作":          {[]string{"s3api", "list-object-versions", "--bucket", "b", "--prefix", "p/"}, `["s3api","list-object-versions","--bucket","b","--prefix","p/"]`},
+		"省いた対象の引数は入れない":        {[]string{"kms", "list-aliases"}, `["kms","list-aliases"]`},
+		"値の無い対象の option は入れない": {[]string{"kms", "delete-alias", "--alias-name"}, `["kms","delete-alias"]`},
+		"一覧に無い操作は argv の全体":    {[]string{"ssm", "get-parameter", "--name", "n"}, `["ssm","get-parameter","--name","n"]`},
+		"2要素に満たなければ空":          {[]string{"kms"}, ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, tc.want, targetOf(tc.argv))
+		})
+	}
+
+	t.Run("対象の値が違えば別の字面", func(t *testing.T) {
+		t.Parallel()
+
+		assert.NotEqual(t, targetOf(aliasA), targetOf(aliasB))
 	})
 }
 

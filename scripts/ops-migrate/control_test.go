@@ -75,23 +75,26 @@ func Test_decodeControl(t *testing.T) {
 	})
 
 	for name, src := range map[string]string{
-		"空の入力":          ``,
-		"JSON として読めない":  `{"version":1,`,
-		"最上位がオブジェクトでない": `[]`,
-		"最上位の未知の項目":     `{"version":1,"rules":[],"extra":1}`,
-		"ルールの未知の項目":     `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":"r","note":"n"}]}`,
-		"最上位の重複した鍵":     `{"version":1,"version":1,"rules":[]}`,
-		"ルールの重複した鍵":     `{"version":1,"rules":[{"id":"a","id":"a","match":["kms","x"],"action":"deny","reason":"r"}]}`,
-		"version の欠け":   `{"rules":[]}`,
-		"rules の欠け":     `{"version":1}`,
-		"rules が null":  `{"version":1,"rules":null}`,
-		"id の欠け":        `{"version":1,"rules":[{"match":["kms","x"],"action":"deny","reason":"r"}]}`,
-		"match の欠け":     `{"version":1,"rules":[{"id":"a","action":"deny","reason":"r"}]}`,
-		"action の欠け":    `{"version":1,"rules":[{"id":"a","match":["kms","x"],"reason":"r"}]}`,
-		"reason の欠け":    `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny"}]}`,
-		"reason が null": `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":null}]}`,
-		"値の型が違う":        `{"version":"1","rules":[]}`,
-		"値の後に余分な内容がある":  `{"version":1,"rules":[]} {}`,
+		"空の入力":                ``,
+		"JSON として読めない":        `{"version":1,`,
+		"最上位がオブジェクトでない":       `[]`,
+		"最上位の未知の項目":           `{"version":1,"rules":[],"extra":1}`,
+		"ルールの未知の項目":           `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":"r","note":"n"}]}`,
+		"最上位の重複した鍵":           `{"version":1,"version":1,"rules":[]}`,
+		"ルールの重複した鍵":           `{"version":1,"rules":[{"id":"a","id":"a","match":["kms","x"],"action":"deny","reason":"r"}]}`,
+		"version の欠け":         `{"rules":[]}`,
+		"rules の欠け":           `{"version":1}`,
+		"rules が null":        `{"version":1,"rules":null}`,
+		"id の欠け":              `{"version":1,"rules":[{"match":["kms","x"],"action":"deny","reason":"r"}]}`,
+		"match の欠け":           `{"version":1,"rules":[{"id":"a","action":"deny","reason":"r"}]}`,
+		"action の欠け":          `{"version":1,"rules":[{"id":"a","match":["kms","x"],"reason":"r"}]}`,
+		"reason の欠け":          `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny"}]}`,
+		"reason が null":       `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":null}]}`,
+		"値の型が違う":              `{"version":"1","rules":[]}`,
+		"値の後に余分な内容がある":        `{"version":1,"rules":[]} {}`,
+		"大文字小文字の違う鍵で env を消す": `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":"r","env":["dev"],"ENV":null}]}`,
+		"env が null":          `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":"r","env":null}]}`,
+		"expires が null":      `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":"r","expires":null}]}`,
 	} {
 		t.Run(name+"なら errShape", func(t *testing.T) {
 			t.Parallel()
@@ -105,42 +108,57 @@ func Test_decodeControl(t *testing.T) {
 func Test_scanKeys(t *testing.T) {
 	t.Parallel()
 
+	scan := func(src string) error {
+		return scanKeys(json.NewDecoder(bytes.NewReader([]byte(src))), "$")
+	}
+
 	for name, src := range map[string]string{
-		"スカラー":         `1`,
-		"重複の無い入れ子":     `{"a":{"b":[{"c":1},{"c":2}]},"d":[1,[2]]}`,
-		"別のオブジェクトの同じ鍵": `[{"a":1},{"a":2}]`,
+		"スカラー":        `1`,
+		"宣言の鍵だけのファイル": `{"version":1,"rules":[{"id":"a","match":["kms","x"],"action":"deny","reason":"r","phase":"plan","env":["dev"],"expires":"e"}]}`,
+		"別のルールの同じ鍵":   `{"rules":[{"id":"a"},{"id":"b"}]}`,
+		"最上位でない配列":    `[1,[2]]`,
 	} {
 		t.Run(name+"は通る", func(t *testing.T) {
 			t.Parallel()
 
-			require.NoError(t, scanKeys(json.NewDecoder(bytes.NewReader([]byte(src))), "$"))
+			require.NoError(t, scan(src))
 		})
 	}
 
-	for name, c := range map[string]struct{ src, path string }{
-		"最上位の重複":   {`{"a":1,"a":2}`, `$: 鍵 "a"`},
-		"配列の中の重複":  {`{"r":[{"x":1},{"y":1,"y":2}]}`, `$.r[1]: 鍵 "y"`},
-		"深い入れ子の重複": {`{"a":{"b":{"c":1,"c":1}}}`, `$.a.b: 鍵 "c"`},
+	for name, c := range map[string]struct{ src, msg string }{
+		"最上位の重複":               {`{"version":1,"version":1}`, `$: 鍵 "version" が重複しています`},
+		"ルールの重複":               {`{"rules":[{"id":"a"},{"id":"a","id":"b"}]}`, `$.rules[1]: 鍵 "id" が重複しています`},
+		"大文字の ENV":             {`{"rules":[{"env":["dev"],"ENV":null}]}`, `$.rules[0]: 鍵 "ENV" は宣言の鍵ではありません`},
+		"先頭だけ大文字の Env":         {`{"rules":[{"Env":["dev"]}]}`, `鍵 "Env"`},
+		"大文字の Version":         {`{"Version":1}`, `$: 鍵 "Version"`},
+		"最上位の未知の鍵":             {`{"extra":1}`, `鍵 "extra"`},
+		"省ける項目の null（env）":     {`{"rules":[{"env":null}]}`, `$.rules[0].env: null は書けません`},
+		"省ける項目の null（expires）": {`{"rules":[{"expires":null}]}`, `$.rules[0].expires: null`},
+		"省ける項目の null（phase）":   {`{"rules":[{"phase":null}]}`, `$.rules[0].phase: null`},
+		"必須の項目の null":          {`{"rules":[{"id":null}]}`, `$.rules[0].id: null`},
+		"配列の要素の null":          {`{"rules":[{"match":["kms",null]}]}`, `$.rules[0].match[1]: null`},
+		"ルールの外のオブジェクト":         {`{"version":{"a":1}}`, `$.version: オブジェクトは置けません`},
+		"最上位の null":            {`null`, `$: null`},
 	} {
 		t.Run(name+"は errShape で位置を名指す", func(t *testing.T) {
 			t.Parallel()
 
-			err := scanKeys(json.NewDecoder(bytes.NewReader([]byte(c.src))), "$")
+			err := scan(c.src)
 			require.ErrorIs(t, err, errShape)
-			assert.Contains(t, err.Error(), c.path)
+			assert.Contains(t, err.Error(), c.msg)
 		})
 	}
 
 	for name, src := range map[string]string{
 		"空":          ``,
 		"閉じない配列":     `[1,`,
-		"閉じないオブジェクト": `{"a":1`,
-		"鍵の後の値が無い":   `{"a":}`,
+		"閉じないオブジェクト": `{"version":1`,
+		"鍵の後の値が無い":   `{"version":}`,
 	} {
 		t.Run(name+"は errShape", func(t *testing.T) {
 			t.Parallel()
 
-			require.ErrorIs(t, scanKeys(json.NewDecoder(bytes.NewReader([]byte(src))), "$"), errShape)
+			require.ErrorIs(t, scan(src), errShape)
 		})
 	}
 }

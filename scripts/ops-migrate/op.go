@@ -34,26 +34,37 @@ type paramSpec struct {
 	required bool
 }
 
-// opSpec は、型付きの操作1つの宣言です。write でない操作は読み取りの閉じた一覧に入り、plan の段で許せる。
+// opSpec は、型付きの操作1つの宣言です。write でない操作は読み取りの閉じた一覧に入り、plan の段で許せる。targets は、
+// 要求の対象を名指す引数の名前で、照合（verify）が行と CloudTrail の event を対象まで照らすのに使う。
 type opSpec struct {
-	write  bool
-	resume string
-	params []paramSpec
+	write   bool
+	resume  string
+	params  []paramSpec
+	targets []string
 }
 
 // opCatalog は、型付きの操作の閉じた一覧です（サービスと操作 → 宣言）。
 var opCatalog = map[[2]string]opSpec{
-	{"kms", "describe-key"}: {params: []paramSpec{{"key-id", paramString, true}}},
-	{"kms", "list-aliases"}: {params: []paramSpec{{"key-id", paramString, false}}},
-	{"kms", "delete-alias"}: {write: true, resume: resumePostcondition, params: []paramSpec{{"alias-name", paramString, true}}},
-	{"kms", "schedule-key-deletion"}: {write: true, resume: resumePostcondition, params: []paramSpec{
-		{"key-id", paramString, true}, {"pending-window-in-days", paramInt, false},
-	}},
-	{"sns", "get-topic-attributes"}: {params: []paramSpec{{"topic-arn", paramString, true}}},
-	{"sns", "delete-topic"}:         {write: true, resume: resumePostcondition, params: []paramSpec{{"topic-arn", paramString, true}}},
-	{"s3api", "list-object-versions"}: {params: []paramSpec{
-		{"bucket", paramString, true}, {"prefix", paramString, false},
-	}},
+	{"kms", "describe-key"}: {params: []paramSpec{{"key-id", paramString, true}}, targets: []string{"key-id"}},
+	{"kms", "list-aliases"}: {params: []paramSpec{{"key-id", paramString, false}}, targets: []string{"key-id"}},
+	{"kms", "delete-alias"}: {
+		write: true, resume: resumePostcondition,
+		params: []paramSpec{{"alias-name", paramString, true}}, targets: []string{"alias-name"},
+	},
+	{"kms", "schedule-key-deletion"}: {
+		write: true, resume: resumePostcondition,
+		params:  []paramSpec{{"key-id", paramString, true}, {"pending-window-in-days", paramInt, false}},
+		targets: []string{"key-id"},
+	},
+	{"sns", "get-topic-attributes"}: {params: []paramSpec{{"topic-arn", paramString, true}}, targets: []string{"topic-arn"}},
+	{"sns", "delete-topic"}: {
+		write: true, resume: resumePostcondition,
+		params: []paramSpec{{"topic-arn", paramString, true}}, targets: []string{"topic-arn"},
+	},
+	{"s3api", "list-object-versions"}: {
+		params:  []paramSpec{{"bucket", paramString, true}, {"prefix", paramString, false}},
+		targets: []string{"bucket", "prefix"},
+	},
 }
 
 // operation は、型付きの操作です。Args の鍵は paramSpec の name です。

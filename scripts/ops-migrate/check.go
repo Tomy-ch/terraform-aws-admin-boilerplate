@@ -7,8 +7,10 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -55,10 +57,11 @@ var builtinCanary = canary{
 {"id":"builtin","match":["ssm","send-command","**"],"action":"deny","reason":"r"},
 {"id":"allow-any-key","match":["kms","schedule-key-deletion","--key-id","*","--pending-window-in-days","7"],"action":"allow","phase":"apply","reason":"r"},
 {"id":"approve-one-key","match":["kms","schedule-key-deletion","--key-id","k","--pending-window-in-days","*"],"action":"approve","phase":"apply","reason":"r"},
+{"id":"write-in-plan","match":["sns","delete-topic","--topic-arn","*"],"action":"allow","reason":"r"},
 {"id":"dead","match":["kms","schedule-key-deletion","--key-id","k","--pending-window-in-days","7"],"action":"approve","phase":"apply","reason":"r"}
 ]}`,
 	empty: `{"version":1,"rules":[]}`,
-	want:  []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errOverlap, errDeadRule},
+	want:  []error{errShape, errReason, errExpired, errRegexp, errMatchForm, errBuiltin, errPhase, errOverlap, errDeadRule},
 }
 
 // runCheck は、canary を当て、落ちたときだけ path（相対なら workdir から）の制御ファイルを検査します。違反があれば
@@ -83,10 +86,10 @@ func runCheck(workdir, path string, out io.Writer, now time.Time, cn canary) err
 	}
 
 	for _, w := range warnings {
-		fmt.Fprintf(out, "⚠️ %s: %v\n", w.rule, w.err)
+		fmt.Fprintf(out, "⚠️ %q: %s\n", w.rule, oneLine(w.err.Error()))
 	}
 	for _, f := range findings {
-		fmt.Fprintf(out, "❌ %s: %v\n", f.rule, f.err)
+		fmt.Fprintf(out, "❌ %q: %s\n", f.rule, oneLine(f.err.Error()))
 	}
 	if len(findings) > 0 {
 		return xerrors.Wrapf(errViolation, "%s: %d 件", path, len(findings))
@@ -188,7 +191,7 @@ func checkRule(r rule, now time.Time) []finding {
 		case err != nil:
 			add(err)
 		case !now.Before(t):
-			add(xerrors.Wrapf(errExpired, "%s", r.Expires))
+			add(xerrors.Wrapf(errExpired, "%q", r.Expires))
 		}
 	}
 	if strings.TrimSpace(r.Reason) == "" {
@@ -232,7 +235,12 @@ func checkMatch(r rule) []finding {
 		add(xerrors.Wrap(errMatchForm, "** は deny と count だけで使えます"))
 	}
 	if r.Action == actionDeny && elems[len(elems)-1].kind != elemMany {
-		add(xerrors.Wrap(errMatchForm, "deny の match は ** で終わります"))
+		add(xerrors.Wrap(errMatchForm, "deny の match は ** で終わります（option を足した argv で拒否を迂回させないため）"))
+	}
+	if (r.Action == actionAllow || r.Action == actionApprove) && elems[0].kind == elemLiteral && elems[1].kind == elemLiteral && r.Phase != phaseApply {
+		if spec, ok := opCatalog[[2]string{elems[0].text, elems[1].text}]; !ok || spec.write {
+			add(xerrors.Wrap(errPhase, "書き込みか、読み取りの一覧に無い操作を許すルールは phase: apply を明示します"))
+		}
 	}
 
 	if elems[0].kind == elemLiteral && elems[1].kind == elemLiteral {
@@ -265,37 +273,34 @@ func parseExpires(s string) (time.Time, error) {
 	return t, nil
 }
 
-// checkOrder は、ルールの並びを検査します。上の終端のルールに覆われる死んだルールと、上の allow と下の approve の
-// 部分的な重なり（反例の argv を添える）を違反に、決められない重なりと、後に同じ範囲の終端のルールを持たない
-// count を警告にする。
+// checkOrder は、ルールの並びを検査します。上の終端のルール（env の違う複数のルールの和を含む）に覆われる死んだ
+// ルールと、上の allow と重ならないことを示せない下の approve を違反にし（反例の argv を組めれば添える）、後に argv
+// の範囲の重なりうる終端のルールを持たない count を警告にする。
 func checkOrder(rules []compiledRule) (findings, warnings []finding) {
 	for j, b := range rules {
-		if i := slices.IndexFunc(rules[:j], func(a compiledRule) bool {
-			return a.Action != actionCount && scopeCovers(a, b) && covers(a.elems, b.elems)
-		}); i >= 0 {
-			findings = append(findings, finding{b.ID, xerrors.Wrapf(errDeadRule, "%s が先に当たります", rules[i].ID)})
+		if by := coveredBy(rules[:j], b); by != nil {
+			findings = append(findings, finding{b.ID, xerrors.Wrapf(errDeadRule, "%q が先に当たります", by)})
 
 			continue
 		}
 
 		if b.Action == actionApprove {
 			for _, a := range rules[:j] {
-				if a.Action != actionAllow || !scopeIntersects(a, b) {
+				if a.Action != actionAllow || !scopeIntersects(a, b) || provablyDisjoint(a.elems, b.elems) {
 					continue
 				}
-				witness, decided := overlapWitness(a.elems, b.elems)
-				switch {
-				case !decided:
-					warnings = append(warnings, finding{b.ID, xerrors.Wrapf(errUndecided, "上の allow %s", a.ID)})
-				case witness != nil:
+				if witness, ok := overlapWitness(a.elems, b.elems); ok {
 					w, _ := json.Marshal(witness)
-					findings = append(findings, finding{b.ID, xerrors.Wrapf(errOverlap, "上の allow %s と両方が当たる argv %s", a.ID, w)})
+					findings = append(findings, finding{b.ID, xerrors.Wrapf(errOverlap, "上の allow %q と両方が当たる argv %s", a.ID, w)})
+
+					continue
 				}
+				findings = append(findings, finding{b.ID, xerrors.Wrapf(errOverlap, "上の allow %q と重ならないことを示せません", a.ID)})
 			}
 		}
 
 		if b.Action == actionCount && !slices.ContainsFunc(rules[j+1:], func(c compiledRule) bool {
-			return c.Action != actionCount && scopeIntersects(b, c)
+			return c.Action != actionCount && scopeIntersects(b, c) && !provablyDisjoint(b.elems, c.elems)
 		}) {
 			warnings = append(warnings, finding{b.ID, errCountTail})
 		}
@@ -304,12 +309,30 @@ func checkOrder(rules []compiledRule) (findings, warnings []finding) {
 	return findings, warnings
 }
 
-// scopeCovers は、a が効くすべての要求に b も効くとき、a が b の範囲（phase・env・expires）を覆うかを返します。
+// coveredBy は、b の当たるすべての要求に、earlier の終端のルールのどれかが先に当たると決められるとき、その id を
+// 返します。決められなければ nil です。b が env を持てば、b を覆う env の違う複数のルールの env の和でも決める。
+func coveredBy(earlier []compiledRule, b compiledRule) []string {
+	var ids, union []string
+	for _, a := range earlier {
+		if a.Action == actionCount || !scopeCovers(a, b) || !covers(a.elems, b.elems) {
+			continue
+		}
+		if a.Env == nil {
+			return []string{a.ID}
+		}
+		ids = append(ids, a.ID)
+		union = append(union, a.Env...)
+	}
+	if b.Env == nil || len(ids) == 0 || slices.ContainsFunc(b.Env, func(e string) bool { return !slices.Contains(union, e) }) {
+		return nil
+	}
+
+	return ids
+}
+
+// scopeCovers は、a の phase と expires が、b の効くすべての要求で a も効く形かを返します。env は呼び手が扱う。
 func scopeCovers(a, b compiledRule) bool {
 	if effectivePhase(a.rule) != effectivePhase(b.rule) {
-		return false
-	}
-	if a.Env != nil && (b.Env == nil || slices.ContainsFunc(b.Env, func(e string) bool { return !slices.Contains(a.Env, e) })) {
 		return false
 	}
 
@@ -323,6 +346,26 @@ func scopeIntersects(a, b compiledRule) bool {
 	}
 
 	return a.Env == nil || b.Env == nil || slices.ContainsFunc(b.Env, func(e string) bool { return slices.Contains(a.Env, e) })
+}
+
+// provablyDisjoint は、a と b の両方に当たる argv が無いと示せるときだけ true を返します。示す手は、`**` より前の
+// 同じ位置の literal どうしの違いと、literal に当たらない `re:` と、`**` を持たない2つの長さの違いだけです。
+func provablyDisjoint(a, b []elem) bool {
+	isMany := func(e elem) bool { return e.kind == elemMany }
+	for i := 0; i < len(a) && i < len(b); i++ {
+		x, y := a[i], b[i]
+		if isMany(x) || isMany(y) {
+			return false
+		}
+		if y.kind == elemLiteral {
+			x, y = y, x
+		}
+		if x.kind == elemLiteral && ((y.kind == elemLiteral && x.text != y.text) || (y.kind == elemRegexp && !y.re.MatchString(x.text))) {
+			return true
+		}
+	}
+
+	return len(a) != len(b) && !slices.ContainsFunc(a, isMany) && !slices.ContainsFunc(b, isMany)
 }
 
 // covers は、b が当たるすべての argv に a が当たると決められるときだけ true を返します。`re:` どうしと、a の
@@ -346,7 +389,7 @@ func elemCovers(a, b elem) bool {
 	case elemOne:
 		return b.kind != elemMany
 	case elemRegexp:
-		return b.kind == elemLiteral && a.re.MatchString(b.text)
+		return (b.kind == elemLiteral && a.re.MatchString(b.text)) || (b.kind == elemRegexp && a.text == b.text)
 	case elemLiteral:
 		return b.kind == elemLiteral && a.text == b.text
 	}
@@ -354,46 +397,45 @@ func elemCovers(a, b elem) bool {
 	return false
 }
 
-// overlapWitness は、a と b の両方が当たる argv を literal と `*` から組みます。両方が
-// 当たらないと決まれば (nil, true)、`**` を含むか、`re:` が literal でない要素と組んで決められなければ (nil, false) です。
+// overlapWitness は、a と b の両方が当たる argv を literal と `*` から組みます。組めなければ（`**`・長さの違い・
+// `re:` と literal でない要素の組・当たらない組）false です。重ならないことの証明は provablyDisjoint が持つ。
 func overlapWitness(a, b []elem) ([]string, bool) {
-	isMany := func(e elem) bool { return e.kind == elemMany }
-	if slices.ContainsFunc(a, isMany) || slices.ContainsFunc(b, isMany) {
-		return nil, false
-	}
 	if len(a) != len(b) {
-		return nil, true
+		return nil, false
 	}
 
 	witness := make([]string, len(a))
-	decided := true
 	for i := range a {
 		x, y := a[i], b[i]
 		if y.kind == elemLiteral {
 			x, y = y, x
 		}
 		switch {
-		case x.kind == elemLiteral && y.kind == elemLiteral:
-			if x.text != y.text {
-				return nil, true
-			}
-			witness[i] = x.text
-		case x.kind == elemLiteral && y.kind == elemOne:
-			witness[i] = x.text
-		case x.kind == elemLiteral && y.kind == elemRegexp:
-			if !y.re.MatchString(x.text) {
-				return nil, true
-			}
+		case x.kind == elemLiteral && (y.kind == elemOne || (y.kind == elemLiteral && x.text == y.text) || (y.kind == elemRegexp && y.re.MatchString(x.text))):
 			witness[i] = x.text
 		case x.kind == elemOne && y.kind == elemOne:
 			witness[i] = witnessAny
 		default:
-			decided = false
+			return nil, false
 		}
-	}
-	if !decided {
-		return nil, false
 	}
 
 	return witness, true
+}
+
+// oneLine は、s の改行・制御文字・表示できない文字を Go のエスケープにした1行を返します。入力に由来する値を CI の
+// ログへ出すとき、改行の後ろを workflow command として読ませない。
+func oneLine(s string) string {
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsPrint(r) {
+			b.WriteRune(r)
+
+			continue
+		}
+		q := strconv.QuoteRune(r)
+		b.WriteString(q[1 : len(q)-1])
+	}
+
+	return b.String()
 }

@@ -71,8 +71,9 @@ func Test_compileElem(t *testing.T) {
 	})
 
 	for name, in := range map[string]string{
-		"解釈できない式":     "re:(",
-		"上限を1バイト超える式": "re:" + strings.Repeat("a", maxPattern+1),
+		"解釈できない式": "re:(",
+		"単体では不正で、包むと括弧が相殺する式": "re:a)|(?:b",
+		"上限を1バイト超える式":         "re:" + strings.Repeat("a", maxPattern+1),
 	} {
 		t.Run(name+"は errRegexp", func(t *testing.T) {
 			t.Parallel()

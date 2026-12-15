@@ -10,14 +10,15 @@ type verifyState string
 
 const (
 	stateMatched    verifyState = "一致"
+	statePartial    verifyState = "一部だけ一致"
 	stateMissingID  verifyState = "要求IDの欠け"
 	statePending    verifyState = "照合待ち"
 	stateMultiple   verifyState = "候補が複数"
 	stateUnapproved verifyState = "承認行の無い要求"
 )
 
-// verifyStates は、状態を出す順です。
-var verifyStates = []verifyState{stateMatched, stateMissingID, statePending, stateMultiple, stateUnapproved}
+// verifyStates は、状態の閉じた一覧で、出す順です。
+var verifyStates = []verifyState{stateMatched, statePartial, stateMissingID, statePending, stateMultiple, stateUnapproved}
 
 // trailSession は、記録した試行の主体の session です。plan の session は Phase が plan で Attempt が 0。End が零値なら、
 // 窓の終わりは CredentialExpiry です。
@@ -30,8 +31,9 @@ type trailSession struct {
 	CredentialExpiry time.Time
 }
 
-// trailEvent は、CloudTrail の管理 event の照合に要る部分です。Argv は、呼び手が event の要求の引数から型付きの
-// 操作を経て組んだ argv で、組めなければ空です（空の argv はどのルールにも当たらない）。
+// trailEvent は、CloudTrail の管理 event の照合に要る部分です。Argv は、呼び手が event の eventSource・eventName と
+// requestParameters から型付きの操作を経て組んだ argv で、要求の対象の引数（opSpec の targets）を含む。組めなければ
+// 空です（空の argv はどの行の対象にも、どのルールにも当たらない）。
 type trailEvent struct {
 	EventID     string
 	Time        time.Time
@@ -40,12 +42,14 @@ type trailEvent struct {
 	Argv        []string
 }
 
-// sentLine は、記録から読んだ、ある試行で送った行です。RequestIDs は結果の記録が持つ要求 ID で、結果が無ければ空。
+// sentLine は、記録から読んだ、ある試行で送った行です。RequestIDs と Requests は結果の記録の要求 ID と、再試行と
+// ページングを含む要求の数で、結果が無ければ空と 0 です。
 type sentLine struct {
 	Attempt    int
 	Line       int
 	Argv       []string
 	RequestIDs []string
+	Requests   int
 }
 
 // verifyInput は、照合の入力です。PlanRules は phase: plan のルールを含む制御ファイルのルール、Lag は CloudTrail の
@@ -60,7 +64,7 @@ type verifyInput struct {
 	Lag       time.Duration
 }
 
-// lineVerdict は、行1つの照合の状態と、それに結び付けた event の ID です。
+// lineVerdict は、行1つの照合の状態と、その行の候補の event の ID です。
 type lineVerdict struct {
 	Attempt int
 	Line    int
@@ -75,100 +79,64 @@ type verifyResult struct {
 	Counts     map[verifyState]int
 }
 
-// verify は、記録した session の窓の event と、送った行を両方向に照らします。要求 ID で結び付けた event だけを一致と
-// し、時刻の近さだけで一致と決めない。記録の無い session と窓の外の event は除く。plan の session の event は、
-// plan の段のルールが allow するものを除いて承認行の無い要求とする。apply の session の event は、行に結び付かず、
-// 要求 ID の無い行の候補にもならなければ承認行の無い要求とする。
+// verify は、記録した session の窓の event と、送った行を両方向に照らします（ADR-0606 決定17）。
+//
+// 行の候補は、その試行の session の event のうち、要求の対象（targetOf）が行と同じものです。要求 ID を持つ行の候補は
+// その要求 ID の event に限り、要求 ID の無い行の候補は、どの行の要求 ID でもない event です。候補を先にすべての行に
+// ついて挙げ、それから状態を決める。2つ以上の行の候補になった event は、その行をどれも「候補が複数」にする。要求 ID
+// で結び付き、結び付いた数が行の要求の数に届く行だけを一致とし、時刻の近さだけで一致と決めない。
+//
+// 記録の無い session と窓の外の event は除く。plan の session の event は、plan の段のルールが allow するものを除いて
+// 承認行の無い要求とする。apply の session の event は、どの行の候補にもならなければ承認行の無い要求とする。
 func verify(in verifyInput) verifyResult {
-	type placed struct {
-		ev      trailEvent
-		session trailSession
-		used    bool
-	}
-
-	var events []*placed
+	var events []*placedEvent
 	for _, ev := range in.Events {
 		if s, ok := sessionOf(in.Sessions, ev); ok {
-			events = append(events, &placed{ev: ev, session: s})
+			events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
 		}
 	}
 
-	res := verifyResult{Counts: map[verifyState]int{}}
-	sameOp := func(p *placed, l sentLine) bool {
-		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt &&
-			len(p.ev.Argv) >= 2 && len(l.Argv) >= 2 && slices.Equal(p.ev.Argv[:2], l.Argv[:2])
+	sameTarget := func(p *placedEvent, l sentLine) bool {
+		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt && p.target != "" && p.target == targetOf(l.Argv)
 	}
+	listedID := func(p *placedEvent) bool {
+		return slices.ContainsFunc(in.Lines, func(l sentLine) bool { return slices.Contains(l.RequestIDs, p.ev.RequestID) && sameTarget(p, l) })
+	}
+
+	candidates := make([][]*placedEvent, len(in.Lines))
+	for i, l := range in.Lines {
+		for _, p := range events {
+			if !sameTarget(p, l) {
+				continue
+			}
+			if (len(l.RequestIDs) > 0 && slices.Contains(l.RequestIDs, p.ev.RequestID)) || (len(l.RequestIDs) == 0 && !listedID(p)) {
+				candidates[i] = append(candidates[i], p)
+				p.claimed++
+			}
+		}
+	}
+
 	pending := func(l sentLine) bool {
 		i := slices.IndexFunc(in.Sessions, func(s trailSession) bool { return s.Phase == phaseApply && s.Attempt == l.Attempt })
 
 		return i >= 0 && in.Now.Before(windowEnd(in.Sessions[i]).Add(in.Lag))
 	}
 
-	lines := slices.Clone(in.Lines)
-	// 要求 ID を持つ行を先に結び付け、残りの event を要求 ID の無い行の候補にする。
-	slices.SortStableFunc(lines, func(a, b sentLine) int {
-		switch an, bn := len(a.RequestIDs) == 0, len(b.RequestIDs) == 0; {
-		case an == bn:
-			return 0
-		case an:
-			return 1
-		}
-
-		return -1
-	})
-
-	for _, l := range lines {
+	res := verifyResult{Counts: map[verifyState]int{}}
+	for i, l := range in.Lines {
 		v := lineVerdict{Attempt: l.Attempt, Line: l.Line}
-		if len(l.RequestIDs) > 0 {
-			found, multiple := 0, false
-			for _, id := range l.RequestIDs {
-				var hits []*placed
-				for _, p := range events {
-					if !p.used && p.ev.RequestID == id && sameOp(p, l) {
-						hits = append(hits, p)
-					}
-				}
-				multiple = multiple || len(hits) > 1
-				if len(hits) > 0 {
-					found++
-				}
-				for _, p := range hits {
-					p.used = true
-					v.Events = append(v.Events, p.ev.EventID)
-				}
-			}
-			switch {
-			case multiple:
-				v.State = stateMultiple
-			case found == len(l.RequestIDs):
-				v.State = stateMatched
-			case pending(l):
-				v.State = statePending
-			default:
-				v.State = stateMissingID
-			}
-		} else {
-			for _, p := range events {
-				if !p.used && sameOp(p, l) {
-					p.used = true
-					v.Events = append(v.Events, p.ev.EventID)
-				}
-			}
-			switch {
-			case len(v.Events) > 1:
-				v.State = stateMultiple
-			case len(v.Events) == 0 && pending(l):
-				v.State = statePending
-			default:
-				v.State = stateMissingID
-			}
+		shared := false
+		for _, p := range candidates[i] {
+			v.Events = append(v.Events, p.ev.EventID)
+			shared = shared || p.claimed > 1
 		}
+		v.State = lineState(l, candidates[i], shared, pending(l))
 		res.Lines = append(res.Lines, v)
 		res.Counts[v.State]++
 	}
 
 	for _, p := range events {
-		if p.used {
+		if p.claimed > 0 {
 			continue
 		}
 		if p.session.Phase == phasePlan && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
@@ -187,6 +155,82 @@ func verify(in verifyInput) verifyResult {
 	})
 
 	return res
+}
+
+// placedEvent は、session に置いた event と、その要求の対象（targetOf）と、それを候補にした行の数です。
+type placedEvent struct {
+	ev      trailEvent
+	session trailSession
+	target  string
+	claimed int
+}
+
+// lineState は、行の候補の event から行の状態を決めます。shared は候補のどれかが別の行の候補でもあること、pending は
+// CloudTrail の配信を待つ間であることです。
+func lineState(l sentLine, candidates []*placedEvent, shared, pending bool) verifyState {
+	if shared {
+		return stateMultiple
+	}
+	if len(l.RequestIDs) == 0 {
+		switch {
+		case len(candidates) > 1:
+			return stateMultiple
+		case len(candidates) == 0 && pending:
+			return statePending
+		}
+
+		return stateMissingID
+	}
+
+	found := 0
+	for _, id := range l.RequestIDs {
+		hits := 0
+		for _, c := range candidates {
+			if c.ev.RequestID == id {
+				hits++
+			}
+		}
+		if hits > 1 {
+			return stateMultiple
+		}
+		found += hits
+	}
+
+	total := max(l.Requests, len(l.RequestIDs))
+	switch {
+	case found == total:
+		return stateMatched
+	case found < len(l.RequestIDs) && pending:
+		return statePending
+	case found == 0:
+		return stateMissingID
+	}
+
+	return statePartial
+}
+
+// targetOf は、argv から要求の対象を表す字面を返します。サービス・操作と、opSpec の targets の引数の値から成る。
+// 型付きの操作の一覧に無い操作は argv の全体を対象とし、argv が2要素に満たなければ空です。
+func targetOf(argv []string) string {
+	if len(argv) < 2 {
+		return ""
+	}
+	spec, ok := opCatalog[[2]string{argv[0], argv[1]}]
+	if !ok {
+		b, _ := canonicalJSON(argv)
+
+		return string(b)
+	}
+
+	parts := []string{argv[0], argv[1]}
+	for _, name := range spec.targets {
+		if i := slices.Index(argv[2:], "--"+name); i >= 0 && 2+i+1 < len(argv) {
+			parts = append(parts, "--"+name, argv[2+i+1])
+		}
+	}
+	b, _ := canonicalJSON(parts)
+
+	return string(b)
 }
 
 // sessionOf は、event の access key の ID が記録した session のもので、時刻がその窓（開始から、終了か資格情報の失効
