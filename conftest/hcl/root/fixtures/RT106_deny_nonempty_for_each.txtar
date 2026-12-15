@@ -1,0 +1,81 @@
+-- env/mem/backend.tf --
+terraform {
+  backend "s3" {
+    key          = "workload/terraform.tfstate"
+    region       = "ap-northeast-1"
+    use_lockfile = true
+    encrypt      = true
+  }
+}
+-- env/mem/identity/backend.tf --
+terraform {
+  backend "s3" {
+    key          = "identity/terraform.tfstate"
+    region       = "ap-northeast-1"
+    use_lockfile = true
+    encrypt      = true
+  }
+}
+-- env/mem/identity/main.tf --
+module "b" {
+  source            = "../../../usecases/b"
+  provision_service = true
+
+  service = {
+    provisioning_grant = module.b2.service_provisioning_grant
+  }
+}
+
+module "b2" {
+  source            = "../../../usecases/b2"
+  provision_service = true
+
+  service = {
+    bucket_names    = module.b.service_bucket_names
+    key_alias_names = module.b.service_key_alias_names
+  }
+}
+
+locals {
+  config_source_envs = ["admin", "mem"]
+}
+-- env/mem/main.tf --
+module "w" {
+  source   = "../../usecases/w"
+  for_each = toset(["a"])
+}
+
+locals {
+  config_source_envs = ["admin", "mem"]
+}
+-- env/mgmt/identity/backend.tf --
+terraform {
+  backend "s3" {
+    key          = "identity/terraform.tfstate"
+    region       = "ap-northeast-1"
+    use_lockfile = true
+    encrypt      = true
+  }
+}
+-- env/mgmt/identity/main.tf --
+module "b" {
+  source            = "../../../usecases/b"
+  provision_service = false
+}
+
+module "b2" {
+  source            = "../../../usecases/b2"
+  provision_service = false
+}
+
+module "c" {
+  source = "../../../usecases/c"
+}
+-- usecases/b/main.tf --
+resource "aws_s3_bucket" "this" {}
+-- usecases/b2/main.tf --
+resource "aws_iam_role" "this" {}
+-- usecases/c/main.tf --
+resource "aws_organizations_organization" "this" {}
+-- usecases/w/main.tf --
+resource "aws_sqs_queue" "this" {}
