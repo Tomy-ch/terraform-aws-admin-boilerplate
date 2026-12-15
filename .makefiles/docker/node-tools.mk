@@ -16,8 +16,9 @@ node-tools-lock:
 node-tools-lock-check:
 	@$(call RUN_SCRIPT_HOST,node-tools,lock-check -dir $(NODE_TOOLS_DIR))
 
+## コンテナを経由しない。GitHub の API で配布物を引くので、ホストの token を渡す（runner.mk の HOST_GITHUB_TOKEN）。
 pin-pnpm-resolve:
-	@$(call RUN_SCRIPT,pin-pnpm,resolve)
+	@$(HOST_GITHUB_TOKEN) $(call RUN_SCRIPT_HOST,pin-pnpm,resolve)
 
 pin-pnpm-check:
 	@$(call RUN_SCRIPT,pin-pnpm,check)
