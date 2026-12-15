@@ -320,7 +320,7 @@ locals {
   # 委任管理者の指定の読み取りは、plan と apply-identity の role が共有する3つ目の読み取りの policy に置く（決定7・21）。
   governance_read_3_policy_name = "${var.name_prefix}-ci-governance-read-3"
   governance_read_3_document    = { Version = "2012-10-17", Statement = concat(local.delegated_admin_read_3_statements, local.organization_read_statements) }
-  governance_5_document         = { Version = "2012-10-17", Statement = concat(local.organization_structure_statements, [for st in local.identity_center_iam_statements : st if local.identity_center]) }
+  governance_5_document         = { Version = "2012-10-17", Statement = local.organization_structure_statements }
   governance_6_document         = { Version = "2012-10-17", Statement = local.organization_policy_statements }
   governance_read_3_policy_arns = [for a in ["${local.iam_arn_prefix}:policy/${local.governance_read_3_policy_name}"] : a if local.management]
   shared_read_policy_arns       = concat(local.governance_read_policy_arns, local.governance_read_2_policy_arns, local.governance_read_3_policy_arns, local.service_read_policy_arns)
@@ -1166,7 +1166,7 @@ locals {
   ] : s if local.identity_center]
 
   # permission set の削除は与えない（deployment-identity/ADR-0201 決定3）。
-  # 決定3 の管理アカウントの Identity Center の role への IAM の書き込み（決定7）。-governance-5 が持つ。
+  # 決定3 の管理アカウントの Identity Center の role への IAM の書き込み（決定7）。-apply-identity-members が持つ。
   identity_center_iam_statements = [
     {
       Sid    = "ManageIdentityCenterRoles"
