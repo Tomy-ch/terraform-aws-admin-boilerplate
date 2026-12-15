@@ -103,7 +103,7 @@ AWS CLI は、shell を通さなくても、引数と環境から任意の解釈
 11. 制御ファイルより前に、機構の Go が持つ組み込みの拒否を当てる。制御ファイルで上書きできない。
     - 引数の外への道
       - `--cli-input-json`・`--cli-input-yaml`
-      - 値の `file://`・`fileb://`・`http://`・`https://`
+      - 値の、URI の scheme と `://` で始まるもの（`file://`・`fileb://`・`http://`・`https://` を含む）
       - endpoint・profile・debug・CA・署名の省略の option
       - そのほかのグローバルの option
     - AWS の中で任意の実行か権限の昇格になる操作（一覧は機構の Go が持つ）

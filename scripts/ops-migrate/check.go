@@ -192,7 +192,11 @@ func checkRule(r rule, now time.Time) []finding {
 
 func checkMatch(r rule) []finding {
 	var fs []finding
-	add := func(err error) { fs = append(fs, finding{r.ID, err}) }
+	add := func(errs ...error) {
+		for _, err := range errs {
+			fs = append(fs, finding{r.ID, err})
+		}
+	}
 
 	if len(r.Match) < 2 {
 		add(xerrors.Wrap(errMatchForm, "match はサービスと操作の2要素以上です"))
@@ -200,40 +204,64 @@ func checkMatch(r rule) []finding {
 		return fs
 	}
 
-	elems := make([]elem, 0, len(r.Match))
-	for _, m := range r.Match {
+	elems, errs := compileMatch(r.Match)
+	if len(errs) > 0 {
+		add(errs...)
+
+		return fs
+	}
+	add(matchFormErrors(r, elems)...)
+	add(builtinErrors(elems)...)
+
+	return fs
+}
+
+// compileMatch は、match の各要素を解釈します。解釈できない要素があれば、その誤りをすべて返す。
+func compileMatch(match []string) ([]elem, []error) {
+	elems := make([]elem, 0, len(match))
+	var errs []error
+	for _, m := range match {
 		e, err := compileElem(m)
 		if err != nil {
-			add(err)
+			errs = append(errs, err)
 
 			continue
 		}
 		elems = append(elems, e)
 	}
-	if len(elems) != len(r.Match) {
-		return fs
-	}
 
+	return elems, errs
+}
+
+// matchFormErrors は、2要素以上の解釈できた match の形（ADR-0606 決定10）の誤りを返します。
+func matchFormErrors(r rule, elems []elem) []error {
+	var errs []error
 	for _, e := range elems[:2] {
 		if e.kind != elemLiteral && (e.kind != elemRegexp || r.Action != actionDeny) {
-			add(xerrors.Wrapf(errMatchForm, "先頭の2要素 %q は literal です（deny の re: を除く）", e.text))
+			errs = append(errs, xerrors.Wrapf(errMatchForm, "先頭の2要素 %q は literal です（deny の re: を除く）", e.text))
 		}
 	}
 	if slices.ContainsFunc(elems, func(e elem) bool { return e.kind == elemMany }) && r.Action != actionDeny && r.Action != actionCount {
-		add(xerrors.Wrap(errMatchForm, "** は deny と count だけで使えます"))
+		errs = append(errs, xerrors.Wrap(errMatchForm, "** は deny と count だけで使えます"))
 	}
 	if r.Action == actionDeny && elems[len(elems)-1].kind != elemMany {
-		add(xerrors.Wrap(errMatchForm, "deny の match は ** で終わります（option を足した argv で拒否を迂回させないため）"))
+		errs = append(errs, xerrors.Wrap(errMatchForm, "deny の match は ** で終わります（option を足した argv で拒否を迂回させないため）"))
 	}
 	if (r.Action == actionAllow || r.Action == actionApprove) && elems[0].kind == elemLiteral && elems[1].kind == elemLiteral && r.Phase != phaseApply {
 		if spec, ok := opCatalog[[2]string{elems[0].text, elems[1].text}]; !ok || spec.write {
-			add(xerrors.Wrap(errPhase, "書き込みか、読み取りの一覧に無い操作を許すルールは phase: apply を明示します"))
+			errs = append(errs, xerrors.Wrap(errPhase, "書き込みか、読み取りの一覧に無い操作を許すルールは phase: apply を明示します"))
 		}
 	}
 
+	return errs
+}
+
+// builtinErrors は、2要素以上の match の literal が組み込みの拒否に当たる誤りを返します。
+func builtinErrors(elems []elem) []error {
+	var errs []error
 	if elems[0].kind == elemLiteral && elems[1].kind == elemLiteral {
 		if err := builtinOperation(elems[0].text, elems[1].text); err != nil {
-			add(err)
+			errs = append(errs, err)
 		}
 	}
 	for _, e := range elems {
@@ -241,11 +269,11 @@ func checkMatch(r rule) []finding {
 			continue
 		}
 		if err := builtinElement(e.text); err != nil {
-			add(err)
+			errs = append(errs, err)
 		}
 	}
 
-	return fs
+	return errs
 }
 
 func parseExpires(s string) (time.Time, error) {
@@ -270,30 +298,41 @@ func checkOrder(rules []compiledRule) (findings, warnings []finding) {
 
 			continue
 		}
-
 		if b.Action == actionApprove {
-			for _, a := range rules[:j] {
-				if a.Action != actionAllow || !scopeIntersects(a, b) || provablyDisjoint(a.elems, b.elems) {
-					continue
-				}
-				if witness, ok := overlapWitness(a.elems, b.elems); ok {
-					w, _ := json.Marshal(witness)
-					findings = append(findings, finding{b.ID, xerrors.Wrapf(errOverlap, "上の allow %q と両方が当たる argv %s", a.ID, w)})
-
-					continue
-				}
-				findings = append(findings, finding{b.ID, xerrors.Wrapf(errOverlap, "上の allow %q と重ならないことを示せません", a.ID)})
-			}
+			findings = append(findings, approveOverlaps(rules[:j], b)...)
 		}
-
-		if b.Action == actionCount && !slices.ContainsFunc(rules[j+1:], func(c compiledRule) bool {
-			return c.Action != actionCount && scopeIntersects(b, c) && !provablyDisjoint(b.elems, c.elems)
-		}) {
+		if b.Action == actionCount && !hasTerminalAfter(rules[j+1:], b) {
 			warnings = append(warnings, finding{b.ID, errCountTail})
 		}
 	}
 
 	return findings, warnings
+}
+
+// approveOverlaps は、approve の b について、earlier の allow のうち重ならないことを示せないものごとの違反を返します。
+func approveOverlaps(earlier []compiledRule, b compiledRule) []finding {
+	var fs []finding
+	for _, a := range earlier {
+		if a.Action != actionAllow || !scopeIntersects(a, b) || provablyDisjoint(a.elems, b.elems) {
+			continue
+		}
+		if witness, ok := overlapWitness(a.elems, b.elems); ok {
+			w, _ := json.Marshal(witness)
+			fs = append(fs, finding{b.ID, xerrors.Wrapf(errOverlap, "上の allow %q と両方が当たる argv %s", a.ID, w)})
+
+			continue
+		}
+		fs = append(fs, finding{b.ID, xerrors.Wrapf(errOverlap, "上の allow %q と重ならないことを示せません", a.ID)})
+	}
+
+	return fs
+}
+
+// hasTerminalAfter は、later に、count の b と範囲と argv の重なりうる終端のルールが在るかを返します。
+func hasTerminalAfter(later []compiledRule, b compiledRule) bool {
+	return slices.ContainsFunc(later, func(c compiledRule) bool {
+		return c.Action != actionCount && scopeIntersects(b, c) && !provablyDisjoint(b.elems, c.elems)
+	})
 }
 
 // coveredBy は、b の当たるすべての要求に、earlier の終端のルールのどれかが先に当たると決められるとき、その id を

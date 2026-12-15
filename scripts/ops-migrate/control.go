@@ -110,6 +110,9 @@ func decodeControl(src []byte) (control, error) {
 }
 
 // 制御ファイルのオブジェクトが持てる鍵。大文字と小文字を区別した、この綴りだけを受ける。
+// shapeAt は、読みの誤りを JSON の中の位置と並べて書く形です。
+const shapeAt = "%s: %v"
+
 var (
 	controlKeys = map[string]bool{"version": true, "rules": true}
 	ruleKeys    = map[string]bool{"id": true, "match": true, "action": true, "reason": true, "phase": true, "env": true, "expires": true}
@@ -132,7 +135,7 @@ func controlKeysAt(path string) (map[string]bool, bool) {
 func scanKeys(dec *json.Decoder, path string, keysAt func(string) (map[string]bool, bool)) error {
 	tok, err := dec.Token()
 	if err != nil {
-		return xerrors.Wrapf(errShape, "%s: %v", path, err)
+		return xerrors.Wrapf(errShape, shapeAt, path, err)
 	}
 	if tok == nil {
 		return xerrors.Wrapf(errShape, "%s: null は書けません", path)
@@ -152,7 +155,7 @@ func scanKeys(dec *json.Decoder, path string, keysAt func(string) (map[string]bo
 		for dec.More() {
 			keyTok, err := dec.Token()
 			if err != nil {
-				return xerrors.Wrapf(errShape, "%s: %v", path, err)
+				return xerrors.Wrapf(errShape, shapeAt, path, err)
 			}
 			key, _ := keyTok.(string)
 			if !allowed[key] {
@@ -175,7 +178,7 @@ func scanKeys(dec *json.Decoder, path string, keysAt func(string) (map[string]bo
 	}
 
 	if _, err := dec.Token(); err != nil {
-		return xerrors.Wrapf(errShape, "%s: %v", path, err)
+		return xerrors.Wrapf(errShape, shapeAt, path, err)
 	}
 
 	return nil

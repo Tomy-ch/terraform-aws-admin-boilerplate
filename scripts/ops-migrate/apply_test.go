@@ -1151,3 +1151,247 @@ func (b barrierLedger) ListObjectVersions(ctx context.Context, in *s3.ListObject
 
 	return out, err
 }
+
+func Test_applyFlags_validate(t *testing.T) {
+	t.Parallel()
+
+	ok := newWorld(t).applyFlags(strings.Repeat("0", 64), "v1")
+	t.Run("形の合う値は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, ok.validate())
+	})
+
+	for name, mutate := range map[string]func(*applyFlags){
+		"digest が16進でない":       func(f *applyFlags) { f.Digest = "x" },
+		"版 ID が null":          func(f *applyFlags) { f.VersionID = "null" },
+		"repository の形が違う":     func(f *applyFlags) { f.Repository = "o" },
+		"run の ID が数字でない":      func(f *applyFlags) { f.RunID = "r" },
+		"再確認の run の ID が数字でない": func(f *applyFlags) { f.ApproveRunID = "r" },
+	} {
+		t.Run(name+"なら errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			f := ok
+			mutate(&f)
+			require.ErrorIs(t, f.validate(), errUsage)
+		})
+	}
+}
+
+func Test_openApply(t *testing.T) {
+	t.Parallel()
+
+	t.Run("role を引き受け、照らし終えた manifest を返す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.plan(t)
+		a, err := openApply(context.Background(), w.applyFlags(digest, version), w.dir, w.deps())
+		require.NoError(t, err)
+		assert.Len(t, a.m.Lines, 2)
+		assert.Equal(t, "arn:aws:sts::"+testAccount+":assumed-role/proj-sandbox-ci-ops-apply/e-1", a.s.ARN)
+	})
+
+	t.Run("token の claim が合わなければ、manifest を読まずに errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		digest, version := w.plan(t)
+		w.claims = map[string]any{"run_id": "9", "repository": testRepo}
+		_, err := openApply(context.Background(), w.applyFlags(digest, version), w.dir, w.deps())
+		require.ErrorIs(t, err, errNotApproved)
+		assert.Zero(t, w.ledger.gets)
+	})
+}
+
+func Test_claimAttempt(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (*world, applyFlags, applyContext) {
+		t.Helper()
+		w := newWorld(t)
+		digest, version := w.plan(t)
+		f := w.applyFlags(digest, version)
+		a, err := openApply(context.Background(), f, w.dir, w.deps())
+		require.NoError(t, err)
+
+		return w, f, a
+	}
+
+	t.Run("試行 1 を取り、試行の承認の記録を置く", func(t *testing.T) {
+		t.Parallel()
+
+		w, f, a := setup(t)
+		k, hist, err := claimAttempt(context.Background(), f, w.deps(), a)
+		require.NoError(t, err)
+		assert.Equal(t, 1, k)
+		assert.Empty(t, hist)
+		assert.Contains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/approval.json")
+	})
+
+	t.Run("開始の記録の key が既に在れば errAttemptTaken", func(t *testing.T) {
+		t.Parallel()
+
+		w, f, a := setup(t)
+		w.ledger.failPut = func(key string) error {
+			if strings.HasSuffix(key, "attempt-1/start.json") {
+				return apiErr{code: "PreconditionFailed", status: 412}
+			}
+
+			return nil
+		}
+		_, _, err := claimAttempt(context.Background(), f, w.deps(), a)
+		require.ErrorIs(t, err, errAttemptTaken)
+	})
+
+	t.Run("承認が無ければ、試行を取らずに errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		w, f, a := setup(t)
+		w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
+		_, _, err := claimAttempt(context.Background(), f, w.deps(), a)
+		require.ErrorIs(t, err, errNotApproved)
+		assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+	})
+}
+
+func Test_checkLine(t *testing.T) {
+	t.Parallel()
+
+	_, m, _, rules := applySetup(t)
+	t.Run("planner と制御ファイルのとおりの行は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkLine(m.Lines[1], rules, "sandbox", testNow))
+	})
+
+	t.Run("action だけが違えば errDenied", func(t *testing.T) {
+		t.Parallel()
+
+		l := m.Lines[1]
+		l.Action = actionAllow
+		require.ErrorIs(t, checkLine(l, rules, "sandbox", testNow), errDenied)
+	})
+
+	t.Run("argv が操作と違えば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		l := m.Lines[1]
+		l.Argv = []string{"sns", "delete-topic", "--topic-arn", "x"}
+		require.ErrorIs(t, checkLine(l, rules, "sandbox", testNow), errMismatch)
+	})
+}
+
+func Test_freshness(t *testing.T) {
+	t.Parallel()
+
+	w, m, _, rules := applySetup(t)
+	fresh, err := freshness(w.deps(), rules, m)
+	require.NoError(t, err)
+
+	t.Run("失効の前で、ルールの action と rule が合えば通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, fresh(m.Lines[1].Argv, actionApprove, "del-topic"))
+		require.NoError(t, fresh(m.Lines[1].Argv, actionApprove, ""), "rule が空なら action だけを見る")
+	})
+
+	t.Run("ルールの action か rule が違えば errDenied", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, fresh(m.Lines[1].Argv, actionAllow, ""), errDenied)
+		require.ErrorIs(t, fresh(m.Lines[1].Argv, actionApprove, "other"), errDenied)
+	})
+
+	t.Run("失効の瞬間は errManifestExpired", func(t *testing.T) {
+		t.Parallel()
+
+		d := w.deps()
+		d.now = func() time.Time { return testNow.Add(manifestTTL) }
+		f, err := freshness(d, rules, m)
+		require.NoError(t, err)
+		require.ErrorIs(t, f(m.Lines[1].Argv, actionApprove, ""), errManifestExpired)
+	})
+
+	t.Run("失効の時刻を読めなければ errManifest", func(t *testing.T) {
+		t.Parallel()
+
+		bad := m
+		bad.Expires = "x"
+		_, err := freshness(w.deps(), rules, bad)
+		require.ErrorIs(t, err, errManifest)
+	})
+}
+
+func Test_applyLine(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (*world, manifest, ledger, func([]string, string, string) error) {
+		t.Helper()
+		w, m, lg, rules := applySetup(t)
+		fresh, err := freshness(w.deps(), rules, m)
+		require.NoError(t, err)
+
+		return w, m, lg, fresh
+	}
+
+	t.Run("前の試行で済んだ行は、読みも送りもしない", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, fresh := setup(t)
+		h := pendingAt(1)
+		h[0].Results[1] = resultRecord{Requests: 1}
+		reads := w.kms.reads
+		require.NoError(t, applyLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], h, 2, fresh))
+		assert.Equal(t, reads, w.kms.reads)
+		assert.Empty(t, w.kms.sends)
+	})
+
+	t.Run("前の試行で AWS がエラーを返した行は errManifestEnded", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, fresh := setup(t)
+		h := pendingAt(1)
+		h[0].Results[1] = resultRecord{ErrorCode: "X"}
+		require.ErrorIs(t, applyLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], h, 2, fresh), errManifestEnded)
+	})
+
+	t.Run("記録の無い行は、前提を読み直してから送る", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, fresh := setup(t)
+		require.NoError(t, applyLine(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], nil, 1, fresh))
+		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
+		assert.Contains(t, w.ledger.keys(), "sandbox/e-1/attempt-1/line-1/read-1.json")
+	})
+}
+
+func Test_recheckPreconditions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("plan の時点と同じ観測なら通る", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		require.NoError(t, recheckPreconditions(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, noFresh))
+	})
+
+	t.Run("観測が変われば errPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		w.kms.states["k1"] = "Disabled"
+		require.ErrorIs(t, recheckPreconditions(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, noFresh), errPrecondition)
+	})
+
+	t.Run("照らし直しが落ちれば、読まずにその誤り", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		reads := w.kms.reads
+		err := recheckPreconditions(context.Background(), w.deps(), services{kms: w.kms}, lg, m, m.Lines[0], 1, func([]string, string, string) error { return errDenied })
+		require.ErrorIs(t, err, errDenied)
+		assert.Equal(t, reads, w.kms.reads)
+	})
+}

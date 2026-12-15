@@ -49,6 +49,8 @@ func wantBuiltinArgv() map[string][]string {
 		"値の http://":     append(slices.Clone(base), "http://k"),
 		"値の https://":    append(slices.Clone(base), "https://k"),
 		"大文字の値の FILE://": append(slices.Clone(base), "FILE://k"),
+		"値の s3://":       append(slices.Clone(base), "s3://b/k"),
+		"値の ftp://":      append(slices.Clone(base), "ftp://h/k"),
 		"= の形の option":   {"kms", "describe-key", "--key-id=k"},
 		"NUL を含む値":       append(slices.Clone(base), "a\x00b"),
 		"改行を含む値":         append(slices.Clone(base), "a\nb"),
@@ -159,17 +161,23 @@ func Test_builtinElement(t *testing.T) {
 	})
 
 	for name, e := range map[string]string{
-		"file://":      "file://a.json",
-		"fileb://":     "fileb://a.bin",
-		"http://":      "http://example.com",
-		"https://":     "https://example.com",
-		"大文字の接頭辞":      "FILE://a.json",
-		"= の形の option": "--key-id=k",
-		"NUL":          "a\x00b",
-		"タブ":           "a\tb",
-		"DEL":          "a\x7fb",
-		"ASCII でない文字":  "ｋey",
-		"上限を1バイト超える要素": strings.Repeat("a", maxElement+1),
+		"file://":                   "file://a.json",
+		"fileb://":                  "fileb://a.bin",
+		"http://":                   "http://example.com",
+		"https://":                  "https://example.com",
+		"大文字の接頭辞":                   "FILE://a.json",
+		"大文字の fileb://":             "FILEB://a.bin",
+		"大文字の http://":              "HTTP://example.com",
+		"大小の混じった https://":          "Https://example.com",
+		"ほかの scheme の s3://":        "s3://bucket/key",
+		"ほかの scheme の ftp://":       "ftp://example.com/a",
+		"記号を含む scheme の svn+ssh://": "svn+ssh://example.com/a",
+		"= の形の option":              "--key-id=k",
+		"NUL":                       "a\x00b",
+		"タブ":                        "a\tb",
+		"DEL":                       "a\x7fb",
+		"ASCII でない文字":               "ｋey",
+		"上限を1バイト超える要素":              strings.Repeat("a", maxElement+1),
 	} {
 		t.Run(name+"は拒む", func(t *testing.T) {
 			t.Parallel()
@@ -179,11 +187,17 @@ func Test_builtinElement(t *testing.T) {
 	}
 
 	for name, e := range map[string]string{
-		"宣言の option": "--key-id",
-		"ARN の値":     "arn:aws:sns:ap-northeast-1:123456789012:topic",
-		"s3:// の値":   "s3://bucket/key",
-		"上限ちょうどの要素":  strings.Repeat("a", maxElement),
-		"空の値":        "",
+		"宣言の option":     "--key-id",
+		"ARN の値":         "arn:aws:sns:ap-northeast-1:123456789012:topic",
+		"KMS の鍵の ARN":    "arn:aws:kms:ap-northeast-1:123456789012:key/0000aaaa-bbbb-cccc-dddd-eeeeffff0000",
+		"鍵の ID":          "0000aaaa-bbbb-cccc-dddd-eeeeffff0000",
+		"alias の名前":      "alias/team-a",
+		"数":              "7",
+		"先頭でない :// を含む値": "alias/a://b",
+		"数字で始まる :// の値":  "1a://b",
+		":// だけの値":       "://b",
+		"上限ちょうどの要素":      strings.Repeat("a", maxElement),
+		"空の値":            "",
 	} {
 		t.Run(name+"は通る", func(t *testing.T) {
 			t.Parallel()

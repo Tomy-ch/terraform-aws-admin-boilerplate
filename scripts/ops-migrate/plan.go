@@ -142,46 +142,54 @@ func auditControl(workdir, path string) (loadedControl, error) {
 func planLines(ctx context.Context, svc services, rules []compiledRule, mig migration, env string, clock func() time.Time) ([]manifestLine, error) {
 	lines := make([]manifestLine, 0, len(mig.Lines))
 	for i, argv := range mig.Lines {
-		n := i + 1
-		op, err := parseLine(argv)
+		l, err := planLine(ctx, svc, rules, argv, i+1, env, clock)
 		if err != nil {
-			return nil, atLine(n, err)
+			return nil, atLine(i+1, err)
 		}
-		d := decide(rules, argv, phaseApply, env, clock())
-		if d.Action != actionAllow && d.Action != actionApprove {
-			return nil, atLine(n, xerrors.Wrapf(errDenied, "apply の段で許されません（%s）", d.Cause))
-		}
-		g, ok := guards[[2]string{op.Service, op.Operation}]
-		if !ok {
-			return nil, atLine(n, xerrors.Wrap(errUnknownOp, "前提を組めない操作です"))
-		}
-		read := g.read(op.Args)
-		readArgv, err := generateArgv(read)
-		if err != nil {
-			return nil, atLine(n, err)
-		}
-		for _, phase := range []string{phaseApply, phasePlan} {
-			if rd := decide(rules, readArgv, phase, env, clock()); rd.Action != actionAllow {
-				return nil, atLine(n, xerrors.Wrapf(errDenied, "前提の読み取りが phase: %s で許されません（%s）", phase, rd.Cause))
-			}
-		}
-		observed, _, err := observe(ctx, svc, read)
-		if err != nil {
-			return nil, atLine(n, err)
-		}
-		if !g.ready(observed) {
-			return nil, atLine(n, xerrors.Wrap(errPrecondition, "対象が書き込める状態ではありません"))
-		}
-
-		lines = append(lines, manifestLine{
-			N: n, Op: op, Argv: argv,
-			Preconditions: []precondition{{Op: read, Argv: readArgv, Expect: observed.String()}},
-			Action:        d.Action, Rule: d.Rule, Counts: d.Counts,
-			Resume: opCatalog[[2]string{op.Service, op.Operation}].resume, PublicSummary: lineSummary(op),
-		})
+		lines = append(lines, l)
 	}
 
 	return lines, nil
+}
+
+// planLine は、移行のファイルの n 行目 argv から manifest の行を組みます（planLines の1行）。
+func planLine(ctx context.Context, svc services, rules []compiledRule, argv []string, n int, env string, clock func() time.Time) (manifestLine, error) {
+	op, err := parseLine(argv)
+	if err != nil {
+		return manifestLine{}, err
+	}
+	d := decide(rules, argv, phaseApply, env, clock())
+	if d.Action != actionAllow && d.Action != actionApprove {
+		return manifestLine{}, xerrors.Wrapf(errDenied, "apply の段で許されません（%s）", d.Cause)
+	}
+	g, ok := guards[[2]string{op.Service, op.Operation}]
+	if !ok {
+		return manifestLine{}, xerrors.Wrap(errUnknownOp, "前提を組めない操作です")
+	}
+	read := g.read(op.Args)
+	readArgv, err := generateArgv(read)
+	if err != nil {
+		return manifestLine{}, err
+	}
+	for _, phase := range []string{phaseApply, phasePlan} {
+		if rd := decide(rules, readArgv, phase, env, clock()); rd.Action != actionAllow {
+			return manifestLine{}, xerrors.Wrapf(errDenied, "前提の読み取りが phase: %s で許されません（%s）", phase, rd.Cause)
+		}
+	}
+	observed, _, err := observe(ctx, svc, read)
+	if err != nil {
+		return manifestLine{}, err
+	}
+	if !g.ready(observed) {
+		return manifestLine{}, xerrors.Wrap(errPrecondition, "対象が書き込める状態ではありません")
+	}
+
+	return manifestLine{
+		N: n, Op: op, Argv: argv,
+		Preconditions: []precondition{{Op: read, Argv: readArgv, Expect: observed.String()}},
+		Action:        d.Action, Rule: d.Rule, Counts: d.Counts,
+		Resume: opCatalog[[2]string{op.Service, op.Operation}].resume, PublicSummary: lineSummary(op),
+	}, nil
 }
 
 // runPlan は、読み取りだけを行い、manifest を証跡の Bucket に `If-None-Match: *` で置き、Put が返した版 ID と digest を

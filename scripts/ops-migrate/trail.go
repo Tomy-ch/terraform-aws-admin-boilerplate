@@ -51,108 +51,186 @@ type ledgerScope struct {
 // 先に照らす。一致でない行か承認行の無い要求が在れば errVerifyFindings、それが無く配信を待つ間の行か plan の
 // session が在れば errVerifyPending です。配信を待ち終えて plan の session の event が0件なら errTrail です。
 func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer, d deps) error {
+	if err := f.validate(); err != nil {
+		return err
+	}
+	a, err := openAudit(ctx, f, workdir, d)
+	if err != nil {
+		return err
+	}
+	in, err := verifyInputOf(a.m, a.hist)
+	if err != nil {
+		return err
+	}
+	in.PlanRules, in.Env, in.Region, in.Now, in.Lag = a.ctl.rules, f.Env, a.m.Region, d.now(), f.Lag
+	if in.Events, err = collectEvents(ctx, d, a, in.Sessions); err != nil {
+		return err
+	}
+	if err := checkEventIDs(in.Events); err != nil {
+		return err
+	}
+	planPending, err := planPendingOf(in)
+	if err != nil {
+		return err
+	}
+
+	res := verify(in)
+	lines, _ := publicReport(a.m, res)
+	for _, l := range lines {
+		if _, err := fmt.Fprintln(out, l); err != nil {
+			return xerrors.Wrap(errOutput, "照合の結果を出せません")
+		}
+	}
+
+	return verdictOf(res, planPending)
+}
+
+// validate は、verify の起動の値の形を確かめます。
+func (f verifyFlags) validate() error {
 	switch {
 	case f.Lag < 0:
 		return xerrors.Wrap(errUsage, "-lag は負にできません")
 	case !kmsKeyARNPattern.MatchString(f.LedgerKeyARN):
 		return xerrors.Wrap(errUsage, "-ledger-key-arn の形が誤っています")
 	}
-	ctl, err := auditControl(workdir, f.Control)
-	if err != nil {
-		return err
+
+	return nil
+}
+
+// audit は、verify が照らし終えた manifest と試行の記録と、CloudTrail を引く口です。
+type audit struct {
+	ctl     loadedControl
+	s       session
+	m       manifest
+	hist    []attemptLog
+	regions []string
+	scope   ledgerScope
+}
+
+// openAudit は、当時の制御ファイルと manifest と試行の記録（承認の記録を含む）を読んで照らし、引くリージョンと、除く
+// 機構の記録の範囲を決めます。承認の記録の無い試行（開始の記録の後、承認の記録の前に止まった試行）は、承認を照らせない
+// ので errNotApproved です。
+func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audit, error) {
+	var a audit
+	var err error
+	if a.ctl, err = auditControl(workdir, f.Control); err != nil {
+		return audit{}, err
 	}
-	s, err := assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID)
-	if err != nil {
-		return err
+	if a.s, err = assumeRole(ctx, d, f.Region, f.RoleARN, f.ExecutionID); err != nil {
+		return audit{}, err
 	}
-	lg := ledger{api: d.services(f.Region, s).ledger, bucket: f.Bucket}
+	lg := ledger{api: d.services(f.Region, a.s).ledger, bucket: f.Bucket}
+	m, body, version, err := readAuditManifest(ctx, lg, f)
+	if err != nil {
+		return audit{}, err
+	}
+	a.m = m
+	if a.regions, err = parseRegions(strings.Join(m.Regions, ","), m.Region); err != nil {
+		return audit{}, xerrors.Wrap(errManifest, "manifest のリージョンの集合を読めません")
+	}
+	if got := kmsKeyARNPattern.FindStringSubmatch(f.LedgerKeyARN); got[1] != m.Partition {
+		return audit{}, xerrors.Wrap(errUsage, "-ledger-key-arn の partition が manifest と違います")
+	}
+	a.scope = ledgerScope{Prefix: "arn:" + m.Partition + ":s3:::" + f.Bucket + "/" + f.Env + "/" + f.ExecutionID + "/", KeyARN: f.LedgerKeyARN}
+	if m.ControlDigest != a.ctl.digest {
+		return audit{}, xerrors.Wrap(errMismatch, "制御ファイルが manifest の制御ファイルの digest と違います")
+	}
+	if a.hist, err = readHistory(ctx, lg, f.Env, f.ExecutionID); err != nil {
+		return audit{}, err
+	}
+	if err := validateHistory(a.hist, m, digestOf(body), version, f.Env); err != nil {
+		return audit{}, err
+	}
+	if slices.ContainsFunc(a.hist, func(h attemptLog) bool { return h.Approval == nil }) {
+		return audit{}, xerrors.Wrap(errNotApproved, "承認の記録の無い試行があります")
+	}
+
+	return a, nil
+}
+
+// readAuditManifest は、manifest の唯一の版を読み、行を持ち、起動の env と実行 ID のものであることを確かめて、本体と版 ID
+// と共に返します。
+func readAuditManifest(ctx context.Context, lg ledger, f verifyFlags) (manifest, []byte, string, error) {
 	key, err := recordKey(recordManifest, f.Env, f.ExecutionID, 0, 0)
 	if err != nil {
-		return err
+		return manifest{}, nil, "", err
 	}
 	body, version, err := lg.only(ctx, key)
 	if err != nil {
-		return err
+		return manifest{}, nil, "", err
 	}
 	m, err := decodeManifest(body)
-	if err != nil {
-		return err
+	switch {
+	case err != nil:
+		return manifest{}, nil, "", err
+	case len(m.Lines) == 0:
+		return manifest{}, nil, "", xerrors.Wrap(errManifest, "manifest に行がありません")
+	case m.Env != f.Env || m.ExecutionID != f.ExecutionID:
+		return manifest{}, nil, "", xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
 	}
-	if len(m.Lines) == 0 {
-		return xerrors.Wrap(errManifest, "manifest に行がありません")
-	}
-	if m.Env != f.Env || m.ExecutionID != f.ExecutionID {
-		return xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
-	}
-	regions, err := parseRegions(strings.Join(m.Regions, ","), m.Region)
-	if err != nil {
-		return xerrors.Wrap(errManifest, "manifest のリージョンの集合を読めません")
-	}
-	if got := kmsKeyARNPattern.FindStringSubmatch(f.LedgerKeyARN); got[1] != m.Partition {
-		return xerrors.Wrap(errUsage, "-ledger-key-arn の partition が manifest と違います")
-	}
-	scope := ledgerScope{Prefix: "arn:" + m.Partition + ":s3:::" + f.Bucket + "/" + f.Env + "/" + f.ExecutionID + "/", KeyARN: f.LedgerKeyARN}
-	if m.ControlDigest != ctl.digest {
-		return xerrors.Wrap(errMismatch, "制御ファイルが manifest の制御ファイルの digest と違います")
-	}
-	hist, err := readHistory(ctx, lg, f.Env, f.ExecutionID)
-	if err != nil {
-		return err
-	}
-	if err := validateHistory(hist, m, digestOf(body), version, f.Env); err != nil {
-		return err
-	}
-	// 開始の記録の後、承認の記録の前に止まった試行は、承認を照らせないので監査を終えない。
-	if slices.ContainsFunc(hist, func(a attemptLog) bool { return a.Approval == nil }) {
-		return xerrors.Wrap(errNotApproved, "承認の記録の無い試行があります")
-	}
-	in, err := verifyInputOf(m, hist)
-	if err != nil {
-		return err
-	}
-	in.PlanRules, in.Env, in.Region, in.Now, in.Lag = ctl.rules, f.Env, m.Region, d.now(), f.Lag
 
-	for _, region := range regions {
-		trail, p := d.services(region, s).trail, &pacer{}
-		for _, sess := range in.Sessions {
-			raw, err := lookupEvents(ctx, d, trail, p, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
+	return m, body, version, nil
+}
+
+// collectEvents は、各リージョンで、各 session の窓の event を引きます（リージョンごとに LookupEvents の間をあける）。
+func collectEvents(ctx context.Context, d deps, a audit, sessions []trailSession) ([]trailEvent, error) {
+	var events []trailEvent
+	for _, region := range a.regions {
+		trail, p := d.services(region, a.s).trail, &pacer{}
+		for _, sess := range sessions {
+			evs, err := lookupSession(ctx, d, trail, p, sess, region, a.scope)
 			if err != nil {
-				return err
+				return nil, err
 			}
-			for _, e := range raw {
-				ev, keep, err := trailEventOf(e, region, scope)
-				if err != nil {
-					return err
-				}
-				if keep {
-					in.Events = append(in.Events, ev)
-				}
-			}
+			events = append(events, evs...)
 		}
-	}
-	if err := checkEventIDs(in.Events); err != nil {
-		return err
-	}
-	plan := in.Sessions[0]
-	planEvents := 0
-	for _, ev := range in.Events {
-		if got, ok := sessionOf(in.Sessions, ev); ok && got.Phase == phasePlan {
-			planEvents++
-		}
-	}
-	// plan の session は前提を必ず読むので、配信を待ち終えて0件なら、引けていない。
-	planPending := planEvents == 0 && in.Now.Before(plan.Start.Add(in.Lag))
-	if planEvents == 0 && !planPending {
-		return xerrors.Wrap(errTrail, "plan の session の要求が CloudTrail に見つかりません")
 	}
 
-	res := verify(in)
-	lines, _ := publicReport(m, res)
-	for _, l := range lines {
-		if _, err := fmt.Fprintln(out, l); err != nil {
-			return xerrors.Wrap(errOutput, "照合の結果を出せません")
+	return events, nil
+}
+
+// lookupSession は、region で session の窓（開始を秒へ切り下げ、終わりを秒へ切り上げる）の event を引き、照合の形に
+// します。機構の記録に伴う KMS の event は除く。
+func lookupSession(ctx context.Context, d deps, trail trailAPI, p *pacer, sess trailSession, region string, scope ledgerScope) ([]trailEvent, error) {
+	raw, err := lookupEvents(ctx, d, trail, p, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
+	if err != nil {
+		return nil, err
+	}
+	var events []trailEvent
+	for _, e := range raw {
+		ev, keep, err := trailEventOf(e, region, scope)
+		if err != nil {
+			return nil, err
+		}
+		if keep {
+			events = append(events, ev)
 		}
 	}
+
+	return events, nil
+}
+
+// planPendingOf は、plan の session の窓に置いた event が0件のとき、配信を待つ間なら真を返し、待ち終えたなら errTrail
+// です（plan の session は前提を必ず読むので、0件なら引けていない）。
+func planPendingOf(in verifyInput) (bool, error) {
+	plan := in.Sessions[0]
+	if slices.ContainsFunc(in.Events, func(ev trailEvent) bool {
+		got, ok := sessionOf(in.Sessions, ev)
+
+		return ok && got.Phase == phasePlan
+	}) {
+		return false, nil
+	}
+	if in.Now.Before(plan.Start.Add(in.Lag)) {
+		return true, nil
+	}
+
+	return false, xerrors.Wrap(errTrail, "plan の session の要求が CloudTrail に見つかりません")
+}
+
+// verdictOf は、照合の結果から verify の終わり方を決めます。一致でない行か承認行の無い要求が在れば errVerifyFindings、
+// それが無く配信を待つ間の行か読み取りか plan の session が在れば errVerifyPending です。
+func verdictOf(res verifyResult, planPending bool) error {
 	switch {
 	case res.Counts[stateMissingID]+res.Counts[stateMultiple]+res.Counts[stateUnapproved] > 0:
 		return xerrors.Wrap(errVerifyFindings, "一致でない行か、承認行の無い要求があります")
@@ -213,45 +291,71 @@ func verifyInputOf(m manifest, hist []attemptLog) (verifyInput, error) {
 	}
 	in.Sessions = append(in.Sessions, trailSession{Phase: phasePlan, AccessKeyID: m.PlanSession.AccessKeyID, Start: started, CredentialExpiry: expiry})
 
-	for _, a := range hist {
-		s := trailSession{Phase: phaseApply, Attempt: a.Start.Attempt, AccessKeyID: a.Start.AccessKeyID}
-		var errs [3]error
-		s.Start, errs[0] = time.Parse(time.RFC3339Nano, a.Start.Started)
-		s.CredentialExpiry, errs[1] = time.Parse(time.RFC3339Nano, a.Start.CredentialExpiry)
-		if a.End != nil {
-			s.End, errs[2] = time.Parse(time.RFC3339Nano, a.End.Ended)
-		}
-		if errs[0] != nil || errs[1] != nil || errs[2] != nil || s.AccessKeyID == "" {
-			return verifyInput{}, xerrors.Wrapf(errRecord, "試行 %d の時刻か access key を読めません", s.Attempt)
+	for _, h := range hist {
+		a := h
+		s, err := attemptSession(&a)
+		if err != nil {
+			return verifyInput{}, err
 		}
 		in.Sessions = append(in.Sessions, s)
-
 		for n := 1; n <= len(m.Lines); n++ {
-			for _, r := range a.Reads[n] {
-				rr, hasResult := a.ReadResults[n]
-				if hasResult && rr.NotSent != "" {
-					continue
-				}
-				after, _ := time.Parse(time.RFC3339Nano, r.Written)
-				in.Reads = append(in.Reads, allowedRead{Attempt: s.Attempt, Argv: r.Argv, RequestID: rr.RequestID, After: after})
+			in.Reads = append(in.Reads, lineReads(&a, n)...)
+			if l, ok := lineSent(&a, n); ok {
+				in.Lines = append(in.Lines, l)
 			}
-			intent, ok := a.Intents[n]
-			if !ok {
-				continue
-			}
-			r, hasResult := a.Results[n]
-			if hasResult && r.NotSent != "" {
-				continue
-			}
-			l := sentLine{Attempt: s.Attempt, Line: n, Argv: intent.Argv}
-			if hasResult {
-				l.RequestIDs, l.Requests = r.RequestIDs, r.Requests
-			}
-			in.Lines = append(in.Lines, l)
 		}
 	}
 
 	return in, nil
+}
+
+// attemptSession は、試行の開始と終了の記録から、照合の session を組みます。読めなければ errRecord です。
+func attemptSession(a *attemptLog) (trailSession, error) {
+	s := trailSession{Phase: phaseApply, Attempt: a.Start.Attempt, AccessKeyID: a.Start.AccessKeyID}
+	var errs [3]error
+	s.Start, errs[0] = time.Parse(time.RFC3339Nano, a.Start.Started)
+	s.CredentialExpiry, errs[1] = time.Parse(time.RFC3339Nano, a.Start.CredentialExpiry)
+	if a.End != nil {
+		s.End, errs[2] = time.Parse(time.RFC3339Nano, a.End.Ended)
+	}
+	if errs[0] != nil || errs[1] != nil || errs[2] != nil || s.AccessKeyID == "" {
+		return trailSession{}, xerrors.Wrapf(errRecord, "試行 %d の時刻か access key を読めません", s.Attempt)
+	}
+
+	return s, nil
+}
+
+// lineReads は、試行の行 n の読み取りの許しです。送らなかったと記録した読み取りには許しを置かない。
+func lineReads(a *attemptLog, n int) []allowedRead {
+	var reads []allowedRead
+	for _, r := range a.Reads[n] {
+		rr, hasResult := a.ReadResults[n]
+		if hasResult && rr.NotSent != "" {
+			continue
+		}
+		after, _ := time.Parse(time.RFC3339Nano, r.Written)
+		reads = append(reads, allowedRead{Attempt: a.Start.Attempt, Argv: r.Argv, RequestID: rr.RequestID, After: after})
+	}
+
+	return reads
+}
+
+// lineSent は、試行の行 n を送った行として返します。意図の無い行と、送らなかったと記録した行は偽です。
+func lineSent(a *attemptLog, n int) (sentLine, bool) {
+	intent, ok := a.Intents[n]
+	if !ok {
+		return sentLine{}, false
+	}
+	r, hasResult := a.Results[n]
+	if hasResult && r.NotSent != "" {
+		return sentLine{}, false
+	}
+	l := sentLine{Attempt: a.Start.Attempt, Line: n, Argv: intent.Argv}
+	if hasResult {
+		l.RequestIDs, l.Requests = r.RequestIDs, r.Requests
+	}
+
+	return l, true
 }
 
 // pacer は、1つのリージョンの LookupEvents の呼び出しの間隔を、session と頁をまたいで lookupInterval 以上に保ちます。
@@ -351,19 +455,26 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent
 	}
 	ev.RequestID = rec.RequestID
 
-	if rec.EventSource == "kms.amazonaws.com" && (rec.EventName == "GenerateDataKey" || rec.EventName == "Decrypt") &&
-		rec.UserIdentity.InvokedBy == "s3.amazonaws.com" {
-		keyID, _ := rec.RequestParameters["keyId"].(string)
-		onKey := keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})
-		ec, _ := rec.RequestParameters["encryptionContext"].(map[string]any)
-		arn, _ := ec["aws:s3:arn"].(string)
-		if onKey && strings.HasPrefix(arn, scope.Prefix) {
-			return trailEvent{}, false, nil
-		}
+	if ledgerOwn(rec, scope) {
+		return trailEvent{}, false, nil
 	}
 	ev.Argv = argvOfEvent(rec.EventSource, rec.EventName, rec.RequestParameters)
 
 	return ev, true, nil
+}
+
+// ledgerOwn は、event が、S3 が照らしている実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey か
+// Decrypt（invokedBy が S3、鍵が scope の鍵、暗号化コンテキストの object がこの実行の記録の接頭辞の下）かを返します。
+func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) bool {
+	if rec.EventSource != "kms.amazonaws.com" || (rec.EventName != "GenerateDataKey" && rec.EventName != "Decrypt") ||
+		rec.UserIdentity.InvokedBy != "s3.amazonaws.com" {
+		return false
+	}
+	keyID, _ := rec.RequestParameters["keyId"].(string)
+	ec, _ := rec.RequestParameters["encryptionContext"].(map[string]any)
+	arn, _ := ec["aws:s3:arn"].(string)
+
+	return (keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})) && strings.HasPrefix(arn, scope.Prefix)
 }
 
 // 未知の引数を落として argv を組むと、承認行と異なる要求が一致して見える。
@@ -372,6 +483,25 @@ func argvOfEvent(source, name string, params map[string]any) []string {
 	if !ok || name == "" {
 		return nil
 	}
+	operationName := kebabName(name)
+	spec, ok := opCatalog[[2]string{service, operationName}]
+	if !ok {
+		return nil
+	}
+	args, ok := argsOfParams(spec, params)
+	if !ok {
+		return nil
+	}
+	argv, err := generateArgv(operation{Service: service, Operation: operationName, Args: args})
+	if err != nil {
+		return nil
+	}
+
+	return argv
+}
+
+// kebabName は、API の操作の名前（ScheduleKeyDeletion）を CLI の操作の名前（schedule-key-deletion）にします。
+func kebabName(name string) string {
 	var kebab strings.Builder
 	for i, r := range name {
 		if r >= 'A' && r <= 'Z' {
@@ -382,38 +512,36 @@ func argvOfEvent(source, name string, params map[string]any) []string {
 		}
 		kebab.WriteRune(r)
 	}
-	spec, ok := opCatalog[[2]string{service, kebab.String()}]
-	if !ok {
-		return nil
-	}
 
-	op := operation{Service: service, Operation: kebab.String(), Args: map[string]any{}}
+	return kebab.String()
+}
+
+// argsOfParams は、requestParameters を、操作の宣言の引数にします。宣言に無い引数と、宣言の型（文字列か整数）でない値を
+// 持てば偽です。
+func argsOfParams(spec opSpec, params map[string]any) (map[string]any, bool) {
+	args := map[string]any{}
 	for key, v := range params {
 		k := slices.IndexFunc(spec.params, func(p paramSpec) bool { return lowerCamel(p.name) == key })
 		if k < 0 {
-			return nil
+			return nil, false
 		}
 		switch x := v.(type) {
 		case string:
 			if spec.params[k].kind != paramString {
-				return nil
+				return nil, false
 			}
-			op.Args[spec.params[k].name] = x
+			args[spec.params[k].name] = x
 		case float64:
 			if spec.params[k].kind != paramInt || x != math.Trunc(x) || math.Abs(x) >= 1<<53 {
-				return nil
+				return nil, false
 			}
-			op.Args[spec.params[k].name] = int64(x)
+			args[spec.params[k].name] = int64(x)
 		default:
-			return nil
+			return nil, false
 		}
 	}
-	argv, err := generateArgv(op)
-	if err != nil {
-		return nil
-	}
 
-	return argv
+	return args, true
 }
 
 // lowerCamel は、CLI の option の名前（pending-window-in-days）を、CloudTrail の requestParameters の鍵

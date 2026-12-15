@@ -112,39 +112,59 @@ func (l ledger) get(ctx context.Context, key, version string) ([]byte, error) {
 func (l ledger) versions(ctx context.Context, prefix string) (map[string]string, error) {
 	found := map[string]string{}
 	in := &s3.ListObjectVersionsInput{Bucket: aws.String(l.bucket), Prefix: aws.String(prefix)}
-	for pages := 1; ; pages++ {
-		if pages > maxPages {
-			return nil, xerrors.Wrapf(errRecord, "一覧が %d 頁で尽きません", maxPages)
-		}
+	for pages := 1; pages <= maxPages; pages++ {
 		out, err := l.api.ListObjectVersions(ctx, in)
 		if err != nil {
 			return nil, awsError(errRecord, "S3", "ListObjectVersions", err)
 		}
-		if len(out.DeleteMarkers) > 0 {
-			return nil, xerrors.Wrap(errRecord, "削除マーカーがあります")
+		if err := addVersions(found, out, prefix); err != nil {
+			return nil, err
 		}
-		for _, v := range out.Versions {
-			key, version := aws.ToString(v.Key), aws.ToString(v.VersionId)
-			if !strings.HasPrefix(key, prefix) || !validVersionID(version) {
-				return nil, xerrors.Wrap(errRecord, "接頭辞の外の key か、版 ID の無い版が返りました")
-			}
-			if _, dup := found[key]; dup {
-				return nil, xerrors.Wrap(errRecord, "版が2つ以上の key があります")
-			}
-			found[key] = version
+		more, err := advanceMarkers(in, out)
+		if err != nil || !more {
+			return found, err
 		}
-		if out.IsTruncated == nil {
-			return nil, xerrors.Wrap(errRecord, "一覧の応答に続きの有無がありません")
-		}
-		if !*out.IsTruncated {
-			return found, nil
-		}
-		nextKey, nextVersion := aws.ToString(out.NextKeyMarker), aws.ToString(out.NextVersionIdMarker)
-		if nextKey == "" || (nextKey == aws.ToString(in.KeyMarker) && nextVersion == aws.ToString(in.VersionIdMarker)) {
-			return nil, xerrors.Wrap(errRecord, "続きがあるのに続きの印が無いか進みません")
-		}
-		in.KeyMarker, in.VersionIdMarker = out.NextKeyMarker, out.NextVersionIdMarker
 	}
+
+	return nil, xerrors.Wrapf(errRecord, "一覧が %d 頁で尽きません", maxPages)
+}
+
+// addVersions は、一覧の1頁の版を found に足します。削除マーカー、接頭辞の外の key、版 ID の無い版、版が2つ以上の key
+// は errRecord です。
+func addVersions(found map[string]string, out *s3.ListObjectVersionsOutput, prefix string) error {
+	if len(out.DeleteMarkers) > 0 {
+		return xerrors.Wrap(errRecord, "削除マーカーがあります")
+	}
+	for _, v := range out.Versions {
+		key, version := aws.ToString(v.Key), aws.ToString(v.VersionId)
+		if !strings.HasPrefix(key, prefix) || !validVersionID(version) {
+			return xerrors.Wrap(errRecord, "接頭辞の外の key か、版 ID の無い版が返りました")
+		}
+		if _, dup := found[key]; dup {
+			return xerrors.Wrap(errRecord, "版が2つ以上の key があります")
+		}
+		found[key] = version
+	}
+
+	return nil
+}
+
+// advanceMarkers は、続きが在れば次の頁の印を in に置いて真を返します。続きの有無が無い応答と、続きが在るのに印が
+// 無いか進まない応答は errRecord です。
+func advanceMarkers(in *s3.ListObjectVersionsInput, out *s3.ListObjectVersionsOutput) (bool, error) {
+	if out.IsTruncated == nil {
+		return false, xerrors.Wrap(errRecord, "一覧の応答に続きの有無がありません")
+	}
+	if !*out.IsTruncated {
+		return false, nil
+	}
+	nextKey, nextVersion := aws.ToString(out.NextKeyMarker), aws.ToString(out.NextVersionIdMarker)
+	if nextKey == "" || (nextKey == aws.ToString(in.KeyMarker) && nextVersion == aws.ToString(in.VersionIdMarker)) {
+		return false, xerrors.Wrap(errRecord, "続きがあるのに続きの印が無いか進みません")
+	}
+	in.KeyMarker, in.VersionIdMarker = out.NextKeyMarker, out.NextVersionIdMarker
+
+	return true, nil
 }
 
 func (l ledger) only(ctx context.Context, key string) ([]byte, string, error) {

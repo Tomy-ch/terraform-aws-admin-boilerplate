@@ -206,27 +206,8 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 	fs := flag.NewFlagSet(args[0], flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	var c commonFlags
-	common := func() {
-		fs.StringVar(&c.Env, "env", "", "env の名前")
-		fs.StringVar(&c.ExecutionID, "execution-id", "", "一回限りの実行 ID")
-		fs.StringVar(&c.Control, "control", "", "制御ファイルの path")
-		fs.StringVar(&c.Bucket, "ledger-bucket", "", "証跡の Bucket の名前")
-		fs.StringVar(&c.Region, "region", "", "region")
-		fs.StringVar(&c.RoleARN, "role-arn", "", "引き受ける role の ARN")
-	}
-	parse := func(validate bool) error {
-		if err := fs.Parse(args[1:]); err != nil {
-			return xerrors.Wrapf(errUsage, "%v", err)
-		}
-		if fs.NArg() != 0 {
-			return xerrors.Wrapf(errUsage, "余分な引数 %q", fs.Args())
-		}
-		if validate {
-			return c.validate()
-		}
-
-		return nil
-	}
+	common := func() { commonFlagsOn(fs, &c) }
+	parse := func(validate bool) error { return parseFlags(fs, args[1:], &c, validate) }
 
 	switch args[0] {
 	case "check":
@@ -281,6 +262,32 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 	}
 
 	return xerrors.Wrapf(errUsage, "知らないサブコマンド %q", args[0])
+}
+
+// commonFlagsOn は、plan・apply・verify が共に受ける flag を fs に置き、c に読ませます。
+func commonFlagsOn(fs *flag.FlagSet, c *commonFlags) {
+	fs.StringVar(&c.Env, "env", "", "env の名前")
+	fs.StringVar(&c.ExecutionID, "execution-id", "", "一回限りの実行 ID")
+	fs.StringVar(&c.Control, "control", "", "制御ファイルの path")
+	fs.StringVar(&c.Bucket, "ledger-bucket", "", "証跡の Bucket の名前")
+	fs.StringVar(&c.Region, "region", "", "region")
+	fs.StringVar(&c.RoleARN, "role-arn", "", "引き受ける role の ARN")
+}
+
+// parseFlags は、args を fs で読み、余分な位置の引数を拒みます。validate が真なら共通の値の形も確かめる。読めなければ
+// errUsage です。
+func parseFlags(fs *flag.FlagSet, args []string, c *commonFlags, validate bool) error {
+	if err := fs.Parse(args); err != nil {
+		return xerrors.Wrapf(errUsage, "%v", err)
+	}
+	if fs.NArg() != 0 {
+		return xerrors.Wrapf(errUsage, "余分な引数 %q", fs.Args())
+	}
+	if validate {
+		return c.validate()
+	}
+
+	return nil
 }
 
 func exitCode(err error) int {

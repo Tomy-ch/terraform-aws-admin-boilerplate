@@ -16,7 +16,7 @@
 # min_version は mise にとっては下限だが、このリポジトリでは CI とイメージのビルドが入れる mise 本体の版の宣言
 # として読む（ADR-0503 決定2）。x.y.z で書く。写しは `make pin-mise-resolve` が docker/tools/Dockerfile と
 # .github/actions/setup-mise/action.yaml へ書き、`make pin-mise-check` が守る。
-min_version = "2026.11.7"
+min_version = "2026.12.0"
 
 [tools]
 

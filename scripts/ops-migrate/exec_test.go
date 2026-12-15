@@ -284,3 +284,80 @@ func Test_lineAchieved(t *testing.T) {
 		})
 	}
 }
+
+func Test_notFound(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		err  error
+		code string
+		want bool
+	}{
+		"4xx の名指した code": {apiErr{code: "NotFound", status: 404, reqID: "r"}, "NotFound", true},
+		"4xx の別の code":   {apiErr{code: "AccessDenied", status: 403}, "NotFound", false},
+		"5xx の名指した code": {apiErr{code: "NotFound", status: 500}, "NotFound", false},
+		"応答の無い失敗":        {errNoResponse, "NotFound", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			_, got := notFound(c.err, c.code)
+			assert.Equal(t, c.want, got)
+		})
+	}
+
+	t.Run("要求 ID を返す", func(t *testing.T) {
+		t.Parallel()
+
+		id, _ := notFound(apiErr{code: "NotFound", status: 404, reqID: "r"}, "NotFound")
+		assert.Equal(t, "r", id)
+	})
+}
+
+func Test_observeKey(t *testing.T) {
+	t.Parallel()
+
+	t.Run("鍵の ID・状態と要求 ID を返し、無い鍵は Present が偽", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		o, id, err := observeKey(context.Background(), w.kms, operation{"kms", "describe-key", map[string]any{paramKeyID: "k1"}})
+		require.NoError(t, err)
+		assert.Equal(t, "key-id=k1;key-state=Enabled", o.String())
+		assert.Equal(t, "req-describe", id)
+		o, _, err = observeKey(context.Background(), w.kms, operation{"kms", "describe-key", map[string]any{paramKeyID: "k9"}})
+		require.NoError(t, err)
+		assert.False(t, o.Present)
+	})
+
+	t.Run("not found でないエラーは errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := observeKey(context.Background(), errKMS{apiErr{code: "AccessDeniedException", status: 400}}, operation{"kms", "describe-key", nil})
+		require.ErrorIs(t, err, errAWS)
+	})
+}
+
+func Test_observeTopic(t *testing.T) {
+	t.Parallel()
+
+	t.Run("在る topic と無い topic", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		o, id, err := observeTopic(context.Background(), w.sns, operation{"sns", "get-topic-attributes", map[string]any{paramTopicARN: testTopic}})
+		require.NoError(t, err)
+		assert.True(t, o.Present)
+		assert.Equal(t, "req-get", id)
+		o, _, err = observeTopic(context.Background(), w.sns, operation{"sns", "get-topic-attributes", map[string]any{paramTopicARN: "t9"}})
+		require.NoError(t, err)
+		assert.False(t, o.Present)
+	})
+
+	t.Run("not found でないエラーは errAWS", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := observeTopic(context.Background(), errSNS{apiErr{code: "AuthorizationError", status: 403}}, operation{"sns", "get-topic-attributes", nil})
+		require.ErrorIs(t, err, errAWS)
+	})
+}

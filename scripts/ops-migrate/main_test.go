@@ -3,8 +3,11 @@ package main
 import (
 	"bytes"
 	"context"
+	"flag"
+	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -233,4 +236,55 @@ func Test_atLine(t *testing.T) {
 		require.ErrorAs(t, err, &le)
 		assert.Equal(t, 4, le.n)
 	})
+}
+
+func Test_commonFlagsOn(t *testing.T) {
+	t.Parallel()
+
+	t.Run("共通の flag を読む", func(t *testing.T) {
+		t.Parallel()
+
+		fs := flag.NewFlagSet("x", flag.ContinueOnError)
+		var c commonFlags
+		commonFlagsOn(fs, &c)
+		require.NoError(t, fs.Parse([]string{"-env", "sandbox", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", "b", "-region", "r", "-role-arn", "a"}))
+		assert.Equal(t, commonFlags{Env: "sandbox", ExecutionID: "e-1", Control: "c", Bucket: "b", Region: "r", RoleARN: "a"}, c)
+	})
+}
+
+func Test_parseFlags(t *testing.T) {
+	t.Parallel()
+
+	newFS := func() (*flag.FlagSet, *commonFlags) {
+		fs := flag.NewFlagSet("x", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		var c commonFlags
+		commonFlagsOn(fs, &c)
+
+		return fs, &c
+	}
+	ok := []string{"-env", "sandbox", "-execution-id", "e-1", "-control", "c", "-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole}
+
+	t.Run("形の合う flag は通る", func(t *testing.T) {
+		t.Parallel()
+
+		fs, c := newFS()
+		require.NoError(t, parseFlags(fs, ok, c, true))
+	})
+
+	for name, c := range map[string]struct {
+		args     []string
+		validate bool
+	}{
+		"知らない flag": {[]string{"-x"}, false},
+		"余分な位置の引数":  {append(slices.Clone(ok), "extra"), false},
+		"形の誤った共通の値": {[]string{"-env", "Sandbox"}, true},
+	} {
+		t.Run(name+"は errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			fs, cf := newFS()
+			require.ErrorIs(t, parseFlags(fs, c.args, cf, c.validate), errUsage)
+		})
+	}
 }

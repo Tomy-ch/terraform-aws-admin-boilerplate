@@ -333,3 +333,45 @@ func Test_checkApproval(t *testing.T) {
 		require.ErrorIs(t, checkApproval(pair([2]string{approveRun, approveRun}, [2]int{2, 1}, [2]string{ld, ld1}), two, d, v, "sandbox"), errNotApproved)
 	})
 }
+
+func Test_reconfirmRun(t *testing.T) {
+	t.Parallel()
+
+	setup := func(t *testing.T) (*world, manifest, string, string, []string) {
+		t.Helper()
+		w := newWorld(t)
+		d, v := w.plan(t)
+		m := w.manifest(t)
+		ld, err := lineDigest(m.Lines[1])
+		require.NoError(t, err)
+
+		return w, m, d, v, []string{ld}
+	}
+
+	t.Run("正しい再確認の run の承認者を返す", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, d, v, digests := setup(t)
+		got, err := reconfirmRun(testAPI(t, w), m, d, v, "sandbox", testRepo, applyRun, approveRun, digests)
+		require.NoError(t, err)
+		assert.Equal(t, "owner", got)
+	})
+
+	for name, run := range map[string]string{"無い": "", "apply の run と同じ": applyRun} {
+		t.Run("再確認の run が"+name+"なら、読まずに errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			w, m, d, v, digests := setup(t)
+			_, err := reconfirmRun(testAPI(t, w), m, d, v, "sandbox", testRepo, applyRun, run, digests)
+			require.ErrorIs(t, err, errNotApproved)
+		})
+	}
+
+	t.Run("行の digest の集合が違えば errNotApproved", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, d, v, _ := setup(t)
+		_, err := reconfirmRun(testAPI(t, w), m, d, v, "sandbox", testRepo, applyRun, approveRun, []string{strings.Repeat("0", 64)})
+		require.ErrorIs(t, err, errNotApproved)
+	})
+}

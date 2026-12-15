@@ -821,3 +821,313 @@ func Test_lowerCamel(t *testing.T) {
 		})
 	}
 }
+
+func Test_verifyFlags_validate(t *testing.T) {
+	t.Parallel()
+
+	ok := verifyFlags{Lag: time.Minute, LedgerKeyARN: ledgerKey}
+	t.Run("形の合う値は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, ok.validate())
+	})
+
+	for name, mutate := range map[string]func(*verifyFlags){
+		"負の猶予":       func(f *verifyFlags) { f.Lag = -time.Nanosecond },
+		"鍵の ARN でない": func(f *verifyFlags) { f.LedgerKeyARN = "alias/x" },
+	} {
+		t.Run(name+"なら errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			f := ok
+			mutate(&f)
+			require.ErrorIs(t, f.validate(), errUsage)
+		})
+	}
+}
+
+func Test_openAudit(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest・試行の記録・リージョン・除く範囲を揃える", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		a, err := openAudit(context.Background(), verifyFlagsOf(w), w.dir, w.deps())
+		require.NoError(t, err)
+		assert.Len(t, a.hist, 1)
+		assert.Equal(t, []string{testRegion}, a.regions)
+		assert.Equal(t, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}, a.scope)
+	})
+
+	t.Run("制御ファイルが manifest と違えば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := applied(t)
+		w.write(t, "control.json", testControl+"\n")
+		_, err := openAudit(context.Background(), verifyFlagsOf(w), w.dir, w.deps())
+		require.ErrorIs(t, err, errMismatch)
+	})
+}
+
+func Test_readAuditManifest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("唯一の版の manifest と本体と版 ID を返す", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		m, body, version, err := readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, verifyFlagsOf(w))
+		require.NoError(t, err)
+		assert.Len(t, m.Lines, 2)
+		assert.Equal(t, w.ledger.body(t, "sandbox/e-1/manifest.json"), body)
+		assert.Equal(t, "v1", version)
+	})
+
+	t.Run("別の実行 ID の manifest は errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		m := w.manifest(t)
+		m.ExecutionID = "e-9"
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		_, _, _, err = readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errMismatch)
+	})
+}
+
+func Test_collectEvents(t *testing.T) {
+	t.Parallel()
+
+	t.Run("各リージョンで各 session を引く", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		other := &fakeTrail{pages: map[string][][]cttypes.Event{"AK": {{ctEvent("x", "AK", testNow, "sns.amazonaws.com", "DeleteTopic", "r", map[string]any{"topicArn": "t"})}}}}
+		w.trails = map[string]*fakeTrail{"us-east-1": other}
+		a := audit{regions: []string{testRegion, "us-east-1"}, scope: ledgerScope{Prefix: "p/", KeyARN: ledgerKey}}
+		got, err := collectEvents(context.Background(), w.deps(), a, []trailSession{{AccessKeyID: "AK", Start: testNow, End: testNow}})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "us-east-1", got[0].Region)
+		assert.Len(t, w.trail.calls, 1)
+	})
+}
+
+func Test_lookupSession(t *testing.T) {
+	t.Parallel()
+
+	t.Run("機構の記録の KMS の event を除き、ほかを照合の形にする", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.trail.pages["AK"] = [][]cttypes.Event{{
+			s3KMSEvent("own", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::"+testBucket+"/sandbox/e-1/x"),
+			ctEvent("x", "AK", testNow, "sns.amazonaws.com", "DeleteTopic", "r", map[string]any{"topicArn": "t"}),
+		}}
+		got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow},
+			testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "x", got[0].EventID)
+	})
+
+	t.Run("壊れた event は errTrail", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.trail.pages["AK"] = [][]cttypes.Event{{{EventId: aws.String("x")}}}
+		_, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK"}, testRegion, ledgerScope{})
+		require.ErrorIs(t, err, errTrail)
+	})
+}
+
+func Test_planPendingOf(t *testing.T) {
+	t.Parallel()
+
+	plan := trailSession{Phase: phasePlan, AccessKeyID: "AKP", Start: testNow, End: testNow.Add(time.Minute)}
+	in := verifyInput{Sessions: []trailSession{plan}, Lag: 15 * time.Minute}
+	for name, c := range map[string]struct {
+		events  []trailEvent
+		now     time.Time
+		pending bool
+		err     error
+	}{
+		"plan の event が在れば待たない":   {[]trailEvent{{EventID: "p", AccessKeyID: "AKP", Time: testNow}}, testNow.Add(time.Hour), false, nil},
+		"0件で、猶予の1ナノ秒前は待つ":         {nil, testNow.Add(15*time.Minute - time.Nanosecond), true, nil},
+		"0件で、猶予の瞬間は errTrail":     {nil, testNow.Add(15 * time.Minute), false, errTrail},
+		"窓の外の event だけなら0件として数える": {[]trailEvent{{EventID: "p", AccessKeyID: "AKP", Time: testNow.Add(time.Hour)}}, testNow.Add(time.Hour), false, errTrail},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			in := in
+			in.Events, in.Now = c.events, c.now
+			got, err := planPendingOf(in)
+			if c.err != nil {
+				require.ErrorIs(t, err, c.err)
+
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, c.pending, got)
+		})
+	}
+}
+
+func Test_verdictOf(t *testing.T) {
+	t.Parallel()
+
+	counts := func(s verifyState) verifyResult { return verifyResult{Counts: map[verifyState]int{s: 1}} }
+	for name, c := range map[string]struct {
+		res         verifyResult
+		planPending bool
+		want        error
+	}{
+		"要求IDの欠けは所見":    {counts(stateMissingID), false, errVerifyFindings},
+		"候補が複数は所見":      {counts(stateMultiple), false, errVerifyFindings},
+		"承認行の無い要求は所見":   {counts(stateUnapproved), true, errVerifyFindings},
+		"照合待ちは照合待ち":     {counts(statePending), false, errVerifyPending},
+		"plan の待ちは照合待ち": {counts(stateMatched), true, errVerifyPending},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, verdictOf(c.res, c.planPending), c.want)
+		})
+	}
+
+	t.Run("一致だけなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, verdictOf(counts(stateMatched), false))
+	})
+}
+
+func Test_attemptSession(t *testing.T) {
+	t.Parallel()
+
+	t.Run("開始と終了の記録から session を組み、読めなければ errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		a.Start = attemptStartRecord{Attempt: 1, AccessKeyID: "AK", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z"}
+		a.End = &attemptEndRecord{Ended: "2026-12-15T00:10:00Z"}
+		got, err := attemptSession(a)
+		require.NoError(t, err)
+		assert.Equal(t, trailSession{Phase: phaseApply, Attempt: 1, AccessKeyID: "AK", Start: testNow, End: testNow.Add(10 * time.Minute), CredentialExpiry: testNow.Add(time.Hour)}, got)
+		a.End.Ended = "x"
+		_, err = attemptSession(a)
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+func Test_lineReads(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読み取りごとに許しを置き、送らなかった読み取りには置かない", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		a.Start.Attempt = 2
+		a.Reads[1] = []readRecord{{Index: 1, Argv: []string{"x"}, Written: "2026-12-15T00:00:00Z"}}
+		a.ReadResults[1] = readResultRecord{RequestID: "r"}
+		assert.Equal(t, []allowedRead{{Attempt: 2, Argv: []string{"x"}, RequestID: "r", After: testNow}}, lineReads(a, 1))
+		a.ReadResults[1] = readResultRecord{NotSent: "denied"}
+		assert.Empty(t, lineReads(a, 1))
+	})
+}
+
+func Test_lineSent(t *testing.T) {
+	t.Parallel()
+
+	t.Run("意図の在る行を送った行にし、送らなかった行と意図の無い行は偽", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		a.Start.Attempt = 1
+		a.Intents[1] = intentRecord{Argv: []string{"x"}}
+		a.Results[1] = resultRecord{RequestIDs: []string{"r"}, Requests: 1}
+		got, ok := lineSent(a, 1)
+		assert.True(t, ok)
+		assert.Equal(t, sentLine{Attempt: 1, Line: 1, Argv: []string{"x"}, RequestIDs: []string{"r"}, Requests: 1}, got)
+		_, ok = lineSent(a, 2)
+		assert.False(t, ok)
+		a.Results[1] = resultRecord{NotSent: "expired"}
+		_, ok = lineSent(a, 1)
+		assert.False(t, ok)
+	})
+}
+
+func Test_ledgerOwn(t *testing.T) {
+	t.Parallel()
+
+	scope := ledgerScope{Prefix: "arn:aws:s3:::b/sandbox/e-1/", KeyARN: ledgerKey}
+	rec := func(name, invokedBy, keyID, object string) cloudTrailRecord {
+		var r cloudTrailRecord
+		r.EventSource, r.EventName, r.UserIdentity.InvokedBy = "kms.amazonaws.com", name, invokedBy
+		r.RequestParameters = map[string]any{"keyId": keyID, "encryptionContext": map[string]any{"aws:s3:arn": object}}
+
+		return r
+	}
+	for name, c := range map[string]struct {
+		r    cloudTrailRecord
+		want bool
+	}{
+		"S3 が呼んだ証跡の鍵の Decrypt": {rec("Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), true},
+		"S3 を経ない":              {rec("Decrypt", "", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), false},
+		"ほかの鍵":                 {rec("Decrypt", "s3.amazonaws.com", "other", "arn:aws:s3:::b/sandbox/e-1/x"), false},
+		"ほかの実行の object":        {rec("Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-2/x"), false},
+		"ほかの操作":                {rec("Encrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, ledgerOwn(c.r, scope))
+		})
+	}
+}
+
+func Test_kebabName(t *testing.T) {
+	t.Parallel()
+
+	for in, want := range map[string]string{"ScheduleKeyDeletion": "schedule-key-deletion", "DeleteTopic": "delete-topic", "": ""} {
+		t.Run(in+" は "+want, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, want, kebabName(in))
+		})
+	}
+}
+
+func Test_argsOfParams(t *testing.T) {
+	t.Parallel()
+
+	spec := opCatalog[[2]string{"kms", "schedule-key-deletion"}]
+	t.Run("宣言の引数の名前と型に読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := argsOfParams(spec, map[string]any{"keyId": "k", "pendingWindowInDays": 7.0})
+		assert.True(t, ok)
+		assert.Equal(t, map[string]any{paramKeyID: "k", "pending-window-in-days": int64(7)}, got)
+	})
+
+	for name, params := range map[string]map[string]any{
+		"宣言に無い引数":  {"force": "y"},
+		"整数の欄に文字列": {"pendingWindowInDays": "7"},
+		"文字列の欄に数":  {"keyId": 1.0},
+		"整数の欄に小数":  {"pendingWindowInDays": 7.5},
+		"構造の値":     {"keyId": map[string]any{}},
+	} {
+		t.Run(name+"は偽", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := argsOfParams(spec, params)
+			assert.False(t, ok)
+		})
+	}
+}

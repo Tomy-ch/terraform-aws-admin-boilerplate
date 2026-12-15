@@ -100,44 +100,8 @@ type verifyResult struct {
 // 段のルールが allow するものを除いて承認行の無い要求とする。apply の session の event は、どの行にも対応付かず、
 // その試行に許した回数の内の manifest の読み取り（Reads）でもなければ承認行の無い要求とする。
 func verify(in verifyInput) verifyResult {
-	var events []*placedEvent
-	seen := map[string]bool{}
-	for _, ev := range in.Events {
-		s, ok := sessionOf(in.Sessions, ev)
-		if !ok || seen[ev.EventID] {
-			continue
-		}
-		seen[ev.EventID] = true
-		events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
-	}
-	inAttempt := func(p *placedEvent, l sentLine) bool {
-		return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt && p.ev.Region == in.Region
-	}
-	sameTarget := func(p *placedEvent, l sentLine) bool {
-		return p.target != "" && p.target == targetOf(l.Argv)
-	}
-	listedID := func(p *placedEvent) bool {
-		return slices.ContainsFunc(in.Lines, func(l sentLine) bool { return inAttempt(p, l) && slices.Contains(l.RequestIDs, p.ev.RequestID) })
-	}
-
-	candidates := make([][]*placedEvent, len(in.Lines))
-	for i, l := range in.Lines {
-		for _, p := range events {
-			if !inAttempt(p, l) || !sameTarget(p, l) {
-				continue
-			}
-			if (len(l.RequestIDs) > 0 && slices.Contains(l.RequestIDs, p.ev.RequestID)) || (len(l.RequestIDs) == 0 && !listedID(p) && slices.Equal(p.ev.Argv, l.Argv)) {
-				candidates[i] = append(candidates[i], p)
-				p.owners++
-			}
-		}
-	}
-
-	pending := func(l sentLine) bool {
-		i := slices.IndexFunc(in.Sessions, func(s trailSession) bool { return s.Phase == phaseApply && s.Attempt == l.Attempt })
-
-		return i >= 0 && in.Now.Before(windowEnd(in.Sessions[i]).Add(in.Lag))
-	}
+	events := placeEvents(in.Sessions, in.Events)
+	candidates := lineCandidates(in.Lines, events, in.Region)
 
 	res := verifyResult{Counts: map[verifyState]int{}}
 	for i, l := range in.Lines {
@@ -145,7 +109,7 @@ func verify(in verifyInput) verifyResult {
 		for _, p := range candidates[i] {
 			v.Events = append(v.Events, p.ev.EventID)
 		}
-		state, assigned := lineState(l, candidates[i], pending(l))
+		state, assigned := lineState(l, candidates[i], deliveryPending(in, l.Attempt))
 		for _, p := range assigned {
 			p.assigned = true
 		}
@@ -153,21 +117,11 @@ func verify(in verifyInput) verifyResult {
 		res.Lines = append(res.Lines, v)
 		res.Counts[v.State]++
 	}
-
-	readStates := matchReads(in, events)
-	for _, st := range readStates {
+	for _, st := range matchReads(in, events) {
 		res.Counts[st]++
 	}
 
-	for _, p := range events {
-		if p.assigned {
-			continue
-		}
-		if p.session.Phase == phasePlan && p.ev.Region == in.Region && decide(in.PlanRules, p.ev.Argv, phasePlan, in.Env, p.ev.Time).Action == actionAllow {
-			continue
-		}
-		res.Unapproved = append(res.Unapproved, p.ev.EventID)
-	}
+	res.Unapproved = unapprovedEvents(events, in.PlanRules, in.Env, in.Region)
 	res.Counts[stateUnapproved] = len(res.Unapproved)
 
 	slices.SortFunc(res.Lines, func(a, b lineVerdict) int {
@@ -181,50 +135,130 @@ func verify(in verifyInput) verifyResult {
 	return res
 }
 
-// matchReads は、読み取りの許しを、その試行の apply の session の、manifest の region の、argv の同じ event に1つずつ
-// 当てます（当てた event は対応付けたとする）。要求 ID の在る許しを先に、その要求 ID の event に当て、要求 ID の無い
-// 許し（意図だけの読み取り）は、意図を記録した秒以後の event に当てる。要求 ID の在る許しで当たらなかったものの状態を
-// 返す：配信を待つ間は照合待ち、待ち終えたら要求IDの欠け。意図だけの読み取りは送ったか決められないので、当たらなくても
-// 状態を持たない。
-func matchReads(in verifyInput, events []*placedEvent) []verifyState {
-	var states []verifyState
-	try := func(r allowedRead) bool {
-		for _, p := range events {
-			ok := !p.assigned && p.session.Phase == phaseApply && p.session.Attempt == r.Attempt && p.ev.Region == in.Region &&
-				slices.Equal(p.ev.Argv, r.Argv)
-			if ok && r.RequestID != "" {
-				ok = p.ev.RequestID == r.RequestID
-			}
-			if ok && r.RequestID == "" {
-				ok = !p.ev.Time.Before(r.After.Truncate(time.Second))
-			}
-			if ok {
-				p.assigned = true
-
-				return true
-			}
-		}
-
-		return false
-	}
-	for _, r := range in.Reads {
-		if r.RequestID == "" || try(r) {
+// placeEvents は、記録した session の窓の中の event を、その session と要求の対象と共に返します。窓で選んだ後に、同じ
+// EventID の event を1つに数える（窓の外の先の event が窓の中の event を消さない）。
+func placeEvents(sessions []trailSession, evs []trailEvent) []*placedEvent {
+	var events []*placedEvent
+	seen := map[string]bool{}
+	for _, ev := range evs {
+		s, ok := sessionOf(sessions, ev)
+		if !ok || seen[ev.EventID] {
 			continue
 		}
-		i := slices.IndexFunc(in.Sessions, func(s trailSession) bool { return s.Phase == phaseApply && s.Attempt == r.Attempt })
-		if i >= 0 && in.Now.Before(windowEnd(in.Sessions[i]).Add(in.Lag)) {
+		seen[ev.EventID] = true
+		events = append(events, &placedEvent{ev: ev, session: s, target: targetOf(ev.Argv)})
+	}
+
+	return events
+}
+
+// lineCandidates は、行ごとの候補の event を返し、各 event の owners にそれを候補にした行の数を足します。候補は、行と
+// 同じ試行の apply の session の、region の event に限る。
+func lineCandidates(lines []sentLine, events []*placedEvent, region string) [][]*placedEvent {
+	listedID := func(p *placedEvent) bool {
+		return slices.ContainsFunc(lines, func(l sentLine) bool {
+			return inAttempt(p, l, region) && slices.Contains(l.RequestIDs, p.ev.RequestID)
+		})
+	}
+
+	candidates := make([][]*placedEvent, len(lines))
+	for i, l := range lines {
+		for _, p := range events {
+			if inAttempt(p, l, region) && sameTarget(p, l) && candidateOf(p, l, listedID) {
+				candidates[i] = append(candidates[i], p)
+				p.owners++
+			}
+		}
+	}
+
+	return candidates
+}
+
+// candidateOf は、同じ試行と対象の event が行の候補かを返します。要求 ID を持つ行はその要求 ID の event を、要求 ID の
+// 無い行は、どの行の要求 ID でもなく（listedID が偽）、argv が行の argv と同じ event を候補にする。
+func candidateOf(p *placedEvent, l sentLine, listedID func(*placedEvent) bool) bool {
+	if len(l.RequestIDs) > 0 {
+		return slices.Contains(l.RequestIDs, p.ev.RequestID)
+	}
+
+	return !listedID(p) && slices.Equal(p.ev.Argv, l.Argv)
+}
+
+// inAttempt は、event が行と同じ試行の apply の session の、region の event かを返します。
+func inAttempt(p *placedEvent, l sentLine, region string) bool {
+	return p.session.Phase == phaseApply && p.session.Attempt == l.Attempt && p.ev.Region == region
+}
+
+// sameTarget は、event の要求の対象が行と同じかを返します。対象を組めない event はどの行とも同じでない。
+func sameTarget(p *placedEvent, l sentLine) bool {
+	return p.target != "" && p.target == targetOf(l.Argv)
+}
+
+// deliveryPending は、試行 attempt の apply の session の窓の終わりから、CloudTrail の配信を待つ猶予の間かを返します。
+// 記録の無い試行は待たない。
+func deliveryPending(in verifyInput, attempt int) bool {
+	i := slices.IndexFunc(in.Sessions, func(s trailSession) bool { return s.Phase == phaseApply && s.Attempt == attempt })
+
+	return i >= 0 && in.Now.Before(windowEnd(in.Sessions[i]).Add(in.Lag))
+}
+
+// unapprovedEvents は、行にも読み取りにも対応付かなかった event のうち、plan の session の region の event で plan の段の
+// ルールが allow するものを除いた ID を返します。
+func unapprovedEvents(events []*placedEvent, planRules []compiledRule, env, region string) []string {
+	var ids []string
+	for _, p := range events {
+		if p.assigned {
+			continue
+		}
+		if p.session.Phase == phasePlan && p.ev.Region == region && decide(planRules, p.ev.Argv, phasePlan, env, p.ev.Time).Action == actionAllow {
+			continue
+		}
+		ids = append(ids, p.ev.EventID)
+	}
+
+	return ids
+}
+
+// matchReads は、読み取りの許しを、その試行の apply の session の、manifest の region の、argv の同じ event に1つずつ
+// 当てます（当てた event は対応付けたとする）。要求 ID の在る許しを先に当て、意図だけの許しを後に当てる。要求 ID の在る
+// 許しで当たらなかったものの状態を返す：配信を待つ間は照合待ち、待ち終えたら要求IDの欠け。意図だけの読み取りは送ったか
+// 決められないので、当たらなくても状態を持たない。
+func matchReads(in verifyInput, events []*placedEvent) []verifyState {
+	var states []verifyState
+	for _, r := range in.Reads {
+		switch {
+		case r.RequestID == "" || matchRead(r, events, in.Region):
+		case deliveryPending(in, r.Attempt):
 			states = append(states, statePending)
-		} else {
+		default:
 			states = append(states, stateMissingID)
 		}
 	}
 	for _, r := range in.Reads {
 		if r.RequestID == "" {
-			try(r)
+			matchRead(r, events, in.Region)
 		}
 	}
 
 	return states
+}
+
+// matchRead は、読み取りの許し r を、まだ対応付けていない、その試行の apply の session の、region の、argv の同じ event
+// の1つに当て、当てたかを返します。要求 ID の在る許しはその要求 ID の event に、意図だけの許しは意図を記録した秒以後の
+// event に当てる。
+func matchRead(r allowedRead, events []*placedEvent, region string) bool {
+	for _, p := range events {
+		if p.assigned || p.session.Phase != phaseApply || p.session.Attempt != r.Attempt || p.ev.Region != region || !slices.Equal(p.ev.Argv, r.Argv) {
+			continue
+		}
+		if (r.RequestID != "" && p.ev.RequestID == r.RequestID) || (r.RequestID == "" && !p.ev.Time.Before(r.After.Truncate(time.Second))) {
+			p.assigned = true
+
+			return true
+		}
+	}
+
+	return false
 }
 
 // placedEvent は、session に置いた event と、その要求の対象（targetOf）と、それを候補にした行の数と、行に対応付けたかです。
@@ -240,36 +274,16 @@ type placedEvent struct {
 // 候補が複数とし、分け合う候補は逆方向の照合で未承認として扱えるよう対応付けず、この行だけの候補は対応付ける。
 func lineState(l sentLine, candidates []*placedEvent, pending bool) (verifyState, []*placedEvent) {
 	if slices.ContainsFunc(candidates, func(p *placedEvent) bool { return p.owners > 1 }) {
-		var unique []*placedEvent
-		for _, p := range candidates {
-			if p.owners == 1 {
-				unique = append(unique, p)
-			}
-		}
-
-		return stateMultiple, unique
+		return stateMultiple, slices.DeleteFunc(slices.Clone(candidates), func(p *placedEvent) bool { return p.owners > 1 })
 	}
-
 	if len(l.RequestIDs) == 0 {
-		switch {
-		case len(candidates) > max(l.Requests, 1):
-			return stateMultiple, nil
-		case len(candidates) == 0 && pending:
-			return statePending, nil
-		}
-
-		return stateMissingID, candidates
+		return unlistedState(l, candidates, pending)
 	}
 
 	ids := slices.Compact(slices.Sorted(slices.Values(l.RequestIDs)))
 	var assigned []*placedEvent
 	for _, id := range ids {
-		var hits []*placedEvent
-		for _, c := range candidates {
-			if c.ev.RequestID == id {
-				hits = append(hits, c)
-			}
-		}
+		hits := slices.DeleteFunc(slices.Clone(candidates), func(c *placedEvent) bool { return c.ev.RequestID != id })
 		if len(hits) > 1 {
 			return stateMultiple, nil
 		}
@@ -284,6 +298,19 @@ func lineState(l sentLine, candidates []*placedEvent, pending bool) (verifyState
 	}
 
 	return stateMissingID, assigned
+}
+
+// unlistedState は、要求 ID の無い行の状態と、対応付ける候補を返します。候補が要求の数（記録が無ければ1）を超えれば
+// 候補が複数で対応付けず、候補が無く配信を待つ間は照合待ち、ほかは要求IDの欠けで候補を対応付ける。
+func unlistedState(l sentLine, candidates []*placedEvent, pending bool) (verifyState, []*placedEvent) {
+	switch {
+	case len(candidates) > max(l.Requests, 1):
+		return stateMultiple, nil
+	case len(candidates) == 0 && pending:
+		return statePending, nil
+	}
+
+	return stateMissingID, candidates
 }
 
 // targetOf は、argv から要求の対象を表す字面を返します。サービス・操作と、opSpec の targets の引数の値から成る。

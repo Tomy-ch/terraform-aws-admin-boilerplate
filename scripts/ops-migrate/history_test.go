@@ -515,3 +515,376 @@ func Test_resendsToken(t *testing.T) {
 		})
 	}
 }
+
+// appliedHistory は、plan と apply で2行を送った場の、manifest・digest・版 ID と試行の記録です。
+func appliedHistory(t *testing.T) (manifest, string, string, []attemptLog) {
+	t.Helper()
+
+	w := newWorld(t)
+	digest, version := w.plan(t)
+	require.NoError(t, runApply(context.Background(), w.applyFlags(digest, version), w.dir, &bytes.Buffer{}, w.deps()))
+	h, err := readHistory(context.Background(), ledger{api: w.ledger, bucket: testBucket}, "sandbox", "e-1")
+	require.NoError(t, err)
+
+	return w.manifest(t), digest, version, h
+}
+
+func Test_loadAttempts(t *testing.T) {
+	t.Parallel()
+
+	t.Run("key の順に読み、試行の番号ごとにまとめる", func(t *testing.T) {
+		t.Parallel()
+
+		l := putRecords(t, map[string]string{"p/attempt-2/start.json": `{"attempt":2}`, "p/attempt-1/start.json": `{"attempt":1}`})
+		vs, err := l.versions(context.Background(), "p/attempt-")
+		require.NoError(t, err)
+		got, err := loadAttempts(context.Background(), l, "p/", vs)
+		require.NoError(t, err)
+		assert.Equal(t, 1, got[1].Start.Attempt)
+		assert.Equal(t, 2, got[2].Start.Attempt)
+	})
+
+	t.Run("知らない形の key は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		l := putRecords(t, map[string]string{"p/attempt-1/x.json": `{}`})
+		vs, err := l.versions(context.Background(), "p/attempt-")
+		require.NoError(t, err)
+		_, err = loadAttempts(context.Background(), l, "p/", vs)
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+func Test_orderAttempts(t *testing.T) {
+	t.Parallel()
+
+	at := func(k int) *attemptLog { a := newAttemptLog(); a.Start.Attempt = k; return a }
+	t.Run("番号の順に並べる", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := orderAttempts(map[int]*attemptLog{2: at(2), 1: at(1)})
+		require.NoError(t, err)
+		assert.Equal(t, []int{1, 2}, []int{got[0].Start.Attempt, got[1].Start.Attempt})
+	})
+
+	t.Run("飛んだ番号は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := orderAttempts(map[int]*attemptLog{2: at(2)})
+		require.ErrorIs(t, err, errRecord)
+	})
+
+	t.Run("意図の無い結果は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		a := at(1)
+		a.Results[1] = resultRecord{}
+		_, err := orderAttempts(map[int]*attemptLog{1: a})
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+func Test_checkResolutionLinks(t *testing.T) {
+	t.Parallel()
+
+	pair := func() []attemptLog {
+		a1, a2 := newAttemptLog(), newAttemptLog()
+		a1.Start.Attempt, a2.Start.Attempt = 1, 2
+		a1.Intents[1] = intentRecord{}
+		a2.Resolutions[1] = resolutionRecord{IntentAttempt: 1}
+
+		return []attemptLog{*a1, *a2}
+	}
+
+	t.Run("前の試行の結果の無い意図を名指す解決は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkResolutionLinks(pair()))
+	})
+
+	for name, mutate := range map[string]func([]attemptLog){
+		"同じ試行を名指す":    func(h []attemptLog) { h[1].Resolutions[1] = resolutionRecord{IntentAttempt: 2} },
+		"名指す意図に結果が在る": func(h []attemptLog) { h[0].Results[1] = resultRecord{} },
+		"同じ試行に意図も在る":  func(h []attemptLog) { h[1].Intents[1] = intentRecord{} },
+	} {
+		t.Run(name+"なら errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			h := pair()
+			mutate(h)
+			require.ErrorIs(t, checkResolutionLinks(h), errRecord)
+		})
+	}
+}
+
+func Test_attemptLog_addRead(t *testing.T) {
+	t.Parallel()
+
+	t.Run("読み取りと結果の記録を行に足す", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		require.NoError(t, a.addRead("1", 1, 2, []byte(`{"attempt":1,"line":2,"index":1}`)))
+		require.NoError(t, a.addRead("1.result", 1, 2, []byte(`{"attempt":1,"line":2,"index":1,"request_id":"r"}`)))
+		assert.Len(t, a.Reads[2], 1)
+		assert.Equal(t, "r", a.ReadResults[2].RequestID)
+	})
+
+	for name, c := range map[string]struct{ idx, body string }{
+		"番号が key と違う":    {"2", `{"attempt":1,"line":2,"index":1}`},
+		"結果の試行が key と違う": {"1.result", `{"attempt":2,"line":2,"index":1}`},
+		"読めない":           {"1", `x`},
+	} {
+		t.Run(name+"なら errRecord", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, newAttemptLog().addRead(c.idx, 1, 2, []byte(c.body)), errRecord)
+		})
+	}
+}
+
+func Test_attemptLog_decode(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		kind          string
+		body          string
+		attempt, line int
+	}{
+		"承認は試行の番号を key から取る": {"approval", `{"manifest_digest":"d"}`, 3, 0},
+		"開始": {"start", `{"attempt":1}`, 1, 0},
+		"終了": {"end", `{"attempt":1}`, 1, 0},
+		"意図": {"intent", `{"attempt":1,"line":2}`, 1, 2},
+		"結果": {"result", `{"attempt":1,"line":2}`, 1, 2},
+		"解決": {"resolution", `{"attempt":1,"line":2}`, 1, 2},
+	} {
+		t.Run(name+"の中身の試行と行を返す", func(t *testing.T) {
+			t.Parallel()
+
+			gotAttempt, gotLine, err := newAttemptLog().decode(c.kind, 3, 2, []byte(c.body))
+			require.NoError(t, err)
+			assert.Equal(t, [2]int{c.attempt, c.line}, [2]int{gotAttempt, gotLine})
+		})
+	}
+
+	t.Run("読めない記録は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		_, _, err := newAttemptLog().decode("intent", 1, 1, []byte(`x`))
+		require.ErrorIs(t, err, errRecord)
+	})
+}
+
+func Test_checkAttemptHead(t *testing.T) {
+	t.Parallel()
+
+	_, digest, _, hist := appliedHistory(t)
+	t.Run("値の揃った開始の記録は、窓の判定を返す", func(t *testing.T) {
+		t.Parallel()
+
+		a := hist[0]
+		within, err := checkAttemptHead(&a, digest)
+		require.NoError(t, err)
+		assert.True(t, within(a.Start.Started))
+		assert.False(t, within("2000-01-01T00:00:00Z"))
+	})
+
+	t.Run("値の欠けた開始の記録は errRecord、別の manifest は errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		a := hist[0]
+		a.Start.AccessKeyID = ""
+		_, err := checkAttemptHead(&a, digest)
+		require.ErrorIs(t, err, errRecord)
+		b := hist[0]
+		_, err = checkAttemptHead(&b, strings.Repeat("0", 64))
+		require.ErrorIs(t, err, errMismatch)
+	})
+}
+
+func Test_checkLineRange(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest の行の範囲の外を名指せば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		a.Intents[2] = intentRecord{}
+		require.NoError(t, checkLineRange(a, 2))
+		a.ReadResults[3] = readResultRecord{}
+		require.ErrorIs(t, checkLineRange(a, 2), errMismatch)
+	})
+}
+
+func Test_checkAttemptApproval(t *testing.T) {
+	t.Parallel()
+
+	m, digest, version, hist := appliedHistory(t)
+	t.Run("開始の記録の名指す承認の記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		a := hist[0]
+		require.NoError(t, checkAttemptApproval(&a, m, digest, version, "sandbox"))
+	})
+
+	for name, mutate := range map[string]func(*attemptLog){
+		"承認の記録が無い":         func(a *attemptLog) { a.Approval = nil },
+		"digest が開始の記録と違う": func(a *attemptLog) { a.ApprovalDigest = "x" },
+		"run が試行と違う":       func(a *attemptLog) { a.Start.RunID = "303" },
+	} {
+		t.Run(name+"なら errNotApproved", func(t *testing.T) {
+			t.Parallel()
+
+			a := hist[0]
+			mutate(&a)
+			require.ErrorIs(t, checkAttemptApproval(&a, m, digest, version, "sandbox"), errNotApproved)
+		})
+	}
+}
+
+func Test_attemptLog_lineRecords(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行の記録を集める", func(t *testing.T) {
+		t.Parallel()
+
+		a := newAttemptLog()
+		a.Intents[1] = intentRecord{Line: 1}
+		a.Reads[1] = []readRecord{{Index: 1}}
+		r := a.lineRecords(1)
+		assert.True(t, r.hasIntent)
+		assert.False(t, r.hasRes)
+		assert.Len(t, r.reads, 1)
+		assert.False(t, a.lineRecords(2).active())
+	})
+}
+
+func Test_lineRecords_active(t *testing.T) {
+	t.Parallel()
+
+	t.Run("記録が1つでも在れば真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, lineRecords{}.active())
+		assert.True(t, lineRecords{hasRR: true}.active())
+		assert.True(t, lineRecords{reads: []readRecord{{}}}.active())
+	})
+}
+
+func Test_lineRecords_completed(t *testing.T) {
+	t.Parallel()
+
+	for name, c := range map[string]struct {
+		r    lineRecords
+		want bool
+	}{
+		"成功の結果":    {lineRecords{hasRes: true}, true},
+		"AWS のエラー": {lineRecords{hasRes: true, res: resultRecord{ErrorCode: "X"}}, false},
+		"送らなかった":   {lineRecords{hasRes: true, res: resultRecord{NotSent: "expired"}}, false},
+		"解決":       {lineRecords{hasRsl: true}, true},
+		"意図だけ":     {lineRecords{hasIntent: true}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, c.r.completed())
+		})
+	}
+}
+
+func Test_checkLineRecords(t *testing.T) {
+	t.Parallel()
+
+	m, _, _, hist := appliedHistory(t)
+	a := hist[0]
+	within, err := checkAttemptHead(&a, a.Start.ManifestDigest)
+	require.NoError(t, err)
+
+	t.Run("apply が置いた行の記録は通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkLineRecords(nil, m.Lines[0], 1, a.lineRecords(1), within))
+	})
+
+	t.Run("意図の無い結果は errRecord", func(t *testing.T) {
+		t.Parallel()
+
+		r := a.lineRecords(1)
+		r.hasIntent = false
+		require.ErrorIs(t, checkLineRecords(nil, m.Lines[0], 1, r, within), errRecord)
+	})
+}
+
+func Test_validReads(t *testing.T) {
+	t.Parallel()
+
+	l := manifestLine{Preconditions: []precondition{{Argv: []string{"a"}}}}
+	in := func(string) bool { return true }
+	for name, c := range map[string]struct {
+		reads []readRecord
+		want  bool
+	}{
+		"無い":       {nil, true},
+		"番号 1 の前提": {[]readRecord{{Index: 1, Argv: []string{"a"}}}, true},
+		"番号 2":     {[]readRecord{{Index: 2, Argv: []string{"a"}}}, false},
+		"argv が違う": {[]readRecord{{Index: 1, Argv: []string{"b"}}}, false},
+		"2つ":       {[]readRecord{{Index: 1, Argv: []string{"a"}}, {Index: 1, Argv: []string{"a"}}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, validReads(l, c.reads, in))
+		})
+	}
+}
+
+func Test_validReadResult(t *testing.T) {
+	t.Parallel()
+
+	in := func(string) bool { return true }
+	read := []readRecord{{Index: 1}}
+	for name, c := range map[string]struct {
+		r    lineRecords
+		want bool
+	}{
+		"要求 ID":      {lineRecords{reads: read, rr: readResultRecord{Index: 1, RequestID: "r"}}, true},
+		"送らなかった理由":   {lineRecords{reads: read, rr: readResultRecord{Index: 1, NotSent: "denied"}}, true},
+		"両方":         {lineRecords{reads: read, rr: readResultRecord{Index: 1, RequestID: "r", NotSent: "denied"}}, false},
+		"どちらも無い":     {lineRecords{reads: read, rr: readResultRecord{Index: 1}}, false},
+		"知らない理由":     {lineRecords{reads: read, rr: readResultRecord{Index: 1, NotSent: "x"}}, false},
+		"読み取りの意図が無い": {lineRecords{rr: readResultRecord{Index: 1, RequestID: "r"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, validReadResult(c.r, in))
+		})
+	}
+}
+
+func Test_validResult(t *testing.T) {
+	t.Parallel()
+
+	in := func(string) bool { return true }
+	for name, c := range map[string]struct {
+		res  resultRecord
+		want bool
+	}{
+		"送った1要求":        {resultRecord{Requests: 1, RequestIDs: []string{"r"}}, true},
+		"送らなかった0要求":     {resultRecord{NotSent: "expired"}, true},
+		"送った0要求":        {resultRecord{}, false},
+		"送らなかったのに要求 ID": {resultRecord{NotSent: "denied", RequestIDs: []string{"r"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, validResult(c.res, in))
+		})
+	}
+
+	t.Run("窓の外の結果は偽", func(t *testing.T) {
+		t.Parallel()
+
+		assert.False(t, validResult(resultRecord{Requests: 1}, func(string) bool { return false }))
+	})
+}
