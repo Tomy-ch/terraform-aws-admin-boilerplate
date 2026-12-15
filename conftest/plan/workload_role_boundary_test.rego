@@ -13,7 +13,7 @@ chat := "module.ops_notification.module.chat.aws_iam_role.this"
 
 valid := [role(heartbeat, "tabp-sandbox-ops-heartbeat", boundary), role(chat, "tabp-sandbox-ops-chat", boundary)]
 
-decl := {"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-"}}}
+decl := {"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}}
 
 messages_for(rcs, d) := msgs if {
 	msgs := p.deny with input as fixture.plan(rcs) with data.policy_plan as object.union(object.remove(data.policy_plan, ["workload_role_boundary"]), {"workload_role_boundary": d})
@@ -57,29 +57,38 @@ test_violation_declaration_malformed if {
 		{},
 		{"modules": {}},
 		{"modules": {"module.ops_notification.": "ops-notification"}},
-		{"modules": {"module.ops_notification.": {"usecase": "", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ci-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification"}}},
-		{"modules": {"": {"usecase": "ops-notification", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops_notification": {"usecase": "ops-notification", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops": {"usecase": "ops-notification", "iam_prefix": "ops-"}}},
-		{"modules": {"ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "a.*", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops notification", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "Ops", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification\n", "iam_prefix": "ops-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-X"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "-"}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "x": 1}}},
-		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-"}}, "x": 1},
+		{"modules": {"module.ops_notification.": {"usecase": "", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ci-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "roots": ["p"]}}},
+		{"modules": {"": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "a.*", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops notification", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "Ops", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification\n", "iam_prefix": "ops-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-X", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "-", "roots": ["p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"], "x": 1}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}, "x": 1},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-"}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": []}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": "p"}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p", "p"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": [1]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": [""]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p.json"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["Dev-workload"]}}},
+		{"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["-p"]}}},
 	] {
 		fixture.has(malformed, messages_for(valid, d))
 	}
 }
 
 test_violation_no_role_in_declared_module if {
-	fixture.has("[PLAN-WRB-00] 宣言した module module.ops_notification. の下に aws_iam_role が入力にありません", messages_for([], decl))
+	fixture.has("[PLAN-WRB-00] p.json: 宣言した module module.ops_notification. の下に aws_iam_role がありません", messages_for([], decl))
 }
 
 test_violation_role_without_declared_boundary if {
@@ -109,19 +118,99 @@ test_violation_role_name_outside_usecase_prefix if {
 
 # 入れ子の module の接頭辞も宣言できる。
 test_pass_nested_module_prefix if {
-	d := {"modules": {"module.workload.module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-"}}}
+	d := {"modules": {"module.workload.module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["p"]}}}
 	rcs := [role("module.workload.module.ops_notification.module.heartbeat.aws_iam_role.this", "tabp-sandbox-ops-heartbeat", boundary)]
 	count(messages_for(rcs, d)) == 0
 }
 
-# 宣言（decl.json）を差し替えずに読む。この package を掛ける root は security の workload だけで、入力はその root の plan
-# だけになる。その root が呼ばない usecase の module を宣言に足すと、reference の plan をまとめた入力では通り、ここが落ちる。
-test_real_declaration_modules_in_security_root if {
+# 入力のファイルごとの plan。名前が root の名前になる。
+plan_files(files) := [{"path": sprintf("%s.json", [root]), "contents": {"plan_format_version": "1.2", "resource_changes": rcs}} | some root, rcs in files]
+
+messages_files(files, d) := msgs if {
+	msgs := p.deny with input as plan_files(files) with data.policy_plan as object.union(object.remove(data.policy_plan, ["workload_role_boundary"]), {"workload_role_boundary": d})
+}
+
+two_roots := {"modules": {"module.ops_notification.": {"usecase": "ops-notification", "iam_prefix": "ops-", "roots": ["a-workload", "b-workload"]}}}
+
+# 宣言した root のファイルに role が在れば通り、宣言していない root のファイルには role を求めない。
+test_pass_role_only_required_in_declared_roots if {
+	count(messages_files({"a-workload": valid, "b-workload": valid, "c-workload": []}, two_roots)) == 0
+}
+
+# ある root のファイルの role の欠けを、ほかのファイルの role で埋めない。
+test_violation_role_missing_in_one_declared_root if {
+	msgs := messages_files({"a-workload": valid, "b-workload": []}, two_roots)
+	fixture.has("[PLAN-WRB-00] b-workload.json: 宣言した module module.ops_notification. の下に aws_iam_role がありません", msgs)
+	not fixture.has("[PLAN-WRB-00] a-workload.json:", msgs)
+}
+
+# 宣言していない root のファイルに在る、宣言した module の role も boundary を見る。
+test_violation_role_in_undeclared_root_still_checked if {
+	msgs := messages_files({"a-workload": valid, "b-workload": valid, "c-workload": [role(heartbeat, "tabp-sandbox-ops-heartbeat", null)]}, two_roots)
+	fixture.has(sprintf("[PLAN-WRB-01] c-workload.json: %s の permissions_boundary", [heartbeat]), msgs)
+}
+
+audit_config := "module.audit_evidence.module.config_landing[0].aws_iam_role.replication"
+
+audit_guardduty := "module.audit_evidence.module.guardduty_landing[0].aws_iam_role.replication"
+
+audit_boundary(k) := sprintf("arn:aws:iam::123456789012:policy/tabp-log-archive-ci-boundary-audit-evidence-%s", [k])
+
+# audit-evidence の Config 用と GuardDuty 用の boundary を取り違えると落ちる。
+test_violation_audit_evidence_boundaries_swapped if {
 	rcs := [
-		role("module.ops_notification.module.heartbeat.aws_iam_role.this", "tabp-security-ops-heartbeat", null),
-		role("module.security_tooling.module.cloudtrail_logs.aws_iam_role.this", "tabp-security-sec-trail", null),
+		role(audit_config, "tabp-log-archive-audit-cfg-replication", audit_boundary("guardduty")),
+		role(audit_guardduty, "tabp-log-archive-audit-gd-replication", audit_boundary("config")),
 	]
-	msgs := p.deny with input as fixture.plan(rcs)
-	count({m | some m in msgs; startswith(m, "[PLAN-WRB-00]")}) == 0
-	count({m | some m in msgs; startswith(m, "[PLAN-WRB-01]")}) == 2
+	msgs := p.deny with input as plan_files({"log-archive-workload": rcs})
+	fixture.has(sprintf("[PLAN-WRB-01] log-archive-workload.json: %s の permissions_boundary", [audit_config]), msgs)
+	fixture.has(sprintf("[PLAN-WRB-01] log-archive-workload.json: %s の permissions_boundary", [audit_guardduty]), msgs)
+}
+
+# 宣言（decl.json）を差し替えずに読む。root ごとに、その root が呼ぶ role を作る usecase の module の role だけを置く。
+real_roles := {
+	"admin-workload": ["ops"],
+	"security-workload": ["ops", "sec"],
+	"log-archive-workload": ["ops", "cfg", "gd"],
+	"dev-workload": ["ops"],
+	"stg-workload": ["ops"],
+	"prd-workload": ["ops"],
+	"sandbox-workload": ["ops"],
+	"ops-notification": ["ops"],
+	"security-tooling": ["sec"],
+	"audit-evidence": ["cfg", "gd"],
+}
+
+real_env(root) := trim_suffix(root, "-workload") if endswith(root, "-workload")
+
+real_env(root) := "sandbox" if not endswith(root, "-workload")
+
+real_role(root, "ops") := role("module.ops_notification.module.heartbeat.aws_iam_role.this", sprintf("tabp-%s-ops-heartbeat", [real_env(root)]), sprintf("arn:aws:iam::123456789012:policy/tabp-%s-ci-boundary-ops-notification", [real_env(root)]))
+
+real_role(root, "sec") := role("module.security_tooling.module.cloudtrail_logs.aws_iam_role.this", sprintf("tabp-%s-sec-trail", [real_env(root)]), sprintf("arn:aws:iam::123456789012:policy/tabp-%s-ci-boundary-security-tooling", [real_env(root)]))
+
+real_role(root, "cfg") := role(audit_config, sprintf("tabp-%s-audit-cfg-replication", [real_env(root)]), sprintf("arn:aws:iam::123456789012:policy/tabp-%s-ci-boundary-audit-evidence-config", [real_env(root)]))
+
+real_role(root, "gd") := role(audit_guardduty, sprintf("tabp-%s-audit-gd-replication", [real_env(root)]), sprintf("arn:aws:iam::123456789012:policy/tabp-%s-ci-boundary-audit-evidence-guardduty", [real_env(root)]))
+
+real_messages(root, kinds) := msgs if {
+	msgs := p.deny with input as plan_files({root: [real_role(root, k) | some k in kinds]})
+}
+
+# どの root も、呼ぶ module の role だけで通る（呼ばない module を宣言に置いても落ちない）。
+test_pass_real_declaration_per_root if {
+	every root, kinds in real_roles {
+		count(real_messages(root, kinds)) == 0
+	}
+}
+
+# どの root も、呼ぶ module の role が1つ欠ければ落ちる（address が変わったときを含む）。
+test_violation_real_declaration_role_missing_per_root if {
+	every root, kinds in real_roles {
+		every k in kinds {
+			rest := [x | some x in kinds; x != k]
+			msgs := real_messages(root, rest)
+			count({m | some m in msgs; startswith(m, sprintf("[PLAN-WRB-00] %s.json:", [root]))}) == 1
+		}
+	}
 }
