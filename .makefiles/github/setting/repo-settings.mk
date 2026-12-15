@@ -25,7 +25,7 @@ REPO_SETTINGS_REPO ?= $(or $(GITHUB_REPOSITORY),$(shell gh repo view --json name
 
 # GitHub へ問い合わせる target は、ホストの gh の認証情報を使うためツールランナーを経由しない
 # （ツールランナーは GITHUB_TOKEN をコンテナへ渡さない）。CI は GITHUB_TOKEN を自分で置く。
-REPO_SETTINGS_REMOTE = GITHUB_TOKEN="$${GITHUB_TOKEN:-$$(gh auth token 2>/dev/null || true)}" $(call RUN_SCRIPT_HOST,repo-settings,$(1) -repo=$(REPO_SETTINGS_REPO))
+REPO_SETTINGS_REMOTE = $(call RUN_SCRIPT_HOST_GITHUB,repo-settings,$(1) -repo=$(REPO_SETTINGS_REPO))
 
 repo-settings-apply:
 	@$(call RUN_SCRIPT,repo-settings,apply)
@@ -55,7 +55,7 @@ promotion-lock-gate:
 
 # 終了コードの意味は scripts/promotion-lock/main.go の説明が持つ。
 promotion-lock-merge-check:
-	@GH_TOKEN="$${GH_TOKEN:-$$(gh auth token 2>/dev/null || true)}" GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST,promotion-lock,merge-check --pr "$${PR:-}" --head "$${HEAD:-}")
+	@GITHUB_REPOSITORY="$(REPO_SETTINGS_REPO)" $(call RUN_SCRIPT_HOST_GITHUB,promotion-lock,merge-check --pr "$${PR:-}" --head "$${HEAD:-}",GH_TOKEN)
 
 # 判定は scripts/ci-gate が持つ。git の履歴を読むので、ツールランナーを経由しない。
 ci-changes:
