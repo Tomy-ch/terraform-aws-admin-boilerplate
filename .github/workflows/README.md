@@ -1317,9 +1317,9 @@ action は次の順に進む。
 
 1. `scripts/go.sum` の hash を鍵に、module の cache を復元する。`restore-keys` は持たない —— Go は module を
    消さないので、近い鍵から復元して保存すると、`go.sum` が変わるたびに cache が膨らむ
-2. `go -C scripts mod download` を、間を空けて最大4回試し、すべて落ちたら job を落とす。proxy.golang.org の
+2. `GOWORK=off go -C scripts mod download` を、間を空けて最大4回試し、すべて落ちたら job を落とす。proxy.golang.org の
    一時エラーを吸収するためで、download は cache に在る module も `go.sum` と突き合わせる
-3. `go -C scripts mod verify` で、cache の zip と展開先が download の時点から書き換わっていないことを見る。
+3. `GOWORK=off go -C scripts mod verify` で、cache の zip と展開先が download の時点から書き換わっていないことを見る。
    verify は `go.sum` を読まないので、2 の後でなければ連鎖が閉じない
 4. 復元が外れたときだけ保存する。保存は make より前に行い、job のコードが触れた後の内容を保存しない
 
