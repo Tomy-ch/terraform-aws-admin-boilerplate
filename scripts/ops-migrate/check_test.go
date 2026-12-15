@@ -136,6 +136,16 @@ func Test_runCheck(t *testing.T) {
 		_, err := os.Stat(filepath.Join(dir, "none.json"))
 		require.ErrorIs(t, err, os.ErrNotExist)
 	})
+
+	t.Run("canary が落ちなければ、読めば落ちる制御ファイル（解釈できない・ディレクトリ）でも errCanary", func(t *testing.T) {
+		t.Parallel()
+
+		passing := builtinCanary
+		passing.doc = soundControl
+		dir, name := writeControl(t, `{"version":1,"rules":[`)
+		require.ErrorIs(t, runCheck(dir, name, &bytes.Buffer{}, testNow, passing), errCanary)
+		require.ErrorIs(t, runCheck(dir, ".", &bytes.Buffer{}, testNow, passing), errCanary, "ディレクトリは読めば errRead")
+	})
 }
 
 func Test_canary_run(t *testing.T) {

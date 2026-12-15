@@ -54,16 +54,31 @@ type rawRule struct {
 }
 
 func readControl(path string) (control, error) {
-	src, err := os.ReadFile(filepath.Clean(path))
+	src, err := readFile(path)
 	if err != nil {
-		return control{}, xerrors.Wrapf(errRead, "%v", err)
+		return control{}, err
 	}
 
 	return decodeControl(src)
 }
 
+func readFile(path string) ([]byte, error) {
+	file := filepath.Clean(path)
+	root, err := os.OpenRoot(filepath.Dir(file))
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	defer func() { _ = root.Close() }()
+	src, err := root.ReadFile(filepath.Base(file))
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+
+	return src, nil
+}
+
 func decodeControl(src []byte) (control, error) {
-	if err := scanKeys(json.NewDecoder(bytes.NewReader(src)), "$"); err != nil {
+	if err := scanKeys(json.NewDecoder(bytes.NewReader(src)), "$", controlKeysAt); err != nil {
 		return control{}, err
 	}
 
@@ -104,8 +119,20 @@ var (
 	rulePath    = regexp.MustCompile(`^\$\.rules\[[0-9]+\]$`)
 )
 
+func controlKeysAt(path string) (map[string]bool, bool) {
+	switch {
+	case path == "$":
+		return controlKeys, true
+	case rulePath.MatchString(path):
+		return ruleKeys, true
+	}
+
+	return nil, false
+}
+
 // `encoding/json` の `Decode` は重複キーを後勝ちで処理し、構造体のフィールド名を大文字小文字を区別せず照合する。ポインタ項目の `null` と省略も区別できないため、デコード前にトークンを検査する。
-func scanKeys(dec *json.Decoder, path string) error {
+// keysAt は、path のオブジェクトが持てる鍵を返し、オブジェクトを置けない path では偽を返す。
+func scanKeys(dec *json.Decoder, path string, keysAt func(string) (map[string]bool, bool)) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return xerrors.Wrapf(errShape, shapeAt, path, err)
@@ -120,13 +147,8 @@ func scanKeys(dec *json.Decoder, path string) error {
 
 	switch delim {
 	case '{':
-		var allowed map[string]bool
-		switch {
-		case path == "$":
-			allowed = controlKeys
-		case rulePath.MatchString(path):
-			allowed = ruleKeys
-		default:
+		allowed, ok := keysAt(path)
+		if !ok {
 			return xerrors.Wrapf(errShape, "%s: オブジェクトは置けません", path)
 		}
 		seen := map[string]bool{}
@@ -143,13 +165,13 @@ func scanKeys(dec *json.Decoder, path string) error {
 				return xerrors.Wrapf(errShape, "%s: 鍵 %q が重複しています", path, key)
 			}
 			seen[key] = true
-			if err := scanKeys(dec, path+"."+key); err != nil {
+			if err := scanKeys(dec, path+"."+key, keysAt); err != nil {
 				return err
 			}
 		}
 	case '[':
 		for i := 0; dec.More(); i++ {
-			if err := scanKeys(dec, fmt.Sprintf("%s[%d]", path, i)); err != nil {
+			if err := scanKeys(dec, fmt.Sprintf("%s[%d]", path, i), keysAt); err != nil {
 				return err
 			}
 		}

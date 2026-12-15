@@ -1,6 +1,7 @@
 package main
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -33,8 +34,9 @@ func Test_encodeManifest(t *testing.T) {
 		got, err := encodeManifest(sampleManifest())
 		require.NoError(t, err)
 		assert.Equal(t, `{"format":1,"execution_id":"e1","repository":"o/r","commit":"c","migration_path":"ops/m.json","migration_blob":"b",`+
-			`"env":"sandbox","account":"000000000000","partition":"aws","region":"ap-northeast-1","expected_role":"arn:aws:iam::000000000000:role/r",`+
+			`"env":"sandbox","account":"000000000000","partition":"aws","region":"ap-northeast-1","regions":[],"expected_role":"arn:aws:iam::000000000000:role/r",`+
 			`"mechanism_digest":"md","control_path":"ops/control.json","control_digest":"cd","created":"2026-12-15T00:00:00Z","expires":"2026-12-16T00:00:00Z",`+
+			`"plan_session":{"session_arn":"","access_key_id":"","started":"","credential_expiry":""},`+
 			`"lines":[{"n":1,"op":{"service":"sns","operation":"delete-topic","args":{"topic-arn":"t"}},"argv":["sns","delete-topic","--topic-arn","t"],`+
 			`"preconditions":[{"op":{"service":"sns","operation":"get-topic-attributes","args":{"topic-arn":"t"}},"argv":["sns","get-topic-attributes","--topic-arn","t"],"expect":"exists"}],`+
 			`"action":"approve","rule":"del","counts":["c"],"resume":"postcondition","public_summary":"診断: service=sns; operation=DeleteTopic"}]}`, string(got))
@@ -129,4 +131,89 @@ func Test_normalizeSlice(t *testing.T) {
 		assert.Equal(t, []string{}, normalizeSlice[string](nil))
 		assert.Equal(t, []int{1}, normalizeSlice([]int{1}))
 	})
+}
+
+func Test_normalizeLine(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行と前提の nil の引数と配列を空にする", func(t *testing.T) {
+		t.Parallel()
+
+		got := normalizeLine(manifestLine{Preconditions: []precondition{{}}})
+		assert.Equal(t, map[string]any{}, got.Op.Args)
+		assert.Equal(t, []string{}, got.Argv)
+		assert.Equal(t, []string{}, got.Counts)
+		assert.Equal(t, map[string]any{}, got.Preconditions[0].Op.Args)
+		assert.Equal(t, []string{}, got.Preconditions[0].Argv)
+		assert.Equal(t, []precondition{}, normalizeLine(manifestLine{}).Preconditions)
+	})
+}
+
+func Test_lineDigest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("行の中身で決まり、省いた配列は空と同じ digest になる", func(t *testing.T) {
+		t.Parallel()
+
+		l := sampleManifest().Lines[0]
+		a, err := lineDigest(l)
+		require.NoError(t, err)
+		l.Counts = []string{"other"}
+		b, err := lineDigest(l)
+		require.NoError(t, err)
+		assert.NotEqual(t, a, b)
+		l.Counts = nil
+		c, err := lineDigest(l)
+		require.NoError(t, err)
+		l.Counts = []string{}
+		d, err := lineDigest(l)
+		require.NoError(t, err)
+		assert.Equal(t, c, d)
+		assert.Len(t, a, 64)
+	})
+
+	t.Run("符号化できない引数は errEncode", func(t *testing.T) {
+		t.Parallel()
+
+		l := sampleManifest().Lines[0]
+		l.Op.Args = map[string]any{"f": func() {}}
+		_, err := lineDigest(l)
+		require.ErrorIs(t, err, errEncode)
+	})
+}
+
+func Test_decodeManifest(t *testing.T) {
+	t.Parallel()
+
+	t.Run("符号化した字面を読み戻せる", func(t *testing.T) {
+		t.Parallel()
+
+		m := sampleManifest()
+		m.Lines[0].Op.Args = map[string]any{"pending-window-in-days": 7, "key-id": "k"}
+		b, err := encodeManifest(m)
+		require.NoError(t, err)
+		got, err := decodeManifest(b)
+		require.NoError(t, err)
+		again, err := encodeManifest(got)
+		require.NoError(t, err)
+		assert.Equal(t, b, again)
+	})
+
+	b, err := encodeManifest(sampleManifest())
+	require.NoError(t, err)
+	for name, src := range map[string]string{
+		"未知の鍵":      strings.Replace(string(b), `{"format":1,`, `{"format":1,"x":1,`, 1),
+		"空白を足した字面":  strings.Replace(string(b), `{"format":1,`, `{"format": 1,`, 1),
+		"鍵の順の違う字面":  strings.Replace(string(b), `{"format":1,"execution_id":"e1",`, `{"execution_id":"e1","format":1,`, 1),
+		"エスケープした文字": strings.Replace(string(b), `"repository":"o/r"`, `"repository":"o`+"\\"+`/r"`, 1),
+		"末尾の改行":     string(b) + "\n",
+		"JSON でない":  "x",
+	} {
+		t.Run(name+"は errManifest", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := decodeManifest([]byte(src))
+			require.ErrorIs(t, err, errManifest)
+		})
+	}
 }
