@@ -518,7 +518,7 @@ func Test_enumerate_events(t *testing.T) {
 
 		f := replicatest.NewFakeAWS(t, applied(t))
 
-		inv, err := enumerate(f.Run, eventsDecl(t), region, nil)
+		inv, err := enumerate(f.Run, eventsDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 		assert.Equal(t, []string{ownRule, pastRule}, inv.names(ruleKind))
 		assert.Equal(t, []string{ownQueue}, inv.names("sqs-queue"))
@@ -533,7 +533,7 @@ func Test_enumerate_events(t *testing.T) {
 
 		f := replicatest.NewFakeAWS(t, map[string]replicatest.Result{rulesCall: rulesOut(t), queuesCall: queuesOut(t)})
 
-		inv, err := enumerate(f.Run, eventsDecl(t), region, nil)
+		inv, err := enumerate(f.Run, eventsDecl(t), region, residentName, nil)
 		require.NoError(t, err)
 		assert.Empty(t, inv.names(ruleKind))
 		assert.Empty(t, inv.names("sqs-queue"))
@@ -555,7 +555,7 @@ func Test_enumerate_events(t *testing.T) {
 
 		f := replicatest.NewFakeAWS(t, r)
 
-		inv, err := enumerate(f.Run, d, region, nil)
+		inv, err := enumerate(f.Run, d, region, residentName, nil)
 		require.NoError(t, err)
 		assert.Equal(t, parentsOf(topic), inv.children[subscriptionKind])
 		assert.Equal(t, []child{{parent: ownRule, id: "ops-notification"}, {parent: pastRule, id: "ops-notification"}}, inv.children[targetKind])
@@ -572,7 +572,7 @@ func Test_enumerate_events(t *testing.T) {
 		r := applied(t)
 		r[targetsCall(pastRule)] = rejected("AccessDeniedException", "ListTargetsByRule")
 
-		_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, eventsDecl(t), region, nil)
+		_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, eventsDecl(t), region, residentName, nil)
 		require.ErrorIs(t, err, replica.ErrAWS)
 	})
 
@@ -583,7 +583,7 @@ func Test_enumerate_events(t *testing.T) {
 			r := applied(t)
 			r[call] = replicatest.Result{Out: `<html>`}
 
-			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, eventsDecl(t), region, nil)
+			_, err := enumerate(replicatest.NewFakeAWS(t, r).Run, eventsDecl(t), region, residentName, nil)
 			require.ErrorIs(t, err, replica.ErrResponse)
 		})
 	}

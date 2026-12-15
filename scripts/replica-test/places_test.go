@@ -210,7 +210,7 @@ func (h *harness) spreadProven(t *testing.T) *harness {
 }
 
 func spreadOpts(mode, runRegion string) options {
-	return options{mode: mode, decl: "decl.json", region: runRegion, run: spreadRun, work: work}
+	return options{mode: mode, decl: "decl.json", region: runRegion, run: spreadRun, work: work, resident: residentName}
 }
 
 func runSpread(t *testing.T, h *harness, mode string, step func(j *job) error) (string, error, error) {
@@ -579,6 +579,43 @@ func Test_job_survey(t *testing.T) {
 
 		return newJob(spreadOpts("present", runRegion), spreadDecl(t), h.d, &out).survey(rec, nil)
 	}
+
+	t.Run("-resident が呼び出し元の role の project でなければ、列挙の前に replica.ErrPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		h := spreadHarness(t, spreadApplied(t))
+		o := spreadOpts("present", region)
+		o.resident = "other"
+		rec := spreadRecord()
+
+		_, err := newJob(o, spreadDecl(t), h.d, &bytes.Buffer{}).survey(&rec, nil)
+		require.ErrorIs(t, err, replica.ErrPrecondition)
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
+	})
+
+	t.Run("記録との矛盾は置き場ごとの記録で照らす（別の置き場の記録の鍵を指す常駐の alias では止めない）", func(t *testing.T) {
+		t.Parallel()
+
+		responses := spreadApplied(t)
+		responses[aliasesKeyIn(east)] = aliases(t, [2]string{"alias/tabp-sandbox-x", ownKey}, [2]string{"alias/aws/s3", awsKey})
+		rec := spreadRecord()
+
+		sites, err := survey(t, spreadHarness(t, responses), region, &rec)
+		require.NoError(t, err)
+		assert.Equal(t, map[string]bool{ownKey: true}, sites[1].inv.resident)
+		assert.True(t, slices.ContainsFunc(sites[0].inv.keys, func(k replicaKey) bool { return k.id == ownKey }), "run の region では記録の鍵を読んで集める")
+	})
+
+	t.Run("記録したこの run の鍵が常駐の alias の参照先なら、replica.ErrResponse", func(t *testing.T) {
+		t.Parallel()
+
+		responses := spreadApplied(t)
+		responses[aliasesKeyIn(east)] = aliases(t, [2]string{"alias/tabp-sandbox-x", eastKey}, [2]string{"alias/aws/s3", awsKey})
+		rec := spreadRecord()
+
+		_, err := survey(t, spreadHarness(t, responses), region, &rec)
+		require.ErrorIs(t, err, replica.ErrResponse)
+	})
 
 	t.Run("宣言の置き場の1つずつで、そこに落ちる種類だけを、その region で列挙する", func(t *testing.T) {
 		t.Parallel()
@@ -1359,8 +1396,41 @@ func Test_job_residue_unprovenFirstPlace(t *testing.T) {
 		Outputs:   map[string]string{"topic_name": homeTopic, "east_key_arn": eastARN, "east_key_id": eastKey},
 	}
 
-	r := map[string]replicatest.Result{topicsKeyIn(region): topicsIn(t, region, "tabp-x"), keysKeyIn(east): listKeys(t, eastKey)}
+	r := map[string]replicatest.Result{topicsKeyIn(region): topicsIn(t, region, "tabp-x"), aliasesKeyIn(east): aliases(t, [2]string{"alias/aws/s3", awsKey}), keysKeyIn(east): listKeys(t, eastKey)}
 	key(t, r, eastKey, "CUSTOMER", "PendingDeletion", now.Add(30*24*time.Hour), spreadTags(spreadRun))
+
+	t.Run("鍵だけを宣言した置き場でも alias の一覧を1回読み、読めない常駐の鍵を読まずに、読める鍵を集める", func(t *testing.T) {
+		t.Parallel()
+
+		rr := map[string]replicatest.Result{
+			topicsKeyIn(region): topicsIn(t, region, "tabp-x"),
+			aliasesKeyIn(east):  aliases(t, [2]string{"alias/tabp-sandbox-east", residentKey}, [2]string{"alias/aws/s3", awsKey}),
+			keysKeyIn(east):     listKeys(t, residentKey, eastKey),
+		}
+		key(t, rr, eastKey, "CUSTOMER", "PendingDeletion", now.Add(30*24*time.Hour), spreadTags(spreadRun))
+		rr["kms describe-key "+residentKey] = replicatest.Result{Err: replica.ErrAWS}
+		h := newHarness(t, rr).withRecord(t, rec)
+
+		sites, err := newJob(spreadOpts("residue", region), d, h.d, &bytes.Buffer{}).survey(&rec, nil)
+		require.NoError(t, err)
+		require.Len(t, sites, 2)
+		assert.Equal(t, []string{east}, calledRegions(h.aws, "kms list-aliases"))
+		assert.NotContains(t, strings.Join(h.aws.Calls, "\n"), "describe-key --region "+east+" --key-id "+residentKey)
+		assert.True(t, slices.ContainsFunc(sites[1].inv.keys, func(k replicaKey) bool { return k.id == eastKey }))
+	})
+
+	t.Run("鍵が別の置き場にだけ在る宣言でも、呼び出し元を読めなければ、どの置き場も列挙せずに2で終える", func(t *testing.T) {
+		t.Parallel()
+
+		rr := map[string]replicatest.Result{callerKey: {Err: replica.ErrAWS}}
+		h := newHarness(t, rr).withRecord(t, rec)
+		h.fs.Files["decl.json"] = []byte(keyEastJSON)
+
+		var out bytes.Buffer
+		assert.Equal(t, 2, execute([]string{"residue", "-decl", "decl.json", "-region", region, "-run", spreadRun, "-work", work, "-resident", residentName}, &out, h.d), out.String())
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
+		assert.Equal(t, "2\n", string(h.fs.Files[resultPath("residue")]))
+	})
 
 	run := func(t *testing.T, proven bool) (string, *harness, error) {
 		t.Helper()
