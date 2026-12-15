@@ -51,7 +51,6 @@ var (
 	usecasePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,63}$`)
 )
 
-// treePaths は、base が取り出す木の範囲。
 var treePaths = []string{"usecases", "modules", declDir}
 
 // gitFunc の戻り値のバイト列は Git の標準出力です。
@@ -216,8 +215,8 @@ type block struct {
 	} `json:"attributes"`
 }
 
-// readDoc は、hcl-input の JSON を読みます。欄が欠けるか、ファイルが0件か、file と type の無い block が在れば errInput に
-// する —— 種別を読めない block は signatures が数えず、両側がその形なら変化0件として成功する。
+// readDoc は、hcl-input の JSON を読みます。files が欠けるか空、blocks が欠けるか、file か type の空の block が在れば
+// errInput にする —— 種別を読めない block は signatures が数えず、変化0件と取り違える。
 func readDoc(p string) (doc, error) {
 	raw, err := os.ReadFile(p) //nolint:gosec // G304: make の入口が渡す、hcl-input の出力の置き場のファイル
 	if err != nil {
@@ -341,7 +340,7 @@ func signature(b block) string {
 				parts = append(parts, "source="+string(bytes.TrimSpace(a.Expr)))
 			}
 		case "depends_on":
-			// 段は種類・名前・添字の形と値を持つ hcl-input の字面のまま比べる（module.x[0] と module.x[1] を分ける）。
+			// module.x[0] と module.x[1] を分けるため、参照の添字まで比べる。
 			for _, r := range a.Refs {
 				parts = append(parts, "depends_on="+r.Root+string(bytes.TrimSpace(r.Steps)))
 			}

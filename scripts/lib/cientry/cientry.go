@@ -236,7 +236,7 @@ var std = func() registry {
 		Kind{Name: Drift, Terraform: true, Lock: LockSkip, Events: []string{EventSchedule, EventWorkflowDispatch}, Daily: true,
 			IdentityRole: "plan", WorkloadRole: "plan"},
 		// 検証の器の env の実環境テストの複製を作り消す（ADR-0602 決定13・14、ADR-0401 決定14）。
-		// 起動は、デフォルトブランチへの push（宣言か依存の変わった use case だけ）と入力の無い手動の起動（ADR-0401 決定8）。
+		// push はデフォルトブランチの、宣言か依存の変わった use case だけを走らせる（ADR-0401 決定8）。
 		Kind{Name: Test, Terraform: true, Lock: LockSkip, Events: []string{EventPush, EventWorkflowDispatch},
 			UsecaseRole: "integration", Envs: []string{"sandbox"},
 			// account-baseline の Config は、専用の role が作り消す（deployment-identity/ADR-0201 決定25）。

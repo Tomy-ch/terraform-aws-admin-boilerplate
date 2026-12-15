@@ -263,21 +263,20 @@ jobs:
             fulcio.sigstore.dev
             awscli.amazonaws.com
 
+      # 比べる相手の commit を手元で読むので、履歴を取る（fetch-depth: 0。ADR-0401 決定8）。
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
 
-      # go: infra-code-gate, hcl-input and hcl-tally are built from scripts/.
+      # go: replica-scope, hcl-input and hcl-tally are built from scripts/.
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
           tools: aqua:open-policy-agent/conftest aqua:open-policy-agent/opa go
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # 比べる相手は、この workflow が最後に成功した run の head（手元の commit。fetch-depth 0）。手動の起動か、相手を
-      # 決められないか、比べられなければ、すべての use case（ADR-0401 決定8）。
       - name: Choose the use cases to test
         id: scope
         env:

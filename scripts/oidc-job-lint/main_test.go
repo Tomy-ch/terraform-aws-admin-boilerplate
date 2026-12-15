@@ -7929,7 +7929,6 @@ var cleanupJob = strings.Join([]string{
 	"",
 }, "\n")
 
-// pushOffDefaultRun は、検証と掃除の job の refuse-off-default の run:（起動は push と手動）。
 var pushOffDefaultRun = strings.Replace(offDefaultRun, "schedule | workflow_dispatch", "push | workflow_dispatch", 1)
 
 // cleanupWorkflow は、検証の job の後に掃除の job を置く検証の workflow。
@@ -9387,7 +9386,6 @@ func Test_check_replicaScope(t *testing.T) {
 	})
 }
 
-// scopeJobBody は、testWorkflow の選びの job の本文。
 func scopeJobBody(t *testing.T) string {
 	t.Helper()
 	i := strings.Index(testWorkflow, "  test-scope:\n")

@@ -60,7 +60,8 @@ func (f *fakeGit) run(_ []string, args ...string) ([]byte, error) {
 	return nil, errors.New("unexpected")
 }
 
-// blockJSON は、hcl-input の最上位の block の1つ。attrs は 最上位の属性の path と式（JSON）と depends_on の参照の root。
+// blockJSON は、hcl-input の最上位の block の1つ。attrs は属性の path と式（JSON）、deps は depends_on の参照で、最初の
+// 「.」で root と続く名前に分ける。
 func blockJSON(file, typ string, labels []string, attrs map[string]string, deps ...string) map[string]any {
 	var as []map[string]any
 	for p, e := range attrs {
@@ -495,7 +496,6 @@ func Test_pick(t *testing.T) {
 	runsURL := apiRoot + "/repos/o/r/actions/workflows/terraform-test-sandbox.yaml/runs?status=success&branch=release%2Fv0.2.0&per_page=1"
 	repoBody := `{"default_branch":"release/v0.2.0"}`
 
-	// rest は、URL ごとの本文と失敗を返す getFunc。表に無い URL を読めば失敗にする。
 	rest := func(t *testing.T, bodies map[string]string, errs map[string]error) getFunc {
 		t.Helper()
 		return func(u string) ([]byte, error) {

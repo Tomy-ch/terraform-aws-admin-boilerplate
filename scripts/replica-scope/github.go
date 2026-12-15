@@ -24,9 +24,8 @@ const (
 )
 
 var (
-	errAPI = xerrors.New("GitHub の REST を読めません")
-	errEnv = xerrors.New("起動の環境変数が足りません")
-	// errOffDefault は、push のブランチがデフォルトブランチでないこと。
+	errAPI        = xerrors.New("GitHub の REST を読めません")
+	errEnv        = xerrors.New("起動の環境変数が足りません")
 	errOffDefault = xerrors.New("デフォルトブランチでないブランチへの push です")
 
 	repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
@@ -76,8 +75,8 @@ func httpGet(token string) getFunc {
 // pick は、比べる相手（この workflow が起動したブランチで最後に成功した run の head の SHA）を outPath へ書きます。
 // push のほかの起動か、成功した run が無ければ空のファイルを書く（すべての use case を走らせる）。REST を読めないか
 // 形が違えば、警告を出して空のファイルを書く（判定を読めなければ全件。ADR-0401 決定8）。環境変数が欠けるか、push の
-// ブランチがデフォルトブランチでなければ落とし、何も書かない —— 線でない push の run は、concurrency の group で
-// デフォルトブランチの待っている run を置き換えうるので、黙って成功させずに失敗の通知へ回す。
+// ブランチがデフォルトブランチでなければ落とし、何も書かない —— デフォルトブランチでない線への push の run も、同じ
+// concurrency の group でデフォルトブランチの待っている run を置き換えうるので、失敗として通知へ回す。
 func pick(getenv func(string) string, get getFunc, outPath string, out io.Writer) error {
 	event := getenv("GITHUB_EVENT_NAME")
 	if event == "" {

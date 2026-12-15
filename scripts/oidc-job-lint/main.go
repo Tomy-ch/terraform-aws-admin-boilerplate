@@ -229,9 +229,9 @@ var (
 	ciDrift   = entryRuns[cientry.Drift]
 	targetRun = makeRun(`ci-target-drift\s+CI_ENV=(` + envWord + `)`)
 	scopeRun  = makeRun(`replica-scope-ci`)
-	// scopeOutputs は、選びの job の outputs の唯一の値。1つ目の部分一致が、値を出す step の id である。
+	// scopeOutputs の1つ目の部分一致は、targets を出す step の id。
 	scopeOutputs = regexp.MustCompile(`^targets:[ \t]*\$\{\{[ \t]*steps\.([A-Za-z0-9_-]+)\.outputs\.targets[ \t]*\}\}$`)
-	// pushKey は、on.push の直下のキーの行。1つ目の部分一致がキーの名前である。
+	// pushKey は on.push の直下のキーの行。1つ目の部分一致がキーの名前。
 	pushKey     = regexp.MustCompile(`^ {4}["']?([A-Za-z_-]+)["']?[ \t]*:`)
 	reportRun   = makeRun(`ci-report-drift`)
 	detection   = makeRun(`infra-code-gate`)
@@ -2855,8 +2855,6 @@ func checkRefusal(job workflow.Job, cred workflow.Line, id string, finding func(
 	return findings
 }
 
-// offDefaultLines は refuse-off-default の run: の行の並び。起動を events（種別が許すイベントを " | " で繋いだ字面）に限り、
-// [offDefaultTail] が続く。
 func offDefaultLines(events string) []*regexp.Regexp {
 	head := regexp.MustCompile(`^\s*` + regexp.QuoteMeta(`case "$GITHUB_EVENT_NAME" in `+events+`) ;; *) echo `) + echoText + regexp.QuoteMeta(`; exit 1 ;; esac`) + `$`)
 
@@ -2880,7 +2878,6 @@ func refusalEvents(job workflow.Job) string {
 // checkStaleBody は、refuse-stale と refuse-off-default の step の run: が決まった並び（[staleLines]・[offDefaultLines]）
 // だけから成り、REST API を呼ぶ道具を書かないことを検査します。並びの後には ACCOUNT_ID の有無の検査だけを置ける。
 // REST の上限は PR の CI と分け合う。行を継ぐ文の間のコメントは文を切るので、コメントの行も並びの外として数える。
-// events は refuse-off-default の起動の字面（[refusalEvents]）。
 func checkStaleBody(step workflow.Step, id, events string, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	seq, want := staleLines, "auth=$(printf ...)、test -n \"$auth\"、echo \"::add-mask::$auth\"、head=$(git -c ... ls-remote ... | awk ...) と、test \"$SHA\" = \"$head\" の並びで、ブランチの先頭を1つに決めて run の commit と比べてください"
 	if id == refuseOffDefault {
@@ -3719,8 +3716,7 @@ func checkTestRuns(job workflow.Job, w workflowInfo, kind string, finding func(i
 	for queue := []workflow.Job{job}; len(queue) > 0; queue = queue[1:] {
 		j := queue[0]
 		for _, l := range j.Lines {
-			// 検証と掃除の job 自身と、掃除の job が待つ検証の job の if: は、checkDetection が決まった形（選ばれた use case と
-			// 検出の成功）に限る。
+			// ここで外す job の if: は checkDetection が見る。
 			if j.ID == job.ID || (kind == cientry.Cleanup && isTest(j)) {
 				break
 			}
