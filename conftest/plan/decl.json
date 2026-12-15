@@ -1814,7 +1814,8 @@
         ]
       },
       "cross_account_describers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
-      "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
+      "cross_account_writers": ["module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
+      "cross_account_readers": ["module.audit_evidence.module.archive_key.aws_kms_key_policy.this", "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
       "named_administrators": ["module.organization_baseline.module.ec2_report.aws_kms_key_policy.this"],
       "named_user_statement_sids": ["BootstrapExecutorKeyAdministration"],
       "provisioned": {
