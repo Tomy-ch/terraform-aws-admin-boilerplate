@@ -235,7 +235,7 @@ func Test_s3Order(t *testing.T) {
 
 	multi := d
 	multi.S3ObjectStatements = slices.Clone(d.S3ObjectStatements)
-	for _, a := range []string{`aws_iam_policy.boundary["plan"]`, `module.child.aws_iam_policy.boundary["plan-2"]`} {
+	for _, a := range []string{`aws_iam_policy.boundary["plan"]`, `module.child["a.b"].aws_iam_policy.boundary["plan-2"]`} {
 		c := d.S3ObjectStatements[0]
 		c.Address = a
 		multi.S3ObjectStatements = append(multi.S3ObjectStatements, c)
@@ -245,12 +245,12 @@ func Test_s3Order(t *testing.T) {
 		t.Parallel()
 
 		order, err := s3Order([][]string{
-			{"`WritePlanOutput`（`module.child.aws_iam_policy.boundary[\"plan-2\"]`・`aws_iam_policy.boundary[\"plan\"]`。`log_archive_account_id` は address でない）", "上限"},
+			{"`WritePlanOutput`（`module.child[\"a.b\"].aws_iam_policy.boundary[\"plan-2\"]`・`aws_iam_policy.boundary[\"plan\"]`。`log_archive_account_id` は address でない）", "上限"},
 			{"`WritePlanOutput`（`aws_iam_role_policy.this[\"plan\"]`）", "理由"},
 		}, multi)
 		require.NoError(t, err)
 		assert.Equal(t, []s3Pair{
-			{address: `module.child.aws_iam_policy.boundary["plan-2"]`, sid: "WritePlanOutput"},
+			{address: `module.child["a.b"].aws_iam_policy.boundary["plan-2"]`, sid: "WritePlanOutput"},
 			{address: `aws_iam_policy.boundary["plan"]`, sid: "WritePlanOutput"},
 			{address: `aws_iam_role_policy.this["plan"]`, sid: "WritePlanOutput"},
 		}, order)
@@ -321,7 +321,10 @@ func Test_renderS3(t *testing.T) {
 		boundary := d.S3ObjectStatements[0]
 		boundary.Address = `aws_iam_policy.boundary["plan"]`
 		boundary.Resources = []string{"arn:{partition}:s3:::{env}-tfplan/branch/*"}
-		d.S3ObjectStatements = append(d.S3ObjectStatements, boundary)
+		other := boundary
+		other.Sid = "WriteOther"
+		other.Resources = []string{"arn:{partition}:s3:::{env}-tfplan/other/*"}
+		d.S3ObjectStatements = append(d.S3ObjectStatements, other, boundary)
 
 		got := renderS3([]s3Pair{
 			{address: `aws_iam_policy.boundary["plan"]`, sid: "WritePlanOutput"},
@@ -379,14 +382,16 @@ func Test_withoutComboRow(t *testing.T) {
 		cells []string
 		ref   *string
 	}{
-		"列が足りない":                   {[]string{"S2", "`MoveMemberAccounts`"}, &g2},
-		"Sid を名指さない":               {[]string{"S2", "target だけ", "用途", "組は G2 の組"}, &g2},
-		"借りる先の組に無い Sid を名指す":       {[]string{"S2", "`MoveMemberAccounts` と `ReadKeys`", "用途", "組は G2 の組"}, &g2},
-		"第4列が借りる先を名指さない":           {[]string{"S2", "`MoveMemberAccounts`", "用途", "組は G22 の組"}, &g2},
-		"第4列が宣言と別の借りる先を名指す":        {[]string{"S2", "`ReadKeys`", "用途", "組は G2 の組"}, &r1},
-		"借りる先の無い行の第4列が空":           {[]string{"S3", "`UpdateType`", "用途", ""}, nil},
-		"借りる先の無い行の第4列に ARN が無い":    {[]string{"S3", "`UpdateType`", "用途", "`cloudformation:UpdateStackSet`"}, nil},
-		"借りる先の無い行の第4列に Action が無い": {[]string{"S3", "`UpdateType`", "用途", "`arn:aws:cloudformation:*::type/x`"}, nil},
+		"列が足りない":                              {[]string{"S2", "`MoveMemberAccounts`"}, &g2},
+		"Sid を名指さない":                          {[]string{"S2", "target だけ", "用途", "組は G2 の組"}, &g2},
+		"借りる先の組に無い Sid を名指す":                  {[]string{"S2", "`MoveMemberAccounts` と `ReadKeys`", "用途", "組は G2 の組"}, &g2},
+		"第4列が借りる先を名指さない":                      {[]string{"S2", "`MoveMemberAccounts`", "用途", "組は G22 の組"}, &g2},
+		"第4列が宣言と別の借りる先を名指す":                   {[]string{"S2", "`ReadKeys`", "用途", "組は G2 の組"}, &r1},
+		"第4列が借りる先のほかの行も名指す":                   {[]string{"S2", "`MoveMemberAccounts`", "用途", "組は R1 の組（G2 は対象外）"}, &g2},
+		"借りる先の無い行の第4列の Action の形の語が全体の条件キーだけ": {[]string{"S3", "`UpdateType`", "用途", "`arn:aws:config:x`。`Null` で `aws:TagKeys` が `true`"}, nil},
+		"借りる先の無い行の第4列が空":                      {[]string{"S3", "`UpdateType`", "用途", ""}, nil},
+		"借りる先の無い行の第4列に ARN が無い":               {[]string{"S3", "`UpdateType`", "用途", "`cloudformation:UpdateStackSet`"}, nil},
+		"借りる先の無い行の第4列に Action が無い":            {[]string{"S3", "`UpdateType`", "用途", "`arn:aws:cloudformation:*::type/x`"}, nil},
 	}
 
 	for name, tc := range cases {
@@ -395,4 +400,25 @@ func Test_withoutComboRow(t *testing.T) {
 			require.ErrorIs(t, withoutComboRow(tc.cells[0], tc.cells, tc.ref, d), errEvidence)
 		})
 	}
+}
+
+func Test_rowIDs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("前後が英数字でない行の ID を、重ねずに現れた順で返す", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, []string{"S1", "G2"}, rowIDs("組は S1 の組（G2・S1 と同じ。AG10x と xS3 と `aws` は数えない）"))
+		assert.Empty(t, rowIDs("組は表に無い"))
+	})
+}
+
+func Test_hasAction(t *testing.T) {
+	t.Parallel()
+
+	t.Run("全体の条件キーでない Action の形の語があれば真を返す", func(t *testing.T) {
+		t.Parallel()
+		assert.True(t, hasAction("`config:PutConfigurationAggregator`。`Null` で `aws:TagKeys`"))
+		assert.False(t, hasAction("`Null` で `aws:TagKeys` が `true`"))
+		assert.False(t, hasAction("config:PutConfigurationAggregator（バッククォートが無い）"))
+	})
 }

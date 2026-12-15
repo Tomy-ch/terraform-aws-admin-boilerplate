@@ -17,10 +17,13 @@ var (
 	// 英小文字で始まる英数字（`otherSid`）で、`aws` のような小文字だけの語は Sid として読まない。
 	sidTokenRe = regexp.MustCompile("`([A-Z][A-Za-z0-9]*|[a-z][a-z0-9]*[A-Z][A-Za-z0-9]*)`")
 	// addressTokenRe は、根拠の表のセルにバッククォートで書いた、github-oidc からの policy の address。
-	addressTokenRe = regexp.MustCompile("`((?:module\\.[^`.]+\\.)*aws_iam_(?:role_)?policy\\.[^`]+)`")
-	// actionTokenRe と arnTokenRe は、組を持たない例外表の行の第4列に書いた Action と ARN の語。
-	actionTokenRe = regexp.MustCompile("`[a-z0-9-]+:[A-Za-z*]+`")
-	arnTokenRe    = regexp.MustCompile("`arn:[^`]+`")
+	addressTokenRe = regexp.MustCompile("`((?:module\\.[A-Za-z0-9_-]+(?:\\[[^\\]`]*\\])?\\.)*aws_iam_(?:role_)?policy\\.[^`]+)`")
+	// actionTokenRe は、組を持たない例外表の行の第4列に書いた Action の形の語。全体の条件キー（`aws:TagKeys` など）は hasAction が除く。
+	actionTokenRe = regexp.MustCompile("`([a-z0-9-]+):[A-Za-z*]+`")
+	// rowIDRe は、例外表のセルの中の行の ID の形の語。前後が英数字でないことは rowIDs が確かめる。
+	rowIDRe = regexp.MustCompile(`[A-Z]+[0-9]+`)
+	// arnTokenRe は、組を持たない例外表の行の第4列に書いた ARN の語。
+	arnTokenRe = regexp.MustCompile("`arn:[^`]+`")
 	// generatedRowRe は、生成した表の本文の行。区間の中に、これに当たらない行があれば手書きとみなす。
 	generatedRowRe = map[string]*regexp.Regexp{
 		exceptionRegion: regexp.MustCompile("^\\| [A-Z]+[0-9]+ \\| `[^`]+` \\| `[^`]+` \\| .+ \\| .+ \\| なし \\|$"),
@@ -294,15 +297,15 @@ func withoutComboRow(id string, cells []string, ref *string, d decl) error {
 	}
 
 	if ref == nil {
-		if !actionTokenRe.MatchString(cells[3]) || !arnTokenRe.MatchString(cells[3]) {
+		if !hasAction(cells[3]) || !arnTokenRe.MatchString(cells[3]) {
 			return xerrors.Wrapf(errEvidence, "例外表の行 %s は組を持たないので、第4列に Action と ARN を書くこと", id)
 		}
 
 		return nil
 	}
 
-	if !regexp.MustCompile(`(?:^|[^A-Za-z0-9])` + regexp.QuoteMeta(*ref) + `(?:[^A-Za-z0-9]|$)`).MatchString(cells[3]) {
-		return xerrors.Wrapf(errEvidence, "例外表の行 %s の第4列が、宣言の借りる先 %s を名指しません", id, *ref)
+	if named := rowIDs(cells[3]); len(named) != 1 || named[0] != *ref {
+		return xerrors.Wrapf(errEvidence, "例外表の行 %s の第4列が名指す行 %v が、宣言の借りる先 %s だけではありません", id, named, *ref)
 	}
 
 	ms := sidTokenRe.FindAllStringSubmatch(cells[1], -1)
@@ -317,6 +320,40 @@ func withoutComboRow(id string, cells []string, ref *string, d decl) error {
 	}
 
 	return nil
+}
+
+// rowIDs は、セルが名指す行の ID を、重ねずに現れた順で返します。
+func rowIDs(cell string) []string {
+	var ids []string
+
+	alnum := func(i int) bool {
+		if i < 0 || i >= len(cell) {
+			return false
+		}
+
+		c := cell[i]
+
+		return c >= '0' && c <= '9' || c >= 'A' && c <= 'Z' || c >= 'a' && c <= 'z'
+	}
+
+	for _, loc := range rowIDRe.FindAllStringIndex(cell, -1) {
+		if id := cell[loc[0]:loc[1]]; !alnum(loc[0]-1) && !alnum(loc[1]) && !slices.Contains(ids, id) {
+			ids = append(ids, id)
+		}
+	}
+
+	return ids
+}
+
+// hasAction は、セルが全体の条件キーでない Action の形の語を持つかを返します。
+func hasAction(cell string) bool {
+	for _, m := range actionTokenRe.FindAllStringSubmatch(cell, -1) {
+		if m[1] != "aws" {
+			return true
+		}
+	}
+
+	return false
 }
 
 // s3Pair は、S3 object の表の1行が受け持つ文の address と Sid の対。
