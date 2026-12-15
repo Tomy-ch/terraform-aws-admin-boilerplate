@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"regexp"
+	"strings"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -13,6 +14,8 @@ const (
 	// goReleasePage は、Go の版ごとの公開日（`go1.24.0 (released 2025-02-11)`）を載せる公式の頁。版の一覧の JSON
 	// （go.dev/dl の mode=json）は日付を持たない。
 	goReleasePage = "https://go.dev/doc/devel/release"
+	// goVersionsURL は、Go の版の公式の一覧（日付を持たない）。新版の一覧の版はここから取り、日付をリリースの頁から引く。
+	goVersionsURL = "https://go.dev/dl/?mode=json&include=all"
 	// nodeRepo は、Node.js が版ごとに Release を出す GitHub のリポジトリ。
 	nodeRepo = "nodejs/node"
 )
@@ -75,29 +78,58 @@ func corePublishedAt(ctx context.Context, client *http.Client, name, version str
 	}
 }
 
-// coreReleases は、言語ランタイムの安定版の一覧を、窓の起点とともに返します。go は、いまの版 pinned が頁に無ければ
-// エラーにする（頁の形が一部だけ変わり、読めた古い版だけで最新を決めないように）。
+// coreReleases は、言語ランタイムの安定版の一覧を、窓の起点とともに返します。go の版は公式の版の一覧から取り、
+// いまの版 pinned より新しい版の日付をリリースの頁で引けなければエラーにする（頁の形が一部だけ変わったときに、
+// 新しい版を読み落としたまま最新を決めないように）。
 func coreReleases(ctx context.Context, client *http.Client, name, pinned string) ([]release, error) {
 	switch name {
 	case "go":
+		var listed []struct {
+			Version string `json:"version"`
+			Stable  bool   `json:"stable"`
+		}
+		if err := getJSON(ctx, client, goVersionsURL, &listed); err != nil {
+			return nil, err
+		}
 		dates, err := goReleaseDatesFrom(ctx, client)
 		if err != nil {
 			return nil, err
 		}
-		if _, ok := dates[pinned]; !ok {
-			return nil, xerrors.Wrap(errNotFound, "リリースの頁に go"+pinned+" がありません")
-		}
-		out := make([]release, 0, len(dates))
-		for v, at := range dates {
-			if stableVersion(v) {
-				out = append(out, release{version: v, at: at})
-			}
-		}
 
-		return out, nil
+		return goListedReleases(listed, dates, pinned)
 	case "node":
-		return githubReleases(ctx, client, nodeRepo)
+		return githubReleases(ctx, client, nodeRepo, pinned)
 	default:
 		return nil, xerrors.Wrap(errUnsupportedBackend, "core:"+name)
 	}
+}
+
+// goListedReleases は、公式の版の一覧の安定版に、リリースの頁の日付を当てます。いまの版より新しい安定版の日付が無ければ
+// errMissingTime。いまの版と同じか古い版の日付の欠けは、新版の判断に効かないので並べない。
+func goListedReleases(listed []struct {
+	Version string `json:"version"`
+	Stable  bool   `json:"stable"`
+}, dates map[string]time.Time, pinned string,
+) ([]release, error) {
+	out := make([]release, 0, len(listed))
+	for _, l := range listed {
+		v := strings.TrimPrefix(l.Version, "go")
+		if !l.Stable || !stableVersion(v) {
+			continue
+		}
+		at, ok := dates[v]
+		if ok {
+			out = append(out, release{version: v, at: at})
+			continue
+		}
+		newer, err := lessVersion(pinned, v)
+		if err != nil {
+			return nil, err
+		}
+		if newer {
+			return nil, xerrors.Wrap(errMissingTime, "リリースの頁に go"+v+" の公開日がありません")
+		}
+	}
+
+	return out, nil
 }

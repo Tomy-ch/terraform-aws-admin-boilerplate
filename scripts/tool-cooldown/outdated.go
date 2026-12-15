@@ -158,7 +158,7 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 	_, ref, _ := strings.Cut(t.backend, ":")
 	switch backendKind(t.backend) {
 	case "github":
-		return githubReleases(ctx, client, ref)
+		return githubReleases(ctx, client, ref, t.version)
 	case "go":
 		return goModuleReleases(ctx, client, ref)
 	case "npm":
@@ -172,11 +172,12 @@ func listReleases(ctx context.Context, client *http.Client, t tool) ([]release, 
 	}
 }
 
-// githubReleasePages は、githubReleases が辿る頁の上限。上限の頁まで埋まっていれば、残りを見ずに最新を決めないよう
-// 取得できなかったとする。
-const githubReleasePages = 10
+// githubReleasePages は、githubReleases が、いまの版を探して辿る頁の上限。
+const githubReleasePages = 30
 
-func githubReleases(ctx context.Context, client *http.Client, repo string) ([]release, error) {
+// githubReleases は、Release を新しい順に、いまの版 pinned が現れる頁まで辿ります。いまの版より新しい版は、それより
+// 前の頁に在る。上限の頁までにいまの版が現れず、まだ続きが在れば、残りを見ずに最新を決めないよう取得できなかったとする。
+func githubReleases(ctx context.Context, client *http.Client, repo, pinned string) ([]release, error) {
 	var out []release
 	for page := 1; ; page++ {
 		var body []struct {
@@ -194,6 +195,14 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 		if err := getJSON(ctx, client, url, &body); err != nil {
 			return nil, err
 		}
+		if page > githubReleasePages {
+			if len(body) == 0 {
+				return out, nil
+			}
+
+			return nil, xerrors.Wrapf(errNotFound, "%s の Release の %d 頁までに %s がありません", repo, githubReleasePages, pinned)
+		}
+		found := false
 		for _, r := range body {
 			if r.Prerelease || r.Draft {
 				continue
@@ -203,15 +212,13 @@ func githubReleases(ctx context.Context, client *http.Client, repo string) ([]re
 				continue
 			}
 			if r.PublishedAt.IsZero() {
-				return nil, xerrors.Wrap(errNotFound, repo+"@"+r.TagName+" の published_at")
+				return nil, xerrors.Wrap(errMissingTime, repo+"@"+r.TagName+" の published_at")
 			}
+			found = found || v == pinned
 			out = append(out, release{version: v, at: r.PublishedAt})
 		}
-		if len(body) < 100 {
+		if len(body) < 100 || found {
 			return out, nil
-		}
-		if page == githubReleasePages {
-			return nil, xerrors.Wrapf(errNotFound, "%s の Release が %d 頁を超えます", repo, githubReleasePages)
 		}
 	}
 }

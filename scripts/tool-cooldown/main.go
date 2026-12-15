@@ -88,6 +88,7 @@ var (
 	errBaseUnresolved      = xerrors.New("base を解決できません")
 	errMiseRegistry        = xerrors.New("mise registry が落ちました")
 	errUnsupportedBackend  = xerrors.New("no publish-time source for this backend")
+	errMissingTime         = xerrors.New("the upstream record has no publish time")
 	errNotFound            = xerrors.New("version not found upstream")
 	errUpstreamStatus      = xerrors.New("unexpected upstream status")
 	errUnconfirmed         = xerrors.New("upstream could not be confirmed")
@@ -744,8 +745,9 @@ func githubReleaseAt(ctx context.Context, client *http.Client, repo, version str
 	for _, tag := range []string{"v" + version, version} {
 		err := getJSON(ctx, client, githubAPI+repo+"/releases/tags/"+tag, &body)
 		if err == nil && body.PublishedAt.IsZero() {
-			// 欄の欠けや null をゼロ値のまま返すと、公開から数十年経った版として窓を通る。
-			return time.Time{}, xerrors.Wrap(errNotFound, repo+"@"+tag+" の published_at")
+			// 欄の欠けや null をゼロ値のまま返すと、公開から数十年経った版として窓を通る。Release は在るので
+			// errNotFound にしない（aqua の配布物の Last-Modified へ退かせない）。
+			return time.Time{}, xerrors.Wrap(errMissingTime, repo+"@"+tag+" の published_at")
 		}
 		if err == nil {
 			return body.PublishedAt, nil
@@ -1002,7 +1004,7 @@ func npmPackageAt(ctx context.Context, client *http.Client, pkg, version string)
 	}
 	// created / modified はパッケージ全体の時刻で、版ではない。
 	at, ok := body.Time[version]
-	if !ok || !stableVersion(version) || at.IsZero() {
+	if !ok || version == "created" || version == "modified" || at.IsZero() {
 		return time.Time{}, xerrors.Wrap(errNotFound, pkg+"@"+version)
 	}
 	return at, nil

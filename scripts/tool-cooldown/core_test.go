@@ -119,9 +119,12 @@ func Test_corePublishedAt(t *testing.T) {
 func Test_coreReleases(t *testing.T) {
 	t.Parallel()
 
-	t.Run("go はリリースの頁の安定版を、窓の起点とともに並べる", func(t *testing.T) {
+	t.Run("go は公式の版の一覧の安定版に、リリースの頁の日付を当てて並べる", func(t *testing.T) {
 		t.Parallel()
-		client := fakeUpstream(t, respondText("/doc/devel/release", goReleasePageBody))
+		client := upstreamStub(t, map[string]string{
+			"/doc/devel/release":         goReleasePageBody,
+			"/dl/?mode=json&include=all": `[{"version":"go1.27.1","stable":true},{"version":"go1.27.0","stable":true},{"version":"go1.26","stable":true}]`,
+		})
 		got, err := coreReleases(t.Context(), client, "go", "1.27.0")
 		require.NoError(t, err)
 		assert.ElementsMatch(t, []release{
@@ -146,11 +149,47 @@ func Test_coreReleases(t *testing.T) {
 		require.ErrorIs(t, err, errUnsupportedBackend)
 	})
 
-	// 頁の形が一部だけ変わって、読めた古い版だけで最新を決めると、更新を見落としたまま正常に見える。
-	t.Run("go のいまの版が頁に無ければ errNotFound", func(t *testing.T) {
+	// 頁の形が一部だけ変わって、新しい版の日付を読み落としたまま最新を決めると、更新を見落としたまま正常に見える。
+	t.Run("go のいまの版より新しい安定版の日付が頁に無ければ errMissingTime", func(t *testing.T) {
 		t.Parallel()
-		client := fakeUpstream(t, respondText("/doc/devel/release", goReleasePageBody))
-		_, err := coreReleases(t.Context(), client, "go", "1.27.4")
-		require.ErrorIs(t, err, errNotFound)
+		client := upstreamStub(t, map[string]string{
+			"/doc/devel/release":         goReleasePageBody,
+			"/dl/?mode=json&include=all": `[{"version":"go1.27.2","stable":true},{"version":"go1.27.1","stable":true}]`,
+		})
+		_, err := coreReleases(t.Context(), client, "go", "1.27.1")
+		require.ErrorIs(t, err, errMissingTime)
+	})
+}
+
+func Test_goListedReleases(t *testing.T) {
+	t.Parallel()
+
+	type listedVersion = struct {
+		Version string `json:"version"`
+		Stable  bool   `json:"stable"`
+	}
+	dates := map[string]time.Time{"1.27.1": time.Date(2026, 9, 3, 0, 0, 0, 0, time.UTC)}
+
+	t.Run("安定版でないものを並べず、いまの版より古い版の日付の欠けは並べないだけ", func(t *testing.T) {
+		t.Parallel()
+		got, err := goListedReleases([]listedVersion{
+			{Version: "go1.28rc1", Stable: false},
+			{Version: "go1.27.1", Stable: true},
+			{Version: "go1.26.9", Stable: true},
+		}, dates, "1.27.1")
+		require.NoError(t, err)
+		assert.Equal(t, []release{{version: "1.27.1", at: dates["1.27.1"]}}, got)
+	})
+
+	t.Run("いまの版より新しい安定版の日付が無ければ errMissingTime", func(t *testing.T) {
+		t.Parallel()
+		_, err := goListedReleases([]listedVersion{{Version: "go1.27.2", Stable: true}}, dates, "1.27.1")
+		require.ErrorIs(t, err, errMissingTime)
+	})
+
+	t.Run("いまの版を比べられなければエラー", func(t *testing.T) {
+		t.Parallel()
+		_, err := goListedReleases([]listedVersion{{Version: "go1.27.2", Stable: true}}, dates, "x")
+		require.Error(t, err)
 	})
 }

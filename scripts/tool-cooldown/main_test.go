@@ -1572,14 +1572,16 @@ func Test_getJSON(t *testing.T) {
 func Test_githubReleaseAt(t *testing.T) {
 	t.Parallel()
 
-	// published_at の欠けや null をゼロ値で返すと、公開から数十年経った版として窓を通る。
+	// published_at の欠けや null をゼロ値で返すと、公開から数十年経った版として窓を通る。Release は在るので、
+	// errNotFound（aqua の配布物へ退く合図）にはしない。
 	for name, body := range map[string]string{"欠けて": `{}`, "null で": `{"published_at":null}`} {
-		t.Run("published_at が"+name+"いれば errNotFound", func(t *testing.T) {
+		t.Run("published_at が"+name+"いれば errMissingTime で、errNotFound ではない", func(t *testing.T) {
 			t.Parallel()
 			client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases/tags/v1.2.3", body))
 
 			_, err := githubReleaseAt(t.Context(), client, "owner/repo", "1.2.3")
-			require.ErrorIs(t, err, errNotFound)
+			require.ErrorIs(t, err, errMissingTime)
+			assert.NotErrorIs(t, err, errNotFound)
 		})
 	}
 
@@ -1662,6 +1664,15 @@ func Test_goModuleAt(t *testing.T) {
 func Test_npmPackageAt(t *testing.T) {
 	t.Parallel()
 
+	t.Run("公開済みの prerelease の版も照らせる", func(t *testing.T) {
+		t.Parallel()
+		client := fakeUpstream(t, respondJSON("/pkg", `{"time":{"1.2.3-rc.1":"2026-07-01T00:00:00Z"}}`))
+
+		at, err := npmPackageAt(t.Context(), client, "pkg", "1.2.3-rc.1")
+		require.NoError(t, err)
+		assert.Equal(t, "2026-07-01T00:00:00Z", at.Format(time.RFC3339))
+	})
+
 	// created / modified はパッケージ全体の時刻で、候補の版として照らすと、版の公開ではなく作成の時刻で窓を通る。
 	for _, key := range []string{"created", "modified"} {
 		t.Run(key+" は版として読まない", func(t *testing.T) {
@@ -1701,6 +1712,14 @@ func Test_npmPackageAt(t *testing.T) {
 
 func Test_publishedAt(t *testing.T) {
 	t.Parallel()
+
+	t.Run("aqua の Release が在って published_at が欠ければ、配布物の Last-Modified へ退かない", func(t *testing.T) {
+		t.Parallel()
+		client := fakeUpstream(t, respondJSON("/repos/owner/repo/releases/tags/v1.2.3", `{}`))
+
+		_, err := publishedAt(t.Context(), client, tool{key: "aqua:owner/repo", version: "1.2.3", backend: "aqua:owner/repo"})
+		require.ErrorIs(t, err, errMissingTime)
+	})
 
 	t.Run("正常系", func(t *testing.T) {
 		t.Parallel()
