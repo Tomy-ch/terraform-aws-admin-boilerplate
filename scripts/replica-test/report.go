@@ -47,7 +47,7 @@ func (j *job) leftoversReport() error {
 		return err
 	}
 
-	inv, err := enumerate(j.d.aws, j.decl, j.o.region, memberVPCs(nil, ""))
+	inv, err := enumerate(j.d.aws, j.decl, j.o.region, j.o.resident, memberVPCs(nil, ""))
 	if err != nil {
 		return err
 	}

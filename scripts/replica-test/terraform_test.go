@@ -384,7 +384,7 @@ func Test_job_requireRecord(t *testing.T) {
 func Test_job_optionalRecord(t *testing.T) {
 	t.Parallel()
 
-	opts := options{mode: "present", decl: "decl.json", region: region, run: thisRun, work: work}
+	opts := options{mode: "present", decl: "decl.json", region: region, run: thisRun, work: work, resident: residentName}
 
 	t.Run("-region と同じ region の記録を返す", func(t *testing.T) {
 		t.Parallel()
