@@ -36,6 +36,7 @@ fixture_cases := {
 	"MV002_deny_root_missing",
 	"MV101_allow_child_renamed_in_target",
 	"MV101_allow_count_to_for_each",
+	"MV101_allow_grandchild_renamed_in_target_parent",
 	"MV101_allow_module_call_renamed_with_moved",
 	"MV101_allow_module_dir_deleted_with_removed_call",
 	"MV101_allow_module_moved_child_kept",
@@ -48,7 +49,9 @@ fixture_cases := {
 	"MV101_allow_removed",
 	"MV101_allow_tests_and_reference_ignored",
 	"MV101_allow_whole_resource_moved_with_for_each",
+	"MV101_deny_ambiguous_call_target",
 	"MV101_deny_indexed_moved_only",
+	"MV101_deny_indexed_to_does_not_fall_back",
 	"MV101_deny_module_call_renamed_without_moved",
 	"MV101_deny_module_dir_named_tests",
 	"MV101_deny_module_moved_child_dropped",
@@ -125,6 +128,24 @@ test_MV101_deny_multi_level_to_child_dropped if {
 	count(msgs) == 1
 	some m in msgs
 	contains(m, "usecases/u の aws_sqs_queue.a が消えました")
+}
+
+test_MV101_allow_grandchild_renamed_in_target_parent if {
+	count(denies("MV101_allow_grandchild_renamed_in_target_parent")) == 0
+}
+
+test_MV101_deny_indexed_to_does_not_fall_back if {
+	msgs := with_id(denies("MV101_deny_indexed_to_does_not_fall_back"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u の aws_sqs_queue.a が消えました")
+}
+
+test_MV101_deny_ambiguous_call_target if {
+	msgs := with_id(denies("MV101_deny_ambiguous_call_target"), "MV101")
+	count(msgs) == 1
+	some m in msgs
+	contains(m, "usecases/u/internal/i の aws_sqs_queue.a が消えました")
 }
 
 test_MV101_deny_indexed_moved_only if {

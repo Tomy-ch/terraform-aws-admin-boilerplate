@@ -188,20 +188,24 @@ covered_in(d, a) if {
 covered_in(d, a) if {
 	some [d2, "moved", f, to] in movers
 	d2 == d
+	to != ""
 	below(f, a)
 	t0 := resolve(d, module_names(to))
 	rest := split(substring(a, count(f) + 1, -1), ".")
 	count(rest) >= 2
-	t := resolve(t0, module_names(concat(".", array.slice(rest, 0, count(rest) - 2))))
-	kept_or_moved(t, concat(".", array.slice(rest, count(rest) - 2, count(rest))))
+	hops := module_names(concat(".", array.slice(rest, 0, count(rest) - 2)))
+	some k in numbers.range(0, count(hops))
+	dk := resolve(t0, array.slice(hops, 0, k))
+	kept_or_moved(dk, concat(".", array.slice(rest, 2 * k, count(rest))), k == count(hops))
 }
 
-kept_or_moved(t, decl) if [t, decl] in head_decls
+# 着いたディレクトリでは残りの宣言そのもの、途中と着いた先では残りの address を from に名指す moved か removed を数える。
+kept_or_moved(t, rel, true) if [t, rel] in head_decls
 
-kept_or_moved(t, decl) if {
+kept_or_moved(t, rel, _) if {
 	some [t2, _, f, _] in movers
 	t2 == t
-	f == decl
+	f == rel
 }
 
 # module_names は module.<a>.module.<b> の名前の列を返す。module の段だけでできていなければ undefined。空なら空の列。
@@ -214,10 +218,11 @@ module_names(path) := [segs[k] | some k in numbers.range(0, count(segs) - 1); k 
 	count({k | some k in numbers.range(0, count(segs) - 1); k % 2 == 0; segs[k] != "module"}) == 0
 }
 
+# 同じ呼び出しの名前に行き先が2つ以上ある（override のファイルなど）ときは解かない（覆わない向きに倒す）。
 hop(d, n) := t if {
-	some [c, m, t] in head_edges
-	c == d
-	m == n
+	ts := {t2 | some [c, m, t2] in head_edges; c == d; m == n}
+	count(ts) == 1
+	some t in ts
 }
 
 resolve(d, names) := d if count(names) == 0
