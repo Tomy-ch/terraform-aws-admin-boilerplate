@@ -580,6 +580,19 @@ func Test_job_survey(t *testing.T) {
 		return newJob(spreadOpts("present", runRegion), spreadDecl(t), h.d, &out).survey(rec, nil)
 	}
 
+	t.Run("-resident が呼び出し元の role の project でなければ、列挙の前に replica.ErrPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		h := spreadHarness(t, spreadApplied(t))
+		o := spreadOpts("present", region)
+		o.resident = "other"
+		rec := spreadRecord()
+
+		_, err := newJob(o, spreadDecl(t), h.d, &bytes.Buffer{}).survey(&rec, nil)
+		require.ErrorIs(t, err, replica.ErrPrecondition)
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
+	})
+
 	t.Run("記録したこの run の鍵が常駐の alias の参照先なら、replica.ErrResponse", func(t *testing.T) {
 		t.Parallel()
 

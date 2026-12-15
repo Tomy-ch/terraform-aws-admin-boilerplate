@@ -638,6 +638,50 @@ func wrappedList(raw []byte, call, list string) (json.RawMessage, error) {
 	return items, nil
 }
 
+// callerRolePattern は、sts get-caller-identity の Arn の、引き受けた role の名前を取る形。
+var callerRolePattern = regexp.MustCompile(`^arn:aws[a-z-]*:sts::[0-9]{12}:assumed-role/([^/]+)/[^/]+$`)
+
+// requireResidentCaller は、呼び出し元の資格情報が、resident の project の検証の器の CI の role（`<resident>-sandbox-ci-<名前>`）を
+// 引き受けたセッションであることを確かめます。常駐の鍵を除く根拠の名前空間（alias/<resident>-）を、渡された値ではなく、実際に
+// 走っている role の project に結ぶ —— 別の project の名前を渡すと、その名前の alias の参照先の鍵を読まずに除けてしまう。
+// role の名前が当たらなければ replica.ErrPrecondition、読めない応答は replica.ErrResponse、要求の失敗はそのまま返す。
+func requireResidentCaller(aws replica.AWSFunc, resident string) error {
+	raw, err := aws("sts", "get-caller-identity", "--output", "json")
+	if err != nil {
+		return err
+	}
+
+	var caller struct {
+		Arn string `json:"Arn"`
+	}
+
+	if json.Unmarshal(raw, &caller) != nil {
+		return xerrors.Wrap(replica.ErrResponse, "sts get-caller-identity")
+	}
+
+	m := callerRolePattern.FindStringSubmatch(caller.Arn)
+	if m == nil {
+		return xerrors.Wrap(replica.ErrResponse, "sts get-caller-identity: 引き受けた role のセッションでない")
+	}
+
+	if resident == "" || !strings.HasPrefix(m[1], resident+"-"+replicaEnv+"-ci-") {
+		return xerrors.Wrap(replica.ErrPrecondition, "呼び出し元の role が、-resident の project の検証の器の CI の role でない")
+	}
+
+	return nil
+}
+
+// requireKeyCaller は、鍵を宣言した宣言の検証と掃除の入口（present・residue・leftovers・postcheck）で、列挙の前に
+// requireResidentCaller を確かめます。leftovers-report は所有者の資格情報で走り、-resident を account alias で確かめる
+// （sandboxCaller）ので、これを通らない。
+func (j *job) requireKeyCaller() error {
+	if _, ok := j.decl.Kinds[keyKind]; !ok {
+		return nil
+	}
+
+	return requireResidentCaller(j.d.aws, j.o.resident)
+}
+
 // residentKeys は、region の alias の一覧（readAliasList の1回の応答）から、常駐の名前の alias（`alias/<resident>-`）の参照先の
 // 鍵の ID を返します（deployment-identity/ADR-0201 決定13 の R1・決定23）。常駐の鍵の Key Policy は検証と掃除の role の読み取りを
 // 許すとは限らないので、readKeys はこの鍵を読まずに除く。複製の鍵に常駐の名前の alias を付ける要求は、検証と掃除の role の
@@ -1221,6 +1265,10 @@ type site struct {
 // どの置き場の列挙の失敗も error で返し、列挙できた置き場だけで照合へ進まない。rec が nil でなければ、置き場ごとの記録を添える。
 // vpcs は run の region の列挙にだけ渡す（ID で見分ける種類は、run の region にだけ在る）。
 func (j *job) survey(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site, error) {
+	if err := j.requireKeyCaller(); err != nil {
+		return nil, err
+	}
+
 	var sites []site
 
 	for _, region := range j.decl.Places(j.o.region) {

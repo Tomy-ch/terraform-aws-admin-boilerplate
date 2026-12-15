@@ -94,6 +94,7 @@ func Test_readAliasList(t *testing.T) {
 		"AliasName が空白の要素":    {Out: `{"Aliases":[{"AliasName":" "},{"AliasName":"alias/aws/s3"}]}`},
 		"続きの頁が在る（Truncated）":  {Out: `{"Aliases":[{"AliasName":"alias/aws/s3"}],"Truncated":true}`},
 		"続きの頁が在る（NextMarker）": {Out: `{"Aliases":[{"AliasName":"alias/aws/s3"}],"NextMarker":"m"}`},
+		"同じ名前の alias が2つ在る":   {Out: `{"Aliases":[{"AliasName":"alias/tabp-x","TargetKeyId":"a"},{"AliasName":"alias/tabp-x","TargetKeyId":"b"}]}`},
 	} {
 		t.Run(name+"なら、0件と読まずに replica.ErrResponse", func(t *testing.T) {
 			t.Parallel()
@@ -369,6 +370,18 @@ func Test_job_leftovers(t *testing.T) {
 		h := newHarness(t, r)
 		var out bytes.Buffer
 		require.ErrorIs(t, h.job(t, opts, &out).leftovers(), replica.ErrResponse)
+		assert.NotContains(t, h.fs.Files, filepath.Join(work, leftover.File))
+	})
+
+	t.Run("-resident が呼び出し元の role の project でなければ、列挙せず作業ファイルを書かずに replica.ErrPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, stranded(t))
+		other := opts
+		other.resident = "other"
+		var out bytes.Buffer
+		require.ErrorIs(t, h.job(t, other, &out).leftovers(), replica.ErrPrecondition)
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
 		assert.NotContains(t, h.fs.Files, filepath.Join(work, leftover.File))
 	})
 

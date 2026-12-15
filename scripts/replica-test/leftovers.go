@@ -25,8 +25,8 @@ type aliasEntry struct {
 
 // readAliasList は、region の alias を1回の kms list-aliases で読み、名前とその参照先の鍵の ID を同じ応答から返します。名前と
 // 参照先を別の要求で読むと、2つの応答の間で alias が変わりうる。Aliases の欄が無いか null か0件の応答（KMS は region ごとに
-// alias/aws/ の alias を返す）、名前の欠けたか空の要素、続きの頁（Truncated か NextMarker）は replica.ErrResponse に、aws の
-// 失敗はそのまま返す。
+// alias/aws/ の alias を返す）、名前の欠けたか空の要素、同じ名前の要素、続きの頁（Truncated か NextMarker）は
+// replica.ErrResponse に、aws の失敗はそのまま返す。
 func readAliasList(aws replica.AWSFunc, region string) ([]aliasEntry, error) {
 	raw, err := aws("kms", "list-aliases", "--region", region, "--output", "json")
 	if err != nil {
@@ -50,12 +50,19 @@ func readAliasList(aws replica.AWSFunc, region string) ([]aliasEntry, error) {
 	}
 
 	entries := make([]aliasEntry, 0, len(*body.Aliases))
+	seen := map[string]bool{}
 
 	for _, a := range *body.Aliases {
 		if a.AliasName == nil || strings.TrimSpace(*a.AliasName) == "" {
 			return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: AliasName がありません")
 		}
 
+		// alias の名前は region で一意。同じ名前が2回在る応答は、どちらの参照先も信じない。
+		if seen[*a.AliasName] {
+			return nil, xerrors.Wrap(replica.ErrResponse, "kms list-aliases: 同じ名前の alias が2つ在る")
+		}
+
+		seen[*a.AliasName] = true
 		entries = append(entries, aliasEntry{name: *a.AliasName, target: a.TargetKeyID})
 	}
 
@@ -225,6 +232,10 @@ func classify(d declaration, inv inventory, targets map[string]string, region st
 // 種類ごとの件数だけを出す。消さない余剰があれば NG（1）にするが、作業ファイルは書く —— 掃除は消せる分を消す。前の起動の
 // 作業ファイルと結果は、run が resetLeftovers で先に消している。
 func (j *job) leftovers() error {
+	if err := j.requireKeyCaller(); err != nil {
+		return err
+	}
+
 	inv, err := enumerate(j.d.aws, j.decl, j.o.region, j.o.resident, nil)
 	if err != nil {
 		return err

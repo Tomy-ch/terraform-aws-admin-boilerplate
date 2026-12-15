@@ -110,8 +110,21 @@ type harness struct {
 	fs  *replicatest.FakeFS
 }
 
+// callerKey と ciCaller は、検証の器の CI の role（-resident の project の検証の role）のセッションの sts get-caller-identity。
+const callerKey = "sts get-caller-identity"
+
+var ciCaller = replicatest.Result{Out: `{"Account":"111111111111","Arn":"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s","UserId":"AROA:s"}`}
+
 func newHarness(t *testing.T, responses map[string]replicatest.Result, steps ...replicatest.TFStep) *harness {
 	t.Helper()
+
+	if responses == nil {
+		responses = map[string]replicatest.Result{}
+	}
+
+	if _, ok := responses[callerKey]; !ok {
+		responses[callerKey] = ciCaller
+	}
 
 	h := &harness{
 		aws: replicatest.NewFakeAWS(t, responses),

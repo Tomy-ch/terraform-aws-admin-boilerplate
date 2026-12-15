@@ -54,6 +54,19 @@ func Test_job_postcheck(t *testing.T) {
 
 	opts := options{mode: "postcheck", decl: "decl.json", region: region, work: work, resident: residentName}
 
+	t.Run("-resident が呼び出し元の role の project でなければ、列挙せずに replica.ErrPrecondition", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, cleaned(t))
+		withPre(t, h, preSet())
+		other := opts
+		other.resident = "other"
+
+		var out bytes.Buffer
+		require.ErrorIs(t, h.job(t, other, &out).postcheck(), replica.ErrPrecondition)
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
+	})
+
 	t.Run("消してよい余剰が残らず、照合の鍵が削除待ちなら1回で通り、結果を results/postcheck に置く", func(t *testing.T) {
 		t.Parallel()
 
@@ -69,7 +82,7 @@ func Test_job_postcheck(t *testing.T) {
 		assert.Contains(t, out.String(), "✅ 照合が余剰とした鍵は、どれも削除待ちで、予定日が宣言の日数の窓の内側\n診断: kind=residue; resource=kms-key; state=PendingDeletion; count=1\n")
 
 		for _, c := range h.aws.Calls {
-			assert.Regexp(t, `^(s3api list-buckets|kms list-aliases|iam list-roles|kms list-keys|kms describe-key|kms list-resource-tags) `, c, "読み取りだけ")
+			assert.Regexp(t, `^(sts get-caller-identity|s3api list-buckets|kms list-aliases|iam list-roles|kms list-keys|kms describe-key|kms list-resource-tags) `, c, "読み取りだけ")
 		}
 	})
 

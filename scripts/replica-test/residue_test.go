@@ -266,6 +266,84 @@ func Test_truncated_lenient(t *testing.T) {
 	}
 }
 
+func Test_requireResidentCaller(t *testing.T) {
+	t.Parallel()
+
+	caller := func(arn string) replicatest.Result {
+		return replicatest.Result{Out: `{"Account":"111111111111","Arn":"` + arn + `","UserId":"AROA:s"}`}
+	}
+	check := func(t *testing.T, r replicatest.Result, resident string) error {
+		t.Helper()
+
+		return requireResidentCaller(replicatest.NewFakeAWS(t, map[string]replicatest.Result{callerKey: r}).Run, resident)
+	}
+
+	t.Run("-resident の project の検証の器の CI の role のセッションなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		for _, role := range []string{"tabp-sandbox-ci-integration", "tabp-sandbox-ci-cleanup", "tabp-sandbox-ci-integration-config"} {
+			require.NoError(t, check(t, caller("arn:aws:sts::111111111111:assumed-role/"+role+"/s"), residentName), role)
+		}
+	})
+
+	for name, c := range map[string]struct {
+		arn, resident string
+	}{
+		"別の project の role":               {"arn:aws:sts::111111111111:assumed-role/other-sandbox-ci-integration/s", residentName},
+		"-resident の続く名前の project の role": {"arn:aws:sts::111111111111:assumed-role/tabpx-sandbox-ci-integration/s", residentName},
+		"検証の器でない env の role":              {"arn:aws:sts::111111111111:assumed-role/tabp-dev-ci-apply/s", residentName},
+		"-resident が空":                    {"arn:aws:sts::111111111111:assumed-role/tabp-sandbox-ci-integration/s", ""},
+	} {
+		t.Run(name+"なら replica.ErrPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, check(t, caller(c.arn), c.resident), replica.ErrPrecondition)
+		})
+	}
+
+	for name, r := range map[string]replicatest.Result{
+		"引き受けた role のセッションでない": caller("arn:aws:iam::111111111111:user/tabp-sandbox-ci-integration"),
+		"Arn が無い":  {Out: `{"Account":"111111111111"}`},
+		"JSON でない": {Out: `x`},
+	} {
+		t.Run(name+"なら replica.ErrResponse", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, check(t, r, residentName), replica.ErrResponse)
+		})
+	}
+
+	t.Run("aws の失敗を返す", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, check(t, replicatest.Result{Err: replica.ErrAWS}, residentName), replica.ErrAWS)
+	})
+}
+
+func Test_job_requireKeyCaller(t *testing.T) {
+	t.Parallel()
+
+	t.Run("鍵を宣言した宣言では、呼び出し元を確かめ、別の project の -resident を拒む", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, nil)
+		o := options{mode: "present", resident: "other"}
+		err := newJob(o, testDecl(t), h.d, &bytes.Buffer{}).requireKeyCaller()
+		require.ErrorIs(t, err, replica.ErrPrecondition)
+		assert.Equal(t, []string{"sts get-caller-identity --output json"}, h.aws.Calls)
+	})
+
+	t.Run("鍵を宣言しない宣言では、呼び出し元を読まない", func(t *testing.T) {
+		t.Parallel()
+
+		h := newHarness(t, nil)
+		d := testDecl(t)
+		delete(d.Kinds, keyKind)
+		require.NoError(t, newJob(options{mode: "present", resident: residentName}, d, h.d, &bytes.Buffer{}).requireKeyCaller())
+		assert.Empty(t, h.aws.Calls)
+	})
+}
+
 func Test_residentKeys(t *testing.T) {
 	t.Parallel()
 
