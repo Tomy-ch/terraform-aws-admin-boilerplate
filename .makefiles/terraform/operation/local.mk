@@ -89,14 +89,16 @@ ci-trail:
 LEFTOVERS_REPORT_DIR = tmp/leftovers-report
 # 報告できる use case（期待残存の宣言の在る use case）。
 LEFTOVERS_USECASES = $(basename $(notdir $(wildcard scripts/replica-test/expected/*.json)))
+# 人が渡す USECASE を字面のまま読み、1語で、報告できる use case の1つに当たるときだけ、その名前（当たらなければ空）。
+LEFTOVERS_USECASE = $(if $(filter 1,$(words $(call literal_value,USECASE))),$(filter $(LEFTOVERS_USECASES),$(call literal_value,USECASE)))
 define LEFTOVERS_REPORT
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$(1)")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,replica-test) leftovers-report -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -out "$(abspath $(LEFTOVERS_REPORT_DIR)/$(1)-$(2))" -resident $(TF_LOCAL_PROJECT)
 endef
 
 .PHONY: leftovers-report-sandbox ## [所有者] sandbox の use case の実環境テストの複製の残留の識別子と理由を、宣言のすべての置き場で、読み取りだけで tmp/leftovers-report/ の非公開の報告へ書く（USECASE=<期待残存の宣言の在る use case> PROFILE=<sandbox を読める所有者の profile>）
 leftovers-report-sandbox:
-	$(if $(and $(filter 1,$(words $(USECASE))),$(filter $(LEFTOVERS_USECASES),$(USECASE))),,$(error USECASE は、期待残存の宣言の在る use case の1つにします: $(LEFTOVERS_USECASES)))
-	$(call LEFTOVERS_REPORT,sandbox,$(USECASE))
+	$(if $(LEFTOVERS_USECASE),,$(error USECASE は、期待残存の宣言の在る use case の1つにします: $(LEFTOVERS_USECASES)))
+	$(call LEFTOVERS_REPORT,sandbox,$(LEFTOVERS_USECASE))
 
 # terraform show は AWS を呼ばないので、環境変数は引き継がず、
 # terraform が動くのに要る PATH と HOME だけを渡す。
