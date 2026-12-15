@@ -100,7 +100,7 @@ locals {
       Sid       = "RolesViaS3Write${i}"
       Effect    = "Allow"
       Principal = { AWS = [arn] }
-      Action    = ["kms:Encrypt", "kms:GenerateDataKey"]
+      Action    = ["kms:GenerateDataKey"]
       Resource  = "*"
       Condition = {
         StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" }
@@ -152,7 +152,7 @@ locals {
       Sid       = "CrossAccountRolesViaS3Write${i}"
       Effect    = "Allow"
       Principal = { AWS = [r.arn] }
-      Action    = ["kms:Encrypt", "kms:GenerateDataKey"]
+      Action    = ["kms:GenerateDataKey"]
       Resource  = "*"
       Condition = {
         StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" }

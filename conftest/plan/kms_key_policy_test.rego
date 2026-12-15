@@ -1944,7 +1944,7 @@ test_violation_declared_cross_account_reader_bucket_wide_prefix if {
 writer_statement := object.union(reader_statement, {
 	"Sid": "CrossAccountRolesViaS3Write0",
 	"Principal": {"AWS": ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"]},
-	"Action": ["kms:Encrypt", "kms:GenerateDataKey"],
+	"Action": ["kms:GenerateDataKey"],
 	"Condition": {
 		"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"},
 		"StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/dev/*", [key_account])]},
@@ -1972,7 +1972,7 @@ test_violation_cross_account_writers_not_array if {
 test_violation_declared_cross_account_writer_outside_its_shape if {
 	every s in [
 		object.union(writer_statement, {"Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]}),
-		object.union(writer_statement, {"Action": ["kms:GenerateDataKey"]}),
+		object.union(writer_statement, {"Action": ["kms:Encrypt", "kms:GenerateDataKey"]}),
 		object.union(writer_statement, {"Action": "kms:*"}),
 		object.union(writer_statement, {"Principal": {"AWS": ["arn:aws:iam::222222222222:role/a", "arn:aws:iam::222222222222:role/b"]}}),
 		object.union(writer_statement, {"Principal": {"AWS": "arn:aws:iam::222222222222:role/*"}}),

@@ -1455,7 +1455,7 @@ run "cross_account_s3_writers" {
         Sid       = "CrossAccountRolesViaS3Write0"
         Effect    = "Allow"
         Principal = { AWS = ["arn:aws:iam::222222222222:role/a-writer"] }
-        Action    = ["kms:Encrypt", "kms:GenerateDataKey"]
+        Action    = ["kms:GenerateDataKey"]
         Resource  = "*"
         Condition = {
           StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
@@ -1466,7 +1466,7 @@ run "cross_account_s3_writers" {
         Sid       = "CrossAccountRolesViaS3Write1"
         Effect    = "Allow"
         Principal = { AWS = ["arn:aws:iam::222222222222:role/z-writer"] }
-        Action    = ["kms:Encrypt", "kms:GenerateDataKey"]
+        Action    = ["kms:GenerateDataKey"]
         Resource  = "*"
         Condition = {
           StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
@@ -1474,7 +1474,7 @@ run "cross_account_s3_writers" {
         }
       },
     ]
-    error_message = "別のアカウントの role の文が、ARN の昇順に1 role 1文で、S3 を経た kms:Encrypt と kms:GenerateDataKey だけ（復号を含めない）を、接頭辞の末尾に * を付けた pattern（昇順）に限る形になっていません。"
+    error_message = "別のアカウントの role の文が、ARN の昇順に1 role 1文で、S3 を経た kms:GenerateDataKey だけ（復号を含めない）を、接頭辞の末尾に * を付けた pattern（昇順）に限る形になっていません。"
   }
 }
 
@@ -1496,7 +1496,7 @@ run "same_account_s3_write_only" {
         Sid       = "RolesViaS3Write0"
         Effect    = "Allow"
         Principal = { AWS = ["arn:aws:iam::123456789012:role/z-writer"] }
-        Action    = ["kms:Encrypt", "kms:GenerateDataKey"]
+        Action    = ["kms:GenerateDataKey"]
         Resource  = "*"
         Condition = {
           StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
@@ -1504,6 +1504,6 @@ run "same_account_s3_write_only" {
         }
       },
     ]
-    error_message = "access が write の role の文が、S3 を経た kms:Encrypt と kms:GenerateDataKey だけ（復号を含めない）を、objects と接頭辞の pattern に限る形になっていません。"
+    error_message = "access が write の role の文が、S3 を経た kms:GenerateDataKey だけ（復号を含めない）を、objects と接頭辞の pattern に限る形になっていません。"
   }
 }

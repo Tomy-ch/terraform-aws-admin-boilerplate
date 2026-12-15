@@ -23,18 +23,37 @@ locals {
   reader_pairs = flatten([for e in sort(keys(var.readers)) : [for a in sort(var.readers[e]) : { env = e, arn = a }]])
 }
 
+# 入力の組の検査。鍵と Bucket Policy の書き込みより前に落とす（ARN が apply で決まるときも、鍵に許可が付く前に止める）。
+resource "terraform_data" "inputs" {
+  lifecycle {
+    # 鍵は、同じアカウントの role に接頭辞の下の復号だけを許す形を持たない（modules/kms の users.roles の read は object を名指す）。
+    # 読めない読み手を Bucket Policy だけに置かない。
+    precondition {
+      condition     = alltrue([for p in local.reader_pairs : split(":", p.arn)[4] != local.account])
+      error_message = "readers に、記録の Bucket と同じアカウントの role は渡せません。"
+    }
+    # 書き手に復号を許さない（ops-ledger/ADR-0201）。読み手と兼ねると、鍵と Bucket Policy の読み取りが書き手に付く。
+    precondition {
+      condition     = length(setintersection(toset([for p in local.writer_pairs : p.arn]), toset([for p in local.reader_pairs : p.arn]))) == 0
+      error_message = "同じ role を writers と readers の両方に渡さないでください。"
+    }
+  }
+}
+
 module "ledger_key" {
   source = "../../modules/kms"
 
   name = local.name
   users = {
-    # 同じアカウントの書き手は、その env の接頭辞の下の object の暗号化だけ（復号を許さない）。
+    # 同じアカウントの書き手は、その env の接頭辞の下の object のデータ鍵の生成だけ（復号を許さない）。
     roles = [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = "write", object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account]
-    # 別のアカウントの書き手は、その env の接頭辞の下の object のデータ鍵の生成と暗号化だけ（modules/kms の cross_account_s3_writers）。
+    # 別のアカウントの書き手は、その env の接頭辞の下の object のデータ鍵の生成だけ（modules/kms の cross_account_s3_writers）。
     cross_account_s3_writers = [for p in local.writer_pairs : { arn = p.arn, object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
     # 別のアカウントの読み手は、その env の接頭辞の下の object の S3 を経た復号だけ。
     cross_account_s3_readers = [for p in local.reader_pairs : { arn = p.arn, object_prefixes = ["${local.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
   }
+
+  depends_on = [terraform_data.inputs]
 }
 
 # CloudWatch Logs は Log Group ごとに別の鍵を勧める（CloudWatch Logs User Guide「Encrypt log data using AWS KMS」）。

@@ -90,6 +90,18 @@ locals {
         StringNotEquals = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = module.ledger_key.key_arn }
       }
     },
+    # aws:kms を指定して鍵を省くと、S3 は AWS managed key（aws/s3）で暗号化する。
+    {
+      Sid       = "DenyObjectEncryptionWithManagedKey"
+      Effect    = "Deny"
+      Principal = "*"
+      Action    = "s3:PutObject"
+      Resource  = local.objects
+      Condition = {
+        StringEquals = { "s3:x-amz-server-side-encryption" = "aws:kms" }
+        Null         = { "s3:x-amz-server-side-encryption-aws-kms-key-id" = "true" }
+      }
+    },
     # 複製の書き込みを受けない。記録の書き手は ops-migrate の role だけである。
     {
       Sid       = "DenyReplication"
@@ -142,20 +154,6 @@ resource "aws_s3_bucket_policy" "this" {
   })
 
   # 同じ Bucket への PutBucketPolicy と PutPublicAccessBlock の並行は OperationAborted で落ちうる。既定の保持の後に置く。
-  lifecycle {
-    # 鍵は、同じアカウントの role に接頭辞の下の復号だけを許す形を持たない（modules/kms の users.roles の read は object を名指す）。
-    # 読めない読み手を Bucket Policy だけに置かない。
-    precondition {
-      condition     = alltrue([for p in local.reader_pairs : split(":", p.arn)[4] != local.account])
-      error_message = "readers に、記録の Bucket と同じアカウントの role は渡せません。"
-    }
-    # 書き手に復号を許さない（ops-ledger/ADR-0201）。読み手と兼ねると、鍵と Bucket Policy の読み取りが書き手に付く。
-    precondition {
-      condition     = length(setintersection(toset(local.writer_arns), toset([for p in local.reader_pairs : p.arn]))) == 0
-      error_message = "同じ role を writers と readers の両方に渡さないでください。"
-    }
-  }
-
   # 書き手が書けるのは、既定の暗号化が記録の鍵になった後にする（出力 bucket_name はこの policy の後に決まる）。
-  depends_on = [aws_s3_bucket_public_access_block.this, aws_s3_bucket_ownership_controls.this, aws_s3_bucket_object_lock_configuration.this, aws_s3_bucket_server_side_encryption_configuration.this]
+  depends_on = [terraform_data.inputs, aws_s3_bucket_public_access_block.this, aws_s3_bucket_ownership_controls.this, aws_s3_bucket_object_lock_configuration.this, aws_s3_bucket_server_side_encryption_configuration.this]
 }

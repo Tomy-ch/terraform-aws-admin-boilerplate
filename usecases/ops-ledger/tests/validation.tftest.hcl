@@ -112,7 +112,7 @@ run "rejects_reader_in_ledger_account" {
   variables {
     readers = { "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"] }
   }
-  expect_failures = [aws_s3_bucket_policy.this]
+  expect_failures = [terraform_data.inputs]
 }
 
 run "accepts_role_with_path" {
@@ -143,5 +143,5 @@ run "rejects_writer_who_is_also_reader" {
   variables {
     readers = { dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }
   }
-  expect_failures = [aws_s3_bucket_policy.this]
+  expect_failures = [terraform_data.inputs]
 }
