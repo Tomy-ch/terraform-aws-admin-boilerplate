@@ -11,10 +11,13 @@ output "bucket_arn" {
 }
 
 output "principals" {
-  description = "precondition を通った書き手と読み手の、env と role の ARN の組の列（writers・readers）。鍵の利用者をここから組むと、Key Policy が precondition の後に書かれる。"
+  description = "書き手と読み手の、env と role の ARN の組の列（writers・readers）。鍵の利用者をここから組む。"
   value       = { writers = local.writer_pairs, readers = local.reader_pairs }
-  # terraform_data.inputs の output は作成の plan で決まらない。値を locals から取り、順序だけをこの依存で持つ。
-  depends_on = [terraform_data.inputs]
+}
+
+output "inputs_id" {
+  description = "入力の precondition を持つ resource の ID。鍵の create_after に渡すと、鍵と Key Policy が precondition の後に作られる。"
+  value       = terraform_data.inputs.id
 }
 
 output "retention" {
@@ -41,4 +44,9 @@ output "access_log_delivery" {
     source_name     = aws_cloudwatch_log_delivery.access_log.delivery_source_name
     destination_arn = aws_cloudwatch_log_delivery.access_log.delivery_destination_arn
   }
+}
+
+output "bucket_policy" {
+  description = "Bucket Policy の文書。usecase が渡した書き手と読み手の配線を Unit Test が見る。"
+  value       = aws_s3_bucket_policy.this.policy
 }

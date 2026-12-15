@@ -297,3 +297,9 @@ variable "describe_key_accounts" {
     error_message = "describe_key_accounts は12桁のアカウントの ID にしてください。"
   }
 }
+
+variable "create_after" {
+  description = "鍵の作成をその後に置く識別子（入力の検査など）。鍵の resource だけが depends_on で参照し、値は読まない。省略すれば依存を足さない。渡すと、渡した式が参照する対象の後に鍵を作る。"
+  type        = string
+  default     = null
+}

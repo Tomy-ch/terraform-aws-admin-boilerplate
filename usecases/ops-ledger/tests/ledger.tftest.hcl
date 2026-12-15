@@ -109,6 +109,62 @@ run "sandbox_bucket" {
   }
 }
 
+# plan の role は manifest だけ、apply の role は `<env>/` の下を書ける（ops-ledger/ADR-0102）。文の完全一致は internal/ledger-bucket/tests/policy.tftest.hcl が持つ。
+run "writer_wiring" {
+  command = apply
+
+  assert {
+    condition = {
+      for s in jsondecode(module.ledger.bucket_policy).Statement : s.Sid => [s.Principal.AWS, s.Resource]
+      if contains(["AllowPlanWriteDev", "AllowApplyWriteDev", "AllowApplyWriteLogArchive"], s.Sid)
+      } == {
+      AllowPlanWriteDev         = [["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*/manifest.json"]
+      AllowApplyWriteDev        = [["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*"]
+      AllowApplyWriteLogArchive = [["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*"]
+    }
+    error_message = "入力 writers の plan の role に manifest だけの書き込みが、apply の role に env の接頭辞の下の書き込みが許されていません。"
+  }
+
+  assert {
+    condition = {
+      for s in jsondecode(module.ledger.bucket_policy).Statement : s.Sid => [s.Condition.ArnEquals["aws:PrincipalArn"], s.NotResource]
+      if s.Sid == "DenyPlanWriteOutsideManifestDev"
+      } == {
+      DenyPlanWriteOutsideManifestDev = [["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"], "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*/manifest.json"]
+    }
+    error_message = "入力 writers の plan の role だけが、manifest の外への書き込みを拒まれていません。"
+  }
+}
+
+# 拒否の判定は子の precondition が持つ（internal/ledger-bucket/tests/policy.tftest.hcl）。親は入力を変えずに子へ渡す。
+run "principals_passed_unchanged" {
+  command = plan
+
+  variables {
+    readers = {
+      dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify", "arn:aws:iam::222222222222:role/tabp-dev-reader"]
+      stg = ["arn:aws:iam::333333333333:role/tabp-stg-ci-ops-verify"]
+    }
+  }
+
+  assert {
+    condition = module.ledger.principals == {
+      writers = [
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops" },
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan" },
+        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" },
+        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops" },
+      ]
+      readers = [
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify" },
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-reader" },
+        { env = "stg", arn = "arn:aws:iam::333333333333:role/tabp-stg-ci-ops-verify" },
+      ]
+    }
+    error_message = "入力の writers と readers が、env と role の ARN を変えずに記録の Bucket の module へ渡っていません。"
+  }
+}
+
 run "key_users" {
   command = apply
 

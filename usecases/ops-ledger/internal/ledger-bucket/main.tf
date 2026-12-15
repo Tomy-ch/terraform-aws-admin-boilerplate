@@ -17,7 +17,7 @@ locals {
   reader_pairs = flatten([for e in sort(keys(var.readers)) : [for a in sort(var.readers[e]) : { env = e, arn = a }]])
 }
 
-# ARN が apply で決まる場合も、Key Policy と Bucket Policy を書き込む前に precondition を評価する。鍵は output の principals を経て待つ。
+# ARN が apply で決まる場合も、Key Policy と Bucket Policy を書き込む前に precondition を評価する。鍵は output の inputs_id を経て待つ。
 resource "terraform_data" "inputs" {
   lifecycle {
     # 鍵は、同じアカウントの role に接頭辞の下の復号だけを許す形を持たない（modules/kms の users.roles の read は object を名指す）。

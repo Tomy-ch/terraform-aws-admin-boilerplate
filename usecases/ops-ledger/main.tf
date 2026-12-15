@@ -15,7 +15,8 @@ locals {
 module "ledger_key" {
   source = "../../modules/kms"
 
-  name = local.name
+  name         = local.name
+  create_after = module.ledger.inputs_id
   users = {
     roles                    = [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = "write", object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account]
     cross_account_s3_writers = [for p in local.writer_pairs : { arn = p.arn, object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]

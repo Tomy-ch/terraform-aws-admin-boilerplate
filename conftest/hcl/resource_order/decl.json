@@ -536,6 +536,12 @@
         "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
       },
       {
+        "module": "modules/kms",
+        "resource": "aws_kms_key.this",
+        "after": "var.create_after",
+        "adr": "usecases/ops-ledger/docs/adr/0201-ledger-key.md"
+      },
+      {
         "module": "usecases/state-backend/internal/plan-output",
         "resource": "aws_s3_bucket.this",
         "after": "var.create_after",
