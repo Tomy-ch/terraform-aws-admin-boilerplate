@@ -118,11 +118,14 @@ func Test_run(t *testing.T) {
 		}
 
 		for name, args := range map[string][]string{
-			"引数が無い":     nil,
-			"サブコマンドが違う": {"head", "-out", "x"},
-			"-out が無い":  {"base"},
-			"-out の値が空": {"base", "-out", ""},
-			"余分な引数が在る":  {"base", "-out", "x", "y"},
+			"引数が無い":             nil,
+			"サブコマンドが違う":         {"head", "-out", "x"},
+			"-out が無い":          {"base"},
+			"-out の値が空":         {"base", "-out", ""},
+			"余分な引数が在る":          {"base", "-out", "x", "y"},
+			"bundle の -out が無い": {"bundle", "-doc", "a", "-counts", "b"},
+			"bundle に余分な引数":     {"bundle", "-doc", "a", "-counts", "b", "-out", "c", "d"},
+			"bundle の知らないフラグ":   {"bundle", "-x", "1"},
 		} {
 			t.Run(name+"なら使い方の誤り", func(t *testing.T) {
 				t.Parallel()
@@ -185,4 +188,79 @@ func Test_execGit(t *testing.T) {
 			assert.Contains(t, err.Error(), "git cat-file -e")
 		})
 	})
+}
+
+func Test_bundle(t *testing.T) {
+	t.Parallel()
+
+	write := func(t *testing.T, dir, name, body string) string {
+		t.Helper()
+		p := filepath.Join(dir, name)
+		require.NoError(t, os.WriteFile(p, []byte(body), 0o600))
+
+		return p
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("doc と2つの数えを moved_base の下へまとめる", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			doc := write(t, dir, "doc.json", `{"files":[],"blocks":[]}`)
+			counts := write(t, dir, "counts.json", `{"hcl_parsed_files":["a.tf"],"hcl_block_counts":{"a.tf":1}}`)
+			out := filepath.Join(dir, "out.json")
+
+			require.NoError(t, run([]string{"bundle", "-doc", doc, "-counts", counts, "-out", out}, nil, nil, io.Discard))
+
+			raw, err := os.ReadFile(out)
+			require.NoError(t, err)
+			assert.JSONEq(t, `{"moved_base":{"doc":{"files":[],"blocks":[]},"hcl_parsed_files":["a.tf"],"hcl_block_counts":{"a.tf":1}}}`, string(raw))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, tt := range map[string]struct{ doc, counts string }{
+			"doc が JSON でない":                {doc: `{`, counts: `{"hcl_parsed_files":[],"hcl_block_counts":{}}`},
+			"counts が JSON でない":             {doc: `{}`, counts: `[`},
+			"counts に hcl_parsed_files が無い": {doc: `{}`, counts: `{"hcl_block_counts":{}}`},
+			"counts に hcl_block_counts が無い": {doc: `{}`, counts: `{"hcl_parsed_files":[]}`},
+			"counts がオブジェクトでない":             {doc: `{}`, counts: `[]`},
+		} {
+			t.Run(name+"なら落とす", func(t *testing.T) {
+				t.Parallel()
+				dir := t.TempDir()
+				doc := write(t, dir, "doc.json", tt.doc)
+				counts := write(t, dir, "counts.json", tt.counts)
+				err := run([]string{"bundle", "-doc", doc, "-counts", counts, "-out", filepath.Join(dir, "out.json")}, nil, nil, io.Discard)
+				require.ErrorIs(t, err, errBundle)
+				assert.NoFileExists(t, filepath.Join(dir, "out.json"))
+			})
+		}
+
+		t.Run("doc のファイルが無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			counts := write(t, dir, "counts.json", `{"hcl_parsed_files":[],"hcl_block_counts":{}}`)
+			err := run([]string{"bundle", "-doc", filepath.Join(dir, "none.json"), "-counts", counts, "-out", filepath.Join(dir, "o.json")}, nil, nil, io.Discard)
+			require.ErrorIs(t, err, errBundle)
+		})
+	})
+}
+
+func Test_readJSON(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	good := filepath.Join(dir, "g.json")
+	require.NoError(t, os.WriteFile(good, []byte(`{"a":1}`), 0o600))
+	var v map[string]int
+	require.NoError(t, readJSON(good, &v))
+	assert.Equal(t, 1, v["a"])
+
+	bad := filepath.Join(dir, "b.json")
+	require.NoError(t, os.WriteFile(bad, []byte(`nope`), 0o600))
+	require.ErrorIs(t, readJSON(bad, &v), errBundle)
 }

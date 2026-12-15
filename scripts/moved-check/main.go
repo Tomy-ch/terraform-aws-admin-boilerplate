@@ -2,6 +2,10 @@
 // moved・removed の検査（conftest/hcl/moved）が、取り出した木と HEAD の木を比べる。
 //
 //	moved-check base -out <dir>
+//	moved-check bundle -doc <hcl-input.json> -counts <hcl-counts.json> -out <file>
+//
+// bundle は、取り出した木の hcl-input の JSON と独立の数え（hcl-tally の hcl-counts.json）を、Conftest の data の鍵
+// moved_base の下へまとめる。HEAD の木の JSON と鍵が重ならないように。
 //
 // 親の commit は手元に在るものだけを使い、fetch しない（checkout の fetch-depth を2にして持たせる）。手元に無ければ、
 // 比べる相手が無いので落とす。
@@ -11,6 +15,8 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
+	"flag"
 	"fmt"
 	"io"
 	"log"
@@ -25,7 +31,9 @@ import (
 )
 
 var (
-	errUsage = xerrors.New("使い方: moved-check base -out <dir>")
+	errUsage = xerrors.New("使い方: moved-check base -out <dir> | moved-check bundle -doc <file> -counts <file> -out <file>")
+	// errBundle は、まとめる JSON を読めないか、形が違うことを表します。
+	errBundle = xerrors.New("比べる木の JSON をまとめられません")
 	// errParent は、検査する commit の最初の親を、手元の commit として読めないことを表します。
 	errParent = xerrors.New("検査する commit の最初の親を、手元の commit として読めません")
 	// errGit は、git の起動が失敗したことを表します。
@@ -49,6 +57,18 @@ func main() {
 }
 
 func run(args, environ []string, git gitFunc, out io.Writer) error {
+	if len(args) > 0 && args[0] == "bundle" {
+		fs := flag.NewFlagSet("bundle", flag.ContinueOnError)
+		fs.SetOutput(io.Discard)
+		doc := fs.String("doc", "", "")
+		counts := fs.String("counts", "", "")
+		target := fs.String("out", "", "")
+		if err := fs.Parse(args[1:]); err != nil || fs.NArg() != 0 || *doc == "" || *counts == "" || *target == "" {
+			return errUsage
+		}
+
+		return bundle(*doc, *counts, *target, out)
+	}
 	if len(args) != 3 || args[0] != "base" || args[1] != "-out" || args[2] == "" {
 		return errUsage
 	}
@@ -104,6 +124,49 @@ func firstParent(env []string, git gitFunc) (string, error) {
 	}
 
 	return "", xerrors.Wrap(errParent, "HEAD に parent の行が無い")
+}
+
+// bundle は、doc（hcl-input の JSON）と counts（hcl-counts.json）を {"moved_base": {"doc", "hcl_parsed_files",
+// "hcl_block_counts"}} として out へ書きます。中身の形の検査は Rego（conftest/hcl/moved）が持ち、ここは JSON として
+// 読めることと、counts の2つの鍵が在ることだけを見る。
+func bundle(docPath, countsPath, outPath string, out io.Writer) error {
+	var doc json.RawMessage
+	if err := readJSON(docPath, &doc); err != nil {
+		return err
+	}
+	var counts map[string]json.RawMessage
+	if err := readJSON(countsPath, &counts); err != nil {
+		return err
+	}
+	parsed, ok1 := counts["hcl_parsed_files"]
+	blocks, ok2 := counts["hcl_block_counts"]
+	if !ok1 || !ok2 {
+		return xerrors.Wrapf(errBundle, "%s に hcl_parsed_files か hcl_block_counts がありません", countsPath)
+	}
+	raw, err := json.Marshal(map[string]any{"moved_base": map[string]json.RawMessage{
+		"doc": doc, "hcl_parsed_files": parsed, "hcl_block_counts": blocks,
+	}})
+	if err != nil {
+		return xerrors.Wrap(errBundle, err.Error())
+	}
+	if err := os.WriteFile(outPath, raw, 0o600); err != nil { //nolint:gosec // G703: make の入口が渡す、この道具の出力の置き場
+		return xerrors.Wrap(errBundle, err.Error())
+	}
+	_, err = fmt.Fprintf(out, "✅ moved-check bundle: %s と %s を %s の moved_base へまとめました\n", docPath, countsPath, outPath)
+
+	return xerrors.Wrap(err, "出力")
+}
+
+func readJSON(path string, v any) error {
+	raw, err := os.ReadFile(path) //nolint:gosec // G304: make の入口が渡す、この道具の出力の置き場のファイル
+	if err != nil {
+		return xerrors.Wrap(errBundle, err.Error())
+	}
+	if err := json.Unmarshal(raw, v); err != nil || raw == nil {
+		return xerrors.Wrapf(errBundle, "%s を JSON として読めません", path)
+	}
+
+	return nil
 }
 
 func execGit(env []string, args ...string) ([]byte, error) {
