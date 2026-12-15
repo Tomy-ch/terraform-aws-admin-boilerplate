@@ -1465,6 +1465,12 @@ test_violation_shared_deny_outside_audit_evidence if {
 		],
 		# 決定15 の key でも、ほかの usecase の組。
 		[{"op": "replace", "path": "/workload/boundary_usecases/audit-evidence-config", "value": {"usecase": "ops-notification", "roles": ["cfg-replication"], "shared_deny": false}}],
+		# Config と GuardDuty の address を入れ替える（key に対応する address だけを受ける）。
+		[
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": audit_gd_boundary_address},
+			{"op": "replace", "path": "/workload/boundaries/audit-evidence-guardduty", "value": audit_cfg_boundary_address},
+			{"op": "add", "path": "/workload/boundary_usecases/audit-evidence-config/shared_deny", "value": false},
+		],
 		# 決定15 の key でも、address がほかの boundary。
 		[
 			{"op": "replace", "path": "/workload/boundaries/audit-evidence-config", "value": boundary_address},
