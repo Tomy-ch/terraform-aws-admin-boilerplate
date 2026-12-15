@@ -1546,7 +1546,7 @@ func Test_query_prefetch(t *testing.T) {
 		}, f.calls)
 	})
 
-	t.Run("起動に失敗した結果は cache に入れず、call が起動し直してエラーを返す", func(t *testing.T) {
+	t.Run("起動か後片付けに失敗した結果も cache に入れ、call は起動し直さずに起動の失敗を返す", func(t *testing.T) {
 		t.Parallel()
 
 		n := 0
@@ -1563,7 +1563,7 @@ func Test_query_prefetch(t *testing.T) {
 		_, _, err := q.object(sim(0)...)
 
 		require.ErrorIs(t, err, errAWSStart)
-		assert.Equal(t, 2, n)
+		assert.Equal(t, 1, n)
 	})
 
 	t.Run("非ゼロの終了は cache に入れ、call は起動し直さずに呼び出しの失敗にする", func(t *testing.T) {

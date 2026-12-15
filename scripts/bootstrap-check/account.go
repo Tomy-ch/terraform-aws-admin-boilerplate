@@ -225,6 +225,9 @@ func (q *query) call(output string, args ...string) (awsResult, error) {
 	q.mu.Lock()
 	r, ok := q.cache[key]
 	q.mu.Unlock()
+	if ok && !started(r) {
+		return awsResult{}, xerrors.Wrap(errAWSStart, r.err.Error())
+	}
 	if ok {
 		return r, nil
 	}
@@ -248,7 +251,7 @@ func (q *query) full(output string, args []string) ([]string, string) {
 	return full, strings.Join(full, "\x00")
 }
 
-// started は、aws が起動して終了したか（終了の失敗を含む）。起動の失敗は cache に入れない。
+// started は、aws が起動して終了したか（終了の失敗を含む）。
 func started(r awsResult) bool {
 	var exitErr *exec.ExitError
 
@@ -256,8 +259,8 @@ func started(r awsResult) bool {
 }
 
 // prefetch は、calls（JSON の応答を読む aws の引数）を、上限 prefetchWorkers の並行で先に起動し、call と同じ鍵で
-// cache に入れる。判定と出力は、その後の call が cache を読んで今までどおりの順で行う。読む動詞でないもの、cache に在る
-// もの、起動に失敗したものは入れない（call が起動し直して、今までどおりに扱う）。
+// cache に入れる。判定と出力は、その後の call が cache を読んで今までどおりの順で行う。起動と後片付けの失敗も入れ、call は
+// その行の順で起動の失敗として返す（起動し直して最初の失敗を隠さない）。読む動詞でないものと cache に在るものは起動しない。
 func (q *query) prefetch(calls [][]string) {
 	if len(calls) == 0 {
 		return
@@ -286,11 +289,10 @@ func (q *query) prefetch(calls [][]string) {
 	for range min(prefetchWorkers, len(keys)) {
 		wg.Go(func() {
 			for key := range work {
-				if r := q.aws(full[key]...); started(r) {
-					q.mu.Lock()
-					q.cache[key] = r
-					q.mu.Unlock()
-				}
+				r := q.aws(full[key]...)
+				q.mu.Lock()
+				q.cache[key] = r
+				q.mu.Unlock()
 			}
 		})
 	}

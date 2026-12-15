@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -1124,6 +1125,23 @@ func Test_runPlanChecks(t *testing.T) {
 		require.ErrorIs(t, err, errMismatch)
 		assert.Len(t, f.calls, 3, "行ごとに1回だけ起動する")
 		assert.Equal(t, "# a: ok 2 件、NG 1 件\nNG  plan: s3:C が implicitDeny（違う判定: s3:C=allowed）\n# 結果: 3 件のうち NG 1 件\n", out.String())
+	})
+
+	t.Run("先に起動した行が起動か後片付けに失敗すれば、起動し直さずにその失敗で止まり、結果の行を出さない", func(t *testing.T) {
+		t.Parallel()
+
+		f := &fakeAWS{t: t, handler: func([]string) (awsResult, bool) {
+			return awsResult{err: errors.New("文書の一時ディレクトリを消せません")}, true
+		}}
+		q := newQuery(f.fn, testRegion)
+		r := sim(allowed, "plan", "arn:1", "s3:A")
+
+		var out bytes.Buffer
+		err := runPlanChecks(q, &out, []planGroup{{heading: "# a", items: []planItem{{check: simCheck(r, testNames("")), row: &r}}}})
+
+		require.ErrorIs(t, err, errAWSStart)
+		assert.Len(t, f.calls, 1)
+		assert.NotContains(t, out.String(), "# 結果")
 	})
 }
 
