@@ -183,7 +183,7 @@ var (
 	projectCall = call{driverB, []string{"project", "-decl", declPath, "-work", work}}
 	applyCall   = call{driverB, slices.Concat([]string{"apply"}, withRegion,
 		[]string{"-fixture", sbDir + "replica", "-lock", lock, "-role-arn", roleARN})}
-	presentCall = call{driverB, slices.Concat([]string{"present"}, withRegion)}
+	presentCall = call{driverB, slices.Concat([]string{"present"}, withRegion, []string{"-resident", resident})}
 	driftCall   = call{driverB, slices.Concat([]string{"drift"}, withRegion, []string{"-fixture", sbDir + "replica", "-role-arn", roleARN})}
 	bwCall      = call{probeB, slices.Concat([]string{"backend-write"}, common, []string{"-fixture", sbDir + "backend-write"})}
 	e2eCall     = call{probeB, slices.Concat([]string{"e2e"}, withRegion)}
@@ -193,7 +193,7 @@ var (
 	emptyVers = call{driverB, slices.Concat([]string{"empty-versions"}, withRegion)}
 	clean     = call{driverB, slices.Concat([]string{"destroy"}, withRegion,
 		[]string{"-fixture", sbDir + "replica", "-role-arn", roleARN, "-expect", "clean"})}
-	residueCall = call{driverB, slices.Concat([]string{"residue"}, withRegion)}
+	residueCall = call{driverB, slices.Concat([]string{"residue"}, withRegion, []string{"-resident", resident})}
 	verdictCall = call{driverB, []string{"verdict", "-decl", declPath, "-work", work}}
 
 	versionsCalls = []call{
@@ -354,11 +354,11 @@ func Test_run(t *testing.T) {
 			{d, []string{"project", "-decl", otherPath, "-work", work}},
 			{d, slices.Concat([]string{"apply"}, c, []string{"-region", region, "-fixture", f + "replica",
 				"-lock", "/repo/usecases/other-uc/reference/.terraform.lock.hcl", "-role-arn", roleARN})},
-			{d, slices.Concat([]string{"present"}, c, []string{"-region", region})},
+			{d, slices.Concat([]string{"present"}, c, []string{"-region", region, "-resident", resident})},
 			{d, slices.Concat([]string{"drift"}, c, []string{"-region", region, "-fixture", f + "replica", "-role-arn", roleARN})},
 			{p, slices.Concat([]string{"check"}, c, []string{"-fixture", f + "probe-fixture", "-resident", resident})},
 			{d, slices.Concat([]string{"destroy"}, c, []string{"-region", region, "-fixture", f + "replica", "-role-arn", roleARN, "-expect", "clean"})},
-			{d, slices.Concat([]string{"residue"}, c, []string{"-region", region})},
+			{d, slices.Concat([]string{"residue"}, c, []string{"-region", region, "-resident", resident})},
 			{d, []string{"verdict", "-decl", otherPath, "-work", work}},
 		}, h.launched())
 	})
@@ -865,6 +865,22 @@ func Test_plan_stepArgs(t *testing.T) {
 	t.Parallel()
 
 	p := testPlan(t)
+
+	t.Run("present と residue には、渡された -resident をそのまま渡す（tabp に固定しない）", func(t *testing.T) {
+		t.Parallel()
+
+		args := slices.Clone(validArgs)
+		args[slices.Index(args, "-resident")+1] = "acme"
+		q, err := prepare(args, newHarness(versionsDecl, versionsSteps).deps())
+		require.NoError(t, err)
+
+		for _, step := range []string{"present", "residue"} {
+			_, got := q.stepArgs(step, thisRun)
+			i := slices.Index(got, "-resident")
+			require.GreaterOrEqual(t, i, 0, step)
+			assert.Equal(t, "acme", got[i+1], step)
+		}
+	})
 
 	t.Run("driver の段は driver を、検証の中身の段は usecase の binary を起動する", func(t *testing.T) {
 		t.Parallel()
