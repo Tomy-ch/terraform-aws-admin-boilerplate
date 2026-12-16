@@ -1876,7 +1876,10 @@
           {"target": "module.audit_evidence.module.config_landing[0].aws_s3_bucket.this", "policy": "module.audit_evidence.module.config_landing[0].aws_s3_bucket_policy.this"},
           {"target": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket.this", "policy": "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_policy.this"},
           {"target": "module.audit_evidence.module.archive_key.aws_kms_key.this", "policy": "module.audit_evidence.module.archive_key.aws_kms_key_policy.this"},
-          {"target": "module.audit_evidence.module.access_log_key.aws_kms_key.this", "policy": "module.audit_evidence.module.access_log_key.aws_kms_key_policy.this"}
+          {"target": "module.audit_evidence.module.access_log_key.aws_kms_key.this", "policy": "module.audit_evidence.module.access_log_key.aws_kms_key_policy.this"},
+          {"target": "module.ops_ledger.module.ledger.aws_s3_bucket.this", "policy": "module.ops_ledger.module.ledger.aws_s3_bucket_policy.this"},
+          {"target": "module.ops_ledger.module.ledger_key.aws_kms_key.this", "policy": "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"},
+          {"target": "module.ops_ledger.module.access_log_key.aws_kms_key.this", "policy": "module.ops_ledger.module.access_log_key.aws_kms_key_policy.this"}
         ]
       },
       "dev-workload": {
