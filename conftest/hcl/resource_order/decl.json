@@ -536,6 +536,12 @@
         "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
       },
       {
+        "module": "modules/kms",
+        "resource": "aws_kms_key.this",
+        "after": "var.create_after",
+        "adr": "usecases/ops-ledger/docs/adr/0201-ledger-key.md"
+      },
+      {
         "module": "usecases/state-backend/internal/plan-output",
         "resource": "aws_s3_bucket.this",
         "after": "var.create_after",
@@ -576,6 +582,14 @@
         "input": "create_after",
         "value": "var.provisioning_grant",
         "adr": "usecases/state-backend/docs/adr/0002-service-state-backend.md"
+      },
+      {
+        "module": "usecases/ops-ledger",
+        "call": "ledger_key",
+        "target": "modules/kms",
+        "input": "create_after",
+        "value": "module.ledger.inputs_id",
+        "adr": "usecases/ops-ledger/docs/adr/0201-ledger-key.md"
       },
       {
         "module": "usecases/state-backend",

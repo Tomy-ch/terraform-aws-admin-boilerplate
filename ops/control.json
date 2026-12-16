@@ -1,0 +1,29 @@
+{
+  "version": 1,
+  "rules": [
+    {
+      "id": "kms-describe-key",
+      "match": ["kms", "describe-key", "--key-id", "*"],
+      "action": "allow",
+      "reason": "鍵の削除の予約と alias の削除の前に、鍵の状態を読む"
+    },
+    {
+      "id": "kms-list-aliases",
+      "match": ["kms", "list-aliases", "--key-id", "*"],
+      "action": "allow",
+      "reason": "鍵の削除の予約の前に、その鍵を指す alias を読む"
+    },
+    {
+      "id": "sns-get-topic-attributes",
+      "match": ["sns", "get-topic-attributes", "--topic-arn", "*"],
+      "action": "allow",
+      "reason": "Topic の削除の前に、Topic の在ることと属性を読む"
+    },
+    {
+      "id": "s3api-list-object-versions",
+      "match": ["s3api", "list-object-versions", "--bucket", "*"],
+      "action": "allow",
+      "reason": "Bucket の後始末の前に、残る版を読む"
+    }
+  ]
+}
