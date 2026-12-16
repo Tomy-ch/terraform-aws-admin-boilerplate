@@ -27,6 +27,9 @@ var (
 		"role tabp-admin-ci-apply-identity がまだ無い",
 		"role tabp-admin-ci-unlock-identity がまだ無い",
 		"role tabp-admin-ci-unlock がまだ無い",
+		"role tabp-admin-ci-ops-plan がまだ無い",
+		"role tabp-admin-ci-ops-apply がまだ無い",
+		"role tabp-admin-ci-ops-verify がまだ無い",
 		"state Bucket に Bucket Policy がまだ無い",
 		"state Bucket に lifecycle がまだ無い",
 		"state の鍵の alias（alias/tabp-admin-tfstate）がまだ無い",
@@ -108,7 +111,7 @@ func stage4Descs(executor string) []string {
 
 const (
 	stage1Count      = 4
-	beforeApplyCount = 35
+	beforeApplyCount = 38
 	stage4Count      = 29
 	stage5Count      = 5
 
@@ -149,7 +152,7 @@ func beforeApplyResponses() map[string]awsResult {
 		jsonKey("cloudformation", "describe-stack-set", "--stack-set-name", "tabp-bootstrap-read"): awsError("StackSetNotFoundException"),
 	}
 
-	for _, role := range []string{"plan", "apply", "apply-identity", "unlock-identity", "unlock"} {
+	for _, role := range []string{"plan", "apply", "apply-identity", "unlock-identity", "unlock", "ops-plan", "ops-apply", "ops-verify"} {
 		r[jsonKey("iam", "get-role", "--role-name", "tabp-admin-ci-"+role)] = awsError("NoSuchEntity")
 	}
 
@@ -757,7 +760,7 @@ func Test_beforeApplySteps(t *testing.T) {
 
 		require.NoError(t, err)
 		assert.Len(t, steps, beforeApplyCount)
-		assert.Equal(t, append(okLines(beforeApplyDescs), "# 結果: 35 件のうち NG 0 件"), lines)
+		assert.Equal(t, append(okLines(beforeApplyDescs), "# 結果: 38 件のうち NG 0 件"), lines)
 	})
 
 	for name, tc := range map[string]struct {
@@ -772,6 +775,8 @@ func Test_beforeApplySteps(t *testing.T) {
 		"OIDC provider の Arn が文字列でない": {jsonKey("iam", "list-open-id-connect-providers"), okResult(`{"OpenIDConnectProviderList":[{"Arn":1}]}`), "NG  " + beforeApplyDescs[0]},
 		"role が在る": {jsonKey("iam", "get-role", "--role-name", "tabp-admin-ci-apply"), okResult(`{"Role":{}}`),
 			"NG  role tabp-admin-ci-apply がまだ無い（エラーが返らなかった）"},
+		"ops-migrate の role が在る": {jsonKey("iam", "get-role", "--role-name", "tabp-admin-ci-ops-apply"), okResult(`{"Role":{}}`),
+			"NG  role tabp-admin-ci-ops-apply がまだ無い（エラーが返らなかった）"},
 		"role の読み取りが拒否": {jsonKey("iam", "get-role", "--role-name", "tabp-admin-ci-plan"), awsError("AccessDenied"),
 			"NG  role tabp-admin-ci-plan がまだ無い（NoSuchEntity ではないエラー: AccessDenied）"},
 		"Bucket Policy が在る": {s3Key("get-bucket-policy", testBucket), okResult(`{"Policy":"{}"}`),
@@ -811,7 +816,7 @@ func Test_beforeApplySteps(t *testing.T) {
 
 			require.ErrorIs(t, err, errMismatch)
 			assert.Contains(t, lines, tc.line)
-			assert.Equal(t, "# 結果: 35 件のうち NG 1 件", lines[len(lines)-1])
+			assert.Equal(t, "# 結果: 38 件のうち NG 1 件", lines[len(lines)-1])
 		})
 	}
 
