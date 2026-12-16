@@ -283,16 +283,18 @@ func Test_runPlan(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		w.write(t, "control.json", strings.Replace(testControl, `"match":["sns","delete-topic","--topic-arn","*"]`, `"match":["sns","delete-topic","--topic-arn","`+testTopic+`"]`, 1))
-		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:`+testRegion+`:${account_id}:t"]]}`)
-		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()))
+		w.write(t, "control.json", strings.ReplaceAll(testControl, `"--topic-arn","*"]`, `"--topic-arn","`+testTopic+`"]`))
+		raw := `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:` + testRegion + `:${account_id}:t"]]}`
+		w.write(t, "ops/migration.json", raw)
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), "読み取りと書き込みのルールは置き換えの後の ARN の literal だけを許す")
 		m := w.manifest(t)
+		assert.Equal(t, "sha256:"+digestOf([]byte(raw)), m.MigrationBlob, "blob の digest は置き換えの前の元のファイル")
 		assert.Equal(t, []string{"sns", "delete-topic", "--topic-arn", testTopic}, m.Lines[0].Argv)
 		assert.Equal(t, []string{"sns", "get-topic-attributes", "--topic-arn", testTopic}, m.Lines[0].Preconditions[0].Argv)
 		assert.Equal(t, "del-topic", m.Lines[0].Rule, "照合は置き換えの後の argv に当てる")
 	})
 
-	t.Run("置き換えの account は、STS が返した plan の session の ARN の account で、ほかの値にならない", func(t *testing.T) {
+	t.Run("plan の session の account を変えると、manifest の account と置き換えた ARN がともに変わる", func(t *testing.T) {
 		t.Parallel()
 
 		const other = "222233334444"
@@ -327,10 +329,24 @@ func Test_runPlan(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","file://${account_id}"]]}`)
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","x${account_id}://t"]]}`)
 		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errBuiltin)
 		assert.Empty(t, w.ledger.keys())
 	})
+
+	for name, line := range map[string]string{
+		"option の名前の $": `["sns","delete-topic","--${account_id}","t"]`,
+		"値の印の外の $":      `["sns","delete-topic","--topic-arn","$HOME"]`,
+	} {
+		t.Run(name+"を持つ行は、manifest を置かずに errMigration", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[`+line+`]}`)
+			require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errMigration)
+			assert.Empty(t, w.ledger.keys())
+		})
+	}
 
 	t.Run("同じ実行 ID の manifest が既に在れば errRecordExists で、上書きしない", func(t *testing.T) {
 		t.Parallel()

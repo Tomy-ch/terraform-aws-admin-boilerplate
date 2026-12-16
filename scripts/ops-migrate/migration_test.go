@@ -143,6 +143,7 @@ func Test_substituteAccount(t *testing.T) {
 		"印の前の余分な $":          {[]string{"sns", "delete-topic", "--topic-arn", "$${account_id}"}, account},
 		"閉じない印":              {[]string{"sns", "delete-topic", "--topic-arn", "${account_id"}, account},
 		"12桁でない account":     {[]string{"sns", "delete-topic", "--topic-arn", "t"}, "11112222333"},
+		"13桁の account":       {[]string{"sns", "delete-topic", "--topic-arn", "t"}, "1111222233334"},
 		"数字でない account":      {[]string{"sns", "delete-topic", "--topic-arn", "t"}, "11112222333x"},
 		"空の account":         {[]string{"sns", "delete-topic", "--topic-arn", "t"}, ""},
 	} {
