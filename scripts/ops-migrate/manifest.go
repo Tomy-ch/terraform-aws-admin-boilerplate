@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"strings"
 
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -136,7 +135,7 @@ func loadManifest(body []byte, key, env, executionID string) (manifest, error) {
 	if err := checkManifestKey(m, key, env, executionID); err != nil {
 		return manifest{}, err
 	}
-	if _, err := parseRegions(strings.Join(m.Regions, ","), m.Region); err != nil {
+	if err := checkRegionList(m.Regions, m.Region); err != nil {
 		return manifest{}, xerrors.Wrap(errManifest, "manifest のリージョンの集合が、region を含む重複の無いリージョンの並びではありません")
 	}
 

@@ -185,6 +185,16 @@ func checkOpsApprove(file string, job workflow.Job, envs environments, w workflo
 	if hasTokenLine(job) {
 		findings = append(findings, finding(at, "environment %s の job に id-token を置かないでください。approve の行の再確認は資格情報を持ちません", env))
 	}
+	switch values, pat, ok := permissionsBlock(job.Lines, "    "); {
+	case !ok || unreadable(values):
+		findings = append(findings, finding(job.Number, "environment %s の job の permissions を contents: read の1行で書いてください。workflow の permissions を引き継がせません", env))
+	default:
+		for _, v := range values {
+			if v != "contents: read" && !idToken.MatchString(v) {
+				findings = append(findings, finding(pat, "environment %s の job の permissions は contents: read だけにしてください（%s）", env, v))
+			}
+		}
+	}
 	if jobEntryLines(job) > 0 {
 		findings = append(findings, finding(at, "environment %s の job で CI の入口を走らせないでください", env))
 	}
@@ -197,15 +207,22 @@ func checkOpsApprove(file string, job workflow.Job, envs environments, w workflo
 	return findings
 }
 
-// checkOpsWorkflow は、ops の job を持つ workflow が、1つの env の ops の入口と再確認だけを持つことを検査します。
-// 別の env や別の種別の入口を混ぜると、environment の承認者と起動の制限が workflow ごとに決まらなくなる。
+// opsRoleNames は、ops の workflow がちょうど1つずつ持つ job の役割の名前（種別の順と再確認）。
+var opsRoleNames = map[string]string{cientry.OpsPlan: "plan", cientry.OpsApply: "apply", cientry.OpsVerify: "verify", opsApproveSuffix: "approve"}
+
+// checkOpsWorkflow は、ops の job を持つ workflow が、1つの env の ops の入口と再確認だけを持ち、plan・approve・
+// apply・verify の job をちょうど1つずつ持つことを検査します。別の env や別の種別の入口を混ぜると、environment の
+// 承認者と起動の制限が workflow ごとに決まらなくなる。役割の欠けた workflow は、その mode を黙って何もせずに通す。
+// ops の job か ops の environment を使う job を1つでも持つ workflow を、ops の workflow とする。
 func checkOpsWorkflow(file string, jobs []workflow.Job) []lintreport.Finding {
 	envs := map[string]int{}
 	ops := false
+	roles := map[string]int{}
 	var findings []lintreport.Finding
 	for _, job := range jobs {
 		if kind := opsKindOf(job); kind != "" {
 			ops = true
+			roles[kind]++
 			for _, l := range kindEntries(job, kind) {
 				envs[entryRuns[kind].FindStringSubmatch(l.Text)[1]] = l.Number
 			}
@@ -213,12 +230,21 @@ func checkOpsWorkflow(file string, jobs []workflow.Job) []lintreport.Finding {
 		if name, _ := environment(job); name != "" {
 			if env, ok := opsApproveEnv(name); ok {
 				ops = true
+				roles[opsApproveSuffix]++
 				envs[env] = job.Number
+			}
+			if _, role, ok := cientry.SplitEnvironment(name); ok && slices.Contains(cientry.OpsRoles(), role) {
+				ops = true
 			}
 		}
 	}
 	if !ops {
 		return nil
+	}
+	for _, key := range []string{cientry.OpsPlan, opsApproveSuffix, cientry.OpsApply, cientry.OpsVerify} {
+		if n := roles[key]; n != 1 {
+			findings = append(findings, lintreport.Finding{File: file, Line: 1, Message: fmt.Sprintf("ops の workflow は plan・approve・apply・verify の job をちょうど1つずつ持ってください（%s の job が %d 件）", opsRoleNames[key], n)})
+		}
 	}
 	for _, job := range jobs {
 		for _, l := range job.Lines {

@@ -191,7 +191,8 @@ func collectEvents(ctx context.Context, d deps, a audit, sessions []trailSession
 }
 
 // lookupSession は、region で session の窓（開始を秒へ切り下げ、終わりを秒へ切り上げる）の event を引き、照合の形に
-// します。機構の記録に伴う KMS の event は、budget の上限まで除く。
+// します。機構の記録に伴う KMS の event は、budget の上限まで除く。除く枠を使えるのは session の窓（sessionOf）の中の
+// event だけで、問い合わせの終わりの切り上げで入った窓の外の event は除かずに返す（照合が窓の外として外す）。
 func lookupSession(ctx context.Context, d deps, trail trailAPI, p *pacer, sess trailSession, region string, scope ledgerScope, budget ledgerBudget) ([]trailEvent, error) {
 	raw, err := lookupEvents(ctx, d, trail, p, sess.AccessKeyID, sess.Start.Truncate(time.Second), ceilSecond(windowEnd(sess)))
 	if err != nil {
@@ -199,7 +200,11 @@ func lookupSession(ctx context.Context, d deps, trail trailAPI, p *pacer, sess t
 	}
 	var events []trailEvent
 	for _, e := range raw {
-		ev, keep, err := trailEventOf(e, region, scope, budget)
+		b := budget
+		if _, in := sessionOf([]trailSession{sess}, trailEvent{AccessKeyID: sess.AccessKeyID, Time: aws.ToTime(e.EventTime)}); !in {
+			b = nil
+		}
+		ev, keep, err := trailEventOf(e, region, scope, b)
 		if err != nil {
 			return nil, err
 		}
@@ -244,16 +249,26 @@ func verdictOf(res verifyResult, planPending bool) error {
 
 func parseRegions(s, manifestRegion string) ([]string, error) {
 	regions := strings.Split(s, ",")
-	for i, r := range regions {
-		if !regionFlagPattern.MatchString(r) || slices.Contains(regions[:i], r) {
-			return nil, xerrors.Wrap(errUsage, "-regions の形が誤っているか重複しています")
-		}
-	}
-	if !slices.Contains(regions, manifestRegion) {
-		return nil, xerrors.Wrap(errUsage, "-regions が manifest の region を含みません")
+	if err := checkRegionList(regions, manifestRegion); err != nil {
+		return nil, err
 	}
 
 	return regions, nil
+}
+
+// checkRegionList は、regions の各要素がリージョンの形で、重複せず、manifestRegion を含むことを確かめます。要素を
+// 結ばずに1つずつ見るので、カンマを含む要素は形の誤りです。違えば errUsage です。
+func checkRegionList(regions []string, manifestRegion string) error {
+	for i, r := range regions {
+		if !regionFlagPattern.MatchString(r) || slices.Contains(regions[:i], r) {
+			return xerrors.Wrap(errUsage, "-regions の形が誤っているか重複しています")
+		}
+	}
+	if !slices.Contains(regions, manifestRegion) {
+		return xerrors.Wrap(errUsage, "-regions が manifest の region を含みません")
+	}
+
+	return nil
 }
 
 // checkEventIDs は、同じ EventID の event が同じ中身であることを確かめます。違えば、どちらを照らすか決められないので
@@ -492,7 +507,11 @@ type ledgerUse struct {
 type ledgerBudget map[ledgerUse]string
 
 // take は、単位 u の event eventID を除いてよいかを返します。単位の最初の event と、それと同じ EventID の event だけが真です。
+// nil の budget（窓の外の event）は何も除かない。
 func (b ledgerBudget) take(u ledgerUse, eventID string) bool {
+	if b == nil {
+		return false
+	}
 	if id, ok := b[u]; ok {
 		return id == eventID
 	}

@@ -416,6 +416,22 @@ func Test_checkOpsApprove(t *testing.T) {
 			t.Parallel()
 			assert.Contains(t, messages(approve(t, opsWorkflow, environments{names: []string{"x"}})), "sandbox-ops-approve が environments.json にありません")
 		})
+
+		t.Run("contents: read のほかの権限を落とす", func(t *testing.T) {
+			t.Parallel()
+			for _, add := range []string{"actions: read", "actions: write", "pull-requests: write"} {
+				src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
+					"    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n      "+add+"\n")
+				assert.Contains(t, messages(approve(t, src, opsEnvs)), "permissions は contents: read だけにしてください（"+add+"）", add)
+			}
+		})
+
+		t.Run("job の permissions が無ければ落とす", func(t *testing.T) {
+			t.Parallel()
+			src := replaced(t, opsWorkflow, "    environment: sandbox-ops-approve\n    permissions:\n      contents: read\n",
+				"    environment: sandbox-ops-approve\n")
+			assert.Contains(t, messages(approve(t, src, opsEnvs)), "job の permissions を contents: read の1行で書いてください")
+		})
 	})
 }
 
@@ -459,6 +475,32 @@ func Test_checkOpsWorkflow(t *testing.T) {
 			t.Parallel()
 			src := replaced(t, opsWorkflow, "      - run: make -k infra-code-gate RUNNER_MODE=host", "      - run: make ci-unlock-sandbox-workload RUNNER_MODE=host")
 			assert.Contains(t, messages(jobsOf(src)), "job gate: ops の job を持つ workflow に、ほかの種別の CI の入口を置かないでください")
+		})
+
+		removals := map[string]struct{ from, to, want string }{
+			"plan の入口と id-token": {"      id-token: write\n    steps:\n      - uses: actions/checkout@0000000000000000000000000000000000000000\n        with:\n          persist-credentials: false\n      - uses: ./.github/actions/setup-mise\n        with:\n          tools: go\n      - name: Plan\n        env:\n          CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}\n          CI_OPS_MIGRATION: ${{ inputs.migration }}\n        run: make ci-opsplan-sandbox RUNNER_MODE=host\n",
+				"    steps:\n      - run: echo x\n", "plan の job"},
+			"verify の入口と id-token": {"      id-token: write\n    steps:\n      - name: Verify\n        env:\n          CI_OPS_LEDGER_KEY_ARN: ${{ secrets.OPS_LEDGER_KEY_ARN }}\n        run: make ci-opsverify-sandbox RUNNER_MODE=host\n",
+				"    steps:\n      - run: echo x\n", "verify の job"},
+			"apply の job":   {"  apply:\n", "  applyx:\n", ""},
+			"approve の job": {"    environment: sandbox-ops-approve\n", "", "approve の job"},
+		}
+		for name, c := range removals {
+			t.Run(name+"を取り除けば落とす", func(t *testing.T) {
+				t.Parallel()
+				src := replaced(t, opsWorkflow, c.from, c.to)
+				if c.want == "" {
+					src = strings.Replace(src, "make ci-opsapply-sandbox RUNNER_MODE=host", "echo x", 1)
+					c.want = "apply の job"
+				}
+				assert.Contains(t, messages(jobsOf(src)), "ops の workflow は plan・approve・apply・verify の job をちょうど1つずつ持ってください（"+c.want+" が 0 件）")
+			})
+		}
+
+		t.Run("同じ役割の job が2つなら落とす", func(t *testing.T) {
+			t.Parallel()
+			src := opsWorkflow + "  verify2:\n    needs: gate\n    runs-on: ubuntu-24.04\n    environment: sandbox-ops-verify\n    permissions:\n      contents: read\n      id-token: write\n    steps:\n      - run: make ci-opsverify-sandbox RUNNER_MODE=host\n"
+			assert.Contains(t, messages(jobsOf(src)), "（verify の job が 2 件）")
 		})
 	})
 }

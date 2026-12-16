@@ -383,18 +383,20 @@ jobs:
           DIGEST: ${{ inputs.digest }}
           VERSION_ID: ${{ inputs.version_id }}
           LINE_DIGESTS: ${{ inputs.line_digests }}
+        # 形は apply が照らす題の形（scripts/ops-migrate の版 ID の形と、行の digest を1つの空白で区切った重複の無い並び）に揃える。
         run: |
-          hex='^[0-9a-f]{64}$'
-          [[ $EXECUTION_ID =~ ^gh-[1-9][0-9]*-[1-9][0-9]*$ && $DIGEST =~ $hex && $VERSION_ID =~ ^[^[:space:]]+$ ]] || {
+          hex='[0-9a-f]{64}'
+          [[ $EXECUTION_ID =~ ^gh-[1-9][0-9]*-[1-9][0-9]*$ && $DIGEST =~ ^${hex}$ && $VERSION_ID =~ ^[A-Za-z0-9._-]{1,1000}$ ]] || {
             echo "::error::execution_id・digest・version_id は plan の出力の形で渡してください"
             exit 1
           }
+          [[ $LINE_DIGESTS =~ ^${hex}( ${hex})*$ ]] || {
+            echo "::error::line_digests は plan の出力の approve_line_digests を、そのまま1行で渡してください"
+            exit 1
+          }
           read -r -a lines <<< "$LINE_DIGESTS"
-          [ "${#lines[@]}" -gt 0 ] || { echo "::error::line_digests に approve の行の digest を渡してください"; exit 1; }
-          for d in "${lines[@]}"; do
-            [[ $d =~ $hex ]] || { echo "::error::line_digests は64桁の16進の digest を空白で区切って渡してください"; exit 1; }
-          done
-          echo "ops-approve sandbox $EXECUTION_ID $DIGEST $VERSION_ID ${lines[*]}" | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$(printf '%s\n' "${lines[@]}" | sort -u | wc -l)" -eq "${#lines[@]}" ] || { echo "::error::line_digests に同じ digest が2回あります"; exit 1; }
+          echo "ops-approve sandbox $EXECUTION_ID $DIGEST $VERSION_ID $LINE_DIGESTS" | tee -a "$GITHUB_STEP_SUMMARY"
 
   # re-run は ops-migrate が拒む。再開は新しい dispatch で行う（README.md の「ops-migrate の job」）。
   apply:

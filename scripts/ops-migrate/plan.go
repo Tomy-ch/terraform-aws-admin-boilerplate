@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"os"
 	"path"
 	"path/filepath"
 	"regexp"
@@ -227,7 +228,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err != nil {
 		return err
 	}
-	src, err := readFile(filepath.Join(workdir, f.Migration))
+	src, err := readMigration(workdir, f.Migration)
 	if err != nil {
 		return xerrors.Wrapf(err, "%s", f.Migration)
 	}
@@ -289,10 +290,42 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	return nil
 }
 
+// migrationDir は、移行のファイルを置く、リポジトリの直下の directory です。
+const migrationDir = "ops"
+
 // validMigrationPath は、移行のファイルの path が、`ops/` の下の、正規化した（path.Clean が変えない）相対 path で、
 // 制御ファイル（control）でないかを返します。絶対 path・`..`・`ops/` そのものは当たらない。
 func validMigrationPath(p, control string) bool {
-	return strings.HasPrefix(p, "ops/") && path.Clean(p) == p && p != path.Clean(control)
+	return strings.HasPrefix(p, migrationDir+"/") && path.Clean(p) == p && p != path.Clean(control)
+}
+
+// readMigration は、移行のファイル p（validMigrationPath を通った `ops/` の下の相対 path）を、workdir の `ops` を root に
+// 開いて読みます。`ops` が symlink か directory でなければ読まず、`ops` の下の symlink は `ops` の外へ出れば読まない。
+// 読めなければ errRead です。
+func readMigration(workdir, p string) ([]byte, error) {
+	root, err := os.OpenRoot(workdir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(migrationDir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	if !info.IsDir() {
+		return nil, xerrors.Wrapf(errRead, "%s が directory ではないか symlink です", migrationDir)
+	}
+	ops, err := root.OpenRoot(migrationDir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	defer func() { _ = ops.Close() }()
+	src, err := ops.ReadFile(strings.TrimPrefix(p, migrationDir+"/"))
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+
+	return src, nil
 }
 
 func printSummaries(out io.Writer, lines []manifestLine) error {

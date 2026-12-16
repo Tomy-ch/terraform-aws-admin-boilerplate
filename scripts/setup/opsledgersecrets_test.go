@@ -230,7 +230,7 @@ func Test_setOpsLedgerSecrets(t *testing.T) {
 			o.sleep = func(time.Duration) {}
 			term, _ := tty("tabp\n")
 			err := setOpsLedgerSecrets(o, testClient(oslAWS(t, oslEnabled())), term, g.fn())
-			require.Error(t, err)
+			require.ErrorIs(t, err, errAWSResponse)
 			assert.Contains(t, err.Error(), "置いた後に dev-ops-plan の OPS_LEDGER_BUCKET の更新を読めません")
 		})
 	})

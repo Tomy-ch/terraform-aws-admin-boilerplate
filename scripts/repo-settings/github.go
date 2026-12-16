@@ -245,10 +245,10 @@ func fetchEnvironments(ctx context.Context, c githubClient, repo string) (map[st
 		} `json:"reviewer"`
 	}
 	type rule struct {
-		Type              string     `json:"type"`
-		WaitTimer         int        `json:"wait_timer"`
-		Reviewers         []reviewer `json:"reviewers"`
-		PreventSelfReview *bool      `json:"prevent_self_review"`
+		Type              string      `json:"type"`
+		WaitTimer         int         `json:"wait_timer"`
+		Reviewers         *[]reviewer `json:"reviewers"`
+		PreventSelfReview *bool       `json:"prevent_self_review"`
 	}
 	type env struct {
 		Name            string        `json:"name"`
@@ -287,7 +287,13 @@ func fetchEnvironments(ctx context.Context, c githubClient, repo string) (map[st
 		for _, r := range rules {
 			switch r.Type {
 			case "required_reviewers":
-				for _, rv := range r.Reviewers {
+				le.ReviewerRule = true
+				if r.Reviewers == nil {
+					le.ReviewersMissing = true
+					le.PreventSelfReview = r.PreventSelfReview
+					continue
+				}
+				for _, rv := range *r.Reviewers {
 					lr := liveReviewer{Type: rv.Type}
 					if rv.Reviewer != nil {
 						lr.ID = rv.Reviewer.ID

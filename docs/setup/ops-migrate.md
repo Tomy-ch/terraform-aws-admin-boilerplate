@@ -22,9 +22,9 @@ Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of
 
 ## 2. 設定完了後の状態
 
-- GitHub の environment `<env>-ops-plan`・`-ops-apply`・`-ops-approve`・`-ops-verify` が7つの env に在り、`-ops-apply` と `-ops-approve` の承認者がリポジトリの所有者1人である。`make repo-settings-drift` のずれが0件である
+- GitHub の environment `<env>-ops-plan`・`-ops-apply`・`-ops-approve`・`-ops-verify` が7つの env に在り、`-ops-apply` と `-ops-approve` の承認者がリポジトリの所有者1人である。`make repo-settings-drift` の、ADR-0603 決定7 の例外（承認者数の要件）の外のずれが0件である
 - sandbox の ops の environment に、secret `AWS_ACCOUNT_ID`・`OPS_LEDGER_BUCKET`（plan・apply・照合）と `OPS_LEDGER_KEY_ARN`（照合）が在る
-- sandbox で、読み取りだけの移行のファイルの plan・apply・verify が通り、3.4 の5つの性質を確かめている
+- sandbox で、`approve` の行を1つ以上持つ受け入れの移行のファイルの plan・approve・apply・verify が通り、3.4 の5つの性質を確かめている
 
 ## 3. 手順
 
@@ -40,11 +40,13 @@ Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of
 
    承認者の記号 `repository-owner` は、リポジトリの所有者の ID に解いて置く。所有者が個人のアカウントでなければ止まる。
 
-2. 突き合わせる。ずれが0件でなければ、merge しない
+2. 突き合わせる。出力の「ADR-0603 決定7 の例外（承認者数の要件）に当たるずれ」の外のずれが0件で、ops の environment の行が1件も無いことを確かめる。そうでなければ merge しない
 
    ```sh
    make repo-settings-drift
    ```
+
+   実態の承認者数だけを下げているリポジトリ（[`.github/settings/README.md`](../../.github/settings/README.md) の「実態の承認者数だけを下げる」）では、例外もずれに数えて失敗で終わるので、終了コードではなく、例外の外のずれで判断する。
 
 ### 3.2 secret を置く
 
@@ -69,7 +71,19 @@ Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of
 
 ### 3.4 sandbox で最初の plan から照合までを通す
 
-移行のファイル（`ops/` の下の JSON。制御ファイル `ops/control.json` を除く）は所有者が選ぶ。
+受け入れの移行のファイル（`ops/` の下の JSON。制御ファイル `ops/control.json` を除く）は、次を満たすものにする。
+
+- `approve` の行を1つ以上持つ。中身と、それに当たる `ops/control.json` の `approve` のルールは所有者が決める。移行のファイルは0行を受けず、行は書き込みの操作に限るので、読み取りだけでは受け入れを通せない。`approve` の行が無ければ、再確認の run の承認を読む確かめ（下の 5）も行えない
+- 行の操作は、ops-migrate の型付きの操作の表（`scripts/ops-migrate/op.go`）に在るものに限る
+- その書き込みの権限（sandbox の ops-apply の role の inline policy の Action と対象）は、この段では無い。[deployment-identity/ADR-0201](../../usecases/deployment-identity/docs/adr/0201-enumerated-permissions.md) 決定27 のとおり、その移行のファイルを足す変更が、権限も足す。受け入れの Pull Request は、移行のファイルと、`ops/control.json` のルールと、その権限を一緒に持つ
+
+例（表に在る型だけを使う）:
+
+1. 所有者が、ops-migrate の外（break-glass の role など）で、使い捨ての SNS の Topic `<project>-sandbox-ops-accept-<日付>` を先に作る。名前は、Terraform が持つどの名前とも重ならないものにする。どの usecase の名前の接頭辞（例: `<project>-sandbox-ops-notification`）とも、どちら向きにも前方一致させない。削除の権限は Topic の完全な ARN に限るので権限は広がらないが、名前の取り違えで Terraform の資源を消すことを防ぐ
+2. 受け入れの移行のファイルは、`sns delete-topic --topic-arn <その Topic の ARN>` の1行を持ち、その行が `ops/control.json` の `approve` のルールに当たる
+3. 受け入れの Pull Request が、sandbox の ops-apply の role に、その Topic の ARN ちょうどへの `sns:DeleteTopic` を足し、`ops/control.json` に、その `approve` のルールを足す
+
+apply か verify が落ちて Topic が残ったときは、所有者が break-glass の role で消すか、次の移行のファイルで消す。どちらにするかは所有者が決める。
 
 1. plan を起動する
 

@@ -151,8 +151,10 @@ type readRecord struct {
 }
 
 // readResultRecord は、読み取りの意図の後の記録です。応答を得た読み取りは RequestID を持ち、エラー応答ならそれに加えて
-// ErrorCode を持つ。送る直前の照らし直しで送らなかった読み取りは NotSent（expired か denied）を持つ。どちらでもない
-// 読み取り（要求 ID のある応答を得られなかった）は記録しない。
+// ErrorCode を持つ。ただし、対象の無いことを AWS が 4xx の code で返した応答（notFound。KMS の NotFoundException、SNS の
+// NotFound）は、対象の無いことの正常な観測として扱い、RequestID だけを持つ（ErrorCode を置かない）。送る直前の照らし直しで
+// 送らなかった読み取りは NotSent（expired か denied）を持つ。どちらでもない読み取り（要求 ID のある応答を得られなかった）は
+// 記録しない。
 type readResultRecord struct {
 	Attempt   int    `json:"attempt"`
 	Line      int    `json:"line"`

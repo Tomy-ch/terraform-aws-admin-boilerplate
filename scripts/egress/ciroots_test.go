@@ -231,6 +231,16 @@ func Test_ranRoots(t *testing.T) {
 			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {}}, got)
 		})
 
+		t.Run("root に触れない入口の名前を run: の外に書くだけのジョブは、空の root の集合で返さない", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, ".github/workflows/a.yaml", workflowHead+"  one:\n    steps:\n      - name: Show\n        env:\n          TARGET: ci-opsplan-t\n        run: echo \"$TARGET\"\n"+
+				"  two:\n    steps:\n      - name: Show\n        run: echo make ci-opsplan-t\n")
+			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
+			require.NoError(t, err)
+			assert.Empty(t, got)
+		})
+
 		t.Run("root に触れない入口と触れる入口を呼ぶジョブは、触れる root だけを返す", func(t *testing.T) {
 			t.Parallel()
 			repo := t.TempDir()

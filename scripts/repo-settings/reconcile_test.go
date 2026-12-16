@@ -705,6 +705,9 @@ func Test_diffReviewers(t *testing.T) {
 		{"prevent_self_review が真ならずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner)}, PreventSelfReview: boolPtr(true)}, owner, []string{"起動した本人の承認を禁じています"}},
 		{"prevent_self_review が応答に無ければずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner)}}, owner, []string{"prevent_self_review が応答にありません"}},
 		{"protection_rules を観測していなければ、承認者は別のずれに任せる", true, liveEnv{RulesMissing: true}, owner, nil},
+		{"宣言しない environment に、承認者を読めない承認者の規則が在ればずれとする", false, liveEnv{ReviewerRule: true, ReviewersMissing: true}, owner, []string{"承認者の規則があります（承認者を応答から読めません）"}},
+		{"宣言しない environment に、承認者の無い承認者の規則が在ればずれとする", false, liveEnv{ReviewerRule: true}, owner, []string{"承認者の規則があります"}},
+		{"承認者の規則の承認者を読めなければずれとする", true, liveEnv{ReviewerRule: true, ReviewersMissing: true, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者を応答から読めません"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

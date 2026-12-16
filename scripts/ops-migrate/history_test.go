@@ -1020,11 +1020,12 @@ func Test_lineRecords_answeredRead(t *testing.T) {
 		r    lineRecords
 		want bool
 	}{
-		"成功の応答の要求 ID": {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "r"}}, true},
-		"エラー応答の要求 ID": {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "r", ErrorCode: "AccessDeniedException"}}, false},
-		"送らなかった":      {lineRecords{reads: read, hasRR: true, rr: readResultRecord{NotSent: "denied"}}, false},
-		"結果の記録が無い":    {lineRecords{reads: read}, false},
-		"読み取りの意図が無い":  {lineRecords{hasRR: true, rr: readResultRecord{RequestID: "r"}}, false},
+		"成功の応答の要求 ID":          {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "r"}}, true},
+		"エラー応答の要求 ID":          {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "r", ErrorCode: "AccessDeniedException"}}, false},
+		"対象の無いことを正常に観測した要求 ID": {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "rN"}}, true},
+		"送らなかった":               {lineRecords{reads: read, hasRR: true, rr: readResultRecord{NotSent: "denied"}}, false},
+		"結果の記録が無い":             {lineRecords{reads: read}, false},
+		"読み取りの意図が無い":           {lineRecords{hasRR: true, rr: readResultRecord{RequestID: "r"}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

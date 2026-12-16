@@ -470,6 +470,31 @@ func Test_parseRegions(t *testing.T) {
 	}
 }
 
+func Test_checkRegionList(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest の region を含む、重複の無いリージョンの並びは通す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkRegionList([]string{"us-east-1", testRegion}, testRegion))
+	})
+
+	for name, regions := range map[string][]string{
+		"空":                     {},
+		"カンマで2つを1要素に持つ":         {testRegion + ",us-east-1"},
+		"region とカンマの要素を持つ":     {testRegion, "us-east-1,eu-west-1"},
+		"空の要素":                  {testRegion, ""},
+		"重複":                    {testRegion, testRegion},
+		"manifest の region が無い": {"us-east-1"},
+	} {
+		t.Run(name+"は errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkRegionList(regions, testRegion), errUsage)
+		})
+	}
+}
+
 func Test_verifyInputOf(t *testing.T) {
 	t.Parallel()
 
@@ -1017,6 +1042,28 @@ func Test_lookupSession(t *testing.T) {
 		assert.Empty(t, got[0].Argv, "argv を組めないので、承認行の無い要求になる")
 	})
 
+	for name, outFirst := range map[string]bool{"窓の外の event が先": true, "窓の内の event が先": false} {
+		t.Run("問い合わせの切り上げで入った窓の外の event は除く枠を使わない（"+name+"）", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			object := "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x"
+			in := s3KMSEvent("in", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object)
+			out := s3KMSEvent("out", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object)
+			out.EventTime = aws.Time(testNow.Add(time.Second))
+			page := []cttypes.Event{in, out}
+			if outFirst {
+				page = []cttypes.Event{out, in}
+			}
+			w.trail.pages["AK"] = [][]cttypes.Event{page}
+			got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow.Add(500 * time.Millisecond)},
+				testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "out", got[0].EventID)
+		})
+	}
+
 	t.Run("壊れた event は errTrail", func(t *testing.T) {
 		t.Parallel()
 
@@ -1196,6 +1243,13 @@ func Test_ledgerBudget_take(t *testing.T) {
 		assert.True(t, b.take(ledgerUse{AccessKeyID: "AK", EventName: "GenerateDataKey", Object: "o"}, "e3"))
 		assert.True(t, b.take(ledgerUse{AccessKeyID: "AK", EventName: "Decrypt", Object: "p"}, "e4"))
 		assert.True(t, b.take(ledgerUse{AccessKeyID: "AK2", EventName: "Decrypt", Object: "o"}, "e5"))
+	})
+
+	t.Run("nil の budget は何も除かない", func(t *testing.T) {
+		t.Parallel()
+
+		var b ledgerBudget
+		assert.False(t, b.take(ledgerUse{AccessKeyID: "AK", EventName: "Decrypt", Object: "o"}, "e1"))
 	})
 }
 

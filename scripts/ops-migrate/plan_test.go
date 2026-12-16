@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -365,6 +367,25 @@ func Test_runPlan(t *testing.T) {
 		require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errRead)
 	})
 
+	for name, link := range map[string]string{"ops/ の下の中間の directory": "ops/sub", "ops そのもの": "ops"} {
+		t.Run(name+"が外を指す symlink なら、外のファイルを読まずに errRead", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			outside := t.TempDir()
+			require.NoError(t, os.WriteFile(filepath.Join(outside, "migration.json"), []byte(testMigration), 0o600))
+			if link == "ops" {
+				require.NoError(t, os.Rename(filepath.Join(w.dir, "ops"), filepath.Join(w.dir, "ops-moved")))
+			}
+			require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(w.dir, link)), 0o700))
+			require.NoError(t, os.Symlink(outside, filepath.Join(w.dir, link)))
+			f := w.planFlags()
+			f.Migration = link + "/migration.json"
+			require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errRead)
+			assert.Empty(t, w.ledger.keys())
+		})
+	}
+
 	t.Run("role を引き受けられなければ errAssume で、何も置かない", func(t *testing.T) {
 		t.Parallel()
 
@@ -682,4 +703,66 @@ func Test_validMigrationPath(t *testing.T) {
 			assert.Equal(t, c.want, validMigrationPath(c.path, "ops/control.json"))
 		})
 	}
+}
+
+func Test_readMigration(t *testing.T) {
+	t.Parallel()
+
+	write := func(t *testing.T, dir, name string) {
+		t.Helper()
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o700))
+		require.NoError(t, os.WriteFile(filepath.Join(dir, name), []byte("m"), 0o600))
+	}
+
+	t.Run("ops の下のファイルと、ops の中を指す symlink を読む", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		write(t, dir, "ops/a/m.json")
+		require.NoError(t, os.Symlink("a", filepath.Join(dir, "ops", "b")))
+		for _, p := range []string{"ops/a/m.json", "ops/b/m.json"} {
+			got, err := readMigration(dir, p)
+			require.NoError(t, err, p)
+			assert.Equal(t, "m", string(got))
+		}
+	})
+
+	t.Run("ops の外を指す中間の symlink は errRead", func(t *testing.T) {
+		t.Parallel()
+
+		dir, outside := t.TempDir(), t.TempDir()
+		write(t, outside, "m.json")
+		write(t, dir, "ops/x")
+		require.NoError(t, os.Symlink(outside, filepath.Join(dir, "ops", "sub")))
+		_, err := readMigration(dir, "ops/sub/m.json")
+		require.ErrorIs(t, err, errRead)
+	})
+
+	t.Run("ops の中で workdir の別の場所を指す symlink は errRead", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		write(t, dir, "scripts/m.json")
+		write(t, dir, "ops/x")
+		require.NoError(t, os.Symlink("../scripts", filepath.Join(dir, "ops", "sub")))
+		_, err := readMigration(dir, "ops/sub/m.json")
+		require.ErrorIs(t, err, errRead)
+	})
+
+	t.Run("ops そのものが symlink なら errRead", func(t *testing.T) {
+		t.Parallel()
+
+		dir := t.TempDir()
+		write(t, dir, "real/m.json")
+		require.NoError(t, os.Symlink("real", filepath.Join(dir, "ops")))
+		_, err := readMigration(dir, "ops/m.json")
+		require.ErrorIs(t, err, errRead)
+	})
+
+	t.Run("ops が無ければ errRead", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := readMigration(t.TempDir(), "ops/m.json")
+		require.ErrorIs(t, err, errRead)
+	})
 }

@@ -1129,6 +1129,18 @@ func Test_observeRecorded(t *testing.T) {
 		assert.Equal(t, readResultRecord{Attempt: 1, Line: 1, Index: 1, RequestID: "rD", ErrorCode: "AccessDeniedException", Written: "2026-12-15T00:00:00Z"}, r)
 	})
 
+	t.Run("対象の無いことの 4xx の応答は、正常な観測として要求 ID だけを記録し、error_code を置かない", func(t *testing.T) {
+		t.Parallel()
+
+		w, m, lg, _ := applySetup(t)
+		got, err := observeRecorded(context.Background(), w.deps(), services{kms: errKMS{apiErr{code: "NotFoundException", status: 400, reqID: "rN"}}}, lg, m, 1, 1, m.Lines[0].Preconditions[0], noFresh)
+		require.NoError(t, err)
+		assert.False(t, got.Present)
+		var r readResultRecord
+		require.NoError(t, json.Unmarshal(w.ledger.body(t, "sandbox/e-1/attempt-1/line-1/read-1.result.json"), &r))
+		assert.Equal(t, readResultRecord{Attempt: 1, Line: 1, Index: 1, RequestID: "rN", Written: "2026-12-15T00:00:00Z"}, r)
+	})
+
 	t.Run("要求 ID の在る 5xx の応答は、code が無くても失敗として記録する", func(t *testing.T) {
 		t.Parallel()
 

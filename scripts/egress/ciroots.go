@@ -31,6 +31,8 @@ var (
 	ciTokenRe = regexp.MustCompile(`[A-Za-z0-9_-]+`)
 	// stepNameLineRe は step の名前の行。名前に入口の名前が在っても、それを実行しているとは数えない。
 	stepNameLineRe = regexp.MustCompile(`^\s+(?:- )?name:`)
+	// makeRunRe は、step の run: の値が make で始まる行。
+	makeRunRe = regexp.MustCompile(`^\s+(?:- )?run:[ \t]*make\s`)
 )
 
 var entryPrefixes = func() []string {
@@ -99,7 +101,8 @@ func rootPath(e cientry.Entry) string {
 
 // ranRoots は workflow のジョブごとに、そのジョブが CI の入口を通して触れる root を返す。1 つの root を
 // lock の解除と plan / apply / lock を残す入口の両方で触れるジョブは、その root で Terraform を実行するとみなす。
-// root に触れない入口（env を対象とする種別）だけを呼ぶジョブは、空の rootRuns で返す。
+// root に触れない入口（env を対象とする種別）だけを step の `run: make` で呼ぶジョブは、空の rootRuns で返す。その入口の
+// 名前を表示や env: の値に書くだけのジョブは、入口を呼ぶジョブに数えない。
 func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]rootRuns, error) {
 	ran := map[string]rootRuns{}
 	for _, name := range names {
@@ -121,6 +124,9 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 					e, ok := targets[tok]
 					if !ok {
 						return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
+					}
+					if e.root == "" && !makeRunRe.MatchString(l.Text) {
+						continue
 					}
 					if ran[key] == nil {
 						ran[key] = rootRuns{}

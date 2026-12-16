@@ -113,6 +113,43 @@ func Test_readRun(t *testing.T) {
 	})
 }
 
+func Test_opsWorkflowPath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("env の ops-migrate の workflow の path を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, ".github/workflows/ops-migrate-log-archive.yaml", opsWorkflowPath("log-archive"))
+	})
+}
+
+func Test_fromOpsWorkflow(t *testing.T) {
+	t.Parallel()
+
+	ok := ghRun{Event: "workflow_dispatch", RunAttempt: 1, Path: testWorkflowPath}
+	t.Run("env の workflow の最初の attempt の workflow_dispatch の run なら真", func(t *testing.T) {
+		t.Parallel()
+
+		assert.True(t, fromOpsWorkflow(ok, "sandbox"))
+	})
+
+	for name, mutate := range map[string]func(*ghRun){
+		"event が push":       func(r *ghRun) { r.Event = "push" },
+		"run_attempt が 2":    func(r *ghRun) { r.RunAttempt = 2 },
+		"run_attempt が無い":    func(r *ghRun) { r.RunAttempt = 0 },
+		"ほかの env の workflow": func(r *ghRun) { r.Path = ".github/workflows/ops-migrate-dev.yaml" },
+		"path が無い":           func(r *ghRun) { r.Path = "" },
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			r := ok
+			mutate(&r)
+			assert.False(t, fromOpsWorkflow(r, "sandbox"))
+		})
+	}
+}
+
 func Test_titleMatches(t *testing.T) {
 	t.Parallel()
 
@@ -201,6 +238,21 @@ func Test_buildApproval(t *testing.T) {
 		}, approveRun},
 		"apply の承認が無い": {func(_ *testing.T, w *world, _ manifest, _, _ string) {
 			w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
+		}, approveRun},
+		"apply の run の event が workflow_dispatch でない": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.setRunField(t, applyRun, "event", "push")
+		}, approveRun},
+		"apply の run の workflow が env の ops-migrate の workflow でない": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.setRunField(t, applyRun, "path", ".github/workflows/ops-migrate-dev.yaml")
+		}, approveRun},
+		"再確認の run の event が workflow_dispatch でない": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.setRunField(t, approveRun, "event", "push")
+		}, approveRun},
+		"再確認の run が再実行の attempt": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.setRunField(t, approveRun, "run_attempt", 2)
+		}, approveRun},
+		"再確認の run の workflow が apply と別": {func(t *testing.T, w *world, _ manifest, _, _ string) {
+			w.setRunField(t, approveRun, "path", ".github/workflows/admin-recovery-approve.yaml")
 		}, approveRun},
 		"再確認の run が無い":           {func(*testing.T, *world, manifest, string, string) {}, ""},
 		"再確認の run が apply の run": {func(*testing.T, *world, manifest, string, string) {}, applyRun},

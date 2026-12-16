@@ -50,6 +50,10 @@ type liveEnv struct {
 	CanAdminsBypass *bool
 	// RulesMissing は protection_rules が応答に無いこと。そのとき Reviewers と WaitTimer は観測していない。
 	RulesMissing bool
+	// ReviewerRule は required_reviewers の規則が応答に在ること。ReviewersMissing は、その規則の reviewers が応答に無いか
+	// null であること（承認者を観測していない）。
+	ReviewerRule     bool
+	ReviewersMissing bool
 	// Reviewers は required_reviewers の承認者。応答に type や reviewer.id が無ければ、その欄をゼロ値で持つ。
 	Reviewers []liveReviewer
 	// PreventSelfReview は required_reviewers の prevent_self_review。規則か欄が応答に無ければ nil。
@@ -445,16 +449,25 @@ func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv, owner int64) envDiff {
 
 // diffReviewers は承認者の差分を返します。want が偽なら承認者を1件も持たないことを、真なら承認者がちょうど所有者
 // （owner。type が User）1件で、prevent_self_review が偽であることを求める —— 承認者は所有者だけなので、自分の起動した
-// run を承認できなければ誰も承認できない。protection_rules を観測していなければ、そのずれ（[diffEnv]）に任せる。
+// run を承認できなければ誰も承認できない。protection_rules を観測していなければ、そのずれ（[diffEnv]）に任せる。承認者の規則が
+// 在って承認者を読めない応答は、どちらの宣言でもずれとする（承認者が無いとは読まない）。
 func diffReviewers(want bool, got liveEnv, owner int64) []string {
 	if !want {
-		if len(got.Reviewers) > 0 {
+		switch {
+		case len(got.Reviewers) > 0:
 			return []string{"承認者が設定されています"}
+		case got.ReviewersMissing:
+			return []string{"承認者の規則があります（承認者を応答から読めません）"}
+		case got.ReviewerRule:
+			return []string{"承認者の規則があります"}
 		}
 		return nil
 	}
 	if got.RulesMissing {
 		return nil
+	}
+	if got.ReviewersMissing {
+		return []string{"承認者を応答から読めません"}
 	}
 	if len(got.Reviewers) == 0 {
 		return []string{"承認者が設定されていません"}

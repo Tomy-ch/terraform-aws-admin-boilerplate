@@ -258,10 +258,12 @@ func Test_loadManifest(t *testing.T) {
 	})
 
 	for name, regions := range map[string][]string{
-		"空":          {},
-		"region を欠く": {"us-east-1"},
-		"重複する":       {"ap-northeast-1", "ap-northeast-1"},
-		"リージョンの形でない": {"ap-northeast-1", "x"},
+		"空":                 {},
+		"region を欠く":        {"us-east-1"},
+		"重複する":              {"ap-northeast-1", "ap-northeast-1"},
+		"リージョンの形でない":        {"ap-northeast-1", "x"},
+		"カンマで2つを1要素に持つ":     {"ap-northeast-1,us-east-1"},
+		"region とカンマの要素を持つ": {"ap-northeast-1", "us-east-1,eu-west-1"},
 	} {
 		t.Run("リージョンの集合が"+name+"なら errManifest", func(t *testing.T) {
 			t.Parallel()

@@ -589,7 +589,7 @@ func Test_fetchEnvironments(t *testing.T) {
 		got, err := fetchEnvironments(context.Background(), c, repo)
 		require.NoError(t, err)
 		assert.Equal(t, liveEnv{
-			CanAdminsBypass: boolPtr(false), Reviewers: []liveReviewer{{}, {}}, WaitTimer: 3,
+			CanAdminsBypass: boolPtr(false), ReviewerRule: true, Reviewers: []liveReviewer{{}, {}}, WaitTimer: 3,
 			Policy: &customOnly, Patterns: map[string]int64{"main": 5},
 		}, got["a-plan"])
 		assert.Equal(t, liveEnv{Policy: &branchPolicy{ProtectedBranches: true}}, got["copilot"])
@@ -606,6 +606,7 @@ func Test_fetchEnvironments(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, liveEnv{
 			CanAdminsBypass:   boolPtr(false),
+			ReviewerRule:      true,
 			Reviewers:         []liveReviewer{{Type: reviewerTypeUser, ID: 42}, {Type: "Team", ID: 7}, {Type: reviewerTypeUser}},
 			PreventSelfReview: boolPtr(false),
 		}, got["a-ops-apply"])
@@ -639,6 +640,23 @@ func Test_fetchEnvironments(t *testing.T) {
 		assert.Len(t, got, 1)
 		assert.Len(t, f.requests, 1)
 	})
+
+	for name, rule := range map[string]string{
+		"reviewers が null": `{"type": "required_reviewers", "reviewers": null, "prevent_self_review": false}`,
+		"reviewers が無い":    `{"type": "required_reviewers", "prevent_self_review": false}`,
+	} {
+		t.Run("承認者の規則の"+name+"なら、規則が在って承認者を読めないと記録する", func(t *testing.T) {
+			t.Parallel()
+			_, c := newFakeGitHub(t, map[string]fakeResponse{
+				envListPath(1): ok(`{"total_count": 1, "environments": [{"name": "a-ops-plan", "can_admins_bypass": false, "protection_rules": [` + rule + `]}]}`),
+			})
+			got, err := fetchEnvironments(context.Background(), c, repo)
+			require.NoError(t, err)
+			assert.True(t, got["a-ops-plan"].ReviewerRule)
+			assert.True(t, got["a-ops-plan"].ReviewersMissing)
+			assert.Empty(t, got["a-ops-plan"].Reviewers)
+		})
+	}
 
 	t.Run("protection_rules が応答に無ければ、観測していないと記録する", func(t *testing.T) {
 		t.Parallel()
