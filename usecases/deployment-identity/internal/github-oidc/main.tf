@@ -30,6 +30,9 @@ locals {
     cleanup         = { name = "${var.name_prefix}-ci-cleanup", environment = "${var.env}-cleanup", envs = ["sandbox"] }
     # Config の検証の role（deployment-identity/ADR-0201 決定25）。
     integration_config = { name = "${var.name_prefix}-ci-integration-config", environment = "${var.env}-integration-config", envs = ["sandbox"] }
+    ops_plan           = { name = "${var.name_prefix}-ci-ops-plan", environment = "${var.env}-ops-plan" }
+    ops_apply          = { name = "${var.name_prefix}-ci-ops-apply", environment = "${var.env}-ops-apply" }
+    ops_verify         = { name = "${var.name_prefix}-ci-ops-verify", environment = "${var.env}-ops-verify" }
   }
 
   # envs を持つ役割は、その env でだけ作る（deployment-identity/ADR-0001 決定1、ADR-0201 決定23-25）。
@@ -545,7 +548,8 @@ resource "aws_iam_policy" "replica" {
     Statement = each.value.statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 頁の作成と版の更新の権限は manage-3 に在る。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_role_policy_attachment.manage_3]
 }
 
 # apply の role が作る role の permissions boundary。role を作る usecase ごとに1つ（deployment-identity/ADR-0201 決定15）。
@@ -570,6 +574,27 @@ resource "aws_iam_policy" "boundary" {
 
   # 論理名ごとの boundary は、apply-identity の role が manage-2 と boundary-read を持ってから作る。
   depends_on = [aws_iam_role_policy.apply_identity, aws_iam_role_policy_attachment.manage_2, aws_iam_role_policy_attachment.boundary_read]
+}
+
+# 検証の role と掃除の role の usecase ごとの policy の管理と付与（deployment-identity/ADR-0201 決定21）。検証の器の env の
+# apply-identity の role にだけ付ける。作成と付与の権限は核に在るので、核の書き込みの後に作る。
+resource "aws_iam_policy" "manage_3" {
+  count = length(local.replica_policy_attach_statements) > 0 ? 1 : 0
+
+  name = local.manage_3_policy_name
+  policy = jsonencode({
+    Version   = "2012-10-17"
+    Statement = local.manage_3_statements
+  })
+
+  depends_on = [aws_iam_role_policy.apply_identity]
+}
+
+resource "aws_iam_role_policy_attachment" "manage_3" {
+  count = length(aws_iam_policy.manage_3)
+
+  role       = aws_iam_role.apply_identity.name
+  policy_arn = aws_iam_policy.manage_3[0].arn
 }
 
 # 付け外しは policy ごとの attachment に持たせ、policy_arn で policy を参照する（repository-wide/ADR-0301 決定21、deployment-identity/ADR-0201 決定7）。
@@ -782,14 +807,14 @@ resource "aws_iam_role_policy_attachment" "plan_governance_read_2" {
   policy_arn = aws_iam_policy.governance_read_2[0].arn
 }
 
-# 常駐を守る Deny（inline policy）が入ってから、Allow の頁を付ける。
+# Allow の頁を付ける前に、常駐リソースを守る inline Deny を有効にする。
 resource "aws_iam_role_policy_attachment" "replica" {
   for_each = aws_iam_policy.replica
 
   role       = aws_iam_role.this[local.replica_policies[each.key].role].name
   policy_arn = aws_iam_policy.replica[each.key].arn
 
-  depends_on = [aws_iam_role_policy.this]
+  depends_on = [aws_iam_role_policy.this, aws_iam_role_policy_attachment.manage_3]
 }
 
 # サービス基盤のリポジトリへの払い出しの読み取り（policies_service.tf）。dev・stg・prd・sandbox の plan と apply-identity の role に付ける。
@@ -870,6 +895,7 @@ resource "aws_iam_role_policy_attachments_exclusive" "this" {
     aws_iam_role_policy_attachment.image_registry_read,
     aws_iam_role_policy_attachment.image_registry_roles,
     aws_iam_role_policy_attachment.manage_2,
+    aws_iam_role_policy_attachment.manage_3,
     aws_iam_role_policy_attachment.boundary_read,
     aws_iam_role_policy_attachment.plan_boundary_read,
     aws_iam_role_policy_attachment.plan_workload_read,

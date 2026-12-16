@@ -1025,7 +1025,11 @@ named_arn("budgets", r) if r == sprintf("arn:%s:budgets::%s:budget/%s-monthly-co
 
 named_arn("bucket", r) if audit_bucket(r, `(cfg-|gd-)?`)
 
+named_arn("bucket", r) if ops_ledger_bucket(r)
+
 named_arn("object_lock", r) if audit_bucket(r, "")
+
+named_arn("object_lock", r) if ops_ledger_bucket(r)
 
 named_arn("replication", r) if audit_bucket(r, `(cfg-|gd-)`)
 
@@ -1041,6 +1045,11 @@ us_east_1_named(_, false)
 audit_bucket(r, kind) if {
 	sprintf("%v", [lib.instance_env]) == "log-archive"
 	regex.match(sprintf(`^arn:%s:s3:::%s-audit-%s%s-%s-an$`, [partition, name_prefix, kind, account, provider_region]), r)
+}
+
+ops_ledger_bucket(r) if {
+	sprintf("%v", [lib.instance_env]) == "log-archive"
+	r == sprintf("arn:%s:s3:::%s-ops-ledger-%s-%s-an", [partition, name_prefix, account, provider_region])
 }
 
 # Action の * と ? は対象の Action にも当たる（lib.iam_match）。
@@ -1293,6 +1302,11 @@ pair_allowed("plan", a, r) if {
 pair_allowed(_, a, r) if {
 	a in pair_families.bucket_read
 	audit_bucket(r, `(cfg-|gd-)?`)
+}
+
+pair_allowed(_, a, r) if {
+	a in bucket_config_reads
+	ops_ledger_bucket(r)
 }
 
 pair_allowed("plan", a, r) if {

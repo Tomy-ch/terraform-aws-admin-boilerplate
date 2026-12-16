@@ -448,6 +448,8 @@ workload_pairs := [
 	["module.ops_notification.module.kms.aws_kms_key.this", "module.ops_notification.module.kms.aws_kms_key_policy.this"],
 	["module.audit_evidence.module.archive_key.aws_kms_key.this", "module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
 	["module.audit_evidence.module.access_log_key.aws_kms_key.this", "module.audit_evidence.module.access_log_key.aws_kms_key_policy.this"],
+	["module.ops_ledger.module.ledger_key.aws_kms_key.this", "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this"],
+	["module.ops_ledger.module.access_log_key.aws_kms_key.this", "module.ops_ledger.module.access_log_key.aws_kms_key_policy.this"],
 ]
 
 archive_bucket := "module.audit_evidence.module.archive.aws_s3_bucket.this"
@@ -461,6 +463,10 @@ landing_bucket_policy := "module.audit_evidence.module.config_landing[0].aws_s3_
 guardduty_bucket := "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket.this"
 
 guardduty_bucket_policy := "module.audit_evidence.module.guardduty_landing[0].aws_s3_bucket_policy.this"
+
+ledger_bucket := "module.ops_ledger.module.ledger.aws_s3_bucket.this"
+
+ledger_bucket_policy := "module.ops_ledger.module.ledger.aws_s3_bucket_policy.this"
 
 wcreated(type, address, after, unknown_attrs) := {"address": address, "type": type, "change": {"actions": ["create"], "after": after, "after_unknown": {a: true | some a in unknown_attrs}}}
 
@@ -476,6 +482,8 @@ workload_created := array.concat(
 		wcreated("aws_s3_bucket_policy", landing_bucket_policy, {}, ["id", "bucket"]),
 		wcreated("aws_s3_bucket", guardduty_bucket, {"bucket": "tabp-log-archive-audit-gd-111111111111-ap-northeast-1-an"}, ["id", "arn"]),
 		wcreated("aws_s3_bucket_policy", guardduty_bucket_policy, {}, ["id", "bucket"]),
+		wcreated("aws_s3_bucket", ledger_bucket, {"bucket": "tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an"}, ["id", "arn"]),
+		wcreated("aws_s3_bucket_policy", ledger_bucket_policy, {}, ["id", "bucket"]),
 	],
 )
 
@@ -529,6 +537,8 @@ known_workload := array.concat(
 		rc("aws_s3_bucket_policy", landing_bucket_policy, {"bucket": "landing"}),
 		rc("aws_s3_bucket", guardduty_bucket, {"id": "guardduty", "bucket": "guardduty", "arn": "arn:aws:s3:::guardduty"}),
 		rc("aws_s3_bucket_policy", guardduty_bucket_policy, {"bucket": "guardduty"}),
+		rc("aws_s3_bucket", ledger_bucket, {"id": "ledger", "bucket": "ledger", "arn": "arn:aws:s3:::ledger"}),
+		rc("aws_s3_bucket_policy", ledger_bucket_policy, {"bucket": "ledger"}),
 	],
 )
 
@@ -541,6 +551,8 @@ test_violation_workload_root_undeclared_policy_on_a_declared_target if {
 		["aws_s3_bucket_policy", {"bucket": "arn:aws:s3:::audit"}, archive_bucket],
 		["aws_s3_bucket_policy", {"bucket": "landing"}, landing_bucket],
 		["aws_s3_bucket_policy", {"bucket": "guardduty"}, guardduty_bucket],
+		["aws_s3_bucket_policy", {"bucket": "ledger"}, ledger_bucket],
+		["aws_kms_key_policy", {"key_id": "key-3"}, workload_pairs[3][0]],
 		["aws_kms_key_policy", {"key_id": "arn:aws:kms:ap-northeast-1:111111111111:key/key-2"}, workload_pairs[2][0]],
 	] {
 		evil := rc(pair[0], sprintf("module.evil.%s.x", [pair[0]]), pair[1])
@@ -560,7 +572,7 @@ test_violation_workload_root_declared_address_absent if {
 	every pair in workload_pairs {
 		fixture.has(sprintf("[PLAN-RPE-00] log-archive-workload: 宣言の policy_plan.workload_roots[\"log-archive-workload\"] の %s が入力にありません", [pair[1]]), msgs)
 	}
-	every policy in [archive_bucket_policy, landing_bucket_policy, guardduty_bucket_policy] {
+	every policy in [archive_bucket_policy, landing_bucket_policy, guardduty_bucket_policy, ledger_bucket_policy] {
 		fixture.has(sprintf("[PLAN-RPE-00] log-archive-workload: 宣言の policy_plan.workload_roots[\"log-archive-workload\"] の %s が入力にありません", [policy]), msgs)
 	}
 	not fixture.has("[PLAN-RPE-00] 宣言の policy_plan.state_backend", msgs)

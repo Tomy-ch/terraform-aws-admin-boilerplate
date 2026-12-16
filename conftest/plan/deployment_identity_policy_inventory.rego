@@ -42,14 +42,14 @@ di_decl := object.get(data.policy_plan, "deployment_identity", {})
 workload_decl := object.get(di_decl, "workload", {})
 
 # env を限ってよい address（deployment-identity/ADR-0201 決定13・15・17・23）。
-env_limitable := (((({a |
+env_limitable := ((((({a |
 	some k in ["security_tooling", "security_tooling_read", "audit_evidence", "audit_evidence_read", "audit_evidence_2", "audit_evidence_read_2", "image_registry", "image_registry_read"]
 	a := object.get(workload_decl, k, null)
 	is_string(a)
 } | {a | some _, a in object.get(workload_decl, "boundaries", {}); is_string(a)}) | {a |
 	a := object.get(di_decl, ["integration_role", "boundary"], null)
 	is_string(a)
-}) | replica_pages) | service_read_pages) | image_registry_boundary_pages
+}) | replica_pages) | service_read_pages) | image_registry_boundary_pages) | replica_attach_pages
 
 # image-registry の論理名ごとの boundary の書き込み（manage-2）と読み取り（boundary-read）の policy と、push の role の書き込みの対の
 # 文の頁（deployment_identity.image_registry_boundary_policies と workload.image_registry_roles。deployment-identity/ADR-0201
@@ -72,6 +72,13 @@ service_read_pages := {a |
 	some a in object.get(di_decl, "service_boundary_policies", [])
 	is_string(a)
 	regex.match(`^module\.deployment_identity\.module\.github_oidc\.aws_iam_policy\.service_boundary\["(plan|backend|resource|unlock)"\]$`, a)
+}
+
+# 検証の role への usecase ごとの policy の付与の置き場（deployment_identity.replica_attach_policy。manage-3。deployment-identity/ADR-0201
+# 決定21）。検証の器の env にだけ在る。
+replica_attach_pages := {a |
+	a := object.get(di_decl, "replica_attach_policy", null)
+	is_string(a)
 }
 
 replica_pages := {a |
