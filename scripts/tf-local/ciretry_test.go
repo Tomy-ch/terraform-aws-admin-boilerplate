@@ -4376,10 +4376,27 @@ func Test_retryExclusiveCopyDrift(t *testing.T) {
 		assert.True(t, check(rc(nil, []any{"arn:m"})))
 	})
 
-	t.Run("完了していない付与の ARN が増える、ARN が減るなら偽", func(t *testing.T) {
+	t.Run("完了していない付与の ARN が増える、ARN が減る、ARN が増えない（null と空の配列の違い）なら偽", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, check(rc([]any{"arn:a"}, []any{"arn:a", "arn:x"})))
 		assert.False(t, check(rc([]any{"arn:a", "arn:b"}, []any{"arn:a", "arn:m"})))
+		assert.False(t, check(rc(nil, []any{})))
+		assert.False(t, check(rc([]any{"arn:a", "arn:m"}, []any{"arn:m", "arn:a", "arn:a"})))
+	})
+
+	t.Run("ARN が初回に決まらない付与は、参照する管理 policy の作成の記録で決め、別の instance の記録なら偽", func(t *testing.T) {
+		t.Parallel()
+		var p retryPlan
+		require.NoError(t, json.Unmarshal([]byte(retryNamedFirstPlan(t)), &p))
+		p.dir = retrySourceDir(t)
+		state := map[string]retryStateResource{retryAttachAdr: {Address: retryAttachAdr, Mode: "managed", Type: attachmentType,
+			Values: map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}}}
+		drift := copyRC(t, copyExclAdr, exclusiveType, []string{"update"},
+			map[string]any{"role_name": retryRoleName, "policy_arns": []any{retryOldARN}}, map[string]any{"role_name": retryRoleName, "policy_arns": []any{retryOldARN, retryNewARN}})
+		done := []string{retryPolicyAdr, retryAttachAdr}
+		assert.True(t, retryExclusiveCopyDrift(p, drift, []string{"policy_arns"}, retryEvidence{Completed: done, Created: map[string]string{retryPolicyAdr: retryNewARN}}, state))
+		other := retryEvidence{Completed: done, Created: map[string]string{retryModule + "aws_iam_policy.other[0]": retryNewARN}}
+		assert.False(t, retryExclusiveCopyDrift(p, drift, []string{"policy_arns"}, other, state))
 	})
 
 	t.Run("付与の付け先が別の role なら偽", func(t *testing.T) {
@@ -4424,16 +4441,36 @@ func Test_retryPolicyCopyDrift(t *testing.T) {
 		return retryPolicyCopyDrift(p1, c, retryChangedAttrs(c.Change.Before, c.Change.After), copyDone, st)
 	}
 
-	t.Run("付与の数が完了した付与の数だけ増え、作った policy の tags が空の表し方だけ変わるなら真", func(t *testing.T) {
+	t.Run("作った policy の付与の数が 0 から完了した付与の数になり、tags が空の表し方だけ変わるなら真", func(t *testing.T) {
 		t.Parallel()
 		assert.True(t, check(rc(map[string]any{"attachment_count": 0, "tags": nil}, map[string]any{"attachment_count": 1, "tags": map[string]any{}})))
-		assert.True(t, check(rc(map[string]any{"attachment_count": 2}, map[string]any{"attachment_count": 3})))
 	})
 
-	t.Run("付与の数の増え方が完了した付与の数と違うなら偽", func(t *testing.T) {
+	t.Run("付与の数が完了した付与の数と合わない、0 から始まらない（管理外の付与の入れ替わりと見分けられない）なら偽", func(t *testing.T) {
 		t.Parallel()
 		assert.False(t, check(rc(map[string]any{"attachment_count": 0}, map[string]any{"attachment_count": 2})))
 		assert.False(t, check(rc(map[string]any{"attachment_count": 1}, map[string]any{"attachment_count": 0})))
+		assert.False(t, check(rc(map[string]any{"attachment_count": 1}, map[string]any{"attachment_count": 2})))
+	})
+
+	t.Run("作成していない policy の付与の数が増えるなら偽", func(t *testing.T) {
+		t.Parallel()
+		c := copyRC(t, "module.x.aws_iam_policy.old", managedPolicyType, []string{"update"}, map[string]any{"arn": "arn:m", "attachment_count": 0}, map[string]any{"arn": "arn:m", "attachment_count": 1})
+		assert.False(t, check(c))
+	})
+
+	t.Run("ARN が初回に決まらない付与は、参照する管理 policy の作成の記録で決め、別の instance の記録なら偽", func(t *testing.T) {
+		t.Parallel()
+		var p retryPlan
+		require.NoError(t, json.Unmarshal([]byte(retryNamedFirstPlan(t)), &p))
+		p.dir = retrySourceDir(t)
+		state := map[string]retryStateResource{retryAttachAdr: {Address: retryAttachAdr, Mode: "managed", Type: attachmentType,
+			Values: map[string]any{"role": retryRoleName, "policy_arn": retryNewARN}}}
+		drift := copyRC(t, retryPolicyAdr, managedPolicyType, []string{"update"}, map[string]any{"arn": retryNewARN, "attachment_count": 0}, map[string]any{"arn": retryNewARN, "attachment_count": 1})
+		done := []string{retryPolicyAdr, retryAttachAdr}
+		assert.True(t, retryPolicyCopyDrift(p, drift, []string{"attachment_count"}, retryEvidence{Completed: done, Created: map[string]string{retryPolicyAdr: retryNewARN}}, state))
+		other := retryEvidence{Completed: done, Created: map[string]string{retryModule + "aws_iam_policy.other[0]": retryNewARN}}
+		assert.False(t, retryPolicyCopyDrift(p, drift, []string{"attachment_count"}, other, state))
 	})
 
 	t.Run("完了した付与の無い policy の付与の数が増えるなら偽", func(t *testing.T) {
@@ -4472,6 +4509,19 @@ func Test_retryDoneAttachCount(t *testing.T) {
 		assert.Zero(t, n)
 	})
 
+	t.Run("同じ role への同じ ARN の付与は1つに数える", func(t *testing.T) {
+		t.Parallel()
+		q := copyFirst(t)
+		q.ResourceChanges = append(q.ResourceChanges, copyRC(t, "matt2", attachmentType, []string{"create"}, nil, map[string]any{"role": "core", "policy_arn": "arn:m"}),
+			copyRC(t, "matt3", attachmentType, []string{"create"}, nil, map[string]any{"role": "n", "policy_arn": "arn:m"}))
+		st := copyState()
+		st["matt2"] = retryStateResource{Type: attachmentType, Values: map[string]any{"role": "core", "policy_arn": "arn:m"}}
+		st["matt3"] = retryStateResource{Type: attachmentType, Values: map[string]any{"role": "n", "policy_arn": "arn:m"}}
+		n, ok := retryDoneAttachCount(q, retryEvidence{Completed: append(slices.Clone(copyDone.Completed), "matt2", "matt3")}, st, "arn:m")
+		require.True(t, ok)
+		assert.Equal(t, 2, n)
+	})
+
 	t.Run("完了の記録の無い付与は数えない", func(t *testing.T) {
 		t.Parallel()
 		n, ok := retryDoneAttachCount(p1, retryEvidence{}, copyState(), "arn:m")
@@ -4503,10 +4553,10 @@ func Test_retryDoneAttachCount(t *testing.T) {
 func Test_retryCountDriftExplained(t *testing.T) {
 	t.Parallel()
 	assert.True(t, retryCountDriftExplained(float64(0), float64(1), 1))
-	assert.True(t, retryCountDriftExplained(float64(1), float64(3), 2))
+	assert.True(t, retryCountDriftExplained(float64(0), float64(2), 2))
+	assert.False(t, retryCountDriftExplained(float64(1), float64(2), 1), "0 から始まらない")
 	assert.False(t, retryCountDriftExplained(float64(0), float64(2), 1), "完了した数より多く増える")
-	assert.False(t, retryCountDriftExplained(float64(1), float64(1), 0), "完了した付与が無い")
-	assert.False(t, retryCountDriftExplained(float64(0.5), float64(1.5), 1), "整数でない")
+	assert.False(t, retryCountDriftExplained(float64(0), float64(0), 0), "完了した付与が無い")
 	assert.False(t, retryCountDriftExplained(nil, float64(1), 1), "数でない")
 	assert.False(t, retryCountDriftExplained(float64(0), "1", 1), "数でない")
 }
@@ -4547,7 +4597,10 @@ func Test_retryKeyPolicyCopyDrift(t *testing.T) {
 
 	t.Run("key_id か arn が無いか変わるなら偽", func(t *testing.T) {
 		t.Parallel()
-		assert.False(t, check(rc(map[string]any{"key_id": ""}, map[string]any{"key_id": "", "policy": `{"k":1,"j":[2]}`})))
+		q := copyFirst(t)
+		q.ResourceChanges[4].Change.After["key_id"] = "arn:key"
+		empty := rc(map[string]any{"key_id": ""}, map[string]any{"key_id": "", "policy": `{"k":1,"j":[2]}`})
+		assert.False(t, retryKeyPolicyCopyDrift(q, empty, []string{"policy"}, copyDone))
 		c := rc(nil, map[string]any{"policy": `{"k":1,"j":[2]}`})
 		c.Change.After["arn"] = "arn:other"
 		assert.False(t, retryKeyPolicyCopyDrift(p1, c, []string{"arn", "policy"}, copyDone))
@@ -4633,4 +4686,13 @@ func Test_retryEmptyTags(t *testing.T) {
 	assert.False(t, retryEmptyTags(map[string]any{"k": "v"}))
 	assert.False(t, retryEmptyTags("x"))
 	assert.False(t, retryEmptyTags([]any{}))
+}
+
+func Test_retryCreatedHere(t *testing.T) {
+	t.Parallel()
+	p1 := copyFirst(t)
+	assert.True(t, retryCreatedHere(p1, copyDone, copyRoleAdr))
+	assert.False(t, retryCreatedHere(p1, retryEvidence{}, copyRoleAdr), "完了の記録が無い")
+	assert.False(t, retryCreatedHere(p1, copyDone, "kp"), "作成でなく更新")
+	assert.False(t, retryCreatedHere(p1, copyDone, "module.x.aws_iam_role.absent"), "初回の plan に無い")
 }

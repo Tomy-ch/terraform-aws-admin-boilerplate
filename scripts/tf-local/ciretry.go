@@ -10,7 +10,6 @@ import (
 	"io"
 	"io/fs"
 	"maps"
-	"math"
 	"math/big"
 	"os"
 	"path/filepath"
@@ -1582,11 +1581,16 @@ func retryOwnRoleDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvi
 }
 
 // retryExclusiveCopyDrift は、一覧を排他的に持つ resource（aws_iam_role_policy_attachments_exclusive）の drift の rc が、
-// 初回に完了した同じ role への付与の作成が policy_arns に写っただけのものかを返します。ARN を減らさず、増えた ARN がどれも
-// その付与の ARN であることを求める。
+// 初回に完了した同じ role への付与の作成が policy_arns に写っただけのものかを返します。ARN を減らさず、1つ以上増え、増えた
+// ARN がどれもその付与の ARN であることを求める。
 func retryExclusiveCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
 	role, _ := rc.Change.Before["role_name"].(string)
 	if role == "" || rc.Change.After["role_name"] != role || !slices.Equal(attrs, []string{"policy_arns"}) {
+		return false
+	}
+	before, okB := retryStringSet(rc.Change.Before["policy_arns"])
+	after, okA := retryStringSet(rc.Change.After["policy_arns"])
+	if !okB || !okA || subsetOf(after, before) {
 		return false
 	}
 	_, attached, ok := retryDoneRoleWrites(p1, ev, state, role)
@@ -1595,7 +1599,8 @@ func retryExclusiveCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev re
 }
 
 // retryPolicyCopyDrift は、管理 policy（aws_iam_policy）の drift の rc が、初回に完了したその policy の付与の作成が
-// attachment_count に写っただけのものかを返します。付与の数は、完了した付与の数だけ増えることを求める。tags は、初回に作成を
+// attachment_count に写っただけのものかを返します。付与の数は、初回に作成を完了した policy で、0 から、完了した付与の付け先の
+// role の数になることを求める。0 からに限るのは、管理外の付与の入れ替わりを数で見分けられないため。tags は、初回に作成を
 // 完了した policy の空の表し方の違い（retryCreatedTagsDrift）に限る。
 func retryPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
 	arn, _ := rc.Change.Before["arn"].(string)
@@ -1607,7 +1612,7 @@ func retryPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retry
 		switch attr {
 		case "attachment_count":
 			n, ok := retryDoneAttachCount(p1, ev, state, arn)
-			explained = ok && retryCountDriftExplained(rc.Change.Before[attr], rc.Change.After[attr], n)
+			explained = ok && retryCreatedHere(p1, ev, rc.Address) && retryCountDriftExplained(rc.Change.Before[attr], rc.Change.After[attr], n)
 		case "tags":
 			explained = retryCreatedTagsDrift(p1, rc, ev)
 		}
@@ -1619,10 +1624,11 @@ func retryPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retry
 	return true
 }
 
-// retryDoneAttachCount は、初回に完了した付与の作成のうち、ARN が arn のものの数を返します。ARN は retryDoneAttachARN で
-// 決め、2回目の plan の state の付与と同じであることを確かめる。完了した付与の更新が在るか、値を決められなければ false を返す。
+// retryDoneAttachCount は、初回に完了した付与の作成のうち、ARN が arn のものの付け先の role の数（重なりを除く）を返します。
+// ARN は retryDoneAttachARN で決め、2回目の plan の state の付与と同じであることを確かめる。完了した付与の更新が在るか、値を
+// 決められなければ false を返す。
 func retryDoneAttachCount(p1 retryPlan, ev retryEvidence, state map[string]retryStateResource, arn string) (int, bool) {
-	n := 0
+	roles := map[any]bool{}
 	for _, rc := range p1.ResourceChanges {
 		actions := rc.actions()
 		if rc.Mode != "managed" || rc.Type != attachmentType || (actions != "create" && actions != "update") || !slices.Contains(ev.Completed, rc.Address) {
@@ -1634,19 +1640,19 @@ func retryDoneAttachCount(p1 retryPlan, ev retryEvidence, state map[string]retry
 			return 0, false
 		}
 		if got == arn {
-			n++
+			roles[rc.Change.After["role"]] = true
 		}
 	}
 
-	return n, true
+	return len(roles), true
 }
 
-// retryCountDriftExplained は、数の before から after への変化が、ちょうど n（1以上）増えたものかを返します。
+// retryCountDriftExplained は、数の before から after への変化が、0 から n（1以上）へのものかを返します。
 func retryCountDriftExplained(before, after any, n int) bool {
 	b, okB := before.(float64)
 	a, okA := after.(float64)
 
-	return okB && okA && n > 0 && b == math.Trunc(b) && a == b+float64(n)
+	return okB && okA && n > 0 && b == 0 && a == float64(n)
 }
 
 // retryKeyPolicyCopyDrift は、鍵（aws_kms_key）の drift の rc が、初回に完了したその鍵の Key Policy（aws_kms_key_policy）の
@@ -1692,10 +1698,14 @@ func retryDoneKeyPolicy(p1 retryPlan, ev retryEvidence, id, arn string) (string,
 // retryCreatedTagsDrift は、drift の rc の tags の変化が、初回の apply で作成を完了した resource の、空の tag の表し方
 // （null と空の map）の違いだけかを返します。
 func retryCreatedTagsDrift(p1 retryPlan, rc retryChange, ev retryEvidence) bool {
-	c, ok := p1.change(rc.Address)
+	return retryCreatedHere(p1, ev, rc.Address) && retryEmptyTags(rc.Change.Before["tags"]) && retryEmptyTags(rc.Change.After["tags"])
+}
 
-	return ok && c.actions() == "create" && slices.Contains(ev.Completed, rc.Address) &&
-		retryEmptyTags(rc.Change.Before["tags"]) && retryEmptyTags(rc.Change.After["tags"])
+// retryCreatedHere は、address の resource を初回の plan が作成し、初回の apply にその完了の記録があるかを返します。
+func retryCreatedHere(p1 retryPlan, ev retryEvidence, address string) bool {
+	c, ok := p1.change(address)
+
+	return ok && c.actions() == "create" && slices.Contains(ev.Completed, address)
 }
 
 // retryEmptyTags は、tags の値が null か空の map かを返します。
