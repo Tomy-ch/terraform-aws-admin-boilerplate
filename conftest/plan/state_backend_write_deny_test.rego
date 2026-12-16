@@ -865,11 +865,16 @@ test_violation_key_grant_wildcard_and_not_action_extra_object if {
 	}
 }
 
-# Principal が "*" の Allow は、宣言の role の集合と一致しない。
 test_violation_key_policy_star_principal if {
-	every principal in ["*", {"AWS": "*"}, {"AWS": ["*"]}] {
-		st := json.patch(plan_write, [{"op": "replace", "path": "/Principal", "value": principal}])
-		fixture.has("[PLAN-SBW-06]", messages_on(valid_statements, array.concat(valid_key_statements, [st]), decl))
+	st := json.patch(plan_write, [{"op": "replace", "path": "/Principal", "value": "*"}])
+	fixture.has("[PLAN-SBW-06]", messages_on(valid_statements, array.concat(valid_key_statements, [st]), decl))
+}
+
+# 06 は Principal.AWS の "*" を、文字列でも配列の要素でも role の集合から除く。01 の読み手の例外は {"AWS": "*"} の形に限る。
+test_pass_state_key_reader_not_a_user if {
+	every principal in [{"AWS": "*"}, {"AWS": ["*"]}] {
+		st := json.patch(output_reader, [{"op": "replace", "path": "/Principal", "value": principal}])
+		count([m | some m in messages_on(valid_statements, array.concat(valid_key_statements, [st]), decl); startswith(m, "[PLAN-SBW-06]")]) == 0
 	}
 }
 
