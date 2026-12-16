@@ -28,7 +28,7 @@ is_config(path) if is_tf_json(path)
 rule_keys := {"module", "resource", "after", "adr"}
 
 # 呼び出しの規則: module の中の module の呼び出し call が、呼び出し先 target を source に持ち、入力 input に value
-# （var.<名前> か、その属性）をそのまま渡す。呼び出し先の resource が depends_on でその入力を参照する規則と組にして、
+# （var.<名前> かその属性か、module.<名前>.<output>）をそのまま渡す。呼び出し先の resource が depends_on でその入力を参照する規則と組にして、
 # 順序の識別子が呼び出し先へ届くことを見る。
 call_keys := {"module", "call", "target", "input", "value", "adr"}
 
@@ -52,12 +52,26 @@ call_rule(r) if {
 	}
 	hcl_identifier(r.call)
 	hcl_identifier(r.input)
-	parts := split(r.value, ".")
+	call_value(r.value)
+}
+
+# call_value は、呼び出しの規則の value が受ける形: var.<名前> とその属性か、呼び出し元の module の別の呼び出しの
+# output（module.<名前>.<output>）。
+call_value(v) if {
+	parts := split(v, ".")
 	count(parts) >= 2
 	parts[0] == "var"
 	every p in array.slice(parts, 1, count(parts)) {
 		hcl_identifier(p)
 	}
+}
+
+call_value(v) if {
+	parts := split(v, ".")
+	count(parts) == 3
+	parts[0] == "module"
+	hcl_identifier(parts[1])
+	hcl_identifier(parts[2])
 }
 
 deny contains msg if {
@@ -74,7 +88,7 @@ deny contains msg if {
 	some i, r in rules
 	not well_formed(r)
 	not call_rule(r)
-	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / target / input / value / adr の6つの空でない文字列（value は var.<名前> かその属性）を持ちません", [i])
+	msg := sprintf("RO001 [宣言の形] rules[%d] が module / resource / after / adr の4つの空でない文字列（resource と after は <型>.<名前>。after は var.<名前> でもよい）か、module / call / target / input / value / adr の6つの空でない文字列（value は var.<名前> かその属性か、module.<名前>.<output>）を持ちません", [i])
 }
 
 deny contains msg if {

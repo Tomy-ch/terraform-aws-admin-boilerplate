@@ -1,0 +1,9 @@
+-- m/main.tf --
+module "ledger" {
+  source = "../ledger"
+}
+
+module "key" {
+  source       = "../kms"
+  create_after = module.ledger.inputs_id
+}

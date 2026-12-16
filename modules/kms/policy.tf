@@ -32,8 +32,9 @@ locals {
   ]
 
   # S3 経由の role は文を分けて、暗号化コンテキストの object を role ごとに限る。
-  s3_writers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "read-write" }
-  s3_readers = { for r in var.users.roles : r.arn => sort(r.objects) if r.via == "s3" && r.access == "read" }
+  s3_writers    = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "read-write" }
+  s3_write_only = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "write" }
+  s3_readers    = { for r in var.users.roles : r.arn => sort(r.objects) if r.via == "s3" && r.access == "read" }
   # 複製元の object の復号と、複製先の object の暗号化を、role ごとに別の文にする（Amazon S3 User Guide「Troubleshooting replication」）。
   replication_readers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3-replication" && r.access == "read" }
   replication_writers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3-replication" && r.access == "read-write" }
@@ -41,6 +42,10 @@ locals {
   cross_account_s3_readers = [for r in sort([for x in var.users.cross_account_s3_readers : x.arn]) : {
     arn     = r
     objects = sort([for p in one([for x in var.users.cross_account_s3_readers : x.object_prefixes if x.arn == r]) : "${p}*"])
+  }]
+  cross_account_s3_writers = [for r in sort([for x in var.users.cross_account_s3_writers : x.arn]) : {
+    arn     = r
+    objects = sort([for p in one([for x in var.users.cross_account_s3_writers : x.object_prefixes if x.arn == r]) : "${p}*"])
   }]
   log_groups = sort(distinct(var.users.services.logs))
   trails     = sort(distinct(var.users.services.cloudtrail))
@@ -90,6 +95,17 @@ locals {
         StringLike   = { "kms:EncryptionContext:aws:s3:arn" = local.s3_writers[arn] }
       }
     }],
+    [for i, arn in sort(keys(local.s3_write_only)) : {
+      Sid       = "RolesViaS3Write${i}"
+      Effect    = "Allow"
+      Principal = { AWS = [arn] }
+      Action    = ["kms:GenerateDataKey"]
+      Resource  = "*"
+      Condition = {
+        StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" }
+        StringLike   = { "kms:EncryptionContext:aws:s3:arn" = local.s3_write_only[arn] }
+      }
+    }],
     [for i, arn in sort(keys(local.s3_readers)) : {
       Sid       = "RolesViaS3Read${i}"
       Effect    = "Allow"
@@ -124,6 +140,17 @@ locals {
       Effect    = "Allow"
       Principal = { AWS = [r.arn] }
       Action    = "kms:Decrypt"
+      Resource  = "*"
+      Condition = {
+        StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" }
+        StringLike   = { "kms:EncryptionContext:aws:s3:arn" = r.objects }
+      }
+    }],
+    [for i, r in local.cross_account_s3_writers : {
+      Sid       = "CrossAccountRolesViaS3Write${i}"
+      Effect    = "Allow"
+      Principal = { AWS = [r.arn] }
+      Action    = ["kms:GenerateDataKey"]
       Resource  = "*"
       Condition = {
         StringEquals = { "kms:ViaService" = "s3.${local.region}.amazonaws.com" }
@@ -340,14 +367,19 @@ resource "aws_kms_key_policy" "this" {
     }
 
     precondition {
-      condition     = alltrue(flatten([for o in concat(flatten([for r in var.users.roles : concat(r.objects, r.object_prefixes)]), flatten(var.users.permission_sets[*].object_prefixes), flatten(var.users.cross_account_s3_readers[*].object_prefixes)) : startswith(o, "arn:${local.partition}:s3:::")]))
-      error_message = "users.roles[*].objects と object_prefixes と users.permission_sets[*].object_prefixes と users.cross_account_s3_readers[*].object_prefixes は、この鍵と同じ partition の S3 の object にしてください。"
+      condition     = alltrue([for r in var.users.cross_account_s3_writers : startswith(r.arn, "arn:${local.partition}:iam::") && !startswith(r.arn, "arn:${local.partition}:iam::${local.account}:")])
+      error_message = "users.cross_account_s3_writers[*].arn は、この鍵と同じ partition の、別のアカウントの role にしてください。同じアカウントの role は users.roles で渡してください。"
+    }
+
+    precondition {
+      condition     = alltrue(flatten([for o in concat(flatten([for r in var.users.roles : concat(r.objects, r.object_prefixes)]), flatten(var.users.permission_sets[*].object_prefixes), flatten(var.users.cross_account_s3_readers[*].object_prefixes), flatten(var.users.cross_account_s3_writers[*].object_prefixes)) : startswith(o, "arn:${local.partition}:s3:::")]))
+      error_message = "users.roles[*].objects と object_prefixes と users.permission_sets[*].object_prefixes と users.cross_account_s3_readers[*].object_prefixes と users.cross_account_s3_writers[*].object_prefixes は、この鍵と同じ partition の S3 の object にしてください。"
     }
 
     # 所有は Bucket の名前の account regional namespace の接尾辞で読む。PLAN-KMS-12 と同じ判定なので、片方を変えたらもう片方も変える（README「保証しないもの」）。
     precondition {
-      condition     = alltrue([for o in concat(flatten([for r in var.users.roles : concat(r.objects, r.object_prefixes)]), flatten(var.users.permission_sets[*].object_prefixes), flatten(var.users.cross_account_s3_readers[*].object_prefixes)) : endswith(try(regex("^arn:[^:]+:s3:::([^/]+)/", o)[0], ""), "-${local.account}-${local.region}-an")])
-      error_message = "users.roles[*].objects と object_prefixes と users.permission_sets[*].object_prefixes と users.cross_account_s3_readers[*].object_prefixes は、この鍵のアカウントと region の account regional namespace の Bucket（名前が -<account>-<region>-an で終わる）の object にしてください。"
+      condition     = alltrue([for o in concat(flatten([for r in var.users.roles : concat(r.objects, r.object_prefixes)]), flatten(var.users.permission_sets[*].object_prefixes), flatten(var.users.cross_account_s3_readers[*].object_prefixes), flatten(var.users.cross_account_s3_writers[*].object_prefixes)) : endswith(try(regex("^arn:[^:]+:s3:::([^/]+)/", o)[0], ""), "-${local.account}-${local.region}-an")])
+      error_message = "users.roles[*].objects と object_prefixes と users.permission_sets[*].object_prefixes と users.cross_account_s3_readers[*].object_prefixes と users.cross_account_s3_writers[*].object_prefixes は、この鍵のアカウントと region の account regional namespace の Bucket（名前が -<account>-<region>-an で終わる）の object にしてください。"
     }
 
     precondition {
