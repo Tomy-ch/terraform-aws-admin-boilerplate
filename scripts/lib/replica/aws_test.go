@@ -188,6 +188,16 @@ func TestS3Args(t *testing.T) {
 	})
 }
 
+func TestPlainHTTPS3Endpoint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("region の S3 の http の endpoint を返す", func(t *testing.T) {
+		t.Parallel()
+
+		assert.Equal(t, "http://s3."+region+".amazonaws.com", replica.PlainHTTPS3Endpoint(region))
+	})
+}
+
 func TestParseVersions(t *testing.T) {
 	t.Parallel()
 

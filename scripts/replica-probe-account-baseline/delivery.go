@@ -49,7 +49,7 @@ func delivery(c clock) func(*replica.Stage) error {
 // errNotDelivered を返す。
 func deliverTo(s *replica.Stage, c clock, t target) error {
 	if err := s.Report.ExpectDenied(s.Env.AWS, "配信先の Bucket への TLS でない（http の endpoint の）list-objects-v2 の要求", replica.ResourceDeny,
-		replica.S3Args("list-objects-v2", t.bucket, t.home, "--max-keys", "1", "--endpoint-url", "http://s3."+t.home+".amazonaws.com")...); err != nil {
+		replica.S3Args("list-objects-v2", t.bucket, t.home, "--max-keys", "1", "--endpoint-url", replica.PlainHTTPS3Endpoint(t.home))...); err != nil {
 		return err
 	}
 
