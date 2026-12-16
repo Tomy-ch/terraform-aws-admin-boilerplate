@@ -1080,7 +1080,7 @@ func checkApply(job workflow.Job, cred workflow.Line, w workflowInfo, finding fu
 }
 
 // checkSandboxApply は、sandbox の apply の job（検証の器の env の apply の job。checkJob が名前と種類の両方で決める）を、
-// checkApply の代わりに検査します（ADR-0601 決定3・4・6、ADR-0602 決定14、ADR-0603 決定33）。起動は env を持つ
+// checkApply の代わりに検査します（ADR-0601 決定3・4・6、ADR-0602 決定14）。起動は env を持つ
 // デプロイブランチへの Pull Request だけで、head の branch を線に限り、Pull Request の head の commit を当てる。
 // 実行中の apply を取り消さず、2つの root を別々に押し出さないよう、concurrency は workflow 全体の1つに置く。
 func checkSandboxApply(job workflow.Job, cred workflow.Line, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {

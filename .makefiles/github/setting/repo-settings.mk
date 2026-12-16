@@ -18,7 +18,7 @@
 .PHONY: ci-line-gate ## [CI] 線への push の検証の判定（ADR-0603 決定37・38）
 .PHONY: ci-needs-judge ## [CI] needs のすべての job が success であることの判定
 .PHONY: ci-sandbox-reuse ## [CI] sandbox への apply の前に、同じ head の commit の信頼できる成功を照合する（ADR-0601 決定4）
-.PHONY: ci-sandbox-judge ## [CI] sandbox への apply の判定（照合の指示と apply の job の結果。ADR-0603 決定33）
+.PHONY: ci-sandbox-judge ## [CI] sandbox への apply の判定（照合の指示と apply の job の結果。ADR-0601 決定4）
 .PHONY: create-deploy-branch ## DEPLOY_ENV のデプロイブランチを、デフォルトブランチの先頭から作る（管理者が bootstrap で1回）
 .PHONY: delete-undeclared-ruleset ## 宣言に無い名前の ruleset（RULESET=）を、名前に当たるものがちょうど1件のときだけ消す（管理者の資格情報）
 .PHONY: deploy-branch-exists ## DEPLOY_ENV のデプロイブランチが在ることを確かめる（読み取りのみ。bootstrap の段4 の apply の前）

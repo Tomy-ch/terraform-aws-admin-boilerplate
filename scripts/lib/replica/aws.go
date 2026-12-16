@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os/exec"
 	"regexp"
 	"slices"
@@ -115,6 +116,14 @@ func S3Args(op, bucket, region string, extra ...string) []string {
 	args = append(args, extra...)
 
 	return append(args, "--region", region, "--output", "json")
+}
+
+// PlainHTTPS3Endpoint は、region の S3 の、TLS でない（http の）endpoint を返します。TLS でない要求が拒まれることを
+// 確かめるためだけに使い、それ以外の要求に渡しません。
+func PlainHTTPS3Endpoint(region string) string {
+	u := url.URL{Scheme: "http", Host: "s3." + region + ".amazonaws.com"}
+
+	return u.String()
 }
 
 // ObjectVersion は、list-object-versions の版か delete marker の1つ。
