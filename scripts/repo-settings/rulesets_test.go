@@ -151,7 +151,7 @@ func Test_readRulesets(t *testing.T) {
 		t.Helper()
 		b, err := branchdecl.Read(filepath.Join(root, branchesFile))
 		require.NoError(t, err)
-		return readRulesets(root, b, false)
+		return readRulesets(root, b)
 	}
 
 	t.Run("common・lines・deploy-* の順に、今の内容と生成し直した内容を返す", func(t *testing.T) {
@@ -170,16 +170,16 @@ func Test_readRulesets(t *testing.T) {
 		assert.Equal(t, deployMainFixture, string(got[2].rendered))
 	})
 
-	t.Run("検証の器の root が在れば deploy-* に sandbox への apply を生成する", func(t *testing.T) {
+	// sandbox への apply は宛先の受付の条件に数えない。prd の宛先の受付は出所の検査の job の中で行う（ADR-0603 決定35・43）。
+	t.Run("検証の器の root が在っても deploy-* に sandbox への apply を生成しない", func(t *testing.T) {
 		t.Parallel()
 		root := writeRepo(t, syncedCommon)
-		b, err := branchdecl.Read(filepath.Join(root, branchesFile))
-		require.NoError(t, err)
-		got, err := readRulesets(root, b, true)
+		writeFile(t, root, "env/sandbox/identity/main.tf", "")
+		got, err := read(t, root)
 		require.NoError(t, err)
 		require.Len(t, got, 3)
-		assert.Contains(t, string(got[2].rendered), `"context": "`+requiredchecks.SandboxContext+`"`)
-		assert.NotEqual(t, got[2].current, got[2].rendered)
+		assert.NotContains(t, string(got[2].rendered), requiredchecks.SandboxContext)
+		assert.Equal(t, deployMainFixture, string(got[2].rendered))
 	})
 
 	t.Run("deploy-* のファイルが無ければ、今の内容を nil にして生成する", func(t *testing.T) {
@@ -361,7 +361,7 @@ func Test_deployRulesets(t *testing.T) {
 			branchdecl.DeployBranch{Branch: "production"},
 			branchdecl.DeployBranch{Branch: "main", Env: "x"},
 		)
-		got, err := deployRulesets(root, b, checks, false)
+		got, err := deployRulesets(root, b, checks)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, rulesetSpec{path: rulesetsDir + "/deploy-b.json", name: "deploy-b", role: roleDeploy}, got[0].spec)
@@ -377,14 +377,14 @@ func Test_deployRulesets(t *testing.T) {
 		t.Parallel()
 		noPlan, err := checksdecl.Parse([]byte(`{"checks": [{"name": "lint", "workflow": "lint.yaml", "paths": [], "scope": "tree", "required": true}]}`))
 		require.NoError(t, err)
-		got, err := deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "production"}), noPlan, false)
+		got, err := deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "production"}), noPlan)
 		require.NoError(t, err)
 		assert.Empty(t, got)
 	})
 
 	t.Run("plan_env の env にデプロイブランチが無ければ失敗する", func(t *testing.T) {
 		t.Parallel()
-		_, err := deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "b", Env: "y"}), checks, false)
+		_, err := deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "b", Env: "y"}), checks)
 		require.ErrorIs(t, err, errDeployRuleset)
 		assert.ErrorContains(t, err, `plan-x の plan_env "x"`)
 	})
@@ -396,18 +396,18 @@ func Test_deployRulesets(t *testing.T) {
 	{"name": "plan-x-b", "workflow": "b.yaml", "paths": [], "scope": "tree", "required": true, "plan_env": "x", "contexts": ["c1"]}
 ]}`))
 		require.NoError(t, err)
-		_, err = deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "main", Env: "x"}), dup, false)
+		_, err = deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "main", Env: "x"}), dup)
 		require.ErrorIs(t, err, errDeployRuleset)
 		assert.ErrorContains(t, err, deployMainFile)
 	})
 
-	t.Run("検証の器の root が在れば、どのデプロイブランチの ruleset にも sandbox への apply を置く", func(t *testing.T) {
+	t.Run("どのデプロイブランチの ruleset にも sandbox への apply を置かない", func(t *testing.T) {
 		t.Parallel()
-		got, err := deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "b", Env: "y"}, branchdecl.DeployBranch{Branch: "main", Env: "x"}), checks, true)
+		got, err := deployRulesets(t.TempDir(), lineBranches(branchdecl.DeployBranch{Branch: "b", Env: "y"}, branchdecl.DeployBranch{Branch: "main", Env: "x"}), checks)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		for _, r := range got {
-			assert.Contains(t, string(r.rendered), `"context": "`+requiredchecks.SandboxContext+`"`)
+			assert.NotContains(t, string(r.rendered), requiredchecks.SandboxContext)
 		}
 	})
 
@@ -415,7 +415,7 @@ func Test_deployRulesets(t *testing.T) {
 		t.Parallel()
 		root := t.TempDir()
 		require.NoError(t, os.MkdirAll(filepath.Join(root, deployMainFile), 0o750))
-		_, err := deployRulesets(root, lineBranches(branchdecl.DeployBranch{Branch: "main", Env: "x"}), checks, false)
+		_, err := deployRulesets(root, lineBranches(branchdecl.DeployBranch{Branch: "main", Env: "x"}), checks)
 		require.Error(t, err)
 		assert.NotErrorIs(t, err, os.ErrNotExist)
 	})
@@ -433,7 +433,7 @@ func Test_deployContexts(t *testing.T) {
 
 	t.Run("その宛先の決定31 の検査、その env の plan を宣言の順、線の検証の順に並べる", func(t *testing.T) {
 		t.Parallel()
-		got, err := deployContexts("x", checks, false)
+		got, err := deployContexts("x", checks)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"deploy-source-check-x", "a1", "a2", "b1", contextLineGate}, got)
 	})
@@ -442,9 +442,9 @@ func Test_deployContexts(t *testing.T) {
 	// 別の名前で報告されるので、x の required を満たさない。
 	t.Run("宛先の出所の検査の context は、ほかの宛先の required に現れない", func(t *testing.T) {
 		t.Parallel()
-		x, err := deployContexts("x", checks, true)
+		x, err := deployContexts("x", checks)
 		require.NoError(t, err)
-		y, err := deployContexts("y", checks, true)
+		y, err := deployContexts("y", checks)
 		require.NoError(t, err)
 		assert.Contains(t, x, "deploy-source-check-x")
 		assert.NotContains(t, x, "deploy-source-check-y")
@@ -455,16 +455,9 @@ func Test_deployContexts(t *testing.T) {
 
 	t.Run("plan の無い env は決定31 の検査と線の検証だけ", func(t *testing.T) {
 		t.Parallel()
-		got, err := deployContexts("z", checks, false)
+		got, err := deployContexts("z", checks)
 		require.NoError(t, err)
 		assert.Equal(t, []string{"deploy-source-check-z", contextLineGate}, got)
-	})
-
-	t.Run("検証の器の root が在れば、plan の後・線の検証の前に sandbox への apply を置く", func(t *testing.T) {
-		t.Parallel()
-		got, err := deployContexts("x", checks, true)
-		require.NoError(t, err)
-		assert.Equal(t, []string{"deploy-source-check-x", "a1", "a2", "b1", requiredchecks.SandboxContext, contextLineGate}, got)
 	})
 
 	plan := func(name, env string, contexts ...string) string {
@@ -488,7 +481,7 @@ func Test_deployContexts(t *testing.T) {
 			t.Parallel()
 			d, err := checksdecl.Parse([]byte(`{"checks": [` + strings.Join(c.checks, ", ") + `]}`))
 			require.NoError(t, err)
-			_, err = deployContexts("x", d, false)
+			_, err = deployContexts("x", d)
 			require.ErrorIs(t, err, errDeployRuleset)
 			assert.ErrorContains(t, err, c.want)
 		})

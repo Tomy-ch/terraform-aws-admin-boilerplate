@@ -32,7 +32,7 @@ func Test_New(t *testing.T) {
 			assert.Contains(t, tree, p)
 		}
 		assert.Contains(t, tree[BranchesFile], `"validation": { "env": "sandbox" }`)
-		assert.Contains(t, tree[RulesetsDir+"/deploy-admin.json"], `"context": "sandbox-apply"`)
+		assert.Contains(t, tree[RulesetsDir+"/deploy-admin.json"], `"context": "line-gate"`)
 	})
 
 	t.Run("写しを変えてもほかの写しは変わらない", func(t *testing.T) {

@@ -39,7 +39,7 @@ const (
 	changesRun = "make ci-changes RUNNER_MODE=host"
 	// needsJudgeRun は、needs のすべての成功を判定する step の run:（宛先ごとの plan の判定の job）。
 	needsJudgeRun = "make ci-needs-judge RUNNER_MODE=host"
-	// sandboxJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0603 決定33）。
+	// sandboxJudgeRun は、sandbox への apply の判定の job の step の run:（ADR-0601 決定4）。
 	sandboxJudgeRun = "make ci-sandbox-judge RUNNER_MODE=host"
 	// sandboxHeadEnv は、sandbox への apply の判定の step の env の HEAD_SHA。省いた形の成功元の SHA と比べる。
 	sandboxHeadEnv = "${{ github.event.pull_request.head.sha }}"
@@ -82,7 +82,7 @@ var (
 	gateStep    = stepSpec{run: gateRun, keys: []string{"name", "env", "run"}, env: append([]string{"NEEDS"}, baseEnv...), needs: true}
 	lineStep    = stepSpec{run: lineRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
 	judgeStep   = stepSpec{run: needsJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS"}, needs: true}
-	// sandboxJudgeStep は、sandbox への apply の判定の step の形（ADR-0603 決定33）。
+	// sandboxJudgeStep は、sandbox への apply の判定の step の形（ADR-0601 決定4）。
 	sandboxJudgeStep = stepSpec{run: sandboxJudgeRun, keys: []string{"name", "env", "run"}, env: []string{"NEEDS", "HEAD_SHA"}, needs: true}
 	// baseTypes は、判定が base に依る workflow（gate の workflow と、env を持つデプロイブランチの ruleset の context
 	// の workflow）の pull_request の types に要るもの。base の付け替え（edited）でも走り直す。
@@ -201,6 +201,7 @@ func gateFindings(in gateInput, sources []Source) []lintreport.Finding {
 	findings = append(findings, planJudgeFindings(in.decl, in.checksPath, docs, in.download)...)
 	findings = append(findings, sourceJobFindings(in.contexts, docs)...)
 	findings = append(findings, lockFindings(docs)...)
+	findings = append(findings, orderFindings(in.branches, in.workflowsDir, byName, failed)...)
 
 	contexts := map[string]bool{}
 	for _, c := range in.contexts {
@@ -1210,7 +1211,7 @@ func jobName(j wfJob) string {
 }
 
 // sandboxJudgeFindings は、sandbox への apply の context（requiredchecks.SandboxContext）を報告する判定の job を検査します
-// （ADR-0603 決定18・33）。判定の job は、同じ workflow の apply の job（make ci-apply-* を走らせる job）と照合の job
+// （ADR-0603 決定18、ADR-0601 決定4）。判定の job は、同じ workflow の apply の job（make ci-apply-* を走らせる job）と照合の job
 // （make ci-sandbox-reuse を走らせる job。ちょうど1つ）を needs に過不足なく持ち、if: を always() にし、決まった判定の
 // step（[sandboxJudgeRun]）と、Pull Request の head の commit の HEAD_SHA で判定する。apply の job を
 // required の context にすると、if: が偽の skip と needs 先の失敗の skip が成功として数えられる。同じ workflow に

@@ -287,7 +287,7 @@ func readDeclarations(root string) (declarations, error) {
 	if err != nil {
 		return declarations{}, err
 	}
-	rulesets, err := readRulesets(root, b, sandbox)
+	rulesets, err := readRulesets(root, b)
 	if err != nil {
 		return declarations{}, err
 	}

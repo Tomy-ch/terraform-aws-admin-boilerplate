@@ -599,9 +599,9 @@ func Test_applyOrCheck(t *testing.T) {
 			require.ErrorIs(t, applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{}), errSetDrift)
 		})
 
-		t.Run("check は deploy-* の ruleset から sandbox への apply が欠ければ報せる", func(t *testing.T) {
+		t.Run("check は deploy-* の ruleset に sandbox への apply が残っていれば報せる", func(t *testing.T) {
 			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.RulesetsDir+"/deploy-admin.json", "\"context\": \"sandbox-apply\"", "\"context\": \"other\"")
+			tree := sandboxfixture.New().Replace(t, sandboxfixture.RulesetsDir+"/deploy-admin.json", "\"context\": \"line-gate\"", "\"context\": \"sandbox-apply\" },\n          { \"context\": \"line-gate\"")
 			require.ErrorIs(t, applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{}), errRulesetDrift)
 		})
 
