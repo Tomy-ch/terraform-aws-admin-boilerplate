@@ -422,21 +422,27 @@ run "integration_role_in_sandbox" {
     error_message = "sandbox の plan の role の CI の policy の読み取り、apply-identity の role の核の管理、manage-3 の頁の管理が、それぞれ CI の policy の全体、頁を除いた集合、検証の role の頁の集合になっていません。"
   }
 
-  # 書き込みは0、読み取りが同じ接頭辞の policy へ広がる（決定21・決定13 の R7）。核と manage-3 の書き込みの (Action, ARN) の和は、
-  # plan の role が読む CI の policy の全体への5つの書き込みにちょうど一致する（移す前の核の書き込みと同じ集合）。
+  # 書き込みは0、読み取りが同じ接頭辞の policy へ広がる（決定21・決定13 の R7）。核と manage-3 の書き込みを、Resource で絞らずに
+  # 全 Allow の文から別々に取り出し、核は頁でない CI の policy、manage-3 は頁だけへの5つの書き込みにちょうど一致させる。2つの和は、
+  # plan の role が読む CI の policy の全体への書き込み（移す前の核の書き込み）と同じ集合である。
   assert {
     condition = (
       toset(flatten([
-        for st in concat(jsondecode(aws_iam_role_policy.apply_identity.policy).Statement, jsondecode(aws_iam_policy.manage_3[0].policy).Statement) : [
+        for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [
           for pair in setproduct(flatten([st.Action]), flatten([st.Resource])) : join(" ", pair) if contains(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], pair[0])
-        ] if st.Effect == "Allow" && strcontains(jsonencode(st.Resource), ":policy/")
+        ] if st.Effect == "Allow"
       ])) ==
-      toset([for pair in setproduct(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"])) : join(" ", pair)]) &&
-      [for st in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : st.Action if st.Sid == "ManageReplicaPolicies"] == [["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"]] &&
-      !strcontains(aws_iam_role_policy.apply_identity.policy, "-ci-integration-audit-evidence") &&
+      toset([for pair in setproduct(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], [for a in one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]) : a if !(can(regex(":policy/tabp-sandbox-ci-(integration|cleanup)-", a)) && !endswith(a, "-ci-integration-boundary"))]) : join(" ", pair)]) &&
+      toset(flatten([
+        for st in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : [
+          for pair in setproduct(flatten([st.Action]), flatten([st.Resource])) : join(" ", pair) if contains(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], pair[0])
+        ] if st.Effect == "Allow"
+      ])) ==
+      toset([for pair in setproduct(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], [for a in one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]) : a if can(regex(":policy/tabp-sandbox-ci-(integration|cleanup)-", a)) && !endswith(a, "-ci-integration-boundary")]) : join(" ", pair)]) &&
+      length([for a in one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]) : a if can(regex(":policy/tabp-sandbox-ci-(integration|cleanup)-", a)) && !endswith(a, "-ci-integration-boundary")]) == 13 &&
       !strcontains(aws_iam_policy.manage.policy, "-ci-integration-audit-evidence")
     )
-    error_message = "核と manage-3 の CI の policy への書き込みの組が、移す前の核の組（plan の role が読む CI の policy の全体への5つの書き込み）と同じでないか、頁の ARN が核か manage に残っています。"
+    error_message = "核の書き込みが頁でない CI の policy への5つの書き込みと、manage-3 の書き込みが頁への5つの書き込みと、それぞれちょうど同じではないか、頁の ARN が manage に残っています。"
   }
 
   # 頁の読み取りは、核の1文が検証の role の頁の名前の接頭辞で与える。掃除の role は頁を持たないので、その接頭辞は無い。
@@ -537,11 +543,12 @@ run "no_integration_outside_sandbox" {
 
   # 頁を持たない env では、核の CI の policy の管理は plan の role の読み取りと同じ集合のままで、manage-3 も無い（決定21）。
   assert {
-    condition = length(aws_iam_policy.manage_3) == 0 && length(local.replica_page_arns) == 0 && !strcontains(aws_iam_role_policy.apply_identity.policy, "ReadReplicaPolicies") && (
-      sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])) ==
-      sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]))
-    )
-    error_message = "dev で、manage-3 か検証の role の頁か頁の読み取りが在るか、核の CI の policy の管理が plan の role の読み取りと違う集合です。"
+    condition = (length(aws_iam_policy.manage_3) == 0 && length(local.replica_page_arns) == 0 && !strcontains(aws_iam_role_policy.apply_identity.policy, "ReadReplicaPolicies") &&
+      one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Action if try(st.Sid, "") == "ManageCiPolicies"]) == ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions", "iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"] && (
+        sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])) ==
+        sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]))
+    ))
+    error_message = "dev で、manage-3 か検証の role の頁か頁の読み取りが在るか、核の CI の policy の管理が4つの読み取りと5つの書き込みでないか、plan の role の読み取りと違う集合です。"
   }
 
   assert {
