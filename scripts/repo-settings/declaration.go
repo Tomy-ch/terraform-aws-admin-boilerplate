@@ -25,7 +25,6 @@ type environment struct {
 	Reviewers *[]string `json:"reviewers"`
 }
 
-// reviewerRepositoryOwner は、承認者をリポジトリの所有者（個人アカウント）とする記号。
 const reviewerRepositoryOwner = "repository-owner"
 
 // opsApproveRole は、ops-migrate の承認だけの run が使う environment の接尾辞。role を持たないので登録簿（cientry）には
@@ -57,14 +56,11 @@ var (
 
 var environmentKeys = map[string]bool{"name": true, "deploy_from": true, "can_admins_bypass": true, "reviewers": true}
 
-// opsApplyRole は、ops-migrate の apply の environment の role（登録簿の [cientry.OpsApply] の EnvRole）を返します。
 func opsApplyRole() string {
 	k, _ := cientry.Lookup(cientry.OpsApply)
 	return k.EnvRole
 }
 
-// approvePair は、承認の environment `<env>-ops-approve` の対になる apply の environment `<env>-ops-apply` の名前を返します。
-// name が承認の environment の形でないか、対の名前を deployment-identity の env と role に切れなければ偽を返します。
 func approvePair(name string) (string, bool) {
 	base, ok := strings.CutSuffix(name, "-"+opsApproveRole)
 	if !ok {
@@ -77,8 +73,6 @@ func approvePair(name string) (string, bool) {
 	return pair, true
 }
 
-// requiresReviewers は、environment が承認者を持たなければならないか —— ops-migrate の apply と承認の environment か ——
-// を返します。ほかの environment は承認者を持てない。
 func requiresReviewers(name string) bool {
 	if _, ok := approvePair(name); ok {
 		return true
@@ -87,7 +81,6 @@ func requiresReviewers(name string) bool {
 	return ok && role == opsApplyRole()
 }
 
-// envBase は、environment の名前が指す deployment-identity の env を返します。承認の environment は対の apply の env。
 func envBase(name string) (string, bool) {
 	if pair, ok := approvePair(name); ok {
 		name = pair
@@ -95,8 +88,6 @@ func envBase(name string) (string, bool) {
 	return identityBase(name)
 }
 
-// validateReviewers は、承認者を持たなければならない environment が記号 [reviewerRepositoryOwner] の1要素だけを持ち、
-// ほかの environment が reviewers を持たない（空の一覧も含む）ことを確かめます。
 func validateReviewers(e environment) error {
 	if !requiresReviewers(e.Name) {
 		if e.Reviewers != nil {
@@ -110,7 +101,6 @@ func validateReviewers(e environment) error {
 	return nil
 }
 
-// checkApprovePairs は、ops-migrate の apply の environment と承認の environment が対で宣言されていることを確かめます。
 func checkApprovePairs(envs []environment) error {
 	names := map[string]bool{}
 	for _, e := range envs {
@@ -199,12 +189,6 @@ func validateEnvironments(envs []environment, validation string) error {
 	return checkApprovePairs(envs)
 }
 
-// requiredDeployFrom は、deployment-identity の role が名指す environment の deploy_from を返します
-// （ADR-0602 決定14）。検証の器の env（validation）の apply の role の environment だけが [deployFromPullRequests] を、
-// lock の解除の role と ops-migrate の role の environment だけが [deployFromDeployEnvBranches] を返し、例外は validation の名指しに限る
-// （デプロイブランチが無いことからは決めない）。use case を対象とする種別（検証の入口）の role の environment は
-// [deployFromProtected] を返す。起動をデフォルトブランチに限るのは workflow の起動条件と job の条件である。
-// 承認の environment は、対の apply の environment と同じものを返す。
 func requiredDeployFrom(name, validation string) (string, bool) {
 	if pair, ok := approvePair(name); ok {
 		name = pair

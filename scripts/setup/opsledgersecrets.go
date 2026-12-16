@@ -22,13 +22,10 @@ const (
 
 var errNotOpsEnvironment = xerrors.New("environment が ops-migrate の plan・apply・照合の environment ではありません")
 
-// opsSecret は、1つの environment に置く1つの secret。
 type opsSecret struct {
 	env, name, value string
 }
 
-// opsLedgerSecrets は、environment ごとに置く secret を、environment の順・Bucket・鍵の順で返す。Bucket はすべての ops の
-// environment に、鍵の ARN は照合の environment にだけ置く。ops の role の environment でなければ errNotOpsEnvironment。
 func opsLedgerSecrets(envs []string, bucket, keyARN string) ([]opsSecret, error) {
 	var out []opsSecret
 
@@ -48,7 +45,6 @@ func opsLedgerSecrets(envs []string, bucket, keyARN string) ([]opsSecret, error)
 	return out, nil
 }
 
-// readOpsLedgerKey は、記録の鍵の alias が指す、資格情報のアカウントの Enabled の鍵の ARN を読む。
 func readOpsLedgerKey(c *client, n opsLedgerNames) (string, error) {
 	var resp struct {
 		Key *struct {
@@ -141,8 +137,6 @@ func setOpsLedgerSecrets(o options, c *client, t *terminal, gh ghFunc) error {
 	return nil
 }
 
-// opsSecretTargets は、secrets のうち書くもの（無いものと、-replace のときの在るもの）と、その書く前の更新日時を返す。
-// 書くものが無ければ、そう出して空を返す。
 func opsSecretTargets(o options, t *terminal, gh ghFunc, secrets []opsSecret) ([]opsSecret, []*time.Time, error) {
 	var (
 		targets []opsSecret

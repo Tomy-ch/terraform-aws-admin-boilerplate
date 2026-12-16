@@ -700,7 +700,6 @@ func Test_diffReviewers(t *testing.T) {
 		{"ほかの User が承認者ならずれとする", true, liveEnv{Reviewers: []liveReviewer{user(7)}, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者がリポジトリの所有者だけではありません"}},
 		{"所有者とほかの承認者が居ればずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner), user(7)}, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者がリポジトリの所有者だけではありません"}},
 		{"同じ ID の Team はずれとする", true, liveEnv{Reviewers: []liveReviewer{{Type: "Team", ID: owner}}, PreventSelfReview: boolPtr(false)}, owner, []string{"承認者がリポジトリの所有者だけではありません"}},
-		// ID を読めない承認者を、解けていない所有者（0）と同じと読まない。
 		{"所有者の ID が無ければ ID を読めない承認者もずれとする", true, liveEnv{Reviewers: []liveReviewer{{Type: reviewerTypeUser}}, PreventSelfReview: boolPtr(false)}, 0, []string{"承認者がリポジトリの所有者だけではありません"}},
 		{"prevent_self_review が真ならずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner)}, PreventSelfReview: boolPtr(true)}, owner, []string{"起動した本人の承認を禁じています"}},
 		{"prevent_self_review が応答に無ければずれとする", true, liveEnv{Reviewers: []liveReviewer{user(owner)}}, owner, []string{"prevent_self_review が応答にありません"}},

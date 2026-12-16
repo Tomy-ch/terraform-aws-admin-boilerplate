@@ -16,7 +16,6 @@ var opsEnvs = environments{
 	deployFrom: map[string]string{},
 }
 
-// opsWorkflow は、sandbox の ops-migrate の workflow の決まった形（.github/workflows/README.md の「ops-migrate の job」）。
 var opsWorkflow = strings.Join([]string{
 	"name: Ops Migrate sandbox",
 	"run-name: ops-${{ inputs.mode }} sandbox",

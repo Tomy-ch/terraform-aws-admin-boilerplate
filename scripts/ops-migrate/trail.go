@@ -171,8 +171,6 @@ func readAuditManifest(ctx context.Context, lg ledger, f verifyFlags) (manifest,
 	return m, body, version, nil
 }
 
-// collectEvents は、各リージョンで、各 session の窓の event を引きます（リージョンごとに LookupEvents の間をあける）。
-// 機構の記録に伴う KMS の event を除く上限（ledgerBudget）は、リージョンをまたいで数える。
 func collectEvents(ctx context.Context, d deps, a audit, sessions []trailSession) ([]trailEvent, error) {
 	var events []trailEvent
 	budget := ledgerBudget{}
@@ -256,8 +254,6 @@ func parseRegions(s, manifestRegion string) ([]string, error) {
 	return regions, nil
 }
 
-// checkRegionList は、regions の各要素がリージョンの形で、重複せず、manifestRegion を含むことを確かめます。要素を
-// 結ばずに1つずつ見るので、カンマを含む要素は形の誤りです。違えば errUsage です。
 func checkRegionList(regions []string, manifestRegion string) error {
 	for i, r := range regions {
 		if !regionFlagPattern.MatchString(r) || slices.Contains(regions[:i], r) {
@@ -493,8 +489,6 @@ func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) (string, bool) {
 		(strings.HasPrefix(arn, scope.Prefix) || (scope.Manifest != "" && arn == scope.Manifest))
 }
 
-// ledgerUse は、照合から除く機構の記録の KMS の event を数える単位です：session の access key・操作（GenerateDataKey か
-// `Decrypt`）・object の ARN。
 type ledgerUse struct {
 	AccessKeyID string
 	EventName   string

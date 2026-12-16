@@ -24,9 +24,8 @@ var (
 	errUnexpectedResponse = xerrors.New("GitHub API の応答が想定した形ではありません")
 	errRequest            = xerrors.New("GitHub API へ要求できませんでした")
 	// errNotFound は 404 の応答。errHTTP の一種なので、errHTTP で判定する呼び出し側はそのまま落ちる。
-	errNotFound   = xerrors.Wrap(errHTTP, "404")
-	errNoRulesets = xerrors.New("突合する ruleset の宣言がありません")
-	// errOwnerNotUser は、承認者の記号を解くリポジトリの所有者が個人アカウントでないこと。
+	errNotFound     = xerrors.Wrap(errHTTP, "404")
+	errNoRulesets   = xerrors.New("突合する ruleset の宣言がありません")
 	errOwnerNotUser = xerrors.New("リポジトリの所有者が User ではないので、承認者の記号 " + reviewerRepositoryOwner + " を解けません")
 )
 
@@ -216,8 +215,6 @@ func fetchVulnerabilityReporting(ctx context.Context, c githubClient, repo strin
 	return liveVulnerabilityReporting{Public: true, Enabled: *resp.Enabled}, nil
 }
 
-// fetchOwner は、リポジトリの所有者の ID を GET で読みます。所有者が User でなければ失敗します —— environment の
-// 承認者の記号 [reviewerRepositoryOwner] は個人アカウントにだけ解く。
 func fetchOwner(ctx context.Context, c githubClient, repo string) (int64, error) {
 	var meta struct {
 		Owner *struct {

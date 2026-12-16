@@ -25,7 +25,6 @@ const (
 	opsActionsRead = "actions: read"
 )
 
-// opsKinds は ops-migrate の種別。apply の種別の job だけが actions: read と GITHUB_TOKEN を持てる。
 var opsKinds = []string{cientry.OpsPlan, cientry.OpsApply, cientry.OpsVerify}
 
 // opsEnvKeys は、ops の入口の step が env: に置ける名前。入口（ci.mk の CI_OPS*）が読む値に限る。
@@ -35,10 +34,8 @@ var opsEnvKeys = map[string][]string{
 	cientry.OpsVerify: {"CI_ACCOUNT_ID", "CI_OPS_PARTITION", "CI_OPS_REGION", "CI_OPS_EXECUTION_ID", "CI_OPS_LEDGER_BUCKET", "CI_OPS_MANIFEST_KEY", "CI_OPS_LEDGER_KEY_ARN"},
 }
 
-// opsWorkflowFile は、ops の workflow のファイルの名前。1つ目の部分一致が env である。
 var opsWorkflowFile = regexp.MustCompile(`^ops-migrate-(` + envWord + `)\.ya?ml$`)
 
-// opsEntry は、ops の種別のどれかの入口の字面（make の有無を問わない）。
 var opsEntry = func() *regexp.Regexp {
 	names := make([]string, len(opsKinds))
 	for i, k := range opsKinds {
@@ -47,7 +44,6 @@ var opsEntry = func() *regexp.Regexp {
 	return regexp.MustCompile(`\bci-(` + strings.Join(names, "|") + `)-`)
 }()
 
-// opsKindOf は、job が走らせる ops の入口の種別を、行の順の最初のもので返します。無ければ空文字を返す。
 func opsKindOf(job workflow.Job) string {
 	for _, l := range job.Lines {
 		if !entryLine(l.Text) {
@@ -60,13 +56,11 @@ func opsKindOf(job workflow.Job) string {
 	return ""
 }
 
-// opsApproveEnv は、environment の名前が approve の行の再確認の environment なら、その env を返します。
 func opsApproveEnv(name string) (string, bool) {
 	env, ok := strings.CutSuffix(name, opsApproveSuffix)
 	return env, ok && env != ""
 }
 
-// checkOpsJob は、資格情報を取る ops の job を検査します。kind は job の ops の入口の種別（[opsKindOf]）。
 func checkOpsJob(file string, job workflow.Job, permissions []string, kind string, w workflowInfo) []lintreport.Finding {
 	finding := func(line int, format string, args ...any) lintreport.Finding {
 		return lintreport.Finding{File: file, Line: line, Message: fmt.Sprintf("job %s: ", job.ID) + fmt.Sprintf(format, args...)}
@@ -129,8 +123,6 @@ func checkOpsLines(job workflow.Job, kind string, entry workflow.Line, finding f
 	return findings
 }
 
-// checkOpsHidden は、入口の make を実行しないか、失敗を成功として報告させるか、入口に別の値を渡す形を検査します。
-// 置ける run: は入口の step だけで、その env: は入口が読む名前（opsEnvKeys）に限る。各形を拒む理由は違反の文が持つ。
 func checkOpsHidden(job workflow.Job, kind string, entry workflow.Line, w workflowInfo, finding func(int, string, ...any) lintreport.Finding) []lintreport.Finding {
 	var findings []lintreport.Finding
 	for _, l := range append(slices.Clone(w.preamble), job.Lines...) {
@@ -211,7 +203,6 @@ func checkOpsApprove(file string, job workflow.Job, envs environments, w workflo
 	return findings
 }
 
-// opsRoleNames は、ops の workflow がちょうど1つずつ持つ job の役割の名前（種別の順と再確認）。
 var opsRoleNames = map[string]string{cientry.OpsPlan: "plan", cientry.OpsApply: "apply", cientry.OpsVerify: "verify", opsApproveSuffix: "approve"}
 
 // checkOpsWorkflow は、ops の job を持つ workflow が、1つの env の ops の入口と再確認だけを持ち、plan・approve・

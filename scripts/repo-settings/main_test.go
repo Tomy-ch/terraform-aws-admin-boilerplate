@@ -127,7 +127,6 @@ func liveRoutes(t *testing.T) map[string]fakeResponse {
 	}
 }
 
-// ownerReviewers は、所有者（ID 42）だけを承認者とする required_reviewers の規則。
 const ownerReviewers = `{"type": "required_reviewers", "prevent_self_review": false, "reviewers": [{"type": "User", "reviewer": {"id": 42}}]}`
 
 const deployPolicies = `{"total_count": 1, "branch_policies": [{"id": 4, "name": "main", "type": "branch"}]}`
@@ -142,7 +141,6 @@ const applyEnvsJSON = `{"name": "x-apply", "protection_rules": [], "can_admins_b
 			{"name": "x-ops-approve", "protection_rules": [` + ownerReviewers + `], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-ops-verify", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},`
 
-// fixtureEnvLine は、sandboxfixture の environments.json の要素1件の行（前の要素からの区切りを含む）を返します。
 func fixtureEnvLine(name, from string) string {
 	reviewers := ""
 	if requiresReviewers(name) {
@@ -1401,7 +1399,6 @@ func Test_syncSettings(t *testing.T) {
 		t.Run(only+" の適用は Private Vulnerability Reporting を問わない", func(t *testing.T) {
 			t.Parallel()
 			routes := liveRoutes(t)
-			// 承認者の記号を解くための所有者だけを返し、可視性を返さない —— PVR を問えば失敗する。
 			routes["GET /repos/o/r"] = ok(`{"owner": {"id": 42, "type": "User"}}`)
 			routes["GET "+vulnerabilityReportingPath(repo)] = fakeResponse{status: http.StatusForbidden, body: `{}`}
 			f, c := newFakeGitHub(t, routes)

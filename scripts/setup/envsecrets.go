@@ -82,7 +82,6 @@ func secretUpdated(gh ghFunc, repo, env string) (*time.Time, error) {
 	return namedSecretUpdated(gh, repo, env, accountIDName)
 }
 
-// namedSecretUpdated は、environment の secret name の更新日時。無ければ nil。
 func namedSecretUpdated(gh ghFunc, repo, env, name string) (*time.Time, error) {
 	out, err := runGH(gh, nil, "secret", "list", "--repo", repo, "--env", env, "--json", "name,updatedAt")
 	if err != nil {
@@ -351,7 +350,6 @@ func setEnvSecrets(o options, c *client, t *terminal, gh ghFunc, member bool) er
 	return nil
 }
 
-// checkGHTarget は、gh の書き込みの宛先が -repo のリポジトリに固定されることを確かめる。
 func checkGHTarget(o options) error {
 	if !repoName.MatchString(o.repo) {
 		return xerrors.Wrap(errUsage, "-repo は <owner>/<リポジトリ> の形で渡します")

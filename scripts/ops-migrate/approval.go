@@ -69,7 +69,6 @@ type ghRun struct {
 	} `json:"repository"`
 }
 
-// opsWorkflowPath は、env の ops-migrate の workflow の path です。apply と再確認の run は、この workflow の run に限る。
 func opsWorkflowPath(env string) string {
 	return ".github/workflows/ops-migrate-" + env + ".yaml"
 }

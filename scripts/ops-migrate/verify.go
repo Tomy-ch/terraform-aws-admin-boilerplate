@@ -238,8 +238,6 @@ func matchReads(in verifyInput, events []*placedEvent) []verifyState {
 	return states
 }
 
-// matchRead は、要求 ID の在る読み取りの許し r を、まだ対応付けていない、その試行の apply の session の、region の、
-// argv と要求 ID の同じ event の1つに当て、当てたかを返します。要求 ID の無い許しは当てない。
 func matchRead(r allowedRead, events []*placedEvent, region string) bool {
 	if r.RequestID == "" {
 		return false

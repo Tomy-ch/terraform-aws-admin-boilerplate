@@ -65,13 +65,11 @@ type liveEnv struct {
 	Patterns map[string]int64
 }
 
-// liveReviewer は environment の承認者1件。
 type liveReviewer struct {
 	Type string
 	ID   int64
 }
 
-// reviewerTypeUser は、承認者が個人アカウントであることを表す type。
 const reviewerTypeUser = "User"
 
 // liveVulnerabilityReporting は Private Vulnerability Reporting の実態。Public が偽なら Enabled は観測していない。
@@ -384,7 +382,6 @@ func assignAll(want, got []any, used []bool) bool {
 	return true
 }
 
-// diffEnv は environment 1件の差分を計算します。owner は承認者に解いたリポジトリの所有者の ID（[desired.OwnerID]）。
 func diffEnv(want desiredEnv, gotEnvs map[string]liveEnv, owner int64) envDiff {
 	ed := envDiff{Name: want.Name}
 	got, ok := gotEnvs[want.Name]

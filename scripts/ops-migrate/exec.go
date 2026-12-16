@@ -157,7 +157,6 @@ func observe(ctx context.Context, svc services, op operation) (observation, call
 	return observation{}, callResult{}, xerrors.Wrap(errUnknownOp, "読み取りを送れない操作です")
 }
 
-// notFound は、応答の分類 r が、対象が無いことを AWS が 4xx の code で返したものかを返します。
 func notFound(r callResult, code string) bool {
 	return r.Answered && r.Code == code
 }

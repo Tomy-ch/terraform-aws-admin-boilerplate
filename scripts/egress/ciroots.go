@@ -101,10 +101,6 @@ func rootPath(e cientry.Entry) string {
 	return e.Root.Dir(e.Env)
 }
 
-// ranRoots は workflow のジョブごとに、そのジョブが CI の入口を通して触れる root を返す。1 つの root を
-// lock の解除と plan / apply / lock を残す入口の両方で触れるジョブは、その root で Terraform を実行するとみなす。
-// root に触れない入口（env を対象とする種別）だけを step の run: の入口の形（runsEntry）で呼ぶジョブは、空の rootRuns で返す。
-// その入口の名前を表示・コメント・env: の値に書くだけのジョブは、入口を呼ぶジョブに数えない。
 func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]rootRuns, error) {
 	ran := map[string]rootRuns{}
 	for _, name := range names {
@@ -144,7 +140,6 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 	return ran, nil
 }
 
-// runsEntry は、行が step の run: として入口 tok だけを実行する形（entryRunRe）かを返す。
 func runsEntry(l workflow.Line, tok string) bool {
 	m := entryRunRe.FindStringSubmatch(l.Text)
 	return m != nil && m[1] == tok

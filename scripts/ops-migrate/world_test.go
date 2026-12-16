@@ -553,7 +553,6 @@ func (w *world) titles(t *testing.T) (apply, approve string) {
 	return "ops-apply " + head, strings.Join(words, " ")
 }
 
-// testWorkflowPath は、sandbox の ops-migrate の workflow の path です。
 const testWorkflowPath = ".github/workflows/ops-migrate-sandbox.yaml"
 
 func (w *world) setRun(id, title, status, conclusion string) {
@@ -566,7 +565,6 @@ func (w *world) setRun(id, title, status, conclusion string) {
 	w.github["/repos/o/r/actions/runs/"+id] = string(body)
 }
 
-// setRunField は、置いた run の応答の1つの欄を value に替えます。
 func (w *world) setRunField(t *testing.T, id, key string, value any) {
 	t.Helper()
 	w.mu.Lock()
@@ -579,7 +577,6 @@ func (w *world) setRunField(t *testing.T, id, key string, value any) {
 	w.github["/repos/o/r/actions/runs/"+id] = string(body)
 }
 
-// dropRunField は、置いた run の応答から1つの欄を除きます。
 func (w *world) dropRunField(t *testing.T, id, key string) {
 	t.Helper()
 	w.mu.Lock()

@@ -461,7 +461,6 @@ func checkLineRecords(prior []attemptLog, l manifestLine, k, n int, r lineRecord
 	return nil
 }
 
-// answeredRead は、行が、成功の応答（エラーの code の無い、要求 ID の在る結果）を得た読み取りを1つ持つかを返します。
 func (r lineRecords) answeredRead() bool {
 	return len(r.reads) == 1 && r.hasRR && r.rr.RequestID != "" && r.rr.ErrorCode == ""
 }

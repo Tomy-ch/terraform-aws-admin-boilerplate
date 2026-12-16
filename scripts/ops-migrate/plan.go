@@ -290,11 +290,8 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	return nil
 }
 
-// migrationDir は、移行のファイルを置く、リポジトリの直下の directory です。
 const migrationDir = "ops"
 
-// validMigrationPath は、移行のファイルの path が、`ops/` の下の、正規化した（path.Clean が変えない）相対 path で、
-// 制御ファイル（control）でないかを返します。絶対 path・`..`・`ops/` そのものは当たらない。
 func validMigrationPath(p, control string) bool {
 	return strings.HasPrefix(p, migrationDir+"/") && path.Clean(p) == p && p != path.Clean(control)
 }
