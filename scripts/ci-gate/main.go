@@ -4,7 +4,7 @@
 //	judge:   Pull Request の gate の判定。走るべき検査を自分で決め直し、needs の結果と照らす。
 //	line:    線の検証の判定。線への push で、木の検査がすべて success であることを見る。
 //	needs:   needs のすべての job が success であることの判定。宣言を読まない。
-//	sandbox: sandbox への apply の判定（ADR-0603 決定33）。照合の job の指示と apply の job の結果を照らす。宣言を読まない。
+//	sandbox: sandbox への apply の判定（ADR-0601 決定4）。照合の job の指示と apply の job の結果を照らす。宣言を読まない。
 //
 // 宣言（checks.json と branches.json）は、引数の rev の木から読む。gate は Pull Request の base の commit を渡す ——
 // Pull Request の木の宣言で判定すると、その Pull Request が宣言を1行変えるだけで自分の検査を省ける。changes と judge は
