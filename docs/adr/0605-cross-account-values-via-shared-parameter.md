@@ -44,6 +44,10 @@ dev・stg・prd・sandbox のアカウントには、本リポジトリの ident
    - apply の job は、同じ保護された apply の environment から、`AWS_ROLE_ARN` の backend の role と `AWS_RESOURCE_ROLE_ARN` の資源の role をそれぞれ直接引き受ける。backend の初期化前に、backend と provider に使う資格情報をそれぞれ指定して STS に問い合わせ、各応答のアカウント ID を `AWS_ACCOUNT_ID` と比べ、各応答の assumed-role の主体が対応する secret の IAM role のセッションであることを、partition・アカウント ID・role 名で照合する。2つの引受先は異なる role とする。backend の資格情報で決定8の固定名の parameter を読み、`AWS_ACCOUNT_ID`、`AWS_ROLE_ARN`、`AWS_RESOURCE_ROLE_ARN`、`TF_STATE_BUCKET`、`TF_STATE_KEY_ARN`、`SERVICE_CONTRACT_VERSION` を、順に parameter のアカウント ID、backend の role ARN、資源の role ARN、state Bucket の名前、state の鍵の ARN、契約の版と比べ、受け側がその版を扱えることを確かめる。いずれかの引き受けまたは照合に必要な値の取得に失敗した場合、不一致の場合、版を扱えない場合は、backend の初期化にも apply にも進まない。照合の後は、backend の初期化、apply 中の state・lock の操作、apply の出力の書き込みに backend の資格情報を使い、サービス資源を扱う provider には資源の資格情報を指定する。同じ apply の実行中もこの対応を保つ。
    - lock の解除は、backend の初期化および lock の object の一覧・読み取り・削除に先立ち、STS が返すアカウント ID を `AWS_ACCOUNT_ID` と比べる。取得できない場合または不一致の場合は、これらの操作に進まない。この role は parameter を読まない。role ARN、state Bucket の名前、state の鍵の ARN、契約の版について、送り側の出力との一致は照合しない。操作を許す範囲は deployment-identity/ADR-0003 (service-ci-roles) 決定3・5 と state-backend/ADR-0002 (service-state-backend) 決定4 が定める。
 
+### アカウントをまたぐ鍵の ARN
+
+10. log-archive の鍵の ARN は parameter に載せない。受け側は、log-archive のアカウントの ID（決定2）と送り側の公開名から組んだ固定の alias の ARN を `data.aws_kms_key` に渡して読む。audit-evidence の保管庫の鍵（audit-evidence/ADR-0201 決定5、deployment-identity/ADR-0201 決定17）と、ops-migrate の記録の鍵（deployment-identity/ADR-0201 決定27）が、この経路を使う。鍵の ARN は AWS が受け側の読みで返す値であり、写すと送り側の apply の後でしか直らないからである（案D と同じ理由）。読みの権限は、送り側の Key Policy が受け側のアカウントに `kms:RequestAlias` を alias に限って許す `kms:DescribeKey` と、受け側の CI の role の同じ形の `kms:DescribeKey` である。
+
 ## 検討した代替案
 
 ### 案A: GitHub の environment の secret を `TF_VAR_*` で渡す

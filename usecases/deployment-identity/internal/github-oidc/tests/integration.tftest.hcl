@@ -340,6 +340,7 @@ run "integration_role_in_sandbox" {
         "apply-identity-boundary-read",
         "apply-identity-manage",
         "apply-identity-manage-2",
+        "apply-identity-manage-3",
         "apply-identity-service",
         "apply-image-registry",
         "apply-image-registry-read",
@@ -462,12 +463,12 @@ run "no_integration_outside_sandbox" {
   }
 
   assert {
-    condition     = keys(aws_iam_role.this) == ["apply", "plan", "unlock", "unlock_identity"] && keys(aws_iam_role_policy.this) == ["apply", "plan", "unlock", "unlock_identity"] && length(aws_iam_policy.integration_boundary) == 0
-    error_message = "dev に、検証の role か boundary が在ります。"
+    condition     = keys(aws_iam_role.this) == ["apply", "ops_apply", "ops_plan", "ops_verify", "plan", "unlock", "unlock_identity"] && keys(aws_iam_role_policy.this) == ["apply", "ops_apply", "ops_plan", "ops_verify", "plan", "unlock", "unlock_identity"] && length(aws_iam_policy.integration_boundary) == 0 && length(aws_iam_policy.manage_3) == 0
+    error_message = "dev に、検証の role か boundary か、検証の role への付与の置き場（manage-3）が在ります。"
   }
 
   assert {
-    condition     = keys(aws_iam_role_policies_exclusive.this) == ["apply", "apply_identity", "plan", "unlock", "unlock_identity"] && keys(aws_iam_role_policy_attachments_exclusive.this) == ["apply", "apply_identity", "plan", "unlock", "unlock_identity"] && keys(output.roles) == ["apply", "apply_identity", "plan", "unlock", "unlock_identity"]
+    condition     = keys(aws_iam_role_policies_exclusive.this) == ["apply", "apply_identity", "ops_apply", "ops_plan", "ops_verify", "plan", "unlock", "unlock_identity"] && keys(aws_iam_role_policy_attachments_exclusive.this) == ["apply", "apply_identity", "ops_apply", "ops_plan", "ops_verify", "plan", "unlock", "unlock_identity"] && keys(output.roles) == ["apply", "apply_identity", "ops_apply", "ops_plan", "ops_verify", "plan", "unlock", "unlock_identity"]
     error_message = "dev の排他の resource か output が、検証の role を含んでいます。"
   }
 
@@ -515,6 +516,8 @@ run "policy_length_sandbox" {
     plan_output_bucket_arn  = format("arn:aws-us-gov:s3:::%063d", 2)
     apply_output_bucket_arn = format("arn:aws-us-gov:s3:::%063d", 3)
     break_glass_arns        = [for i in range(4) : format("arn:aws-us-gov:iam::123456789012:group/break-glass/%0128d", i)]
+    log_archive_account_id  = "210987654321"
+    ops_ledger_key_arn      = "arn:aws-us-gov:kms:us-isof-south-1:210987654321:key/1234abcd-12ab-34cd-56ef-1234567890ab"
   }
 
   override_data {
@@ -559,10 +562,9 @@ run "policy_length_sandbox" {
     error_message = "境界の入力で、複製の role の boundary が 6,144 文字を超えています。"
   }
 
-  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
   assert {
-    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
-    error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
+    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_role_policy.this["plan"].policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529 && length(aws_iam_policy.manage_3[0].policy) <= 5529 && strcontains(aws_iam_policy.manage.policy, "DescribeOpsLedgerKey") && strcontains(aws_iam_role_policy.apply_identity.policy, "-ci-ops-verify")
+    error_message = "境界の入力で、sandbox の apply-identity か plan の inline policy が 9,216 文字か、manage か manage-3 の policy が 5,529 文字（決定21 の 90%）を超えるか、測る文書に記録の鍵の DescribeKey か ops-migrate の role がありません: inline=${length(aws_iam_role_policy.apply_identity.policy)} plan=${length(aws_iam_role_policy.this["plan"].policy)} manage=${length(aws_iam_policy.manage.policy)} manage-3=${length(aws_iam_policy.manage_3[0].policy)}"
   }
 }
 
@@ -619,6 +621,8 @@ run "policy_length_sandbox_aws" {
     plan_output_bucket_arn  = format("arn:aws:s3:::%063d", 2)
     apply_output_bucket_arn = format("arn:aws:s3:::%063d", 3)
     break_glass_arns        = [for i in range(4) : format("arn:aws:iam::123456789012:group/break-glass/%0128d", i)]
+    log_archive_account_id  = "210987654321"
+    ops_ledger_key_arn      = "arn:aws:kms:ap-southeast-7:210987654321:key/1234abcd-12ab-34cd-56ef-1234567890ab"
   }
 
   override_data {
@@ -639,10 +643,16 @@ run "policy_length_sandbox_aws" {
     error_message = "aws の partition の境界の入力で、検証の role の inline policy が us-east-1 の鍵の読み取りを持たないか、10,240 文字を超えています。"
   }
 
-  # 付与の文を manage の policy に移した後の、sandbox の境界の入力での余り（決定21 の見直し値）。
   assert {
-    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529
-    error_message = "境界の入力で、sandbox の apply-identity の inline policy が 9,216 文字か manage の policy が 5,529 文字（決定21 の 90%）を超えています: inline=${length(aws_iam_role_policy.apply_identity.policy)} manage=${length(aws_iam_policy.manage.policy)}"
+    condition     = length(aws_iam_role_policy.apply_identity.policy) <= 9216 && length(aws_iam_role_policy.this["plan"].policy) <= 9216 && length(aws_iam_policy.manage.policy) <= 5529 && length(aws_iam_policy.manage_3[0].policy) <= 5529 && strcontains(aws_iam_policy.manage.policy, "DescribeOpsLedgerKey") && strcontains(aws_iam_role_policy.apply_identity.policy, "-ci-ops-verify")
+    error_message = "境界の入力で、sandbox の apply-identity か plan の inline policy が 9,216 文字か、manage か manage-3 の policy が 5,529 文字（決定21 の 90%）を超えるか、測る文書に記録の鍵の DescribeKey か ops-migrate の role がありません: inline=${length(aws_iam_role_policy.apply_identity.policy)} plan=${length(aws_iam_role_policy.this["plan"].policy)} manage=${length(aws_iam_policy.manage.policy)} manage-3=${length(aws_iam_policy.manage_3[0].policy)}"
+  }
+
+  # ops-migrate の3つの role の inline policy は、region の Deny が既定の17リージョンを持ち、読み取りが us-east-1 も名指す aws の段2 で
+  # 最も長い（決定21）。
+  assert {
+    condition     = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role.this[k].name) <= 64 && length(aws_iam_role_policy.this[k].policy) <= 9216 && strcontains(aws_iam_role_policy.this[k].policy, var.ops_ledger_key_arn)]) && strcontains(aws_iam_role_policy.this["ops_apply"].policy, ":us-east-1:")
+    error_message = "aws の partition の境界の入力で、ops-migrate の role の名前が 64 文字か、inline policy が 9,216 文字（決定21 の 90%）を超えるか、記録の鍵の文か us-east-1 の読み取りがありません: ${join(", ", [for k in ["ops_plan", "ops_apply", "ops_verify"] : "${k}=${length(aws_iam_role_policy.this[k].policy)}"])}"
   }
 }
 

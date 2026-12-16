@@ -108,6 +108,14 @@ func Test_ciEntries(t *testing.T) {
 		t.Parallel()
 
 		for _, k := range cientry.Kinds() {
+			if k.EnvOnly() {
+				t.Run(k.Name+" の入口は root に触れないので、root を空にする", func(t *testing.T) {
+					t.Parallel()
+					got := ciEntries([]cientry.Entry{{Target: "ci-" + k.Name + "-t", Kind: k, Env: "t"}})
+					assert.Equal(t, map[string]ciEntry{"ci-" + k.Name + "-t": {root: "", terraform: k.Terraform}}, got)
+				})
+				continue
+			}
 			if k.Usecase() {
 				t.Run(k.Name+" の入口を use case の検証の fixture のパスと、その種別が Terraform を実行するかに写す", func(t *testing.T) {
 					t.Parallel()
@@ -188,6 +196,7 @@ func Test_ranRoots(t *testing.T) {
 		"ci-plan-t-workload":   {root: "env/t", terraform: true},
 		"ci-unlock-t-identity": {root: "env/t/identity"},
 		"ci-hold-t-identity":   {root: "env/t/identity", terraform: true},
+		"ci-opsplan-t":         {},
 	}
 
 	t.Run("正常系", func(t *testing.T) {
@@ -211,6 +220,15 @@ func Test_ranRoots(t *testing.T) {
 			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
 			require.NoError(t, err)
 			assert.Equal(t, map[string]rootRuns{"a.yaml:one": {"env/t/identity": true}}, got)
+		})
+
+		t.Run("root に触れない入口だけを呼ぶジョブは root を持たない", func(t *testing.T) {
+			t.Parallel()
+			repo := t.TempDir()
+			writeFile(t, repo, ".github/workflows/a.yaml", ciWorkflow("one", "make ci-opsplan-t"))
+			got, err := ranRoots(openRoot(t, repo), []string{"a.yaml"}, targets)
+			require.NoError(t, err)
+			assert.Empty(t, got)
 		})
 
 		t.Run("ci.mk に無い lock を残す入口は未知の入口として落とす", func(t *testing.T) {

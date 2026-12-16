@@ -1209,7 +1209,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, strings.Replace(planWorkflow, "      id-token: write\n", "", 1), envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-test-\*・ci-cleanup-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
+		assert.Regexp(t, `^job plan-admin-identity は CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-test-\*・ci-cleanup-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を走らせますが（\d+ 行目）、job の permissions に id-token: write がありません。この job はこの検査の規則を受けず、root の経路にも数えません$`, f[0].Message)
 		before, _, found := strings.Cut(planWorkflow, "  plan-admin-identity:\n")
 		require.True(t, found)
 		assert.Equal(t, strings.Count(before, "\n")+1, f[0].Line)
@@ -1241,7 +1241,7 @@ func Test_check(t *testing.T) {
 		n, f := check(deployGateAdminFile, "on:\n  push:\nx: make ci-apply-a\n", envs)
 		assert.Zero(t, n)
 		require.Len(t, f, 1, messages(f))
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 1 件のうち 1 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("job の外の入口が2行なら2件と報せる", func(t *testing.T) {
@@ -1251,7 +1251,7 @@ func Test_check(t *testing.T) {
 		assert.Equal(t, 1, n)
 		require.Len(t, f, 1, messages(f))
 		require.Equal(t, 1, strings.Count(planWorkflow, "ci-plan-"), "planWorkflow の入口の行の数が前提と違う")
-		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
+		assert.Equal(t, "CI の入口（make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*）を持つ行 3 件のうち 2 件を、job の行として読めません", f[0].Message)
 	})
 
 	t.Run("permissions を持たない入口の job は違反にする", func(t *testing.T) {
@@ -1299,7 +1299,7 @@ func Test_check(t *testing.T) {
 				f = f[1:]
 			}
 			require.Len(t, f, 1, messages(f))
-			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-test-\*・ci-cleanup-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
+			assert.Regexp(t, `^CI の入口（make ci-plan-\*・ci-apply-\*・ci-unlock-\*・ci-hold-\*・ci-drift-\*・ci-test-\*・ci-cleanup-\*・ci-opsplan-\*・ci-opsapply-\*・ci-opsverify-\*）を持つ行 \d+ 件のうち 1 件を、job の行として読めません$`, f[0].Message)
 		})
 	}
 
@@ -5945,6 +5945,14 @@ func Test_jobKind(t *testing.T) {
 		t.Parallel()
 
 		for _, k := range cientry.Kinds() {
+			if k.EnvOnly() {
+				t.Run(k.Name+" の入口を持つ job は、種別の規則を持たないので apply の job として検査する", func(t *testing.T) {
+					t.Parallel()
+					job := jobWith(t, "make ci-"+k.Name+"-admin RUNNER_MODE=host")
+					assert.Equal(t, cientry.Apply, jobKind(job, k.EnvRole))
+				})
+				continue
+			}
 			if k.Usecase() {
 				t.Run(k.Name+" の入口だけを持ち "+k.UsecaseRole+" の role を取る job は "+k.Name+" の job", func(t *testing.T) {
 					t.Parallel()
@@ -6112,7 +6120,7 @@ func Test_entryNames(t *testing.T) {
 	t.Run("違反の文の入口の並びは種別の一覧から組む", func(t *testing.T) {
 		t.Parallel()
 
-		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*", entryNames)
+		assert.Equal(t, "make ci-plan-*・ci-apply-*・ci-unlock-*・ci-hold-*・ci-drift-*・ci-test-*・ci-cleanup-*・ci-opsplan-*・ci-opsapply-*・ci-opsverify-*", entryNames)
 	})
 
 	t.Run("登録簿のすべての種別を登録簿の順に並べる", func(t *testing.T) {
@@ -6133,11 +6141,11 @@ func Test_entryRegexps(t *testing.T) {
 		got  *regexp.Regexp
 		want string
 	}{
-		"ciEntry":      {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|drift|test|cleanup)-[a-z0-9-]+`},
-		"entryToken":   {entryToken, `\bci-(?:plan|apply|unlock|hold|drift|test|cleanup)-`},
+		"ciEntry":      {ciEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|hold|drift|test|cleanup|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
+		"entryToken":   {entryToken, `\bci-(?:plan|apply|unlock|hold|drift|test|cleanup|opsplan|opsapply|opsverify)-`},
 		"unlockEntry":  {unlockEntry, `\bmake\b.*\bci-(?:unlock)-([a-z0-9-]+)`},
 		"holdEntry":    {holdEntry, `\bmake\b.*\bci-(?:hold)-([a-z0-9-]+)`},
-		"otherEntry":   {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|drift|test|cleanup)-[a-z0-9-]+`},
+		"otherEntry":   {otherEntry, `\bmake\b.*\bci-(?:plan|apply|unlock|drift|test|cleanup|opsplan|opsapply|opsverify)-[a-z0-9-]+`},
 		"applyEntry":   {applyEntry, `\bmake\b.*\bci-(?:apply)-([a-z0-9-]+)`},
 		"planEntry":    {planEntry, `\bmake\b.*\bci-(?:plan)-[a-z0-9-]+`},
 		"runEntry":     {runEntry, `\bmake\b.*\bci-(?:plan|apply|drift)-[a-z0-9-]+`},

@@ -1,7 +1,7 @@
 // ops-migrate は、Terraform の宣言の外の AWS の書き込みを、承認した manifest だけで行い記録する機構です（ADR-0606）。
 //
 //	ops-migrate check -control <path>
-//	ops-migrate plan   <共通> -regions <region,...> -migration <path> -apply-role-arn <arn> -repository <owner/repo> -commit <sha>
+//	ops-migrate plan   <共通> -regions <region,...> -allowed-regions-file <outputs.tf> -migration <path> -apply-role-arn <arn> -repository <owner/repo> -commit <sha>
 //	ops-migrate apply  <共通> -digest <hex> -version-id <id> -repository <owner/repo> -run-id <id> [-approve-run-id <id>]
 //	ops-migrate verify <共通> -ledger-key-arn <arn> [-lag <duration>]
 //
@@ -79,6 +79,7 @@ var (
 	errAttemptTaken    = xerrors.New("試行の番号をほかの起動が取りました")
 	errManifestEnded   = xerrors.New("この manifest は前の試行の AWS のエラーで終わっています")
 	errReplan          = xerrors.New("再計画と再承認が要ります")
+	errRegionSet       = xerrors.New("リージョンの集合の宣言を読めません")
 	errResultUnknown   = xerrors.New("結果不明のため後続を止めました")
 	errTrail           = xerrors.New("CloudTrail を引けません")
 	errVerifyFindings  = xerrors.New("照合に所見があります")
@@ -161,7 +162,7 @@ var publicSentinels = []error{
 	errResultUnknown, errManifestEnded, errReplan, errAttemptActive, errAttemptTaken, errPrecondition, errManifestExpired,
 	errNotApproved, errMismatch, errDenied, errBuiltin, errUnknownOp, errOpArgs, errMigration, errManifest,
 	errAssume, errOIDC, errAWS, errTrail, errGitHub, errRecordExists, errRecordMissing, errRecordKey, errRecord,
-	errVerifyFindings, errVerifyPending, errOutput, errRedirect, errViolation, errNoRules, errShape, errRead, errEncode, errUsage,
+	errVerifyFindings, errVerifyPending, errOutput, errRedirect, errViolation, errNoRules, errShape, errRegionSet, errRead, errEncode, errUsage,
 }
 
 // publicError は、公開してよい形の1行です。sentinel の文と、行の番号と、publicdiag の文法に合う診断だけから成り、
@@ -225,6 +226,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 		common()
 		fs.StringVar(&f.Migration, "migration", "", "移行のファイルの path")
 		fs.StringVar(&f.Regions, "regions", "", "照合で LookupEvents を引くリージョンの , 区切りの並び（-region を含む）")
+		fs.StringVar(&f.AllowedRegionsFile, "allowed-regions-file", "", "modules/default-regions の outputs.tf の path")
 		fs.StringVar(&f.ApplyRoleARN, "apply-role-arn", "", "apply を実行する role の ARN")
 		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
 		fs.StringVar(&f.Commit, "commit", "", "commit の SHA")

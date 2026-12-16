@@ -401,6 +401,9 @@ run "policies" {
         Resource = [
           "arn:aws:iam::123456789012:role/tabp-admin-ci-apply",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity",
+          "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-apply",
+          "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan",
+          "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-verify",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-plan",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-unlock",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-unlock-identity",
@@ -644,19 +647,10 @@ run "policies" {
   assert {
     condition = jsondecode(aws_iam_role_policy.apply_identity.policy).Statement == [
       {
-        Sid    = "ListBuckets"
-        Effect = "Allow"
-        Action = "s3:ListBucket"
-        Resource = [
-          "arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an",
-          "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an",
-          "arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an",
-        ]
-      },
-      {
         Sid    = "ReadBucketConfiguration"
         Effect = "Allow"
         Action = [
+          "s3:ListBucket",
           "s3:GetAccelerateConfiguration",
           "s3:GetBucketAcl",
           "s3:GetBucketCORS",
@@ -714,6 +708,9 @@ run "policies" {
         Resource = [
           "arn:aws:iam::123456789012:role/tabp-admin-ci-apply",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity",
+          "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-apply",
+          "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan",
+          "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-verify",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-plan",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-unlock",
           "arn:aws:iam::123456789012:role/tabp-admin-ci-unlock-identity",
@@ -1673,7 +1670,7 @@ run "policies" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "admin: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -2376,8 +2373,8 @@ run "policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 4
-    error_message = "apply-identity 以外の role の inline policy の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 7
+    error_message = "apply-identity 以外の role の inline policy の数が7つではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -2451,6 +2448,7 @@ run "policy_length" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -2611,6 +2609,7 @@ run "policy_length_governance_read" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -2770,6 +2769,7 @@ run "policy_length_governance_read_aws" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -2903,8 +2903,8 @@ run "policy_length_outside_admin" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 4
-    error_message = "apply-identity 以外の role の inline policy の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 7
+    error_message = "apply-identity 以外の role の inline policy の数が7つではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -3002,6 +3002,7 @@ run "policy_length_outside_admin" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -3149,8 +3150,8 @@ run "policy_length_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 4
-    error_message = "apply-identity 以外の role の inline policy の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 7
+    error_message = "apply-identity 以外の role の inline policy の数が7つではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -3249,6 +3250,7 @@ run "policy_length_aws" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -3392,8 +3394,8 @@ run "policy_length_outside_admin_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 4
-    error_message = "apply-identity 以外の role の inline policy の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 7
+    error_message = "apply-identity 以外の role の inline policy の数が7つではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -3508,6 +3510,7 @@ run "policy_length_outside_admin_aws" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -3683,8 +3686,8 @@ run "policy_length_security" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 4
-    error_message = "apply-identity 以外の role の inline policy の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 7
+    error_message = "apply-identity 以外の role の inline policy の数が7つではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -3741,6 +3744,7 @@ run "policy_length_security" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -3919,8 +3923,8 @@ run "policy_length_security_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 4
-    error_message = "apply-identity 以外の role の inline policy の数が4つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 7
+    error_message = "apply-identity 以外の role の inline policy の数が7つではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -3994,6 +3998,7 @@ run "policy_length_security_aws" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -4070,9 +4075,9 @@ run "policy_length_image_registry" {
       [for p in values(aws_iam_policy.image_registry_roles) : p.name] == [for n in ["", "-2"] : "${var.name_prefix}-ci-apply-image-registry-roles${n}"] &&
       [for p in values(aws_iam_policy.image_registry_roles) : length(jsondecode(p.policy).Statement)] == [8, 2] &&
       alltrue([for p in concat(values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read) : length(p.policy) <= 5529]) &&
-      [for r in ["apply", "apply_identity", "plan"] : length(aws_iam_role_policy_attachments_exclusive.this[r].policy_arns)] == [9, 5, 5]
+      [for r in ["apply", "apply_identity", "plan"] : length(aws_iam_role_policy_attachments_exclusive.this[r].policy_arns)] == [9, 6, 5]
     )
-    error_message = "境界の入力で、論理名ごとの boundary の push の Resource が論理名の完全な ARN でないか、対の文の頁が8件と2件の2枚でないか、頁か manage-2 か boundary-read が 5,529 文字を超えるか、apply・apply-identity・plan の role の managed policy が9枚・5枚・5枚（上限は10枚）ではありません: ${join(", ", [for p in concat(values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read) : "${p.name}=${length(p.policy)}"])}"
+    error_message = "境界の入力で、論理名ごとの boundary の push の Resource が論理名の完全な ARN でないか、対の文の頁が8件と2件の2枚でないか、頁か manage-2 か boundary-read が 5,529 文字を超えるか、apply・apply-identity・plan の role の managed policy が9枚・6枚・5枚（上限は10枚）ではありません: ${join(", ", [for p in concat(values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read) : "${p.name}=${length(p.policy)}"])}"
   }
 
   variables {
@@ -4168,8 +4173,8 @@ run "policy_length_image_registry" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 7
-    error_message = "sandbox の apply-identity 以外の role（検証と掃除の role と Config の検証の role を含む）の inline policy の数が7つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 10
+    error_message = "sandbox の apply-identity 以外の role（検証と掃除の role と Config の検証の role と ops-migrate の3つの role を含む）の inline policy の数が10ではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -4226,6 +4231,7 @@ run "policy_length_image_registry" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -4357,6 +4363,7 @@ run "policy_length_image_registry_max" {
       integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
       manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
       manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      manage_3              = [for x in aws_iam_policy.manage_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
       members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
       replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
       security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
@@ -4381,10 +4388,9 @@ run "policy_length_image_registry_max" {
     error_message = "論理名の上限の境界で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 
-  # apply の role は頁を含めて10枚、plan の role は5枚、apply-identity の role は5枚（決定17・21）。
   assert {
-    condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 5]
-    error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・5 ではありません。"
+    condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 6]
+    error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・6 ではありません。"
   }
 }
 
@@ -4493,8 +4499,8 @@ run "policy_length_image_registry_aws" {
   }
 
   assert {
-    condition     = length(aws_iam_role_policy.this) == 7
-    error_message = "sandbox の apply-identity 以外の role（検証と掃除の role と Config の検証の role を含む）の inline policy の数が7つではありません。測る policy を見直してください。"
+    condition     = length(aws_iam_role_policy.this) == 10
+    error_message = "sandbox の apply-identity 以外の role（検証と掃除の role と Config の検証の role と ops-migrate の3つの role を含む）の inline policy の数が10ではありません。測る policy を見直してください。"
   }
 
   assert {
@@ -4568,6 +4574,7 @@ run "policy_length_image_registry_aws" {
         image_registry_read   = aws_iam_policy.image_registry_read
         image_registry_roles  = values(aws_iam_policy.image_registry_roles)
         manage_2              = aws_iam_policy.manage_2
+        manage_3              = aws_iam_policy.manage_3
         boundary_read         = aws_iam_policy.boundary_read
         service_read          = aws_iam_policy.service_read
         service_manage        = aws_iam_policy.service_manage
@@ -4708,6 +4715,7 @@ run "policy_length_image_registry_aws_max" {
       integration_boundary  = [for x in aws_iam_policy.integration_boundary : { name = x.name, length = length(x.policy), limit = 5529 }]
       manage                = [{ name = aws_iam_policy.manage.name, length = length(aws_iam_policy.manage.policy), limit = 5529 }]
       manage_2              = [for x in aws_iam_policy.manage_2 : { name = x.name, length = length(x.policy), limit = 5529 }]
+      manage_3              = [for x in aws_iam_policy.manage_3 : { name = x.name, length = length(x.policy), limit = 5529 }]
       members               = [for x in aws_iam_policy.members : { name = x.name, length = length(x.policy), limit = 5529 }]
       replica               = [for k, x in aws_iam_policy.replica : { name = x.name, length = length(x.policy), limit = 5529 }]
       security_tooling      = [for x in aws_iam_policy.security_tooling : { name = x.name, length = length(x.policy), limit = 5529 }]
@@ -4732,10 +4740,9 @@ run "policy_length_image_registry_aws_max" {
     error_message = "論理名の上限の境界で、role の inline policy のどれかが 9,216 文字（10,240 文字の 90%）を超えています。"
   }
 
-  # apply の role は頁を含めて10枚、plan の role は5枚、apply-identity の role は5枚（決定17・21）。
   assert {
-    condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 5]
-    error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・5 ではありません。"
+    condition     = [for k in ["apply", "plan", "apply_identity"] : length(aws_iam_role_policy_attachments_exclusive.this[k].policy_arns)] == [10, 5, 6]
+    error_message = "論理名の上限の境界で、apply・plan・apply-identity の role に付く managed policy の数が 10・5・6 ではありません。"
   }
 }
 
@@ -4781,6 +4788,9 @@ run "role_arns_follow_data_sources" {
     condition = one([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Resource if s.Sid == "ManageCiRoles"]) == [
       "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-apply",
       "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-apply-identity",
+      "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-ops-apply",
+      "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-ops-plan",
+      "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-ops-verify",
       "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-plan",
       "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-unlock",
       "arn:aws-us-gov:iam::210987654321:role/t4bp-dev-ci-unlock-identity",
@@ -4965,7 +4975,7 @@ run "role_arns_follow_data_sources" {
 
   # log-archive の鍵の DescribeKey は、入力のアカウントと provider の partition・region の key/* と、project から組んだ alias の名前を追う。
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws-us-gov:kms:us-gov-west-1:222222222222:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/t4bp-log-archive-audit" } } }])
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws-us-gov:kms:us-gov-west-1:222222222222:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/t4bp-log-archive-audit", "alias/t4bp-log-archive-ops-ledger"] } } }])
     error_message = "log-archive の鍵の DescribeKey が、入力のアカウント・partition・region と project から組まれていません。"
   }
 }
@@ -5082,13 +5092,8 @@ run "apply_output_bucket_arn_follows_input" {
   assert {
     condition = [
       for s in concat(jsondecode(aws_iam_role_policy.apply_identity.policy).Statement, jsondecode(aws_iam_policy.manage.policy).Statement) : s.Resource
-      if contains(["CreateApplyOutputBucket", "ListBuckets", "ReadBucketConfiguration", "ConfigureBuckets"], s.Sid)
+      if contains(["CreateApplyOutputBucket", "ReadBucketConfiguration", "ConfigureBuckets"], s.Sid)
       ] == [
-      [
-        "arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an",
-        "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an",
-        "arn:aws:s3:::other-tfapply-210987654321-us-west-2-an",
-      ],
       [
         "arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an",
         "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an",
@@ -5264,7 +5269,6 @@ run "no_governance_in_dev" {
 
   assert {
     condition = [for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid] == [
-      "ListBuckets",
       "ReadBucketConfiguration",
       "WriteIdentityState",
       "LockIdentityState",
@@ -5283,8 +5287,8 @@ run "no_governance_in_dev" {
   }
 
   assert {
-    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "AttachApplyWorkloadPolicy", "AttachPlanReadPolicy"]
-    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した10の一覧（払い出しの文は別の policy。apply と plan の role への付与を含む）と一致しません。"
+    condition     = [for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid] == ["ConfigureBuckets", "CreateApplyOutputBucket", "ManageGitHubProvider", "ManageStateKey", "ManageOutputKey", "CreateChatbotServiceLinkedRole", "UpdateChatbotServiceLinkedRole", "DescribeOrganization", "DescribeOpsLedgerKey", "AttachApplyWorkloadPolicy", "AttachPlanReadPolicy"]
+    error_message = "dev の apply-identity の role の manage の policy の Sid が、固定した11の一覧（払い出しの文は別の policy。記録の鍵の DescribeKey と、apply と plan の role への付与を含む）と一致しません。"
   }
 
   # メンバーの identity root は管理アカウントの ID を data source で読む（deployment-identity/ADR-0201 の data.aws_organizations_organization の行）。
@@ -5422,7 +5426,7 @@ run "no_governance_in_dev" {
   assert {
     condition = [for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if contains(["ReadSecurityContactParameter", "ReadAccountIdsParameterForWorkload", "DescribeLogArchiveKeys", "DescribeOrganization"], s.Sid)] == [
       { Sid = "ReadSecurityContactParameter", Effect = "Allow", Action = "ssm:GetParameter", Resource = "arn:aws:ssm:ap-northeast-1:123456789012:parameter/tabp/account-baseline/security-contact" },
-      { Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } },
+      { Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } },
       { Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" },
     ]
     error_message = "dev の workload の2つ目の読み取りの policy の env の root が渡す値の読み取りが、代替の連絡先の parameter と log-archive の鍵の DescribeKey と組織の DescribeOrganization だけになっていません。"
@@ -5437,7 +5441,7 @@ run "no_governance_in_dev" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "no_governance_in_dev: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -5666,8 +5670,8 @@ run "finding_notification_in_us_east_1" {
   }
 
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:us-east-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
-    error_message = "provider の region が us-east-1 の security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:us-east-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
+    error_message = "provider の region が us-east-1 の security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
 }
 # aws-cn の security の instance。使うリージョンの集合を持たない partition では、Macie の Allow と Deny を置かない。
@@ -5756,8 +5760,8 @@ run "security_tooling_in_aws_cn" {
   }
 
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws-cn:kms:cn-north-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
-    error_message = "aws-cn の security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws-cn:kms:cn-north-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
+    error_message = "aws-cn の security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
 }
 
@@ -6210,7 +6214,7 @@ run "security_tooling_in_security" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "security_tooling_in_security: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -6245,8 +6249,8 @@ run "security_tooling_in_security" {
   }
 
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
-    error_message = "security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
+    error_message = "security の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
 
   # 上の Statement の比較と併せて、security-tooling の2つの policy と boundary の文書の全体を期待値と照合する（トップレベルは
@@ -6516,7 +6520,6 @@ run "no_governance_in_log_archive" {
 
   assert {
     condition = [for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid] == [
-      "ListBuckets",
       "ReadBucketConfiguration",
       "WriteIdentityState",
       "LockIdentityState",
@@ -6639,7 +6642,7 @@ run "no_governance_in_log_archive" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "no_governance_in_log_archive: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -7445,8 +7448,8 @@ run "image_registry_in_dev" {
   }
 
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
-    error_message = "dev の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
+    error_message = "dev の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
 }
 
@@ -7588,9 +7591,9 @@ run "image_registry_in_stg" {
   assert {
     condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [st.Resource, st.Condition] if st.Sid == "AttachApplyIdentityPolicies"] == [[
       "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-apply-identity",
-      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service", "service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
+      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service"] : [], var.env == "sandbox" ? ["apply-identity-manage-3"] : [], var.provision_service ? ["service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
     ]]
-    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
+    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、検証の role への付与の置き場（manage-3）と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
   }
 
   # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
@@ -7730,7 +7733,7 @@ run "image_registry_in_stg" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "image_registry_in_stg: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -7765,8 +7768,8 @@ run "image_registry_in_stg" {
   }
 
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
-    error_message = "stg の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
+    error_message = "stg の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
 
   # Logs・alarm の構成物を作らない env には、Resource "*" の Logs の共通の文のほかに Logs・alarm の Allow を置かない（決定13）。
@@ -7795,9 +7798,9 @@ run "image_registry_in_prd" {
   assert {
     condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [st.Resource, st.Condition] if st.Sid == "AttachApplyIdentityPolicies"] == [[
       "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-apply-identity",
-      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service", "service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
+      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service"] : [], var.env == "sandbox" ? ["apply-identity-manage-3"] : [], var.provision_service ? ["service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
     ]]
-    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
+    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、検証の role への付与の置き場（manage-3）と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
   }
 
   # 共有の Deny を、決定5 から定めた期待値と照合する。apply の role と各 boundary の双方に過不足なくあること。
@@ -7920,7 +7923,7 @@ run "image_registry_in_prd" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "image_registry_in_prd: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -7955,8 +7958,8 @@ run "image_registry_in_prd" {
   }
 
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
-    error_message = "prd の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
+    error_message = "prd の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
 
   # CI の policy の読み取りと管理は、その env の CI の policy の完全な ARN の一覧に限る（決定7）。
@@ -7977,27 +7980,25 @@ run "image_registry_in_sandbox" {
   assert {
     condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [st.Resource, st.Condition] if st.Sid == "AttachApplyIdentityPolicies"] == [[
       "arn:aws:iam::123456789012:role/${var.name_prefix}-ci-apply-identity",
-      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service", "service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
+      { ArnEquals = { "iam:PolicyARN" = [for n in concat(["apply-identity-manage"], var.provision_service ? ["apply-identity-service"] : [], var.env == "sandbox" ? ["apply-identity-manage-3"] : [], var.provision_service ? ["service-read"] : [], ["apply-identity-manage-2", "apply-identity-boundary-read"]) : "arn:aws:iam::123456789012:policy/${var.name_prefix}-ci-${n}"] } },
     ]]
-    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
+    error_message = "apply-identity が自分の role に付けてよい policy が、manage と払い出しの policy と、検証の role への付与の置き場（manage-3）と、image-registry の論理名ごとの boundary の書き込みと読み取りの置き場に限られていません。"
   }
 
 
-  # 核の CI の role の管理は、読み取りの5つの Action と書き込みの9つの Action の和を、8つの role の完全な ARN に1文で持つ
-  # （Resource が同じ2文をまとめた形。決定21）。plan の role は読み取りの文を別に持つ。
   assert {
     condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st if contains(["ManageCiRoles", "ReadCiRoles"], st.Sid)] == [{
       Sid      = "ManageCiRoles"
       Effect   = "Allow"
       Action   = ["iam:CreateRole", "iam:DeleteRole", "iam:DeleteRolePolicy", "iam:DetachRolePolicy", "iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListInstanceProfilesForRole", "iam:ListRolePolicies", "iam:ListRoleTags", "iam:PutRolePolicy", "iam:UpdateAssumeRolePolicy", "iam:UpdateRole", "iam:UpdateRoleDescription"]
-      Resource = [for r in ["apply", "apply-identity", "cleanup", "integration", "integration-config", "plan", "unlock", "unlock-identity"] : "arn:aws:iam::123456789012:role/tabp-sandbox-ci-${r}"]
+      Resource = [for r in ["apply", "apply-identity", "cleanup", "integration", "integration-config", "ops-apply", "ops-plan", "ops-verify", "plan", "unlock", "unlock-identity"] : "arn:aws:iam::123456789012:role/tabp-sandbox-ci-${r}"]
       }] && [for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st if st.Sid == "ReadCiRoles"] == [{
       Sid      = "ReadCiRoles"
       Effect   = "Allow"
       Action   = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies", "iam:ListRoleTags"]
-      Resource = [for r in ["apply", "apply-identity", "cleanup", "integration", "integration-config", "plan", "unlock", "unlock-identity"] : "arn:aws:iam::123456789012:role/tabp-sandbox-ci-${r}"]
+      Resource = [for r in ["apply", "apply-identity", "cleanup", "integration", "integration-config", "ops-apply", "ops-plan", "ops-verify", "plan", "unlock", "unlock-identity"] : "arn:aws:iam::123456789012:role/tabp-sandbox-ci-${r}"]
     }]
-    error_message = "sandbox の apply-identity の role の CI の role の管理が、読み取りと書き込みの Action の和を8つの role の完全な ARN に持つ1文になっていないか、plan の role の読み取りの文が変わっています。"
+    error_message = "sandbox の apply-identity の role の CI の role の管理が、読み取りと書き込みの Action の和を11の role の完全な ARN に持つ1文になっていないか、plan の role の読み取りの文が変わっています。"
   }
   variables {
     name_prefix                  = "tabp-sandbox"
@@ -8090,7 +8091,7 @@ run "image_registry_in_sandbox" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "image_registry_in_sandbox: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -8125,8 +8126,8 @@ run "image_registry_in_sandbox" {
   }
 
   assert {
-    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = "alias/tabp-log-archive-audit" } } }])
-    error_message = "sandbox の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence の公開名の kms:RequestAlias になっていません。"
+    condition     = jsonencode([for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if s.Sid == "DescribeLogArchiveKeys"]) == jsonencode([{ Sid = "DescribeLogArchiveKeys", Effect = "Allow", Action = "kms:DescribeKey", Resource = "arn:aws:kms:ap-northeast-1:333333333333:key/*", Condition = { StringEquals = { "kms:RequestAlias" = ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"] } } }])
+    error_message = "sandbox の log-archive の鍵の DescribeKey が、入力のアカウントと provider の region の key/* と、audit-evidence と記録の鍵の公開名の kms:RequestAlias になっていません。"
   }
 }
 
@@ -8167,9 +8168,12 @@ run "storage_permissions_in_log_archive" {
   # pattern にする（決定13）。us-east-1 には置かない。
   assert {
     condition = jsondecode(aws_iam_policy.workload_3.policy).Statement == [
-      { Sid = "ManageWorkloadLogGroups", Effect = "Allow", Action = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-log-archive-audit-access-log"] },
-      { Sid = "ManageWorkloadLogDeliverySources", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliverySource", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-gd-access-log"] },
-      { Sid = "ManageWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:UpdateDeliveryConfiguration"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:tabp-log-archive-audit-access-log"] },
+      { Sid = "CreateOpsLedgerBucket", Effect = "Allow", Action = "s3:CreateBucket", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an", Condition = { StringEquals = { "s3:x-amz-bucket-namespace" = "account-regional" } } },
+      { Sid = "ConfigureOpsLedgerBucket", Effect = "Allow", Action = ["s3:AllowVendedLogDeliveryForResource", "s3:DeleteBucketPolicy", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketVersioning", "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an" },
+      { Sid = "ManageOpsLedgerKeyAliases", Effect = "Allow", Action = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-log-archive-ops-ledger", "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-log-archive-ops-ledger-access-log"] },
+      { Sid = "ManageWorkloadLogGroups", Effect = "Allow", Action = ["logs:AssociateKmsKey", "logs:CreateLogGroup", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-log-archive-ops-ledger-access-log"] },
+      { Sid = "ManageWorkloadLogDeliverySources", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliverySource", "logs:PutDeliverySource", "logs:UpdateDeliveryConfiguration"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-gd-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-ops-ledger-access-log"] },
+      { Sid = "ManageWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource", "logs:PutDeliveryDestination", "logs:UpdateDeliveryConfiguration"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:tabp-log-archive-ops-ledger-access-log"] },
       { Sid = "ManageWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:CreateDelivery", "logs:DeleteDelivery", "logs:UpdateDeliveryConfiguration"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery:*"] },
       {
         Sid    = "ManageWorkloadAlarms"
@@ -8185,7 +8189,7 @@ run "storage_permissions_in_log_archive" {
       { Sid = "DeleteLogResourcePolicies", Effect = "Allow", Action = "logs:DeleteResourcePolicy", Resource = "*" },
       { Sid = "DeleteWorkloadGroupSchedules", Effect = "Allow", Action = "scheduler:DeleteSchedule", Resource = ["arn:aws:scheduler:ap-northeast-1:111111111111:schedule/tabp-log-archive-ops-heartbeat/*", "arn:aws:scheduler:us-east-1:111111111111:schedule/tabp-log-archive-ops-us-east-1/*"] },
     ]
-    error_message = "log-archive の workload-3 の文が、audit-evidence の Log Group・配送元・配送先・delivery・alarm の完全な ARN（delivery の ID だけ pattern）の管理と、Log の resource policy の書き込みになっていません。metric filter は置かない。"
+    error_message = "log-archive の workload-3 の文が、ops-ledger の記録の Bucket の作成と設定と2本の鍵の alias の管理と、audit-evidence と ops-ledger の Log Group・配送元・配送先・delivery・alarm の完全な ARN（delivery の ID だけ pattern）の管理と、Log の resource policy の書き込みになっていません。metric filter は置かない。"
   }
 
   # Log Group の文の Resource は、期待の一覧によらず、末尾に `:*` を付けない `log-group:<名前>` だけである（決定13）。
@@ -8198,9 +8202,9 @@ run "storage_permissions_in_log_archive" {
     condition = aws_iam_policy.workload_3.name == "tabp-log-archive-ci-apply-workload-3" && [for s in jsondecode(aws_iam_policy.workload_read_2.policy).Statement : s if !contains(["ReadSecurityContactParameter", "DescribeLogArchiveKeys"], s.Sid)] == [
       { Sid = "ReadWorkloadRoles", Effect = "Allow", Action = ["iam:GetRole", "iam:GetRolePolicy", "iam:ListAttachedRolePolicies", "iam:ListRolePolicies"], Resource = ["arn:aws:iam::111111111111:role/tabp-log-archive-ops-chat", "arn:aws:iam::111111111111:role/tabp-log-archive-ops-heartbeat"] },
       { Sid = "DescribeOrganization", Effect = "Allow", Action = "organizations:DescribeOrganization", Resource = "*" },
-      { Sid = "ReadWorkloadLogGroups", Effect = "Allow", Action = "logs:ListTagsForResource", Resource = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-log-archive-audit-access-log"] },
-      { Sid = "ReadWorkloadLogDeliveries", Effect = "Allow", Action = ["logs:GetDeliverySource", "logs:ListTagsForResource"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-gd-access-log"] },
-      { Sid = "ReadWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:GetDeliveryDestination", "logs:ListTagsForResource"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:tabp-log-archive-audit-access-log"] },
+      { Sid = "ReadWorkloadLogGroups", Effect = "Allow", Action = "logs:ListTagsForResource", Resource = ["arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-log-archive-ops-ledger-access-log"] },
+      { Sid = "ReadWorkloadLogDeliveries", Effect = "Allow", Action = ["logs:GetDeliverySource", "logs:ListTagsForResource"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-cfg-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-audit-gd-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-log-archive-ops-ledger-access-log"] },
+      { Sid = "ReadWorkloadLogDeliveryDestinations", Effect = "Allow", Action = ["logs:GetDeliveryDestination", "logs:ListTagsForResource"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:tabp-log-archive-audit-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:tabp-log-archive-ops-ledger-access-log"] },
       { Sid = "ReadWorkloadLogDeliveryIds", Effect = "Allow", Action = ["logs:GetDelivery", "logs:ListTagsForResource"], Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery:*"] },
       {
         Sid    = "ReadWorkloadAlarms"
@@ -8214,6 +8218,7 @@ run "storage_permissions_in_log_archive" {
       },
       { Sid = "DescribeLogGroups", Effect = "Allow", Action = "logs:DescribeLogGroups", Resource = "*" },
       { Sid = "DescribeLogResourcePolicies", Effect = "Allow", Action = "logs:DescribeResourcePolicies", Resource = "*" },
+      { Sid = "ReadOpsLedgerBucket", Effect = "Allow", Action = ["s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration", "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite", "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListTagsForResource"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-111111111111-ap-northeast-1-an" },
       { Sid = "ReadWorkloadBudgets", Effect = "Allow", Action = ["budgets:ListTagsForResource", "budgets:ViewBudget"], Resource = "arn:aws:budgets::111111111111:budget/tabp-log-archive-monthly-cost" },
       { Sid = "ReadAnomalyDetection", Effect = "Allow", Action = ["ce:GetAnomalyMonitors", "ce:GetAnomalySubscriptions", "ce:ListTagsForResource"], Resource = ["arn:aws:ce::111111111111:anomalymonitor/*", "arn:aws:ce::111111111111:anomalysubscription/*"] },
     ]
@@ -8626,13 +8631,13 @@ run "storage_permissions_in_sandbox" {
     error_message = "sandbox の apply か apply-identity の role の文書が、audit-evidence の role の名前（tabp-sandbox-audit-）を名指しています。"
   }
 
-  # 付与の文は、apply-identity の role 自身への1文だけを核（inline）に置き、ほかの role への分は manage の policy に置く（決定21）。
   assert {
     condition = jsonencode([
       sort([for s in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
       sort([for s in jsondecode(aws_iam_policy.manage.policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
-    ]) == jsonencode([["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachIntegrationReplicaPolicies", "AttachPlanReadPolicy"]])
-    error_message = "sandbox の付与の文が、inline の AttachApplyIdentityPolicies と、manage の policy の apply・plan・検証の role への3文に分かれていません。"
+      sort([for s in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : s.Sid if s.Effect == "Allow" && contains(flatten([s.Action]), "iam:AttachRolePolicy")]),
+    ]) == jsonencode([["AttachApplyIdentityPolicies"], ["AttachApplyWorkloadPolicy", "AttachPlanReadPolicy"], ["AttachIntegrationReplicaPolicies"]])
+    error_message = "sandbox の付与の文が、inline の AttachApplyIdentityPolicies と、manage の policy の apply・plan の role への2文と、manage-3 の検証の role への1文に分かれていません。"
   }
 }
 
@@ -9059,7 +9064,7 @@ run "governance_follows_data_sources" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "governance_follows_data_sources: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -9205,7 +9210,7 @@ run "workload_regions_in_aws_cn" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "workload_regions_in_aws_cn: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"
@@ -9298,7 +9303,7 @@ run "workload_regions_in_aws_iso_b" {
         aws_iam_policy.governance_3, aws_iam_policy.governance_4, aws_iam_policy.members, [aws_iam_policy.manage], [aws_iam_policy.workload], [aws_iam_policy.workload_read],
         [aws_iam_policy.workload_2], [aws_iam_policy.workload_read_2], [aws_iam_policy.workload_3], aws_iam_policy.security_tooling, aws_iam_policy.security_tooling_read,
         aws_iam_policy.audit_evidence, aws_iam_policy.audit_evidence_read, aws_iam_policy.audit_evidence_2, aws_iam_policy.audit_evidence_read_2, aws_iam_policy.image_registry, aws_iam_policy.image_registry_read, values(aws_iam_policy.image_registry_roles), aws_iam_policy.manage_2, aws_iam_policy.boundary_read, values(aws_iam_policy.boundary), aws_iam_policy.integration_boundary,
-        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage,
+        values(aws_iam_policy.replica), aws_iam_policy.service_read, aws_iam_policy.service_manage, aws_iam_policy.manage_3,
       ]) : p.name if contains([for arn in a.policy_arns : regex("[^/]+$", arn)], p.name)])
     ])
     error_message = "workload_regions_in_aws_iso_b: role に付く managed policy のどれかが、GuardDuty の SLR の文を数える policy の集合に無く、走査から漏れます。"

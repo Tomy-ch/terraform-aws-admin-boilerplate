@@ -176,12 +176,15 @@ func noneMatch(v map[string]any, key, field string, match func(string) bool) boo
 	return true
 }
 
+// opsRoles は、identity root が作る ops-migrate の用途の role（ADR-0606）。CI の経路の role ではないので ciRoles に入れない。
+var opsRoles = []string{"ops-plan", "ops-apply", "ops-verify"}
+
 func beforeApplySteps(n names) []step {
 	steps := []step{checkStep(expectJSON("OIDC provider（"+oidcHost+"）がまだ無い", func(v map[string]any) bool {
 		return noneMatch(v, "OpenIDConnectProviderList", "Arn", func(s string) bool { return strings.HasSuffix(s, "/"+oidcHost) })
 	}, "iam", "list-open-id-connect-providers"))}
 
-	for _, r := range n.ciRoles() {
+	for _, r := range append(n.ciRoles(), opsRoles...) {
 		steps = append(steps, checkStep(expectError("role "+n.roleName(r)+" がまだ無い", "NoSuchEntity", "iam", "get-role", "--role-name", n.roleName(r))))
 	}
 
