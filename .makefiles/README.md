@@ -87,7 +87,7 @@ workflow と action の検査、commit message、egress の SSOT、action と ru
 ### `github/setting/`
 
 ブランチ保護・ラベル・リポジトリ設定の適用と、Pull Request の gate と線の検証の判定の入口（`ci-changes`・`ci-gate`・
-`ci-line-gate`）と、needs のすべての成功の判定の入口（`ci-needs-judge`）と、sandbox への apply の照合と判定の入口（`ci-sandbox-reuse`・`ci-sandbox-judge`。sandbox の apply の workflow が使う）。
+`ci-line-gate`）と、needs のすべての成功の判定の入口（`ci-needs-judge`）と、`branches.json` の `validation.env` の env へ Pull Request の時点で apply する構成の照合と判定の入口（`ci-sandbox-reuse`・`ci-sandbox-judge`）。
 保護設定の判定と GitHub への書き込みは `scripts/repo-settings` が、gate と線の検証と needs の判定は `scripts/ci-gate` が持つ。
 
 ### `go/`

@@ -501,6 +501,52 @@
       ]
     },
     {
+      "name": "terraform-plan-sandbox",
+      "workflow": "terraform-plan-sandbox.yaml",
+      "paths": [
+        ".github/workflows/terraform-plan-sandbox.yaml",
+        ".github/workflows/pr-gate.yaml",
+        ".github/settings/checks.json",
+        ".github/actions/setup-mise/**",
+        ".github/actions/go-modules/**",
+        "usecases/**",
+        "modules/**",
+        "env/**",
+        "**/.terraform.lock.hcl",
+        "providers/**",
+        ".tflint.hcl",
+        ".tf-validate-ignore.yaml",
+        "mise.toml",
+        "mise.lock",
+        ".makefiles/**",
+        "Makefile",
+        "scripts/tool-cooldown/**",
+        "scripts/infra-code-gate/**",
+        "scripts/tf-local/**",
+        "scripts/bootstrap-check/**",
+        "scripts/hcl-input/**",
+        "scripts/hcl-tally/**",
+        "scripts/provider-schema/**",
+        "scripts/tf-policy/**",
+        "scripts/policy-rego/**",
+        "scripts/policy-rego-check/**",
+        "scripts/tf-gates/**",
+        "scripts/lib/**",
+        "scripts/go.mod",
+        "scripts/go.sum",
+        "conftest/plan/**",
+        "conftest/hcl/**",
+        "docs/setup/scripts/check-plan.*"
+      ],
+      "scope": "tree",
+      "required": true,
+      "plan_env": "sandbox",
+      "contexts": [
+        "plan-sandbox-identity",
+        "plan-sandbox-workload"
+      ]
+    },
+    {
       "name": "checkov",
       "workflow": "checkov.yaml",
       "paths": [

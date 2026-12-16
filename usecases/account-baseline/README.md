@@ -125,7 +125,7 @@ KICS の e592a0c5（IAM Access Analyzer）は、analyzer を宣言しない `int
 | 所有者が今の registry のスキャンの設定を読んでから最初の apply が PUT するまでに、値が変わる | 最初の apply が、前の値を plan に出さずに宣言の値へ揃える | 無い。昇格の直前と再試行の直前に読み直して狭める（`make setup-organization-baseline-inspector-member-status`） |
 | CI の apply の role の、値を変える registry のスキャンの設定の PUT が、組織の Inspector の policy の下で拒まれるか、呼び手の `inspector2:Enable` を要る | ずれを apply が直せず、apply が落ちる | apply の失敗。最初の apply で分かるのは、同じ値の PUT が通ることまで |
 | Inspector の有効化の書き手が SCP の対象で、`deny-baseline-stop` が registry のスキャンの設定の書き込みを拒む | 新しいメンバーか、Inspector を有効にし直したアカウントで、ENHANCED にならない | `make setup-organization-baseline-inspector-check` の Inspector.2 の行と、`inspector-member-status` |
-| Inspector を無効にしてから有効にし直した後の registry のスキャンの設定の値 | 次の plan に差分が出る。apply が宣言の値へ戻す | 定期の plan（sandbox は次の `sandbox-apply`） |
+| Inspector を無効にしてから有効にし直した後の registry のスキャンの設定の値 | 次の plan に差分が出る。apply が宣言の値へ戻す | 定期の plan |
 | 組織の Inspector の policy の下で、メンバーの主体が filter を狭められる | 当たらない repository がスキャンされない | `deny-baseline-stop` が CI の apply の role の外を拒む。拒否の実際の確かめは account-baseline/ADR-0201 の検証方法 |
 | Config の SLR が既に在るアカウントで、SLR の作成が失敗する | apply が落ちる | 配線の前の人の確認（`make setup-account-baseline-preflight-check`） |
 | 既存の代替の連絡先と password policy に対する作成が、上書きでなく失敗する | apply が落ちる | apply の失敗 |
