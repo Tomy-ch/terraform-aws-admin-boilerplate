@@ -785,7 +785,8 @@ test_violation_s3_read_foreign_object if {
 			"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::bkt/k"],
 		}}),
 	] {
-		ids([root, s]) == {"[PLAN-KMS-12]"}
+		# 読み手の文を含めない形で見る。state の鍵が読み手の文を欠くので 15 も出る。
+		bare_ids([root, s]) == {"[PLAN-KMS-12]", "[PLAN-KMS-15]"}
 	}
 }
 
@@ -1034,6 +1035,15 @@ test_violation_member_reader_in_other_root if {
 	msgs := p.deny with data.policy_plan.state_backend.instances as member_instances with input as inp
 	fixture.has(sprintf("[PLAN-KMS-01] input/other.json: %s が Principal \"*\" に許可しています", [security_key_policy_address]), msgs)
 	not fixture.has(sprintf("[PLAN-KMS-01] input/admin-identity.json: %s", [security_key_policy_address]), msgs)
+}
+
+# instance の deployment_identity_root の文書の同じ address の読み手にも、例外は当たらない。
+test_violation_member_reader_in_deployment_identity_root if {
+	doc := {"path": "deployment-identity.json", "contents": {"plan_format_version": "1.2", "resource_changes": [security_key_policy]}}
+	sb := {"path": "state-backend.json", "contents": {"plan_format_version": "1.2", "resource_changes": [security_key_policy]}}
+	msgs := p.deny with input as [sb, doc]
+	fixture.has(sprintf("[PLAN-KMS-01] deployment-identity.json: %s が Principal \"*\" に許可しています", [security_key_policy_address]), msgs)
+	not fixture.has(sprintf("[PLAN-KMS-01] state-backend.json: %s が Principal", [security_key_policy_address]), msgs)
 }
 
 test_violation_member_key_policy_absent if {
@@ -1637,18 +1647,23 @@ test_violation_output_key_policy_undeclared if {
 state_bucket_objects := [
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/*",
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/identity/terraform.tfstate",
+	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/workload/terraform.tfstate.tflock",
 ]
+
+# 負例と同じ fixture（読み手の Bucket の接頭辞の出どころ via_s3_read を含む）で、正しい読み手は通る。
+reader_on(r) := fixture.plan([bare_key_policy([root, via_s3, via_s3_read, r])])
 
 reader_objects(objects) := reader_patched([{"op": "replace", "path": "/Condition/StringLike/kms:EncryptionContext:aws:s3:arn", "value": objects}])
 
 test_pass_state_key_reader if {
-	count(p.deny) == 0 with input as fixture.plan([key_policy([root, via_s3])])
+	count(p.deny) == 0 with input as reader_on(reader)
 }
 
 test_violation_state_key_reader_on_state_bucket if {
 	every objects in [
 		["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*", state_bucket_objects[0]],
 		["arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*", state_bucket_objects[1]],
+		["arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*", state_bucket_objects[2]],
 		array.concat(reader.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"], [state_bucket_objects[0]]),
 		["arn:aws:s3:::tabp-admin-*-123456789012-ap-northeast-1-an/*"],
 		["arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*"],
@@ -1658,10 +1673,17 @@ test_violation_state_key_reader_on_state_bucket if {
 		["arn:aws:s3:::tabp-svc-admin-tfapply-123456789012-ap-northeast-1-an/*", "arn:aws:s3:::tabp-svc-admin-tfplan-123456789012-ap-northeast-1-an/*"],
 		["arn:aws:s3:::tabp-dev-tfapply-123456789012-ap-northeast-1-an/*", "arn:aws:s3:::tabp-dev-tfplan-123456789012-ap-northeast-1-an/*"],
 	] {
-		msgs := p.deny with input as fixture.plan([bare_key_policy([root, via_s3, reader_objects(objects)])])
+		msgs := p.deny with input as reader_on(reader_objects(objects))
 		fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が Principal \"*\" に許可しています", [declared]), msgs)
 		fixture.has(sprintf("[PLAN-KMS-15] p.json: %s が permission set の読み手の文を 0 件持ちます", [declared]), msgs)
 	}
+}
+
+# 読み手の ViaService と2つの ARN のリージョンを揃えて、state Bucket と別のリージョンにしても通らない。
+test_violation_state_key_reader_in_other_region if {
+	r := json.unmarshal(replace(json.marshal(reader), "ap-northeast-1", "us-west-2"))
+	msgs := p.deny with input as reader_on(r)
+	fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が Principal \"*\" に許可しています", [declared]), msgs)
 }
 
 test_violation_output_key_reader_on_state_bucket if {

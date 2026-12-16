@@ -332,10 +332,11 @@ permission_set_reader(s, r) if {
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
 	objects := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
 	count(objects) == 2
-	prefixes := reader_prefixes(r)
-	count(prefixes) == 1
-	some prefix in prefixes
-	{o | some o in objects} == {sprintf("arn:%s:s3:::%s-tf%s-%s-%s-an/*", [partition, prefix, kind, acct, m[1]]) | some kind in ["plan", "apply"]}
+	buckets := reader_buckets(r)
+	count(buckets) == 1
+	some [prefix, region] in buckets
+	m[1] == region
+	{o | some o in objects} == {sprintf("arn:%s:s3:::%s-tf%s-%s-%s-an/*", [partition, prefix, kind, acct, region]) | some kind in ["plan", "apply"]}
 }
 
 # 宣言した鍵は、その instance の root の文書に限る。
@@ -343,18 +344,26 @@ reader_key_policy(r) if reader_instance(r)
 
 reader_key_policy(r) if provisioned_kind(r.document.address) == "output"
 
+# state Bucket と同じ root に限る（deployment_identity_root には当てない）。
 reader_instance(r) := i if {
 	some i in lib.state_instances
 	r.document.address in {lib.rebase(declared_key_policy, i), lib.rebase(declared_output_key_policy, i)}
-	lib.in_root(r.document.path, i)
+	state_root(r.document.path, i)
 }
 
-# 出力の Bucket の名前の接頭辞（<project>-<env>）。読み手の文の外から決める: 宣言した鍵では、同じ instance の同じ文書のファイルの
-# state の鍵の Key Policy が CI の role に許す state Bucket（<接頭辞>-tfstate-…）の object から、払い出す出力の鍵では、その文書の
-# サービス基盤の文の Bucket から（<project>-svc-<env>）。
-reader_prefixes(r) := declared_reader_prefixes(r) | provisioned_reader_prefixes(r)
+state_root(_, i) if i.root == null
 
-declared_reader_prefixes(r) := {x[1] |
+state_root(path, i) if {
+	is_string(i.root)
+	lib.root_name(path) == i.root
+}
+
+# 出力の Bucket の名前の接頭辞（<project>-<env>）とリージョンの組。読み手の文の外から決める: 宣言した鍵では、同じ instance の
+# 同じファイルの state の鍵の Key Policy が CI の role に許す state Bucket（<接頭辞>-tfstate-<account>-<region>-an）の object から、
+# 払い出す出力の鍵では、その文書のサービス基盤の文の Bucket から（<project>-svc-<env>）。
+reader_buckets(r) := declared_reader_buckets(r) | provisioned_reader_buckets(r)
+
+declared_reader_buckets(r) := {[x[1], x[2]] |
 	i := reader_instance(r)
 	some k in key_policies
 	k.document.address == lib.rebase(declared_key_policy, i)
@@ -363,10 +372,10 @@ declared_reader_prefixes(r) := {x[1] |
 	not wildcard_principal(s)
 	some o in prov_objects(s)
 	is_string(o)
-	some x in regex.find_all_string_submatch_n(`^arn:[a-z-]+:s3:::([a-z0-9][a-z0-9.-]*)-tfstate-[0-9]{12}-[a-z0-9-]+-an/`, o, 1)
+	some x in regex.find_all_string_submatch_n(`^arn:[a-z-]+:s3:::([a-z0-9][a-z0-9.-]*)-tfstate-[0-9]{12}-([a-z0-9-]+)-an/`, o, 1)
 }
 
-provisioned_reader_prefixes(r) := {sprintf("%s-svc-%s", [project, substring(n, count(project) + 1, -1)]) |
+provisioned_reader_buckets(r) := {[sprintf("%s-svc-%s", [project, substring(n, count(project) + 1, -1)]), prov_region(r)] |
 	provisioned_kind(r.document.address) == "output"
 	n := prov_name(r)
 	project := split(n, "-")[0]
