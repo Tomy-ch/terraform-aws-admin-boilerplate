@@ -237,7 +237,7 @@ run "output_key_policy" {
         }
       },
     ]
-    error_message = "出力の鍵の Key Policy の委任のほかの文が、3つの書き手の文と、permission set の読み手の1文になっていません（切り替えの前の版を読めません）。"
+    error_message = "出力の鍵の Key Policy の委任のほかの文が、3つの書き手の文と、permission set の読み手の1文になっていません。"
   }
 
   assert {
