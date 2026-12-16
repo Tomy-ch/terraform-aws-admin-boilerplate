@@ -200,8 +200,9 @@ func Test_run(t *testing.T) {
 		t.Run("changes は同じ変更が足した2つのデプロイブランチの env の plan の検査を、既存の検査に続けて宣言の順に両方出力する", func(t *testing.T) {
 			t.Parallel()
 			head := maps.Clone(sandboxDeployHead)
-			head[branchdecl.File] = strings.Replace(head[branchdecl.File], `{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, `{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] },
-		{ "branch": "extra", "env": "extra", "from": ["release/"] }`, 1)
+			// 分岐の宣言は extra を先に置き、出力が検査の宣言の順に従うことを見る。
+			head[branchdecl.File] = strings.Replace(head[branchdecl.File], `{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, `{ "branch": "extra", "env": "extra", "from": ["release/"] },
+		{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, 1)
 			head[checksdecl.File] = strings.Replace(head[checksdecl.File], `"contexts": ["plan-sandbox-identity"]}`, `"contexts": ["plan-sandbox-identity"]},
 	{"name": "plan-extra", "workflow": "plan-extra.yaml", "paths": ["env/**"], "scope": "tree", "required": true, "plan_env": "extra", "contexts": ["plan-extra-identity"]}`, 1)
 			outFile := filepath.Join(t.TempDir(), "out")
