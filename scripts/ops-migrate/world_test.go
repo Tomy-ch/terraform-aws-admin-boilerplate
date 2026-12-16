@@ -393,9 +393,9 @@ const testControl = `{"version":1,"rules":[
 
 // testRegionSet は、modules/default-regions の outputs.tf の形の、リージョンの集合の宣言です。
 const testRegionSet = `output "by_partition" {
-  value = {
-    aws = toset(["` + testRegion + `", "us-east-1"])
-  }
+	value = {
+		aws = toset(["` + testRegion + `", "us-east-1"])
+	}
 }
 `
 
