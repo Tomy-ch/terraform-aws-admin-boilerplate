@@ -378,6 +378,16 @@ jobs:
     secrets:
       AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
 
+  call-terraform-plan-sandbox:
+    needs: changes
+    if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'terraform-plan-sandbox')) }}
+    uses: ./.github/workflows/terraform-plan-sandbox.yaml
+    permissions:
+      contents: read
+      id-token: write
+    secrets:
+      AWS_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
+
   call-checkov:
     needs: changes
     if: ${{ !cancelled() && (needs.changes.result != 'success' || contains(fromJSON(needs.changes.outputs.run), 'checkov')) }}
@@ -503,6 +513,7 @@ jobs:
       - call-terraform-plan-dev
       - call-terraform-plan-stg
       - call-terraform-plan-prd
+      - call-terraform-plan-sandbox
       - call-checkov
       - call-kics
       - call-semgrep

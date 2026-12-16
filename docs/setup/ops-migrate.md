@@ -68,8 +68,8 @@ merge までの間、ほかの checkout（承認者を宣言していない版�
 
 ### 3.3 merge して昇格する
 
-1. 変更を merge し、env を持つデプロイブランチへ昇格する
-2. sandbox の ops の environment は、env を持つデプロイブランチだけを許す。起動はそのどれかのブランチから行う
+1. 変更を merge し、sandbox のデプロイブランチへ昇格する
+2. sandbox の ops の environment は、sandbox のデプロイブランチだけを許す。起動はそのブランチから行う
 
 ### 3.4 sandbox で最初の plan から照合までを通す
 
@@ -90,7 +90,7 @@ apply か verify が落ちて Topic が残ったときは、所有者が break-g
 1. plan を起動する
 
    ```sh
-   gh workflow run ops-migrate-sandbox.yaml --ref <env を持つデプロイブランチ> -f mode=plan -f migration=ops/<移行のファイル> -f regions=<region>[,<region>...]
+   gh workflow run ops-migrate-sandbox.yaml --ref sandbox -f mode=plan -f migration=ops/<移行のファイル> -f regions=<region>[,<region>...]
    ```
 
    job のログの `manifest_key=`・`manifest_digest=`・`manifest_version_id=`・`execution_id=`・`approve_line_digests=` の行を控える。
@@ -128,7 +128,7 @@ apply か verify が落ちて Topic が残ったときは、所有者が break-g
 | 症状 | 対処 |
 | --- | --- |
 | `make apply-environments` が、所有者が個人のアカウントでないと止まる | 承認者の記号は個人の所有者だけを解く（ADR-0603 決定46）。組織の所有するリポジトリでは使えない |
-| job が environment の保護で始まらない | 起動したブランチが、env を持つデプロイブランチでない。そのブランチから起動し直す |
+| job が environment の保護で始まらない | 起動したブランチが、その env のデプロイブランチでない。そのブランチから起動し直す |
 | apply が「apply の run の再実行は受けません」で止まる | re-run した。同じ入力で新しく dispatch する |
 | verify が照合待ちで落ちる | CloudTrail の配信を待っている。時間をおいて、同じ入力で起動し直す |
 | apply か verify が `OPS_LEDGER_*` か `AWS_ACCOUNT_ID` の空で落ちる | 3.2 をやり直す |
