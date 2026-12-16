@@ -810,13 +810,13 @@ run "vault_scp" {
         "s3:PutMetricsConfiguration",
         "s3:PutReplicationConfiguration",
       ]
-      Resource = "arn:aws:s3:::tabp-log-archive-audit-*"
+      Resource = ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::tabp-log-archive-ops-ledger-*"]
       Condition = {
-        ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" }
+        ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" }
         Null       = { "aws:AssumedRoot" = "true" }
       }
     }
-    error_message = "protect-log-vault の DenyVaultBucketChange が、audit-evidence/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
+    error_message = "protect-log-vault の DenyVaultBucketChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
   }
 
   assert {
@@ -826,11 +826,11 @@ run "vault_scp" {
       Action   = ["kms:CreateGrant", "kms:DisableKey", "kms:DisableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
       Resource = "arn:aws:kms:*:*:key/*"
       Condition = {
-        ArnNotLike               = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" }
-        "ForAnyValue:StringLike" = { "kms:ResourceAliases" = "alias/tabp-log-archive-audit*" }
+        ArnNotLike               = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" }
+        "ForAnyValue:StringLike" = { "kms:ResourceAliases" = ["alias/tabp-log-archive-audit*", "alias/tabp-log-archive-ops-ledger*"] }
       }
     }
-    error_message = "protect-log-vault の DenyVaultKeyChange が、audit-evidence/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
+    error_message = "protect-log-vault の DenyVaultKeyChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
   }
 
   assert {
@@ -838,10 +838,10 @@ run "vault_scp" {
       Sid       = "DenyVaultAliasChange"
       Effect    = "Deny"
       Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-      Resource  = "arn:aws:kms:*:*:alias/tabp-log-archive-audit*"
-      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" } }
+      Resource  = ["arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-ledger*"]
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" } }
     }
-    error_message = "protect-log-vault の DenyVaultAliasChange が、audit-evidence/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
+    error_message = "protect-log-vault の DenyVaultAliasChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
   }
 
   assert {
@@ -872,13 +872,16 @@ run "vault_scp" {
       ]
       Resource = [
         "arn:aws:logs:*:*:delivery-destination:tabp-log-archive-audit*",
+        "arn:aws:logs:*:*:delivery-destination:tabp-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery-source:tabp-log-archive-audit*",
+        "arn:aws:logs:*:*:delivery-source:tabp-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery:*",
         "arn:aws:logs:*:*:log-group:tabp-log-archive-audit*",
+        "arn:aws:logs:*:*:log-group:tabp-log-archive-ops-ledger*",
       ]
-      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" } }
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" } }
     }
-    error_message = "protect-log-vault の DenyVaultLogChange が、audit-evidence/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
+    error_message = "protect-log-vault の DenyVaultLogChange が、audit-evidence/ADR-0105・ops-ledger/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
   }
 
   # 加えて log-archive のアカウントの主体に限り、security のアカウントの resource policy に当てない。
@@ -889,7 +892,7 @@ run "vault_scp" {
       Action   = ["logs:DeleteResourcePolicy", "logs:PutResourcePolicy"]
       Resource = "*"
       Condition = {
-        ArnNotLike   = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" }
+        ArnNotLike   = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" }
         StringEquals = { "aws:PrincipalAccount" = "222222222222" }
       }
     }
@@ -902,7 +905,7 @@ run "vault_scp" {
       Effect    = "Deny"
       Action    = ["cloudwatch:DeleteAlarms", "cloudwatch:DisableAlarmActions", "cloudwatch:PutAlarmMuteRule", "cloudwatch:PutLogAlarm", "cloudwatch:PutMetricAlarm", "cloudwatch:SetAlarmState"]
       Resource  = "arn:aws:cloudwatch:*:*:alarm:tabp-log-archive-audit*"
-      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" } }
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" } }
     }
     error_message = "protect-log-vault の DenyVaultAlarmChange が、audit-evidence/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
   }
@@ -914,7 +917,7 @@ run "vault_scp" {
       Action   = "s3:PutInventoryConfiguration"
       Resource = "arn:aws:s3:::tabp-log-archive-audit-*"
       Condition = { ArnNotLike = { "aws:PrincipalArn" = [
-        "arn:aws:iam::*:role/tabp-log-archive-ci-apply",
+        "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply",
         "arn:aws:iam::*:role/tabp-log-archive-audit-cfg-batch-replication",
         "arn:aws:iam::*:role/tabp-log-archive-audit-gd-batch-replication",
       ] } }
@@ -939,7 +942,7 @@ run "vault_scp" {
         "iam:UpdateRoleDescription",
       ]
       Resource  = "arn:aws:iam::*:role/tabp-log-archive-audit-*"
-      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" } }
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" } }
     }
     error_message = "protect-log-vault の DenyVaultRoleChange が、audit-evidence/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
   }
@@ -950,7 +953,7 @@ run "vault_scp" {
       Effect    = "Deny"
       Action    = "iam:PassRole"
       Resource  = ["arn:aws:iam::*:role/tabp-log-archive-audit-cfg-replication", "arn:aws:iam::*:role/tabp-log-archive-audit-gd-replication"]
-      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/tabp-log-archive-ci-apply" } }
+      Condition = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply" } }
     }
     error_message = "protect-log-vault の DenyVaultReplicationRolePass が、audit-evidence/ADR-0105 の Action・Resource・例外と違います（break-glass は例外にしない。PLAN-ORG-05）。"
   }
@@ -969,16 +972,24 @@ run "vault_scp_project" {
     project = "other"
   }
 
+  override_resource {
+    target = aws_organizations_account.this["log-archive"]
+    values = { id = "333333333333" }
+  }
+
   assert {
     condition = [for s in jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement : s.Resource] == [
-      "arn:aws:s3:::other-log-archive-audit-*",
+      ["arn:aws:s3:::other-log-archive-audit-*", "arn:aws:s3:::other-log-archive-ops-ledger-*"],
       "arn:aws:kms:*:*:key/*",
-      "arn:aws:kms:*:*:alias/other-log-archive-audit*",
+      ["arn:aws:kms:*:*:alias/other-log-archive-audit*", "arn:aws:kms:*:*:alias/other-log-archive-ops-ledger*"],
       [
         "arn:aws:logs:*:*:delivery-destination:other-log-archive-audit*",
+        "arn:aws:logs:*:*:delivery-destination:other-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery-source:other-log-archive-audit*",
+        "arn:aws:logs:*:*:delivery-source:other-log-archive-ops-ledger*",
         "arn:aws:logs:*:*:delivery:*",
         "arn:aws:logs:*:*:log-group:other-log-archive-audit*",
+        "arn:aws:logs:*:*:log-group:other-log-archive-ops-ledger*",
       ],
       "*",
       "arn:aws:cloudwatch:*:*:alarm:other-log-archive-audit*",
@@ -991,15 +1002,15 @@ run "vault_scp_project" {
 
   assert {
     condition = [for s in jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement : s.Condition.ArnNotLike["aws:PrincipalArn"]] == concat(
-      [for i in range(6) : "arn:aws:iam::*:role/other-log-archive-ci-apply"],
-      [["arn:aws:iam::*:role/other-log-archive-ci-apply", "arn:aws:iam::*:role/other-log-archive-audit-cfg-batch-replication", "arn:aws:iam::*:role/other-log-archive-audit-gd-batch-replication"]],
-      [for i in range(2) : "arn:aws:iam::*:role/other-log-archive-ci-apply"],
+      [for i in range(6) : "arn:aws:iam::333333333333:role/other-log-archive-ci-apply"],
+      [["arn:aws:iam::333333333333:role/other-log-archive-ci-apply", "arn:aws:iam::*:role/other-log-archive-audit-cfg-batch-replication", "arn:aws:iam::*:role/other-log-archive-audit-gd-batch-replication"]],
+      [for i in range(2) : "arn:aws:iam::333333333333:role/other-log-archive-ci-apply"],
     )
     error_message = "protect-log-vault の例外が project から組まれていません。"
   }
 
   assert {
-    condition     = jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement[1].Condition["ForAnyValue:StringLike"] == { "kms:ResourceAliases" = "alias/other-log-archive-audit*" }
+    condition     = jsondecode(aws_organizations_policy.this["protect-log-vault"].content).Statement[1].Condition["ForAnyValue:StringLike"] == { "kms:ResourceAliases" = ["alias/other-log-archive-audit*", "alias/other-log-archive-ops-ledger*"] }
     error_message = "protect-log-vault の鍵の alias の条件が project から組まれていません。"
   }
 }

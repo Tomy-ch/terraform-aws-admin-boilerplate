@@ -38,6 +38,12 @@ func isUsecaseSuffix(suffix string) bool {
 	})
 }
 
+func isEnvRoleSuffix(suffix string) bool {
+	return slices.ContainsFunc(cientry.Kinds(), func(k cientry.Kind) bool {
+		return k.EnvOnly() && suffix == "-"+k.EnvRole
+	})
+}
+
 // roleSuffixOf は、suffix が、起動として event を許す種別のどれかの root の種類の role の接尾辞 `-<role>` かを返します。
 func roleSuffixOf(suffix, event string) bool {
 	return slices.ContainsFunc(cientry.Kinds(), func(k cientry.Kind) bool {

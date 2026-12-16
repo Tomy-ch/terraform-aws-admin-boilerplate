@@ -15,7 +15,7 @@ mock_provider "aws" {
 }
 
 variables {
-  replica_prefixes        = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+  replica_prefixes        = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix             = "tabp-admin"
   env                     = "admin"
   bootstrap_read_role     = { name = "tabp-bootstrap-read", path = "/bootstrap/" }
@@ -198,7 +198,7 @@ run "trust_with_previous_repository" {
   }
 
   assert {
-    condition = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => jsondecode(r.assume_role_policy) } == { for k, e in { plan = "plan", apply = "apply", apply_identity = "apply-identity", unlock_identity = "unlock-identity", unlock = "unlock" } : k => {
+    condition = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => jsondecode(r.assume_role_policy) } == { for k, e in { plan = "plan", apply = "apply", apply_identity = "apply-identity", unlock_identity = "unlock-identity", unlock = "unlock", ops_plan = "ops-plan", ops_apply = "ops-apply", ops_verify = "ops-verify" } : k => {
       Version = "2012-10-17"
       Statement = [
         {
@@ -231,6 +231,9 @@ run "outputs_per_role" {
       apply_identity  = "arn:aws:iam::123456789012:role/tabp-admin-ci-apply-identity"
       unlock_identity = "arn:aws:iam::123456789012:role/tabp-admin-ci-unlock-identity"
       unlock          = "arn:aws:iam::123456789012:role/tabp-admin-ci-unlock"
+      ops_plan        = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan"
+      ops_apply       = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-apply"
+      ops_verify      = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-verify"
     }
     error_message = "role_arns が、役割ごとにその役割の role の ARN を返していません。"
   }
@@ -242,6 +245,9 @@ run "outputs_per_role" {
       apply_identity  = { name = "tabp-admin-ci-apply-identity", environment = "admin-apply-identity" }
       unlock_identity = { name = "tabp-admin-ci-unlock-identity", environment = "admin-unlock-identity" }
       unlock          = { name = "tabp-admin-ci-unlock", environment = "admin-unlock" }
+      ops_plan        = { name = "tabp-admin-ci-ops-plan", environment = "admin-ops-plan" }
+      ops_apply       = { name = "tabp-admin-ci-ops-apply", environment = "admin-ops-apply" }
+      ops_verify      = { name = "tabp-admin-ci-ops-verify", environment = "admin-ops-verify" }
     }
     error_message = "roles が、役割ごとの role 名と environment 名を返していません。"
   }
@@ -253,6 +259,9 @@ run "outputs_per_role" {
       apply_identity  = aws_iam_role_policy.apply_identity.policy
       unlock_identity = aws_iam_role_policy.this["unlock_identity"].policy
       unlock          = aws_iam_role_policy.this["unlock"].policy
+      ops_plan        = aws_iam_role_policy.this["ops_plan"].policy
+      ops_apply       = aws_iam_role_policy.this["ops_apply"].policy
+      ops_verify      = aws_iam_role_policy.this["ops_verify"].policy
     }
     error_message = "role_policies が、役割ごとにその役割の inline policy を返していません。"
   }

@@ -2374,3 +2374,31 @@ test_violation_action_and_not_action_allow_on_apply_role if {
 	fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が s3:deletebucket を除いていません", [workload_address]), msgs)
 	not fixture.has(sprintf("[PLAN-AWP-07] p.json: %s（apply の role）の NotAction の Allow が sns:deletetopic", [workload_address]), msgs)
 }
+
+ops_ledger_bucket := "arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an"
+
+ops_ledger_statements := [
+	{"Effect": "Allow", "Action": "s3:CreateBucket", "Resource": ops_ledger_bucket, "Condition": {"StringEquals": {"s3:x-amz-bucket-namespace": "account-regional"}}},
+	{"Effect": "Allow", "Action": ["s3:AllowVendedLogDeliveryForResource", "s3:PutBucketObjectLockConfiguration", "s3:PutBucketPolicy", "s3:PutLifecycleConfiguration"], "Resource": ops_ledger_bucket},
+]
+
+ops_ledger_read := {"Effect": "Allow", "Action": ["s3:GetBucketObjectLockConfiguration", "s3:GetBucketPolicy", "s3:ListBucket"], "Resource": ops_ledger_bucket}
+
+test_pass_ops_ledger_bucket_in_log_archive if {
+	rcs := array.concat(without(without(valid_world, policy_3_address), read_2_address), [policy_3_rc(array.concat(valid_policy_3, ops_ledger_statements)), read_2_rc(array.concat(valid_read_2, [ops_ledger_read]))])
+	added := messages_for(rcs, decl) - messages_for(valid_world, decl) with data.plan.lib.instance_env as "log-archive"
+	count(added) == 0
+}
+
+test_violation_ops_ledger_bucket_outside_log_archive if {
+	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, ops_ledger_statements))])
+	every env in [null, "security", "dev", "sandbox"] {
+		fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketobjectlockconfiguration を %s に許しています", [policy_3_address, ops_ledger_bucket]), messages_for(rcs, decl)) with data.plan.lib.instance_env as env
+	}
+}
+
+test_violation_ops_ledger_bucket_with_other_name if {
+	other := "arn:aws:s3:::tabp-admin-ops-ledger-123456789012-ap-northeast-1-an-x"
+	rcs := array.concat(without(valid_world, policy_3_address), [policy_3_rc(array.concat(valid_policy_3, [{"Effect": "Allow", "Action": "s3:PutBucketPolicy", "Resource": other}]))])
+	fixture.has(sprintf("[PLAN-AWP-06] p.json: %s（apply の role）の Allow が s3:putbucketpolicy を %s に許しています", [policy_3_address, other]), messages_for(rcs, decl)) with data.plan.lib.instance_env as "log-archive"
+}

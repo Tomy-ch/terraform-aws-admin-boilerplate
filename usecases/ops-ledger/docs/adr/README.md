@@ -18,9 +18,10 @@
 | [0102](0102-ledger-bucket-policy.md) | Bucket Policy は、主体の例外を持たない Deny と、env ごとの書き手と読み手への Allow だけを持つ | Accepted |
 | [0103](0103-server-access-logs-to-cloudwatch.md) | 記録の Bucket の S3 サーバーアクセスログを、CloudWatch Logs へ配送する | Accepted |
 | [0104](0104-deviations-replication-mfa-delete-notifications.md) | 記録の Bucket に、リージョン間の複製・MFA delete・event notification を持たせない | Accepted |
+| [0105](0105-ledger-config-changed-only-by-ci-apply.md) | 記録の Bucket・鍵・配送は、log-archive の CI の apply の role の外から変えさせない | Proposed |
 
 ### 02 鍵
 
 | ID | タイトル | Status |
 | --- | --- | --- |
-| [0201](0201-ledger-key.md) | 記録の鍵をこのユースケースが持ち、書き手にデータ鍵の生成だけを、読み手に復号だけを許す | Accepted |
+| [0201](0201-ledger-key.md) | 記録の鍵をこのユースケースが持ち、plan の書き手にデータ鍵の生成だけを、apply の書き手に生成と復号を、読み手に復号だけを許す | Accepted |

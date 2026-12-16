@@ -11,7 +11,7 @@ output "bucket_arn" {
 }
 
 output "principals" {
-  description = "書き手と読み手の、env と role の ARN の組の列（writers・readers）。鍵の利用者をここから組む。"
+  description = "書き手と読み手の、env と role の ARN の組の列（writers・readers）。書き手の組は、plan か apply かを role に持つ。鍵の利用者をここから組む。"
   value       = { writers = local.writer_pairs, readers = local.reader_pairs }
 }
 

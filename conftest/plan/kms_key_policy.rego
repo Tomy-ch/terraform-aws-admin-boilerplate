@@ -301,12 +301,8 @@ deny contains msg if {
 	msg := sprintf("[PLAN-KMS-01] %s: %s が Principal \"*\" に許可しています", [r.document.path, r.document.address])
 }
 
-# 出力の鍵の読み手の文（state-backend/ADR-0201 決定10、ADR-0301 決定12）。permission set の role の ARN は接尾辞が作り直しで
-# 変わるので、Principal を "*" にし、条件で名指す。01 の例外は、宣言した出力の鍵の Key Policy の、形がちょうど次の文に限る:
-# Effect Allow、Principal は {"AWS": "*"}、Action は kms:Decrypt だけ、Resource は "*"、Not* 無し、Condition は StringEquals の
-# kms:CallerAccount（委任のアカウント）と kms:ViaService（S3）、ArnLike の aws:PrincipalArn（委任のアカウントの、宣言した
-# permission set の role の名前の pattern 1つ）、StringLike の kms:EncryptionContext:aws:s3:arn（委任のアカウントの account
-# regional namespace の Bucket の全体）だけ。
+# 出力の object の人の読み手の文（state-backend/ADR-0201 決定10、ADR-0301 決定12）。permission set の割当を作り直すと role の ARN の
+# 接尾辞が変わるので、Principal を "*" にし、aws:PrincipalArn の条件で読み手を名指す。01 の例外の形は permission_set_reader が持つ。
 declared_output_key_policy := data.policy_plan.state_backend.output_key_policy if is_string(data.policy_plan.state_backend.output_key_policy)
 
 declared_output_key_policies := {lib.rebase(declared_output_key_policy, i) | some i in lib.state_instances}
@@ -317,7 +313,7 @@ declared_output_reader := data.policy_plan.state_backend.output_reader_permissio
 }
 
 permission_set_reader(s, r) if {
-	output_key_policy(r)
+	reader_key_policy(r)
 	acct := account(r.body)
 	partition := split(roots(r.body)[0], ":")[1]
 	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
@@ -335,16 +331,55 @@ permission_set_reader(s, r) if {
 	reader_principal(s.Condition.ArnLike["aws:PrincipalArn"], partition, acct)
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
 	objects := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
-	count(objects) > 0
-	every o in objects {
-		is_string(o)
-		regex.match(sprintf(`^arn:%s:s3:::[a-z0-9][a-z0-9.-]*-%s-%s-an/\*$`, [partition, acct, m[1]]), o)
-	}
+	count(objects) == 2
+	buckets := reader_buckets(r)
+	count(buckets) == 1
+	some [prefix, region] in buckets
+	m[1] == region
+	{o | some o in objects} == {sprintf("arn:%s:s3:::%s-tf%s-%s-%s-an/*", [partition, prefix, kind, acct, region]) | some kind in ["plan", "apply"]}
 }
 
-output_key_policy(r) if r.document.address in declared_output_key_policies
+# 宣言した鍵は、その instance の root の文書に限る。
+reader_key_policy(r) if reader_instance(r)
 
-output_key_policy(r) if provisioned_kind(r.document.address) == "output"
+reader_key_policy(r) if provisioned_kind(r.document.address) == "output"
+
+# state Bucket と同じ root に限る（deployment_identity_root には当てない）。
+reader_instance(r) := i if {
+	some i in lib.state_instances
+	r.document.address in {lib.rebase(declared_key_policy, i), lib.rebase(declared_output_key_policy, i)}
+	state_root(r.document.path, i)
+}
+
+state_root(_, i) if i.root == null
+
+state_root(path, i) if {
+	is_string(i.root)
+	lib.root_name(path) == i.root
+}
+
+# 出力の Bucket の名前の接頭辞（<project>-<env>）とリージョンの組。読み手の文の外から決める: 宣言した鍵では、同じ instance の
+# 同じファイルの state の鍵の Key Policy が CI の role に許す state Bucket（<接頭辞>-tfstate-<account>-<region>-an）の object から、
+# 払い出す出力の鍵では、その文書のサービス基盤の文の Bucket から（<project>-svc-<env>）。
+reader_buckets(r) := declared_reader_buckets(r) | provisioned_reader_buckets(r)
+
+declared_reader_buckets(r) := {[x[1], x[2]] |
+	i := reader_instance(r)
+	some k in key_policies
+	k.document.address == lib.rebase(declared_key_policy, i)
+	k.document.path == r.document.path
+	some s in allows(k.body)
+	not wildcard_principal(s)
+	some o in prov_objects(s)
+	is_string(o)
+	some x in regex.find_all_string_submatch_n(`^arn:[a-z-]+:s3:::([a-z0-9][a-z0-9.-]*)-tfstate-[0-9]{12}-([a-z0-9-]+)-an/`, o, 1)
+}
+
+provisioned_reader_buckets(r) := {[sprintf("%s-svc-%s", [project, substring(n, count(project) + 1, -1)]), prov_region(r)] |
+	provisioned_kind(r.document.address) == "output"
+	n := prov_name(r)
+	project := split(n, "-")[0]
+}
 
 # region の段は IAM Identity Center の region で、us-east-1 では無い（IAM Identity Center User Guide「Referencing permission sets
 # in resource policies」）。名前の後ろの _* だけを wildcard に受ける。
@@ -412,7 +447,18 @@ deny contains msg if {
 	address := lib.rebase(declared_output_key_policy, i)
 	some r in key_policies
 	r.document.address == address
-	lib.in_root(r.document.path, i)
+	state_root(r.document.path, i)
+	n := count([s | some s in allows(r.body); permission_set_reader(s, r)])
+	n != 1
+	msg := sprintf("[PLAN-KMS-15] %s: %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])
+}
+
+deny contains msg if {
+	some i in lib.state_instances
+	address := lib.rebase(declared_key_policy, i)
+	some r in key_policies
+	r.document.address == address
+	state_root(r.document.path, i)
 	n := count([s | some s in allows(r.body); permission_set_reader(s, r)])
 	n != 1
 	msg := sprintf("[PLAN-KMS-15] %s: %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])
@@ -474,6 +520,21 @@ cross_account_readers := object.get(object.get(data.policy_plan, "kms_key_policy
 cross_account_reader(s, r, acct) if {
 	is_array(cross_account_readers)
 	r.document.address in cross_account_readers
+	principal_account := s3_decrypt_reader_account(s, r)
+	principal_account != acct
+}
+
+# 同じアカウントの role の、S3 を経た接頭辞の下の復号だけの文（modules/kms の RolesViaS3ReadPrefix）。kms_key_policy.prefix_readers
+# に宣言した Key Policy の、cross_account_reader と同じ形で Principal が委任のアカウントの role の文に限り、12 が接頭辞の pattern を受ける。
+prefix_readers := object.get(object.get(data.policy_plan, "kms_key_policy", {}), "prefix_readers", [])
+
+prefix_reader(s, r, acct) if {
+	is_array(prefix_readers)
+	r.document.address in prefix_readers
+	s3_decrypt_reader_account(s, r) == acct
+}
+
+s3_decrypt_reader_account(s, r) := parts[0][2] if {
 	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
 	s.Effect == "Allow"
 	is_object(s.Principal)
@@ -483,7 +544,6 @@ cross_account_reader(s, r, acct) if {
 	parts := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$`, ps[0], 1)
 	count(parts) == 1
 	parts[0][1] == partition(r.body)
-	parts[0][2] != acct
 	lib.as_array(s.Action) == ["kms:Decrypt"]
 	s.Resource == "*"
 	object.keys(s.Condition) == {"StringEquals", "StringLike"}
@@ -535,6 +595,11 @@ deny contains msg if {
 deny contains msg if {
 	not is_array(cross_account_readers)
 	msg := "[PLAN-KMS-03] 宣言 kms_key_policy.cross_account_readers が配列ではありません"
+}
+
+deny contains msg if {
+	not is_array(prefix_readers)
+	msg := "[PLAN-KMS-12] 宣言 kms_key_policy.prefix_readers が配列ではありません"
 }
 
 deny contains msg if {
@@ -866,6 +931,14 @@ own_object_prefix(v, op, s, body) if {
 reader_object_prefix(v, op, s, r) if {
 	op == "stringlike"
 	cross_account_reader(s, r, account(r.body))
+	is_string(v)
+	some region in s3_regions(s)
+	regex.match(sprintf(`^arn:%s:s3:::[a-z0-9][a-z0-9.-]*-%s-%s-an/([^/*?${}]+/)+\*$`, [partition(r.body), account(r.body), region]), v)
+}
+
+reader_object_prefix(v, op, s, r) if {
+	op == "stringlike"
+	prefix_reader(s, r, account(r.body))
 	is_string(v)
 	some region in s3_regions(s)
 	regex.match(sprintf(`^arn:%s:s3:::[a-z0-9][a-z0-9.-]*-%s-%s-an/([^/*?${}]+/)+\*$`, [partition(r.body), account(r.body), region]), v)

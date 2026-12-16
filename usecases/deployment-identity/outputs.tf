@@ -23,6 +23,15 @@ output "unlock_role_arn" {
   value       = module.github_oidc.role_arns["unlock"]
 }
 
+output "ops_role_arns" {
+  description = "ops-migrate の role の ARN（key は plan・apply・verify）。GitHub Actions の environment `<env>-ops-plan`・`<env>-ops-apply`・`<env>-ops-verify` の job が assume する（deployment-identity/ADR-0201 決定27）。log-archive の ops-ledger の書き手と読み手に渡す。"
+  value = {
+    plan   = module.github_oidc.role_arns["ops_plan"]
+    apply  = module.github_oidc.role_arns["ops_apply"]
+    verify = module.github_oidc.role_arns["ops_verify"]
+  }
+}
+
 output "github_oidc_provider_arn" {
   description = "GitHub Actions の OIDC provider の ARN。このアカウントで、本リポジトリの外の CI を信頼する role（ADR-0602 決定19）が信頼条件の Principal に使う。"
   value       = module.github_oidc.oidc_provider_arn

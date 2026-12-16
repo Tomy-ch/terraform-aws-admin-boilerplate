@@ -42,6 +42,7 @@ var (
 	assumeErrorPattern = regexp.MustCompile(`An error occurred \(([A-Za-z0-9]{1,64})\) when calling the AssumeRoleWithWebIdentity operation`)
 
 	errRole         = xerrors.New("❌ role の ARN を組めません（project・env・役割・アカウント ID のいずれかが不正です）")
+	errOpsRole      = xerrors.New("❌ ops-migrate の role の資格情報は、ops-migrate だけが引き受けます")
 	errOIDCToken    = xerrors.New("❌ OIDC token から sub を読めません")
 	errOIDCRequest  = xerrors.New("❌ OIDC token を要求できません（job に id-token: write がありません）")
 	errOIDCResponse = xerrors.New("❌ OIDC token の要求の応答から token を読めません")

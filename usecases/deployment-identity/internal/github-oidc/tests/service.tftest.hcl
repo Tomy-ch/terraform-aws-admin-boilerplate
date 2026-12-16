@@ -41,7 +41,7 @@ override_resource {
 }
 
 variables {
-  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix                  = "tabp-dev"
   env                          = "dev"
   image_registry_repositories  = ["app"]
@@ -192,6 +192,7 @@ run "service_in_dev" {
       "apply_identity|inline|ReadOutputKey",
       "apply_identity|inline|ReadStateKey",
       "apply_identity|tabp-dev-ci-apply-identity-service|CreateServiceKeyAliases",
+      "apply_identity|tabp-dev-ci-apply-identity-manage|DescribeOpsLedgerKey",
       "apply_identity|tabp-dev-ci-apply-identity-manage|ManageOutputKey",
       "apply_identity|tabp-dev-ci-apply-identity-manage|ManageStateKey",
       "plan|inline|ReadOutputKey",

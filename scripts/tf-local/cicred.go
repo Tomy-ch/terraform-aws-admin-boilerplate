@@ -11,10 +11,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/awsenv"
+	"terraform-aws-boilerplate/scripts/lib/cientry"
 	"terraform-aws-boilerplate/scripts/lib/toolrun"
 	"terraform-aws-boilerplate/scripts/lib/workdir"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -207,7 +209,8 @@ func ciWorkUnder(root, parent, pattern string, w io.Writer) (string, func(), err
 }
 
 // ciCredentials は、OIDC の token で role を1回だけ assume し、資格情報を GitHub Actions のログで伏せる指示を
-// 出してから、~/.aws に役割の profile（ci.mk の CI_PROFILE と同じ名前）を置きます。
+// 出してから、~/.aws に役割の profile（ci.mk の CI_PROFILE と同じ名前）を置きます。ops-migrate の role
+// （cientry.OpsRoles）は token を取る前に errOpsRole で拒む。
 func ciCredentials(args []string, d deps, stdout io.Writer) (string, error) {
 	fs := flag.NewFlagSet("ci-credentials", flag.ContinueOnError)
 	fs.SetOutput(d.stderr)
@@ -221,6 +224,9 @@ func ciCredentials(args []string, d deps, stdout io.Writer) (string, error) {
 	}
 	if *project == "" || *role == "" || *base == "" || *workParent == "" || fs.NArg() > 0 {
 		return "", errUsage
+	}
+	if slices.Contains(cientry.OpsRoles(), *role) {
+		return "", xerrors.Wrapf(errOpsRole, "%s の role", *role)
 	}
 	c, err := ciPrepare(d, stdout, *project, *env, *base)
 	if err != nil {

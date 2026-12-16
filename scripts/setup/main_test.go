@@ -100,6 +100,7 @@ func Test_entries(t *testing.T) {
 			"audit-guardduty-replication-backfill-check": nil,
 			"audit-guardduty-retire-drain-check":         nil,
 			"audit-guardduty-retire-removal-check":       nil,
+			"ops-ledger-stage2-check":                    nil,
 			"staging-placement-check":                    nil,
 			"staging-probe":                              scpWritesWant,
 			"organization-baseline-deny-probe":           scpWritesWant,
@@ -150,7 +151,7 @@ func Test_entries(t *testing.T) {
 			}
 		}
 
-		assert.Equal(t, 42, checks)
+		assert.Equal(t, 43, checks)
 	})
 
 	t.Run("入口ごとの名指しの読み取りは、この一覧に閉じている", func(t *testing.T) {
@@ -303,6 +304,9 @@ func Test_entries(t *testing.T) {
 			return newFakeAWS(t, describeKeyResponses(t))
 		}, "", describeKeyARN},
 		"audit-config-replication-retry": {nil, retryWorld, "tabp\n", createJob},
+		"ops-ledger-stage2-check": {[]string{"-usecase", testUsecase}, func(t *testing.T) *fakeAWS {
+			return newFakeAWS(t, oplResponses(t))
+		}, "", oplLock},
 		"audit-config-replication-retry-check": {nil, func(t *testing.T) *fakeAWS {
 			return newFakeAWS(t, map[string]awsResult{
 				callerIdentity: callerOf(auditLA),
@@ -470,6 +474,7 @@ func Test_entries(t *testing.T) {
 		"dns-registrar-ns": dnsFiles(), "dns-registrar-ds": dnsFiles(),
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
 		"audit-writer-check":               auditFiles(auditRootTF, auditPolicyTF),
+		"ops-ledger-stage2-check":          oplFiles(),
 		"account-baseline-preflight-check": abFiles(), "account-baseline-security-contact": abFiles(),
 		"account-baseline-default-vpc":     dvFiles(),
 		"organization-baseline-deny-probe": denyFiles(t, denyPoliciesTF(t)),
@@ -502,7 +507,7 @@ func Test_entries(t *testing.T) {
 	readsCaller := map[string]bool{
 		"inspector-preflight-check": true, "inspector-member-status": true, "guardduty-check": true, "guardduty-member-check": true,
 		"account-baseline-preflight-check": true, "finops-preflight-check": true, "output-read-check": true, "ec2-report-check": true, "staging-probe": true, "organization-baseline-deny-probe": true,
-		"sectool-aggregator-check": true, "member-accounts-check": true, "sectool-macie-check": true,
+		"sectool-aggregator-check": true, "member-accounts-check": true, "sectool-macie-check": true, "ops-ledger-stage2-check": true,
 	}
 
 	t.Run("run の表が entries のすべての入口を覆う", func(t *testing.T) {
