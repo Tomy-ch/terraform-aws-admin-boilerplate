@@ -1103,6 +1103,18 @@ func Test_keyPolicy(t *testing.T) {
 	}
 }
 
+func Test_names_s3Via(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "s3.ap-northeast-1.amazonaws.com", testNames("").s3Via())
+}
+
+func Test_bucketARN(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "arn:aws:s3:::"+testBucket, bucketARN(testBucket))
+}
+
 func Test_outputReader(t *testing.T) {
 	t.Parallel()
 

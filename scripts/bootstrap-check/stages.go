@@ -19,6 +19,13 @@ const (
 	// guardDutySLR は、organization-baseline が管理アカウントに置く GuardDuty の service-linked role（organization-baseline/ADR-0101 決定14）。
 	guardDutySLR     = "AWSServiceRoleForAmazonGuardDuty"
 	guardDutySLRPath = "/aws-service-role/guardduty.amazonaws.com/"
+
+	// state Bucket と出力の Bucket の object の key（backend.tf の key と lock file、出力の書き手の接頭辞）。
+	identityState = "/identity/terraform.tfstate"
+	workloadState = "/workload/terraform.tfstate"
+	identityLock  = identityState + ".tflock"
+	workloadLock  = workloadState + ".tflock"
+	applyObjects  = "/apply/*"
 )
 
 var (
@@ -26,6 +33,12 @@ var (
 	// retentionDaysValue は代入の右辺。数字の後ろは空白とコメントだけ。
 	retentionDaysValue = regexp.MustCompile(`^[ \t]*([0-9]+)[ \t]*(?:(?:#|//).*)?\r?$`)
 )
+
+// s3Via は、region の S3 の kms:ViaService の値。
+func (n names) s3Via() string { return "s3." + n.region + ".amazonaws.com" }
+
+// bucketARN は、Bucket の ARN（object の key を後ろに足して使う）。
+func bucketARN(bucket string) string { return "arn:aws:s3:::" + bucket }
 
 // keyARN は、alias の鍵の ARN。読めなければ理由を返す。
 func keyARN(q *query, alias string) (string, string, error) {
@@ -378,9 +391,9 @@ func keyPolicy(v map[string]any, n names) bool {
 		return false
 	}
 
-	via := "s3." + n.region + ".amazonaws.com"
-	sb := "arn:aws:s3:::" + n.bucket
-	pb, ab := "arn:aws:s3:::"+n.planBucket, "arn:aws:s3:::"+n.applyBucket
+	via := n.s3Via()
+	sb := bucketARN(n.bucket)
+	pb, ab := bucketARN(n.planBucket), bucketARN(n.applyBucket)
 	grant := func(role string, actions []string, op string, objects ...string) bool {
 		return anyStatement(stmts,
 			fieldEq("Allow", "Effect"),
@@ -394,18 +407,18 @@ func keyPolicy(v map[string]any, n names) bool {
 	rd := []string{"kms:Decrypt"}
 
 	return accountDelegation(stmts, n) &&
-		grant(n.plan, rd, "StringEquals", sb+"/identity/terraform.tfstate", sb+"/workload/terraform.tfstate") &&
+		grant(n.plan, rd, "StringEquals", sb+identityState, sb+workloadState) &&
 		grant(n.plan, rw, "StringLike", pb+"/branch/*", pb+"/pr/*") &&
-		grant(n.applyIdentity, rw, "StringLike", pb+"/apply/*", sb+"/identity/terraform.tfstate", sb+"/identity/terraform.tfstate.tflock") &&
-		grant(n.apply, rw, "StringLike", ab+"/apply/*", sb+"/workload/terraform.tfstate", sb+"/workload/terraform.tfstate.tflock") &&
+		grant(n.applyIdentity, rw, "StringLike", pb+applyObjects, sb+identityState, sb+identityLock) &&
+		grant(n.apply, rw, "StringLike", ab+applyObjects, sb+workloadState, sb+workloadLock) &&
 		outputReader(stmts, n) &&
-		grant(n.unlockIdentity, rd, "StringEquals", sb+"/identity/terraform.tfstate.tflock") &&
-		grant(n.unlock, rd, "StringEquals", sb+"/workload/terraform.tfstate.tflock") &&
+		grant(n.unlockIdentity, rd, "StringEquals", sb+identityLock) &&
+		grant(n.unlock, rd, "StringEquals", sb+workloadLock) &&
 		anyStatement(stmts,
 			fieldEq("Allow", "Effect"),
 			arrEq([]string{n.breakGlassRoleARN()}, false, "Principal", "AWS"),
 			arrEq(rw, true, "Action"),
-			arrEq([]string{sb + "/identity/terraform.tfstate", sb + "/identity/terraform.tfstate.tflock", sb + "/workload/terraform.tfstate", sb + "/workload/terraform.tfstate.tflock"}, true, "Condition", "StringLike", "kms:EncryptionContext:aws:s3:arn"),
+			arrEq([]string{sb + identityState, sb + identityLock, sb + workloadState, sb + workloadLock}, true, "Condition", "StringLike", "kms:EncryptionContext:aws:s3:arn"),
 			fieldEq(via, "Condition", "StringEquals", "kms:ViaService"),
 		)
 }
@@ -449,8 +462,8 @@ func outputKeyPolicy(v map[string]any, n names) bool {
 		return false
 	}
 
-	via := "s3." + n.region + ".amazonaws.com"
-	pb, ab := "arn:aws:s3:::"+n.planBucket, "arn:aws:s3:::"+n.applyBucket
+	via := n.s3Via()
+	pb, ab := bucketARN(n.planBucket), bucketARN(n.applyBucket)
 	write := func(role string, objects ...string) bool {
 		return anyStatement(stmts,
 			fieldEq("Allow", "Effect"),
@@ -463,16 +476,16 @@ func outputKeyPolicy(v map[string]any, n names) bool {
 
 	return accountDelegation(stmts, n) &&
 		write(n.plan, pb+"/branch/*", pb+"/pr/*") &&
-		write(n.applyIdentity, pb+"/apply/*") &&
-		write(n.apply, ab+"/apply/*") &&
+		write(n.applyIdentity, pb+applyObjects) &&
+		write(n.apply, ab+applyObjects) &&
 		outputReader(stmts, n)
 }
 
 // outputReader は、アカウントの出力の読み手の permission set の role に、S3 経由の kms:Decrypt を、2つの出力の Bucket の /* の
 // ちょうど2件に限って許す Allow の文が在ること。
 func outputReader(stmts []any, n names) bool {
-	via := "s3." + n.region + ".amazonaws.com"
-	pb, ab := "arn:aws:s3:::"+n.planBucket, "arn:aws:s3:::"+n.applyBucket
+	via := n.s3Via()
+	pb, ab := bucketARN(n.planBucket), bucketARN(n.applyBucket)
 
 	// identity source が us-east-1 のとき、permission set の role の path に region が入らない。
 	region := n.region + "/"
