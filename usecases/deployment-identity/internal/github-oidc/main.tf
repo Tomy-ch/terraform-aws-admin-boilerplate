@@ -548,7 +548,8 @@ resource "aws_iam_policy" "replica" {
     Statement = each.value.statements
   })
 
-  depends_on = [aws_iam_role_policy.apply_identity]
+  # 頁の作成と版の更新の権限は manage-3 に在る。
+  depends_on = [aws_iam_role_policy.apply_identity, aws_iam_role_policy_attachment.manage_3]
 }
 
 # apply の role が作る role の permissions boundary。role を作る usecase ごとに1つ（deployment-identity/ADR-0201 決定15）。
@@ -576,7 +577,7 @@ resource "aws_iam_policy" "boundary" {
 }
 
 # 検証の role と掃除の role の usecase ごとの policy の管理と付与（deployment-identity/ADR-0201 決定21）。検証の器の env の
-# apply-identity の role にだけ付ける。inline policy から文を受け取るので、inline policy の書き込みに依存させない。
+# apply-identity の role にだけ付ける。作成と付与の権限は核に在るので、核の書き込みの後に作る。
 resource "aws_iam_policy" "manage_3" {
   count = length(local.replica_policy_attach_statements) > 0 ? 1 : 0
 
@@ -585,6 +586,8 @@ resource "aws_iam_policy" "manage_3" {
     Version   = "2012-10-17"
     Statement = local.manage_3_statements
   })
+
+  depends_on = [aws_iam_role_policy.apply_identity]
 }
 
 resource "aws_iam_role_policy_attachment" "manage_3" {
