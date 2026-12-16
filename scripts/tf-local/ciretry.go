@@ -67,6 +67,8 @@ const (
 	exclusiveType      = "aws_iam_role_policy_attachments_exclusive"
 	managedPolicyType  = "aws_iam_policy"
 	roleType           = "aws_iam_role"
+	keyType            = "aws_kms_key"
+	keyPolicyType      = "aws_kms_key_policy"
 	attachAction       = "iam:AttachRolePolicy"
 	createRoleAction   = "iam:CreateRole"
 	createPolicyAction = "iam:CreatePolicy"
@@ -1467,17 +1469,14 @@ func retryPlanCheck(first, second []byte, ev retryEvidence, dir string) string {
 	return retryWritesPending(p1, p2, ev, state)
 }
 
-// retryDriftExplained は、2回目の plan の drift のすべてが、初回の apply が完了した IAM の書き込み（初回の plan の
-// inline policy の作成・更新と、管理 policy の付与の作成のうち、完了の記録があるもの。ev.Completed）で説明できることを確かめます。
-// 説明できるのは、role（aws_iam_role）の更新で、変わった最上位の属性が inline_policy と managed_policy_arns だけのもの。
-// inline_policy は、要素を減らさず、変わった要素のそれぞれが、初回に完了したその role の inline policy の、初回の plan の
-// 変更後の名前と本文に同じ。managed_policy_arns は、減らさず、増えた ARN がどれも初回に完了したその role への付与の
-// ARN。外れた drift の address（key を伏せる）と変わった最上位の属性の名前を、値を出さずに理由へ入れる。
+// retryDriftExplained は、2回目の plan の drift のすべてが、初回の apply が完了した書き込み（初回の plan の作成と更新のうち、
+// 完了の記録があるもの。ev.Completed）の写しで説明できることを確かめます（retryCopyDrift）。外れた drift の address（key を
+// 伏せる）と変わった最上位の属性の名前を、値を出さずに理由へ入れる。
 func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, state map[string]retryStateResource) string {
 	var unexplained []string
 	for _, rc := range drift {
 		attrs := retryChangedAttrs(rc.Change.Before, rc.Change.After)
-		if !retryOwnRoleDrift(p1, rc, attrs, ev, state) {
+		if !retryCopyDrift(p1, rc, attrs, ev, state) {
 			address := publicdiag.MaskAddress(rc.Address, addressKey)
 			if retryIdentifier.MatchString(address) {
 				address = "<伏せた address>"
@@ -1486,7 +1485,7 @@ func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, st
 		}
 	}
 	if len(unexplained) > 0 {
-		return "2回目の plan に、初回の apply の IAM の書き込みで説明できない drift があります: " + strings.Join(unexplained, "、")
+		return "2回目の plan に、初回の apply の書き込みで説明できない drift があります: " + strings.Join(unexplained, "、")
 	}
 
 	return ""
@@ -1527,7 +1526,30 @@ func retryChangedAttrs(before, after map[string]any) []string {
 	return attrs
 }
 
+// retryCopyDrift は、drift の rc が、初回に完了した書き込みが別の resource の計算された写しに写っただけのものかを返します
+// （ADR-0601 決定17）。写しは、role の inline policy と付いた管理 policy の ARN（retryOwnRoleDrift）、一覧を排他的に持つ
+// resource の同じ role の管理 policy の ARN（retryExclusiveCopyDrift）、管理 policy の付与の数（retryPolicyCopyDrift）、
+// 鍵の Key Policy（retryKeyPolicyCopyDrift）に限る。
+func retryCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
+	if rc.Mode != "managed" || rc.actions() != "update" || len(attrs) == 0 || rc.moved() {
+		return false
+	}
+	switch rc.Type {
+	case roleType:
+		return retryOwnRoleDrift(p1, rc, attrs, ev, state)
+	case exclusiveType:
+		return retryExclusiveCopyDrift(p1, rc, attrs, ev, state)
+	case managedPolicyType:
+		return retryPolicyCopyDrift(p1, rc, attrs, ev, state)
+	case keyType:
+		return retryKeyPolicyCopyDrift(p1, rc, attrs, ev)
+	}
+
+	return false
+}
+
 // retryOwnRoleDrift は、drift の rc が、初回に完了した IAM の書き込みが role の計算された属性に写っただけのものかを返します。
+// tags は、初回に作成を完了した role の空の表し方の違い（retryCreatedTagsDrift）に限る。
 func retryOwnRoleDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
 	if rc.Mode != "managed" || rc.Type != roleType || rc.actions() != "update" || len(attrs) == 0 || rc.moved() {
 		return false
@@ -1547,6 +1569,8 @@ func retryOwnRoleDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvi
 			explained = retryInlineDriftExplained(rc.Change.Before[attr], rc.Change.After[attr], inline)
 		case "managed_policy_arns":
 			explained = retryAttachDriftExplained(rc.Change.Before[attr], rc.Change.After[attr], attached)
+		case "tags":
+			explained = retryCreatedTagsDrift(p1, rc, ev)
 		}
 		if !explained {
 			return false
@@ -1554,6 +1578,144 @@ func retryOwnRoleDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvi
 	}
 
 	return true
+}
+
+// retryExclusiveCopyDrift は、一覧を排他的に持つ resource（aws_iam_role_policy_attachments_exclusive）の drift の rc が、
+// 初回に完了した同じ role への付与の作成が policy_arns に写っただけのものかを返します。ARN を減らさず、1つ以上増え、増えた
+// ARN がどれもその付与の ARN であることを求める。
+func retryExclusiveCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
+	role, _ := rc.Change.Before["role_name"].(string)
+	if role == "" || rc.Change.After["role_name"] != role || !slices.Equal(attrs, []string{"policy_arns"}) {
+		return false
+	}
+	before, okB := retryStringSet(rc.Change.Before["policy_arns"])
+	after, okA := retryStringSet(rc.Change.After["policy_arns"])
+	if !okB || !okA || subsetOf(after, before) {
+		return false
+	}
+	_, attached, ok := retryDoneRoleWrites(p1, ev, state, role)
+
+	return ok && retryAttachDriftExplained(rc.Change.Before["policy_arns"], rc.Change.After["policy_arns"], attached)
+}
+
+// retryPolicyCopyDrift は、管理 policy（aws_iam_policy）の drift の rc が、初回に完了したその policy の付与の作成が
+// attachment_count に写っただけのものかを返します。付与の数は、初回に作成を完了した policy で、0 から、完了した付与の付け先の
+// role の数になることを求める。0 からに限るのは、管理外の付与の入れ替わりを数で見分けられないため。tags は、初回に作成を
+// 完了した policy の空の表し方の違い（retryCreatedTagsDrift）に限る。
+func retryPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
+	arn, _ := rc.Change.Before["arn"].(string)
+	if arn == "" || rc.Change.After["arn"] != arn {
+		return false
+	}
+	for _, attr := range attrs {
+		var explained bool
+		switch attr {
+		case "attachment_count":
+			n, ok := retryDoneAttachCount(p1, ev, state, arn)
+			explained = ok && retryCreatedHere(p1, ev, rc.Address) && retryCountDriftExplained(rc.Change.Before[attr], rc.Change.After[attr], n)
+		case "tags":
+			explained = retryCreatedTagsDrift(p1, rc, ev)
+		}
+		if !explained {
+			return false
+		}
+	}
+
+	return true
+}
+
+// retryDoneAttachCount は、初回に完了した付与の作成のうち、ARN が arn のものの付け先の role の数（重なりを除く）を返します。
+// ARN は retryDoneAttachARN で決め、2回目の plan の state の付与と同じであることを確かめる。完了した付与の更新が在るか、値を
+// 決められなければ false を返す。
+func retryDoneAttachCount(p1 retryPlan, ev retryEvidence, state map[string]retryStateResource, arn string) (int, bool) {
+	roles := map[any]bool{}
+	for _, rc := range p1.ResourceChanges {
+		actions := rc.actions()
+		if rc.Mode != "managed" || rc.Type != attachmentType || (actions != "create" && actions != "update") || !slices.Contains(ev.Completed, rc.Address) {
+			continue
+		}
+		got, ok := retryDoneAttachARN(p1, ev, rc)
+		r := state[rc.Address]
+		if actions != "create" || !ok || r.Type != attachmentType || r.Values["role"] != rc.Change.After["role"] || r.Values["policy_arn"] != got {
+			return 0, false
+		}
+		if got == arn {
+			roles[rc.Change.After["role"]] = true
+		}
+	}
+
+	return len(roles), true
+}
+
+// retryCountDriftExplained は、数の before から after への変化が、0 から n（1以上）へのものかを返します。
+func retryCountDriftExplained(before, after any, n int) bool {
+	b, okB := before.(float64)
+	a, okA := after.(float64)
+
+	return okB && okA && n > 0 && b == 0 && a == float64(n)
+}
+
+// retryKeyPolicyCopyDrift は、鍵（aws_kms_key）の drift の rc が、初回に完了したその鍵の Key Policy（aws_kms_key_policy）の
+// 作成・更新が policy に写っただけのものかを返します。変わった属性は policy だけで、その本文が、完了した Key Policy の
+// 初回の plan の変更後の本文と、値として同じであることを求める。
+func retryKeyPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence) bool {
+	id, _ := rc.Change.Before["key_id"].(string)
+	arn, _ := rc.Change.Before["arn"].(string)
+	doc, ok := rc.Change.After["policy"].(string)
+	if id == "" || arn == "" || rc.Change.After["key_id"] != id || rc.Change.After["arn"] != arn || !slices.Equal(attrs, []string{"policy"}) || !ok || !retryJSONObject(doc) {
+		return false
+	}
+	want, ok := retryDoneKeyPolicy(p1, ev, id, arn)
+
+	return ok && canonicalJSON(doc) == want
+}
+
+// retryDoneKeyPolicy は、初回に完了した Key Policy の作成・更新のうち、key_id が鍵の ID か ARN のものの、初回の plan の
+// 変更後の本文（正規化した JSON）を返します。ちょうど1つで、本文が初回に決まっていなければ false を返す。
+func retryDoneKeyPolicy(p1 retryPlan, ev retryEvidence, id, arn string) (string, bool) {
+	var docs []string
+	for _, rc := range p1.ResourceChanges {
+		actions := rc.actions()
+		if rc.Mode != "managed" || rc.Type != keyPolicyType || (actions != "create" && actions != "update") || !slices.Contains(ev.Completed, rc.Address) {
+			continue
+		}
+		if key := rc.Change.After["key_id"]; key != id && key != arn {
+			continue
+		}
+		doc, ok := rc.Change.After["policy"].(string)
+		if !ok || !retryJSONObject(doc) {
+			return "", false
+		}
+		docs = append(docs, canonicalJSON(doc))
+	}
+	if len(docs) != 1 {
+		return "", false
+	}
+
+	return docs[0], true
+}
+
+// retryCreatedTagsDrift は、drift の rc の tags の変化が、初回の apply で作成を完了した resource の、空の tag の表し方
+// （null と空の map）の違いだけかを返します。
+func retryCreatedTagsDrift(p1 retryPlan, rc retryChange, ev retryEvidence) bool {
+	return retryCreatedHere(p1, ev, rc.Address) && retryEmptyTags(rc.Change.Before["tags"]) && retryEmptyTags(rc.Change.After["tags"])
+}
+
+// retryCreatedHere は、address の resource を初回の plan が作成し、初回の apply にその完了の記録があるかを返します。
+func retryCreatedHere(p1 retryPlan, ev retryEvidence, address string) bool {
+	c, ok := p1.change(address)
+
+	return ok && c.actions() == "create" && slices.Contains(ev.Completed, address)
+}
+
+// retryEmptyTags は、tags の値が null か空の map かを返します。
+func retryEmptyTags(v any) bool {
+	if v == nil {
+		return true
+	}
+	m, ok := v.(map[string]any)
+
+	return ok && len(m) == 0
 }
 
 // retryDoneRoleWrites は、初回の plan の作成と更新のうち初回に完了したもの（ev.Completed）から、role への inline policy の

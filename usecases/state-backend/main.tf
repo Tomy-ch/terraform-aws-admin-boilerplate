@@ -60,7 +60,7 @@ module "kms" {
   }
 }
 
-# plan と apply の出力の2つの Bucket の鍵。割当は state-backend/ADR-0201 決定10。
+# 2つの出力の Bucket が state の鍵へ切り替える前に書いた版を読む鍵。割当は state-backend/ADR-0201 決定5・10。
 module "output_kms" {
   source = "../../modules/kms"
 
@@ -80,7 +80,7 @@ module "plan_output" {
 
   name           = "${var.project}-${var.env}-tfplan"
   retention_days = var.plan_output_retention_days
-  kms_key_arn    = module.output_kms.key_arn
+  kms_key_arn    = module.kms.key_arn
   # 接頭辞の割当は deployment-identity/ADR-0201 決定8・10。
   writers = [
     { role_arn = var.ci_role_arns.plan, key_prefix = "pr/" },
@@ -94,7 +94,7 @@ module "apply_output" {
 
   name           = "${var.project}-${var.env}-tfapply"
   retention_days = var.plan_output_retention_days
-  kms_key_arn    = module.output_kms.key_arn
+  kms_key_arn    = module.kms.key_arn
   writers        = [{ role_arn = var.ci_role_arns.apply, key_prefix = "apply/" }]
 }
 

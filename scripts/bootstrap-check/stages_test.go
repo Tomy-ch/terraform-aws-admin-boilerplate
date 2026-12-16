@@ -62,8 +62,8 @@ var (
 	}
 	encryptionDescs = []string{
 		testBucket + " の既定の暗号化が state の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）",
-		testPlanBucket + " の既定の暗号化が出力の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）",
-		testApplyBucket + " の既定の暗号化が出力の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）",
+		testPlanBucket + " の既定の暗号化が state の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）",
+		testApplyBucket + " の既定の暗号化が state の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）",
 	}
 	noExecutorDesc      = "Bucket Policy に IAM user が無い（段3 で段4 の実行者を例外に入れていない）"
 	executorDesc        = "Bucket Policy の書き込みの例外（DenyObjectWriteByOthers）に、段4 の実行者 bob が在る"
@@ -178,8 +178,8 @@ func encryptionResponses() map[string]awsResult {
 		jsonKey("kms", "describe-key", "--key-id", testAlias):       okResult(describeKeyBody),
 		jsonKey("kms", "describe-key", "--key-id", testOutputAlias): okResult(describeOutputKeyBody),
 		s3Key("get-bucket-encryption", testBucket):                  okResult(kmsEncryptionBody(testKeyARN)),
-		s3Key("get-bucket-encryption", testPlanBucket):              okResult(kmsEncryptionBody(testOutputKeyARN)),
-		s3Key("get-bucket-encryption", testApplyBucket):             okResult(kmsEncryptionBody(testOutputKeyARN)),
+		s3Key("get-bucket-encryption", testPlanBucket):              okResult(kmsEncryptionBody(testKeyARN)),
+		s3Key("get-bucket-encryption", testApplyBucket):             okResult(kmsEncryptionBody(testKeyARN)),
 	}
 }
 
@@ -596,7 +596,7 @@ func Test_kmsEncryptionSteps(t *testing.T) {
 
 	n := testNames("")
 
-	t.Run("state Bucket を state の鍵で、2つの出力の Bucket を出力の鍵で確かめる", func(t *testing.T) {
+	t.Run("state Bucket と2つの出力の Bucket を、どれも state の鍵で確かめる", func(t *testing.T) {
 		t.Parallel()
 
 		lines, err := runStepLines(t, verifyFake(t, encryptionResponses(), nil), kmsEncryptionSteps(n))
@@ -609,7 +609,7 @@ func Test_kmsEncryptionSteps(t *testing.T) {
 		t.Parallel()
 
 		f := verifyFake(t, encryptionResponses(), map[string]awsResult{
-			s3Key("get-bucket-encryption", testPlanBucket): okResult(strings.Replace(kmsEncryptionBody(testOutputKeyARN), `"BucketKeyEnabled":false`, `"BucketKeyEnabled":true`, 1)),
+			s3Key("get-bucket-encryption", testPlanBucket): okResult(strings.Replace(kmsEncryptionBody(testKeyARN), `"BucketKeyEnabled":false`, `"BucketKeyEnabled":true`, 1)),
 		})
 
 		lines, err := runStepLines(t, f, kmsEncryptionSteps(n))
@@ -624,9 +624,9 @@ func Test_kmsEncryptionSteps(t *testing.T) {
 		key    string
 		line   int
 	}{
-		"state Bucket が出力の鍵":           {testBucket, testOutputKeyARN, 0},
-		"plan の出力の Bucket が state の鍵":  {testPlanBucket, testKeyARN, 1},
-		"apply の出力の Bucket が state の鍵": {testApplyBucket, testKeyARN, 2},
+		"state Bucket が出力の鍵":         {testBucket, testOutputKeyARN, 0},
+		"plan の出力の Bucket が出力の鍵のまま":  {testPlanBucket, testOutputKeyARN, 1},
+		"apply の出力の Bucket が出力の鍵のまま": {testApplyBucket, testOutputKeyARN, 2},
 	} {
 		t.Run(name+"なら、その行だけ NG", func(t *testing.T) {
 			t.Parallel()
@@ -641,32 +641,28 @@ func Test_kmsEncryptionSteps(t *testing.T) {
 		})
 	}
 
-	for name, tc := range map[string]struct {
-		alias string
-		want  []string
-	}{
-		"state の鍵": {testAlias, []string{
-			"NG  " + encryptionDescs[0] + "（state の鍵の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）",
-			"ok  " + encryptionDescs[1], "ok  " + encryptionDescs[2], "# 結果: 3 件のうち NG 1 件",
-		}},
-		"出力の鍵": {testOutputAlias, []string{
-			"ok  " + encryptionDescs[0],
-			"NG  " + encryptionDescs[1] + "（出力の鍵の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）",
-			"NG  " + encryptionDescs[2] + "（出力の鍵の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）",
-			"# 結果: 3 件のうち NG 2 件",
-		}},
-	} {
-		t.Run(name+"の ARN を読めなければ、その鍵と比べる行だけが鍵を名指した理由を添えた NG", func(t *testing.T) {
-			t.Parallel()
+	t.Run("state の鍵の ARN を読めなければ、3つの行が鍵を名指した理由を添えた NG", func(t *testing.T) {
+		t.Parallel()
 
-			f := verifyFake(t, encryptionResponses(), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", tc.alias): awsError("NotFoundException")})
+		f := verifyFake(t, encryptionResponses(), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testAlias): awsError("NotFoundException")})
 
-			lines, err := runStepLines(t, f, kmsEncryptionSteps(n))
+		lines, err := runStepLines(t, f, kmsEncryptionSteps(n))
 
-			require.ErrorIs(t, err, errMismatch)
-			assert.Equal(t, tc.want, lines)
-		})
-	}
+		require.ErrorIs(t, err, errMismatch)
+		const reason = "（state の鍵の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）"
+		assert.Equal(t, []string{"NG  " + encryptionDescs[0] + reason, "NG  " + encryptionDescs[1] + reason, "NG  " + encryptionDescs[2] + reason, "# 結果: 3 件のうち NG 3 件"}, lines)
+	})
+
+	t.Run("出力の鍵の ARN を読めなくても、どの行も出力の鍵と比べないので ok", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, encryptionResponses(), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testOutputAlias): awsError("NotFoundException")})
+
+		lines, err := runStepLines(t, f, kmsEncryptionSteps(n))
+
+		require.NoError(t, err)
+		assert.Equal(t, append(okLines(encryptionDescs), "# 結果: 3 件のうち NG 0 件"), lines)
+	})
 }
 
 func Test_stage1Steps(t *testing.T) {
@@ -1510,8 +1506,8 @@ func Test_stage4Steps(t *testing.T) {
 		descs        []string
 		total        string
 	}{
-		"state の鍵": {testAlias, "state の鍵", []string{"state の鍵の自動 rotation が 365 日", keyPolicyDesc}, "4"},
-		"出力の鍵":     {testOutputAlias, "出力の鍵", []string{"出力の鍵の自動 rotation が 365 日", outputKeyPolicyDesc}, "5"},
+		"state の鍵": {testAlias, "state の鍵", []string{"state の鍵の自動 rotation が 365 日", keyPolicyDesc}, "6"},
+		"出力の鍵":     {testOutputAlias, "出力の鍵", []string{"出力の鍵の自動 rotation が 365 日", outputKeyPolicyDesc}, "3"},
 	} {
 		t.Run(name+"の ARN を読めなければ、rotation と Key Policy の行は理由を添えた NG", func(t *testing.T) {
 			t.Parallel()
@@ -1585,30 +1581,32 @@ func Test_stage5Steps(t *testing.T) {
 		})
 	}
 
-	for name, tc := range map[string]struct {
-		alias string
-		label string
-		rows  []int
-	}{
-		"state の鍵": {testAlias, "state の鍵", []int{0, 3}},
-		"出力の鍵":     {testOutputAlias, "出力の鍵", []int{1, 2}},
-	} {
-		t.Run(name+"の ARN を読めなければ、その鍵と比べる2行だけが理由を添えた NG", func(t *testing.T) {
-			t.Parallel()
+	t.Run("state の鍵の ARN を読めなければ、その鍵と比べる4行だけが理由を添えた NG", func(t *testing.T) {
+		t.Parallel()
 
-			f := verifyFake(t, stage5Responses(t), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", tc.alias): awsError("NotFoundException")})
+		f := verifyFake(t, stage5Responses(t), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testAlias): awsError("NotFoundException")})
 
-			lines, err := runStepLines(t, f, stage5Steps(n))
+		lines, err := runStepLines(t, f, stage5Steps(n))
 
-			require.ErrorIs(t, err, errMismatch)
+		require.ErrorIs(t, err, errMismatch)
 
-			for _, i := range tc.rows {
-				assert.Equal(t, "NG  "+stage5Descs[i]+"（"+tc.label+"の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）", lines[i])
-			}
+		for _, i := range []int{0, 1, 2, 3} {
+			assert.Equal(t, "NG  "+stage5Descs[i]+"（state の鍵の ARN を読めない: 呼び出しが失敗: An error occurred (NotFoundException) when calling the X operation: detail）", lines[i])
+		}
 
-			assert.Equal(t, "# 結果: 5 件のうち NG 2 件", lines[len(lines)-1])
-		})
-	}
+		assert.Equal(t, "# 結果: 5 件のうち NG 4 件", lines[len(lines)-1])
+	})
+
+	t.Run("出力の鍵の ARN を読めなくても、どの行も出力の鍵と比べないので ok", func(t *testing.T) {
+		t.Parallel()
+
+		f := verifyFake(t, stage5Responses(t), map[string]awsResult{jsonKey("kms", "describe-key", "--key-id", testOutputAlias): awsError("NotFoundException")})
+
+		lines, err := runStepLines(t, f, stage5Steps(n))
+
+		require.NoError(t, err)
+		assert.Equal(t, append(okLines(stage5Descs), "# 結果: 5 件のうち NG 0 件"), lines)
+	})
 
 	for name, tc := range map[string]struct {
 		r     awsResult
