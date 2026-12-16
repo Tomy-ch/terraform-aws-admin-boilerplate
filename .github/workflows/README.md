@@ -1041,7 +1041,8 @@ truthy 側へ置く。
 | `terraform-test-sandbox.yaml:test-sandbox-ops-ledger` | 45 | 完了 run の実測が無い（新設）。検証の中身は待たずに、読み取りと書き込みと否定の確かめの要求を合わせて23回まで打つだけで、時間の多くは2つの鍵と Bucket・配送の作成と破棄である。打ち切られると destroy まで届かず複製が残るので、ほかの検証の job と同じに置き、検証の role の session（3600 秒）より短くする |
 | `terraform-test-sandbox.yaml:cleanup-sandbox-state-backend` | 30 | 削除を含む完了 run の実測が無い。aws-nuke の削除の待ち（周ごとに5秒、待つ周は 36 周で打ち切り、失敗の打ち切りまで約3周）と削除の後の照合の読み直し（最長 50 秒）を含む。掃除の role の session（3600 秒）より短く置く |
 | `terraform-drift.yaml:drift-target-admin`、`terraform-drift.yaml:drift-infra-code-gate-admin`、`terraform-drift.yaml:report`、`terraform-drift.yaml:mark-report` | 15 | 実測できる完了 run が無い（新設） |
-| `sonarcloud.yaml` の2 job、`sample-remove-check.yaml:sample-remove-check` | 15 | 同上（新設） <!-- sample:line --> |
+| `sonarcloud.yaml` の2 job | 15 | 同上（新設） <!-- sample:line --> |
+| `sample-remove-check.yaml:sample-remove-check` | 45 | 実測 約2分（Terraform と Rego に印の無い run）。Terraform に印があれば、取り除いた後の木の全体で `tf-validate` と `tf-test` を走らせる（`terraform-gates.yaml:tf-validate-test` と同じ範囲） <!-- sample:line --> |
 | `checkov.yaml:checkov`、`kics.yaml:kics`、`semgrep.yaml:semgrep`、`trivy-secret.yaml:trivy-secret` | 15 | 実測できる完了 run が無い（新設） |
 | `secret-scan.yaml` | 15 | 実測は Pull Request のみ。週次（`secret-scan-schedule.yaml` が呼ぶ）は履歴全体を走査し、完了 run が無い |
 | `hygiene.yaml` の2 job、`scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
