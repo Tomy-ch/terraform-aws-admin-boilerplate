@@ -10,11 +10,13 @@ import (
 )
 
 // semgrepTool は Semgrep CE の起動です。rule は work/cfg/terraform に写したものを読みます。所見があれば severity に
-// 関わらず非0で終わり（`--error`）、解釈できなかった箇所でも非0で終わります（`--strict`）。
+// 関わらず非0で終わり（`--error`）、解釈できなかった箇所でも、rule が1つのファイルで上限の `--timeout` 秒を超えた箇所でも
+// 非0で終わります（`--strict`）。上限は既定の5秒では、大きいファイルが並行の走査の中で超えることがあります。
 var semgrepTool = imageTool{
 	imageStep: stepImageSemgrep,
 	command: []string{
 		"semgrep", "scan", "--config", "terraform", "--metrics", "off", "--disable-version-check", "--error", "--strict",
+		"--timeout", "30",
 		"--json-output=/tmp/out/results.json", "--sarif-output=/tmp/out/results.sarif", "/work/src",
 	},
 	workingDir: "/work/cfg",
