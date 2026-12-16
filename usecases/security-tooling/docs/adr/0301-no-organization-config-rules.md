@@ -29,7 +29,7 @@ B を Config で評価するには、当たる managed のルールが在れば�
 このリポジトリは、規則への適合を、いまは次の3つで見ている。
 
 - Terraform の変更は、Policy Test が plan で見る（repository-wide/ADR-0402 (policy-test-scope-and-verification)）
-- 適用の後のずれは、宣言か state に在る resource について、定期の plan が見る（repository-wide/ADR-0601 (change-delivery-path) 決定12）。定期の plan は、1日1回の起動で、sandbox を除く昇格済みの root を対象にし、plan に現れて drift の判定の対象に残る差分を見る（発火側が所有する属性だけの更新は除く）。Policy Test は掛けないので、規則の評価のやり直しではない。plan の前か後に state の lock file が見つかった回は判定しない。plan の途中だけの apply との重なりは検出しない。定期の実行そのものは保証しない
+- 適用の後のずれは、宣言か state に在る resource について、定期の plan が見る（repository-wide/ADR-0601 (change-delivery-path) 決定12）。定期の plan は、1日1回の起動で、昇格済みの root を対象にし、plan に現れて drift の判定の対象に残る差分を見る（発火側が所有する属性だけの更新は除く）。Policy Test は掛けないので、規則の評価のやり直しではない。plan の前か後に state の lock file が見つかった回は判定しない。plan の途中だけの apply との重なりは検出しない。定期の実行そのものは保証しない
 - 人による変更のうち、SCP が列挙して拒む操作は、その SCP の付け先のアカウントで拒まれる。CI の role の権限は、その role にできる操作を限るだけで、人が使うほかの role を拒まない
 
 Config のルールの結果は、評価の起きたアカウントとリージョンに出る。Security Hub CSPM が有効なリージョンでは、有効にした後に行われた managed と custom のルールの評価の所見を、同じリージョンの Security Hub CSPM が受け取る（Security Hub CSPM の service-linked のルールの評価は除く）。メンバーのアカウントの結果を security のアカウントの通知の Topic へ運ぶ配線は、このリポジトリに無い。

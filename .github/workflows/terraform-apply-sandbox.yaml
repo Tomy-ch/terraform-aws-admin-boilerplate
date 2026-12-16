@@ -1,183 +1,25 @@
 name: Terraform Apply sandbox
 
-# env を持つデプロイブランチへ線から入る Pull Request の head の木を、検証の器の env（sandbox）へ CI が apply する。
-# 規則は README.md の「sandbox の apply の job」。apply の手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。
+# sandbox のデプロイブランチへの merge の後に、sandbox アカウントの identity root と workload root を、この順に
+# CI が apply する。規則は README.md の「apply の job」。apply の手順の定義は .makefiles/terraform/operation/ci.mk だけが持つ。
 
 on:
-  # edited は base の付け替えを含む。sandbox-source-check の判定は base に依るので、付け替えで走り直す。
-  pull_request:
-    types: [opened, synchronize, reopened, edited]
-    branches: # branch-set: deploy-env
-      - 'admin'
-      - 'security'
-      - 'log-archive'
-      - 'production'
-      - 'staging'
-      - 'develop'
+  push:
+    branches:
+      - sandbox
 
 permissions:
   contents: read
 
-# 実行中の apply は止めない。job ではなく workflow 全体に、字面の group を1つ置く（README.md の「sandbox の apply の job」）。
+# 実行中の apply は止めない。理由は README.md の「apply の job」。
 concurrency:
   group: terraform-apply-sandbox
   cancel-in-progress: false
 
 jobs:
-  # head が from の線から来たことを、base の commit の検査で確かめる（ADR-0603 決定31）。
-  sandbox-source-check:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-
-      - name: Checkout the base commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: scripts/go.mod
-          cache: true
-          cache-dependency-path: scripts/go.sum
-
-      # base の commit の木に .github/actions/go-modules が在るとは限らないので、download は inline に持つ。
-      - name: Download Go modules
-        shell: bash
-        env:
-          ATTEMPTS: "4"
-          DELAY_SECONDS: "15"
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 "$ATTEMPTS"); do
-            if GOWORK=off go -C scripts mod download; then
-              exit 0
-            fi
-            if [ "$attempt" -lt "$ATTEMPTS" ]; then
-              wait=$((DELAY_SECONDS * attempt))
-              echo "go mod download failed (attempt ${attempt}/${ATTEMPTS}); retrying in ${wait}s"
-              sleep "$wait"
-            fi
-          done
-          echo "::error::go mod download failed ${ATTEMPTS} times"
-          exit 1
-
-      - name: Check the source of the deploy branch
-        env:
-          BASE_REF: ${{ github.base_ref }}
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-        run: make deploy-source-check RUNNER_MODE=host
-
-  sandbox-infra-code-gate:
+  # terraform-gates.yaml の infra-code-gate と同じ検出をこの workflow にも置く。
+  # path で絞らない: README.md の「インフラ内コードの検出への依存」.
+  apply-infra-code-gate:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -288,7 +130,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       # go: infra-code-gate, hcl-input and hcl-tally are built from scripts/.
@@ -301,7 +142,9 @@ jobs:
       - name: Detect infrastructure code
         run: make -k infra-code-gate RUNNER_MODE=host
 
-  sandbox-resource-order-check:
+  # terraform-gates.yaml の tf-lint が Pull Request で走らせる順序の検査を、apply する木にも掛ける。
+  # 規則は README.md の「apply の job」.
+  apply-resource-order-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -412,7 +255,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       # go: infra-code-gate, tf-local, hcl-input and hcl-tally are built from scripts/.
@@ -425,7 +267,9 @@ jobs:
       - name: Check the resource order
         run: make -k resource-order-check RUNNER_MODE=host
 
-  sandbox-layer-check:
+  # terraform-gates.yaml の tf-lint が Pull Request で走らせる層の検査を、apply する木にも掛ける。
+  # 規則は README.md の「apply の job」.
+  apply-layer-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -542,7 +386,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       # go: infra-code-gate と tf-local と hcl-input と hcl-tally と provider-schema を scripts/ からビルドする。terraform: 層の検査が lock した AWS Provider の
@@ -556,7 +399,9 @@ jobs:
       - name: Check the layer rules
         run: make -k layer-check RUNNER_MODE=host
 
-  sandbox-root-check:
+  # terraform-gates.yaml の tf-lint が Pull Request で走らせる root の構成と backend 設定の検査を、apply する木にも掛ける。
+  # 規則は README.md の「apply の job」.
+  apply-root-check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -667,7 +512,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       # go: infra-code-gate, tf-local, hcl-input and hcl-tally are built from scripts/.
@@ -680,202 +524,10 @@ jobs:
       - name: Check the root composition and backend settings
         run: make -k root-check RUNNER_MODE=host
 
-  # 同じ head の commit の信頼できる成功を、資格情報を持たずに照合する（ADR-0601 決定4。README.md の「sandbox の apply の job」）。
-  sandbox-apply-reuse:
-    needs: [sandbox-source-check]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      actions: read
-      deployments: read
-      pull-requests: read
-    outputs:
-      decision: ${{ steps.reuse.outputs.decision }}
-      source-run: ${{ steps.reuse.outputs.source-run }}
-      source-attempt: ${{ steps.reuse.outputs.source-attempt }}
-      source-sha: ${{ steps.reuse.outputs.source-sha }}
-      source-pr: ${{ steps.reuse.outputs.source-pr }}
-    steps:
-      - name: Harden the runner
-        id: harden-runner
-        continue-on-error: true
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-      - name: Prepare to retry hardening the runner
-        if: steps.harden-runner.outcome != 'success'
-        continue-on-error: true
-        timeout-minutes: 2
-        run: |
-          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
-          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
-          list=/etc/apt/apt-mirrors.txt
-          sources=/etc/apt/sources.list.d/ubuntu.sources
-          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
-          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
-            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
-          else
-            fallback=https://azure.archive.ubuntu.com/ubuntu/
-          fi
-          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
-          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
-          for wait in 0 10 15 20; do
-            sleep "$wait"
-            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
-              exit 0
-            fi
-          done
-          echo "::warning::the agent download source did not respond; retrying anyway"
-          exit 1
-      - name: Harden the runner (retry)
-        id: harden-runner-retry
-        if: steps.harden-runner.outcome != 'success'
-        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
-        with:
-          egress-policy: block
-          dns-policy: allowed-domains-only
-          enable-sudo: false
-          allowed-ips: |
-            127.0.0.100
-          allowed-domains: |
-            api.github.com
-            github.com
-            codeload.github.com
-            objects.githubusercontent.com
-            raw.githubusercontent.com
-            release-assets.githubusercontent.com
-            *.actions.githubusercontent.com
-            productionresultssa30.blob.core.windows.net
-            productionresultssa31.blob.core.windows.net
-            productionresultssa32.blob.core.windows.net
-            mise.jdx.dev
-            mise-versions.jdx.dev
-            mise.en.dev
-            aquaproj.github.io
-            proxy.golang.org
-            sum.golang.org
-            index.golang.org
-            storage.googleapis.com
-            dl.google.com
-            go.dev
-            golang.org
-            nodejs.org
-            registry.npmjs.org
-            tuf-repo-cdn.sigstore.dev
-            rekor.sigstore.dev
-            fulcio.sigstore.dev
-            awscli.amazonaws.com
-
-      # fork と Dependabot の Pull Request は、資格情報より前に拒む（README.md の「sandbox の apply の job」）。
-      - name: Refuse untrusted Pull Requests
-        id: refuse-untrusted
-        env:
-          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
-          REPO_ID: ${{ github.repository_id }}
-          ACTOR: ${{ github.actor }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          test "$HEAD_REPO_ID" = "$REPO_ID" || { echo "❌ fork の Pull Request は sandbox へ apply しません"; exit 1; }
-          test "$ACTOR" != "dependabot[bot]" || { echo "❌ Dependabot の起動では sandbox へ apply しません"; exit 1; }
-          test "$AUTHOR" != "dependabot[bot]" || { echo "❌ Dependabot の Pull Request は sandbox へ apply しません"; exit 1; }
-
-      # 再実行は元の run の payload を使うので、head の branch の先頭でない commit を止める。skip は成功として
-      # 数えられるので失敗にする（ADR-0603 決定17）。
-      - name: Refuse stale commits
-        id: refuse-stale
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          REF: ${{ github.head_ref }}
-          SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
-          test -n "$auth" || { echo "❌ token から認証の header を組めません"; exit 1; }
-          echo "::add-mask::$auth"
-          head=$(git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" ls-remote "https://github.com/$REPO.git" "refs/heads/$REF" \
-            | awk -v ref="refs/heads/$REF" '$2 == ref { n++; sha = $1 } END { if (n != 1) exit 1; print sha }') \
-            || { echo "❌ git ls-remote で $REF の先頭を1つに決められません"; exit 1; }
-          test "$SHA" = "$head" || { echo "❌ $SHA は $REF の先頭（$head）ではないので apply しません"; exit 1; }
-
-      - name: Checkout the base commit
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
-        with:
-          go-version-file: scripts/go.mod
-          cache: true
-          cache-dependency-path: scripts/go.sum
-
-      # base の commit の木に .github/actions/go-modules が在るとは限らないので、download は inline に持つ。
-      - name: Download Go modules
-        shell: bash
-        env:
-          ATTEMPTS: "4"
-          DELAY_SECONDS: "15"
-        run: |
-          set -euo pipefail
-          for attempt in $(seq 1 "$ATTEMPTS"); do
-            if GOWORK=off go -C scripts mod download; then
-              exit 0
-            fi
-            if [ "$attempt" -lt "$ATTEMPTS" ]; then
-              wait=$((DELAY_SECONDS * attempt))
-              echo "go mod download failed (attempt ${attempt}/${ATTEMPTS}); retrying in ${wait}s"
-              sleep "$wait"
-            fi
-          done
-          echo "::error::go mod download failed ${ATTEMPTS} times"
-          exit 1
-
-      - name: Check for a trusted success of the same commit
-        id: reuse
-        env:
-          GH_TOKEN: ${{ github.token }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          make ci-sandbox-reuse RUNNER_MODE=host
-
+  # sandbox アカウントの identity root の apply。規則は README.md の「apply の job」.
   apply-sandbox-identity:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse]
-    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && needs.sandbox-apply-reuse.result == 'success' && needs.sandbox-apply-reuse.outputs.decision == 'apply' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines
+    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check]
+    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: sandbox-apply-identity
@@ -883,8 +535,11 @@ jobs:
       contents: read
       id-token: write
     # 成功の通知が運ぶ plan の件数の1行。terraform の出力は含まない（README.md の「通知の起動条件」）。
+    # failure と apply-outcome は revert の判定が読む（README.md の「apply の失敗の revert」）。
     outputs:
       plan: ${{ steps.apply.outputs.plan }}
+      failure: ${{ steps.apply.outputs.failure }}
+      apply-outcome: ${{ steps.apply.outcome }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -1014,28 +669,15 @@ jobs:
             *.s3-control.ap-northeast-1.amazonaws.com
             ssm.ap-northeast-1.amazonaws.com
 
-      # fork と Dependabot の Pull Request は、資格情報より前に拒む（README.md の「sandbox の apply の job」）。
-      - name: Refuse untrusted Pull Requests
-        id: refuse-untrusted
-        env:
-          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
-          REPO_ID: ${{ github.repository_id }}
-          ACTOR: ${{ github.actor }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          test "$HEAD_REPO_ID" = "$REPO_ID" || { echo "❌ fork の Pull Request は sandbox へ apply しません"; exit 1; }
-          test "$ACTOR" != "dependabot[bot]" || { echo "❌ Dependabot の起動では sandbox へ apply しません"; exit 1; }
-          test "$AUTHOR" != "dependabot[bot]" || { echo "❌ Dependabot の Pull Request は sandbox へ apply しません"; exit 1; }
-
-      # 再実行は元の run の payload を使うので、head の branch の先頭でない commit を止める。skip は成功として
-      # 数えられるので失敗にする（ADR-0603 決定17）。
+      # 再実行は元の run の commit と payload を使うので、古い run を止める。skip は成功として数えられる
+      # ので失敗にする（ADR-0603 決定17）。どのブランチから起動できるかは environment が限る。
       - name: Refuse stale commits
         id: refuse-stale
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          REF: ${{ github.head_ref }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
           ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
         run: |
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
@@ -1050,7 +692,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       # go: tf-local is built from scripts/.
@@ -1065,23 +706,25 @@ jobs:
           CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
         run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=apply-identity RUNNER_MODE=host
 
-      # 名前は照合の記録（Pull Request の番号・head・base・commit）。値は GitHub が event から入れる。
-      - name: Apply the identity root for pull request ${{ github.event.pull_request.number }} from ${{ github.head_ref }} to ${{ github.base_ref }} at ${{ github.event.pull_request.head.sha }}
+      - name: Apply the identity root
         id: apply
         run: make ci-apply-sandbox-identity RUNNER_MODE=host
 
+  # identity root の apply が apply の role の権限と permissions boundary を書き、この job がそれを使う。
   apply-sandbox-workload:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity]
-    if: ${{ needs.sandbox-source-check.result == 'success' && needs.sandbox-infra-code-gate.result == 'success' && needs.sandbox-resource-order-check.result == 'success' && needs.sandbox-layer-check.result == 'success' && needs.sandbox-root-check.result == 'success' && needs.apply-sandbox-identity.result == 'success' && needs.sandbox-apply-reuse.result == 'success' && needs.sandbox-apply-reuse.outputs.decision == 'apply' && (startsWith(github.head_ref, 'release/') || startsWith(github.head_ref, 'hotfix/')) }} # branch-set: lines
+    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, apply-sandbox-identity]
+    if: ${{ needs.apply-infra-code-gate.result == 'success' && needs.apply-resource-order-check.result == 'success' && needs.apply-layer-check.result == 'success' && needs.apply-root-check.result == 'success' && needs.apply-sandbox-identity.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment: sandbox-apply
     permissions:
       contents: read
       id-token: write
-    # 成功の通知が運ぶ plan の件数の1行。terraform の出力は含まない（README.md の「通知の起動条件」）。
+    # plan・failure・apply-outcome の意味は apply-sandbox-identity の outputs と同じ。
     outputs:
       plan: ${{ steps.apply.outputs.plan }}
+      failure: ${{ steps.apply.outputs.failure }}
+      apply-outcome: ${{ steps.apply.outcome }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -1371,28 +1014,14 @@ jobs:
             ssm.us-west-2.amazonaws.com
             account.us-east-1.amazonaws.com
 
-      # fork と Dependabot の Pull Request は、資格情報より前に拒む（README.md の「sandbox の apply の job」）。
-      - name: Refuse untrusted Pull Requests
-        id: refuse-untrusted
-        env:
-          HEAD_REPO_ID: ${{ github.event.pull_request.head.repo.id }}
-          REPO_ID: ${{ github.repository_id }}
-          ACTOR: ${{ github.actor }}
-          AUTHOR: ${{ github.event.pull_request.user.login }}
-        run: |
-          test "$HEAD_REPO_ID" = "$REPO_ID" || { echo "❌ fork の Pull Request は sandbox へ apply しません"; exit 1; }
-          test "$ACTOR" != "dependabot[bot]" || { echo "❌ Dependabot の起動では sandbox へ apply しません"; exit 1; }
-          test "$AUTHOR" != "dependabot[bot]" || { echo "❌ Dependabot の Pull Request は sandbox へ apply しません"; exit 1; }
-
-      # 再実行は元の run の payload を使うので、head の branch の先頭でない commit を止める。skip は成功として
-      # 数えられるので失敗にする（ADR-0603 決定17）。
+      # 古い run を止める理由は apply-sandbox-identity の Refuse stale commits と同じ。
       - name: Refuse stale commits
         id: refuse-stale
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
-          REF: ${{ github.head_ref }}
-          SHA: ${{ github.event.pull_request.head.sha }}
+          REF: ${{ github.ref_name }}
+          SHA: ${{ github.sha }}
           ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
         run: |
           auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
@@ -1407,7 +1036,6 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
 
       # go: tf-local is built from scripts/.
@@ -1422,19 +1050,26 @@ jobs:
           CI_ACCOUNT_ID: ${{ secrets.AWS_ACCOUNT_ID }}
         run: make ci-aws-credentials CI_ENV=sandbox CI_ROLE=apply RUNNER_MODE=host
 
-      # 名前は照合の記録（Pull Request の番号・head・base・commit）。値は GitHub が event から入れる。
-      - name: Apply the workload root for pull request ${{ github.event.pull_request.number }} from ${{ github.head_ref }} to ${{ github.base_ref }} at ${{ github.event.pull_request.head.sha }}
+      - name: Apply the workload root
         id: apply
         run: make ci-apply-sandbox-workload RUNNER_MODE=host
 
-  # required の context。apply の job の skip と失敗を、成功と数えさせない（README.md の「sandbox の apply の job」）。
-  sandbox-apply:
-    needs: [sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
-    if: ${{ always() }}
+  # apply の失敗を戻す revert のブランチを用意するかと、その範囲を決める。規則は README.md の「apply の失敗の revert」。
+  revert-plan:
+    needs: [apply-sandbox-identity, apply-sandbox-workload]
+    if: ${{ always() && (needs.apply-sandbox-identity.result == 'failure' || needs.apply-sandbox-workload.result == 'failure') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
+      actions: read
+    outputs:
+      decision: ${{ steps.plan.outputs.decision }}
+      headline: ${{ steps.plan.outputs.headline }}
+      summary: ${{ steps.plan.outputs.summary }}
+      commits: ${{ steps.plan.outputs.commits }}
+      branch: ${{ steps.plan.outputs.branch }}
+      head: ${{ steps.plan.outputs.head }}
     steps:
       - name: Harden the runner
         id: harden-runner
@@ -1541,50 +1176,135 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
+          fetch-depth: 0
           persist-credentials: false
 
-      - name: Setup Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
+      # go: apply-revert is built from scripts/.
+      - name: Setup mise and required tools
+        uses: ./.github/actions/setup-mise
         with:
-          go-version-file: scripts/go.mod
-          cache: false
+          tools: go
+          github-token: ${{ secrets.GITHUB_TOKEN }}
 
-      # base の commit の木に .github/actions/go-modules が在るとは限らないので、download は inline に持つ。
-      - name: Download Go modules
-        shell: bash
+      - name: Decide the revert
+        id: plan
         env:
-          ATTEMPTS: "4"
-          DELAY_SECONDS: "15"
+          GH_TOKEN: ${{ github.token }}
+          APPLY_REVERT_WORKFLOW: terraform-apply-sandbox.yaml
+          APPLY_REVERT_RESULTS: >-
+            apply-sandbox-identity=${{ needs.apply-sandbox-identity.result }}:${{ needs.apply-sandbox-identity.outputs.apply-outcome }}:${{ needs.apply-sandbox-identity.outputs.failure }}
+            apply-sandbox-workload=${{ needs.apply-sandbox-workload.result }}:${{ needs.apply-sandbox-workload.outputs.apply-outcome }}:${{ needs.apply-sandbox-workload.outputs.failure }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: make ci-revert-plan RUNNER_MODE=host
+
+  # revert-plan が決めた範囲を revert して push する。規則は README.md の「apply の失敗の revert」。
+  revert-push:
+    needs: [revert-plan]
+    if: ${{ needs.revert-plan.outputs.decision == 'push' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - name: Harden the runner
+        id: harden-runner
+        continue-on-error: true
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
+      - name: Prepare to retry hardening the runner
+        if: steps.harden-runner.outcome != 'success'
+        continue-on-error: true
+        timeout-minutes: 2
         run: |
-          set -euo pipefail
-          for attempt in $(seq 1 "$ATTEMPTS"); do
-            if GOWORK=off go -C scripts mod download; then
+          sudo -n true 2>/dev/null || { echo "::warning::sudo is unavailable; skipping the preparation"; exit 0; }
+          sudo timeout --kill-after=5 20 apt-get update || echo "::warning::apt-get update did not finish; keeping the current index"
+          list=/etc/apt/apt-mirrors.txt
+          sources=/etc/apt/sources.list.d/ubuntu.sources
+          grep -qs "mirror+file:$list" "$sources" || echo "::warning::apt does not read $list; the fallback mirror has no effect"
+          if grep -qsE '^[^#]*azure\.archive\.ubuntu\.com' "$list"; then
+            fallback=https://us-east-1.ec2.archive.ubuntu.com/ubuntu/
+          else
+            fallback=https://azure.archive.ubuntu.com/ubuntu/
+          fi
+          if [ -n "$(tail -c1 "$list" 2>/dev/null)" ]; then echo | sudo tee -a "$list" >/dev/null || echo "::warning::could not end the apt mirror list with a newline"; fi
+          printf '%s\tpriority:0\n' "$fallback" | sudo tee -a "$list" >/dev/null || echo "::warning::could not add the fallback apt mirror"
+          for wait in 0 10 15 20; do
+            sleep "$wait"
+            if curl --fail --silent --show-error --proto '=https' --proto-redir '=https' --location --max-time 8 https://github.com/bullfrogsec/agent/releases/download/v0.11.2/agent-amd64.tar.gz | gzip --test; then
               exit 0
             fi
-            if [ "$attempt" -lt "$ATTEMPTS" ]; then
-              wait=$((DELAY_SECONDS * attempt))
-              echo "go mod download failed (attempt ${attempt}/${ATTEMPTS}); retrying in ${wait}s"
-              sleep "$wait"
-            fi
           done
-          echo "::error::go mod download failed ${ATTEMPTS} times"
+          echo "::warning::the agent download source did not respond; retrying anyway"
           exit 1
+      - name: Harden the runner (retry)
+        id: harden-runner-retry
+        if: steps.harden-runner.outcome != 'success'
+        uses: bullfrogsec/bullfrog@7dee337d4575320b6d8cbe9a56d48d2fb765963a # v0.11.1
+        with:
+          egress-policy: block
+          dns-policy: allowed-domains-only
+          enable-sudo: false
+          allowed-ips: |
+            127.0.0.100
+          allowed-domains: |
+            api.github.com
+            github.com
+            codeload.github.com
+            objects.githubusercontent.com
+            raw.githubusercontent.com
+            release-assets.githubusercontent.com
+            *.actions.githubusercontent.com
+            productionresultssa30.blob.core.windows.net
+            productionresultssa31.blob.core.windows.net
+            productionresultssa32.blob.core.windows.net
 
-      - name: Judge the sandbox apply
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Push the revert branch
         env:
-          NEEDS: ${{ toJSON(needs) }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: make ci-sandbox-judge RUNNER_MODE=host
+          GH_TOKEN: ${{ github.token }}
+          REVERT_HEAD: ${{ needs.revert-plan.outputs.head }}
+          REVERT_COMMITS: ${{ needs.revert-plan.outputs.commits }}
+          REVERT_BRANCH: ${{ needs.revert-plan.outputs.branch }}
+        run: make ci-revert-push RUNNER_MODE=host
 
   notify-failure:
-    needs: [sandbox-source-check, sandbox-infra-code-gate, sandbox-resource-order-check, sandbox-layer-check, sandbox-root-check, sandbox-apply-reuse, apply-sandbox-identity, apply-sandbox-workload]
-    if: ${{ always() && (contains(fromJSON('["failure", "cancelled"]'), needs.sandbox-apply-reuse.result) || contains(fromJSON('["failure", "cancelled"]'), needs.sandbox-source-check.result) || contains(fromJSON('["failure", "cancelled"]'), needs.sandbox-infra-code-gate.result) || contains(fromJSON('["failure", "cancelled"]'), needs.sandbox-resource-order-check.result) || contains(fromJSON('["failure", "cancelled"]'), needs.sandbox-layer-check.result) || contains(fromJSON('["failure", "cancelled"]'), needs.sandbox-root-check.result) || contains(fromJSON('["failure", "cancelled"]'), needs.apply-sandbox-identity.result) || contains(fromJSON('["failure", "cancelled"]'), needs.apply-sandbox-workload.result)) }}
+    needs: [apply-infra-code-gate, apply-resource-order-check, apply-layer-check, apply-root-check, apply-sandbox-identity, apply-sandbox-workload]
+    if: ${{ always() && (contains(fromJSON('["failure", "cancelled"]'), needs.apply-infra-code-gate.result) || contains(fromJSON('["failure", "cancelled"]'), needs.apply-resource-order-check.result) || contains(fromJSON('["failure", "cancelled"]'), needs.apply-layer-check.result) || contains(fromJSON('["failure", "cancelled"]'), needs.apply-root-check.result) || contains(fromJSON('["failure", "cancelled"]'), needs.apply-sandbox-identity.result) || contains(fromJSON('["failure", "cancelled"]'), needs.apply-sandbox-workload.result)) }}
     uses: ./.github/workflows/notify.yaml
     with:
-      commit: ${{ github.event.pull_request.head.sha }}
-      ref: ${{ github.head_ref }}
-      failed-job: ${{ contains(fromJSON('["failure", "cancelled"]'), needs.apply-sandbox-workload.result) && 'apply-sandbox-workload' || (needs.apply-sandbox-identity.result != 'skipped' && 'apply-sandbox-identity' || (needs.sandbox-source-check.result != 'success' && 'sandbox-source-check' || (needs.sandbox-infra-code-gate.result != 'success' && 'sandbox-infra-code-gate' || (needs.sandbox-resource-order-check.result != 'success' && 'sandbox-resource-order-check' || (needs.sandbox-layer-check.result != 'success' && 'sandbox-layer-check' || (needs.sandbox-root-check.result != 'success' && 'sandbox-root-check' || 'sandbox-apply-reuse')))))) }}
+      failed-job: ${{ contains(fromJSON('["failure", "cancelled"]'), needs.apply-sandbox-workload.result) && 'apply-sandbox-workload' || (needs.apply-sandbox-identity.result != 'skipped' && 'apply-sandbox-identity' || (needs.apply-infra-code-gate.result != 'success' && 'apply-infra-code-gate' || (needs.apply-resource-order-check.result != 'success' && 'apply-resource-order-check' || (needs.apply-layer-check.result != 'success' && 'apply-layer-check' || 'apply-root-check')))) }}
+    secrets:
+      slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEPLOY_VALIDATION }}
+
+  # revert の結果を、失敗の通知とは別に届ける。理由は README.md の「apply の失敗の revert」。
+  notify-revert:
+    needs: [revert-plan, revert-push]
+    if: ${{ always() && needs.revert-plan.result != 'skipped' && needs.revert-plan.outputs.decision != 'skip' }}
+    uses: ./.github/workflows/notify.yaml
+    with:
+      detected: ${{ needs.revert-plan.outputs.decision == 'push' && needs.revert-push.result != 'success' && 'apply の失敗を戻す revert のブランチを push できませんでした' || needs.revert-plan.outputs.headline || 'apply の失敗を戻す revert の判定が失敗しました' }}
+      details: ${{ (needs.revert-plan.outputs.decision != 'push' || needs.revert-push.result == 'success') && needs.revert-plan.outputs.summary || '' }}
     secrets:
       slack-webhook-url: ${{ secrets.SLACK_WEBHOOK_URL_DEPLOY_VALIDATION }}
 
@@ -1593,8 +1313,6 @@ jobs:
     if: ${{ needs.apply-sandbox-identity.result == 'success' }}
     uses: ./.github/workflows/notify.yaml
     with:
-      commit: ${{ github.event.pull_request.head.sha }}
-      ref: ${{ github.head_ref }}
       succeeded-job: apply-sandbox-identity
       details: ${{ needs.apply-sandbox-identity.outputs.plan }}
     secrets:
@@ -1605,8 +1323,6 @@ jobs:
     if: ${{ needs.apply-sandbox-workload.result == 'success' }}
     uses: ./.github/workflows/notify.yaml
     with:
-      commit: ${{ github.event.pull_request.head.sha }}
-      ref: ${{ github.head_ref }}
       succeeded-job: apply-sandbox-workload
       details: ${{ needs.apply-sandbox-workload.outputs.plan }}
     secrets:

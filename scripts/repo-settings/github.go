@@ -24,8 +24,9 @@ var (
 	errUnexpectedResponse = xerrors.New("GitHub API の応答が想定した形ではありません")
 	errRequest            = xerrors.New("GitHub API へ要求できませんでした")
 	// errNotFound は 404 の応答。errHTTP の一種なので、errHTTP で判定する呼び出し側はそのまま落ちる。
-	errNotFound   = xerrors.Wrap(errHTTP, "404")
-	errNoRulesets = xerrors.New("突合する ruleset の宣言がありません")
+	errNotFound     = xerrors.Wrap(errHTTP, "404")
+	errNoRulesets   = xerrors.New("突合する ruleset の宣言がありません")
+	errOwnerNotUser = xerrors.New("リポジトリの所有者が User ではないので、承認者の記号 " + reviewerRepositoryOwner + " を解けません")
 )
 
 // githubClient は GitHub REST API の呼び出し。base はテストで差し替える。
@@ -214,11 +215,37 @@ func fetchVulnerabilityReporting(ctx context.Context, c githubClient, repo strin
 	return liveVulnerabilityReporting{Public: true, Enabled: *resp.Enabled}, nil
 }
 
+func fetchOwner(ctx context.Context, c githubClient, repo string) (int64, error) {
+	var meta struct {
+		Owner *struct {
+			ID   int64  `json:"id"`
+			Type string `json:"type"`
+		} `json:"owner"`
+	}
+	if err := c.do(ctx, http.MethodGet, "/repos/"+repo, nil, &meta); err != nil {
+		return 0, err
+	}
+	switch {
+	case meta.Owner == nil || meta.Owner.ID == 0 || meta.Owner.Type == "":
+		return 0, xerrors.Wrapf(errUnexpectedResponse, "%s の owner の id と type を読めません", repo)
+	case meta.Owner.Type != reviewerTypeUser:
+		return 0, xerrors.Wrapf(errOwnerNotUser, "%s の owner の type は %q です", repo, meta.Owner.Type)
+	}
+	return meta.Owner.ID, nil
+}
+
 func fetchEnvironments(ctx context.Context, c githubClient, repo string) (map[string]liveEnv, error) {
+	type reviewer struct {
+		Type     string `json:"type"`
+		Reviewer *struct {
+			ID int64 `json:"id"`
+		} `json:"reviewer"`
+	}
 	type rule struct {
-		Type      string `json:"type"`
-		WaitTimer int    `json:"wait_timer"`
-		Reviewers []any  `json:"reviewers"`
+		Type              string      `json:"type"`
+		WaitTimer         int         `json:"wait_timer"`
+		Reviewers         *[]reviewer `json:"reviewers"`
+		PreventSelfReview *bool       `json:"prevent_self_review"`
 	}
 	type env struct {
 		Name            string        `json:"name"`
@@ -257,7 +284,20 @@ func fetchEnvironments(ctx context.Context, c githubClient, repo string) (map[st
 		for _, r := range rules {
 			switch r.Type {
 			case "required_reviewers":
-				le.Reviewers += len(r.Reviewers)
+				le.ReviewerRule = true
+				if r.Reviewers == nil {
+					le.ReviewersMissing = true
+					le.PreventSelfReview = r.PreventSelfReview
+					continue
+				}
+				for _, rv := range *r.Reviewers {
+					lr := liveReviewer{Type: rv.Type}
+					if rv.Reviewer != nil {
+						lr.ID = rv.Reviewer.ID
+					}
+					le.Reviewers = append(le.Reviewers, lr)
+				}
+				le.PreventSelfReview = r.PreventSelfReview
 			case "wait_timer":
 				le.WaitTimer = r.WaitTimer
 			}

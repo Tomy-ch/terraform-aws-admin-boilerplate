@@ -28,8 +28,9 @@
   受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方のリポジトリを使う sandbox の
   受け入れが確かめる
 - Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)、Proposed）—— 運用機構 `ops-migrate` の check・plan・apply・verify、
-  各 env の identity root の用途の role、記録の Bucket（`ops-ledger`。log-archive の workload root が呼ぶ）は配線済みで、CI の経路（workflow と environment の
-  承認者）は未作成である。CI の経路を入れる変更が 0606 を Accepted にし、この行を外す（#1909）
+  各 env の identity root の用途の role、記録の Bucket（`ops-ledger`。log-archive の workload root が呼ぶ）と、7つの env の ops の
+  environment と承認者の宣言、sandbox の workflow は配線済みで、sandbox 以外の env の workflow は未作成である。sandbox での最初の plan から照合までの
+  確かめの後に、ほかの env の workflow を足し、0606 を Accepted にする変更がこの行を外す（#1909）
 
 **未配線の道具について「実行した」と報告しない。** 配線され次第この節から外し、この節が空になったとき節ごと削除する。
 

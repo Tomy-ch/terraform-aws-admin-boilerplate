@@ -410,6 +410,11 @@ func Test_validResolution(t *testing.T) {
 		"事後の読み取りを送らなかった": func(h []attemptLog) {
 			h[1].ReadResults[1] = readResultRecord{Attempt: 2, Line: 1, Index: 1, NotSent: "expired", Written: h[1].ReadResults[1].Written}
 		},
+		"事後の読み取りがエラー応答": func(h []attemptLog) {
+			rr := h[1].ReadResults[1]
+			rr.ErrorCode = "AccessDeniedException"
+			h[1].ReadResults[1] = rr
+		},
 		"名指す意図の試行が無い":    func(h []attemptLog) { r := h[1].Resolutions[1]; r.IntentAttempt = 2; h[1].Resolutions[1] = r },
 		"名指す試行の意図に結果が在る": func(h []attemptLog) { h[0].Results[1] = resultRecord{Requests: 1} },
 		"解決の時刻が試行の窓の外": func(h []attemptLog) {
@@ -861,6 +866,10 @@ func Test_checkLineRecords(t *testing.T) {
 		}, "試行 1 の行 1 の解決が、事後の読み取りと達成の条件に合いません"},
 		"読み取りの番号が違う":    {func(r *lineRecords) { r.reads = []readRecord{{Index: 2}} }, "試行 1 の行 1 の読み取りの記録が番号・argv・窓と合いません"},
 		"読み取りの結果の値が欠ける": {func(r *lineRecords) { r.rr.RequestID = "" }, "試行 1 の行 1 の読み取りの結果の記録が欠けるか誤っています"},
+		"エラー応答の読み取りの後の書き込みの意図": {
+			func(r *lineRecords) { r.rr.ErrorCode = "AccessDeniedException" },
+			"試行 1 の行 1 の書き込みの意図の前に、応答を得た前提の読み取りがありません",
+		},
 	} {
 		t.Run(name+"は errRecord で、元の診断の文を持つ", func(t *testing.T) {
 			t.Parallel()
@@ -870,6 +879,35 @@ func Test_checkLineRecords(t *testing.T) {
 			err := checkLineRecords(nil, m.Lines[0], 1, 1, r, within)
 			require.ErrorIs(t, err, errRecord)
 			assert.Contains(t, err.Error(), c.msg)
+		})
+	}
+
+	anyTime := func(string) bool { return true }
+	const t0, t1, t2 = "2026-12-15T00:00:00Z", "2026-12-15T00:00:01Z", "2026-12-15T00:00:02Z"
+	for name, c := range map[string]struct {
+		read, result, intent string
+		ok                   bool
+	}{
+		"読み取り・結果・意図の順":    {t0, t1, t2, true},
+		"同じ時刻":            {t0, t0, t0, true},
+		"意図が読み取りの結果より前":   {t0, t2, t1, false},
+		"読み取りの結果が読み取りより前": {t1, t0, t2, false},
+		"意図が読み取りより前":      {t1, t2, t0, false},
+	} {
+		t.Run("初回の書き込みの時刻が"+name, func(t *testing.T) {
+			t.Parallel()
+
+			r := a.lineRecords(1)
+			r.reads = []readRecord{r.reads[0]}
+			r.reads[0].Written, r.rr.Written, r.intent.Written, r.res.Written = c.read, c.result, c.intent, t2
+			err := checkLineRecords(nil, m.Lines[0], 1, 1, r, anyTime)
+			if c.ok {
+				require.NoError(t, err)
+
+				return
+			}
+			require.ErrorIs(t, err, errRecord)
+			assert.Contains(t, err.Error(), "試行 1 の行 1 の前提の読み取り・その結果・書き込みの意図の時刻が順に並びません")
 		})
 	}
 }
@@ -906,12 +944,15 @@ func Test_validReadResult(t *testing.T) {
 		r    lineRecords
 		want bool
 	}{
-		"要求 ID":      {lineRecords{reads: read, rr: readResultRecord{Index: 1, RequestID: "r"}}, true},
-		"送らなかった理由":   {lineRecords{reads: read, rr: readResultRecord{Index: 1, NotSent: "denied"}}, true},
-		"両方":         {lineRecords{reads: read, rr: readResultRecord{Index: 1, RequestID: "r", NotSent: "denied"}}, false},
-		"どちらも無い":     {lineRecords{reads: read, rr: readResultRecord{Index: 1}}, false},
-		"知らない理由":     {lineRecords{reads: read, rr: readResultRecord{Index: 1, NotSent: "x"}}, false},
-		"読み取りの意図が無い": {lineRecords{rr: readResultRecord{Index: 1, RequestID: "r"}}, false},
+		"要求 ID":              {lineRecords{reads: read, rr: readResultRecord{Index: 1, RequestID: "r"}}, true},
+		"要求 ID とエラーの code":   {lineRecords{reads: read, rr: readResultRecord{Index: 1, RequestID: "r", ErrorCode: "AccessDeniedException"}}, true},
+		"エラーの code だけ":       {lineRecords{reads: read, rr: readResultRecord{Index: 1, ErrorCode: "AccessDeniedException"}}, false},
+		"送らなかった理由とエラーの code": {lineRecords{reads: read, rr: readResultRecord{Index: 1, NotSent: "denied", ErrorCode: "AccessDeniedException"}}, false},
+		"送らなかった理由":           {lineRecords{reads: read, rr: readResultRecord{Index: 1, NotSent: "denied"}}, true},
+		"両方":                 {lineRecords{reads: read, rr: readResultRecord{Index: 1, RequestID: "r", NotSent: "denied"}}, false},
+		"どちらも無い":             {lineRecords{reads: read, rr: readResultRecord{Index: 1}}, false},
+		"知らない理由":             {lineRecords{reads: read, rr: readResultRecord{Index: 1, NotSent: "x"}}, false},
+		"読み取りの意図が無い":         {lineRecords{rr: readResultRecord{Index: 1, RequestID: "r"}}, false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -969,4 +1010,52 @@ func Test_attemptLog_decodeLine(t *testing.T) {
 		require.ErrorIs(t, err, errRecord)
 		assert.Empty(t, a.Resolutions)
 	})
+}
+
+func Test_lineRecords_answeredRead(t *testing.T) {
+	t.Parallel()
+
+	read := []readRecord{{Index: 1}}
+	for name, c := range map[string]struct {
+		r    lineRecords
+		want bool
+	}{
+		"成功の応答の要求 ID":          {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "r"}}, true},
+		"エラー応答の要求 ID":          {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "r", ErrorCode: "AccessDeniedException"}}, false},
+		"対象の無いことを正常に観測した要求 ID": {lineRecords{reads: read, hasRR: true, rr: readResultRecord{RequestID: "rN"}}, true},
+		"送らなかった":               {lineRecords{reads: read, hasRR: true, rr: readResultRecord{NotSent: "denied"}}, false},
+		"結果の記録が無い":             {lineRecords{reads: read}, false},
+		"読み取りの意図が無い":           {lineRecords{hasRR: true, rr: readResultRecord{RequestID: "r"}}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, c.r.answeredRead())
+		})
+	}
+}
+
+func Test_lineRecords_readsBeforeIntent(t *testing.T) {
+	t.Parallel()
+
+	const t0, t1, t2 = "2026-12-15T00:00:00Z", "2026-12-15T00:00:01Z", "2026-12-15T00:00:02Z"
+	of := func(read, result, intent string) lineRecords {
+		return lineRecords{reads: []readRecord{{Written: read}}, rr: readResultRecord{Written: result}, intent: intentRecord{Written: intent}}
+	}
+	for name, c := range map[string]struct {
+		r    lineRecords
+		want bool
+	}{
+		"順に並ぶ":       {of(t0, t1, t2), true},
+		"同じ時刻":       {of(t1, t1, t1), true},
+		"結果が読み取りより前": {of(t1, t0, t2), false},
+		"意図が結果より前":   {of(t0, t2, t1), false},
+		"読めない時刻":     {of(t0, "x", t2), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, c.want, c.r.readsBeforeIntent())
+		})
+	}
 }

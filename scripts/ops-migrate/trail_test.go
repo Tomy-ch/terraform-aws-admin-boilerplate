@@ -470,6 +470,31 @@ func Test_parseRegions(t *testing.T) {
 	}
 }
 
+func Test_checkRegionList(t *testing.T) {
+	t.Parallel()
+
+	t.Run("manifest の region を含む、重複の無いリージョンの並びは通す", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkRegionList([]string{"us-east-1", testRegion}, testRegion))
+	})
+
+	for name, regions := range map[string][]string{
+		"空":                     {},
+		"カンマで2つを1要素に持つ":         {testRegion + ",us-east-1"},
+		"region とカンマの要素を持つ":     {testRegion, "us-east-1,eu-west-1"},
+		"空の要素":                  {testRegion, ""},
+		"重複":                    {testRegion, testRegion},
+		"manifest の region が無い": {"us-east-1"},
+	} {
+		t.Run(name+"は errUsage", func(t *testing.T) {
+			t.Parallel()
+
+			require.ErrorIs(t, checkRegionList(regions, testRegion), errUsage)
+		})
+	}
+}
+
 func Test_verifyInputOf(t *testing.T) {
 	t.Parallel()
 
@@ -516,9 +541,9 @@ func Test_verifyInputOf(t *testing.T) {
 			{Attempt: 1, Line: 2, Argv: m.Lines[1].Argv},
 		}, got.Lines, "解決は送った行にしない")
 		assert.Equal(t, []allowedRead{
-			{Attempt: 1, Argv: read("a"), RequestID: "rr1", After: at("2026-12-15T02:01:00Z")},
-			{Attempt: 1, Argv: read("b"), After: at("2026-12-15T02:02:00Z")},
-		}, got.Reads, "応答を得た読み取りは要求 ID を持ち、意図だけの読み取りは記録の時刻を持ち、送らなかった読み取りは許さない")
+			{Attempt: 1, Argv: read("a"), RequestID: "rr1"},
+			{Attempt: 1, Argv: read("b")},
+		}, got.Reads, "応答を得た読み取りは要求 ID を持ち、意図だけの読み取りは要求 ID を持たず、送らなかった読み取りは許さない")
 	})
 
 	t.Run("AWS のエラーで止まった試行は、記録の無い後の行の読み取りを許さない", func(t *testing.T) {
@@ -530,7 +555,7 @@ func Test_verifyInputOf(t *testing.T) {
 		a1.Results[1] = resultRecord{ErrorCode: "X", Requests: 1}
 		got, err := verifyInputOf(m, []attemptLog{a1})
 		require.NoError(t, err)
-		assert.Equal(t, []allowedRead{{Attempt: 1, Argv: read("a"), After: at("2026-12-15T02:01:00Z")}}, got.Reads)
+		assert.Equal(t, []allowedRead{{Attempt: 1, Argv: read("a")}}, got.Reads)
 	})
 
 	t.Run("送らなかったと記録した行は送った行にしない", func(t *testing.T) {
@@ -685,7 +710,9 @@ func Test_trailEventOf(t *testing.T) {
 	t.Parallel()
 
 	scope := ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}
-	of := func(e cttypes.Event) (trailEvent, bool, error) { return trailEventOf(e, testRegion, scope) }
+	of := func(e cttypes.Event) (trailEvent, bool, error) {
+		return trailEventOf(e, testRegion, scope, ledgerBudget{})
+	}
 	object := "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x.json"
 
 	t.Run("requestParameters から argv を組み、ID・時刻・要求 ID・access key を持つ", func(t *testing.T) {
@@ -707,6 +734,24 @@ func Test_trailEventOf(t *testing.T) {
 			assert.False(t, keep)
 		})
 	}
+
+	t.Run("同じ session・操作・object の event は1件だけを除き、2件目からは照らす", func(t *testing.T) {
+		t.Parallel()
+
+		b := ledgerBudget{}
+		_, keep1, err := trailEventOf(s3KMSEvent("e1", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object), testRegion, scope, b)
+		require.NoError(t, err)
+		_, keepAgain, err := trailEventOf(s3KMSEvent("e1", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object), testRegion, scope, b)
+		require.NoError(t, err)
+		_, keep2, err := trailEventOf(s3KMSEvent("e2", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object), testRegion, scope, b)
+		require.NoError(t, err)
+		_, keepWrite, err := trailEventOf(s3KMSEvent("e3", "AK", "GenerateDataKey", "s3.amazonaws.com", ledgerKey, object), testRegion, scope, b)
+		require.NoError(t, err)
+		_, keepOther, err := trailEventOf(s3KMSEvent("e4", "AK2", "Decrypt", "s3.amazonaws.com", ledgerKey, object), testRegion, scope, b)
+		require.NoError(t, err)
+		assert.Equal(t, []bool{false, false, true, false, false}, []bool{keep1, keepAgain, keep2, keepWrite, keepOther},
+			"同じ EventID は同じ1件、別の操作と別の session は別に数える")
+	})
 
 	t.Run("鍵を resources で名指す event も除く", func(t *testing.T) {
 		t.Parallel()
@@ -945,6 +990,21 @@ func Test_collectEvents(t *testing.T) {
 		assert.Equal(t, "us-east-1", got[0].Region)
 		assert.Len(t, w.trail.calls, 1)
 	})
+
+	t.Run("リージョンをまたいでも、同じ session・操作・object の event は1件だけを除く", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		object := "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x"
+		w.trail.pages["AK"] = [][]cttypes.Event{{s3KMSEvent("own", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object)}}
+		other := &fakeTrail{pages: map[string][][]cttypes.Event{"AK": {{s3KMSEvent("extra", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object)}}}}
+		w.trails = map[string]*fakeTrail{"us-east-1": other}
+		a := audit{regions: []string{testRegion, "us-east-1"}, scope: ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}}
+		got, err := collectEvents(context.Background(), w.deps(), a, []trailSession{{AccessKeyID: "AK", Start: testNow, End: testNow}})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "extra", got[0].EventID)
+	})
 }
 
 func Test_lookupSession(t *testing.T) {
@@ -959,18 +1019,57 @@ func Test_lookupSession(t *testing.T) {
 			ctEvent("x", "AK", testNow, "sns.amazonaws.com", "DeleteTopic", "r", map[string]any{"topicArn": "t"}),
 		}}
 		got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow},
-			testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey})
+			testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
 		require.NoError(t, err)
 		require.Len(t, got, 1)
 		assert.Equal(t, "x", got[0].EventID)
 	})
+
+	t.Run("同じ object の2件目の Decrypt は除かずに照らす", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		object := "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x"
+		w.trail.pages["AK"] = [][]cttypes.Event{{
+			s3KMSEvent("own", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object),
+			s3KMSEvent("extra", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object),
+		}}
+		got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow},
+			testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "extra", got[0].EventID)
+		assert.Empty(t, got[0].Argv, "argv を組めないので、承認行の無い要求になる")
+	})
+
+	for name, outFirst := range map[string]bool{"窓の外の event が先": true, "窓の内の event が先": false} {
+		t.Run("問い合わせの切り上げで入った窓の外の event は除く枠を使わない（"+name+"）", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			object := "arn:aws:s3:::" + testBucket + "/sandbox/e-1/x"
+			in := s3KMSEvent("in", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object)
+			out := s3KMSEvent("out", "AK", "Decrypt", "s3.amazonaws.com", ledgerKey, object)
+			out.EventTime = aws.Time(testNow.Add(time.Second))
+			page := []cttypes.Event{in, out}
+			if outFirst {
+				page = []cttypes.Event{out, in}
+			}
+			w.trail.pages["AK"] = [][]cttypes.Event{page}
+			got, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK", Start: testNow, End: testNow.Add(500 * time.Millisecond)},
+				testRegion, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}, ledgerBudget{})
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+			assert.Equal(t, "out", got[0].EventID)
+		})
+	}
 
 	t.Run("壊れた event は errTrail", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
 		w.trail.pages["AK"] = [][]cttypes.Event{{{EventId: aws.String("x")}}}
-		_, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK"}, testRegion, ledgerScope{})
+		_, err := lookupSession(context.Background(), w.deps(), w.trail, &pacer{}, trailSession{AccessKeyID: "AK"}, testRegion, ledgerScope{}, ledgerBudget{})
 		require.ErrorIs(t, err, errTrail)
 	})
 }
@@ -1065,7 +1164,9 @@ func Test_lineReads(t *testing.T) {
 		a.Start.Attempt = 2
 		a.Reads[1] = []readRecord{{Index: 1, Argv: []string{"x"}, Written: "2026-12-15T00:00:00Z"}}
 		a.ReadResults[1] = readResultRecord{RequestID: "r"}
-		assert.Equal(t, []allowedRead{{Attempt: 2, Argv: []string{"x"}, RequestID: "r", After: testNow}}, lineReads(a, 1))
+		assert.Equal(t, []allowedRead{{Attempt: 2, Argv: []string{"x"}, RequestID: "r"}}, lineReads(a, 1))
+		a.ReadResults[1] = readResultRecord{RequestID: "rD", ErrorCode: "AccessDeniedException"}
+		assert.Equal(t, []allowedRead{{Attempt: 2, Argv: []string{"x"}, RequestID: "rD"}}, lineReads(a, 1), "エラー応答の読み取りも要求 ID で許す")
 		a.ReadResults[1] = readResultRecord{NotSent: "denied"}
 		assert.Empty(t, lineReads(a, 1))
 	})
@@ -1119,9 +1220,37 @@ func Test_ledgerOwn(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, c.want, ledgerOwn(c.r, scope))
+			object, got := ledgerOwn(c.r, scope)
+			assert.Equal(t, c.want, got)
+			if got {
+				assert.Equal(t, c.r.RequestParameters["encryptionContext"].(map[string]any)["aws:s3:arn"], object)
+			}
 		})
 	}
+}
+
+func Test_ledgerBudget_take(t *testing.T) {
+	t.Parallel()
+
+	t.Run("単位ごとに最初の EventID だけを除き、同じ EventID は同じ1件とする", func(t *testing.T) {
+		t.Parallel()
+
+		b := ledgerBudget{}
+		u := ledgerUse{AccessKeyID: "AK", EventName: "Decrypt", Object: "o"}
+		assert.True(t, b.take(u, "e1"))
+		assert.True(t, b.take(u, "e1"))
+		assert.False(t, b.take(u, "e2"))
+		assert.True(t, b.take(ledgerUse{AccessKeyID: "AK", EventName: "GenerateDataKey", Object: "o"}, "e3"))
+		assert.True(t, b.take(ledgerUse{AccessKeyID: "AK", EventName: "Decrypt", Object: "p"}, "e4"))
+		assert.True(t, b.take(ledgerUse{AccessKeyID: "AK2", EventName: "Decrypt", Object: "o"}, "e5"))
+	})
+
+	t.Run("nil の budget は何も除かない", func(t *testing.T) {
+		t.Parallel()
+
+		var b ledgerBudget
+		assert.False(t, b.take(ledgerUse{AccessKeyID: "AK", EventName: "Decrypt", Object: "o"}, "e1"))
+	})
 }
 
 func Test_kebabName(t *testing.T) {

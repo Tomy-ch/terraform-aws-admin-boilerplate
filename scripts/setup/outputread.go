@@ -39,9 +39,8 @@ const (
 	rootMainFile       = "main.tf"
 	rootBackendFile    = "backend.tf"
 	stateBackendModule = "state_backend"
-	// stateKeyModule は、state Bucket と2つの出力の Bucket を暗号化する state の鍵の module（state-backend/ADR-0201 決定5）。
-	stateKeyModule   = "kms"
-	identityKeyLocal = "identity_state_key"
+	stateKeyModule     = "kms"
+	identityKeyLocal   = "identity_state_key"
 	// ssoRolePrefix は、IAM Identity Center が permission set から作る role の名前の頭。後ろは permission set の名前と、
 	// `_` に続く接尾辞。
 	ssoRolePrefix = "AWSReservedSSO_"

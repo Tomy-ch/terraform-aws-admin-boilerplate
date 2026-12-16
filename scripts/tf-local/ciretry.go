@@ -1469,9 +1469,8 @@ func retryPlanCheck(first, second []byte, ev retryEvidence, dir string) string {
 	return retryWritesPending(p1, p2, ev, state)
 }
 
-// retryDriftExplained は、2回目の plan の drift のすべてが、初回の apply が完了した書き込み（初回の plan の作成と更新のうち、
-// 完了の記録があるもの。ev.Completed）の写しで説明できることを確かめます（retryCopyDrift）。外れた drift の address（key を
-// 伏せる）と変わった最上位の属性の名前を、値を出さずに理由へ入れる。
+// retryDriftExplained は、retryCopyDrift で説明できない drift の address（key を伏せる）と変わった最上位の属性の名前を、
+// 値を出さずに理由として返します。すべて説明できれば空を返す。
 func retryDriftExplained(p1 retryPlan, drift []retryChange, ev retryEvidence, state map[string]retryStateResource) string {
 	var unexplained []string
 	for _, rc := range drift {
@@ -1526,10 +1525,8 @@ func retryChangedAttrs(before, after map[string]any) []string {
 	return attrs
 }
 
-// retryCopyDrift は、drift の rc が、初回に完了した書き込みが別の resource の計算された写しに写っただけのものかを返します
-// （ADR-0601 決定17）。写しは、role の inline policy と付いた管理 policy の ARN（retryOwnRoleDrift）、一覧を排他的に持つ
-// resource の同じ role の管理 policy の ARN（retryExclusiveCopyDrift）、管理 policy の付与の数（retryPolicyCopyDrift）、
-// 鍵の Key Policy（retryKeyPolicyCopyDrift）に限る。
+// retryCopyDrift は、drift の rc が、初回に完了した書き込みの写しか、初回に作成を完了した resource の空の tags の表し方の
+// 違いとして許せるものかを返します（ADR-0601 決定17）。
 func retryCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
 	if rc.Mode != "managed" || rc.actions() != "update" || len(attrs) == 0 || rc.moved() {
 		return false
@@ -1598,10 +1595,8 @@ func retryExclusiveCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev re
 	return ok && retryAttachDriftExplained(rc.Change.Before["policy_arns"], rc.Change.After["policy_arns"], attached)
 }
 
-// retryPolicyCopyDrift は、管理 policy（aws_iam_policy）の drift の rc が、初回に完了したその policy の付与の作成が
-// attachment_count に写っただけのものかを返します。付与の数は、初回に作成を完了した policy で、0 から、完了した付与の付け先の
-// role の数になることを求める。0 からに限るのは、管理外の付与の入れ替わりを数で見分けられないため。tags は、初回に作成を
-// 完了した policy の空の表し方の違い（retryCreatedTagsDrift）に限る。
+// retryPolicyCopyDrift は、管理 policy の attachment_count と、空の tags の表し方の違いを照らします。付与の数は、管理外の付与の
+// 入れ替わりを数で見分けられないため、0 からの増加に限る（ADR-0601 決定17）。
 func retryPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retryEvidence, state map[string]retryStateResource) bool {
 	arn, _ := rc.Change.Before["arn"].(string)
 	if arn == "" || rc.Change.After["arn"] != arn {
@@ -1624,9 +1619,8 @@ func retryPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev retry
 	return true
 }
 
-// retryDoneAttachCount は、初回に完了した付与の作成のうち、ARN が arn のものの付け先の role の数（重なりを除く）を返します。
-// ARN は retryDoneAttachARN で決め、2回目の plan の state の付与と同じであることを確かめる。完了した付与の更新が在るか、値を
-// 決められなければ false を返す。
+// retryDoneAttachCount は、初回に作成を完了した arn の付与の付け先の role を、重なりを除いて数えます。完了した付与に更新が
+// あるか、付与の role と ARN を2回目の plan の state で照らせなければ false を返す。
 func retryDoneAttachCount(p1 retryPlan, ev retryEvidence, state map[string]retryStateResource, arn string) (int, bool) {
 	roles := map[any]bool{}
 	for _, rc := range p1.ResourceChanges {
@@ -1647,7 +1641,6 @@ func retryDoneAttachCount(p1 retryPlan, ev retryEvidence, state map[string]retry
 	return len(roles), true
 }
 
-// retryCountDriftExplained は、数の before から after への変化が、0 から n（1以上）へのものかを返します。
 func retryCountDriftExplained(before, after any, n int) bool {
 	b, okB := before.(float64)
 	a, okA := after.(float64)
@@ -1670,8 +1663,8 @@ func retryKeyPolicyCopyDrift(p1 retryPlan, rc retryChange, attrs []string, ev re
 	return ok && canonicalJSON(doc) == want
 }
 
-// retryDoneKeyPolicy は、初回に完了した Key Policy の作成・更新のうち、key_id が鍵の ID か ARN のものの、初回の plan の
-// 変更後の本文（正規化した JSON）を返します。ちょうど1つで、本文が初回に決まっていなければ false を返す。
+// retryDoneKeyPolicy は、鍵の ID か ARN を指す、初回に完了した Key Policy の変更がちょうど1つで、変更後の本文を JSON の
+// object として読めるとき、その本文を正規化して返します。それ以外は false を返す。
 func retryDoneKeyPolicy(p1 retryPlan, ev retryEvidence, id, arn string) (string, bool) {
 	var docs []string
 	for _, rc := range p1.ResourceChanges {
@@ -1695,13 +1688,11 @@ func retryDoneKeyPolicy(p1 retryPlan, ev retryEvidence, id, arn string) (string,
 	return docs[0], true
 }
 
-// retryCreatedTagsDrift は、drift の rc の tags の変化が、初回の apply で作成を完了した resource の、空の tag の表し方
-// （null と空の map）の違いだけかを返します。
+// retryCreatedTagsDrift は、rc の resource の作成が初回に完了し、前後の tags がどちらも空（null か空の map）なら真を返します。
 func retryCreatedTagsDrift(p1 retryPlan, rc retryChange, ev retryEvidence) bool {
 	return retryCreatedHere(p1, ev, rc.Address) && retryEmptyTags(rc.Change.Before["tags"]) && retryEmptyTags(rc.Change.After["tags"])
 }
 
-// retryCreatedHere は、address の resource を初回の plan が作成し、初回の apply にその完了の記録があるかを返します。
 func retryCreatedHere(p1 retryPlan, ev retryEvidence, address string) bool {
 	c, ok := p1.change(address)
 

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"sort"
 
+	"terraform-aws-boilerplate/scripts/lib/branchdecl"
 	"terraform-aws-boilerplate/scripts/lib/checksdecl"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
@@ -107,6 +108,44 @@ func mergeDecls(base, head checksdecl.Decl) (checksdecl.Decl, []string) {
 		}
 	}
 	return judged, removed
+}
+
+// selectChecks は、[mergeDecls] が決めた検査 judged のうち、その Pull Request で走るべき検査の名前を judged の順に返す。
+// base の宣言 base に在る検査は base の commit の分岐の宣言 b で、Pull Request の木の宣言にだけ在る検査は
+// Pull Request の木の分岐の宣言で選ぶ（ADR-0603 決定17）。足した検査を base の分岐の宣言で選ぶと、同じ変更が
+// 足したデプロイブランチの env を plan_env に持つ検査が、その env を知らない宣言で [checksdecl.ErrPlanEnv] になる。
+// Pull Request の木の分岐の宣言は、足した検査があるときにだけ headBranches で読む。
+func selectChecks(judged, base checksdecl.Decl, files []string, baseRef string, b branchdecl.Branches, headBranches func() (branchdecl.Branches, error)) ([]string, error) {
+	inBase := map[string]bool{}
+	for _, c := range base.Checks {
+		inBase[c.Name] = true
+	}
+	var (
+		head   branchdecl.Branches
+		loaded bool
+		out    []string
+	)
+	for _, c := range judged.Checks {
+		decl := b
+		if !inBase[c.Name] {
+			if !loaded {
+				hb, err := headBranches()
+				if err != nil {
+					return nil, xerrors.Wrap(err, "Pull Request の木の分岐の宣言")
+				}
+				head, loaded = hb, true
+			}
+			decl = head
+		}
+		ok, err := c.Selected(files, baseRef, decl)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, c.Name)
+		}
+	}
+	return out, nil
 }
 
 // judgePR は、Pull Request の gate の判定。d は [mergeDecls] が決めた判定する検査、removed は宣言から外した検査。

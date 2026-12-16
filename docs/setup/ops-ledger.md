@@ -66,7 +66,7 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 1. 1つの Pull Request で、次の2つを変える
    - admin・security・dev・stg・prd・sandbox の identity root（`env/<env>/identity/main.tf`）の `local.ops_ledger_key_lookup` を `true` にする。log-archive の identity root には、この local が無い（鍵の Key Policy が log-archive の role を名指す）
    - CI の入口の登録簿（`scripts/lib/cientry/cientry.go`）の ops の3つの種別（`opsplan`・`opsapply`・`opsverify`）の `AssumeDeniedFrom` を `DeniedAfterStage2` から `DeniedAlways` にする。6つの root の段と登録簿の一致は `TestCheckOpsStage` が見るので、片方だけを変えた Pull Request は go test で落ちる
-2. merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）。sandbox は、昇格の Pull Request の `apply-sandbox-identity` が apply する
+2. merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）。sandbox は、sandbox のデプロイブランチへの昇格の後の `apply-sandbox-identity` が apply する
    - plan は、alias が無いか、`kms:DescribeKey` が拒まれると、data source のエラーで落ちる。返った鍵が log-archive のアカウントの Enabled の鍵でなければ、postcondition で落ちる。どちらも 3.2 をやり直す
 
 ### 3.4 守りの範囲
@@ -85,7 +85,7 @@ plan の role（`<project>-<env>-ci-ops-plan`）の書き込みには、所有�
 
 記録の Bucket の plan の書き手は、各 env の ci-ops-plan の role だけである。その role は GitHub の OIDC だけを信頼し、`<env>-ops-plan` の environment の job だけが引き受けられる。break-glass の role と read-only の profile は書き手でないので、Bucket Policy の `DenyObjectWriteByNonWriter` が書き込みを拒む。そのため、人が打つ1つの入口では、この2つを実際の要求で確かめられない。
 
-2つは、段2 の後の、sandbox での最初の ops-plan の起動で確かめる。それまで、ops-plan の workflow を有効にしない。
+2つは、段2 の後の、sandbox での最初の ops-plan の起動（[`ops-migrate.md`](ops-migrate.md) の 3.4）で確かめる。それまで、sandbox のほかの env の ops-migrate の workflow を足さない（sandbox の workflow だけが在る）。
 
 ## 4. トラブルシューティング
 

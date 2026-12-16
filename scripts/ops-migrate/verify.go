@@ -51,13 +51,13 @@ type sentLine struct {
 	Requests   int
 }
 
-// allowedRead は、ある試行の apply の session に許す、manifest の前提か事後の読み取り1回です。RequestID は応答を得た
-// 読み取りの要求 ID で、在ればその要求 ID の event だけに当て、無ければ（意図だけの読み取り）After 以後の event に当てる。
+// allowedRead は、ある試行の apply の session に許す、manifest の前提か事後の読み取り1回です。RequestID は応答（エラー
+// 応答を含む）を得た読み取りの要求 ID で、その要求 ID の event だけに当てる。無い許し（意図だけの読み取り）はどの
+// event にも当てない。
 type allowedRead struct {
 	Attempt   int
 	Argv      []string
 	RequestID string
-	After     time.Time
 }
 
 // `PlanRules` に plan のルールを含める。`Lag` は CloudTrail の配信を待つ猶予とする。`Reads` は試行ごとの読み取りの許しで、
@@ -219,43 +219,37 @@ func unapprovedEvents(events []*placedEvent, planRules []compiledRule, env, regi
 	return ids
 }
 
-// matchReads は、読み取りの許しを、その試行の apply の session の、manifest の region の、argv の同じ event に1つずつ
-// 当てます（当てた event は対応付けたとする）。要求 ID の在る許しを先に当て、意図だけの許しを後に当てる。要求 ID の在る
-// 許しで当たらなかったものの状態を返す：配信を待つ間は照合待ち、待ち終えたら要求IDの欠け。意図だけの読み取りは送ったか
-// 決められないので、当たらなくても状態を持たない。
+// matchReads は、読み取りの許しを、その試行の apply の session の、manifest の region の、argv と要求 ID の同じ event に
+// 1つずつ当てます（当てた event は対応付けたとする。ADR-0606 決定17）。当たらなかった許し（要求 ID の無い意図だけの
+// 読み取りを含む）の状態を返す：配信を待つ間は照合待ち、待ち終えたら要求IDの欠け。意図だけの読み取りは、送ったか
+// 決められないので、時刻や argv の近い event で満たさない。
 func matchReads(in verifyInput, events []*placedEvent) []verifyState {
 	var states []verifyState
 	for _, r := range in.Reads {
 		switch {
-		case r.RequestID == "" || matchRead(r, events, in.Region):
+		case matchRead(r, events, in.Region):
 		case deliveryPending(in, r.Attempt):
 			states = append(states, statePending)
 		default:
 			states = append(states, stateMissingID)
 		}
 	}
-	for _, r := range in.Reads {
-		if r.RequestID == "" {
-			matchRead(r, events, in.Region)
-		}
-	}
 
 	return states
 }
 
-// matchRead は、読み取りの許し r を、まだ対応付けていない、その試行の apply の session の、region の、argv の同じ event
-// の1つに当て、当てたかを返します。要求 ID の在る許しはその要求 ID の event に、意図だけの許しは意図を記録した秒以後の
-// event に当てる。
 func matchRead(r allowedRead, events []*placedEvent, region string) bool {
+	if r.RequestID == "" {
+		return false
+	}
 	for _, p := range events {
-		if p.assigned || p.session.Phase != phaseApply || p.session.Attempt != r.Attempt || p.ev.Region != region || !slices.Equal(p.ev.Argv, r.Argv) {
+		if p.assigned || p.session.Phase != phaseApply || p.session.Attempt != r.Attempt || p.ev.Region != region ||
+			!slices.Equal(p.ev.Argv, r.Argv) || p.ev.RequestID != r.RequestID {
 			continue
 		}
-		if (r.RequestID != "" && p.ev.RequestID == r.RequestID) || (r.RequestID == "" && !p.ev.Time.Before(r.After.Truncate(time.Second))) {
-			p.assigned = true
+		p.assigned = true
 
-			return true
-		}
+		return true
 	}
 
 	return false

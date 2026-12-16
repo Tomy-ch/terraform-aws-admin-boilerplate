@@ -124,6 +124,41 @@ func decodeManifest(b []byte) (manifest, error) {
 	return m, nil
 }
 
+// loadManifest は、記録から読んだ manifest の本体を読み、plan の session から組み直した key が key と一致し、照合の
+// リージョンの集合が、manifest の region を含む、重複の無いリージョンの並びであることを確かめます。apply と verify が
+// 共有する読み込みで、どちらも同じ manifest だけを受ける。
+func loadManifest(body []byte, key, env, executionID string) (manifest, error) {
+	m, err := decodeManifest(body)
+	if err != nil {
+		return manifest{}, err
+	}
+	if err := checkManifestKey(m, key, env, executionID); err != nil {
+		return manifest{}, err
+	}
+	if err := checkRegionList(m.Regions, m.Region); err != nil {
+		return manifest{}, xerrors.Wrap(errManifest, "manifest のリージョンの集合が、region を含む重複の無いリージョンの並びではありません")
+	}
+
+	return m, nil
+}
+
+// approveLineDigests は、approve の行の digest（lineDigest）を行の順に返します。approve の run の題が名指す値です。
+func approveLineDigests(lines []manifestLine) ([]string, error) {
+	var digests []string
+	for _, l := range lines {
+		if l.Action != actionApprove {
+			continue
+		}
+		d, err := lineDigest(l)
+		if err != nil {
+			return nil, err
+		}
+		digests = append(digests, d)
+	}
+
+	return digests, nil
+}
+
 // 承認は `encodeManifest` が出力したバイト列の digest に結び付ける。
 func digestOf(b []byte) string {
 	sum := sha256.Sum256(b)
