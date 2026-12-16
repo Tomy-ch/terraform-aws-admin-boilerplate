@@ -16,7 +16,7 @@ mock_provider "aws" {
 }
 
 variables {
-  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix                  = "tabp-sandbox"
   env                          = "sandbox"
   image_registry_repositories  = ["app"]
@@ -77,7 +77,7 @@ run "integration_role_in_sandbox" {
       sort(tolist(aws_iam_role_policies_exclusive.this["integration"].policy_names)),
       aws_iam_role_policy_attachments_exclusive.this["integration"].role_name,
       sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns)),
-    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
+    ]) == jsonencode(["integration", "tabp-sandbox-ci-integration", ["integration"], "tabp-sandbox-ci-integration", [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-ledger", "ops-ledger-2", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"]])
     error_message = "検証の role が、inline policy の integration と、usecase ごとの customer managed policy だけを持つ排他になっていません。"
   }
 
@@ -332,11 +332,15 @@ run "integration_role_in_sandbox" {
     error_message = "apply-identity の role が、検証の role を作り読む権限を持っていません。"
   }
 
+  # 検証の role と掃除の role の頁の管理は manage-3 にだけ在り、核の CI の policy の管理と合わせると plan の role の読み取りと同じ集合に
+  # なる（決定21。移す前の核の Resource と同じ集合）。
   assert {
     condition = jsonencode([
       sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"])),
       sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])),
-      ]) == jsonencode([for i in [1, 2] : [for n in [
+      sort(one([for st in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ManageReplicaPolicies"])),
+      ]) == jsonencode([
+      [for n in [
         "apply-identity-boundary-read",
         "apply-identity-manage",
         "apply-identity-manage-2",
@@ -360,6 +364,8 @@ run "integration_role_in_sandbox" {
         "integration-audit-evidence-4",
         "integration-boundary",
         "integration-image-registry",
+        "integration-ops-ledger",
+        "integration-ops-ledger-2",
         "integration-ops-notification",
         "integration-ops-notification-2",
         "integration-ops-notification-3",
@@ -373,8 +379,85 @@ run "integration_role_in_sandbox" {
         "service-read",
         "service-resource-boundary",
         "service-unlock-boundary",
-    ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"]])
-    error_message = "sandbox の plan の role の CI の policy の読み取りと apply-identity の role の管理が、検証の role の boundary と器を含む CI の policy の完全な ARN の一覧になっていません。"
+      ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"],
+      [for n in [
+        "apply-identity-boundary-read",
+        "apply-identity-manage",
+        "apply-identity-manage-2",
+        "apply-identity-manage-3",
+        "apply-identity-service",
+        "apply-image-registry",
+        "apply-image-registry-read",
+        "apply-image-registry-roles",
+        "apply-image-registry-roles-2",
+        "apply-image-registry-roles-3",
+        "apply-workload",
+        "apply-workload-2",
+        "apply-workload-3",
+        "apply-workload-read",
+        "apply-workload-read-2",
+        "boundary-image-registry",
+        "boundary-ops-notification",
+        "integration-boundary",
+        "service-backend-boundary",
+        "service-plan-boundary",
+        "service-read",
+        "service-resource-boundary",
+        "service-unlock-boundary",
+      ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"],
+      [for n in [
+        "integration-audit-evidence",
+        "integration-audit-evidence-2",
+        "integration-audit-evidence-3",
+        "integration-audit-evidence-4",
+        "integration-image-registry",
+        "integration-ops-ledger",
+        "integration-ops-ledger-2",
+        "integration-ops-notification",
+        "integration-ops-notification-2",
+        "integration-ops-notification-3",
+        "integration-private-aws-access",
+        "integration-private-aws-access-2",
+        "integration-security-tooling",
+        "integration-security-tooling-2",
+        "integration-state-backend",
+      ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"],
+    ])
+    error_message = "sandbox の plan の role の CI の policy の読み取り、apply-identity の role の核の管理、manage-3 の頁の管理が、それぞれ CI の policy の全体、頁を除いた集合、検証の role の頁の集合になっていません。"
+  }
+
+  # 書き込みは0、読み取りが同じ接頭辞の policy へ広がる（決定21・決定13 の R7）。核と manage-3 の書き込みを、Resource で絞らずに
+  # 全 Allow の文から別々に取り出し、核は頁でない CI の policy、manage-3 は頁だけへの5つの書き込みにちょうど一致させる。2つの和は、
+  # plan の role が読む CI の policy の全体への書き込み（移す前の核の書き込み）と同じ集合である。
+  assert {
+    condition = (
+      toset(flatten([
+        for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : [
+          for pair in setproduct(flatten([st.Action]), flatten([st.Resource])) : join(" ", pair) if contains(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], pair[0])
+        ] if st.Effect == "Allow"
+      ])) ==
+      toset([for pair in setproduct(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], [for a in one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]) : a if !(can(regex(":policy/tabp-sandbox-ci-(integration|cleanup)-", a)) && !endswith(a, "-ci-integration-boundary"))]) : join(" ", pair)]) &&
+      toset(flatten([
+        for st in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : [
+          for pair in setproduct(flatten([st.Action]), flatten([st.Resource])) : join(" ", pair) if contains(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], pair[0])
+        ] if st.Effect == "Allow"
+      ])) ==
+      toset([for pair in setproduct(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], [for a in one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]) : a if can(regex(":policy/tabp-sandbox-ci-(integration|cleanup)-", a)) && !endswith(a, "-ci-integration-boundary")]) : join(" ", pair)]) &&
+      length([for a in one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]) : a if can(regex(":policy/tabp-sandbox-ci-(integration|cleanup)-", a)) && !endswith(a, "-ci-integration-boundary")]) == 15 &&
+      !strcontains(aws_iam_policy.manage.policy, "-ci-integration-audit-evidence")
+    )
+    error_message = "核の書き込みが頁でない CI の policy への5つの書き込みと、manage-3 の書き込みが頁への5つの書き込みと、それぞれちょうど同じではないか、頁の ARN が manage に残っています。"
+  }
+
+  # 頁の読み取りは、核の1文が検証の role の頁の名前の接頭辞で与える。掃除の role は頁を持たないので、その接頭辞は無い。
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st if try(st.Sid, "") == "ReadReplicaPolicies"] == [{
+      Sid      = "ReadReplicaPolicies"
+      Effect   = "Allow"
+      Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
+      Resource = ["arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-*"]
+    }]
+    error_message = "apply-identity の role の核の頁の読み取りが、検証の role の頁の名前の接頭辞への4つの読み取りの1文ではありません。"
   }
 
   # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。
@@ -460,6 +543,16 @@ run "no_integration_outside_sandbox" {
     output_key_arn              = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
     plan_output_bucket_arn      = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn     = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
+  }
+
+  # 頁を持たない env では、核の CI の policy の管理は plan の role の読み取りと同じ集合のままで、manage-3 も無い（決定21）。
+  assert {
+    condition = (length(aws_iam_policy.manage_3) == 0 && length(local.replica_page_arns) == 0 && !strcontains(aws_iam_role_policy.apply_identity.policy, "ReadReplicaPolicies") &&
+      one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Action if try(st.Sid, "") == "ManageCiPolicies"]) == ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions", "iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"] && (
+        sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])) ==
+        sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]))
+    ))
+    error_message = "dev で、manage-3 か検証の role の頁か頁の読み取りが在るか、核の CI の policy の管理が4つの読み取りと5つの書き込みでないか、plan の role の読み取りと違う集合です。"
   }
 
   assert {
@@ -661,7 +754,7 @@ run "replica_prefix_follows_input" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itzz", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itzz", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   override_data {
@@ -742,7 +835,7 @@ run "rejects_overlapping_replica_prefixes" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itsbx", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itsbx", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -752,7 +845,7 @@ run "rejects_equal_replica_prefixes" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itsb", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itsb", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -762,7 +855,7 @@ run "rejects_malformed_replica_prefix" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb1", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb1", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -772,7 +865,7 @@ run "rejects_one_letter_replica_prefix" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "i", audit-evidence = "aeit", account-baseline = "itab", private-aws-access = "pait", image-registry = "zzir", ops-notification = "iton", security-tooling = "stit" }
+    replica_prefixes = { state-backend = "i", audit-evidence = "aeit", account-baseline = "itab", private-aws-access = "pait", image-registry = "zzir", ops-notification = "iton", ops-ledger = "olit", security-tooling = "stit" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -782,7 +875,7 @@ run "rejects_nine_letter_replica_prefix" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsbitsbx", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsbitsbx", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -792,7 +885,7 @@ run "rejects_uppercase_replica_prefix" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "ITSB", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "ITSB", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -802,7 +895,7 @@ run "rejects_malformed_replica_usecase" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", "Other" = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", "Other" = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -812,7 +905,7 @@ run "rejects_replica_prefixes_without_state_backend" {
   command = plan
 
   variables {
-    replica_prefixes = { audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -822,7 +915,7 @@ run "rejects_replica_prefixes_without_audit_evidence" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -832,7 +925,7 @@ run "rejects_replica_prefixes_without_account_baseline" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -842,7 +935,7 @@ run "rejects_replica_prefixes_without_ops_notification" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -852,7 +945,7 @@ run "rejects_replica_prefixes_without_private_aws_access" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", other = "itzz", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", other = "itzz", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -862,7 +955,7 @@ run "rejects_replica_prefixes_without_image_registry" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -872,7 +965,17 @@ run "rejects_replica_prefixes_without_security_tooling" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol" }
+  }
+
+  expect_failures = [var.replica_prefixes]
+}
+
+run "rejects_replica_prefixes_without_ops_ledger" {
+  command = plan
+
+  variables {
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
   }
 
   expect_failures = [var.replica_prefixes]
@@ -882,7 +985,7 @@ run "accepts_two_letter_replica_prefix" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "it", audit-evidence = "aeit", account-baseline = "abit", private-aws-access = "pait", image-registry = "irit", ops-notification = "onit", security-tooling = "st" }
+    replica_prefixes = { state-backend = "it", audit-evidence = "aeit", account-baseline = "abit", private-aws-access = "pait", image-registry = "irit", ops-notification = "onit", ops-ledger = "olit", security-tooling = "st" }
   }
 
   override_data {
@@ -909,7 +1012,7 @@ run "accepts_eight_letter_replica_prefix" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsbitsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsbitsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   override_data {
@@ -927,7 +1030,7 @@ run "rejects_replica_prefix_without_statements" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", other = "itzz", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   expect_failures = [aws_iam_role_policy.this]
