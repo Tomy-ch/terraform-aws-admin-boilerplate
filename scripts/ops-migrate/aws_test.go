@@ -191,7 +191,7 @@ func Test_assumeRole(t *testing.T) {
 		c := w.sts.calls[0]
 		assert.Equal(t, "e-1", aws.ToString(c.RoleSessionName))
 		assert.Equal(t, w.token(), aws.ToString(c.WebIdentityToken))
-		assert.Equal(t, oidcClaims{RunID: applyRun, Repository: testRepo, Environment: "sandbox-ops-apply"}, got.Claims, "STS に渡した token の claim")
+		assert.Equal(t, oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "sandbox-ops-apply"}, got.Claims, "STS に渡した token の claim")
 		assert.Equal(t, int32(sessionSeconds), aws.ToInt32(c.DurationSeconds))
 	})
 
@@ -394,12 +394,12 @@ func (e statusOnly) HTTPStatusCode() int { return e.status }
 func Test_tokenClaims(t *testing.T) {
 	t.Parallel()
 
-	t.Run("payload の run・repository・environment を読む", func(t *testing.T) {
+	t.Run("payload の run・run の試行・repository・environment を読む", func(t *testing.T) {
 		t.Parallel()
 
 		got, err := tokenClaims(newWorld(t).token())
 		require.NoError(t, err)
-		assert.Equal(t, oidcClaims{RunID: applyRun, Repository: testRepo, Environment: "sandbox-ops-apply"}, got)
+		assert.Equal(t, oidcClaims{RunID: applyRun, RunAttempt: "1", Repository: testRepo, Environment: "sandbox-ops-apply"}, got)
 	})
 
 	for name, token := range map[string]string{

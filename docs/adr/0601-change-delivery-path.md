@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-10-21
 - Scope: repository-wide
-- Related: ADR-0102, ADR-0103, ADR-0202, ADR-0301, ADR-0401, ADR-0402, ADR-0501, ADR-0602, ADR-0603, ADR-0604
+- Related: ADR-0102, ADR-0103, ADR-0202, ADR-0301, ADR-0401, ADR-0402, ADR-0501, ADR-0602, ADR-0603, ADR-0604, ADR-0606
 
 ## Context
 
@@ -66,7 +66,7 @@ ADR-0401 は検証レイヤーを定義したが、検証がどの時点で実�
 
 ### Drift
 
-11. Drift Detection を deployment 機構の代替として使用しない。通常の変更反映は Git → CI/CD → AWS の経路のみで行う。例外は、決定20 の一覧の属性を発火側が変えることと、既に在る組織のアカウントを、使うリージョン（repository-wide/ADR-0209 決定8）で、Amazon Macie の委任管理者からメンバーとして初回に登録することと、既に在るアカウントの、repository-wide/ADR-0209 の集合のリージョンの既定の VPC を、依存の無い組に限り、所有者が ADR-0702 決定27 の書き込みの入口で一度だけ消すこと（account-baseline/ADR-0106 決定2）だけとする。Macie の登録は、その登録を Terraform の宣言として持てない場合に限り、所有者が ADR-0702 決定27 の書き込みの入口で、まだ登録されていない組にだけ行う。メンバーの停止・関連づけの解除・削除は、この例外に含めない。既定の VPC の削除は、作り直しとほかの資源の削除を含めない。
+11. Drift Detection を deployment 機構の代替として使用しない。通常の変更反映は Git → CI/CD → AWS の経路のみで行う。例外は、決定20 の一覧の属性を発火側が変えることと、既に在る組織のアカウントを、使うリージョン（repository-wide/ADR-0209 決定8）で、Amazon Macie の委任管理者からメンバーとして初回に登録することと、既に在るアカウントの、repository-wide/ADR-0209 の集合のリージョンの既定の VPC を、依存の無い組に限り、所有者が ADR-0702 決定27 の書き込みの入口で一度だけ消すこと（account-baseline/ADR-0106 決定2）と、どの root の宣言にも無い資源と state から外した資源への書き込みを、承認した manifest の行だけとして ADR-0606 の機構で行うこと（その経路と記録と照合は ADR-0606 が持つ）だけとする。Macie の登録は、その登録を Terraform の宣言として持てない場合に限り、所有者が ADR-0702 決定27 の書き込みの入口で、まだ登録されていない組にだけ行う。メンバーの停止・関連づけの解除・削除は、この例外に含めない。既定の VPC の削除は、作り直しとほかの資源の削除を含めない。
 12. Drift Detection を、宣言か state に在る resource についての次の検出に用いる。
 
     - AWS Console からの手動変更

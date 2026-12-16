@@ -143,7 +143,7 @@ func (s *ssot) checkEndpoints(repo string, ran map[string]rootRuns) error {
 	if len(orphans) > 0 {
 		return xerrors.Wrap(errTypeOrphan, strings.Join(orphans, ", ")+"（"+ssotFile+" の該当エントリを削除してください）")
 	}
-	return s.requireRoots()
+	return s.requireRoots(ran)
 }
 
 // checkReferenceRegions は usecase の reference の root を辿り、どのブロックの region も読めることを確かめる。宛先は
@@ -179,8 +179,9 @@ func checkReferenceRegions(repo string) error {
 }
 
 // requireRoots は、いずれかの type の宛先を許すジョブが、どれかの root に名指されていることを見る。
-// root の宣言だけを起点にすると、宣言し忘れた root を実行するジョブは突き合わせを受けずに通る。
-func (s *ssot) requireRoots() error {
+// root の宣言だけを起点にすると、宣言し忘れた root を実行するジョブは突き合わせを受けずに通る。root に触れない
+// 入口だけを呼ぶジョブ（ran の空の rootRuns）は除く —— Terraform を実行せず、AWS は入口の道具が SDK で呼ぶ。
+func (s *ssot) requireRoots(ran map[string]rootRuns) error {
 	named := map[string]bool{}
 	for _, name := range s.rootOrder {
 		for _, key := range s.roots[name].jobs {
@@ -192,7 +193,7 @@ func (s *ssot) requireRoots() error {
 		typeHosts = append(typeHosts, s.types[name].hosts...)
 	}
 	for _, key := range s.jobOrder {
-		if named[key] {
+		if r, ok := ran[key]; named[key] || (ok && len(r) == 0) {
 			continue
 		}
 		hosts, err := s.hostsFor(key)

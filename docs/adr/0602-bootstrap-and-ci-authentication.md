@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-10-21
 - Scope: repository-wide
-- Related: ADR-0102, ADR-0202, ADR-0301, ADR-0501, ADR-0601, ADR-0402, ADR-0603, ADR-0604, ADR-0605
+- Related: ADR-0102, ADR-0202, ADR-0301, ADR-0501, ADR-0601, ADR-0402, ADR-0603, ADR-0604, ADR-0605, ADR-0606
 
 ## Context
 
@@ -187,6 +187,15 @@ CI の権限については循環の性質が異なる。backend さえあれば
     policy の作成と付け外しと受け渡し、account alias の変更の権限を持たない。消せるのは、複製の名前の接頭辞か、鍵では
     実行の識別子の tag で限った resource のうち、削除の前に型ごとの所有の根拠を確かめたものだけとし、常駐の構成物への
     Deny は検証の role と同じ形で裏打ちする。権限の列挙は当該 use-case の ADR が持つ（決定16）。
+
+    Terraform の外の AWS の書き込み（ADR-0606）のために、各 env に ops-migrate の3つの role（plan・apply・照合）を、
+    Terraform を実行する role とは別に置く。plan の role は読み取りと、記録の Bucket の自分の session の manifest の
+    書き込みだけを、apply の role は宣言した型付きの操作と記録の読み書きだけを、照合の role は読み取りと CloudTrail の
+    LookupEvents と記録の読み取りだけを持つ。どの role も、state Bucket と、plan と apply の出力の Bucket と、記録先・
+    その鍵・trail・role 自身の権限を変える権限を持たない。role は ops-migrate だけが、実行 ID を session の名前にして
+    引き受け、Terraform の CI の入口の資格情報の取得（`ci-aws-credentials`）はこの3つの role を拒む。3つの role は、
+    本 ADR が apply の role に課す条件（決定14-16）のうち起動条件を除くものに従い、互いと、ほかの role とは別の
+    environment を持つ。権限の列挙は deployment-identity/ADR-0201 決定27 が持つ（決定16）。
 14. 各 role の信頼条件を、GitHub Actions の OIDC claim のうち **environment** によって限定する。ref と
     event による限定（`ref:` / `pull_request` 形式の `sub`）を用いない。ref の限定は environment の
     deployment branch policy が、event の限定は workflow の起動条件が担う。
@@ -198,7 +207,9 @@ CI の権限については循環の性質が異なる。backend さえあれば
       apply の role と lock の解除の role の environment は、その env のデプロイブランチ（ADR-0601 決定4）
       だけを許す。deployment branch policy が Pull Request の ref をどう扱うかは、実装の前に一次資料で
       確かめ、当該 use-case の ADR に記録する。検証の role の environment は、保護ブランチを許す。起動をデフォルトブランチに
-      限るのは、下の起動条件と job の条件である。
+      限るのは、下の起動条件と job の条件である。ops-migrate の3つの role の environment（`<env>-ops-plan`・
+      `<env>-ops-apply`・`<env>-ops-verify`）と、資格情報を持たない再確認の environment（`<env>-ops-approve`）は、
+      その env のデプロイブランチだけを許す。
     - fork からの Pull Request では、plan の job を role の assume の前に失敗させる。
       skip にしない（ADR-0603 決定17 により skip は成功として数えられる）。この限定は deployment branch
       policy に頼らず、job の条件で行う
@@ -215,7 +226,9 @@ CI の権限については循環の性質が異なる。backend さえあれば
       手動の起動だけとし、デフォルトブランチ以外からの起動を、資格情報を取る前に失敗させる。掃除の role を assume する job は、
       検証の role の job と同じ workflow の中で、その workflow のすべての検証の job の後に走る。検証の job が失敗しても
       走るが、資格情報より前の検出の job が成功したときに限る。起動条件は検証の role の job と同じとし、environment は
-      保護ブランチを許す。
+      保護ブランチを許す。ops-migrate の3つの role を assume する job の起動条件は、手動の起動だけとする。その手動の
+      起動は、manifest の key・digest・版 ID などを入力に取る。入力は ref や commit を選ばず、起動したブランチの最新の
+      commit の機構が、入力の値を記録の Bucket の manifest と承認に照らす（ADR-0606 決定12）。
 
 15. 信頼条件にワイルドカードを用いない。この禁止を、当該 use-case の Policy Test の invariant として実装する（ADR-0402 決定6）。
 16. apply の role が持つ権限の与え方（Action の列挙か permissions boundary か）は、当該 use-case の ADR が決定する。ADR-0301 決定8（Action wildcard の禁止）はこの role にも適用されるため、`*` による解決を採らない。
