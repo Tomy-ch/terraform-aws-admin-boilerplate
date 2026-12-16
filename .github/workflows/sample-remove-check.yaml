@@ -12,7 +12,7 @@ permissions:
 jobs:
   sample-remove-check:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 45
     permissions:
       contents: read
     steps:
@@ -54,6 +54,9 @@ jobs:
             rekor.sigstore.dev
             fulcio.sigstore.dev
             awscli.amazonaws.com
+            registry.terraform.io
+            releases.hashicorp.com
+            github-releases.githubusercontent.com
       - name: Prepare to retry hardening the runner
         if: steps.harden-runner.outcome != 'success'
         continue-on-error: true
@@ -117,6 +120,9 @@ jobs:
             rekor.sigstore.dev
             fulcio.sigstore.dev
             awscli.amazonaws.com
+            registry.terraform.io
+            releases.hashicorp.com
+            github-releases.githubusercontent.com
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -126,11 +132,16 @@ jobs:
       - name: Setup mise and required tools
         uses: ./.github/actions/setup-mise
         with:
-          tools: go node aqua:pnpm/pnpm
+          tools: go node aqua:pnpm/pnpm aqua:hashicorp/terraform aqua:open-policy-agent/conftest aqua:open-policy-agent/opa
           github-token: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Check the sample markers and the manifest
         run: make sample-remove-check RUNNER_MODE=host
+
+      # The removal deletes the tool itself, so record what the markers cover while it still exists.
+      - name: Record the Terraform units and the Rego packages that carry markers
+        id: targets
+        run: make sample-remove-targets OUT="$GITHUB_OUTPUT" RUNNER_MODE=host
 
       - name: Remove the samples
         run: make setup-remove-samples RUNNER_MODE=host
@@ -153,3 +164,18 @@ jobs:
         run: |
           make -k egress-check pin-actions-check required-check-lint md-lint test-mapping RUNNER_MODE=host
           GOWORK=off go -C scripts vet ./...
+
+      - name: Terraform formatting still passes after the removal
+        run: make tf-fmt-check RUNNER_MODE=host
+
+      # The whole tree, not only the units that carried markers: a module has no lock of its own, and the roots that
+      # call a marked module or use case read its post-removal shape too.
+      - name: Terraform validate and test still pass when Terraform carried markers
+        if: steps.targets.outputs.tf_dirs != ''
+        run: make -k tf-validate tf-test RUNNER_MODE=host
+
+      - name: The Rego tests of the packages that carried markers still pass
+        if: steps.targets.outputs.rego_packages != ''
+        env:
+          REGO_PACKAGES: ${{ steps.targets.outputs.rego_packages }}
+        run: make tf-policy-rego POLICY_REGO_PACKAGES="$REGO_PACKAGES" RUNNER_MODE=host

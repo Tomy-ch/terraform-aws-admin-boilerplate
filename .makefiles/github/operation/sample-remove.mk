@@ -9,3 +9,7 @@ sample-remove-check:
 .PHONY: setup-remove-samples ## サンプル（SonarCloud・dependency-review を含む）を取り除く。DRY_RUN=1 で計画だけを表示
 setup-remove-samples:
 	@$(call RUN_SCRIPT,sample-remove,apply$(if $(DRY_RUN), --dry-run,))
+
+.PHONY: sample-remove-targets ## 取り除いた後の木で走らせる Terraform の単位と Rego の package を、OUT のファイルへ追記（CI 用）
+sample-remove-targets:
+	@$(call RUN_SCRIPT,sample-remove,targets -out "$(OUT)")

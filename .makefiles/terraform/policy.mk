@@ -40,10 +40,13 @@ else
 tf-policy: tf-policy-plan
 endif
 
+# POLICY_REGO_PACKAGES（テストの package のカンマ区切り）を渡すと、その package のテストだけを走らせる。
+POLICY_REGO_PACKAGES ?=
+
 .PHONY: tf-policy-rego
 tf-policy-rego:
 	@$(POLICY_PATHS_GUARD)$(call RUN_SCRIPT,policy-rego-check,)
-	@$(call RUN_SCRIPT,policy-rego,shard -shard 1/1)
+	@$(call RUN_SCRIPT,policy-rego,shard -shard 1/1$(if $(POLICY_REGO_PACKAGES), -packages $(POLICY_REGO_PACKAGES)))
 
 # 宣言 deployment_identity_wildcard_allows の組と、deployment-identity/ADR-0201 決定13 の組の表（scripts/identity-wildcard-allows）。
 # check は plan を要さないので、tf-policy の評価の先頭で走らせる。propose は直前の tf-policy の取り出した入力を読み、宣言を書かない。

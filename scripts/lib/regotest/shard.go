@@ -118,6 +118,42 @@ func ShardRegex(class string) string {
 	return `^data\..*[` + class + `]$`
 }
 
+// SelectPackages は、ids のうち packages のどれかに属するテストを、ids の順のまま返します。テストを1件も持たない package が
+// あれば ErrNoInput です（名指した package が黙って走らないと、走らせたことと合格が区別できない）。空の名前も ErrUsage です。
+func SelectPackages(ids []TestID, packages []string) ([]TestID, error) {
+	want := map[string]int{}
+	for _, p := range packages {
+		if p == "" {
+			return nil, xerrors.Wrap(ErrUsage, "package の名前が空です")
+		}
+		want[p] = 0
+	}
+	var out []TestID
+	for _, id := range ids {
+		if _, ok := want[id.Pkg]; ok {
+			want[id.Pkg]++
+			out = append(out, id)
+		}
+	}
+	for _, p := range packages {
+		if want[p] == 0 {
+			return nil, xerrors.Wrapf(ErrNoInput, "package %s に Rego のテストがありません", p)
+		}
+	}
+
+	return out, nil
+}
+
+// PackagesRegex は、packages のどれかに属するテストに一致する、opa test --run の選択式を返します。
+func PackagesRegex(packages []string) string {
+	quoted := make([]string, len(packages))
+	for i, p := range packages {
+		quoted[i] = regexp.QuoteMeta(p)
+	}
+
+	return `^data\.(?:` + strings.Join(quoted, "|") + `)\.[^.]+$`
+}
+
 // ParseShard は、`<index>/<total>` を読みます。
 func ParseShard(s string) (int, int, error) {
 	a, b, ok := strings.Cut(s, "/")
