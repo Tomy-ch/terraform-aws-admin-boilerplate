@@ -2,6 +2,9 @@
 locals {
   project = "tabp"
   env     = "stg"
+  # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
+  # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置く。
+  ops_ledger_key_lookup = false
   # image-registry の repository の論理名。workload root（env/stg/main.tf）の同じ local と同じ字面にする。conftest/hcl/root の検査が
   # 一致を見る（deployment-identity/ADR-0201 決定13）。
   image_registry_repositories = ["app"]
@@ -59,6 +62,7 @@ module "deployment_identity" {
   break_glass_arns        = [local.break_glass_arn]
   management_account_id   = data.aws_organizations_organization.this.master_account_id
   log_archive_account_id  = jsondecode(data.aws_ssm_parameter.account_ids.insecure_value)["log-archive"]
+  ops_ledger_key_lookup   = local.ops_ledger_key_lookup
   service = {
     github = {
       owner         = "Tomy-ch"

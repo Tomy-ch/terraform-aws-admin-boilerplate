@@ -8,7 +8,12 @@ import (
 	"io"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"time"
+
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
+	"github.com/zclconf/go-cty/cty"
 
 	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
@@ -37,14 +42,16 @@ type commonFlags struct {
 }
 
 // planFlags は、plan の起動の値です。ApplyRoleARN は、apply を実行する role（manifest の期待する role）です。
-// Regions は、照合で LookupEvents を引くリージョンの `,` 区切りの並びで、-region を含む。
+// Regions は、照合で LookupEvents を引くリージョンの `,` 区切りの並びで、-region を含む。AllowedRegionsFile は
+// modules/default-regions の outputs.tf の path で、Regions はその集合の中に限る。
 type planFlags struct {
 	commonFlags
-	Regions      string
-	Migration    string
-	ApplyRoleARN string
-	Repository   string
-	Commit       string
+	Regions            string
+	AllowedRegionsFile string
+	Migration          string
+	ApplyRoleARN       string
+	Repository         string
+	Commit             string
 }
 
 func (f commonFlags) validate() error {
@@ -192,8 +199,8 @@ func planLine(ctx context.Context, svc services, rules []compiledRule, argv []st
 	}, nil
 }
 
-// runPlan は、読み取りだけを行い、manifest を証跡の Bucket に `If-None-Match: *` で置き、Put が返した版 ID と digest を
-// 出します（ADR-0606 決定3-5・12・16）。
+// runPlan は、読み取りだけを行い、manifest を証跡の Bucket の、plan の session の AssumedRoleId の下の key に
+// `If-None-Match: *` で置き、その key と、Put が返した版 ID と digest を出します（ADR-0606 決定3-5・12・16）。
 func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d deps) error {
 	switch {
 	case f.Migration == "":
@@ -207,6 +214,9 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	}
 	regions, err := parseRegions(f.Regions, f.Region)
 	if err != nil {
+		return err
+	}
+	if err := checkRegions(workdir, f, regions); err != nil {
 		return err
 	}
 
@@ -249,7 +259,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		MechanismDigest: mechanism, ControlPath: f.Control, ControlDigest: ctl.digest,
 		Created: now.UTC().Format(time.RFC3339), Expires: now.Add(manifestTTL).UTC().Format(time.RFC3339),
 		PlanSession: planSessionRecord{
-			SessionARN: s.ARN, AccessKeyID: s.AccessKeyID,
+			SessionARN: s.ARN, AssumedRoleID: s.AssumedRoleID, AccessKeyID: s.AccessKeyID,
 			Started: s.Started.UTC().Format(time.RFC3339Nano), CredentialExpiry: s.Expires.UTC().Format(time.RFC3339Nano),
 		},
 		Lines: lines,
@@ -258,7 +268,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err != nil {
 		return err
 	}
-	key, err := recordKey(recordManifest, f.Env, f.ExecutionID, 0, 0)
+	key, err := manifestKey(f.Env, f.ExecutionID, s.AssumedRoleID)
 	if err != nil {
 		return err
 	}
@@ -269,8 +279,8 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err := printSummaries(out, lines); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "manifest_digest=%s\nmanifest_version_id=%s\n", digestOf(body), version); err != nil {
-		return xerrors.Wrap(errOutput, "manifest の digest と版 ID を出せません")
+	if _, err := fmt.Fprintf(out, "manifest_key=%s\nmanifest_digest=%s\nmanifest_version_id=%s\n", key, digestOf(body), version); err != nil {
+		return xerrors.Wrap(errOutput, "manifest の key と digest と版 ID を出せません")
 	}
 
 	return nil
@@ -295,4 +305,97 @@ func printSummaries(out io.Writer, lines []manifestLine) error {
 	}
 
 	return nil
+}
+
+// checkRegions は照合時の `LookupEvents` が ops role のリージョン Deny に当たらないよう、manifest
+// のリージョンを制限する（deployment-identity/ADR-0201 決定27）。
+func checkRegions(workdir string, f planFlags, regions []string) error {
+	if f.AllowedRegionsFile == "" {
+		return xerrors.Wrap(errUsage, "-allowed-regions-file がありません")
+	}
+	path := f.AllowedRegionsFile
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(workdir, path)
+	}
+	src, err := readFile(path)
+	if err != nil {
+		return xerrors.Wrapf(err, "%s", f.AllowedRegionsFile)
+	}
+	allowed, err := allowedRegions(src, roleARNPattern.FindStringSubmatch(f.RoleARN)[1], f.Region)
+	if err != nil {
+		return err
+	}
+	for _, r := range regions {
+		if !slices.Contains(allowed, r) {
+			return xerrors.Wrapf(errUsage, "-regions の %s は、role が引けるリージョンの集合の外です", r)
+		}
+	}
+
+	return nil
+}
+
+// allowedRegions は、modules/default-regions の output by_partition の partition の key の `toset([...])` を返します。
+// key が無い partition では region だけを返す（ops の role の region の Deny と同じ）。文字列の literal でない key を含む
+// 宣言と、ほかの宣言の形は errRegionSet。
+func allowedRegions(src []byte, partition, region string) ([]string, error) {
+	file, diags := hclsyntax.ParseConfig(src, "outputs.tf", hcl.InitialPos)
+	if diags.HasErrors() {
+		return nil, xerrors.Wrap(errRegionSet, "HCL を解釈できません")
+	}
+	body, ok := file.Body.(*hclsyntax.Body)
+	if !ok {
+		return nil, errRegionSet
+	}
+	for _, b := range body.Blocks {
+		if b.Type != "output" || len(b.Labels) != 1 || b.Labels[0] != "by_partition" {
+			continue
+		}
+		value, ok := b.Body.Attributes["value"]
+		if !ok {
+			return nil, xerrors.Wrap(errRegionSet, "value がありません")
+		}
+		obj, ok := value.Expr.(*hclsyntax.ObjectConsExpr)
+		if !ok {
+			return nil, xerrors.Wrap(errRegionSet, "object ではありません")
+		}
+		// 読めない key を、対象の partition の key が無いこと（region だけに落とす）と取り違えない。
+		var found hclsyntax.Expression
+		for _, item := range obj.Items {
+			key, diags := item.KeyExpr.Value(nil)
+			if diags.HasErrors() || key.Type() != cty.String || key.IsNull() {
+				return nil, xerrors.Wrap(errRegionSet, "partition の key が文字列の literal ではありません")
+			}
+			if key.AsString() == partition && found == nil {
+				found = item.ValueExpr
+			}
+		}
+		if found != nil {
+			return regionLiterals(found)
+		}
+
+		return []string{region}, nil
+	}
+
+	return nil, xerrors.Wrap(errRegionSet, "output by_partition がありません")
+}
+
+func regionLiterals(expr hclsyntax.Expression) ([]string, error) {
+	call, ok := expr.(*hclsyntax.FunctionCallExpr)
+	if !ok || call.Name != "toset" || len(call.Args) != 1 {
+		return nil, xerrors.Wrap(errRegionSet, "toset([...]) ではありません")
+	}
+	tuple, ok := call.Args[0].(*hclsyntax.TupleConsExpr)
+	if !ok || len(tuple.Exprs) == 0 {
+		return nil, xerrors.Wrap(errRegionSet, "空か、一覧ではありません")
+	}
+	regions := make([]string, 0, len(tuple.Exprs))
+	for _, e := range tuple.Exprs {
+		v, diags := e.Value(nil)
+		if diags.HasErrors() || v.Type() != cty.String || !regionFlagPattern.MatchString(v.AsString()) {
+			return nil, xerrors.Wrap(errRegionSet, "リージョンの名前の文字列でない要素があります")
+		}
+		regions = append(regions, v.AsString())
+	}
+
+	return regions, nil
 }

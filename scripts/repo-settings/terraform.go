@@ -256,12 +256,11 @@ func identityBase(name string) (string, bool) {
 	return base, ok
 }
 
-// splitIdentity は、environment 名を env と identitySuffixes の接尾辞に分けます。
+// splitIdentity は、`cientry.SplitEnvironment` が分けた role を `-<role>` の接尾辞として返す。
 func splitIdentity(name string) (string, string, bool) {
-	for _, suffix := range identitySuffixes {
-		if base, ok := strings.CutSuffix(name, suffix); ok && base != "" {
-			return base, suffix, true
-		}
+	base, role, ok := cientry.SplitEnvironment(name)
+	if !ok {
+		return "", "", false
 	}
-	return "", "", false
+	return base, "-" + role, true
 }

@@ -51,6 +51,7 @@ module "deployment_identity" {
   }
 
   log_archive_account_id = lookup(module.organization_baseline.account_ids, "log-archive", null)
+  ops_ledger_key_lookup  = local.ops_ledger_key_lookup
 
   organization = module.organization_baseline.organization
 
@@ -89,6 +90,10 @@ module "organization_baseline" {
 }
 
 locals {
+  # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
+  # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置く。
+  ops_ledger_key_lookup = false
+
   # 新しいアカウントの bootstrap の段4 の実行者（一時 IAM user の名前）。段3 で入れ、段5 の最初の変更で null に戻す（docs/setup/bootstrap.md）。
   bootstrap_executor_user_name = null
 

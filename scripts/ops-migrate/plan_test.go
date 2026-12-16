@@ -10,6 +10,8 @@ import (
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/kms"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -209,16 +211,16 @@ func (e errKMS) DeleteAlias(context.Context, *kms.DeleteAliasInput, ...func(*kms
 func Test_runPlan(t *testing.T) {
 	t.Parallel()
 
-	t.Run("manifest を If-None-Match で置き、digest と版 ID と公開の要約だけを出す", func(t *testing.T) {
+	t.Run("manifest を AssumedRoleId の下に If-None-Match で置き、key と digest と版 ID と公開の要約だけを出す", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
 		var out bytes.Buffer
 		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, w.deps()))
 
-		body := w.ledger.body(t, "sandbox/e-1/manifest.json")
+		body := w.ledger.body(t, testManifestKey)
 		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n"+
-			"manifest_digest="+digestOf(body)+"\nmanifest_version_id=v1\n", out.String())
+			"manifest_key="+testManifestKey+"\nmanifest_digest="+digestOf(body)+"\nmanifest_version_id=v1\n", out.String())
 		m := w.manifest(t)
 		assert.Equal(t, testAccount, m.Account)
 		assert.Equal(t, "aws", m.Partition)
@@ -229,11 +231,12 @@ func Test_runPlan(t *testing.T) {
 		assert.Equal(t, "2026-12-15T00:00:00Z", m.Created)
 		assert.Equal(t, "2026-12-16T00:00:00Z", m.Expires)
 		assert.Equal(t, planSessionRecord{
-			SessionARN:  "arn:aws:sts::" + testAccount + ":assumed-role/proj-sandbox-ci-ops-plan/e-1",
-			AccessKeyID: "AK-proj-sandbox-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
+			SessionARN:    "arn:aws:sts::" + testAccount + ":assumed-role/proj-sandbox-ci-ops-plan/e-1",
+			AssumedRoleID: "AROAPROJSANDBOXCIOPSPLAN:e-1",
+			AccessKeyID:   "AK-proj-sandbox-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
 		}, m.PlanSession)
 		assert.NotContains(t, string(body), "secret", "資格情報を含めない")
-		assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+		assert.Equal(t, []string{testManifestKey}, w.ledger.keys())
 		assert.Empty(t, w.kms.sends)
 		assert.Empty(t, w.sns.sends)
 	})
@@ -243,11 +246,11 @@ func Test_runPlan(t *testing.T) {
 
 		w := newWorld(t)
 		w.plan(t)
-		before := w.ledger.body(t, "sandbox/e-1/manifest.json")
+		before := w.ledger.body(t, testManifestKey)
 		w.advance(1)
 		err := runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps())
 		require.ErrorIs(t, err, errRecordExists)
-		assert.Equal(t, before, w.ledger.body(t, "sandbox/e-1/manifest.json"))
+		assert.Equal(t, before, w.ledger.body(t, testManifestKey))
 	})
 
 	t.Run("根拠の欠けた移行のファイルは、role を引き受けずに errMigration", func(t *testing.T) {
@@ -275,6 +278,45 @@ func Test_runPlan(t *testing.T) {
 			assert.Empty(t, w.ledger.keys())
 		})
 	}
+
+	t.Run("-regions に集合の外のリージョンがあれば、role を引き受けずに errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.regions = testRegion + ",af-south-1"
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errUsage)
+		assert.Empty(t, w.sts.calls)
+		assert.Empty(t, w.ledger.keys())
+	})
+
+	t.Run("集合の中の複数のリージョンは manifest に置く", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.regions = "us-east-1," + testRegion
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()))
+		assert.Equal(t, []string{"us-east-1", testRegion}, w.manifest(t).Regions)
+	})
+
+	t.Run("-allowed-regions-file が無ければ errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		f := w.planFlags()
+		f.AllowedRegionsFile = ""
+		require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errUsage)
+		assert.Empty(t, w.sts.calls)
+	})
+
+	t.Run("読めない集合の宣言は errRead", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		f := w.planFlags()
+		f.AllowedRegionsFile = "none.tf"
+		require.ErrorIs(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()), errRead)
+		assert.Empty(t, w.sts.calls)
+	})
 
 	t.Run("読めない移行のファイルは errRead", func(t *testing.T) {
 		t.Parallel()
@@ -334,7 +376,7 @@ func Test_runPlan(t *testing.T) {
 		}
 		var out, errOut bytes.Buffer
 		code := run(context.Background(), []string{"plan", "-env", "sandbox", "-execution-id", "e-1", "-control", "control.json",
-			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-migration", "migration.json",
+			"-ledger-bucket", testBucket, "-region", testRegion, "-role-arn", planRole, "-regions", testRegion, "-allowed-regions-file", "regions.tf", "-migration", "migration.json",
 			"-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit}, &out, &errOut, w.dir, d)
 		assert.Equal(t, 2, code)
 		assert.NotContains(t, out.String()+errOut.String(), "SECRET-IDENT")
@@ -343,6 +385,118 @@ func Test_runPlan(t *testing.T) {
 		assert.Contains(t, errOut.String(), "code=AccessDeniedException")
 	})
 
+}
+
+func Test_checkRegions(t *testing.T) {
+	t.Parallel()
+
+	w := newWorld(t)
+	f := w.planFlags()
+
+	t.Run("集合の中だけなら通る", func(t *testing.T) {
+		t.Parallel()
+
+		require.NoError(t, checkRegions(w.dir, f, []string{testRegion, "us-east-1"}))
+	})
+
+	t.Run("集合の外が1つでもあれば errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		require.ErrorIs(t, checkRegions(w.dir, f, []string{testRegion, "eu-west-1"}), errUsage)
+	})
+
+	t.Run("集合を持たない partition では -region だけを許す", func(t *testing.T) {
+		t.Parallel()
+
+		g := f
+		g.RoleARN = "arn:aws-cn:iam::" + testAccount + ":role/proj-sandbox-ci-ops-plan"
+		require.NoError(t, checkRegions(w.dir, g, []string{testRegion}))
+		require.ErrorIs(t, checkRegions(w.dir, g, []string{testRegion, "us-east-1"}), errUsage)
+	})
+}
+
+func Test_allowedRegions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("partition の key の集合を読む", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := allowedRegions([]byte(testRegionSet), "aws", "eu-west-1")
+		require.NoError(t, err)
+		assert.Equal(t, []string{testRegion, "us-east-1"}, got)
+	})
+
+	t.Run("文字列の key だけを持ち、対象の key が無ければ region だけ", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := allowedRegions([]byte(`output "by_partition" { value = { "aws-cn" = toset(["cn-north-1"]), "aws-iso" = toset(["us-iso-east-1"]) } }`), "aws-us-gov", "us-gov-west-1")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-gov-west-1"}, got)
+	})
+
+	t.Run("key の無い partition は region だけ", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := allowedRegions([]byte(testRegionSet), "aws-us-gov", "us-gov-west-1")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-gov-west-1"}, got)
+	})
+
+	for name, src := range map[string]string{
+		"HCL でない":                   "output {",
+		"output by_partition が無い":   `output "used_by_partition" { value = {} }`,
+		"value が無い":                 `output "by_partition" { description = "x" }`,
+		"object でない":                `output "by_partition" { value = local.x }`,
+		"toset でない":                 `output "by_partition" { value = { aws = ["ap-northeast-1"] } }`,
+		"空の集合":                      `output "by_partition" { value = { aws = toset([]) } }`,
+		"リージョンの名前でない要素":             `output "by_partition" { value = { aws = toset(["Tokyo"]) } }`,
+		"文字列でない要素":                  `output "by_partition" { value = { aws = toset([var.home_region]) } }`,
+		"評価できない partition の key":    `output "by_partition" { value = { (var.partition) = toset(["us-east-1"]) } }`,
+		"文字列でない partition の key":    `output "by_partition" { value = { 1 = toset(["us-east-1"]) } }`,
+		"評価できない key が対象の key の後に在る": `output "by_partition" { value = { "aws-cn" = toset(["cn-north-1"]), (local.p) = toset(["us-east-1"]) } }`,
+	} {
+		t.Run(name+"なら errRegionSet", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := allowedRegions([]byte(src), "aws", testRegion)
+			require.ErrorIs(t, err, errRegionSet)
+		})
+	}
+}
+
+func Test_regionLiterals(t *testing.T) {
+	t.Parallel()
+
+	expr := func(t *testing.T, s string) hclsyntax.Expression {
+		t.Helper()
+		e, diags := hclsyntax.ParseExpression([]byte(s), "x", hcl.InitialPos)
+		require.False(t, diags.HasErrors())
+
+		return e
+	}
+
+	t.Run("toset の文字列の literal を並びの順に返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := regionLiterals(expr(t, `toset(["us-east-1", "ap-northeast-1"])`))
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-east-1", "ap-northeast-1"}, got)
+	})
+
+	for name, s := range map[string]string{
+		"toset でない": `tolist(["us-east-1"])`,
+		"引数が2つ":     `toset(["us-east-1"], ["us-west-2"])`,
+		"一覧でない":     `toset(local.x)`,
+		"空":         `toset([])`,
+		"形の誤った名前":   `toset(["Tokyo"])`,
+	} {
+		t.Run(name+"なら errRegionSet", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := regionLiterals(expr(t, s))
+			require.ErrorIs(t, err, errRegionSet)
+		})
+	}
 }
 
 func Test_printSummaries(t *testing.T) {
