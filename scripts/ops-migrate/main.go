@@ -224,7 +224,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 	case "plan":
 		var f planFlags
 		common()
-		fs.StringVar(&f.Migration, "migration", "", "移行のファイルの path")
+		fs.StringVar(&f.Migration, "migration", "", "移行のファイルの path（ops/ の下の正規化した相対 path）")
 		fs.StringVar(&f.Regions, "regions", "", "照合で LookupEvents を引くリージョンの , 区切りの並び（-region を含む）")
 		fs.StringVar(&f.AllowedRegionsFile, "allowed-regions-file", "", "modules/default-regions の outputs.tf の path")
 		fs.StringVar(&f.ApplyRoleARN, "apply-role-arn", "", "apply を実行する role の ARN")

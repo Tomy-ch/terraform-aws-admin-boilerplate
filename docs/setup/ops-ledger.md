@@ -85,7 +85,7 @@ plan の role（`<project>-<env>-ci-ops-plan`）の書き込みには、所有�
 
 記録の Bucket の plan の書き手は、各 env の ci-ops-plan の role だけである。その role は GitHub の OIDC だけを信頼し、`<env>-ops-plan` の environment の job だけが引き受けられる。break-glass の role と read-only の profile は書き手でないので、Bucket Policy の `DenyObjectWriteByNonWriter` が書き込みを拒む。そのため、人が打つ1つの入口では、この2つを実際の要求で確かめられない。
 
-2つは、段2 の後の、sandbox での最初の ops-plan の起動で確かめる。それまで、ops-plan の workflow を有効にしない。
+2つは、段2 の後の、sandbox での最初の ops-plan の起動（[`ops-migrate.md`](ops-migrate.md) の 3.4）で確かめる。それまで、sandbox のほかの env の ops-migrate の workflow を足さない（sandbox の workflow だけが在る）。
 
 ## 4. トラブルシューティング
 

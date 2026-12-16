@@ -283,9 +283,8 @@ deny contains msg if {
 	msg := sprintf("[PLAN-RPE-03] %s: %s の文書が plan で決まらないか、JSON の object として読めないので、文の数を数えられません", [d.path, p.policy])
 }
 
-# 文の数を宣言した出力の2つの Bucket Policy は、暗号化の Deny に既定の暗号化の鍵の ARN を持つ。出力の鍵を足す plan の宣言
-# （lib/output_key.rego）があり、その plan が出力の鍵を作るときだけ、plan で決まらない文書を数えない。決まって JSON の object
-# として読めない文書は落とす。
+# 出力の鍵を作る plan が lib.output_key_creating の条件を満たすときだけ、plan で決まらない文書を数えない。
+# 決まっていても JSON の object として読めない文書は落とす。
 output_key_unknown(p, d) if {
 	lib.output_key_creating(p.instance)
 	lib.unknown(d)

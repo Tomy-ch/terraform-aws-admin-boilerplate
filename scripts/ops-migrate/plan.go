@@ -6,9 +6,12 @@ import (
 	"encoding/hex"
 	"fmt"
 	"io"
+	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/hcl/v2"
@@ -203,8 +206,8 @@ func planLine(ctx context.Context, svc services, rules []compiledRule, argv []st
 // `If-None-Match: *` で置き、その key と、Put が返した版 ID と digest を出します（ADR-0606 決定3-5・12・16）。
 func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d deps) error {
 	switch {
-	case f.Migration == "":
-		return xerrors.Wrap(errUsage, "-migration がありません")
+	case !validMigrationPath(f.Migration, f.Control):
+		return xerrors.Wrap(errUsage, "-migration が、ops/ の下の正規化した相対 path の、制御ファイルでないファイルではありません")
 	case !roleARNPattern.MatchString(f.ApplyRoleARN):
 		return xerrors.Wrap(errUsage, "-apply-role-arn の形が誤っています")
 	case !repositoryPattern.MatchString(f.Repository):
@@ -225,11 +228,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err != nil {
 		return err
 	}
-	migFile := f.Migration
-	if !filepath.IsAbs(migFile) {
-		migFile = filepath.Join(workdir, migFile)
-	}
-	src, err := readFile(migFile)
+	src, err := readMigration(workdir, f.Migration)
 	if err != nil {
 		return xerrors.Wrapf(err, "%s", f.Migration)
 	}
@@ -272,6 +271,10 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err != nil {
 		return err
 	}
+	approve, err := approveLineDigests(lines)
+	if err != nil {
+		return err
+	}
 	version, err := ledger{api: svc.ledger, bucket: f.Bucket}.put(ctx, key, body)
 	if err != nil {
 		return err
@@ -279,11 +282,47 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 	if err := printSummaries(out, lines); err != nil {
 		return err
 	}
-	if _, err := fmt.Fprintf(out, "manifest_key=%s\nmanifest_digest=%s\nmanifest_version_id=%s\n", key, digestOf(body), version); err != nil {
-		return xerrors.Wrap(errOutput, "manifest の key と digest と版 ID を出せません")
+	if _, err := fmt.Fprintf(out, "manifest_key=%s\nmanifest_digest=%s\nmanifest_version_id=%s\nexecution_id=%s\napprove_line_digests=%s\n",
+		key, digestOf(body), version, f.ExecutionID, strings.Join(approve, " ")); err != nil {
+		return xerrors.Wrap(errOutput, "manifest の key・digest・版 ID・実行 ID・approve の行の digest を出せません")
 	}
 
 	return nil
+}
+
+const migrationDir = "ops"
+
+func validMigrationPath(p, control string) bool {
+	return strings.HasPrefix(p, migrationDir+"/") && path.Clean(p) == p && p != path.Clean(control)
+}
+
+// readMigration は、移行のファイル p（validMigrationPath を通った `ops/` の下の相対 path）を、workdir の `ops` を root に
+// 開いて読みます。`ops` が symlink か directory でなければ読まず、`ops` の下の symlink は `ops` の外へ出れば読まない。
+// 読めなければ errRead です。
+func readMigration(workdir, p string) ([]byte, error) {
+	root, err := os.OpenRoot(workdir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	defer func() { _ = root.Close() }()
+	info, err := root.Lstat(migrationDir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	if !info.IsDir() {
+		return nil, xerrors.Wrapf(errRead, "%s が directory ではないか symlink です", migrationDir)
+	}
+	ops, err := root.OpenRoot(migrationDir)
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+	defer func() { _ = ops.Close() }()
+	src, err := ops.ReadFile(strings.TrimPrefix(p, migrationDir+"/"))
+	if err != nil {
+		return nil, xerrors.Wrapf(errRead, "%v", err)
+	}
+
+	return src, nil
 }
 
 func printSummaries(out io.Writer, lines []manifestLine) error {

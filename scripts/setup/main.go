@@ -498,6 +498,12 @@ var entries = map[string]entry{
 			return setEnvSecrets(o, c, t, o.gh, true)
 		},
 	},
+	"ops-ledger-env-secrets": {
+		writes: []string{"gh secret set"}, account: true, needsEnvironments: true,
+		run: func(o options, c *client, t *terminal, _ organization) error {
+			return setOpsLedgerSecrets(o, c, t, o.gh)
+		},
+	},
 	"service-handoff-set": {
 		writes: []string{"gh secret set"}, account: true, needsEnv: true, needsRepo: true, quietCaller: true,
 		run: func(o options, c *client, t *terminal, _ organization) error {
@@ -997,9 +1003,9 @@ func parseArgs(args []string) (options, entry, error) {
 	case e.needsZone != (o.zone != ""):
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-zone は dns- の入口にだけ渡します")
 	case e.needsEnvironments != (o.environments != ""), (e.needsEnvironments || e.needsRepo) != (o.repo != ""):
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets と member-env-secrets にだけ、両方を渡します（-repo は service-handoff- の入口にも、-environments なしで渡します）")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-environments と -repo は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ、両方を渡します（-repo は service-handoff- の入口にも、-environments なしで渡します）")
 	case o.replace && !e.needsEnvironments:
-		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets と member-env-secrets にだけ渡します")
+		return options{}, entry{}, xerrors.Wrap(errUsage, "-replace は bootstrap-env-secrets・member-env-secrets・ops-ledger-env-secrets にだけ渡します")
 	case o.since != "" && !e.since:
 		return options{}, entry{}, xerrors.Wrap(errUsage, "-since は audit-writer-check と service-handoff-check にだけ渡します")
 	case o.apply && !e.apply:

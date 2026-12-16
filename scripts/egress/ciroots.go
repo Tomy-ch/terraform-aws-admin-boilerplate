@@ -31,6 +31,10 @@ var (
 	ciTokenRe = regexp.MustCompile(`[A-Za-z0-9_-]+`)
 	// stepNameLineRe は step の名前の行。名前に入口の名前が在っても、それを実行しているとは数えない。
 	stepNameLineRe = regexp.MustCompile(`^\s+(?:- )?name:`)
+	// entryRunRe は、step の run: の値が、make・-k（任意）・入口1つ・前後どちらかの RUNNER_MODE=host だけで成る行。1つ目の
+	// 部分一致が実行する入口である。oidc-job-lint の makeRun（入口の run: として受ける形）と同じ形に保つ。コメントを持つ行は
+	// 当たらない。
+	entryRunRe = regexp.MustCompile(`^ {6}(?:- | {2})["']?run["']?[ \t]*:[ \t]*make(?:\s+-k)?(?:\s+RUNNER_MODE=host)?\s+(ci-[a-z0-9-]+)(?:\s+RUNNER_MODE=host)?[ \t]*$`)
 )
 
 var entryPrefixes = func() []string {
@@ -97,8 +101,6 @@ func rootPath(e cientry.Entry) string {
 	return e.Root.Dir(e.Env)
 }
 
-// ranRoots は workflow のジョブごとに、そのジョブが CI の入口を通して触れる root を返す。1 つの root を
-// lock の解除と plan / apply / lock を残す入口の両方で触れるジョブは、その root で Terraform を実行するとみなす。
 func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[string]rootRuns, error) {
 	ran := map[string]rootRuns{}
 	for _, name := range names {
@@ -121,11 +123,14 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 					if !ok {
 						return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
 					}
-					if e.root == "" {
+					if e.root == "" && !runsEntry(l, tok) {
 						continue
 					}
 					if ran[key] == nil {
 						ran[key] = rootRuns{}
+					}
+					if e.root == "" {
+						continue
 					}
 					ran[key][e.root] = ran[key][e.root] || e.terraform
 				}
@@ -133,6 +138,11 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 		}
 	}
 	return ran, nil
+}
+
+func runsEntry(l workflow.Line, tok string) bool {
+	m := entryRunRe.FindStringSubmatch(l.Text)
+	return m != nil && m[1] == tok
 }
 
 // entryTokens は 1 行のうち CI の入口の名前とみなすトークンを返す。コメントと step の名前の行は読まない。

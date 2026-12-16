@@ -23,6 +23,7 @@ CI の workflow 定義。Pull Request を止めるゲート、供給網のクー
 | lock の解除 | 人が手動で起動する | apply の job の timeout を超えて残った state の lock を外す |
 | lock を残す | 人が手動で起動する | lock の解除を障害の前に試すために、apply と同じ role で state の lock を取り、外さずに残す |
 | drift の検出 | 毎日と手動 | env ごとのアカウントの identity root と workload root を、デプロイブランチの先頭の木で plan し、drift を issue と通知に残す。適用しない |
+| ops-migrate | 人が手動で起動する | Terraform の宣言の外の AWS の書き込みを、plan・approve・apply・verify の mode ごとに1回ずつ行い、記録する |
 | リリース昇格のゲート | デプロイブランチ宛の Pull Request | 修正版の無い脆弱性も含めて落とす |
 
 ブランチの名前は [`branches.json`](../settings/branches.json) から `make repo-settings-apply` が生成し、
@@ -1012,6 +1013,75 @@ apply）で戻す。CI は Pull Request を
 - **`contents: write` の token がタグと保護されていないブランチへ書けないこと。** 書けるのは `revert-push` の間だけで、
   走るのは `admin` に merge された木の `make ci-revert-push` だけである
 
+## ops-migrate の job
+
+`ops-migrate-<env>.yaml` は、Terraform の宣言の外の AWS の書き込み（[ADR-0606](../../docs/adr/0606-out-of-band-aws-operations.md)）を、
+所有者が `workflow_dispatch` で mode を選んで1回ずつ起動する。在るのは `ops-migrate-sandbox.yaml` だけで、ほかの env の
+workflow は、sandbox の実際の要求での確かめ（ADR-0606 の「影響」の apply の順）の後に足す。手順は
+[`docs/setup/ops-migrate.md`](../../docs/setup/ops-migrate.md) が持つ。
+
+| mode | job | environment | permissions | すること |
+| --- | --- | --- | --- | --- |
+| （すべて） | `ops-infra-code-gate` | 無し | `contents: read` | `make infra-code-gate`。資格情報を取る job はこの成功を待つ |
+| `plan` | `plan` | `<env>-ops-plan` | `contents: read`・`id-token: write` | `make ci-opsplan-<env>`。移行のファイルを照らし、前提を読み取りで観測し、manifest を記録の Bucket に置く |
+| `approve` | `approve` | `<env>-ops-approve`（承認者あり） | `contents: read` | 資格情報を持たない。承認を受け、入力の形を確かめて成功する。manifest が `approve` の行を持つときだけ使う |
+| `apply` | `apply` | `<env>-ops-apply`（承認者あり） | `contents: read`・`id-token: write`・`actions: read` | `make ci-opsapply-<env>`。承認した manifest の行を送り、意図と結果を記録する |
+| `verify` | `verify` | `<env>-ops-verify` | `contents: read`・`id-token: write` | `make ci-opsverify-<env>`。記録を CloudTrail の管理 event と照らす |
+
+mode ごとに別の run にするのは、apply が**自分の run** の題と承認を、approve の行の再確認を**別の run** の題と承認として
+照らすからである（ADR-0606 決定12）。前の run の出力（plan の `manifest_key`・`manifest_digest`・`manifest_version_id`・
+`execution_id`・`approve_line_digests`、approve の run の ID）は、所有者が次の起動の入力に渡す。artifact と job の出力は使わない。
+
+形は次のとおりである。
+
+- **run の題（`run-name`）は1行の式で組む。** apply は `ops-apply <env> <実行 ID> <digest> <版 ID>`、approve は
+  `ops-approve <env> <実行 ID> <digest> <版 ID> <行の digest>...`、そのほかは `ops-<mode> <env>` である。ops-migrate の
+  apply は、自分の run が実行中で、題がこの manifest の apply の形にちょうど当たり、`<env>-ops-apply` の承認を受けた
+  ことと、approve の行があれば、再確認の run が別の run で、success で終わり、題が行の digest の集合にちょうど当たり、
+  `<env>-ops-approve` の承認を受けたことを確かめる。題と承認の読み取りに、apply の job だけが `actions: read` の
+  `GITHUB_TOKEN` を持つ
+- **入力は step の `env:` で渡し、`run:` に展開しない。** 入口の step の `env:` に置けるのは入口が読む名前
+  （`CI_ACCOUNT_ID`・`CI_OPS_*`、apply の `GITHUB_TOKEN`）だけである。plan の実行 ID は
+  `gh-${{ github.run_id }}-${{ github.run_attempt }}` で、plan の re-run は別の manifest を作る
+- **値は environment の secret から渡す。** `AWS_ACCOUNT_ID` と `OPS_LEDGER_BUCKET` は plan・apply・照合の environment に、
+  `OPS_LEDGER_KEY_ARN` は照合の environment にだけ置く。Bucket の名前と鍵の ARN はアカウント ID を含むので、宣言に置かない
+- **concurrency を置かない。** 同じ group に新しい run が並ぶと、既存の pending の run は取り消されて置き換わる。承認を
+  待つ apply の run が pending に当たるかを GitHub の文書は述べておらず、後の起動に黙って取り消されうる。試行の排他は
+  ops-migrate の記録（`attempt-<k>` の `If-None-Match`）が持つ
+- **起動できるブランチは environment が限る。** ops の environment の `deploy_from` は、sandbox が env を持つ
+  デプロイブランチ（`deploy-env-branches`）、ほかの env がその env のデプロイブランチ（`deploy-branch`）で、
+  `can_admins_bypass` は false である。role の信頼条件は environment の名前で job を限る（ADR-0602 決定14）ので、
+  merge されていない workflow の job は role を引き受けられず、再確認の承認も受けられない
+- **承認者は所有者1人である。** `<env>-ops-apply` と `<env>-ops-approve` の承認者は、`environments.json` の記号
+  `repository-owner` を `make apply-environments` が所有者の ID に解いて置き、`make repo-settings-drift` が照らす
+  （ADR-0603 決定46）。`prevent_self_review` は false で、所有者は自分の起動を承認する
+
+再実行の扱い:
+
+- **plan の re-run は新しい manifest を作る。** 実行 ID が attempt を含むので、前の manifest は使われずに残る
+- **apply の re-run は ops-migrate が拒む。** STS に渡した OIDC の token の `run_attempt` が 1 でなければ、承認の記録と
+  記録の Bucket に触れる前に止まる。再開は、同じ入力の新しい dispatch で行う。再開の前の履歴の検査と再開の型は
+  ADR-0606 決定14 が持つ
+- **照合待ちは、同じ入力の起動し直しで待つ。** verify は apply の終わりから15分以上たってから起動する。CloudTrail の
+  配信が追いつく前の verify は照合待ちで落ちる。そのときは、同じ入力で verify を起動し直す
+
+検査:
+
+- job の形は `make oidc-job-lint` が見る（[`scripts/README.md`](../../scripts/README.md) の `oidc-job-lint/` の行）。
+  ops の job は `ci-aws-credentials` と `ci-assume-denied` を使わず、入口をちょうど1回走らせ、environment が入口の
+  `<env>-<role>` と一致し、起動は `workflow_dispatch` だけで、`actions: read` は apply の job だけが持ち、`run:` は
+  入口だけである。`<env>-ops-approve` の job は id-token と CI の入口を持たず、1つの workflow は1つの env の入口と
+  再確認だけを持つ。資格情報を取らない job の environment も、宣言に在ることを見る
+- 許す宛先は、plan と apply が `aws-ops` クラス、verify が `aws-ops-trail` クラス、approve が base だけである
+  （「ランナーの封じ込め」節）
+
+保証しないこと:
+
+- **終了コードで、結果不明と照合待ちを分けること。** make を通すと、ops-migrate の終了コード 3（結果不明）と
+  4（照合待ち）はどちらも失敗の 2 になる。どちらかはログの最後の行で読む
+- **`actions: read` の `GITHUB_TOKEN` で、run の承認の一覧を読めること。** 文書は「read access を持つ者が使える」と
+  述べるが、`GITHUB_TOKEN` の権限との対応を述べていない。最初の sandbox の apply で確かめる
+
 ## 結果コメント
 
 Pull Request のコメントは、**検査が報告すべきことを持っているときにだけ作られる。** 通った検査が
@@ -1091,6 +1161,7 @@ truthy 側へ置く。
 | `hygiene.yaml` の2 job、`scorecard.yaml:scorecard` | 15 | 実測できる完了 run が無い（新設） |
 | `repo-settings.yaml:repo-settings-check`、`deploy-gate-<env>.yaml:deploy-source-check-<env>` | 15 | 同上（新設） |
 | `api-budget.yaml:api-budget` | 15 | 同上（新設） |
+| `ops-migrate-sandbox.yaml:apply`、`ops-migrate-sandbox.yaml:verify` | 30 | 実測できる完了 run が無い（新設）。apply は行ごとに読み取り・記録・送信を順に行い、verify は manifest のリージョンの集合の各リージョンを 500ms 以上空けて引く。ops の role の session（3600 秒）より短く置く |
 
 限界に触れ始めた job は実測を追い越している。数字を小突かず、測り直して式を当て直す。
 再利用可能 workflow を呼ぶ job は `timeout-minutes` を持てない（キーが無効）ので、検査は除外し、
@@ -1265,6 +1336,8 @@ job の先頭に並んでいないこと、本体と再試行の間が生成し�
 | `aws-audit` | `aws` に加えて CloudWatch Logs・monitoring の endpoint | 証跡の保管庫を持つ workload root を Terraform で扱う job |
 | `aws-trail` | `aws` に加えて CloudWatch Logs・monitoring・CloudTrail・EventBridge・SQS の endpoint と、GuardDuty と Macie（`used-regions` の各 region）の endpoint | 組織の trail と、それを受ける Log Group と、GuardDuty の finding の通知の rule と dead-letter queue と、GuardDuty の finding の書き出し先と、Macie の組織の設定と security の session を持つ workload root（security）を Terraform で扱う job |
 | `aws-baseline` | `aws` に加えて IAM Access Analyzer・EC2・EMR・SSM（`default-regions` の集合の各 region）と Config・ECR の API（`used-regions` の各 region）と Account の endpoint | アカウントとリージョンの安全側の設定（account-baseline）を持つ workload root を Terraform で扱う job |
+| `aws-ops` | `aws-state` に加えて KMS・SNS の provider の region の endpoint | ops-migrate の plan と apply の job（型付きの操作のサービスを SDK で呼ぶ） |
+| `aws-ops-trail` | `aws-state` に加えて CloudTrail（`default-regions` の集合の各 region）の endpoint | ops-migrate の照合（verify）の job |
 
 1つの job に固有のものは、その job の `extra` へ置く —— 走査のデータ源、通知先の `hooks.slack.com`。
 2つ目の job の `extra` に現れた宛先は、クラスへ移す。
@@ -1287,7 +1360,7 @@ job が実際に実行する root は、job が呼ぶ CI の入口 `make ci-<種
 `type` の宛先を求めるのは、その root で Terraform を実行する種別（登録簿の `Terraform`）の入口を呼ぶ job だけである ——
 Terraform を実行しない種別の入口だけを呼ぶ job には求めない。区別は呼ぶ入口から導くので、lock の解除の job が
 Terraform を実行する種別の入口も呼べば、その job は型の宛先を求められる。root を名指す job のどれも Terraform を
-実行する種別の入口を呼ばなければ落ちる。region を含む
+実行する種別の入口を呼ばなければ落ちる。root に触れない入口（env を対象とする種別。ops-migrate の入口）だけを呼ぶ job は、`type` の宛先を許しても `root` に名指されなくてよい —— Terraform を実行せず、AWS は入口の道具が SDK で呼ぶ。region を含む
 `type` の宛先の region の集合が、その `type` に当たる型のブロックを置く region の集合（ブロックの `region`
 引数のリテラル。持たないブロックは、辿る aws の provider のただ 1 つの `region`）と一致しなければ落ち、
 ブロックの `region` 引数（`action` は `config` の中）が region の形のリテラルでなくても、`action` の `region` を
