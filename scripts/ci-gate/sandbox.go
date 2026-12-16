@@ -25,7 +25,7 @@ var (
 	sha40      = regexp.MustCompile(`^[0-9a-f]{40}$`)
 )
 
-// judgeSandbox は、sandbox の apply の判定（ADR-0603 決定33）。合格は次の2つの形だけである。
+// judgeSandbox は、sandbox の apply の判定（ADR-0601 決定4）。合格は次の2つの形だけである。
 //
 //   - 実際に apply した形: 照合が success で decision=apply、identity と workload の apply の job がどちらも success
 //   - 省いた形: 照合が success で decision=reuse、成功元の run・attempt・Pull Request（数字）と完全な SHA（head と一致）が

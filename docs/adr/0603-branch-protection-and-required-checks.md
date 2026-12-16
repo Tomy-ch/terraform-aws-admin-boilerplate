@@ -77,12 +77,12 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 
 4. 保護設定を宣言としてリポジトリへ置き、適用は宣言から行う。加えて、**実態と宣言を突き合わせる
    検査を持つ**（ADR-0702 決定10-12）。保護設定は、ブランチの保護規則と、デプロイの environment
-   （名前、deployment branch policy、管理者による保護の迂回の可否、決定43 の承認者）を含む。environment の
+   （名前、deployment branch policy、管理者による保護の迂回の可否、決定46 の承認者）を含む。environment の
    deployment branch policy のパターンは、決定1 の宣言から生成する（決定3）。
 5. 一方向の適用にしない。初期化時に1度適用して以後突合しない形を採らない。
 6. 実態の取得には通常の読み取り権限で到達できる手段を用い、突合の検査に管理者の資格情報を要求しない。
 7. 宣言には**実際に適用する値**を書く。「あるべき値」を宣言し、実態だけを別の値にする形を採らない。
-   決定4 の突合が意味を失うためである。承認者数の要件（決定21）は除く。決定43 の承認者の記号は、適用と突合が
+   決定4 の突合が意味を失うためである。承認者数の要件（決定21）は除く。決定46 の承認者の記号は、適用と突合が
    同じ所有者の ID に解いて使うので、実際に適用する値を書く形に当たる。
 8. 宣言した値が一時的な緩和である場合、その事実・理由・復帰条件を、宣言と同じ場所の `README.md` が
    持つ。宣言ファイル自身は値のみを持つ。
@@ -221,23 +221,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     木の apply を止めるものがこの検査のほかに無いことを理由に、例外として置く。この検査を required とするのは
     env を持つデプロイブランチの ruleset だけなので、決定11 の人質はデプロイブランチ宛の Pull Request に限られる。赤の原因が状態にあるときは
     required から外さず、状態を直す（決定15 と同じ）。
-33. sandbox への apply（ADR-0601 決定4 の例外）の成功を required に含める。**決定9 の基準からは導かれない。**
-    apply の成否は sandbox の AWS の状態と、ほかの Pull Request の apply に依り、変更の外の状態である。
-    リリースされていない変更を実環境の前に確かめる場所が sandbox のほかに無いため、例外として置く。
-    required とするのはデプロイブランチの ruleset に限る。赤の原因が変更の外にあるときは required から外さず、
-    原因を直す（決定11・15・32）。
-
-    `sandbox-apply` は1つの判定 job が報告する。同じ head の commit を運ぶ昇格の Pull Request の間で、この context が
-    共有するのは、その完全な SHA の木を sandbox へ実際に apply できたという実績に限る。決定31 の出所の検査と plan は
-    決定35 に従い各宛先で要求する。
-
-    判定 job は照合と両 root の job の終了結果を受け、次のどちらかのときだけ成功する。
-
-    - 照合が成功して実 apply を指示し、この run で identity root と workload root の実 apply が順に成功した。
-    - 照合が ADR-0601 決定4 の条件を満たす成功元を特定して省略を指示し、その run ID・attempt・完全な head SHA を
-      記録し、この run の両 root の apply job がともに skipped になった。
-
-    照合の失敗・取消し・skip、必要な出力の欠落、照合の指示と両 root の結果の不一致は、いずれも判定を失敗させる。
+33. env が prd のデプロイブランチへ入る Pull Request は、決定43 の受付を経る。
 
 ### required check の報告元
 
@@ -254,7 +238,7 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 
     - 共通の ruleset は、すべての保護対象に決定21–26 の規則を課す。
     - 線の ruleset は、各線と env を持たないデプロイブランチに gate を required とする。
-    - env を持つデプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、`sandbox-apply`（決定33）、線の検証を直接 required とする。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。
+    - env を持つデプロイブランチごとの ruleset は、その宛先の `deploy-source-check-<宛先>`（決定31）、その宛先の env の plan、線の検証を直接 required とする。prd の宛先の受付は `deploy-source-check-prd` の中で行い、context を増やさない（決定43・44）。`<宛先>` は決定1 の宣言でそのデプロイブランチに対応する env 名とする。出所の検査と plan の各 context は、対応する宛先の検査結果だけを報告する。
 
     どの ruleset の対象も、決定1 の宣言から生成する。
 36. env を持たないデプロイブランチには、決定31 の検査が効かない。このため線の ruleset に入れ、コードの検査を
@@ -304,9 +288,21 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
     既存の required の job に置き、required の context は増やさない。状態が原因で受付が失敗したときは、その状態を解消する
     （決定15）。merge 直前の照合は決定40 の merge スクリプトが行う。
 
+### production への昇格の順序
+
+43. env が prd のデプロイブランチへ入る Pull Request には、決定31 の検査の job（`deploy-source-check-prd`）で受付を行う。決定1 の宣言は、prd のデプロイブランチの先行として develop と staging のデプロイブランチを名指す。受付は Pull Request の base の commit のコードと宣言で、先行のうち少なくとも1つについて次をすべて確かめたときだけ成功する。
+
+    - その先行の先頭の commit が2つの親を持つ merge commit で、第2親が Pull Request の head の commit であり、先頭の木が head の木と一致する。
+    - その先頭への push で起動した apply の run がちょうど1つあり、その最新の attempt が完了し、同じ attempt の identity root と workload root の apply の job がそれぞれ1つずつ成功している。
+    - 受付を返す直前に、その先行の先頭と、apply の run の最新の attempt を読み直しても同じである。
+
+    別の commit の apply の run は数えない。先行の応答を読み切れないとき、または値を特定できないとき、その先行は成立しない。どの先行も成立しないときは失敗とする。受付は、成立した先行、その先頭、apply の run と attempt を記録する。
+44. **決定43 は決定9 の基準からは導かれない。** 先行の先頭と apply の結果は変更の外の状態である。prd へ入る木を、同じリポジトリの木から先行の env 自身の両 root へ先に apply できたことを確かめる場所がほかに無いことを理由に、例外として置く。受付を決定31 の既存の required の job に置き、required の context は増やさない。人質は prd 宛の Pull Request に限られる。赤の原因が変更の外にあるときは required から外さず、原因を直す（決定15・32 と同じ）。
+45. どの先行の apply も成功しないときは、先行の側で直す。同じ head の一時的な失敗は先行の apply を再試行し、コードの修正が要るときは修正した head を先行へ昇格し、prd 宛の Pull Request もその head に更新して受付を取り直す。決定43 を外す承認や、先行の成功の代わりとする承認は設けない。決定41 の承認は、admin の失敗が admin を直す昇格を塞ぐ循環を解くためのもので、prd の受付には先行の失敗が先行の修正を塞ぐ循環が無い。
+
 ### environment の承認者
 
-43. environment の承認者は、Terraform の外の AWS の書き込み（ADR-0606）の apply の environment `<env>-ops-apply` と、
+46. environment の承認者は、Terraform の外の AWS の書き込み（ADR-0606）の apply の environment `<env>-ops-apply` と、
     `approve` の行の再確認の environment `<env>-ops-approve` に限って宣言し、ほかの environment には置かない。宣言は
     個人の ID ではなく、記号 `repository-owner` の1要素で持つ。適用と突合は、その記号をリポジトリの所有者の ID に解き、
     所有者が個人のアカウントでなければ失敗する。所有者の ID は宣言を使うリポジトリの事実であり、配布する宣言に
@@ -397,8 +393,9 @@ path の skip で報告を埋める形が残る。
 - 保証すること（admin の受付）: admin の受付は、決定40・41 の条件を読み取った応答で確認できた場合にだけ成功する。
   merge スクリプトは、merge を要求する直前に受付の記録と再取得した応答を照合し、不一致または判定不能なら merge を
   要求しない。この直前の照合が及ぶのは、同スクリプトを通る merge に限る
+- 保証すること（prd の受付）: prd へ入る head を、develop か staging が先頭の merge commit の第2親として持ち、その先頭への push の apply の最新の attempt で両 root が成功していることを、受付で読み取った応答で確認できた場合にだけ受け付ける。
 - 保証しないこと: 突合の検査を走らせていない間に生じたずれ。planの成功が、applyの成功を意味すること。
-- 保証しないこと（決定43 の承認者）: Organization の所有のリポジトリは未対応である。承認者の記号は所有者の利用者の ID に解き、所有者が User でなければ、適用と突合は理由を名指して止まる。承認者の宣言の拡張は、それを要る利用者が出たときに行う。
+- 保証しないこと（決定46 の承認者）: Organization の所有のリポジトリは未対応である。承認者の記号は所有者の利用者の ID に解き、所有者が User でなければ、適用と突合は理由を名指して止まる。承認者の宣言の拡張は、それを要る利用者が出たときに行う。
   commit message の内容が変更を正しく説明していること。merge から管理者による適用までの間に、宣言と
   実態がずれること（決定30）。検査の後にデプロイブランチかデフォルトブランチが進み、merge の結果が
   検査した木と違うこと（決定31。required check は base の更新を要求しない）。Pull Request が検査の job の
@@ -417,6 +414,8 @@ path の skip で報告を埋める形が残る。
   含め、問い合わせの間の状態遷移をすべて検出すること、および照合後から merge 成立までに apply の再実行や別の merge が
   割り込まないことは保証しない。回復の承認で検査するのは記録された起動者である。同じ資格情報を使った所有者本人と
   エージェントを識別することは保証しない。承認の workflow の起動は所有者が行う（ADR-0601 決定19）
+- 保証しないこと（prd の受付）: 受付の後に、先行の先頭が動くこと、先行の apply の run が再実行されて失敗すること。先行で通った apply が prd で通ること（env/dev・env/stg と env/prd は別の root と state であり、prd 固有の入力・権限・AWS の状態は見ていない）。merge のスクリプトを通らない merge で、merge の直前に受付が読み直されること。
+- 保証しないこと（prd の受付）: sandbox への apply の成功。sandbox への apply は required でなく、落ちても昇格を止めない。sandbox で落ちた変更も develop と staging へは入り、本番の前の守りは prd の受付だけである。sandbox に残った差は、次に sandbox へ当てる apply が当てる。
 
 ## 検証方法
 
@@ -438,15 +437,14 @@ path の skip で報告を埋める形が残る。
 - Static Analysis: 宣言に bypass の列挙が存在しないこと（決定22）
 - Static Analysis: environment の宣言で、管理者による保護の迂回が無効であること（決定4・22）
 - Static Analysis（make repo-settings-check）: 承認者が、`<env>-ops-apply` と `<env>-ops-approve` にだけ記号 `repository-owner` の1要素で在り、
-  承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定43）
+  承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定46）
 - 突合の検査（make repo-settings-drift）: 承認者の ID の集合がちょうど所有者1人で、自己レビューの防止が無効であること。ほかの environment に
-  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定43。Unit Test は scripts/repo-settings）
+  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定46。Unit Test は scripts/repo-settings）
 - Static Analysis: 決定23 が挙げる各設定と、code owner による review の要求が宣言に存在すること、および宣言の承認者数が1以上であること（決定21）
 - 宛先ごとの required check `deploy-source-check-<宛先>` で、その宛先の base の commit の宣言とコードを使い、デフォルトブランチが宣言された線のいずれかであること、head がデフォルトブランチから到達できること、merge の結果の木が head の木と一致することを検査する（決定31・35）。
-- `make required-check-lint` で、`sandbox-apply` を報告する job がちょうど1つあり、その workflow の `pull_request` が
-  `paths` を持たず、`branches` を置く場合は決定1 の宣言から生成した一覧であることを確かめる。判定 job が照合と両 root の
-  結果を直接受け、先行 job の失敗・取消し・skip の場合にも判定を実行する配線を検査する。判定器の単体テストで、
-  決定33 の2通りだけが成功することを確かめる（決定16・33）。
+- Unit Test（`scripts/promotion-order`）で、先行ごとに、先頭の merge commit の第2親と木の一致、apply の run がちょうど1つ、最新の attempt の完了、両 root の job が1つずつ成功を確かめ、1つの先行が成立すれば成功、どれも成立しないか読み切れなければ失敗することを確かめる。別の commit の run、未完了の attempt、job の欠落と重複、run の0件と2件以上、読み切れない頁、判定の間の先頭の移動と再実行、木は一致するが第2親でない先頭、片方の先行が読めず他方が成立する場合と成立しない場合を含める（決定43）。
+- `make repo-settings-check` で、先行を名指すのが prd のデプロイブランチだけで、名指すのが develop と staging のデプロイブランチであることを確かめる（決定43）。
+- `make required-check-lint` で、`deploy-source-check-prd` の job が `actions: read` を持ち、決定31 の検査の後に受付の入口を条件なしに起動することを確かめる（決定43）。
 - 宣言と workflow の整合検査で、各宛先の ruleset がその宛先の出所の検査と plan を直接 required とし、各 context を対応する宛先の job だけが報告することを確かめる。`make repo-settings-check` で、required の各 context が GitHub Actions の `integration_id` を持つことを確かめる（決定34・35）。
 - `scripts/promotion-lock` の Go のテストでは、偽の GitHub REST 応答を使い、通常と回復の受付、および直前の照合の成功と
   失敗を確かめる。判定中の先頭の更新、同じ commit の apply の再試行、取消後に残った古い成功、未完了の apply、対象の
@@ -470,6 +468,7 @@ path の skip で報告を埋める形が残る。
 - 昇格の Pull Request は、線の検証が終わるまで merge できない。
 - ruleset の適用は複数になり、適用と突合は ruleset ごとに行う。
 - gate の定義が壊れると、すべての Pull Request の merge が止まる（決定18）。
+- prd の昇格は、develop か staging の apply の完了を待つ。
 
 ## 見直し条件
 
@@ -481,3 +480,4 @@ path の skip で報告を埋める形が残る。
 - merge queue か workflows の規則が、このリポジトリで使えるようになった場合
 - 報告した workflow を区別できる `integration_id` の手段が得られた場合
 - 線の ruleset の gate が待つ plan の数が増え、待ちが長くなった場合
+- develop と staging のどちらの構成も prd と分かれ、先行の apply の成功が prd の apply の見込みを示さなくなったとき（決定43）

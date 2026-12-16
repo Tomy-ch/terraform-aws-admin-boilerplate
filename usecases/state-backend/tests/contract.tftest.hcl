@@ -100,20 +100,30 @@ run "outputs" {
   }
 
   assert {
-    condition     = module.plan_output.kms_key_arn == output.output_key_arn
-    error_message = "plan の出力の Bucket の既定の暗号化が出力の鍵を名指していません。"
+    condition     = module.plan_output.kms_key_arn == output.state_key_arn
+    error_message = "plan の出力の Bucket の既定の暗号化が state の鍵を名指していません。"
   }
 
   assert {
-    condition     = module.apply_output.kms_key_arn == output.output_key_arn
-    error_message = "apply の出力の Bucket の既定の暗号化が出力の鍵を名指していません。"
+    condition     = module.apply_output.kms_key_arn == output.state_key_arn
+    error_message = "apply の出力の Bucket の既定の暗号化が state の鍵を名指していません。"
   }
 }
 
-# 2つの出力の Bucket の暗号化は Key Policy の置き換えを待つ key_arn を、output_key_arn は待たない key_arn_for_iam を使う。
-# 2つは同じ値なので、module の出力を別の値に置き換えて、どちらがどこへ渡るかを見る。
+# key_arn と key_arn_for_iam は同じ鍵なら同値になるため、配線の取り違えを検出できるよう、2つの module の
+# 4つの出力に異なる ARN を与える（state-backend/ADR-0201 決定5）。
 run "output_key_arn_wiring" {
   command = plan
+
+  override_module {
+    target = module.kms
+    outputs = {
+      key_arn         = "arn:aws:kms:ap-northeast-1:123456789012:key/33333333-12ab-34cd-56ef-1234567890ab"
+      key_arn_for_iam = "arn:aws:kms:ap-northeast-1:123456789012:key/44444444-12ab-34cd-56ef-1234567890ab"
+      alias_name      = "alias/tabp-admin-tfstate"
+      key_policy      = "{}"
+    }
+  }
 
   override_module {
     target = module.output_kms
@@ -126,8 +136,8 @@ run "output_key_arn_wiring" {
   }
 
   assert {
-    condition     = module.plan_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/11111111-12ab-34cd-56ef-1234567890ab" && module.apply_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/11111111-12ab-34cd-56ef-1234567890ab"
-    error_message = "2つの出力の Bucket の暗号化が、Key Policy の置き換えを待つ出力の鍵の key_arn を使っていません。"
+    condition     = module.plan_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/33333333-12ab-34cd-56ef-1234567890ab" && module.apply_output.kms_key_arn == "arn:aws:kms:ap-northeast-1:123456789012:key/33333333-12ab-34cd-56ef-1234567890ab"
+    error_message = "2つの出力の Bucket の暗号化が、Key Policy の置き換えを待つ state の鍵の key_arn を使っていません。"
   }
 
   assert {
@@ -164,7 +174,7 @@ run "output_key_alias_name" {
   }
 }
 
-# 出力の鍵は、書き手の3つの role に state の鍵と同じ接頭辞の文を、読み手の permission set に2つの出力の Bucket の復号だけを許す（state-backend/ADR-0201 決定10）。
+# 切り替えの前に出力の鍵で暗号化した版を読み続けられるよう、Key Policy の文を固定する（state-backend/ADR-0201 決定5・10）。
 run "output_key_policy" {
   command = plan
 

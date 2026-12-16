@@ -12,8 +12,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zclconf/go-cty/cty"
 
 	"terraform-aws-boilerplate/scripts/lib/cientry"
 )
@@ -39,6 +42,12 @@ resource "aws_ssoadmin_permission_set" "this" {
 	identity_state_key = "identity/terraform.tfstate"
 }
 
+module "kms" {
+	source = "../../modules/kms"
+
+	name = local.state_name
+}
+
 module "output_kms" {
 	source = "../../modules/kms"
 
@@ -62,7 +71,7 @@ module "output_kms" {
 	orStateKey  = "identity/terraform.tfstate"
 	orReadOnly  = "tabp-ro"
 	orOrgAdmin  = "tabp-oa-temp"
-	orDescribe  = "kms describe-key --key-id alias/tabp-dev-tfoutput"
+	orDescribe  = "kms describe-key --key-id alias/tabp-dev-tfstate"
 	orCallerSTS = "sts get-caller-identity"
 )
 
@@ -213,14 +222,14 @@ func Test_checkOutputRead(t *testing.T) {
 		require.NoError(t, checkOutputRead(orOptions(f, orReadOnly), testClient(f), &out))
 		assert.Equal(t, []string{
 			"# env dev のアカウントの、plan と apply の出力の全文を読める主体と読めない主体の確認",
-			"✅ 出力の鍵が Enabled で在る",
+			"✅ state の鍵が Enabled で在る",
 			"✅ plan の identity root の全文（pr/）: object が在る（無ければ、その入口の run を待ってやり直す）",
 			"✅ plan の identity root の全文（pr/）: 読み手（tabp-terraform-plan）が最新の全文を取り出せる",
-			"✅ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され、空でなく、SHA-256 を持つ",
+			"✅ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され、空でなく、SHA-256 を持つ",
 			"✅ plan の identity root の全文（pr/）: tabp-read-only は AccessDenied で読めない",
 			"✅ apply の workload root の全文（apply/）: object が在る（無ければ、その入口の run を待ってやり直す）",
 			"✅ apply の workload root の全文（apply/）: 読み手（tabp-terraform-plan）が最新の全文を取り出せる",
-			"✅ apply の workload root の全文（apply/）: 取り出した全文が出力の鍵で暗号化され、空でなく、SHA-256 を持つ",
+			"✅ apply の workload root の全文（apply/）: 取り出した全文が state の鍵で暗号化され、空でなく、SHA-256 を持つ",
 			"✅ apply の workload root の全文（apply/）: tabp-read-only は AccessDenied で読めない",
 			"✅ identity root の state が在る",
 			"✅ identity root の state: 読み手（tabp-terraform-plan）は AccessDenied で読めない",
@@ -257,43 +266,43 @@ func Test_checkOutputRead(t *testing.T) {
 		},
 		"別の鍵で暗号化されていれば NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN+"-other", orChecksum(), "10")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"SSE-S3 なら NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("AES256", orKeyARN, orChecksum(), "10")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"SHA-256 が無ければ NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN, "", "10")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"SHA-256 が33バイトなら NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 33)), "10")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"SHA-256 が Base64 でなければ NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN, orChecksum()+"!", "10")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"ContentLength が無ければ NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): ok(`{"ServerSideEncryption":"aws:kms","SSEKMSKeyId":"` + orKeyARN + `","ChecksumSHA256":"` + orChecksum() + `"}`)},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"ContentLength が null なら NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN, orChecksum(), "null")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"ContentLength が負なら NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN, orChecksum(), "-1")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"SHA-256 が32バイトでなければ NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN, base64.StdEncoding.EncodeToString(bytes.Repeat([]byte{7}, 31)), "10")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"全文が空なら NG": {
 			map[string]awsResult{orGet(orPlan, orPlanKey): orObject("aws:kms", orKeyARN, orChecksum(), "0")},
-			"❌ plan の identity root の全文（pr/）: 取り出した全文が出力の鍵で暗号化され", "",
+			"❌ plan の identity root の全文（pr/）: 取り出した全文が state の鍵で暗号化され", "",
 		},
 		"read-only が読めてしまえば NG": {
 			map[string]awsResult{orGet(orApply, orApplyKey) + " --profile " + orReadOnly: orObject("aws:kms", orKeyARN, orChecksum(), "20")},
@@ -311,9 +320,9 @@ func Test_checkOutputRead(t *testing.T) {
 			map[string]awsResult{orGet(orState, orStateKey): ok(`{"ContentLength":1}`)},
 			"❌ identity root の state: 読み手（tabp-terraform-plan）は AccessDenied で読めない", "",
 		},
-		"出力の鍵が Enabled でなければ NG で、Bucket を読まない": {
+		"state の鍵が Enabled でなければ NG で、Bucket を読まない": {
 			map[string]awsResult{orDescribe: ok(`{"KeyMetadata":{"Arn":"` + orKeyARN + `","Enabled":false}}`)},
-			"❌ 出力の鍵が Enabled で在る", orList(orPlan, "pr/"),
+			"❌ state の鍵が Enabled で在る", orList(orPlan, "pr/"),
 		},
 	}
 
@@ -421,16 +430,16 @@ func Test_checkOutputRead(t *testing.T) {
 		key := "apply/400-1-admin-identity.txt"
 
 		f := newFakeAWS(t, map[string]awsResult{
-			orCallerSTS:                                           ok(`{"Account":"` + orAccount + `","Arn":"` + orSSO("tabp-terraform-plan") + `"}`),
-			orCallerSTS + " --profile " + orOrgAdmin:              ok(`{"Account":"` + orAccount + `","Arn":"` + orSSO("tabp-organization-admin") + `"}`),
-			orCallerSTS + " --profile " + orReadOnly:              ok(`{"Account":"` + orAccount + `","Arn":"` + orSSO("tabp-read-only") + `"}`),
-			"kms describe-key --key-id alias/tabp-admin-tfoutput": ok(`{"KeyMetadata":{"Arn":"` + orKeyARN + `","Enabled":true}}`),
-			orList(bucket, "apply/"):                              orListing(key, "2026-12-07T00:00:00+00:00"),
-			orGet(bucket, key):                                    orObject("aws:kms", orKeyARN, orChecksum(), "10"),
-			orGet(bucket, key) + " --profile " + orOrgAdmin:       orObject("aws:kms", orKeyARN, orChecksum(), "10"),
-			orGet(bucket, key) + " --profile " + orReadOnly:       orDenied(t),
-			orList(state, orStateKey):                             orListing(orStateKey, "2026-12-07T02:00:00+00:00"),
-			orGet(state, orStateKey):                              orDenied(t),
+			orCallerSTS:                                          ok(`{"Account":"` + orAccount + `","Arn":"` + orSSO("tabp-terraform-plan") + `"}`),
+			orCallerSTS + " --profile " + orOrgAdmin:             ok(`{"Account":"` + orAccount + `","Arn":"` + orSSO("tabp-organization-admin") + `"}`),
+			orCallerSTS + " --profile " + orReadOnly:             ok(`{"Account":"` + orAccount + `","Arn":"` + orSSO("tabp-read-only") + `"}`),
+			"kms describe-key --key-id alias/tabp-admin-tfstate": ok(`{"KeyMetadata":{"Arn":"` + orKeyARN + `","Enabled":true}}`),
+			orList(bucket, "apply/"):                             orListing(key, "2026-12-07T00:00:00+00:00"),
+			orGet(bucket, key):                                   orObject("aws:kms", orKeyARN, orChecksum(), "10"),
+			orGet(bucket, key) + " --profile " + orOrgAdmin:      orObject("aws:kms", orKeyARN, orChecksum(), "10"),
+			orGet(bucket, key) + " --profile " + orReadOnly:      orDenied(t),
+			orList(state, orStateKey):                            orListing(orStateKey, "2026-12-07T02:00:00+00:00"),
+			orGet(state, orStateKey):                             orDenied(t),
 		})
 		o := orOptions(f, orReadOnly, orOrgAdmin)
 		o.env = "admin"
@@ -892,7 +901,7 @@ func Test_readOutputReadDecl(t *testing.T) {
 		assert.Equal(t, "tabp-terraform-plan", got.reader)
 		assert.Equal(t, "tabp-read-only", got.readOnly)
 		assert.Equal(t, "tabp-organization-admin", got.orgAdmin)
-		assert.Equal(t, "alias/tabp-dev-tfoutput", got.keyAlias)
+		assert.Equal(t, "alias/tabp-dev-tfstate", got.keyAlias)
 		assert.Equal(t, "identity/terraform.tfstate", got.stateKey)
 		assert.Len(t, got.targets, 2)
 	})
@@ -902,7 +911,7 @@ func Test_readOutputReadDecl(t *testing.T) {
 
 		got, err := read("dev", func(m map[string]string) {
 			m["env/dev/identity/main.tf"] = strings.Replace(m["env/dev/identity/main.tf"], "../../../usecases/state-backend", "../../shared/backend", 1)
-			m["env/shared/backend/main.tf"] = strings.Replace(orBackendTF, "tfoutput", "moved", 1)
+			m["env/shared/backend/main.tf"] = strings.Replace(orBackendTF, "-tfstate", "-moved", 1)
 			delete(m, "usecases/state-backend/main.tf")
 		})
 		require.NoError(t, err)
@@ -963,13 +972,22 @@ func Test_readOutputReadDecl(t *testing.T) {
 			m[root] = strings.Replace(m[root], `source = "../../../usecases/state-backend"`, "", 1)
 		}, errDeclShape},
 		"鍵の name が無い": {"dev", func(m map[string]string) {
-			m[backend] = strings.Replace(orBackendTF, `name = "${var.project}-${var.env}-tfoutput"`, "", 1)
+			m[backend] = strings.Replace(orBackendTF, "name = local.state_name", "", 1)
 		}, errDeclShape},
 		"鍵の name が数": {"dev", func(m map[string]string) {
-			m[backend] = strings.Replace(orBackendTF, `"${var.project}-${var.env}-tfoutput"`, "1", 1)
+			m[backend] = strings.Replace(orBackendTF, "name = local.state_name", "name = 1", 1)
 		}, errDeclShape},
-		"鍵の name が空の文字列": {"dev", func(m map[string]string) {
-			m[backend] = strings.Replace(orBackendTF, `"${var.project}-${var.env}-tfoutput"`, `""`, 1)
+		"鍵の name の local が空の文字列": {"dev", func(m map[string]string) {
+			m[backend] = strings.Replace(orBackendTF, `"${var.project}-${var.env}-tfstate"`, `""`, 1)
+		}, errDeclShape},
+		"鍵の name の local が無い": {"dev", func(m map[string]string) {
+			m[backend] = strings.Replace(orBackendTF, "name = local.state_name", "name = local.missing", 1)
+		}, errDeclShape},
+		"鍵の name が local の属性の参照": {"dev", func(m map[string]string) {
+			m[backend] = strings.Replace(orBackendTF, "name = local.state_name", "name = local.state_name.x", 1)
+		}, errDeclShape},
+		"鍵の module が出力の鍵だけ": {"dev", func(m map[string]string) {
+			m[backend] = strings.Replace(orBackendTF, `module "kms"`, `module "state_kms"`, 1)
 		}, errDeclShape},
 		"state-backend が無い": {"dev", func(m map[string]string) { delete(m, backend) }, errHCL},
 		"state の key が無い": {"dev", func(m map[string]string) {
@@ -977,7 +995,7 @@ func Test_readOutputReadDecl(t *testing.T) {
 		}, errDeclShape},
 		"鍵の module が無い": {"dev", func(m map[string]string) { m[backend] = cutBefore(orBackendTF, "module ") }, errDeclShape},
 		"鍵の name が別の値に依る": {"dev", func(m map[string]string) {
-			m[backend] = strings.Replace(orBackendTF, "${var.env}-tfoutput", "${local.x}-tfoutput", 1)
+			m[backend] = strings.Replace(orBackendTF, "${var.env}-tfstate", "${local.x}-tfstate", 1)
 		}, errDeclShape},
 		"その env の入口が ci.mk に無い": {"dev", func(m map[string]string) {
 			m[cientry.Makefile] = orCIDefines + orCIEntry("apply", "stg", "identity", "apply-identity")
@@ -1435,5 +1453,60 @@ func Test_run_outputReadCheck(t *testing.T) {
 		assert.Equal(t, []string{orCallerSTS, orCallerSTS + " --profile other", orCallerSTS + " --profile " + orReadOnly}, f.joined()[:3])
 		assert.Contains(t, f.joined(), orGet(orApply, orApplyKey)+" --profile other")
 		assert.Contains(t, f.joined(), orGet(orApply, orApplyKey)+" --profile "+orReadOnly)
+	})
+}
+
+func Test_localTarget(t *testing.T) {
+	t.Parallel()
+
+	body := func(t *testing.T, src string) *hclsyntax.Body {
+		t.Helper()
+		f, diags := hclsyntax.ParseConfig([]byte(src), "main.tf", hcl.Pos{Line: 1, Column: 1})
+		require.False(t, diags.HasErrors())
+		return f.Body.(*hclsyntax.Body)
+	}
+	expr := func(t *testing.T, src string) hclsyntax.Expression {
+		t.Helper()
+		e, diags := hclsyntax.ParseExpression([]byte(src), "x.tf", hcl.Pos{Line: 1, Column: 1})
+		require.False(t, diags.HasErrors())
+		return e
+	}
+	b := body(t, "locals {\n  n = \"a-${var.env}\"\n}\n")
+
+	t.Run("local.<名前> なら、その local の式を返す", func(t *testing.T) {
+		t.Parallel()
+		got, err := localTarget(b, expr(t, "local.n"))
+		require.NoError(t, err)
+		v, diags := got.Value(&hcl.EvalContext{Variables: map[string]cty.Value{"var": cty.ObjectVal(map[string]cty.Value{"env": cty.StringVal("dev")})}})
+		require.False(t, diags.HasErrors())
+		assert.Equal(t, "a-dev", v.AsString())
+	})
+
+	t.Run("local でない式は、そのまま返す", func(t *testing.T) {
+		t.Parallel()
+		e := expr(t, `"x-${var.env}"`)
+		got, err := localTarget(b, e)
+		require.NoError(t, err)
+		assert.Same(t, e, got)
+		v := expr(t, "var.env")
+		got, err = localTarget(b, v)
+		require.NoError(t, err)
+		assert.Same(t, v, got)
+	})
+
+	t.Run("local が無いか2つ、local の属性か要素の参照なら errDeclShape", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			body *hclsyntax.Body
+			expr string
+		}{
+			{b, "local.missing"},
+			{body(t, "locals {\n  n = \"a\"\n}\nlocals {\n  n = \"b\"\n}\n"), "local.n"},
+			{b, "local.n.x"},
+			{b, "local.n[0]"},
+		} {
+			_, err := localTarget(tc.body, expr(t, tc.expr))
+			require.ErrorIs(t, err, errDeclShape, tc.expr)
+		}
 	})
 }

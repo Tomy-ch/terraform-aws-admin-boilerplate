@@ -47,7 +47,7 @@ func retention(s *replica.Stage) error {
 
 	for _, b := range []struct{ name, what string }{{vault, "保管庫への"}, {landing, "受けの Bucket への"}} {
 		if err := s.Report.ExpectDenied(aws, b.what+" TLS でない（http の endpoint の）list-objects-v2 の要求", replica.ResourceDeny,
-			replica.S3Args("list-objects-v2", b.name, region, "--max-keys", "1", "--endpoint-url", "http://s3."+region+".amazonaws.com")...); err != nil {
+			replica.S3Args("list-objects-v2", b.name, region, "--max-keys", "1", "--endpoint-url", replica.PlainHTTPS3Endpoint(region))...); err != nil {
 			return err
 		}
 

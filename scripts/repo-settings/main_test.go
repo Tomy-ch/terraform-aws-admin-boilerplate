@@ -615,10 +615,30 @@ func Test_applyOrCheck(t *testing.T) {
 			require.ErrorIs(t, applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{}), errSetDrift)
 		})
 
-		t.Run("check は deploy-* の ruleset から sandbox への apply が欠ければ報せる", func(t *testing.T) {
+		// 生成し直す前の形そのもの（sandbox-apply を line-gate の前に置いた required）を戻す。
+		t.Run("旧生成形どおりの sandbox-apply が残る deploy-admin.json を drift として報せる", func(t *testing.T) {
 			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.RulesetsDir+"/deploy-admin.json", "\"context\": \"sandbox-apply\"", "\"context\": \"other\"")
-			require.ErrorIs(t, applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{}), errRulesetDrift)
+			old := "          {\n            \"context\": \"sandbox-apply\",\n            \"integration_id\": 15368\n          },\n          {\n            \"context\": \"line-gate\","
+			tree := sandboxfixture.New().Replace(t, sandboxfixture.RulesetsDir+"/deploy-admin.json", "          {\n            \"context\": \"line-gate\",", old)
+			err := applyOrCheck(sandboxfixture.Write(t, tree), true, &bytes.Buffer{})
+			require.ErrorIs(t, err, errRulesetDrift)
+			assert.ErrorContains(t, err, "deploy-admin.json")
+		})
+
+		t.Run("validation が指す sandbox の identity root があっても deploy ruleset に sandbox-apply を生成しない", func(t *testing.T) {
+			t.Parallel()
+			root := sandboxfixture.Write(t, sandboxfixture.New())
+			got, err := readDeclarations(root)
+			require.NoError(t, err)
+			var deploy []byte
+			for _, r := range got.rulesets {
+				if strings.HasSuffix(r.spec.path, "/deploy-admin.json") {
+					deploy = r.rendered
+				}
+			}
+			require.NotNil(t, deploy)
+			assert.Contains(t, string(deploy), "\"context\": \"line-gate\"")
+			assert.NotContains(t, string(deploy), requiredchecks.SandboxContext)
 		})
 
 		t.Run("検証の器の root が無ければ、deploy-* に sandbox への apply を生成しない", func(t *testing.T) {

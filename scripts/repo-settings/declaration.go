@@ -20,7 +20,7 @@ type environment struct {
 	DeployFrom string `json:"deploy_from"`
 	// CanAdminsBypass は省略を許さないためにポインタで受ける。
 	CanAdminsBypass *bool `json:"can_admins_bypass"`
-	// Reviewers は承認者（ADR-0603 決定43）。省略と空の一覧を分けるためにポインタで受ける。値は記号
+	// Reviewers は承認者（ADR-0603 決定46）。省略と空の一覧を分けるためにポインタで受ける。値は記号
 	// [reviewerRepositoryOwner] だけで、適用と突合がリポジトリの所有者の ID に解く。
 	Reviewers *[]string `json:"reviewers"`
 }

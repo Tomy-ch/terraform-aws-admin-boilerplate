@@ -297,6 +297,9 @@ jobs = ["terraform-test-sandbox.yaml:test-sandbox-security-tooling"]
 [root."usecases/ops-notification/tests/integration/replica"]
 jobs = ["terraform-test-sandbox.yaml:test-sandbox-ops-notification"]
 
+[root."usecases/ops-ledger/tests/integration/replica"]
+jobs = ["terraform-test-sandbox.yaml:test-sandbox-ops-ledger"]
+
 # resource / data source の型が呼ぶ宛先。名前の形と当たり方は scripts/README.md の egress/ の行（make egress-check が拒む）。
 # API を呼ばない型は、型名そのもので hosts を空にする。
 [type.aws_chatbot_]
@@ -1171,6 +1174,17 @@ extra = [
   "logs.ap-northeast-1.amazonaws.com",
   "monitoring.ap-northeast-1.amazonaws.com",
   "cloudtrail.ap-northeast-1.amazonaws.com",
+]
+
+# ops-ledger の複製は、S3・KMS のほかに CloudWatch Logs（Log Group と配送）を作る。検証の中身
+# （scripts/replica-probe-ops-ledger）の http の要求の宛先は、aws-state が許す S3 の endpoint。
+[job."terraform-test-sandbox.yaml:test-sandbox-ops-ledger"]
+classes = ["terraform", "aws-state"]
+extra = [
+  "kms.ap-northeast-1.amazonaws.com",
+  "*.s3-control.ap-northeast-1.amazonaws.com",
+  "logs.ap-northeast-1.amazonaws.com",
+  "monitoring.ap-northeast-1.amazonaws.com",
 ]
 
 # 検証の fixture の state は local なので、S3 の宛先を許す aws-state は持たせない。

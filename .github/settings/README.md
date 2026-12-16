@@ -50,7 +50,7 @@
 
 - デプロイブランチへ入る Pull Request は、デフォルトブランチがその `from` の線のどれかであり、head の commit がデフォルトブランチから到達でき、merge の結果の木が head の木と一致するときだけ merge できます（ADR-0603 決定31）。これを見るのが required の `deploy-source-check-<env>` です（[`.github/workflows/README.md`](../workflows/README.md) の「apply の job」）。
 - `env` を持つ要素は、`env/` の root が `deployment-identity` へ渡す `env` とちょうど対応します。`env` ごとにデプロイブランチが1つ在り、`env` を持つ要素がどれも `deployment-identity` の `env` を指すことを `repo-settings-check` が見ます。例外は `validation.env` が名指す env だけで、デプロイブランチを持たず、env を持つデプロイブランチへ線から入る Pull Request の時点でその head の木を当てます（[`.github/workflows/README.md`](../workflows/README.md) の「sandbox の apply の job」）。例外はデプロイブランチが無いことからは決めず、名指しの無い env にデプロイブランチが無ければ落ちます。
-- `validation.env` の env の root（`env/<env>/identity/` の `.tf`）が在るとき、env を持つデプロイブランチの ruleset に context `sandbox-apply` を生成し、その env の environment の宣言を求めます（「rulesets/」「environments.json」）。root が無い間は、管理アカウントの root がその env の `deployment-identity` を呼んでいても（立ち上げの間）、何も生成せず、何も要求せず、その env の environment を宣言すると落ちます。
+- `validation.env` の env の root（`env/<env>/identity/` の `.tf`）が在るとき、その env の environment の宣言を求めます（「environments.json」）。sandbox への apply の context `sandbox-apply` は、どの ruleset の required にも生成しません（ほかの宛先の受付の条件に数えない。ADR-0603 決定35）。root が無い間は、管理アカウントの root がその env の `deployment-identity` を呼んでいても（立ち上げの間）、何も要求せず、その env の environment を宣言すると落ちます。
 - `branch` の重複、`env` の重複、`lines` に無いか重複する `from`、`env` を持つ要素の空の `from`、`env` を持たない要素の `from`、`lines` の役割の欠けと役割どうしの接頭辞の重複、`v<major>.<minor>.<patch>` でない `line_version`、`release_base` が0件か2件以上であることは、`repo-settings-check` が落とします。
 
 読み手は次のとおりです。いずれも同じ読み手（`scripts/lib/branchdecl`）を通ります。
@@ -68,7 +68,7 @@
 | `name` | environment の名前。`<env>-<role>`（role は `scripts/lib/cientry` の登録簿の role）は `usecases/deployment-identity` の role の信頼条件が名指す名前の写し。`env/` の root が `deployment-identity` へ渡す `env` ごとに、その `env` を対象とする種別の role（種別が対象の env を限るなら、その env だけ）の名前が揃い、どの `env` にも当たらないか、その `env` に作らない role の `<env>-<role>` の名前が無いことを `repo-settings-check` が見る（ADR-0501 決定5 の但し書き、deployment-identity/ADR-0001 決定1）。`validation.env` の env は、その root が在るときだけ数える（「branches.json」）。登録簿の role と `deployment-identity` が作る role の過不足の無い一致は `lib/cientry` のテストが見る |
 | `deploy_from` | `protected`（保護対象のブランチだけ。use case を対象とする種別の role の名前は、これだけを受けます）、`protected-and-pull-requests`（同 + Pull Request の ref `refs/pull/*/merge`）、`deploy-branch`（名前の env のデプロイブランチ1つだけ。`deployment-identity` の `<env>-<role>` の名前にだけ使えます）、`pull-requests`（Pull Request の ref `refs/pull/*/merge` だけ。`branches.json` の `validation.env` の env の、`push` で起動する種別の role の名前にだけ使えます）、`deploy-env-branches`（env を持つデプロイブランチだけ。`validation.env` の env の lock の解除の role と ops-migrate の role の名前にだけ使えます）、`any`（deployment branch policy を持たない） |
 | `can_admins_bypass` | 管理者による保護の迂回。`false` だけを受けます（ADR-0602 決定14） |
-| `reviewers` | 承認者（ADR-0603 決定43）。記号 `"repository-owner"` の1要素の一覧 `["repository-owner"]` だけを受けます。ops-migrate の apply の environment `<env>-ops-apply` と承認の environment `<env>-ops-approve` には必須で、ほかの environment は空の一覧も含めて持てません |
+| `reviewers` | 承認者（ADR-0603 決定46）。記号 `"repository-owner"` の1要素の一覧 `["repository-owner"]` だけを受けます。ops-migrate の apply の environment `<env>-ops-apply` と承認の environment `<env>-ops-approve` には必須で、ほかの environment は空の一覧も含めて持てません |
 
 - パターンはこのファイルに書きません。`deploy_from` の種類から、`branches.json` を都度展開します。environment のパターンの `*` は `/` に当たらないので、`lines` は1階層（`release/*`）だけを許します。ruleset が保護する集合より狭く、許可の側は狭い方へ倒れます。
 - 名前の接尾辞の role が `deploy_from` を決めます。登録簿で `pull_request` で起動する種別の role の名前は `protected-and-pull-requests` だけ、ほかの role の名前は `deploy-branch` だけを受け、`repo-settings-check` が見ます（ADR-0602 決定14）。`pull_request` で起動しない種別の environment は、保護パターンに当たる新しいブランチからは使えません。
@@ -93,7 +93,7 @@
 | --- | --- | --- | --- |
 | `common.json` | 人。include の区間だけを `make repo-settings-apply` が生成する | 保護対象の全集合 | `deletion`・`non_fast_forward`・`pull_request`・`code_quality` |
 | `lines.json` | 人。include の区間だけを生成する | `env` を持たないデプロイブランチと各線（ADR-0603 決定36） | `required_status_checks`（`gate`） |
-| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`branches.json` の `validation.env` の env の root が在るときの `sandbox-apply`、`line-gate` の順） |
+| `deploy-<branch>.json` | ファイル全体を、`branches.json` と `checks.json` から生成する | `env` を持つデプロイブランチ1つ | `required_status_checks`（`deploy-source-check-<env>`、`checks.json` でその env を `plan_env` に持つ検査の `contexts`、`line-gate` の順） |
 
 生成する区間と `deploy-<branch>.json` を手で書き換えると `repo-settings-check` が落ちます。それ以外の値は手で書きます。`repo-settings-check` はあわせて次を落とします。
 
