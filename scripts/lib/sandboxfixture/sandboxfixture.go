@@ -1,4 +1,4 @@
-// Package sandboxfixture は、sandbox の apply の経路（ADR-0601 決定3・4、ADR-0602 決定14、ADR-0603 決定33）の読み手
+// Package sandboxfixture は、sandbox の apply の経路（ADR-0601 決定3・4、ADR-0602 決定14）の読み手
 // —— repo-settings・oidc-job-lint・required-check-lint —— のテストが共有する木を持ち、テストの一時ディレクトリへ
 // 書きます。3つの読み手がそれぞれ自分の fixture で緑でも、3つを同時に満たす workflow が書けることは示せないので、
 // 同じ木を読ませる。
@@ -286,10 +286,6 @@ updates:
         "required_status_checks": [
           {
             "context": "deploy-source-check-admin",
-            "integration_id": 15368
-          },
-          {
-            "context": "sandbox-apply",
             "integration_id": 15368
           },
           {
