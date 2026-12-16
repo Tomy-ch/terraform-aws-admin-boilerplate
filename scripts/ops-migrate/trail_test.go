@@ -79,7 +79,7 @@ func appliedIn(t *testing.T, regions string) *world {
 }
 
 func verifyFlagsOf(w *world) verifyFlags {
-	return verifyFlags{commonFlags: w.common(verifyRole), Lag: 15 * time.Minute, LedgerKeyARN: ledgerKey}
+	return verifyFlags{commonFlags: w.common(verifyRole), ManifestKey: testManifestKey, Lag: 15 * time.Minute, LedgerKeyARN: ledgerKey}
 }
 
 func Test_runVerify(t *testing.T) {
@@ -221,7 +221,7 @@ func Test_runVerify(t *testing.T) {
 
 		w := applied(t)
 		w.trail.pages[applyKey][1] = append(w.trail.pages[applyKey][1],
-			s3KMSEvent("direct", applyKey, "Decrypt", "", ledgerKey, "arn:aws:s3:::"+testBucket+"/sandbox/e-1/manifest.json"))
+			s3KMSEvent("direct", applyKey, "Decrypt", "", ledgerKey, "arn:aws:s3:::"+testBucket+"/"+testManifestKey))
 		out, err := run(w, verifyFlagsOf(w))
 		require.ErrorIs(t, err, errVerifyFindings)
 		assert.Contains(t, out, "承認行の無い要求=1")
@@ -356,7 +356,7 @@ func Test_runVerify(t *testing.T) {
 		m.Lines = nil
 		body, err := encodeManifest(m)
 		require.NoError(t, err)
-		w.ledger.objects = []fakeObject{{key: "sandbox/e-1/manifest.json", version: "v1", body: body}}
+		w.ledger.objects = []fakeObject{{key: testManifestKey, version: "v1", body: body}}
 		w.trail.pages[planKey] = [][]cttypes.Event{{
 			ctEvent("p1", planKey, testNow, "kms.amazonaws.com", "DescribeKey", "rp1", map[string]any{"keyId": "k1"}),
 		}}
@@ -825,7 +825,7 @@ func Test_lowerCamel(t *testing.T) {
 func Test_verifyFlags_validate(t *testing.T) {
 	t.Parallel()
 
-	ok := verifyFlags{Lag: time.Minute, LedgerKeyARN: ledgerKey}
+	ok := verifyFlags{commonFlags: commonFlags{Env: "sandbox", ExecutionID: testExecution}, ManifestKey: testManifestKey, Lag: time.Minute, LedgerKeyARN: ledgerKey}
 	t.Run("形の合う値は通る", func(t *testing.T) {
 		t.Parallel()
 
@@ -833,8 +833,12 @@ func Test_verifyFlags_validate(t *testing.T) {
 	})
 
 	for name, mutate := range map[string]func(*verifyFlags){
-		"負の猶予":       func(f *verifyFlags) { f.Lag = -time.Nanosecond },
-		"鍵の ARN でない": func(f *verifyFlags) { f.LedgerKeyARN = "alias/x" },
+		"負の猶予":                      func(f *verifyFlags) { f.Lag = -time.Nanosecond },
+		"鍵の ARN でない":                func(f *verifyFlags) { f.LedgerKeyARN = "alias/x" },
+		"manifest の key が無い":        func(f *verifyFlags) { f.ManifestKey = "" },
+		"manifest の key が別の実行 ID":   func(f *verifyFlags) { f.ManifestKey = "sandbox/AROAX:e-2/manifest.json" },
+		"manifest の key が別の env":    func(f *verifyFlags) { f.ManifestKey = "dev/AROAX:" + testExecution + "/manifest.json" },
+		"manifest の key が実行 ID の直下": func(f *verifyFlags) { f.ManifestKey = "sandbox/" + testExecution + "/manifest.json" },
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()
@@ -857,7 +861,7 @@ func Test_openAudit(t *testing.T) {
 		require.NoError(t, err)
 		assert.Len(t, a.hist, 1)
 		assert.Equal(t, []string{testRegion}, a.regions)
-		assert.Equal(t, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", KeyARN: ledgerKey}, a.scope)
+		assert.Equal(t, ledgerScope{Prefix: "arn:aws:s3:::" + testBucket + "/sandbox/e-1/", Manifest: "arn:aws:s3:::" + testBucket + "/" + testManifestKey, KeyARN: ledgerKey}, a.scope)
 	})
 
 	t.Run("制御ファイルが manifest と違えば errMismatch", func(t *testing.T) {
@@ -881,8 +885,19 @@ func Test_readAuditManifest(t *testing.T) {
 		m, body, version, err := readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, verifyFlagsOf(w))
 		require.NoError(t, err)
 		assert.Len(t, m.Lines, 2)
-		assert.Equal(t, w.ledger.body(t, "sandbox/e-1/manifest.json"), body)
+		assert.Equal(t, w.ledger.body(t, testManifestKey), body)
 		assert.Equal(t, "v1", version)
+	})
+
+	t.Run("-manifest-key の key に manifest が無ければ、ほかの key を読まずに errRecordMissing", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		f := verifyFlagsOf(w)
+		f.ManifestKey = "sandbox/AROAOTHER:" + testExecution + "/manifest.json"
+		_, _, _, err := readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, f)
+		require.ErrorIs(t, err, errRecordMissing)
 	})
 
 	t.Run("別の実行 ID の manifest は errMismatch", func(t *testing.T) {
@@ -892,6 +907,20 @@ func Test_readAuditManifest(t *testing.T) {
 		w.plan(t)
 		m := w.manifest(t)
 		m.ExecutionID = "e-9"
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		_, _, _, err = readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errMismatch)
+	})
+
+	t.Run("manifest の plan の session の role の ID が key と違えば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		m := w.manifest(t)
+		m.PlanSession.AssumedRoleID = "AROAOTHER:" + testExecution
 		body, err := encodeManifest(m)
 		require.NoError(t, err)
 		w.ledger.objects[0].body = body
@@ -1066,7 +1095,7 @@ func Test_lineSent(t *testing.T) {
 func Test_ledgerOwn(t *testing.T) {
 	t.Parallel()
 
-	scope := ledgerScope{Prefix: "arn:aws:s3:::b/sandbox/e-1/", KeyARN: ledgerKey}
+	scope := ledgerScope{Prefix: "arn:aws:s3:::b/sandbox/e-1/", Manifest: "arn:aws:s3:::b/sandbox/AROAX:e-1/manifest.json", KeyARN: ledgerKey}
 	rec := func(name, invokedBy, keyID, object string) cloudTrailRecord {
 		var r cloudTrailRecord
 		r.EventSource, r.EventName, r.UserIdentity.InvokedBy = "kms.amazonaws.com", name, invokedBy
@@ -1078,11 +1107,14 @@ func Test_ledgerOwn(t *testing.T) {
 		r    cloudTrailRecord
 		want bool
 	}{
-		"S3 が呼んだ証跡の鍵の Decrypt": {rec("Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), true},
-		"S3 を経ない":              {rec("Decrypt", "", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), false},
-		"ほかの鍵":                 {rec("Decrypt", "s3.amazonaws.com", "other", "arn:aws:s3:::b/sandbox/e-1/x"), false},
-		"ほかの実行の object":        {rec("Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-2/x"), false},
-		"ほかの操作":                {rec("Encrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), false},
+		"S3 が呼んだ証跡の鍵の Decrypt":             {rec("Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), true},
+		"S3 を経ない":                          {rec("Decrypt", "", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), false},
+		"ほかの鍵":                             {rec("Decrypt", "s3.amazonaws.com", "other", "arn:aws:s3:::b/sandbox/e-1/x"), false},
+		"ほかの実行の object":                    {rec("Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-2/x"), false},
+		"ほかの操作":                            {rec("Encrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/e-1/x"), false},
+		"この実行の manifest の GenerateDataKey": {rec("GenerateDataKey", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/AROAX:e-1/manifest.json"), true},
+		"ほかの role の ID の manifest":         {rec("GenerateDataKey", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/AROAY:e-1/manifest.json"), false},
+		"manifest の key の下の object":        {rec("Decrypt", "s3.amazonaws.com", ledgerKey, "arn:aws:s3:::b/sandbox/AROAX:e-1/manifest.json/x"), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()

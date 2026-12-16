@@ -309,7 +309,7 @@ func Test_nextMatch(t *testing.T) {
 func Test_isApplySuffix(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]bool{"-apply": true, "-apply-identity": true, "-plan": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "": false}
+	want := map[string]bool{"-apply": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-apply-identity": true, "-plan": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "": false}
 	for suffix, w := range want {
 		t.Run(suffix, func(t *testing.T) {
 			t.Parallel()
@@ -328,7 +328,7 @@ func Test_isApplySuffix(t *testing.T) {
 func Test_isUnlockSuffix(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]bool{"-unlock-identity": true, "-unlock": true, "-plan": false, "-apply": false, "-apply-identity": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "": false}
+	want := map[string]bool{"-unlock-identity": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-unlock": true, "-plan": false, "-apply": false, "-apply-identity": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "": false}
 	for suffix, w := range want {
 		t.Run(suffix, func(t *testing.T) {
 			t.Parallel()
@@ -347,7 +347,7 @@ func Test_isUnlockSuffix(t *testing.T) {
 func Test_isPullRequestSuffix(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]bool{"-plan": true, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false}
+	want := map[string]bool{"-plan": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false}
 	for suffix, w := range want {
 		t.Run(suffix, func(t *testing.T) {
 			t.Parallel()
@@ -366,7 +366,7 @@ func Test_isPullRequestSuffix(t *testing.T) {
 func Test_isUsecaseSuffix(t *testing.T) {
 	t.Parallel()
 
-	want := map[string]bool{"-integration": true, "-integration-config": true, "-cleanup": true, "-config": false, "integration-config": false, "-plan": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-other": false, "-": false, "": false}
+	want := map[string]bool{"-integration": true, "-ops-plan": false, "-ops-apply": false, "-ops-verify": false, "-integration-config": true, "-cleanup": true, "-config": false, "integration-config": false, "-plan": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-other": false, "-": false, "": false}
 	for suffix, w := range want {
 		t.Run(suffix, func(t *testing.T) {
 			t.Parallel()
@@ -382,11 +382,30 @@ func Test_isUsecaseSuffix(t *testing.T) {
 	})
 }
 
+func Test_isEnvRoleSuffix(t *testing.T) {
+	t.Parallel()
+
+	want := map[string]bool{"-ops-plan": true, "-ops-apply": true, "-ops-verify": true, "-ops": false, "ops-plan": false, "-plan": false, "-apply": false, "-apply-identity": false, "-unlock-identity": false, "-unlock": false, "-integration": false, "-integration-config": false, "-cleanup": false, "-other": false, "-": false, "": false}
+	for suffix, w := range want {
+		t.Run(suffix, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, w, isEnvRoleSuffix(suffix))
+		})
+	}
+	t.Run("登録簿の role の接尾辞はどれも期待値を持つ", func(t *testing.T) {
+		t.Parallel()
+		require.NotEmpty(t, identitySuffixes)
+		for _, suffix := range identitySuffixes {
+			assert.Contains(t, want, suffix)
+		}
+	})
+}
+
 func Test_roleSuffixOf(t *testing.T) {
 	t.Parallel()
 
 	for _, k := range cientry.Kinds() {
-		if k.Usecase() {
+		if k.Usecase() || k.EnvOnly() {
 			continue
 		}
 		for _, root := range []cientry.Root{cientry.RootIdentity, cientry.RootWorkload} {

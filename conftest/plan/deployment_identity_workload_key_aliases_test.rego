@@ -35,7 +35,7 @@ describe_with(condition) := object.union(
 	{"Condition": condition},
 )
 
-describe := describe_with({"StringEquals": {"kms:RequestAlias": "alias/tabp-log-archive-audit"}})
+describe := describe_with({"StringEquals": {"kms:RequestAlias": ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger"]}})
 
 policy_of(np, kind, statements) := {
 	"address": address(kind),
@@ -217,6 +217,9 @@ test_violation_describe if {
 		without(describe, "Condition"),
 		describe_with({"StringEqualsIfExists": {"kms:RequestAlias": "alias/tabp-log-archive-audit"}}),
 		describe_with({"StringEquals": {"kms:RequestAlias": "alias/tabp-log-archive-audit-access-log"}}),
+		describe_with({"StringEquals": {"kms:RequestAlias": "alias/tabp-log-archive-audit"}}),
+		describe_with({"StringEquals": {"kms:RequestAlias": ["alias/tabp-log-archive-ops-ledger", "alias/tabp-log-archive-audit"]}}),
+		describe_with({"StringEquals": {"kms:RequestAlias": ["alias/tabp-log-archive-audit", "alias/tabp-log-archive-ops-ledger", "alias/tabp-log-archive-other"]}}),
 		describe_with({"StringEquals": {"kms:RequestAlias": "arn:aws:kms:ap-northeast-1:222222222222:alias/tabp-log-archive-audit"}}),
 		describe_with({"StringLike": {"kms:RequestAlias": "alias/tabp-*"}}),
 		with_field(describe, "Resource", "arn:aws:kms:us-east-1:222222222222:key/*"),
@@ -455,4 +458,24 @@ test_pass_same_address_in_two_files_counted_per_file if {
 	fixture.has(sprintf("[PLAN-WLKEYALIAS-05] a.json: %s の instance の宣言は log_archive_account_id が null なので", [address("workload")]), msgs)
 	not fixture.has("[PLAN-WLKEYALIAS-05] b.json:", msgs)
 	not fixture.has("[PLAN-WLKEYALIAS-04]", msgs)
+}
+
+ops_ledger_aliases := {"Sid": "ManageOpsLedgerKeyAliases", "Effect": "Allow", "Action": alias_actions, "Resource": [alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger"), alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger-access-log")]}
+
+test_pass_ops_ledger_aliases_in_log_archive_workload_3 if {
+	la := aliases("tabp-log-archive", ["audit", "audit-access-log"])
+	count(messages_of("tabp-log-archive", [alias_side(la), key_side], [], [policy_of("tabp-log-archive", "workload_3", [ops_ledger_aliases])])) == 0
+}
+
+test_violation_ops_ledger_aliases_outside_their_place if {
+	la := aliases("tabp-log-archive", ["audit", "audit-access-log"])
+	every c in [
+		["tabp-dev", dev, ops_ledger_aliases],
+		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Resource", [alias_arn("ap-northeast-1", "tabp-log-archive-ops-ledger")])],
+		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Resource", array.concat(ops_ledger_aliases.Resource, [alias_arn("ap-northeast-1", "tabp-log-archive-audit")]))],
+		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Condition", key_conditions)],
+		["tabp-log-archive", la, with_field(ops_ledger_aliases, "Action", ["kms:CreateAlias"])],
+	] {
+		fixture.has(alias_message("workload_3", "ManageOpsLedgerKeyAliases"), messages_of(c[0], [alias_side(c[1]), key_side], [], [policy_of(c[0], "workload_3", [c[2]])]))
+	}
 }

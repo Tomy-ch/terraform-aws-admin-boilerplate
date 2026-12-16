@@ -34,6 +34,9 @@ const (
   {"name": "x-apply-identity", "deploy_from": "deploy-branch", "can_admins_bypass": false},
   {"name": "x-unlock-identity", "deploy_from": "deploy-branch", "can_admins_bypass": false},
   {"name": "x-unlock", "deploy_from": "deploy-branch", "can_admins_bypass": false},
+  {"name": "x-ops-plan", "deploy_from": "deploy-branch", "can_admins_bypass": false},
+  {"name": "x-ops-apply", "deploy_from": "deploy-branch", "can_admins_bypass": false},
+  {"name": "x-ops-verify", "deploy_from": "deploy-branch", "can_admins_bypass": false},
   {"name": "copilot", "deploy_from": "any", "can_admins_bypass": false}
 ]`
 	applyWorkflowFixture = `name: Apply
@@ -99,12 +102,15 @@ func liveRoutes(t *testing.T) map[string]fakeResponse {
 		"GET /repos/o/r/rulesets/9":                ok(liveBody(t, deployMainFixture, 9)),
 		"GET /repos/o/r":                           ok(`{"visibility": "public"}`),
 		"GET " + vulnerabilityReportingPath("o/r"): ok(`{"enabled": true}`),
-		envListPath(1): ok(`{"total_count": 6, "environments": [
+		envListPath(1): ok(`{"total_count": 9, "environments": [
 			{"name": "x-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-apply", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-apply-identity", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-unlock-identity", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-unlock", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
+			{"name": "x-ops-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
+			{"name": "x-ops-apply", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
+			{"name": "x-ops-verify", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": null}]}`),
 		policyPath("x-plan", 1): ok(`{"total_count": 4, "branch_policies": [
 			{"id": 1, "name": "main", "type": "branch"}, {"id": 2, "name": "release/*", "type": "branch"}, {"id": 5, "name": "hotfix/*", "type": "branch"}, {"id": 3, "name": "refs/pull/*/merge", "type": "branch"}]}`),
@@ -112,6 +118,9 @@ func liveRoutes(t *testing.T) map[string]fakeResponse {
 		policyPath("x-apply-identity", 1):  ok(deployPolicies),
 		policyPath("x-unlock-identity", 1): ok(deployPolicies),
 		policyPath("x-unlock", 1):          ok(deployPolicies),
+		policyPath("x-ops-plan", 1):        ok(deployPolicies),
+		policyPath("x-ops-apply", 1):       ok(deployPolicies),
+		policyPath("x-ops-verify", 1):      ok(deployPolicies),
 	}
 }
 
@@ -121,7 +130,10 @@ const deployPolicies = `{"total_count": 1, "branch_policies": [{"id": 4, "name":
 const applyEnvsJSON = `{"name": "x-apply", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-apply-identity", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			{"name": "x-unlock-identity", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
-			{"name": "x-unlock", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},`
+			{"name": "x-unlock", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
+			{"name": "x-ops-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
+			{"name": "x-ops-apply", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
+			{"name": "x-ops-verify", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},`
 
 func appendFile(t *testing.T, dir, name, body string) {
 	t.Helper()
@@ -329,7 +341,7 @@ func Test_run(t *testing.T) {
 		require.NoError(t, run([]string{"drift", "-repo=o/r"}, fixedWD(writeRepo(t, syncedCommon)), c, &out))
 		require.NotEmpty(t, f.requests)
 		assert.Equal(t, rulesetListPath(1), "GET "+f.requests[0].target)
-		assert.Equal(t, "✅ repo-settings: o/r の ruleset 3 件と environment 6 件（実在 6 件）と Private Vulnerability Reporting が宣言どおりです\n", out.String())
+		assert.Equal(t, "✅ repo-settings: o/r の ruleset 3 件と environment 9 件（実在 9 件）と Private Vulnerability Reporting が宣言どおりです\n", out.String())
 	})
 
 	t.Run("sync は GITHUB_TOKEN が無ければ何も送らずに失敗する", func(t *testing.T) {
@@ -366,7 +378,7 @@ func Test_readDeclarations(t *testing.T) {
 		decl, err := readDeclarations(writeRepo(t, commonFixture))
 		require.NoError(t, err)
 		assert.Equal(t, []string{"main"}, decl.branches.DeployNames())
-		assert.Len(t, decl.environments, 6)
+		assert.Len(t, decl.environments, 9)
 		assert.True(t, decl.vulnerabilityReporting)
 		require.Len(t, decl.rulesets, 3)
 		assert.Equal(t, commonRulesetFile, decl.rulesets[0].spec.path)
@@ -505,6 +517,9 @@ func Test_loadDesired(t *testing.T) {
 			{Name: "x-apply-identity", Patterns: []string{"main"}},
 			{Name: "x-unlock-identity", Patterns: []string{"main"}},
 			{Name: "x-unlock", Patterns: []string{"main"}},
+			{Name: "x-ops-plan", Patterns: []string{"main"}},
+			{Name: "x-ops-apply", Patterns: []string{"main"}},
+			{Name: "x-ops-verify", Patterns: []string{"main"}},
 			{Name: "copilot"},
 		}, want.Envs)
 	})
@@ -573,7 +588,7 @@ func Test_applyOrCheck(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.NoError(t, applyOrCheck(sandboxfixture.Write(t, sandboxfixture.New()), true, &out))
-			assert.Contains(t, out.String(), "environment 13 件")
+			assert.Contains(t, out.String(), "environment 19 件")
 			assert.Contains(t, out.String(), "apply の workflow 1 件")
 			assert.Contains(t, out.String(), "分岐の集合の印 6 件（workflow 4 件）")
 		})
@@ -596,7 +611,7 @@ func Test_applyOrCheck(t *testing.T) {
 				Without(t, sandboxfixture.SandboxIdentityRoot).
 				Without(t, sandboxfixture.SandboxWorkloadRoot).
 				Without(t, sandboxfixture.SandboxWorkflow)
-			for _, e := range [][2]string{{"sandbox-plan", "protected-and-pull-requests"}, {"sandbox-apply", "pull-requests"}, {"sandbox-apply-identity", "pull-requests"}, {"sandbox-unlock-identity", "deploy-env-branches"}, {"sandbox-unlock", "deploy-env-branches"}, {"sandbox-integration", "protected"}, {"sandbox-integration-config", "protected"}, {"sandbox-cleanup", "protected"}} {
+			for _, e := range [][2]string{{"sandbox-plan", "protected-and-pull-requests"}, {"sandbox-apply", "pull-requests"}, {"sandbox-apply-identity", "pull-requests"}, {"sandbox-unlock-identity", "deploy-env-branches"}, {"sandbox-unlock", "deploy-env-branches"}, {"sandbox-integration", "protected"}, {"sandbox-integration-config", "protected"}, {"sandbox-cleanup", "protected"}, {"sandbox-ops-plan", "deploy-env-branches"}, {"sandbox-ops-apply", "deploy-env-branches"}, {"sandbox-ops-verify", "deploy-env-branches"}} {
 				tree = tree.Replace(t, sandboxfixture.EnvironmentsFile, ",\n  { \"name\": \""+e[0]+"\", \"deploy_from\": \""+e[1]+"\", \"can_admins_bypass\": false }", "")
 			}
 			root := sandboxfixture.Write(t, tree)
@@ -617,7 +632,7 @@ func Test_applyOrCheck(t *testing.T) {
 				Replace(t, sandboxfixture.AdminIdentityRoot, "  env    = \"admin\"\n}\n", "  env    = \"admin\"\n}\n\nmodule \"deployment_identity_sandbox\" {\n  source = \"../../../usecases/deployment-identity\"\n  env    = \"sandbox\"\n}\n")
 			return tree
 		}
-		sandboxEnvironments := [][2]string{{"sandbox-plan", "protected-and-pull-requests"}, {"sandbox-apply", "pull-requests"}, {"sandbox-apply-identity", "pull-requests"}, {"sandbox-unlock-identity", "deploy-env-branches"}, {"sandbox-unlock", "deploy-env-branches"}, {"sandbox-integration", "protected"}, {"sandbox-integration-config", "protected"}, {"sandbox-cleanup", "protected"}}
+		sandboxEnvironments := [][2]string{{"sandbox-plan", "protected-and-pull-requests"}, {"sandbox-apply", "pull-requests"}, {"sandbox-apply-identity", "pull-requests"}, {"sandbox-unlock-identity", "deploy-env-branches"}, {"sandbox-unlock", "deploy-env-branches"}, {"sandbox-integration", "protected"}, {"sandbox-integration-config", "protected"}, {"sandbox-cleanup", "protected"}, {"sandbox-ops-plan", "deploy-env-branches"}, {"sandbox-ops-apply", "deploy-env-branches"}, {"sandbox-ops-verify", "deploy-env-branches"}}
 
 		t.Run("管理アカウントの root が検証の器の env を呼んでも、その root が無ければ sandbox への apply も environment も求めない", func(t *testing.T) {
 			t.Parallel()
@@ -691,7 +706,7 @@ func Test_applyOrCheck(t *testing.T) {
 		got, err := os.ReadFile(filepath.Join(root, commonRulesetFile))
 		require.NoError(t, err)
 		assert.Equal(t, syncedCommon, string(got))
-		assert.Contains(t, out.String(), "保護対象 3 件、ruleset 3 件、environment 6 件、Private Vulnerability Reporting の宣言（enabled=true）、apply の workflow 1 件")
+		assert.Contains(t, out.String(), "保護対象 3 件、ruleset 3 件、environment 9 件、Private Vulnerability Reporting の宣言（enabled=true）、apply の workflow 1 件")
 		assert.Contains(t, out.String(), commonRulesetFile+" を書き換えました")
 	})
 
@@ -821,7 +836,7 @@ func Test_applyOrCheck(t *testing.T) {
 		require.NoError(t, err)
 		// 書き込みは rename なので、書けば別のファイルになる。
 		assert.True(t, os.SameFile(before, after))
-		assert.Equal(t, "✅ repo-settings: 保護対象 3 件、ruleset 3 件、environment 6 件、Private Vulnerability Reporting の宣言（enabled=true）、apply の workflow 1 件、分岐の集合の印 1 件（workflow 1 件）、ref を比べる式の検査 1 件、labels.json にある Dependabot のラベル 2 件、窓を下回らない Dependabot の cooldown 4 件。生成する区間は宣言どおりです\n", out.String())
+		assert.Equal(t, "✅ repo-settings: 保護対象 3 件、ruleset 3 件、environment 9 件、Private Vulnerability Reporting の宣言（enabled=true）、apply の workflow 1 件、分岐の集合の印 1 件（workflow 1 件）、ref を比べる式の検査 1 件、labels.json にある Dependabot のラベル 2 件、窓を下回らない Dependabot の cooldown 4 件。生成する区間は宣言どおりです\n", out.String())
 	})
 
 	t.Run("check はずれを報せ、書かない", func(t *testing.T) {
@@ -963,7 +978,7 @@ func Test_drift(t *testing.T) {
 		f, c := newFakeGitHub(t, liveRoutes(t))
 		var out bytes.Buffer
 		require.NoError(t, drift(context.Background(), root, c, repo, &out))
-		assert.Equal(t, "✅ repo-settings: o/r の ruleset 3 件と environment 6 件（実在 6 件）と Private Vulnerability Reporting が宣言どおりです\n", out.String())
+		assert.Equal(t, "✅ repo-settings: o/r の ruleset 3 件と environment 9 件（実在 9 件）と Private Vulnerability Reporting が宣言どおりです\n", out.String())
 		assert.Empty(t, f.writes())
 	})
 
@@ -971,7 +986,7 @@ func Test_drift(t *testing.T) {
 		t.Parallel()
 		root := writeRepo(t, syncedCommon)
 		routes := liveRoutes(t)
-		routes[envListPath(1)] = ok(`{"total_count": 6, "environments": [
+		routes[envListPath(1)] = ok(`{"total_count": 9, "environments": [
 			` + applyEnvsJSON + `
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": true, "deployment_branch_policy": null},
 			{"name": "other", "protection_rules": [], "can_admins_bypass": false}]}`)
@@ -1040,7 +1055,7 @@ func Test_drift(t *testing.T) {
 		require.NoError(t, drift(context.Background(), root, c, repo, &out))
 		assert.Equal(t, strings.Join([]string{
 			"⚠️ 突合の対象外（観測できない）: ruleset common の bypass_actors（write 権限の無い読み取りには返らない）",
-			"✅ repo-settings: o/r の ruleset 3 件と environment 6 件（実在 6 件）と Private Vulnerability Reporting が宣言どおりです（突合の対象外 1 件を除く）",
+			"✅ repo-settings: o/r の ruleset 3 件と environment 9 件（実在 9 件）と Private Vulnerability Reporting が宣言どおりです（突合の対象外 1 件を除く）",
 		}, "\n")+"\n", out.String())
 	})
 
@@ -1125,7 +1140,7 @@ func Test_drift(t *testing.T) {
 		require.NoError(t, drift(context.Background(), root, c, repo, &out))
 		assert.Equal(t, strings.Join([]string{
 			"⚠️ 突合の対象外（観測できない）: Private Vulnerability Reporting（公開でないリポジトリには提供されない）",
-			"✅ repo-settings: o/r の ruleset 3 件と environment 6 件（実在 6 件）が宣言どおりです（突合の対象外 1 件を除く）",
+			"✅ repo-settings: o/r の ruleset 3 件と environment 9 件（実在 9 件）が宣言どおりです（突合の対象外 1 件を除く）",
 		}, "\n")+"\n", out.String())
 	})
 
@@ -1137,7 +1152,7 @@ func Test_drift(t *testing.T) {
 		var out bytes.Buffer
 		err := drift(context.Background(), writeRepo(t, syncedCommon), c, repo, &out)
 		require.ErrorIs(t, err, errHTTP)
-		assert.Equal(t, "❌ repo-settings: o/r の ruleset 3 件と environment 6 件（実在 6 件）は宣言どおりですが、Private Vulnerability Reporting の実態を読めませんでした\n", out.String())
+		assert.Equal(t, "❌ repo-settings: o/r の ruleset 3 件と environment 9 件（実在 9 件）は宣言どおりですが、Private Vulnerability Reporting の実態を読めませんでした\n", out.String())
 		assert.ErrorContains(t, err, "Private Vulnerability Reporting の実態の読み取り")
 	})
 
@@ -1145,7 +1160,7 @@ func Test_drift(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
 		routes["GET "+vulnerabilityReportingPath(repo)] = fakeResponse{status: http.StatusForbidden, body: `{}`}
-		routes[envListPath(1)] = ok(`{"total_count": 6, "environments": [
+		routes[envListPath(1)] = ok(`{"total_count": 9, "environments": [
 			` + applyEnvsJSON + `
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": true, "deployment_branch_policy": null},
 			{"name": "x-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}}]}`)
@@ -1172,7 +1187,7 @@ func Test_syncSettings(t *testing.T) {
 	t.Run("environment の差分を drift と同じ差分から解消し、宣言に無いものは消さない", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes[envListPath(1)] = ok(`{"total_count": 6, "environments": [
+		routes[envListPath(1)] = ok(`{"total_count": 9, "environments": [
 			` + applyEnvsJSON + `
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": true, "deployment_branch_policy": null},
 			{"name": "other", "protection_rules": [], "can_admins_bypass": false}]}`)
@@ -1213,7 +1228,7 @@ func Test_syncSettings(t *testing.T) {
 	t.Run("宣言に無い environment だけがずれていれば、何も送らずにそれを報せる", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes[envListPath(1)] = ok(`{"total_count": 7, "environments": [
+		routes[envListPath(1)] = ok(`{"total_count": 10, "environments": [
 			{"name": "x-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			` + applyEnvsJSON + `
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": null},
@@ -1231,7 +1246,7 @@ func Test_syncSettings(t *testing.T) {
 	t.Run("ruleset だけを扱うときは、宣言に無い environment を報せない", func(t *testing.T) {
 		t.Parallel()
 		routes := liveRoutes(t)
-		routes[envListPath(1)] = ok(`{"total_count": 7, "environments": [
+		routes[envListPath(1)] = ok(`{"total_count": 10, "environments": [
 			{"name": "x-plan", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": {"protected_branches": false, "custom_branch_policies": true}},
 			` + applyEnvsJSON + `
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": null},
@@ -1301,7 +1316,7 @@ func Test_syncSettings(t *testing.T) {
 		t.Parallel()
 		// x-plan が無いので、PUT の後に POST が3件続く計画になる。PUT は経路が無く 404 で失敗する。
 		routes := liveRoutes(t)
-		routes[envListPath(1)] = ok(`{"total_count": 5, "environments": [
+		routes[envListPath(1)] = ok(`{"total_count": 8, "environments": [
 			` + applyEnvsJSON + `
 			{"name": "copilot", "protection_rules": [], "can_admins_bypass": false, "deployment_branch_policy": null}]}`)
 		f, c := newFakeGitHub(t, routes)
@@ -1463,8 +1478,8 @@ func Test_observe(t *testing.T) {
 		_, c := newFakeGitHub(t, liveRoutes(t))
 		want, got, d, err := observe(context.Background(), writeRepo(t, syncedCommon), c, repo)
 		require.NoError(t, err)
-		assert.Len(t, want.Envs, 6)
-		assert.Len(t, got.Envs, 6)
+		assert.Len(t, want.Envs, 9)
+		assert.Len(t, got.Envs, 9)
 		assert.Empty(t, d.findings())
 	})
 

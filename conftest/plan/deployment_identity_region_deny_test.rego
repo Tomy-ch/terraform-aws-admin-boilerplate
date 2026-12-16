@@ -1059,3 +1059,23 @@ test_violation_baseline_reader_without_describe_vpcs if {
 test_pass_other_ec2_reads_not_checked if {
 	count(region11(messages_for(vpc_world([{"Effect": "Allow", "Action": "ec2:DescribeRegions", "Resource": "*"}], []), di, regions))) == 0
 }
+
+ops_doc(k, deny_regions) := fixture.doc("aws_iam_role_policy", sprintf("module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"%s\"]", [k]), "policy", {"Statement": [
+	{"Sid": "LookupTrailEvents", "Effect": "Allow", "Action": "cloudtrail:LookupEvents", "Resource": "*"},
+	region_deny(["cloudtrail:LookupEvents"], deny_regions),
+]})
+
+test_pass_ops_role_region_deny_with_default_regions if {
+	count(messages_for(array.concat(valid_world, [ops_doc(k, all_regions) | some k in ["ops_plan", "ops_apply", "ops_verify"]]), di, regions)) == 0
+}
+
+test_violation_ops_role_region_deny_outside_default_regions if {
+	every k in ["ops_plan", "ops_apply", "ops_verify"] {
+		every rs in [regions, ["ap-northeast-1"], array.concat(all_regions, ["ap-southeast-7"])] {
+			msgs := messages_for(array.concat(valid_world, [ops_doc(k, rs)]), di, regions)
+			some m in msgs
+			startswith(m, "[PLAN-REGION-02]")
+			contains(m, sprintf(": %s の role の", [k]))
+		}
+	}
+}

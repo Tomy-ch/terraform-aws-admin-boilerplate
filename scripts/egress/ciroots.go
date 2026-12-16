@@ -73,11 +73,16 @@ func (s *ssot) checkCIRoots(repo string, names []string) (map[string]rootRuns, e
 	return ran, nil
 }
 
-// ciEntries は ci.mk の入口ごとに、それが実行する root のパスと Terraform を実行するかを返す。
+// ciEntries は ci.mk の入口ごとに、それが実行する root のパスと Terraform を実行するかを返す。env を対象とする種別
+// （cientry.Kind.EnvOnly）の入口は root に触れないので、root を空にする。
 func ciEntries(entries []cientry.Entry) map[string]ciEntry {
 	targets := make(map[string]ciEntry, len(entries))
 	for _, e := range entries {
-		targets[e.Target] = ciEntry{root: rootPath(e), terraform: e.Kind.Terraform}
+		root := ""
+		if !e.Kind.EnvOnly() {
+			root = rootPath(e)
+		}
+		targets[e.Target] = ciEntry{root: root, terraform: e.Kind.Terraform}
 	}
 	return targets
 }
@@ -115,6 +120,9 @@ func ranRoots(repo *os.Root, names []string, targets map[string]ciEntry) (map[st
 					e, ok := targets[tok]
 					if !ok {
 						return nil, xerrors.Wrap(errCITargetUnknown, fmt.Sprintf("%s %d 行目: %s（%s）", key, l.Number, tok, cientry.Makefile))
+					}
+					if e.root == "" {
+						continue
 					}
 					if ran[key] == nil {
 						ran[key] = rootRuns{}
