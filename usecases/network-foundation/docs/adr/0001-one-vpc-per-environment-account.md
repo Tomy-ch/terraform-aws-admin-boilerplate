@@ -38,7 +38,7 @@ sandbox の常駐の判断（#86）で採らなかった。VPC と Flow Logs は
 ## 検証方法
 
 - `tests/validation.tftest.hcl` が `env` の許容値を固定する。
-- sandbox の apply → 検証 → destroy と期待残存の照合は、sandbox の workload root（`env/sandbox/`）がこのユースケースを呼んだときに、その apply の経路（`sandbox-apply`）で行う。
+- sandbox の apply → 検証 → destroy と期待残存の照合は、sandbox の workload root（`env/sandbox/`）がこのユースケースを呼んだときに、実環境テストの複製（repository-wide/ADR-0401 決定14）で行う。
 
 ## 影響
 
