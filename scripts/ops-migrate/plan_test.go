@@ -283,7 +283,9 @@ func Test_runPlan(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		w.write(t, "control.json", strings.ReplaceAll(testControl, `"--topic-arn","*"]`, `"--topic-arn","`+testTopic+`"]`))
+		control := strings.ReplaceAll(testControl, `"--topic-arn","*"]`, `"--topic-arn","`+testTopic+`"]`)
+		require.Equal(t, 3, strings.Count(control, `"--topic-arn","`+testTopic+`"]`), "topic の読み取り・読み直し・削除の3つのルールを literal にする")
+		w.write(t, "control.json", control)
 		raw := `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:` + testRegion + `:${account_id}:t"]]}`
 		w.write(t, "ops/migration.json", raw)
 		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), "読み取りと書き込みのルールは置き換えの後の ARN の literal だけを許す")
