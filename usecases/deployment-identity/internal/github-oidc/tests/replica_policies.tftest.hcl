@@ -81,8 +81,18 @@ override_resource {
   values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-security-tooling" }
 }
 
+override_resource {
+  target = aws_iam_policy.replica["integration-ops-ledger"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-ledger" }
+}
+
+override_resource {
+  target = aws_iam_policy.replica["integration-ops-ledger-2"]
+  values = { arn = "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-ledger-2" }
+}
+
 variables {
-  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix                  = "tabp-sandbox"
   env                          = "sandbox"
   image_registry_repositories  = ["app"]
@@ -110,6 +120,8 @@ run "replica_policies_in_sandbox" {
       "integration-audit-evidence-3"     = "tabp-sandbox-ci-integration-audit-evidence-3"
       "integration-audit-evidence-4"     = "tabp-sandbox-ci-integration-audit-evidence-4"
       "integration-image-registry"       = "tabp-sandbox-ci-integration-image-registry"
+      "integration-ops-ledger"           = "tabp-sandbox-ci-integration-ops-ledger"
+      "integration-ops-ledger-2"         = "tabp-sandbox-ci-integration-ops-ledger-2"
       "integration-private-aws-access"   = "tabp-sandbox-ci-integration-private-aws-access"
       "integration-private-aws-access-2" = "tabp-sandbox-ci-integration-private-aws-access-2"
       "integration-ops-notification"     = "tabp-sandbox-ci-integration-ops-notification"
@@ -119,7 +131,7 @@ run "replica_policies_in_sandbox" {
       "integration-security-tooling-2"   = "tabp-sandbox-ci-integration-security-tooling-2"
       "integration-state-backend"        = "tabp-sandbox-ci-integration-state-backend"
     }
-    error_message = "usecase ごとの customer managed policy が、検証の role の audit-evidence の4枚（名前は tabp-sandbox-ci-integration-audit-evidence と -2 から -4）と ops-notification の3枚（tabp-sandbox-ci-integration-ops-notification と -2 と -3）と private-aws-access の2枚（tabp-sandbox-ci-integration-private-aws-access と -2）と security-tooling の2枚（tabp-sandbox-ci-integration-security-tooling と -2）と image-registry と state-backend の1枚ずつ（tabp-sandbox-ci-integration-<usecase>）とちょうど同じではありません。掃除の role の器は作りません。"
+    error_message = "usecase ごとの customer managed policy が、検証の role の audit-evidence の4枚（名前は tabp-sandbox-ci-integration-audit-evidence と -2 から -4）と ops-notification の3枚（tabp-sandbox-ci-integration-ops-notification と -2 と -3）と private-aws-access の2枚（tabp-sandbox-ci-integration-private-aws-access と -2）と security-tooling の2枚（tabp-sandbox-ci-integration-security-tooling と -2）と ops-ledger の2枚（tabp-sandbox-ci-integration-ops-ledger と -2）と image-registry と state-backend の1枚ずつ（tabp-sandbox-ci-integration-<usecase>）とちょうど同じではありません。掃除の role の器は作りません。"
   }
 
   assert {
@@ -501,6 +513,196 @@ run "replica_policies_in_sandbox" {
       ]) == want
     ])
     error_message = "security-tooling の頁の Resource の名前の pattern が、実名の正例（itst<run>-security-…）に当たらないか、常駐の名前（tabp-security-…）に当たります。"
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_policy.replica["integration-ops-ledger"].policy) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid       = "CreateLedgerReplicaBucket"
+          Effect    = "Allow"
+          Action    = "s3:CreateBucket"
+          Resource  = "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an"
+          Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111", "s3:x-amz-bucket-namespace" = "account-regional" } }
+        },
+        {
+          Sid    = "ManageLedgerReplicaBucket"
+          Effect = "Allow"
+          Action = [
+            "s3:DeleteBucket", "s3:DeleteBucketPolicy", "s3:GetAccelerateConfiguration", "s3:GetBucketAcl", "s3:GetBucketCORS", "s3:GetBucketLogging", "s3:GetBucketObjectLockConfiguration",
+            "s3:GetBucketOwnershipControls", "s3:GetBucketPolicy", "s3:GetBucketPublicAccessBlock", "s3:GetBucketRequestPayment", "s3:GetBucketTagging", "s3:GetBucketVersioning", "s3:GetBucketWebsite",
+            "s3:GetEncryptionConfiguration", "s3:GetLifecycleConfiguration", "s3:GetReplicationConfiguration", "s3:ListBucket", "s3:ListBucketMultipartUploads", "s3:ListBucketVersions", "s3:ListTagsForResource",
+            "s3:PutBucketObjectLockConfiguration", "s3:PutBucketOwnershipControls", "s3:PutBucketPolicy", "s3:PutBucketPublicAccessBlock", "s3:PutBucketTagging", "s3:PutBucketVersioning",
+            "s3:PutEncryptionConfiguration", "s3:PutLifecycleConfiguration",
+          ]
+          Resource  = "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an"
+          Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
+        },
+        {
+          Sid       = "AllowLedgerReplicaLogDelivery"
+          Effect    = "Allow"
+          Action    = "s3:AllowVendedLogDeliveryForResource"
+          Resource  = "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an"
+          Condition = { StringEquals = { "s3:logType" = "S3_SERVER_ACCESS_LOGS" }, ArnLike = { "s3:deliverySourceArn" = "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log" } }
+        },
+        {
+          Sid       = "ManageLedgerReplicaObjects"
+          Effect    = "Allow"
+          Action    = ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectRetention", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"]
+          Resource  = "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an/*"
+          Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
+        },
+        {
+          Sid       = "GovernLedgerReplicaObjects"
+          Effect    = "Allow"
+          Action    = ["s3:BypassGovernanceRetention", "s3:PutObjectLegalHold", "s3:PutObjectRetention"]
+          Resource  = "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an/*"
+          Condition = { StringEquals = { "s3:ResourceAccount" = "111111111111" } }
+        },
+        {
+          Sid      = "ManageLedgerReplicaKeyAliases"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias"]
+          Resource = ["arn:aws:kms:ap-northeast-1:111111111111:alias/itol*-sandbox-ops-ledger", "arn:aws:kms:ap-northeast-1:111111111111:alias/itol*-sandbox-ops-ledger-access-log"]
+        },
+        {
+          Sid      = "ManageLedgerReplicaKeys"
+          Effect   = "Allow"
+          Action   = ["kms:CreateAlias", "kms:DeleteAlias", "kms:EnableKeyRotation", "kms:GetKeyPolicy", "kms:GetKeyRotationStatus", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:ResourceTag/tabp:usecase" = "ops-ledger" }
+            Bool         = { "kms:MultiRegion" = "false" }
+            StringLike   = { "aws:ResourceTag/tabp:run" = "itol*" }
+          }
+        },
+        {
+          Sid      = "TagLedgerReplicaKeys"
+          Effect   = "Allow"
+          Action   = "kms:TagResource"
+          Resource = "arn:aws:kms:ap-northeast-1:111111111111:key/*"
+          Condition = {
+            StringEquals                = { "kms:KeySpec" = "SYMMETRIC_DEFAULT", "kms:KeyUsage" = "ENCRYPT_DECRYPT", "kms:KeyOrigin" = "AWS_KMS", "aws:RequestTag/tabp:usecase" = "ops-ledger", "aws:ResourceTag/tabp:usecase" = "ops-ledger" }
+            Bool                        = { "kms:MultiRegion" = "false" }
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itol*", "aws:ResourceTag/tabp:run" = "itol*" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+          }
+        },
+      ]
+    }
+    error_message = "検証の role の ops-ledger の1枚目（S3・KMS）が、決定23 の項の文とちょうど同じではありません。"
+  }
+
+  assert {
+    condition = jsondecode(aws_iam_policy.replica["integration-ops-ledger-2"].policy) == {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid       = "PutLedgerReplicaDeliverySource"
+          Effect    = "Allow"
+          Action    = "logs:PutDeliverySource"
+          Resource  = "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log"
+          Condition = { "ForAllValues:ArnLike" = { "logs:LogGeneratingResourceArns" = "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an" }, Null = { "logs:LogGeneratingResourceArns" = "false" } }
+        },
+        {
+          Sid       = "PutLedgerReplicaDeliveryDestination"
+          Effect    = "Allow"
+          Action    = "logs:PutDeliveryDestination"
+          Resource  = "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itol*-sandbox-ops-ledger-access-log"
+          Condition = { ArnLike = { "logs:DeliveryDestinationResourceArn" = "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log" } }
+        },
+        {
+          Sid      = "TagLedgerReplicaDeliveryEnds"
+          Effect   = "Allow"
+          Action   = "logs:TagResource"
+          Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itol*-sandbox-ops-ledger-access-log"]
+          Condition = {
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itol*" }
+            StringEquals                = { "aws:RequestTag/tabp:usecase" = "ops-ledger" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+          }
+        },
+        {
+          Sid       = "ManageLedgerReplicaDeliveryEnds"
+          Effect    = "Allow"
+          Action    = ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itol*-sandbox-ops-ledger-access-log"]
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itol*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-ledger" } }
+        },
+        {
+          Sid       = "ReadLedgerReplicaLogResources"
+          Effect    = "Allow"
+          Action    = ["logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log"]
+          Condition = { StringLikeIfExists = { "aws:ResourceTag/tabp:run" = "itol*" }, StringEqualsIfExists = { "aws:ResourceTag/tabp:usecase" = "ops-ledger" } }
+        },
+        {
+          Sid       = "CreateLedgerReplicaDelivery"
+          Effect    = "Allow"
+          Action    = "logs:CreateDelivery"
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery:*"]
+          Condition = { StringLike = { "aws:RequestTag/tabp:run" = "itol*" }, StringEquals = { "aws:RequestTag/tabp:usecase" = "ops-ledger" } }
+        },
+        {
+          Sid      = "TagLedgerReplicaLogResources"
+          Effect   = "Allow"
+          Action   = "logs:TagResource"
+          Resource = ["arn:aws:logs:ap-northeast-1:111111111111:delivery:*", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log:*"]
+          Condition = {
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itol*", "aws:ResourceTag/tabp:run" = "itol*" }
+            StringEquals                = { "aws:RequestTag/tabp:usecase" = "ops-ledger", "aws:ResourceTag/tabp:usecase" = "ops-ledger" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+          }
+        },
+        {
+          Sid       = "ManageLedgerReplicaDelivery"
+          Effect    = "Allow"
+          Action    = ["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"]
+          Resource  = ["arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itol*-sandbox-ops-ledger-access-log", "arn:aws:logs:ap-northeast-1:111111111111:delivery:*"]
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itol*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-ledger" } }
+        },
+        {
+          Sid      = "CreateLedgerReplicaLogGroup"
+          Effect   = "Allow"
+          Action   = "logs:CreateLogGroup"
+          Resource = "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log"
+          Condition = {
+            StringLike                  = { "aws:RequestTag/tabp:run" = "itol*" }
+            StringEquals                = { "aws:RequestTag/tabp:usecase" = "ops-ledger" }
+            "ForAllValues:StringEquals" = { "aws:TagKeys" = ["tabp:run", "tabp:usecase"] }
+          }
+        },
+        {
+          Sid       = "ManageLedgerReplicaLogGroup"
+          Effect    = "Allow"
+          Action    = ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"]
+          Resource  = "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log"
+          Condition = { StringLike = { "aws:ResourceTag/tabp:run" = "itol*" }, StringEquals = { "aws:ResourceTag/tabp:usecase" = "ops-ledger" } }
+        },
+      ]
+    }
+    error_message = "検証の role の ops-ledger の2枚目（CloudWatch Logs）が、決定23 の項の文とちょうど同じではありません。"
+  }
+
+  assert {
+    condition = alltrue([
+      for a, want in {
+        "arn:aws:s3:::itol12345-sandbox-ops-ledger-111111111111-ap-northeast-1-an"                    = true
+        "arn:aws:s3:::itol12345-sandbox-ops-ledger-111111111111-ap-northeast-1-an/sandbox/x.json"     = true
+        "arn:aws:s3:::tabp-sandbox-ops-ledger-111111111111-ap-northeast-1-an"                         = false
+        "arn:aws:s3:::tabp-sandbox-ops-ledger-111111111111-ap-northeast-1-an/sandbox/x.json"          = false
+        "arn:aws:kms:ap-northeast-1:111111111111:alias/itol12345-sandbox-ops-ledger"                  = true
+        "arn:aws:kms:ap-northeast-1:111111111111:alias/tabp-sandbox-ops-ledger"                       = false
+        "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol12345-sandbox-ops-ledger-access-log"  = true
+        "arn:aws:logs:ap-northeast-1:111111111111:log-group:tabp-sandbox-ops-ledger-access-log"       = false
+        "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:tabp-sandbox-ops-ledger-access-log" = false
+        } : anytrue([
+          for r in flatten([for k in ["integration-ops-ledger", "integration-ops-ledger-2"] : [for st in jsondecode(aws_iam_policy.replica[k].policy).Statement : st.Resource]]) :
+          length(regexall("^${replace(r, "*", ".*")}$", a)) > 0 if !endswith(r, ":key/*") && !endswith(r, ":delivery:*")
+      ]) == want
+    ])
+    error_message = "ops-ledger の頁の Resource の名前の pattern が、実名の正例（itol<run>-sandbox-ops-ledger…）に当たらないか、常駐の名前（tabp-sandbox-ops-ledger…）に当たります。"
   }
 
   assert {
@@ -1006,6 +1208,8 @@ run "replica_policies_in_sandbox" {
         "integration-audit-evidence-3"     = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-audit-evidence-3"]
         "integration-audit-evidence-4"     = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-audit-evidence-4"]
         "integration-image-registry"       = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-image-registry"]
+        "integration-ops-ledger"           = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-ledger"]
+        "integration-ops-ledger-2"         = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-ledger-2"]
         "integration-private-aws-access"   = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-private-aws-access"]
         "integration-private-aws-access-2" = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-private-aws-access-2"]
         "integration-ops-notification"     = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-ops-notification"]
@@ -1015,10 +1219,10 @@ run "replica_policies_in_sandbox" {
         "integration-security-tooling-2"   = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-security-tooling-2"]
         "integration-state-backend"        = ["tabp-sandbox-ci-integration", "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-state-backend"]
       },
-      [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"],
+      [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-ledger", "ops-ledger-2", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"],
       [],
     ])
-    error_message = "器の13枚が検証の role にだけ付き、排他の付与の集合が検証の role で器の13枚、掃除の role で空になっていません。"
+    error_message = "器の15枚が検証の role にだけ付き、排他の付与の集合が検証の role で器の15枚、掃除の role で空になっていません。"
   }
 
   assert {
@@ -1035,9 +1239,9 @@ run "replica_policies_in_sandbox" {
       Effect    = "Allow"
       Action    = "iam:AttachRolePolicy"
       Resource  = "arn:aws:iam::111111111111:role/tabp-sandbox-ci-integration"
-      Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
+      Condition = { ArnEquals = { "iam:PolicyARN" = [for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-ledger", "ops-ledger-2", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-${n}"] } }
     }]
-    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文（inline と付ける customer managed policy）が、検証の role に器の13枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
+    error_message = "apply-identity の role の、検証の role と掃除の role への付与の文（inline と付ける customer managed policy）が、検証の role に器の15枚だけを付ける1文になっていません（掃除の role は器を持たないので、文を出しません）。"
   }
 
   assert {
@@ -1062,7 +1266,7 @@ run "replica_policies_in_sandbox" {
 
   assert {
     condition = alltrue([
-      for r in flatten([for s in flatten([for k, p in aws_iam_policy.replica : jsondecode(p.policy).Statement if !strcontains(k, "ops-notification") && !strcontains(k, "security-tooling")]) : s.Resource]) :
+      for r in flatten([for s in flatten([for k, p in aws_iam_policy.replica : jsondecode(p.policy).Statement if !strcontains(k, "ops-notification") && !strcontains(k, "security-tooling") && !strcontains(k, "ops-ledger")]) : s.Resource]) :
       r == "*" || r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || r == "arn:aws:logs:ap-northeast-1:111111111111:delivery:*" || r == "arn:aws:cloudwatch:ap-northeast-1:111111111111:alarm:*" || length(regexall("^arn:aws:(s3:::|iam::111111111111:role/|kms:ap-northeast-1:111111111111:alias/|logs:ap-northeast-1:111111111111:(log-group|delivery-source|delivery-destination):|cloudwatch:ap-northeast-1:111111111111:alarm:|cloudtrail:ap-northeast-1:111111111111:trail/)itae\\*-sandbox-audit(-[a-z0-9-]+)?(/\\*|:\\*)?$", r)) == 1 ||
       length(regexall("^arn:aws:ec2:ap-northeast-1:111111111111:(vpc|subnet|route-table|security-group|vpc-endpoint|security-group-rule)/\\*$", r)) == 1 ||
       length(regexall("^arn:aws:(sns:ap-northeast-1:111111111111:|cloudwatch:ap-northeast-1:111111111111:alarm:)itpa\\*-sandbox-vpce-[a-z-]+$", r)) == 1 ||
@@ -1134,6 +1338,26 @@ run "replica_policies_in_sandbox" {
       ], a)
     ] == []
     error_message = "security-tooling の器が、GuardDuty・IAM・購読・配信・message の送受信・rule の有効と無効・tag の削除・暗号の操作のどれかを与えています。"
+  }
+
+  assert {
+    condition = alltrue([
+      for r in flatten([for k in ["integration-ops-ledger", "integration-ops-ledger-2"] : [for s in jsondecode(aws_iam_policy.replica[k].policy).Statement : s.Resource]]) :
+      r == "arn:aws:kms:ap-northeast-1:111111111111:key/*" || r == "arn:aws:logs:ap-northeast-1:111111111111:delivery:*" ||
+      length(regexall("^arn:aws:(s3:::|kms:ap-northeast-1:111111111111:alias/|logs:ap-northeast-1:111111111111:(log-group|delivery-source|delivery-destination):)itol\\*-sandbox-ops-ledger(-access-log|-111111111111-ap-northeast-1-an)?(/\\*|:\\*)?$", r)) == 1
+    ])
+    error_message = "ops-ledger の器の Allow の Resource に、複製の名前（itol*-sandbox-ops-ledger…）で始まらないものが在ります（region の鍵と delivery を除く。\"*\" の文は audit-evidence の頁に頼るので持ちません）。"
+  }
+
+  assert {
+    condition = [
+      for a in flatten([for k in ["integration-ops-ledger", "integration-ops-ledger-2"] : [for s in jsondecode(aws_iam_policy.replica[k].policy).Statement : s.Action]]) : a
+      if length(regexall("^iam:", a)) > 0 || contains([
+        "kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey", "kms:ReEncryptFrom", "kms:ReEncryptTo", "kms:UntagResource", "s3:PutBucketAcl", "s3:PutObjectAcl", "s3:PutBucketLogging",
+        "logs:CreateLogStream", "logs:PutLogEvents", "logs:GetLogEvents", "logs:FilterLogEvents", "logs:UntagResource",
+      ], a)
+    ] == []
+    error_message = "ops-ledger の器が、IAM・暗号の操作・ACL・log の読み書き・tag の削除のどれかを与えています。"
   }
 
   # 決定13 の例外表の R6。alarm の一覧は alarm の接頭辞の pattern では認可されないので、alarm:* の文を1つに限る。
@@ -1260,6 +1484,16 @@ run "resident_denies_stay_inline" {
     ]))
     error_message = "検証の role か掃除の role の inline policy に、security-tooling の複製の Allow（名前・EventBridge と SQS の Action・tag の条件）が在ります。検証の role の Allow は頁に置き、掃除の role は Allow を持ちません（決定24）。"
   }
+
+  assert {
+    condition = alltrue(flatten([
+      for role in ["integration", "cleanup"] : [
+        for s in jsondecode(aws_iam_role_policy.this[role].policy).Statement :
+        s.Effect == "Deny" || (!strcontains(jsonencode(s), "itol") && !strcontains(jsonencode(s), "ops-ledger"))
+      ]
+    ]))
+    error_message = "検証の role か掃除の role の inline policy に、ops-ledger の複製の Allow（名前・tag の条件）が在ります。検証の role の Allow は頁に置き、掃除の role は Allow を持ちません（決定24）。"
+  }
 }
 
 run "no_replica_policies_outside_sandbox" {
@@ -1293,11 +1527,11 @@ run "audit_evidence_prefix_follows_input" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "zzauditz", account-baseline = "itab", private-aws-access = "zzaccess", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "zzauditz", account-baseline = "itab", private-aws-access = "zzaccess", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   assert {
-    condition     = alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "itae") && !strcontains(p.policy, "itpa")]) && length(aws_iam_policy.replica) == 13
+    condition     = alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "itae") && !strcontains(p.policy, "itpa")]) && length(aws_iam_policy.replica) == 15
     error_message = "接頭辞の入力を変えても、器の文に itae か itpa が残っています。"
   }
 
@@ -1396,11 +1630,11 @@ run "image_registry_prefix_follows_input" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", image-registry = "zzimagez", private-aws-access = "itpa", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", image-registry = "zzimagez", private-aws-access = "itpa", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   assert {
-    condition     = !strcontains(aws_iam_policy.replica["integration-image-registry"].policy, "itir") && length(aws_iam_policy.replica) == 13
+    condition     = !strcontains(aws_iam_policy.replica["integration-image-registry"].policy, "itir") && length(aws_iam_policy.replica) == 15
     error_message = "接頭辞の入力を変えても、image-registry の頁の文に itir が残っています。"
   }
 
@@ -1456,7 +1690,7 @@ run "private_aws_access_tag_conditions_follow_input" {
   command = plan
 
   variables {
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "zzaccess", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "zzaccess", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   }
 
   assert {
@@ -1484,7 +1718,7 @@ run "ops_notification_follows_inputs" {
 
   variables {
     name_prefix             = "other-sandbox"
-    replica_prefixes        = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "zzopszz", security-tooling = "itst" }
+    replica_prefixes        = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "zzopszz", ops-ledger = "itol", security-tooling = "itst" }
     state_bucket_arn        = "arn:aws:s3:::other-sandbox-tfstate-111111111111-us-east-1-an"
     state_key_arn           = "arn:aws:kms:us-east-1:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn          = "arn:aws:kms:us-east-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -1745,7 +1979,7 @@ run "replica_policy_length" {
     plan_output_bucket_arn  = format("arn:aws-us-gov:s3:::%063d", 2)
     apply_output_bucket_arn = format("arn:aws-us-gov:s3:::%063d", 3)
     break_glass_arns        = [for i in range(4) : format("arn:aws-us-gov:iam::123456789012:group/break-glass/%0128d", i)]
-    replica_prefixes        = { state-backend = "itsbitsb", audit-evidence = "itaeitae", account-baseline = "itab", private-aws-access = "itpaitpa", image-registry = "itiritir", ops-notification = "iton", security-tooling = "itstitst" }
+    replica_prefixes        = { state-backend = "itsbitsb", audit-evidence = "itaeitae", account-baseline = "itab", private-aws-access = "itpaitpa", image-registry = "itiritir", ops-notification = "iton", ops-ledger = "itolitol", security-tooling = "itstitst" }
   }
 
   override_data {
@@ -1839,8 +2073,8 @@ run "replica_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.replica) == 13 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
-    error_message = "境界の入力で、usecase ごとの器が13枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
+    condition     = length(aws_iam_policy.replica) == 15 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
+    error_message = "境界の入力で、usecase ごとの器が15枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
   }
 
   assert {
@@ -1888,18 +2122,18 @@ run "replica_policy_length" {
 
   assert {
     condition = jsonencode(sort(tolist(aws_iam_role_policy_attachments_exclusive.this["integration"].policy_arns))) == jsonencode([
-      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
+      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-ledger", "ops-ledger-2", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
       "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
     ])
-    error_message = "境界の入力で、検証の role の managed policy の付与が、security-tooling-2 を含む13枚の期待の集合とちょうど同じではありません（決定21 の sandbox の検証の role の上限は 13 枚）。"
+    error_message = "境界の入力で、検証の role の managed policy の付与が、ops-ledger-2 を含む15枚の期待の集合とちょうど同じではありません（決定21 の sandbox の検証の role の上限は 15 枚）。"
   }
 
   assert {
     condition = jsonencode([for s in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : sort(s.Condition.ArnEquals["iam:PolicyARN"]) if s.Sid == "AttachIntegrationReplicaPolicies"]) == jsonencode([[
-      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
+      for n in ["audit-evidence", "audit-evidence-2", "audit-evidence-3", "audit-evidence-4", "image-registry", "ops-ledger", "ops-ledger-2", "ops-notification", "ops-notification-2", "ops-notification-3", "private-aws-access", "private-aws-access-2", "security-tooling", "security-tooling-2", "state-backend"] :
       "arn:aws-us-gov:iam::123456789012:policy/abcdefghijklmnopqrstuvwxyz0123456-sandbox-ci-integration-${n}"
     ]])
-    error_message = "境界の入力で、apply-identity の role の検証の role への付与を許す iam:PolicyARN が、security-tooling-2 を含む13枚の期待の集合とちょうど同じではありません。"
+    error_message = "境界の入力で、apply-identity の role の検証の role への付与を許す iam:PolicyARN が、ops-ledger-2 を含む15枚の期待の集合とちょうど同じではありません。"
   }
 
   assert {
@@ -2205,7 +2439,7 @@ run "ops_notification_in_aws_cn" {
 
   assert {
     condition = (
-      length(aws_iam_policy.replica) == 13 &&
+      length(aws_iam_policy.replica) == 15 &&
       alltrue([for p in values(aws_iam_policy.replica) : !strcontains(p.policy, "us-east-1")]) &&
       [for s in jsondecode(aws_iam_policy.replica["integration-ops-notification"].policy).Statement : s.Sid] == [
         "CreateOpsReplicaTopics", "TagOpsReplicaResources", "ManageOpsReplicaResources", "ReadOpsReplicaResources", "SnsListTopics", "SnsListSubscriptions", "CreateOpsReplicaScheduleGroups", "ManageOpsReplicaSchedules", "DeleteOpsReplicaGroupSchedules", "SchedulerListScheduleGroups", "SchedulerListSchedules",
@@ -2283,7 +2517,7 @@ run "ops_notification_policy_length" {
 
   variables {
     name_prefix      = "abcdefghijklmnopqrstuvwxyz0123456-sandbox"
-    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "itonxxxx", security-tooling = "itst" }
+    replica_prefixes = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "itonxxxx", ops-ledger = "itol", security-tooling = "itst" }
     state_bucket_arn = "arn:aws:s3:::abcdefghijklmnopqrstuvwxyz0123456-sandbox-tfstate-111111111111-ap-southeast-4-an"
     state_key_arn    = "arn:aws:kms:ap-southeast-4:111111111111:key/1234abcd-12ab-34cd-56ef-1234567890ab"
     output_key_arn   = "arn:aws:kms:ap-southeast-4:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
@@ -2295,8 +2529,8 @@ run "ops_notification_policy_length" {
   }
 
   assert {
-    condition     = length(aws_iam_policy.replica) == 13 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
-    error_message = "境界の入力で、usecase ごとの器が13枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
+    condition     = length(aws_iam_policy.replica) == 15 && alltrue([for p in values(aws_iam_policy.replica) : length(p.policy) <= 5529 && length(p.name) <= 128])
+    error_message = "境界の入力で、usecase ごとの器が15枚でないか、5,529 文字（6,144 文字の 90%）か、名前の上限を超えています。"
   }
 
   assert {

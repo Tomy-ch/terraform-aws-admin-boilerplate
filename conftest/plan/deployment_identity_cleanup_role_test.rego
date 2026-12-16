@@ -31,6 +31,7 @@ decl := {
 		"private-aws-access": {"prefix": "itpa", "integration_policies": [concat("", [prefix, "aws_iam_policy.replica[\"integration-private-aws-access\"]"])]},
 		"image-registry": {"prefix": "itir", "integration_policies": [concat("", [prefix, "aws_iam_policy.replica[\"integration-image-registry\"]"])]},
 		"ops-notification": {"prefix": "iton"},
+		"ops-ledger": {"prefix": "itol"},
 		"security-tooling": {"prefix": "itst"},
 	},
 }
@@ -280,26 +281,27 @@ test_violation_replica_usecases_malformed if {
 	every u in [
 		{},
 		[],
-		{"state-backend": {"prefix": "it"}, "audit-evidence": {"prefix": "aeit"}, "other": {"prefix": "itzz"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"other": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "itsbx"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit", "cleanup_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"cleanup-audit-evidence\"]"]}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "ITSB"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "i"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb1"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsbitsbx"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb", "extra": 1}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": "itsb", "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": 1}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "it"}, "audit-evidence": {"prefix": "aeit"}, "other": {"prefix": "itzz"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"other": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "itsbx"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit", "cleanup_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"cleanup-audit-evidence\"]"]}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "ITSB"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "i"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb1"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsbitsbx"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb", "extra": 1}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": "itsb", "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": 1}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
 		{"state-backend": {"prefix": "itsb"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "aeitx"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws", "cleanup_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"cleanup-private-aws-access\"]"]}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "security-tooling": {"prefix": "zzst"}},
-		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "aeitx"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws", "cleanup_policies": ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"cleanup-private-aws-access\"]"]}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}},
+		{"state-backend": {"prefix": "itsb"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}},
 	] {
 		msgs := messages_with_decl(input_with(valid), with_usecases(u))
 		fixture.has(usecases_message, msgs)
@@ -310,7 +312,7 @@ test_violation_replica_usecases_malformed if {
 
 # 宣言の接頭辞が変われば、複製の名前の形も tag の条件も、その接頭辞で読む（字面の itsb を持たない）。
 test_violation_prefix_follows_declaration if {
-	msgs := messages_with_decl(input_with(valid), with_usecases({"state-backend": {"prefix": "itzz"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}}))
+	msgs := messages_with_decl(input_with(valid), with_usecases({"state-backend": {"prefix": "itzz"}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}}))
 	not fixture.has(usecases_message, msgs)
 	fixture.has("[PLAN-CLEAN-03]", msgs)
 	fixture.has(condition_message("kms:ScheduleKeyDeletion"), msgs)
@@ -320,7 +322,7 @@ test_violation_prefix_follows_declaration if {
 # 接頭辞の長さの境界（2文字と8文字）は受ける。
 test_pass_prefix_length_bounds if {
 	every prefix in ["it", "itsbitsb"] {
-		not fixture.has(usecases_message, messages_with_decl(input_with(valid), with_usecases({"state-backend": {"prefix": prefix}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "security-tooling": {"prefix": "zzst"}})))
+		not fixture.has(usecases_message, messages_with_decl(input_with(valid), with_usecases({"state-backend": {"prefix": prefix}, "audit-evidence": {"prefix": "aeit"}, "account-baseline": {"prefix": "zzab"}, "private-aws-access": {"prefix": "paws"}, "ops-notification": {"prefix": "zzon"}, "ops-ledger": {"prefix": "zzol"}, "security-tooling": {"prefix": "zzst"}})))
 	}
 }
 
@@ -1308,6 +1310,23 @@ test_violation_allow_on_security_tooling_replica if {
 		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:DeleteAlias", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:alias/itst*-security-sec-guardduty-dlq"},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": replica_key, "Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itst*"}}},
 		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": replica_key, "Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "security-tooling"}}},
+	] {
+		fixture.has(named, messages_for(input_with(array.concat(valid, [x]))))
+
+		# region が決まらない入力でも黙らない。
+		fixture.has(named, messages_for(fixture.plan([role, policy(array.concat(valid, [x])), integration])))
+	}
+}
+
+test_violation_allow_on_ops_ledger_replica if {
+	named := sprintf("[PLAN-CLEAN-09] %s: 掃除の role の Allow の文（Sid Extra）が、usecase ops-ledger の複製の名前（itol*）か tag の値を名指しています", [policy_address])
+	every x in [
+		{"Sid": "Extra", "Effect": "Allow", "Action": ["s3:DeleteBucket", "s3:DeleteBucketPolicy"], "Resource": "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an"},
+		{"Sid": "Extra", "Effect": "Allow", "Action": ["s3:BypassGovernanceRetention", "s3:DeleteObjectVersion"], "Resource": "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an/*"},
+		{"Sid": "Extra", "Effect": "Allow", "Action": "logs:DeleteLogGroup", "Resource": "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log"},
+		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:DeleteAlias", "Resource": "arn:aws:kms:ap-northeast-1:111111111111:alias/itol*-sandbox-ops-ledger"},
+		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": replica_key, "Condition": {"StringLike": {"aws:ResourceTag/tabp:run": "itol*"}}},
+		{"Sid": "Extra", "Effect": "Allow", "Action": "kms:ScheduleKeyDeletion", "Resource": replica_key, "Condition": {"StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-ledger"}}},
 	] {
 		fixture.has(named, messages_for(input_with(array.concat(valid, [x]))))
 

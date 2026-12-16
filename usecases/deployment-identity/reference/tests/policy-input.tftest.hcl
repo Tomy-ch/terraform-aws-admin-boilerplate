@@ -752,6 +752,18 @@ override_resource {
 }
 
 override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-ops-ledger"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-ops-ledger" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-ops-ledger-2"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-ops-ledger-2" }
+}
+
+override_resource {
   target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.replica["integration-state-backend"]
   override_during = plan
   values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-integration-state-backend" }

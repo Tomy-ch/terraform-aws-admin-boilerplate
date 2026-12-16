@@ -16,7 +16,7 @@ tags := object.get(di, "replica_tags", null)
 
 # 検証の role の文を customer managed policy に置く usecase と、その頁の数（決定7・21）。検証の role の複製の文は、どの usecase のものも
 # customer managed policy に置く。
-managed_pages := {"state-backend": 1, "audit-evidence": 4, "private-aws-access": 2, "image-registry": 1, "ops-notification": 3, "security-tooling": 2}
+managed_pages := {"state-backend": 1, "audit-evidence": 4, "private-aws-access": 2, "image-registry": 1, "ops-notification": 3, "ops-ledger": 2, "security-tooling": 2}
 
 # 検証の role に文を置かない usecase。文は専用の role に在る（決定25。plan.deployment_identity_integration_config_role が見る）。
 dedicated := {"account-baseline"}
@@ -872,7 +872,7 @@ region := r if {
 	some r in state_regions
 }
 
-listed_usecases := {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "security-tooling"}
+listed_usecases := {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "ops-ledger", "security-tooling"}
 
 expected_known if {
 	is_string(project)
@@ -1201,6 +1201,56 @@ page_expected("ops-notification", 2, prefix) := {
 	name := sprintf("%s*-%s-ops", [prefix, cfg.env])
 	east_key := sprintf("arn:%s:kms:%s:%s:key/*", [partition, ops_east, account])
 	chat := sprintf("arn:%s:chatbot::%s:chat-configuration/slack-channel/%s-chat", [partition, account, name])
+}
+
+# ops-ledger の複製の頁（決定23 の ops-ledger の項。頁の割り方は policies.tf の ops_ledger_integration_pages）。
+page_expected("ops-ledger", 0, prefix) := {
+	statement(["s3:CreateBucket"], [bucket], {"StringEquals": {"s3:ResourceAccount": account, "s3:x-amz-bucket-namespace": "account-regional"}}),
+	statement(array.concat(state_backend_bucket_actions, ["s3:PutBucketObjectLockConfiguration"]), [bucket], owned),
+	statement(["s3:AllowVendedLogDeliveryForResource"], [bucket], {
+		"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"},
+		"ArnLike": {"s3:deliverySourceArn": sprintf("arn:%s:logs:%s:%s:delivery-source:%s-access-log", [partition, region, account, name])},
+	}),
+	statement(["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectRetention", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], [objects], owned),
+	statement(["s3:BypassGovernanceRetention", "s3:PutObjectLegalHold", "s3:PutObjectRetention"], [objects], owned),
+	statement(["kms:CreateAlias", "kms:DeleteAlias"], [sprintf("arn:%s:kms:%s:%s:alias/%s%s", [partition, region, account, name, n]) | some n in ["", "-access-log"]], {}),
+	statement(key_manage_actions, [key_arn], owned_key_condition("ops-ledger", prefix)),
+	statement(["kms:TagResource"], [key_arn], create_key_condition("ops-ledger", prefix)),
+} if {
+	name := sprintf("%s*-%s-ops-ledger", [prefix, cfg.env])
+	bucket := sprintf("arn:%s:s3:::%s-%s-%s-an", [partition, name, account, region])
+	objects := sprintf("%s/*", [bucket])
+	owned := {"StringEquals": {"s3:ResourceAccount": account}}
+}
+
+# Resource が "*" の Logs の文（resource policy の読み書きと、配送元・配送先・Log Group の一覧）は、audit-evidence の頁に在るものに
+# 頼るので、この頁は持たない。
+page_expected("ops-ledger", 1, prefix) := {
+	statement(["logs:PutDeliverySource"], [source], {
+		"ForAllValues:ArnLike": {"logs:LogGeneratingResourceArns": bucket},
+		"Null": {"logs:LogGeneratingResourceArns": "false"},
+	}),
+	statement(["logs:PutDeliveryDestination"], [destination], {"ArnLike": {"logs:DeliveryDestinationResourceArn": log_group}}),
+	statement(["logs:TagResource"], ends, request_tag_condition("ops-ledger", prefix)),
+	statement(["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource"], ends, resource_tag_condition("ops-ledger", prefix)),
+	statement(["logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"], array.concat(ends, [log_group]), read_tag_condition("ops-ledger", prefix)),
+	statement(["logs:CreateDelivery"], deliveries, {
+		"StringLike": {sprintf("aws:RequestTag/%s", [tags.run]): sprintf("%s*", [prefix])},
+		"StringEquals": {sprintf("aws:RequestTag/%s", [tags.usecase]): "ops-ledger"},
+	}),
+	statement(["logs:TagResource"], [sprintf("%s:delivery:*", [logs]), log_group, sprintf("%s:*", [log_group])], create_tag_condition("ops-ledger", prefix)),
+	statement(["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"], deliveries, resource_tag_condition("ops-ledger", prefix)),
+	statement(["logs:CreateLogGroup"], [log_group], request_tag_condition("ops-ledger", prefix)),
+	statement(["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], [log_group], resource_tag_condition("ops-ledger", prefix)),
+} if {
+	name := sprintf("%s*-%s-ops-ledger", [prefix, cfg.env])
+	bucket := sprintf("arn:%s:s3:::%s-%s-%s-an", [partition, name, account, region])
+	logs := sprintf("arn:%s:logs:%s:%s", [partition, region, account])
+	log_group := sprintf("%s:log-group:%s-access-log", [logs, name])
+	source := sprintf("%s:delivery-source:%s-access-log", [logs, name])
+	destination := sprintf("%s:delivery-destination:%s-access-log", [logs, name])
+	ends := [source, destination]
+	deliveries := array.concat(ends, [sprintf("%s:delivery:*", [logs])])
 }
 
 # security-tooling の頁は deployment-identity/ADR-0201 決定23を参照。

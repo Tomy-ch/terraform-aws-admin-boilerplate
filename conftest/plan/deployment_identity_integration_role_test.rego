@@ -24,6 +24,7 @@ decl := {
 		"account-baseline": {"prefix": "itab"},
 		"image-registry": {"prefix": "itir", "integration_policies": [page_addresses[4]]},
 		"ops-notification": {"prefix": "iton", "integration_policies": ops_addresses},
+		"ops-ledger": {"prefix": "itol", "integration_policies": ol_addresses},
 		"security-tooling": {"prefix": "itst", "integration_policies": st_addresses},
 	},
 }
@@ -627,9 +628,80 @@ sb_page(statements) := change(sb_addresses[0], "aws_iam_policy", {"name": sb_nam
 
 sb_attachment := change(sprintf("%saws_iam_role_policy_attachment.replica[\"sb-0\"]", [prefix]), "aws_iam_role_policy_attachment", {"role": integration_name, "policy_arn": sb_arns[0]})
 
-st_changes := [st_page(st_page_1), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(sb_page_1), sb_attachment]
+st_changes := array.concat([st_page(st_page_1), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(sb_page_1), sb_attachment], ol_changes)
 
-exclusive_arns(role_name, arns) := array.concat(array.concat(array.concat(arns, ops_arns), st_arns), sb_arns) if role_name == integration_name
+# ops-ledger の複製の頁（usecases/deployment-identity/internal/github-oidc/tests/replica_policies.tftest.hcl と同じ文）。
+ol_addresses := ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-ledger\"]", "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-ledger-2\"]"]
+
+ol_bucket := "arn:aws:s3:::itol*-sandbox-ops-ledger-111111111111-ap-northeast-1-an"
+
+ol_log_group := "arn:aws:logs:ap-northeast-1:111111111111:log-group:itol*-sandbox-ops-ledger-access-log"
+
+ol_source := "arn:aws:logs:ap-northeast-1:111111111111:delivery-source:itol*-sandbox-ops-ledger-access-log"
+
+ol_destination := "arn:aws:logs:ap-northeast-1:111111111111:delivery-destination:itol*-sandbox-ops-ledger-access-log"
+
+ol_ends := [ol_source, ol_destination]
+
+ol_deliveries := array.concat(ol_ends, ["arn:aws:logs:ap-northeast-1:111111111111:delivery:*"])
+
+ol_request_tags := {
+	"StringLike": {"aws:RequestTag/tabp:run": "itol*"},
+	"StringEquals": {"aws:RequestTag/tabp:usecase": "ops-ledger"},
+	"ForAllValues:StringEquals": {"aws:TagKeys": ["tabp:run", "tabp:usecase"]},
+}
+
+ol_resource_tags := {"StringLike": {"aws:ResourceTag/tabp:run": "itol*"}, "StringEquals": {"aws:ResourceTag/tabp:usecase": "ops-ledger"}}
+
+ol_read_tags := {"StringLikeIfExists": {"aws:ResourceTag/tabp:run": "itol*"}, "StringEqualsIfExists": {"aws:ResourceTag/tabp:usecase": "ops-ledger"}}
+
+ol_owned := {"StringEquals": {"s3:ResourceAccount": "111111111111"}}
+
+ol_create_bucket := {"Sid": "CreateLedgerReplicaBucket", "Effect": "Allow", "Action": "s3:CreateBucket", "Resource": ol_bucket, "Condition": {"StringEquals": {"s3:ResourceAccount": "111111111111", "s3:x-amz-bucket-namespace": "account-regional"}}}
+
+ol_govern := {"Sid": "GovernLedgerReplicaObjects", "Effect": "Allow", "Action": ["s3:BypassGovernanceRetention", "s3:PutObjectLegalHold", "s3:PutObjectRetention"], "Resource": sprintf("%s/*", [ol_bucket]), "Condition": ol_owned}
+
+ol_page_1 := [
+	ol_create_bucket,
+	{"Sid": "ManageLedgerReplicaBucket", "Effect": "Allow", "Action": array.concat(s3_allow.Action, ["s3:PutBucketObjectLockConfiguration"]), "Resource": ol_bucket, "Condition": ol_owned},
+	{"Sid": "AllowLedgerReplicaLogDelivery", "Effect": "Allow", "Action": "s3:AllowVendedLogDeliveryForResource", "Resource": ol_bucket, "Condition": {"StringEquals": {"s3:logType": "S3_SERVER_ACCESS_LOGS"}, "ArnLike": {"s3:deliverySourceArn": ol_source}}},
+	{"Sid": "ManageLedgerReplicaObjects", "Effect": "Allow", "Action": ["s3:AbortMultipartUpload", "s3:DeleteObject", "s3:DeleteObjectVersion", "s3:GetObject", "s3:GetObjectRetention", "s3:GetObjectVersion", "s3:ListMultipartUploadParts", "s3:PutObject"], "Resource": sprintf("%s/*", [ol_bucket]), "Condition": ol_owned},
+	ol_govern,
+	{"Sid": "ManageLedgerReplicaKeyAliases", "Effect": "Allow", "Action": ["kms:CreateAlias", "kms:DeleteAlias"], "Resource": ["arn:aws:kms:ap-northeast-1:111111111111:alias/itol*-sandbox-ops-ledger", "arn:aws:kms:ap-northeast-1:111111111111:alias/itol*-sandbox-ops-ledger-access-log"]},
+	{"Sid": "ManageLedgerReplicaKeys", "Effect": "Allow", "Action": key_manage_actions, "Resource": replica_key, "Condition": owned_key("itol", "ops-ledger")},
+	key_tag("TagLedgerReplicaKeys", "itol", "ops-ledger"),
+]
+
+ol_create_delivery := {"Sid": "CreateLedgerReplicaDelivery", "Effect": "Allow", "Action": "logs:CreateDelivery", "Resource": ol_deliveries, "Condition": {"StringLike": {"aws:RequestTag/tabp:run": "itol*"}, "StringEquals": {"aws:RequestTag/tabp:usecase": "ops-ledger"}}}
+
+ol_create_log_group := {"Sid": "CreateLedgerReplicaLogGroup", "Effect": "Allow", "Action": "logs:CreateLogGroup", "Resource": ol_log_group, "Condition": ol_request_tags}
+
+ol_page_2 := [
+	{"Sid": "PutLedgerReplicaDeliverySource", "Effect": "Allow", "Action": "logs:PutDeliverySource", "Resource": ol_source, "Condition": {"ForAllValues:ArnLike": {"logs:LogGeneratingResourceArns": ol_bucket}, "Null": {"logs:LogGeneratingResourceArns": "false"}}},
+	{"Sid": "PutLedgerReplicaDeliveryDestination", "Effect": "Allow", "Action": "logs:PutDeliveryDestination", "Resource": ol_destination, "Condition": {"ArnLike": {"logs:DeliveryDestinationResourceArn": ol_log_group}}},
+	{"Sid": "TagLedgerReplicaDeliveryEnds", "Effect": "Allow", "Action": "logs:TagResource", "Resource": ol_ends, "Condition": ol_request_tags},
+	{"Sid": "ManageLedgerReplicaDeliveryEnds", "Effect": "Allow", "Action": ["logs:DeleteDeliveryDestination", "logs:DeleteDeliverySource"], "Resource": ol_ends, "Condition": ol_resource_tags},
+	{"Sid": "ReadLedgerReplicaLogResources", "Effect": "Allow", "Action": ["logs:GetDeliveryDestination", "logs:GetDeliverySource", "logs:ListTagsForResource"], "Resource": array.concat(ol_ends, [ol_log_group]), "Condition": ol_read_tags},
+	ol_create_delivery,
+	{"Sid": "TagLedgerReplicaLogResources", "Effect": "Allow", "Action": "logs:TagResource", "Resource": ["arn:aws:logs:ap-northeast-1:111111111111:delivery:*", ol_log_group, sprintf("%s:*", [ol_log_group])], "Condition": object.union(ol_request_tags, ol_resource_tags)},
+	{"Sid": "ManageLedgerReplicaDelivery", "Effect": "Allow", "Action": ["logs:DeleteDelivery", "logs:GetDelivery", "logs:ListTagsForResource", "logs:UpdateDeliveryConfiguration"], "Resource": ol_deliveries, "Condition": ol_resource_tags},
+	ol_create_log_group,
+	{"Sid": "ManageLedgerReplicaLogGroup", "Effect": "Allow", "Action": ["logs:AssociateKmsKey", "logs:DeleteLogGroup", "logs:DeleteRetentionPolicy", "logs:DisassociateKmsKey", "logs:PutLogGroupDeletionProtection", "logs:PutRetentionPolicy"], "Resource": ol_log_group, "Condition": ol_resource_tags},
+]
+
+ol_names := ["tabp-sandbox-ci-integration-ops-ledger", "tabp-sandbox-ci-integration-ops-ledger-2"]
+
+ol_arns := [sprintf("arn:aws:iam::111111111111:policy/%s", [n]) | some n in ol_names]
+
+ol_page(i, statements) := change(ol_addresses[i], "aws_iam_policy", {"name": ol_names[i], "arn": ol_arns[i], "policy": json.marshal({"Statement": statements})})
+
+ol_attachment(i) := change(sprintf("%saws_iam_role_policy_attachment.replica[\"ol-%d\"]", [prefix, i]), "aws_iam_role_policy_attachment", {"role": integration_name, "policy_arn": ol_arns[i]})
+
+ol_pages_with(first, second) := [ol_page(0, first), ol_attachment(0), ol_page(1, second), ol_attachment(1)]
+
+ol_changes := ol_pages_with(ol_page_1, ol_page_2)
+
+exclusive_arns(role_name, arns) := array.concat(array.concat(array.concat(array.concat(arns, ops_arns), st_arns), sb_arns), ol_arns) if role_name == integration_name
 
 exclusive_arns(role_name, arns) := arns if role_name != integration_name
 
@@ -994,7 +1066,7 @@ narrowed(s, key, values) := object.union(object.remove(s, [key]), {key: values})
 # 一覧に無い文（Action を足す、Resource を広げる、条件を外す、一覧に無い service）は 07 で落ちる。同じ Sid の一覧の文は
 # 文書から消えるので、08 でも落ちる。
 # 文の配列 statements を state-backend の頁に置いた入力。
-sb_input_with(statements) := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(st_page_1), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(statements), sb_attachment])))
+sb_input_with(statements) := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat(ol_changes, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(st_page_1), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(statements), sb_attachment]))))
 
 sb_page_message(n) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase state-backend の 1 枚目", [n, sb_addresses[0]])
 
@@ -2105,12 +2177,16 @@ test_violation_ecr_deny_moved_to_page if {
 
 test_real_declaration_replica_usecases if {
 	u := data.policy_plan.deployment_identity.replica_usecases
-	object.keys(u) == {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "security-tooling"}
+	object.keys(u) == {"state-backend", "audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "ops-ledger", "security-tooling"}
 	u["image-registry"].prefix == "itir"
 	u["image-registry"].integration_policies == ["module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-image-registry\"]"]
 	not "cleanup_policies" in object.keys(u["image-registry"])
 	u["security-tooling"] == {"prefix": "itst", "integration_policies": st_addresses}
 	st_addresses[0] in data.policy_plan.deployment_identity.env_only_policies.sandbox
+	u["ops-ledger"] == {"prefix": "itol", "integration_policies": ol_addresses}
+	every a in ol_addresses {
+		a in data.policy_plan.deployment_identity.env_only_policies.sandbox
+	}
 }
 
 # --- private-aws-access（01 の Topic と EC2 の Deny、04 の tag で限る service、頁の 07・08） ---
@@ -2764,6 +2840,11 @@ any_attach_missing_message(11) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検�
 
 any_attach_missing_message(12) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [sb_addresses[0], sb_arns[0], integration_name])
 
+any_attach_missing_message(i) := sprintf("[PLAN-INTEG-10] 頁 %s（%s）を検証の role（%s）に付ける aws_iam_role_policy_attachment が、ちょうど1つではありません", [ol_addresses[i - 13], ol_arns[i - 13], integration_name]) if {
+	i >= 13
+	i < 15
+}
+
 # 付与の欠け・重なり。
 test_violation_access_page_attachment_count if {
 	every i in [2, 3, 5, 6] {
@@ -2800,7 +2881,7 @@ test_violation_access_page_attached_elsewhere if {
 
 # 排他の付与の集合に、足した usecase の頁を足し忘れた形。
 test_violation_integration_exclusive_without_access_pages if {
-	five := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4, 5, 6]], [ops_attachment(0), ops_attachment(1), ops_attachment(2), st_attachment, st_attachment_2, sb_attachment])
+	five := array.concat([attachment(k, integration_name) | some k in [0, 1, 2, 3, 4, 5, 6]], array.concat([ops_attachment(0), ops_attachment(1), ops_attachment(2), st_attachment, st_attachment_2, sb_attachment], [ol_attachment(0), ol_attachment(1)]))
 	every arns in [array.slice(page_arns, 0, 2), array.slice(page_arns, 0, 3), array.slice(page_arns, 2, 4), array.slice(page_arns, 0, 5)] {
 		msgs := messages_for(plan_with_attachments(array.concat(five, [exclusive(integration_name, arns)])))
 		fixture.has(exclusive_message, msgs)
@@ -3017,11 +3098,11 @@ test_violation_ops_prefix_differs_from_declaration if {
 # 排他の付与の集合と、頁の付与は、4枚の全部を、補わずに見る。
 raw_exclusive(arns) := change(sprintf("%saws_iam_role_policy_attachments_exclusive.this[\"%s\"]", [prefix, integration_name]), "aws_iam_role_policy_attachments_exclusive", {"role_name": integration_name, "policy_arns": arns})
 
-raw_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3), page(5, audit_page_3), page(6, audit_page_4), ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), st_page(st_page_1), st_page2(st_page_2), sb_page(sb_page_1)]
+raw_pages := [page(0, page_1), page(1, page_2), page(2, access_page_1), page(3, access_page_2), page(4, page_3), page(5, audit_page_3), page(6, audit_page_4), ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), st_page(st_page_1), st_page2(st_page_2), sb_page(sb_page_1), ol_page(0, ol_page_1), ol_page(1, ol_page_2)]
 
-raw_attachments := [attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), attachment(5, integration_name), attachment(6, integration_name), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_attachment, st_attachment_2, sb_attachment]
+raw_attachments := [attachment(0, integration_name), attachment(1, integration_name), attachment(2, integration_name), attachment(3, integration_name), attachment(4, integration_name), attachment(5, integration_name), attachment(6, integration_name), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_attachment, st_attachment_2, sb_attachment, ol_attachment(0), ol_attachment(1)]
 
-all_arns := array.concat(array.concat(array.concat(page_arns, ops_arns), st_arns), sb_arns)
+all_arns := array.concat(array.concat(array.concat(array.concat(page_arns, ops_arns), st_arns), sb_arns), ol_arns)
 
 raw_input(extra) := fixture.plan(array.concat(base(valid), array.concat(raw_pages, extra)))
 
@@ -3050,7 +3131,7 @@ test_violation_two_exclusives_each_complete if {
 
 test_violation_no_attachments_at_all if {
 	msgs := messages_for(raw_input([raw_exclusive(all_arns)]))
-	every i in numbers.range(0, 12) {
+	every i in numbers.range(0, 14) {
 		fixture.has(any_attach_missing_message(i), msgs)
 	}
 }
@@ -3154,7 +3235,7 @@ test_violation_registry_page_retire_grant_widened if {
 
 st_page_message(n) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase security-tooling の 1 枚目", [n, st_addresses[0]])
 
-st_input_with(inline, statements) := fixture.plan(array.concat(base(inline), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(statements), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(sb_page_1), sb_attachment])))
+st_input_with(inline, statements) := fixture.plan(array.concat(base(inline), array.concat(audit_pages_and_attachments, array.concat(ol_changes, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(statements), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(sb_page_1), sb_attachment]))))
 
 st_input(statements) := st_input_with(valid, statements)
 
@@ -3313,7 +3394,7 @@ test_violation_st_statement_moved_inline if {
 
 st_decl(to) := with_usecases(object.union(object.remove(decl.replica_usecases, ["security-tooling"]), {"security-tooling": {"prefix": to, "integration_policies": st_addresses}}))
 
-st_input_both(first, second) := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(first), st_attachment, st_page2(second), st_attachment_2, sb_page(sb_page_1), sb_attachment])))
+st_input_both(first, second) := fixture.plan(array.concat(base(valid), array.concat(audit_pages_and_attachments, array.concat(ol_changes, [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(first), st_attachment, st_page2(second), st_attachment_2, sb_page(sb_page_1), sb_attachment]))))
 
 st_renamed(x) := json.unmarshal(replace(json.marshal(x), "itst", "zzst"))
 
@@ -3920,7 +4001,7 @@ test_violation_tag_role_back_in_create_statement if {
 test_violation_ops_page_3_attachment_missing if {
 	msgs := messages_for(raw_input(array.concat([a | some a in raw_attachments; a != ops_attachment(2)], [raw_exclusive(all_arns)])))
 	fixture.has(any_attach_missing_message(9), msgs)
-	every k in [n | some n in numbers.range(0, 12); n != 9] {
+	every k in [n | some n in numbers.range(0, 14); n != 9] {
 		not fixture.has(any_attach_missing_message(k), msgs)
 	}
 }
@@ -3929,7 +4010,7 @@ test_violation_ops_page_3_attachment_missing if {
 test_violation_audit_page_4_attachment_missing if {
 	msgs := messages_for(raw_input(array.concat([a | some a in raw_attachments; a != attachment(6, integration_name)], [raw_exclusive(all_arns)])))
 	fixture.has(any_attach_missing_message(6), msgs)
-	every k in [n | some n in numbers.range(0, 12); n != 6] {
+	every k in [n | some n in numbers.range(0, 14); n != 6] {
 		not fixture.has(any_attach_missing_message(k), msgs)
 	}
 }
@@ -4045,4 +4126,112 @@ test_violation_path_iam_denial if {
 		fixture.has(closed_set_message("Sid DenyPathIam"), msgs)
 		fixture.has(path_iam_missing_message, msgs)
 	}
+}
+
+# --- ops-ledger の頁 ---
+
+ol_page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase ops-ledger の %d 枚目", [n, ol_addresses[i], i + 1])
+
+ol_input_with(inline, first, second) := fixture.plan(array.concat(base(inline), array.concat(audit_pages_and_attachments, array.concat(ol_pages_with(first, second), [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(st_page_1), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(sb_page_1), sb_attachment]))))
+
+ol_input(first, second) := ol_input_with(valid, first, second)
+
+test_pass_ol_pages if {
+	count(messages_for(ol_input(ol_page_1, ol_page_2))) == 0
+}
+
+test_violation_ol_page_statement_missing if {
+	every sid in {s.Sid | some s in ol_page_1} {
+		fixture.has(ol_page_message("08", 0), messages_for(ol_input(without(ol_page_1, sid), ol_page_2)))
+	}
+	every sid in {s.Sid | some s in ol_page_2} {
+		fixture.has(ol_page_message("08", 1), messages_for(ol_input(ol_page_1, without(ol_page_2, sid))))
+	}
+}
+
+# 文を頁と頁の間で移すと、移した先の頁の一覧の外と読み、移した元の頁の欠けと読む。
+test_violation_ol_statement_moved_between_pages if {
+	msgs := messages_for(ol_input(without(ol_page_1, "GovernLedgerReplicaObjects"), array.concat(ol_page_2, [ol_govern])))
+	fixture.has(ol_page_message("07", 1), msgs)
+	fixture.has(ol_page_message("08", 0), msgs)
+}
+
+# 作成の文の条件を外す・別の usecase の対にする・run を広げると、07 と 08 で落ちる。
+test_violation_ol_create_conditions_widened if {
+	every c in [
+		["CreateLedgerReplicaLogGroup", ol_create_log_group, ol_request_tags, 1],
+		["CreateLedgerReplicaDelivery", ol_create_delivery, ol_create_delivery.Condition, 1],
+	] {
+		unconditioned := object.remove(c[1], ["Condition"])
+		every x in [
+			unconditioned,
+			object.union(unconditioned, {"Condition": object.union(c[2], {"StringEquals": {"aws:RequestTag/tabp:usecase": "audit-evidence"}})}),
+			object.union(unconditioned, {"Condition": object.union(c[2], {"StringLike": {"aws:RequestTag/tabp:run": "*"}})}),
+		] {
+			msgs := messages_for(ol_input(ol_page_1, replaced(ol_page_2, c[0], x)))
+			fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ol_page_message("07", c[3]), c[0]]), msgs)
+			fixture.has(ol_page_message("08", c[3]), msgs)
+		}
+	}
+	bucket_unbound := object.union(object.remove(ol_create_bucket, ["Condition"]), {"Condition": {"StringEquals": {"s3:ResourceAccount": "111111111111"}}})
+	msgs := messages_for(ol_input(replaced(ol_page_1, "CreateLedgerReplicaBucket", bucket_unbound), ol_page_2))
+	fixture.has(sprintf("%sの Allow の文（Sid CreateLedgerReplicaBucket）が", [ol_page_message("07", 0)]), msgs)
+}
+
+# 保持の迂回の文を別の Bucket の object へ広げると落ちる。
+test_violation_ol_govern_widened if {
+	every r in ["arn:aws:s3:::itol*/*", "arn:aws:s3:::*/*", "arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an/*"] {
+		msgs := messages_for(ol_input(replaced(ol_page_1, "GovernLedgerReplicaObjects", object.union(ol_govern, {"Resource": r})), ol_page_2))
+		fixture.has(sprintf("%sの Allow の文（Sid GovernLedgerReplicaObjects）が", [ol_page_message("07", 0)]), msgs)
+		fixture.has(ol_page_message("08", 0), msgs)
+	}
+}
+
+# Resource が "*" の Logs の文は audit-evidence の頁が持つ。ops-ledger の頁に重ねると、一覧の外と読む。
+test_violation_ol_wildcard_logs_statement_duplicated if {
+	every st in [
+		{"Sid": "LogsDescribeResourcePolicies", "Effect": "Allow", "Action": "logs:DescribeResourcePolicies", "Resource": "*"},
+		{"Sid": "LogsDescribeLogGroups", "Effect": "Allow", "Action": "logs:DescribeLogGroups", "Resource": "*"},
+	] {
+		msgs := messages_for(ol_input(ol_page_1, array.concat(ol_page_2, [st])))
+		fixture.has(sprintf("%sの Allow の文（Sid %s）が", [ol_page_message("07", 1), st.Sid]), msgs)
+	}
+}
+
+# 常駐の Log Group の Deny を頁に移すと、頁の Allow でない文と読み、inline policy の Deny の欠けと読む。
+test_violation_ol_resident_logs_denial_moved_to_page if {
+	msgs := messages_for(ol_input_with(without(valid, "DenyResidentLogs"), ol_page_1, array.concat(ol_page_2, [logs_denial])))
+	fixture.has(sprintf("[PLAN-INTEG-09] %s: 頁に Allow でない文（Sid DenyResidentLogs）が在ります", [ol_addresses[1]]), msgs)
+	fixture.has(resident_message("Logs"), msgs)
+}
+
+ol_decl(to) := with_usecases(object.union(object.remove(decl.replica_usecases, ["ops-ledger"]), {"ops-ledger": {"prefix": to, "integration_policies": ol_addresses}}))
+
+ol_renamed(x) := json.unmarshal(replace(json.marshal(x), "itol", "zzol"))
+
+test_pass_ol_prefix_follows_declaration if {
+	count(messages_with_decl(ol_input(ol_renamed(ol_page_1), ol_renamed(ol_page_2)), ol_decl("zzol"))) == 0
+}
+
+test_violation_ol_prefix_differs_from_declaration if {
+	msgs := messages_with_decl(ol_input(ol_page_1, ol_page_2), ol_decl("zzol"))
+	fixture.has(ol_page_message("07", 0), msgs)
+	fixture.has(ol_page_message("08", 1), msgs)
+}
+
+test_violation_ol_declaration_missing if {
+	without_key := with_usecases(object.remove(decl.replica_usecases, ["ops-ledger"]))
+	fixture.has(sprintf("[PLAN-INTEG-00] %s: 検証の role の文の一覧を組めません", [policy_address]), messages_with_decl(ol_input(ol_page_1, ol_page_2), without_key))
+}
+
+test_violation_ol_page_2_attachment_missing if {
+	msgs := messages_for(raw_input(array.concat([a | some a in raw_attachments; a != ol_attachment(1)], [raw_exclusive(all_arns)])))
+	fixture.has(any_attach_missing_message(14), msgs)
+	every k in [n | some n in numbers.range(0, 14); n != 14] {
+		not fixture.has(any_attach_missing_message(k), msgs)
+	}
+}
+
+test_violation_exclusive_without_ol_pages if {
+	fixture.has(exclusive_message, messages_for(raw_input(array.concat(raw_attachments, [raw_exclusive(array.concat(array.concat(array.concat(page_arns, ops_arns), st_arns), sb_arns))]))))
 }

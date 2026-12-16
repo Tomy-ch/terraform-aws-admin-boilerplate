@@ -28,11 +28,12 @@ usecase_names := {
 	"private-aws-access": {},
 	"image-registry": {},
 	"ops-notification": {},
+	"ops-ledger": {},
 	"security-tooling": {},
 }
 
 # deployment-identity/ADR-0201 決定24・25を参照。
-uncleaned := {"audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "security-tooling"}
+uncleaned := {"audit-evidence", "account-baseline", "private-aws-access", "image-registry", "ops-notification", "ops-ledger", "security-tooling"}
 
 in_module(a) if {
 	is_string(a)
