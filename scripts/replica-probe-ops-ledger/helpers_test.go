@@ -14,7 +14,6 @@ import (
 	"terraform-aws-boilerplate/scripts/lib/replica/replicatest"
 )
 
-// 合成の値。アカウント ID は 111111111111 だけを使う。
 const (
 	work    = "/work"
 	region  = "ap-northeast-1"
@@ -60,7 +59,6 @@ func toJSON(t *testing.T, v any) string {
 	return string(raw)
 }
 
-// forbidden は、公開の面に出てはならない合成の値。
 var forbidden = []string{account, ledgerKeyID, accessLogKeyID, thisRun, "itol", "sandbox", "alias/", "arn:", "/work", "replica-probe/", versionID}
 
 func assertPublic(t *testing.T, out string) {
@@ -89,7 +87,6 @@ func testLedger() ledger {
 	return ledger{bucket: bucket, region: region, keyARN: ledgerKeyARN, accessLogKeyARN: logKeyARN}
 }
 
-// harness は、偽の aws・file を持つ replica.Env。宣言は decl.json に置く。
 type harness struct {
 	env replica.Env
 	aws *replicatest.FakeAWS
@@ -115,7 +112,6 @@ func (h *harness) withRecord(t *testing.T, rec replica.Record) *harness {
 	return h
 }
 
-// withResult は、同じ run の段 step の結果を置く。
 func (h *harness) withResult(step, result string) *harness {
 	h.fs.Files[filepath.Join(work, replica.ResultsDir, step)] = []byte(result)
 
@@ -126,7 +122,6 @@ func stageArgs(step string) replica.Args {
 	return replica.Args{Step: step, Decl: "decl.json", Region: region, Run: thisRun, Work: work}
 }
 
-// fixedClock は、呼ばれるたびに at の次の値を返す clock。値が尽きたら最後の値を返し続ける。
 func fixedClock(at ...time.Time) clock {
 	i := 0
 
@@ -138,7 +133,6 @@ func fixedClock(at ...time.Time) clock {
 	}}
 }
 
-// newStage は、段の中の関数を直に呼ぶための Stage と、その出力を返す。
 func newStage(t *testing.T, h *harness, args replica.Args) (*replica.Stage, *bytes.Buffer) {
 	t.Helper()
 
@@ -150,7 +144,6 @@ func newStage(t *testing.T, h *harness, args replica.Args) (*replica.Stage, *byt
 	return &replica.Stage{Args: args, Decl: decl, Env: h.env, Report: replica.NewReport(&out)}, &out
 }
 
-// runStage は、段の中身を1回呼び、出力と、段の error と、Report の結果を返す。
 func runStage(t *testing.T, h *harness, args replica.Args, step func(*replica.Stage) error) (string, error, error) {
 	t.Helper()
 

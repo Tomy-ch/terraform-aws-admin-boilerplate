@@ -23,7 +23,6 @@ const (
 	httpsListKey  = "s3api list-objects-v2 " + bucket
 )
 
-// settingsResponses は、設定と拒否が期待どおりの応答。
 func settingsResponses() map[string]replicatest.Result {
 	return map[string]replicatest.Result{
 		lockKey:       {Out: lockOK},

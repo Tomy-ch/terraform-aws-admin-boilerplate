@@ -22,7 +22,6 @@ const (
 
 func putKey(key string) string { return "s3api put-object " + bucket + " " + key }
 
-// writeResponses は、書き込みと拒否が期待どおりの応答。W2 と W3 は同じ key なので Queue に置く。
 func writeResponses(h *harness) {
 	denied := resourceDeny("PutObject", "s3:PutObject")
 	for _, k := range []string{unconditionalKey, outsideKey, aes256Key, managedKeyKey, otherKeyKey} {
@@ -217,7 +216,6 @@ func Test_checkRecordWrite(t *testing.T) {
 
 	until := func(at string) string { return strings.Replace(retentionOK, "2026-12-06T00:30:01.000Z", at, 1) }
 
-	// 書いた時刻は now から now+1秒。期限の許す幅は、下端が now+1日-5分、上端が now+1秒+1日+5分で、両端を含む。
 	for name, c := range map[string]struct {
 		put, retention string
 		wantNG         string

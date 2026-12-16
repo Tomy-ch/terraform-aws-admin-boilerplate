@@ -46,7 +46,6 @@ func settings(s *replica.Stage) error {
 	return err
 }
 
-// checkObjectLock は、記録の Bucket の Object Lock が有効で、既定の保持が defaultMode・defaultDays であることを確かめます。
 func checkObjectLock(s *replica.Stage, l ledger) error {
 	out, ae, err := replica.Try(s.Env.AWS, replica.S3Args("get-object-lock-configuration", l.bucket, l.region)...)
 

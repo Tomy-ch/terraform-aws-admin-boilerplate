@@ -23,7 +23,6 @@ const (
 	managedKeyKey    = "sandbox/replica-probe/managed-key.txt"
 	otherKeyKey      = "sandbox/replica-probe/other-key.txt"
 
-	// retainTolerance は、書いた時刻から既定の保持の期限までの長さの、許す幅。
 	retainTolerance = 5 * time.Minute
 
 	settingsStep = "settings"
@@ -69,7 +68,6 @@ func write(c clock) func(*replica.Stage) error {
 	}
 }
 
-// writeTo は、ledger l について、write の確かめを実行します。
 func writeTo(s *replica.Stage, c clock, l ledger) error {
 	body := filepath.Join(s.Args.Work, probeFile)
 	if err := s.Env.WriteFile(body, []byte("replica-test probe\n"), 0o600); err != nil {
@@ -129,13 +127,10 @@ func writeTo(s *replica.Stage, c clock, l ledger) error {
 	return nil
 }
 
-// putArgs は、記録の Bucket の key へ body を書く put-object の引数列を、extra を添えて組みます。
 func putArgs(l ledger, key, body string, extra ...string) []string {
 	return replica.S3Args("put-object", l.bucket, l.region, append([]string{"--key", key, "--body", body}, extra...)...)
 }
 
-// checkRecordWrite は、W2 の put-object の応答 out が、記録の鍵の SSE-KMS（Bucket Key なし）の版を返し、その版の保持が
-// GOVERNANCE で、期限が書いた時刻（before から after の間）から defaultDays 日（前後 retainTolerance）であることを確かめます。
 func checkRecordWrite(s *replica.Stage, l ledger, out []byte, before, after time.Time) error {
 	var body struct {
 		VersionID            string `json:"VersionId"`
@@ -168,8 +163,6 @@ func checkRecordWrite(s *replica.Stage, l ledger, out []byte, before, after time
 	return nil
 }
 
-// readRetention は、記録の key の版 versionID の保持の mode と期限を読み、読めれば true を返します。要求の失敗は Fail にして
-// false を返し、読めない応答は replica.ErrResponse にする。
 func readRetention(s *replica.Stage, l ledger, versionID string) (string, time.Time, bool, error) {
 	out, ae, err := replica.Try(s.Env.AWS, replica.S3Args("get-object-retention", l.bucket, l.region, "--key", recordKey, "--version-id", versionID)...)
 

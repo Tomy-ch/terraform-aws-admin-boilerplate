@@ -24,7 +24,6 @@ const (
 // readUntil は、retentionOK の期限。
 var readUntil = time.Date(2026, 12, 6, 0, 30, 1, 0, time.UTC)
 
-// lockResponses は、版が1つで、どの要求も明示の Deny で拒まれる応答。
 func lockResponses() map[string]replicatest.Result {
 	return map[string]replicatest.Result{
 		versionsKey:                 {Out: versionsOK},

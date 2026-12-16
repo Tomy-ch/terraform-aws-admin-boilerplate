@@ -24,13 +24,10 @@ import (
 
 const tool = "replica-probe-ops-ledger"
 
-// clock は、段が時刻を読む口。
 type clock struct {
 	now func() time.Time
 }
 
-// steps は、この binary が持つ段。宣言（scripts/replica-test/expected/ops-ledger.json）の probes と同じ集合にする
-// （違えば、どの段の起動も 2 で終える）。
 func steps(c clock) map[string]replica.Step {
 	return map[string]replica.Step{
 		"settings": {Flags: []string{"region"}, Tool: replica.ToolAWS, Run: settings},
@@ -39,14 +36,11 @@ func steps(c clock) map[string]replica.Step {
 	}
 }
 
-// ledger は、この run の複製の記録の Bucket と、2つの鍵の ARN。
 type ledger struct {
 	bucket, region          string
 	keyARN, accessLogKeyARN string
 }
 
-// readLedger は、記録 rec から ledger を読みます。2つの鍵の ARN が、rec の region の同じ partition と同じアカウントの、記録の
-// ID の鍵でないか、Bucket の名前が無ければ replica.ErrRecord にする。
 func readLedger(rec replica.Record) (ledger, error) {
 	var partition, account string
 
