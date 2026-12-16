@@ -61,8 +61,8 @@ unsupported:
 ## 依存するユースケースと判断 Issue
 
 - 書き手と読み手: ops-migrate の role（#1909、`deployment-identity`）。role の ARN を `writers`・`readers` に渡す。Key Policy は主体が在って見えることを求めるので、role を作った後に呼ぶ
-- アカウント: log-archive のアカウント。log-archive の workload root（`env/log-archive/`）が呼ぶ。apply の順（identity root の段1、このユースケース、段2 の鍵の文と SCP）は [ops-ledger 手順書](../../docs/setup/ops-ledger.md)
-- 統制: `organization-baseline` の SCP `protect-log-vault`。段2 で `protect_ops_ledger` を true にして当てる（[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)）
+- アカウント: log-archive のアカウント。log-archive の workload root（`env/log-archive/`）が呼ぶ。apply の順（identity root の段1、このユースケース、段2 の鍵の文）は [ops-ledger 手順書](../../docs/setup/ops-ledger.md)
+- 統制: `organization-baseline` の SCP `protect-log-vault`。CI の apply の role だけを例外にする（[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)）
 
 ## 運用
 
@@ -80,7 +80,7 @@ unsupported:
 
 - 書き手の IAM policy が、Key Policy と Bucket Policy の許可と一致すること（書き手の role を持つ `deployment-identity` が見る）
 - 実際の AWS で、`If-None-Match` の無い書き込みと、削除が拒まれること（実環境テストは別の変更で足す）
-- Bucket・鍵・配送の設定の統制が届かない範囲（管理アカウントの主体、SCP の拡張より前の間など）。[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md) の保証しないこと
+- Bucket・鍵・配送の設定の統制が届かない範囲（管理アカウントの主体、`sts:AssumeRoot` の root のセッションなど）。[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md) の保証しないこと
 - 実際の要求で、`:` を含む key への書き込みが通ることと、別のアカウントの plan の role の要求で Bucket Policy の `${aws:userid}` が置き換わること。plan の書き手（各 env の ci-ops-plan の role）は GitHub の OIDC でしか引き受けられないので、所有者の手元の入口では確かめられない。最初の sandbox の ops-plan の起動で確かめ、それまで ops-plan の workflow を有効にしない（[ops-ledger 手順書](../../docs/setup/ops-ledger.md)）
 
 ## 公式実装の参照（[ADR-0206](../../docs/adr/0206-official-implementations-as-reference.md) 決定7・8）

@@ -297,24 +297,46 @@ role_of(a) := [e, kind] if {
 
 role_actions := {"plan": {"kms:generatedatakey"}, "apply": {"kms:decrypt", "kms:generatedatakey"}, "verify": {"kms:decrypt"}}
 
-key_contexts(s) := [v |
-	some _, kv in object.get(s, "Condition", {})
-	some k, vs in kv
-	lower(k) == "kms:encryptioncontext:aws:s3:arn"
-	some v in lib.as_array(vs)
-]
+# 条件は S3 を経ること（kms:ViaService）と、その env の接頭辞の下の object（StringLike の暗号化コンテキスト）の2つだけ。
+# 否定の演算子（StringNotLike など）や、ほかの条件を持つ文は、許す範囲を限らないので数えない。
+env_conditioned(s, e) if {
+	object.keys(s.Condition) == {"StringEquals", "StringLike"}
+	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
+	is_string(s.Condition.StringEquals["kms:ViaService"])
+	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, s.Condition.StringEquals["kms:ViaService"])
+	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
+	lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"]) == [sprintf("%s/%s/*", [bucket, e])]
+}
 
 key_statement_ok(s) if {
 	s.Effect == "Allow"
+	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
+	s.Resource == "*"
 	ps := principals(s)
 	envs := {role_of(a)[0] | some a in ps}
 	count(envs) == 1
 	every a in ps { role_of(a) }
 	some e in envs
 	every a in ps { actions(s) - role_actions[role_of(a)[1]] == set() }
-	startswith(object.get(object.get(s.Condition, "StringEquals", {}), "kms:ViaService", ""), "s3.")
-	count(key_contexts(s)) > 0
-	every v in key_contexts(s) { v == sprintf("%s/%s/*", [bucket, e]) }
+	env_conditioned(s, e)
+}
+
+# role ごとに、形の正しい文が許す操作の和が、役割の操作とちょうど同じであること。
+granted(a) := {x |
+	some s in key_statements
+	s.Effect == "Allow"
+	a in principals(s)
+	key_statement_ok(s)
+	some x in actions(s)
+}
+
+deny contains msg if {
+	well_formed_decl
+	bucket
+	some e, r in decl.roles
+	some kind, a in r
+	granted(a) != role_actions[kind]
+	msg := sprintf("[PLAN-OPL-05] %s: Key Policy が env %s の %s の role に、形の正しい文で許す暗号操作 %v が、役割の %v と違います", [file.path, e, kind, sort(granted(a)), sort(role_actions[kind])])
 }
 
 deny contains msg if {
@@ -326,13 +348,4 @@ deny contains msg if {
 	role_of(a)
 	not key_statement_ok(s)
 	msg := sprintf("[PLAN-OPL-05] %s: Key Policy の文 %v が、1つの env の宣言の role に、S3 を経たその env の接頭辞の下の役割の暗号操作だけを許す形ではありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
-}
-
-deny contains msg if {
-	well_formed_decl
-	bucket
-	some _, r in decl.roles
-	some a in r
-	count([s | some s in key_statements; a in principals(s)]) == 0
-	msg := sprintf("[PLAN-OPL-05] %s: Key Policy が宣言の role %s を名指しません", [file.path, a])
 }

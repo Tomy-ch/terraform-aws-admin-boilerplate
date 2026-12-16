@@ -628,18 +628,3 @@ run "rejects_key_wildcard_as_output_key" {
 
   expect_failures = [var.output_key_arn]
 }
-
-# 記録を守る SCP の段（ops-ledger/ADR-0105 決定4）は、段1 の既定の false と段2 の true の両方を受ける。文書の形は
-# internal/organization/tests の vault_scp と vault_scp_with_ledger が見る。
-run "protect_ops_ledger_accepts_both_stages" {
-  command = plan
-
-  variables {
-    protect_ops_ledger = true
-  }
-
-  assert {
-    condition     = var.protect_ops_ledger
-    error_message = "protect_ops_ledger の true を受けていません。"
-  }
-}

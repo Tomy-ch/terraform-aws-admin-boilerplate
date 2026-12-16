@@ -9,8 +9,8 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 | 段 | 何を apply するか | 何が整うか |
 | --- | --- | --- |
 | identity の段1 | 7つの env の identity root（`ops_ledger_key_lookup = false`） | ops-migrate の3つの role。鍵の文は無い |
-| 記録の Bucket | log-archive の workload root | 記録の Bucket・鍵・alias・アクセスログ。Key Policy が各 env の role を名指す |
-| identity の段2 | log-archive のほかの6つの env の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。管理アカウントの identity root は、同じ local を `organization-baseline` の `protect_ops_ledger` に渡し、`protect-log-vault` が記録の Bucket・鍵・alias・配送の変更を、log-archive のアカウントの CI の apply の role の外に拒む。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
+| 記録の Bucket | log-archive の workload root（CI の昇格の apply） | 記録の Bucket・鍵・alias・アクセスログ。Key Policy が各 env の role を名指す |
+| identity の段2 | log-archive のほかの6つの env の identity root（`ops_ledger_key_lookup = true`） | 各 role の IAM policy が、alias から引いた鍵の完全な ARN を名指す。CI の入口の登録簿は、ops の3つの種別の assume の拒否を確かめ始める |
 | 最初の plan | sandbox の ops-plan の起動 | plan の書き込みが、実際の要求で通る（3.5） |
 
 人が行うのは、各段の apply と、段2 へ切り替える前の確認1つである。エージェントは、どの段の apply も、この手順書の入口も起動しない（[AGENTS.md](../../AGENTS.md) のトリップワイヤ 8）。
@@ -32,16 +32,16 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 - log-archive のアカウントに、記録の Bucket（`<project>-log-archive-ops-ledger-<アカウント ID>-<region>-an`）が在り、Object Lock の既定の保持が COMPLIANCE・`env/log-archive/main.tf` の `module "ops_ledger"` の `retention_days` の日数である
 - 記録の鍵の alias（`alias/<project>-log-archive-ops-ledger`）が Enabled の鍵を指し、その Key Policy が、log-archive のほかの env のアカウントの root に、その alias を指した `kms:DescribeKey` だけを許す
 - log-archive のほかの6つの env の identity root が `ops_ledger_key_lookup = true` で apply され、ops-migrate の role の IAM policy が記録の鍵の完全な ARN を名指す
-- 管理アカウントの identity root が `ops_ledger_key_lookup = true` で apply され、`protect-log-vault` が記録の Bucket と鍵と配送を守る
+- `protect-log-vault` が、記録の Bucket・鍵・alias・配送の変更を、log-archive のアカウントの CI の apply の role の外に拒む（管理アカウントの identity root が当てる。段によらない）
 
 ## 3. 手順
 
 ### 3.1 log-archive の workload root で記録の Bucket を作る
 
 1. 段1 の identity root の apply が7つの env のすべてで済み、各アカウントに `<project>-<env>-ci-ops-plan`・`-ci-ops-apply`・`-ci-ops-verify` の role が在ることを確かめる。欠けていると、次の apply で Key Policy か Bucket Policy の書き込みが、名指す主体が無いために落ちる。そのときは、欠けた identity root を apply してから、次の apply を走らせ直す
-2. log-archive の workload root を apply する（CI の apply か、[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-log-archive-workload`・`make local-apply-log-archive-workload`）
+2. log-archive の workload root を、CI の昇格の apply で apply する。CI の apply の role は `protect-log-vault` の例外である
 
-`protect-log-vault` の記録を守る分は段2 で当たるので、段1 の間の手元の apply（break-glass の role）は SCP に拒まれない。段2 の後は、break-glass の role は例外でないので、記録の Bucket と鍵の変更は log-archive の CI の apply で当てる。
+注意: 手元の apply（break-glass の role）では記録を作れない。既にある `protect-log-vault` の `DenyVaultLogResourcePolicyChange` が、アクセスログの Log Group の resource policy の書き込みを拒む。
 
 ### 3.2 段2 へ切り替える前に、記録の鍵と Bucket を確かめる
 
@@ -64,12 +64,10 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 ### 3.3 段2 に切り替える
 
 1. 1つの Pull Request で、次の2つを変える
-   - admin・security・dev・stg・prd・sandbox の identity root（`env/<env>/identity/main.tf`）の `local.ops_ledger_key_lookup` を `true` にする。log-archive の identity root には、この local が無い（鍵の Key Policy が log-archive の role を名指す）。管理アカウントの identity root は、この local を `organization-baseline` の `protect_ops_ledger` にも渡すので、同じ変更で `protect-log-vault` に記録を守る分が足される
+   - admin・security・dev・stg・prd・sandbox の identity root（`env/<env>/identity/main.tf`）の `local.ops_ledger_key_lookup` を `true` にする。log-archive の identity root には、この local が無い（鍵の Key Policy が log-archive の role を名指す）
    - CI の入口の登録簿（`scripts/lib/cientry/cientry.go`）の ops の3つの種別（`opsplan`・`opsapply`・`opsverify`）の `AssumeDeniedFrom` を `DeniedAfterStage2` から `DeniedAlways` にする。6つの root の段と登録簿の一致は `TestCheckOpsStage` が見るので、片方だけを変えた Pull Request は go test で落ちる
 2. merge の後、admin・security・dev・stg・prd の identity root を apply する（[`organization-baseline.md`](organization-baseline.md) の 3.14 の `make local-plan-<env>-identity`・`make local-apply-<env>-identity`）。sandbox は、昇格の Pull Request の `apply-sandbox-identity` が apply する
    - plan は、alias が無いか、`kms:DescribeKey` が拒まれると、data source のエラーで落ちる。返った鍵が log-archive のアカウントの Enabled の鍵でなければ、postcondition で落ちる。どちらも 3.2 をやり直す
-   - 管理アカウントの identity root の apply で、`protect-log-vault` の記録を守る分が当たる。3.1 が済む前に段2 へ切り替えない
-3. 以後、記録の Bucket・鍵・alias・配送の変更は、log-archive のアカウントの CI の apply の role だけが行える。手元の apply（break-glass の role）では拒まれる（AccessDenied）
 
 ### 3.4 守りの範囲
 
@@ -77,7 +75,6 @@ log-archive のアカウントに、ops-migrate の記録の Bucket と鍵（[`u
 
 - `sts:AssumeRoot` の root のセッションによる、記録の Bucket の Bucket Policy の解除と設定の変更。Bucket の文は、保管庫と同じく root のセッションを例外にする（回復の経路。organization-baseline/ADR-0101 決定8）
 - 管理アカウントの主体の操作（SCP は管理アカウントに効かない）
-- 段1 の間の操作（記録を守る分は段2 で当たる）
 
 ### 3.5 確かめないこと
 
@@ -95,5 +92,5 @@ plan の role（`<project>-<env>-ci-ops-plan`）の書き込みには、所有�
 | 症状 | 対処 |
 | --- | --- |
 | 3.1 の apply が、Key Policy か Bucket Policy の書き込みで、policy の主体の誤りとして落ちる | 名指す ops-migrate の role のどれかが無い。7つの env の identity root が段1 で apply されているかを確かめ、欠けた root を apply してから 3.1 をやり直す |
-| 3.1 の手元の apply が AccessDenied で落ちる | 段2 の管理アカウントの identity root の apply が先に済み、SCP の記録を守る分が当たっている。break-glass の role は例外でないので、記録の Bucket の変更は log-archive の CI の apply で当てる |
+| 3.1 を手元の apply で当てて AccessDenied で落ちる | `protect-log-vault` が break-glass の role を例外にしない。記録の Bucket は log-archive の CI の昇格の apply で作る |
 | 3.3 の plan が `kms:DescribeKey` の AccessDenied か NotFound で落ちる | 3.2 をやり直す。3.2 が通るなら、その env の identity root の plan の role と apply-identity の role の `DescribeOpsLedgerKey` の文が、段1 の apply で入っているかを確かめる |

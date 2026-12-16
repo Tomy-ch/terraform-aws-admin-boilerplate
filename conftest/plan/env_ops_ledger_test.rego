@@ -202,5 +202,20 @@ test_violation_key_statement_outside_shape if {
 }
 
 test_violation_key_role_missing if {
-	fixture.has(sprintf("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が宣言の role %s を名指しません", [role("dev", "verify")]), p.deny) with input as inputs(ok_statements, [s | some s in ok_key; s.Sid != "Kdevverify"])
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の verify の role に", p.deny) with input as inputs(ok_statements, [s | some s in ok_key; s.Sid != "Kdevverify"])
+}
+
+# apply の role が復号の文に無ければ、生成だけの文が在っても役割の操作に足りない。
+test_violation_key_apply_without_decrypt if {
+	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevapply", key_statement("dev", "apply", ["kms:GenerateDataKey"])))
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の apply の role に", msgs)
+}
+
+# 演算子を否定に反転した文は、その env の接頭辞に限らないので、形の正しい文に数えない。
+test_violation_key_operator_inverted if {
+	s := key_statement("dev", "verify", "kms:Decrypt")
+	inverted := with_key(s, "Condition", {"StringEquals": s.Condition.StringEquals, "StringNotLike": s.Condition.StringLike})
+	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevverify", inverted))
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy の文 Kdevverify", msgs)
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の verify の role に", msgs)
 }

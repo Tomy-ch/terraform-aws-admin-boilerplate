@@ -154,11 +154,7 @@ func readStagingDecl(readFile func(string) ([]byte, error), dir, project string)
 		return stagingDecl{}, err
 	}
 
-	// protect_ops_ledger は、記録を守る分を足した段2 の広い形で読む（ops-ledger/ADR-0105 決定4）。
-	scpVars := map[string]cty.Value{
-		"used_regions":       cty.ListVal([]cty.Value{cty.StringVal("${var.used_regions}")}),
-		"protect_ops_ledger": cty.True,
-	}
+	scpVars := map[string]cty.Value{"used_regions": cty.ListVal([]cty.Value{cty.StringVal("${var.used_regions}")})}
 	for k, v := range vars {
 		scpVars[k] = cty.StringVal(v)
 	}
