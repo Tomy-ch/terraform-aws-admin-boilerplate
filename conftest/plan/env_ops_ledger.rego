@@ -212,7 +212,10 @@ principals(s) := {a | some a in lib.as_array(s.Principal.AWS)} if {
 	object.keys(s.Principal) == {"AWS"}
 }
 
-shape_keys(s, keys) if object.keys(s) - {"Sid"} == keys
+shape_keys(s, keys) if {
+	s.Effect == "Allow"
+	object.keys(s) - {"Sid"} == keys
+}
 
 allow_shape(s, "plan-write", e) if {
 	shape_keys(s, {"Effect", "Principal", "Action", "Resource"})
@@ -250,7 +253,7 @@ deny contains msg if {
 	bucket
 	some s in allows
 	not any_shape(s)
-	msg := sprintf("[PLAN-OPL-04] %s: Allow %v が、宣言の env の role の、plan の manifest の書き込み・apply の書き込み・apply と verify の版の一覧と版 ID の読み取りのどの形でもありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
+	msg := sprintf("[PLAN-OPL-04] %s: Deny でない文 %v が、宣言の env の role の、plan の manifest の書き込み・apply の書き込み・apply と verify の版の一覧と版 ID の読み取りのどの形でもありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
 }
 
 any_shape(s) if {

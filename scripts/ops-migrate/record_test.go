@@ -178,6 +178,13 @@ func Test_checkManifestKey(t *testing.T) {
 			}
 		})
 	}
+
+	t.Run("key の env だけが起動の env と違えば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		err := checkManifestKey(manifest{PlanSession: planSessionRecord{AssumedRoleID: "AROAEXAMPLE1:e-1"}}, "dev/AROAEXAMPLE1:e-1/manifest.json", "sandbox", "e-1")
+		require.ErrorIs(t, err, errMismatch)
+	})
 }
 
 func Test_executionPrefix(t *testing.T) {

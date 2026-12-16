@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"path"
 	"strings"
 	"testing"
@@ -129,16 +130,19 @@ func Test_readOpsLedgerDays(t *testing.T) {
 			t.Parallel()
 
 			_, err := readOpsLedgerDays(oplOptions(root))
-			require.Error(t, err)
+			require.ErrorIs(t, err, errDeclShape)
 		})
 	}
 
-	t.Run("module の数の誤りは errDeclShape", func(t *testing.T) {
-		t.Parallel()
+	for _, days := range []int{1, 36500} {
+		t.Run(fmt.Sprintf("許す端の %d 日を読む", days), func(t *testing.T) {
+			t.Parallel()
 
-		_, err := readOpsLedgerDays(oplOptions("locals {}\n"))
-		require.ErrorIs(t, err, errDeclShape)
-	})
+			got, err := readOpsLedgerDays(oplOptions(oplRootTF(`project = "tabp"`, fmt.Sprintf("retention_days = %d", days))))
+			require.NoError(t, err)
+			assert.Equal(t, days, got)
+		})
+	}
 }
 
 func Test_checkOpsLedgerStage2(t *testing.T) {
@@ -214,6 +218,55 @@ func Test_checkOpsLedgerStage2(t *testing.T) {
 
 		_, err := runOpsLedgerStage2(t, "locals {}\n", nil)
 		require.ErrorIs(t, err, errDeclShape)
+	})
+
+	t.Run("main.tf が無ければ errHCL で、aws を呼ばない", func(t *testing.T) {
+		t.Parallel()
+
+		o := oplOptions(oplGoodRoot)
+		o.readFile = readFiles(map[string]string{})
+		err := checkOpsLedgerStage2(o, testClient(newFakeAWS(t, nil)), &bytes.Buffer{})
+		require.ErrorIs(t, err, errHCL)
+	})
+
+	t.Run("main.tf の構文が壊れていれば errHCL で、aws を呼ばない", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := runOpsLedgerStage2(t, "module \"ops_ledger\" {\n", nil)
+		require.ErrorIs(t, err, errHCL)
+	})
+
+	t.Run("get-key-policy の失敗は errAWSFailed", func(t *testing.T) {
+		t.Parallel()
+
+		r := oplResponses(t)
+		r[oplKeyPolicy] = fail(t, "An error occurred (AccessDeniedException) when calling the GetKeyPolicy operation")
+		delete(r, oplLock)
+
+		_, err := runOpsLedgerStage2(t, oplGoodRoot, r)
+		require.ErrorIs(t, err, errAWSFailed)
+	})
+
+	t.Run("Key Policy が JSON でなければ errAWSResponse", func(t *testing.T) {
+		t.Parallel()
+
+		r := oplResponses(t)
+		r[oplKeyPolicy] = ok(`{"Policy":"not json","PolicyName":"default"}`)
+		delete(r, oplLock)
+
+		_, err := runOpsLedgerStage2(t, oplGoodRoot, r)
+		require.ErrorIs(t, err, errAWSResponse)
+	})
+
+	t.Run("Statement が空なら NG で、文が無いと出す", func(t *testing.T) {
+		t.Parallel()
+
+		r := oplResponses(t)
+		r[oplKeyPolicy] = ok(`{"Policy":"{\"Version\":\"2012-10-17\",\"Statement\":[]}","PolicyName":"default"}`)
+
+		out, err := runOpsLedgerStage2(t, oplGoodRoot, r)
+		require.ErrorIs(t, err, errNG)
+		assert.Contains(t, out, "（文がありません）")
 	})
 
 	t.Run("describe-key が NotFound でない失敗なら errAWSFailed", func(t *testing.T) {

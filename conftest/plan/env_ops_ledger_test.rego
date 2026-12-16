@@ -110,6 +110,33 @@ test_violation_resources_missing if {
 	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: %s が 0 件", [d.root, d.key_policy]), msgs)
 }
 
+lock_policy_key(rcs) := [file(d.root, rcs)]
+
+ok_rcs := [ok_lock, policy_doc(d.bucket_policy, "aws_s3_bucket_policy", ok_statements), policy_doc(d.key_policy, "aws_kms_key_policy", ok_key)]
+
+test_violation_object_lock_missing if {
+	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: %s が 0 件", [d.root, d.object_lock]), p.deny) with input as lock_policy_key(array.slice(ok_rcs, 1, 3))
+}
+
+test_violation_plan_format_version if {
+	f := file(d.root, ok_rcs)
+	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: plan_format_version が", [d.root]), p.deny) with input as [with_key(f, "contents", with_key(f.contents, "plan_format_version", "0.1"))]
+}
+
+test_violation_resource_changes_not_array if {
+	f := file(d.root, ok_rcs)
+	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: resource_changes が配列ではありません", [d.root]), p.deny) with input as [with_key(f, "contents", with_key(f.contents, "resource_changes", {}))]
+}
+
+test_violation_key_policy_not_json if {
+	broken := {"address": d.key_policy, "type": "aws_kms_key_policy", "change": {"actions": ["create"], "after": {"policy": "{"}, "after_unknown": {}}}
+	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: %s の文書が plan で決まらないか", [d.root, d.key_policy]), p.deny) with input as lock_policy_key([ok_rcs[0], ok_rcs[1], broken])
+}
+
+test_violation_bucket_policy_without_statement if {
+	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: %s の Resource の記録の Bucket が1つに決まりません", [d.root, d.bucket_policy]), p.deny) with input as inputs([], ok_key)
+}
+
 test_violation_policy_unknown if {
 	unknown := {"address": d.bucket_policy, "type": "aws_s3_bucket_policy", "change": {"actions": ["create"], "after": {}, "after_unknown": {"policy": true}}}
 	fixture.has("[PLAN-OPL-00]", p.deny) with input as [file(d.root, [ok_lock, unknown, policy_doc(d.key_policy, "aws_kms_key_policy", ok_key)])]
@@ -119,7 +146,7 @@ test_violation_retention_not_compliance if {
 	every r in [
 		{"mode": "GOVERNANCE", "days": d.retention_days, "years": null},
 		{"mode": "COMPLIANCE", "days": 1, "years": null},
-		{"mode": "COMPLIANCE", "days": null, "years": 1},
+		{"mode": "COMPLIANCE", "days": d.retention_days, "years": 1},
 		{"mode": "COMPLIANCE"},
 	] {
 		fixture.has("[PLAN-OPL-01]", p.deny) with input as [file(d.root, [object_lock(r), policy_doc(d.bucket_policy, "aws_s3_bucket_policy", ok_statements), policy_doc(d.key_policy, "aws_kms_key_policy", ok_key)])]
@@ -160,7 +187,7 @@ test_violation_allow_outside_shapes if {
 		object.union(plan_allow("dev"), {"Principal": {"AWS": [other_account]}}),
 		object.union(plan_allow("dev"), {"Condition": {"StringEquals": {"s3:x-amz-acl": "private"}}}),
 	] {
-		fixture.has("[PLAN-OPL-04]", p.deny) with input as inputs(replace_sid("AllowPlanWritedev", s), ok_key)
+		fixture.has(bad_statement("AllowPlanWritedev"), p.deny) with input as inputs(replace_sid("AllowPlanWritedev", s), ok_key)
 	}
 }
 
@@ -171,7 +198,7 @@ test_violation_extra_allow if {
 		{"Sid": "X", "Effect": "Allow", "Principal": {"AWS": role("dev", "plan")}, "Action": "s3:*", "Resource": objects},
 		{"Sid": "X", "Effect": "Allow", "Principal": {"AWS": role("dev", "verify")}, "Action": ["s3:GetObject", "s3:ListBucket"], "Resource": objects},
 	] {
-		fixture.has("[PLAN-OPL-04]", p.deny) with input as inputs(array.concat(ok_statements, [extra]), ok_key)
+		fixture.has(bad_statement("X"), p.deny) with input as inputs(array.concat(ok_statements, [extra]), ok_key)
 	}
 }
 
@@ -181,8 +208,17 @@ test_violation_unversioned_reads if {
 		object.union(list_allow("dev"), {"Action": ["s3:ListBucket", "s3:ListBucketVersions"]}),
 		object.union(read_allow("dev"), {"Principal": {"AWS": [role("dev", "plan"), role("dev", "verify")]}}),
 	] {
-		fixture.has("[PLAN-OPL-04]", p.deny) with input as inputs(replace_sid(s.Sid, s), ok_key)
+		fixture.has(bad_statement(s.Sid), p.deny) with input as inputs(replace_sid(s.Sid, s), ok_key)
 	}
+}
+
+bad_statement(sid) := sprintf("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: Deny でない文 %s が", [sid])
+
+# Effect を Allow でも Deny でもない値にした文は、形の1件に数えず、それ自体も落とす。
+test_violation_statement_effect_neither_allow_nor_deny if {
+	msgs := p.deny with input as inputs(replace_sid("AllowPlanWritedev", object.union(plan_allow("dev"), {"Effect": "Audit"})), ok_key)
+	fixture.has(bad_statement("AllowPlanWritedev"), msgs)
+	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の plan-write の Allow が 0 件", msgs)
 }
 
 test_violation_shape_missing_for_env if {
@@ -209,6 +245,12 @@ test_violation_key_role_missing if {
 test_violation_key_apply_without_decrypt if {
 	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevapply", key_statement("dev", "apply", ["kms:GenerateDataKey"])))
 	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の apply の role に", msgs)
+}
+
+# 復号だけの apply の role は、生成が欠ける。
+test_violation_key_apply_decrypt_only if {
+	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevapply", key_statement("dev", "apply", ["kms:Decrypt"])))
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の apply の role に、形の正しい文で許す暗号操作 [\"kms:decrypt\"]", msgs)
 }
 
 # 演算子を否定に反転した文は、その env の接頭辞に限らないので、形の正しい文に数えない。

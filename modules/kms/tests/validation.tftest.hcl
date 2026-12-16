@@ -540,6 +540,19 @@ run "users_accepts_object_prefixes_only_on_read" {
   }
 }
 
+# read の接頭辞は、Bucket の全体（空の key の接頭辞）を受けない（PLAN-KMS-12 と同じ）。
+run "users_rejects_bucket_root_prefix_on_read" {
+  command = plan
+
+  variables {
+    users = {
+      roles = [{ arn = "arn:aws:iam::123456789012:role/r", via = "s3", access = "read", object_prefixes = ["arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/"] }]
+    }
+  }
+
+  expect_failures = [var.users]
+}
+
 # 接頭辞の形の検査は access によらず同じ。
 run "users_rejects_wildcard_prefix_on_read" {
   command = plan
