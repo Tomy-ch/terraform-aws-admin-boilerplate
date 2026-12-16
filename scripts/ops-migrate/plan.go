@@ -145,14 +145,15 @@ func auditControl(workdir, path string) (loadedControl, error) {
 	return loadedControl{rules: rules, digest: hex.EncodeToString(sum[:])}, nil
 }
 
-// planLines は、移行のファイルの行から manifest の行を組みます（plan の planner）。各行の書き込みは phase: apply の
+// planLines は、移行のファイルの行から manifest の行を組みます（plan の planner）。行の `${account_id}` を account に
+// 置き換えた argv を、組み込みの拒否・制御ファイルの照合・manifest に使う（ADR-0606 決定1・4・11）。各行の書き込みは phase: apply の
 // ルールに allow か approve で当たり、前提の読み取りは phase: plan と phase: apply の両方で allow に当たらなければ
 // errDenied です（plan が読み、apply が書き込みの直前に読み直す）。前提の期待は観測で埋める。ルールの期限は、各読み取り
 // の直前に clock の時刻で照らす。
-func planLines(ctx context.Context, svc services, rules []compiledRule, mig migration, env string, clock func() time.Time) ([]manifestLine, error) {
+func planLines(ctx context.Context, svc services, rules []compiledRule, mig migration, env, account string, clock func() time.Time) ([]manifestLine, error) {
 	lines := make([]manifestLine, 0, len(mig.Lines))
 	for i, argv := range mig.Lines {
-		l, err := planLine(ctx, svc, rules, argv, i+1, env, clock)
+		l, err := planLine(ctx, svc, rules, argv, i+1, env, account, clock)
 		if err != nil {
 			return nil, atLine(i+1, err)
 		}
@@ -163,7 +164,11 @@ func planLines(ctx context.Context, svc services, rules []compiledRule, mig migr
 }
 
 // planLine は、移行のファイルの n 行目 argv から manifest の行を組みます（planLines の1行）。
-func planLine(ctx context.Context, svc services, rules []compiledRule, argv []string, n int, env string, clock func() time.Time) (manifestLine, error) {
+func planLine(ctx context.Context, svc services, rules []compiledRule, raw []string, n int, env, account string, clock func() time.Time) (manifestLine, error) {
+	argv, err := substituteAccount(raw, account)
+	if err != nil {
+		return manifestLine{}, err
+	}
 	op, err := parseLine(argv)
 	if err != nil {
 		return manifestLine{}, err
@@ -246,7 +251,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		return err
 	}
 	svc := d.services(f.Region, s)
-	lines, err := planLines(ctx, svc, ctl.rules, mig, f.Env, d.now)
+	lines, err := planLines(ctx, svc, ctl.rules, mig, f.Env, s.Account, d.now)
 	if err != nil {
 		return err
 	}

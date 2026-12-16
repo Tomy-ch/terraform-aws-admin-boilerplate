@@ -108,7 +108,7 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "sandbox", fixedClock)
+		got, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey, []string{"kms", "delete-alias", "--alias-name", "alias/a"}), "sandbox", testAccount, fixedClock)
 		require.NoError(t, err)
 		require.Len(t, got, 2)
 		assert.Equal(t, 1, got[0].N)
@@ -141,7 +141,7 @@ func Test_planLines(t *testing.T) {
 			if c.states != nil {
 				w.kms.states = c.states
 			}
-			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "sandbox", fixedClock)
+			_, err := planLines(context.Background(), svc(w), rules(t, w), mig(c.line), "sandbox", testAccount, fixedClock)
 			require.ErrorIs(t, err, c.want)
 			assert.Empty(t, w.kms.sends)
 		})
@@ -152,7 +152,7 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"read-key","match":["kms","describe-key","--key-id","*"],"action":"allow","reason":"鍵を読む"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", fixedClock)
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", testAccount, fixedClock)
 		require.ErrorIs(t, err, errDenied)
 		assert.Zero(t, w.kms.reads)
 	})
@@ -162,7 +162,7 @@ func Test_planLines(t *testing.T) {
 
 		w := newWorld(t)
 		w.write(t, "control.json", strings.Replace(testControl, `{"id":"reread-key","match":["kms","describe-key","--key-id","*"],"action":"allow","phase":"apply","reason":"鍵を読み直す"},`, "", 1))
-		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", fixedClock)
+		_, err := planLines(context.Background(), svc(w), rules(t, w), mig(delKey), "sandbox", testAccount, fixedClock)
 		require.ErrorIs(t, err, errDenied)
 	})
 
@@ -182,7 +182,7 @@ func Test_planLines(t *testing.T) {
 		}
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		_, err = planLines(context.Background(), svc(w), ctl.rules, mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}), "sandbox", clock)
+		_, err = planLines(context.Background(), svc(w), ctl.rules, mig(delKey, []string{"kms", "schedule-key-deletion", "--key-id", "alias/a", "--pending-window-in-days", "7"}), "sandbox", testAccount, clock)
 		require.ErrorIs(t, err, errDenied)
 		assert.Equal(t, 1, w.kms.reads, "1行目だけを読む")
 	})
@@ -191,7 +191,7 @@ func Test_planLines(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
-		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "sandbox", fixedClock)
+		_, err := planLines(context.Background(), services{sns: &fakeSNS{}, kms: errKMS{apiErr{code: "AccessDeniedException", status: 400}}}, rules(t, w), mig(delKey), "sandbox", testAccount, fixedClock)
 		require.ErrorIs(t, err, errAWS)
 	})
 }
@@ -277,6 +277,59 @@ func Test_runPlan(t *testing.T) {
 		d3, err := lineDigest(m.Lines[2])
 		require.NoError(t, err)
 		assert.True(t, strings.HasSuffix(out.String(), "\napprove_line_digests="+d1+" "+d3+"\n"), out.String())
+	})
+
+	t.Run("行の ${account_id} を plan の session の account に置き換えて、照合し manifest に置く", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "control.json", strings.Replace(testControl, `"match":["sns","delete-topic","--topic-arn","*"]`, `"match":["sns","delete-topic","--topic-arn","`+testTopic+`"]`, 1))
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:`+testRegion+`:${account_id}:t"]]}`)
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()))
+		m := w.manifest(t)
+		assert.Equal(t, []string{"sns", "delete-topic", "--topic-arn", testTopic}, m.Lines[0].Argv)
+		assert.Equal(t, []string{"sns", "get-topic-attributes", "--topic-arn", testTopic}, m.Lines[0].Preconditions[0].Argv)
+		assert.Equal(t, "del-topic", m.Lines[0].Rule, "照合は置き換えの後の argv に当てる")
+	})
+
+	t.Run("置き換えの account は、STS が返した plan の session の ARN の account で、ほかの値にならない", func(t *testing.T) {
+		t.Parallel()
+
+		const other = "222233334444"
+		w := newWorld(t)
+		f := w.planFlags()
+		f.RoleARN = strings.Replace(f.RoleARN, testAccount, other, 1)
+		w.sts.arn = "arn:aws:sts::" + other + ":assumed-role/proj-sandbox-ci-ops-plan/" + testExecution
+		topic := strings.Replace(testTopic, testAccount, other, 1)
+		w.sns.topics[topic] = true
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:`+testRegion+`:${account_id}:t"]]}`)
+		require.NoError(t, runPlan(context.Background(), f, w.dir, &bytes.Buffer{}, w.deps()))
+		m := w.manifest(t)
+		assert.Equal(t, other, m.Account)
+		assert.Equal(t, []string{"sns", "delete-topic", "--topic-arn", topic}, m.Lines[0].Argv, "role の ARN と session の ARN の account で解き、testAccount にしない")
+	})
+
+	t.Run("名前の中の ${account_id} も置き換え、制御ファイルは置き換えの後の値で照らす", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		topic := testTopic + "-" + testAccount
+		w.sns.topics[topic] = true
+		w.write(t, "control.json", strings.Replace(testControl, `"match":["sns","delete-topic","--topic-arn","*"]`, `"match":["sns","delete-topic","--topic-arn","`+topic+`"]`, 1))
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","arn:aws:sns:`+testRegion+`:${account_id}:t-${account_id}"]]}`)
+		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), "置き換えの前の字面は del-topic の literal に当たらない")
+		m := w.manifest(t)
+		assert.Equal(t, []string{"sns", "delete-topic", "--topic-arn", topic}, m.Lines[0].Argv)
+		assert.Equal(t, "del-topic", m.Lines[0].Rule)
+	})
+
+	t.Run("置き換えの後の値も組み込みの拒否に当てる", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.write(t, "ops/migration.json", `{"version":1,"basis":{"removed_by":1},"lines":[["sns","delete-topic","--topic-arn","file://${account_id}"]]}`)
+		require.ErrorIs(t, runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps()), errBuiltin)
+		assert.Empty(t, w.ledger.keys())
 	})
 
 	t.Run("同じ実行 ID の manifest が既に在れば errRecordExists で、上書きしない", func(t *testing.T) {
@@ -658,7 +711,7 @@ func Test_planLine(t *testing.T) {
 		w := newWorld(t)
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		got, err := planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3, "sandbox", fixedClock)
+		got, err := planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/a"}, 3, "sandbox", testAccount, fixedClock)
 		require.NoError(t, err)
 		assert.Equal(t, 3, got.N)
 		assert.Equal(t, "key-id=k2;key-state=Enabled", got.Preconditions[0].Expect)
@@ -671,7 +724,7 @@ func Test_planLine(t *testing.T) {
 		w := newWorld(t)
 		ctl, err := loadControl(w.dir, "control.json", testNow)
 		require.NoError(t, err)
-		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "sandbox", fixedClock)
+		_, err = planLine(context.Background(), services{kms: w.kms}, ctl.rules, []string{"kms", "delete-alias", "--alias-name", "alias/x"}, 1, "sandbox", testAccount, fixedClock)
 		require.ErrorIs(t, err, errPrecondition)
 	})
 }
