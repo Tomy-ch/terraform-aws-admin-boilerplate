@@ -14,7 +14,7 @@ variable "name" {
 }
 
 variable "users" {
-  description = "鍵の暗号操作を許す相手。roles は経由するサービスごとの IAM role と、その利用の範囲。via が s3 の role は、access が read なら objects に名指した S3 の object の復号だけを、read-write なら objects の object と object_prefixes の接頭辞の下の object の復号と鍵の生成だけを許す。via が s3-replication の role は S3 の複製の role で、access が read なら objects と object_prefixes の下の複製元の object の復号だけを、read-write なら複製先の object の暗号化と鍵の生成だけを許す。同じ role に read と read-write を併せて渡せる。via が sns の role は topics に名指した SNS の Topic へ publish するときだけ鍵を使える。via が ecr の role は access を grant とし、ECR が repository の暗号化に使う grant の作成と廃止だけを許す。via が logs の role は access を read-write とし、log_groups に名指した CloudWatch Logs の Log Group へ CloudWatch Logs を経て読み書きするときだけ鍵を使える。services.logs は CloudWatch Logs の Log Group の名前。services.sns は SNS の Topic の名前と、その Topic へ publish する AWS のサービス（budgets・cloudwatch・costalerts・events）。services.cloudtrail は鍵で暗号化して配信する CloudTrail の trail の ARN、services.config は鍵で暗号化して配信する AWS Config のアカウントの ID。services.guardduty は鍵で暗号化して finding を export する GuardDuty の detector の ARN。trail と Config のアカウントと detector は鍵の外のアカウントでもよい。permission_sets は IAM Identity Center の permission set の名前と、IAM Identity Center の region と、S3 の object の接頭辞で、鍵のアカウントのその permission set の role に、接頭辞の下の object の S3 を経た復号だけを許す。合わせて1件以上。 services.sqs は、この鍵で暗号化した SQS の標準の queue へ書く AWS のサービス。senders が events の queue は、EventBridge に、このアカウントの要求に限って復号と鍵の生成を許す。rules に default の event bus の rule の名前を渡すと、その rule と queue の ARN を要求元（aws:SourceArn）に名指す文を足す。rule の実在と、rule が queue を dead-letter queue に持つことは確かめない。permission_sets[*] は、object_prefixes を1件以上渡すか、sqs を true にする（両方でもよい）。cross_account_s3_readers は、この鍵と別のアカウントの IAM role と、その role が S3 を経て復号できる object の接頭辞（1件以上）で、role の ARN を完全一致で名指して、接頭辞の下の object の S3 を経た復号だけを許す。その role の IAM policy にも同じ許可が要る。sqs を true にすると、その permission set の role に、SQS を経た復号だけを許す。SQS は暗号化コンテキストを文書にしていないので、この文は queue では限らない（鍵で暗号化したすべての queue の message に及ぶ）。"
+  description = "鍵の暗号操作を許す相手。roles は経由するサービスごとの IAM role と、その利用の範囲。via が s3 の role は、access が read なら objects に名指した S3 の object の復号だけを、read-write なら objects の object と object_prefixes の接頭辞の下の object の復号と鍵の生成だけを許す。write なら objects の object と object_prefixes の接頭辞の下の object のデータ鍵の生成だけを許し、復号を許さない（multipart の書き込みには使えない。単一の PutObject に復号も要るかは、Amazon S3 User Guide と API Reference の記述が食い違う）。via が s3-replication の role は S3 の複製の role で、access が read なら objects と object_prefixes の下の複製元の object の復号だけを、read-write なら複製先の object の暗号化と鍵の生成だけを許す。同じ role に read と read-write を併せて渡せる。via が sns の role は topics に名指した SNS の Topic へ publish するときだけ鍵を使える。via が ecr の role は access を grant とし、ECR が repository の暗号化に使う grant の作成と廃止だけを許す。via が logs の role は access を read-write とし、log_groups に名指した CloudWatch Logs の Log Group へ CloudWatch Logs を経て読み書きするときだけ鍵を使える。services.logs は CloudWatch Logs の Log Group の名前。services.sns は SNS の Topic の名前と、その Topic へ publish する AWS のサービス（budgets・cloudwatch・costalerts・events）。services.cloudtrail は鍵で暗号化して配信する CloudTrail の trail の ARN、services.config は鍵で暗号化して配信する AWS Config のアカウントの ID。services.guardduty は鍵で暗号化して finding を export する GuardDuty の detector の ARN。trail と Config のアカウントと detector は鍵の外のアカウントでもよい。permission_sets は IAM Identity Center の permission set の名前と、IAM Identity Center の region と、S3 の object の接頭辞で、鍵のアカウントのその permission set の role に、接頭辞の下の object の S3 を経た復号だけを許す。合わせて1件以上。 services.sqs は、この鍵で暗号化した SQS の標準の queue へ書く AWS のサービス。senders が events の queue は、EventBridge に、このアカウントの要求に限って復号と鍵の生成を許す。rules に default の event bus の rule の名前を渡すと、その rule と queue の ARN を要求元（aws:SourceArn）に名指す文を足す。rule の実在と、rule が queue を dead-letter queue に持つことは確かめない。permission_sets[*] は、object_prefixes を1件以上渡すか、sqs を true にする（両方でもよい）。cross_account_s3_readers は、この鍵と別のアカウントの IAM role と、その role が S3 を経て復号できる object の接頭辞（1件以上）で、role の ARN を完全一致で名指して、接頭辞の下の object の S3 を経た復号だけを許す。その role の IAM policy にも同じ許可が要る。cross_account_s3_writers は、この鍵と別のアカウントの IAM role と、その role が S3 を経て書ける object の接頭辞（1件以上）で、role の ARN を完全一致で名指して、接頭辞の下の object の S3 を経たデータ鍵の生成だけを許し、復号を許さない。その role の IAM policy にも同じ許可が要る。sqs を true にすると、その permission set の role に、SQS を経た復号だけを許す。SQS は暗号化コンテキストを文書にしていないので、この文は queue では限らない（鍵で暗号化したすべての queue の message に及ぶ）。"
   type = object({
     roles = optional(list(object({
       arn             = string
@@ -50,13 +50,17 @@ variable "users" {
       arn             = string
       object_prefixes = list(string)
     })), [])
+    cross_account_s3_writers = optional(list(object({
+      arn             = string
+      object_prefixes = list(string)
+    })), [])
   })
   nullable = false
 
   # 誰も暗号操作できない鍵は作る意味が無い。管理の委任は暗号操作を含まない。
   validation {
-    condition     = length(var.users.roles) + length(var.users.services.logs) + length(var.users.services.sns) + length(var.users.services.cloudtrail) + length(var.users.services.config) + length(var.users.services.guardduty) + length(var.users.services.sqs) + length(var.users.permission_sets) + length(var.users.cross_account_s3_readers) > 0
-    error_message = "users に roles・services.logs・services.sns・services.cloudtrail・services.config・services.guardduty・services.sqs・permission_sets・cross_account_s3_readers のいずれかを1件以上渡してください。"
+    condition     = length(var.users.roles) + length(var.users.services.logs) + length(var.users.services.sns) + length(var.users.services.cloudtrail) + length(var.users.services.config) + length(var.users.services.guardduty) + length(var.users.services.sqs) + length(var.users.permission_sets) + length(var.users.cross_account_s3_readers) + length(var.users.cross_account_s3_writers) > 0
+    error_message = "users に roles・services.logs・services.sns・services.cloudtrail・services.config・services.guardduty・services.sqs・permission_sets・cross_account_s3_readers・cross_account_s3_writers のいずれかを1件以上渡してください。"
   }
 
   validation {
@@ -70,16 +74,16 @@ variable "users" {
   }
 
   validation {
-    condition     = alltrue([for r in var.users.roles : contains(r.via == "ecr" ? ["grant"] : ["read", "read-write"], r.access)])
-    error_message = "users.roles[*].access は、via が ecr のとき grant、それ以外のとき read か read-write にしてください。"
+    condition     = alltrue([for r in var.users.roles : contains(r.via == "ecr" ? ["grant"] : r.via == "s3" ? ["read", "read-write", "write"] : ["read", "read-write"], r.access)])
+    error_message = "users.roles[*].access は、via が ecr のとき grant、s3 のとき read か read-write か write、それ以外のとき read か read-write にしてください。"
   }
 
   # S3 経由の文は object の暗号化コンテキストで限る。限る object の無い文は、鍵で暗号化したすべての object に及ぶ。
   validation {
     condition = alltrue([for r in var.users.roles : contains(["s3", "s3-replication"], r.via) ? (
-      length(r.objects) + length(r.object_prefixes) > 0 && (r.access == "read-write" || r.via == "s3-replication" || length(r.object_prefixes) == 0)
+      length(r.objects) + length(r.object_prefixes) > 0 && (contains(["read-write", "write"], r.access) || r.via == "s3-replication" || length(r.object_prefixes) == 0)
     ) : length(r.objects) + length(r.object_prefixes) == 0])
-    error_message = "users.roles[*] は、via が s3 か s3-replication なら objects と object_prefixes を合わせて1件以上（via が s3 の object_prefixes は access が read-write のときだけ）に、どちらでもなければ objects と object_prefixes を空にしてください。"
+    error_message = "users.roles[*] は、via が s3 か s3-replication なら objects と object_prefixes を合わせて1件以上（via が s3 の object_prefixes は access が read-write か write のときだけ）に、どちらでもなければ objects と object_prefixes を空にしてください。"
   }
 
   # read-write の objects は Key Policy の StringLike に置かれ、* と ? をワイルドカードとして読む。StringEquals と StringLike は
@@ -219,6 +223,22 @@ variable "users" {
     ])])
     error_message = "users.cross_account_s3_readers[*].object_prefixes は1件以上の重ならない値で、S3 の Bucket の ARN に / と、/ で終わる空でない key の接頭辞を続けた値（arn:<partition>:s3:::<bucket>/<prefix>/）にしてください。* と ? と $ と { と } を含めないでください。"
   }
+  validation {
+    condition     = alltrue([for r in var.users.cross_account_s3_writers : can(regex("^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$", r.arn))])
+    error_message = "users.cross_account_s3_writers[*].arn は IAM role の ARN にしてください。user・root・ワイルドカードは受けません。"
+  }
+
+  validation {
+    condition     = length(distinct([for r in var.users.cross_account_s3_writers : r.arn])) == length(var.users.cross_account_s3_writers)
+    error_message = "users.cross_account_s3_writers に同じ role を重ねないでください。"
+  }
+
+  validation {
+    condition = alltrue([for r in var.users.cross_account_s3_writers : length(r.object_prefixes) > 0 && length(distinct(r.object_prefixes)) == length(r.object_prefixes) && alltrue([
+      for o in r.object_prefixes : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]/([^/*?\\$\\{\\}]+/)+$", o))
+    ])])
+    error_message = "users.cross_account_s3_writers[*].object_prefixes は1件以上の重ならない値で、S3 の Bucket の ARN に / と、/ で終わる空でない key の接頭辞を続けた値（arn:<partition>:s3:::<bucket>/<prefix>/）にしてください。* と ? と $ と { と } を含めないでください。"
+  }
 
   # 名前と region は Key Policy の ArnLike の pattern に置かれるので、* と ? と IAM の policy 変数の文字を閉じる。
   validation {
@@ -276,4 +296,10 @@ variable "describe_key_accounts" {
     condition     = alltrue([for a in var.describe_key_accounts : can(regex("^[0-9]{12}$", a))])
     error_message = "describe_key_accounts は12桁のアカウントの ID にしてください。"
   }
+}
+
+variable "create_after" {
+  description = "鍵の作成をその後に置く識別子（入力の検査など）。鍵の resource だけが depends_on で参照し、値は読まない。省略すれば依存を足さない。渡すと、渡した式が参照する対象の後に鍵を作る。"
+  type        = string
+  default     = null
 }
