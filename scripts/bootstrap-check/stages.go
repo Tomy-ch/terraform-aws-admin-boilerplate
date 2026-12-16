@@ -118,16 +118,14 @@ func kmsEncryption(v map[string]any, key string) bool {
 	return ok && m && anyString(rule, isSSEC)
 }
 
-// kmsEncryptionSteps は、state Bucket を state の鍵で、plan と apply の出力の Bucket を出力の鍵で確かめる確認。
+// kmsEncryptionSteps は、state Bucket と plan と apply の出力の Bucket を、どれも state の鍵で確かめる確認
+// （state-backend/ADR-0201 決定5）。
 func kmsEncryptionSteps(n names) []step {
-	const tail = "の SSE-KMS（Bucket Key なし、SSE-C を拒否）"
+	const tail = " の既定の暗号化が state の鍵の SSE-KMS（Bucket Key なし、SSE-C を拒否）"
 
 	steps := make([]step, 0, 3)
-	steps = append(steps, checkStep(expectWithKey(n.bucket+" の既定の暗号化が state の鍵"+tail, "state の鍵", n.keyAlias,
-		kmsEncryption, n.s3("get-bucket-encryption", n.bucket)...)))
-
-	for _, b := range []string{n.planBucket, n.applyBucket} {
-		steps = append(steps, checkStep(expectWithKey(b+" の既定の暗号化が出力の鍵"+tail, "出力の鍵", n.outputKeyAlias,
+	for _, b := range []string{n.bucket, n.planBucket, n.applyBucket} {
+		steps = append(steps, checkStep(expectWithKey(b+tail, "state の鍵", n.keyAlias,
 			kmsEncryption, n.s3("get-bucket-encryption", b)...)))
 	}
 
