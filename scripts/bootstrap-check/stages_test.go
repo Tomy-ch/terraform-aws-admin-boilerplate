@@ -180,7 +180,8 @@ func encryptionResponses() map[string]awsResult {
 	}
 }
 
-// keyPolicyDoc は、state の鍵の Key Policy の9文。9文目は break-glass の role の文。 v1.0.0 で削除: #141
+// keyPolicyDoc は、state の鍵の Key Policy の正しい形。Test_keyPolicy の欠落と置換のケースは、8つ目（読み手）と9つ目
+// （break-glass）の文の位置を使う。 v1.0.0 で削除: #141
 func keyPolicyDoc() string {
 	role := func(r string) string { return `"arn:aws:iam::123456789012:role/tabp-admin-ci-` + r + `"` }
 	sb := "arn:aws:s3:::" + testBucket

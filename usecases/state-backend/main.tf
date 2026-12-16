@@ -16,7 +16,6 @@ locals {
   break_glass_writer = var.break_glass_role_arn == null ? {} : {
     breakGlass = { role_arn = var.break_glass_role_arn, keys = local.break_glass_keys, access = "write" }
   }
-  # 人の読み手は2つの出力の Bucket の object に限る。state Bucket の object には当てない（state-backend/ADR-0201 決定10）。
   output_readers = [{
     name                   = var.output_reader_permission_set_name
     identity_center_region = data.aws_region.current.region
@@ -48,7 +47,7 @@ module "kms" {
 
   name = local.state_name
   users = {
-    # 割当は state-backend/ADR-0201 決定9。出力の2つの Bucket の object は、出力の鍵（決定10）と同じ組を許す。
+    # 割当は state-backend/ADR-0201 決定9・10。
     roles = concat([
       { arn = var.ci_role_arns.plan, via = "s3", access = "read", objects = [for k in [local.identity_state_key, local.workload_state_key] : "${module.s3.bucket_arn}/${k}"] },
       { arn = var.ci_role_arns.plan, via = "s3", access = "read-write", object_prefixes = module.plan_output.writer_object_prefixes[var.ci_role_arns.plan] },

@@ -791,7 +791,6 @@ run "key_policy_apply_and_unlock" {
     error_message = "Key Policy の read-write の文が、apply に workload root の state と lock file と apply の出力の apply/、apply_identity に identity root の state と lock file と plan の出力の apply/、plan に plan の出力の pr/・branch/ の復号と鍵の生成だけを許していません。"
   }
 
-  # 人の読み手は2つの出力の Bucket の object の復号だけで、state Bucket の object（state と lock file）には当たらない（決定10）。
   assert {
     condition = [for s in jsondecode(module.kms.key_policy).Statement : s if s.Sid == "PermissionSetsViaS3Read0"] == [{
       Sid       = "PermissionSetsViaS3Read0"

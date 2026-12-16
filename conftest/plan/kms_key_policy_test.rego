@@ -103,7 +103,7 @@ sns_events := {
 
 declared := "module.state_backend.module.kms.aws_kms_key_policy.this"
 
-# 宣言した state の鍵の Key Policy は、出力の object の人の読み手の文（reader）を1つ持つ（PLAN-KMS-15）。bare_key_policy は持たない形。
+# ほかの規則を見るケースは、読み手の文（reader）を足す key_policy を使う。読み手を欠く・明示して渡すケースは bare_key_policy を使う。
 key_policy(statements) := bare_key_policy(array.concat(statements, [reader]))
 
 bare_key_policy(statements) := fixture.doc("aws_kms_key_policy", declared, "policy", {"Version": "2012-10-17", "Statement": statements})
@@ -116,7 +116,6 @@ bare_ids(statements) := found if {
 	found := {substring(m, 0, 13) | some m in p.deny} with input as fixture.plan([bare_key_policy(statements)])
 }
 
-# reader を別の partition に移した文。
 cn_reader := json.unmarshal(replace(json.marshal(reader), "arn:aws:", "arn:aws-cn:"))
 
 with_condition(s, c) := json.patch(s, [{"op": "replace", "path": "/Condition", "value": c}])
@@ -1621,8 +1620,6 @@ test_violation_output_key_policy_undeclared if {
 }
 
 # 宣言した出力の鍵の外の Key Policy の読み手の形の文は、01 の例外に入らない。
-# state の鍵の読み手の文は、出力の2つの Bucket の /* のちょうど2件に限り、state Bucket の object には当たらない
-# （state-backend/ADR-0201 決定10）。
 state_bucket_objects := [
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/*",
 	"arn:aws:s3:::tabp-admin-tfstate-123456789012-ap-northeast-1-an/identity/terraform.tfstate",
@@ -1636,18 +1633,13 @@ test_pass_state_key_reader if {
 
 test_violation_state_key_reader_on_state_bucket if {
 	every objects in [
-		# state Bucket への置き換え
 		["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*", state_bucket_objects[0]],
 		["arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*", state_bucket_objects[1]],
-		# state Bucket の追加
 		array.concat(reader.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"], [state_bucket_objects[0]]),
-		# 広い wildcard と、片方だけ
 		["arn:aws:s3:::tabp-admin-*-123456789012-ap-northeast-1-an/*"],
 		["arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*"],
-		# 別の接頭辞の組と、同じ種類の重なり
 		["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*", "arn:aws:s3:::tabp-dev-tfplan-123456789012-ap-northeast-1-an/*"],
 		["arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*", "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*"],
-		# Bucket の中の一部だけ
 		["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/apply/*", "arn:aws:s3:::tabp-admin-tfplan-123456789012-ap-northeast-1-an/*"],
 	] {
 		msgs := p.deny with input as fixture.plan([bare_key_policy([root, via_s3, reader_objects(objects)])])
@@ -1656,7 +1648,6 @@ test_violation_state_key_reader_on_state_bucket if {
 	}
 }
 
-# 出力の鍵の読み手の文も同じ形に限る。
 test_violation_output_key_reader_on_state_bucket if {
 	r := reader_objects(["arn:aws:s3:::tabp-admin-tfapply-123456789012-ap-northeast-1-an/*", state_bucket_objects[0]])
 	fixture.has(sprintf("[PLAN-KMS-01] p.json: %s が Principal \"*\" に許可しています", [output_declared]), p.deny) with input as with_output([root, via_s3, r])

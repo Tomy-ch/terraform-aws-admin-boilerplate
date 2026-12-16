@@ -365,10 +365,10 @@ func lifecycleRule(v map[string]any, days int) bool {
 	return ok && m
 }
 
-// keyPolicy は、state の鍵の Key Policy が9文で、アカウントへの委任と、role ごとに state と lock file と、出力の鍵と同じ
-// 出力の object に限った S3 経由の暗号操作と、出力の鍵と同じ permission set の読み手の文だけであること（state-backend/ADR-0201
-// 決定9・10）。9文目は break-glass の role の、2つの root の state と lock file に限った暗号操作である（v1.0.0 まで、
-// 所有者が管理アカウントの2つの root を手元から apply するための例外）。 v1.0.0 で削除: #141
+// keyPolicy は、state の鍵の Key Policy が9文で、アカウントへの委任と、CI の role の state・lock file・出力の object に限った
+// S3 経由の暗号操作と、出力の読み手（outputReader）と、break-glass の role の2つの root の state と lock file に限った暗号操作の
+// 文を、位置を問わず持つこと（state-backend/ADR-0201 決定9・10）。break-glass の文は、所有者が管理アカウントの2つの root を
+// 手元から apply するための例外である。 v1.0.0 で削除: #141
 func keyPolicy(v map[string]any, n names) bool {
 	stmts, ok := items(get(v, "Statement"))
 	if !ok || len(stmts) != 9 {
@@ -465,8 +465,8 @@ func outputKeyPolicy(v map[string]any, n names) bool {
 		outputReader(stmts, n)
 }
 
-// outputReader は、permission set の role の、S3 経由で、アカウントの内から、2つの出力の Bucket の object に限った復号の文が
-// 在ること。state Bucket の object には当たらない。
+// outputReader は、アカウントの出力の読み手の permission set の role に、S3 経由の kms:Decrypt を、2つの出力の Bucket の /* の
+// ちょうど2件に限って許す Allow の文が在ること。
 func outputReader(stmts []any, n names) bool {
 	via := "s3." + n.region + ".amazonaws.com"
 	pb, ab := "arn:aws:s3:::"+n.planBucket, "arn:aws:s3:::"+n.applyBucket

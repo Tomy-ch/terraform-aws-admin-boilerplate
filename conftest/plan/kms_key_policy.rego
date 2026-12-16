@@ -301,13 +301,8 @@ deny contains msg if {
 	msg := sprintf("[PLAN-KMS-01] %s: %s が Principal \"*\" に許可しています", [r.document.path, r.document.address])
 }
 
-# 出力の object の人の読み手の文（state-backend/ADR-0201 決定10、ADR-0301 決定12）。permission set の role の ARN は接尾辞が
-# 作り直しで変わるので、Principal を "*" にし、条件で名指す。01 の例外は、宣言した state の鍵と出力の鍵の Key Policy と払い出す
-# 出力の鍵の Key Policy の、形がちょうど次の文に限る:
-# Effect Allow、Principal は {"AWS": "*"}、Action は kms:Decrypt だけ、Resource は "*"、Not* 無し、Condition は StringEquals の
-# kms:CallerAccount（委任のアカウント）と kms:ViaService（S3）、ArnLike の aws:PrincipalArn（委任のアカウントの、宣言した
-# permission set の role の名前の pattern 1つ）、StringLike の kms:EncryptionContext:aws:s3:arn（委任のアカウントとリージョンの
-# account regional namespace の、同じ接頭辞の plan と apply の出力の Bucket の全体の2件。state Bucket には当てない）だけ。
+# 出力の object の人の読み手の文（state-backend/ADR-0201 決定10、ADR-0301 決定12）。permission set の割当を作り直すと role の ARN の
+# 接尾辞が変わるので、Principal を "*" にし、aws:PrincipalArn の条件で読み手を名指す。01 の例外の形は permission_set_reader が持つ。
 declared_output_key_policy := data.policy_plan.state_backend.output_key_policy if is_string(data.policy_plan.state_backend.output_key_policy)
 
 declared_output_key_policies := {lib.rebase(declared_output_key_policy, i) | some i in lib.state_instances}
@@ -426,7 +421,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-KMS-15] %s: %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])
 }
 
-# 宣言した state の鍵の Key Policy も、出力の object の読み手の文をちょうど1つ持つ（state-backend/ADR-0201 決定9・10）。
 deny contains msg if {
 	some i in lib.state_instances
 	address := lib.rebase(declared_key_policy, i)
