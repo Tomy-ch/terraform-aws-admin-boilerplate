@@ -30,7 +30,9 @@ Terraform の宣言の外の AWS の書き込み（[ADR-0606](../adr/0606-out-of
 
 ### 3.1 environment を適用して突き合わせる
 
-承認の environment と承認者を足す変更の merge の前に、その変更のブランチで行う。merge の後に行うと、workflow が先に在り、承認者の無い environment が使われうる。
+承認の environment と承認者を足す変更の merge の前に、その変更の head を checkout した作業ツリーで行う。merge の後に行うと、workflow が先に在り、承認者の無い environment が使われうる。3.2 も同じ作業ツリーで行う。
+
+merge までの間、ほかの checkout（承認者を宣言していない版）から `make apply-environments` を打たない。宣言に承認者の無い environment は、承認者を空にして上書きされる。
 
 1. environment を適用する
 
