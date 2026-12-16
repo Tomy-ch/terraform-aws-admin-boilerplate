@@ -1,4 +1,4 @@
-# ADR-0201: 記録の鍵をこのユースケースが持ち、書き手にデータ鍵の生成だけを、読み手に復号だけを許す
+# ADR-0201: 記録の鍵をこのユースケースが持ち、plan の書き手にデータ鍵の生成だけを、apply の書き手に生成と復号を、読み手に復号だけを許す
 
 - Status: Accepted
 - Date: 2026-12-15
@@ -7,19 +7,20 @@
 
 ## Context
 
-記録は customer managed key で暗号化する（Security Hub S3.17）。書き手の多くは log-archive と別のアカウントの role で、KMS は別のアカウントの主体に、Key Policy と主体のアカウントの IAM policy の両方の許可を求める（repository-wide/ADR-0301 (least-privilege-policy) 決定12 の但し書き）。KMS は、Key Policy の主体が在って見えることを求める（AWS KMS API Reference「PutKeyPolicy」）。`modules/kms` は、別のアカウントの role に、S3 を経た復号（`cross_account_s3_readers`）と、S3 を経たデータ鍵の生成（`cross_account_s3_writers`）を、同じアカウントの role に、S3 を経たデータ鍵の生成だけ（`access = "write"`）を、接頭辞の下の object に限って許す。Bucket Key を使うと、暗号化コンテキストが Bucket の ARN になり、KMS の CloudTrail に object ごとの記録が残らない。
+記録は customer managed key で暗号化する（Security Hub S3.17）。書き手の多くは log-archive と別のアカウントの role で、KMS は別のアカウントの主体に、Key Policy と主体のアカウントの IAM policy の両方の許可を求める（repository-wide/ADR-0301 (least-privilege-policy) 決定12 の但し書き）。KMS は、Key Policy の主体が在って見えることを求める（AWS KMS API Reference「PutKeyPolicy」）。`modules/kms` は、別のアカウントの role に、S3 を経た復号（`cross_account_s3_readers`）と、S3 を経たデータ鍵の生成（`cross_account_s3_writers`）を、同じアカウントの role に、S3 を経たデータ鍵の生成だけ（`access = "write"`）・生成と復号（`access = "read-write"`）・復号だけ（`access = "read"`）を、接頭辞の下の object に限って許す。別のアカウントの identity root は、記録の鍵の ARN を alias の ARN から DescribeKey で引く（deployment-identity/ADR-0201 決定27。`modules/kms` の `describe_key_accounts`）。Bucket Key を使うと、暗号化コンテキストが Bucket の ARN になり、KMS の CloudTrail に object ごとの記録が残らない。
 
 ## Decision
 
 1. 記録の鍵を、このユースケースが `modules/kms` で持つ。アクセスログの Log Group の鍵は別に持つ。
 2. 鍵の利用者を、入力 `writers` と `readers` から次のように組む。
-   - log-archive と同じアカウントの書き手: S3 を経たデータ鍵の生成だけ（`users.roles` の `via = "s3"`・`access = "write"`）を、その env の key の接頭辞の下に。復号を許さない
-   - 別のアカウントの書き手: S3 を経たデータ鍵の生成だけ（`cross_account_s3_writers`）を、その env の key の接頭辞の下に。復号を許さない
+   - log-archive と同じアカウントの書き手: S3 を経たデータ鍵の生成（`users.roles` の `via = "s3"`・`access = "write"`）を、その env の key の接頭辞の下に。apply の書き手には、同じ接頭辞の下の S3 を経た復号も許す（`access = "read-write"`。ops-ledger/ADR-0102 (ledger-bucket-policy) 決定3）。plan の書き手には復号を許さない
+   - 別のアカウントの書き手: S3 を経たデータ鍵の生成（`cross_account_s3_writers`）を、その env の key の接頭辞の下に。apply の書き手には、同じ接頭辞の下の S3 を経た復号（`cross_account_s3_readers`）も許す。plan の書き手には復号を許さない
+   - log-archive と同じアカウントの読み手: S3 を経た復号だけ（`users.roles` の `via = "s3"`・`access = "read"`・`object_prefixes`）を、その env の key の接頭辞の下に
    - 別のアカウントの読み手: S3 を経た復号だけ（`cross_account_s3_readers`）を、その env の key の接頭辞の下に
-   - log-archive と同じアカウントの読み手は受けない。`modules/kms` は、同じアカウントの role に、接頭辞の下の復号だけを許す形を持たない
+   - 書き手と読み手の、log-archive と別のアカウントの root に、記録の鍵の alias を指した `kms:DescribeKey` だけを許す（`describe_key_accounts`。条件 `kms:RequestAlias`）。暗号操作を許さない
 3. Bucket の既定の暗号化は、この鍵の SSE-KMS とし、Bucket Key を使わない。
-4. 書き手と読み手の role は、在った後に名指す。同じ role を書き手と読み手の両方に置かない（書き手に復号が付く）。この入力の検査は、鍵の書き込みより前に落とす。
-5. 書き手は単一の PutObject で書く。データ鍵の生成だけでは、multipart の書き込み（復号も要る）はできない。単一の SSE-KMS の PutObject に要る KMS の Action は、Amazon S3 User Guide がデータ鍵の生成を挙げ、API Reference が復号も挙げていて、食い違う。書き手の role を作る変更で、実際の要求で確かめ、復号が要るなら書き手にも復号を許すかを決め直す。このユースケースを env から呼ぶのは、ops-migrate の role を作った後とする。
+4. 書き手と読み手の role は、在った後に名指す。同じ role を `writers` と `readers` の両方に置かない（plan の書き手に復号が付く）。apply の書き手の復号は、`readers` を経ずに決定2 が与える。この入力の検査は、鍵の書き込みより前に落とす。
+5. 書き手は単一の PutObject で書く。単一の SSE-KMS の PutObject に要る KMS の Action は、データ鍵の生成だけである（Amazon S3 User Guide「[Using server-side encryption with AWS KMS keys (SSE-KMS)](https://docs.aws.amazon.com/AmazonS3/latest/userguide/UsingKMSEncryption.html)」）。multipart の書き込みは復号も要るので、plan の書き手はできない。このユースケースを env から呼ぶのは、各 env の identity root が ops-migrate の role を作った後（段1）とし、別のアカウントの identity root が記録の鍵の文を置く段2 は、このユースケースの apply の後とする（deployment-identity/ADR-0201 決定27）。
 
 ## 検討した代替案
 
@@ -27,9 +28,9 @@
 
 KMS の要求が減るが、KMS の CloudTrail に object ごとの記録が残らない。監査の証跡の Bucket で、その記録を失う。採らない。
 
-### 案B: 別のアカウントの書き手に、復号も許す
+### 案B: plan の書き手にも復号を許す
 
-書き手が他の env の記録を読めなくても、ops-migrate は自分の env の記録を読むために読み手の role を使う。書き手に復号は要らない。採らない。
+plan は manifest を書くだけで、記録を読まない。復号を足すと、plan の session が他の実行 ID の記録を読める。採らない。
 
 ### 評価
 
@@ -50,14 +51,14 @@ KMS の要求が減るが、KMS の CloudTrail に object ごとの記録が残�
 ## 保証範囲
 
 - 保証すること: 鍵の利用者が決定2 の分け方であること。Bucket の既定の暗号化が、この鍵の SSE-KMS で Bucket Key を使わないこと
-- 保証しないこと: 単一の PutObject が、データ鍵の生成だけの許可で通ること（決定5）。書き手と読み手の IAM policy が、Key Policy と同じ許可を持つこと（書き手の role を持つ `deployment-identity` が見る）
+- 保証しないこと: 書き手と読み手の IAM policy が、Key Policy と同じ許可を持つこと（書き手の role を持つ `deployment-identity` が見る）。実際の要求で、単一の PutObject がデータ鍵の生成だけの許可で通ること（公式の記述に依り、最初の sandbox の ops-plan の起動で確かめる）
 
 ## 検証方法
 
 - Unit Test（`tests/ledger.tftest.hcl` の `key_users`）: 鍵の利用者の文の分け方
-- Policy Test（`PLAN-KMS-03`）: 別のアカウントの書き手と読み手の文が、宣言の Key Policy の決まった形に限られること
-- `modules/kms` の Unit Test: `cross_account_s3_writers` の文の形と、同じアカウントの role を拒むこと
-- Unit Test（`internal/ledger-bucket/tests/policy.tftest.hcl`）: 同じアカウントの読み手と、書き手と兼ねる読み手を拒むこと
+- Policy Test（`PLAN-KMS-03`・`12`・`13`）: 別のアカウントの書き手と読み手の文が、宣言の Key Policy の決まった形に限られること。同じアカウントの読み手の接頭辞の文が、宣言の Key Policy（`kms_key_policy.prefix_readers`）の決まった形に限られること。alias 越しの DescribeKey の文が、宣言の Key Policy（`kms_key_policy.cross_account_describers`）の決まった形に限られること
+- `modules/kms` の Unit Test: `cross_account_s3_writers` の文の形と、同じアカウントの role を拒むこと。`access = "read"` の接頭辞の文の形
+- Unit Test（`internal/ledger-bucket/tests/policy.tftest.hcl`）: 同じアカウントの読み手を受けることと、書き手と兼ねる読み手を拒むこと
 
 ## 影響
 

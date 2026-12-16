@@ -1483,6 +1483,7 @@ override_resource {
   values          = { arn = "arn:aws:iam::666666666666:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" }
 }
 
+
 run "policy_input" {
   command = plan
 }

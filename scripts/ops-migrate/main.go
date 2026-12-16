@@ -2,14 +2,14 @@
 //
 //	ops-migrate check -control <path>
 //	ops-migrate plan   <共通> -regions <region,...> -allowed-regions-file <outputs.tf> -migration <path> -apply-role-arn <arn> -repository <owner/repo> -commit <sha>
-//	ops-migrate apply  <共通> -digest <hex> -version-id <id> -repository <owner/repo> -run-id <id> [-approve-run-id <id>]
-//	ops-migrate verify <共通> -ledger-key-arn <arn> [-lag <duration>]
+//	ops-migrate apply  <共通> -manifest-key <key> -digest <hex> -version-id <id> -repository <owner/repo> -run-id <id> [-approve-run-id <id>]
+//	ops-migrate verify <共通> -manifest-key <key> -ledger-key-arn <arn> [-lag <duration>]
 //
 // 共通は -env・-execution-id・-control・-ledger-bucket・-region・-role-arn（引き受ける role）です。
 //
 // check は、制御ファイルを読み、ADR-0606 決定9-11 の静的な検査を掛けます。本検査の前に、同じ起動の中で、落ちるべき
 // 制御ファイル（canary）に同じ検査を当て、落ちなければ本検査を行わずに失敗します（ADR-0702 決定25）。
-// plan は読み取りだけを行い、manifest を証跡の Bucket に置いて digest と版 ID を出す。apply は承認した digest の manifest
+// plan は読み取りだけを行い、manifest を証跡の Bucket に置いて、その key と digest と版 ID を出す。apply は承認した digest の manifest
 // の行を、意図・送信・結果の記録とともに実行する。verify は CloudTrail の管理 event を記録と照らす。plan・apply・verify
 // は GitHub Actions の OIDC の token で role を引き受け、AWS を aws-sdk-go-v2 で呼ぶ。
 //
@@ -239,6 +239,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 	case "apply":
 		var f applyFlags
 		common()
+		fs.StringVar(&f.ManifestKey, "manifest-key", "", "plan が出した manifest の key")
 		fs.StringVar(&f.Digest, "digest", "", "manifest の digest")
 		fs.StringVar(&f.VersionID, "version-id", "", "manifest の版 ID")
 		fs.StringVar(&f.Repository, "repository", "", "owner/repo")
@@ -253,6 +254,7 @@ func dispatch(ctx context.Context, args []string, stdout io.Writer, workdir stri
 	case "verify":
 		var f verifyFlags
 		common()
+		fs.StringVar(&f.ManifestKey, "manifest-key", "", "plan が出した manifest の key")
 		fs.DurationVar(&f.Lag, "lag", 15*time.Minute, "CloudTrail の配信を待つ猶予")
 		fs.StringVar(&f.LedgerKeyARN, "ledger-key-arn", "", "証跡の鍵の ARN")
 		if err := parse(true); err != nil {

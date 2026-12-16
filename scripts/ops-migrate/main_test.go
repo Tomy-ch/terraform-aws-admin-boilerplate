@@ -112,13 +112,13 @@ func Test_dispatch(t *testing.T) {
 		require.NoError(t, dispatch(context.Background(), append(append([]string{"plan"}, common...), "-role-arn", planRole,
 			"-regions", testRegion, "-allowed-regions-file", "regions.tf", "-migration", "migration.json", "-apply-role-arn", applyRole, "-repository", testRepo, "-commit", testCommit), &out, w.dir, w.deps()))
 		w.approveTitle(t)
-		digest := digestOf(w.ledger.body(t, "sandbox/e-1/manifest.json"))
-		assert.Contains(t, out.String(), "manifest_digest="+digest+"\nmanifest_version_id=v1\n")
+		digest := digestOf(w.ledger.body(t, testManifestKey))
+		assert.Contains(t, out.String(), "manifest_key="+testManifestKey+"\nmanifest_digest="+digest+"\nmanifest_version_id=v1\n")
 		require.NoError(t, dispatch(context.Background(), append(append([]string{"apply"}, common...), "-role-arn", applyRole,
-			"-digest", digest, "-version-id", "v1", "-repository", testRepo, "-run-id", applyRun, "-approve-run-id", approveRun), &out, w.dir, w.deps()))
+			"-manifest-key", testManifestKey, "-digest", digest, "-version-id", "v1", "-repository", testRepo, "-run-id", applyRun, "-approve-run-id", approveRun), &out, w.dir, w.deps()))
 		assert.Len(t, w.kms.sends, 1)
 		w.advance(time.Minute)
-		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-lag", "1m", "-ledger-key-arn", ledgerKey), &out, w.dir, w.deps())
+		err := dispatch(context.Background(), append(append([]string{"verify"}, common...), "-role-arn", verifyRole, "-manifest-key", testManifestKey, "-lag", "1m", "-ledger-key-arn", ledgerKey), &out, w.dir, w.deps())
 		require.ErrorIs(t, err, errTrail, "-lag の1分を待ち終えて plan の要求が0件")
 	})
 

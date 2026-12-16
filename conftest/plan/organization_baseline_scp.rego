@@ -771,13 +771,14 @@ enable_region_shape if {
 	not s.Condition
 }
 
-# 証跡の保管庫を守る SCP（audit-evidence/ADR-0105）。Action ごとに、拒む Resource の種類を持つ。
-# project の token は例外の role の名前から読み、Resource と alias の pattern を同じ token で組む。
+# 証跡の保管庫と ops-migrate の記録を守る SCP（audit-evidence/ADR-0105、ops-ledger/ADR-0105）。Action ごとに、拒む Resource の種類を持つ。
+# project の token は例外の role の名前から読み、Resource と alias の pattern を同じ token で組む。例外は log-archive のアカウントの
+# role に限る（ops-ledger/ADR-0105 決定2）。
 vault_exception_projects contains project if {
 	some s in statements("protect-log-vault")
 	some v in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ArnNotLike", {}), "aws:PrincipalArn", []))
-	m := regex.find_all_string_submatch_n(`^arn:aws:iam::\*:role/([a-z0-9]+)-log-archive-ci-apply$`, v, 1)
-	project := m[0][1]
+	m := regex.find_all_string_submatch_n(`^arn:aws:iam::(\*|[0-9]{12}):role/([a-z0-9]+)-log-archive-ci-apply$`, v, 1)
+	project := m[0][2]
 }
 
 vault_project := project if {
@@ -806,9 +807,30 @@ vault_resources := {
 	"role": sprintf(`^arn:aws:iam::\*:role/%s-log-archive-audit-\*$`, [vault_project]),
 	"replication-role": sprintf(`^arn:aws:iam::\*:role/%s-log-archive-audit-cfg-replication$`, [vault_project]),
 	"guardduty-replication-role": sprintf(`^arn:aws:iam::\*:role/%s-log-archive-audit-gd-replication$`, [vault_project]),
+	"ledger-bucket": sprintf(`^arn:aws:s3:::%s-log-archive-ops-ledger-\*$`, [vault_project]),
+	"ledger-alias": sprintf(`^arn:aws:kms:\*:\*:alias/%s-log-archive-ops-ledger\*$`, [vault_project]),
+	"ledger-log-group": sprintf(`^arn:aws:logs:\*:\*:log-group:%s-log-archive-ops-ledger\*$`, [vault_project]),
+	"ledger-delivery-source": sprintf(`^arn:aws:logs:\*:\*:delivery-source:%s-log-archive-ops-ledger\*$`, [vault_project]),
+	"ledger-delivery-destination": sprintf(`^arn:aws:logs:\*:\*:delivery-destination:%s-log-archive-ops-ledger\*$`, [vault_project]),
 }
 
-vault_ci_apply := sprintf("arn:aws:iam::*:role/%s-log-archive-ci-apply", [vault_project])
+# 記録の種類は、保管庫の同じ種類と同じ Action と条件で拒む。
+vault_ledger_kinds := {
+	"bucket": "ledger-bucket", "alias": "ledger-alias", "log-group": "ledger-log-group",
+	"delivery-source": "ledger-delivery-source", "delivery-destination": "ledger-delivery-destination",
+}
+
+vault_base_kind(kind) := base if {
+	some base, k in vault_ledger_kinds
+	k == kind
+}
+
+vault_base_kind(kind) := kind if not kind in {k | some k in vault_ledger_kinds}
+
+# 鍵は alias の条件で名指す（audit-evidence/ADR-0105 決定4）。
+vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger"}}
+
+vault_ci_apply := sprintf("arn:aws:iam::%s:role/%s-log-archive-ci-apply", [log_archive_account_id, vault_project])
 
 # 受けの Bucket（Config と GuardDuty）ごとの Batch Replication の role（audit-evidence/ADR-0106 決定8）。
 vault_batch_replications := {sprintf("arn:aws:iam::*:role/%s-log-archive-audit-%s-batch-replication", [vault_project, k]) | some k in {"cfg", "gd"}}
@@ -828,15 +850,15 @@ vault_bucket_actions := {
 }
 
 # Service Authorization Reference の resource の種類。DeleteDeliverySource は delivery-destination と載るので、両方で見る。
-vault_required contains [a, "bucket"] if some a in vault_bucket_actions
+vault_audit_required contains [a, "bucket"] if some a in vault_bucket_actions
 
-vault_required contains [a, "key"] if {
+vault_audit_required contains [a, "key"] if {
 	some a in {"kms:creategrant", "kms:disablekey", "kms:disablekeyrotation", "kms:putkeypolicy", "kms:schedulekeydeletion"}
 }
 
-vault_required contains [a, "alias"] if some a in {"kms:createalias", "kms:deletealias", "kms:updatealias"}
+vault_audit_required contains [a, "alias"] if some a in {"kms:createalias", "kms:deletealias", "kms:updatealias"}
 
-vault_required contains [a, "log-group"] if {
+vault_audit_required contains [a, "log-group"] if {
 	some a in {
 		"logs:associatekmskey", "logs:deletedataprotectionpolicy", "logs:deleteloggroup", "logs:deletelogstream", "logs:deleteretentionpolicy",
 		"logs:disassociatekmskey", "logs:putdataprotectionpolicy", "logs:putloggroupdeletionprotection", "logs:putretentionpolicy",
@@ -844,27 +866,27 @@ vault_required contains [a, "log-group"] if {
 	}
 }
 
-vault_required contains [a, k] if {
+vault_audit_required contains [a, k] if {
 	some a in {"logs:createdelivery", "logs:deletedeliverysource"}
 	some k in {"delivery-source", "delivery-destination"}
 }
 
-vault_required contains [a, "delivery-source"] if some a in {"logs:putdeliverysource"}
+vault_audit_required contains [a, "delivery-source"] if some a in {"logs:putdeliverysource"}
 
-vault_required contains [a, "delivery-destination"] if {
+vault_audit_required contains [a, "delivery-destination"] if {
 	some a in {
 		"logs:deletedeliverydestination", "logs:deletedeliverydestinationpolicy", "logs:putdeliverydestination",
 		"logs:putdeliverydestinationpolicy",
 	}
 }
 
-vault_required contains [a, "delivery"] if some a in {"logs:createdelivery", "logs:deletedelivery", "logs:updatedeliveryconfiguration"}
+vault_audit_required contains [a, "delivery"] if some a in {"logs:createdelivery", "logs:deletedelivery", "logs:updatedeliveryconfiguration"}
 
-vault_required contains [a, "resource-policy"] if some a in {"logs:deleteresourcepolicy", "logs:putresourcepolicy"}
+vault_audit_required contains [a, "resource-policy"] if some a in {"logs:deleteresourcepolicy", "logs:putresourcepolicy"}
 
-vault_required contains ["s3:putinventoryconfiguration", "inventory"]
+vault_audit_required contains ["s3:putinventoryconfiguration", "inventory"]
 
-vault_required contains [a, "role"] if {
+vault_audit_required contains [a, "role"] if {
 	some a in {
 		"iam:attachrolepolicy", "iam:deleterole", "iam:deleterolepermissionsboundary", "iam:deleterolepolicy",
 		"iam:detachrolepolicy", "iam:putrolepermissionsboundary", "iam:putrolepolicy", "iam:updateassumerolepolicy",
@@ -872,11 +894,11 @@ vault_required contains [a, "role"] if {
 	}
 }
 
-vault_required contains ["iam:passrole", "replication-role"]
+vault_audit_required contains ["iam:passrole", "replication-role"]
 
-vault_required contains ["iam:passrole", "guardduty-replication-role"]
+vault_audit_required contains ["iam:passrole", "guardduty-replication-role"]
 
-vault_required contains [a, "alarm"] if {
+vault_audit_required contains [a, "alarm"] if {
 	some a in {
 		"cloudwatch:deletealarms", "cloudwatch:disablealarmactions", "cloudwatch:putalarmmuterule", "cloudwatch:putlogalarm",
 		"cloudwatch:putmetricalarm", "cloudwatch:setalarmstate",
@@ -901,16 +923,18 @@ vault_denied contains [a, kind] if {
 	some r in lib.as_array(object.get(s, "Resource", []))
 	regex.match(pattern, r)
 	operators := object.keys(object.get(s, "Condition", {}))
-	count(operators - vault_operators(kind)) == 0
+	count(operators - vault_operators(vault_base_kind(kind))) == 0
 	"ArnNotLike" in operators
 	every v in lib.as_array(s.Condition.ArnNotLike["aws:PrincipalArn"]) {
 		v in vault_exceptions(kind)
 	}
-	every op in {o | some k, o in vault_required_operator; k == kind} {
+	every op in {o | some k, o in vault_required_operator; k == vault_base_kind(kind)} {
 		op in operators
 	}
 	some a in lib.lower_all(object.get(s, "Action", []))
 }
+
+vault_required := vault_audit_required | {[pair[0], vault_ledger_kinds[pair[1]]] | some pair in vault_audit_required; vault_ledger_kinds[pair[1]]}
 
 deny contains msg if {
 	content("protect-log-vault")
@@ -924,7 +948,7 @@ deny contains msg if {
 	some s in statements("protect-log-vault")
 	some op, keys in object.get(s, "Condition", {})
 	not vault_condition_shape(op, keys)
-	msg := sprintf("[PLAN-ORG-11] protect-log-vault の条件 %s が、log-archive の CI の apply の role か Batch Replication の role を外す形、保管庫の alias に限る形、log-archive のアカウントに限る形、sts:AssumeRoot の root のセッションを外す形のどれでもありません", [op])
+	msg := sprintf("[PLAN-ORG-11] protect-log-vault の条件 %s が、log-archive の CI の apply の role か Batch Replication の role を外す形、保管庫か記録の alias に限る形、log-archive のアカウントに限る形、sts:AssumeRoot の root のセッションを外す形のどれでもありません", [op])
 }
 
 vault_condition_shape("ArnNotLike", keys) if {
@@ -939,8 +963,39 @@ vault_condition_shape("ForAnyValue:StringLike", keys) if {
 	object.keys(keys) == {"kms:ResourceAliases"}
 	count(lib.as_array(keys["kms:ResourceAliases"])) > 0
 	every v in lib.as_array(keys["kms:ResourceAliases"]) {
-		v == sprintf("alias/%s-log-archive-audit*", [vault_project])
+		v in vault_key_aliases
 	}
+}
+
+vault_key_denied_aliases contains v if {
+	some s in statements("protect-log-vault")
+	s.Effect == "Deny"
+	some r in lib.as_array(object.get(s, "Resource", []))
+	regex.match(vault_resources.key, r)
+	every pair in vault_required {
+		vault_key_action_in(pair[0], pair[1], s)
+	}
+
+	# 条件を足すと、その条件を満たす要求だけが拒否される。
+	object.keys(object.get(s, "Condition", {})) == {"ArnNotLike", "ForAnyValue:StringLike"}
+	object.keys(s.Condition.ArnNotLike) == {"aws:PrincipalArn"}
+	object.keys(s.Condition["ForAnyValue:StringLike"]) == {"kms:ResourceAliases"}
+	exceptions := lib.as_array(s.Condition.ArnNotLike["aws:PrincipalArn"])
+	count(exceptions) > 0
+	every v in exceptions {
+		v in vault_exceptions("key")
+	}
+	some v in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ForAnyValue:StringLike", {}), "kms:ResourceAliases", []))
+}
+
+vault_key_action_in(_, k, _) if k != "key"
+
+vault_key_action_in(a, "key", s) if a in lib.lower_all(object.get(s, "Action", []))
+
+deny contains msg if {
+	content("protect-log-vault")
+	some v in (vault_key_aliases - vault_key_denied_aliases)
+	msg := sprintf("[PLAN-ORG-11] protect-log-vault が、鍵の変更を alias %s の鍵について拒んでいません", [v])
 }
 
 vault_condition_shape("Null", keys) if keys == {"aws:AssumedRoot": "true"}
@@ -951,7 +1006,7 @@ vault_condition_shape("StringEquals", keys) if {
 	lib.as_array(keys["aws:PrincipalAccount"]) == [log_archive_account_id]
 }
 
-vault_exception_shape(v) if regex.match(`^arn:aws:iam::\*:role/[a-z0-9]+-log-archive-ci-apply$`, v)
+vault_exception_shape(v) if v == vault_ci_apply
 
 vault_exception_shape(v) if v in vault_batch_replications
 
