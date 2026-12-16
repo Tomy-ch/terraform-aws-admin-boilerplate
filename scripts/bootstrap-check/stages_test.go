@@ -1081,7 +1081,7 @@ func Test_keyPolicy(t *testing.T) {
 		"委任に kms:CreateGrant が入る":                     swap(`"kms:UpdateKeyDescription"]`, `"kms:UpdateKeyDescription","kms:CreateGrant"]`),
 		"委任の管理の Action が1つ足りない":                       swap(`"kms:UpdateAlias",`, ``),
 		"委任が NotAction":                               swap(`"Action":`+administrationActions, `"NotAction":["kms:Decrypt"]`),
-		"apply-identity の書き込みに余分な action":             swap(`["kms:GenerateDataKey","kms:Decrypt"]`, `["kms:GenerateDataKey","kms:Decrypt","kms:Encrypt"]`),
+		"apply-identity の書き込みに余分な action":             swap(`tabp-admin-ci-apply-identity"},"Action":["kms:GenerateDataKey","kms:Decrypt"]`, `tabp-admin-ci-apply-identity"},"Action":["kms:GenerateDataKey","kms:Decrypt","kms:Encrypt"]`),
 		"S3 を経由しない":                                   swap(`"s3.ap-northeast-1.amazonaws.com"`, `"s3.us-east-1.amazonaws.com"`),
 		"unlock の lock file が違う":                      swap(`"`+sb+`/identity/terraform.tfstate.tflock",`, `"`+sb+`/identity/terraform.tfstate",`),
 		"principal が2つ":                               swap(`{"AWS":"arn:aws:iam::123456789012:role/tabp-admin-ci-apply"}`, `{"AWS":["arn:aws:iam::123456789012:role/tabp-admin-ci-apply","arn:aws:iam::123456789012:role/x"]}`),

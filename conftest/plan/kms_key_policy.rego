@@ -332,22 +332,45 @@ permission_set_reader(s, r) if {
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
 	objects := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
 	count(objects) == 2
-	prefixes := {p |
-		some o in objects
-		is_string(o)
-		some x in regex.find_all_string_submatch_n(sprintf(`^arn:%s:s3:::([a-z0-9][a-z0-9.-]*)-tf(plan|apply)-%s-%s-an/\*$`, [partition, acct, m[1]]), o, 1)
-		p := x[1]
-	}
+	prefixes := reader_prefixes(r)
 	count(prefixes) == 1
 	some prefix in prefixes
 	{o | some o in objects} == {sprintf("arn:%s:s3:::%s-tf%s-%s-%s-an/*", [partition, prefix, kind, acct, m[1]]) | some kind in ["plan", "apply"]}
 }
 
-reader_key_policy(r) if r.document.address in declared_output_key_policies
-
-reader_key_policy(r) if r.document.address in declared_key_policies
+# 宣言した鍵は、その instance の root の文書に限る。
+reader_key_policy(r) if reader_instance(r)
 
 reader_key_policy(r) if provisioned_kind(r.document.address) == "output"
+
+reader_instance(r) := i if {
+	some i in lib.state_instances
+	r.document.address in {lib.rebase(declared_key_policy, i), lib.rebase(declared_output_key_policy, i)}
+	lib.in_root(r.document.path, i)
+}
+
+# 出力の Bucket の名前の接頭辞（<project>-<env>）。読み手の文の外から決める: 宣言した鍵では、同じ instance の同じ文書のファイルの
+# state の鍵の Key Policy が CI の role に許す state Bucket（<接頭辞>-tfstate-…）の object から、払い出す出力の鍵では、その文書の
+# サービス基盤の文の Bucket から（<project>-svc-<env>）。
+reader_prefixes(r) := declared_reader_prefixes(r) | provisioned_reader_prefixes(r)
+
+declared_reader_prefixes(r) := {x[1] |
+	i := reader_instance(r)
+	some k in key_policies
+	k.document.address == lib.rebase(declared_key_policy, i)
+	k.document.path == r.document.path
+	some s in allows(k.body)
+	not wildcard_principal(s)
+	some o in prov_objects(s)
+	is_string(o)
+	some x in regex.find_all_string_submatch_n(`^arn:[a-z-]+:s3:::([a-z0-9][a-z0-9.-]*)-tfstate-[0-9]{12}-[a-z0-9-]+-an/`, o, 1)
+}
+
+provisioned_reader_prefixes(r) := {sprintf("%s-svc-%s", [project, substring(n, count(project) + 1, -1)]) |
+	provisioned_kind(r.document.address) == "output"
+	n := prov_name(r)
+	project := split(n, "-")[0]
+}
 
 # region の段は IAM Identity Center の region で、us-east-1 では無い（IAM Identity Center User Guide「Referencing permission sets
 # in resource policies」）。名前の後ろの _* だけを wildcard に受ける。
