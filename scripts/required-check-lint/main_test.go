@@ -258,6 +258,15 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "の pull_request に `paths` が残っています")
 		})
 
+		t.Run("sandbox への apply が required でなければ paths を置いても edited を欠いても通る", func(t *testing.T) {
+			t.Parallel()
+			tree := sandboxfixture.New().
+				Replace(t, sandboxfixture.SandboxWorkflow, "    branches: # branch-set: deploy-env", "    paths:\n      - 'env/**'\n    branches: # branch-set: deploy-env").
+				Replace(t, sandboxfixture.SandboxWorkflow, "types: [opened, synchronize, reopened, edited]", "types: [opened, synchronize, reopened]")
+			var out bytes.Buffer
+			require.NoError(t, run(sandboxArgs(t, tree), treeFiles, &out), out.String())
+		})
+
 		t.Run("sandbox の apply の workflow の types が edited を欠けば落ちる", func(t *testing.T) {
 			t.Parallel()
 			tree := requiringSandbox(t, sandboxfixture.New()).Replace(t, sandboxfixture.SandboxWorkflow, "types: [opened, synchronize, reopened, edited]", "types: [opened, synchronize, reopened]")

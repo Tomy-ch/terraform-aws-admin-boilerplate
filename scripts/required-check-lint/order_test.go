@@ -83,10 +83,14 @@ func Test_orderFindings(t *testing.T) {
 		assert.Contains(t, messages(orderFindings(b, "wf", orderDocs(t, orderWorkflow), nil)), "deploy-gate-x.yaml がありません")
 	})
 
-	t.Run("steps が無い job は、出所の検査の job の検査に任せる", func(t *testing.T) {
+	t.Run("出所の検査の job に steps が無いか一覧でなければ落ちる", func(t *testing.T) {
 		t.Parallel()
-		src := "on:\n  pull_request:\njobs:\n  deploy-source-check-prd:\n    permissions:\n      actions: read\n"
-		assert.Empty(t, orderFindings(orderBranches, "wf", orderDocs(t, src), nil))
+		for _, steps := range []string{"", "    steps: x\n"} {
+			src := "on:\n  pull_request:\njobs:\n  deploy-source-check-prd:\n    permissions:\n      actions: read\n" + steps
+			got := orderFindings(orderBranches, "wf", orderDocs(t, src), nil)
+			require.Len(t, got, 1, steps)
+			assert.Contains(t, got[0].Message, "job `deploy-source-check-prd` に steps の一覧がありません")
+		}
 	})
 
 	for name, c := range map[string]struct{ from, to, want string }{
@@ -181,10 +185,14 @@ func Test_orderStepFindings(t *testing.T) {
 		assert.Empty(t, collect(t, strings.Replace(orderWorkflow, "      - name: Order\n", "      - name: Order\n        id: order\n", 1)))
 	})
 
-	t.Run("env が mapping でなければ、4つの値の欠けとして落ちる", func(t *testing.T) {
+	t.Run("env が mapping でなければ GH_TOKEN・BASE_REF・HEAD_SHA・PR_NUMBER の欠けを各1件報せる", func(t *testing.T) {
 		t.Parallel()
 		src := strings.Replace(orderWorkflow, "        env:\n          GH_TOKEN: ${{ github.token }}\n          BASE_REF: ${{ github.base_ref }}\n          HEAD_SHA: ${{ github.event.pull_request.head.sha }}\n          PR_NUMBER: ${{ github.event.pull_request.number }}\n", "        env: ${{ fromJSON(x) }}\n", 1)
-		assert.Len(t, collect(t, src), 4)
+		got := collect(t, src)
+		require.Len(t, got, 4)
+		for i, name := range []string{"GH_TOKEN", "BASE_REF", "HEAD_SHA", "PR_NUMBER"} {
+			assert.Contains(t, got[i], "env の `"+name+"` を")
+		}
 	})
 
 	t.Run("run が文字列でない step は数えない", func(t *testing.T) {

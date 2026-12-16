@@ -72,7 +72,8 @@ func orderFindings(b branchdecl.Branches, workflowsDir string, byName map[string
 func orderStepFindings(j wfJob, add func(int, string, ...any)) {
 	_, steps := j.get("steps")
 	if steps == nil || steps.Kind != yaml.SequenceNode {
-		return // steps の欠けは、出所の検査の job の検査が返す。
+		add(j.line, "job `%s` に steps の一覧がありません", j.id)
+		return
 	}
 	source, orders := -1, 0
 	for i, st := range steps.Content {

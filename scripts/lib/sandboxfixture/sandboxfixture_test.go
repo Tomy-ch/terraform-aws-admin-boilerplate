@@ -33,6 +33,7 @@ func Test_New(t *testing.T) {
 		}
 		assert.Contains(t, tree[BranchesFile], `"validation": { "env": "sandbox" }`)
 		assert.Contains(t, tree[RulesetsDir+"/deploy-admin.json"], `"context": "line-gate"`)
+		assert.NotContains(t, tree[RulesetsDir+"/deploy-admin.json"], `"context": "sandbox-apply"`, "標準の deploy-admin ruleset は sandbox-apply を required としない")
 	})
 
 	t.Run("写しを変えてもほかの写しは変わらない", func(t *testing.T) {
