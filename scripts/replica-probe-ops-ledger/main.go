@@ -45,19 +45,19 @@ type ledger struct {
 	keyARN, accessLogKeyARN string
 }
 
-// readLedger は、記録 rec から ledger を読みます。2つの鍵の ARN が、rec の region の同じ partition とアカウントの、記録の
+// readLedger は、記録 rec から ledger を読みます。2つの鍵の ARN が、rec の region の同じ partition と同じアカウントの、記録の
 // ID の鍵でないか、Bucket の名前が無ければ replica.ErrRecord にする。
 func readLedger(rec replica.Record) (ledger, error) {
-	var account string
+	var partition, account string
 
 	for _, k := range []string{"kms_key", "access_log_kms_key"} {
 		a := strings.Split(rec.Outputs[k+"_arn"], ":")
 		if len(a) != 6 || a[0] != "arn" || a[1] == "" || a[2] != "kms" || a[3] != rec.Region || !replica.AccountPattern.MatchString(a[4]) ||
-			(account != "" && a[4] != account) || !replica.KeyIDPattern.MatchString(rec.Outputs[k+"_id"]) || a[5] != "key/"+rec.Outputs[k+"_id"] {
+			(account != "" && (a[1] != partition || a[4] != account)) || !replica.KeyIDPattern.MatchString(rec.Outputs[k+"_id"]) || a[5] != "key/"+rec.Outputs[k+"_id"] {
 			return ledger{}, xerrors.Wrap(replica.ErrRecord, "鍵の ARN")
 		}
 
-		account = a[4]
+		partition, account = a[1], a[4]
 	}
 
 	if rec.Outputs["bucket_name"] == "" {

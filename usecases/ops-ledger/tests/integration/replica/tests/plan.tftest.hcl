@@ -20,6 +20,12 @@ mock_provider "aws" {
   }
 }
 
+# 2つの鍵の ARN を違う値にして、output の取り違えを見分ける。
+override_resource {
+  target = module.ops_ledger.module.ledger_key.aws_kms_key.this
+  values = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1111abcd-12ab-34cd-56ef-1234567890ab" }
+}
+
 override_resource {
   target = module.ops_ledger.module.access_log.aws_cloudwatch_log_delivery_destination.this
   values = { arn = "arn:aws:logs:ap-northeast-1:123456789012:delivery-destination:itolab-sandbox-ops-ledger-access-log" }
@@ -80,13 +86,21 @@ run "outputs_match_the_declaration" {
   }
 
   assert {
-    condition     = [for n in var.declaration["s3-bucket"].names : "itolab-${n.name}-123456789012-ap-northeast-1-an"] == [output.bucket_name]
-    error_message = "期待残存の宣言の Bucket の名前が、Bucket の名前の output に結び付いていません。"
+    condition     = [for n in var.declaration["s3-bucket"].names : [n.output, "itolab-${n.name}-123456789012-ap-northeast-1-an"]] == [["bucket_name", output.bucket_name]]
+    error_message = "期待残存の宣言の Bucket の名前が、Bucket の名前の output（bucket_name）の値に結び付いていません。"
   }
 
   assert {
     condition     = [for k in var.declaration["kms-key"].keys : [k.arn_output, k.id_output]] == [["kms_key_arn", "kms_key_id"], ["access_log_kms_key_arn", "access_log_kms_key_id"]]
     error_message = "期待残存の宣言の鍵の output の名前が、fixture の鍵の output と違います。"
+  }
+
+  assert {
+    condition = [output.kms_key_arn, output.kms_key_id, output.access_log_kms_key_arn, output.access_log_kms_key_id] == [
+      "arn:aws:kms:ap-northeast-1:123456789012:key/1111abcd-12ab-34cd-56ef-1234567890ab", "1111abcd-12ab-34cd-56ef-1234567890ab",
+      "arn:aws:kms:ap-northeast-1:123456789012:key/2234abcd-12ab-34cd-56ef-1234567890ab", "2234abcd-12ab-34cd-56ef-1234567890ab",
+    ]
+    error_message = "記録の鍵とアクセスログの鍵の ARN と ID の output が、それぞれの鍵の値でありません（取り違えか、ARN と ID の食い違い）。"
   }
 }
 

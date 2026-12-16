@@ -210,17 +210,27 @@ func Test_putArgs(t *testing.T) {
 func Test_checkRecordWrite(t *testing.T) {
 	t.Parallel()
 
+	const (
+		encryptionNG = "❌ W2 の版の暗号化が、記録の鍵の SSE-KMS で Bucket Key を使わない形でない"
+		retentionNG  = "❌ W2 の版の保持が、GOVERNANCE で書いた時刻から1日でない"
+	)
+
+	until := func(at string) string { return strings.Replace(retentionOK, "2026-12-06T00:30:01.000Z", at, 1) }
+
+	// 書いた時刻は now から now+1秒。期限の許す幅は、下端が now+1日-5分、上端が now+1秒+1日+5分で、両端を含む。
 	for name, c := range map[string]struct {
 		put, retention string
-		wantOK         int
+		wantNG         string
 	}{
-		"記録の鍵で Bucket Key なし、保持が書いた時刻から1日なら OK が2つ": {putOK, retentionOK, 2},
-		"Bucket Key を使えば暗号化を NG":                    {strings.Replace(putOK, `"VersionId"`, `"BucketKeyEnabled":true,"VersionId"`, 1), retentionOK, 1},
-		"別の鍵なら暗号化を NG":                              {strings.Replace(putOK, ledgerKeyARN, logKeyARN, 1), retentionOK, 1},
-		"AES256 なら暗号化を NG":                          {strings.Replace(putOK, `"aws:kms"`, `"AES256"`, 1), retentionOK, 1},
-		"COMPLIANCE なら保持を NG":                       {putOK, strings.Replace(retentionOK, "GOVERNANCE", "COMPLIANCE", 1), 1},
-		"期限が許す幅より後なら保持を NG":                         {putOK, strings.Replace(retentionOK, "00:30:01", "00:36:02", 1), 1},
-		"期限が許す幅より前なら保持を NG":                         {putOK, strings.Replace(retentionOK, "00:30:01", "00:24:59", 1), 1},
+		"記録の鍵で Bucket Key なし、保持が書いた時刻から1日なら OK が2つ": {putOK, retentionOK, ""},
+		"期限が下端ちょうどなら OK":                            {putOK, until("2026-12-06T00:25:00.000Z"), ""},
+		"期限が上端ちょうどなら OK":                            {putOK, until("2026-12-06T00:35:01.000Z"), ""},
+		"期限が下端のすぐ前なら保持を NG":                         {putOK, until("2026-12-06T00:24:59.999Z"), retentionNG},
+		"期限が上端のすぐ後なら保持を NG":                         {putOK, until("2026-12-06T00:35:01.001Z"), retentionNG},
+		"COMPLIANCE なら保持を NG":                       {putOK, strings.Replace(retentionOK, "GOVERNANCE", "COMPLIANCE", 1), retentionNG},
+		"Bucket Key を使えば暗号化を NG":                    {strings.Replace(putOK, `"VersionId"`, `"BucketKeyEnabled":true,"VersionId"`, 1), retentionOK, encryptionNG},
+		"別の鍵なら暗号化を NG":                              {strings.Replace(putOK, ledgerKeyARN, logKeyARN, 1), retentionOK, encryptionNG},
+		"AES256 なら暗号化を NG":                          {strings.Replace(putOK, `"aws:kms"`, `"AES256"`, 1), retentionOK, encryptionNG},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -230,7 +240,16 @@ func Test_checkRecordWrite(t *testing.T) {
 
 			require.NoError(t, checkRecordWrite(s, testLedger(), []byte(c.put), now, now.Add(time.Second)))
 			assert.Equal(t, 2, s.Report.Checks())
-			assert.Equal(t, c.wantOK, strings.Count(out.String(), "✅"))
+
+			if c.wantNG == "" {
+				require.NoError(t, s.Report.Result())
+				assert.Equal(t, 2, strings.Count(out.String(), "✅"))
+			} else {
+				require.ErrorIs(t, s.Report.Result(), replica.ErrNG)
+				assert.Equal(t, 1, strings.Count(out.String(), "❌"))
+				assert.Contains(t, out.String(), c.wantNG)
+			}
+
 			assertPublic(t, out.String())
 		})
 	}

@@ -160,7 +160,8 @@ func Test_recordVersion(t *testing.T) {
 	})
 
 	for name, raw := range map[string]string{
-		"版が無い":              "{}",
+		"読めた一覧に版が無い":        "{}",
+		"読めた一覧の版が空の配列":      `{"Versions":[]}`,
 		"版が2つ":              `{"Versions":[{"Key":"` + recordKey + `","VersionId":"a"},{"Key":"` + recordKey + `","VersionId":"b"}]}`,
 		"delete marker が在る": `{"Versions":[{"Key":"` + recordKey + `","VersionId":"a"}],"DeleteMarkers":[{"Key":"` + recordKey + `","VersionId":"b"}]}`,
 		"別の key の版":         `{"Versions":[{"Key":"` + recordKey + `x","VersionId":"a"}]}`,
@@ -192,15 +193,16 @@ func Test_recordVersion(t *testing.T) {
 		require.ErrorIs(t, s.Report.Result(), replica.ErrNG)
 	})
 
-	t.Run("読めない応答は ErrResponse", func(t *testing.T) {
+	t.Run("空の stdout と読めない応答は ErrResponse で、NG にしない", func(t *testing.T) {
 		t.Parallel()
 
-		for _, raw := range []string{"x", `{"Versions":[{"Key":"` + recordKey + `"}]}`} {
+		for _, raw := range []string{"", " \n", "x", `{"Versions":[{"Key":"` + recordKey + `"}]}`} {
 			h := newHarness(t, map[string]replicatest.Result{versionsKey: {Out: raw}})
 			s, _ := newStage(t, h, stageArgs("lock"))
 
 			_, _, err := recordVersion(s, testLedger())
 			require.ErrorIs(t, err, replica.ErrResponse, raw)
+			assert.NoError(t, s.Report.Result(), raw)
 		}
 	})
 }

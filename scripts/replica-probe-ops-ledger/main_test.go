@@ -105,6 +105,51 @@ func Test_steps(t *testing.T) {
 		assert.Len(t, h.aws.Calls, len(wantSettingsCalls())+len(wantWriteCalls())+len(wantLockArgs()))
 	})
 
+	noSuchBucket := cliError("NoSuchBucket", "GetObjectLockConfiguration")
+
+	for name, edit := range map[string]func(map[string]replicatest.Result){
+		"settings の保持が期待と違えば": func(r map[string]replicatest.Result) {
+			r[lockKey] = replicatest.Result{Out: strings.Replace(lockOK, "GOVERNANCE", "COMPLIANCE", 1)}
+		},
+		"Bucket が無ければ": func(r map[string]replicatest.Result) {
+			for _, k := range []string{lockKey, encryptionKey, httpListKey, httpsListKey} {
+				r[k] = noSuchBucket
+			}
+		},
+	} {
+		t.Run("実際の作業の directory を通して、"+name+"、settings は 1 で、write と lock は aws を起動せずに結果に 2 を置く", func(t *testing.T) {
+			t.Parallel()
+
+			dir := t.TempDir()
+			r := settingsResponses()
+			edit(r)
+			h := newHarness(t, r)
+			h.env.ReadFile, h.env.WriteFile, h.env.MkdirAll = os.ReadFile, os.WriteFile, os.MkdirAll
+
+			decl := filepath.Join(dir, "decl.json")
+			require.NoError(t, os.WriteFile(decl, []byte(declJSON), 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, replica.RecordFile), []byte(toJSON(t, testRecord())), 0o600))
+
+			args := func(step string) []string {
+				return []string{step, "-decl", decl, "-run", thisRun, "-work", dir, "-region", region}
+			}
+
+			require.Equal(t, 1, replica.Main(tool, steps(fixedClock(now)), args("settings"), h.env))
+
+			calls := len(h.aws.Calls)
+
+			for _, step := range []string{writeStep, "lock"} {
+				assert.Equal(t, 2, replica.Main(tool, steps(fixedClock(now)), args(step), h.env), step)
+
+				raw, err := os.ReadFile(filepath.Join(dir, replica.ResultsDir, step))
+				require.NoError(t, err, step)
+				assert.Equal(t, "2\n", string(raw), step)
+			}
+
+			assert.Len(t, h.aws.Calls, calls)
+		})
+	}
+
 	t.Run("枠を通した settings が NG なら、write は書き込みを送らずに結果に 0 を置かない", func(t *testing.T) {
 		t.Parallel()
 
@@ -138,6 +183,9 @@ func Test_readLedger(t *testing.T) {
 		"記録の鍵の ARN が別の ID": func(r replica.Record) { r.Outputs["kms_key_id"] = accessLogKeyID },
 		"アクセスログの鍵の ARN が別の region": func(r replica.Record) {
 			r.Outputs["access_log_kms_key_arn"] = strings.Replace(logKeyARN, region, "us-east-1", 1)
+		},
+		"2つの鍵の partition が違う": func(r replica.Record) {
+			r.Outputs["access_log_kms_key_arn"] = strings.Replace(logKeyARN, "arn:aws:", "arn:aws-us-gov:", 1)
 		},
 		"2つの鍵のアカウントが違う": func(r replica.Record) {
 			r.Outputs["access_log_kms_key_arn"] = strings.Replace(logKeyARN, account, "222222222222", 1)

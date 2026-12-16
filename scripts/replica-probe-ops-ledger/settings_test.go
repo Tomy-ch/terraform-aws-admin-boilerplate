@@ -112,7 +112,7 @@ func Test_settings(t *testing.T) {
 		h := newHarness(t, nil).withRecord(t, rec)
 
 		_, err, _ := runStage(t, h, stageArgs("settings"), settings)
-		require.Error(t, err)
+		require.ErrorIs(t, err, replica.ErrRecord)
 		assert.Empty(t, h.aws.Calls)
 	})
 
@@ -152,7 +152,11 @@ func Test_checkObjectLock(t *testing.T) {
 
 			require.NoError(t, checkObjectLock(s, testLedger()))
 			assert.Equal(t, 1, s.Report.Checks())
-			assert.Equal(t, c.want, s.Report.Result() == nil)
+			if c.want {
+				require.NoError(t, s.Report.Result())
+			} else {
+				require.ErrorIs(t, s.Report.Result(), replica.ErrNG)
+			}
 			assertPublic(t, out.String())
 		})
 	}
@@ -193,7 +197,11 @@ func Test_checkEncryption(t *testing.T) {
 
 			require.NoError(t, checkEncryption(s, testLedger()))
 			assert.Equal(t, 1, s.Report.Checks())
-			assert.Equal(t, c.want, s.Report.Result() == nil)
+			if c.want {
+				require.NoError(t, s.Report.Result())
+			} else {
+				require.ErrorIs(t, s.Report.Result(), replica.ErrNG)
+			}
 			assertPublic(t, out.String())
 		})
 	}

@@ -70,7 +70,7 @@ func lockRecord(s *replica.Stage, c clock, l ledger) error {
 }
 
 // recordVersion は、W2 の key の版を読み、版がちょうど1つで delete marker が無ければ、その版の ID と true を返します。
-// そうでなければ Fail にして false を返す。
+// 読めた一覧がそうでなければ Fail にして false を返す。空の stdout は、在るはずの版を読めない応答として replica.ErrResponse にする。
 func recordVersion(s *replica.Stage, l ledger) (string, bool, error) {
 	raw, ae, err := replica.Try(s.Env.AWS, replica.S3Args("list-object-versions", l.bucket, l.region, "--prefix", recordKey)...)
 
@@ -83,7 +83,7 @@ func recordVersion(s *replica.Stage, l ledger) (string, bool, error) {
 		return "", false, nil
 	}
 
-	versions, markers, err := replica.ParseVersions(raw, true)
+	versions, markers, err := replica.ParseVersions(raw, false)
 	if err != nil {
 		return "", false, err
 	}

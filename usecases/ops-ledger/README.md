@@ -101,6 +101,7 @@ mock では検出できない故障モードと、それを見るもの:
 - 版 ID を指定した削除の拒否に、`s3:DeleteObjectVersion` のほかに `s3:DeleteObject` の Deny も要るか（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md) 決定5）。Bucket Policy が両方を拒むので、複製の拒否の確かめはどちらの文が効いたかを区別できない
 - 複製のテストの、COMPLIANCE への変更の拒否の確かめが、通ってしまったときに何も残さないこと。Bucket Policy がその拒否を欠いていると、確かめの要求が書いた版を COMPLIANCE（期限は、その版のいまの期限のまま）に変え、その run の destroy が落ちる。確かめは、ほかの7つの拒否が効いているときだけ、最後に送る
 - 複製のテストが落ちた後の片付け。打ち切りや destroy の失敗で残った複製は、掃除の job が消さない。次の run の残存の照合が余剰として赤にし、人が消す
+- 複製のテストの、配送（delivery）そのものと Log Group の resource policy の残りの照合。期待残存の照合は、Bucket・鍵・alias・配送元・配送先・Log Group を数え、配送と resource policy を数えない
 - log-archive の break-glass の role が、鍵を無効にするか削除を予約して、記録を読めなくしないこと（Object Lock は版を残すが、復号は鍵が要る）。上の「未決」の統制が入るまで守らない
 - 保持・条件付きの書き込み・削除の拒否を、Policy Test で plan に照らすこと（ADR-0606 決定16 の検査。このユースケースを env から呼ぶ変更で足す）。いまは Unit Test が文書の形を見る
 
