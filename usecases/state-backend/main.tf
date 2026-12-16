@@ -16,6 +16,12 @@ locals {
   break_glass_writer = var.break_glass_role_arn == null ? {} : {
     breakGlass = { role_arn = var.break_glass_role_arn, keys = local.break_glass_keys, access = "write" }
   }
+  # 人の読み手は2つの出力の Bucket の object に限る。state Bucket の object には当てない（state-backend/ADR-0201 決定10）。
+  output_readers = [{
+    name                   = var.output_reader_permission_set_name
+    identity_center_region = data.aws_region.current.region
+    object_prefixes        = [for b in [module.plan_output.bucket_name, module.apply_output.bucket_name] : "arn:${data.aws_partition.current.partition}:s3:::${b}/"]
+  }]
   break_glass_key_users = var.break_glass_role_arn == null ? [] : [
     { arn = var.break_glass_role_arn, via = "s3", access = "read-write", objects = [for k in local.break_glass_keys : "${module.s3.bucket_arn}/${k}"] },
   ]
@@ -42,14 +48,16 @@ module "kms" {
 
   name = local.state_name
   users = {
-    # 割当は state-backend/ADR-0201 決定9。出力の2つの Bucket の object は出力の鍵が持つ（決定10）。
+    # 割当は state-backend/ADR-0201 決定9。出力の2つの Bucket の object は、出力の鍵（決定10）と同じ組を許す。
     roles = concat([
       { arn = var.ci_role_arns.plan, via = "s3", access = "read", objects = [for k in [local.identity_state_key, local.workload_state_key] : "${module.s3.bucket_arn}/${k}"] },
-      { arn = var.ci_role_arns.apply_identity, via = "s3", access = "read-write", objects = [for k in local.identity_keys : "${module.s3.bucket_arn}/${k}"] },
+      { arn = var.ci_role_arns.plan, via = "s3", access = "read-write", object_prefixes = module.plan_output.writer_object_prefixes[var.ci_role_arns.plan] },
+      { arn = var.ci_role_arns.apply_identity, via = "s3", access = "read-write", objects = [for k in local.identity_keys : "${module.s3.bucket_arn}/${k}"], object_prefixes = module.plan_output.writer_object_prefixes[var.ci_role_arns.apply_identity] },
       { arn = var.ci_role_arns.unlock_identity, via = "s3", access = "read", objects = ["${module.s3.bucket_arn}/${local.identity_lock_key}"] },
-      { arn = var.ci_role_arns.apply, via = "s3", access = "read-write", objects = [for k in local.workload_keys : "${module.s3.bucket_arn}/${k}"] },
+      { arn = var.ci_role_arns.apply, via = "s3", access = "read-write", objects = [for k in local.workload_keys : "${module.s3.bucket_arn}/${k}"], object_prefixes = module.apply_output.writer_object_prefixes[var.ci_role_arns.apply] },
       { arn = var.ci_role_arns.unlock, via = "s3", access = "read", objects = ["${module.s3.bucket_arn}/${local.workload_lock_key}"] },
     ], local.break_glass_key_users)
+    permission_sets = local.output_readers
   }
 }
 
@@ -64,11 +72,7 @@ module "output_kms" {
       { arn = var.ci_role_arns.apply_identity, via = "s3", access = "read-write", object_prefixes = module.plan_output.writer_object_prefixes[var.ci_role_arns.apply_identity] },
       { arn = var.ci_role_arns.apply, via = "s3", access = "read-write", object_prefixes = module.apply_output.writer_object_prefixes[var.ci_role_arns.apply] },
     ]
-    permission_sets = [{
-      name                   = var.output_reader_permission_set_name
-      identity_center_region = data.aws_region.current.region
-      object_prefixes        = [for b in [module.plan_output.bucket_name, module.apply_output.bucket_name] : "arn:${data.aws_partition.current.partition}:s3:::${b}/"]
-    }]
+    permission_sets = local.output_readers
   }
 }
 
