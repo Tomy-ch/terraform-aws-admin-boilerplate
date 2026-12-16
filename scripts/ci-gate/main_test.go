@@ -176,6 +176,16 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, "run=[\"always\",\"plan-sandbox\"]\n", string(got))
 		})
 
+		t.Run("changes は足した検査が無ければ Pull Request の木の分岐の宣言が壊れていても既存の検査を出力する", func(t *testing.T) {
+			t.Parallel()
+			outFile := filepath.Join(t.TempDir(), "out")
+			var out bytes.Buffer
+			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, map[string]string{branchdecl.File: "{"}).reader(), envOf(nil), &out))
+			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
+			require.NoError(t, err)
+			assert.Equal(t, "run=[\"always\"]\n", string(got))
+		})
+
 		t.Run("judge は PR の木で外した検査を判定せず、表に載せる", func(t *testing.T) {
 			t.Parallel()
 			g := repoOf(repoDecl, map[string]string{
@@ -241,13 +251,13 @@ func Test_run(t *testing.T) {
 			assert.Contains(t, out.String(), "| plan-sandbox | はい | はい | failure | ❌ |")
 		})
 
-		t.Run("changes は足した検査があり Pull Request の木の分岐の宣言が読めなければ誤りにする", func(t *testing.T) {
+		t.Run("changes は足した検査があり Pull Request の木の分岐の宣言の JSON が壊れていれば ErrDeclaration を返し、出力を作らない", func(t *testing.T) {
 			t.Parallel()
 			head := maps.Clone(sandboxDeployHead)
 			head[branchdecl.File] = "{"
 			outFile := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
-			require.Error(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, head).reader(), envOf(nil), &out))
+			require.ErrorIs(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, head).reader(), envOf(nil), &out), branchdecl.ErrDeclaration)
 			_, err := os.Stat(outFile)
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
