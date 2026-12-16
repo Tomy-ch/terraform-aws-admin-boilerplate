@@ -772,8 +772,8 @@ enable_region_shape if {
 }
 
 # 証跡の保管庫と ops-migrate の記録を守る SCP（audit-evidence/ADR-0105、ops-ledger/ADR-0105）。Action ごとに、拒む Resource の種類を持つ。
-# project の token は例外の role の名前から読み、Resource と alias の pattern を同じ token で組む。記録を守る分は段2 だけに在り
-# （ops-ledger/ADR-0105）。例外は log-archive のアカウントの role に限る（同 決定2）。
+# project の token は例外の role の名前から読み、Resource と alias の pattern を同じ token で組む。例外は log-archive のアカウントの
+# role に限る（ops-ledger/ADR-0105 決定2）。
 vault_exception_projects contains project if {
 	some s in statements("protect-log-vault")
 	some v in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ArnNotLike", {}), "aws:PrincipalArn", []))

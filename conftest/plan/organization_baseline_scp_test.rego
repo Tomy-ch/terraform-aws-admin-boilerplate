@@ -2914,3 +2914,8 @@ test_violation_vault_key_extra_condition if {
 	c := with_key(vault_statements[1].Condition, "StringEquals", {"aws:PrincipalAccount": "123456789012"})
 	vault_has(vault_with(1, with_key(vault_statements[1], "Condition", c)), "[PLAN-ORG-11] protect-log-vault が、鍵の変更を alias alias/tabp-log-archive-ops-ledger* の鍵について拒んでいません")
 }
+
+# 同じ名前の role でも、log-archive でないアカウントの ARN は例外にしない。
+test_violation_vault_exception_other_account if {
+	vault_has(vault_with(5, with_key(vault_statements[5], "Condition", {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::999999999999:role/tabp-log-archive-ci-apply"}})), "[PLAN-ORG-11]")
+}

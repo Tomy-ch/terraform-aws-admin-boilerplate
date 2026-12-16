@@ -219,3 +219,21 @@ test_violation_key_operator_inverted if {
 	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy の文 Kdevverify", msgs)
 	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の verify の role に", msgs)
 }
+
+# 別のアカウントの apply の role は、生成と復号を別々の文で受ける（modules/kms の CrossAccountRolesViaS3Write と Read）。
+split_apply := [
+	key_statement("dev", "apply", ["kms:GenerateDataKey"]),
+	object.union(key_statement("dev", "apply", "kms:Decrypt"), {"Sid": "Kdevapplyread"}),
+]
+
+test_pass_key_apply_in_separate_statements if {
+	count(p.deny) == 0 with input as inputs(ok_statements, array.concat([s | some s in ok_key; s.Sid != "Kdevapply"], split_apply))
+}
+
+# 復号の文だけに条件を足すと、その文は数えず、apply の role の復号が欠ける。
+test_violation_key_apply_decrypt_statement_extra_condition if {
+	read := split_apply[1]
+	extra := with_key(read, "Condition", object.union(read.Condition, {"Bool": {"aws:SecureTransport": "true"}}))
+	msgs := p.deny with input as inputs(ok_statements, array.concat([s | some s in ok_key; s.Sid != "Kdevapply"], [split_apply[0], extra]))
+	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の apply の role に、形の正しい文で許す暗号操作 [\"kms:generatedatakey\"]", msgs)
+}
