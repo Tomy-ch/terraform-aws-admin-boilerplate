@@ -130,9 +130,8 @@ func parseLine(argv []string) (operation, error) {
 	return op, nil
 }
 
-// substituteAccount は、移行のファイルの1行の argv の値の要素の accountPlaceholder を、plan の session の account に置き換えます。
-// 値でない要素（サービス・操作・option の名前）の `$`、値の中の accountPlaceholder の外の `$`、12桁の数字でない account は
-// errMigration です（ADR-0606 決定1）。
+// substituteAccount は、argv の値にある accountPlaceholder を plan の session の account に置き換えます。値以外の `$` と、
+// 値の中の accountPlaceholder の外の `$` は errMigration です（ADR-0606 決定1）。
 func substituteAccount(argv []string, account string) ([]string, error) {
 	if !accountID.MatchString(account) {
 		return nil, xerrors.Wrap(errMigration, "置き換えの account が12桁の数字ではありません")

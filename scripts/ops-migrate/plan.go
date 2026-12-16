@@ -145,8 +145,8 @@ func auditControl(workdir, path string) (loadedControl, error) {
 	return loadedControl{rules: rules, digest: hex.EncodeToString(sum[:])}, nil
 }
 
-// planLines は、移行のファイルの行から manifest の行を組みます（plan の planner）。行の `${account_id}` を account に
-// 置き換えた argv を、組み込みの拒否・制御ファイルの照合・manifest に使う（ADR-0606 決定1・4・11）。各行の書き込みは phase: apply の
+// planLines は、移行のファイルの行から manifest の行を組みます（plan の planner）。置き換えの後の argv を、
+// 組み込みの拒否・制御ファイルの照合・manifest に使う（ADR-0606 決定1・4・11）。各行の書き込みは phase: apply の
 // ルールに allow か approve で当たり、前提の読み取りは phase: plan と phase: apply の両方で allow に当たらなければ
 // errDenied です（plan が読み、apply が書き込みの直前に読み直す）。前提の期待は観測で埋める。ルールの期限は、各読み取り
 // の直前に clock の時刻で照らす。
