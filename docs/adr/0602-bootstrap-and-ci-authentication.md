@@ -137,10 +137,10 @@ CI の権限については循環の性質が異なる。backend さえあれば
     与えない。workload root の apply の出力の全文は、apply の role が、plan の出力の Bucket と分けた apply の
     出力の Bucket へ書く。apply の role は plan の出力の Bucket に書けない。apply の出力の Bucket の object は、
     どの主体も削除できない（management account の root の扱いは決定11 に従う）。plan の role は state の読み取りと
-    復号を持つ。plan に必要だからである。plan と apply の出力の2つの Bucket は、state の鍵と分けた出力の鍵で
-    暗号化する。出力の鍵の Key Policy は、書き手の role にそれぞれが書く object の鍵の生成と復号を、IAM Identity
+    復号を持つ。plan に必要だからである。plan と apply の出力の2つの Bucket は、state Bucket と同じ state の鍵で
+    暗号化する。state の鍵の Key Policy は、書き手の role にそれぞれが書く object の鍵の生成と復号を、IAM Identity
     Center の permission set `terraform_plan`（organization-baseline/ADR-0204）の role に2つの Bucket の object の
-    復号だけを許す（state-backend/ADR-0201 決定10）。state の鍵の Key Policy も、同じ主体に同じ object の同じ操作を許す。人の読み手の文は暗号化コンテキスト `aws:s3:arn` で2つの出力の Bucket の object に限り、state と lock file の object の暗号操作は CI の role だけに許す。
+    復号だけを許す（state-backend/ADR-0201 決定9・10）。切り替えの前に出力の鍵で暗号化した版を読むため、出力の鍵の Key Policy も、同じ主体に同じ object の同じ操作を許したまま残す（同 決定5）。人の読み手の文は暗号化コンテキスト `aws:s3:arn` で2つの出力の Bucket の object に限り、state と lock file の object の暗号操作は CI の role だけに許す。
     したがって plan の role を assume できる主体は state を読める。state に置く秘密の扱いは、当該 use-case
     の ADR が決定する。
 
