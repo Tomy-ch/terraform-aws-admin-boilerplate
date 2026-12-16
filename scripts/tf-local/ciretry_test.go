@@ -4278,7 +4278,7 @@ func copyFirst(t *testing.T) retryPlan {
 	t.Helper()
 	return retryPlan{ResourceChanges: []retryChange{
 		copyRC(t, copyRoleAdr, roleType, []string{"create"}, nil, map[string]any{"name": "n"}),
-		copyRC(t, "nin", inlinePolicyType, []string{"create"}, nil, map[string]any{"role": "n", "name": "nin", "policy": `{"d":4}`}),
+		copyRC(t, "added", inlinePolicyType, []string{"create"}, nil, map[string]any{"role": "n", "name": "added", "policy": `{"d":4}`}),
 		copyRC(t, copyPolicyAdr, managedPolicyType, []string{"create"}, nil, map[string]any{"name": "m"}),
 		copyRC(t, "matt", attachmentType, []string{"create"}, nil, map[string]any{"role": "core", "policy_arn": "arn:m"}),
 		copyRC(t, "kp", keyPolicyType, []string{"update"}, map[string]any{"key_id": "kid", "policy": `{"k":0}`}, map[string]any{"key_id": "kid", "policy": `{"k":1,"j":[2]}`}),
@@ -4287,7 +4287,7 @@ func copyFirst(t *testing.T) retryPlan {
 }
 
 // copyDone は、copyFirst の書き込みのうち、一覧を排他的に持つ resource の更新のほかが完了した記録です。
-var copyDone = retryEvidence{Completed: []string{copyRoleAdr, "nin", copyPolicyAdr, "matt", "kp"}}
+var copyDone = retryEvidence{Completed: []string{copyRoleAdr, "added", copyPolicyAdr, "matt", "kp"}}
 
 func copyState() map[string]retryStateResource {
 	return map[string]retryStateResource{"matt": {Address: "matt", Mode: "managed", Type: attachmentType, Values: map[string]any{"role": "core", "policy_arn": "arn:m"}}}
@@ -4300,7 +4300,7 @@ func copyDrifts(t *testing.T) []retryChange {
 	return []retryChange{
 		copyRC(t, copyRoleAdr, roleType, []string{"update"},
 			map[string]any{"name": "n", "inline_policy": []any{}, "tags": nil},
-			map[string]any{"name": "n", "inline_policy": []any{map[string]any{"name": "nin", "policy": `{ "d": 4 }`}}, "tags": map[string]any{}}),
+			map[string]any{"name": "n", "inline_policy": []any{map[string]any{"name": "added", "policy": `{ "d": 4 }`}}, "tags": map[string]any{}}),
 		copyRC(t, copyPolicyAdr, managedPolicyType, []string{"update"},
 			map[string]any{"arn": "arn:m", "attachment_count": 0, "tags": nil},
 			map[string]any{"arn": "arn:m", "attachment_count": 1, "tags": map[string]any{}}),
