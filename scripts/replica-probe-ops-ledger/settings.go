@@ -37,7 +37,7 @@ func settings(s *replica.Stage) error {
 
 	aws := s.Env.AWS
 	if err := s.Report.ExpectDenied(aws, "TLS でない（http の endpoint の）list-objects-v2 の要求", replica.ResourceDeny,
-		replica.S3Args("list-objects-v2", l.bucket, l.region, "--max-keys", "1", "--endpoint-url", "http://s3."+l.region+".amazonaws.com")...); err != nil {
+		replica.S3Args("list-objects-v2", l.bucket, l.region, "--max-keys", "1", "--endpoint-url", replica.PlainHTTPS3Endpoint(l.region))...); err != nil {
 		return err
 	}
 
@@ -115,7 +115,7 @@ func checkEncryption(s *replica.Stage, l ledger) error {
 	}
 
 	rules := body.ServerSideEncryptionConfiguration.Rules
-	if len(rules) == 1 && rules[0].ApplyServerSideEncryptionByDefault != nil && rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm == "aws:kms" &&
+	if len(rules) == 1 && rules[0].ApplyServerSideEncryptionByDefault != nil && rules[0].ApplyServerSideEncryptionByDefault.SSEAlgorithm == sseKMS &&
 		rules[0].ApplyServerSideEncryptionByDefault.KMSMasterKeyID == l.keyARN && (rules[0].BucketKeyEnabled == nil || !*rules[0].BucketKeyEnabled) {
 		s.Report.OK("記録の Bucket の既定の暗号化は、記録の鍵の SSE-KMS で、Bucket Key を使わない")
 	} else {
