@@ -1127,6 +1127,8 @@ with_archive(statements) := found if {
 workload_key_policies := [
 	"module.ops_notification.module.kms.aws_kms_key_policy.this",
 	"module.audit_evidence.module.access_log_key.aws_kms_key_policy.this",
+	"module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
+	"module.ops_ledger.module.access_log_key.aws_kms_key_policy.this",
 ]
 
 workload_rcs := array.concat(
