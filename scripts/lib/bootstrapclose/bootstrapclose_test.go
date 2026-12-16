@@ -505,6 +505,25 @@ func TestCheckManagement(t *testing.T) {
 		})
 	}
 
+	deployed := branches
+	deployed.Deploy = append(slices.Clone(branches.Deploy), branchdecl.DeployBranch{Branch: "sandbox", Env: "sandbox", From: []string{"release/"}})
+	sandboxPlan := []cientry.Entry{{Kind: cientry.Kind{Name: cientry.Plan}, Env: "sandbox", Root: cientry.RootIdentity}}
+
+	t.Run("デプロイブランチを持つ sandbox は、検証の器でなければほかのメンバーと同じく plan の検査で数える", func(t *testing.T) {
+		t.Parallel()
+		checks := checksdecl.Decl{Checks: []checksdecl.Check{planCheck("sandbox", &yes, []string{"env/**"}, nil)}}
+		lines, err := CheckManagement(sandboxTargets, checks, sandboxPlan, deployed, nil, sandboxContext)
+		require.NoError(t, err)
+		assert.Equal(t, []string{"sandbox のメンバーの plan は検査 terraform-plan-sandbox で gate に数えられます（env/admin/identity/main.tf）"}, lines)
+	})
+
+	t.Run("デプロイブランチを持つ sandbox は、管理アカウントの ruleset が sandbox への apply を required としても plan の検査が無ければ落ちる", func(t *testing.T) {
+		t.Parallel()
+		_, err := CheckManagement(sandboxTargets, checksdecl.Decl{}, append(slices.Clone(sandboxPlan), sandboxApply...), deployed, []string{sandboxContext}, sandboxContext)
+		require.ErrorIs(t, err, ErrUncounted)
+		assert.Contains(t, err.Error(), "sandbox（")
+	})
+
 	t.Run("検証の器でない env は、sandbox への apply を required としても plan の検査が無ければ落ちる", func(t *testing.T) {
 		t.Parallel()
 		_, err := CheckManagement(targets, checksdecl.Decl{}, append(slices.Clone(entries), cientry.Entry{Kind: cientry.Kind{Name: cientry.Apply}, Env: "log-archive", Root: cientry.RootIdentity}), sandbox, []string{sandboxContext}, sandboxContext)

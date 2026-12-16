@@ -155,7 +155,7 @@ deny contains msg if {
 deny contains msg if {
 	some p in present
 	not p.address in declared
-	msg := sprintf("[PLAN-CMP-01] %s: %s が deployment_identity.customer_managed_policies の宣言にありません。宣言に足し、permissions.tftest.hcl の長さの run が測る集合にも足してください", [p.path, p.address])
+	msg := sprintf("[PLAN-CMP-01] %s: %s が deployment_identity.customer_managed_policies の宣言にありません。宣言に足し、permissions_policy_length.tftest.hcl の長さの run が測る集合にも足してください", [p.path, p.address])
 }
 
 deny contains msg if {

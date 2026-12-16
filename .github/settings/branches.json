@@ -5,10 +5,10 @@
     { "branch": "log-archive", "env": "log-archive", "from": ["release/"] },
     { "branch": "production", "env": "prd", "from": ["release/"], "release_base": true, "after": ["develop", "staging"] },
     { "branch": "staging", "env": "stg", "from": ["release/"] },
-    { "branch": "develop", "env": "dev", "from": ["release/"] }
+    { "branch": "develop", "env": "dev", "from": ["release/"] },
+    { "branch": "sandbox", "env": "sandbox", "from": ["release/"] }
   ],
   "lines": { "release": "release/", "hotfix": "hotfix/" },
   "line_version": "v<major>.<minor>.<patch>",
-  "revert": "revert/",
-  "validation": { "env": "sandbox" }
+  "revert": "revert/"
 }

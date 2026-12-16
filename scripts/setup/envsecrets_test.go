@@ -145,6 +145,63 @@ func Test_secretUpdated(t *testing.T) {
 	}
 }
 
+func Test_namedSecretUpdated(t *testing.T) {
+	t.Parallel()
+
+	t.Run("名指した secret の更新日時を返し、ほかの名前の secret は数えない", func(t *testing.T) {
+		t.Parallel()
+
+		g := &fakeGH{t: t, responses: map[string]awsResult{listPlan: ok(oldUpdated)}}
+
+		u, err := namedSecretUpdated(g.fn(), testRepo, "admin-plan", "OTHER")
+		require.NoError(t, err)
+		require.NotNil(t, u)
+		assert.Equal(t, 2026, u.Year())
+
+		none, err := namedSecretUpdated(g.fn(), testRepo, "admin-plan", "OPS_LEDGER_BUCKET")
+		require.NoError(t, err)
+		assert.Nil(t, none)
+	})
+
+	t.Run("名指した secret の updatedAt が無ければ、その名前を出して errGHResponse", func(t *testing.T) {
+		t.Parallel()
+
+		g := &fakeGH{t: t, responses: map[string]awsResult{listPlan: ok(`[{"name":"OPS_LEDGER_BUCKET"}]`)}}
+		_, err := namedSecretUpdated(g.fn(), testRepo, "admin-plan", "OPS_LEDGER_BUCKET")
+		require.ErrorIs(t, err, errGHResponse)
+		assert.Contains(t, err.Error(), "OPS_LEDGER_BUCKET の updatedAt がありません")
+	})
+}
+
+func Test_checkGHTarget(t *testing.T) {
+	t.Parallel()
+
+	t.Run("-repo の形で、宛先を変える環境変数が無ければ通す", func(t *testing.T) {
+		t.Parallel()
+		assert.NoError(t, checkGHTarget(secretOptions("admin-plan")))
+	})
+
+	t.Run("-repo の形でなければ errUsage", func(t *testing.T) {
+		t.Parallel()
+
+		o := secretOptions("admin-plan")
+		o.repo = "infra"
+		require.ErrorIs(t, checkGHTarget(o), errUsage)
+	})
+
+	for _, k := range ghRepoEnv {
+		t.Run(k+" が在れば errPrecondition", func(t *testing.T) {
+			t.Parallel()
+
+			o := secretOptions("admin-plan")
+			o.getenv = func(name string) string { return map[string]string{k: "x"}[name] }
+			err := checkGHTarget(o)
+			require.ErrorIs(t, err, errPrecondition)
+			assert.Contains(t, err.Error(), k)
+		})
+	}
+}
+
 func Test_declaredEnvironments(t *testing.T) {
 	t.Parallel()
 

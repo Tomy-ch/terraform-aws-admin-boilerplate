@@ -217,3 +217,87 @@ func Test_decodeManifest(t *testing.T) {
 		})
 	}
 }
+
+func Test_loadManifest(t *testing.T) {
+	t.Parallel()
+
+	const key = "sandbox/AROAPLAN:e1/manifest.json"
+	encode := func(t *testing.T, mutate func(*manifest)) []byte {
+		t.Helper()
+
+		m := sampleManifest()
+		m.PlanSession.AssumedRoleID = "AROAPLAN:e1"
+		m.Regions = []string{"us-east-1", "ap-northeast-1"}
+		mutate(&m)
+		b, err := encodeManifest(m)
+		require.NoError(t, err)
+
+		return b
+	}
+
+	t.Run("key と plan の session と、region を含む重複の無いリージョンの集合を持つ manifest を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := loadManifest(encode(t, func(*manifest) {}), key, "sandbox", "e1")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"us-east-1", "ap-northeast-1"}, got.Regions)
+	})
+
+	t.Run("字面の読めない manifest は errManifest", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := loadManifest([]byte("x"), key, "sandbox", "e1")
+		require.ErrorIs(t, err, errManifest)
+	})
+
+	t.Run("plan の session から組み直した key が違えば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := loadManifest(encode(t, func(m *manifest) { m.PlanSession.AssumedRoleID = "AROAOTHER:e1" }), key, "sandbox", "e1")
+		require.ErrorIs(t, err, errMismatch)
+	})
+
+	for name, regions := range map[string][]string{
+		"空":                 {},
+		"region を欠く":        {"us-east-1"},
+		"重複する":              {"ap-northeast-1", "ap-northeast-1"},
+		"リージョンの形でない":        {"ap-northeast-1", "x"},
+		"カンマで2つを1要素に持つ":     {"ap-northeast-1,us-east-1"},
+		"region とカンマの要素を持つ": {"ap-northeast-1", "us-east-1,eu-west-1"},
+	} {
+		t.Run("リージョンの集合が"+name+"なら errManifest", func(t *testing.T) {
+			t.Parallel()
+
+			_, err := loadManifest(encode(t, func(m *manifest) { m.Regions = regions }), key, "sandbox", "e1")
+			require.ErrorIs(t, err, errManifest)
+		})
+	}
+}
+
+func Test_approveLineDigests(t *testing.T) {
+	t.Parallel()
+
+	t.Run("approve の行の digest を行の順に返し、ほかの行を含めない", func(t *testing.T) {
+		t.Parallel()
+
+		a, b, c := sampleManifest().Lines[0], sampleManifest().Lines[0], sampleManifest().Lines[0]
+		a.N, b.N, c.N = 1, 2, 3
+		b.Action = actionAllow
+		c.Argv = []string{"sns", "delete-topic", "--topic-arn", "u"}
+		da, err := lineDigest(a)
+		require.NoError(t, err)
+		dc, err := lineDigest(c)
+		require.NoError(t, err)
+		got, err := approveLineDigests([]manifestLine{a, b, c})
+		require.NoError(t, err)
+		assert.Equal(t, []string{da, dc}, got)
+	})
+
+	t.Run("approve の行が無ければ空", func(t *testing.T) {
+		t.Parallel()
+
+		got, err := approveLineDigests(nil)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	})
+}
