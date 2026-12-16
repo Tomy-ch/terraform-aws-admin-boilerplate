@@ -645,10 +645,13 @@ key_grants(i) := {{"document": r.document, "statement": s} |
 	grants_crypto(s)
 }
 
+# 出力の object の permission set の読み手の文（Principal "*"）の形は plan.kms_key_policy の 01・15 が見る（state-backend/ADR-0201
+# 決定10）。
 key_users(i) := {p |
 	some g in key_grants(i)
 	is_object(g.statement.Principal)
 	some p in lib.as_array(object.get(g.statement.Principal, "AWS", []))
+	p != "*"
 }
 
 deny contains msg if {

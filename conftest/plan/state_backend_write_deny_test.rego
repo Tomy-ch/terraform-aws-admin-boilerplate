@@ -865,11 +865,18 @@ test_violation_key_grant_wildcard_and_not_action_extra_object if {
 	}
 }
 
-# Principal が "*" の Allow は、宣言の role の集合と一致しない。
+# Principal が AWS の形でない "*" の Allow は、AWS の role でない principal として落とす。
 test_violation_key_policy_star_principal if {
-	every principal in ["*", {"AWS": "*"}, {"AWS": ["*"]}] {
-		st := json.patch(plan_write, [{"op": "replace", "path": "/Principal", "value": principal}])
-		fixture.has("[PLAN-SBW-06]", messages_on(valid_statements, array.concat(valid_key_statements, [st]), decl))
+	st := json.patch(plan_write, [{"op": "replace", "path": "/Principal", "value": "*"}])
+	fixture.has("[PLAN-SBW-06]", messages_on(valid_statements, array.concat(valid_key_statements, [st]), decl))
+}
+
+# state の鍵の、出力の object の読み手の文（Principal {"AWS": "*"}）は、暗号操作を許す role の集合に数えない。その文の形は
+# plan.kms_key_policy の 01・15 が見る（state-backend/ADR-0201 決定10）。
+test_pass_state_key_reader_not_a_user if {
+	every principal in [{"AWS": "*"}, {"AWS": ["*"]}] {
+		st := json.patch(output_reader, [{"op": "replace", "path": "/Principal", "value": principal}])
+		count([m | some m in messages_on(valid_statements, array.concat(valid_key_statements, [st]), decl); startswith(m, "[PLAN-SBW-06]")]) == 0
 	}
 }
 
