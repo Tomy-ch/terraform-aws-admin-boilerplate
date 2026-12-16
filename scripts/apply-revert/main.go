@@ -45,6 +45,7 @@ import (
 	"time"
 
 	"terraform-aws-boilerplate/scripts/lib/branchdecl"
+	"terraform-aws-boilerplate/scripts/lib/publicdiag"
 	"terraform-aws-boilerplate/scripts/lib/xerrors"
 )
 
@@ -75,9 +76,10 @@ var skipKinds = []string{"prepare", "lock", "upload", "applied"}
 var jobResults = []string{"success", "failure", "cancelled", "skipped"}
 
 var (
-	shaPattern  = regexp.MustCompile(`^[0-9a-f]{40}$`)
-	repoPattern = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
-	jobPattern  = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
+	shaPattern      = regexp.MustCompile(`^[0-9a-f]{40}$`)
+	ghStatusPattern = regexp.MustCompile(`^gh: .*\(HTTP ([0-9]{3})\)$`)
+	repoPattern     = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$`)
+	jobPattern      = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*$`)
 
 	errUsage          = xerrors.New("❌ usage: apply-revert plan -repo <r> -line <b> -default <b> -head <sha> -run <id> -results \"<job>=<result>:<outcome>:<failure> ...\" -workflow <f> -branches <file> -server <url> -output <file>（-branches のほかは環境変数 GITHUB_REPOSITORY・GITHUB_REF_NAME・DEFAULT_BRANCH・GITHUB_SHA・GITHUB_RUN_ID・APPLY_REVERT_RESULTS・APPLY_REVERT_WORKFLOW・GITHUB_SERVER_URL・GITHUB_OUTPUT でもよい）")
 	errNoOutcome      = xerrors.New("❌ apply の step の結果を受け取れません。apply の job の outputs が渡っていません")
@@ -630,9 +632,39 @@ func output(name string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), commandTimeout)
 	defer cancel()
 
-	out, err := exec.CommandContext(ctx, name, args...).Output() //nolint:gosec // 引数はこのファイルで組み立てた固定の形
-	if err != nil {
-		return "", xerrors.Wrap(err, name+" "+strings.Join(args, " "))
+	return commandOutput(exec.CommandContext(ctx, name, args...)) //nolint:gosec // 引数はこのファイルで組み立てた固定の形
+}
+
+// commandOutput は、cmd を走らせて標準出力を返します。終了の失敗の文には stderrDetail の診断を足し、元の失敗を
+// cause に残す。
+func commandOutput(cmd *exec.Cmd) (string, error) {
+	out, err := cmd.Output()
+	if err == nil {
+		return string(out), nil
 	}
-	return string(out), nil
+	call := strings.Join(cmd.Args, " ")
+	var exit *exec.ExitError
+	if xerrors.As(err, &exit) {
+		if detail := stderrDetail(cmd.Args[0], exit.Stderr); detail != "" {
+			call += "（" + detail + "）"
+		}
+	}
+	return "", xerrors.Wrap(err, call)
+}
+
+// stderrDetail は、stderr の文を伏せてその数を publicdiag の1行で返します（ADR-0602 決定13）。gh は、最後の行
+// （CR か LF の後）が `gh: ` で始まるときだけ、その末尾の HTTP の状態も出す。stderr が空白だけなら空を返す。
+func stderrDetail(name string, stderr []byte) string {
+	text := strings.TrimSpace(string(stderr))
+	if text == "" {
+		return ""
+	}
+	var fields []publicdiag.Field
+	last := text[strings.LastIndexAny(text, "\r\n")+1:]
+	if m := ghStatusPattern.FindStringSubmatch(last); name == "gh" && m != nil {
+		fields = append(fields, publicdiag.Field{Name: "status", Value: m[1]})
+	}
+	_, invalid := publicdiag.Format(fields...)
+	line, _ := publicdiag.Format(append(fields, publicdiag.Field{Name: "masked", Value: strconv.Itoa(1 + invalid)})...)
+	return line
 }

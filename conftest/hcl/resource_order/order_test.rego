@@ -183,6 +183,8 @@ fixture_cases := {
 	"RO008_deny_call_other_target",
 	"RO008_allow_attribute_value",
 	"RO008_deny_other_attribute_value",
+	"RO008_allow_module_output_value",
+	"RO008_deny_module_output_other",
 	"RO002_allow_tftest_not_listed",
 	"RO002_deny_read_but_not_listed",
 	"RO003_allow_module_in_nested_dir",
@@ -381,4 +383,32 @@ test_RO008_allow_attribute_value if {
 test_RO008_deny_other_attribute_value if {
 	msgs := with_id(denies(fx("RO008_deny_other_attribute_value"), ["m/main.tf"], [attr_rule]), "RO008")
 	msgs == {"RO008 [呼び出しの入力] m/main.tf の module.s3 が create_after に var.service.grant をそのまま渡していません（docs/adr/x.md）"}
+}
+
+# 呼び出し元の module の別の呼び出しの output（module.<名前>.<output>）を、そのまま渡す。
+module_output_rule := {"module": "m", "call": "key", "target": "kms", "input": "create_after", "value": "module.ledger.inputs_id", "adr": "docs/adr/x.md"}
+
+test_RO008_allow_module_output_value if {
+	count(denies(fx("RO008_allow_module_output_value"), ["m/main.tf"], [module_output_rule])) == 0
+}
+
+test_RO008_deny_module_output_other if {
+	rules := [
+		module_output_rule,
+		object.union(module_output_rule, {"call": "key_null"}),
+		object.union(module_output_rule, {"call": "key_missing"}),
+	]
+	msgs := with_id(denies(fx("RO008_deny_module_output_other"), ["m/main.tf"], rules), "RO008")
+	msgs == {
+		"RO008 [呼び出しの入力] m/main.tf の module.key が create_after に module.ledger.inputs_id をそのまま渡していません（docs/adr/x.md）",
+		"RO008 [呼び出しの入力] m/main.tf の module.key_null が create_after に module.ledger.inputs_id をそのまま渡していません（docs/adr/x.md）",
+		"RO008 [呼び出しの入力] m/main.tf の module.key_missing が create_after に module.ledger.inputs_id をそのまま渡していません（docs/adr/x.md）",
+	}
+}
+
+# module の output は module.<名前>.<output> の3段だけを受け、属性・添字・ほかの接頭辞の参照を受けない。
+test_RO001_deny_module_output_shapes if {
+	every v in ["module.ledger", "module.ledger.inputs_id.x", "module.ledger[0].inputs_id", "module..inputs_id", "data.ledger.inputs_id", "resource.ledger.inputs_id"] {
+		count(with_id(denies(fx("RO008_allow_module_output_value"), ["m/main.tf"], [object.union(module_output_rule, {"value": v})]), "RO001")) == 1
+	}
 }
