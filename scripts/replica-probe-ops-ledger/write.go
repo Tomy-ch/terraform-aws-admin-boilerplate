@@ -25,6 +25,9 @@ const (
 
 	retainTolerance = 5 * time.Minute
 
+	sseFlag = "--server-side-encryption"
+	sseKMS  = "aws:kms"
+
 	settingsStep = "settings"
 	// preconditionFailed は、条件付きの書き込みが既に在る key に当たったときの S3 のエラーコード（HTTP 412）。
 	preconditionFailed = "PreconditionFailed"
@@ -102,7 +105,7 @@ func writeTo(s *replica.Stage, c clock, l ledger) error {
 		s.Report.Note("W2 が通らなかったので、同じ key への2回目の書き込みを送らない")
 	}
 
-	named := append([]string{"--server-side-encryption", "aws:kms", "--ssekms-key-id", l.keyARN}, ifNoneMatch...)
+	named := append([]string{sseFlag, sseKMS, "--ssekms-key-id", l.keyARN}, ifNoneMatch...)
 	if _, _, err := s.Report.ExpectAllowed(aws, "W4: 記録の鍵を名指す SSE-KMS の条件付きの put-object の要求", put(namedKeyKey, named...)...); err != nil {
 		return err
 	}
@@ -112,11 +115,11 @@ func writeTo(s *replica.Stage, c clock, l ledger) error {
 		args []string
 	}{
 		{"W5: 書き手の env の接頭辞の外の key への条件付きの put-object の要求", put(outsideKey, ifNoneMatch...)},
-		{"W6: AES256 を指定する条件付きの put-object の要求", put(aes256Key, append([]string{"--server-side-encryption", "AES256"}, ifNoneMatch...)...)},
-		{"W7: 鍵を省いて aws:kms を指定する条件付きの put-object の要求", put(managedKeyKey, append([]string{"--server-side-encryption", "aws:kms"}, ifNoneMatch...)...)},
+		{"W6: AES256 を指定する条件付きの put-object の要求", put(aes256Key, append([]string{sseFlag, "AES256"}, ifNoneMatch...)...)},
+		{"W7: 鍵を省いて aws:kms を指定する条件付きの put-object の要求", put(managedKeyKey, append([]string{sseFlag, sseKMS}, ifNoneMatch...)...)},
 		{
 			"W8: アクセスログの鍵を名指す SSE-KMS の条件付きの put-object の要求",
-			put(otherKeyKey, append([]string{"--server-side-encryption", "aws:kms", "--ssekms-key-id", l.accessLogKeyARN}, ifNoneMatch...)...),
+			put(otherKeyKey, append([]string{sseFlag, sseKMS, "--ssekms-key-id", l.accessLogKeyARN}, ifNoneMatch...)...),
 		},
 	} {
 		if err := s.Report.ExpectDenied(aws, r.what, replica.ResourceDeny, r.args...); err != nil {
@@ -142,7 +145,7 @@ func checkRecordWrite(s *replica.Stage, l ledger, out []byte, before, after time
 		return xerrors.Wrap(replica.ErrResponse, "s3api put-object: VersionId")
 	}
 
-	if body.ServerSideEncryption == "aws:kms" && body.SSEKMSKeyID == l.keyARN && (body.BucketKeyEnabled == nil || !*body.BucketKeyEnabled) {
+	if body.ServerSideEncryption == sseKMS && body.SSEKMSKeyID == l.keyARN && (body.BucketKeyEnabled == nil || !*body.BucketKeyEnabled) {
 		s.Report.OK("W2 の版は、記録の鍵の SSE-KMS で、Bucket Key を使わずに暗号化された")
 	} else {
 		s.Report.Fail("W2 の版の暗号化が、記録の鍵の SSE-KMS で Bucket Key を使わない形でない")

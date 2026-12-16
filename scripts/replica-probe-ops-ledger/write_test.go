@@ -34,7 +34,7 @@ func writeResponses(h *harness) {
 }
 
 func wantWriteCalls() []string {
-	put := func(key string, extra string) string {
+	put := func(key, extra string) string {
 		return "s3api put-object --bucket " + bucket + " --key " + key + " --body " + body + extra + tail
 	}
 

@@ -17,6 +17,8 @@ const (
 	extendedRetention = 3 * 24 * time.Hour
 
 	writeStep = "write"
+
+	deleteObjectOp = "delete-object"
 )
 
 // lock は、W2 が書いた記録の版への、保持と legal hold を変える要求と版を消す要求、保持か legal hold を指定する書き込みが、
@@ -116,9 +118,9 @@ func denyLock(s *replica.Stage, c clock, l ledger, versionID string, until time.
 	}{
 		{"L1: 記録の版の legal hold を書く（OFF にする）要求", replica.S3Args("put-object-legal-hold", l.bucket, l.region, append(version, "--legal-hold", "Status=OFF")...)},
 		{"L2: 記録の版の保持を、既定より長く延ばす要求", replica.S3Args("put-object-retention", l.bucket, l.region, append(version, "--retention", retentionArg(defaultMode, c.now().Add(extendedRetention)))...)},
-		{"L3: 記録の key を、版を指定せずに消す要求", replica.S3Args("delete-object", l.bucket, l.region, "--key", recordKey)},
-		{"L4: 記録の版を消す要求", replica.S3Args("delete-object", l.bucket, l.region, version...)},
-		{"L5: 記録の版を、保持の bypass を付けて消す要求", replica.S3Args("delete-object", l.bucket, l.region, append(version, "--bypass-governance-retention")...)},
+		{"L3: 記録の key を、版を指定せずに消す要求", replica.S3Args(deleteObjectOp, l.bucket, l.region, "--key", recordKey)},
+		{"L4: 記録の版を消す要求", replica.S3Args(deleteObjectOp, l.bucket, l.region, version...)},
+		{"L5: 記録の版を、保持の bypass を付けて消す要求", replica.S3Args(deleteObjectOp, l.bucket, l.region, append(version, "--bypass-governance-retention")...)},
 		{
 			"L6: 保持（GOVERNANCE）を指定する条件付きの put-object の要求",
 			putArgs(l, retentionOnWriteKey, body, append([]string{
