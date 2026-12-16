@@ -49,7 +49,8 @@
 | `release_base` | タグを打ち、新しい線を切る基点のブランチの印。宣言にちょうど1つ置きます。`env` を持つなら初期化はそれを作らず（初期のデフォルトブランチは最初のリリース線）、`make create-deploy-branch` で作るまで `make tag-*`・`make branch-*` は落ちます |
 
 - デプロイブランチへ入る Pull Request は、デフォルトブランチがその `from` の線のどれかであり、head の commit がデフォルトブランチから到達でき、merge の結果の木が head の木と一致するときだけ merge できます（ADR-0603 決定31）。これを見るのが required の `deploy-source-check-<env>` です（[`.github/workflows/README.md`](../workflows/README.md) の「apply の job」）。
-- `env` を持つ要素は、`env/` の root が `deployment-identity` へ渡す `env` とちょうど対応します。`env` ごとにデプロイブランチが1つ在り、`env` を持つ要素がどれも `deployment-identity` の `env` を指すことを `repo-settings-check` が見ます。デプロイブランチの無い env は落ちます。
+- `env` を持つ要素は、`env/` の root が `deployment-identity` へ渡す `env` とちょうど対応します。`env` ごとにデプロイブランチが1つ在り、`env` を持つ要素がどれも `deployment-identity` の `env` を指すことを `repo-settings-check` が見ます。デプロイブランチの無い env は、`validation.env` が名指す env のほかは落ちます。
+- `validation.env` の env の root（`env/<env>/identity/` の `.tf`）が在るとき、その env の environment の宣言を求めます（「environments.json」）。root が無い間は、管理アカウントの root がその env の `deployment-identity` を呼んでいても、何も要求せず、その env の environment を宣言すると落ちます。
 - `branch` の重複、`env` の重複、`lines` に無いか重複する `from`、`env` を持つ要素の空の `from`、`env` を持たない要素の `from`、`lines` の役割の欠けと役割どうしの接頭辞の重複、`v<major>.<minor>.<patch>` でない `line_version`、`release_base` が0件か2件以上であることは、`repo-settings-check` が落とします。
 
 読み手は次のとおりです。いずれも同じ読み手（`scripts/lib/branchdecl`）を通ります。
@@ -69,8 +70,9 @@
 | `can_admins_bypass` | 管理者による保護の迂回。`false` だけを受けます（ADR-0602 決定14） |
 
 - パターンはこのファイルに書きません。`deploy_from` の種類から、`branches.json` を都度展開します。environment のパターンの `*` は `/` に当たらないので、`lines` は1階層（`release/*`）だけを許します。ruleset が保護する集合より狭く、許可の側は狭い方へ倒れます。
-- 名前の接尾辞の role が `deploy_from` を決めます。登録簿で `pull_request` で起動する種別の role の名前は `protected-and-pull-requests` だけ、ほかの role の名前は `deploy-branch` だけを受け、`repo-settings-check` が見ます（ADR-0602 決定14）。`pull_request` で起動しない種別の environment は、保護パターンに当たる新しいブランチからは使えません。
+- 名前の接尾辞の role が `deploy_from` を決めます。登録簿で `pull_request` で起動する種別の role の名前は `protected-and-pull-requests` だけ、ほかの role の名前は `deploy-branch` だけを受け、`repo-settings-check` が見ます（ADR-0602 決定14）。例外は下の `validation.env` の env の role だけです。`pull_request` で起動しない種別の environment は、保護パターンに当たる新しいブランチからは使えません。
   - use case を対象とする種別の role（検証の入口の integration と掃除の入口の cleanup）の名前は `protected` だけを受けます。検証の role と掃除の role の environment は保護ブランチを許し、起動をデフォルトブランチに限るのは workflow の起動条件と job の条件です（ADR-0602 決定14）。
+  - `branches.json` の `validation.env` の env の、`push` で起動する種別の role（apply と apply-identity）の名前は `pull-requests` だけを、lock の解除の role（unlock と unlock-identity）と、env を対象とする種別の role（ops-migrate の ops-plan・ops-apply・ops-verify）の名前は `deploy-env-branches` だけを受けます。その env の plan の role の名前は上の規則のままです。
 - 新しい environment を参照する workflow は、その environment を `make apply-environments` で宣言から作り、必要な secret を置いてから merge します。先に merge すると、走った workflow が GitHub に保護なしの environment を作らせます。手順は [`docs/setup/bootstrap.md`](../../docs/setup/bootstrap.md) の段5 が持ちます。
   - environment を信頼条件に持つ role を足す変更は、その environment を参照する workflow をまだ足さなくても、role が作られる前に同じ手順を行います。role の信頼条件は environment の名前で限り、ブランチの制限は environment が持つので（ADR-0602 決定14）、environment が無いまま role が在ると、その名前を workflow に書いたブランチが、保護なしの environment を GitHub に作らせて role を引き受けられます。
 - 承認者と待機時間は持たず、突合は実態にそれらが無いことを要求します。ADR-0601 決定7 が任意とする機構を使わない選択です。
