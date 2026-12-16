@@ -43,7 +43,7 @@ func Test_runApply(t *testing.T) {
 		assert.Equal(t, []string{"ScheduleKeyDeletion k1 7"}, w.kms.sends)
 		assert.Equal(t, []string{"DeleteTopic " + testTopic}, w.sns.sends)
 		assert.Equal(t, []string{
-			"sandbox/e-1/manifest.json", "sandbox/e-1/attempt-1/start.json", "sandbox/e-1/attempt-1/approval.json",
+			testManifestKey, "sandbox/e-1/attempt-1/start.json", "sandbox/e-1/attempt-1/approval.json",
 			"sandbox/e-1/attempt-1/line-1/read-1.json", "sandbox/e-1/attempt-1/line-1/read-1.result.json",
 			"sandbox/e-1/attempt-1/line-1/intent.json", "sandbox/e-1/attempt-1/line-1/result.json",
 			"sandbox/e-1/attempt-1/line-2/read-1.json", "sandbox/e-1/attempt-1/line-2/read-1.result.json",
@@ -90,7 +90,12 @@ func Test_runApply(t *testing.T) {
 				w.write(t, "control.json", strings.Replace(testControl, `"action":"approve"`, `"action":"allow"`, 1))
 			}, errMismatch},
 			"region が違う": {func(_ *testing.T, _ *world, f *applyFlags) { f.Region = "us-east-1" }, errMismatch},
-			"env が違う（token の environment と合わない）": {func(_ *testing.T, _ *world, f *applyFlags) { f.Env = "dev" }, errNotApproved},
+			"env が違う（token の environment と合わない）": {func(_ *testing.T, _ *world, f *applyFlags) {
+				f.Env, f.ManifestKey = "dev", "dev/AROAPROJSANDBOXCIOPSPLAN:"+testExecution+"/manifest.json"
+			}, errNotApproved},
+			"manifest の key が別の role の ID の下": {func(_ *testing.T, _ *world, f *applyFlags) {
+				f.ManifestKey = "sandbox/AROAOTHER:" + testExecution + "/manifest.json"
+			}, errRecord},
 			"失効した": {func(_ *testing.T, w *world, _ *applyFlags) { w.advance(manifestTTL) }, errManifestExpired},
 			"apply の承認が無い": {func(_ *testing.T, w *world, _ *applyFlags) {
 				w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
@@ -117,7 +122,7 @@ func Test_runApply(t *testing.T) {
 				}
 				err := runApply(context.Background(), f, w.dir, &bytes.Buffer{}, d)
 				require.ErrorIs(t, err, c.want)
-				assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+				assert.Equal(t, []string{testManifestKey}, w.ledger.keys())
 				assert.Empty(t, w.kms.sends)
 				assert.Empty(t, w.sns.sends)
 			})
@@ -291,7 +296,7 @@ func Test_runApply(t *testing.T) {
 			w.claims = claims
 			_, err := apply(t, w, w.applyFlags(digest, version))
 			require.ErrorIs(t, err, errNotApproved)
-			assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+			assert.Equal(t, []string{testManifestKey}, w.ledger.keys())
 			assert.Zero(t, w.ledger.gets, "manifest も読まない")
 		})
 	}
@@ -1163,11 +1168,15 @@ func Test_applyFlags_validate(t *testing.T) {
 	})
 
 	for name, mutate := range map[string]func(*applyFlags){
-		"digest が16進でない":       func(f *applyFlags) { f.Digest = "x" },
-		"版 ID が null":          func(f *applyFlags) { f.VersionID = "null" },
-		"repository の形が違う":     func(f *applyFlags) { f.Repository = "o" },
-		"run の ID が数字でない":      func(f *applyFlags) { f.RunID = "r" },
-		"再確認の run の ID が数字でない": func(f *applyFlags) { f.ApproveRunID = "r" },
+		"digest が16進でない":                   func(f *applyFlags) { f.Digest = "x" },
+		"版 ID が null":                      func(f *applyFlags) { f.VersionID = "null" },
+		"repository の形が違う":                 func(f *applyFlags) { f.Repository = "o" },
+		"run の ID が数字でない":                  func(f *applyFlags) { f.RunID = "r" },
+		"再確認の run の ID が数字でない":             func(f *applyFlags) { f.ApproveRunID = "r" },
+		"manifest の key が無い":               func(f *applyFlags) { f.ManifestKey = "" },
+		"manifest の key が別の実行 ID":          func(f *applyFlags) { f.ManifestKey = "sandbox/AROAX:e-2/manifest.json" },
+		"manifest の key が別の env":           func(f *applyFlags) { f.ManifestKey = "dev/AROAX:" + testExecution + "/manifest.json" },
+		"manifest の key の role の ID の形が違う": func(f *applyFlags) { f.ManifestKey = "sandbox/AIDAX:" + testExecution + "/manifest.json" },
 	} {
 		t.Run(name+"なら errUsage", func(t *testing.T) {
 			t.Parallel()
@@ -1252,7 +1261,7 @@ func Test_claimAttempt(t *testing.T) {
 		w.github["/repos/o/r/actions/runs/"+applyRun+"/approvals"] = `[]`
 		_, _, err := claimAttempt(context.Background(), f, w.deps(), a)
 		require.ErrorIs(t, err, errNotApproved)
-		assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+		assert.Equal(t, []string{testManifestKey}, w.ledger.keys())
 	})
 }
 

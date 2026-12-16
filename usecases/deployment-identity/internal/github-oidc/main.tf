@@ -52,17 +52,24 @@ locals {
         Effect    = "Allow"
         Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
         Action    = "sts:AssumeRoleWithWebIdentity"
-        Condition = {
+        Condition = merge({
           StringEquals = {
             "${local.issuer}:aud"                 = "sts.amazonaws.com"
             "${local.issuer}:sub"                 = [local.subs[k][0], local.subs[k]][length(local.subs[k]) - 1]
             "${local.issuer}:repository_id"       = var.github.repository_id
             "${local.issuer}:repository_owner_id" = var.github.owner_id
           }
-        }
+        }, try(local.session_name_conditions[k], {}))
       },
     ]
   }) }
+
+  # ops-plan の session の名前（aws:userid の後半で、manifest の key に入る）を、ops-migrate の実行 ID の形（英小文字・数字・
+  # ハイフン。ハイフンで始まらない）に限る（deployment-identity/ADR-0201 決定27）。StringLike は文字の集合を書けないので、
+  # STS が session の名前に許す文字のうち、実行 ID に無い文字を含む名前と、ハイフンで始まる名前を StringNotLike で拒む。
+  session_name_conditions = {
+    ops_plan = { StringNotLike = { "sts:RoleSessionName" = concat(["-*"], [for c in concat([for i in range(26) : substr("ABCDEFGHIJKLMNOPQRSTUVWXYZ", i, 1)], ["+", "=", ",", ".", "@", "_"]) : "*${c}*"]) } }
+  }
 
   all_roles    = merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity })
   all_policies = merge(aws_iam_role_policy.this, { apply_identity = aws_iam_role_policy.apply_identity })

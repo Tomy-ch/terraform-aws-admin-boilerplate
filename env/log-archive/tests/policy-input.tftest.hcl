@@ -1,4 +1,4 @@
-# Policy Test の入力を作る（make tf-policy）。GuardDuty の書き手の配線を見る package だけが読む（conftest/plan/README.md の「入力」）。
+# Policy Test の入力を作る（make tf-policy）。GuardDuty の書き手の配線と ops-migrate の記録の Bucket を見る package だけが読む（conftest/plan/README.md の「入力」）。
 mock_provider "aws" {
   mock_data "aws_caller_identity" {
     defaults = { account_id = "123456789012" }
@@ -46,6 +46,13 @@ override_resource {
   target          = module.audit_evidence.module.archive_key.aws_kms_key.this
   override_during = plan
   values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" }
+}
+
+# 記録の Bucket の Bucket Policy が名指す鍵の ARN を plan で決める（plan.env_ops_ledger）。
+override_resource {
+  target          = module.ops_ledger.module.ledger_key.aws_kms_key.this
+  override_during = plan
+  values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/9999abcd-12ab-34cd-56ef-1234567890ab" }
 }
 
 run "policy_input" {

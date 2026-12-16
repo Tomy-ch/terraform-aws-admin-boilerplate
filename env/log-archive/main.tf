@@ -129,3 +129,22 @@ module "account_baseline" {
   config_history_retention_days = 2557
   security_contact              = jsondecode(data.aws_ssm_parameter.security_contact.value)
 }
+
+locals {
+  # ops-migrate の記録を書き読む env（repository-wide/ADR-0606 決定12・16）。role は各 env の identity root の deployment-identity が
+  # 名前の規則で作り（deployment-identity/ADR-0201 決定27）、workload root は identity root の state を読めないので名前から組む。
+  ops_envs      = ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"]
+  ops_role_arns = { for e in local.ops_envs : e => { for r in ["plan", "apply", "verify"] : r => "arn:${data.aws_partition.current.partition}:iam::${local.account_ids[e]}:role/tabp-${e}-ci-ops-${r}" } }
+}
+
+module "ops_ledger" {
+  source = "../../usecases/ops-ledger"
+
+  project                   = "tabp"
+  env                       = local.env
+  retention_days            = 365
+  access_log_retention_days = 365
+  writers                   = { for e in local.ops_envs : e => { plan = [local.ops_role_arns[e].plan], apply = [local.ops_role_arns[e].apply] } }
+  # 読み手は各 env の照合の role だけにする。apply の role は、自分の env の記録を ops-ledger/ADR-0102 決定3 で読む。
+  readers = { for e in local.ops_envs : e => [local.ops_role_arns[e].verify] }
+}

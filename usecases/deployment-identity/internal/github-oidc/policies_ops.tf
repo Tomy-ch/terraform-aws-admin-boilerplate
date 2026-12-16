@@ -6,6 +6,9 @@ locals {
   ops_ledger_alias_name = "alias/${local.project}-log-archive-ops-ledger"
   ops_records_arn       = "${coalesce(local.ops_ledger_bucket_arn, "-")}/${var.env}/*"
   ops_manifest_arn      = "${coalesce(local.ops_ledger_bucket_arn, "-")}/${var.env}/*/manifest.json"
+  # aws:userid は assumed-role の session で `<role の ID>:<session の名前>` になり、session の名前は実行 ID
+  # （repository-wide/ADR-0606 決定12、deployment-identity/ADR-0201 決定27）。
+  ops_own_manifest_arn = "${coalesce(local.ops_ledger_bucket_arn, "-")}/${var.env}/$${aws:userid}/manifest.json"
   # log-archive の role は Key Policy が名指すので、IAM の鍵の文を置かない（repository-wide/ADR-0301 決定12）。
   ops_ledger_key = !local.object_lock_configurable && var.ops_ledger_key_arn != null
 
@@ -33,7 +36,7 @@ locals {
 
   ops_allow_statements = {
     ops_plan = concat(
-      [for s in [{ Sid = "WriteManifest", Effect = "Allow", Action = "s3:PutObject", Resource = local.ops_manifest_arn }] : s if local.ops_ledger_bucket_arn != null],
+      [for s in [{ Sid = "WriteManifest", Effect = "Allow", Action = "s3:PutObject", Resource = local.ops_own_manifest_arn }] : s if local.ops_ledger_bucket_arn != null],
       [for s in [{ Sid = "UseLedgerKey", Effect = "Allow", Action = "kms:GenerateDataKey", Resource = var.ops_ledger_key_arn, Condition = local.ops_ledger_key_condition.plan }] : s if local.ops_ledger_key],
       local.ops_read_statements,
     )

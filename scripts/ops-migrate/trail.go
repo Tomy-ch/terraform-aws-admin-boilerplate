@@ -32,6 +32,7 @@ var trailServices = map[string]string{
 // LookupEvents を引くリージョンは、plan が manifest に置いた集合（Regions）に従う。
 type verifyFlags struct {
 	commonFlags
+	ManifestKey  string
 	Lag          time.Duration
 	LedgerKeyARN string
 }
@@ -40,10 +41,12 @@ type verifyFlags struct {
 var kmsKeyARNPattern = regexp.MustCompile(`^arn:(aws|aws-cn|aws-us-gov):kms:[a-z0-9-]+:[0-9]{12}:key/[A-Za-z0-9-]{1,128}$`)
 
 // ledgerScope は、照合から除く、機構の記録の書き込みと読み取りに伴う KMS の event の範囲です。Prefix は、照らしている
-// 実行の記録の object の ARN の接頭辞（arn:<partition>:s3:::<bucket>/<env>/<実行 ID>/）です。
+// 実行の記録の object の ARN の接頭辞（arn:<partition>:s3:::<bucket>/<env>/<実行 ID>/）、Manifest は、その実行の manifest の
+// object の ARN（接頭辞の外の、plan の session の AssumedRoleId の下）です。
 type ledgerScope struct {
-	Prefix string
-	KeyARN string
+	Prefix   string
+	Manifest string
+	KeyARN   string
 }
 
 // runVerify は、記録した試行と plan の session の窓の CloudTrail の管理 event を、名指したリージョンのすべてから引き、
@@ -88,6 +91,8 @@ func runVerify(ctx context.Context, f verifyFlags, workdir string, out io.Writer
 // validate は、verify の起動の値の形を確かめます。
 func (f verifyFlags) validate() error {
 	switch {
+	case !validManifestKey(f.ManifestKey, f.Env, f.ExecutionID):
+		return xerrors.Wrap(errUsage, "-manifest-key が、env と実行 ID の manifest の key の形ではありません")
 	case f.Lag < 0:
 		return xerrors.Wrap(errUsage, "-lag は負にできません")
 	case !kmsKeyARNPattern.MatchString(f.LedgerKeyARN):
@@ -131,7 +136,8 @@ func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audi
 	if got := kmsKeyARNPattern.FindStringSubmatch(f.LedgerKeyARN); got[1] != m.Partition {
 		return audit{}, xerrors.Wrap(errUsage, "-ledger-key-arn の partition が manifest と違います")
 	}
-	a.scope = ledgerScope{Prefix: "arn:" + m.Partition + ":s3:::" + f.Bucket + "/" + f.Env + "/" + f.ExecutionID + "/", KeyARN: f.LedgerKeyARN}
+	objects := "arn:" + m.Partition + ":s3:::" + f.Bucket + "/"
+	a.scope = ledgerScope{Prefix: objects + f.Env + "/" + f.ExecutionID + "/", Manifest: objects + f.ManifestKey, KeyARN: f.LedgerKeyARN}
 	if m.ControlDigest != a.ctl.digest {
 		return audit{}, xerrors.Wrap(errMismatch, "制御ファイルが manifest の制御ファイルの digest と違います")
 	}
@@ -151,11 +157,7 @@ func openAudit(ctx context.Context, f verifyFlags, workdir string, d deps) (audi
 // readAuditManifest は、manifest の唯一の版を読み、行を持ち、起動の env と実行 ID のものであることを確かめて、本体と版 ID
 // と共に返します。
 func readAuditManifest(ctx context.Context, lg ledger, f verifyFlags) (manifest, []byte, string, error) {
-	key, err := recordKey(recordManifest, f.Env, f.ExecutionID, 0, 0)
-	if err != nil {
-		return manifest{}, nil, "", err
-	}
-	body, version, err := lg.only(ctx, key)
+	body, version, err := lg.only(ctx, f.ManifestKey)
 	if err != nil {
 		return manifest{}, nil, "", err
 	}
@@ -464,7 +466,8 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent
 }
 
 // ledgerOwn は、event が、S3 が照らしている実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey か
-// Decrypt（invokedBy が S3、鍵が scope の鍵、暗号化コンテキストの object がこの実行の記録の接頭辞の下）かを返します。
+// Decrypt（invokedBy が S3、鍵が scope の鍵、暗号化コンテキストの object がこの実行の記録の接頭辞の下か、この実行の
+// manifest）かを返します。
 func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) bool {
 	if rec.EventSource != "kms.amazonaws.com" || (rec.EventName != "GenerateDataKey" && rec.EventName != "Decrypt") ||
 		rec.UserIdentity.InvokedBy != "s3.amazonaws.com" {
@@ -474,7 +477,8 @@ func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) bool {
 	ec, _ := rec.RequestParameters["encryptionContext"].(map[string]any)
 	arn, _ := ec["aws:s3:arn"].(string)
 
-	return (keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})) && strings.HasPrefix(arn, scope.Prefix)
+	return (keyID == scope.KeyARN || slices.Contains(rec.Resources, ctResource{ARN: scope.KeyARN})) &&
+		(strings.HasPrefix(arn, scope.Prefix) || (scope.Manifest != "" && arn == scope.Manifest))
 }
 
 // 未知の引数を落として argv を組むと、承認行と異なる要求が一致して見える。

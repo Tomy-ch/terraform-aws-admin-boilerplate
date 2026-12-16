@@ -129,3 +129,11 @@ run "rejects_same_role_in_two_envs" {
   }
   expect_failures = [var.writers]
 }
+
+# 記録の Bucket と同じアカウントの読み手も受ける（ops-ledger/ADR-0201 決定2）。
+run "accepts_reader_in_ledger_account" {
+  command = plan
+  variables {
+    readers = { "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"] }
+  }
+}

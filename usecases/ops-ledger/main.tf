@@ -12,16 +12,23 @@ locals {
   reader_pairs = module.ledger.principals.readers
 }
 
+# plan の書き手はデータ鍵の生成だけ、apply の書き手は生成と復号、読み手は復号だけを、自分の env の接頭辞の下に持つ
+# （ops-ledger/ADR-0201 決定2）。
 module "ledger_key" {
   source = "../../modules/kms"
 
   name         = local.name
   create_after = module.ledger.inputs_id
   users = {
-    roles                    = [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = "write", object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account]
+    roles = concat(
+      [for p in local.writer_pairs : { arn = p.arn, via = "s3", access = p.role == "apply" ? "read-write" : "write", object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account],
+      [for p in local.reader_pairs : { arn = p.arn, via = "s3", access = "read", object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] == local.account],
+    )
     cross_account_s3_writers = [for p in local.writer_pairs : { arn = p.arn, object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
-    cross_account_s3_readers = [for p in local.reader_pairs : { arn = p.arn, object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
+    cross_account_s3_readers = [for p in concat([for w in local.writer_pairs : w if w.role == "apply"], local.reader_pairs) : { arn = p.arn, object_prefixes = ["${module.ledger.bucket_arn}/${p.env}/"] } if split(":", p.arn)[4] != local.account]
   }
+  # 別のアカウントの書き手と読み手が、identity root で記録の鍵の ARN を alias から引く（deployment-identity/ADR-0201 決定27）。
+  describe_key_accounts = toset([for p in concat(local.writer_pairs, local.reader_pairs) : split(":", p.arn)[4] if split(":", p.arn)[4] != local.account])
 }
 
 # CloudWatch Logs は Log Group ごとに別の鍵を勧める（CloudWatch Logs User Guide「Encrypt log data using AWS KMS」）。

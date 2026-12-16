@@ -209,3 +209,35 @@ test_violation_renamed_subject_other_ids if {
 		fixture.has("[PLAN-TRUST-08]", p.deny) with input as renamed(subs)
 	}
 }
+
+# ops-plan の role は、session の名前を実行 ID の形に限る StringNotLike を StringEquals に併せて持つ。
+rejects := array.concat(["-*"], [sprintf("*%s*", [c]) | some c in split("ABCDEFGHIJKLMNOPQRSTUVWXYZ+=,.@_", "")])
+
+ops_plan_eq := object.union(eq, {"token.actions.githubusercontent.com:sub": "repo:octo-org@123456/octo-repo@456789:environment:admin-ops-plan"})
+
+ops_plan_trust(condition) := fixture.plan([
+	provider, role([statement({"StringEquals": eq})]), valid_apply_identity,
+	fixture.doc("aws_iam_role", "module.deployment_identity.module.github_oidc.aws_iam_role.this[\"ops_plan\"]", "assume_role_policy", {"Statement": [statement(condition)]}),
+])
+
+test_pass_ops_plan_session_name_limited if {
+	count(p.deny) == 0 with input as ops_plan_trust({"StringEquals": ops_plan_eq, "StringNotLike": {"sts:RoleSessionName": rejects}})
+}
+
+test_violation_ops_plan_session_name_not_limited if {
+	every condition in [
+		{"StringEquals": ops_plan_eq},
+		{"StringEquals": ops_plan_eq, "StringNotLike": {"sts:RoleSessionName": array.slice(rejects, 1, count(rejects))}},
+		{"StringEquals": ops_plan_eq, "StringNotLike": {"sts:RoleSessionName": array.concat(rejects, ["*-*"])}},
+		{"StringEquals": ops_plan_eq, "StringNotLike": {"sts:RoleSessionName": "-*"}},
+		{"StringEquals": ops_plan_eq, "StringNotLike": {"sts:RoleSessionName": rejects, "sts:SourceIdentity": "*"}},
+		{"StringEquals": ops_plan_eq, "StringNotLike": {"sts:RoleSessionName": rejects}, "StringLike": {"sts:RoleSessionName": "*"}},
+	] {
+		fixture.has("[PLAN-TRUST-09]", p.deny) with input as ops_plan_trust(condition)
+	}
+}
+
+# ほかの role に同じ StringNotLike を足すと、StringEquals だけの形から外れる。
+test_violation_session_name_condition_on_other_role if {
+	fixture.has("[PLAN-TRUST-04]", p.deny) with input as trust([statement({"StringEquals": eq, "StringNotLike": {"sts:RoleSessionName": rejects}})])
+}

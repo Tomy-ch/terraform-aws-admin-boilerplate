@@ -1504,3 +1504,57 @@ run "same_account_s3_write_only" {
     error_message = "access が write の role の文が、S3 を経た kms:GenerateDataKey だけ（復号を含めない）を、objects と接頭辞の pattern に限る形になっていません。"
   }
 }
+
+# 接頭辞を持つ read の role は別の文にし、接頭辞を持たない read の role の文の形と番号を変えない。
+run "same_account_s3_prefix_reader" {
+  command = plan
+
+  variables {
+    users = {
+      roles = [
+        { arn = "arn:aws:iam::123456789012:role/b-reader", via = "s3", access = "read", object_prefixes = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/dev/"], objects = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/a/manifest.json"] },
+        { arn = "arn:aws:iam::123456789012:role/a-reader", via = "s3", access = "read", object_prefixes = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/stg/", "arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/prd/"] },
+        { arn = "arn:aws:iam::123456789012:role/c-reader", via = "s3", access = "read", objects = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/k"] },
+      ]
+    }
+  }
+
+  assert {
+    condition = [for s in jsondecode(aws_kms_key_policy.this.policy).Statement : s if s.Sid != "AccountKeyAdministration"] == [
+      {
+        Sid       = "RolesViaS3Read0"
+        Effect    = "Allow"
+        Principal = { AWS = ["arn:aws:iam::123456789012:role/c-reader"] }
+        Action    = "kms:Decrypt"
+        Resource  = "*"
+        Condition = { StringEquals = {
+          "kms:ViaService"                   = "s3.ap-northeast-1.amazonaws.com"
+          "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/k"]
+        } }
+      },
+      {
+        Sid       = "RolesViaS3ReadPrefix0"
+        Effect    = "Allow"
+        Principal = { AWS = ["arn:aws:iam::123456789012:role/a-reader"] }
+        Action    = "kms:Decrypt"
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
+          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/prd/*", "arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/stg/*"] }
+        }
+      },
+      {
+        Sid       = "RolesViaS3ReadPrefix1"
+        Effect    = "Allow"
+        Principal = { AWS = ["arn:aws:iam::123456789012:role/b-reader"] }
+        Action    = "kms:Decrypt"
+        Resource  = "*"
+        Condition = {
+          StringEquals = { "kms:ViaService" = "s3.ap-northeast-1.amazonaws.com" }
+          StringLike   = { "kms:EncryptionContext:aws:s3:arn" = ["arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/a/manifest.json", "arn:aws:s3:::tabp-x-123456789012-ap-northeast-1-an/dev/*"] }
+        }
+      },
+    ]
+    error_message = "access が read の role の文が、接頭辞を持たなければ objects の完全一致の復号、持てば objects と接頭辞の pattern の StringLike の復号に限る、ARN の昇順の別々の文になっていません。"
+  }
+}

@@ -1339,6 +1339,140 @@ override_resource {
   values          = { arn = "arn:aws:iam::666666666666:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" }
 }
 
+# ops-migrate の role の ARN を plan で決める（deployment-identity/ADR-0201 決定27）。
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::123456789012:role/tabp-admin-ci-ops-verify" }
+}
+
+override_resource {
+  target          = module.deployment_identity_security.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::111111111111:role/tabp-security-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_security.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::111111111111:role/tabp-security-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity_security.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::111111111111:role/tabp-security-ci-ops-verify" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity_log_archive.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::222222222222:role/tabp-log-archive-ci-ops-verify" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:role/tabp-sandbox-ci-ops-verify" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity_dev.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-verify" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity_stg.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-verify" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_role.this["ops_plan"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-plan" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_role.this["ops_apply"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-apply" }
+}
+
+override_resource {
+  target          = module.deployment_identity_prd.module.github_oidc.aws_iam_role.this["ops_verify"]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-verify" }
+}
+
+override_resource {
+  target          = module.deployment_identity_sandbox.module.github_oidc.aws_iam_policy.manage_3[0]
+  override_during = plan
+  values          = { arn = "arn:aws:iam::333333333333:policy/tabp-sandbox-ci-apply-identity-manage-3" }
+}
+
 run "policy_input" {
   command = plan
 }

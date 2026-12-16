@@ -211,16 +211,16 @@ func (e errKMS) DeleteAlias(context.Context, *kms.DeleteAliasInput, ...func(*kms
 func Test_runPlan(t *testing.T) {
 	t.Parallel()
 
-	t.Run("manifest を If-None-Match で置き、digest と版 ID と公開の要約だけを出す", func(t *testing.T) {
+	t.Run("manifest を AssumedRoleId の下に If-None-Match で置き、key と digest と版 ID と公開の要約だけを出す", func(t *testing.T) {
 		t.Parallel()
 
 		w := newWorld(t)
 		var out bytes.Buffer
 		require.NoError(t, runPlan(context.Background(), w.planFlags(), w.dir, &out, w.deps()))
 
-		body := w.ledger.body(t, "sandbox/e-1/manifest.json")
+		body := w.ledger.body(t, testManifestKey)
 		assert.Equal(t, "診断: service=kms; operation=ScheduleKeyDeletion\n診断: service=sns; operation=DeleteTopic\n"+
-			"manifest_digest="+digestOf(body)+"\nmanifest_version_id=v1\n", out.String())
+			"manifest_key="+testManifestKey+"\nmanifest_digest="+digestOf(body)+"\nmanifest_version_id=v1\n", out.String())
 		m := w.manifest(t)
 		assert.Equal(t, testAccount, m.Account)
 		assert.Equal(t, "aws", m.Partition)
@@ -235,7 +235,7 @@ func Test_runPlan(t *testing.T) {
 			AccessKeyID: "AK-proj-sandbox-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
 		}, m.PlanSession)
 		assert.NotContains(t, string(body), "secret", "資格情報を含めない")
-		assert.Equal(t, []string{"sandbox/e-1/manifest.json"}, w.ledger.keys())
+		assert.Equal(t, []string{testManifestKey}, w.ledger.keys())
 		assert.Empty(t, w.kms.sends)
 		assert.Empty(t, w.sns.sends)
 	})
@@ -245,11 +245,11 @@ func Test_runPlan(t *testing.T) {
 
 		w := newWorld(t)
 		w.plan(t)
-		before := w.ledger.body(t, "sandbox/e-1/manifest.json")
+		before := w.ledger.body(t, testManifestKey)
 		w.advance(1)
 		err := runPlan(context.Background(), w.planFlags(), w.dir, &bytes.Buffer{}, w.deps())
 		require.ErrorIs(t, err, errRecordExists)
-		assert.Equal(t, before, w.ledger.body(t, "sandbox/e-1/manifest.json"))
+		assert.Equal(t, before, w.ledger.body(t, testManifestKey))
 	})
 
 	t.Run("根拠の欠けた移行のファイルは、role を引き受けずに errMigration", func(t *testing.T) {

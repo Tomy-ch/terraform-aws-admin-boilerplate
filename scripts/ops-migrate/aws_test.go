@@ -183,6 +183,7 @@ func Test_assumeRole(t *testing.T) {
 		assert.Equal(t, testAccount, got.Account)
 		assert.Equal(t, "aws", got.Partition)
 		assert.Equal(t, "e-1", got.Name)
+		assert.Equal(t, "AROAPROJSANDBOXCIOPSAPPLY:e-1", got.AssumedRoleID)
 		assert.Equal(t, "AK-proj-sandbox-ci-ops-apply", got.AccessKeyID)
 		assert.Equal(t, testNow, got.Started)
 		assert.Equal(t, testNow.Add(time.Hour), got.Expires)
@@ -231,6 +232,24 @@ func Test_assumeRole(t *testing.T) {
 
 			w := newWorld(t)
 			w.sts.arn = arn
+			_, err := assumeRole(context.Background(), w.deps(), testRegion, applyRole, "e-1")
+			require.ErrorIs(t, err, errAssume)
+		})
+	}
+
+	for name, id := range map[string]string{
+		"別の session の名前": "AROAEXAMPLE1:e-2",
+		"role でない主体の ID": "AIDAEXAMPLE1:e-1",
+		"role の ID が無い":  "e-1",
+		"区切りの無い値":        "AROAEXAMPLE1",
+		"空":              "",
+		"小文字の role の ID": "AROAexample:e-1",
+	} {
+		t.Run("返った AssumedRoleId が"+name+"なら errAssume", func(t *testing.T) {
+			t.Parallel()
+
+			w := newWorld(t)
+			w.sts.assumedID = &id
 			_, err := assumeRole(context.Background(), w.deps(), testRegion, applyRole, "e-1")
 			require.ErrorIs(t, err, errAssume)
 		})

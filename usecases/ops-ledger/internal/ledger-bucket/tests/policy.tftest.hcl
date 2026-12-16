@@ -53,13 +53,15 @@ run "statements" {
       { Sid = "DenyWriteOutsideEnvDev", Effect = "Deny", Principal = "*", Action = "s3:PutObject", NotResource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*", Condition = { ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] } } },
       { Sid = "DenyPlanWriteOutsideManifestDev", Effect = "Deny", Principal = "*", Action = "s3:PutObject", NotResource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*/manifest.json", Condition = { ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] } } },
       { Sid = "DenyWriteOutsideEnvLogArchive", Effect = "Deny", Principal = "*", Action = "s3:PutObject", NotResource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*", Condition = { ArnEquals = { "aws:PrincipalArn" = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] } } },
-      { Sid = "AllowPlanWriteDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*/manifest.json" },
+      { Sid = "AllowPlanWriteDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/$${aws:userid}/manifest.json" },
       { Sid = "AllowApplyWriteDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*" },
       { Sid = "AllowApplyWriteLogArchive", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] }, Action = "s3:PutObject", Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*" },
-      { Sid = "AllowListDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"] }, Action = ["s3:ListBucket", "s3:ListBucketVersions"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an", Condition = { StringLike = { "s3:prefix" = ["dev/*"] } } },
-      { Sid = "AllowReadDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"] }, Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*" },
+      { Sid = "AllowListDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"] }, Action = ["s3:ListBucket", "s3:ListBucketVersions"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an", Condition = { StringLike = { "s3:prefix" = ["dev/*"] } } },
+      { Sid = "AllowReadDev", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops", "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify"] }, Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/dev/*" },
+      { Sid = "AllowListLogArchive", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] }, Action = ["s3:ListBucket", "s3:ListBucketVersions"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an", Condition = { StringLike = { "s3:prefix" = ["log-archive/*"] } } },
+      { Sid = "AllowReadLogArchive", Effect = "Allow", Principal = { AWS = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops"] }, Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "arn:aws:s3:::tabp-log-archive-ops-ledger-123456789012-ap-northeast-1-an/log-archive/*" },
     ]
-    error_message = "Bucket Policy が、拒否の11文と、env ごとの書き込みの範囲の拒否（plan は manifest だけ）と書き手と読み手の文の並びになっていません。"
+    error_message = "Bucket Policy が、拒否の11文と、env ごとの書き込みの範囲の拒否（plan は manifest だけ）と、書き手の文（plan は自分の session の manifest だけ）と、読み手と apply の書き手の一覧と読み取りの文の並びになっていません。"
   }
 
   assert {
@@ -74,24 +76,41 @@ run "principals" {
   assert {
     condition = output.principals == {
       writers = [
-        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops" },
-        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan" },
-        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass" },
-        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops" },
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops", role = "apply" },
+        { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan", role = "plan" },
+        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", role = "apply" },
+        { env = "log-archive", arn = "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", role = "apply" },
       ]
       readers = [
         { env = "dev", arn = "arn:aws:iam::222222222222:role/tabp-dev-ci-ops-verify" },
       ]
     }
-    error_message = "principals が、env と role の ARN の組を env と ARN の順に並べた列になっていないか、plan で決まりません。"
+    error_message = "principals が、env と role の ARN（書き手は plan か apply か）の組を env と ARN の順に並べた列になっていないか、plan で決まりません。"
   }
 }
 
-# 同じアカウントの読み手は、鍵が接頭辞の下の復号を許せないので拒む（ops-ledger/ADR-0201 (ledger-key)）。
-run "rejects_reader_in_ledger_account" {
+# 同じアカウントの読み手を受け、apply の書き手の無い env の読み手も文を持つ。
+run "accepts_reader_in_ledger_account" {
   command = plan
   variables {
-    readers = { "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"] }
+    readers = { "log-archive" = ["arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"], stg = ["arn:aws:iam::333333333333:role/tabp-stg-ci-ops-verify"] }
+  }
+
+  assert {
+    condition = { for s in jsondecode(aws_s3_bucket_policy.this.policy).Statement : s.Sid => s.Principal.AWS if startswith(s.Sid, "AllowRead") } == {
+      AllowReadDev        = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"]
+      AllowReadLogArchive = ["arn:aws:iam::123456789012:role/break-glass/tabp-break-glass", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops", "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"]
+      AllowReadStg        = ["arn:aws:iam::333333333333:role/tabp-stg-ci-ops-verify"]
+    }
+    error_message = "読み取りの文が、env ごとに、その env の読み手と apply の書き手（同じアカウントの読み手を含む）を名指していません。"
+  }
+}
+
+# plan の書き手は記録を読まない（ops-ledger/ADR-0201 決定4）。
+run "rejects_plan_writer_who_is_also_reader" {
+  command = plan
+  variables {
+    readers = { dev = ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops-plan"] }
   }
   expect_failures = [terraform_data.inputs]
 }

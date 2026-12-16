@@ -41,9 +41,38 @@ deny contains msg if {
 
 deny contains msg if {
 	some r in trusts
+	not ops_plan_trust(r)
 	some s in lib.statements(r.body)
 	object.keys(object.get(s, "Condition", {})) != {"StringEquals"}
 	msg := sprintf("[PLAN-TRUST-04] %s: %s の Condition の演算子が StringEquals だけではありません", [r.document.path, r.document.address])
+}
+
+# ops-plan の role は、session の名前（aws:userid の後半で、manifest の key に入る）を ops-migrate の実行 ID の形（英小文字・
+# 数字・ハイフン。ハイフンで始まらない）に限る（deployment-identity/ADR-0201 決定27）。StringLike は文字の集合を書けないので、
+# STS が session の名前に許す文字のうち実行 ID に無い文字と、先頭のハイフンを StringNotLike で拒む形を求める。
+ops_plan_role := object.get(object.get(object.get(object.get(cfg, "ops_roles", {}), "roles", {}), "ops_plan", {}), "role", null)
+
+ops_plan_trust(r) if r.document.address == ops_plan_role
+
+session_name_rejects := {v |
+	some v in array.concat(["-*"], [sprintf("*%s*", [c]) | some c in split("ABCDEFGHIJKLMNOPQRSTUVWXYZ+=,.@_", "")])
+}
+
+session_name_limited(s) if {
+	object.keys(object.get(s, "Condition", {})) == {"StringEquals", "StringNotLike"}
+	object.keys(s.Condition.StringNotLike) == {"sts:RoleSessionName"}
+	vs := s.Condition.StringNotLike["sts:RoleSessionName"]
+	is_array(vs)
+	count(vs) == count(session_name_rejects)
+	{v | some v in vs} == session_name_rejects
+}
+
+deny contains msg if {
+	some r in trusts
+	ops_plan_trust(r)
+	some s in lib.statements(r.body)
+	not session_name_limited(s)
+	msg := sprintf("[PLAN-TRUST-09] %s: %s の Condition が、StringEquals と、sts:RoleSessionName を実行 ID の形に限る StringNotLike（%v）だけではありません", [r.document.path, r.document.address, sort(session_name_rejects)])
 }
 
 deny contains msg if {
