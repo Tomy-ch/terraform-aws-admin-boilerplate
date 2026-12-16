@@ -194,10 +194,24 @@ func Test_run(t *testing.T) {
 	t.Run("sandbox の木", func(t *testing.T) {
 		t.Parallel()
 
-		t.Run("ruleset の sandbox への apply を報告する判定の job が形を満たす", func(t *testing.T) {
+		// requiringSandbox は、deploy-admin.json の required に sandbox への apply を足した木を返す。判定の job の形の
+		// 検査は、ruleset がその context を required とするときに効く。
+		requiringSandbox := func(t *testing.T, tree sandboxfixture.Tree) sandboxfixture.Tree {
+			t.Helper()
+			return tree.Replace(t, sandboxfixture.RulesetsDir+"/deploy-admin.json", "\"context\": \"line-gate\"", "\"context\": \"sandbox-apply\", \"integration_id\": 15368 },\n          { \"context\": \"line-gate\"")
+		}
+
+		t.Run("ruleset が sandbox への apply を required としなければ、その context を数えない", func(t *testing.T) {
 			t.Parallel()
 			var out bytes.Buffer
 			require.NoError(t, run(sandboxArgs(t, sandboxfixture.New()), treeFiles, &out), out.String())
+			assert.Contains(t, out.String(), "ruleset の required context 3 件、検査 1 件と workflow 8 件")
+		})
+
+		t.Run("ruleset の sandbox への apply を報告する判定の job が形を満たす", func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			require.NoError(t, run(sandboxArgs(t, requiringSandbox(t, sandboxfixture.New())), treeFiles, &out), out.String())
 			assert.Contains(t, out.String(), "ruleset の required context 4 件、検査 1 件と workflow 8 件")
 		})
 
@@ -222,10 +236,19 @@ func Test_run(t *testing.T) {
 
 		t.Run("ruleset が sandbox への apply を required とするのに報告する job が無ければ落ちる", func(t *testing.T) {
 			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "  sandbox-apply:\n", "  sandbox-judge:\n")
+			tree := requiringSandbox(t, sandboxfixture.New()).Replace(t, sandboxfixture.SandboxWorkflow, "  sandbox-apply:\n", "  sandbox-judge:\n")
 			var out bytes.Buffer
 			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "required context `sandbox-apply` を報告する job は 1 件必要です（実際: 0）")
+		})
+
+		// ruleset がこの context を required としないとき、判定の job の欠けを落とすのは sandboxJudgeFindings だけである。
+		t.Run("sandbox への apply が required でなくても、照合の job を持つ workflow に判定の job が無ければ落ちる", func(t *testing.T) {
+			t.Parallel()
+			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "  sandbox-apply:\n", "  sandbox-judge:\n")
+			var out bytes.Buffer
+			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
+			assert.Contains(t, out.String(), "判定の job `sandbox-apply` がちょうど1つ要ります（0 件）")
 		})
 
 		t.Run("判定の job が apply の job を1つ待たなければ落ちる", func(t *testing.T) {
@@ -238,15 +261,24 @@ func Test_run(t *testing.T) {
 
 		t.Run("sandbox の apply の workflow の pull_request に paths を置けば落ちる", func(t *testing.T) {
 			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "    branches: # branch-set: deploy-env", "    paths:\n      - 'env/**'\n    branches: # branch-set: deploy-env")
+			tree := requiringSandbox(t, sandboxfixture.New()).Replace(t, sandboxfixture.SandboxWorkflow, "    branches: # branch-set: deploy-env", "    paths:\n      - 'env/**'\n    branches: # branch-set: deploy-env")
 			var out bytes.Buffer
 			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "の pull_request に `paths` が残っています")
 		})
 
+		t.Run("sandbox への apply が required でなければ paths を置いても edited を欠いても通る", func(t *testing.T) {
+			t.Parallel()
+			tree := sandboxfixture.New().
+				Replace(t, sandboxfixture.SandboxWorkflow, "    branches: # branch-set: deploy-env", "    paths:\n      - 'env/**'\n    branches: # branch-set: deploy-env").
+				Replace(t, sandboxfixture.SandboxWorkflow, "types: [opened, synchronize, reopened, edited]", "types: [opened, synchronize, reopened]")
+			var out bytes.Buffer
+			require.NoError(t, run(sandboxArgs(t, tree), treeFiles, &out), out.String())
+		})
+
 		t.Run("sandbox の apply の workflow の types が edited を欠けば落ちる", func(t *testing.T) {
 			t.Parallel()
-			tree := sandboxfixture.New().Replace(t, sandboxfixture.SandboxWorkflow, "types: [opened, synchronize, reopened, edited]", "types: [opened, synchronize, reopened]")
+			tree := requiringSandbox(t, sandboxfixture.New()).Replace(t, sandboxfixture.SandboxWorkflow, "types: [opened, synchronize, reopened, edited]", "types: [opened, synchronize, reopened]")
 			var out bytes.Buffer
 			require.ErrorIs(t, run(sandboxArgs(t, tree), treeFiles, &out), errViolations)
 			assert.Contains(t, out.String(), "terraform-apply-sandbox.yaml の pull_request の types は")

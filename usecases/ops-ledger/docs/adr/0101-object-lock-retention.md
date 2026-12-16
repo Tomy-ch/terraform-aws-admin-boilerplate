@@ -49,13 +49,14 @@ COMPLIANCE は縮められないので、要らない長さの費用を後から
 ## 保証範囲
 
 - 保証すること: log-archive で、既定の保持が COMPLIANCE の入力の日数であり、lifecycle が現在の版を失効させないこと。sandbox で GOVERNANCE の1日であること
-- 保証しないこと: 実際の AWS で、保持の中の版の削除が拒まれること（実環境テストは別の変更で足す）
+- 保証しないこと: COMPLIANCE の保持の中の版の削除が、実際の AWS で拒まれること（sandbox の複製は GOVERNANCE・1日で見る）。lifecycle が保持の後に非現在の版と delete marker を消すこと。決定5 の問い（版 ID を名指す削除に `s3:DeleteObject` の許可も要るか）を、sandbox の複製が答えること。Bucket Policy が `s3:DeleteObject` と `s3:DeleteObjectVersion` の両方を拒むので、複製の拒否の確かめはどちらの文が効いたかを区別できない
 
 ## 検証方法
 
 - Unit Test（`tests/ledger.tftest.hcl`）: log-archive と sandbox の既定の保持と `force_destroy`
 - Unit Test（`internal/ledger-bucket/tests/bucket.tftest.hcl`）: 版、lifecycle が現在の版の失効を持たないこと
 - Contract Test（`tests/validation.tftest.hcl`）: `retention_days` の範囲
+- Integration（sandbox）（`make ci-test-sandbox-ops-ledger`、`scripts/replica-probe-ops-ledger`）: 実際の Bucket の既定の保持が GOVERNANCE・1日であること（`settings`）、書いた版に GOVERNANCE・1日の保持が掛かること（`write` の W2）、書いた版への legal hold の変更・保持の延長・版を指定しない削除・版の削除・bypass を付けた版の削除・COMPLIANCE への変更が Bucket Policy の明示の Deny で拒まれること（`lock`）、destroy が保持の中の版を残した Bucket を消せること
 
 ## 影響
 
