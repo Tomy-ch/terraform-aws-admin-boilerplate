@@ -3082,7 +3082,7 @@ resource "aws_iam_role_policy" "apply_identity" {
     Statement = local.statements.apply_identity
   })
 
-  # 文を受け取る policy を付けてから、inline policy から外す（決定21）。manage-3 は核が作るので、ここに並べない。
+  # 文を受け取る policy を付けてから、inline policy から外す（決定21）。
   depends_on = [aws_iam_role_policy_attachment.manage, aws_iam_role_policy_attachment.governance_read]
 
   lifecycle {
