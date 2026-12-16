@@ -90,7 +90,7 @@ run "audit_evidence_writers" {
 }
 
 # GuardDuty の finding のアカウントは、共有のアカウントの ID の一覧の値と管理アカウントから、この root の guardduty_retired_envs の
-# env を除いたもの（security-tooling/ADR-0402 決定5。Config と違い sandbox を含む）。ID が重ならない一覧で、期待を mock の env と ID の
+# env を除いたもの（security-tooling/ADR-0402 決定5）。ID が重ならない一覧で、期待を mock の env と ID の
 # 対応から組み、どの値も落とさず、外す env の値だけを除くことを見る。
 run "guardduty_finding_accounts_are_shared_accounts_without_retired" {
   command = plan
@@ -104,13 +104,12 @@ run "guardduty_finding_accounts_are_shared_accounts_without_retired" {
     condition = local.audit_evidence_writers.guardduty.finding_account_ids == toset([
       for e, id in { admin = "222222222222", "log-archive" = "111111111111", security = "333333333333", dev = "444444444444", stg = "555555555555", prd = "666666666666", sandbox = "777777777777" } : id if !contains(local.guardduty_retired_envs, e)
     ])
-    error_message = "GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧の値（sandbox を含む）と管理アカウントから、guardduty_retired_envs の env を除いたものになっていません。"
+    error_message = "GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧の値と管理アカウントから、guardduty_retired_envs の env を除いたものになっていません。"
   }
 
-  # 外す env が無いときは、すべての値と管理アカウントになる。
   assert {
-    condition     = length(local.guardduty_retired_envs) > 0 || local.audit_evidence_writers.guardduty.finding_account_ids == toset(["111111111111", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666", "777777777777"])
-    error_message = "外す env の無い workload root の GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧のすべての値と管理アカウントになっていません。"
+    condition     = local.audit_evidence_writers.guardduty.finding_account_ids == toset(["111111111111", "222222222222", "333333333333", "444444444444", "555555555555", "666666666666"])
+    error_message = "workload root の GuardDuty の finding のアカウントが、共有のアカウントの ID の一覧の sandbox を除く値と管理アカウントになっていません。"
   }
 }
 
