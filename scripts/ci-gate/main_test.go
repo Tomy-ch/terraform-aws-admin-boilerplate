@@ -39,6 +39,19 @@ const addedDecl = `{"checks": [
 	{"name": "new", "workflow": "new.yaml", "paths": [], "scope": "tree", "required": true}
 ]}`
 
+// sandboxDeployHead は、同じ変更で env sandbox のデプロイブランチと、その env の plan の検査を足した Pull Request の木の宣言。
+// base（branchesFixture・repoDecl）は sandbox を知らない。
+var sandboxDeployHead = map[string]string{
+	branchdecl.File: strings.Replace(branchesFixture, `{ "branch": "production", "release_base": true }`, `{ "branch": "production", "release_base": true },
+		{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, 1),
+	checksdecl.File: `{"checks": [
+	{"name": "always", "workflow": "always.yaml", "paths": [], "scope": "change", "required": true},
+	{"name": "go", "workflow": "go.yaml", "paths": ["**/*.go"], "scope": "tree", "required": true},
+	{"name": "plan-sandbox", "workflow": "plan-sandbox.yaml", "paths": ["env/**"], "scope": "tree", "required": true, "plan_env": "sandbox", "contexts": ["plan-sandbox-identity"]}
+]}`,
+	"env/sandbox/main.tf": "# x\n",
+}
+
 // fakeGit は、rev ごとの木と、rng の差分で変わったファイルを持つ偽の git。numstat が nil でなければ、--numstat は
 // files の代わりにそれを返す。diff は ci-gate が組み立てる引数列だけを受け付ける。
 type fakeGit struct {
@@ -153,6 +166,16 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, "run=[\"always\",\"go\",\"new\"]\n", string(got))
 		})
 
+		t.Run("changes は同じ変更が足したデプロイブランチの env の plan の検査を、Pull Request の木の分岐の宣言で選ぶ", func(t *testing.T) {
+			t.Parallel()
+			outFile := filepath.Join(t.TempDir(), "out")
+			var out bytes.Buffer
+			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, sandboxDeployHead).reader(), envOf(nil), &out))
+			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
+			require.NoError(t, err)
+			assert.Equal(t, "run=[\"always\",\"plan-sandbox\"]\n", string(got))
+		})
+
 		t.Run("judge は PR の木で外した検査を判定せず、表に載せる", func(t *testing.T) {
 			t.Parallel()
 			g := repoOf(repoDecl, map[string]string{
@@ -209,6 +232,25 @@ func Test_run(t *testing.T) {
 
 	t.Run("異常系", func(t *testing.T) {
 		t.Parallel()
+
+		t.Run("judge は同じ変更が足したデプロイブランチの env の plan の検査の失敗を不合格にする", func(t *testing.T) {
+			t.Parallel()
+			needs := `{"changes": {"result": "success", "outputs": {"run": "[\"always\",\"plan-sandbox\"]"}}, "call-always": {"result": "success"}, "call-go": {"result": "skipped"}, "call-plan-sandbox": {"result": "failure"}}`
+			var out bytes.Buffer
+			require.ErrorIs(t, run(prArgs("judge"), repoOf(repoDecl, sandboxDeployHead).reader(), envOf(map[string]string{"NEEDS": needs}), &out), errFailed)
+			assert.Contains(t, out.String(), "| plan-sandbox | はい | はい | failure | ❌ |")
+		})
+
+		t.Run("changes は足した検査があり Pull Request の木の分岐の宣言が読めなければ誤りにする", func(t *testing.T) {
+			t.Parallel()
+			head := maps.Clone(sandboxDeployHead)
+			head[branchdecl.File] = "{"
+			outFile := filepath.Join(t.TempDir(), "out")
+			var out bytes.Buffer
+			require.Error(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, head).reader(), envOf(nil), &out))
+			_, err := os.Stat(outFile)
+			require.ErrorIs(t, err, os.ErrNotExist)
+		})
 
 		t.Run("needs は skipped の job があれば不合格", func(t *testing.T) {
 			t.Parallel()
