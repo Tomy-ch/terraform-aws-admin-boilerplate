@@ -3083,7 +3083,7 @@ resource "aws_iam_role_policy" "apply_identity" {
   })
 
   # 文を受け取る policy を付けてから、inline policy から外す（決定21）。
-  depends_on = [aws_iam_role_policy_attachment.manage, aws_iam_role_policy_attachment.governance_read, aws_iam_role_policy_attachment.manage_3]
+  depends_on = [aws_iam_role_policy_attachment.manage, aws_iam_role_policy_attachment.governance_read]
 
   lifecycle {
     # 別のアカウントやリージョンの鍵を渡すと、apply-identity は自分の state の鍵を管理できなくなる。他の role は
