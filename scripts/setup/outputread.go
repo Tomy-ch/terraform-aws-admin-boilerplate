@@ -39,8 +39,9 @@ const (
 	rootMainFile       = "main.tf"
 	rootBackendFile    = "backend.tf"
 	stateBackendModule = "state_backend"
-	outputKeyModule    = "output_kms"
-	identityKeyLocal   = "identity_state_key"
+	// stateKeyModule は、state Bucket と2つの出力の Bucket を暗号化する state の鍵の module（state-backend/ADR-0201 決定5）。
+	stateKeyModule   = "kms"
+	identityKeyLocal = "identity_state_key"
 	// ssoRolePrefix は、IAM Identity Center が permission set から作る role の名前の頭。後ろは permission set の名前と、
 	// `_` に続く接尾辞。
 	ssoRolePrefix = "AWSReservedSSO_"
@@ -56,7 +57,7 @@ type outputTarget struct {
 }
 
 // outputReadDecl は、宣言から読む、全文の読み手の確認が守るべき形。reader・readOnly・orgAdmin は permission set の
-// 名前、keyAlias は出力の鍵の alias、stateKey は identity root の state の key。
+// 名前、keyAlias は出力の全文を暗号化する state の鍵の alias、stateKey は identity root の state の key。
 type outputReadDecl struct {
 	reader   string
 	readOnly string
@@ -249,23 +250,28 @@ func readOutputReadDecl(o options) (outputReadDecl, error) {
 		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "identity root の backend の key が、state-backend の "+identityKeyLocal+" と違います")
 	}
 
-	key, err := singleModule(backend, outputKeyModule)
+	key, err := singleModule(backend, stateKeyModule)
 	if err != nil {
 		return outputReadDecl{}, err
+	}
+
+	name, ok := key.Body.Attributes["name"]
+	if !ok {
+		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "module "+stateKeyModule+" に name がありません")
 	}
 
 	ctx := &hcl.EvalContext{Variables: map[string]cty.Value{
 		"var": cty.ObjectVal(map[string]cty.Value{"project": cty.StringVal(o.project), "env": cty.StringVal(o.env)}),
 	}}
 
-	name, ok := key.Body.Attributes["name"]
-	if !ok {
-		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "module "+outputKeyModule+" に name がありません")
+	expr, err := localTarget(backend, name.Expr)
+	if err != nil {
+		return outputReadDecl{}, err
 	}
 
-	v, diags := name.Expr.Value(ctx)
+	v, diags := expr.Value(ctx)
 	if diags.HasErrors() || v.Type() != cty.String || !v.IsKnown() || v.IsNull() || v.AsString() == "" {
-		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "module "+outputKeyModule+" の name が、var.project と var.env だけを使う文字列の式ではありません")
+		return outputReadDecl{}, xerrors.Wrap(errDeclShape, "module "+stateKeyModule+" の name が、var.project と var.env だけを使う文字列の式（か、その式を持つ local）ではありません")
 	}
 
 	d.keyAlias = "alias/" + v.AsString()
@@ -275,6 +281,27 @@ func readOutputReadDecl(o options) (outputReadDecl, error) {
 	}
 
 	return d, nil
+}
+
+// localTarget は、expr が local.<名前> の参照なら、その local の式を返し、そうでなければ expr を返します。local が
+// ちょうど1つでなければ errDeclShape。local の属性や要素への参照は、local の式を返さずに errDeclShape にする。
+func localTarget(body *hclsyntax.Body, expr hclsyntax.Expression) (hclsyntax.Expression, error) {
+	ref, ok := expr.(*hclsyntax.ScopeTraversalExpr)
+	if !ok || ref.Traversal.RootName() != "local" {
+		return expr, nil
+	}
+
+	attr, ok := ref.Traversal[len(ref.Traversal)-1].(hcl.TraverseAttr)
+	if len(ref.Traversal) != 2 || !ok {
+		return nil, xerrors.Wrap(errDeclShape, "local の属性か要素を参照しています")
+	}
+
+	local, err := singleLocal(body, attr.Name)
+	if err != nil {
+		return nil, err
+	}
+
+	return local.Expr, nil
 }
 
 // backendKey は、root の backend "s3" の key（Terraform が実際に state を置く key）。
@@ -516,7 +543,7 @@ func getObject(c *client, bucket, key, owner string) ([]byte, bool, error) {
 	}
 }
 
-// outputKeyARN は、出力の鍵の ARN。鍵が Enabled でなければ空。
+// outputKeyARN は、出力の全文を暗号化する鍵（state の鍵）の ARN。鍵が Enabled でなければ空。
 func outputKeyARN(c *client, alias string) (string, error) {
 	var resp struct {
 		Key *struct {
@@ -540,7 +567,7 @@ func outputKeyARN(c *client, alias string) (string, error) {
 	return resp.Key.Arn, nil
 }
 
-// checkOutputTarget は、t の最新の全文について、読み手が読めて出力の鍵で暗号化されていること、拒否の側の
+// checkOutputTarget は、t の最新の全文について、読み手が読めて state の鍵で暗号化されていること、拒否の側の
 // permission set の role が AccessDenied で読めないことを確かめる。
 func checkOutputTarget(r *report, o options, c *client, t outputTarget, reader ssoCaller, keyARN string, denySets []string) error {
 	bucket := tfoutput.BucketName(o.project, o.env, t.bucketKind, reader.account, o.region)
@@ -585,7 +612,7 @@ func checkOutputTarget(r *report, o options, c *client, t outputTarget, reader s
 
 	sum, sumErr := base64.StdEncoding.DecodeString(obj.Checksum)
 	r.check(obj.SSE == "aws:kms" && obj.KeyID == keyARN && sumErr == nil && len(sum) == sha256Bytes && obj.Length != nil && *obj.Length > 0,
-		t.label+": 取り出した全文が出力の鍵で暗号化され、空でなく、SHA-256 を持つ")
+		t.label+": 取り出した全文が state の鍵で暗号化され、空でなく、SHA-256 を持つ")
 
 	for i, dc := range o.denyAWS {
 		_, refused, err := getObject(dc, bucket, key, reader.account)
@@ -619,7 +646,7 @@ func checkOutputRead(o options, c *client, w io.Writer) error {
 	}
 
 	r := newReport(w, "env "+o.env+" のアカウントの、plan と apply の出力の全文を読める主体と読めない主体の確認")
-	r.check(keyARN != "", "出力の鍵が Enabled で在る")
+	r.check(keyARN != "", "state の鍵が Enabled で在る")
 
 	if keyARN == "" {
 		return r.result()
