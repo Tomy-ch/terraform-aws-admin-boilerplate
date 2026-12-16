@@ -575,18 +575,16 @@ resource "aws_iam_policy" "boundary" {
   depends_on = [aws_iam_role_policy.apply_identity, aws_iam_role_policy_attachment.manage_2, aws_iam_role_policy_attachment.boundary_read]
 }
 
-# 検証の role と掃除の role への usecase ごとの policy の付与（deployment-identity/ADR-0201 決定21）。検証の器の env の
-# apply-identity の role にだけ付ける。
+# 検証の role と掃除の role の usecase ごとの policy の管理と付与（deployment-identity/ADR-0201 決定21）。検証の器の env の
+# apply-identity の role にだけ付ける。inline policy から文を受け取るので、inline policy の書き込みに依存させない。
 resource "aws_iam_policy" "manage_3" {
   count = length(local.replica_policy_attach_statements) > 0 ? 1 : 0
 
   name = local.manage_3_policy_name
   policy = jsonencode({
     Version   = "2012-10-17"
-    Statement = local.replica_policy_attach_statements
+    Statement = local.manage_3_statements
   })
-
-  depends_on = [aws_iam_role_policy.apply_identity]
 }
 
 resource "aws_iam_role_policy_attachment" "manage_3" {
