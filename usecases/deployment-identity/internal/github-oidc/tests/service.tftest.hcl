@@ -41,7 +41,7 @@ override_resource {
 }
 
 variables {
-  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", security-tooling = "itst" }
+  replica_prefixes             = { state-backend = "itsb", audit-evidence = "itae", account-baseline = "itab", private-aws-access = "itpa", image-registry = "itir", ops-notification = "iton", ops-ledger = "itol", security-tooling = "itst" }
   name_prefix                  = "tabp-dev"
   env                          = "dev"
   image_registry_repositories  = ["app"]

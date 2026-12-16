@@ -574,6 +574,8 @@
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-private-aws-access-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-image-registry\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-ledger\"]",
+          "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-ledger-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]",
           "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-3\"]",
@@ -637,6 +639,13 @@
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification\"]",
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-2\"]",
             "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-notification-3\"]"
+          ]
+        },
+        "ops-ledger": {
+          "prefix": "itol",
+          "integration_policies": [
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-ledger\"]",
+            "module.deployment_identity.module.github_oidc.aws_iam_policy.replica[\"integration-ops-ledger-2\"]"
           ]
         },
         "security-tooling": {
@@ -997,6 +1006,7 @@
         "R2": [
           {"address": "aws_iam_policy.replica[\"integration-audit-evidence\"]", "sid": "ManageAuditReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itae*-sandbox-audit", "arn:{partition}:kms:{region}:{account_id}:alias/itae*-sandbox-audit-access-log"], "condition": null},
           {"address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ManageImageReplicaKeyAlias", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itir*-sandbox-ecr"], "condition": null},
+          {"address": "aws_iam_policy.replica[\"integration-ops-ledger\"]", "sid": "ManageLedgerReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itol*-sandbox-ops-ledger", "arn:{partition}:kms:{region}:{account_id}:alias/itol*-sandbox-ops-ledger-access-log"], "condition": null},
           {"address": "aws_iam_policy.replica[\"integration-ops-notification-3\"]", "sid": "ManageOpsReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:aws:kms:us-east-1:{account_id}:alias/iton*-sandbox-ops-notification-us-east-1", "arn:{partition}:kms:{region}:{account_id}:alias/iton*-sandbox-ops-notification"], "condition": null},
           {"address": "aws_iam_policy.replica[\"integration-security-tooling-2\"]", "sid": "ManageFindingReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itst*-security-ops-notification", "arn:{partition}:kms:{region}:{account_id}:alias/itst*-security-sec-guardduty-dlq"], "condition": null},
           {"address": "aws_iam_policy.replica[\"integration-state-backend\"]", "sid": "ManageReplicaKeyAliases", "actions": ["kms:CreateAlias", "kms:DeleteAlias"], "resources": ["arn:{partition}:kms:{region}:{account_id}:alias/itsb*-sandbox-tfoutput", "arn:{partition}:kms:{region}:{account_id}:alias/itsb*-sandbox-tfstate"], "condition": null},
@@ -1014,6 +1024,9 @@
         ],
         "R6": [
           {"address": "aws_iam_policy.replica[\"integration-audit-evidence-3\"]", "sid": "CloudwatchDescribeAlarms", "actions": ["cloudwatch:DescribeAlarms"], "resources": ["arn:{partition}:cloudwatch:{region}:{account_id}:alarm:*"], "condition": null}
+        ],
+        "R7": [
+          {"address": "aws_iam_role_policy.apply_identity", "sid": "ReadReplicaPolicies", "actions": ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"], "resources": ["arn:{partition}:iam::{account_id}:policy/{project}-sandbox-ci-integration-*"], "condition": null}
         ],
         "G1": [
           {"address": "aws_iam_policy.governance_5[0]", "sid": "ReadCreatedOrganizationalUnits", "actions": ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"], "resources": ["arn:{partition}:organizations::{account_id}:ou/{org_id}/ou-{org_root_suffix}-*"], "condition": null}
@@ -1127,6 +1140,7 @@
         { "address": "aws_iam_policy.replica[\"integration-audit-evidence-3\"]", "sid": "CloudwatchDescribeAlarms", "roots": ["env-sandbox-identity"], "basis": "R6" },
         { "address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ListRepositories", "roots": ["env-sandbox-identity"], "basis": "R3" },
         { "address": "aws_iam_policy.replica[\"integration-image-registry\"]", "sid": "ManageImageReplicaKeyAlias", "roots": ["env-sandbox-identity"], "basis": "R2" },
+        { "address": "aws_iam_policy.replica[\"integration-ops-ledger\"]", "sid": "ManageLedgerReplicaKeyAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
         { "address": "aws_iam_policy.replica[\"integration-ops-notification-3\"]", "sid": "ManageOpsReplicaKeyAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
         { "address": "aws_iam_policy.replica[\"integration-security-tooling-2\"]", "sid": "ManageFindingReplicaKeyAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
         { "address": "aws_iam_policy.replica[\"integration-state-backend\"]", "sid": "ManageReplicaBuckets", "roots": ["env-sandbox-identity"], "basis": "B1" },
@@ -1140,6 +1154,7 @@
         { "address": "aws_iam_policy.workload_2", "sid": "ManageConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
         { "address": "aws_iam_policy.workload_read_2", "sid": "ReadAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "CE2" },
         { "address": "aws_iam_policy.workload_read", "sid": "ReadConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
+        { "address": "aws_iam_role_policy.apply_identity", "sid": "ReadReplicaPolicies", "roots": ["env-sandbox-identity"], "basis": "R7" },
         { "address": "aws_iam_role_policy.apply_identity", "sid": "WriteApplyOutput", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.this[\"apply\"]", "sid": "WriteWorkloadApplyOutput", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.this[\"cleanup\"]", "sid": "DeleteReplicaAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },
