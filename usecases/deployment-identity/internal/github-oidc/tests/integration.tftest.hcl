@@ -332,11 +332,15 @@ run "integration_role_in_sandbox" {
     error_message = "apply-identity の role が、検証の role を作り読む権限を持っていません。"
   }
 
+  # 検証の role と掃除の role の頁の管理は manage-3 にだけ在り、核の CI の policy の管理と合わせると plan の role の読み取りと同じ集合に
+  # なる（決定21。移す前の核の Resource と同じ集合）。
   assert {
     condition = jsonencode([
       sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"])),
       sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])),
-      ]) == jsonencode([for i in [1, 2] : [for n in [
+      sort(one([for st in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : st.Resource if try(st.Sid, "") == "ManageReplicaPolicies"])),
+      ]) == jsonencode([
+      [for n in [
         "apply-identity-boundary-read",
         "apply-identity-manage",
         "apply-identity-manage-2",
@@ -373,8 +377,77 @@ run "integration_role_in_sandbox" {
         "service-read",
         "service-resource-boundary",
         "service-unlock-boundary",
-    ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"]])
-    error_message = "sandbox の plan の role の CI の policy の読み取りと apply-identity の role の管理が、検証の role の boundary と器を含む CI の policy の完全な ARN の一覧になっていません。"
+      ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"],
+      [for n in [
+        "apply-identity-boundary-read",
+        "apply-identity-manage",
+        "apply-identity-manage-2",
+        "apply-identity-manage-3",
+        "apply-identity-service",
+        "apply-image-registry",
+        "apply-image-registry-read",
+        "apply-image-registry-roles",
+        "apply-image-registry-roles-2",
+        "apply-image-registry-roles-3",
+        "apply-workload",
+        "apply-workload-2",
+        "apply-workload-3",
+        "apply-workload-read",
+        "apply-workload-read-2",
+        "boundary-image-registry",
+        "boundary-ops-notification",
+        "integration-boundary",
+        "service-backend-boundary",
+        "service-plan-boundary",
+        "service-read",
+        "service-resource-boundary",
+        "service-unlock-boundary",
+      ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"],
+      [for n in [
+        "integration-audit-evidence",
+        "integration-audit-evidence-2",
+        "integration-audit-evidence-3",
+        "integration-audit-evidence-4",
+        "integration-image-registry",
+        "integration-ops-notification",
+        "integration-ops-notification-2",
+        "integration-ops-notification-3",
+        "integration-private-aws-access",
+        "integration-private-aws-access-2",
+        "integration-security-tooling",
+        "integration-security-tooling-2",
+        "integration-state-backend",
+      ] : "arn:aws:iam::111111111111:policy/tabp-sandbox-ci-${n}"],
+    ])
+    error_message = "sandbox の plan の role の CI の policy の読み取り、apply-identity の role の核の管理、manage-3 の頁の管理が、それぞれ CI の policy の全体、頁を除いた集合、検証の role の頁の集合になっていません。"
+  }
+
+  # 書き込みは0、読み取りが同じ接頭辞の policy へ広がる（決定21・決定13 の R7）。核と manage-3 の書き込みの (Action, ARN) の和は、
+  # plan の role が読む CI の policy の全体への5つの書き込みにちょうど一致する（移す前の核の書き込みと同じ集合）。
+  assert {
+    condition = (
+      toset(flatten([
+        for st in concat(jsondecode(aws_iam_role_policy.apply_identity.policy).Statement, jsondecode(aws_iam_policy.manage_3[0].policy).Statement) : [
+          for pair in setproduct(flatten([st.Action]), flatten([st.Resource])) : join(" ", pair) if contains(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], pair[0])
+        ] if st.Effect == "Allow" && strcontains(jsonencode(st.Resource), ":policy/")
+      ])) ==
+      toset([for pair in setproduct(["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"], one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"])) : join(" ", pair)]) &&
+      [for st in jsondecode(aws_iam_policy.manage_3[0].policy).Statement : st.Action if st.Sid == "ManageReplicaPolicies"] == [["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"]] &&
+      !strcontains(aws_iam_role_policy.apply_identity.policy, "-ci-integration-audit-evidence") &&
+      !strcontains(aws_iam_policy.manage.policy, "-ci-integration-audit-evidence")
+    )
+    error_message = "核と manage-3 の CI の policy への書き込みの組が、移す前の核の組（plan の role が読む CI の policy の全体への5つの書き込み）と同じでないか、頁の ARN が核か manage に残っています。"
+  }
+
+  # 頁の読み取りは、核の1文が検証の role の頁の名前の接頭辞で与える。掃除の role は頁を持たないので、その接頭辞は無い。
+  assert {
+    condition = [for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st if try(st.Sid, "") == "ReadReplicaPolicies"] == [{
+      Sid      = "ReadReplicaPolicies"
+      Effect   = "Allow"
+      Action   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
+      Resource = ["arn:aws:iam::111111111111:policy/tabp-sandbox-ci-integration-*"]
+    }]
+    error_message = "apply-identity の role の核の頁の読み取りが、検証の role の頁の名前の接頭辞への4つの読み取りの1文ではありません。"
   }
 
   # apply の role の CI の名前の Deny が、検証の role と boundary を守る（決定5・23）。
@@ -460,6 +533,15 @@ run "no_integration_outside_sandbox" {
     output_key_arn              = "arn:aws:kms:ap-northeast-1:111111111111:key/5678abcd-12ab-34cd-56ef-1234567890ab"
     plan_output_bucket_arn      = "arn:aws:s3:::tabp-dev-tfplan-111111111111-ap-northeast-1-an"
     apply_output_bucket_arn     = "arn:aws:s3:::tabp-dev-tfapply-111111111111-ap-northeast-1-an"
+  }
+
+  # 頁を持たない env では、核の CI の policy の管理は plan の role の読み取りと同じ集合のままで、manage-3 も無い（決定21）。
+  assert {
+    condition = length(aws_iam_policy.manage_3) == 0 && length(local.replica_page_arns) == 0 && !strcontains(aws_iam_role_policy.apply_identity.policy, "ReadReplicaPolicies") && (
+      sort(one([for st in jsondecode(aws_iam_role_policy.apply_identity.policy).Statement : st.Resource if try(st.Sid, "") == "ManageCiPolicies"])) ==
+      sort(one([for st in jsondecode(aws_iam_role_policy.this["plan"].policy).Statement : st.Resource if try(st.Sid, "") == "ReadCiPolicies"]))
+    )
+    error_message = "dev で、manage-3 か検証の role の頁か頁の読み取りが在るか、核の CI の policy の管理が plan の role の読み取りと違う集合です。"
   }
 
   assert {

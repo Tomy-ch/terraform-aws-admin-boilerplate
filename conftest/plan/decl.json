@@ -1015,6 +1015,9 @@
         "R6": [
           {"address": "aws_iam_policy.replica[\"integration-audit-evidence-3\"]", "sid": "CloudwatchDescribeAlarms", "actions": ["cloudwatch:DescribeAlarms"], "resources": ["arn:{partition}:cloudwatch:{region}:{account_id}:alarm:*"], "condition": null}
         ],
+        "R7": [
+          {"address": "aws_iam_role_policy.apply_identity", "sid": "ReadReplicaPolicies", "actions": ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"], "resources": ["arn:{partition}:iam::{account_id}:policy/{project}-sandbox-ci-integration-*"], "condition": null}
+        ],
         "G1": [
           {"address": "aws_iam_policy.governance_5[0]", "sid": "ReadCreatedOrganizationalUnits", "actions": ["organizations:DescribeOrganizationalUnit", "organizations:ListAccountsForParent", "organizations:ListParents", "organizations:ListTagsForResource"], "resources": ["arn:{partition}:organizations::{account_id}:ou/{org_id}/ou-{org_root_suffix}-*"], "condition": null}
         ],
@@ -1140,6 +1143,7 @@
         { "address": "aws_iam_policy.workload_2", "sid": "ManageConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
         { "address": "aws_iam_policy.workload_read_2", "sid": "ReadAnomalyDetection", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "CE2" },
         { "address": "aws_iam_policy.workload_read", "sid": "ReadConfigRecorders", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity"], "basis": "C3" },
+        { "address": "aws_iam_role_policy.apply_identity", "sid": "ReadReplicaPolicies", "roots": ["env-sandbox-identity"], "basis": "R7" },
         { "address": "aws_iam_role_policy.apply_identity", "sid": "WriteApplyOutput", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.this[\"apply\"]", "sid": "WriteWorkloadApplyOutput", "roots": ["env-admin-identity", "env-security-identity", "env-log-archive-identity", "env-dev-identity", "env-stg-identity", "env-prd-identity", "env-sandbox-identity"], "basis": "S3 object" },
         { "address": "aws_iam_role_policy.this[\"cleanup\"]", "sid": "DeleteReplicaAliases", "roots": ["env-sandbox-identity"], "basis": "R2" },

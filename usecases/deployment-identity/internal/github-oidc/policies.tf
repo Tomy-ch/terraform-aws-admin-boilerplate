@@ -176,7 +176,9 @@ locals {
 
   # この module が env ごとに作る CI の customer managed policy の完全な ARN（決定4・7）。名前から組み、resource の arn を
   # 参照しない。入力で作るかが変わる policy（Identity Center・EC2 の report・image-registry）も、env で決まる名前を常に載せる。
-  ci_policy_read_actions = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
+  ci_policy_read_actions   = ["iam:GetPolicy", "iam:GetPolicyVersion", "iam:ListPolicyTags", "iam:ListPolicyVersions"]
+  ci_policy_write_actions  = ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"]
+  ci_policy_manage_actions = concat(local.ci_policy_read_actions, local.ci_policy_write_actions)
   ci_policy_arns = sort(distinct(concat(
     local.apply_identity_policy_arns,
     local.governance_read_policy_arns,
@@ -1638,14 +1640,22 @@ locals {
       Condition = { StringNotEquals = { "aws:RequestedRegion" = local.used_regions } }
   }] : s if local.baseline_supported && local.management] }
 
-  ci_policy_management_statements = [
+  ci_policy_management_statements = concat([
     # 核に残す付与は apply-identity の role への分だけ（決定21）。
     {
       Sid      = "ManageCiPolicies"
       Effect   = "Allow"
-      Action   = concat(local.ci_policy_read_actions, ["iam:CreatePolicy", "iam:CreatePolicyVersion", "iam:DeletePolicy", "iam:DeletePolicyVersion", "iam:SetDefaultPolicyVersion"])
-      Resource = local.ci_policy_arns
+      Action   = local.ci_policy_manage_actions
+      Resource = [for a in local.ci_policy_arns : a if !contains(local.replica_page_arns, a)]
     },
+    # 検証の role と掃除の role の頁の読み取りは、manage-3 が壊れても refresh が通るよう核に残す。頁の数で核が伸びないよう、
+    # role ごとの頁の名前の接頭辞で与える（決定13 の例外表の R7）。
+    ], [for s in [{
+      Sid      = "ReadReplicaPolicies"
+      Effect   = "Allow"
+      Action   = local.ci_policy_read_actions
+      Resource = [for role in ["integration", "cleanup"] : "${local.iam_arn_prefix}:policy/${var.name_prefix}-ci-${role}-*" if length(local.replica_policy_arns[role]) > 0]
+    }] : s if length(local.replica_page_arns) > 0], [
     {
       Sid       = "AttachApplyIdentityPolicies"
       Effect    = "Allow"
@@ -1653,7 +1663,7 @@ locals {
       Resource  = local.role_arns.apply_identity
       Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.apply_identity_policy_arns, local.shared_read_policy_arns, local.governance_3_policy_arns, local.governance_4_policy_arns, local.image_registry_boundary_page_arns) } }
     },
-  ]
+  ])
   # apply・plan の role への付与は核の外（決定21）。
   ci_policy_attach_statements = [
     {
@@ -1672,8 +1682,14 @@ locals {
       Condition = { ArnEquals = { "iam:PolicyARN" = concat(local.workload_read_policy_arns, local.security_tooling_read_policy_arns, local.audit_evidence_read_policy_arns, local.audit_evidence_read_2_policy_arns, local.image_registry_read_policy_arns, local.shared_read_policy_arns) } }
     },
   ]
-  # 検証の role と掃除の role への付与は、role ごとの文に分ける。検証の role の policy を掃除の role に付けられないようにする。
-  # 検証の器の env の apply-identity の role にだけ付ける manage-3 に置く（決定21）。
+  # 検証の role と掃除の role の usecase ごとの頁の管理と、その付与は、検証の器の env の apply-identity の role にだけ付ける
+  # manage-3 に置く（決定21）。manage-3 自体の管理と付与は核に残す。
+  replica_page_arns = concat(local.replica_policy_arns.integration, local.replica_policy_arns.cleanup)
+  manage_3_statements = concat(
+    [for s in [{ Sid = "ManageReplicaPolicies", Effect = "Allow", Action = local.ci_policy_write_actions, Resource = local.replica_page_arns }] : s if length(local.replica_page_arns) > 0],
+    local.replica_policy_attach_statements,
+  )
+  # 付与は role ごとの文に分ける。検証の role の policy を掃除の role に付けられないようにする。
   replica_policy_attach_statements = [for role, sid in { integration = "AttachIntegrationReplicaPolicies", cleanup = "AttachCleanupReplicaPolicies" } : {
     Sid       = sid
     Effect    = "Allow"
@@ -2921,7 +2937,7 @@ resource "aws_iam_role_policy" "apply_identity" {
   })
 
   # 文を受け取る policy を付けてから、inline policy から外す（決定21）。
-  depends_on = [aws_iam_role_policy_attachment.manage, aws_iam_role_policy_attachment.governance_read]
+  depends_on = [aws_iam_role_policy_attachment.manage, aws_iam_role_policy_attachment.governance_read, aws_iam_role_policy_attachment.manage_3]
 
   lifecycle {
     # 別のアカウントやリージョンの鍵を渡すと、apply-identity は自分の state の鍵を管理できなくなる。他の role は
