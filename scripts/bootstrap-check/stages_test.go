@@ -1097,6 +1097,42 @@ func Test_keyPolicy(t *testing.T) {
 	}
 }
 
+func Test_outputReader(t *testing.T) {
+	t.Parallel()
+
+	n := testNames("")
+	stmts := func(doc string) []any {
+		v, ok := decode(t, doc).(map[string]any)
+		require.True(t, ok)
+
+		s, ok := v["Statement"].([]any)
+		require.True(t, ok)
+
+		return s
+	}
+	sb, pb, ab := "arn:aws:s3:::"+testBucket, "arn:aws:s3:::"+testPlanBucket, "arn:aws:s3:::"+testApplyBucket
+	objects := `"kms:EncryptionContext:aws:s3:arn":["` + ab + `/*","` + pb + `/*"]`
+
+	assert.True(t, outputReader(stmts(outputKeyPolicyDoc()), n))
+	assert.True(t, outputReader(stmts(keyPolicyDoc()), n))
+
+	for name, doc := range map[string]string{
+		"読み手の文が無い":                          `{"Statement":[]}`,
+		"読み手が state Bucket の object も復号できる": strings.Replace(outputKeyPolicyDoc(), objects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+pb+`/*","`+sb+`/*"]`, 1),
+		"読み手の object が state Bucket に置き換わる": strings.Replace(outputKeyPolicyDoc(), objects, `"kms:EncryptionContext:aws:s3:arn":["`+ab+`/*","`+sb+`/*"]`, 1),
+		"読み手が別の permission set":             strings.Replace(outputKeyPolicyDoc(), `AWSReservedSSO_tabp-terraform-plan_*`, `AWSReservedSSO_tabp-admin_*`, 1),
+		"読み手がアカウントの外から呼べる":                  strings.Replace(outputKeyPolicyDoc(), `"kms:CallerAccount":"123456789012",`, ``, 1),
+		"読み手が Deny":                         strings.Replace(outputKeyPolicyDoc(), `{"Sid":"PermissionSetsViaS3Read0","Effect":"Allow"`, `{"Sid":"PermissionSetsViaS3Read0","Effect":"Deny"`, 1),
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			require.NotEqual(t, outputKeyPolicyDoc(), doc)
+			assert.False(t, outputReader(stmts(doc), n))
+		})
+	}
+}
+
 func Test_outputKeyPolicy(t *testing.T) {
 	t.Parallel()
 
