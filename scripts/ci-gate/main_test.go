@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -176,14 +177,39 @@ func Test_run(t *testing.T) {
 			assert.Equal(t, "run=[\"always\",\"plan-sandbox\"]\n", string(got))
 		})
 
-		t.Run("changes は足した検査が無ければ Pull Request の木の分岐の宣言が壊れていても既存の検査を出力する", func(t *testing.T) {
+		t.Run("changes は足した検査が無ければ Pull Request の木の分岐の宣言を読まず、壊れていても既存の検査を出力する", func(t *testing.T) {
 			t.Parallel()
 			outFile := filepath.Join(t.TempDir(), "out")
 			var out bytes.Buffer
-			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, map[string]string{branchdecl.File: "{"}).reader(), envOf(nil), &out))
+			g := repoOf(repoDecl, map[string]string{branchdecl.File: "{"}).reader()
+			show := g.show
+			var headBranchReads atomic.Int32
+			g.show = func(rev, path string) ([]byte, error) {
+				if rev == "head" && path == branchdecl.File {
+					headBranchReads.Add(1)
+				}
+				return show(rev, path)
+			}
+			require.NoError(t, run(prArgs("changes", "--output", outFile), g, envOf(nil), &out))
 			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
 			require.NoError(t, err)
 			assert.Equal(t, "run=[\"always\"]\n", string(got))
+			assert.Zero(t, headBranchReads.Load())
+		})
+
+		t.Run("changes は同じ変更が足した2つのデプロイブランチの env の plan の検査を、既存の検査に続けて宣言の順に両方出力する", func(t *testing.T) {
+			t.Parallel()
+			head := maps.Clone(sandboxDeployHead)
+			head[branchdecl.File] = strings.Replace(head[branchdecl.File], `{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] }`, `{ "branch": "sandbox", "env": "sandbox", "from": ["release/"] },
+		{ "branch": "extra", "env": "extra", "from": ["release/"] }`, 1)
+			head[checksdecl.File] = strings.Replace(head[checksdecl.File], `"contexts": ["plan-sandbox-identity"]}`, `"contexts": ["plan-sandbox-identity"]},
+	{"name": "plan-extra", "workflow": "plan-extra.yaml", "paths": ["env/**"], "scope": "tree", "required": true, "plan_env": "extra", "contexts": ["plan-extra-identity"]}`, 1)
+			outFile := filepath.Join(t.TempDir(), "out")
+			var out bytes.Buffer
+			require.NoError(t, run(prArgs("changes", "--output", outFile), repoOf(repoDecl, head).reader(), envOf(nil), &out))
+			got, err := os.ReadFile(outFile) //nolint:gosec // t.TempDir の下
+			require.NoError(t, err)
+			assert.Equal(t, "run=[\"always\",\"plan-sandbox\",\"plan-extra\"]\n", string(got))
 		})
 
 		t.Run("judge は PR の木で外した検査を判定せず、表に載せる", func(t *testing.T) {
