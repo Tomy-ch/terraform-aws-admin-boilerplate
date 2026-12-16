@@ -14,7 +14,7 @@ CI の plan と apply の全文は公開されるログに出さず、state Buck
 - 外への egress は無い。3つの Bucket は、どれも Public Access Block の4項目をすべて有効にし、ACL を無効にする（`BucketOwnerEnforced`）
 - TLS でない要求は、Bucket Policy の Deny で拒否する
 - state Bucket の object の書き込みは、Bucket Policy の Deny で CI の apply の2つの role と lock の解除の2つの role に限り、各 role を自分の key と操作に閉じ込める。state の鍵以外で暗号化する書き込みも拒否する（[state-backend/ADR-0104](docs/adr/0104-state-object-write-deny.md)）
-- 出力の2つの Bucket の object の書き込みは、Bucket Policy の Deny で宣言した書き手（role と key の接頭辞の組）に限り、出力の鍵以外で暗号化する書き込みと、すべての主体の object と版の削除を拒否する（[state-backend/ADR-0201](docs/adr/0201-plan-output-bucket.md) 決定8）
+- 出力の2つの Bucket の object の書き込みは、Bucket Policy の Deny で宣言した書き手（role と key の接頭辞の組）に限り、state の鍵以外で暗号化する書き込みと、すべての主体の object と版の削除を拒否する（[state-backend/ADR-0201](docs/adr/0201-plan-output-bucket.md) 決定8）
 
 ## 公開契約
 
@@ -64,8 +64,8 @@ state Bucket の完全な名前は `<project>-<env>-tfstate-<account_id>-<region
 | 段4 | apply の出力の Bucket（plan の出力の Bucket と同じ module） | `internal/plan-output`。段1 の CLI では作らず、段2 の plan に追加として現れる。既存のアカウントでは CI の apply-identity が作る |
 | 段4 | state Bucket の lifecycle（上書きされた版を保持日数で消す） | `modules/s3`。段1 の CLI では作らず、段2 の plan に追加として現れる |
 | 段4 | state の鍵（CMK、Key Policy、alias） | `modules/kms`。段1 の CLI では作らず、段2 の plan に追加として現れる |
-| 段4 | 出力の鍵（CMK、Key Policy、alias。2つの出力の Bucket で1つ） | `modules/kms`。段1 の CLI では作らず、段2 の plan に追加として現れる |
-| 段4 | 3つの Bucket の既定の暗号化（state Bucket は state の鍵、2つの出力の Bucket は出力の鍵による SSE-KMS、Bucket Key を使わない、SSE-C の拒否）。backend は init で鍵の ARN を渡す | `modules/s3` と `internal/plan-output`。state Bucket の分は段2 の plan に追加として現れる（[state-backend/ADR-0101](docs/adr/0101-sse-kms-with-state-key.md)）。鍵ができる前の段2-4 の init は鍵を渡さず、state は SSE-S3 で書かれる。段5 で state を書き換える最初の CI の apply が SSE-KMS で書き直す |
+| 段4 | 出力の鍵（CMK、Key Policy、alias。2つの出力の Bucket が state の鍵へ切り替える前に書いた版を読む鍵） | `modules/kms`。段1 の CLI では作らず、段2 の plan に追加として現れる |
+| 段4 | 3つの Bucket の既定の暗号化（3つとも state の鍵による SSE-KMS、Bucket Key を使わない、SSE-C の拒否）。backend は init で鍵の ARN を渡す | `modules/s3` と `internal/plan-output`。state Bucket の分は段2 の plan に追加として現れる（[state-backend/ADR-0101](docs/adr/0101-sse-kms-with-state-key.md)）。鍵ができる前の段2-4 の init は鍵を渡さず、state は SSE-S3 で書かれる。段5 で state を書き換える最初の CI の apply が SSE-KMS で書き直す |
 | 段5 | 段4 の実行者の書き込みの例外を外す（`bootstrap_executor_user_name` を `null` に戻す） | CI の apply（`terraform-apply.yaml`）が apply する |
 
 lock は S3 backend の lock file（`<key>.tflock`）で取る（[ADR-0604](../../docs/adr/0604-state-split-by-apply-role.md) 決定8）。DynamoDB の table を持たない。CI の apply が途中で止まって残った lock は、CI の lock の解除の job が外す（[`.github/workflows/README.md`](../../.github/workflows/README.md) の「lock の解除の job」）。書き込みの拒否が入った後は、lock file を消せる主体は CI の apply の role と lock の解除の role だけである。
