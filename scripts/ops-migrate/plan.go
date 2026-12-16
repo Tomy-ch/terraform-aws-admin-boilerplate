@@ -259,7 +259,7 @@ func runPlan(ctx context.Context, f planFlags, workdir string, out io.Writer, d 
 		MechanismDigest: mechanism, ControlPath: f.Control, ControlDigest: ctl.digest,
 		Created: now.UTC().Format(time.RFC3339), Expires: now.Add(manifestTTL).UTC().Format(time.RFC3339),
 		PlanSession: planSessionRecord{
-			SessionARN: s.ARN, AccessKeyID: s.AccessKeyID,
+			SessionARN: s.ARN, AssumedRoleID: s.AssumedRoleID, AccessKeyID: s.AccessKeyID,
 			Started: s.Started.UTC().Format(time.RFC3339Nano), CredentialExpiry: s.Expires.UTC().Format(time.RFC3339Nano),
 		},
 		Lines: lines,

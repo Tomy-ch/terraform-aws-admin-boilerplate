@@ -21,8 +21,8 @@ ops-migrate の承認・試行・行の意図と結果を、保持の期間の�
 | `env` | `log-archive` / `sandbox` | 置くアカウントの env の token。log-archive は保持を COMPLIANCE で、sandbox は GOVERNANCE の1日で掛け、sandbox だけ destroy で object を消す（[ops-ledger/ADR-0101](docs/adr/0101-object-lock-retention.md)） |
 | `retention_days` | `number`（365 以上 3653 以下の整数、既定値なし） | 記録の各版をロックする日数。log-archive では誰も短縮できない。lifecycle は現在の版を失効させない（非現在の版は、保持の後に lifecycle が消す）。sandbox では使わない |
 | `access_log_retention_days` | `number`（365, 400, 545, 731, 1096, 1827, 2192, 2557, 2922, 3288, 3653） | サーバーアクセスログの Log Group の保持日数 |
-| `writers` | `map(object({ plan = optional(set(string), []), apply = optional(set(string), []) }))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。1つ以上の env と、各 env に合わせて1つ以上の role。1つの role は1か所だけ。既定値なし） | 記録を書く role。`plan` の role は、その env の自分の session の manifest（`<env>/${aws:userid}/manifest.json`。`aws:userid` は `<role の ID>:<実行 ID>`）だけに、`apply` の role（CI の apply の role と、手元の経路の break-glass の role）は、その env の key の接頭辞 `<env>/` の下に書け、同じ接頭辞の下を一覧し、読み、復号できる（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)・[0201](docs/adr/0201-ledger-key.md)） |
-| `readers` | `map(set(string))`（key は env の名前、値は IAM role の ARN。既定は空。書き手と兼ねない） | 記録を読む role。各 role は、その env の key の接頭辞の下だけを読める。記録の Bucket と同じアカウントの role も受ける（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)） |
+| `writers` | `map(object({ plan = optional(set(string), []), apply = optional(set(string), []) }))`（key は env の名前、値は IAM role の ARN（path を持ってよい）。1つ以上の env と、各 env に合わせて1つ以上の role。1つの role は1か所だけ。既定値なし） | 記録を書く role。`plan` の role は、その env の自分の session の manifest（`<env>/${aws:userid}/manifest.json`。`aws:userid` は `<role の ID>:<実行 ID>`）だけに、`apply` の role（CI の apply の role と、手元の経路の break-glass の role）は、その env の key の接頭辞 `<env>/` の下に書け、同じ接頭辞の下の版を一覧し（`s3:ListBucketVersions`）、版 ID を添えて読み（`s3:GetObjectVersion`）、復号できる（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md)・[0201](docs/adr/0201-ledger-key.md)） |
+| `readers` | `map(set(string))`（key は env の名前、値は IAM role の ARN。既定は空。書き手と兼ねない） | 記録を読む role。各 role は、その env の key の接頭辞の下だけを、版の一覧と版 ID を添えた読み取りで読める（版を名指さない `s3:GetObject` と `s3:ListBucket` は許さない）。記録の Bucket と同じアカウントの role も受ける（[ops-ledger/ADR-0201](docs/adr/0201-ledger-key.md)） |
 
 | 出力 | 意味 |
 | --- | --- |
@@ -61,12 +61,12 @@ unsupported:
 ## 依存するユースケースと判断 Issue
 
 - 書き手と読み手: ops-migrate の role（#1909、`deployment-identity`）。role の ARN を `writers`・`readers` に渡す。Key Policy は主体が在って見えることを求めるので、role を作った後に呼ぶ
-- アカウント: log-archive のアカウント。log-archive の workload root（`env/log-archive/`）が呼ぶ。apply の順（identity root の段、このユースケース、SCP）は [ops-ledger 手順書](../../docs/setup/ops-ledger.md)
-- 統制: `organization-baseline` の SCP `protect-log-vault`（[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)）
+- アカウント: log-archive のアカウント。log-archive の workload root（`env/log-archive/`）が呼ぶ。apply の順（identity root の段1、このユースケース、段2 の鍵の文と SCP）は [ops-ledger 手順書](../../docs/setup/ops-ledger.md)
+- 統制: `organization-baseline` の SCP `protect-log-vault`。段2 で `protect_ops_ledger` を true にして当てる（[ops-ledger/ADR-0105](docs/adr/0105-ledger-config-changed-only-by-ci-apply.md)）
 
 ## 運用
 
-- plan の書き手の manifest の key は、plan の role の ID を含む（`<env>/<role の ID>:<実行 ID>/manifest.json`）。role を作り直すと role の ID が変わり、以後の plan の manifest は新しい key に置かれる。前の key の manifest は保持の期間のあいだ残り、apply と照合は manifest を起動に渡した key と版 ID で読むので、作り直しは過去の記録の読みを壊さない（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md) 決定3）
+- plan の書き手の manifest の key は、plan の role の ID を含む（`<env>/<role の ID>:<実行 ID>/manifest.json`）。role を作り直すと role の ID が変わり、以後の plan の manifest は新しい key に置かれる。前の key の manifest は保持の期間のあいだ残り、apply は起動に渡した key と版 ID で、照合は起動に渡した key の唯一の版で読む。どちらも、manifest に記録した plan の session の AssumedRoleId と実行 ID から key を組み直して、渡した key と照らすので、作り直しは過去の記録の読みを壊さない（[ops-ledger/ADR-0102](docs/adr/0102-ledger-bucket-policy.md) 決定3）
 
 ## 検証方法
 

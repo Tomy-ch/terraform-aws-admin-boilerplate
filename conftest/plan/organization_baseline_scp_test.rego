@@ -156,19 +156,10 @@ vault_log_actions := [
 
 vault_log_resources := [
 	"arn:aws:logs:*:*:delivery-destination:tabp-log-archive-audit*",
-	"arn:aws:logs:*:*:delivery-destination:tabp-log-archive-ops-ledger*",
 	"arn:aws:logs:*:*:delivery-source:tabp-log-archive-audit*",
-	"arn:aws:logs:*:*:delivery-source:tabp-log-archive-ops-ledger*",
 	"arn:aws:logs:*:*:delivery:*",
 	"arn:aws:logs:*:*:log-group:tabp-log-archive-audit*",
-	"arn:aws:logs:*:*:log-group:tabp-log-archive-ops-ledger*",
 ]
-
-vault_bucket_resources := ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::tabp-log-archive-ops-ledger-*"]
-
-vault_alias_resources := ["arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-ledger*"]
-
-vault_key_aliases := ["alias/tabp-log-archive-audit*", "alias/tabp-log-archive-ops-ledger*"]
 
 vault_role_actions := [
 	"iam:AttachRolePolicy", "iam:DeleteRole", "iam:DeleteRolePermissionsBoundary", "iam:DeleteRolePolicy",
@@ -182,9 +173,9 @@ vault_gd_batch_replication := "arn:aws:iam::*:role/tabp-log-archive-audit-gd-bat
 
 # policies.tf の9つの文と同じ形。
 vault_statements := [
-	{"Sid": "Bucket", "Effect": "Deny", "Action": vault_bucket_actions, "Resource": vault_bucket_resources, "Condition": object.union(vault_exception, {"Null": {"aws:AssumedRoot": "true"}})},
-	{"Sid": "Key", "Effect": "Deny", "Action": ["kms:CreateGrant", "kms:DisableKey", "kms:DisableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"], "Resource": "arn:aws:kms:*:*:key/*", "Condition": object.union(vault_exception, {"ForAnyValue:StringLike": {"kms:ResourceAliases": vault_key_aliases}})},
-	{"Sid": "Alias", "Effect": "Deny", "Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], "Resource": vault_alias_resources, "Condition": vault_exception},
+	{"Sid": "Bucket", "Effect": "Deny", "Action": vault_bucket_actions, "Resource": "arn:aws:s3:::tabp-log-archive-audit-*", "Condition": object.union(vault_exception, {"Null": {"aws:AssumedRoot": "true"}})},
+	{"Sid": "Key", "Effect": "Deny", "Action": ["kms:CreateGrant", "kms:DisableKey", "kms:DisableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"], "Resource": "arn:aws:kms:*:*:key/*", "Condition": object.union(vault_exception, {"ForAnyValue:StringLike": {"kms:ResourceAliases": "alias/tabp-log-archive-audit*"}})},
+	{"Sid": "Alias", "Effect": "Deny", "Action": ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"], "Resource": "arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "Condition": vault_exception},
 	{"Sid": "Log", "Effect": "Deny", "Action": vault_log_actions, "Resource": vault_log_resources, "Condition": vault_exception},
 	{"Sid": "ResourcePolicy", "Effect": "Deny", "Action": ["logs:DeleteResourcePolicy", "logs:PutResourcePolicy"], "Resource": "*", "Condition": object.union(vault_exception, {"StringEquals": {"aws:PrincipalAccount": "222222222222"}})},
 	{"Sid": "Alarm", "Effect": "Deny", "Action": ["cloudwatch:DeleteAlarms", "cloudwatch:DisableAlarmActions", "cloudwatch:PutAlarmMuteRule", "cloudwatch:PutLogAlarm", "cloudwatch:PutMetricAlarm", "cloudwatch:SetAlarmState"], "Resource": "arn:aws:cloudwatch:*:*:alarm:tabp-log-archive-audit*", "Condition": vault_exception},
@@ -1573,25 +1564,6 @@ test_violation_vault_narrow_resource if {
 	vault_has(vault_with(3, object.union(vault_statements[3], {"Resource": [r | some r in vault_log_resources; r != "arn:aws:logs:*:*:delivery:*"]})), "[PLAN-ORG-11] protect-log-vault が logs:deletedelivery を delivery について")
 }
 
-# ops-migrate の記録の Bucket・alias・配送を外した文は、記録の種類について拒んでいない（ops-ledger/ADR-0105）。
-test_violation_vault_ledger_resource_missing if {
-	vault_has(vault_with(0, with_key(vault_statements[0], "Resource", "arn:aws:s3:::tabp-log-archive-audit-*")), "[PLAN-ORG-11] protect-log-vault が s3:putbucketpolicy を ledger-bucket について")
-	vault_has(vault_with(2, with_key(vault_statements[2], "Resource", "arn:aws:kms:*:*:alias/tabp-log-archive-audit*")), "[PLAN-ORG-11] protect-log-vault が kms:updatealias を ledger-alias について")
-	every kind, a in {"log-group": "logs:deleteloggroup", "delivery-source": "logs:putdeliverysource", "delivery-destination": "logs:putdeliverydestination"} {
-		rs := [r | some r in vault_log_resources; not contains(r, sprintf(":%s:tabp-log-archive-ops-ledger", [kind]))]
-		vault_has(vault_with(3, with_key(vault_statements[3], "Resource", rs)), sprintf("[PLAN-ORG-11] protect-log-vault が %s を ledger-%s について", [a, kind]))
-	}
-}
-
-test_violation_vault_ledger_key_alias_missing if {
-	c := object.union(vault_exception, {"ForAnyValue:StringLike": {"kms:ResourceAliases": "alias/tabp-log-archive-audit*"}})
-	vault_has(vault_with(1, object.union(vault_statements[1], {"Condition": c})), "[PLAN-ORG-11] protect-log-vault が、鍵の変更を alias alias/tabp-log-archive-ops-ledger* の鍵について拒んでいません")
-}
-
-test_violation_vault_ledger_other_project_prefix if {
-	vault_has(vault_with(0, with_key(vault_statements[0], "Resource", ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::zzz-log-archive-ops-ledger-*"])), "[PLAN-ORG-11] protect-log-vault が s3:deletebucket を ledger-bucket について")
-}
-
 test_violation_vault_narrow_role_resource if {
 	vault_has(vault_with(7, with_key(vault_statements[7], "Resource", "arn:aws:iam::*:role/tabp-log-archive-audit-cfg-*")), "[PLAN-ORG-11] protect-log-vault が iam:deleterole を role について")
 	vault_has(vault_with(8, with_key(vault_statements[8], "Resource", "arn:aws:iam::*:role/tabp-log-archive-audit-cfg-batch-replication")), "[PLAN-ORG-11] protect-log-vault が iam:passrole を replication-role について")
@@ -2890,4 +2862,81 @@ test_pass_default_vpc_statement_first if {
 test_violation_default_vpc_statement_keys if {
 	baseline_raw_violations(array.concat(valid_statements, [object.remove(default_vpc_statement, ["Sid"])])) == {r_dv_keys(2)}
 	baseline_raw_violations(array.concat(valid_statements, [object.union(default_vpc_statement, {"Principal": "*"})])) == {r_dv_keys(2)}
+}
+
+# 段2: ops-migrate の記録の Bucket・鍵・配送を並べ、例外を log-archive のアカウントの role に限る（ops-ledger/ADR-0105）。
+ledger_ci_apply := "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply"
+
+pin_exception(s) := with_key(s, "Condition", with_key(s.Condition, "ArnNotLike", {"aws:PrincipalArn": pinned})) if {
+	vs := s.Condition.ArnNotLike["aws:PrincipalArn"]
+	pinned := {true: [x | some v in vs; x := {true: ledger_ci_apply, false: v}[v == "arn:aws:iam::*:role/tabp-log-archive-ci-apply"]], false: ledger_ci_apply}[is_array(vs)]
+}
+
+ledger_log_resources := [
+	"arn:aws:logs:*:*:delivery-destination:tabp-log-archive-audit*",
+	"arn:aws:logs:*:*:delivery-destination:tabp-log-archive-ops-ledger*",
+	"arn:aws:logs:*:*:delivery-source:tabp-log-archive-audit*",
+	"arn:aws:logs:*:*:delivery-source:tabp-log-archive-ops-ledger*",
+	"arn:aws:logs:*:*:delivery:*",
+	"arn:aws:logs:*:*:log-group:tabp-log-archive-audit*",
+	"arn:aws:logs:*:*:log-group:tabp-log-archive-ops-ledger*",
+]
+
+ledger_pinned := [pin_exception(s) | some s in vault_statements]
+
+ledger_statements := array.concat(
+	[
+		with_key(ledger_pinned[0], "Resource", ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::tabp-log-archive-ops-ledger-*"]),
+		with_key(ledger_pinned[1], "Condition", with_key(ledger_pinned[1].Condition, "ForAnyValue:StringLike", {"kms:ResourceAliases": ["alias/tabp-log-archive-audit*", "alias/tabp-log-archive-ops-ledger*"]})),
+		with_key(ledger_pinned[2], "Resource", ["arn:aws:kms:*:*:alias/tabp-log-archive-audit*", "arn:aws:kms:*:*:alias/tabp-log-archive-ops-ledger*"]),
+		with_key(ledger_pinned[3], "Resource", ledger_log_resources),
+	],
+	array.slice(ledger_pinned, 4, count(ledger_pinned)),
+)
+
+ledger_docs(statements) := object.union(valid_docs, {"protect-log-vault": {"Type": "SERVICE_CONTROL_POLICY", "Statement": statements}})
+
+ledger_with(i, statement) := ledger_docs([x | some j, s in ledger_statements; x := {true: statement, false: s}[i == j]])
+
+test_pass_vault_with_ledger if {
+	count([m | some m in p.deny; contains(m, "PLAN-ORG-11")]) == 0 with input as plan_with(ledger_docs(ledger_statements), valid_attachments) with data.policy_plan as pp(decl)
+}
+
+test_violation_vault_ledger_resource_missing if {
+	vault_has(ledger_with(0, with_key(ledger_statements[0], "Resource", "arn:aws:s3:::tabp-log-archive-audit-*")), "[PLAN-ORG-11] protect-log-vault が s3:putbucketpolicy を ledger-bucket について")
+	vault_has(ledger_with(2, with_key(ledger_statements[2], "Resource", "arn:aws:kms:*:*:alias/tabp-log-archive-audit*")), "[PLAN-ORG-11] protect-log-vault が kms:updatealias を ledger-alias について")
+	every kind, a in {"log-group": "logs:deleteloggroup", "delivery-source": "logs:putdeliverysource", "delivery-destination": "logs:putdeliverydestination"} {
+		rs := [r | some r in ledger_log_resources; not contains(r, sprintf(":%s:tabp-log-archive-ops-ledger", [kind]))]
+		vault_has(ledger_with(3, with_key(ledger_statements[3], "Resource", rs)), sprintf("[PLAN-ORG-11] protect-log-vault が %s を ledger-%s について", [a, kind]))
+	}
+}
+
+test_violation_vault_ledger_key_alias_missing if {
+	c := with_key(ledger_statements[1].Condition, "ForAnyValue:StringLike", {"kms:ResourceAliases": "alias/tabp-log-archive-audit*"})
+	vault_has(ledger_with(1, with_key(ledger_statements[1], "Condition", c)), "[PLAN-ORG-11] protect-log-vault が、鍵の変更を alias alias/tabp-log-archive-ops-ledger* の鍵について拒んでいません")
+}
+
+test_violation_vault_ledger_other_project_prefix if {
+	vault_has(ledger_with(0, with_key(ledger_statements[0], "Resource", ["arn:aws:s3:::tabp-log-archive-audit-*", "arn:aws:s3:::zzz-log-archive-ops-ledger-*"])), "[PLAN-ORG-11] protect-log-vault が s3:deletebucket を ledger-bucket について")
+}
+
+# 段2 の例外は log-archive のアカウントの role だけ。どのアカウントの同名の role も外す * は受けない。
+test_violation_vault_ledger_exception_any_account if {
+	vault_has(ledger_docs([x | some s in ledger_statements; x := with_key(s, "Condition", with_key(s.Condition, "ArnNotLike", {"aws:PrincipalArn": "arn:aws:iam::*:role/tabp-log-archive-ci-apply"}))]), "[PLAN-ORG-11]")
+}
+
+# 段1 は記録の前の形で、例外をアカウントで限らない。
+test_violation_vault_pinned_exception_without_ledger if {
+	vault_has(vault_with(5, pin_exception(vault_statements[5])), "[PLAN-ORG-11]")
+}
+
+# 鍵の alias と、必須の Action と、例外の主体を同じ文で見る。保管庫の鍵の文を正しく残し、記録の alias だけの別の文に
+# Batch Replication の role の例外を足しても、記録の鍵を拒んでいない。
+test_violation_vault_ledger_key_alias_in_other_statement if {
+	audit_key := with_key(ledger_statements[1], "Condition", with_key(ledger_statements[1].Condition, "ForAnyValue:StringLike", {"kms:ResourceAliases": "alias/tabp-log-archive-audit*"}))
+	ledger_key := with_key(ledger_statements[1], "Condition", {
+		"ArnNotLike": {"aws:PrincipalArn": [ledger_ci_apply, vault_batch_replication]},
+		"ForAnyValue:StringLike": {"kms:ResourceAliases": "alias/tabp-log-archive-ops-ledger*"},
+	})
+	vault_has(ledger_docs(array.concat([s | some i, s in ledger_statements; i != 1], [audit_key, ledger_key])), "[PLAN-ORG-11] protect-log-vault が、鍵の変更を alias alias/tabp-log-archive-ops-ledger* の鍵について拒んでいません")
 }

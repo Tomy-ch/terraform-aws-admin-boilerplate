@@ -22,8 +22,17 @@ locals {
   # audit-evidence の構成物の名前の先頭（`<project>-<env>-audit`）。
   vault_prefix = "${var.project}-log-archive-audit"
   # ops-migrate の記録の Bucket・鍵・配送（ops-ledger/ADR-0105）。
-  ledger_prefix   = "${var.project}-log-archive-ops-ledger"
-  vault_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::*:role/${var.project}-log-archive-ci-apply" } }
+  ledger_prefix = "${var.project}-log-archive-ops-ledger"
+  # 記録を守る段2（var.protect_ops_ledger）では、保管庫と記録の値を並べ、例外を log-archive のアカウントの role に限る。段1 では保管庫の
+  # 値を1つの文字列で置く。1つの値を配列にすると、文書の字面が変わって SCP の更新になる。
+  vault_prefixes = concat([local.vault_prefix], var.protect_ops_ledger ? [local.ledger_prefix] : [])
+  vault_stage    = var.protect_ops_ledger ? "ledger" : "vault"
+  vault_one_or_all = {
+    bucket    = { vault = "arn:aws:s3:::${local.vault_prefix}-*", ledger = [for p in local.vault_prefixes : "arn:aws:s3:::${p}-*"] }[local.vault_stage]
+    key_alias = { vault = "alias/${local.vault_prefix}*", ledger = [for p in local.vault_prefixes : "alias/${p}*"] }[local.vault_stage]
+    alias     = { vault = "arn:aws:kms:*:*:alias/${local.vault_prefix}*", ledger = [for p in local.vault_prefixes : "arn:aws:kms:*:*:alias/${p}*"] }[local.vault_stage]
+  }
+  vault_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${var.protect_ops_ledger ? aws_organizations_account.this["log-archive"].id : "*"}:role/${var.project}-log-archive-ci-apply" } }
 
   # security-tooling の構成物の名前。security-tooling の README の固定の名前と security-tooling/ADR-0201 決定1 の名前に揃える。
   organization_trail_name = "${var.project}-organization"
@@ -413,7 +422,7 @@ locals {
     }
     # 中身は audit-evidence が決める（audit-evidence/ADR-0105）。ops-migrate の記録の Bucket・鍵・配送の分は ops-ledger/ADR-0105 が決める。
     protect-log-vault = {
-      description = "log-archive の証跡の保管庫と ops-migrate の記録の Bucket・鍵・配送・alarm・role を、log-archive の CI の apply の role の外が変えることを拒む。"
+      description = var.protect_ops_ledger ? "log-archive の証跡の保管庫と ops-migrate の記録の Bucket・鍵・配送・alarm・role を、log-archive の CI の apply の role の外が変えることを拒む。" : "log-archive の証跡の保管庫の Bucket・鍵・配送・alarm・role を、log-archive の CI の apply の role の外が変えることを拒む。"
       statements = [
         {
           Sid    = "DenyVaultBucketChange"
@@ -441,7 +450,7 @@ locals {
             "s3:PutMetricsConfiguration",
             "s3:PutReplicationConfiguration",
           ]
-          Resource = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:s3:::${p}-*"]
+          Resource = local.vault_one_or_all.bucket
           # sts:AssumeRoot の root のセッションの回復（Bucket Policy の解除）は拒まない（organization-baseline/ADR-0101 決定8、PLAN-ORG-04）。
           Condition = merge(local.vault_exception, { Null = { "aws:AssumedRoot" = "true" } })
         },
@@ -450,13 +459,13 @@ locals {
           Effect    = "Deny"
           Action    = ["kms:CreateGrant", "kms:DisableKey", "kms:DisableKeyRotation", "kms:PutKeyPolicy", "kms:ScheduleKeyDeletion"]
           Resource  = "arn:aws:kms:*:*:key/*"
-          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = [for p in [local.vault_prefix, local.ledger_prefix] : "alias/${p}*"] } })
+          Condition = merge(local.vault_exception, { "ForAnyValue:StringLike" = { "kms:ResourceAliases" = local.vault_one_or_all.key_alias } })
         },
         {
           Sid       = "DenyVaultAliasChange"
           Effect    = "Deny"
           Action    = ["kms:CreateAlias", "kms:DeleteAlias", "kms:UpdateAlias"]
-          Resource  = [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:kms:*:*:alias/${p}*"]
+          Resource  = local.vault_one_or_all.alias
           Condition = local.vault_exception
         },
         {
@@ -485,10 +494,10 @@ locals {
             "logs:UpdateDeliveryConfiguration",
           ]
           Resource = concat(
-            [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-destination:${p}*"],
-            [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:delivery-source:${p}*"],
+            [for p in local.vault_prefixes : "arn:aws:logs:*:*:delivery-destination:${p}*"],
+            [for p in local.vault_prefixes : "arn:aws:logs:*:*:delivery-source:${p}*"],
             ["arn:aws:logs:*:*:delivery:*"],
-            [for p in [local.vault_prefix, local.ledger_prefix] : "arn:aws:logs:*:*:log-group:${p}*"],
+            [for p in local.vault_prefixes : "arn:aws:logs:*:*:log-group:${p}*"],
           )
           Condition = local.vault_exception
         },

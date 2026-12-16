@@ -127,6 +127,9 @@ func openApply(ctx context.Context, f applyFlags, workdir string, d deps) (apply
 	if a.m, err = decodeManifest(body); err != nil {
 		return applyContext{}, err
 	}
+	if err := checkManifestKey(a.m, f.ManifestKey, f.Env, f.ExecutionID); err != nil {
+		return applyContext{}, err
+	}
 	if err := checkManifest(a.m, f, a.s, mechanism, a.ctl.digest, d.now()); err != nil {
 		return applyContext{}, err
 	}

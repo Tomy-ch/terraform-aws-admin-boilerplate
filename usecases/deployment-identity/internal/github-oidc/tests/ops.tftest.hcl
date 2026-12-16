@@ -35,11 +35,6 @@ variables {
     "ca-central-1", "eu-central-1", "eu-north-1", "eu-west-1", "eu-west-2", "eu-west-3", "sa-east-1",
     "us-east-1", "us-east-2", "us-west-1", "us-west-2",
   ]
-  # ops-migrate の実行 ID（英小文字・数字・ハイフン。ハイフンで始まらない）に無い、STS の session の名前の文字。
-  session_name_rejects = [
-    "-*", "*A*", "*B*", "*C*", "*D*", "*E*", "*F*", "*G*", "*H*", "*I*", "*J*", "*K*", "*L*", "*M*", "*N*", "*O*", "*P*", "*Q*", "*R*",
-    "*S*", "*T*", "*U*", "*V*", "*W*", "*X*", "*Y*", "*Z*", "*+*", "*=*", "*,*", "*.*", "*@*", "*_*",
-  ]
   ledger_bucket = "arn:aws:s3:::tabp-log-archive-ops-ledger-333333333333-ap-northeast-1-an"
   ledger_key    = "arn:aws:kms:ap-northeast-1:333333333333:key/9999abcd-12ab-34cd-56ef-1234567890ab"
   target_reads = [
@@ -68,18 +63,18 @@ run "ops_roles_trust_and_attachments" {
           Effect    = "Allow"
           Principal = { Federated = aws_iam_openid_connect_provider.github.arn }
           Action    = "sts:AssumeRoleWithWebIdentity"
-          Condition = merge({
+          Condition = {
             StringEquals = {
               "token.actions.githubusercontent.com:aud"                 = "sts.amazonaws.com"
               "token.actions.githubusercontent.com:sub"                 = "repo:octo-org@123456/octo-repo@456789:environment:dev-${e}"
               "token.actions.githubusercontent.com:repository_id"       = "456789"
               "token.actions.githubusercontent.com:repository_owner_id" = "123456"
             }
-          }, { for _ in k == "ops_plan" ? [1] : [] : "StringNotLike" => { "sts:RoleSessionName" = var.session_name_rejects } })
+          }
         }]
       },
     ] }
-    error_message = "ops-migrate の role の名前・セッションの上限・信頼条件が、tabp-dev-ci-ops-{plan,apply,verify} と environment dev-ops-{plan,apply,verify} の1文（ops-plan だけ session の名前の限定を持つ）になっていません。"
+    error_message = "ops-migrate の role の名前・セッションの上限・信頼条件が、tabp-dev-ci-ops-{plan,apply,verify} と environment dev-ops-{plan,apply,verify} の1文になっていません。"
   }
 
   assert {
@@ -437,8 +432,6 @@ run "ops_policy_length" {
     break_glass_arns        = [for i in range(4) : format("arn:aws-us-gov:iam::123456789012:group/break-glass/%0128d", i)]
     log_archive_account_id  = "210987654321"
     ops_ledger_key_arn      = "arn:aws-us-gov:kms:us-isof-south-1:210987654321:key/1234abcd-12ab-34cd-56ef-1234567890ab"
-    # GitHub の owner は 39 文字、repository は 100 文字まで。改名の前の名前も信頼条件に並ぶ。
-    github = { owner = format("%039d", 1), owner_id = "12345678901", repository = format("%0100d", 2), repository_id = "12345678901", previous_repository = format("%0100d", 3) }
   }
 
   override_data {
@@ -461,11 +454,5 @@ run "ops_policy_length" {
   assert {
     condition     = alltrue([for k in ["ops_plan", "ops_apply", "ops_verify"] : length(aws_iam_role.this[k].name) <= 64 && length(aws_iam_role_policy.this[k].policy) <= 9216 && strcontains(aws_iam_role_policy.this[k].policy, var.ops_ledger_key_arn)])
     error_message = "境界の入力で、ops-migrate の role の名前が 64 文字か、inline policy が 9,216 文字（決定21 の 90%）を超えるか、記録の鍵の文がありません: ${join(", ", [for k in ["ops_plan", "ops_apply", "ops_verify"] : "${k}=${length(aws_iam_role_policy.this[k].policy)}"])}"
-  }
-
-  # 信頼 policy の既定の上限は 2,048 文字（IAM User Guide「IAM and AWS STS quotas」）。
-  assert {
-    condition     = length(aws_iam_role.this["ops_plan"].assume_role_policy) <= 2048
-    error_message = "境界の入力で、ops-plan の role の信頼 policy が 2,048 文字を超えます: ${length(aws_iam_role.this["ops_plan"].assume_role_policy)}"
   }
 }

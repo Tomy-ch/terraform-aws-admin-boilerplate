@@ -148,6 +148,13 @@ func TestOpsStageRepo(t *testing.T) {
 			require.ErrorIs(t, err, ErrStageParse)
 		})
 
+		t.Run("管理アカウントの root が段を SCP の入力に渡さなければ弾く", func(t *testing.T) {
+			t.Parallel()
+			_, err := OpsStageRepo(write(t, map[string]string{"admin": off + "module \"organization_baseline\" {}\n", LedgerEnv: ledger}))
+			require.ErrorIs(t, err, ErrStageParse)
+			assert.Contains(t, err.Error(), "protect_ops_ledger")
+		})
+
 		t.Run("段を読めなければ弾く", func(t *testing.T) {
 			t.Parallel()
 			_, err := OpsStageRepo(write(t, map[string]string{"dev": "locals {\n  ops_ledger_key_lookup = 1\n}\n" + wiring}))
@@ -280,6 +287,45 @@ func Test_registry_checkOpsStage(t *testing.T) {
 				err := c.r.checkOpsStage(c.stages)
 				require.ErrorIs(t, err, ErrStage)
 				assert.Contains(t, err.Error(), c.reason)
+			})
+		}
+	})
+}
+
+func Test_checkSCPStageWiring(t *testing.T) {
+	t.Parallel()
+
+	mod := func(arg string) string {
+		if arg == "" {
+			return "module \"organization_baseline\" {\n  project = \"x\"\n}\n"
+		}
+		return "module \"organization_baseline\" {\n  protect_ops_ledger = " + arg + "\n}\n"
+	}
+
+	t.Run("正常系", func(t *testing.T) {
+		t.Parallel()
+
+		t.Run("module が段の local を渡す", func(t *testing.T) {
+			t.Parallel()
+			require.NoError(t, checkSCPStageWiring([]byte("module \"other\" {}\n"+mod("local.ops_ledger_key_lookup")), "main.tf"))
+		})
+	})
+
+	t.Run("異常系", func(t *testing.T) {
+		t.Parallel()
+
+		for name, src := range map[string]string{
+			"引数が無い":        mod(""),
+			"リテラルを渡す":      mod("true"),
+			"別の local を渡す": mod("local.x"),
+			"var を渡す":      mod("var.ops_ledger_key_lookup"),
+			"module が無い":   "locals {}\n",
+			"module が2つ":   mod("local.ops_ledger_key_lookup") + mod("local.ops_ledger_key_lookup"),
+			"HCL として読めない":  "module \"organization_baseline\" {\n",
+		} {
+			t.Run(name+"なら弾く", func(t *testing.T) {
+				t.Parallel()
+				require.ErrorIs(t, checkSCPStageWiring([]byte(src), "main.tf"), ErrStageParse)
 			})
 		}
 	})

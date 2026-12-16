@@ -10,8 +10,17 @@
       "root": "env-log-archive",
       "bucket_policy": "module.ops_ledger.module.ledger.aws_s3_bucket_policy.this",
       "object_lock": "module.ops_ledger.module.ledger.aws_s3_bucket_object_lock_configuration.this",
+      "key_policy": "module.ops_ledger.module.ledger_key.aws_kms_key_policy.this",
       "retention_days": 365,
-      "envs": ["admin", "security", "log-archive", "dev", "stg", "prd", "sandbox"]
+      "roles": {
+        "admin": {"plan": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-plan", "apply": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-apply", "verify": "arn:aws:iam::222222222222:role/tabp-admin-ci-ops-verify"},
+        "security": {"plan": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-plan", "apply": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-apply", "verify": "arn:aws:iam::333333333333:role/tabp-security-ci-ops-verify"},
+        "log-archive": {"plan": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-plan", "apply": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-apply", "verify": "arn:aws:iam::123456789012:role/tabp-log-archive-ci-ops-verify"},
+        "dev": {"plan": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-plan", "apply": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-apply", "verify": "arn:aws:iam::444444444444:role/tabp-dev-ci-ops-verify"},
+        "stg": {"plan": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-plan", "apply": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-apply", "verify": "arn:aws:iam::555555555555:role/tabp-stg-ci-ops-verify"},
+        "prd": {"plan": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-plan", "apply": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-apply", "verify": "arn:aws:iam::666666666666:role/tabp-prd-ci-ops-verify"},
+        "sandbox": {"plan": "arn:aws:iam::777777777777:role/tabp-sandbox-ci-ops-plan", "apply": "arn:aws:iam::777777777777:role/tabp-sandbox-ci-ops-apply", "verify": "arn:aws:iam::777777777777:role/tabp-sandbox-ci-ops-verify"}
+      }
     },
     "ops_ledger_key_users": [
       {"address": "module.deployment_identity.module.github_oidc.aws_iam_role_policy.this[\"ops_plan\"]", "sid": "UseLedgerKey", "actions": ["kms:generatedatakey"], "context": "*/manifest.json"},

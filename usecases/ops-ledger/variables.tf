@@ -42,7 +42,7 @@ variable "access_log_retention_days" {
 }
 
 variable "writers" {
-  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の role の ARN の組。plan は自分の session の manifest（`<env>/<role の ID>:<session の名前>/manifest.json`。Bucket Policy の Resource の `$${aws:userid}` で限る）だけを、apply（CI の apply の role と、手元の経路の break-glass の role）は `<env>/` の下を、条件付きの書き込み（If-None-Match）で書ける。apply は、自分の env の `<env>/` の下の一覧と読み取りと、その復号も持つ（repository-wide/ADR-0606 決定12・14・16・19、ops-ledger/ADR-0102 決定3）。"
+  description = "記録を書く主体。key は記録を書く env の名前で、値はその env の ops-migrate の role の ARN の組。plan は自分の session の manifest（`<env>/<role の ID>:<session の名前>/manifest.json`。Bucket Policy の Resource の `$${aws:userid}` で限る）だけを、apply（CI の apply の role と、手元の経路の break-glass の role）は `<env>/` の下を、条件付きの書き込み（If-None-Match）で書ける。apply は、自分の env の `<env>/` の下の版の一覧（`s3:ListBucketVersions`）と版 ID を添えた読み取り（`s3:GetObjectVersion`）と、その復号も持つ（repository-wide/ADR-0606 決定12・14・16・19、ops-ledger/ADR-0102 決定3）。"
   type = map(object({
     plan  = optional(set(string), [])
     apply = optional(set(string), [])
@@ -67,7 +67,7 @@ variable "writers" {
 }
 
 variable "readers" {
-  description = "記録を読む主体。key は読める env の名前で、値はその env の記録の key `<env>/` の下を読める role の ARN（照合の role と、人の読み手）。記録の Bucket と同じアカウントの role も受ける。書き手と兼ねない（apply の書き手の読み取りは writers が与える）。"
+  description = "記録を読む主体。key は読める env の名前で、値はその env の記録の key `<env>/` の下を、版の一覧（`s3:ListBucketVersions`）と版 ID を添えた読み取り（`s3:GetObjectVersion`）だけで読める role の ARN（照合の role）。記録の Bucket と同じアカウントの role も受ける。書き手と兼ねない（apply の書き手の読み取りは writers が与える）。"
   type        = map(set(string))
   default     = {}
   nullable    = false

@@ -57,6 +57,17 @@ func validManifestKey(key, env, executionID string) bool {
 	return err == nil && want == key
 }
 
+// checkManifestKey は、manifest に記録した plan の session の AssumedRoleId と、起動の env・実行 ID から組み直した manifest の
+// key が、読んだ key と同じかを確かめます。違えば errMismatch です。
+func checkManifestKey(m manifest, key, env, executionID string) error {
+	want, err := manifestKey(env, executionID, m.PlanSession.AssumedRoleID)
+	if err != nil || want != key {
+		return xerrors.Wrap(errMismatch, "manifest の plan の session から組み直した key が、読んだ key と違います")
+	}
+
+	return nil
+}
+
 // executionPrefix は、実行 ID の下の試行の記録の接頭辞 `<env>/<実行 ID>/` です。
 func executionPrefix(env, executionID string) (string, error) {
 	if !recordEnvPattern.MatchString(env) || !executionPattern.MatchString(executionID) {

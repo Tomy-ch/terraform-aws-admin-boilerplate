@@ -87,11 +87,14 @@ module "organization_baseline" {
 
   organization_policy_attach_role_arn = module.deployment_identity.organization_policy_attach_role_arn
   bootstrap_executor_user_name        = local.bootstrap_executor_user_name
+  # 記録の Bucket を守る SCP の拡張は、記録の鍵の文と同じ段2 で当てる（ops-ledger/ADR-0105 決定4）。
+  protect_ops_ledger = local.ops_ledger_key_lookup
 }
 
 locals {
   # ops-migrate の role の段（deployment-identity/ADR-0201 決定27）。段1（false）は記録の鍵を引かず、role に鍵の文を置かない。
-  # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置く。
+  # log-archive の workload root が記録の鍵を作った後に、段2（true）にする変更で、deployment-identity が鍵を引いて鍵の文を置き、
+  # organization-baseline が SCP protect-log-vault に記録を守る分を足す。
   ops_ledger_key_lookup = false
 
   # 新しいアカウントの bootstrap の段4 の実行者（一時 IAM user の名前）。段3 で入れ、段5 の最初の変更で null に戻す（docs/setup/bootstrap.md）。

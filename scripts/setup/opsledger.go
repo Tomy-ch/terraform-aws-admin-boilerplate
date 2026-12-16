@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"slices"
 	"sort"
@@ -175,8 +176,7 @@ func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNa
 		return nil
 	}
 
-	r.check(st.Effect == "Allow" && slices.Equal(st.Action, []string{"kms:DescribeKey"}) && slices.Equal(st.Principals, want) &&
-		st.RequestAlias == n.alias, label)
+	r.check(describeStatementOK(st, want, n.alias), label)
 
 	return nil
 }
@@ -198,40 +198,22 @@ func describerRoots(ids map[string]string, la auditCaller) []string {
 	return slices.Compact(out)
 }
 
-// keyStatement は、Key Policy の文のうち、確認が見る項目。Action と Principals は辞書順に並べ、RequestAlias は
-// StringEquals の kms:RequestAlias の文字列の値（無いか文字列でなければ空）。
-type keyStatement struct {
-	Effect       string
-	Action       []string
-	Principals   []string
-	RequestAlias string
-}
-
-// keyPolicyStatement は、Key Policy の文書 policy から、Sid が sid の文を読む。無ければ nil。文書が読めないか、同じ Sid の
-// 文が2つ以上在れば errAWSResponse。
-func keyPolicyStatement(policy, sid string) (*keyStatement, error) {
+// keyPolicyStatement は、Key Policy の文書 policy から、Sid が sid の文を、項目の名前から値への組で読む。無ければ nil。文書が
+// 読めないか、同じ Sid の文が2つ以上在れば errAWSResponse。
+func keyPolicyStatement(policy, sid string) (map[string]json.RawMessage, error) {
 	var doc struct {
-		Statement []struct {
-			Sid       string          `json:"Sid"`
-			Effect    string          `json:"Effect"`
-			Action    json.RawMessage `json:"Action"`
-			Principal struct {
-				AWS json.RawMessage `json:"AWS"`
-			} `json:"Principal"`
-			Condition struct {
-				StringEquals map[string]json.RawMessage `json:"StringEquals"`
-			} `json:"Condition"`
-		} `json:"Statement"`
+		Statement []map[string]json.RawMessage `json:"Statement"`
 	}
 
 	if err := json.Unmarshal([]byte(policy), &doc); err != nil {
 		return nil, xerrors.Wrap(errAWSResponse, "kms get-key-policy: Key Policy を読めません")
 	}
 
-	var out *keyStatement
+	var out map[string]json.RawMessage
 
 	for _, s := range doc.Statement {
-		if s.Sid != sid {
+		var got string
+		if json.Unmarshal(s["Sid"], &got) != nil || got != sid {
 			continue
 		}
 
@@ -239,13 +221,52 @@ func keyPolicyStatement(policy, sid string) (*keyStatement, error) {
 			return nil, xerrors.Wrap(errAWSResponse, "kms get-key-policy: Sid "+sid+" の文が2つ以上あります")
 		}
 
-		var alias string
-		_ = json.Unmarshal(s.Condition.StringEquals["kms:RequestAlias"], &alias)
-
-		out = &keyStatement{Effect: s.Effect, Action: stringOrList(s.Action), Principals: stringOrList(s.Principal.AWS), RequestAlias: alias}
+		out = s
 	}
 
 	return out, nil
+}
+
+// describeStatementOK は、文 st が、modules/kms の CrossAccountDescribeKey が組む形そのもの（Effect が Allow、Principal が
+// AWS の roots だけ、Action が kms:DescribeKey だけ、Resource が "*"、Condition が StringEquals の kms:RequestAlias の alias
+// だけ、ほかの項目なし）かを返す。文字列と1つの値の配列は同じに読み、配列の順は問わない。
+func describeStatementOK(st map[string]json.RawMessage, roots []string, alias string) bool {
+	keys := slices.Sorted(maps.Keys(st))
+	if !slices.Equal(keys, []string{"Action", "Condition", "Effect", "Principal", "Resource", "Sid"}) {
+		return false
+	}
+
+	var effect string
+	if json.Unmarshal(st["Effect"], &effect) != nil || effect != "Allow" {
+		return false
+	}
+
+	principal, ok := onlyKey(st["Principal"], "AWS")
+	if !ok || !slices.Equal(stringOrList(principal), roots) {
+		return false
+	}
+
+	cond, ok := onlyKey(st["Condition"], "StringEquals")
+	if !ok {
+		return false
+	}
+
+	requestAlias, ok := onlyKey(cond, "kms:RequestAlias")
+
+	return ok && slices.Equal(stringOrList(st["Action"]), []string{"kms:DescribeKey"}) &&
+		slices.Equal(stringOrList(st["Resource"]), []string{"*"}) && slices.Equal(stringOrList(requestAlias), []string{alias})
+}
+
+// onlyKey は、JSON の object raw がちょうど1つの項目 key だけを持てば、その値を返す。
+func onlyKey(raw json.RawMessage, key string) (json.RawMessage, bool) {
+	var obj map[string]json.RawMessage
+	if json.Unmarshal(raw, &obj) != nil || len(obj) != 1 {
+		return nil, false
+	}
+
+	v, ok := obj[key]
+
+	return v, ok
 }
 
 // stringOrList は、IAM の policy の、文字列か文字列の配列の値を、辞書順の配列にする。どちらでもなければ nil。

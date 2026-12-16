@@ -170,6 +170,9 @@ func readAuditManifest(ctx context.Context, lg ledger, f verifyFlags) (manifest,
 	case m.Env != f.Env || m.ExecutionID != f.ExecutionID:
 		return manifest{}, nil, "", xerrors.Wrap(errMismatch, "manifest の env・実行 ID が起動の値と違います")
 	}
+	if err := checkManifestKey(m, f.ManifestKey, f.Env, f.ExecutionID); err != nil {
+		return manifest{}, nil, "", err
+	}
 
 	return m, body, version, nil
 }

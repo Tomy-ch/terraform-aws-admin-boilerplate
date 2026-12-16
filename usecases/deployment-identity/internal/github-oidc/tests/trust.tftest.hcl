@@ -197,14 +197,8 @@ run "trust_with_previous_repository" {
     github = { owner = "octo-org", owner_id = "123456", repository = "octo-repo", repository_id = "456789", previous_repository = "old-repo" }
   }
 
-  # ops-plan の session の名前の限定（StringNotLike）は tests/ops.tftest.hcl が値まで見る。ここでは StringEquals だけを比べる。
   assert {
-    condition     = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => keys(one(jsondecode(r.assume_role_policy).Statement).Condition) if k != "ops_plan" } == { for k in ["plan", "apply", "apply_identity", "unlock_identity", "unlock", "ops_apply", "ops_verify"] : k => ["StringEquals"] }
-    error_message = "ops-plan のほかの role の信頼条件が、StringEquals だけの条件になっていません。"
-  }
-
-  assert {
-    condition = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => merge(jsondecode(r.assume_role_policy), { Statement = [for s in jsondecode(r.assume_role_policy).Statement : merge(s, { Condition = { StringEquals = s.Condition.StringEquals } })] }) } == { for k, e in { plan = "plan", apply = "apply", apply_identity = "apply-identity", unlock_identity = "unlock-identity", unlock = "unlock", ops_plan = "ops-plan", ops_apply = "ops-apply", ops_verify = "ops-verify" } : k => {
+    condition = { for k, r in merge(aws_iam_role.this, { apply_identity = aws_iam_role.apply_identity }) : k => jsondecode(r.assume_role_policy) } == { for k, e in { plan = "plan", apply = "apply", apply_identity = "apply-identity", unlock_identity = "unlock-identity", unlock = "unlock", ops_plan = "ops-plan", ops_apply = "ops-apply", ops_verify = "ops-verify" } : k => {
       Version = "2012-10-17"
       Statement = [
         {

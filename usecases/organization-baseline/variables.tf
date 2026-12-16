@@ -208,3 +208,10 @@ variable "output_key_arn" {
     error_message = "output_key_arn は KMS の鍵の ARN（arn:<partition>:kms:<region>:<account>:key/<key-id>）にしてください。alias の ARN は受けません。"
   }
 }
+
+variable "protect_ops_ledger" {
+  description = "SCP protect-log-vault に、log-archive の ops-migrate の記録の Bucket・鍵・配送を守る分を足すか（ops-ledger/ADR-0105）。記録の Bucket を log-archive の workload root が作った後の段2 で true にする。false なら、証跡の保管庫だけを守る。"
+  type        = bool
+  default     = false
+  nullable    = false
+}

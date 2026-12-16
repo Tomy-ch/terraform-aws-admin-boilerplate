@@ -24,6 +24,10 @@ const (
 	// LedgerEnv は、記録の Bucket と鍵を置く env。
 	LedgerEnv      = "log-archive"
 	opsStageModule = "deployment_identity"
+	// scpStageEnv の identity root は、段を organization-baseline の SCP の記録を守る分にも渡す（ops-ledger/ADR-0105 決定4）。
+	scpStageEnv    = "admin"
+	scpStageModule = "organization_baseline"
+	scpStageInput  = "protect_ops_ledger"
 )
 
 var (
@@ -89,6 +93,9 @@ func OpsStageRepo(repo string) (map[string]bool, error) {
 		value, found, err := ParseOpsStage(src, f)
 		if err == nil {
 			err = checkOpsStageWiring(src, f, env != LedgerEnv)
+		}
+		if err == nil && env == scpStageEnv {
+			err = checkSCPStageWiring(src, f)
 		}
 		switch {
 		case err != nil:
@@ -178,4 +185,34 @@ func checkOpsStageWiring(src []byte, filename string, wired bool) error {
 		}
 	}
 	return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s %d 行目: module.%s の %s が local.%s ではありません", filename, attr.SrcRange.Start.Line, opsStageModule, OpsStageLocal, OpsStageLocal))
+}
+
+// checkSCPStageWiring は、管理アカウントの identity root の module.organization_baseline が、SCP の記録を守る分の入力に段の
+// local をそのまま渡すかを見ます。渡さなければ [ErrStageParse] です。
+func checkSCPStageWiring(src []byte, filename string) error {
+	file, diags := hclsyntax.ParseConfig(src, filename, hcl.InitialPos)
+	if diags.HasErrors() {
+		return xerrors.Wrap(ErrStageParse, diags.Error())
+	}
+	var mods []*hclsyntax.Block
+	for _, block := range file.Body.(*hclsyntax.Body).Blocks {
+		if block.Type == "module" && len(block.Labels) == 1 && block.Labels[0] == scpStageModule {
+			mods = append(mods, block)
+		}
+	}
+	if len(mods) != 1 {
+		return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s: module %q が %d 個です（1個を期待）", filename, scpStageModule, len(mods)))
+	}
+	attr, ok := mods[0].Body.Attributes[scpStageInput]
+	if !ok {
+		return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s: module.%s に %s がありません", filename, scpStageModule, scpStageInput))
+	}
+	trav, ok := attr.Expr.(*hclsyntax.ScopeTraversalExpr)
+	if ok && len(trav.Traversal) == 2 && trav.Traversal.RootName() == "local" {
+		if step, isAttr := trav.Traversal[1].(hcl.TraverseAttr); isAttr && step.Name == OpsStageLocal {
+			return nil
+		}
+	}
+
+	return xerrors.Wrap(ErrStageParse, fmt.Sprintf("%s %d 行目: module.%s の %s が local.%s ではありません", filename, attr.SrcRange.Start.Line, scpStageModule, scpStageInput, OpsStageLocal))
 }

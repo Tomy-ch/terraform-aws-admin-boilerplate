@@ -12,21 +12,26 @@ env_roots := object.get(data.policy_plan, "env_mock_roots", {})
 
 want_version := object.get(data.policy_plan, "plan_format_version", null)
 
-decl_keys := {"root", "bucket_policy", "object_lock", "retention_days", "envs"}
+decl_keys := {"root", "bucket_policy", "object_lock", "key_policy", "retention_days", "roles"}
 
 well_formed_decl if {
 	is_object(decl)
 	object.keys(decl) == decl_keys
-	every k in ["root", "bucket_policy", "object_lock"] { is_string(decl[k]) }
+	every k in ["root", "bucket_policy", "object_lock", "key_policy"] { is_string(decl[k]) }
 	is_number(decl.retention_days)
 	decl.retention_days >= 1
-	is_array(decl.envs)
-	count(decl.envs) > 0
-	every e in decl.envs {
-		is_string(e)
+	is_object(decl.roles)
+	count(decl.roles) > 0
+	every e, r in decl.roles {
 		regex.match(`^[a-z][a-z0-9-]*$`, e)
+		is_object(r)
+		object.keys(r) == {"plan", "apply", "verify"}
+		every _, a in r {
+			is_string(a)
+			regex.match(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[A-Za-z0-9+=,.@_/-]+$`, a)
+		}
 	}
-	count({e | some e in decl.envs}) == count(decl.envs)
+	count({a | some r in decl.roles; some a in r}) == 3 * count(decl.roles)
 	is_object(env_roots)
 	"plan.env_ops_ledger" in object.get(object.get(env_roots, decl.root, {}), "namespaces", [])
 	is_string(want_version)
@@ -34,7 +39,7 @@ well_formed_decl if {
 
 deny contains msg if {
 	not well_formed_decl
-	msg := "[PLAN-OPL-00] 宣言 ops_ledger・env_mock_roots・plan_format_version の形が違います（ops_ledger は root・bucket_policy・object_lock・retention_days（1以上の数）・envs（重ならない env の名前の空でない並び）だけを持ち、root が env_mock_roots に在り plan.env_ops_ledger を掛け、plan_format_version が文字列）"
+	msg := "[PLAN-OPL-00] 宣言 ops_ledger・env_mock_roots・plan_format_version の形が違います（ops_ledger は root・bucket_policy・object_lock・key_policy・retention_days（1以上の数）・roles（env から plan・apply・verify の role の重ならない完全な ARN への object）だけを持ち、root が env_mock_roots に在り plan.env_ops_ledger を掛け、plan_format_version が文字列）"
 }
 
 files := [f | some f in input; lib.root_name(f.path) == decl.root]
@@ -80,7 +85,7 @@ after(rc) := a if {
 deny contains msg if {
 	well_formed_decl
 	file
-	some address in [decl.bucket_policy, decl.object_lock]
+	some address in [decl.bucket_policy, decl.object_lock, decl.key_policy]
 	n := count(changes_of(address))
 	n != 1
 	msg := sprintf("[PLAN-OPL-00] %s: %s が %d 件です（ちょうど1件を求めます）", [file.path, address, n])
@@ -169,7 +174,7 @@ if_none_match_enforced if {
 	s.Effect == "Deny"
 	everyone(s)
 	plain(s)
-	"s3:putobject" in actions(s)
+	actions(s) == {"s3:putobject"}
 	lib.as_array(s.Resource) == [objects]
 	s.Condition == {"Null": {"s3:if-none-match": "true"}}
 }
@@ -178,7 +183,7 @@ deny contains msg if {
 	well_formed_decl
 	bucket
 	not if_none_match_enforced
-	msg := sprintf("[PLAN-OPL-02] %s: %s に、すべての主体の %s への s3:PutObject を s3:if-none-match の無い要求で拒む Deny がありません", [file.path, decl.bucket_policy, objects])
+	msg := sprintf("[PLAN-OPL-02] %s: %s に、すべての主体の %s への s3:PutObject だけを、s3:if-none-match の無い要求で拒む Deny がありません", [file.path, decl.bucket_policy, objects])
 }
 
 # 03: object と版の削除を、主体と条件の例外なく拒む。
@@ -187,7 +192,7 @@ deletion_denied if {
 	s.Effect == "Deny"
 	everyone(s)
 	plain(s)
-	{"s3:deleteobject", "s3:deleteobjectversion"} - actions(s) == set()
+	actions(s) == {"s3:deleteobject", "s3:deleteobjectversion"}
 	lib.as_array(s.Resource) == [objects]
 	not "Condition" in object.keys(s)
 }
@@ -196,53 +201,138 @@ deny contains msg if {
 	well_formed_decl
 	bucket
 	not deletion_denied
-	msg := sprintf("[PLAN-OPL-03] %s: %s に、すべての主体の %s の s3:DeleteObject と s3:DeleteObjectVersion を条件なしで拒む Deny がありません", [file.path, decl.bucket_policy, objects])
+	msg := sprintf("[PLAN-OPL-03] %s: %s に、すべての主体の %s の s3:DeleteObject と s3:DeleteObjectVersion だけを条件なしで拒む Deny がありません", [file.path, decl.bucket_policy, objects])
 }
 
-# 04: plan の role の書き込みの Allow は、その env の plan の role だけを名指し、自分の session の manifest（aws:userid は
-# `<role の ID>:<session の名前>`、session の名前は実行 ID）だけを許す（ops-ledger/ADR-0102 決定3、deployment-identity/ADR-0201 決定27）。
-plan_role_env(a) := m[1] if {
-	is_string(a)
-	m := regex.find_all_string_submatch_n(`^arn:aws[a-z-]*:iam::[0-9]{12}:role/[a-z0-9]+-([a-z][a-z0-9-]*)-ci-ops-plan$`, a, 1)[0]
+# 04: Allow は、宣言の role の完全な ARN を名指す次の形だけ（ops-ledger/ADR-0102 決定3、deployment-identity/ADR-0201 決定27）。
+# plan の書き込みは自分の session の manifest（aws:userid は `<role の ID>:<session の名前>`）だけ、apply の書き込みは env の接頭辞の下、
+# 一覧と読み取りは apply と verify の role に版の一覧と版 ID を添えた読み取りだけ。Principal が "*" の文も、この形のどれかでなければ落とす。
+principals(s) := {a | some a in lib.as_array(s.Principal.AWS)} if {
+	is_object(s.Principal)
+	object.keys(s.Principal) == {"AWS"}
 }
 
-principals(s) := [a | some a in lib.as_array(object.get(object.get(s, "Principal", {}), "AWS", []))] if is_object(s.Principal)
+shape_keys(s, keys) if object.keys(s) - {"Sid"} == keys
 
-principals(s) := [s.Principal] if not is_object(s.Principal)
-
-plan_allows := [s |
-	some s in statements
-	s.Effect == "Allow"
-	some a in principals(s)
-	plan_role_env(a)
-]
-
-own_manifest_allow(s, e) if {
-	plain(s)
-	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource"}
-	every a in principals(s) { plan_role_env(a) == e }
+allow_shape(s, "plan-write", e) if {
+	shape_keys(s, {"Effect", "Principal", "Action", "Resource"})
+	principals(s) == {decl.roles[e].plan}
 	lib.as_array(s.Action) == ["s3:PutObject"]
 	s.Resource == sprintf("%s/%s/${aws:userid}/manifest.json", [bucket, e])
 }
 
+allow_shape(s, "apply-write", e) if {
+	shape_keys(s, {"Effect", "Principal", "Action", "Resource"})
+	principals(s) == {decl.roles[e].apply}
+	lib.as_array(s.Action) == ["s3:PutObject"]
+	s.Resource == sprintf("%s/%s/*", [bucket, e])
+}
+
+allow_shape(s, "list", e) if {
+	shape_keys(s, {"Effect", "Principal", "Action", "Resource", "Condition"})
+	principals(s) == {decl.roles[e].apply, decl.roles[e].verify}
+	lib.as_array(s.Action) == ["s3:ListBucketVersions"]
+	s.Resource == bucket
+	s.Condition == {"StringLike": {"s3:prefix": [sprintf("%s/*", [e])]}}
+}
+
+allow_shape(s, "read", e) if {
+	shape_keys(s, {"Effect", "Principal", "Action", "Resource"})
+	principals(s) == {decl.roles[e].apply, decl.roles[e].verify}
+	lib.as_array(s.Action) == ["s3:GetObjectVersion"]
+	s.Resource == sprintf("%s/%s/*", [bucket, e])
+}
+
+allows := [s | some s in statements; s.Effect != "Deny"]
+
 deny contains msg if {
 	well_formed_decl
 	bucket
-	some s in plan_allows
-	not plan_allow_ok(s)
-	msg := sprintf("[PLAN-OPL-04] %s: plan の role を名指す Allow %v が、1つの env の plan の role だけに、記録の Bucket の <env>/${aws:userid}/manifest.json への s3:PutObject だけを許す文ではありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
+	some s in allows
+	not any_shape(s)
+	msg := sprintf("[PLAN-OPL-04] %s: Allow %v が、宣言の env の role の、plan の manifest の書き込み・apply の書き込み・apply と verify の版の一覧と版 ID の読み取りのどの形でもありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
 }
 
-plan_allow_ok(s) if {
-	some e in decl.envs
-	own_manifest_allow(s, e)
+any_shape(s) if {
+	some e, _ in decl.roles
+	some kind in {"plan-write", "apply-write", "list", "read"}
+	allow_shape(s, kind, e)
 }
 
 deny contains msg if {
 	well_formed_decl
 	bucket
-	some e in decl.envs
-	n := count([s | some s in plan_allows; own_manifest_allow(s, e)])
+	some e, _ in decl.roles
+	some kind in {"plan-write", "apply-write", "list", "read"}
+	n := count([s | some s in allows; allow_shape(s, kind, e)])
 	n != 1
-	msg := sprintf("[PLAN-OPL-04] %s: env %s の plan の role の manifest の書き込みの Allow が %d 件です（ちょうど1件を求めます）", [file.path, e, n])
+	msg := sprintf("[PLAN-OPL-04] %s: env %s の %s の Allow が %d 件です（ちょうど1件を求めます）", [file.path, e, kind, n])
+}
+
+# 05: 記録の鍵の Key Policy の、宣言の role を名指す文は、1つの env の role だけを名指し、S3 を経て、その env の接頭辞の下の object
+# の暗号化コンテキストだけで、role の役割の操作（plan は生成、apply は生成と復号、verify は復号）だけを許す（ops-ledger/ADR-0201 決定2）。
+key_document := d if {
+	some rc in changes_of(decl.key_policy)
+	p := object.get(after(rc), "policy", null)
+	is_string(p)
+	d := json.unmarshal(p)
+	is_object(d)
+}
+
+deny contains msg if {
+	well_formed_decl
+	file
+	count(changes_of(decl.key_policy)) == 1
+	not key_document
+	msg := sprintf("[PLAN-OPL-00] %s: %s の文書が plan で決まらないか、JSON の object として読めません", [file.path, decl.key_policy])
+}
+
+key_statements := lib.as_array(object.get(key_document, "Statement", []))
+
+role_of(a) := [e, kind] if {
+	some e, r in decl.roles
+	some kind, x in r
+	x == a
+}
+
+role_actions := {"plan": {"kms:generatedatakey"}, "apply": {"kms:decrypt", "kms:generatedatakey"}, "verify": {"kms:decrypt"}}
+
+key_contexts(s) := [v |
+	some _, kv in object.get(s, "Condition", {})
+	some k, vs in kv
+	lower(k) == "kms:encryptioncontext:aws:s3:arn"
+	some v in lib.as_array(vs)
+]
+
+key_statement_ok(s) if {
+	s.Effect == "Allow"
+	ps := principals(s)
+	envs := {role_of(a)[0] | some a in ps}
+	count(envs) == 1
+	every a in ps { role_of(a) }
+	some e in envs
+	every a in ps { actions(s) - role_actions[role_of(a)[1]] == set() }
+	startswith(object.get(object.get(s.Condition, "StringEquals", {}), "kms:ViaService", ""), "s3.")
+	count(key_contexts(s)) > 0
+	every v in key_contexts(s) { v == sprintf("%s/%s/*", [bucket, e]) }
+}
+
+deny contains msg if {
+	well_formed_decl
+	bucket
+	some s in key_statements
+	s.Effect == "Allow"
+	some a in principals(s)
+	role_of(a)
+	not key_statement_ok(s)
+	msg := sprintf("[PLAN-OPL-05] %s: Key Policy の文 %v が、1つの env の宣言の role に、S3 を経たその env の接頭辞の下の役割の暗号操作だけを許す形ではありません", [file.path, object.get(s, "Sid", "(Sid なし)")])
+}
+
+deny contains msg if {
+	well_formed_decl
+	bucket
+	some _, r in decl.roles
+	some a in r
+	count([s | some s in key_statements; a in principals(s)]) == 0
+	msg := sprintf("[PLAN-OPL-05] %s: Key Policy が宣言の role %s を名指しません", [file.path, a])
 }

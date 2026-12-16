@@ -772,12 +772,13 @@ enable_region_shape if {
 }
 
 # 証跡の保管庫と ops-migrate の記録を守る SCP（audit-evidence/ADR-0105、ops-ledger/ADR-0105）。Action ごとに、拒む Resource の種類を持つ。
-# project の token は例外の role の名前から読み、Resource と alias の pattern を同じ token で組む。
+# project の token は例外の role の名前から読み、Resource と alias の pattern を同じ token で組む。記録を守る分は段2 だけに在り
+# （ops-ledger/ADR-0105 決定4）、段1 は保管庫だけを守る形、段2 は記録を並べて例外を log-archive のアカウントの role に限る形を求める。
 vault_exception_projects contains project if {
 	some s in statements("protect-log-vault")
 	some v in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ArnNotLike", {}), "aws:PrincipalArn", []))
-	m := regex.find_all_string_submatch_n(`^arn:aws:iam::\*:role/([a-z0-9]+)-log-archive-ci-apply$`, v, 1)
-	project := m[0][1]
+	m := regex.find_all_string_submatch_n(`^arn:aws:iam::(\*|[0-9]{12}):role/([a-z0-9]+)-log-archive-ci-apply$`, v, 1)
+	project := m[0][2]
 }
 
 vault_project := project if {
@@ -828,9 +829,24 @@ vault_base_kind(kind) := base if {
 vault_base_kind(kind) := kind if not kind in {k | some k in vault_ledger_kinds}
 
 # 鍵は alias の条件で名指す（audit-evidence/ADR-0105 決定4）。保管庫と記録の両方の alias を、鍵の拒否の条件に求める。
-vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger"}}
+vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger"}} if vault_ledger_stage
 
-vault_ci_apply := sprintf("arn:aws:iam::*:role/%s-log-archive-ci-apply", [vault_project])
+vault_key_aliases := {sprintf("alias/%s-log-archive-audit*", [vault_project])} if not vault_ledger_stage
+
+# 記録の値を1つでも名指す文があれば段2 と読む。
+vault_ledger_stage if {
+	some s in statements("protect-log-vault")
+	some r in array.concat(
+		[r | some r in lib.as_array(object.get(s, "Resource", []))],
+		[v | some v in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ForAnyValue:StringLike", {}), "kms:ResourceAliases", []))],
+	)
+	is_string(r)
+	contains(r, sprintf("%s-log-archive-ops-ledger", [vault_project]))
+}
+
+vault_ci_apply := sprintf("arn:aws:iam::%s:role/%s-log-archive-ci-apply", [log_archive_account_id, vault_project]) if vault_ledger_stage
+
+vault_ci_apply := sprintf("arn:aws:iam::*:role/%s-log-archive-ci-apply", [vault_project]) if not vault_ledger_stage
 
 # 受けの Bucket（Config と GuardDuty）ごとの Batch Replication の role（audit-evidence/ADR-0106 決定8）。
 vault_batch_replications := {sprintf("arn:aws:iam::*:role/%s-log-archive-audit-%s-batch-replication", [vault_project, k]) | some k in {"cfg", "gd"}}
@@ -934,7 +950,9 @@ vault_denied contains [a, kind] if {
 	some a in lib.lower_all(object.get(s, "Action", []))
 }
 
-vault_required := vault_audit_required | {[pair[0], vault_ledger_kinds[pair[1]]] | some pair in vault_audit_required; vault_ledger_kinds[pair[1]]}
+vault_required := vault_audit_required | {[pair[0], vault_ledger_kinds[pair[1]]] | some pair in vault_audit_required; vault_ledger_kinds[pair[1]]} if vault_ledger_stage
+
+vault_required := vault_audit_required if not vault_ledger_stage
 
 deny contains msg if {
 	content("protect-log-vault")
@@ -976,6 +994,11 @@ vault_key_denied_aliases contains v if {
 	every pair in vault_required {
 		vault_key_action_in(pair[0], pair[1], s)
 	}
+	exceptions := lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ArnNotLike", {}), "aws:PrincipalArn", []))
+	count(exceptions) > 0
+	every v in exceptions {
+		v in vault_exceptions("key")
+	}
 	some v in lib.as_array(object.get(object.get(object.get(s, "Condition", {}), "ForAnyValue:StringLike", {}), "kms:ResourceAliases", []))
 }
 
@@ -997,7 +1020,7 @@ vault_condition_shape("StringEquals", keys) if {
 	lib.as_array(keys["aws:PrincipalAccount"]) == [log_archive_account_id]
 }
 
-vault_exception_shape(v) if regex.match(`^arn:aws:iam::\*:role/[a-z0-9]+-log-archive-ci-apply$`, v)
+vault_exception_shape(v) if v == vault_ci_apply
 
 vault_exception_shape(v) if v in vault_batch_replications
 

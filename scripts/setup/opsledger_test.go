@@ -275,6 +275,11 @@ func Test_checkOpsLedgerDescribers(t *testing.T) {
 			return s
 		}(),
 		"alias の条件が無い": func() map[string]any { s := oplDescriber(roots); delete(s, "Condition"); return s }(),
+		"条件に aws:PrincipalAccount を足す": func() map[string]any {
+			s := oplDescriber(roots)
+			s["Condition"] = map[string]any{"StringEquals": map[string]any{"kms:RequestAlias": oplAlias, "aws:PrincipalAccount": auditAdmin}}
+			return s
+		}(),
 	}
 	for name, st := range bad {
 		t.Run(name+"なら NG", func(t *testing.T) {
@@ -324,12 +329,12 @@ func Test_describerRoots(t *testing.T) {
 func Test_keyPolicyStatement(t *testing.T) {
 	t.Parallel()
 
-	t.Run("Sid の文の Effect・Action・Principal・RequestAlias を読む", func(t *testing.T) {
+	t.Run("Sid の文の項目をそのまま読む", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := keyPolicyStatement(`{"Statement":[{"Sid":"A","Effect":"Allow"},{"Sid":"S","Effect":"Allow","Action":"kms:DescribeKey","Principal":{"AWS":["b","a"]},"Condition":{"StringEquals":{"kms:RequestAlias":"alias/x"}}}]}`, "S")
+		got, err := keyPolicyStatement(`{"Statement":[{"Sid":"A","Effect":"Allow"},{"Sid":"S","Effect":"Allow","Action":"kms:DescribeKey"}]}`, "S")
 		require.NoError(t, err)
-		assert.Equal(t, &keyStatement{Effect: "Allow", Action: []string{"kms:DescribeKey"}, Principals: []string{"a", "b"}, RequestAlias: "alias/x"}, got)
+		assert.Equal(t, map[string]json.RawMessage{"Sid": json.RawMessage(`"S"`), "Effect": json.RawMessage(`"Allow"`), "Action": json.RawMessage(`"kms:DescribeKey"`)}, got)
 	})
 
 	t.Run("文が無ければ nil", func(t *testing.T) {
@@ -353,14 +358,84 @@ func Test_keyPolicyStatement(t *testing.T) {
 		_, err := keyPolicyStatement(`not json`, "S")
 		require.ErrorIs(t, err, errAWSResponse)
 	})
+}
 
-	t.Run("RequestAlias が文字列でなければ空", func(t *testing.T) {
+func Test_describeStatementOK(t *testing.T) {
+	t.Parallel()
+
+	roots := []string{"arn:aws:iam::111111111111:root", "arn:aws:iam::222222222222:root"}
+	raw := func(t *testing.T, st map[string]any) map[string]json.RawMessage {
+		t.Helper()
+
+		b, err := json.Marshal(map[string]any{"Statement": []any{st}})
+		require.NoError(t, err)
+		got, err := keyPolicyStatement(string(b), opsLedgerDescribeSid)
+		require.NoError(t, err)
+
+		return got
+	}
+
+	t.Run("CrossAccountDescribeKey の形そのものなら真（配列の順と、1つの値の配列は問わない）", func(t *testing.T) {
 		t.Parallel()
 
-		got, err := keyPolicyStatement(`{"Statement":[{"Sid":"S","Condition":{"StringEquals":{"kms:RequestAlias":["alias/x"]}}}]}`, "S")
-		require.NoError(t, err)
-		assert.Empty(t, got.RequestAlias)
+		st := oplDescriber([]string{roots[1], roots[0]})
+		st["Action"] = []string{"kms:DescribeKey"}
+		st["Condition"] = map[string]any{"StringEquals": map[string]any{"kms:RequestAlias": []string{oplAlias}}}
+		assert.True(t, describeStatementOK(raw(t, st), roots, oplAlias))
 	})
+
+	edit := func(f func(map[string]any)) map[string]any {
+		st := oplDescriber(roots)
+		f(st)
+
+		return st
+	}
+	for name, st := range map[string]map[string]any{
+		"StringEquals に aws:PrincipalAccount を足す": edit(func(s map[string]any) {
+			s["Condition"] = map[string]any{"StringEquals": map[string]any{"kms:RequestAlias": oplAlias, "aws:PrincipalAccount": "111111111111"}}
+		}),
+		"別の演算子の条件を足す": edit(func(s map[string]any) {
+			s["Condition"] = map[string]any{"StringEquals": map[string]any{"kms:RequestAlias": oplAlias}, "Bool": map[string]any{"aws:SecureTransport": "true"}}
+		}),
+		"Resource が鍵の ARN":    edit(func(s map[string]any) { s["Resource"] = "arn:aws:kms:ap-northeast-1:111111111111:key/x" }),
+		"Resource が無い":        edit(func(s map[string]any) { delete(s, "Resource") }),
+		"NotAction を足す":       edit(func(s map[string]any) { s["NotAction"] = "kms:Decrypt" }),
+		"Principal に Service": edit(func(s map[string]any) { s["Principal"] = map[string]any{"AWS": roots, "Service": "kms.amazonaws.com"} }),
+		"Principal が *":       edit(func(s map[string]any) { s["Principal"] = "*" }),
+		"Effect が Deny":       edit(func(s map[string]any) { s["Effect"] = "Deny" }),
+		"Action が広い":          edit(func(s map[string]any) { s["Action"] = []string{"kms:DescribeKey", "kms:Decrypt"} }),
+		"alias が別": edit(func(s map[string]any) {
+			s["Condition"] = map[string]any{"StringEquals": map[string]any{"kms:RequestAlias": "alias/x"}}
+		}),
+		"root が足りない": oplDescriber(roots[0]),
+	} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			assert.False(t, describeStatementOK(raw(t, st), roots, oplAlias))
+		})
+	}
+}
+
+func Test_onlyKey(t *testing.T) {
+	t.Parallel()
+
+	t.Run("項目が1つで名前が合えば値を返す", func(t *testing.T) {
+		t.Parallel()
+
+		got, ok := onlyKey(json.RawMessage(`{"a":1}`), "a")
+		assert.True(t, ok)
+		assert.Equal(t, json.RawMessage(`1`), got)
+	})
+
+	for name, raw := range map[string]string{"項目が2つ": `{"a":1,"b":2}`, "名前が違う": `{"b":1}`, "object でない": `"a"`, "空": `{}`} {
+		t.Run(name+"なら偽", func(t *testing.T) {
+			t.Parallel()
+
+			_, ok := onlyKey(json.RawMessage(raw), "a")
+			assert.False(t, ok)
+		})
+	}
 }
 
 func Test_stringOrList(t *testing.T) {

@@ -913,6 +913,20 @@ func Test_readAuditManifest(t *testing.T) {
 		_, _, _, err = readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, verifyFlagsOf(w))
 		require.ErrorIs(t, err, errMismatch)
 	})
+
+	t.Run("manifest の plan の session の role の ID が key と違えば errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		w.plan(t)
+		m := w.manifest(t)
+		m.PlanSession.AssumedRoleID = "AROAOTHER:" + testExecution
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		_, _, _, err = readAuditManifest(context.Background(), ledger{api: w.ledger, bucket: testBucket}, verifyFlagsOf(w))
+		require.ErrorIs(t, err, errMismatch)
+	})
 }
 
 func Test_collectEvents(t *testing.T) {

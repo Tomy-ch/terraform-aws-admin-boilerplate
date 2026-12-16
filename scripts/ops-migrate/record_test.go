@@ -153,6 +153,33 @@ func Test_validManifestKey(t *testing.T) {
 	}
 }
 
+func Test_checkManifestKey(t *testing.T) {
+	t.Parallel()
+
+	key := "sandbox/AROAEXAMPLE1:e-1/manifest.json"
+	for name, c := range map[string]struct {
+		assumed string
+		ok      bool
+	}{
+		"manifest の AssumedRoleId から組み直した key と同じ": {"AROAEXAMPLE1:e-1", true},
+		"別の role の ID":               {"AROAEXAMPLE2:e-1", false},
+		"別の実行 ID の session":          {"AROAEXAMPLE1:e-2", false},
+		"AssumedRoleId の無い manifest": {"", false},
+		"AssumedRoleId の形でない":        {"AIDAEXAMPLE1:e-1", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			err := checkManifestKey(manifest{PlanSession: planSessionRecord{AssumedRoleID: c.assumed}}, key, "sandbox", "e-1")
+			if c.ok {
+				require.NoError(t, err)
+			} else {
+				require.ErrorIs(t, err, errMismatch)
+			}
+		})
+	}
+}
+
 func Test_executionPrefix(t *testing.T) {
 	t.Parallel()
 

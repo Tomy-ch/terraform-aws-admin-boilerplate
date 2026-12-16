@@ -1212,6 +1212,20 @@ func Test_openApply(t *testing.T) {
 		require.ErrorIs(t, err, errNotApproved)
 		assert.Zero(t, w.ledger.gets)
 	})
+
+	t.Run("manifest の plan の session の role の ID が key と違えば、digest が合っても errMismatch", func(t *testing.T) {
+		t.Parallel()
+
+		w := newWorld(t)
+		_, version := w.plan(t)
+		m := w.manifest(t)
+		m.PlanSession.AssumedRoleID = "AROAOTHER:" + testExecution
+		body, err := encodeManifest(m)
+		require.NoError(t, err)
+		w.ledger.objects[0].body = body
+		_, err = openApply(context.Background(), w.applyFlags(digestOf(body), version), w.dir, w.deps())
+		require.ErrorIs(t, err, errMismatch)
+	})
 }
 
 func Test_claimAttempt(t *testing.T) {

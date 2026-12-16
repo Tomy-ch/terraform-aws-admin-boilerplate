@@ -231,8 +231,9 @@ func Test_runPlan(t *testing.T) {
 		assert.Equal(t, "2026-12-15T00:00:00Z", m.Created)
 		assert.Equal(t, "2026-12-16T00:00:00Z", m.Expires)
 		assert.Equal(t, planSessionRecord{
-			SessionARN:  "arn:aws:sts::" + testAccount + ":assumed-role/proj-sandbox-ci-ops-plan/e-1",
-			AccessKeyID: "AK-proj-sandbox-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
+			SessionARN:    "arn:aws:sts::" + testAccount + ":assumed-role/proj-sandbox-ci-ops-plan/e-1",
+			AssumedRoleID: "AROAPROJSANDBOXCIOPSPLAN:e-1",
+			AccessKeyID:   "AK-proj-sandbox-ci-ops-plan", Started: "2026-12-15T00:00:00Z", CredentialExpiry: "2026-12-15T01:00:00Z",
 		}, m.PlanSession)
 		assert.NotContains(t, string(body), "secret", "資格情報を含めない")
 		assert.Equal(t, []string{testManifestKey}, w.ledger.keys())

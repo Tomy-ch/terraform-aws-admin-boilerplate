@@ -141,8 +141,8 @@ locals {
   readers_of = { for e in setunion(keys(var.readers), [for e, w in var.writers : e if length(w.apply) > 0]) : e => sort(setunion(lookup(var.readers, e, []), try(var.writers[e].apply, []))) }
 
   reader_statements = flatten([for e in sort(keys(local.readers_of)) : [
-    { Sid = "AllowList${join("", [for w in split("-", e) : title(w)])}", Effect = "Allow", Principal = { AWS = local.readers_of[e] }, Action = ["s3:ListBucket", "s3:ListBucketVersions"], Resource = local.bucket_arn, Condition = { StringLike = { "s3:prefix" = ["${e}/*"] } } },
-    { Sid = "AllowRead${join("", [for w in split("-", e) : title(w)])}", Effect = "Allow", Principal = { AWS = local.readers_of[e] }, Action = ["s3:GetObject", "s3:GetObjectVersion"], Resource = "${local.bucket_arn}/${e}/*" },
+    { Sid = "AllowList${join("", [for w in split("-", e) : title(w)])}", Effect = "Allow", Principal = { AWS = local.readers_of[e] }, Action = "s3:ListBucketVersions", Resource = local.bucket_arn, Condition = { StringLike = { "s3:prefix" = ["${e}/*"] } } },
+    { Sid = "AllowRead${join("", [for w in split("-", e) : title(w)])}", Effect = "Allow", Principal = { AWS = local.readers_of[e] }, Action = "s3:GetObjectVersion", Resource = "${local.bucket_arn}/${e}/*" },
   ]])
 }
 

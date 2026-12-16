@@ -21,9 +21,9 @@ object_lock(retention) := {
 
 ok_lock := object_lock({"mode": "COMPLIANCE", "days": d.retention_days, "years": null})
 
-bucket_policy(statements) := {
-	"address": d.bucket_policy,
-	"type": "aws_s3_bucket_policy",
+policy_doc(address, type, statements) := {
+	"address": address,
+	"type": type,
 	"change": {"actions": ["create"], "after": {"policy": json.marshal({"Version": "2012-10-17", "Statement": statements})}, "after_unknown": {}},
 }
 
@@ -31,23 +31,36 @@ if_none_match := {"Sid": "DenyUnconditionalPut", "Effect": "Deny", "Principal": 
 
 deletion := {"Sid": "DenyObjectDeletion", "Effect": "Deny", "Principal": "*", "Action": ["s3:DeleteObject", "s3:DeleteObjectVersion"], "Resource": objects}
 
-plan_role(e) := sprintf("arn:aws:iam::111111111111:role/tabp-%s-ci-ops-plan", [e])
+role(e, kind) := d.roles[e][kind]
 
-plan_allow(e) := {
-	"Sid": sprintf("AllowPlanWrite%s", [e]),
+plan_allow(e) := {"Sid": sprintf("AllowPlanWrite%s", [e]), "Effect": "Allow", "Principal": {"AWS": [role(e, "plan")]}, "Action": "s3:PutObject", "Resource": sprintf("%s/%s/${aws:userid}/manifest.json", [bucket, e])}
+
+apply_allow(e) := {"Sid": sprintf("AllowApplyWrite%s", [e]), "Effect": "Allow", "Principal": {"AWS": [role(e, "apply")]}, "Action": "s3:PutObject", "Resource": sprintf("%s/%s/*", [bucket, e])}
+
+list_allow(e) := {"Sid": sprintf("AllowList%s", [e]), "Effect": "Allow", "Principal": {"AWS": sort([role(e, "apply"), role(e, "verify")])}, "Action": "s3:ListBucketVersions", "Resource": bucket, "Condition": {"StringLike": {"s3:prefix": [sprintf("%s/*", [e])]}}}
+
+read_allow(e) := {"Sid": sprintf("AllowRead%s", [e]), "Effect": "Allow", "Principal": {"AWS": sort([role(e, "apply"), role(e, "verify")])}, "Action": "s3:GetObjectVersion", "Resource": sprintf("%s/%s/*", [bucket, e])}
+
+ok_statements := array.concat([if_none_match, deletion], [s | some e, _ in d.roles; some s in [plan_allow(e), apply_allow(e), list_allow(e), read_allow(e)]])
+
+key_statement(e, kind, actions) := {
+	"Sid": sprintf("K%s%s", [e, kind]),
 	"Effect": "Allow",
-	"Principal": {"AWS": [plan_role(e)]},
-	"Action": "s3:PutObject",
-	"Resource": sprintf("%s/%s/${aws:userid}/manifest.json", [bucket, e]),
+	"Principal": {"AWS": [role(e, kind)]},
+	"Action": actions,
+	"Resource": "*",
+	"Condition": {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("%s/%s/*", [bucket, e])]}},
 }
 
-apply_allow(e) := {"Sid": sprintf("AllowApplyWrite%s", [e]), "Effect": "Allow", "Principal": {"AWS": [sprintf("arn:aws:iam::111111111111:role/tabp-%s-ci-ops-apply", [e])]}, "Action": "s3:PutObject", "Resource": sprintf("%s/%s/*", [bucket, e])}
+ok_key := [s | some e, _ in d.roles; some s in [
+	key_statement(e, "plan", ["kms:GenerateDataKey"]),
+	key_statement(e, "apply", ["kms:Decrypt", "kms:GenerateDataKey"]),
+	key_statement(e, "verify", "kms:Decrypt"),
+]]
 
-ok_statements := array.concat([if_none_match, deletion], array.concat([plan_allow(e) | some e in d.envs], [apply_allow(e) | some e in d.envs]))
+inputs(statements, key) := [file(d.root, [ok_lock, policy_doc(d.bucket_policy, "aws_s3_bucket_policy", statements), policy_doc(d.key_policy, "aws_kms_key_policy", key)])]
 
-with_statements(statements) := [file(d.root, [ok_lock, bucket_policy(statements)])]
-
-ok := with_statements(ok_statements)
+ok := inputs(ok_statements, ok_key)
 
 replace_sid(sid, s) := [x |
 	some y in ok_statements
@@ -56,13 +69,20 @@ replace_sid(sid, s) := [x |
 
 without_sid(sid) := [s | some s in ok_statements; s.Sid != sid]
 
+# object.union は入れ子を混ぜるので、置き換えはこれで行う。
+with_key(o, k, v) := object.union(object.remove(o, [k]), {k: v})
+
+replace_key(sid, s) := [x |
+	some y in ok_key
+	x := object.get({sid: s}, y.Sid, y)
+]
+
 test_pass_declared_ledger if {
 	count(p.deny) == 0 with input as ok
 }
 
 test_violation_root_missing if {
-	msgs := p.deny with input as fixture.plan([ok_lock])
-	fixture.has(sprintf("[PLAN-OPL-00] 入力に root %s の plan が 0 件", [d.root]), msgs)
+	fixture.has(sprintf("[PLAN-OPL-00] 入力に root %s の plan が 0 件", [d.root]), p.deny) with input as fixture.plan([ok_lock])
 }
 
 test_violation_root_twice if {
@@ -71,9 +91,11 @@ test_violation_root_twice if {
 
 test_violation_decl_shape if {
 	every decl in [
-		object.remove(d, ["envs"]),
-		object.union(d, {"envs": []}),
-		object.union(d, {"envs": ["dev", "dev"]}),
+		object.remove(d, ["roles"]),
+		with_key(d, "roles", {}),
+		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "apply")}}),
+		with_key(d, "roles", {"dev": {"plan": "x", "apply": role("dev", "apply"), "verify": role("dev", "verify")}}),
+		with_key(d, "roles", {"dev": {"plan": role("dev", "plan"), "apply": role("dev", "plan"), "verify": role("dev", "verify")}}),
 		object.union(d, {"retention_days": "365"}),
 		object.union(d, {"root": "env-security-identity-x"}),
 		object.union(d, {"extra": 1}),
@@ -85,11 +107,12 @@ test_violation_decl_shape if {
 test_violation_resources_missing if {
 	msgs := p.deny with input as [file(d.root, [ok_lock])]
 	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: %s が 0 件", [d.root, d.bucket_policy]), msgs)
+	fixture.has(sprintf("[PLAN-OPL-00] tmp/tf-policy/run/env/inputs/%s.json: %s が 0 件", [d.root, d.key_policy]), msgs)
 }
 
 test_violation_policy_unknown if {
 	unknown := {"address": d.bucket_policy, "type": "aws_s3_bucket_policy", "change": {"actions": ["create"], "after": {}, "after_unknown": {"policy": true}}}
-	fixture.has("[PLAN-OPL-00]", p.deny) with input as [file(d.root, [ok_lock, unknown])]
+	fixture.has("[PLAN-OPL-00]", p.deny) with input as [file(d.root, [ok_lock, unknown, policy_doc(d.key_policy, "aws_kms_key_policy", ok_key)])]
 }
 
 test_violation_retention_not_compliance if {
@@ -99,7 +122,7 @@ test_violation_retention_not_compliance if {
 		{"mode": "COMPLIANCE", "days": null, "years": 1},
 		{"mode": "COMPLIANCE"},
 	] {
-		fixture.has("[PLAN-OPL-01]", p.deny) with input as [file(d.root, [object_lock(r), bucket_policy(ok_statements)])]
+		fixture.has("[PLAN-OPL-01]", p.deny) with input as [file(d.root, [object_lock(r), policy_doc(d.bucket_policy, "aws_s3_bucket_policy", ok_statements), policy_doc(d.key_policy, "aws_kms_key_policy", ok_key)])]
 	}
 }
 
@@ -107,11 +130,11 @@ test_violation_if_none_match_not_enforced if {
 	every statements in [
 		without_sid("DenyUnconditionalPut"),
 		replace_sid("DenyUnconditionalPut", object.union(if_none_match, {"Condition": {"Null": {"s3:if-match": "true"}}})),
-		replace_sid("DenyUnconditionalPut", object.union(if_none_match, {"Principal": {"AWS": plan_role("dev")}})),
+		replace_sid("DenyUnconditionalPut", object.union(if_none_match, {"Principal": {"AWS": role("dev", "plan")}})),
 		replace_sid("DenyUnconditionalPut", object.union(if_none_match, {"Resource": sprintf("%s/dev/*", [bucket])})),
-		replace_sid("DenyUnconditionalPut", object.union(if_none_match, {"Effect": "Allow"})),
+		replace_sid("DenyUnconditionalPut", object.union(if_none_match, {"Action": ["s3:PutObject", "s3:*"]})),
 	] {
-		fixture.has("[PLAN-OPL-02]", p.deny) with input as with_statements(statements)
+		fixture.has("[PLAN-OPL-02]", p.deny) with input as inputs(statements, ok_key)
 	}
 }
 
@@ -119,31 +142,65 @@ test_violation_deletion_not_denied if {
 	every statements in [
 		without_sid("DenyObjectDeletion"),
 		replace_sid("DenyObjectDeletion", object.union(deletion, {"Action": "s3:DeleteObject"})),
+		replace_sid("DenyObjectDeletion", object.union(deletion, {"Action": ["s3:DeleteObject", "s3:DeleteObjectVersion", "s3:*"]})),
 		replace_sid("DenyObjectDeletion", object.union(deletion, {"Condition": {"Bool": {"aws:SecureTransport": "false"}}})),
-		replace_sid("DenyObjectDeletion", object.union(deletion, {"Principal": {"AWS": plan_role("dev")}})),
+		replace_sid("DenyObjectDeletion", object.union(deletion, {"Principal": {"AWS": role("dev", "plan")}})),
 	] {
-		fixture.has("[PLAN-OPL-03]", p.deny) with input as with_statements(statements)
+		fixture.has("[PLAN-OPL-03]", p.deny) with input as inputs(statements, ok_key)
 	}
 }
 
-test_violation_plan_allow_not_own_manifest if {
+test_violation_allow_outside_shapes if {
+	other_account := "arn:aws:iam::999999999999:role/tabp-dev-ci-ops-plan"
 	every s in [
 		object.union(plan_allow("dev"), {"Resource": sprintf("%s/dev/*/manifest.json", [bucket])}),
 		object.union(plan_allow("dev"), {"Resource": sprintf("%s/stg/${aws:userid}/manifest.json", [bucket])}),
 		object.union(plan_allow("dev"), {"Action": ["s3:PutObject", "s3:GetObject"]}),
-		object.union(plan_allow("dev"), {"Principal": {"AWS": [plan_role("dev"), plan_role("stg")]}}),
+		object.union(plan_allow("dev"), {"Principal": {"AWS": [role("dev", "plan"), role("stg", "plan")]}}),
+		object.union(plan_allow("dev"), {"Principal": {"AWS": [other_account]}}),
 		object.union(plan_allow("dev"), {"Condition": {"StringEquals": {"s3:x-amz-acl": "private"}}}),
 	] {
-		fixture.has("[PLAN-OPL-04]", p.deny) with input as with_statements(replace_sid("AllowPlanWritedev", s))
+		fixture.has("[PLAN-OPL-04]", p.deny) with input as inputs(replace_sid("AllowPlanWritedev", s), ok_key)
 	}
 }
 
-test_violation_plan_allow_missing_for_env if {
-	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の plan の role の manifest の書き込みの Allow が 0 件", p.deny) with input as with_statements(without_sid("AllowPlanWritedev"))
+# 正しい文を残したまま、Principal "*" や別のアカウントの同名の role への広い Allow を足しても落とす。
+test_violation_extra_allow if {
+	every extra in [
+		{"Sid": "X", "Effect": "Allow", "Principal": "*", "Action": "s3:PutObject", "Resource": objects, "Condition": {"ArnEquals": {"aws:PrincipalArn": role("dev", "plan")}}},
+		{"Sid": "X", "Effect": "Allow", "Principal": {"AWS": role("dev", "plan")}, "Action": "s3:*", "Resource": objects},
+		{"Sid": "X", "Effect": "Allow", "Principal": {"AWS": role("dev", "verify")}, "Action": ["s3:GetObject", "s3:ListBucket"], "Resource": objects},
+	] {
+		fixture.has("[PLAN-OPL-04]", p.deny) with input as inputs(array.concat(ok_statements, [extra]), ok_key)
+	}
 }
 
-# plan の role に別の Allow で書き込みを足すと、manifest の外へ書ける。
-test_violation_extra_plan_allow if {
-	extra := {"Sid": "X", "Effect": "Allow", "Principal": {"AWS": plan_role("dev")}, "Action": "s3:*", "Resource": objects}
-	fixture.has("[PLAN-OPL-04]", p.deny) with input as with_statements(array.concat(ok_statements, [extra]))
+test_violation_unversioned_reads if {
+	every s in [
+		object.union(read_allow("dev"), {"Action": ["s3:GetObject", "s3:GetObjectVersion"]}),
+		object.union(list_allow("dev"), {"Action": ["s3:ListBucket", "s3:ListBucketVersions"]}),
+		object.union(read_allow("dev"), {"Principal": {"AWS": [role("dev", "plan"), role("dev", "verify")]}}),
+	] {
+		fixture.has("[PLAN-OPL-04]", p.deny) with input as inputs(replace_sid(s.Sid, s), ok_key)
+	}
+}
+
+test_violation_shape_missing_for_env if {
+	fixture.has("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: env dev の plan-write の Allow が 0 件", p.deny) with input as inputs(without_sid("AllowPlanWritedev"), ok_key)
+}
+
+test_violation_key_statement_outside_shape if {
+	every s in [
+		with_key(key_statement("dev", "plan", ["kms:GenerateDataKey"]), "Condition", {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("%s/stg/*", [bucket])]}}),
+		object.union(key_statement("dev", "plan", ["kms:GenerateDataKey"]), {"Action": ["kms:Decrypt", "kms:GenerateDataKey"]}),
+		object.union(key_statement("dev", "plan", ["kms:GenerateDataKey"]), {"Principal": {"AWS": [role("dev", "plan"), role("stg", "plan")]}}),
+		with_key(key_statement("dev", "plan", ["kms:GenerateDataKey"]), "Condition", {"StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("%s/dev/*", [bucket])]}}),
+		with_key(key_statement("dev", "plan", ["kms:GenerateDataKey"]), "Condition", {"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"}}),
+	] {
+		fixture.has("[PLAN-OPL-05]", p.deny) with input as inputs(ok_statements, replace_key("Kdevplan", s))
+	}
+}
+
+test_violation_key_role_missing if {
+	fixture.has(sprintf("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が宣言の role %s を名指しません", [role("dev", "verify")]), p.deny) with input as inputs(ok_statements, [s | some s in ok_key; s.Sid != "Kdevverify"])
 }

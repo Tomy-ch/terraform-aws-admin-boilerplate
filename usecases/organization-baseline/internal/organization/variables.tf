@@ -60,3 +60,9 @@ variable "policy_attach_role_arn" {
     error_message = "policy_attach_role_arn は IAM の role の ARN にしてください。"
   }
 }
+
+variable "protect_ops_ledger" {
+  description = "SCP protect-log-vault に、ops-migrate の記録の Bucket・鍵・配送を守る分を足すか（ops-ledger/ADR-0105）。true なら、保管庫の文の Resource と alias の条件に記録の値を並べ、例外の log-archive の CI の apply の role を log-archive のアカウントの ID で限る。false なら、保管庫だけを守る。"
+  type        = bool
+  nullable    = false
+}
