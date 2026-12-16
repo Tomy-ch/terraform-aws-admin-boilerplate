@@ -82,6 +82,7 @@ func Test_entries(t *testing.T) {
 			"bootstrap-anomaly-tag":                      {"ce tag-resource"},
 			"bootstrap-env-secrets":                      {"gh secret set"},
 			"member-env-secrets":                         {"gh secret set"},
+			"ops-ledger-env-secrets":                     {"gh secret set"},
 			"service-handoff-set":                        {"gh secret set"},
 			"service-handoff-check":                      nil,
 			"ops-chatbot-role-check":                     nil,
@@ -288,6 +289,9 @@ func Test_entries(t *testing.T) {
 
 			return newFakeAWS(t, m)
 		}, "tabp\n", listAccountsCall},
+		"ops-ledger-env-secrets": {[]string{"-environments", "dev-ops-verify", "-repo", testRepo}, func(t *testing.T) *fakeAWS {
+			return oslAWS(t, oslEnabled())
+		}, "tabp\n", oplDescribe},
 		"service-handoff-set": {[]string{"-env", "dev", "-repo", testRepo}, func(t *testing.T) *fakeAWS {
 			return hoWorld(t, hoParamResult(t, "String", hoValue(t, nil)))
 		}, "tabp\n", hoParam},
@@ -475,6 +479,7 @@ func Test_entries(t *testing.T) {
 		"audit-vault-check":                auditFiles(auditRootTF, auditPolicyTF),
 		"audit-writer-check":               auditFiles(auditRootTF, auditPolicyTF),
 		"ops-ledger-stage2-check":          oplFiles(),
+		"ops-ledger-env-secrets":           {environmentsFile: oslEnvironment},
 		"account-baseline-preflight-check": abFiles(), "account-baseline-security-contact": abFiles(),
 		"account-baseline-default-vpc":     dvFiles(),
 		"organization-baseline-deny-probe": denyFiles(t, denyPoliciesTF(t)),
@@ -557,6 +562,18 @@ func Test_entries(t *testing.T) {
 					}
 
 					assert.Equal(t, lists, hg.calls)
+				}()
+			}
+
+			if name == "ops-ledger-env-secrets" {
+				og := &fakeGH{t: t,
+					responses: map[string]awsResult{oslListVerify: ok(`[]`), oslSetVerify: ok(""), oslSetVerifyKy: ok("")},
+					after:     map[string]map[string]awsResult{oslSetVerify: {oslListVerify: ok(oslBucketNew)}, oslSetVerifyKy: {oslListVerify: ok(oslBothNew)}},
+				}
+				d.gh = og.fn()
+
+				defer func() {
+					assert.Equal(t, []string{oslListVerify, oslListVerify, oslSetVerify, oslListVerify, oslSetVerifyKy, oslListVerify}, og.calls)
 				}()
 			}
 

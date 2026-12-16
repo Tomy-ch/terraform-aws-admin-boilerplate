@@ -3,7 +3,7 @@
 - Status: Accepted
 - Date: 2026-10-21
 - Scope: repository-wide
-- Related: ADR-0601, ADR-0602, ADR-0302, ADR-0702, ADR-0503, ADR-0103
+- Related: ADR-0601, ADR-0602, ADR-0302, ADR-0702, ADR-0503, ADR-0103, ADR-0606
 
 本ADRは、保護設定を宣言と実態の突合で管理していた先行ADRをsupersedeする。
 
@@ -77,12 +77,13 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 
 4. 保護設定を宣言としてリポジトリへ置き、適用は宣言から行う。加えて、**実態と宣言を突き合わせる
    検査を持つ**（ADR-0702 決定10-12）。保護設定は、ブランチの保護規則と、デプロイの environment
-   （名前、deployment branch policy、管理者による保護の迂回の可否）を含む。environment の
+   （名前、deployment branch policy、管理者による保護の迂回の可否、決定46 の承認者）を含む。environment の
    deployment branch policy のパターンは、決定1 の宣言から生成する（決定3）。
 5. 一方向の適用にしない。初期化時に1度適用して以後突合しない形を採らない。
 6. 実態の取得には通常の読み取り権限で到達できる手段を用い、突合の検査に管理者の資格情報を要求しない。
 7. 宣言には**実際に適用する値**を書く。「あるべき値」を宣言し、実態だけを別の値にする形を採らない。
-   決定4 の突合が意味を失うためである。承認者数の要件（決定21）は除く。
+   決定4 の突合が意味を失うためである。承認者数の要件（決定21）は除く。決定46 の承認者の記号は、適用と突合が
+   同じ所有者の ID に解いて使うので、実際に適用する値を書く形に当たる。
 8. 宣言した値が一時的な緩和である場合、その事実・理由・復帰条件を、宣言と同じ場所の `README.md` が
    持つ。宣言ファイル自身は値のみを持つ。
 
@@ -299,6 +300,22 @@ apply を起動し、リリース線へ merge した commit はそのままそ�
 44. **決定43 は決定9 の基準からは導かれない。** 先行の先頭と apply の結果は変更の外の状態である。prd へ入る木を、同じリポジトリの木から先行の env 自身の両 root へ先に apply できたことを確かめる場所がほかに無いことを理由に、例外として置く。受付を決定31 の既存の required の job に置き、required の context は増やさない。人質は prd 宛の Pull Request に限られる。赤の原因が変更の外にあるときは required から外さず、原因を直す（決定15・32 と同じ）。
 45. どの先行の apply も成功しないときは、先行の側で直す。同じ head の一時的な失敗は先行の apply を再試行し、コードの修正が要るときは修正した head を先行へ昇格し、prd 宛の Pull Request もその head に更新して受付を取り直す。決定43 を外す承認や、先行の成功の代わりとする承認は設けない。決定41 の承認は、admin の失敗が admin を直す昇格を塞ぐ循環を解くためのもので、prd の受付には先行の失敗が先行の修正を塞ぐ循環が無い。
 
+### environment の承認者
+
+46. environment の承認者は、Terraform の外の AWS の書き込み（ADR-0606）の apply の environment `<env>-ops-apply` と、
+    `approve` の行の再確認の environment `<env>-ops-approve` に限って宣言し、ほかの environment には置かない。宣言は
+    個人の ID ではなく、記号 `repository-owner` の1要素で持つ。適用と突合は、その記号をリポジトリの所有者の ID に解き、
+    所有者が個人のアカウントでなければ失敗する。所有者の ID は宣言を使うリポジトリの事実であり、配布する宣言に
+    書けないためである。
+
+    適用は、承認者をその1人とし、自己レビューの防止と管理者による迂回を無効にして置く。所有者1人の運用で自己レビューの
+    防止を有効にすると、誰も承認できない（ADR-0606 決定12・15）。突合は、承認者の ID の集合がちょうど所有者1人である
+    ことと、自己レビューの防止が無効であることを照らし、承認者のほかの environment に承認者が無いことを照らす。
+    実態を読めなければ、ずれとする。
+
+    承認の environment は role を持たず、その deployment branch policy の種類は、対になる `<env>-ops-apply` と同じに
+    する。承認の environment を宣言するときは、対の apply の environment も宣言する。
+
 ## 検討した代替案
 
 ### 案A: パターンを各所へ直接書く
@@ -378,6 +395,7 @@ path の skip で報告を埋める形が残る。
   要求しない。この直前の照合が及ぶのは、同スクリプトを通る merge に限る
 - 保証すること（prd の受付）: prd へ入る head を、develop か staging が先頭の merge commit の第2親として持ち、その先頭への push の apply の最新の attempt で両 root が成功していることを、受付で読み取った応答で確認できた場合にだけ受け付ける。
 - 保証しないこと: 突合の検査を走らせていない間に生じたずれ。planの成功が、applyの成功を意味すること。
+- 保証しないこと（決定46 の承認者）: Organization の所有のリポジトリは未対応である。承認者の記号は所有者の利用者の ID に解き、所有者が User でなければ、適用と突合は理由を名指して止まる。承認者の宣言の拡張は、それを要る利用者が出たときに行う。
   commit message の内容が変更を正しく説明していること。merge から管理者による適用までの間に、宣言と
   実態がずれること（決定30）。検査の後にデプロイブランチかデフォルトブランチが進み、merge の結果が
   検査した木と違うこと（決定31。required check は base の更新を要求しない）。Pull Request が検査の job の
@@ -418,6 +436,10 @@ path の skip で報告を埋める形が残る。
 - 突合の検査: 各 ruleset について、宣言と実態の差分が無いこと。宣言に無い ruleset が実在しないこと
 - Static Analysis: 宣言に bypass の列挙が存在しないこと（決定22）
 - Static Analysis: environment の宣言で、管理者による保護の迂回が無効であること（決定4・22）
+- Static Analysis（make repo-settings-check）: 承認者が、`<env>-ops-apply` と `<env>-ops-approve` にだけ記号 `repository-owner` の1要素で在り、
+  承認の environment の対の apply の environment が宣言に在って、deployment branch policy の種類が同じであること（決定46）
+- 突合の検査（make repo-settings-drift）: 承認者の ID の集合がちょうど所有者1人で、自己レビューの防止が無効であること。ほかの environment に
+  承認者が無いこと。所有者が個人のアカウントでなければ失敗すること（決定46。Unit Test は scripts/repo-settings）
 - Static Analysis: 決定23 が挙げる各設定と、code owner による review の要求が宣言に存在すること、および宣言の承認者数が1以上であること（決定21）
 - 宛先ごとの required check `deploy-source-check-<宛先>` で、その宛先の base の commit の宣言とコードを使い、デフォルトブランチが宣言された線のいずれかであること、head がデフォルトブランチから到達できること、merge の結果の木が head の木と一致することを検査する（決定31・35）。
 - Unit Test（`scripts/promotion-order`）で、先行ごとに、先頭の merge commit の第2親と木の一致、apply の run がちょうど1つ、最新の attempt の完了、両 root の job が1つずつ成功を確かめ、1つの先行が成立すれば成功、どれも成立しないか読み切れなければ失敗することを確かめる。別の commit の run、未完了の attempt、job の欠落と重複、run の0件と2件以上、読み切れない頁、判定の間の先頭の移動と再実行、木は一致するが第2親でない先頭、片方の先行が読めず他方が成立する場合と成立しない場合を含める（決定43）。
