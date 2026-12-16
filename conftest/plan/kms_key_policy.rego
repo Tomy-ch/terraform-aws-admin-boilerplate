@@ -447,7 +447,7 @@ deny contains msg if {
 	address := lib.rebase(declared_output_key_policy, i)
 	some r in key_policies
 	r.document.address == address
-	lib.in_root(r.document.path, i)
+	state_root(r.document.path, i)
 	n := count([s | some s in allows(r.body); permission_set_reader(s, r)])
 	n != 1
 	msg := sprintf("[PLAN-KMS-15] %s: %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])
@@ -458,7 +458,7 @@ deny contains msg if {
 	address := lib.rebase(declared_key_policy, i)
 	some r in key_policies
 	r.document.address == address
-	lib.in_root(r.document.path, i)
+	state_root(r.document.path, i)
 	n := count([s | some s in allows(r.body); permission_set_reader(s, r)])
 	n != 1
 	msg := sprintf("[PLAN-KMS-15] %s: %s が permission set の読み手の文を %d 件持ちます（1件を期待）", [r.document.path, r.document.address, n])

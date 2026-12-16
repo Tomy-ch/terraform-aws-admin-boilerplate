@@ -1044,6 +1044,7 @@ test_violation_member_reader_in_deployment_identity_root if {
 	msgs := p.deny with input as [sb, doc]
 	fixture.has(sprintf("[PLAN-KMS-01] deployment-identity.json: %s が Principal \"*\" に許可しています", [security_key_policy_address]), msgs)
 	not fixture.has(sprintf("[PLAN-KMS-01] state-backend.json: %s が Principal", [security_key_policy_address]), msgs)
+	not fixture.has(sprintf("[PLAN-KMS-15] deployment-identity.json: %s", [security_key_policy_address]), msgs)
 }
 
 test_violation_member_key_policy_absent if {
