@@ -2024,7 +2024,7 @@ locals {
     ],
   ]
 
-  # ops-ledger の複製（決定23 の ops-ledger の項）。名前は usecases/ops-ledger の導出（<project>-<env>-ops-ledger…）に合わせる。
+  # 複製名は usecases/ops-ledger の名前の導出に合わせる（deployment-identity/ADR-0201 決定23）。
   ops_ledger_replica_name        = "${local.replica_name_prefix["ops-ledger"]}ops-ledger"
   ops_ledger_replica_bucket_arn  = "arn:${data.aws_partition.current.partition}:s3:::${local.ops_ledger_replica_name}-${data.aws_caller_identity.current.account_id}-${data.aws_region.current.region}-an"
   ops_ledger_replica_access_log  = "${local.ops_ledger_replica_name}-access-log"
@@ -2036,8 +2036,7 @@ locals {
   # CreateDelivery と UpdateDeliveryConfiguration は配送元と配送先の resource type も要するので、Resource に並べる。
   ops_ledger_replica_delivery_arns = concat(local.ops_ledger_replica_ends, ["${local.ops_ledger_replica_logs_arn}:delivery:*"])
 
-  # 1枚目は S3・KMS、2枚目は CloudWatch Logs。Resource が "*" の Logs の文（resource policy の読み書きと、配送元・配送先・Log Group
-  # の一覧）は audit_evidence_integration_pages に在るものに頼り、この頁には重ねて足さない。
+  # Resource が "*" の Logs 権限は audit_evidence_integration_pages の文を使う。
   ops_ledger_integration_pages = [
     [
       {
@@ -2710,7 +2709,6 @@ locals {
         { Sid = "DenyResidentChatConfigurations", Effect = "Deny", Action = "*", Resource = "arn:${data.aws_partition.current.partition}:chatbot:*:${data.aws_caller_identity.current.account_id}:chat-configuration/slack-channel/${local.project}-*" },
       ]
     }
-    # 掃除は ops-ledger の複製を消さない（決定24）。常駐の Bucket と鍵と alias は usecase に依らない Deny が守る。
     ops-ledger = {
       integration = flatten(local.ops_ledger_integration_pages)
       cleanup     = []

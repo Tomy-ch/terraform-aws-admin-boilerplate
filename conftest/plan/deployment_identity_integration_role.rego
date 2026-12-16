@@ -1203,7 +1203,7 @@ page_expected("ops-notification", 2, prefix) := {
 	chat := sprintf("arn:%s:chatbot::%s:chat-configuration/slack-channel/%s-chat", [partition, account, name])
 }
 
-# ops-ledger の複製の頁（決定23 の ops-ledger の項。頁の割り方は policies.tf の ops_ledger_integration_pages）。
+# deployment-identity/ADR-0201 決定23 の ops-ledger の項を参照。
 page_expected("ops-ledger", 0, prefix) := {
 	statement(["s3:CreateBucket"], [bucket], {"StringEquals": {"s3:ResourceAccount": account, "s3:x-amz-bucket-namespace": "account-regional"}}),
 	statement(array.concat(state_backend_bucket_actions, ["s3:PutBucketObjectLockConfiguration"]), [bucket], owned),

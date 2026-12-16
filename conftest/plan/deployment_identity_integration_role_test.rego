@@ -4128,8 +4128,6 @@ test_violation_path_iam_denial if {
 	}
 }
 
-# --- ops-ledger の頁 ---
-
 ol_page_message(n, i) := sprintf("[PLAN-INTEG-%s] %s: 検証の role の usecase ops-ledger の %d 枚目", [n, ol_addresses[i], i + 1])
 
 ol_input_with(inline, first, second) := fixture.plan(array.concat(base(inline), array.concat(audit_pages_and_attachments, array.concat(ol_pages_with(first, second), [ops_page(0, ops_page_1), ops_page(1, ops_page_2), ops_page(2, ops_page_3), ops_attachment(0), ops_attachment(1), ops_attachment(2), st_page(st_page_1), st_attachment, st_page2(st_page_2), st_attachment_2, sb_page(sb_page_1), sb_attachment]))))
@@ -4149,14 +4147,12 @@ test_violation_ol_page_statement_missing if {
 	}
 }
 
-# 文を頁と頁の間で移すと、移した先の頁の一覧の外と読み、移した元の頁の欠けと読む。
 test_violation_ol_statement_moved_between_pages if {
 	msgs := messages_for(ol_input(without(ol_page_1, "GovernLedgerReplicaObjects"), array.concat(ol_page_2, [ol_govern])))
 	fixture.has(ol_page_message("07", 1), msgs)
 	fixture.has(ol_page_message("08", 0), msgs)
 }
 
-# 作成の文の条件を外す・別の usecase の対にする・run を広げると、07 と 08 で落ちる。
 test_violation_ol_create_conditions_widened if {
 	every c in [
 		["CreateLedgerReplicaLogGroup", ol_create_log_group, ol_request_tags, 1],
@@ -4178,7 +4174,6 @@ test_violation_ol_create_conditions_widened if {
 	fixture.has(sprintf("%sの Allow の文（Sid CreateLedgerReplicaBucket）が", [ol_page_message("07", 0)]), msgs)
 }
 
-# 保持の迂回の文を別の Bucket の object へ広げると落ちる。
 test_violation_ol_govern_widened if {
 	every r in ["arn:aws:s3:::itol*/*", "arn:aws:s3:::*/*", "arn:aws:s3:::itae*-sandbox-audit-111111111111-ap-northeast-1-an/*"] {
 		msgs := messages_for(ol_input(replaced(ol_page_1, "GovernLedgerReplicaObjects", object.union(ol_govern, {"Resource": r})), ol_page_2))
@@ -4187,7 +4182,7 @@ test_violation_ol_govern_widened if {
 	}
 }
 
-# Resource が "*" の Logs の文は audit-evidence の頁が持つ。ops-ledger の頁に重ねると、一覧の外と読む。
+# Resource が "*" の Logs の文は audit-evidence の頁が持つ。
 test_violation_ol_wildcard_logs_statement_duplicated if {
 	every st in [
 		{"Sid": "LogsDescribeResourcePolicies", "Effect": "Allow", "Action": "logs:DescribeResourcePolicies", "Resource": "*"},
@@ -4198,7 +4193,6 @@ test_violation_ol_wildcard_logs_statement_duplicated if {
 	}
 }
 
-# 常駐の Log Group の Deny を頁に移すと、頁の Allow でない文と読み、inline policy の Deny の欠けと読む。
 test_violation_ol_resident_logs_denial_moved_to_page if {
 	msgs := messages_for(ol_input_with(without(valid, "DenyResidentLogs"), ol_page_1, array.concat(ol_page_2, [logs_denial])))
 	fixture.has(sprintf("[PLAN-INTEG-09] %s: 頁に Allow でない文（Sid DenyResidentLogs）が在ります", [ol_addresses[1]]), msgs)

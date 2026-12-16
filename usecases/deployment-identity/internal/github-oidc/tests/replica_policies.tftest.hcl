@@ -705,8 +705,7 @@ run "replica_policies_in_sandbox" {
     error_message = "ops-ledger の頁の Resource の名前の pattern が、実名の正例（itol<run>-sandbox-ops-ledger…）に当たらないか、常駐の名前（tabp-sandbox-ops-ledger…）に当たります。"
   }
 
-  # object の文の Resource の * は / にも当たる。別の itol の Bucket の、名前の後ろの形を key に持つ object にも当たるのは、既知の性質
-  # （deployment-identity/ADR-0201 決定23 の保証しないこと）。log-archive の記録の Bucket と audit-evidence の複製の Bucket には当たらない。
+  # S3 object ARN の Resource パターンでは、* は / にも一致する（deployment-identity/ADR-0201 決定23）。
   assert {
     condition = alltrue([
       for a, want in {
@@ -1703,7 +1702,6 @@ run "image_registry_prefix_follows_input" {
 
 }
 
-# ops-ledger の接頭辞だけを変えると、2枚の頁の Resource と tag の条件がその接頭辞に従い、字面の itol が残らない。
 run "ops_ledger_prefix_follows_input" {
   command = plan
 
