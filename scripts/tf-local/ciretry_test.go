@@ -4256,7 +4256,6 @@ func Test_retryOwnAccount(t *testing.T) {
 	assert.False(t, retryOwnAccount(broken, retryProfile, pbBoundaryARN, "policy"), "role の ARN に role の区切りが無ければ外れる")
 }
 
-// copyRC は、actions の変更 rc を、retryRC の形から読みます。
 func copyRC(t *testing.T, address, typ string, actions []string, before, after map[string]any) retryChange {
 	t.Helper()
 	var rc retryChange
@@ -4271,9 +4270,6 @@ const (
 	copyKeyAdr    = "module.s.aws_kms_key.this"
 )
 
-// copyFirst は、sandbox の identity root のやり直しの形の初回の plan です。role n と、その inline policy、管理 policy m を
-// 作り、m を role core に付け、鍵の Key Policy を更新する。core の一覧を排他的に持つ resource の更新は、付与の後に置かれ、
-// 拒否で着手されない。
 func copyFirst(t *testing.T) retryPlan {
 	t.Helper()
 	return retryPlan{ResourceChanges: []retryChange{
@@ -4286,15 +4282,12 @@ func copyFirst(t *testing.T) retryPlan {
 	}}
 }
 
-// copyDone は、copyFirst の書き込みのうち、一覧を排他的に持つ resource の更新のほかが完了した記録です。
 var copyDone = retryEvidence{Completed: []string{copyRoleAdr, "added", copyPolicyAdr, "matt", "kp"}}
 
 func copyState() map[string]retryStateResource {
 	return map[string]retryStateResource{"matt": {Address: "matt", Mode: "managed", Type: attachmentType, Values: map[string]any{"role": "core", "policy_arn": "arn:m"}}}
 }
 
-// copyDrifts は、2回目の plan の drift の実の形です（作った role の inline_policy と tags、作った policy の付与の数と tags、
-// 着手されなかった一覧の resource の policy_arns、鍵の policy）。
 func copyDrifts(t *testing.T) []retryChange {
 	t.Helper()
 	return []retryChange{
