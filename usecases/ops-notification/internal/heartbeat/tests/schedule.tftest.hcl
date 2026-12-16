@@ -99,29 +99,29 @@ run "us_east_1_schedule" {
   command = plan
 
   assert {
-    condition     = aws_scheduler_schedule_group.us_east_1.region == "us-east-1" && aws_scheduler_schedule_group.us_east_1.name == "tabp-sandbox-ops-us-east-1"
+    condition     = aws_scheduler_schedule_group.us_east_1[0].region == "us-east-1" && aws_scheduler_schedule_group.us_east_1[0].name == "tabp-sandbox-ops-us-east-1"
     error_message = "us-east-1 の schedule group が、us-east-1 に us_east_1_name の名前で置かれていません。"
   }
 
   assert {
     condition = (
-      aws_scheduler_schedule.us_east_1.region == "us-east-1"
-      && aws_scheduler_schedule.us_east_1.name == "tabp-sandbox-ops-us-east-1"
-      && aws_scheduler_schedule.us_east_1.group_name == "tabp-sandbox-ops-us-east-1"
+      aws_scheduler_schedule.us_east_1[0].region == "us-east-1"
+      && aws_scheduler_schedule.us_east_1[0].name == "tabp-sandbox-ops-us-east-1"
+      && aws_scheduler_schedule.us_east_1[0].group_name == "tabp-sandbox-ops-us-east-1"
     )
     error_message = "us-east-1 の schedule が、us-east-1 の schedule group に us_east_1_name の名前で置かれていません。"
   }
 
   assert {
     condition = [
-      aws_scheduler_schedule.us_east_1.schedule_expression,
-      aws_scheduler_schedule.us_east_1.schedule_expression_timezone,
-      aws_scheduler_schedule.us_east_1.state,
-      aws_scheduler_schedule.us_east_1.action_after_completion,
-      aws_scheduler_schedule.us_east_1.flexible_time_window[0].mode,
-      aws_scheduler_schedule.us_east_1.target[0].retry_policy[0].maximum_event_age_in_seconds,
-      aws_scheduler_schedule.us_east_1.target[0].retry_policy[0].maximum_retry_attempts,
-      length(aws_scheduler_schedule.us_east_1.target[0].dead_letter_config),
+      aws_scheduler_schedule.us_east_1[0].schedule_expression,
+      aws_scheduler_schedule.us_east_1[0].schedule_expression_timezone,
+      aws_scheduler_schedule.us_east_1[0].state,
+      aws_scheduler_schedule.us_east_1[0].action_after_completion,
+      aws_scheduler_schedule.us_east_1[0].flexible_time_window[0].mode,
+      aws_scheduler_schedule.us_east_1[0].target[0].retry_policy[0].maximum_event_age_in_seconds,
+      aws_scheduler_schedule.us_east_1[0].target[0].retry_policy[0].maximum_retry_attempts,
+      length(aws_scheduler_schedule.us_east_1[0].target[0].dead_letter_config),
       ] == [
       "cron(0 9 * * ? *)",
       "Asia/Tokyo",
@@ -136,17 +136,17 @@ run "us_east_1_schedule" {
   }
 
   assert {
-    condition     = aws_scheduler_schedule.us_east_1.kms_key_arn == null
+    condition     = aws_scheduler_schedule.us_east_1[0].kms_key_arn == null
     error_message = "us-east-1 の schedule が KMS の鍵を名指しています（AWS owned key を使う）。"
   }
 
   assert {
-    condition     = aws_scheduler_schedule.us_east_1.target[0].arn == var.us_east_1_topic_arn
+    condition     = aws_scheduler_schedule.us_east_1[0].target[0].arn == var.us_east_1_topic_arn
     error_message = "us-east-1 の schedule の target が us-east-1 の Topic になっていません。"
   }
 
   assert {
-    condition = jsondecode(aws_scheduler_schedule.us_east_1.target[0].input) == {
+    condition = jsondecode(aws_scheduler_schedule.us_east_1[0].target[0].input) == {
       version = "1.0"
       source  = "custom"
       content = {
@@ -159,7 +159,7 @@ run "us_east_1_schedule" {
   }
 
   assert {
-    condition     = strcontains(aws_scheduler_schedule.us_east_1.target[0].input, "<aws.scheduler.scheduled-time>") && !strcontains(aws_scheduler_schedule.us_east_1.target[0].input, "\\u003c")
+    condition     = strcontains(aws_scheduler_schedule.us_east_1[0].target[0].input, "<aws.scheduler.scheduled-time>") && !strcontains(aws_scheduler_schedule.us_east_1[0].target[0].input, "\\u003c")
     error_message = "us-east-1 の心拍の生の input に <aws.scheduler.scheduled-time> がそのまま入っていません。"
   }
 }
@@ -198,12 +198,32 @@ run "role_wiring" {
   command = apply
 
   assert {
-    condition     = aws_scheduler_schedule.this.target[0].role_arn == aws_iam_role.this.arn && aws_scheduler_schedule.us_east_1.target[0].role_arn == aws_iam_role.this.arn
+    condition     = aws_scheduler_schedule.this.target[0].role_arn == aws_iam_role.this.arn && aws_scheduler_schedule.us_east_1[0].target[0].role_arn == aws_iam_role.this.arn
     error_message = "2つの schedule の target の role_arn が心拍の role になっていません。"
   }
 
   assert {
     condition     = output.role_arn == "arn:aws:iam::123456789012:role/tabp-sandbox-ops-heartbeat"
     error_message = "role_arn の出力が、名前から組んだ role の ARN になっていません。"
+  }
+}
+
+# us-east-1 の Topic を置かないアカウントでは、us-east-1 の schedule group と schedule を置かない（ops-notification/ADR-0102 決定1）。
+run "no_us_east_1_schedule_when_not_placed" {
+  command = plan
+
+  variables {
+    us_east_1_name      = null
+    us_east_1_topic_arn = null
+  }
+
+  assert {
+    condition     = length(aws_scheduler_schedule_group.us_east_1) == 0 && length(aws_scheduler_schedule.us_east_1) == 0
+    error_message = "us-east-1 の Topic を置かないときに、us-east-1 の schedule group か schedule が在ります。"
+  }
+
+  assert {
+    condition     = aws_scheduler_schedule.this.target[0].arn == var.topic_arn
+    error_message = "us-east-1 の Topic を置かないときに、provider の region の schedule が Topic を target にしていません。"
   }
 }

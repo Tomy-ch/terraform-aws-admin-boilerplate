@@ -446,7 +446,6 @@ test_violation_marker_without_change if {
 # Key Policy の key_id と Bucket Policy の bucket も決まらない。
 workload_pairs := [
 	["module.ops_notification.module.kms.aws_kms_key.this", "module.ops_notification.module.kms.aws_kms_key_policy.this"],
-	["module.ops_notification.module.us_east_1_topic.aws_kms_key.this", "module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this"],
 	["module.audit_evidence.module.archive_key.aws_kms_key.this", "module.audit_evidence.module.archive_key.aws_kms_key_policy.this"],
 	["module.audit_evidence.module.access_log_key.aws_kms_key.this", "module.audit_evidence.module.access_log_key.aws_kms_key_policy.this"],
 ]
@@ -490,7 +489,7 @@ test_pass_every_ops_notification_root_create_plan if {
 	every e in ["dev", "stg", "prd", "sandbox"] {
 		r := sprintf("%s-workload", [e])
 		pairs := data.policy_plan.workload_roots[r].resource_policies
-		count(pairs) == 3
+		count(pairs) == 2
 		rcs := [x | some pr in pairs; some x in [wcreated("aws_kms_key", pr.target, {}, ["id", "key_id", "arn"]), wcreated("aws_kms_key_policy", pr.policy, {}, ["id", "key_id"])]]
 		count(gate.deny) == 0 with input as [wfile(sprintf("%s.json", [r]), rcs)]
 		every pr in pairs {

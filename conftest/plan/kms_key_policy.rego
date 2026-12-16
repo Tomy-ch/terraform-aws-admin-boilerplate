@@ -461,6 +461,7 @@ deny contains msg if {
 	a != "*"
 	not same_account(a, acct)
 	not cross_account_reader(s, r, acct)
+	not cross_account_writer(s, r, acct)
 	msg := sprintf("[PLAN-KMS-03] %s: %s が、委任のアカウントの ARN でない %s に許可しています", [r.document.path, r.document.address, a])
 }
 
@@ -491,6 +492,44 @@ cross_account_reader(s, r, acct) if {
 	count(vs) == 1
 	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, vs[0])
 	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
+}
+
+# modules/kms の CrossAccountRolesViaS3Write に対応する PLAN-KMS-03 の例外（repository-wide/ADR-0301 決定12）。object の所有アカウントとリージョンは PLAN-KMS-12 が検査する。
+cross_account_writers := object.get(object.get(data.policy_plan, "kms_key_policy", {}), "cross_account_writers", [])
+
+cross_account_writer(s, r, acct) if {
+	is_array(cross_account_writers)
+	r.document.address in cross_account_writers
+	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
+	s.Effect == "Allow"
+	is_object(s.Principal)
+	object.keys(s.Principal) == {"AWS"}
+	ps := lib.as_array(s.Principal.AWS)
+	count(ps) == 1
+	parts := regex.find_all_string_submatch_n(`^arn:(aws[a-z-]*):iam::([0-9]{12}):role/[A-Za-z0-9+=,.@_/-]+$`, ps[0], 1)
+	count(parts) == 1
+	parts[0][1] == partition(r.body)
+	parts[0][2] != acct
+	lib.as_array(s.Action) == ["kms:GenerateDataKey"]
+	s.Resource == "*"
+	object.keys(s.Condition) == {"StringEquals", "StringLike"}
+	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
+	vs := lib.as_array(s.Condition.StringEquals["kms:ViaService"])
+	count(vs) == 1
+	regex.match(`^s3\.[a-z0-9-]+\.amazonaws\.com$`, vs[0])
+	object.keys(s.Condition.StringLike) == {"kms:EncryptionContext:aws:s3:arn"}
+
+	values := lib.as_array(s.Condition.StringLike["kms:EncryptionContext:aws:s3:arn"])
+	count(values) > 0
+	every v in values {
+		is_string(v)
+		regex.match(`^arn:[a-z-]+:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]/([^/*?${}]+/)+\*$`, v)
+	}
+}
+
+deny contains msg if {
+	not is_array(cross_account_writers)
+	msg := "[PLAN-KMS-03] 宣言 kms_key_policy.cross_account_writers が配列ではありません"
 }
 
 deny contains msg if {

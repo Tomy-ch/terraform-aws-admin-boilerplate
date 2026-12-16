@@ -24,6 +24,8 @@ module "ops_notification" {
 
   project = "tabp"
   env     = local.env
+  # us-east-1 にしか出ない metric の alarm を持つ usecase を呼ばない（root-check の RT107）。
+  notify_global_metric_alarms = false
   chat = {
     slack = { team_id = "T0BKS4FL4AV", channel_id = "C0CK6PHQZJR" }
   }

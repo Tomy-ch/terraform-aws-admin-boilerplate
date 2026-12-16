@@ -36,14 +36,16 @@ variable "topic_arn" {
   }
 }
 
-variable "us_east_1_topic_arn" {
-  description = "購読する us-east-1 の Topic の ARN。この module と同じ partition・アカウントの Topic にする。"
-  type        = string
-  nullable    = false
+variable "us_east_1" {
+  description = "us-east-1 の Topic を置くアカウントで、購読する us-east-1 の Topic の ARN（この module と同じ partition・アカウント）。置かないアカウントでは null で、alarm の読み取りも provider の region に限る（ops-notification/ADR-0001 決定1、ADR-0201 決定1・2）。"
+  type = object({
+    topic_arn = string
+  })
+  nullable = true
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.us_east_1_topic_arn))
-    error_message = "us_east_1_topic_arn は us-east-1 の標準の SNS の Topic の ARN（arn:<partition>:sns:us-east-1:<account>:<name>）にしてください。"
+    condition     = var.us_east_1 == null || can(regex("^arn:aws[a-z-]*:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.us_east_1.topic_arn))
+    error_message = "us_east_1.topic_arn は us-east-1 の標準の SNS の Topic の ARN（arn:<partition>:sns:us-east-1:<account>:<name>）にしてください。"
   }
 }
 

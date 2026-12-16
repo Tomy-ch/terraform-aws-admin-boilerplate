@@ -12,21 +12,24 @@
 
 ## 現在の配線状態
 
-**Terraform の実装は、ユースケースの `usecases/state-backend/` と `usecases/deployment-identity/`（bootstrap の段1-4 の分）と `usecases/finops/`・`usecases/network-foundation/`・`usecases/private-aws-access/`・`usecases/dns-zone/`・`usecases/audit-evidence/`・`usecases/ops-notification/`・`usecases/image-registry/`・`usecases/organization-baseline/`・`usecases/account-baseline/`・`usecases/security-tooling/`、管理アカウントの identity root の `env/admin/identity/` と workload root の `env/admin/`、security と log-archive の identity root の `env/security/identity/`・`env/log-archive/identity/` と workload root の `env/security/`・`env/log-archive/`、dev と stg と prd と sandbox の identity root の `env/dev/identity/`・`env/stg/identity/`・`env/prd/identity/`・`env/sandbox/identity/`、dev と stg と prd と sandbox の workload root の `env/dev/`・`env/stg/`・`env/prd/`・`env/sandbox/`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/` だけである。** 決定（`docs/adr/`）と、それを守る機構
+**Terraform の実装は、ユースケースの `usecases/state-backend/` と `usecases/deployment-identity/`（bootstrap の段1-4 の分）と `usecases/finops/`・`usecases/network-foundation/`・`usecases/private-aws-access/`・`usecases/dns-zone/`・`usecases/audit-evidence/`・`usecases/ops-notification/`・`usecases/image-registry/`・`usecases/organization-baseline/`・`usecases/account-baseline/`・`usecases/security-tooling/`・`usecases/ops-ledger/`、管理アカウントの identity root の `env/admin/identity/` と workload root の `env/admin/`、security と log-archive の identity root の `env/security/identity/`・`env/log-archive/identity/` と workload root の `env/security/`・`env/log-archive/`、dev と stg と prd と sandbox の identity root の `env/dev/identity/`・`env/stg/identity/`・`env/prd/identity/`・`env/sandbox/identity/`、dev と stg と prd と sandbox の workload root の `env/dev/`・`env/stg/`・`env/prd/`・`env/sandbox/`、一般 module の `modules/s3/`・`modules/kms/`・`modules/log-group/`・`modules/vended-log-group/`・`modules/sns/`・`modules/vpc/`・`modules/default-regions/` だけである。** 決定（`docs/adr/`）と、それを守る機構
 （`.github/` / `.makefiles/` / `scripts/` / `docker/`）は配線済みである。次はいずれも未配線とする。
 
-- `usecases/` / `env/` —— `state-backend`・`deployment-identity`・`organization-baseline`・`finops`・`network-foundation`・`private-aws-access`・`dns-zone`・`audit-evidence`・`ops-notification`・`image-registry`・`account-baseline`・`security-tooling` と管理アカウントと security と log-archive の identity root と workload root と、dev と stg と prd と sandbox の identity root と workload root のほかに、ユースケースと環境が無い。`account-baseline` と `finops` を呼ぶ env は管理・security・log-archive・dev・stg・prd・sandbox の workload root だけで、`image-registry` を呼ぶ env は dev・stg・prd・sandbox の workload root だけで、`network-foundation`・`private-aws-access`・`dns-zone` を呼ぶ env は無い
+- `usecases/` / `env/` —— `state-backend`・`deployment-identity`・`organization-baseline`・`finops`・`network-foundation`・`private-aws-access`・`dns-zone`・`audit-evidence`・`ops-notification`・`image-registry`・`account-baseline`・`security-tooling`・`ops-ledger` と管理アカウントと security と log-archive の identity root と workload root と、dev と stg と prd と sandbox の identity root と workload root のほかに、ユースケースと環境が無い。`account-baseline` と `finops` を呼ぶ env は管理・security・log-archive・dev・stg・prd・sandbox の workload root だけで、`image-registry` を呼ぶ env は dev・stg・prd・sandbox の workload root だけで、`network-foundation`・`private-aws-access`・`dns-zone`・`ops-ledger` を呼ぶ env は無い
 - 発火側が所有する状態の検査（[0601](docs/adr/0601-change-delivery-path.md) 決定20-23 の検証方法）—— `lifecycle.ignore_changes`
   を決定20 の一覧に限る HCL の検査、発火側の role の PassRole と Service の更新の Policy Test、元にする revision の
   Contract Test は未作成である。決定20 の一覧を使う最初のユースケースを足す変更が作る
 - Release の契機の実環境テスト（[0401](docs/adr/0401-testing-policy.md) 決定8）—— 実環境テストの複製のテストは、どのユースケースのものも
-  `terraform-test-sandbox.yaml` の schedule と手動の起動だけで走り、Release の契機からは走らない（#816）
+  `terraform-test-sandbox.yaml` の push（宣言か依存の変わった use case）と手動の起動だけで走り、Release の契機からは走らない（#816）
 - サービス基盤のリポジトリへの払い出し（[0604](docs/adr/0604-state-split-by-apply-role.md) 決定14-17、[0602](docs/adr/0602-bootstrap-and-ci-authentication.md) 決定20-23、
   [0605](docs/adr/0605-cross-account-values-via-shared-parameter.md) 決定6-9、deployment-identity/ADR-0003、state-backend/ADR-0002）—— 払い出しと、
   それを dev・stg・prd・sandbox の identity root だけに置く検査と、決定8 の parameter は未作成である。払い出しを置く変更が作る。決定7 の設定と確認の
   入口（`make setup-service-handoff-set`・`make setup-service-handoff-check`）は在るが、読む parameter が無いので、どの env でも実行していない。
   受け側の認証の後の照合（決定9）はサービス基盤のリポジトリの立ち上げが、共有の排他と実環境の拒否の確かめは両方のリポジトリを使う sandbox の
   受け入れが確かめる
+- Terraform の外の AWS の書き込みの機構（[0606](docs/adr/0606-out-of-band-aws-operations.md)、Proposed）—— 運用機構 `ops-migrate` の `check`（制御ファイルの検査）は
+  配線済みで、`ops-migrate` の plan・apply・verify と CI の経路は未作成である。記録の Bucket を持つユースケース `ops-ledger` は env から呼ばれていない
+  （書き手の role が在った後に呼ぶ）。CI の経路を入れる変更が 0606 を Accepted にし、この行を外す（#1909）
 
 **未配線の道具について「実行した」と報告しない。** 配線され次第この節から外し、この節が空になったとき節ごと削除する。
 

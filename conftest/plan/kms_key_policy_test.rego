@@ -1126,7 +1126,6 @@ with_archive(statements) := found if {
 
 workload_key_policies := [
 	"module.ops_notification.module.kms.aws_kms_key_policy.this",
-	"module.ops_notification.module.us_east_1_topic.aws_kms_key_policy.this",
 	"module.audit_evidence.module.access_log_key.aws_kms_key_policy.this",
 ]
 
@@ -1230,14 +1229,14 @@ declared_key_policies(r) := [x.policy | some x in data.policy_plan.workload_root
 
 test_pass_every_ops_notification_root_create_plan if {
 	every r in ops_notification_roots {
-		count(declared_key_policies(r)) == 3
+		count(declared_key_policies(r)) == 2
 		count(p.deny) == 0 with input as [file(sprintf("%s.json", [r]), [created_key_policy(a, [own_root]) | some a in declared_key_policies(r)])]
 	}
 }
 
 test_violation_every_ops_notification_root_key_policy_absent if {
 	every r in ops_notification_roots {
-		count(declared_key_policies(r)) == 3
+		count(declared_key_policies(r)) == 2
 		every a in declared_key_policies(r) {
 			rcs := [created_key_policy(x, [own_root]) | some x in declared_key_policies(r); x != a]
 			found := p.deny with input as [file(sprintf("%s.json", [r]), rcs)]
@@ -1939,6 +1938,59 @@ test_violation_declared_cross_account_reader_foreign_object if {
 test_violation_declared_cross_account_reader_bucket_wide_prefix if {
 	s := object.union(reader_statement, {"Condition": {"StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/*", [key_account])]}}})
 	"[PLAN-KMS-12]" in cross_ids([root, s], readers_decl)
+}
+
+writer_statement := object.union(reader_statement, {
+	"Sid": "CrossAccountRolesViaS3Write0",
+	"Principal": {"AWS": ["arn:aws:iam::222222222222:role/tabp-dev-ci-ops"]},
+	"Action": ["kms:GenerateDataKey"],
+	"Condition": {
+		"StringEquals": {"kms:ViaService": "s3.ap-northeast-1.amazonaws.com"},
+		"StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/dev/*", [key_account])]},
+	},
+})
+
+writers_decl := {"cross_account_writers": [declared]}
+
+test_pass_declared_cross_account_writer if {
+	count(cross_ids([root, writer_statement], writers_decl)) == 0
+}
+
+test_violation_cross_account_writer_not_declared if {
+	every decl in [{}, {"cross_account_writers": []}, {"cross_account_writers": ["module.other.aws_kms_key_policy.this"]}, readers_decl] {
+		"[PLAN-KMS-03]" in cross_ids([root, writer_statement], decl)
+	}
+	"[PLAN-KMS-03]" in cross_ids([root, reader_statement], writers_decl)
+}
+
+test_violation_cross_account_writers_not_array if {
+	"[PLAN-KMS-03]" in cross_ids([root], {"cross_account_writers": declared})
+}
+
+test_violation_declared_cross_account_writer_outside_its_shape if {
+	every s in [
+		object.union(writer_statement, {"Action": ["kms:Decrypt", "kms:Encrypt", "kms:GenerateDataKey"]}),
+		object.union(writer_statement, {"Action": ["kms:Encrypt", "kms:GenerateDataKey"]}),
+		object.union(writer_statement, {"Action": "kms:*"}),
+		object.union(writer_statement, {"Principal": {"AWS": ["arn:aws:iam::222222222222:role/a", "arn:aws:iam::222222222222:role/b"]}}),
+		object.union(writer_statement, {"Principal": {"AWS": "arn:aws:iam::222222222222:role/*"}}),
+		object.union(writer_statement, {"Principal": {"AWS": "arn:aws:iam::222222222222:user/u"}}),
+		object.union(writer_statement, {"Principal": {"AWS": "arn:aws-cn:iam::222222222222:role/tabp-dev-ci-ops"}}),
+		object.union(writer_statement, {"Resource": "arn:aws:kms:ap-northeast-1:222222222222:key/x"}),
+		object.union(object.remove(writer_statement, ["Condition"]), {"Condition": {"StringLike": writer_statement.Condition.StringLike}}),
+		object.union(object.remove(writer_statement, ["Condition"]), {"Condition": {"StringEquals": {"kms:ViaService": "sns.ap-northeast-1.amazonaws.com"}, "StringLike": writer_statement.Condition.StringLike}}),
+		object.union(writer_statement, {"NotAction": "kms:Decrypt"}),
+		object.union(writer_statement, {"Condition": {"StringEquals": writer_statement.Condition.StringEquals, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/*", [key_account])]}}}),
+		object.union(writer_statement, {"Action": ["kms:Decrypt", "kms:GenerateDataKey"]}),
+		object.union(writer_statement, {"Condition": {"StringEquals": writer_statement.Condition.StringEquals, "StringLike": {"kms:EncryptionContext:aws:s3:arn": [sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/dev/*", [key_account]), sprintf("arn:aws:s3:::tabp-x-%s-ap-northeast-1-an/*", [key_account])]}}}),
+	] {
+		"[PLAN-KMS-03]" in cross_ids([root, s], writers_decl)
+	}
+}
+
+test_violation_declared_cross_account_writer_foreign_object if {
+	s := object.union(writer_statement, {"Condition": {"StringEquals": writer_statement.Condition.StringEquals, "StringLike": {"kms:EncryptionContext:aws:s3:arn": ["arn:aws:s3:::tabp-x-222222222222-ap-northeast-1-an/dev/*"]}}})
+	"[PLAN-KMS-12]" in cross_ids([root, s], writers_decl)
 }
 
 # 区別のための対: 宣言の外の Key Policy では、同じ文の接頭辞も 12 で落ちる。

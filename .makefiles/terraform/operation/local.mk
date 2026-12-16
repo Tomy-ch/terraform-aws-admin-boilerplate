@@ -83,17 +83,19 @@ SINCE :=
 ci-trail:
 	@set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/admin/identity")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,ci-trail) -run "$(RUN)" -attempt "$(ATTEMPT)" -root-region "$$region" -regions-file "$(TF_BASE)/modules/default-regions/outputs.tf"$(if $(SINCE), -since "$(SINCE)")$(if $(MEMBER_PROFILE), -member-profile "$(MEMBER_PROFILE)")$(if $(filter 1,$(RAW)), -raw)
 
-# 実環境テストの複製の残留を特定する報告（ADR-0401 決定16）。掃除の job の照合と同じ列挙と分類を、所有者が sandbox を読める
-# profile の読み取りだけで行い、識別子と理由は報告の置き場（0700）の報告（0600）にだけ書く。端末には件数と報告の path
-# だけを出す。$(1)=env $(2)=use case
+# 所有者の AWS profile を使うため、ホストで実行する。報告の仕様は .github/workflows/README.md を参照。$(1)=env $(2)=use case
 LEFTOVERS_REPORT_DIR = tmp/leftovers-report
+LEFTOVERS_USECASES = $(basename $(notdir $(wildcard scripts/replica-test/expected/*.json)))
+# 宣言と報告のパスに使うため、USECASE は宣言ファイル名に対応する名前1つに限る。
+LEFTOVERS_USECASE = $(if $(filter 1,$(words $(call literal_value,USECASE))),$(filter $(LEFTOVERS_USECASES),$(call literal_value,USECASE)))
 define LEFTOVERS_REPORT
 @set -eu; unset_env=$$($(call TF_LOCAL,env-unset)); region=$$($(call TF_LOCAL,region "$(TF_BASE)/env/$(1)")); env $$unset_env AWS_PROFILE="$$LOCAL_PROFILE" AWS_EC2_METADATA_DISABLED=true $(call RUN_SCRIPT_HOST_ARGS,replica-test) leftovers-report -decl $(call CI_TEST_DECL,$(2)) -region "$$region" -out "$(abspath $(LEFTOVERS_REPORT_DIR)/$(1)-$(2))" -resident $(TF_LOCAL_PROJECT)
 endef
 
-.PHONY: leftovers-report-sandbox-state-backend ## [所有者] sandbox の state-backend の実環境テストの複製の残留の識別子と理由を、読み取りだけで tmp/leftovers-report/ の非公開の報告へ書く（PROFILE=<sandbox を読める所有者の profile>）
-leftovers-report-sandbox-state-backend:
-	$(call LEFTOVERS_REPORT,sandbox,state-backend)
+.PHONY: leftovers-report-sandbox ## [所有者] sandbox の実環境テストの残留を読み取りで調べ、非公開の報告を書く（USECASE=<期待残存の宣言の在る use case> PROFILE=<sandbox を読める所有者の profile>）
+leftovers-report-sandbox:
+	$(if $(LEFTOVERS_USECASE),,$(error USECASE は、期待残存の宣言の在る use case の1つにします: $(LEFTOVERS_USECASES)))
+	$(call LEFTOVERS_REPORT,sandbox,$(LEFTOVERS_USECASE))
 
 # terraform show は AWS を呼ばないので、環境変数は引き継がず、
 # terraform が動くのに要る PATH と HOME だけを渡す。

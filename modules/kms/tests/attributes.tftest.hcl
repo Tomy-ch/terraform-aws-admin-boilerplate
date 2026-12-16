@@ -86,3 +86,25 @@ run "attachments_and_output" {
     error_message = "key_arn_for_iam が key_arn と同じ鍵の ARN を返していません。"
   }
 }
+
+run "create_after_default_null" {
+  command = plan
+
+  assert {
+    condition     = var.create_after == null && output.alias_name == "alias/tabp-admin-tfstate"
+    error_message = "create_after の既定が null でないか、渡さないときの alias の名前が変わりました。"
+  }
+}
+
+run "create_after_keeps_plan" {
+  command = plan
+
+  variables {
+    create_after = "inputs-id"
+  }
+
+  assert {
+    condition     = output.alias_name == run.create_after_default_null.alias_name && output.key_policy == run.create_after_default_null.key_policy
+    error_message = "create_after を渡すと、alias の名前か Key Policy の計画が変わりました。"
+  }
+}

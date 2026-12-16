@@ -21,17 +21,6 @@ variable "env" {
   }
 }
 
-variable "us_east_1_name" {
-  description = "us-east-1 の schedule group と schedule の名前（`<project>-<env>-ops-us-east-1`）。"
-  type        = string
-  nullable    = false
-
-  validation {
-    condition     = can(regex("^[A-Za-z0-9_.-]{1,64}$", var.us_east_1_name))
-    error_message = "us_east_1_name は英数字・_・.・- だけの 1-64 文字にしてください。"
-  }
-}
-
 variable "topic_arn" {
   description = "心拍を publish する Topic の ARN。この module と同じ partition・リージョン・アカウントの Topic にする。"
   type        = string
@@ -43,13 +32,25 @@ variable "topic_arn" {
   }
 }
 
-variable "us_east_1_topic_arn" {
-  description = "心拍を publish する us-east-1 の Topic の ARN。この module と同じ partition・アカウントの Topic にする。"
+variable "us_east_1_name" {
+  description = "us-east-1 の Topic を置くアカウントで、その心拍の schedule group と schedule の名前（`<project>-<env>-ops-us-east-1`）。置かないアカウントでは null（ops-notification/ADR-0001 決定1、ADR-0102 決定1）。"
   type        = string
-  nullable    = false
+  nullable    = true
+
+  # schedule group 名の上限（64文字）と許す文字。
+  validation {
+    condition     = var.us_east_1_name == null || can(regex("^[A-Za-z0-9_.-]{1,64}$", var.us_east_1_name))
+    error_message = "us_east_1_name は英数字・_・.・- だけの 1-64 文字にしてください。"
+  }
+}
+
+variable "us_east_1_topic_arn" {
+  description = "心拍を publish する us-east-1 の Topic の ARN。この module と同じ partition・アカウントの Topic にする。us_east_1_name が null のときは null。"
+  type        = string
+  nullable    = true
 
   validation {
-    condition     = can(regex("^arn:aws[a-z-]*:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.us_east_1_topic_arn))
+    condition     = var.us_east_1_topic_arn == null || can(regex("^arn:aws[a-z-]*:sns:us-east-1:[0-9]{12}:[A-Za-z0-9_-]{1,256}$", var.us_east_1_topic_arn))
     error_message = "us_east_1_topic_arn は us-east-1 の標準の SNS の Topic の ARN（arn:<partition>:sns:us-east-1:<account>:<name>）にしてください。"
   }
 }

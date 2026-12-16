@@ -16,6 +16,8 @@ resource "aws_kms_key" "this" {
   rotation_period_in_days            = 365
   deletion_window_in_days            = 30
   bypass_policy_lockout_safety_check = false
+
+  depends_on = [var.create_after]
 }
 
 locals {

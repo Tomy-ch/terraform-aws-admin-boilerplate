@@ -63,9 +63,13 @@ Infrastructure as Codeでは、構文的に正しいことと、期待するイ�
    | 契機 | 実行するレイヤー |
    | --- | --- |
    | Pull Request | Static Analysis / Contract Test / Policy Test / Unit Test |
-   | 定期実行（nightly等） | 上記に加えて Integration Test |
+   | 定期実行（nightly等） | Pull Request と同じ4層 |
+   | use case の資源の宣言か依存（resource・module・data の block、depends_on、module の source、count と for_each の有無）が変わった変更がデフォルトブランチへ入ったとき | 当該 use case の Integration Test |
+   | 新しい env かアカウントを作る前 | 配線済みのすべての use case の Integration Test |
    | Release | 全レイヤー（E2E Test を含む） |
    | Provider major version 更新 | 全レイヤー |
+
+   Integration Test は毎日は走らせない。これで検出が遅れる故障モードを、決定17 の様式で記す。(a) AWS の側の変化で、宣言の変わらない use case の初回の apply か destroy が壊れたこと、(b) 実環境テストの driver と検証の中身の変更が、実環境でだけ壊れたこと、(c) 止まった run の余剰。(a) と (b) は次の契機（宣言か依存の変化か、新しい env の前）で、(c) は同じ use case の次の run の残存の照合か、所有者の報告の入口で検出する。
 
 9. Pull RequestでAWS実環境を必須としない。実環境テストの失敗により、実環境に依存しない検証がブロックされる状態を避ける。
 10. 変更が特定ユースケースに閉じる場合、Integration / E2E Test の対象を当該ユースケースへ限定してよい。ただしReleaseでは全ユースケースを対象とする。
@@ -150,7 +154,7 @@ Infrastructure as Codeでは、構文的に正しいことと、期待するイ�
 - 各サポート対象ユースケースにreferenceが存在し、テストから参照されていること
 - 各サポート対象ユースケースにContract TestおよびPolicy Testが存在すること
 - Pull Request契機のテストが、AWS credentialsなしで完了すること
-- 決定8 の定期実行の行の Pull Request の4層は、`.github/workflows/scheduled-verify.yaml` が毎日の schedule で、Pull Request と線の検証（`line-verify.yaml`）と同じ tree の検査として走らせる。`make required-check-lint` が、その workflow が schedule を持つこと、呼ぶ検査の集合が線の検証の tree の検査と一致し条件なしに呼ぶこと、失敗の通知がすべての検査を待つことを確かめる。`.github/settings/checks.json` の宣言は、呼ぶ検査の集合を持つ。その検査が4層のどれを走らせるかは呼び先の workflow と make の入口が持ち、検査は確かめない（`.github/settings/checks.json` の変更は code owner の review が見る。呼び先の workflow の変更は、CODEOWNERS が所有者を指定したものに限ってそれが見る）。Integration は `terraform-test-sandbox.yaml` の schedule が走らせる（`make oidc-job-lint` が、実環境テストの job を持つ workflow が1日1回の schedule をちょうど1つ持つことを確かめる）
+- 決定8 の定期実行の行の Pull Request の4層は、`.github/workflows/scheduled-verify.yaml` が毎日の schedule で、Pull Request と線の検証（`line-verify.yaml`）と同じ tree の検査として走らせる。`make required-check-lint` が、その workflow が schedule を持つこと、呼ぶ検査の集合が線の検証の tree の検査と一致し条件なしに呼ぶこと、失敗の通知がすべての検査を待つことを確かめる。`.github/settings/checks.json` の宣言は、呼ぶ検査の集合を持つ。その検査が4層のどれを走らせるかは呼び先の workflow と make の入口が持ち、検査は確かめない（`.github/settings/checks.json` の変更は code owner の review が見る。呼び先の workflow の変更は、CODEOWNERS が所有者を指定したものに限ってそれが見る）。Integration は `terraform-test-sandbox.yaml` が、デフォルトブランチへの push と入力の無い手動の起動で走らせる。push の起動では、資格情報を持たない判定の job が、最後に成功した run の head と比べて宣言か依存の変わった use case を選び、その use case の job だけを走らせる（判定を読めなければ全件）。concurrency で、待っている run を最新の1本に置き換え、走っている run は取り消さない。基点を最後に成功した run の head にするので、置き換えられた push の変化も次の run が拾う。`make oidc-job-lint` が、その workflow が push と入力の無い手動の起動の両方を持ち schedule を持たないことと、検証の job が判定の job の出力だけで選ばれることを確かめる
 
 ## 影響
 

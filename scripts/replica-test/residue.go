@@ -1271,6 +1271,12 @@ func (j *job) survey(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site
 		return nil, err
 	}
 
+	return j.places(rec, vpcs)
+}
+
+// places は、survey の呼び出し元の確認を除いた列挙です。CI の鍵の列挙は survey を通す。手元の報告では、places を呼ぶ前に
+// sandboxCaller でアカウントを確認する。
+func (j *job) places(rec *replica.Record, vpcs func([]ec2Item) []string) ([]site, error) {
 	var sites []site
 
 	for _, region := range j.decl.Places(j.o.region) {
