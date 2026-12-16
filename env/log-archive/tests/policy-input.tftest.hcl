@@ -48,7 +48,6 @@ override_resource {
   values          = { arn = "arn:aws:kms:ap-northeast-1:123456789012:key/1234abcd-12ab-34cd-56ef-1234567890ab" }
 }
 
-# 記録の Bucket の Bucket Policy が名指す鍵の ARN を plan で決める（plan.env_ops_ledger）。
 override_resource {
   target          = module.ops_ledger.module.ledger_key.aws_kms_key.this
   override_during = plan

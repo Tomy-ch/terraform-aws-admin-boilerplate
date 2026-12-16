@@ -807,7 +807,6 @@ vault_resources := {
 	"role": sprintf(`^arn:aws:iam::\*:role/%s-log-archive-audit-\*$`, [vault_project]),
 	"replication-role": sprintf(`^arn:aws:iam::\*:role/%s-log-archive-audit-cfg-replication$`, [vault_project]),
 	"guardduty-replication-role": sprintf(`^arn:aws:iam::\*:role/%s-log-archive-audit-gd-replication$`, [vault_project]),
-	# ops-migrate の記録の Bucket・鍵の alias・配送（ops-ledger/ADR-0105）。
 	"ledger-bucket": sprintf(`^arn:aws:s3:::%s-log-archive-ops-ledger-\*$`, [vault_project]),
 	"ledger-alias": sprintf(`^arn:aws:kms:\*:\*:alias/%s-log-archive-ops-ledger\*$`, [vault_project]),
 	"ledger-log-group": sprintf(`^arn:aws:logs:\*:\*:log-group:%s-log-archive-ops-ledger\*$`, [vault_project]),
@@ -828,7 +827,7 @@ vault_base_kind(kind) := base if {
 
 vault_base_kind(kind) := kind if not kind in {k | some k in vault_ledger_kinds}
 
-# 鍵は alias の条件で名指す（audit-evidence/ADR-0105 決定4）。保管庫と記録の両方の alias を、鍵の拒否の条件に求める。
+# 鍵は alias の条件で名指す（audit-evidence/ADR-0105 決定4）。
 vault_key_aliases := {sprintf("alias/%s-log-archive-%s*", [vault_project, k]) | some k in {"audit", "ops-ledger"}}
 
 vault_ci_apply := sprintf("arn:aws:iam::%s:role/%s-log-archive-ci-apply", [log_archive_account_id, vault_project])
@@ -968,7 +967,6 @@ vault_condition_shape("ForAnyValue:StringLike", keys) if {
 	}
 }
 
-# 鍵の Action のすべてを拒む文が、保管庫と記録の alias のそれぞれを条件に持つ。
 vault_key_denied_aliases contains v if {
 	some s in statements("protect-log-vault")
 	s.Effect == "Deny"
@@ -978,7 +976,7 @@ vault_key_denied_aliases contains v if {
 		vault_key_action_in(pair[0], pair[1], s)
 	}
 
-	# 条件は例外と alias の2つだけ。ほかの条件を足すと、alias の鍵の一部だけを拒む文になる。
+	# 条件を足すと、その条件を満たす要求だけが拒否される。
 	object.keys(object.get(s, "Condition", {})) == {"ArnNotLike", "ForAnyValue:StringLike"}
 	object.keys(s.Condition.ArnNotLike) == {"aws:PrincipalArn"}
 	object.keys(s.Condition["ForAnyValue:StringLike"]) == {"kms:ResourceAliases"}

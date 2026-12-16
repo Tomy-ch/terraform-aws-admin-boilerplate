@@ -83,8 +83,7 @@ type oidcClaims struct {
 	Environment string `json:"environment"`
 }
 
-// session は、引き受けた role の session です。Name は RoleSessionName で、実行 ID を入れる。AssumedRoleID は STS が返した
-// `<role の ID>:<実行 ID>` で、policy 変数 `aws:userid` の値と同じです。Claims は、STS が受け付けた OIDC token の claim です。
+// STS の `AssumedRoleId` は `<role の ID>:<実行 ID>` で、IAM の `${aws:userid}` と一致する。
 type session struct {
 	Claims        oidcClaims
 	ARN           string

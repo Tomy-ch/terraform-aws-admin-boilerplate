@@ -12,7 +12,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 合成の値。管理アカウントは auditAdmin、log-archive は auditLA、ほかの env は 3 から 7 の並びだけを使う。
 const (
 	oplBucket    = "tabp-log-archive-ops-ledger-" + auditLA + "-" + testRegion + "-an"
 	oplAlias     = "alias/tabp-log-archive-ops-ledger"
@@ -45,7 +44,6 @@ func oplOptions(root string) options {
 	return o
 }
 
-// oplPolicy は、記録の鍵の Key Policy の応答。statements は Statement の要素。
 func oplPolicy(t *testing.T, statements ...map[string]any) awsResult {
 	t.Helper()
 

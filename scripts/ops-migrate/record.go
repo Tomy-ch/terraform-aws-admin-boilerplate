@@ -27,9 +27,7 @@ var (
 	assumedRoleIDPattern = regexp.MustCompile(`^(AROA[0-9A-Z]{1,124}):([A-Za-z0-9+=,.@_-]{2,64})$`)
 )
 
-// manifestKey は、plan の session の AssumedRoleId の下の manifest の key `<env>/<role の ID>:<実行 ID>/manifest.json` です。
-// 証跡の Bucket は、plan の role に、自分の `${aws:userid}` の下の manifest だけを書かせる（ops-ledger/ADR-0102 決定3）。
-// AssumedRoleId の形が違うか、session の名前が実行 ID でなければ errRecordKey です。
+// Bucket Policy が `${aws:userid}` 配下の manifest だけに書き込みを許すため、key に STS の `AssumedRoleId` を使う。
 func manifestKey(env, executionID, assumedRoleID string) (string, error) {
 	if _, err := executionPrefix(env, executionID); err != nil {
 		return "", err
@@ -42,7 +40,6 @@ func manifestKey(env, executionID, assumedRoleID string) (string, error) {
 	return env + "/" + assumedRoleID + "/manifest.json", nil
 }
 
-// validManifestKey は、key が、env と実行 ID の manifest の key（manifestKey の形）かを返します。
 func validManifestKey(key, env, executionID string) bool {
 	id, ok := strings.CutPrefix(key, env+"/")
 	if !ok {
@@ -57,8 +54,6 @@ func validManifestKey(key, env, executionID string) bool {
 	return err == nil && want == key
 }
 
-// checkManifestKey は、manifest に記録した plan の session の AssumedRoleId と、起動の env・実行 ID から組み直した manifest の
-// key が、読んだ key と同じかを確かめます。違えば errMismatch です。
 func checkManifestKey(m manifest, key, env, executionID string) error {
 	want, err := manifestKey(env, executionID, m.PlanSession.AssumedRoleID)
 	if err != nil || want != key {
@@ -68,7 +63,6 @@ func checkManifestKey(m manifest, key, env, executionID string) error {
 	return nil
 }
 
-// executionPrefix は、実行 ID の下の試行の記録の接頭辞 `<env>/<実行 ID>/` です。
 func executionPrefix(env, executionID string) (string, error) {
 	if !recordEnvPattern.MatchString(env) || !executionPattern.MatchString(executionID) {
 		return "", xerrors.Wrap(errRecordKey, "env か実行 ID の形が誤っています")

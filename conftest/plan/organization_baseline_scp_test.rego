@@ -1573,7 +1573,6 @@ test_violation_vault_narrow_resource if {
 	vault_has(vault_with(3, object.union(vault_statements[3], {"Resource": [r | some r in vault_log_resources; r != "arn:aws:logs:*:*:delivery:*"]})), "[PLAN-ORG-11] protect-log-vault が logs:deletedelivery を delivery について")
 }
 
-# ops-migrate の記録の Bucket・alias・配送を外した文は、記録の種類について拒んでいない（ops-ledger/ADR-0105）。
 test_violation_vault_ledger_resource_missing if {
 	vault_has(vault_with(0, with_key(vault_statements[0], "Resource", "arn:aws:s3:::tabp-log-archive-audit-*")), "[PLAN-ORG-11] protect-log-vault が s3:putbucketpolicy を ledger-bucket について")
 	vault_has(vault_with(2, with_key(vault_statements[2], "Resource", "arn:aws:kms:*:*:alias/tabp-log-archive-audit*")), "[PLAN-ORG-11] protect-log-vault が kms:updatealias を ledger-alias について")
@@ -2892,7 +2891,6 @@ test_violation_default_vpc_statement_keys if {
 	baseline_raw_violations(array.concat(valid_statements, [object.union(default_vpc_statement, {"Principal": "*"})])) == {r_dv_keys(2)}
 }
 
-# 例外は log-archive のアカウントの role だけ。どのアカウントの同名の role も外す * は受けない（ops-ledger/ADR-0105 決定2）。
 test_violation_vault_exception_any_account if {
 	vault_has(vault_with(5, with_key(vault_statements[5], "Condition", {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::*:role/tabp-log-archive-ci-apply"}})), "[PLAN-ORG-11] protect-log-vault の条件 ArnNotLike が")
 }
@@ -2915,17 +2913,14 @@ test_violation_vault_key_extra_condition if {
 	vault_has(vault_with(1, with_key(vault_statements[1], "Condition", c)), "[PLAN-ORG-11] protect-log-vault が、鍵の変更を alias alias/tabp-log-archive-ops-ledger* の鍵について拒んでいません")
 }
 
-# 同じ名前の role でも、log-archive でないアカウントの ARN は例外にしない。
 test_violation_vault_exception_other_account if {
 	vault_has(vault_with(5, with_key(vault_statements[5], "Condition", {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::999999999999:role/tabp-log-archive-ci-apply"}})), "[PLAN-ORG-11] protect-log-vault の条件 ArnNotLike が")
 }
 
-# log-archive のアカウントでも、名前の違う role は例外にしない。
 test_violation_vault_exception_other_role_name if {
 	vault_has(vault_with(5, with_key(vault_statements[5], "Condition", {"ArnNotLike": {"aws:PrincipalArn": "arn:aws:iam::222222222222:role/tabp-log-archive-ci-apply-x"}})), "[PLAN-ORG-11] protect-log-vault の条件 ArnNotLike が")
 }
 
-# 例外のそろった2つの鍵の文に分け、記録の alias の文だけから kms:PutKeyPolicy を抜くと、記録の鍵を拒んでいない。
 test_violation_vault_ledger_key_missing_action if {
 	audit_key := with_key(vault_statements[1], "Condition", with_key(vault_statements[1].Condition, "ForAnyValue:StringLike", {"kms:ResourceAliases": "alias/tabp-log-archive-audit*"}))
 	ledger_key := with_key(

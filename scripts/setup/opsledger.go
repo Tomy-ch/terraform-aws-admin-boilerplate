@@ -16,14 +16,12 @@ import (
 )
 
 const (
-	// opsLedgerModule は、記録の Bucket を呼ぶ workload root の module の名前。
 	opsLedgerModule = "ops_ledger"
 	// opsLedgerDescribeSid は、記録の鍵の Key Policy の、別のアカウントの root に alias を指した DescribeKey だけを許す文の
 	// Sid（modules/kms の describe_key_accounts）。
 	opsLedgerDescribeSid = "CrossAccountDescribeKey"
 )
 
-// opsLedgerNames は、log-archive のアカウントの記録の Bucket と鍵の alias の名前。
 type opsLedgerNames struct {
 	bucket       string
 	alias        string
@@ -31,7 +29,7 @@ type opsLedgerNames struct {
 	keyARNPrefix string
 }
 
-// opsLedgerNamesOf は、log-archive のアカウント la の記録の Bucket と鍵の alias の名前を組む（usecases/ops-ledger の名前の規則）。
+// Bucket 名と alias は `usecases/ops-ledger` の命名規則に合わせる。
 func opsLedgerNamesOf(project, region string, la auditCaller) opsLedgerNames {
 	base := project + "-" + auditEnv + "-ops-ledger"
 	kms := "arn:" + la.partition + ":kms:" + region + ":" + la.account + ":"
@@ -44,8 +42,7 @@ func opsLedgerNamesOf(project, region string, la auditCaller) opsLedgerNames {
 	}
 }
 
-// readOpsLedgerDays は、-usecase の workload root の module "ops_ledger" の retention_days の字面を読む。module がちょうど
-// 1つでない、project の字面が -project と違う、retention_days が1以上 36500 以下の整数の字面でない、のどれかなら errDeclShape。
+// workload root の `module "ops_ledger"` では、`project` と `retention_days` をリテラルで指定する。
 func readOpsLedgerDays(o options) (int, error) {
 	body, err := parseFile(o.readFile, path.Join(o.usecase, auditRootFile))
 	if err != nil {
@@ -92,10 +89,7 @@ func readOpsLedgerDays(o options) (int, error) {
 	return int(n), nil
 }
 
-// checkOpsLedgerStage2 は、log-archive のアカウントの資格情報で、identity root の段2（記録の鍵を alias から引く段）へ
-// 切り替えてよいことを確かめる（docs/setup/ops-ledger.md、deployment-identity/ADR-0201 決定27）。記録の鍵の alias が
-// このアカウントの Enabled の鍵を指し、Key Policy が log-archive のほかのすべての env のアカウントの root に、その alias を
-// 指した DescribeKey を許し、記録の Bucket の既定の保持が COMPLIANCE・retention_days の日数であること。
+// identity root の段2で記録の鍵を alias から引くための事前確認（deployment-identity/ADR-0201 決定27）。
 func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 	days, err := readOpsLedgerDays(o)
 	if err != nil {
@@ -150,9 +144,7 @@ func checkOpsLedgerStage2(o options, c *client, w io.Writer) error {
 	return r.result()
 }
 
-// checkOpsLedgerDescribers は、鍵 keyARN の Key Policy の opsLedgerDescribeSid の文が、log-archive のほかの ids の
-// アカウントの root（ちょうどその集合）に、alias を指した kms:DescribeKey だけを Allow で許すことを確かめる。
-// アカウントの ID は出力に載せず、数だけを出す。
+// 出力にはアカウント ID を載せず、アカウント数だけを出す。
 func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNames, la auditCaller, ids map[string]string) error {
 	var resp struct {
 		Policy string `json:"Policy"`
@@ -181,7 +173,6 @@ func checkOpsLedgerDescribers(c *client, r *report, keyARN string, n opsLedgerNa
 	return nil
 }
 
-// describerRoots は、ids のうち log-archive（資格情報のアカウント la）のほかのアカウントの root の ARN を、辞書順で返す。
 func describerRoots(ids map[string]string, la auditCaller) []string {
 	var out []string
 
@@ -198,8 +189,6 @@ func describerRoots(ids map[string]string, la auditCaller) []string {
 	return slices.Compact(out)
 }
 
-// keyPolicyStatement は、Key Policy の文書 policy から、Sid が sid の文を、項目の名前から値への組で読む。無ければ nil。文書が
-// 読めないか、同じ Sid の文が2つ以上在れば errAWSResponse。
 func keyPolicyStatement(policy, sid string) (map[string]json.RawMessage, error) {
 	var doc struct {
 		Statement []map[string]json.RawMessage `json:"Statement"`
@@ -227,9 +216,7 @@ func keyPolicyStatement(policy, sid string) (map[string]json.RawMessage, error) 
 	return out, nil
 }
 
-// describeStatementOK は、文 st が、modules/kms の CrossAccountDescribeKey が組む形そのもの（Effect が Allow、Principal が
-// AWS の roots だけ、Action が kms:DescribeKey だけ、Resource が "*"、Condition が StringEquals の kms:RequestAlias の alias
-// だけ、ほかの項目なし）かを返す。文字列と1つの値の配列は同じに読み、配列の順は問わない。
+// `modules/kms` が生成する `CrossAccountDescribeKey` の形と照合する。IAM policy の文字列と単一要素の配列は同じ値として扱い、配列の順は問わない。
 func describeStatementOK(st map[string]json.RawMessage, roots []string, alias string) bool {
 	keys := slices.Sorted(maps.Keys(st))
 	if !slices.Equal(keys, []string{"Action", "Condition", "Effect", "Principal", "Resource", "Sid"}) {
@@ -257,7 +244,6 @@ func describeStatementOK(st map[string]json.RawMessage, roots []string, alias st
 		slices.Equal(stringOrList(st["Resource"]), []string{"*"}) && slices.Equal(stringOrList(requestAlias), []string{alias})
 }
 
-// onlyKey は、JSON の object raw がちょうど1つの項目 key だけを持てば、その値を返す。
 func onlyKey(raw json.RawMessage, key string) (json.RawMessage, bool) {
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(raw, &obj) != nil || len(obj) != 1 {
@@ -269,7 +255,6 @@ func onlyKey(raw json.RawMessage, key string) (json.RawMessage, bool) {
 	return v, ok
 }
 
-// stringOrList は、IAM の policy の、文字列か文字列の配列の値を、辞書順の配列にする。どちらでもなければ nil。
 func stringOrList(raw json.RawMessage) []string {
 	var one string
 	if json.Unmarshal(raw, &one) == nil {

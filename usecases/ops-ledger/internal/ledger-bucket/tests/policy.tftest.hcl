@@ -89,7 +89,6 @@ run "principals" {
   }
 }
 
-# 同じアカウントの読み手を受け、apply の書き手の無い env の読み手も文を持つ。
 run "accepts_reader_in_ledger_account" {
   command = plan
   variables {
@@ -106,7 +105,6 @@ run "accepts_reader_in_ledger_account" {
   }
 }
 
-# plan の書き手は記録を読まない（ops-ledger/ADR-0201 決定4）。
 run "rejects_plan_writer_who_is_also_reader" {
   command = plan
   variables {

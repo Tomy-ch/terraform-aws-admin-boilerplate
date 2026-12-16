@@ -91,7 +91,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPL-00] %s: %s が %d 件です（ちょうど1件を求めます）", [file.path, address, n])
 }
 
-# 01: 記録の各版を COMPLIANCE の宣言の日数でロックする（ops-ledger/ADR-0101、repository-wide/ADR-0606 決定16）。
 retention := r if {
 	some rc in changes_of(decl.object_lock)
 	rules := object.get(after(rc), "rule", [])
@@ -115,7 +114,6 @@ compliant(r) if {
 	object.get(r, "years", null) == null
 }
 
-# Bucket Policy の文書。
 document := d if {
 	some rc in changes_of(decl.bucket_policy)
 	p := object.get(after(rc), "policy", null)
@@ -186,7 +184,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPL-02] %s: %s に、すべての主体の %s への s3:PutObject だけを、s3:if-none-match の無い要求で拒む Deny がありません", [file.path, decl.bucket_policy, objects])
 }
 
-# 03: object と版の削除を、主体と条件の例外なく拒む。
 deletion_denied if {
 	some s in statements
 	s.Effect == "Deny"
@@ -204,9 +201,7 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPL-03] %s: %s に、すべての主体の %s の s3:DeleteObject と s3:DeleteObjectVersion だけを条件なしで拒む Deny がありません", [file.path, decl.bucket_policy, objects])
 }
 
-# 04: Allow は、宣言の role の完全な ARN を名指す次の形だけ（ops-ledger/ADR-0102 決定3、deployment-identity/ADR-0201 決定27）。
-# plan の書き込みは自分の session の manifest（aws:userid は `<role の ID>:<session の名前>`）だけ、apply の書き込みは env の接頭辞の下、
-# 一覧と読み取りは apply と verify の role に版の一覧と版 ID を添えた読み取りだけ。Principal が "*" の文も、この形のどれかでなければ落とす。
+# assumed-role セッションの `${aws:userid}` は `<role の ID>:<session の名前>` に展開される。
 principals(s) := {a | some a in lib.as_array(s.Principal.AWS)} if {
 	is_object(s.Principal)
 	object.keys(s.Principal) == {"AWS"}
@@ -272,8 +267,6 @@ deny contains msg if {
 	msg := sprintf("[PLAN-OPL-04] %s: env %s の %s の Allow が %d 件です（ちょうど1件を求めます）", [file.path, e, kind, n])
 }
 
-# 05: 記録の鍵の Key Policy の、宣言の role を名指す文は、1つの env の role だけを名指し、S3 を経て、その env の接頭辞の下の object
-# の暗号化コンテキストだけで、role の役割の操作（plan は生成、apply は生成と復号、verify は復号）だけを許す（ops-ledger/ADR-0201 決定2）。
 key_document := d if {
 	some rc in changes_of(decl.key_policy)
 	p := object.get(after(rc), "policy", null)
@@ -300,8 +293,7 @@ role_of(a) := [e, kind] if {
 
 role_actions := {"plan": {"kms:generatedatakey"}, "apply": {"kms:decrypt", "kms:generatedatakey"}, "verify": {"kms:decrypt"}}
 
-# 条件は S3 を経ること（kms:ViaService）と、その env の接頭辞の下の object（StringLike の暗号化コンテキスト）の2つだけ。
-# 否定の演算子（StringNotLike など）や、ほかの条件を持つ文は、許す範囲を限らないので数えない。
+# `StringNotLike` は対象の接頭辞の外を許す。追加条件は接頭辞の内側でも許可を狭める。
 env_conditioned(s, e) if {
 	object.keys(s.Condition) == {"StringEquals", "StringLike"}
 	object.keys(s.Condition.StringEquals) == {"kms:ViaService"}
@@ -324,7 +316,6 @@ key_statement_ok(s) if {
 	env_conditioned(s, e)
 }
 
-# role ごとに、形の正しい文が許す操作の和が、役割の操作とちょうど同じであること。
 granted(a) := {x |
 	some s in key_statements
 	s.Effect == "Allow"

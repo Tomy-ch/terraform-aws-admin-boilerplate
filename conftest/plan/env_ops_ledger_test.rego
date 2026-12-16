@@ -191,7 +191,6 @@ test_violation_allow_outside_shapes if {
 	}
 }
 
-# 正しい文を残したまま、Principal "*" や別のアカウントの同名の role への広い Allow を足しても落とす。
 test_violation_extra_allow if {
 	every extra in [
 		{"Sid": "X", "Effect": "Allow", "Principal": "*", "Action": "s3:PutObject", "Resource": objects, "Condition": {"ArnEquals": {"aws:PrincipalArn": role("dev", "plan")}}},
@@ -214,7 +213,6 @@ test_violation_unversioned_reads if {
 
 bad_statement(sid) := sprintf("[PLAN-OPL-04] tmp/tf-policy/run/env/inputs/env-log-archive.json: Deny でない文 %s が", [sid])
 
-# Effect を Allow でも Deny でもない値にした文は、形の1件に数えず、それ自体も落とす。
 test_violation_statement_effect_neither_allow_nor_deny if {
 	msgs := p.deny with input as inputs(replace_sid("AllowPlanWritedev", object.union(plan_allow("dev"), {"Effect": "Audit"})), ok_key)
 	fixture.has(bad_statement("AllowPlanWritedev"), msgs)
@@ -241,13 +239,11 @@ test_violation_key_role_missing if {
 	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の verify の role に", p.deny) with input as inputs(ok_statements, [s | some s in ok_key; s.Sid != "Kdevverify"])
 }
 
-# apply の role が復号の文に無ければ、生成だけの文が在っても役割の操作に足りない。
 test_violation_key_apply_without_decrypt if {
 	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevapply", key_statement("dev", "apply", ["kms:GenerateDataKey"])))
 	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の apply の role に", msgs)
 }
 
-# 復号だけの apply の role は、生成が欠ける。
 test_violation_key_apply_decrypt_only if {
 	msgs := p.deny with input as inputs(ok_statements, replace_key("Kdevapply", key_statement("dev", "apply", ["kms:Decrypt"])))
 	fixture.has("[PLAN-OPL-05] tmp/tf-policy/run/env/inputs/env-log-archive.json: Key Policy が env dev の apply の role に、形の正しい文で許す暗号操作 [\"kms:decrypt\"]", msgs)
@@ -272,7 +268,6 @@ test_pass_key_apply_in_separate_statements if {
 	count(p.deny) == 0 with input as inputs(ok_statements, array.concat([s | some s in ok_key; s.Sid != "Kdevapply"], split_apply))
 }
 
-# 復号の文だけに条件を足すと、その文は数えず、apply の role の復号が欠ける。
 test_violation_key_apply_decrypt_statement_extra_condition if {
 	read := split_apply[1]
 	extra := with_key(read, "Condition", object.union(read.Condition, {"Bool": {"aws:SecureTransport": "true"}}))

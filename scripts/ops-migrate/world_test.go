@@ -37,20 +37,19 @@ import (
 // AWS と GitHub の偽物。どれもネットワークへ出ない。
 
 const (
-	testAccount   = "000000000000"
-	testRegion    = "ap-northeast-1"
-	testBucket    = "proj-log-archive-ops-ledger"
-	testExecution = "e-1"
-	testRepo      = "o/r"
-	testCommit    = "0123456789abcdef0123456789abcdef01234567"
-	planRole      = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-plan"
-	applyRole     = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-apply"
-	verifyRole    = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-verify"
-	testTopic     = "arn:aws:sns:" + testRegion + ":" + testAccount + ":t"
-	oidcURL       = "https://pipelines.actions.githubusercontent.com/token?x=1"
-	applyRun      = "101"
-	approveRun    = "202"
-	// testManifestKey は、偽の STS が plan の role に返す AssumedRoleId の下の manifest の key です。
+	testAccount     = "000000000000"
+	testRegion      = "ap-northeast-1"
+	testBucket      = "proj-log-archive-ops-ledger"
+	testExecution   = "e-1"
+	testRepo        = "o/r"
+	testCommit      = "0123456789abcdef0123456789abcdef01234567"
+	planRole        = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-plan"
+	applyRole       = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-apply"
+	verifyRole      = "arn:aws:iam::" + testAccount + ":role/proj-sandbox-ci-ops-verify"
+	testTopic       = "arn:aws:sns:" + testRegion + ":" + testAccount + ":t"
+	oidcURL         = "https://pipelines.actions.githubusercontent.com/token?x=1"
+	applyRun        = "101"
+	approveRun      = "202"
 	testManifestKey = "sandbox/AROAPROJSANDBOXCIOPSPLAN:" + testExecution + "/manifest.json"
 )
 
@@ -325,7 +324,7 @@ func (f *fakeTrail) LookupEvents(_ context.Context, in *cloudtrail.LookupEventsI
 type fakeSTS struct {
 	err error
 	arn string
-	// assumedID は、AssumedRoleId を差し替える値です。nil なら role の名前から組む。
+	// `nil` のときは role 名とセッション名から `AssumedRoleId` を組む。
 	assumedID *string
 	keys      []string
 	calls     []sts.AssumeRoleWithWebIdentityInput

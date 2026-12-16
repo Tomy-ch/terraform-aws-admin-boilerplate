@@ -488,7 +488,6 @@ prefix_reader(s, r, acct) if {
 	s3_decrypt_reader_account(s, r) == acct
 }
 
-# S3 を経た復号だけを、1つの wildcard の無い role に、object の ARN の StringLike で許す文の、role のアカウント。
 s3_decrypt_reader_account(s, r) := parts[0][2] if {
 	object.keys(s) - {"Sid"} == {"Effect", "Principal", "Action", "Resource", "Condition"}
 	s.Effect == "Allow"

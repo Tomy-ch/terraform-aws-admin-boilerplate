@@ -145,7 +145,6 @@ test_violation_s3_outside_env_prefix if {
 	}
 }
 
-# plan の role の書き込みは、自分の session の manifest の1つの key だけを受ける。
 test_violation_plan_write_outside_own_manifest if {
 	every res in [
 		sprintf("%s/dev/*/manifest.json", [bucket]),

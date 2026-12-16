@@ -1940,7 +1940,6 @@ test_violation_declared_cross_account_reader_bucket_wide_prefix if {
 	"[PLAN-KMS-12]" in cross_ids([root, s], readers_decl)
 }
 
-# 同じアカウントの role の、接頭辞の下の復号だけの文（modules/kms の RolesViaS3ReadPrefix）。
 prefix_reader_statement := object.union(reader_statement, {
 	"Sid": "RolesViaS3ReadPrefix0",
 	"Principal": {"AWS": [sprintf("arn:aws:iam::%s:role/tabp-log-archive-ci-ops-verify", [key_account])]},

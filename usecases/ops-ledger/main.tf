@@ -12,8 +12,6 @@ locals {
   reader_pairs = module.ledger.principals.readers
 }
 
-# plan の書き手はデータ鍵の生成だけ、apply の書き手は生成と復号、読み手は復号だけを、自分の env の接頭辞の下に持つ
-# （ops-ledger/ADR-0201 決定2）。
 module "ledger_key" {
   source = "../../modules/kms"
 

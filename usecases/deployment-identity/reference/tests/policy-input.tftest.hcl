@@ -1339,7 +1339,6 @@ override_resource {
   values          = { arn = "arn:aws:iam::666666666666:role/aws-service-role/management.chatbot.amazonaws.com/AWSServiceRoleForAWSChatbot" }
 }
 
-# ops-migrate の role の ARN を plan で決める（deployment-identity/ADR-0201 決定27）。
 
 override_resource {
   target          = module.deployment_identity.module.github_oidc.aws_iam_role.this["ops_plan"]

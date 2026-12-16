@@ -186,8 +186,7 @@ run "key_users" {
   }
 }
 
-# 7つの env の書き手と読み手を、9字の project と長い region の名前で渡し、Bucket Policy の上限（20 KB。Amazon S3 User Guide
-# 「Bucket policies for Amazon S3」）と Key Policy の上限（32 KB。AWS KMS Developer Guide「Quotas」）の内に収まるかを測る。
+# Bucket Policy の上限は 20 KB（Amazon S3 User Guide「Bucket policies for Amazon S3」）、Key Policy の上限は 32 KB（AWS KMS Developer Guide「Quotas」）。
 run "policy_lengths_with_seven_envs" {
   command = apply
 

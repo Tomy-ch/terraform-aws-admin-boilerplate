@@ -1505,7 +1505,6 @@ run "same_account_s3_write_only" {
   }
 }
 
-# 接頭辞を持つ read の role は別の文にし、接頭辞を持たない read の role の文の形と番号を変えない。
 run "same_account_s3_prefix_reader" {
   command = plan
 

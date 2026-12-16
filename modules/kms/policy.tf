@@ -35,7 +35,7 @@ locals {
   s3_writers    = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "read-write" }
   s3_write_only = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "write" }
   s3_readers    = { for r in var.users.roles : r.arn => sort(r.objects) if r.via == "s3" && r.access == "read" && length(r.object_prefixes) == 0 }
-  # 接頭辞を持つ読み手は StringLike に置く。固定の object も同じ文に置く（* と ? を受けないので完全一致と同じ）。
+  # 固定 object の ARN は `*` と `?` を受けないため、`StringLike` でも完全一致になる。
   s3_prefix_readers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3" && r.access == "read" && length(r.object_prefixes) > 0 }
   # 複製元の object の復号と、複製先の object の暗号化を、role ごとに別の文にする（Amazon S3 User Guide「Troubleshooting replication」）。
   replication_readers = { for r in var.users.roles : r.arn => sort(concat(r.objects, [for p in r.object_prefixes : "${p}*"])) if r.via == "s3-replication" && r.access == "read" }

@@ -20,10 +20,8 @@ locals {
   baseline_config_integration_role_arn = "arn:aws:iam::${aws_organizations_account.this["sandbox"].id}:role/${var.project}-sandbox-ci-integration-config"
 
   # audit-evidence の構成物の名前の先頭（`<project>-<env>-audit`）。
-  vault_prefix = "${var.project}-log-archive-audit"
-  # ops-migrate の記録の Bucket・鍵・配送（ops-ledger/ADR-0105）。
-  ledger_prefix = "${var.project}-log-archive-ops-ledger"
-  # 例外は log-archive のアカウントの CI の apply の role に限る。Security の OU のほかのアカウントの同名の role を外さない（ops-ledger/ADR-0105 決定2）。
+  vault_prefix    = "${var.project}-log-archive-audit"
+  ledger_prefix   = "${var.project}-log-archive-ops-ledger"
   vault_exception = { ArnNotLike = { "aws:PrincipalArn" = "arn:aws:iam::${aws_organizations_account.this["log-archive"].id}:role/${var.project}-log-archive-ci-apply" } }
 
   # security-tooling の構成物の名前。security-tooling の README の固定の名前と security-tooling/ADR-0201 決定1 の名前に揃える。

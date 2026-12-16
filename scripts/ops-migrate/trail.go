@@ -469,8 +469,7 @@ func trailEventOf(e cttypes.Event, region string, scope ledgerScope) (trailEvent
 }
 
 // ledgerOwn は、event が、S3 が照らしている実行の記録の Put と Get に伴って呼んだ、証跡の鍵の GenerateDataKey か
-// Decrypt（invokedBy が S3、鍵が scope の鍵、暗号化コンテキストの object がこの実行の記録の接頭辞の下か、この実行の
-// manifest）かを返します。
+// `Decrypt` かを返します。
 func ledgerOwn(rec cloudTrailRecord, scope ledgerScope) bool {
 	if rec.EventSource != "kms.amazonaws.com" || (rec.EventName != "GenerateDataKey" && rec.EventName != "Decrypt") ||
 		rec.UserIdentity.InvokedBy != "s3.amazonaws.com" {

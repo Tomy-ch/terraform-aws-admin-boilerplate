@@ -108,7 +108,6 @@ variable "users" {
     error_message = "users.roles[*].object_prefixes は、S3 の Bucket の ARN に / と、空か / で終わる key の接頭辞を続けた値（arn:<partition>:s3:::<bucket>/<prefix>）にしてください。接頭辞は / で始めず、空の区切り（//）を作らず、* と ? と $ と { と } を含めないでください。"
   }
 
-  # 復号だけの接頭辞は Bucket の全体を受けない（PLAN-KMS-12 が読み手の文に求める空でない接頭辞と同じ）。
   validation {
     condition = alltrue(flatten([for r in var.users.roles : [
       for p in r.object_prefixes : can(regex("^arn:aws[a-z-]*:s3:::[a-z0-9][a-z0-9.-]*[a-z0-9]/([^/*?\\$\\{\\}]+/)+$", p))

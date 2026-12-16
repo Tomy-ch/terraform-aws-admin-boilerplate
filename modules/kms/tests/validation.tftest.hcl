@@ -540,7 +540,6 @@ run "users_accepts_object_prefixes_only_on_read" {
   }
 }
 
-# read の接頭辞は、Bucket の全体（空の key の接頭辞）を受けない（PLAN-KMS-12 と同じ）。
 run "users_rejects_bucket_root_prefix_on_read" {
   command = plan
 
